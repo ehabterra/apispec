@@ -1927,15 +1927,61 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// left the bytes under the JSON default (review of #577).
 	declared := map[string][]*fragment{}
 	moved := map[*ResponseInfo]bool{}
-	// chain -> where a status was WRITTEN on it. WriteHeader commits the
-	// response headers, so a Content-Type set after one has no effect, and
-	// reading it would hand the pending status to its default 200 (review of
-	// #577). Not a write that defers the headers — gin's `c.Status` — where
-	// the declaration after it is still sent (review of #652). Same file only: dominance answers permissively across files, and
-	// the fragments' file order is not execution order.
-	committedAt := map[string]stmtPos{}
 	posOf := func(f *fragment) stmtPos {
 		return stmtPos{at: codePos{file: f.file, line: f.line, col: f.col}, inner: f.inner, caller: f.caller}
+	}
+	// chain -> its Content-Type declarations that take effect, in source
+	// order, for the bodies of the frames it calls into (see
+	// inheritedDeclaration). Built up front for the reason statusWrites is: a
+	// helper written above its handler sends its body before the walk reaches
+	// the handler's declaration.
+	//
+	// A declaration set after a status was WRITTEN on its chain takes no
+	// effect. WriteHeader commits the response headers, so a Content-Type set
+	// after one is never sent, and reading it would hand the pending status to
+	// its default 200 (review of #577). Not a write that defers the headers —
+	// gin's `c.Status` — where the declaration after it is still sent (review
+	// of #652). Same file only: dominance answers permissively across files,
+	// and the fragments' file order is not execution order.
+	liveDecl := map[*fragment]bool{}
+	liveDecls := map[string][]*fragment{}
+	liveDeclAt := map[string][]codePos{}
+	committedAt := map[string]stmtPos{} // chain -> its last header-committing status write
+	// function -> the Content-Type declarations its frames make, from every
+	// copy of it the route reached (see frameFunc). Whether a function
+	// declares ahead of a statement is a fact of its code, and one copy can
+	// lose the declaration to the response-instance budget while keeping the
+	// write after it: read off that copy's chain alone, gitea's plain-text
+	// error helper inherited the atom feed type its caller set.
+	//
+	// Each position once: a shared helper is reached along thousands of paths
+	// on a real service, and every one of them is a copy of the same few
+	// statements.
+	frameDecls := map[string][]stmtPos{}
+	type frameDecl struct {
+		fn string
+		at stmtPos
+	}
+	frameDeclSeen := map[frameDecl]bool{}
+	for i := range frags {
+		g := &frags[i]
+		switch {
+		case g.resp.HeaderDeclaration:
+			at := posOf(g)
+			if c, ok := committedAt[g.chain]; ok && c.at.file == at.at.file && e.controlFlow().dominates(framePositions(c, at)) {
+				continue // the headers are already on the wire
+			}
+			liveDecl[g] = true
+			fn := frameFunc(g.chain)
+			if k := (frameDecl{fn, at}); !frameDeclSeen[k] {
+				frameDeclSeen[k] = true
+				frameDecls[fn] = append(frameDecls[fn], at)
+			}
+			liveDecls[g.chain] = append(liveDecls[g.chain], g)
+			liveDeclAt[g.chain] = append(liveDeclAt[g.chain], at.at)
+		case g.resp.StatusCode >= 100 && g.resp.StatusCode < 600 && g.resp.BodyType == "" && !g.resp.DefersHeaders:
+			committedAt[g.chain] = posOf(g)
+		}
 	}
 	// alwaysReaches reports whether a path that runs earlier always goes on to
 	// run later, for the response on chain: later sits in no branch earlier's
@@ -1979,33 +2025,81 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		return true
 	}
+	// inheritedDeclaration returns the Content-Type declaration the statement
+	// f inherits from the frames that called into its own: the
+	// handler sets the header, then calls the helper that writes the status or
+	// body (issue #665). Read off the body's own chain only, the declaration
+	// stayed at a 200 the handler never sends, and the helper's status went
+	// out under the JSON default.
+	//
+	// Found as inheritedWrite finds a status — a declaration is a write of the
+	// header — and only when the frame itself declares nothing that can run
+	// before the statement: its own declaration, even one on a branch, is the
+	// frame's say, and an outer one is not in effect past it. Read on every
+	// copy of the frame's function (see frameDecls).
+	//
+	// always reports whether the statement runs whenever the declaration
+	// does: the declaration always reaches the call in its frame, and every
+	// frame below runs the call — or the statement — on every path in. Only
+	// then does the declaration leave its own default-status slot.
+	inheritedDeclaration := func(f *fragment) (d *fragment, always bool) {
+		chain, at := f.chain, posOf(f)
+		flow := e.controlFlow()
+		for _, own := range frameDecls[frameFunc(chain)] {
+			a, b := framePositions(own, at)
+			if a.file == b.file && a.beforeOrAt(b) && !flow.exclusive(a, b) {
+				return nil, false
+			}
+		}
+		frame, i, callAt := inheritedWrite(flow, chain, liveDeclAt)
+		if i < 0 {
+			return nil, false
+		}
+		d = liveDecls[frame][i]
+		if d.file != callAt.file || !alwaysReaches(frame, posOf(d).at, callAt) {
+			return d, false
+		}
+		for _, step := range framesBelow(chain, frame, at.at) {
+			entry := flow.declEntry(step.pos)
+			if !entry.valid() || !alwaysReaches(step.chain, entry, step.pos) {
+				return d, false
+			}
+		}
+		return d, true
+	}
 	// inEffect returns the Content-Type declaration in effect where f writes
-	// its body: the last one on its own chain that dominates it. A declaration
-	// on one branch only, or on another route's chain, is not what this body
-	// goes out under.
-	inEffect := func(f *fragment) *fragment {
+	// its body: the last one on its own chain that dominates it, else the one
+	// it inherits from its callers. A declaration on one branch only, or on
+	// another route's chain, is not what this body goes out under.
+	//
+	// always reports whether the body always follows the declaration, which
+	// moves the declaration out of its own slot when the body adopts it.
+	inEffect := func(f *fragment) (d *fragment, always bool) {
 		bodyAt := posOf(f)
 		decls := declared[f.chain]
 		for i := len(decls) - 1; i >= 0; i-- {
 			if d := decls[i]; e.controlFlow().dominates(framePositions(posOf(d), bodyAt)) {
-				return d
+				return d, d.file == f.file && alwaysReaches(f.chain, posOf(d).at, bodyAt.at)
 			}
 		}
-		return nil
+		return inheritedDeclaration(f)
 	}
 	// declarationOf returns the Content-Type declaration that describes raw
 	// bytes. nil when the bytes declare their own media type, when nothing
 	// declares one, or when the declaration already sits in the bytes' slot,
 	// where store pairs them.
-	declarationOf := func(f *fragment) *fragment {
+	//
+	// always reports, as inEffect does, whether the bytes always follow the
+	// declaration.
+	declarationOf := func(f *fragment) (d *fragment, always bool) {
 		if !f.resp.RawBytes || f.resp.MediaTypeDeclared {
-			return nil
+			return nil, false
 		}
-		d := inEffect(f)
+		d, always = inEffect(f)
 		if d != nil && d.resp.StatusCode == f.resp.StatusCode && !d.resp.DeclarationOnly {
-			return nil
+			return nil, false
 		}
-		return d
+		return d, always
 	}
 	// adoptedBy returns the declaration whose media type a serializer's body
 	// goes out under (see ResponseInfo.MediaTypeFromHeader). json.Encoder
@@ -2016,14 +2110,14 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	//
 	// Not a tentative declaration: its media type is one a serializer
 	// produces, and beside a body the body describes itself (issue #570).
-	adoptedBy := func(f *fragment) *fragment {
+	adoptedBy := func(f *fragment) (d *fragment, always bool) {
 		if !f.resp.MediaTypeFromHeader || f.resp.RawBytes || f.resp.HeaderDeclaration || bodyless(f.resp) {
-			return nil
+			return nil, false
 		}
-		if d := inEffect(f); d != nil && !d.resp.DeclarationOnly {
-			return d
+		if d, always := inEffect(f); d != nil && !d.resp.DeclarationOnly {
+			return d, always
 		}
-		return nil
+		return nil, false
 	}
 	// storeBody stores a body, with raw bytes already under the declaration that
 	// describes them. Stored first and paired after, the bytes met whatever
@@ -2033,7 +2127,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// text/plain bytes on one 404 documented application/json beside both
 	// (issue #645).
 	storeBody := func(f *fragment, statusStated bool) {
-		if d := adoptedBy(f); d != nil {
+		if d, always := adoptedBy(f); d != nil {
 			cp := *f.resp
 			cp.ContentType = d.resp.ContentType
 			store(&cp, statusStated)
@@ -2042,12 +2136,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// then `if err != nil { c.JSON(500, …); return }` ahead of the
 			// stream — it still goes out under its default status on the path
 			// that streams.
-			if d.file == f.file && alwaysReaches(f.chain, posOf(d).at, posOf(f).at) {
+			if always {
 				moved[d.resp] = true
 			}
 			return
 		}
-		d := declarationOf(f)
+		d, always := declarationOf(f)
 		if d == nil {
 			store(f.resp, statusStated)
 			return
@@ -2063,7 +2157,27 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			cp.Schema = rawDocumentSchema(f.resp)
 		}
 		store(&cp, statusStated)
-		moved[d.resp] = true
+		// Under the rule adoption follows: bytes written past an exit that
+		// streams under the declaration's own status — `if ok { io.Copy(w,
+		// src); return }` — still describe them, but leave that default-status
+		// response as real as before.
+		if always {
+			moved[d.resp] = true
+		}
+	}
+	// retireOverridden takes out of their default slots the declarations on
+	// chain ahead of decls[i] that it always overrides: a Content-Type set
+	// twice is sent once, so the first is sent under no status at all. Not one
+	// an exit between them sends first (see alwaysReaches).
+	retireOverridden := func(chain string, decls []*fragment, i int) {
+		d := decls[i]
+		declAt := posOf(d).at
+		for _, o := range decls[:i] {
+			if !o.resp.DeclarationOnly && o.file == d.file &&
+				alwaysReaches(chain, posOf(o).at, declAt) {
+				moved[o.resp] = true
+			}
+		}
 	}
 	// commitDeclarations sends a chain's Content-Type declarations with the
 	// status written after them. WriteHeader commits the headers, so a
@@ -2103,12 +2217,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			if !e.controlFlow().dominates(declAt, statusAt) {
 				continue
 			}
-			for _, o := range decls[:i] {
-				if !o.resp.DeclarationOnly && o.file == d.file &&
-					alwaysReaches(f.chain, posOf(o).at, declAt) {
-					moved[o.resp] = true
-				}
-			}
+			retireOverridden(f.chain, decls, i)
 			if d.resp.DeclarationOnly || d.resp.StatusCode == f.resp.StatusCode || d.file != f.file ||
 				!alwaysReaches(f.chain, declAt, statusAt) {
 				return
@@ -2119,6 +2228,36 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			store(&cp, f.resp.StatusInFrame)
 			moved[d.resp] = true
 			return
+		}
+		// Nothing on the chain declares ahead of the write: a declaration a
+		// caller set before calling in goes with it, under the same rule
+		// (issue #665).
+		//
+		// Only a write that commits the headers. One that defers them —
+		// chi's render.Status — leaves the Content-Type to the body that
+		// follows: render.JSON sets its own, and a body that adopts the
+		// declaration carries it there itself (see adoptedBy). Moved here, the
+		// caller's text/csv sat beside render.JSON's application/json on a
+		// status that only ever sends JSON.
+		//
+		// The declarations the inherited one overrides in its own frame retire
+		// as they do on the write's own chain, whatever the write: they are
+		// sent under no status either way.
+		d, always := inheritedDeclaration(f)
+		if d != nil {
+			decls := liveDecls[d.chain]
+			retireOverridden(d.chain, decls, slices.Index(decls, d))
+		}
+		if f.resp.DefersHeaders {
+			return
+		}
+		if d != nil && always &&
+			!d.resp.DeclarationOnly && d.resp.StatusCode != f.resp.StatusCode {
+			cp := *d.resp
+			cp.StatusCode = f.resp.StatusCode
+			cp.EntrySites = f.resp.EntrySites
+			store(&cp, f.resp.StatusInFrame)
+			moved[d.resp] = true
 		}
 	}
 	// chain -> its status writes in source order, resolved or not, for the
@@ -2223,8 +2362,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		// a fragment stays the status write it always was.
 		hasBody := body != "" || (!known && f.resp.Schema != nil)
 		if f.resp.HeaderDeclaration {
-			at := posOf(f)
-			if c, ok := committedAt[f.chain]; ok && c.at.file == at.at.file && e.controlFlow().dominates(framePositions(c, at)) {
+			if !liveDecl[f] {
 				continue // the headers are already on the wire
 			}
 			declared[f.chain] = append(declared[f.chain], f)
@@ -2246,9 +2384,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			store(f.resp, false)
 		case known && body == "":
 			store(f.resp, f.resp.StatusInFrame)
-			if !f.resp.DefersHeaders {
-				committedAt[f.chain] = posOf(f)
-			}
 			pending[f.chain] = true
 			pendingWrite[f.chain] = f.resp
 			localWrites[f.chain] = append(localWrites[f.chain], f)
@@ -2580,6 +2715,49 @@ func inheritedWrite(flow *blockIndex, chain string, writes map[string][]codePos)
 type chainPos struct {
 	chain string
 	pos   codePos
+}
+
+// frameFunc returns the function whose body a frame chain's statements run
+// in: the callee of its last call, "" for the handler's own frame. Every copy
+// of one function's frame, whichever path reached it, answers the same.
+func frameFunc(chain string) string {
+	if i := strings.LastIndex(chain, chainSep); i >= 0 {
+		chain = chain[i+len(chainSep):]
+	}
+	return metadata.StripToBase(chain)
+}
+
+// framesBelow returns the frames chain enters below frame, outermost first,
+// each with the point it goes on through: the call opening the next frame, and
+// at — a statement of chain's own frame — for the last. frame must be chain
+// itself or a frame it was entered through; nil when it is chain.
+//
+// It is how a fact inherited from an outer frame (see inheritedWrite) is
+// followed back down: whether the statement that inherits it runs on every
+// path into each of those frames.
+func framesBelow(chain, frame string, at codePos) []chainPos {
+	if len(frame) >= len(chain) {
+		return nil
+	}
+	rest := chain[len(frame):]
+	if frame != "" {
+		rest = strings.TrimPrefix(rest, chainSep)
+	}
+	var steps []chainPos
+	for cur := frame; ; {
+		call, next, more := strings.Cut(rest, chainSep)
+		if cur == "" {
+			cur = call
+		} else {
+			cur += chainSep + call
+		}
+		if !more {
+			return append(steps, chainPos{chain: cur, pos: at})
+		}
+		file, line, col := positionOfInstanceID(next[:strings.Index(next+chainSep, chainSep)])
+		steps = append(steps, chainPos{chain: cur, pos: codePos{file: file, line: line, col: col}})
+		rest = next
+	}
 }
 
 // writesIn reports whether a response on chain, or in a frame entered from it,

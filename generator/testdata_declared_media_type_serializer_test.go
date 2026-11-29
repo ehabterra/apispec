@@ -51,11 +51,9 @@ func TestTestdata_DeclaredMediaTypeSerializer(t *testing.T) {
 		// The shared helper, reached without a declaration: nothing leaks from
 		// the route that declares one.
 		{"/plain-json", "202", "application/json", "Item"},
-		// Change detector: a declaration in the CALLER of the frame that
-		// writes the body is on another chain, and pairing reads declarations
-		// on the body's own chain only — raw bytes behave the same. When that
-		// gap closes this flips to application/problem+json.
-		{"/declared-json", "403", "application/json", "Problem"},
+		// The declaration in the CALLER of the frame that writes the body:
+		// the helper's body inherits it (issue #665).
+		{"/declared-json", "403", "application/problem+json", "Problem"},
 		// chi's render.JSON sets Content-Type itself: the declaration ahead of
 		// it is replaced, not adopted, and stays with the CSV bytes.
 		{"/render-json", "500", "application/json", "Problem"},
@@ -74,15 +72,6 @@ func TestTestdata_DeclaredMediaTypeSerializer(t *testing.T) {
 		schema := op.Responses[tc.status].Content[tc.media].Schema
 		if schema == nil || !strings.HasSuffix(schema.Ref, "_"+tc.ref) {
 			t.Errorf("GET %s %s: schema %+v, want a $ref to %s", tc.path, tc.status, schema, tc.ref)
-		}
-	}
-
-	// The other half of the /declared-json change detector: the caller's
-	// declaration, not adopted by the helper's body, keeps a 200 of its own
-	// that the handler never sends. Both halves flip when the gap closes.
-	if op := opFor(out.Paths["/declared-json"], "GET"); op != nil {
-		if got := contentTypesOf(op, "200"); len(got) != 1 || got[0] != "application/problem+json" {
-			t.Errorf("GET /declared-json 200 content = %v, want the stranded application/problem+json declaration", got)
 		}
 	}
 
@@ -122,7 +111,7 @@ func TestTestdata_DeclaredMediaTypeSerializer(t *testing.T) {
 
 	// The declaration went with its body: it leaves no 200 behind on the
 	// operations that never send one.
-	for _, path := range []string{"/fn-helper", "/method-helper", "/inline", "/late-helper"} {
+	for _, path := range []string{"/fn-helper", "/method-helper", "/inline", "/late-helper", "/declared-json"} {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {
 			continue
