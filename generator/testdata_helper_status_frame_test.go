@@ -65,6 +65,18 @@ func TestTestdata_HelperStatusFrame(t *testing.T) {
 		// A status the handler writes but we cannot read: the body goes out
 		// under it, so it is undetermined, not the implicit 200 (#369).
 		"/unread": {"default": "Item"},
+		// The helper's own status sits on an arm that returns before its
+		// body, so the caller's status is the one the body goes out under.
+		"/guarded-helper": {"202": "Item", "400": ""},
+		// Negative: the frame's own body claimed the status, and the helper's
+		// body after it on the same path is a different response. It keeps the
+		// implicit status it had before, whether the status was traced in from
+		// a caller or written in the frame (#391).
+		"/shared-both":     {"201": "Item", "200": "Err"},
+		"/own-then-helper": {"202": "Item", "200": "Err"},
+		// Negative: the helper's own status may precede its body, so the
+		// caller's is not known to be in effect.
+		"/maybe-helper": {"200": "Item", "202": "", "400": ""},
 		// Negative: the status is written after the helper sent its body.
 		"/status-after": {"200": "Item", "202": ""},
 		// Negative: the status sits in a branch the call does not always

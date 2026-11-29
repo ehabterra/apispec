@@ -176,6 +176,55 @@ func unread(w http.ResponseWriter, r *http.Request) {
 	writeItem(w)
 }
 
+// respondBoth is a shared responder that sends its own body and then a
+// helper's, on one path. Its body claims the status traced in from the caller;
+// the helper's is a second response on that path and does not claim it again.
+func respondBoth(w http.ResponseWriter, status int) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(Item{})
+	writeErr(w)
+}
+
+func sharedBoth(w http.ResponseWriter, r *http.Request) {
+	respondBoth(w, http.StatusCreated)
+}
+
+// ownThenHelper is respondBoth with the status written in the handler itself.
+func ownThenHelper(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(Item{})
+	writeErr(w)
+}
+
+// writeItemGuarded leaves early under its own status; the body below that arm
+// never follows it.
+func writeItemGuarded(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("bad") != "" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
+func guardedHelper(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusAccepted)
+	writeItemGuarded(w, r)
+}
+
+// writeItemMaybe writes its own status on an arm that falls through to the
+// body, so that status may be the one the body goes out under.
+func writeItemMaybe(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("bad") != "" {
+		w.WriteHeader(http.StatusBadRequest)
+	}
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
+func maybeHelper(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusAccepted)
+	writeItemMaybe(w, r)
+}
+
 func main() {
 	s := &Svc{}
 	http.HandleFunc("/branchy", branchy)
@@ -189,6 +238,10 @@ func main() {
 	http.HandleFunc("/shared-created", sharedCreated)
 	http.HandleFunc("/shared-conflict", sharedConflict)
 	http.HandleFunc("/unread", unread)
+	http.HandleFunc("/shared-both", sharedBoth)
+	http.HandleFunc("/own-then-helper", ownThenHelper)
+	http.HandleFunc("/guarded-helper", guardedHelper)
+	http.HandleFunc("/maybe-helper", maybeHelper)
 	http.HandleFunc("/closure", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		writeItem(w)

@@ -172,7 +172,7 @@ func TestInheritedWrite(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			frame, i := inheritedWrite(idx, tc.chain, tc.writes)
+			frame, i, _ := inheritedWrite(idx, tc.chain, tc.writes)
 			if i != tc.wantIdx || (i >= 0 && frame != tc.wantFrame) {
 				t.Errorf("inheritedWrite(%q) = (%q, %d), want (%q, %d)", tc.chain, frame, i, tc.wantFrame, tc.wantIdx)
 			}
