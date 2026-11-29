@@ -250,6 +250,22 @@ func (idx *blockIndex) sameDecl(a, b codePos) bool {
 	return false
 }
 
+// declEntry returns where the declaration holding pos begins, as a position
+// every path through it runs from: alwaysFollows and exitsBetween then answer
+// whether pos runs whenever the function is called. The zero position when no
+// declaration span holds pos.
+func (idx *blockIndex) declEntry(pos codePos) codePos {
+	if idx == nil || !pos.valid() {
+		return codePos{}
+	}
+	for _, d := range idx.decls[pos.file] {
+		if pos.line >= d.start && pos.line <= d.end {
+			return codePos{file: pos.file, line: d.start, col: 1}
+		}
+	}
+	return codePos{}
+}
+
 // exclusive reports whether two positions sit in arms of one conditional and so
 // can never both run.
 //

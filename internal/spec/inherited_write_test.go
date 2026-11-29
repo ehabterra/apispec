@@ -179,3 +179,68 @@ func TestInheritedWrite(t *testing.T) {
 		})
 	}
 }
+
+// TestFramesBelow pins how a fact inherited from an outer frame is followed
+// back down to the statement that inherits it (issue #665): each frame below
+// with the call it goes on through, and the statement itself in the last.
+func TestFramesBelow(t *testing.T) {
+	toHelper := callID("helper", 12, 2)
+	toInner := toHelper + chainSep + callID("inner", 23, 2)
+	body := codePos{file: "h.go", line: 26, col: 2}
+	cases := []struct {
+		name         string
+		chain, frame string
+		want         []chainPos
+	}{
+		{"from the handler, one frame down", toHelper, "", []chainPos{{toHelper, body}}},
+		{"from the handler, two frames down", toInner, "", []chainPos{
+			{toHelper, codePos{file: "h.go", line: 23, col: 2}},
+			{toInner, body},
+		}},
+		{"from a helper frame", toInner, toHelper, []chainPos{{toInner, body}}},
+		{"the statement's own frame", toInner, toInner, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := framesBelow(tc.chain, tc.frame, body)
+			if len(got) != len(tc.want) {
+				t.Fatalf("framesBelow(%q, %q) = %v, want %v", tc.chain, tc.frame, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Errorf("framesBelow(%q, %q)[%d] = %v, want %v", tc.chain, tc.frame, i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+// TestDeclEntry pins the position a declaration is entered at: from it,
+// alwaysFollows answers whether a statement runs whenever its function does.
+func TestDeclEntry(t *testing.T) {
+	idx := blockIndexOf(t, map[string]string{"h.go": inheritedSrc})
+	pos := func(line int) codePos { return codePos{file: "h.go", line: line, col: 2} }
+	cases := []struct {
+		name   string
+		at     codePos
+		want   codePos
+		always bool
+	}{
+		{"a statement on every path", pos(12), codePos{file: "h.go", line: 3, col: 1}, true},
+		{"a statement in a branch", pos(10), codePos{file: "h.go", line: 3, col: 1}, false},
+		{"a function with no branch", pos(23), codePos{file: "h.go", line: 21, col: 1}, true},
+		{"outside every declaration", pos(1), codePos{}, false},
+		{"another file", codePos{file: "g.go", line: 4, col: 2}, codePos{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := idx.declEntry(tc.at)
+			if got != tc.want {
+				t.Fatalf("declEntry(%v) = %v, want %v", tc.at, got, tc.want)
+			}
+			if got.valid() && idx.alwaysFollows(got, tc.at) != tc.always {
+				t.Errorf("alwaysFollows(%v, %v) = %v, want %v", got, tc.at, !tc.always, tc.always)
+			}
+		})
+	}
+}
