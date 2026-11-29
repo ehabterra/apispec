@@ -2718,10 +2718,16 @@ func declaredOverRawBytes(a, b *ResponseInfo) *ResponseInfo {
 // different response — and letting it in is how a 200 ended up documenting an
 // error type on a large real project, because such a body would otherwise be
 // weighed by call depth in the unpaired pass.
+//
+// Both orders are asked: exclusive finds an early-return arm only around its
+// first position, and a claimant need not be the earlier of the two. A helper
+// body inherits after the walk, weighed at its call, so `if bad { writeErr(w);
+// return }` sits ABOVE the frame's own body that claimed first.
 func (e *Extractor) exclusiveWithClaimants(claimed []stmtPos, bodyAt stmtPos) bool {
 	flow := e.controlFlow()
 	for _, prior := range claimed {
-		if !flow.exclusive(framePositions(prior, bodyAt)) {
+		a, b := framePositions(prior, bodyAt)
+		if !flow.exclusive(a, b) && !flow.exclusive(b, a) {
 			return false
 		}
 	}

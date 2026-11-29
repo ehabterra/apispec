@@ -196,6 +196,17 @@ func ownThenHelper(w http.ResponseWriter, r *http.Request) {
 	writeErr(w)
 }
 
+// helperThenOwn sends the helper's body on an arm that returns before the
+// frame's own body, so the two never go out together.
+func helperThenOwn(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusAccepted)
+	if r.URL.Query().Get("bad") != "" {
+		writeErr(w)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
 // writeItemGuarded leaves early under its own status; the body below that arm
 // never follows it.
 func writeItemGuarded(w http.ResponseWriter, r *http.Request) {
@@ -240,6 +251,7 @@ func main() {
 	http.HandleFunc("/unread", unread)
 	http.HandleFunc("/shared-both", sharedBoth)
 	http.HandleFunc("/own-then-helper", ownThenHelper)
+	http.HandleFunc("/helper-then-own", helperThenOwn)
 	http.HandleFunc("/guarded-helper", guardedHelper)
 	http.HandleFunc("/maybe-helper", maybeHelper)
 	http.HandleFunc("/closure", func(w http.ResponseWriter, r *http.Request) {

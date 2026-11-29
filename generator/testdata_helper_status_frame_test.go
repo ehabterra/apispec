@@ -68,6 +68,9 @@ func TestTestdata_HelperStatusFrame(t *testing.T) {
 		// The helper's own status sits on an arm that returns before its
 		// body, so the caller's status is the one the body goes out under.
 		"/guarded-helper": {"202": "Item", "400": ""},
+		// The helper's body is on an early-return arm above the frame's own
+		// body: they never run together, so both are the 202's alternatives.
+		"/helper-then-own": {"202": "Err|Item"},
 		// Negative: the frame's own body claimed the status, and the helper's
 		// body after it on the same path is a different response. It keeps the
 		// implicit status it had before, whether the status was traced in from
