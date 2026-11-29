@@ -2121,6 +2121,62 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			return
 		}
 	}
+	// chain -> its status writes in source order, resolved or not, for the
+	// bodies of the frames it calls into (see inheritedWrite). Built up front:
+	// fragments are visited in source order, and a helper written above its
+	// handler sends its body before the walk reaches the handler's write.
+	statusWrites := map[string][]*fragment{}
+	statusWriteAt := map[string][]codePos{}
+	for i := range frags {
+		g := &frags[i]
+		known := g.resp.StatusCode >= 100 && g.resp.StatusCode < 600
+		isWrite := known && g.resp.BodyType == "" || !known && g.resp.StatusUnresolved
+		if g.resp.HeaderDeclaration || !isWrite {
+			continue
+		}
+		statusWrites[g.chain] = append(statusWrites[g.chain], g)
+		statusWriteAt[g.chain] = append(statusWriteAt[g.chain], posOf(g).at)
+	}
+	// frame chain -> the bodies of that frame that claimed the status it
+	// inherits, under the same rule as claimedAt: a second body of the frame
+	// claims it only when it cannot run alongside the first. A status traced
+	// in from a caller is claimed once across every frame inheriting it, as in
+	// its own frame (inheritedOnce).
+	inheritedClaims := map[string][]stmtPos{}
+	inheritedOnce := map[*ResponseInfo]bool{}
+	// inherit pairs a body whose own frame wrote no status before it with the
+	// status a caller wrote before calling in (issue #622). Unpaired, the body
+	// took the implicit 200 — or, beside a second such body there, lost to it
+	// — while the status it goes out under stayed bodyless.
+	inherit := func(f *fragment) bool {
+		frame, i := inheritedWrite(e.controlFlow(), f.chain, statusWriteAt)
+		if i < 0 {
+			return false
+		}
+		g := statusWrites[frame][i]
+		if g.resp.StatusUnresolved {
+			// A caller states a status we could not read: not the implicit
+			// one either (see statusUnresolved).
+			f.resp.ImplicitStatus = 0
+			return false
+		}
+		bodyAt := posOf(f)
+		inFrame := g.resp.StatusInFrame
+		if inFrame {
+			if claims := inheritedClaims[f.chain]; len(claims) > 0 && !e.exclusiveWithClaimants(claims, bodyAt) {
+				return false
+			}
+			inheritedClaims[f.chain] = append(inheritedClaims[f.chain], bodyAt)
+		} else {
+			if inheritedOnce[g.resp] {
+				return false
+			}
+			inheritedOnce[g.resp] = true
+		}
+		f.resp.StatusCode = g.resp.StatusCode
+		storeBody(f, inFrame)
+		return true
+	}
 	var unpaired []*fragment
 	for i := range frags {
 		f := &frags[i]
@@ -2197,7 +2253,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				f.resp.StatusCode = pendingStatus[f.chain]
 				claimedAt[f.chain] = append(claimedAt[f.chain], bodyAt)
 				storeBody(f, pendingInFrame[f.chain])
-			} else {
+			} else if pending[f.chain] || statusUnresolved[f.chain] || !inherit(f) {
+				// A status the frame wrote itself decides, even one this body
+				// could not claim: an outer write is not in effect past it.
 				unpaired = append(unpaired, f)
 			}
 		}
@@ -2415,6 +2473,55 @@ func framePositions(a, b stmtPos) (codePos, codePos) {
 		return a.inner, b.inner
 	}
 	return a.at, b.at
+}
+
+// inheritedWrite returns the write a frame inherits from the frames that called
+// into it: a status the handler writes before calling the helper that sends the
+// body (issue #622). writes holds each frame's writes in source order, keyed by
+// frame chain as pairing keys them. It answers the frame holding the write in
+// effect and its index there, or -1 when none reaches chain.
+//
+// A write in frame P is in effect for everything the call opening P's child
+// frame runs when it dominates that call — the same rule as for a statement of
+// P itself, with the call standing for its callee's whole body. Walking outward,
+// the nearest frame with a write ahead of its call decides: a write the call
+// cannot have passed (the arm of an early return, the other branch) is skipped,
+// and one it may or may not have passed — `if bad { WriteHeader(400) }` — leaves
+// the status undetermined rather than letting an outer write through (golden
+// rule #7). So does a write the index cannot place in the call's declaration:
+// dominance answers permissively across functions.
+//
+// Derived per fragment at pairing time from the chain itself; nothing is
+// carried through the walk.
+func inheritedWrite(flow *blockIndex, chain string, writes map[string][]codePos) (string, int) {
+	for end := len(chain); end > 0; {
+		frame, call := "", chain[:end]
+		cut := strings.LastIndex(call, chainSep)
+		if cut >= 0 {
+			frame, call = chain[:cut], chain[cut+len(chainSep):end]
+		}
+		file, line, col := positionOfInstanceID(call)
+		callAt := codePos{file: file, line: line, col: col}
+		ws := writes[frame]
+		for i := len(ws) - 1; i >= 0; i-- {
+			w := ws[i]
+			if !flow.sameDecl(w, callAt) {
+				return frame, -1
+			}
+			if callAt.beforeOrAt(w) || flow.exclusive(w, callAt) {
+				continue // written after the call, or on a path that never reaches it
+			}
+			if flow.dominates(w, callAt) {
+				return frame, i
+			}
+			return frame, -1
+		}
+		if cut < 0 {
+			break
+		}
+		end = cut
+	}
+	return "", -1
 }
 
 // chainPos is a point a response write on chain runs through.

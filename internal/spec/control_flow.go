@@ -75,7 +75,14 @@ func (p codePos) beforeOrAt(q codePos) bool {
 // file, and the declaration's line span travels with every block.
 type blockIndex struct {
 	byFile map[string][]indexedBlock
+	// decls holds the line span of every declaration in a file, including
+	// those that record no block: a function with no branch is still a
+	// function, and sameDecl must be able to say so.
+	decls map[string][]declSpan
 }
+
+// declSpan is the line span of one function or method declaration.
+type declSpan struct{ start, end int }
 
 // indexedBlock is a recorded region plus the line span of the declaration it
 // was recorded in. Zero span lines mean the span is unknown (no parsable
@@ -109,15 +116,12 @@ func (b indexedBlock) inDecl(pos codePos) bool {
 // alternatives. (Block.Parent is left as recorded — it indexes the
 // declaration's own slice, and no query here reads it.)
 func newBlockIndex(meta *metadata.Metadata) *blockIndex {
-	idx := &blockIndex{byFile: map[string][]indexedBlock{}}
+	idx := &blockIndex{byFile: map[string][]indexedBlock{}, decls: map[string][]declSpan{}}
 	if meta == nil {
 		return idx
 	}
 	groupBase := map[string]int{}
 	add := func(position, endLine int, blocks []metadata.Block) {
-		if len(blocks) == 0 {
-			return
-		}
 		at, line, _ := parsePosition(meta.StringPool.GetString(position))
 		if at == "" {
 			return
@@ -125,6 +129,12 @@ func newBlockIndex(meta *metadata.Metadata) *blockIndex {
 		if endLine < line {
 			// A span that cannot be trusted is recorded as unknown.
 			line, endLine = 0, 0
+		}
+		if line > 0 {
+			idx.decls[at] = append(idx.decls[at], declSpan{start: line, end: endLine})
+		}
+		if len(blocks) == 0 {
+			return
 		}
 		base, top := groupBase[at], 0
 		bucket := idx.byFile[at]
@@ -218,6 +228,26 @@ func (idx *blockIndex) dominates(earlier, later codePos) bool {
 		}
 	}
 	return true
+}
+
+// sameDecl reports whether two positions lie in one function or method
+// declaration — a function literal counts as part of the declaration it is
+// written in.
+//
+// Dominance alone cannot answer this: it compares positions within a file and
+// answers permissively for a pair no region separates, which two functions
+// written one above the other are. Unlike the queries above, missing facts
+// answer false: it gates a pairing the caller would otherwise not make.
+func (idx *blockIndex) sameDecl(a, b codePos) bool {
+	if idx == nil || !a.valid() || !b.valid() || a.file != b.file {
+		return false
+	}
+	for _, d := range idx.decls[a.file] {
+		if a.line >= d.start && a.line <= d.end {
+			return b.line >= d.start && b.line <= d.end
+		}
+	}
+	return false
 }
 
 // exclusive reports whether two positions sit in arms of one conditional and so
