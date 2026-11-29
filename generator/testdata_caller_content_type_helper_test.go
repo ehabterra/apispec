@@ -57,6 +57,18 @@ func TestTestdata_CallerContentTypeHelper(t *testing.T) {
 			"200": {media: "application/problem+json"},
 			"400": {"application/problem+json", "Problem"},
 		}},
+		// The helper can stream under the status already in effect before
+		// its 201 and bytes: the bytes take the caller's media type, and the
+		// 200 the stream goes out under stays, as when the statements sit in
+		// the handler.
+		{"/stream-helper", map[string]resp{"200": {media: "text/csv"}, "201": {media: "text/csv"}}},
+		{"/inline-stream", map[string]resp{"200": {media: "text/csv"}, "201": {media: "text/csv"}}},
+		// An early exit that sends its own response leaves no 200 behind.
+		{"/fail-helper", map[string]resp{"201": {media: "text/csv"}, "400": {media: "text/plain; charset=utf-8"}}},
+		// The caller sets the Content-Type twice: only the second is sent,
+		// and the first keeps no 200 of its own, as on the handler's frame.
+		{"/overridden", map[string]resp{"201": {media: "application/zip"}}},
+		{"/inline-overridden", map[string]resp{"201": {media: "application/zip"}}},
 		// The helper shared with /problem, reached without a declaration:
 		// nothing leaks from the route that declares one.
 		{"/undeclared", map[string]resp{"202": {"application/json", "Item"}}},

@@ -2088,15 +2088,18 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// bytes. nil when the bytes declare their own media type, when nothing
 	// declares one, or when the declaration already sits in the bytes' slot,
 	// where store pairs them.
-	declarationOf := func(f *fragment) *fragment {
+	//
+	// always reports, as inEffect does, whether the bytes always follow the
+	// declaration.
+	declarationOf := func(f *fragment) (d *fragment, always bool) {
 		if !f.resp.RawBytes || f.resp.MediaTypeDeclared {
-			return nil
+			return nil, false
 		}
-		d, _ := inEffect(f)
+		d, always = inEffect(f)
 		if d != nil && d.resp.StatusCode == f.resp.StatusCode && !d.resp.DeclarationOnly {
-			return nil
+			return nil, false
 		}
-		return d
+		return d, always
 	}
 	// adoptedBy returns the declaration whose media type a serializer's body
 	// goes out under (see ResponseInfo.MediaTypeFromHeader). json.Encoder
@@ -2138,7 +2141,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 			return
 		}
-		d := declarationOf(f)
+		d, always := declarationOf(f)
 		if d == nil {
 			store(f.resp, statusStated)
 			return
@@ -2154,7 +2157,27 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			cp.Schema = rawDocumentSchema(f.resp)
 		}
 		store(&cp, statusStated)
-		moved[d.resp] = true
+		// Under the rule adoption follows: bytes written past an exit that
+		// streams under the declaration's own status — `if ok { io.Copy(w,
+		// src); return }` — still describe them, but leave that default-status
+		// response as real as before.
+		if always {
+			moved[d.resp] = true
+		}
+	}
+	// retireOverridden takes out of their default slots the declarations on
+	// chain ahead of decls[i] that it always overrides: a Content-Type set
+	// twice is sent once, so the first is sent under no status at all. Not one
+	// an exit between them sends first (see alwaysReaches).
+	retireOverridden := func(chain string, decls []*fragment, i int) {
+		d := decls[i]
+		declAt := posOf(d).at
+		for _, o := range decls[:i] {
+			if !o.resp.DeclarationOnly && o.file == d.file &&
+				alwaysReaches(chain, posOf(o).at, declAt) {
+				moved[o.resp] = true
+			}
+		}
 	}
 	// commitDeclarations sends a chain's Content-Type declarations with the
 	// status written after them. WriteHeader commits the headers, so a
@@ -2194,12 +2217,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			if !e.controlFlow().dominates(declAt, statusAt) {
 				continue
 			}
-			for _, o := range decls[:i] {
-				if !o.resp.DeclarationOnly && o.file == d.file &&
-					alwaysReaches(f.chain, posOf(o).at, declAt) {
-					moved[o.resp] = true
-				}
-			}
+			retireOverridden(f.chain, decls, i)
 			if d.resp.DeclarationOnly || d.resp.StatusCode == f.resp.StatusCode || d.file != f.file ||
 				!alwaysReaches(f.chain, declAt, statusAt) {
 				return
@@ -2221,10 +2239,19 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		// declaration carries it there itself (see adoptedBy). Moved here, the
 		// caller's text/csv sat beside render.JSON's application/json on a
 		// status that only ever sends JSON.
+		//
+		// The declarations the inherited one overrides in its own frame retire
+		// as they do on the write's own chain, whatever the write: they are
+		// sent under no status either way.
+		d, always := inheritedDeclaration(f)
+		if d != nil {
+			decls := liveDecls[d.chain]
+			retireOverridden(d.chain, decls, slices.Index(decls, d))
+		}
 		if f.resp.DefersHeaders {
 			return
 		}
-		if d, always := inheritedDeclaration(f); d != nil && always &&
+		if d != nil && always &&
 			!d.resp.DeclarationOnly && d.resp.StatusCode != f.resp.StatusCode {
 			cp := *d.resp
 			cp.StatusCode = f.resp.StatusCode

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -235,6 +236,62 @@ func ownBranch(w http.ResponseWriter, _ *http.Request) {
 	writeMaybeText(w, http.StatusCreated, []byte("%PDF"))
 }
 
+// streamOrRaw streams under the status already in effect on one path and
+// writes a 201 with bytes on the other.
+func streamOrRaw(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("stream") != "" {
+		_, _ = io.Copy(w, r.Body)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte("a,b"))
+}
+
+// failOrRaw exits early with a response of its own before the bytes.
+func failOrRaw(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("fail") != "" {
+		http.Error(w, "bad", http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte("a,b"))
+}
+
+func streamHelper(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	streamOrRaw(w, r)
+}
+
+func inlineStream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	if r.URL.Query().Get("stream") != "" {
+		_, _ = io.Copy(w, r.Body)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte("a,b"))
+}
+
+func failHelper(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	failOrRaw(w, r)
+}
+
+// overridden sets the Content-Type twice before the helper writes: only the
+// second is ever sent.
+func overridden(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Type", "application/zip")
+	writeRaw(w, http.StatusCreated, []byte("PK"))
+}
+
+func inlineOverridden(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Type", "application/zip")
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte("PK"))
+}
+
 // undeclared shares writeJSON with declaredJSON and declares nothing.
 func undeclared(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusAccepted, Item{ID: "1"})
@@ -258,5 +315,10 @@ func main() {
 	r.Get("/own-branch", ownBranch)
 	r.Get("/feed", feed)
 	r.Get("/feed-html", feedHTML)
+	r.Get("/stream-helper", streamHelper)
+	r.Get("/inline-stream", inlineStream)
+	r.Get("/fail-helper", failHelper)
+	r.Get("/overridden", overridden)
+	r.Get("/inline-overridden", inlineOverridden)
 	_ = http.ListenAndServe(":8080", r)
 }
