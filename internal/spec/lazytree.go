@@ -790,11 +790,18 @@ type recvKey struct{ name, pkg, fn string }
 func (t *LazyTree) argProducerKey(arg metadata.CallArgument, edge *metadata.CallGraphEdge, producerByVar map[recvKey]string) (string, bool) {
 	switch arg.GetKind() {
 	case metadata.KindIdent:
-		originVar, originPkg, originFunc := t.traceOrigin(
-			arg.GetName(),
-			getString(t.meta, edge.Caller.Name),
-			getString(t.meta, edge.Caller.Pkg),
-		)
+		callerFn, callerPkg := getString(t.meta, edge.Caller.Name), getString(t.meta, edge.Caller.Pkg)
+		// A local with no assignment link is read from its own assignment,
+		// never through an origin trace into another body (see localProducer).
+		if _, linked := producerByVar[recvKey{name: arg.GetName(), pkg: callerPkg, fn: callerFn}]; !linked {
+			if e, _, local := t.localProducer(arg.GetName(), &edge.Caller); local {
+				if e == nil {
+					return "", false
+				}
+				return strings.TrimPrefix(e.Callee.ID(), "*"), true
+			}
+		}
+		originVar, originPkg, originFunc := t.traceOrigin(arg.GetName(), callerFn, callerPkg)
 		key, ok := producerByVar[recvKey{name: originVar, pkg: originPkg, fn: originFunc}]
 		return key, ok
 	case metadata.KindCall:
