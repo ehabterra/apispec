@@ -27,5 +27,10 @@ func main() {
 	f2 := f.PathPrefix("/{path}").Subrouter()
 	f2.HandleFunc("/y", h).Methods("GET")
 
+	// Chain-style registration: the route's own path resolves after the prefix
+	// has been joined.
+	g := r.PathPrefix(conf.BaseUri("/g")).Subrouter()
+	g.Path("/{path}").HandlerFunc(h).Methods("GET")
+
 	_ = http.ListenAndServe(":8080", r)
 }

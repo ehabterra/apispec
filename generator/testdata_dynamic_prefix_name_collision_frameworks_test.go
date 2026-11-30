@@ -37,6 +37,9 @@ func TestTestdata_DynamicPrefixNameCollision_Frameworks(t *testing.T) {
 			"/e/{path}/{path2}",
 		}},
 		{"mux", spec.DefaultMuxConfig(), []string{
+			// Chain-style Path("/{path}") under an unresolved prefix: the route
+			// keeps {path}, the prefix is the one renamed.
+			"/{path2}/{path}",
 			"/{path2}/item/{path}",
 			"/{path2}/{path}/y",
 			"/e/{path}/{path2}",
