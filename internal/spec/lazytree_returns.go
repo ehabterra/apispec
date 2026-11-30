@@ -738,7 +738,7 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 		k := recvKey{name: originVar, pkg: originPkg, fn: originFunc}
 		key, ok := r.producerByVar[k]
 		if !ok {
-			return returnPlace{}, false
+			return r.packageVarPlace(arg, edge, hops)
 		}
 		if rel := r.producerRel(k); rel != nil {
 			if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
@@ -756,8 +756,27 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 			}
 		}
 		return returnPlace{key: arg.ID()}, true
+	case metadata.KindSelector:
+		return r.packageVarPlace(arg, edge, hops)
 	}
 	return returnPlace{}, false
+}
+
+// packageVarPlace is argPlace for an argument naming a package-level variable
+// assigned in another scope (issue #582), which the scope-keyed lookups above
+// never reach: the place of the one call that gave it its value. A helper that
+// forwards the variable to another (`fwd(API)`, `func fwd(g) { reg(g) }`)
+// reads its parameter here, and without it the registrations the inner helper
+// makes stayed in its body, outside the group.
+func (r *returnResolver) packageVarPlace(arg metadata.CallArgument, edge *metadata.CallGraphEdge, hops int) (returnPlace, bool) {
+	rel := r.t.packageVarArgRel(arg, edge)
+	if rel == nil {
+		return returnPlace{}, false
+	}
+	if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+		return p, ok
+	}
+	return returnPlace{key: producerKeyOf(rel)}, true
 }
 
 // paramPlace resolves the parameter name of the function fn with no invocation

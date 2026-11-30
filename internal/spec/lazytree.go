@@ -135,6 +135,18 @@ type LazyTree struct {
 	// routes instead of one shared node binding neither.
 	bindingFrames map[string][]childSpec
 	paramEdgesAt  map[*metadata.CallArgument][]*metadata.CallGraphEdge
+	// pkgVarProducer: per package-level variable, the one assignment that
+	// gave it its value (see packageVarProducers, issue #582).
+	pkgVarProducer map[metadata.PackageVar]*metadata.AssignmentLink
+	// pkgVarFramed lists, per helper-call argument naming a package-level
+	// variable, the helper's calls its binding framed under the variable's
+	// producer — calls the copy of that argument under its own call does not
+	// list again (see notePackageVarFrame).
+	pkgVarFramed map[*metadata.CallArgument]map[*metadata.CallGraphEdge]bool
+	// pkgVarForwards memoizes, per function and parameter, whether the
+	// function passes the parameter on to a call outside the analysed
+	// packages (see reachesExternalCall).
+	pkgVarForwards map[string]bool
 	// forwardSpecs lists, per binding argument, what a forwarded binding hangs
 	// beneath that argument's frame (issue #636): the frames of the calls that
 	// forward its parameter on — WrapReg(a) → the IdReg(parent) argument inside
@@ -817,8 +829,12 @@ func (t *LazyTree) argProducerKey(arg metadata.CallArgument, edge *metadata.Call
 			return strings.TrimPrefix(e.Callee.ID(), "*"), true
 		}
 		originVar, originPkg, originFunc := t.traceOrigin(name, callerFn, callerPkg)
-		key, ok := producerByVar[recvKey{name: originVar, pkg: originPkg, fn: originFunc}]
-		return key, ok
+		if key, ok := producerByVar[recvKey{name: originVar, pkg: originPkg, fn: originFunc}]; ok {
+			return key, true
+		}
+		return t.packageVarArgKey(arg, edge)
+	case metadata.KindSelector:
+		return t.packageVarArgKey(arg, edge)
 	case metadata.KindCall:
 		// A call with no Fun has no identity of its own — its ID degenerates to
 		// the bare kind, which would collect every such argument under one key
@@ -875,6 +891,7 @@ func (t *LazyTree) buildRelations() {
 	t.boundAt = map[string]map[*metadata.CallGraphEdge]bool{}
 	t.bindingFrames = map[string][]childSpec{}
 	t.paramEdgesAt = map[*metadata.CallArgument][]*metadata.CallGraphEdge{}
+	t.pkgVarFramed = map[*metadata.CallArgument]map[*metadata.CallGraphEdge]bool{}
 	t.forwardSpecs = map[*metadata.CallArgument][]childSpec{}
 	t.inlineSpecs = map[*metadata.CallArgument][]childSpec{}
 	t.argInstanceIDs = map[string]bool{}
@@ -939,10 +956,6 @@ func (t *LazyTree) buildRelations() {
 		memo:          map[returnMemoKey]returnMemo{},
 		visiting:      map[returnMemoKey]bool{},
 	}
-	type receiverClaim struct {
-		rel   *metadata.AssignmentLink
-		edges []*metadata.CallGraphEdge
-	}
 	var claims []receiverClaim
 	for _, rel := range rels {
 		producerKey := strings.TrimPrefix(rel.Edge.Callee.ID(), "*")
@@ -975,6 +988,14 @@ func (t *LazyTree) buildRelations() {
 				continue
 			}
 			res.claimedBy[edge] = rel
+		}
+	}
+	// A package-level variable is one variable whichever function reads it, so
+	// its reads are claimed by its assignment in another scope (issue #582).
+	for _, c := range t.packageVarClaims(rels, res.claimedBy) {
+		claims = append(claims, c)
+		for _, edge := range c.edges {
+			res.claimedBy[edge] = c.rel
 		}
 	}
 
@@ -1039,7 +1060,7 @@ func (t *LazyTree) buildRelations() {
 			t.bindReturned(place, c.edges)
 			continue
 		}
-		producerKey := strings.TrimPrefix(c.rel.Edge.Callee.ID(), "*")
+		producerKey := producerKeyOf(c.rel)
 		t.receiverChildren[producerKey] = append(t.receiverChildren[producerKey], c.edges...)
 	}
 
@@ -1111,6 +1132,7 @@ func (t *LazyTree) buildRelations() {
 			if frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg); ok {
 				t.bindingFrames[place.key] = append(t.bindingFrames[place.key], frame)
 				t.paramEdgesAt[frame.arg] = append(t.paramEdgesAt[frame.arg], c.edges...)
+				t.notePackageVarFrame(frame.arg, c.bind, c.edges)
 			} else {
 				t.bindReturned(place, c.edges)
 			}
@@ -1924,9 +1946,13 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	// Leaving it nil means they allocate nothing; append sizes the rest to what
 	// they actually hold, and 91% of expansions hold two children or fewer.
 	childCount := 0
+	framed := n.packageVarFramedHere()
 	for i, spec := range plan {
 		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
 			continue
+		}
+		if spec.arg == nil && framed[spec.edge] {
+			continue // listed beneath the variable's producer instead
 		}
 		// Per-path, because the plan cannot know it: a value forwarded through
 		// this function's PARAMETER is bound by the call that reached it, and
@@ -2395,6 +2421,15 @@ func (t *LazyTree) contextProvider() *ContextProviderImpl {
 // router arrive through `r.Mount("/cart", r.cartRouter)` (field, functional
 // options) or `r.Mount("/x", subRouter)` (plain variable).
 func (n *LazyNode) argProducerIDs() []string {
+	if ids := n.scopeArgProducerIDs(); ids != nil {
+		return ids
+	}
+	return n.packageVarArgProducerIDs()
+}
+
+// scopeArgProducerIDs is argProducerIDs through the assignment index, keyed by
+// the enclosing function or the selector's container type.
+func (n *LazyNode) scopeArgProducerIDs() []string {
 	arg := n.arg
 	if !n.isArgument || arg == nil || n.edge == nil {
 		return nil
