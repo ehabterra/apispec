@@ -30,7 +30,7 @@ func TestContinuesVerbModifier(t *testing.T) {
 	handle := NewRoutePatternMatcher(RoutePattern{CallRegex: `^Handle$`, PathFromArg: true, HandlerFromArg: true, MethodFromHandler: true, MethodArgIndex: -1}, cfg, cp)
 	e := &Extractor{routeMatchers: []RoutePatternMatcher{methods, path, handle}}
 
-	head := sweepEdge(meta, "main", "app", "Methods", "app", "", "")
+	head := sweepEdge(meta, "main", "app", "Methods", "app", "", "", sweepLit(meta, `"GET"`))
 	mid := sweepEdge(meta, "main", "app", "Path", "app", "", "")
 	mid.ChainParent = head
 	tail := sweepEdge(meta, "main", "app", "HandlerFunc", "app", "", "")
@@ -38,6 +38,12 @@ func TestContinuesVerbModifier(t *testing.T) {
 
 	if !methods.IsVerbModifier(head) {
 		t.Error("Methods should be a verb modifier")
+	}
+	// A verb that does not resolve (a helper parameter) leaves nothing for the
+	// chain to inherit, so the head is not a modifier and the continuation
+	// extracts on its own rather than the chain being dropped.
+	if methods.IsVerbModifier(sweepEdge(meta, "main", "app", "Methods", "app", "", "", sweepIdent(meta, "method"))) {
+		t.Error("Methods with an unresolved verb must not suppress its continuation")
 	}
 	if path.IsVerbModifier(mid) || handle.IsVerbModifier(sweepEdge(meta, "main", "app", "Handle", "app", "", "")) {
 		t.Error("a call carrying a path or handler is not a verb modifier")

@@ -13,6 +13,12 @@ func (c *Config) BaseUri(res string) string { return c.base + res }
 
 func h(w http.ResponseWriter, r *http.Request) {}
 
+// registerVerb takes the verb as a parameter: the head cannot resolve it, so
+// the continuation must still document the route.
+func registerVerb(r *mux.Router, method string) {
+	r.Methods(method).Path("/paramverb").HandlerFunc(h)
+}
+
 func main() {
 	r := mux.NewRouter()
 	conf := &Config{}
@@ -47,6 +53,8 @@ func main() {
 
 	// No Path() at all: no path of its own, so nothing to document.
 	r.Methods("GET").HandlerFunc(h)
+
+	registerVerb(r, "GET")
 
 	_ = http.ListenAndServe(":8080", r)
 }

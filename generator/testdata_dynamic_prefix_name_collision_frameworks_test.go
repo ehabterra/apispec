@@ -46,6 +46,9 @@ func TestTestdata_DynamicPrefixNameCollision_Frameworks(t *testing.T) {
 			// Verb-first chains on a resolved prefix and the root router (#691).
 			"/n/x",
 			"/root",
+			// Verb passed as a helper parameter: the head cannot resolve it, so the
+			// continuation still documents the route rather than dropping the chain.
+			"/paramverb",
 			"/{path2}/item/{path}",
 			"/{path2}/{path}/y",
 			"/e/{path}/{path2}",
@@ -104,6 +107,10 @@ func TestTestdata_MuxVerbFirstChain_NoPhantomPost(t *testing.T) {
 		t.Errorf("/root: want the PATCH only, got %+v", it)
 	}
 
+	if it := out.Paths["/paramverb"]; it.Get == nil && it.Post == nil {
+		t.Errorf("/paramverb: chain with an unresolved verb was dropped: %+v", it)
+	}
+
 	// A chain with no Path() has no path of its own: no operation, as before.
 	posts := 0
 	for _, it := range out.Paths {
@@ -111,7 +118,8 @@ func TestTestdata_MuxVerbFirstChain_NoPhantomPost(t *testing.T) {
 			posts++
 		}
 	}
-	if posts != 1 {
-		t.Errorf("POST operations = %d, want 1 (case m only); have %v", posts, mapPathKeys(out.Paths))
+	// m, plus /paramverb whose verb is unresolved and keeps the POST default.
+	if posts != 2 {
+		t.Errorf("POST operations = %d, want 2 (case m and /paramverb); have %v", posts, mapPathKeys(out.Paths))
 	}
 }
