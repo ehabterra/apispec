@@ -56,5 +56,23 @@ func main() {
 
 	registerVerb(r, "GET")
 
+	// Nested unresolved prefixes are one segment each (#690).
+	c1 := r.PathPrefix(conf.BaseUri("/c")).Subrouter()
+	c2 := c1.PathPrefix(conf.BaseUri("/inner")).Subrouter()
+	c2.HandleFunc("/leaf", h).Methods("GET")
+
+	g1 := r.PathPrefix(conf.BaseUri("/g")).Subrouter()
+	g2 := g1.PathPrefix(conf.BaseUri("/g2")).Subrouter()
+	g3 := g2.PathPrefix(conf.BaseUri("/g3")).Subrouter()
+	g3.HandleFunc("/deep", h).Methods("GET")
+
+	v1 := r.PathPrefix("/v1").Subrouter()
+	v2 := v1.PathPrefix("/v1").Subrouter()
+	v2.HandleFunc("/twice", h).Methods("GET")
+
+	w1 := r.PathPrefix("/api/v1").Subrouter()
+	w2 := w1.PathPrefix("/v1").Subrouter()
+	w2.HandleFunc("/tail", h).Methods("GET")
+
 	_ = http.ListenAndServe(":8080", r)
 }

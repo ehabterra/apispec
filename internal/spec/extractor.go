@@ -364,6 +364,12 @@ type Extractor struct {
 	// returns — the dominant net/http/echo idiom. Built lazily.
 	parentFnIndex map[string][]*metadata.CallGraphEdge
 
+	// mountEdge is the call edge of the innermost mount whose prefix the current
+	// walk has joined. Set and restored by handleMountNode around the subtree it
+	// walks, so it lives on the Go stack like the rest of the walk's context;
+	// read only by that function's re-visit check.
+	mountEdge *metadata.CallGraphEdge
+
 	// scc is the call graph's SCC condensation, built lazily and shared by
 	// every reachability summary (docs/TRACKER_REDESIGN.md step 3).
 	scc *metadata.CallGraphSCC
@@ -1079,6 +1085,7 @@ func (e *Extractor) calleeMiddlewareRef(edge *metadata.CallGraphEdge) Middleware
 // handleMountNode handles a mount node
 func (e *Extractor) handleMountNode(node TrackerNodeInterface, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
 	outerPath, outerTags, outerDynParams, outerMW := mountPath, mountTags, mountDynParams, mountMW
+	outerEdge := e.mountEdge
 	// The enclosing prefix's synthesized names yield to a real param this mount
 	// declares (`/:path` under an unresolved group). Runs first: a re-visit of
 	// the same synthesized mount (chi Route reaches here twice) has no real names,
@@ -1088,12 +1095,18 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, mountInfo MountIn
 			mountPath, mountDynParams, realParamNames(mountInfo.Path, mountInfo.DynamicParams))
 	}
 	if mountInfo.Path != "" {
-		// Decide on the join before renaming: the re-visit guard compares the
-		// path as first composed, and a renamed copy would no longer match it.
-		// Two nested unresolved groups are textually a re-visit, so they stay
-		// collapsed here, as they always were.
-		join := mountPath == "" || !strings.HasSuffix(mountPath, mountInfo.Path)
+		// A mount is reached again, with its own prefix already applied, through
+		// the argument nodes of its own call (chi Route's FuncLit, a Group's
+		// prefix argument, a Mount's sub-router): the tracker hangs them under the
+		// same call edge. That re-visit must not join a second time. It is told
+		// apart by the call itself, never by the rendered path: two nested
+		// unresolved groups both render `{path}`, and `/v1` nested in `/v1` is
+		// served at `/v1/v1` (issue #690).
+		join := mountPath == "" || node.GetEdge() == nil || node.GetEdge() != e.mountEdge
 		if join {
+			saved := e.mountEdge
+			e.mountEdge = node.GetEdge()
+			defer func() { e.mountEdge = saved }()
 			// A synthesized prefix name must not shadow one the enclosing prefix
 			// already carries (issue #687). Only a mount that really joins is
 			// renamed.
@@ -1161,7 +1174,10 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, mountInfo MountIn
 			// argsOnly). A second router argument the body mounts at a fixed
 			// path of its own would otherwise also be documented under the
 			// caller's prefix, a path nothing serves.
+			inner := e.mountEdge
+			e.mountEdge = outerEdge
 			e.traverseForRoutesWithVisited(child, outerPath, outerTags, outerDynParams, outerMW, routes, visited)
+			e.mountEdge = inner
 			continue
 		}
 		var newTags []string

@@ -23,8 +23,7 @@ func main() {
 	b := r.Group(conf.BaseUri("/b"))
 	b.GET("/items/:path", h)
 
-	// (c) two nested unresolved groups: the mount re-visit guard treats the inner
-	// `{path}` as a re-visit, so they collapse to one segment (unchanged from main)
+	// (c) two nested unresolved groups: each is its own segment (issue #690)
 	c1 := r.Group(conf.BaseUri("/c"))
 	c2 := c1.Group(conf.BaseUri("/inner"))
 	c2.GET("/leaf", h)
@@ -41,6 +40,22 @@ func main() {
 	f := r.Group(conf.BaseUri("/f"))
 	f2 := f.Group("/:path")
 	f2.GET("/y", h)
+
+	// (g) three nested unresolved groups
+	g1 := r.Group(conf.BaseUri("/g"))
+	g2 := g1.Group(conf.BaseUri("/g2"))
+	g3 := g2.Group(conf.BaseUri("/g3"))
+	g3.GET("/deep", h)
+
+	// (v) a literal segment repeated by a nested group is served twice
+	v1 := r.Group("/v1")
+	v2 := v1.Group("/v1")
+	v2.GET("/twice", h)
+
+	// (w) an inner group repeating the outer prefix's last segment
+	w1 := r.Group("/api/v1")
+	w2 := w1.Group("/v1")
+	w2.GET("/tail", h)
 
 	_ = r.Run()
 }

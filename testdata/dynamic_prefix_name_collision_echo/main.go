@@ -27,5 +27,22 @@ func main() {
 	f2 := f.Group("/:path")
 	f2.GET("/y", h)
 
+	c1 := e.Group(conf.BaseUri("/c"))
+	c2 := c1.Group(conf.BaseUri("/inner"))
+	c2.GET("/leaf", h)
+
+	g1 := e.Group(conf.BaseUri("/g"))
+	g2 := g1.Group(conf.BaseUri("/g2"))
+	g3 := g2.Group(conf.BaseUri("/g3"))
+	g3.GET("/deep", h)
+
+	v1 := e.Group("/v1")
+	v2 := v1.Group("/v1")
+	v2.GET("/twice", h)
+
+	w1 := e.Group("/api/v1")
+	w2 := w1.Group("/v1")
+	w2.GET("/tail", h)
+
 	_ = e.Start(":8080")
 }
