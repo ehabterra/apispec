@@ -39,5 +39,14 @@ func main() {
 	m := r.PathPrefix(conf.BaseUri("/m")).Subrouter()
 	m.Methods("POST").Path("/zz/{path}").HandlerFunc(h)
 
+	// Verb-first chains (#691) on a resolved prefix and on the root router: the
+	// verb call heads the chain, and nothing is documented but its own route.
+	n := r.PathPrefix("/n").Subrouter()
+	n.Methods("PUT").Path("/x").HandlerFunc(h)
+	r.Methods("PATCH").Path("/root").HandlerFunc(h)
+
+	// No Path() at all: no path of its own, so nothing to document.
+	r.Methods("GET").HandlerFunc(h)
+
 	_ = http.ListenAndServe(":8080", r)
 }

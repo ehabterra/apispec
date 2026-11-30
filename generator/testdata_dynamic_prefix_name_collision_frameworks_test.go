@@ -43,10 +43,9 @@ func TestTestdata_DynamicPrefixNameCollision_Frameworks(t *testing.T) {
 			// Late-resolved Path() (k, m): the verb comes first, so the route's
 			// own {path} resolves after the prefix was joined.
 			"/{path2}/zz/{path}",
-			// Change-detector, not intent: a verb-first chain under an unresolved
-			// prefix also emits a phantom POST at the bare placeholder (it is on
-			// main too). Drop this when that is fixed.
-			"/{path}",
+			// Verb-first chains on a resolved prefix and the root router (#691).
+			"/n/x",
+			"/root",
 			"/{path2}/item/{path}",
 			"/{path2}/{path}/y",
 			"/e/{path}/{path2}",
@@ -70,5 +69,49 @@ func TestTestdata_DynamicPrefixNameCollision_Frameworks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTestdata_MuxVerbFirstChain_NoPhantomPost pins issue #691. In
+// `k.Methods("DELETE").Path("/x").HandlerFunc(h)` the tracker also reaches
+// Path and HandlerFunc as registrations of their own, minus the verb that heads
+// the chain; they took the POST default and documented an operation nobody
+// registered. Each chain must produce exactly the verb it names, at the path it
+// names, on an unresolved prefix, a resolved prefix and the root router alike.
+func TestTestdata_MuxVerbFirstChain_NoPhantomPost(t *testing.T) {
+	out := loadTestdata(t, "dynamic_prefix_name_collision_mux", spec.DefaultMuxConfig())
+
+	if hasPath(out, "/{path}") {
+		t.Errorf("phantom operation at the bare placeholder /{path}; have %v", mapPathKeys(out.Paths))
+	}
+	for _, p := range []string{"/n", "/k", "/{path2}", "/x"} {
+		if hasPath(out, p) {
+			t.Errorf("phantom operation at the bare prefix %s; have %v", p, mapPathKeys(out.Paths))
+		}
+	}
+
+	// Exactly one verb per verb-first route, and POST only where it was written.
+	if it := out.Paths["/{path2}/{path}"]; it.Delete == nil || it.Post != nil {
+		t.Errorf("/{path2}/{path}: want the DELETE only, got %+v", it)
+	}
+	if it := out.Paths["/{path2}/zz/{path}"]; it.Post == nil || it.Delete != nil || it.Get != nil {
+		t.Errorf("/{path2}/zz/{path}: want the POST only, got %+v", it)
+	}
+	if it := out.Paths["/n/x"]; it.Put == nil || it.Post != nil {
+		t.Errorf("/n/x: want the PUT only, got %+v", it)
+	}
+	if it := out.Paths["/root"]; it.Patch == nil || it.Post != nil {
+		t.Errorf("/root: want the PATCH only, got %+v", it)
+	}
+
+	// A chain with no Path() has no path of its own: no operation, as before.
+	posts := 0
+	for _, it := range out.Paths {
+		if it.Post != nil {
+			posts++
+		}
+	}
+	if posts != 1 {
+		t.Errorf("POST operations = %d, want 1 (case m only); have %v", posts, mapPathKeys(out.Paths))
 	}
 }
