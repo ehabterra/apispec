@@ -109,4 +109,14 @@ func TestDisambiguateLateResolvedPath(t *testing.T) {
 			t.Errorf("dyn = %v", r.DynamicParams)
 		}
 	})
+	t.Run("real mount name with no prior synthesized names", func(t *testing.T) {
+		r := &RouteInfo{MountPath: "/{path}", Path: "/{path}", DynamicParams: []string{"path"}}
+		disambiguateLateResolvedPath(r, nil)
+		if r.MountPath != "/{path}" || r.Path != "/{path2}" {
+			t.Errorf("got mount %q path %q", r.MountPath, r.Path)
+		}
+		if !reflect.DeepEqual(r.DynamicParams, []string{"path2"}) {
+			t.Errorf("dyn = %v", r.DynamicParams)
+		}
+	})
 }

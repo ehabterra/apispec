@@ -1446,7 +1446,7 @@ func disambiguateDynamicNames(path string, dyn []string, taken map[string]struct
 // synthesized set. Names the pattern added are the route's own synthesized
 // ones, so they are not "real" and do not displace the prefix's.
 func disambiguateLateResolvedPath(route *RouteInfo, priorDyn []string) {
-	if route.MountPath == "" || len(priorDyn) == 0 {
+	if route.MountPath == "" {
 		return
 	}
 	real := templateParamNames(route.Path, nil)
