@@ -133,6 +133,8 @@ type returnResolver struct {
 	frameIDs map[invocationFrame]invocation
 	// params memoises paramPlace by (function BaseID, parameter name).
 	params map[string]paramMemo
+	// forwardMemo memoises forwardParamOf the same way (see lazytree_forward.go).
+	forwardMemo map[string]*forwardParam
 
 	memo     map[returnMemoKey]returnMemo
 	visiting map[returnMemoKey]bool
@@ -162,6 +164,11 @@ type paramBind struct {
 	edge  *metadata.CallGraphEdge
 	param string // the callee's parameter arg was passed for
 	key   string
+	// tops is set for a forwarded binding (arg is a parameter of edge's
+	// caller): every producer an invocation can pass. framed says the edges
+	// hang beneath invocation frames rather than beneath those producers.
+	tops   []returnPlace
+	framed bool
 }
 
 type paramMemo struct {
@@ -444,6 +451,9 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 					return nil, false
 				}
 			}
+			if b.tops != nil {
+				return r.forwardedPath(b, f, hops)
+			}
 			p, ok := r.argPlace(b.arg, b.edge, hops+1)
 			if !ok {
 				p = returnPlace{key: b.key}
@@ -487,6 +497,27 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 		return nil, true
 	}
 	return []string{f.site}, true
+}
+
+// forwardedPath is parentPath for an edge a forwarded binding moved: beneath
+// the producer the invocation f.up passed. A framed binding hangs the edge
+// beneath that invocation's argument frames, which no ancestry of producers
+// describes; read outside any invocation of the forwarding function, the
+// parameter holds no one producer.
+func (r *returnResolver) forwardedPath(b paramBind, f invocationFrame, hops int) ([]string, bool) {
+	if b.framed || f.up == noInvocation {
+		return nil, false
+	}
+	p, ok := r.paramArgPlace(b.arg, b.edge, f.up, hops+1)
+	if !ok {
+		return nil, false
+	}
+	for _, tree := range b.tops {
+		if extends(p, tree) {
+			return append([]string{p.key}, p.path...), true
+		}
+	}
+	return nil, false
 }
 
 // extends reports whether p is one of the copies tree names: the same node,
@@ -555,6 +586,10 @@ type paramClaim struct {
 	bind  paramBind
 	site  string
 	edges []*metadata.CallGraphEdge
+	// forward is the resolved forwarded parameter for a claim whose argument
+	// is the caller's own parameter (see lazytree_forward.go).
+	forwarded bool
+	forward   *forwardParam
 }
 
 // resolvePending resolves the parameter bindings whose argument had no
@@ -578,6 +613,31 @@ func (r *returnResolver) resolvePending(claims []paramClaim) []paramClaim {
 		var retry []paramClaim
 		for _, c := range claims {
 			before := r.defers
+			if c.forwarded {
+				fp, ok := r.forwardOf(c.bind.arg.GetName(), c.bind.edge, 0)
+				if !ok {
+					retry = append(retry, c)
+					continue
+				}
+				r.pend(c.site, c.edges, -1)
+				if fp == nil || len(fp.tops) == 0 {
+					continue
+				}
+				c.forward = fp
+				resolved = append(resolved, c)
+				// Only a binding every invocation shares moves the helper's
+				// calls out of its body; otherwise the invocations it could not
+				// place keep them there (see LazyTree.boundAt).
+				if fp.full {
+					c.bind.tops = fp.tops
+					c.bind.framed = r.t.framesBinding(c.bind.edge)
+					r.bind(c.site, c.bind, c.edges)
+					for _, e := range c.edges {
+						r.moves[e] += len(fp.tops) - 1
+					}
+				}
+				continue
+			}
 			place, ok := r.argPlace(c.bind.arg, c.bind.edge, 0)
 			if !ok && r.defers != before {
 				retry = append(retry, c)
@@ -625,6 +685,7 @@ func (r *returnResolver) pend(site string, edges []*metadata.CallGraphEdge, delt
 func (r *returnResolver) forget() {
 	clear(r.memo)
 	clear(r.params)
+	clear(r.forwardMemo)
 }
 
 // argPlace resolves the value passed as arg at the call edge, following it
@@ -928,15 +989,21 @@ func (t *LazyTree) bindReturned(place returnPlace, edges []*metadata.CallGraphEd
 		t.receiverChildren[place.key] = append(t.receiverChildren[place.key], edges...)
 		return
 	}
-	keyID := t.internKey(place.key)
-	path := make([]int32, len(place.path))
-	for i, p := range place.path {
-		path[i] = t.internKey(p)
-	}
 	specs := make([]childSpec, 0, len(edges))
 	for _, e := range edges {
 		k := strings.TrimPrefix(e.Callee.ID(), "*")
 		specs = append(specs, childSpec{key: k, keyID: t.internKey(k), edge: e})
+	}
+	t.bindSpecs(place, specs)
+}
+
+// bindSpecs adds specs beneath the copies of place.key whose ancestry is
+// place.path (see returnBinding).
+func (t *LazyTree) bindSpecs(place returnPlace, specs []childSpec) {
+	keyID := t.internKey(place.key)
+	path := make([]int32, len(place.path))
+	for i, p := range place.path {
+		path[i] = t.internKey(p)
 	}
 	for int(keyID) >= len(t.returnBound) {
 		t.returnBound = append(t.returnBound, nil)

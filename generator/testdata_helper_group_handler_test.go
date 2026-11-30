@@ -44,7 +44,7 @@ import (
 //   - a helper building a sub-group from its parameter, called twice on one
 //     group (issue #637), resolves each call's suffix;
 //   - a helper forwarding its group to another helper, fed two different groups
-//     (issue #636), is a change-detector: still wrong, not made worse;
+//     (issue #636), documents each caller's route under that caller's group;
 //   - net/http, where the same helper registers on the root mux and on a
 //     sub-mux mounted under a prefix, and a helper reassigning its handler
 //     parameter to a wrapped copy of itself still names the caller's handler.
@@ -79,10 +79,9 @@ func TestTestdata_HelperGroupHandler(t *testing.T) {
 			},
 			other: []string{
 				"/vr/c/in", "/vr/d/in", // issue #637: one frame per call site
-				// Change-detector for issue #636, NOT the desired answer:
-				// the forwarded parameter binds to the first caller only.
-				// Flips to /ra/one and /rb/two when that is fixed.
-				"/one", "/ra/{p}",
+				// A forwarded parameter binds per caller (issue #636); it
+				// used to bind to the first caller only: /one and /ra/{p}.
+				"/ra/one", "/rb/two",
 			},
 		},
 		{

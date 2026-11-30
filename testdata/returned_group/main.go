@@ -22,7 +22,9 @@
 //	/ladm/lw/v/m2       the same, one helper further
 //	/fpub/lf/v/f1     LocalFwd returns Fwd(g), which returns Version(p), for its
 //	/fadm/lf/v/f2       own local group g: two helpers further
-//	/opub/lf/v/o1     OuterP forwards to LocalFwd: the first caller's group
+//	/opub/lf/v/o1     OuterP forwards its parameter to LocalFwd: each
+//	/oadm/lf/v/o2       caller's own group (issue #636), an inline one too
+//	/oin/lf/v/o3
 //
 // Negative cases:
 //
@@ -50,9 +52,6 @@
 //	                  keys for the one Group node moved under /bp
 //	/aa, /ab          Area(ap, "/a") and Area(aq, "/b"): distinct parents, but
 //	                  the moved Group reads its suffix from neither call
-//	/o2               OuterP's second caller: the Group LocalFwd makes inside
-//	                  OuterP is bound under the first caller's group only
-//	/o3               OuterP of an inline group (not followed yet)
 //	/lc1, /lc2        LocalCallArg passes Fwd an inline Group of its own: one
 //	                  node per invocation, which nothing places for either
 //	/gs, /gsret, /gsv GroupSwap, GroupSwapRet and GroupSwapV assign their

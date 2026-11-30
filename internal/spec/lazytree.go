@@ -133,8 +133,18 @@ type LazyTree struct {
 	// is its call's edge, which is exactly the frame both lookups need, and it
 	// is per call site, so `reg(api, "/a", h1); reg(api, "/b", h2)` stay two
 	// routes instead of one shared node binding neither.
-	bindingFrames  map[string][]childSpec
-	paramEdgesAt   map[*metadata.CallArgument][]*metadata.CallGraphEdge
+	bindingFrames map[string][]childSpec
+	paramEdgesAt  map[*metadata.CallArgument][]*metadata.CallGraphEdge
+	// forwardSpecs lists, per binding argument, what a forwarded binding hangs
+	// beneath that argument's frame (issue #636): the frames of the calls that
+	// forward its parameter on — WrapReg(a) → the IdReg(parent) argument inside
+	// WrapReg — and, on the last of them, the helper's calls (g.GET). Listed
+	// only beneath a copy hung as a frame (LazyNode.forwardedSpecs).
+	forwardSpecs map[*metadata.CallArgument][]childSpec
+	// inlineSpecs is forwardSpecs for a call argument that is itself the
+	// forwarded group (`WrapReg(r.Group("/rc"))`), listed beneath every copy of
+	// that argument node (see forwardAttach.inline).
+	inlineSpecs    map[*metadata.CallArgument][]childSpec
 	relationsBuilt bool
 	budgetWarned   bool
 
@@ -843,6 +853,8 @@ func (t *LazyTree) buildRelations() {
 	t.boundAt = map[string]map[*metadata.CallGraphEdge]bool{}
 	t.bindingFrames = map[string][]childSpec{}
 	t.paramEdgesAt = map[*metadata.CallArgument][]*metadata.CallGraphEdge{}
+	t.forwardSpecs = map[*metadata.CallArgument][]childSpec{}
+	t.inlineSpecs = map[*metadata.CallArgument][]childSpec{}
 	t.argInstanceIDs = map[string]bool{}
 	meta := t.meta
 	var entrypointKeys []string
@@ -974,6 +986,13 @@ func (t *LazyTree) buildRelations() {
 				continue
 			}
 			site := strings.TrimPrefix(edge.Callee.ID(), "*")
+			// The caller's own parameter holds what each of ITS invocations
+			// passed, so it has no producer of its own to bind to: tracing it
+			// answers with the first call site for all of them (issue #636).
+			if res.forwards(arg, edge) {
+				unresolved = append(unresolved, paramClaim{bind: paramBind{arg: arg, edge: edge, param: param}, site: site, edges: paramEdges, forwarded: true})
+				continue
+			}
 			producerKey, ok := t.argProducerKey(arg, edge, producerByVar)
 			if !ok {
 				// Resolved once the bindings that can be are known: a value a
@@ -1053,7 +1072,12 @@ func (t *LazyTree) buildRelations() {
 		}
 	}
 
+	hanger := &forwardHanger{t: t, attaches: map[*forwardParam][]forwardAttach{}, hung: map[hungKey]bool{}}
 	for _, c := range paramClaims {
+		if c.forward != nil {
+			t.hangForwarded(hanger, c)
+			continue
+		}
 		place, ok := res.argPlace(c.bind.arg, c.bind.edge, 0)
 		if !ok {
 			place = returnPlace{key: c.bind.key}
@@ -1061,7 +1085,7 @@ func (t *LazyTree) buildRelations() {
 		// A helper that returns a value may hand back one its calls produced
 		// (issue #633): that placement is read from the producer's direct
 		// children, so a frame in between would hide the producing call.
-		if len(place.path) == 0 && len(t.calleeBody(c.bind.edge).returns) == 0 {
+		if len(place.path) == 0 && t.framesBinding(c.bind.edge) {
 			if frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg); ok {
 				t.bindingFrames[place.key] = append(t.bindingFrames[place.key], frame)
 				t.paramEdgesAt[frame.arg] = append(t.paramEdgesAt[frame.arg], c.edges...)
@@ -1071,14 +1095,20 @@ func (t *LazyTree) buildRelations() {
 		} else {
 			t.bindReturned(place, c.edges)
 		}
-		bound := t.boundAt[c.site]
-		if bound == nil {
-			bound = map[*metadata.CallGraphEdge]bool{}
-			t.boundAt[c.site] = bound
-		}
-		for _, pe := range c.edges {
-			bound[pe] = true
-		}
+		t.markBound(c.site, c.edges)
+	}
+}
+
+// markBound records that the call site moved edges out of its helper's body
+// (see boundAt).
+func (t *LazyTree) markBound(site string, edges []*metadata.CallGraphEdge) {
+	bound := t.boundAt[site]
+	if bound == nil {
+		bound = map[*metadata.CallGraphEdge]bool{}
+		t.boundAt[site] = bound
+	}
+	for _, pe := range edges {
+		bound[pe] = true
 	}
 }
 
@@ -1825,6 +1855,9 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	if extra := n.returnBoundSpecs(); len(extra) > 0 {
 		plan = append(plan[:len(plan):len(plan)], extra...)
 	}
+	if extra := n.forwardedSpecs(); len(extra) > 0 {
+		plan = append(plan[:len(plan):len(plan)], extra...)
+	}
 	// The children slice is GROWN, not sized from the plan. Nearly every child a
 	// plan lists is refused before it is built — by the barren-subtree prune,
 	// the cycle guard, the per-scope instance cap — so sizing by len(plan)
@@ -2124,7 +2157,7 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// A helper's binding argument is itself a frame (see bindingFrames): it
 	// carries its own helper's registrations, and listing every other call
 	// site's frame under it would nest the frames into one another.
-	ownFrame := n.isArgument && len(t.paramEdgesAt[n.arg]) > 0
+	ownFrame := n.isArgument && (len(t.paramEdgesAt[n.arg]) > 0 || len(t.forwardSpecs[n.arg]) > 0)
 	var frames []childSpec
 	for _, producerID := range n.argProducerIDs() {
 		for _, edge := range t.receiverChildren[producerID] {

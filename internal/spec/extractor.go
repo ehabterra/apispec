@@ -5605,10 +5605,27 @@ func alternateBodyTypes(cur, next *ResponseInfo) []string {
 // Only the immediate parent, not the whole ancestry: it separates the chains
 // that matter while keeping the key O(1) to build, and the walk still cannot
 // revisit a (node, caller, mount) triple it has finished.
+//
+// An argument parent is the exception. A forwarded binding hangs a helper's
+// registration beneath a chain of argument frames, one per forwarding call
+// (issue #636), and the frame nearest the registration is shared by every
+// invocation: `WrapReg(a, "/x"); WrapReg(a, "/y")` reach g.GET through the
+// same IdReg(parent) frame under the same group, and differ only in the frame
+// above it. So the key goes on up through argument parents to the first call;
+// each step is one forwarding hop, and a node whose parent is a call pays
+// nothing.
 func visitKey(node TrackerNodeInterface, mountPath string) string {
 	key := node.GetKey() + "@" + mountPath
-	if parent := node.GetParent(); parent != nil {
-		key += "|" + parent.GetKey()
+	parent := node.GetParent()
+	if parent == nil {
+		return key
+	}
+	key += "|" + parent.GetKey()
+	for p := parent; p.GetArgument() != nil; {
+		if p = p.GetParent(); p == nil {
+			break
+		}
+		key += "|" + p.GetKey()
 	}
 	return key
 }

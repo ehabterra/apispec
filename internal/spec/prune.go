@@ -137,6 +137,9 @@ func (t *LazyTree) buildReachIndex() {
 		for _, b := range bound {
 			n += len(b.specs)
 		}
+		if spec.arg != nil {
+			n += len(t.forwardSpecs[spec.arg]) + len(t.inlineSpecs[spec.arg])
+		}
 		out := make([]planKey, 0, n)
 		add := func(child childSpec) {
 			childID := specIdentity(child)
@@ -167,6 +170,16 @@ func (t *LazyTree) buildReachIndex() {
 		// place: the plan is the memoised one and is never appended to.
 		for _, b := range bound {
 			for _, child := range b.specs {
+				add(child)
+			}
+		}
+		// Likewise what a forwarded binding hangs beneath an argument frame
+		// (LazyNode.forwardedSpecs), whichever copy is the frame.
+		if spec.arg != nil {
+			for _, child := range t.forwardSpecs[spec.arg] {
+				add(child)
+			}
+			for _, child := range t.inlineSpecs[spec.arg] {
 				add(child)
 			}
 		}

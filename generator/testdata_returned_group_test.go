@@ -125,15 +125,13 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		// calls; cut short, every caller's route landed under every copy.
 		"/fpub/lf/v/f1",
 		"/fadm/lf/v/f2",
-		// OuterP adds one more forwarding call. The Group LocalFwd makes
-		// inside OuterP is bound once for both callers, under the first one's
-		// group, so the second caller has no copy of its own: /o2 stays
-		// unprefixed rather than under /opub.
+		// OuterP adds one more forwarding call: LocalFwd's Group is made on
+		// OuterP's parameter, which holds each caller's own group, an inline
+		// one included. Traced to the first caller it was bound under /opub
+		// only, so /o2 and /o3 lost their prefix (issue #636).
 		"/opub/lf/v/o1",
-		"/o2",
-		// An inline group passed to OuterP is not followed yet (the inline
-		// argument keeps the call's own key), but is not cross-placed either.
-		"/o3",
+		"/oadm/lf/v/o2",
+		"/oin/lf/v/o3",
 		// LocalCallArg passes Fwd an inline Group made per invocation, which
 		// no binding places for one of them: unprefixed, not under both.
 		"/lc1",
