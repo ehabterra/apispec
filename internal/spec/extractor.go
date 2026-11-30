@@ -1057,9 +1057,28 @@ func (e *Extractor) calleeMiddlewareRef(edge *metadata.CallGraphEdge) Middleware
 // handleMountNode handles a mount node
 func (e *Extractor) handleMountNode(node TrackerNodeInterface, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
 	outerPath, outerTags, outerDynParams, outerMW := mountPath, mountTags, mountDynParams, mountMW
-	// Update mount path if needed
+	// The enclosing prefix's synthesized names yield to a real param this mount
+	// declares (`/:path` under an unresolved group). Runs first: a re-visit of
+	// the same synthesized mount (chi Route reaches here twice) has no real names,
+	// so it is a no-op there.
+	if len(mountDynParams) > 0 && mountInfo.Path != "" {
+		mountPath, mountDynParams = disambiguateDynamicNames(
+			mountPath, mountDynParams, realParamNames(mountInfo.Path, mountInfo.DynamicParams))
+	}
 	if mountInfo.Path != "" {
-		if mountPath == "" || !strings.HasSuffix(mountPath, mountInfo.Path) {
+		// Decide on the join before renaming: the re-visit guard compares the
+		// path as first composed, and a renamed copy would no longer match it.
+		// Two nested unresolved groups are textually a re-visit, so they stay
+		// collapsed here, as they always were.
+		join := mountPath == "" || !strings.HasSuffix(mountPath, mountInfo.Path)
+		if join {
+			// A synthesized prefix name must not shadow one the enclosing prefix
+			// already carries (issue #687). Only a mount that really joins is
+			// renamed.
+			if len(mountInfo.DynamicParams) > 0 {
+				mountInfo.Path, mountInfo.DynamicParams = disambiguateDynamicNames(
+					mountInfo.Path, mountInfo.DynamicParams, templateParamNames(mountPath, mountDynParams))
+			}
 			mountPath = joinPaths(mountPath, mountInfo.Path)
 		}
 	}
@@ -1139,6 +1158,30 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, routeInfo *RouteI
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
 	routeInfo.Node = node
+	// The prefix's synthesized names yield to the route's own params: handlers
+	// read those by name, the placeholder is ours to rename (issue #687).
+	if mountPath != "" && len(mountDynParams) > 0 {
+		mountPath, mountDynParams = disambiguateDynamicNames(
+			mountPath, mountDynParams, realParamNames(routeInfo.MountPath+routeInfo.Path, routeInfo.DynamicParams))
+	}
+	// And the route's own synthesized names (an unresolved route path) yield to
+	// every name the prefix carries, real or synthesized.
+	if mountPath != "" && len(routeInfo.DynamicParams) > 0 {
+		taken := templateParamNames(mountPath, mountDynParams)
+		renames := renameClashing(routeInfo.DynamicParams, taken, routeInfo.MountPath, routeInfo.Path)
+		if len(renames) > 0 {
+			dyn := make([]string, len(routeInfo.DynamicParams))
+			for i, n := range routeInfo.DynamicParams {
+				if r, ok := renames[n]; ok {
+					routeInfo.MountPath = strings.ReplaceAll(routeInfo.MountPath, "{"+n+"}", "{"+r+"}")
+					routeInfo.Path = strings.ReplaceAll(routeInfo.Path, "{"+n+"}", "{"+r+"}")
+					n = r
+				}
+				dyn[i] = n
+			}
+			routeInfo.DynamicParams = dyn
+		}
+	}
 	// Prepend mount path if present
 	if mountPath != "" {
 		routeInfo.MountPath = joinPaths(mountPath, routeInfo.MountPath)
@@ -1298,6 +1341,98 @@ func (e *Extractor) mountRouterSubtree(target TrackerNodeInterface, mountPath st
 		childMW := mergeMW(mountMW, routerByCaller[e.callerKey(child)])
 		e.traverseForRoutesWithVisited(child, mountPath, newTags, mountDynParams, childMW, routes, visited)
 	}
+}
+
+var templateParamRe = regexp.MustCompile(`[:*]([A-Za-z_][A-Za-z0-9_]*)|\{([^}:]+)`)
+
+// templateParamNames collects the parameter names a route template declares in
+// any router's spelling (`:id`, `*rest`, `{id}`, `{id:re}`), plus extra names.
+// A bare `*` is named "wildcard", as convertCatchAll renders it. The `[:*]name`
+// alternative also matches inside a brace regex (`{id:abc}` reserves `abc`) and
+// any `*` reserves `wildcard`; that only over-reserves, costing a harmless rename.
+func templateParamNames(path string, extra []string) map[string]struct{} {
+	names := make(map[string]struct{}, len(extra)+2)
+	for _, m := range templateParamRe.FindAllStringSubmatch(path, -1) {
+		if m[1] != "" {
+			names[m[1]] = struct{}{}
+		} else {
+			names[m[2]] = struct{}{}
+		}
+	}
+	if strings.Contains(path, "*") {
+		names["wildcard"] = struct{}{}
+	}
+	for _, n := range extra {
+		names[n] = struct{}{}
+	}
+	return names
+}
+
+// realParamNames is templateParamNames minus the synthesized placeholders: the
+// names a template declares itself, which handlers read and so never move.
+func realParamNames(path string, synthesized []string) map[string]struct{} {
+	names := templateParamNames(path, nil)
+	for _, n := range synthesized {
+		delete(names, n)
+	}
+	return names
+}
+
+// renameClashing maps each synthesized name in dyn that is already in taken
+// (and occurs as a `{name}` placeholder in one of paths) to its replacement:
+// the first of name2, name3, ... not in taken, in paths, or in dyn, so the
+// result is stable run to run. It adds the replacements to taken, so a caller
+// must not reuse the map expecting it unchanged.
+func renameClashing(dyn []string, taken map[string]struct{}, paths ...string) map[string]string {
+	var renames map[string]string
+	inPaths := func(name string) bool {
+		for _, p := range paths {
+			// Every spelling (`{x}`, `:x`, `*x`), not only the braced form.
+			if _, ok := templateParamNames(p, nil)[name]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	for _, name := range dyn {
+		if _, clash := taken[name]; !clash || !inPaths(name) {
+			continue
+		}
+		cand := name
+		for n := 2; ; n++ {
+			cand = name + strconv.Itoa(n)
+			_, t := taken[cand]
+			if !t && !inPaths(cand) && !slices.Contains(dyn, cand) {
+				break
+			}
+		}
+		if renames == nil {
+			renames = map[string]string{}
+		}
+		renames[name] = cand
+		taken[cand] = struct{}{}
+	}
+	return renames
+}
+
+// disambiguateDynamicNames renames each synthesized placeholder in path whose
+// name is already in taken, in both the template and the name list. Only
+// synthesized names move: a name the route declares is read by handlers and
+// must never change (issue #687). It adds the new names to the caller's taken.
+func disambiguateDynamicNames(path string, dyn []string, taken map[string]struct{}) (string, []string) {
+	renames := renameClashing(dyn, taken, path)
+	if len(renames) == 0 {
+		return path, dyn
+	}
+	out := make([]string, len(dyn))
+	for i, name := range dyn {
+		if r, ok := renames[name]; ok {
+			path = strings.ReplaceAll(path, "{"+name+"}", "{"+r+"}")
+			name = r
+		}
+		out[i] = name
+	}
+	return path, out
 }
 
 // appendUniqueStrings returns base + extras with duplicates removed,
