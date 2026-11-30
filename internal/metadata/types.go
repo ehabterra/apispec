@@ -1338,9 +1338,16 @@ type CallArgument struct {
 	TypeParamMap map[string]string       `yaml:"-"` // type parameter name -> concrete type
 
 	// Type parameter resolution information
-	ResolvedType    int  `yaml:"resolved_type,omitempty"`     // The concrete type after type parameter resolution
-	IsGenericType   bool `yaml:"is_generic_type,omitempty"`   // Whether this argument represents a generic type
-	GenericTypeName int  `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
+	ResolvedType  int  `yaml:"resolved_type,omitempty"`   // The concrete type after type parameter resolution
+	IsGenericType bool `yaml:"is_generic_type,omitempty"` // Whether this argument represents a generic type
+
+	// Spread records, for a call, that its final argument is spread with `...`
+	// — see CallGraphEdge.Spread. It is set on the argument form because a call
+	// nested as an argument (`append(c.h, h...)`) has no edge of its own to
+	// carry it. Placed beside IsGenericType so it fits that field's padding.
+	Spread bool `yaml:"-"`
+
+	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 
 	ReceiverType *CallArgument `yaml:"receiver_type,omitempty"` // The type of the receiver
 
@@ -1833,6 +1840,15 @@ type CallGraphEdge struct {
 	// constructor returns (issue #556). Empty for a tuple or no result. Not
 	// serialized, and not pooled, so the metadata goldens are unaffected.
 	ResultType string `yaml:"-"`
+
+	// Spread records that the call's final argument is spread with `...`:
+	// `r.Get(pattern, h...)` passes the slice h as the variadic elements
+	// themselves, where `r.Get(pattern, h)` passes h as ONE element. The two are
+	// the same argument list to everything else recorded here, and they differ
+	// in which value the callee's last element is — the endpoint handler of a
+	// variadic registrar (issue #612). Not serialized: an in-memory fact for the
+	// spec layer, like Receiver.
+	Spread bool `yaml:"-"`
 
 	// Chain tracking for chained method calls like app.Group().Use()
 	ChainParent *CallGraphEdge `yaml:"-"`                     // Reference to parent call in chain

@@ -973,7 +973,14 @@ func (r *RoutePatternMatcherImpl) ExtractRoute(node TrackerNodeInterface, routeI
 	// Extract handler information
 	if hi, ok := r.handlerArgIndex(edge); ok {
 		found = true
+		raw, _ := r.spreadHandlerArg(edge, hi, node)
 		handlerArg := handlerArgValue(edge.Args[hi])
+		// A spread chain's element was resolved in its own frame by
+		// extractRouteDetails; tracing it by name from this call's caller would
+		// read a scope it is not written in.
+		if raw != edge.Args[hi] {
+			handlerArg = nil
+		}
 		if handlerArg.GetKind() == metadata.KindIdent || handlerArg.GetKind() == metadata.KindFuncLit {
 
 			handlerName := handlerArg.GetName()
@@ -1014,7 +1021,7 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		// Extract method from handler function name. Only a real mapping hit
 		// makes the verb explicit — a DefaultMethod fallback keeps the route
 		// open so a `switch r.Method` handler still splits per dispatch verb.
-		handlerArg := edge.Args[hi]
+		handlerArg, _ := r.spreadHandlerArg(edge, hi, node)
 		handlerName := r.contextProvider.GetArgumentInfo(handlerArg)
 		if handlerName != "" {
 			var matched bool
@@ -1125,7 +1132,8 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 	}
 
 	if hi, ok := r.handlerArgIndex(edge); ok {
-		handlerArg := handlerArgValue(edge.Args[hi])
+		raw, handlerNode := r.spreadHandlerArg(edge, hi, node)
+		handlerArg := handlerArgValue(raw)
 		// A handler that reached the registration through a wrapper parameter is
 		// a PARAMETER here, and rendering a parameter yields its TYPE
 		// ("net/http.HandlerFunc"), which identifies no function. Everything
@@ -1142,7 +1150,7 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		// This is #463's rule ("never render an argument") applied to the other
 		// argument of a registration: rendering a path yields a Go symbol,
 		// rendering a handler yields a type.
-		handlerArg = resolveHandlerArg(r.contextProvider, handlerArg, node)
+		handlerArg = resolveHandlerArg(r.contextProvider, handlerArg, handlerNode)
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.HandlerUnbound = handlerUnbound(handlerArg, r.cfg.Framework.HandlerInterfaceMethods)
@@ -2244,6 +2252,36 @@ func (r *RoutePatternMatcherImpl) handlerArgIndex(edge *metadata.CallGraphEdge) 
 		return 0, false
 	}
 	return r.pattern.HandlerArgIndexFor(len(edge.Args))
+}
+
+// spreadHandlerArg returns the handler argument of a registration and the node
+// it resolves from. On a variadic registrar whose chain is SPREAD into it —
+// `c.r.Get(c.pattern, append(c.h, h...)...)` — the argument at the handler
+// position is the whole chain, and the handler is its last element
+// (lastSpreadElement), which may be written in the caller's frame: the node
+// returned is then that frame, so the parameter and closure hops that follow
+// read the scope the element is written in (issue #612).
+//
+// Anything it cannot read stays as it was: the argument as written, at node.
+func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge, hi int, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+	arg := edge.Args[hi]
+	if !r.pattern.HandlerArgFromEnd || spreadArgOf(edge) != arg || node == nil {
+		return arg, node
+	}
+	frame := enclosingFrame(node, edge.Caller.BaseID(), false)
+	var inv *metadata.CallGraphEdge
+	if frame != nil {
+		inv = frame.GetEdge()
+	}
+	elem, outer := lastSpreadElement(arg, inv)
+	switch {
+	case elem == nil:
+		return arg, node
+	case outer:
+		return elem, frame
+	default:
+		return elem, node
+	}
 }
 
 func handlerArgValue(arg *metadata.CallArgument) *metadata.CallArgument {
