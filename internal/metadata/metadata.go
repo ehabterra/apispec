@@ -1577,6 +1577,8 @@ func processVariables(file *ast.File, info *types.Info, pkgName string, fset *to
 					// The kind travels with the rendering, because the rendering
 					// alone cannot say whether it is a value (Variable.ValueKind).
 					v.ValueKind = metadata.StringPool.Get(init.GetKind())
+				} else if len(vspec.Values) > 0 {
+					v.TupleInit = true
 				}
 
 				f.Variables[name.Name] = v
@@ -1671,7 +1673,9 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 		var rhsExpr ast.Expr
 		returnIndex := 0
 		if i < lhsLen {
-			lhsExpr = assign.Lhs[i]
+			// `(API) = …` writes API as `API = …` does: unwrapped, it records
+			// the same Target, or a second write site would go uncounted.
+			lhsExpr = ast.Unparen(assign.Lhs[i])
 		}
 		switch {
 		case tupleCall:
@@ -1715,6 +1719,7 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 					Value:        val,
 					Lhs:          *ExprToCallArgument(lhsExpr, info, pkgName, fset, metadata),
 					Func:         metadata.StringPool.Get(funcName),
+					Target:       packageVarOf(expr, info, metadata),
 				}
 				// If RHS is a function call, record callee info
 				if callExpr, ok := rhsExpr.(*ast.CallExpr); ok {
@@ -1739,6 +1744,11 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 					Scope:        metadata.StringPool.Get("selector"),
 					Value:        *ExprToCallArgument(rhsExpr, info, pkgName, fset, metadata),
 					Lhs:          *ExprToCallArgument(lhsExpr, info, pkgName, fset, metadata),
+					// `_, server.API = pair()` takes pair's second result.
+					ReturnIndex: returnIndex,
+					// `server.API = …` from another package writes the same
+					// variable a bare `API = …` in its own package does.
+					Target: packageVarOf(expr, info, metadata),
 				})
 			}
 		// Handle index assignments (arr[i] = ...)
@@ -1976,9 +1986,16 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 
 		// Collect arguments
 		args := make([]*CallArgument, len(call.Args))
+		var argVars []*PackageVar
 		for i, arg := range call.Args {
 			args[i] = ExprToCallArgument(arg, info, pkgName, fset, metadata)
 			argMap[args[i].ID()] = args[i]
+			if pv := packageVarOf(arg, info, metadata); pv != nil {
+				if argVars == nil {
+					argVars = make([]*PackageVar, len(call.Args))
+				}
+				argVars[i] = pv
+			}
 		}
 
 		// Build parameter-to-argument mapping
@@ -1991,6 +2008,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 
 		cgEdge := &CallGraphEdge{
 			Args:           args,
+			ArgVars:        argVars,
 			Position:       metadata.positionIndex(call.Pos(), fset),
 			ParamArgMap:    paramArgMap,
 			TypeParamMap:   typeParamMap,
@@ -2105,6 +2123,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		var receiver *CallArgument
 		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
 			receiver = methodReceiver(sel, info, pkgName, fset, metadata)
+			cgEdge.ReceiverVar = packageVarOf(sel.X, info, metadata)
 			if ident, ok := sel.X.(*ast.Ident); ok && ident.Obj != nil {
 				// Simple method call on a variable (e.g., "app.Method()")
 				calleeVarName = ident.Name
@@ -2322,6 +2341,40 @@ func methodReceiver(sel *ast.SelectorExpr, info *types.Info, pkgName string, fse
 		}
 	}
 	return ExprToCallArgument(sel.X, info, pkgName, fset, metadata)
+}
+
+// packageVarOf reports the package-level variable expr names — bare (`API`)
+// or through its package (`server.API`) — and nil for anything else: a local,
+// a parameter, a field, a package name. The type checker's object is what
+// decides it, so a local shadowing a package variable is never taken for it.
+func packageVarOf(expr ast.Expr, info *types.Info, metadata *Metadata) *PackageVar {
+	if info == nil {
+		return nil
+	}
+	var id *ast.Ident
+	switch e := ast.Unparen(expr).(type) {
+	case *ast.Ident:
+		id = e
+	case *ast.SelectorExpr:
+		x, ok := e.X.(*ast.Ident)
+		if !ok {
+			return nil
+		}
+		if _, isPkg := info.ObjectOf(x).(*types.PkgName); !isPkg {
+			return nil
+		}
+		id = e.Sel
+	default:
+		return nil
+	}
+	v, ok := info.ObjectOf(id).(*types.Var)
+	if !ok || v.IsField() || v.Pkg() == nil || v.Parent() != v.Pkg().Scope() {
+		return nil
+	}
+	return &PackageVar{
+		Pkg:  metadata.StringPool.Get(v.Pkg().Path()),
+		Name: metadata.StringPool.Get(v.Name()),
+	}
 }
 
 // astFileFromFn locates the *ast.File declaring fnName in pkgName. recvType

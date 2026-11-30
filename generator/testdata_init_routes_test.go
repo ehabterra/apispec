@@ -91,10 +91,12 @@ func TestTestdata_InitRoutesGin(t *testing.T) {
 		}
 	}
 
-	// Change detector for #582: a group stored in a package-level var by one
-	// function loses its prefix where another registers on it — init or not.
-	// The route is found; only its prefix is missing. Flip to /api/plugins.
-	if opFor(out.Paths["/plugins"], "GET") == nil {
-		t.Errorf("GET /plugins missing (expected unprefixed until #582); have %v", mapPathKeys(out.Paths))
+	// A group stored in a package-level var by server's init keeps its prefix
+	// where routes' init registers on it (issue #582).
+	if opFor(out.Paths["/api/plugins"], "GET") == nil {
+		t.Errorf("GET /api/plugins missing; have %v", mapPathKeys(out.Paths))
+	}
+	if _, ok := out.Paths["/plugins"]; ok {
+		t.Errorf("/plugins documented without server.API's /api prefix")
 	}
 }

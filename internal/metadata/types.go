@@ -1269,6 +1269,13 @@ type Variable struct {
 	Position      int         `yaml:"position,omitempty"`
 	Comments      int         `yaml:"comments,omitempty"`
 	GroupIndex    int         `yaml:"group_index,omitempty"` // which const group this belongs to
+
+	// TupleInit records that the declaration initializes the variable with
+	// one result of a multi-value call (`var _, API = pair()`). Value stays
+	// empty — the call is no one name's value — so without this a consumer
+	// asking whether the declaration gave the variable a value at all reads
+	// "no" for it.
+	TupleInit bool `yaml:"tuple_init,omitempty"`
 }
 
 // Selector represents a selector expression
@@ -1311,6 +1318,23 @@ type Assignment struct {
 	CalleeFunc  string `yaml:"callee_func,omitempty"`
 	CalleePkg   string `yaml:"callee_pkg,omitempty"`
 	ReturnIndex int    `yaml:"return_index,omitempty"`
+
+	// Target is the package-level variable the assignment writes, when it
+	// writes one: `API = engine.Group("/api")` inside a function. Nil for a
+	// local, including a local that shadows a package variable of the same
+	// name — VariableName alone cannot tell the two apart. Not serialized: an
+	// in-memory fact for the spec layer, like CallGraphEdge.Receiver.
+	Target *PackageVar `yaml:"-"`
+}
+
+// PackageVar identifies a variable declared at package scope by its declaring
+// package's path and its name, both pooled. A function that assigns one and a
+// function that reads it share nothing else: they are different scopes, often
+// in different packages, and a read through a selector (`server.API`) has no
+// variable name of its own to match by (issue #582).
+type PackageVar struct {
+	Pkg  int
+	Name int
 }
 
 // CallArgument represents a function call argument or expression
@@ -1832,6 +1856,21 @@ type CallGraphEdge struct {
 	// response's own (issue #543). Not serialized: it is an in-memory fact for
 	// the spec layer, like ChainParent.
 	Receiver *CallArgument `yaml:"-"`
+
+	// ReceiverVar is the package-level variable a method call is made on, read
+	// bare (`API.GET(…)`) or through its package (`server.API.GET(…)`). Nil
+	// when the receiver is anything else. CalleeVarName cannot carry it: it is
+	// empty for the selector form, and for a bare read from another file of the
+	// package, where the parser's per-file object resolution leaves the ident
+	// unresolved. Not serialized, like Receiver.
+	ReceiverVar *PackageVar `yaml:"-"`
+	// ArgVars parallels Args with the package-level variable each argument
+	// names (`r.Mount("/api", API)`), nil where it names none and nil as a
+	// whole for a call passing none. An argument's recorded type is the
+	// variable's DECLARED one — chi.Router, where its assignment recorded
+	// *chi.Mux — so it cannot be matched to that assignment by its key. Not
+	// serialized, like Receiver.
+	ArgVars []*PackageVar `yaml:"-"`
 
 	// ResultType is the static type of the call's result, when it has exactly
 	// one: `echo.NewHTTPError(…)` is `*github.com/labstack/echo/v4.HTTPError`.

@@ -342,7 +342,14 @@ func (r *returnResolver) paramArgPlace(arg metadata.CallArgument, pe *metadata.C
 		r.capped++
 		return returnPlace{}, false
 	}
-	if arg.GetKind() != metadata.KindIdent {
+	switch arg.GetKind() {
+	case metadata.KindIdent:
+	case metadata.KindSelector:
+		// `return identity(server.API)`: a package variable read through its
+		// package is one value for every invocation, as the bare form is. Any
+		// other selector reads a local or parameter of this invocation.
+		return r.packageVarPlace(arg, pe, hops)
+	default:
 		// A call argument inside an invocation names a node of that
 		// invocation, which argPlace places for none in particular.
 		return returnPlace{}, false
@@ -478,11 +485,20 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 		if rel == nil {
 			return nil, false
 		}
-		h, ok := r.holder(rel.Edge, rel.Assignment.ReturnIndex, in, hops+1)
+		// A package variable claimed from another function holds one value
+		// for every invocation, made where its one assignment runs: none of
+		// this chain. Read in the chain, its producer was placed beneath the
+		// invoked function's site, an ancestry no node has, and a helper
+		// returning `root.Group("/x")` lost every route bound to its result.
+		hin := in
+		if r.t.packageVarClaim(rel, e) {
+			hin = noInvocation
+		}
+		h, ok := r.holder(rel.Edge, rel.Assignment.ReturnIndex, hin, hops+1)
 		if !ok {
 			return nil, false
 		}
-		if inside {
+		if inside && hin != noInvocation {
 			tree, ok := r.returned(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1)
 			if !ok {
 				tree = returnPlace{key: strings.TrimPrefix(rel.Edge.Callee.ID(), "*")}
@@ -738,7 +754,7 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 		k := recvKey{name: originVar, pkg: originPkg, fn: originFunc}
 		key, ok := r.producerByVar[k]
 		if !ok {
-			return returnPlace{}, false
+			return r.packageVarPlace(arg, edge, hops)
 		}
 		if rel := r.producerRel(k); rel != nil {
 			if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
@@ -756,8 +772,27 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 			}
 		}
 		return returnPlace{key: arg.ID()}, true
+	case metadata.KindSelector:
+		return r.packageVarPlace(arg, edge, hops)
 	}
 	return returnPlace{}, false
+}
+
+// packageVarPlace is argPlace for an argument naming a package-level variable
+// assigned in another scope (issue #582), which the scope-keyed lookups above
+// never reach: the place of the one call that gave it its value. A helper that
+// forwards the variable to another (`fwd(API)`, `func fwd(g) { reg(g) }`)
+// reads its parameter here, and without it the registrations the inner helper
+// makes stayed in its body, outside the group.
+func (r *returnResolver) packageVarPlace(arg metadata.CallArgument, edge *metadata.CallGraphEdge, hops int) (returnPlace, bool) {
+	rel := r.t.packageVarArgRel(arg, edge)
+	if rel == nil {
+		return returnPlace{}, false
+	}
+	if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+		return p, ok
+	}
+	return returnPlace{key: producerKeyOf(rel)}, true
 }
 
 // paramPlace resolves the parameter name of the function fn with no invocation
