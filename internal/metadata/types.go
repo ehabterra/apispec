@@ -1269,6 +1269,13 @@ type Variable struct {
 	Position      int         `yaml:"position,omitempty"`
 	Comments      int         `yaml:"comments,omitempty"`
 	GroupIndex    int         `yaml:"group_index,omitempty"` // which const group this belongs to
+
+	// TupleInit records that the declaration initializes the variable with
+	// one result of a multi-value call (`var _, API = pair()`). Value stays
+	// empty — the call is no one name's value — so without this a consumer
+	// asking whether the declaration gave the variable a value at all reads
+	// "no" for it.
+	TupleInit bool `yaml:"tuple_init,omitempty"`
 }
 
 // Selector represents a selector expression

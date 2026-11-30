@@ -9,6 +9,7 @@ func RegisterLocal() {
 	Ambig.GET("/ambig", OK)
 	Twice.GET("/twice", OK)
 	Inited.GET("/inited", OK)
+	TupleInited.GET("/tuple-inited", OK)
 }
 
 // Shadow's API is its own local, whatever the package var holds.

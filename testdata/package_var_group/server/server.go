@@ -52,3 +52,13 @@ func SetupParenB() { (Paren) = Engine.Group("/pb") }
 
 // Second is assigned the second result of a call made in another package.
 var Second *gin.RouterGroup
+
+// TupleInited is declared as one result of a multi-value call, then assigned
+// once more: two values, as for Inited.
+var _, TupleInited = pairGroups()
+
+func pairGroups() (*gin.RouterGroup, *gin.RouterGroup) {
+	return Engine.Group("/tf"), Engine.Group("/ts")
+}
+
+func SetupTupleInited() { TupleInited = Engine.Group("/tuple-reassigned") }

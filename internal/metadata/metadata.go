@@ -1577,6 +1577,8 @@ func processVariables(file *ast.File, info *types.Info, pkgName string, fset *to
 					// The kind travels with the rendering, because the rendering
 					// alone cannot say whether it is a value (Variable.ValueKind).
 					v.ValueKind = metadata.StringPool.Get(init.GetKind())
+				} else if len(vspec.Values) > 0 {
+					v.TupleInit = true
 				}
 
 				f.Variables[name.Name] = v

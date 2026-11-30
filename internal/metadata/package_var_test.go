@@ -215,3 +215,50 @@ func TestPackageVarFacts(t *testing.T) {
 		t.Errorf("Pass -> Mount ArgVars = %v, want [%s]", mountArgs, libAPI)
 	}
 }
+
+// TestVariableTupleInit pins Variable.TupleInit: set for a name a multi-value
+// call initializes, never for one with its own initializer or none.
+func TestVariableTupleInit(t *testing.T) {
+	const src = `package lib
+
+func pair() (int, int) { return 1, 2 }
+
+var _, Tuple = pair()
+
+var Single = 3
+
+var Bare int
+
+var Left, Right = 1, 2
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "v.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{},
+		Defs:  map[*ast.Ident]types.Object{},
+		Uses:  map[*ast.Ident]types.Object{},
+	}
+	if _, err := (&types.Config{}).Check("example.com/lib", fset, []*ast.File{f}, info); err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	meta := GenerateMetadata(
+		map[string]map[string]*ast.File{"example.com/lib": {"v.go": f}},
+		map[*ast.File]*types.Info{f: info},
+		map[string]string{"v.go": "example.com/lib"},
+		fset,
+	)
+	vars := meta.Packages["example.com/lib"].Files["v.go"].Variables
+	for name, want := range map[string]bool{"Tuple": true, "Single": false, "Bare": false, "Left": false, "Right": false} {
+		v := vars[name]
+		if v == nil {
+			t.Errorf("%s: no variable recorded", name)
+			continue
+		}
+		if v.TupleInit != want {
+			t.Errorf("%s: TupleInit = %v, want %v", name, v.TupleInit, want)
+		}
+	}
+}

@@ -19,6 +19,7 @@
 //	                   honest, either one would be a guess
 //	/twice, /inited    the same for a var assigned twice in one function, and
 //	                   for one reassigned after its declaration's initializer
+//	/tuple-inited      and for one declared as one result of a multi-value call
 //	/v1/ret/direct     Ret holds the group newRet builds on V1 and returns:
 //	/v1/ret/forwarded  read directly, through the forwarding helper, and as a
 //	/v1/ret/local-ret  local assigned newRet's result
@@ -45,6 +46,7 @@ func main() {
 	server.SetupB()
 	server.SetupTwice()
 	server.SetupInited()
+	server.SetupTupleInited()
 	server.SetupReturned()
 	admin.Setup()
 	server.SetupParenA()
