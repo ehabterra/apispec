@@ -38,3 +38,33 @@ func RegisterWith(h *Handlers) {
 func Helper(g *gin.RouterGroup) { g.GET("/helped", server.OK) }
 
 func Pass() { Helper(server.API) }
+
+// RegisterAt registers what its caller hands it — the path and the handler as
+// well as the group; PassAt hands it server's group read across packages.
+func RegisterAt(g *gin.RouterGroup, path string, h gin.HandlerFunc) { g.GET(path, h) }
+
+func PassAt() { RegisterAt(server.API, "/at", server.OK) }
+
+func identity(g *gin.RouterGroup) *gin.RouterGroup { return g }
+
+// apiGroup returns server's group through a helper that returns its argument.
+func apiGroup() *gin.RouterGroup { return identity(server.API) }
+
+func RegisterIdentity() {
+	g := apiGroup()
+	g.GET("/identity", server.OK)
+}
+
+// groups holds a group in a field: a selector on a local, not a package var.
+type groups struct{ G *gin.RouterGroup }
+
+func fieldGroup(gs groups) *gin.RouterGroup { return identity(gs.G) }
+
+// RegisterField takes neither server.API's prefix nor its framing: the group
+// it registers on is its own.
+func RegisterField() {
+	gs := groups{G: server.Engine.Group("/fld")}
+	RegisterAt(gs.G, "/at-field", server.OK)
+	g := fieldGroup(gs)
+	g.GET("/field", server.OK)
+}

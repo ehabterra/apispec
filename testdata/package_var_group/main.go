@@ -22,6 +22,15 @@
 //	/v1/ret/direct     Ret holds the group newRet builds on V1 and returns:
 //	/v1/ret/forwarded  read directly, through the forwarding helper, and as a
 //	/v1/ret/local-ret  local assigned newRet's result
+//	/api/at            server.API handed, with a path and a handler, to a
+//	/api/at-local      helper registering all three; and read bare
+//	/api/identity      server.API returned through a helper returning its
+//	/api/identity-local argument; and read bare
+//	/at-field, /field  the same two helpers handed a group held in a field:
+//	                   never server.API's prefix
+//	/paren             Paren is written twice, once as `(Paren) = …`
+//	/second/second-route Second holds the second result of a call made in
+//	                   another package
 package main
 
 import (
@@ -38,6 +47,9 @@ func main() {
 	server.SetupInited()
 	server.SetupReturned()
 	admin.Setup()
+	server.SetupParenA()
+	server.SetupParenB()
+	routes.SetupPair()
 
 	server.RegisterLocal()
 	server.Shadow()
@@ -50,6 +62,11 @@ func main() {
 	routes.Pass()
 	server.PassLocal()
 	server.RegisterReturned()
+	routes.PassAt()
+	routes.RegisterIdentity()
+	routes.RegisterField()
+	server.RegisterMore()
+	server.PassAtLocal()
 
 	_ = server.Engine.Run(":8080")
 }

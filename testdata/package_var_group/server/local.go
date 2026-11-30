@@ -31,3 +31,21 @@ func forward(g *gin.RouterGroup) { registerForwarded(g) }
 func registerForwarded(g *gin.RouterGroup) { g.GET("/forwarded", OK) }
 
 func mountOn(g *gin.RouterGroup) { g.GET("/helped-local", OK) }
+
+func registerAt(g *gin.RouterGroup, path string, h gin.HandlerFunc) { g.GET(path, h) }
+
+func identity(g *gin.RouterGroup) *gin.RouterGroup { return g }
+
+func apiGroup() *gin.RouterGroup { return identity(API) }
+
+// PassAtLocal is PassAt and RegisterIdentity read bare inside package server.
+func PassAtLocal() {
+	registerAt(API, "/at-local", OK)
+	g := apiGroup()
+	g.GET("/identity-local", OK)
+}
+
+func RegisterMore() {
+	Paren.GET("/paren", OK)
+	Second.GET("/second-route", OK)
+}

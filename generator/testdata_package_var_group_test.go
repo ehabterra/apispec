@@ -42,9 +42,11 @@ func TestTestdata_PackageVarGroup(t *testing.T) {
 		{fixture: "package_var_group", verb: "GET", cfg: spec.DefaultGinConfig, extra: []string{
 			"/api/inline", "/api/method", "/api/helped", "/api/helped-local", "/api/forwarded", "/loc/forwarded",
 			"/v1/ret/direct", "/v1/ret/forwarded", "/v1/ret/local-ret",
+			"/api/at", "/api/at-local", "/api/identity", "/api/identity-local",
 		}, absent: []string{
 			"/forwarded", "/loc/api/forwarded", "/api/loc/forwarded",
 			"/direct", "/local-ret", "/ret/direct", "/ret/forwarded", "/ret/local-ret",
+			"/at", "/at-local", "/identity", "/identity-local",
 		}},
 		{fixture: "package_var_group_echo", verb: "GET", cfg: spec.DefaultEchoConfig},
 		{fixture: "package_var_group_fiber", verb: "GET", cfg: spec.DefaultFiberConfig},
@@ -125,6 +127,28 @@ func TestTestdata_PackageVarGroupScopes(t *testing.T) {
 	for _, path := range []string{"/t1/twice", "/t2/twice", "/declared/inited", "/reassigned/inited"} {
 		if _, ok := out.Paths[path]; ok {
 			t.Errorf("%s documented: one of two values was guessed", path)
+		}
+	}
+
+	// Paren is written twice, once through `(Paren) = …`: two sites, no
+	// prefix. Second takes the second result of `_, server.Second = pair()`,
+	// made in another package: /second, never pair's first group.
+	for _, path := range []string{"/paren", "/second/second-route"} {
+		if opFor(out.Paths[path], "GET") == nil {
+			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+		}
+	}
+	for _, path := range []string{"/pa/paren", "/pb/paren", "/first/second-route", "/second-route"} {
+		if _, ok := out.Paths[path]; ok {
+			t.Errorf("%s documented: a package var's write site or result index was misread", path)
+		}
+	}
+
+	// A group held in a field of a local is not server.API, through the helper
+	// that registers on its parameter or the one that returns it: never /api.
+	for _, path := range []string{"/api/at-field", "/api/field"} {
+		if _, ok := out.Paths[path]; ok {
+			t.Errorf("%s documented: a field selector was taken for the package var", path)
 		}
 	}
 

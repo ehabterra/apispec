@@ -41,3 +41,14 @@ func SetupTwice() {
 }
 
 func SetupInited() { Inited = Engine.Group("/reassigned") }
+
+// Paren is assigned twice, once through a parenthesized target: two sites, so
+// no prefix, as for Ambig.
+var Paren *gin.RouterGroup
+
+func SetupParenA() { Paren = Engine.Group("/pa") }
+
+func SetupParenB() { (Paren) = Engine.Group("/pb") }
+
+// Second is assigned the second result of a call made in another package.
+var Second *gin.RouterGroup
