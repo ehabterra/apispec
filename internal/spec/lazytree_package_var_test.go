@@ -70,6 +70,30 @@ func forward(g *Group) { registerOn(g) }
 
 var docs func(g *Group)
 
+type Req struct{}
+
+func (r *Req) Path() string { return "" }
+
+func join(s string) string { return s }
+
+func pluginLit(path string) { api.GET("/lit", func() {}) }
+
+func pluginCall(path string) { api.GET(join(path), h) }
+
+func pluginRecv(r *Req) { api.GET(r.Path(), h) }
+
+func pluginConst(path string) { api.GET("/const", h) }
+
+var ret *Group
+
+func newGroup() *Group { return root.Group("/ret") }
+
+func setupRet() { ret = newGroup() }
+
+func registerRet(g *Group) { g.GET("/retfwd", h) }
+
+func forwardRet(g *Group) { registerRet(g) }
+
 func pass() {
 	helper(api)
 	forward(api)
@@ -86,6 +110,12 @@ func main() {
 	register()
 	plugin("/p")
 	pass()
+	pluginLit("/l")
+	pluginCall("/c")
+	pluginRecv(&Req{})
+	pluginConst("/k")
+	setupRet()
+	forwardRet(ret)
 }
 `
 
@@ -101,6 +131,7 @@ func TestLazyTreePackageVarClaims(t *testing.T) {
 
 	// path argument of each GET reached -> the Group prefixes above it.
 	under := map[string]map[string]bool{}
+	byCaller := map[string]map[string]bool{} // the same, by the function making the GET
 	var walk func(n TrackerNodeInterface, groups []string, depth int)
 	walk = func(n TrackerNodeInterface, groups []string, depth int) {
 		if depth > 30 {
@@ -111,15 +142,19 @@ func TestLazyTreePackageVarClaims(t *testing.T) {
 			case "Group":
 				groups = append(groups[:len(groups):len(groups)], metadata.CallArgToString(e.Args[0]))
 			case "GET":
-				p := metadata.CallArgToString(e.Args[0])
-				if under[p] == nil {
-					under[p] = map[string]bool{}
-				}
-				for _, g := range groups {
-					under[p][g] = true
-				}
-				if len(groups) == 0 {
-					under[p][""] = true
+				for p, m := range map[string]map[string]map[string]bool{
+					metadata.CallArgToString(e.Args[0]): under,
+					getString(meta, e.Caller.Name):      byCaller,
+				} {
+					if m[p] == nil {
+						m[p] = map[string]bool{}
+					}
+					for _, g := range groups {
+						m[p][g] = true
+					}
+					if len(groups) == 0 {
+						m[p][""] = true
+					}
 				}
 			}
 		}
@@ -157,6 +192,24 @@ func TestLazyTreePackageVarClaims(t *testing.T) {
 		}
 	}
 
+	// A call reading its invocation keeps it (readsFrame): a func literal,
+	// which may capture a parameter, a call passed a parameter, and a method
+	// called on one. A call reading nothing the invocation binds is claimed.
+	// ret holds the group newGroup returns, built on root: the route forwarded
+	// to it hangs under that Group call, wherever root's claim put it.
+	for fn, want := range map[string]string{
+		"pluginLit":   "",
+		"pluginCall":  "",
+		"pluginRecv":  "",
+		"pluginConst": "/api",
+		"registerRet": "/ret",
+	} {
+		got := byCaller[fn]
+		if !got[want] || len(got) != 1 {
+			t.Errorf("%s's GET hangs under groups %v, want only %q", fn, got, want)
+		}
+	}
+
 	// The producer index holds exactly the vars with one assignment site.
 	names := map[string]bool{}
 	for pv := range tree.pkgVarProducer {
@@ -164,6 +217,70 @@ func TestLazyTreePackageVarClaims(t *testing.T) {
 	}
 	if !names["api"] || names["ambig"] {
 		t.Errorf("package var producers = %v, want api and not ambig", names)
+	}
+}
+
+// TestLazyTreePackageVarEdges covers the lookups' refusals, which the program
+// above never takes: an argument matching no recorded one, a forwarding chain
+// past the hop bound, a site linked to two calls, a var of no analysed package.
+func TestLazyTreePackageVarEdges(t *testing.T) {
+	meta := packageVarMeta(t)
+	tree := NewLazyTree(meta, metadata.TrackerLimits{
+		MaxNodesPerTree: 10000, MaxChildrenPerNode: 100, MaxArgsPerFunction: 100,
+		MaxNestedArgsDepth: 10, MaxRecursionDepth: 100,
+	})
+	edgeTo := func(callee string) *metadata.CallGraphEdge {
+		for i := range meta.CallGraph {
+			if e := &meta.CallGraph[i]; getString(meta, e.Callee.Name) == callee && len(e.ArgVars) > 0 {
+				return e
+			}
+		}
+		t.Fatalf("no call of %s passing a package var", callee)
+		return nil
+	}
+	tree.GetRoots() // builds the relations
+	helper, forward := edgeTo("helper"), edgeTo("forward")
+
+	if tree.packageVarArgRel(*helper.Args[0], helper) == nil {
+		t.Fatal("helper(api): no producer for api")
+	}
+	moved := *helper.Args[0]
+	moved.Position = -1
+	if rel := tree.packageVarArgRel(moved, helper); rel != nil {
+		t.Errorf("an argument at no recorded position resolved to %v", rel.Edge.Callee.ID())
+	}
+
+	if tree.reachesExternalCall(helper, helper.Args[0], maxReturnHops) {
+		t.Error("reachesExternalCall followed a call past the hop bound")
+	}
+	for range 2 { // the second answer is the memo's
+		if tree.reachesExternalCall(forward, forward.Args[0], 0) {
+			t.Error("forward(api) reaches no call outside the module, only registerOn's receiver")
+		}
+	}
+
+	var apiVar metadata.PackageVar
+	var apiRel *metadata.AssignmentLink
+	for pv, rel := range tree.pkgVarProducer {
+		if getString(meta, pv.Name) == "api" {
+			apiVar, apiRel = pv, rel
+		}
+	}
+	if apiRel == nil {
+		t.Fatal("api has no producer")
+	}
+	other := *apiRel
+	other.Edge = forward
+	read := map[metadata.PackageVar]bool{apiVar: true}
+	if got := tree.packageVarProducers([]*metadata.AssignmentLink{apiRel, &other}, read); got[apiVar] != nil {
+		t.Error("one site linked to two calls kept a producer")
+	}
+	if got := tree.packageVarProducers([]*metadata.AssignmentLink{apiRel}, read); got[apiVar] != apiRel {
+		t.Error("api's one link lost its producer")
+	}
+
+	if tree.packageVarInitialized(metadata.PackageVar{Pkg: apiVar.Name, Name: apiVar.Name}) {
+		t.Error("a var of no analysed package reported initialized")
 	}
 }
 
