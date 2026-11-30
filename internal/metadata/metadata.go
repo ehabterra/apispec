@@ -1995,6 +1995,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			ParamArgMap:    paramArgMap,
 			TypeParamMap:   typeParamMap,
 			ParentFunction: parentFunction,
+			Spread:         call.Ellipsis.IsValid(),
 			meta:           metadata,
 		}
 

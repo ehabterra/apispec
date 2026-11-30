@@ -274,6 +274,7 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 	extractParamsAndTypeParams(e, info, args, paramArgMap, typeParamMap)
 
 	arg.SetKind(KindCall)
+	arg.Spread = e.Ellipsis.IsValid()
 	arg.ParamArgMap = paramArgMap
 	arg.TypeParamMap = typeParamMap
 

@@ -299,6 +299,10 @@ type LazyTree struct {
 	// expansion (see internBoundArg).
 	boundArgs map[boundArgKey]*metadata.CallArgument
 
+	// spreadElems memoizes the children a spread chain is replaced by, per
+	// (invocation, call) — see spreadSpecsFor.
+	spreadElems map[spreadKey][]childSpec
+
 	// plans memoizes each node content-identity's expansion plan — the
 	// "(edgeID, relevant bindings)" memoization from the redesign doc §7:
 	// bindings are embedded in instance keys, so binding-distinct instances
@@ -1665,6 +1669,17 @@ func (t *LazyTree) substituteBound(spec childSpec, inv *metadata.CallGraphEdge, 
 	if boundArg == nil || spec.arg == nil || boundArg.GetName() == spec.arg.GetName() {
 		return spec, false
 	}
+	return t.substituteWith(spec, boundArg)
+}
+
+// substituteWith is substituteBound's rule for a value already in hand: spec
+// carries boundArg instead, when that gains a body to expand. The spread
+// elements of a forwarded chain (spreadSpecsFor) take it too, so they are held
+// to the same function-valued, has-calls test as a single bound parameter.
+func (t *LazyTree) substituteWith(spec childSpec, boundArg *metadata.CallArgument) (childSpec, bool) {
+	if boundArg == nil || spec.arg == nil {
+		return spec, false
+	}
 	// Only a FUNCTION-valued argument. This is what the substitution is for — a
 	// handler forwarded through a wrapper — and on gitea it is the difference
 	// between 446,034 substitutions and 49,544: 60% of the rest are plain
@@ -1788,20 +1803,29 @@ type boundArgKey struct {
 // time: the index is over content identities, not paths, and any of these
 // bindings can be the one a given path carries.
 func (t *LazyTree) boundSpecVariants(spec childSpec) []childSpec {
-	if spec.arg == nil || spec.arg.GetKind() != metadata.KindIdent || spec.argEdge == nil {
+	if spec.arg == nil || spec.argEdge == nil {
 		return nil
+	}
+	// A spread chain is replaced by its elements where they are known, and
+	// keeps the parameter substitution below where they are not — so both are
+	// identities the expansion can build.
+	var out []childSpec
+	if spec.arg == spreadArgOf(spec.argEdge) {
+		out = t.spreadSpecVariants(spec)
+	}
+	if spec.arg.GetKind() != metadata.KindIdent {
+		return out
 	}
 	name := spec.arg.GetName()
 	if name == "" {
-		return nil
+		return out
 	}
 	// The argument is written in the body of the function that makes this call,
 	// so its bindings are on the edges INTO that function.
 	enclosing := spec.argEdge.Caller.BaseID()
 	if enclosing == "" {
-		return nil
+		return out
 	}
-	var out []childSpec
 	// Deduplicated on the FULL identity, not the key: two call sites binding
 	// values that render the same ID still intern to different pointers, and
 	// specIdentity compares the argument by pointer — so keying on the key
@@ -1876,6 +1900,13 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	if extra := n.forwardedSpecs(); len(extra) > 0 {
 		plan = append(plan[:len(plan):len(plan)], extra...)
 	}
+	// A chain spread into this call stands for its elements, bound by the call
+	// that reached this frame — so the slice is replaced by them (issue #612).
+	var spread *metadata.CallArgument
+	if extra := n.spreadSpecs(); len(extra) > 0 {
+		spread = spreadArgOf(n.edge)
+		plan = append(plan[:len(plan):len(plan)], extra...)
+	}
 	// The children slice is GROWN, not sized from the plan. Nearly every child a
 	// plan lists is refused before it is built — by the barren-subtree prune,
 	// the cycle guard, the per-scope instance cap — so sizing by len(plan)
@@ -1888,6 +1919,9 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	// they actually hold, and 91% of expansions hold two children or fewer.
 	childCount := 0
 	for _, spec := range plan {
+		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
+			continue
+		}
 		// Per-path, because the plan cannot know it: a value forwarded through
 		// this function's PARAMETER is bound by the call that reached it, and
 		// that binding lives on this node's parent frame. Substituted here, so
