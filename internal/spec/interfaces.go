@@ -36,6 +36,10 @@ type RoutePatternMatcher interface {
 
 	// ExtractRoute extracts route information from a matched node
 	ExtractRoute(node TrackerNodeInterface, routeInfo *RouteInfo) bool
+
+	// IsVerbModifier reports whether the edge is a call that only sets the verb
+	// of the registration it is chained on (mux `.Methods("GET")`).
+	IsVerbModifier(edge *metadata.CallGraphEdge) bool
 }
 
 // MountPatternMatcher matches mount patterns

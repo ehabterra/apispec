@@ -861,8 +861,34 @@ func (r *RoutePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	if node == nil || node.GetEdge() == nil {
 		return false
 	}
+	return r.MatchEdge(node.GetEdge())
+}
 
-	edge := node.GetEdge()
+// IsVerbModifier reports whether the pattern matches edge and only qualifies
+// a registration with its verb — no path, no handler of its own, like mux's
+// `.Methods("GET")`. A call chained after one inherits that verb, so it cannot
+// stand as a registration without it (issue #691).
+func (r *RoutePatternMatcherImpl) IsVerbModifier(edge *metadata.CallGraphEdge) bool {
+	p := r.pattern
+	carriesVerb := p.MethodFromCall || p.MethodFromHandler || p.MethodFromArg || p.MethodFromPath
+	if !carriesVerb || p.PathFromArg || p.HandlerFromArg || !r.MatchEdge(edge) {
+		return false
+	}
+	// A verb that does not resolve (`Methods(method)` with a helper parameter)
+	// leaves the head without a route of its own to continue, so its chain must
+	// keep extracting from the continuation rather than vanish.
+	if !p.MethodFromCall && !p.MethodFromPath {
+		if p.MethodArgIndex < 0 || p.MethodArgIndex >= len(edge.Args) ||
+			len(r.verbsFromArg(edge.Args[p.MethodArgIndex])) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// MatchEdge is MatchNode on the call edge alone: a route match reads only edge
+// facts, which is what lets a chain ancestor be tested without a tree node.
+func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
 
 	// Where the call is MADE can be as decisive as what is called: an identical
 	// registration in another package may not belong in this spec (issue #238).

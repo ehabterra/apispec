@@ -650,7 +650,7 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, moun
 	// Check for mount patterns first
 	if mountInfo, isMount := e.executeMountPattern(node); isMount {
 		e.handleMountNode(node, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
-	} else if isRoute := e.executeRoutePattern(node, routeInfo); isRoute {
+	} else if isRoute := !e.continuesVerbModifier(node) && e.executeRoutePattern(node, routeInfo); isRoute {
 		// Check for route patterns
 		e.handleRouteNode(node, routeInfo, mountPath, mountTags, mountDynParams, mountMW, routes)
 	} else {
@@ -686,6 +686,28 @@ func (e *Extractor) executeMountPattern(node TrackerNodeInterface) (MountInfo, b
 	}
 
 	return bestMatch, found
+}
+
+// continuesVerbModifier reports whether the node's call is chained after a call
+// that only supplies the registration's verb — `r.Methods("GET").Path("/x")
+// .HandlerFunc(h)`. The tracker also reaches `Path` and `HandlerFunc` as
+// registrations in their own right, with the head of the chain cut off; read
+// that way they carry a path but no verb, take the POST default, and document
+// an operation that does not exist (issue #691). The head's own walk already
+// reaches them as chain children, with the verb, so the continuation must not
+// start a second route. Decided on the chain link, never on the rendered path.
+func (e *Extractor) continuesVerbModifier(node TrackerNodeInterface) bool {
+	if node == nil || node.GetEdge() == nil {
+		return false
+	}
+	for parent := node.GetEdge().ChainParent; parent != nil; parent = parent.ChainParent {
+		for _, m := range e.routeMatchers {
+			if m.IsVerbModifier(parent) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // executeRoutePattern executes route pattern matching
