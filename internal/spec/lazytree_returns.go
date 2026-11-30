@@ -701,20 +701,37 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 		// A local of the calling function first, read from its own assignment:
 		// the origin trace below steps INTO a helper's return and, for a
 		// returned call (`return r.Group("/x")`), comes out at the helper's
-		// receiver — the router the group was made from, not the group.
-		rels := r.localRels[arg.GetName()+"\x00"+edge.Caller.BaseID()]
-		if len(rels) > 0 && sameProducer(rels) {
-			if p, ok, wait := r.follow(rels[0].Edge, rels[0].Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+		// receiver — the router the group was made from, not the group. An
+		// alias (`alias := g`) is resolved as the local it copies.
+		name := arg.GetName()
+	local:
+		for aliases := 0; ; aliases++ {
+			rels := r.localRels[name+"\x00"+edge.Caller.BaseID()]
+			if len(rels) > 0 && sameProducer(rels) {
+				if p, ok, wait := r.follow(rels[0].Edge, rels[0].Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+					return p, ok
+				}
+			}
+			if len(rels) > 0 {
+				break
+			}
+			if p, ok, isParam := r.paramPlace(name, &edge.Caller, hops+1); isParam {
 				return p, ok
 			}
-		}
-		if len(rels) == 0 {
-			if p, ok, isParam := r.paramPlace(arg.GetName(), &edge.Caller, hops+1); isParam {
-				return p, ok
+			e, idx, alias, local := r.t.localProducer(name, &edge.Caller)
+			switch {
+			case !local:
+				break local
+			case alias != "" && aliases < maxReturnHops:
+				name = alias
+			case e == nil:
+				return returnPlace{}, false
+			default:
+				return r.holder(e, idx, noInvocation, hops+1)
 			}
 		}
 		originVar, originPkg, originFunc := r.t.traceOrigin(
-			arg.GetName(),
+			name,
 			getString(r.t.meta, edge.Caller.Name),
 			getString(r.t.meta, edge.Caller.Pkg),
 		)
@@ -901,6 +918,7 @@ func sameReturnedValue(a, b *metadata.CallArgument) bool {
 type calleeBody struct {
 	returns [][]metadata.CallArgument
 	assigns map[string][]metadata.Assignment
+	params  []*metadata.CallArgument
 }
 
 // calleeBody returns the recorded body facts of pe's callee, a method or a
@@ -908,26 +926,32 @@ type calleeBody struct {
 // framework calls (`r.Group`) as producers rather than descending into their
 // internals.
 func (t *LazyTree) calleeBody(pe *metadata.CallGraphEdge) calleeBody {
+	return t.bodyOf(&pe.Callee)
+}
+
+// bodyOf returns the recorded body facts of the function or method c names.
+// A function literal has no record of its own, so it has none.
+func (t *LazyTree) bodyOf(c *metadata.Call) calleeBody {
 	meta := t.meta
-	name := getString(meta, pe.Callee.Name)
-	pkg := getString(meta, pe.Callee.Pkg)
+	name := getString(meta, c.Name)
+	pkg := getString(meta, c.Pkg)
 	if name == "" {
 		return calleeBody{}
 	}
-	if recv := getString(meta, pe.Callee.RecvType); recv != "" {
+	if recv := getString(meta, c.RecvType); recv != "" {
 		typ := typeByName(pkg, bareTypeName(recv), meta)
 		if typ == nil {
 			return calleeBody{}
 		}
 		for i := range typ.Methods {
 			if m := &typ.Methods[i]; getString(meta, m.Name) == name {
-				return calleeBody{returns: m.Returns, assigns: m.AssignmentMap}
+				return calleeBody{returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args}
 			}
 		}
 		return calleeBody{}
 	}
 	if fn := meta.FunctionInPackage(pkg, name); fn != nil {
-		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap}
+		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args}
 	}
 	return calleeBody{}
 }
@@ -942,12 +966,17 @@ func (t *LazyTree) calleeBody(pe *metadata.CallGraphEdge) calleeBody {
 // promoted from the embedded RouterGroup, so `return r.Group("/x")` renders as
 // RouterGroup.Group and its edge as Engine.Group.
 func (t *LazyTree) calleeBodyEdge(pe *metadata.CallGraphEdge, rv metadata.CallArgument) *metadata.CallGraphEdge {
+	return t.bodyEdge(&pe.Callee, rv)
+}
+
+// bodyEdge is calleeBodyEdge for the body of the function c names.
+func (t *LazyTree) bodyEdge(c *metadata.Call, rv metadata.CallArgument) *metadata.CallGraphEdge {
 	name, pos := calleeNameOf(rv.Fun), rv.GetPosition()
 	if name == "" || pos == "" {
 		return nil
 	}
 	var found *metadata.CallGraphEdge
-	bucket := t.meta.Callers[pe.Callee.BaseID()]
+	bucket := t.meta.Callers[c.BaseID()]
 	for _, e := range bucket {
 		if getString(t.meta, e.Position) != pos || getString(t.meta, e.Callee.Name) != name {
 			continue
@@ -979,6 +1008,47 @@ func (t *LazyTree) calleeBodyEdge(pe *metadata.CallGraphEdge, rv metadata.CallAr
 		}
 	}
 	return found
+}
+
+// localProducer reads the caller's own body for the call whose result its
+// local name holds. local reports that the body assigns name and it is not a
+// parameter; e is nil when the local holds no one call's result (a literal, an
+// alias, a reassigned variable). alias names the local an alias copies
+// (`alias := g`): its producer is that local's, so callers resolve alias in
+// turn rather than conclude there is none.
+//
+// This is the fact an assignment link records for a local, read where no link
+// was recorded: links come from the call edges INTO a function, so a function
+// nothing calls — a handler registered as a value — has none for its locals.
+// The origin trace that stood in for it steps into the producing helper's body
+// (`v := requestValues(r)` traced to the ParseQuery call inside it), and that
+// node is one key shared by every invocation of the helper: whatever a binding
+// hung there was walked by every route calling requestValues, not only by the
+// one whose helper call made the binding (issue #649). Read here, the value is
+// the caller's own call, followed into its return per invocation.
+func (t *LazyTree) localProducer(name string, caller *metadata.Call) (e *metadata.CallGraphEdge, idx int, alias string, local bool) {
+	body := t.bodyOf(caller)
+	assigns := body.assigns[name]
+	if len(assigns) == 0 {
+		return nil, 0, "", false
+	}
+	for _, p := range body.params {
+		if p != nil && p.GetName() == name {
+			return nil, 0, "", false
+		}
+	}
+	if len(assigns) > 1 {
+		return nil, 0, "", true
+	}
+	switch v := assigns[0].Value; v.GetKind() {
+	case metadata.KindCall:
+		return t.bodyEdge(caller, v), assigns[0].ReturnIndex, "", true
+	case metadata.KindIdent:
+		if base := v.GetName(); base != name {
+			return nil, 0, base, true
+		}
+	}
+	return nil, 0, "", true
 }
 
 // bindReturned hangs edges under the node at place: a plain receiverChildren
