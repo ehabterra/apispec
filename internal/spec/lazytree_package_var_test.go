@@ -15,10 +15,12 @@
 package spec
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -305,3 +307,112 @@ func packageVarMeta(t *testing.T) *metadata.Metadata {
 	meta.BuildCallGraphMaps()
 	return meta
 }
+
+// forwardingSrc forwards a package var through helpers to ext.Mount, a call
+// outside the analysed packages: a cycle that mounts once it re-enters (a, b),
+// a cycle that never mounts (c, d), and a chain k1..k17 whose mount sits one
+// hop past the bound from k1 and just within it from k2.
+func forwardingSrc() string {
+	var b strings.Builder
+	b.WriteString(`package main
+
+import "example.com/ext"
+
+var api *ext.Group
+
+func setup() { api = ext.New().Group("/api") }
+
+func a(g *ext.Group) { b(g); ext.Mount(g) }
+
+func b(g *ext.Group) { a(g) }
+
+func c(g *ext.Group) { d(g) }
+
+func d(g *ext.Group) { c(g) }
+
+func k17(g *ext.Group) { ext.Mount(g) }
+`)
+	for i := 1; i < 17; i++ {
+		fmt.Fprintf(&b, "\nfunc k%d(g *ext.Group) { k%d(g) }\n", i, i+1)
+	}
+	b.WriteString("\nfunc main() { setup(); a(api); b(api); c(api); k1(api); k2(api) }\n")
+	return b.String()
+}
+
+const forwardingExt = `package ext
+
+type Group struct{}
+
+type Engine struct{}
+
+func New() *Engine { return &Engine{} }
+
+func (e *Engine) Group(p string) *Group { return &Group{} }
+
+func Mount(g *Group) {}
+`
+
+// TestReachesExternalCallOrderIndependent checks that a lookup answers the
+// same whichever lookups ran before it: an answer cut short by the hop bound
+// deep in one walk, or one read while its helper was still being walked in a
+// cycle, must not stand for a fresh lookup of that helper.
+func TestReachesExternalCallOrderIndependent(t *testing.T) {
+	fset := token.NewFileSet()
+	newInfo := func() *types.Info {
+		return &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+		}
+	}
+	extFile, err := parser.ParseFile(fset, "ext.go", forwardingExt, 0)
+	if err != nil {
+		t.Fatalf("parse ext: %v", err)
+	}
+	extPkg, err := (&types.Config{}).Check("example.com/ext", fset, []*ast.File{extFile}, newInfo())
+	if err != nil {
+		t.Fatalf("typecheck ext: %v", err)
+	}
+	file, err := parser.ParseFile(fset, "main.go", forwardingSrc(), 0)
+	if err != nil {
+		t.Fatalf("parse main: %v", err)
+	}
+	info := newInfo()
+	conf := types.Config{Importer: pkgImporter{extPkg}}
+	if _, err := conf.Check("main", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("typecheck main: %v", err)
+	}
+	// Only main is analysed: ext.Mount is the call outside.
+	meta := metadata.GenerateMetadata(map[string]map[string]*ast.File{"main": {"main.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"main": ""}, fset)
+	meta.BuildCallGraphMaps()
+
+	want := map[string]bool{"a": true, "b": true, "c": false, "k1": false, "k2": true}
+	for _, order := range [][]string{{"a", "b", "c", "k1", "k2"}, {"k2", "k1", "c", "b", "a"}} {
+		tree := NewLazyTree(meta, metadata.TrackerLimits{
+			MaxNodesPerTree: 10000, MaxChildrenPerNode: 100, MaxArgsPerFunction: 100,
+			MaxNestedArgsDepth: 10, MaxRecursionDepth: 100,
+		})
+		for _, callee := range order {
+			var edge *metadata.CallGraphEdge
+			for i := range meta.CallGraph {
+				e := &meta.CallGraph[i]
+				if getString(meta, e.Caller.Name) == "main" && getString(meta, e.Callee.Name) == callee {
+					edge = e
+				}
+			}
+			if edge == nil || len(edge.Args) != 1 {
+				t.Fatalf("no call main -> %s(api)", callee)
+			}
+			if got := tree.reachesExternalCall(edge, edge.Args[0], 0); got != want[callee] {
+				t.Errorf("order %v: %s(api) reaches ext.Mount = %v, want %v", order, callee, got, want[callee])
+			}
+		}
+	}
+}
+
+// pkgImporter resolves every import to one package.
+type pkgImporter struct{ pkg *types.Package }
+
+func (i pkgImporter) Import(string) (*types.Package, error) { return i.pkg, nil }

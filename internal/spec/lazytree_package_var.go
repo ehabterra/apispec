@@ -272,9 +272,15 @@ func (n *LazyNode) packageVarArgProducerIDs() []string {
 //
 // Only a parameter passed on whole counts. A call on it (`p.Get(…)`) is a
 // registration the parameter binding already places, and a callee with no
-// body — a func-typed variable — makes no call at all. A helper reaching
-// itself again answers no for that path, so a cycle can only leave a
-// forwarding unlisted, never list one that is not there.
+// body — a func-typed variable — makes no call at all.
+//
+// The answer is memoized per function, parameter and hop count. Whether a
+// forwarding chain fits in the hops that remain depends on how many were
+// spent reaching it, so an answer cut short deep in one lookup must not stand
+// for a shallower one. The hop count also ends a cycle (`a(p)` calling `b(p)`
+// calling `a(p)`) on its own: each lap is a new key, so no provisional answer
+// is ever stored for a helper still being walked, and a call the cycle makes
+// after re-entering is still found.
 func (t *LazyTree) reachesExternalCall(edge *metadata.CallGraphEdge, arg *metadata.CallArgument, hops int) bool {
 	if _, analysed := t.meta.Packages[getString(t.meta, edge.Callee.Pkg)]; !analysed {
 		return true
@@ -287,14 +293,13 @@ func (t *LazyTree) reachesExternalCall(edge *metadata.CallGraphEdge, arg *metada
 		return false
 	}
 	fn := edge.Callee.BaseID()
-	memoKey := fn + "\x00" + param
+	memoKey := forwardKey{fn: fn, param: param, hops: hops}
 	if v, ok := t.pkgVarForwards[memoKey]; ok {
 		return v
 	}
 	if t.pkgVarForwards == nil {
-		t.pkgVarForwards = map[string]bool{}
+		t.pkgVarForwards = map[forwardKey]bool{}
 	}
-	t.pkgVarForwards[memoKey] = false // a recursive helper reaching itself adds nothing
 	reaches := false
 	for _, inner := range t.meta.Callers[fn] {
 		for _, a := range inner.Args {
@@ -309,6 +314,12 @@ func (t *LazyTree) reachesExternalCall(edge *metadata.CallGraphEdge, arg *metada
 	}
 	t.pkgVarForwards[memoKey] = reaches
 	return reaches
+}
+
+// forwardKey is reachesExternalCall's memo key.
+type forwardKey struct {
+	fn, param string
+	hops      int
 }
 
 // paramOf returns the parameter of edge's callee that arg is bound to, or ""

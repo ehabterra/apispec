@@ -342,7 +342,14 @@ func (r *returnResolver) paramArgPlace(arg metadata.CallArgument, pe *metadata.C
 		r.capped++
 		return returnPlace{}, false
 	}
-	if arg.GetKind() != metadata.KindIdent {
+	switch arg.GetKind() {
+	case metadata.KindIdent:
+	case metadata.KindSelector:
+		// `return identity(server.API)`: a package variable read through its
+		// package is one value for every invocation, as the bare form is. Any
+		// other selector reads a local or parameter of this invocation.
+		return r.packageVarPlace(arg, pe, hops)
+	default:
 		// A call argument inside an invocation names a node of that
 		// invocation, which argPlace places for none in particular.
 		return returnPlace{}, false

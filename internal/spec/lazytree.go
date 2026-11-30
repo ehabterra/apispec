@@ -143,10 +143,10 @@ type LazyTree struct {
 	// producer — calls the copy of that argument under its own call does not
 	// list again (see notePackageVarFrame).
 	pkgVarFramed map[*metadata.CallArgument]map[*metadata.CallGraphEdge]bool
-	// pkgVarForwards memoizes, per function and parameter, whether the
-	// function passes the parameter on to a call outside the analysed
-	// packages (see reachesExternalCall).
-	pkgVarForwards map[string]bool
+	// pkgVarForwards memoizes, per function, parameter and hop count, whether
+	// the function passes the parameter on to a call outside the analysed
+	// packages within the hops left (see reachesExternalCall).
+	pkgVarForwards map[forwardKey]bool
 	// forwardSpecs lists, per binding argument, what a forwarded binding hangs
 	// beneath that argument's frame (issue #636): the frames of the calls that
 	// forward its parameter on — WrapReg(a) → the IdReg(parent) argument inside
@@ -1167,8 +1167,19 @@ func (t *LazyTree) markBound(site string, edges []*metadata.CallGraphEdge) {
 // receiver-children binding. So does an argument the call's own Args do not
 // list exactly once, since a frame built from a copy would be an identity no
 // plan reaches.
+//
+// A selector naming a package-level variable (`reg(server.API, path, h)`) is
+// framed as its bare form `reg(API, path, h)` is: it is the same value, and
+// without a frame the helper's path and handler parameters had no binding
+// beneath the producer, so the route kept its prefix and lost its handler.
 func (t *LazyTree) bindingFrame(edge *metadata.CallGraphEdge, bound metadata.CallArgument) (childSpec, bool) {
-	if bound.GetKind() != metadata.KindIdent {
+	switch bound.GetKind() {
+	case metadata.KindIdent:
+	case metadata.KindSelector:
+		if t.packageVarArgRel(bound, edge) == nil {
+			return childSpec{}, false
+		}
+	default:
 		return childSpec{}, false
 	}
 	id := bound.ID()
