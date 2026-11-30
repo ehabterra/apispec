@@ -11,6 +11,16 @@ import (
 
 func h(c echo.Context) error { return c.NoContent(http.StatusOK) }
 
+// BothLit forwards its group twice, declared ahead of LocalFwd so its
+// bindings wait on LocalFwd's.
+func T1(g *echo.Group)      { g.GET("/t1", h) }
+func T2(g *echo.Group)      { g.GET("/t2", h) }
+func BothLit(g *echo.Group) { T1(g); T2(g) }
+
+func Suffixed(g *echo.Group, s string) *echo.Group { return g.Group(s) }
+func LitReg(g *echo.Group)                         { g.GET("/lit", h) }
+func FwdLit(g *echo.Group)                         { LitReg(g) }
+
 func IdReg(g *echo.Group, p string)        { g.GET(p, h) }
 func WrapReg(parent *echo.Group, p string) { IdReg(parent, p) }
 func OuterReg(top *echo.Group, p string)   { WrapReg(top, p) }
@@ -37,6 +47,14 @@ func main() {
 	pub.GET("/pub", h)
 	adm := OuterP(e.Group("/oadm"))
 	adm.GET("/adm", h)
+	BothLit(pub)
+	BothLit(adm)
+
+	mk := e.Group("/mk")
+	sx := Suffixed(mk, "/sx")
+	FwdLit(sx)
+	sy := mk.Group("/sy")
+	FwdLit(sy)
 
 	e.Logger.Fatal(e.Start(":8080"))
 }

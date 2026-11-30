@@ -22,6 +22,17 @@ func LitReg(g *gin.RouterGroup) { g.GET("/lit", h) }
 // FwdLit forwards its group to LitReg.
 func FwdLit(g *gin.RouterGroup) { LitReg(g) }
 
+// BothLit forwards its group to two registering helpers: two bindings of one
+// forwarded parameter. Declared ahead of LocalFwd so the first is resolved
+// while LocalFwd's binding is still pending.
+func T1(g *gin.RouterGroup)      { g.GET("/t1", h) }
+func T2(g *gin.RouterGroup)      { g.GET("/t2", h) }
+func BothLit(g *gin.RouterGroup) { T1(g); T2(g) }
+
+// Suffixed builds a subgroup under the group it is handed; called once, so
+// its Group node belongs to that one invocation.
+func Suffixed(g *gin.RouterGroup, s string) *gin.RouterGroup { return g.Group(s) }
+
 // SoloInner / SoloWrap: a forwarding helper with exactly one caller — the
 // shape a first-call-site trace already gets right.
 func SoloInner(g *gin.RouterGroup) { g.GET("/solo", h) }
@@ -92,6 +103,18 @@ func main() {
 	oadm := r.Group("/oadm")
 	adm := OuterP(oadm)
 	adm.GET("/adm", h)
+	// The same subgroups handed to a helper that forwards them twice: both
+	// bindings wait on OuterP's, and both must land under each caller.
+	BothLit(pub)
+	BothLit(adm)
+
+	// A forwarded group a helper returned, beside a sibling group built
+	// directly on the same parent: neither nests under the other.
+	mk := r.Group("/mk")
+	sx := Suffixed(mk, "/sx")
+	FwdLit(sx)
+	sy := mk.Group("/sy")
+	FwdLit(sy)
 
 	// Negative: a reassigned forwarded parameter.
 	sa := r.Group("/sa")

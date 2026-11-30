@@ -64,11 +64,14 @@ type forwardLink struct {
 
 // forwardParam is a parameter of one function forwarded from its call sites.
 // full reports that every call site resolved; tops lists every producer the
-// parameter can hold, outermost.
+// parameter can hold, outermost. deferred records that some call site's answer
+// waited on a pending binding, so a memoised copy defers its reader as the
+// first computation did (see returnResolver.defers).
 type forwardParam struct {
-	links []forwardLink
-	tops  []returnPlace
-	full  bool
+	links    []forwardLink
+	tops     []returnPlace
+	full     bool
+	deferred bool
 }
 
 // forwards reports whether arg, passed at edge, is a parameter of edge's
@@ -112,13 +115,20 @@ func (r *returnResolver) forwardParamOf(name string, fn *metadata.Call, hops int
 	if fp, seen := r.forwardMemo[mk]; seen {
 		// nil: reached again while it is being resolved — a recursive helper
 		// forwarding its own parameter, which no invocation chain ends.
+		//
+		// A deferred answer is replayed as a deferral: a second claim on the
+		// same parameter would otherwise take the incomplete answer as settled
+		// and be dropped while the first waits for the binding.
+		if fp != nil && fp.deferred {
+			r.defers++
+		}
 		return fp
 	}
 	if r.forwardMemo == nil {
 		r.forwardMemo = map[string]*forwardParam{}
 	}
 	r.forwardMemo[mk] = nil
-	capped := r.capped
+	capped, deferred := r.capped, r.defers
 	fp := &forwardParam{full: true}
 	callers := r.t.meta.Callees[fn.BaseID()]
 	if len(callers) == 0 || r.t.assignsParam(callers[0], name) {
@@ -159,6 +169,15 @@ func (r *returnResolver) forwardParamOf(name string, fn *metadata.Call, hops int
 				continue
 			}
 			link.top = place
+			if len(place.path) > 0 {
+				// A value a helper returned (`sa := Suffixed(mk, "/sa")`) is
+				// placed at a copy of a call inside the helper, and its argument
+				// node still stands for the producers its variable traces to —
+				// mk, whose other calls (`mk.Group("/sb")`) a frame there would
+				// nest under /mk/sa. A direct binding hangs no frame beneath such
+				// a place either: the level below hangs beneath the place itself.
+				link.hasFrame = false
+			}
 			if !link.hasFrame && len(place.path) == 0 && place.key == arg.ID() {
 				// Listed twice, the call has no one argument node to hang
 				// beneath, and its callee copy carries no invocation.
@@ -175,6 +194,7 @@ func (r *returnResolver) forwardParamOf(name string, fn *metadata.Call, hops int
 		delete(r.forwardMemo, mk) // the bound's answer, not the parameter's
 		return fp
 	}
+	fp.deferred = r.defers != deferred
 	r.forwardMemo[mk] = fp
 	return fp
 }

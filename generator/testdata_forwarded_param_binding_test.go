@@ -63,6 +63,19 @@ func TestTestdata_ForwardedParamBinding(t *testing.T) {
 		// p.Group("/lf")): one copy per caller.
 		"/opub/lf/pub",
 		"/oadm/lf/adm",
+		// BothLit forwards each subgroup to two helpers. The second binding
+		// read the first one's memoised answer while OuterP's binding was
+		// still pending and was dropped: /t2 lost both prefixes.
+		"/opub/lf/t1",
+		"/opub/lf/t2",
+		"/oadm/lf/t1",
+		"/oadm/lf/t2",
+		// A forwarded group returned by Suffixed and a sibling group on the
+		// same parent. A frame beneath Suffixed's Group copy listed mk's other
+		// calls again, nesting the sibling: /mk/sx/sy/lit, which then
+		// subsumed both real paths.
+		"/mk/sx/lit",
+		"/mk/sy/lit",
 		// SwapFwd reassigns the parameter it forwards on one path, so the
 		// group is sa or sb: neither prefix (golden rule #7).
 		"/swapin",
@@ -76,7 +89,7 @@ func TestTestdata_ForwardedParamBinding(t *testing.T) {
 		"/pa/p1",
 	})
 
-	for _, bad := range []string{"/ra/two", "/rb/one", "/rb/three", "/oa/five", "/ob/four", "/pa/p2", "/pd/p2", "/sa/swapin", "/sb/swapin"} {
+	for _, bad := range []string{"/ra/two", "/rb/one", "/rb/three", "/oa/five", "/ob/four", "/pa/p2", "/pd/p2", "/sa/swapin", "/sb/swapin", "/t2", "/mk/sx/sy/lit"} {
 		if _, ok := out.Paths[bad]; ok {
 			t.Errorf("path %q documented: a route under another caller's group", bad)
 		}
@@ -107,6 +120,12 @@ func TestTestdata_ForwardedParamBindingEcho(t *testing.T) {
 		"/ob/five",
 		"/opub/lf/pub",
 		"/oadm/lf/adm",
+		"/opub/lf/t1",
+		"/opub/lf/t2",
+		"/oadm/lf/t1",
+		"/oadm/lf/t2",
+		"/mk/sx/lit",
+		"/mk/sy/lit",
 	})
 	for path := range out.Paths {
 		if strings.Contains(path, "{") {
