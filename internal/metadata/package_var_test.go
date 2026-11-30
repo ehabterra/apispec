@@ -19,6 +19,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"strings"
 	"testing"
 )
 
@@ -57,6 +58,8 @@ func Field(h Holder) { h.API.GET("/field") }
 func Mount(g *Group) {}
 
 func Pass() { Mount(API) }
+
+func ParenBare() { (API) = Root.Group("/pb") }
 `
 
 const pkgVarApp = `package app
@@ -72,6 +75,12 @@ func Cross() {
 }
 
 func Reset() { lib.API = lib.Root.Group("/reset") }
+
+func pair() (*lib.Group, *lib.Group) { return nil, nil }
+
+func SetPair() { _, lib.API = pair() }
+
+func Paren() { (lib.API) = lib.Root.Group("/paren") }
 `
 
 func packageVarMeta(t *testing.T) *Metadata {
@@ -130,6 +139,7 @@ func TestPackageVarFacts(t *testing.T) {
 	const libAPI, appAPI = "example.com/lib.API", "example.com/app.API"
 
 	targets := map[string]string{} // function -> Target of its write to API / lib.API
+	returnIndex := map[string]int{}
 	for _, pkg := range meta.Packages {
 		for _, file := range pkg.Files {
 			for name, fn := range file.Functions {
@@ -138,13 +148,21 @@ func TestPackageVarFacts(t *testing.T) {
 						v := sp.GetString(list[i].VariableName)
 						if v == "API" || v == "lib.API" {
 							targets[name] = render(list[i].Target)
+							returnIndex[name] = list[i].ReturnIndex
 						}
 					}
 				}
 			}
 		}
 	}
-	for fn, want := range map[string]string{"Setup": libAPI, "Reset": libAPI, "Shadow": ""} {
+	for fn, want := range map[string]string{
+		"Setup":     libAPI,
+		"Reset":     libAPI,
+		"Shadow":    "",
+		"SetPair":   libAPI, // a selector taking a call's second result
+		"Paren":     libAPI, // a parenthesized selector target
+		"ParenBare": libAPI, // a parenthesized bare target
+	} {
 		got, ok := targets[fn]
 		if !ok {
 			t.Errorf("%s: no assignment to API recorded", fn)
@@ -154,38 +172,43 @@ func TestPackageVarFacts(t *testing.T) {
 			t.Errorf("%s: assignment Target = %q, want %q", fn, got, want)
 		}
 	}
+	if returnIndex["SetPair"] != 1 {
+		t.Errorf("SetPair: `_, lib.API = pair()` ReturnIndex = %d, want 1", returnIndex["SetPair"])
+	}
 
-	receivers := map[string]string{} // caller -> ReceiverVar of its GET call
+	// Keyed by each call's route literal, never by the recorded identity, so
+	// two calls whose identities were swapped fail both.
+	receivers := map[string]string{} // route -> ReceiverVar of its GET call
 	var mountArgs []*PackageVar
 	for i := range meta.CallGraph {
 		e := &meta.CallGraph[i]
 		caller, callee := sp.GetString(e.Caller.Name), sp.GetString(e.Callee.Name)
 		switch {
 		case callee == "GET":
-			if caller == "Cross" && e.ReceiverVar != nil && render(e.ReceiverVar) == appAPI {
-				caller = "Cross/own"
+			if len(e.Args) != 1 {
+				t.Fatalf("%s -> GET: %d args recorded, want 1", caller, len(e.Args))
 			}
-			receivers[caller] = render(e.ReceiverVar)
+			receivers[strings.Trim(e.Args[0].GetValue(), `"`)] = render(e.ReceiverVar)
 		case callee == "Mount" && caller == "Pass":
 			mountArgs = e.ArgVars
 		case e.ArgVars != nil && callee != "Mount":
 			t.Errorf("%s -> %s: ArgVars %v recorded for a call passing no package var", caller, callee, e.ArgVars)
 		}
 	}
-	for caller, want := range map[string]string{
-		"Local":     libAPI, // bare, from another file of the package
-		"Cross":     libAPI, // through the package
-		"Cross/own": appAPI, // app's own API, not lib's
-		"Shadow":    "",     // the local, not the package var
-		"Field":     "",     // a field named API
+	for route, want := range map[string]string{
+		"/same":   libAPI, // bare, from another file of the package
+		"/cross":  libAPI, // through the package
+		"/own":    appAPI, // app's own API, not lib's
+		"/shadow": "",     // the local, not the package var
+		"/field":  "",     // a field named API
 	} {
-		got, ok := receivers[caller]
+		got, ok := receivers[route]
 		if !ok {
-			t.Errorf("%s: GET call not recorded", caller)
+			t.Errorf("GET(%q) not recorded", route)
 			continue
 		}
 		if got != want {
-			t.Errorf("%s: GET ReceiverVar = %q, want %q", caller, got, want)
+			t.Errorf("GET(%q) ReceiverVar = %q, want %q", route, got, want)
 		}
 	}
 	if len(mountArgs) != 1 || render(mountArgs[0]) != libAPI {

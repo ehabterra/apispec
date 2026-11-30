@@ -1671,7 +1671,9 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 		var rhsExpr ast.Expr
 		returnIndex := 0
 		if i < lhsLen {
-			lhsExpr = assign.Lhs[i]
+			// `(API) = …` writes API as `API = …` does: unwrapped, it records
+			// the same Target, or a second write site would go uncounted.
+			lhsExpr = ast.Unparen(assign.Lhs[i])
 		}
 		switch {
 		case tupleCall:
@@ -1740,6 +1742,8 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 					Scope:        metadata.StringPool.Get("selector"),
 					Value:        *ExprToCallArgument(rhsExpr, info, pkgName, fset, metadata),
 					Lhs:          *ExprToCallArgument(lhsExpr, info, pkgName, fset, metadata),
+					// `_, server.API = pair()` takes pair's second result.
+					ReturnIndex: returnIndex,
 					// `server.API = …` from another package writes the same
 					// variable a bare `API = …` in its own package does.
 					Target: packageVarOf(expr, info, metadata),
