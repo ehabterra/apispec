@@ -87,3 +87,26 @@ func TestRenameClashing(t *testing.T) {
 		t.Error("no clash must yield no renames")
 	}
 }
+
+func TestDisambiguateLateResolvedPath(t *testing.T) {
+	t.Run("prefix rename avoids a name the route declares", func(t *testing.T) {
+		r := &RouteInfo{MountPath: "/{path}", Path: "/{path}/{path2}", DynamicParams: []string{"path", "path2"}}
+		disambiguateLateResolvedPath(r, []string{"path"})
+		if r.MountPath != "/{path3}" || r.Path != "/{path}/{path2}" {
+			t.Errorf("got mount %q path %q", r.MountPath, r.Path)
+		}
+		if !reflect.DeepEqual(r.DynamicParams, []string{"path3", "path2"}) {
+			t.Errorf("dyn = %v", r.DynamicParams)
+		}
+	})
+	t.Run("route synthesized name yields to a real mount name", func(t *testing.T) {
+		r := &RouteInfo{MountPath: "/{id}/x", Path: "/{id}", DynamicParams: []string{"p", "id"}}
+		disambiguateLateResolvedPath(r, []string{"p"})
+		if r.MountPath != "/{id}/x" || r.Path != "/{id2}" {
+			t.Errorf("got mount %q path %q", r.MountPath, r.Path)
+		}
+		if !reflect.DeepEqual(r.DynamicParams, []string{"p", "id2"}) {
+			t.Errorf("dyn = %v", r.DynamicParams)
+		}
+	})
+}

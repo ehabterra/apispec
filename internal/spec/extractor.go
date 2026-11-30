@@ -1419,8 +1419,11 @@ func renameClashing(dyn []string, taken map[string]struct{}, paths ...string) ma
 // name is already in taken, in both the template and the name list. Only
 // synthesized names move: a name the route declares is read by handlers and
 // must never change (issue #687). It adds the new names to the caller's taken.
-func disambiguateDynamicNames(path string, dyn []string, taken map[string]struct{}) (string, []string) {
-	renames := renameClashing(dyn, taken, path)
+//
+// avoid lists further templates whose names a replacement must not take, so a
+// renamed placeholder cannot land on a name another part of the route declares.
+func disambiguateDynamicNames(path string, dyn []string, taken map[string]struct{}, avoid ...string) (string, []string) {
+	renames := renameClashing(dyn, taken, append([]string{path}, avoid...)...)
 	if len(renames) == 0 {
 		return path, dyn
 	}
@@ -1447,24 +1450,41 @@ func disambiguateLateResolvedPath(route *RouteInfo, priorDyn []string) {
 		return
 	}
 	real := templateParamNames(route.Path, nil)
+	var own []string
 	for _, n := range route.DynamicParams {
 		if !slices.Contains(priorDyn, n) {
 			delete(real, n)
+			own = append(own, n)
 		}
 	}
-	mountPath, renamed := disambiguateDynamicNames(route.MountPath, priorDyn, real)
-	if mountPath == route.MountPath {
-		return
-	}
-	route.MountPath = mountPath
+	// The replacement must not land on any name the route's own path carries,
+	// synthesized or not.
+	mountPath, renamed := disambiguateDynamicNames(route.MountPath, priorDyn, real, route.Path)
 	dyn := make([]string, len(route.DynamicParams))
 	for i, n := range route.DynamicParams {
-		if j := slices.Index(priorDyn, n); j >= 0 {
+		if j := slices.Index(priorDyn, n); j >= 0 && mountPath != route.MountPath {
 			n = renamed[j]
 		}
 		dyn[i] = n
 	}
+	route.MountPath = mountPath
 	route.DynamicParams = dyn
+	// Then the route's own synthesized names yield to every name the joined
+	// prefix carries, as handleRouteNode's entry rename does for a route whose
+	// path was known up front.
+	if len(own) == 0 {
+		return
+	}
+	renames := renameClashing(own, templateParamNames(route.MountPath, nil), route.MountPath, route.Path)
+	if len(renames) == 0 {
+		return
+	}
+	for i, n := range route.DynamicParams {
+		if r, ok := renames[n]; ok && slices.Contains(own, n) {
+			route.Path = strings.ReplaceAll(route.Path, "{"+n+"}", "{"+r+"}")
+			route.DynamicParams[i] = r
+		}
+	}
 }
 
 // appendUniqueStrings returns base + extras with duplicates removed,
