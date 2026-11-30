@@ -39,6 +39,19 @@ func mountInline(r *gin.Engine) {
 // group beneath the parent it was handed.
 func api(parent *gin.RouterGroup) *gin.RouterGroup { return parent.Group("/api") }
 
+// mountAlias hands its group on through an alias; mountParamAlias aliases the
+// group it was handed.
+func mountAlias(r *gin.Engine) {
+	g := r.Group("/ma")
+	alias := g
+	RegB(alias)
+}
+
+func mountParamAlias(g *gin.RouterGroup) {
+	alias := g
+	RegA(alias)
+}
+
 // query is a producer two handlers share; only tagged hands its value on.
 func query(c *gin.Context) url.Values {
 	q := c.Request.URL.Query()
@@ -50,6 +63,13 @@ func readTag(values url.Values) string { return values.Get("tag") }
 func tagged(c *gin.Context) {
 	v := query(c)
 	c.String(http.StatusOK, readTag(v))
+}
+
+// aliased hands its value on through an alias.
+func aliased(c *gin.Context) {
+	v := query(c)
+	w := v
+	c.String(http.StatusOK, readTag(w))
 }
 
 func untagged(c *gin.Context) {
@@ -66,7 +86,13 @@ func main() {
 	RegA(pub)
 	adm := api(r.Group("/adm"))
 	RegB(adm)
+	al := r.Group("/al")
+	alias := al
+	RegA(alias)
+	mountAlias(r)
+	mountParamAlias(r.Group("/pa"))
 	r.GET("/tagged", tagged)
+	r.GET("/aliased", aliased)
 	r.GET("/untagged", untagged)
 	_ = r.Run()
 }

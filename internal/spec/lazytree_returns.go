@@ -701,26 +701,37 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 		// A local of the calling function first, read from its own assignment:
 		// the origin trace below steps INTO a helper's return and, for a
 		// returned call (`return r.Group("/x")`), comes out at the helper's
-		// receiver — the router the group was made from, not the group.
-		rels := r.localRels[arg.GetName()+"\x00"+edge.Caller.BaseID()]
-		if len(rels) > 0 && sameProducer(rels) {
-			if p, ok, wait := r.follow(rels[0].Edge, rels[0].Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
-				return p, ok
-			}
-		}
-		if len(rels) == 0 {
-			if p, ok, isParam := r.paramPlace(arg.GetName(), &edge.Caller, hops+1); isParam {
-				return p, ok
-			}
-			if e, idx, local := r.t.localProducer(arg.GetName(), &edge.Caller); local {
-				if e == nil {
-					return returnPlace{}, false
+		// receiver — the router the group was made from, not the group. An
+		// alias (`alias := g`) is resolved as the local it copies.
+		name := arg.GetName()
+	local:
+		for aliases := 0; ; aliases++ {
+			rels := r.localRels[name+"\x00"+edge.Caller.BaseID()]
+			if len(rels) > 0 && sameProducer(rels) {
+				if p, ok, wait := r.follow(rels[0].Edge, rels[0].Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+					return p, ok
 				}
+			}
+			if len(rels) > 0 {
+				break
+			}
+			if p, ok, isParam := r.paramPlace(name, &edge.Caller, hops+1); isParam {
+				return p, ok
+			}
+			e, idx, alias, local := r.t.localProducer(name, &edge.Caller)
+			switch {
+			case !local:
+				break local
+			case alias != "" && aliases < maxReturnHops:
+				name = alias
+			case e == nil:
+				return returnPlace{}, false
+			default:
 				return r.holder(e, idx, noInvocation, hops+1)
 			}
 		}
 		originVar, originPkg, originFunc := r.t.traceOrigin(
-			arg.GetName(),
+			name,
 			getString(r.t.meta, edge.Caller.Name),
 			getString(r.t.meta, edge.Caller.Pkg),
 		)
@@ -1002,7 +1013,9 @@ func (t *LazyTree) bodyEdge(c *metadata.Call, rv metadata.CallArgument) *metadat
 // localProducer reads the caller's own body for the call whose result its
 // local name holds. local reports that the body assigns name and it is not a
 // parameter; e is nil when the local holds no one call's result (a literal, an
-// alias, a reassigned variable).
+// alias, a reassigned variable). alias names the local an alias copies
+// (`alias := g`): its producer is that local's, so callers resolve alias in
+// turn rather than conclude there is none.
 //
 // This is the fact an assignment link records for a local, read where no link
 // was recorded: links come from the call edges INTO a function, so a function
@@ -1013,21 +1026,29 @@ func (t *LazyTree) bodyEdge(c *metadata.Call, rv metadata.CallArgument) *metadat
 // hung there was walked by every route calling requestValues, not only by the
 // one whose helper call made the binding (issue #649). Read here, the value is
 // the caller's own call, followed into its return per invocation.
-func (t *LazyTree) localProducer(name string, caller *metadata.Call) (e *metadata.CallGraphEdge, idx int, local bool) {
+func (t *LazyTree) localProducer(name string, caller *metadata.Call) (e *metadata.CallGraphEdge, idx int, alias string, local bool) {
 	body := t.bodyOf(caller)
 	assigns := body.assigns[name]
 	if len(assigns) == 0 {
-		return nil, 0, false
+		return nil, 0, "", false
 	}
 	for _, p := range body.params {
 		if p != nil && p.GetName() == name {
-			return nil, 0, false
+			return nil, 0, "", false
 		}
 	}
-	if len(assigns) > 1 || assigns[0].Value.GetKind() != metadata.KindCall {
-		return nil, 0, true
+	if len(assigns) > 1 {
+		return nil, 0, "", true
 	}
-	return t.bodyEdge(caller, assigns[0].Value), assigns[0].ReturnIndex, true
+	switch v := assigns[0].Value; v.GetKind() {
+	case metadata.KindCall:
+		return t.bodyEdge(caller, v), assigns[0].ReturnIndex, "", true
+	case metadata.KindIdent:
+		if base := v.GetName(); base != name {
+			return nil, 0, base, true
+		}
+	}
+	return nil, 0, "", true
 }
 
 // bindReturned hangs edges under the node at place: a plain receiverChildren

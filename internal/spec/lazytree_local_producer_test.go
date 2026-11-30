@@ -76,6 +76,17 @@ func reassigned(r *Req) {
 
 func param(v Values) { readVerbose(v) }
 
+func aliased(r *Req) {
+	base := requestValues(r)
+	v := base
+	readVerbose(v)
+}
+
+func aliasedParam(base Values) {
+	v := base
+	readVerbose(v)
+}
+
 func main() {
 	m := NewMux()
 	m.Handle("/items", listItems)
@@ -140,17 +151,21 @@ func TestLazyTreeBoundCallsStayInTheBindingInvocation(t *testing.T) {
 
 // TestLocalProducerHonestCases covers what localProducer says of a local that
 // holds no one call's result: no producer, rather than the origin trace's guess
-// into another body (golden rule #7). A parameter is not a local at all.
+// into another body (golden rule #7). A parameter is not a local at all, and an
+// alias names the local it copies instead of answering for it.
 func TestLocalProducerHonestCases(t *testing.T) {
 	meta := localProducerMeta(t)
 	tree := NewLazyTree(meta, metadata.TrackerLimits{MaxArgsPerFunction: 100})
 	cases := map[string]struct {
 		local, producer bool
+		alias           string
 	}{
-		"getItem":    {local: true, producer: true},
-		"literal":    {local: true},
-		"reassigned": {local: true},
-		"param":      {},
+		"getItem":      {local: true, producer: true},
+		"literal":      {local: true},
+		"reassigned":   {local: true},
+		"param":        {},
+		"aliased":      {local: true, alias: "base"},
+		"aliasedParam": {local: true, alias: "base"},
 	}
 	for fn, want := range cases {
 		var caller *metadata.Call
@@ -162,12 +177,28 @@ func TestLocalProducerHonestCases(t *testing.T) {
 		if caller == nil {
 			t.Fatalf("%s: no readVerbose call", fn)
 		}
-		e, _, local := tree.localProducer("v", caller)
-		if local != want.local || (e != nil) != want.producer {
-			t.Errorf("%s: localProducer = (edge %v, local %v), want producer %v, local %v", fn, e != nil, local, want.producer, want.local)
+		e, _, alias, local := tree.localProducer("v", caller)
+		if local != want.local || (e != nil) != want.producer || alias != want.alias {
+			t.Errorf("%s: localProducer = (edge %v, alias %q, local %v), want producer %v, alias %q, local %v",
+				fn, e != nil, alias, local, want.producer, want.alias, want.local)
 		}
 		if e != nil && getString(meta, e.Callee.Name) != "requestValues" {
 			t.Errorf("%s: producer %s, want the caller's own requestValues call", fn, e.Callee.ID())
+		}
+	}
+
+	// The local an alias copies answers for it: a call's result in aliased, a
+	// parameter (not a local) in aliasedParam.
+	for fn, want := range map[string]bool{"aliased": true, "aliasedParam": false} {
+		var caller *metadata.Call
+		for i := range meta.CallGraph {
+			if e := &meta.CallGraph[i]; getString(meta, e.Caller.Name) == fn && getString(meta, e.Callee.Name) == "readVerbose" {
+				caller = &e.Caller
+			}
+		}
+		e, _, _, local := tree.localProducer("base", caller)
+		if local != want || (e != nil) != want {
+			t.Errorf("%s: localProducer(base) = (edge %v, local %v), want producer and local %v", fn, e != nil, local, want)
 		}
 	}
 }

@@ -792,16 +792,27 @@ func (t *LazyTree) argProducerKey(arg metadata.CallArgument, edge *metadata.Call
 	case metadata.KindIdent:
 		callerFn, callerPkg := getString(t.meta, edge.Caller.Name), getString(t.meta, edge.Caller.Pkg)
 		// A local with no assignment link is read from its own assignment,
-		// never through an origin trace into another body (see localProducer).
-		if _, linked := producerByVar[recvKey{name: arg.GetName(), pkg: callerPkg, fn: callerFn}]; !linked {
-			if e, _, local := t.localProducer(arg.GetName(), &edge.Caller); local {
-				if e == nil {
-					return "", false
-				}
-				return strings.TrimPrefix(e.Callee.ID(), "*"), true
+		// never through an origin trace into another body (see localProducer);
+		// an alias (`alias := g`) is read as the local it copies.
+		name := arg.GetName()
+		for aliases := 0; ; aliases++ {
+			if _, linked := producerByVar[recvKey{name: name, pkg: callerPkg, fn: callerFn}]; linked {
+				break
 			}
+			e, _, alias, local := t.localProducer(name, &edge.Caller)
+			if !local {
+				break
+			}
+			if alias != "" && aliases < maxReturnHops {
+				name = alias
+				continue
+			}
+			if e == nil {
+				return "", false
+			}
+			return strings.TrimPrefix(e.Callee.ID(), "*"), true
 		}
-		originVar, originPkg, originFunc := t.traceOrigin(arg.GetName(), callerFn, callerPkg)
+		originVar, originPkg, originFunc := t.traceOrigin(name, callerFn, callerPkg)
 		key, ok := producerByVar[recvKey{name: originVar, pkg: originPkg, fn: originFunc}]
 		return key, ok
 	case metadata.KindCall:

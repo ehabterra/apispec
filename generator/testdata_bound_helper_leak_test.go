@@ -88,7 +88,8 @@ func TestTestdata_BoundHelperLeak(t *testing.T) {
 // query read stays on the route that hands it the value, and the group shapes
 // golden rule #11 lists keep each route under its own prefix, once — a group
 // handed to a helper by two callers, built in the argument list, and returned
-// by a helper two callers share.
+// by a helper two callers share — and each of them handed on through an alias
+// (`alias := g`), which is resolved as the local it copies.
 func TestTestdata_BoundHelperLeakGin(t *testing.T) {
 	// The detected config: the url.Values read comes from the net/http
 	// surface merged under gin.
@@ -104,10 +105,14 @@ func TestTestdata_BoundHelperLeakGin(t *testing.T) {
 		"/c/list",
 		"/pub/api/list",
 		"/adm/api/other",
+		"/al/list",
+		"/ma/other",
+		"/pa/list",
 		"/tagged",
+		"/aliased",
 		"/untagged",
 	})
-	for path, query := range map[string][]string{"/tagged": {"tag"}, "/untagged": nil} {
+	for path, query := range map[string][]string{"/tagged": {"tag"}, "/aliased": {"tag"}, "/untagged": nil} {
 		var got []string
 		for _, p := range paramNamesAt(t, out, path) {
 			if p[1] == "query" {
