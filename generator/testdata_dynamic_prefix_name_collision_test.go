@@ -36,7 +36,10 @@ func TestTestdata_DynamicPrefixNameCollision(t *testing.T) {
 	want := map[string]bool{
 		"/{path2}/folders/import/{path}": true,
 		"/{path2}/items/{path}":          true,
-		"/{path}/leaf":                   true, // change-detector: nested unresolved groups collapse (re-visit guard), as on main
+		"/{path}/{path2}/leaf":           true, // nested unresolved groups: one segment each (#690)
+		"/{path}/{path2}/{path3}/deep":   true, // three deep
+		"/v1/v1/twice":                   true, // a literal segment repeated by a nested group (#690)
+		"/api/v1/v1/tail":                true, // inner group repeating the outer prefix's last segment
 		"/e/{path}/{path2}":              true, // real prefix :path, synthesized route path
 		"/{path2}/{path}/y":              true, // synthesized outer group, real inner :path
 		"/{path}/things/{id}":            true, // control: no clash, unchanged
@@ -50,6 +53,22 @@ func TestTestdata_DynamicPrefixNameCollision(t *testing.T) {
 		}
 	}
 
+	assertPlaceholderParams(t, out)
+
+	// The route's own params keep their name and stay inline.
+	for _, p := range []string{"/{path2}/folders/import/{path}", "/{path2}/items/{path}"} {
+		op := out.Paths[p].Get
+		if op == nil || !hasPathParam(op.Parameters, "path") {
+			t.Errorf("%s: the route's own path param must stay inline and named path", p)
+		}
+	}
+}
+
+// assertPlaceholderParams checks that no path template repeats a placeholder
+// and that every placeholder has exactly one path parameter, a synthesized one
+// ($ref'd) keeping its x-warning.
+func assertPlaceholderParams(t *testing.T, out *spec.OpenAPISpec) {
+	t.Helper()
 	for path, item := range out.Paths {
 		seen := map[string]bool{}
 		for _, m := range templateNameRe.FindAllStringSubmatch(path, -1) {
@@ -58,9 +77,10 @@ func TestTestdata_DynamicPrefixNameCollision(t *testing.T) {
 			}
 			seen[m[1]] = true
 		}
-		op := item.Get
+		op := firstOperation(&item)
 		if op == nil {
-			t.Fatalf("%s has no GET", path)
+			t.Errorf("%s has no operation", path)
+			continue
 		}
 		count := map[string]int{}
 		for _, p := range op.Parameters {
@@ -84,14 +104,6 @@ func TestTestdata_DynamicPrefixNameCollision(t *testing.T) {
 			if count[name] != 1 {
 				t.Errorf("%s: placeholder %q has %d path parameters, want 1", path, name, count[name])
 			}
-		}
-	}
-
-	// The route's own params keep their name and stay inline.
-	for _, p := range []string{"/{path2}/folders/import/{path}", "/{path2}/items/{path}"} {
-		op := out.Paths[p].Get
-		if op == nil || !hasPathParam(op.Parameters, "path") {
-			t.Errorf("%s: the route's own path param must stay inline and named path", p)
 		}
 	}
 }

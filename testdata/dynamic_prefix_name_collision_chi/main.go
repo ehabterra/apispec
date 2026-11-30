@@ -30,5 +30,35 @@ func main() {
 			f2.Get("/y", h)
 		})
 	})
+	// Nested unresolved prefixes are one segment each (#690).
+	r.Route(conf.BaseUri("/c"), func(c chi.Router) {
+		c.Route(conf.BaseUri("/inner"), func(c2 chi.Router) {
+			c2.Get("/leaf", h)
+		})
+	})
+	r.Route(conf.BaseUri("/g"), func(g chi.Router) {
+		g.Route(conf.BaseUri("/g2"), func(g2 chi.Router) {
+			g2.Route(conf.BaseUri("/g3"), func(g3 chi.Router) {
+				g3.Get("/deep", h)
+			})
+		})
+	})
+	r.Route("/v1", func(v chi.Router) {
+		v.Route("/v1", func(v2 chi.Router) {
+			v2.Get("/twice", h)
+		})
+	})
+	r.Route("/api/v1", func(w chi.Router) {
+		w.Route("/v1", func(w2 chi.Router) {
+			w2.Get("/tail", h)
+		})
+	})
+	// Mount of a separately built sub-router, nested the same way.
+	inner := chi.NewRouter()
+	inner.Get("/mounted", h)
+	outer := chi.NewRouter()
+	outer.Mount(conf.BaseUri("/inner"), inner)
+	r.Mount(conf.BaseUri("/outer"), outer)
+
 	_ = http.ListenAndServe(":8080", r)
 }

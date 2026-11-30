@@ -23,7 +23,10 @@ import (
 // TestTestdata_DynamicPrefixNameCollision_Frameworks pins issue #687 on the
 // other frameworks' mount shapes (golden rule 5). On chi, Route reaches the
 // mount handler twice; renaming before the re-visit guard used to add a
-// phantom segment (`/{path3}/{path2}/item/{path}`).
+// phantom segment (`/{path3}/{path2}/item/{path}`). The nested cases pin #690:
+// that re-visit is told apart by the mount call, so a nested mount whose prefix
+// renders the same text as its parent's still joins, without doubling a
+// prefix that really is a re-visit.
 func TestTestdata_DynamicPrefixNameCollision_Frameworks(t *testing.T) {
 	cases := []struct {
 		name string
@@ -35,6 +38,14 @@ func TestTestdata_DynamicPrefixNameCollision_Frameworks(t *testing.T) {
 			"/{path2}/item/{path}",
 			"/{path2}/{path}/y",
 			"/e/{path}/{path2}",
+			// Nested prefixes are one segment each, unresolved or literal (#690).
+			"/{path}/{path2}/leaf",
+			"/{path}/{path2}/{path3}/deep",
+			"/v1/v1/twice",
+			"/api/v1/v1/tail",
+			// A sub-router Mounted under an unresolved prefix, itself Mounted
+			// under one: two segments, not the outer one alone.
+			"/{path}/{path2}/mounted",
 		}},
 		{"mux", spec.DefaultMuxConfig(), []string{
 			// Receiver-style Path("/{path}") under an unresolved prefix: the route
@@ -52,17 +63,28 @@ func TestTestdata_DynamicPrefixNameCollision_Frameworks(t *testing.T) {
 			"/{path2}/item/{path}",
 			"/{path2}/{path}/y",
 			"/e/{path}/{path2}",
+			// Nested prefixes are one segment each, unresolved or literal (#690).
+			"/{path}/{path2}/leaf",
+			"/{path}/{path2}/{path3}/deep",
+			"/v1/v1/twice",
+			"/api/v1/v1/tail",
 		}},
 		{"echo", spec.DefaultEchoConfig(), []string{
 			"/{path2}/item/{path}",
 			"/{path2}/{path}/y",
 			"/e/{path}/{path2}",
+			// Nested prefixes are one segment each, unresolved or literal (#690).
+			"/{path}/{path2}/leaf",
+			"/{path}/{path2}/{path3}/deep",
+			"/v1/v1/twice",
+			"/api/v1/v1/tail",
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			out := loadTestdata(t, "dynamic_prefix_name_collision_"+tc.name, tc.cfg)
 			noDanglingRefs(t, out)
+			assertPlaceholderParams(t, out)
 			if len(out.Paths) != len(tc.want) {
 				t.Errorf("paths = %v, want %v", mapPathKeys(out.Paths), tc.want)
 			}
