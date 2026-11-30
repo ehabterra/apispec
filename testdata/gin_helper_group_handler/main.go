@@ -37,7 +37,7 @@ func versionReg(parent *gin.RouterGroup, suffix string) {
 }
 
 // A helper forwarding its group to another helper, fed two different groups
-// (issue #636): left as it is today, see the structural test.
+// (issue #636): each caller's route belongs under its own group.
 func idReg(g *gin.RouterGroup, p string)        { g.GET(p, plain) }
 func wrapReg(parent *gin.RouterGroup, p string) { idReg(parent, p) }
 
