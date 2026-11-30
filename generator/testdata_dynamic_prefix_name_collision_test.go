@@ -1,0 +1,97 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/ehabterra/apispec/spec"
+)
+
+var templateNameRe = regexp.MustCompile(`\{([^}]+)\}`)
+
+// TestTestdata_DynamicPrefixNameCollision pins issue #687: an unresolvable
+// group prefix is a synthesized {path}, which used to repeat when the route
+// declared its own `path` param, giving a template with a duplicate name and
+// one parameter for two segments. The synthesized name yields; the route's own
+// never changes, because handlers read it by that name.
+func TestTestdata_DynamicPrefixNameCollision(t *testing.T) {
+	out := loadTestdata(t, "dynamic_prefix_name_collision", spec.DefaultGinConfig())
+	noDanglingRefs(t, out)
+
+	want := map[string]bool{
+		"/{path2}/folders/import/{path}": true,
+		"/{path2}/items/{path}":          true,
+		"/{path}/leaf":                   true, // change-detector: nested unresolved groups collapse (re-visit guard), as on main
+		"/e/{path}/{path2}":              true, // real prefix :path, synthesized route path
+		"/{path2}/{path}/y":              true, // synthesized outer group, real inner :path
+		"/{path}/things/{id}":            true, // control: no clash, unchanged
+	}
+	if len(out.Paths) != len(want) {
+		t.Errorf("paths = %v, want %d", mapPathKeys(out.Paths), len(want))
+	}
+	for p := range want {
+		if !hasPath(out, p) {
+			t.Errorf("missing %s; have %v", p, mapPathKeys(out.Paths))
+		}
+	}
+
+	for path, item := range out.Paths {
+		seen := map[string]bool{}
+		for _, m := range templateNameRe.FindAllStringSubmatch(path, -1) {
+			if seen[m[1]] {
+				t.Errorf("%s repeats placeholder %q", path, m[1])
+			}
+			seen[m[1]] = true
+		}
+		op := item.Get
+		if op == nil {
+			t.Fatalf("%s has no GET", path)
+		}
+		count := map[string]int{}
+		for _, p := range op.Parameters {
+			if p.In == "path" {
+				count[p.Name]++
+			}
+			if p.Ref != "" {
+				key := strings.TrimPrefix(p.Ref, "#/components/parameters/")
+				comp := out.Components.Parameters[key]
+				if comp == nil {
+					t.Errorf("%s: dangling parameter ref %s", path, p.Ref)
+					continue
+				}
+				count[comp.Name]++
+				if _, ok := comp.Extensions["x-warning"]; !ok {
+					t.Errorf("%s: synthesized %s lost its x-warning", path, key)
+				}
+			}
+		}
+		for name := range seen {
+			if count[name] != 1 {
+				t.Errorf("%s: placeholder %q has %d path parameters, want 1", path, name, count[name])
+			}
+		}
+	}
+
+	// The route's own params keep their name and stay inline.
+	for _, p := range []string{"/{path2}/folders/import/{path}", "/{path2}/items/{path}"} {
+		op := out.Paths[p].Get
+		if op == nil || !hasPathParam(op.Parameters, "path") {
+			t.Errorf("%s: the route's own path param must stay inline and named path", p)
+		}
+	}
+}
