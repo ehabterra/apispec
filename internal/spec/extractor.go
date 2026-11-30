@@ -1435,6 +1435,38 @@ func disambiguateDynamicNames(path string, dyn []string, taken map[string]struct
 	return path, out
 }
 
+// disambiguateLateResolvedPath is handleRouteNode's entry rename for a route
+// whose path resolves only from a chain child, after its prefix was joined
+// (`Methods("GET").Path("/{path}").HandlerFunc(h)`, issue #687). That re-entry
+// carries no mount path, so the entry rename never sees the clash. priorDyn is
+// the route's dynamic names from before the pattern ran: the prefix's
+// synthesized set. Names the pattern added are the route's own synthesized
+// ones, so they are not "real" and do not displace the prefix's.
+func disambiguateLateResolvedPath(route *RouteInfo, priorDyn []string) {
+	if route.MountPath == "" || len(priorDyn) == 0 {
+		return
+	}
+	real := templateParamNames(route.Path, nil)
+	for _, n := range route.DynamicParams {
+		if !slices.Contains(priorDyn, n) {
+			delete(real, n)
+		}
+	}
+	mountPath, renamed := disambiguateDynamicNames(route.MountPath, priorDyn, real)
+	if mountPath == route.MountPath {
+		return
+	}
+	route.MountPath = mountPath
+	dyn := make([]string, len(route.DynamicParams))
+	for i, n := range route.DynamicParams {
+		if j := slices.Index(priorDyn, n); j >= 0 {
+			n = renamed[j]
+		}
+		dyn[i] = n
+	}
+	route.DynamicParams = dyn
+}
+
 // appendUniqueStrings returns base + extras with duplicates removed,
 // preserving first-seen order. Used to merge mount-inherited dynamic
 // placeholder names into a route without ballooning the slice.
@@ -1640,7 +1672,9 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, r
 		// call's still-unresolved parameters (issue #221).
 		childMayComplete := mayComplete && e.completesSameRegistration(routeNode, child)
 		if childMayComplete {
+			priorDyn := route.DynamicParams
 			if isRoute := e.executeRoutePattern(child, route); isRoute {
+				disambiguateLateResolvedPath(route, priorDyn)
 				e.handleRouteNode(child, route, "", mountTags, route.DynamicParams, nil, routes)
 			}
 		}

@@ -37,9 +37,16 @@ func TestTestdata_DynamicPrefixNameCollision_Frameworks(t *testing.T) {
 			"/e/{path}/{path2}",
 		}},
 		{"mux", spec.DefaultMuxConfig(), []string{
-			// Chain-style Path("/{path}") under an unresolved prefix: the route
+			// Receiver-style Path("/{path}") under an unresolved prefix: the route
 			// keeps {path}, the prefix is the one renamed.
 			"/{path2}/{path}",
+			// Late-resolved Path() (k, m): the verb comes first, so the route's
+			// own {path} resolves after the prefix was joined.
+			"/{path2}/zz/{path}",
+			// Change-detector, not intent: a verb-first chain under an unresolved
+			// prefix also emits a phantom POST at the bare placeholder (it is on
+			// main too). Drop this when that is fixed.
+			"/{path}",
 			"/{path2}/item/{path}",
 			"/{path2}/{path}/y",
 			"/e/{path}/{path2}",

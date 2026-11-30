@@ -27,10 +27,17 @@ func main() {
 	f2 := f.PathPrefix("/{path}").Subrouter()
 	f2.HandleFunc("/y", h).Methods("GET")
 
-	// Chain-style registration: the route's own path resolves after the prefix
-	// has been joined.
+	// Receiver-style Path(): resolved at entry.
 	g := r.PathPrefix(conf.BaseUri("/g")).Subrouter()
 	g.Path("/{path}").HandlerFunc(h).Methods("GET")
+
+	// Late-resolved Path(): the verb comes first, so the route enters with an
+	// empty path and its own {path} resolves after the prefix was joined.
+	k := r.PathPrefix(conf.BaseUri("/k")).Subrouter()
+	k.Methods("DELETE").Path("/{path}").HandlerFunc(h)
+
+	m := r.PathPrefix(conf.BaseUri("/m")).Subrouter()
+	m.Methods("POST").Path("/zz/{path}").HandlerFunc(h)
 
 	_ = http.ListenAndServe(":8080", r)
 }
