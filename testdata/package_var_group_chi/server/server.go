@@ -4,6 +4,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -21,6 +22,8 @@ var (
 	V2     chi.Router
 	Ambig  chi.Router
 	Wired  chi.Router
+
+	Discarded chi.Router
 )
 
 func Setup() {
@@ -37,9 +40,20 @@ func Setup() {
 	loc := chi.NewRouter()
 	loc.Get("/x", OK)
 	mountAt(Engine, "/loc", loc)
+
+	// discard hands an external call its parameter only after replacing it,
+	// so what it mounts is never Discarded.
+	Discarded = chi.NewRouter()
+	Engine.Mount("/public", discard(Discarded))
 }
 
 func mountAt(p chi.Router, path string, sub chi.Router) { p.Mount(path, sub) }
+
+func discard(g chi.Router) chi.Router {
+	g = chi.NewRouter()
+	_ = fmt.Sprint(g)
+	return g
+}
 
 func SetupA() {
 	Ambig = chi.NewRouter()

@@ -7,6 +7,8 @@
 //	/wired/wired-same, /wired/wired-cross
 //	                Wired is mounted through an in-module wrapper, mountAt
 //	/loc/x          a local mounted through the same wrapper
+//	/secret         Discarded is passed to discard, which replaces its
+//	                parameter before an external call sees it: never /public
 //	/ambig          Ambig is mounted twice, at two prefixes, and holds two
 //	                routers: no prefix
 package main

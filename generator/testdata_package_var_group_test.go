@@ -53,10 +53,13 @@ func TestTestdata_PackageVarGroup(t *testing.T) {
 		// chi's prefix comes from Mount, of the var as an argument, and from the
 		// router Route returns. Wired is mounted through an in-module wrapper
 		// whose Mount argument is its parameter, as is a local beside it: each
-		// keeps its own prefix, and neither takes the other's.
+		// keeps its own prefix, and neither takes the other's. Discarded is
+		// passed to a helper that replaces its parameter before an external
+		// call sees it: /secret stays bare, since the Mount of the helper's result
+		// mounts another router.
 		{fixture: "package_var_group_chi", verb: "GET", cfg: spec.DefaultChiConfig,
-			extra:  []string{"/v2/routed", "/wired/wired-same", "/wired/wired-cross", "/loc/x"},
-			absent: []string{"/wired-same", "/wired-cross", "/x", "/wired/x", "/loc/wired-same", "/loc/wired-cross"},
+			extra:  []string{"/v2/routed", "/wired/wired-same", "/wired/wired-cross", "/loc/x", "/secret"},
+			absent: []string{"/wired-same", "/wired-cross", "/x", "/wired/x", "/loc/wired-same", "/loc/wired-cross", "/public/secret"},
 		},
 	}
 	for _, c := range cases {
@@ -115,16 +118,17 @@ func TestTestdata_PackageVarGroupScopes(t *testing.T) {
 	}
 
 	// Twice is assigned two groups in one function, Inited one in a function
-	// after its declaration gave it another. One assignment link each is all
-	// the tree has — the earlier write and the initializer leave none — so
-	// it is the count of assignment sites that keeps either from being taken
-	// as the only value.
-	for _, path := range []string{"/twice", "/inited"} {
+	// after its declaration gave it another, and TupleInited the same after a
+	// declaration giving it one result of a multi-value call. One assignment
+	// link each is all the tree has — the earlier write and the initializer
+	// leave none — so it is the count of assignment sites that keeps any of
+	// them from being taken as the only value.
+	for _, path := range []string{"/twice", "/inited", "/tuple-inited"} {
 		if opFor(out.Paths[path], "GET") == nil {
 			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
 		}
 	}
-	for _, path := range []string{"/t1/twice", "/t2/twice", "/declared/inited", "/reassigned/inited"} {
+	for _, path := range []string{"/t1/twice", "/t2/twice", "/declared/inited", "/reassigned/inited", "/tuple-reassigned/tuple-inited", "/ts/tuple-inited", "/tf/tuple-inited"} {
 		if _, ok := out.Paths[path]; ok {
 			t.Errorf("%s documented: one of two values was guessed", path)
 		}

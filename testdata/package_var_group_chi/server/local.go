@@ -5,4 +5,5 @@ func RegisterLocal() {
 	V2.Get("/routed", OK)
 	Ambig.Get("/ambig", OK)
 	Wired.Get("/wired-same", OK)
+	Discarded.Get("/secret", OK)
 }

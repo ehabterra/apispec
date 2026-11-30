@@ -272,7 +272,10 @@ func (n *LazyNode) packageVarArgProducerIDs() []string {
 //
 // Only a parameter passed on whole counts. A call on it (`p.Get(…)`) is a
 // registration the parameter binding already places, and a callee with no
-// body — a func-typed variable — makes no call at all.
+// body — a func-typed variable — makes no call at all. Nor does a parameter
+// the callee assigns: past `g = chi.NewRouter()` the name holds another value,
+// and an external call handed it never sees arg (assignsParam, as the return
+// resolver rules).
 //
 // The answer is memoized per function, parameter and hop count. Whether a
 // forwarding chain fits in the hops that remain depends on how many were
@@ -301,6 +304,10 @@ func (t *LazyTree) reachesExternalCall(edge *metadata.CallGraphEdge, arg *metada
 		t.pkgVarForwards = map[forwardKey]bool{}
 	}
 	reaches := false
+	if t.assignsParam(edge, param) {
+		t.pkgVarForwards[memoKey] = false
+		return false
+	}
 	for _, inner := range t.meta.Callers[fn] {
 		for _, a := range inner.Args {
 			if a != nil && a.GetKind() == metadata.KindIdent && a.GetName() == param && t.reachesExternalCall(inner, a, hops+1) {
@@ -414,7 +421,8 @@ func (t *LazyTree) readsFrame(edge *metadata.CallGraphEdge, frameNames map[strin
 }
 
 // packageVarInitialized reports whether pv's declaration gives it a value
-// (`var API = engine.Group("/api")`).
+// (`var API = engine.Group("/api")`), alone or as one result of a multi-value
+// call (`var _, API = pair()`).
 func (t *LazyTree) packageVarInitialized(pv metadata.PackageVar) bool {
 	pkg := t.meta.Packages[getString(t.meta, pv.Pkg)]
 	if pkg == nil {
@@ -422,7 +430,7 @@ func (t *LazyTree) packageVarInitialized(pv metadata.PackageVar) bool {
 	}
 	name := getString(t.meta, pv.Name)
 	for _, file := range pkg.Files {
-		if v := file.Variables[name]; v != nil && getString(t.meta, v.Value) != "" {
+		if v := file.Variables[name]; v != nil && (v.TupleInit || getString(t.meta, v.Value) != "") {
 			return true
 		}
 	}
