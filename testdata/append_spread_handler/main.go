@@ -35,6 +35,13 @@ func (c *Combo) GetOne(h any) *Combo { c.r.Get(c.pattern, append(c.h, h)...); re
 // slice itself — no handler inside it is the last element.
 func (c *Combo) GetNoSpread(h ...any) *Combo { c.r.Get(c.pattern, append(c.h, h)...); return c }
 
+// A parameter named like the handler the caller passes: the spread element is
+// the caller's viaShadow, never the wrapper's parameter of that name.
+func (c *Combo) GetShadow(viaShadow any, h ...any) *Combo {
+	c.r.Get(c.pattern, append(c.h, h...)...)
+	return c
+}
+
 type User struct {
 	Name string `json:"name"`
 }
@@ -53,6 +60,9 @@ type Key struct {
 type Email struct {
 	Address string `json:"address"`
 }
+type Star struct {
+	Count int `json:"count"`
+}
 type Hook struct {
 	URL string `json:"url"`
 }
@@ -64,6 +74,7 @@ func viaOne(w http.ResponseWriter, _ *http.Request)      { json.NewEncoder(w).En
 func viaNoSpread(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).Encode(Team{}) }
 func viaChain(w http.ResponseWriter, _ *http.Request)    { json.NewEncoder(w).Encode(Key{}) }
 func viaTwo(w http.ResponseWriter, _ *http.Request)      { json.NewEncoder(w).Encode(Email{}) }
+func viaShadow(w http.ResponseWriter, _ *http.Request)   { json.NewEncoder(w).Encode(Star{}) }
 func mw(w http.ResponseWriter, _ *http.Request)          {}
 
 func main() {
@@ -79,6 +90,7 @@ func main() {
 	hook := func(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).Encode(Hook{}) }
 	r.Combo("/hook", mw).Get(hook)
 	r.Combo("/one", mw).GetOne(viaOne)
+	r.Combo("/shadow", mw).GetShadow(direct, viaShadow)
 	r.Combo("/nospread", mw).GetNoSpread(viaNoSpread)
 	// Negative: no handler passed — only the stored middleware is in the slice.
 	r.Combo("/empty", mw).Get()

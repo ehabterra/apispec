@@ -53,7 +53,11 @@ func TestTestdata_AppendSpreadHandler(t *testing.T) {
 		"/chain":  {"viaChain", "Key"},
 		"/nomw2":  {"viaTwo", "Email"},
 		"/one":    {"viaOne", "Org"},
-		"/hook":   {"FuncLit:main.go:79:", "Hook"},
+		// The wrapper's parameter shares the handler's name and binds to
+		// another handler; the element is already the caller's value, so
+		// rebinding it would document direct's User body.
+		"/shadow": {"viaShadow", "Star"},
+		"/hook":   {"FuncLit:main.go:90:", "Hook"},
 	}
 	for path, w := range resolved {
 		item, ok := out.Paths[path]

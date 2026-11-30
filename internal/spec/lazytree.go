@@ -1902,7 +1902,13 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	}
 	// A chain spread into this call stands for its elements, bound by the call
 	// that reached this frame — so the slice is replaced by them (issue #612).
+	// They are appended last, and from spreadFrom on the plan holds values
+	// already resolved in their own scope (spreadElementValue): an element
+	// passed by the caller names the CALLER's variable, so binding it again
+	// against this frame's parameters would swap in whatever a parameter of
+	// the same name holds.
 	var spread *metadata.CallArgument
+	spreadFrom := len(plan)
 	if extra := n.spreadSpecs(); len(extra) > 0 {
 		spread = spreadArgOf(n.edge)
 		plan = append(plan[:len(plan):len(plan)], extra...)
@@ -1918,7 +1924,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	// Leaving it nil means they allocate nothing; append sizes the rest to what
 	// they actually hold, and 91% of expansions hold two children or fewer.
 	childCount := 0
-	for _, spec := range plan {
+	for i, spec := range plan {
 		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
 			continue
 		}
@@ -1927,7 +1933,9 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		// that binding lives on this node's parent frame. Substituted here, so
 		// the cycle guard, the prune and the instance caps all judge the child
 		// that will actually be built (issue #466).
-		spec = n.boundSpec(spec)
+		if i < spreadFrom {
+			spec = n.boundSpec(spec)
+		}
 		if spec.arg == nil && childCount >= n.tree.limits.MaxChildrenPerNode {
 			continue
 		}
