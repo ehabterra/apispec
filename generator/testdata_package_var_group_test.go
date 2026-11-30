@@ -41,7 +41,11 @@ func TestTestdata_PackageVarGroup(t *testing.T) {
 	cases := []packageVarGroupCase{
 		{fixture: "package_var_group", verb: "GET", cfg: spec.DefaultGinConfig, extra: []string{
 			"/api/inline", "/api/method", "/api/helped", "/api/helped-local", "/api/forwarded", "/loc/forwarded",
-		}, absent: []string{"/forwarded", "/loc/api/forwarded", "/api/loc/forwarded"}},
+			"/v1/ret/direct", "/v1/ret/forwarded", "/v1/ret/local-ret",
+		}, absent: []string{
+			"/forwarded", "/loc/api/forwarded", "/api/loc/forwarded",
+			"/direct", "/local-ret", "/ret/direct", "/ret/forwarded", "/ret/local-ret",
+		}},
 		{fixture: "package_var_group_echo", verb: "GET", cfg: spec.DefaultEchoConfig},
 		{fixture: "package_var_group_fiber", verb: "GET", cfg: spec.DefaultFiberConfig},
 		// chi's prefix comes from Mount, of the var as an argument, and from the

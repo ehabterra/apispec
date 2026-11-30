@@ -478,11 +478,20 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 		if rel == nil {
 			return nil, false
 		}
-		h, ok := r.holder(rel.Edge, rel.Assignment.ReturnIndex, in, hops+1)
+		// A package variable claimed from another function holds one value
+		// for every invocation, made where its one assignment runs: none of
+		// this chain. Read in the chain, its producer was placed beneath the
+		// invoked function's site, an ancestry no node has, and a helper
+		// returning `root.Group("/x")` lost every route bound to its result.
+		hin := in
+		if r.t.packageVarClaim(rel, e) {
+			hin = noInvocation
+		}
+		h, ok := r.holder(rel.Edge, rel.Assignment.ReturnIndex, hin, hops+1)
 		if !ok {
 			return nil, false
 		}
-		if inside {
+		if inside && hin != noInvocation {
 			tree, ok := r.returned(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1)
 			if !ok {
 				tree = returnPlace{key: strings.TrimPrefix(rel.Edge.Callee.ID(), "*")}

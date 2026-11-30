@@ -418,6 +418,13 @@ func (t *LazyTree) packageVarInitialized(pv metadata.PackageVar) bool {
 	return false
 }
 
+// packageVarClaim reports whether rel claimed e as a package-level variable
+// assigned in another function (packageVarClaims), not as a variable of e's own
+// scope.
+func (t *LazyTree) packageVarClaim(rel *metadata.AssignmentLink, e *metadata.CallGraphEdge) bool {
+	return rel.Assignment.Target != nil && rel.Edge.Caller.BaseID() != e.Caller.BaseID()
+}
+
 // producerKeyOf is the node key of the call that produced rel's value.
 func producerKeyOf(rel *metadata.AssignmentLink) string {
 	return strings.TrimPrefix(rel.Edge.Callee.ID(), "*")
