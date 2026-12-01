@@ -116,6 +116,8 @@ func main() {
 	api.routes()
 	api.methodShadow(pkgHandler)
 	api.methodShadowPkg()
+	shadowSole(health)
+	(&solo{}).shadow(health)
 
 	// The control: inline.
 	mux.HandleFunc("GET /inline", func(w http.ResponseWriter, r *http.Request) {
@@ -177,4 +179,27 @@ func (a *API) initScopeMethod() {
 		a.mux.HandleFunc("GET /minit/inner", pkgHandler)
 	}
 	a.mux.HandleFunc("GET /minit/outer", pkgHandler)
+}
+
+// A package-level mux and the handler as the ONLY parameter (issue #620): the
+// inner block's `g` shadows the parameter, so the inner call names the closure
+// and only the outer call names what the caller bound.
+var gmux = http.NewServeMux()
+
+func shadowSole(g http.HandlerFunc) {
+	if os.Getenv("SHADOW") != "" {
+		g := func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(Inner{}) }
+		gmux.HandleFunc("GET /fshadow/inner", g)
+	}
+	gmux.HandleFunc("GET /fshadow/outer", g)
+}
+
+type solo struct{}
+
+func (s *solo) shadow(g http.HandlerFunc) {
+	if os.Getenv("SHADOW") != "" {
+		g := func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(Inner{}) }
+		gmux.HandleFunc("GET /sshadow/inner", g)
+	}
+	gmux.HandleFunc("GET /sshadow/outer", g)
 }
