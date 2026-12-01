@@ -52,20 +52,23 @@ func TestTestdata_WrapperMountCrossPkg(t *testing.T) {
 		// caller's prefix.
 		"/health/ping": true,
 		"/status/ping": true,
-		// MountFixed is left unapplied: the route keeps the context it was
-		// registered in rather than "/v1/f", which drops the wrapper's "/fixed".
-		"/f": true,
+		// MountFixed is not derived as a forwarding mount: applying the call
+		// site's "/v1" would document "/v1/f", dropping the wrapper's "/fixed".
+		// The framework mount in its body links the sub-router it was handed
+		// (#631) at the path it can read, `path.Join("/fixed", pattern)`, which
+		// does not resolve and renders as a placeholder, as any mount at an
+		// unresolved path does. It is never "/f": nothing serves the route there.
+		"/{path}/f": true,
 		// Mount, the factory's local has the caller variable's own name
 		// (issue #628).
 		"/api/same/same": true,
-		// MountPair's second router is never under "/api/p" or "/api/pv".
-		// Change detector: the body's `Mount("/extra", extra.ChiRouter)` names
-		// the parameter through a field selector, and resolveArgThroughParams
-		// follows a bare identifier only, so the router keeps the caller's
-		// outer context. When that is fixed these become "/extra/x" and
-		// "/extra/xv".
-		"/x":  true,
-		"/xv": true,
+		// MountPair's second router is never under "/api/p" or "/api/pv": the
+		// body mounts it at "/extra", through a field of the parameter (#631).
+		// The variable form (`pv, xv := …`) also pins that each name of a
+		// parallel assignment is linked to its own producer, not the first
+		// call's routes.
+		"/extra/x":  true,
+		"/extra/xv": true,
 	}
 	for path := range want {
 		item, ok := out.Paths[path]

@@ -371,6 +371,11 @@ type Extractor struct {
 	// read only by that function's re-visit check.
 	mountEdge *metadata.CallGraphEdge
 
+	// fieldScope narrows the walk of a linked producer subtree to the routes
+	// registered on the one field a mount selected (issue #631); nil outside
+	// such a walk. Set and restored by handleMountNode, like mountEdge.
+	fieldScope *fieldScope
+
 	// fwdFrames interns the forwarding frames that more than one call
 	// contributes to (composeFrame), so a route-walk visit names one in O(1).
 	// fwdChains[id-1] is the link frame id was interned from, and fwdTrimmed
@@ -666,6 +671,21 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 	// the sub-tree under a different mount). Cycles within a single mount
 	// context still short-circuit because mountPath only changes when a
 	// Mount call introduces a new prefix — see issue #34 follow-up.
+	// Inside a field-scoped link, a call on another part of the produced value
+	// is not walked at all, and one made on the field itself takes its whole
+	// subtree with it: everything below belongs to the field. See fieldScope.
+	if s := e.fieldScope; s != nil {
+		switch s.classify(e, node) {
+		case fieldOff:
+			return
+		case fieldOn:
+			e.fieldScope = nil
+			e.traverseForRoutesWithVisited(node, parentFrame, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+			e.fieldScope = s
+			return
+		}
+	}
+
 	read, frame := e.forwardingFrames(node, parentFrame)
 	nodeKey := visitKey(node, read, mountPath)
 	if visited[nodeKey] {
@@ -686,7 +706,7 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 		// chi/echo `Use`) applies to its sibling routes/mounts that share the
 		// same caller scope, so gather it per-caller and fold it into each
 		// child's carried security.
-		children := node.GetChildren()
+		children := e.fieldScopedChildren(node.GetChildren())
 		routerByCaller := e.collectRouterSecurityByCaller(children)
 		for _, child := range children {
 			childMW := mergeMW(mountMW, routerByCaller[e.callerKey(child)])
@@ -1180,10 +1200,26 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 	// prefix, which is what makes the un-prefixed copy appear; it is dropped by
 	// dropSubsumedMountPrefixes, whose whole job is that a route reached through
 	// several contexts keeps only its most-mounted form.
-	if mountInfo.RouterArg != nil {
-		if callerArg, _ := resolveArgThroughParams(mountInfo.RouterArg, node); callerArg != nil && callerArg != mountInfo.RouterArg {
-			if target := e.findTargetNode(callerArg); target != nil {
+	//
+	// A field of the parameter (`r.Mount("/fv", e.ChiRouter)`, issue #631) is the
+	// same link: the field is part of the value the caller passed, so the routes
+	// registered on it hang under that value's producer too. See
+	// mountedCallerArg for what it follows and where it stops.
+	//
+	// A field link takes only the routes registered on THAT field. One value
+	// routinely carries several routers (`r.Mount("/public", rs.Public)`,
+	// `r.Mount("/admin", rs.Admin)`), and walking the whole producer documented
+	// every route at both prefixes, two of the four paths invented. Where the
+	// field cannot be followed, nothing is linked (see producerFieldScope).
+	if callerArg, field := e.mountedCallerArg(mountInfo.RouterArg, node); callerArg != nil {
+		if target := e.findTargetNode(callerArg); target != nil {
+			if len(field) == 0 {
 				e.mountRouterSubtree(target, mountPath, mountTags, childDynParams, subtreeMW, routes, visited)
+			} else if scope := e.producerFieldScope(target, field); scope != nil {
+				outer := e.fieldScope
+				e.fieldScope = scope
+				e.mountRouterSubtree(target, mountPath, mountTags, childDynParams, subtreeMW, routes, visited)
+				e.fieldScope = outer
 			}
 		}
 	}
@@ -1453,7 +1489,7 @@ func (e *Extractor) handleRouterAssignment(mountInfo MountInfo, mountPath string
 func (e *Extractor) mountRouterSubtree(target TrackerNodeInterface, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
 	// Router-scope middleware among the sub-router's children (e.g. a `Use`
 	// registered on it) guards its routes, correlated per caller.
-	children := target.GetChildren()
+	children := e.fieldScopedChildren(target.GetChildren())
 	routerByCaller := e.collectRouterSecurityByCaller(children)
 	for _, child := range children {
 		newTags := mountTags
@@ -4777,6 +4813,54 @@ func madeFromSameFrame(into, edge *metadata.CallGraphEdge) bool {
 	return into.Caller.BaseID() == frame && into.Callee.BaseID() != frame
 }
 
+// mountedCallerArg returns the caller's argument a mount's router is part of,
+// when the router is a parameter of the function the mount is written in or a
+// field reached from one, and nil when there is nothing to link. The field
+// chain the mount selects below the parameter (`ChiRouter` for
+// `e.ChiRouter`) is returned with it, nil for the bare parameter.
+//
+// What a parameter binding names is the selector chain's ROOT, so that is what
+// is followed. A router computed from the parameter (`e.Build()`) has no root:
+// it is a new value no caller produced. Neither is a mount of the function's
+// own local linked: its root is no parameter, so it resolves to itself.
+//
+// The walk stops, linking nothing, at a call that is itself a mount of the very
+// argument it binds — a project router's forwarding Mount method (#611):
+//
+//	func (r *Router) Mount(pattern string, sub *Router) {
+//		r.chiRouter.Mount(r.getPattern(pattern), sub.chiRouter)
+//	}
+//
+// That call already places the argument under the prefix its caller wrote, by
+// containment, and the framework mount in its body knows only the path the
+// method made of its parameter (`/{path}` here). Linking from the body too
+// documented every such route a second time, under that placeholder.
+func (e *Extractor) mountedCallerArg(routerArg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, []string) {
+	root, field := selectorPath(routerArg)
+	if root == nil {
+		return nil, nil
+	}
+	arg, cur := root, node
+	for i := 0; i < paramHopLimit; i++ {
+		next, at := argViaParent(arg, cur)
+		if next == nil || at == nil {
+			break
+		}
+		if outer, ok := e.executeMountPattern(at); ok && outer.RouterArg != nil && outer.RouterArg.ID() == next.ID() {
+			return nil, nil
+		}
+		arg, cur = next, at
+	}
+	if arg == root {
+		return nil, nil
+	}
+	return arg, field
+}
+
+// paramHopLimit caps how many wrapper calls a parameter is followed up through
+// to the caller's concrete argument.
+const paramHopLimit = 8
+
 // resolveArgThroughParams follows a parameter ident up through one or more
 // wrapper calls to the caller's concrete argument. It is the request/response
 // dual of inlining a binding helper: e.g. for `c.Bind(v)` inside a custom
@@ -4787,8 +4871,7 @@ func madeFromSameFrame(into, edge *metadata.CallGraphEdge) bool {
 // arg unchanged when nothing resolves.
 func resolveArgThroughParams(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
 	cur := node
-	const maxHops = 8
-	for i := 0; i < maxHops; i++ {
+	for i := 0; i < paramHopLimit; i++ {
 		next, nextNode := argViaParent(arg, cur)
 		if next == nil {
 			break
