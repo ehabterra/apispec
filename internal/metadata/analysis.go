@@ -641,31 +641,14 @@ func traceVariableOriginHelper(
 				}
 				// If the assignment is from a function call, follow the return value
 				if assign.CalleeFunc != "" && assign.CalleePkg != "" {
+					var retVars []CallArgument
+					var returns [][]CallArgument
+					found := false
 					for _, calleeFile := range metadata.SortedFiles(assign.CalleePkg) {
 						if calleeFn, ok := calleeFile.Functions[assign.CalleeFunc]; ok {
-							retIdx := assign.ReturnIndex
-							if retIdx < len(calleeFn.ReturnVars) {
-								retArg := calleeFn.ReturnVars[retIdx]
-							OuterLoop:
-								for retArg.GetKind() != KindIdent {
-									switch retArg.GetKind() {
-									case KindSelector:
-										retArg = *retArg.Sel
-									case KindUnary, KindCompositeLit:
-										retArg = *retArg.X
-									default:
-										break OuterLoop
-									}
-								}
-								if retArg.GetKind() == KindIdent && retArg.Name != -1 {
-									_, _, t, f := traceVariableOriginHelper(retArg.GetName(), assign.CalleeFunc, assign.CalleePkg, metadata, visited)
-									return retArg.GetName(), assign.CalleePkg, t, f
-								}
-								// For literals or other expressions, return as is
-								return retArg.GetName(), assign.CalleePkg, &retArg, funcName
-							}
+							retVars, returns, found = calleeFn.ReturnVars, calleeFn.Returns, true
+							break
 						}
-
 					}
 
 					// The METHOD lookup is PACKAGE-wide, so it sits after the
@@ -682,30 +665,27 @@ func traceVariableOriginHelper(
 					// response bodies, parameters reached through a builder —
 					// was silently absent (issue #380).
 					//
-					// A function still wins over a method, because the loop
-					// above returns on the first file that declares one.
-					if calleeMethod := metadata.methodInPackage(assign.CalleePkg, assign.CalleeFunc); calleeMethod != nil {
-						retIdx := assign.ReturnIndex
-						if retIdx < len(calleeMethod.ReturnVars) {
-							retArg := calleeMethod.ReturnVars[retIdx]
-						OuterLoop2:
-							for retArg.GetKind() != KindIdent {
-								switch retArg.GetKind() {
-								case KindSelector:
-									retArg = *retArg.Sel
-								case KindUnary, KindCompositeLit:
-									retArg = *retArg.X
-								default:
-									break OuterLoop2
-								}
-							}
-							if retArg.GetKind() == KindIdent && retArg.Name != -1 {
-								_, _, t, f := traceVariableOriginHelper(retArg.GetName(), assign.CalleeFunc, assign.CalleePkg, metadata, visited)
-								return retArg.GetName(), assign.CalleePkg, t, f
-							}
-							// For literals or other expressions, return as is
-							return retArg.GetName(), assign.CalleePkg, &retArg, funcName
+					// A function still wins over a method: the loop above
+					// stops at the first file that declares one.
+					if !found {
+						if calleeMethod := metadata.methodInPackage(assign.CalleePkg, assign.CalleeFunc); calleeMethod != nil {
+							retVars, returns, found = calleeMethod.ReturnVars, calleeMethod.Returns, true
 						}
+					}
+					if found && assign.ReturnIndex < len(retVars) {
+						retArg, isVar := returnedVariable(retVars[assign.ReturnIndex], returns, assign.ReturnIndex)
+						if !isVar {
+							// Not one variable — a call, a composite literal, or
+							// different values on different paths: the value has
+							// no single name in the callee, so the caller's own
+							// variable is the furthest origin there is, and its
+							// assignment is the producer (issue #640). Following
+							// the first return of several would pick one of them
+							// (golden rule #7).
+							return cacheAndReturn(varName, pkgName, funcName, &retArg)
+						}
+						_, _, t, f := traceVariableOriginHelper(retArg.GetName(), assign.CalleeFunc, assign.CalleePkg, metadata, visited)
+						return retArg.GetName(), assign.CalleePkg, t, f
 					}
 				}
 				return cacheAndReturn(varName, pkgName, funcName, &assign.Value)
@@ -728,6 +708,95 @@ func traceVariableOriginHelper(
 	}
 	return varName, pkgName, nil, funcName
 }
+
+// returnedVariable unwraps the value a callee hands back at return index idx
+// and reports whether it is one variable the trace can follow. ret is the
+// value ReturnVars records there; returns holds every return statement, and
+// each must name the same variable, a nil aside. ReturnVars keeps only the
+// first statement of the greatest arity, so on its own it answers with
+// `return nil, err` for a helper that returns its router last, and with the
+// first branch of a helper that returns one of two routers. A field read
+// (`return s.router`) is followed to the field, and an address-of
+// (`return &r`) to the variable it takes.
+//
+// A composite literal is a value, never a variable: its X is the literal's
+// TYPE, so `return &Router{...}` used to come out as the "variable" Router —
+// a name no scope declares, which no producer lookup could match (issue #640).
+//
+// When the answer is false, the value handed back is ret unwrapped — the
+// recorded return, not whichever branch broke the agreement — so the caller's
+// origin type stays what it was before the agreement check existed rather
+// than depending on statement order.
+//
+// A statement too short for idx is skipped, so a tuple spread
+// (`return other()` beside `return r, nil`) is not checked: what the spread
+// call returns at idx is unknown here, and the trace follows r as it always
+// has.
+//
+// Agreement is decided on the expressions as written, before unwrapping:
+// `return a.router` and `return b.router` both unwrap to router, yet they
+// read two different fields, so they disagree — as do `return router` and
+// `return s.router`.
+func returnedVariable(ret CallArgument, returns [][]CallArgument, idx int) (CallArgument, bool) {
+	var first *CallArgument
+	for i := range returns {
+		if idx >= len(returns[i]) || isNilIdent(returns[i][idx]) {
+			continue
+		}
+		expr := &returns[i][idx]
+		if !isNamedVar(unwrapReturned(*expr)) || (first != nil && !sameReturnedExpr(*first, *expr)) {
+			return unwrapReturned(ret), false
+		}
+		if first == nil {
+			first = expr
+		}
+	}
+	if first == nil {
+		v := unwrapReturned(ret)
+		return v, isNamedVar(v) && !isNilIdent(v)
+	}
+	return unwrapReturned(*first), true
+}
+
+// sameReturnedExpr reports whether two return expressions name the same
+// variable by the same path: identical identifiers, field reads with the same
+// base and field, and the same unary operator over the same operand. Any other
+// shape — a selector over a call result, say — is never the same, which only
+// costs the trace its callee-side origin, never a wrong one.
+func sameReturnedExpr(a, b CallArgument) bool {
+	if a.GetKind() != b.GetKind() {
+		return false
+	}
+	switch a.GetKind() {
+	case KindIdent:
+		return a.Name == b.Name && a.Pkg == b.Pkg
+	case KindSelector:
+		return a.X != nil && b.X != nil && a.Sel != nil && b.Sel != nil &&
+			sameReturnedExpr(*a.X, *b.X) && sameReturnedExpr(*a.Sel, *b.Sel)
+	case KindUnary:
+		return a.Value == b.Value && a.X != nil && b.X != nil && sameReturnedExpr(*a.X, *b.X)
+	}
+	return false
+}
+
+// unwrapReturned strips field reads and address-of operators from a return
+// expression, down to the variable or value beneath them.
+func unwrapReturned(ret CallArgument) CallArgument {
+	for {
+		switch {
+		case ret.GetKind() == KindSelector && ret.Sel != nil:
+			ret = *ret.Sel
+		case ret.GetKind() == KindUnary && ret.X != nil:
+			ret = *ret.X
+		default:
+			return ret
+		}
+	}
+}
+
+func isNamedVar(a CallArgument) bool { return a.GetKind() == KindIdent && a.Name != -1 }
+
+func isNilIdent(a CallArgument) bool { return a.GetKind() == KindIdent && a.GetName() == "nil" }
 
 // methodInPackage finds a method by name anywhere in a package.
 //

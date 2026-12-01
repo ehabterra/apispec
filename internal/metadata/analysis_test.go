@@ -147,92 +147,6 @@ func main() {
 	}
 }
 
-func TestTraceVariableOrigin_MethodHandling(t *testing.T) {
-	// Create a minimal metadata structure to test the method handling path
-	meta := &Metadata{
-		StringPool: NewStringPool(),
-		Packages:   make(map[string]*Package),
-	}
-
-	// Create a test package with a method
-	pkg := &Package{
-		Files: make(map[string]*File),
-	}
-
-	// Create a test file
-	file := &File{
-		Types: make(map[string]*Type),
-	}
-
-	// Create a test type with a method
-	userType := &Type{
-		Methods: []Method{
-			{
-				Name: meta.StringPool.Get("GetName"),
-				ReturnVars: []CallArgument{
-					*NewCallArgument(meta),
-				},
-			},
-		},
-	}
-
-	// Set up the return variable properly
-	userType.Methods[0].ReturnVars[0].SetKind(KindIdent)
-	userType.Methods[0].ReturnVars[0].SetName("u.Name")
-
-	file.Types["User"] = userType
-	pkg.Files["user.go"] = file
-	meta.Packages["main"] = pkg
-
-	// Create a test assignment that simulates a method call
-	assign := Assignment{
-		CalleeFunc:  "GetName",
-		ReturnIndex: 0,
-	}
-
-	// Simulate the method lookup logic from traceVariableOriginHelper
-	var calleeMethod *Method
-	for _, t := range file.Types {
-		for _, method := range t.Methods {
-			if meta.StringPool.GetString(method.Name) == assign.CalleeFunc {
-				calleeMethod = &method
-				break
-			}
-		}
-	}
-
-	if calleeMethod == nil {
-		t.Fatal("Expected to find method GetName")
-		return
-	}
-
-	// Test return value tracing
-	retIdx := assign.ReturnIndex
-	if retIdx < len(calleeMethod.ReturnVars) {
-		retArg := calleeMethod.ReturnVars[retIdx]
-
-		// Test the OuterLoop2 logic for different kinds
-	OuterLoop2:
-		for retArg.GetKind() != KindIdent {
-			switch retArg.GetKind() {
-			case KindSelector:
-				retArg = *retArg.Sel
-			case KindUnary, KindCompositeLit:
-				retArg = *retArg.X
-			default:
-				break OuterLoop2
-			}
-		}
-
-		if retArg.GetKind() == KindIdent && retArg.Name != -1 {
-			expectedName := retArg.GetName()
-			if expectedName != "u.Name" {
-				t.Errorf("Expected return value name 'u.Name', got '%s'", expectedName)
-			}
-		}
-	}
-}
-
 func TestTraceVariableOrigin_MethodEdgeCases(t *testing.T) {
 	// Create a minimal metadata structure
 	meta := &Metadata{
@@ -307,88 +221,6 @@ func TestTraceVariableOrigin_MethodEdgeCases(t *testing.T) {
 		if retIdx >= len(calleeMethod.ReturnVars) {
 			// This should not panic and should handle the out-of-bounds case gracefully
 			t.Log("Successfully handled out-of-bounds return index")
-		}
-	}
-}
-
-func TestTraceVariableOrigin_MethodReturnValueKinds(t *testing.T) {
-	// Test different return value kinds in methods
-	meta := &Metadata{
-		StringPool: NewStringPool(),
-		Packages:   make(map[string]*Package),
-	}
-
-	pkg := &Package{
-		Files: make(map[string]*File),
-	}
-	file := &File{
-		Types: make(map[string]*Type),
-	}
-	pkg.Files["test.go"] = file
-	meta.Packages["main"] = pkg
-
-	// Test method with selector return value
-	userType := &Type{
-		Methods: []Method{
-			{
-				Name: meta.StringPool.Get("GetProfile"),
-				ReturnVars: []CallArgument{
-					*NewCallArgument(meta),
-				},
-			},
-		},
-	}
-
-	// Set up the selector return variable properly
-	selArg := NewCallArgument(meta)
-	selArg.SetKind(KindIdent)
-	selArg.SetName("u.Profile")
-
-	userType.Methods[0].ReturnVars[0].SetKind(KindSelector)
-	userType.Methods[0].ReturnVars[0].Sel = selArg
-
-	file.Types["User"] = userType
-
-	assign := Assignment{
-		CalleeFunc: "GetProfile",
-		// CalleePkg:   "main",
-		ReturnIndex: 0,
-	}
-
-	var calleeMethod *Method
-	for _, t := range file.Types {
-		for _, method := range t.Methods {
-			if meta.StringPool.GetString(method.Name) == assign.CalleeFunc {
-				calleeMethod = &method
-				break
-			}
-		}
-	}
-
-	if calleeMethod != nil {
-		retIdx := assign.ReturnIndex
-		if retIdx < len(calleeMethod.ReturnVars) {
-			retArg := calleeMethod.ReturnVars[retIdx]
-
-			// Test the OuterLoop2 logic for selector
-		OuterLoop2:
-			for retArg.GetKind() != KindIdent {
-				switch retArg.GetKind() {
-				case KindSelector:
-					retArg = *retArg.Sel
-				case KindUnary, KindCompositeLit:
-					retArg = *retArg.X
-				default:
-					break OuterLoop2
-				}
-			}
-
-			if retArg.GetKind() == KindIdent && retArg.Name != -1 {
-				expectedName := retArg.GetName()
-				if expectedName != "u.Profile" {
-					t.Errorf("Expected return value name 'u.Profile', got '%s'", expectedName)
-				}
-			}
 		}
 	}
 }
@@ -541,5 +373,141 @@ func TestImplementsInterface_QualifierNormalization(t *testing.T) {
 	// everything and pollute interface resolution).
 	if implementsInterface(structMethods, &Type{Kind: pool.Get("interface")}, pool, map[int]string{}) {
 		t.Fatal("empty interface should not be considered implemented")
+	}
+}
+
+// TestReturnedVariable pins which return expressions the origin trace follows
+// into a callee: one variable named by every return statement, reached through
+// field reads and address-of. Anything else — a call, a composite literal,
+// branches that disagree — stops the trace at the caller (issue #640).
+func TestReturnedVariable(t *testing.T) {
+	meta := &Metadata{StringPool: NewStringPool()}
+	arg := func(kind string) *CallArgument {
+		a := NewCallArgument(meta)
+		a.SetKind(kind)
+		return a
+	}
+	ident := func(name string) CallArgument {
+		a := arg(KindIdent)
+		a.SetName(name)
+		return *a
+	}
+	sel := func(x, name string) CallArgument {
+		a := arg(KindSelector)
+		xv, sv := ident(x), ident(name)
+		a.X, a.Sel = &xv, &sv
+		return *a
+	}
+	addr := func(x CallArgument) CallArgument {
+		a := arg(KindUnary)
+		a.X = &x
+		return *a
+	}
+	composite := func(typeName string) CallArgument {
+		a := arg(KindCompositeLit)
+		tv := ident(typeName)
+		a.X = &tv
+		return *a
+	}
+	call := func(fn string) CallArgument {
+		a := arg(KindCall)
+		fv := ident(fn)
+		a.Fun = &fv
+		return *a
+	}
+	stmt := func(vals ...CallArgument) []CallArgument { return vals }
+
+	tests := []struct {
+		name     string
+		ret      CallArgument
+		returns  [][]CallArgument
+		idx      int
+		wantVar  bool
+		wantKind string
+		wantName string
+	}{
+		{
+			name: "field read followed to the field", ret: sel("s", "router"),
+			returns: [][]CallArgument{stmt(sel("s", "router"))},
+			wantVar: true, wantKind: KindIdent, wantName: "router",
+		},
+		{
+			name: "address-of followed to the variable", ret: addr(ident("x")),
+			returns: [][]CallArgument{stmt(addr(ident("x")))},
+			wantVar: true, wantKind: KindIdent, wantName: "x",
+		},
+		{
+			name: "nil skipped, branches agree on y", ret: ident("nil"),
+			returns: [][]CallArgument{stmt(ident("nil"), ident("err")), stmt(ident("y"), ident("nil"))},
+			wantVar: true, wantKind: KindIdent, wantName: "y",
+		},
+		{
+			// The answer is the recorded return, not the branch that disagreed.
+			name: "two different variables", ret: ident("a"),
+			returns:  [][]CallArgument{stmt(ident("a")), stmt(ident("b"))},
+			wantKind: KindIdent, wantName: "a",
+		},
+		{
+			name: "same field read on every branch agrees", ret: sel("s", "router"),
+			returns: [][]CallArgument{stmt(sel("s", "router")), stmt(sel("s", "router"))},
+			wantVar: true, wantKind: KindIdent, wantName: "router",
+		},
+		{
+			name: "same address-of on every branch agrees", ret: addr(ident("x")),
+			returns: [][]CallArgument{stmt(addr(ident("x"))), stmt(ident("nil")), stmt(addr(ident("x")))},
+			wantVar: true, wantKind: KindIdent, wantName: "x",
+		},
+		{
+			// Both unwrap to router, but they read two different fields.
+			name: "same field on different bases disagrees", ret: sel("a", "router"),
+			returns:  [][]CallArgument{stmt(sel("a", "router")), stmt(sel("b", "router"))},
+			wantKind: KindIdent, wantName: "router",
+		},
+		{
+			name: "plain variable and field read of the same name disagree", ret: ident("router"),
+			returns:  [][]CallArgument{stmt(ident("router")), stmt(sel("s", "router"))},
+			wantKind: KindIdent, wantName: "router",
+		},
+		{
+			name: "call on one branch, variable on the other", ret: ident("r"),
+			returns:  [][]CallArgument{stmt(call("New")), stmt(ident("r"))},
+			wantKind: KindIdent, wantName: "r",
+		},
+		{
+			name: "composite literal is a value, not its type", ret: addr(composite("Router")),
+			returns:  [][]CallArgument{stmt(addr(composite("Router")))},
+			wantKind: KindCompositeLit,
+		},
+		{
+			name: "no return statements falls back to the recorded return", ret: sel("s", "router"),
+			wantVar: true, wantKind: KindIdent, wantName: "router",
+		},
+		{
+			name: "fallback to a recorded nil is not a variable", ret: ident("nil"),
+			wantKind: KindIdent, wantName: "nil",
+		},
+		{
+			name: "fallback to a recorded call is not a variable", ret: call("New"),
+			wantKind: KindCall,
+		},
+		{
+			name: "tuple spread too short for the index is not checked", ret: ident("r"), idx: 1,
+			returns: [][]CallArgument{stmt(call("other")), stmt(ident("nil"), ident("r"))},
+			wantVar: true, wantKind: KindIdent, wantName: "r",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, isVar := returnedVariable(tt.ret, tt.returns, tt.idx)
+			if isVar != tt.wantVar {
+				t.Errorf("isVar = %v, want %v", isVar, tt.wantVar)
+			}
+			if got.GetKind() != tt.wantKind {
+				t.Errorf("kind = %q, want %q", got.GetKind(), tt.wantKind)
+			}
+			if tt.wantName != "" && got.GetName() != tt.wantName {
+				t.Errorf("name = %q, want %q", got.GetName(), tt.wantName)
+			}
+		})
 	}
 }
