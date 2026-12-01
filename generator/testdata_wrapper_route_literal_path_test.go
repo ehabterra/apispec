@@ -33,7 +33,7 @@ func TestTestdata_WrapperRouteLiteralPath(t *testing.T) {
 	out := loadTestdata(t, "wrapper_route_literal_path", spec.DefaultChiConfig())
 	noDanglingRefs(t, out)
 
-	for _, bare := range []string{"/users", "/orders", "/carts", "/books", "/formatted"} {
+	for _, bare := range []string{"/users", "/orders", "/carts", "/books", "/formatted", "/concat"} {
 		if _, ok := out.Paths[bare]; ok {
 			t.Errorf("%s documented at the bare caller path; the wrapper writes fixed text around it", bare)
 		}
@@ -49,14 +49,14 @@ func TestTestdata_WrapperRouteLiteralPath(t *testing.T) {
 	// Where the inner registration's path resolves, it is the one documented:
 	// the fixed text is kept. `path.Join(...)` shapes do not resolve, so those
 	// routes are left out (reported at runtime) rather than put at a wrong path.
-	for _, want := range []string{"/v2/orders", "/carts/"} {
+	for _, want := range []string{"/v2/orders", "/carts/", "/concat%s"} {
 		if _, ok := out.Paths[want]; !ok {
 			t.Errorf("%s missing; have %v", want, mapPathKeys(out.Paths))
 		}
 	}
 	for path := range out.Paths {
 		switch path {
-		case "/v2/orders", "/carts/", "/plain", "/helper", "/ident":
+		case "/v2/orders", "/carts/", "/concat%s", "/plain", "/helper", "/ident":
 		default:
 			t.Errorf("unexpected path %q", path)
 		}

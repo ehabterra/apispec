@@ -22,6 +22,7 @@
 // Format that adds text must still be rejected:
 //
 //	Fmt       r.chi.Get(fmt.Sprintf("/v3%s", p), h)
+//	Concat    r.chi.Get(p+"%s", h)       (a bare "%s" outside Sprintf is text)
 package main
 
 import (
@@ -54,8 +55,9 @@ func (r *Router) Hop(p string, h http.HandlerFunc) {
 func (r *Router) Plain(p string, h http.HandlerFunc)  { r.chi.Get(p, h) }
 func (r *Router) Helper(p string, h http.HandlerFunc) { r.chi.Get(r.pattern(p), h) }
 
-func (r *Router) Ident(p string, h http.HandlerFunc) { r.chi.Get(fmt.Sprintf("%s", p), h) }
-func (r *Router) Fmt(p string, h http.HandlerFunc)   { r.chi.Get(fmt.Sprintf("/v3%s", p), h) }
+func (r *Router) Ident(p string, h http.HandlerFunc)  { r.chi.Get(fmt.Sprintf("%s", p), h) }
+func (r *Router) Fmt(p string, h http.HandlerFunc)    { r.chi.Get(fmt.Sprintf("/v3%s", p), h) }
+func (r *Router) Concat(p string, h http.HandlerFunc) { r.chi.Get(p+"%s", h) }
 
 func item(w http.ResponseWriter, req *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: 1})
@@ -72,5 +74,6 @@ func main() {
 	r.Helper("/helper", item)
 	r.Ident("/ident", item)
 	r.Fmt("/formatted", item)
+	r.Concat("/concat", item)
 	_ = http.ListenAndServe(":8080", c)
 }

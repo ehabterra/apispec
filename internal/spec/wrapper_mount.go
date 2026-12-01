@@ -215,7 +215,7 @@ var identityFormatRE = regexp.MustCompile(`^%[sv]$`)
 // call and a single string verb. Only that position is exempt: a bare "%s"
 // anywhere else (`prefix + "%s"`) is literal text the wrapper adds.
 func isIdentityFormat(call, format *metadata.CallArgument) bool {
-	if call.Fun == nil || calleeNameOf(call.Fun) != "Sprintf" || format == nil ||
+	if call.Fun == nil || calleeNameOf(call.Fun) != "Sprintf" || len(call.Args) != 2 || format == nil ||
 		format.GetKind() != metadata.KindLiteral {
 		return false
 	}
