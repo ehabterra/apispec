@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -63,6 +64,9 @@ const maxReturnHops = 16
 type returnBinding struct {
 	path  []int32
 	specs []childSpec
+	// producer is the producing call's edge, which an argument node standing
+	// for it materialises a copy of (see producerCopies).
+	producer *metadata.CallGraphEdge
 }
 
 // returnPlace is where a value lives in the tree: the node key that produces
@@ -73,6 +77,8 @@ type returnBinding struct {
 type returnPlace struct {
 	key  string
 	path []string
+	// edge is the producing call, known for a place with a path.
+	edge *metadata.CallGraphEdge
 }
 
 // invocation identifies the chain of helper calls a value is being resolved
@@ -410,7 +416,7 @@ func (r *returnResolver) holder(e *metadata.CallGraphEdge, idx int, in invocatio
 	if !ok {
 		return returnPlace{}, false
 	}
-	return returnPlace{key: key, path: path}, true
+	return returnPlace{key: key, path: path, edge: e}, true
 }
 
 // parentPath is the ancestry of e's node for e inside a function invoked
@@ -1086,6 +1092,37 @@ func (t *LazyTree) localProducer(name string, caller *metadata.Call) (e *metadat
 	return nil, 0, "", true
 }
 
+// bindChainedReturns places a call made on a helper's result inline,
+// `Sub(r).Get("/y", h)`, where the assigned form `s := Sub(r); s.Get(...)`
+// places it: beneath the call that produced the returned value. A chained call
+// is listed under the call it is made on, which for a helper is the helper's
+// call node — beside the group or router its body builds, not beneath it, so
+// the prefix that value carries never reached the route (golden rule #11: the
+// inline form needs the same producer link as the variable). Issue #639.
+//
+// Only a chain parent with a body that returns a value is followed: any other
+// call is its own producer, which is where the chain already hangs.
+func (t *LazyTree) bindChainedReturns(res *returnResolver) {
+	keys := make([]string, 0, len(t.chainChildren))
+	for k := range t.chainChildren {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		edges := t.chainChildren[k]
+		parent := edges[0].ChainParent
+		if len(t.calleeBody(parent).returns) == 0 {
+			continue
+		}
+		place, ok := res.returned(parent, 0, noInvocation, 0)
+		if !ok || place.key == k {
+			continue
+		}
+		t.bindReturned(place, edges)
+		delete(t.chainChildren, k)
+	}
+}
+
 // bindReturned hangs edges under the node at place: a plain receiverChildren
 // entry when the producer is unique to the caller's scope, otherwise a binding
 // to the copies whose ancestry is place.path.
@@ -1113,24 +1150,286 @@ func (t *LazyTree) bindSpecs(place returnPlace, specs []childSpec) {
 	for int(keyID) >= len(t.returnBound) {
 		t.returnBound = append(t.returnBound, nil)
 	}
-	t.returnBound[keyID] = append(t.returnBound[keyID], returnBinding{path: path, specs: specs})
+	t.returnBound[keyID] = append(t.returnBound[keyID], returnBinding{path: path, specs: specs, producer: place.edge})
 }
 
 // returnBoundSpecs returns the edges bound beneath this copy of a returned
-// producer (see returnBinding). Callee nodes only: an argument node is never
-// the producing call itself.
+// producer (see returnBinding).
 func (n *LazyNode) returnBoundSpecs() []childSpec {
 	t := n.tree
-	if n.isArgument || int(n.key) >= len(t.returnBound) {
+	if n.isArgument {
+		return n.producerCopies()
+	}
+	if int(n.key) >= len(t.returnBound) || len(t.returnBound[n.key]) == 0 {
 		return nil
 	}
 	var out []childSpec
 	for _, b := range t.returnBound[n.key] {
-		if n.hasAncestry(b.path) {
+		if n.hasAncestry(b.path) || n.mountedAncestry(b.path) {
 			out = append(out, b.specs...)
 		}
 	}
 	return out
+}
+
+// Mounted returned values (issue #639).
+//
+// A helper can consume the value it returns as well as build it:
+//
+//	func Sub(parent chi.Router) chi.Router {
+//		s := chi.NewRouter()
+//		parent.Mount("/sub", s)
+//		return s
+//	}
+//
+// The caller's `s.Get("/x")` is bound beneath Sub's NewRouter copy, which sits
+// under Sub's call, outside every mount. The Mount's argument node stands for
+// that producer (argProducerIDs) and is where "/sub" applies, but it lists
+// what the producer's BODY holds, and chi.NewRouter has none to hold the
+// caller's call. So the argument node materialises a copy of the producing
+// call beneath itself, and that copy carries the bindings of the invocation
+// the Mount runs in — the same shape a factory with a body already has
+// (`r.Mount("/api", NewAPI())` expands NewAPI's own NewRouter there).
+//
+// Which invocation that is cannot be read off the Mount's parent alone: a
+// parameter binding moves the Mount under the caller's router, out of Sub's
+// call (see argInvocation).
+
+// noSite marks a movedBy entry that two call sites claim.
+const noSite int32 = -1
+
+type movedEdge struct {
+	edge *metadata.CallGraphEdge
+	key  int32
+}
+
+type argEdge struct {
+	arg  *metadata.CallArgument
+	edge *metadata.CallGraphEdge
+}
+
+// mountInvocation is the invocation an argument node's call runs in (see
+// argInvocation): the key of the call into the function that makes it, and
+// that call's node when the tree shows it.
+type mountInvocation struct {
+	site int32
+	node *LazyNode
+	ok   bool
+}
+
+// matches reports whether a binding's ancestry names this invocation. With no
+// node, only a binding that names nothing above the invocation can match.
+func (m mountInvocation) matches(path []int32) bool {
+	if !m.ok || len(path) == 0 || path[0] != m.site {
+		return false
+	}
+	return len(path) == 1 || (m.node != nil && m.node.hasAncestry(path[1:]))
+}
+
+// noteMoved records that the binding at helper moved edges under producer key
+// (see LazyTree.movedBy).
+func (t *LazyTree) noteMoved(helper *metadata.CallGraphEdge, key string, edges []*metadata.CallGraphEdge) {
+	if t.movedBy == nil {
+		t.movedBy = map[movedEdge]int32{}
+	}
+	site := t.internKey(strings.TrimPrefix(helper.Callee.ID(), "*"))
+	keyID := t.internKey(key)
+	for _, e := range edges {
+		k := movedEdge{edge: e, key: keyID}
+		if prev, ok := t.movedBy[k]; ok && prev != site {
+			t.movedBy[k] = noSite
+			continue
+		}
+		t.movedBy[k] = site
+	}
+}
+
+// producerCopies returns, for an argument node, a copy of each producer it
+// stands for that has bindings in the invocation its call runs in.
+func (n *LazyNode) producerCopies() []childSpec {
+	producers := n.boundProducers()
+	if len(producers) == 0 {
+		return nil
+	}
+	inv := n.argInvocation()
+	if !inv.ok {
+		return nil
+	}
+	var out []childSpec
+	for _, id := range producers {
+		for _, b := range n.tree.returnBound[id] {
+			if b.producer != nil && inv.matches(b.path) {
+				out = append(out, childSpec{key: n.tree.keyString(id), keyID: id, edge: b.producer})
+				break
+			}
+		}
+	}
+	return out
+}
+
+// producerCopySpecs lists every producer copy an argument node can
+// materialise, in any invocation: the prune's index enumerates identities, not
+// paths (see buildReachIndex).
+func (t *LazyTree) producerCopySpecs(n *LazyNode) []childSpec {
+	var out []childSpec
+	for _, id := range n.boundProducers() {
+		for _, b := range t.returnBound[id] {
+			if b.producer != nil {
+				out = append(out, childSpec{key: t.keyString(id), keyID: id, edge: b.producer})
+				break
+			}
+		}
+	}
+	return out
+}
+
+// mountedAncestry reports whether path names this copy through a mounted
+// argument above it: one that stands for the producer at some point of the
+// path, while the rest of the path, the invocation that producer's call ran
+// in, is the invocation the Mount runs in (see argInvocation). The argument is
+// either this copy's parent standing for the copy itself (producerCopies), or
+// an ancestor standing for a factory whose body built it: `s := base();
+// parent.Mount("/sub", s)` expands base's own NewRouter beneath the argument,
+// and the caller's routes on Sub's result are bound to that NewRouter through
+// base's call, not to base's.
+//
+// The walk is the one hasAncestry makes, bounded by the path; only an argument
+// on it costs an invocation lookup.
+func (n *LazyNode) mountedAncestry(path []int32) bool {
+	if len(path) == 0 {
+		return false
+	}
+	t := n.tree
+	cur := n.parent
+	if cur != nil && cur.isArgument && slices.Contains(cur.boundProducers(), n.key) &&
+		cur.argInvocation().matches(path) {
+		return true
+	}
+	for i, want := range path[:len(path)-1] {
+		if cur == nil {
+			return false
+		}
+		if cur.key != want {
+			if !cur.isArgument || !cur.producedBy(t.keyString(want)) {
+				return false
+			}
+			if cur.argInvocation().matches(path[i+1:]) {
+				return true
+			}
+		}
+		cur = cur.parent
+	}
+	return false
+}
+
+// boundProducers lists the producers of this argument that have bindings,
+// memoised per argument: the lookup runs per copy of every argument node, and
+// nearly all of them have none.
+func (n *LazyNode) boundProducers() []int32 {
+	t := n.tree
+	if len(t.returnBound) == 0 || n.arg == nil || n.edge == nil {
+		return nil
+	}
+	k := argEdge{arg: n.arg, edge: n.edge}
+	if ids, ok := t.argBound[k]; ok {
+		return ids
+	}
+	var ids []int32
+	for _, p := range n.argProducerIDs() {
+		id, ok := t.keyIDs[p]
+		if ok && int(id) < len(t.returnBound) && len(t.returnBound[id]) > 0 && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if t.argBound == nil {
+		t.argBound = map[argEdge][]int32{}
+	}
+	t.argBound[k] = ids
+	return ids
+}
+
+// argInvocation names the invocation this argument node's call runs in.
+//
+// The call — or the receiver it is made on, a group the function builds —
+// sits in one of three places:
+//
+//   - beneath that invocation's own node: the tree shows it;
+//   - beneath the argument the invocation passed for its receiver, the copy a
+//     parameter's value lists: that argument's call is the invocation;
+//   - beneath the producer a parameter binding moved it under: the call site
+//     that moved it is the invocation, if only one did. Two call sites that
+//     pass the same router leave the copy belonging to both, so it carries
+//     neither's routes (golden rule #7); each still finds its own beneath its
+//     own argument.
+//
+// The walk stays inside the function's body, so it is bounded by how deeply
+// one function nests its own calls, not by the depth of the tree.
+func (n *LazyNode) argInvocation() mountInvocation {
+	t := n.tree
+	fn := n.edge.Caller.BaseID()
+	cur := n.parent
+	if cur == nil || cur.isArgument || cur.edge != n.edge {
+		return mountInvocation{}
+	}
+	for q := cur.parent; q != nil && q.edge != nil; cur, q = q, q.parent {
+		if !q.isArgument && q.edge.Callee.BaseID() == fn {
+			return mountInvocation{site: q.key, node: q, ok: true}
+		}
+		// A chained call (`parent.With(mw).Mount(...)`) is made on whatever
+		// its chain's head is made on.
+		recv := cur.edge
+		for recv.ChainParent != nil {
+			recv = recv.ChainParent
+		}
+		if q.isArgument && q.edge.Callee.BaseID() == fn && q.passedAs(recv.CalleeVarName) {
+			if p := q.parent; p != nil && !p.isArgument && p.edge == q.edge {
+				return mountInvocation{site: p.key, node: p, ok: true}
+			}
+			id, ok := t.keyIDs[strings.TrimPrefix(q.edge.Callee.ID(), "*")]
+			return mountInvocation{site: id, ok: ok}
+		}
+		if site, ok := q.movedSite(recv); ok {
+			return mountInvocation{site: site, ok: true}
+		}
+		if q.isArgument || q.edge.Caller.BaseID() != fn {
+			break
+		}
+	}
+	return mountInvocation{}
+}
+
+// passedAs reports whether this argument node is the one its call passes for
+// the callee's parameter param.
+func (n *LazyNode) passedAs(param string) bool {
+	if param == "" || n.arg == nil {
+		return false
+	}
+	a, ok := n.edge.ParamArgMap[param]
+	return ok && a.ID() == n.arg.ID()
+}
+
+// movedSite returns the one call site whose parameter binding moved edge under
+// the producer this node is, or stands for.
+func (n *LazyNode) movedSite(edge *metadata.CallGraphEdge) (int32, bool) {
+	t := n.tree
+	if len(t.movedBy) == 0 {
+		return 0, false
+	}
+	lookup := func(key int32) (int32, bool) {
+		site, ok := t.movedBy[movedEdge{edge: edge, key: key}]
+		return site, ok && site != noSite
+	}
+	if !n.isArgument {
+		return lookup(n.key)
+	}
+	for _, p := range n.argProducerIDs() {
+		if id, ok := t.keyIDs[p]; ok {
+			if site, ok := lookup(id); ok {
+				return site, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // hasAncestry reports whether the node's ancestors, nearest first, are path.

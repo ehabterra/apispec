@@ -1641,6 +1641,9 @@ func frameChainKey(chain []string, node TrackerNodeInterface) (key, at string) {
 			return strings.Join(chain[:i+1], chainSep), ""
 		}
 	}
+	if sibling, i := madeBesideIn(chain, node, callerBase); sibling != nil {
+		return frameChainKey(chain[:i], sibling)
+	}
 	if dispatch, i := dispatchedFrom(chain, node); dispatch != nil {
 		key, at = frameChainKey(chain[:i], dispatch)
 		if at == "" {
@@ -1678,6 +1681,39 @@ func dispatchedFrom(chain []string, node TrackerNodeInterface) (TrackerNodeInter
 	for p := node.GetParent(); p != nil; p = p.GetParent() {
 		pe := p.GetEdge()
 		if p.GetArgument() != nil || pe == nil {
+			continue
+		}
+		id := pe.Callee.ID()
+		for i := len(chain) - 1; i >= 0; i-- {
+			if chain[i] == id {
+				return p, i
+			}
+		}
+	}
+	return nil, -1
+}
+
+// madeBesideIn returns the call above node, on the chain, that node's own
+// function made, with that call's index on the chain. It finds a call the tree
+// hung beneath a value its function produced rather than inside a body it
+// entered. `json.NewEncoder(w).Encode(v)` hangs Encode beneath the producer of
+// the encoder, which sits inside the helper's body (issue #639). But Encode is
+// a statement of the function that called the helper, as the assigned form
+// `enc := json.NewEncoder(w); enc.Encode(v)` shows. Read through dispatchedFrom,
+// the helper's inner interface call looked like the call that dispatched it.
+// Encode then paired in the helper's frame, apart from the handler's own
+// Content-Type, and documented application/json beside the declared type.
+//
+// Only reached when node's function is no frame on the chain: the handler's,
+// or a dispatched body's. A call that function made is in the same frame as
+// node, so node takes that call's frame, whichever kind of frame it is.
+func madeBesideIn(chain []string, node TrackerNodeInterface, callerBase string) (TrackerNodeInterface, int) {
+	if len(chain) == 0 {
+		return nil, -1
+	}
+	for p := node.GetParent(); p != nil; p = p.GetParent() {
+		pe := p.GetEdge()
+		if p.GetArgument() != nil || pe == nil || pe.Caller.BaseID() != callerBase {
 			continue
 		}
 		id := pe.Callee.ID()
@@ -5839,8 +5875,17 @@ func alternateBodyTypes(cur, next *ResponseInfo) []string {
 // invocation: `WrapReg(a, "/x"); WrapReg(a, "/y")` reach g.GET through the
 // same IdReg(parent) frame under the same group, and differ only in the frame
 // above it. So the key goes on up through argument parents to the first call;
-// each step is one forwarding hop, and a node whose parent is a call pays
-// nothing.
+// each step is one forwarding hop.
+//
+// Whatever sits beneath an argument goes one step further still, to that
+// call's own parent: the invocation the call runs in. A Mount's router
+// argument lists the routes bound to the router a helper returns, in that
+// helper's invocation only (issue #639), and the Mount is reached in other
+// contexts too — beneath every helper call that passes the same router, and,
+// when one helper mounts at one prefix from two calls, beneath each call's own
+// argument. Those copies differ in nothing below the Mount but what hangs from
+// its argument; keyed by the Mount alone, whichever copy the walk met first
+// stood for all of them. A call whose parent is a call pays nothing.
 func visitKey(node TrackerNodeInterface, mountPath string) string {
 	key := node.GetKey() + "@" + mountPath
 	parent := node.GetParent()
@@ -5848,11 +5893,17 @@ func visitKey(node TrackerNodeInterface, mountPath string) string {
 		return key
 	}
 	key += "|" + parent.GetKey()
-	for p := parent; p.GetArgument() != nil; {
+	p := parent
+	for p.GetArgument() != nil {
 		if p = p.GetParent(); p == nil {
-			break
+			return key
 		}
 		key += "|" + p.GetKey()
+	}
+	if node.GetArgument() != nil || p != parent {
+		if gp := p.GetParent(); gp != nil {
+			key += "|" + gp.GetKey()
+		}
 	}
 	return key
 }

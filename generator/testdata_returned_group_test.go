@@ -143,6 +143,17 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		"/gs",
 		"/gsret",
 		"/gsv",
+		// Issue #639: the same helpers with the call made inline on their
+		// result, `Version(pub).GET(...)`. It hung under the helper's call,
+		// beside the group the helper returns, so every one was documented at
+		// the root. Pick and New stay as their assigned forms do.
+		"/direct/inl",
+		"/public/v/ia",
+		"/admin/v/ib",
+		"/lpub/lv/l3",
+		"/kept/inl",
+		"/pickinl",
+		"/freshinl",
 	})
 }
 
@@ -158,33 +169,94 @@ func TestTestdata_ReturnedGroupEcho(t *testing.T) {
 		"/public/v/a",
 		"/admin/v/b",
 		"/kept/same",
+		// Inline on the helper's result (issue #639).
+		"/direct/inl",
+		"/public/v/ia",
+		"/kept/inl",
 	})
 }
 
 // TestTestdata_ReturnedGroupMux is the gorilla/mux form of issue #633: a
 // PathPrefix(...).Subrouter() built in a helper and returned, both directly
-// and through a local.
+// and through a local, and with the registration chained inline on the
+// helper's result (issue #639).
 func TestTestdata_ReturnedGroupMux(t *testing.T) {
 	out := loadTestdata(t, "returned_group_mux", spec.DefaultMuxConfig())
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 
-	assertExactGetPaths(t, out, []string{"/api/items", "/admin/users"})
+	assertExactGetPaths(t, out, []string{"/api/items", "/admin/users", "/api/inline"})
+}
+
+// TestTestdata_ReturnedGroupFiber is the fiber form of issues #633 and #639:
+// an app a helper mounts on its parameter and returns, assigned or inline, and
+// a group a helper returns. Twice mounts at one prefix on one app from two
+// calls, so the copies of its Mount differ only in the invocation above them:
+// each must keep its own route. SubBase mounts an app a factory with a body
+// built, so the caller's route reaches it through that body. Other mounts a different app than the one it
+// returns, which keeps its route unprefixed.
+func TestTestdata_ReturnedGroupFiber(t *testing.T) {
+	out := loadTestdata(t, "returned_group_fiber", spec.DefaultFiberConfig())
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+
+	assertExactGetPaths(t, out, []string{
+		"/sub/x",
+		"/inl/y",
+		"/tw/t1",
+		"/tw/t2",
+		"/grp/gx",
+		"/grp/gy",
+		"/base/own",
+		"/base/xb",
+		"/notmounted",
+	})
 }
 
 // TestTestdata_ReturnedGroupChi covers the chi form of issue #633, where the
 // returned value is a router mounted by the caller: routes the caller registers
 // on it keep the mount prefix beside the ones the factory registered itself.
 //
-// Change detector: a helper that mounts the router it returns (`Sub` mounts
-// `s` under "/sub" and returns it) does not yet carry that Mount to the
-// caller's registrations, so `s.Get("/x")` is documented at "/x" instead of
-// "/sub/x". The Mount consumes the router through its argument, which a
-// returned-value binding does not reach; when it does, this becomes "/sub/x".
+// Issue #639: a helper that mounts the router it returns (`Sub` mounts `s`
+// under "/sub" and returns it) carries that Mount to the caller's
+// registrations, assigned or inline, and per invocation: SubAt mounts at its
+// prefix parameter and SubS under the caller's own mounted router, so each
+// call's route lands under its own prefix only, and the prefixes compose; With
+// mounts through a chained receiver; SubBase mounts a router a factory with a
+// body built, whose own route and the caller's both take the prefix — per
+// invocation for SubBaseAt, and through two factories for SubDeep. The
+// negative: Other mounts a different router than the one it returns, which is
+// placed nowhere and keeps its route unprefixed.
 func TestTestdata_ReturnedGroupChi(t *testing.T) {
 	out := loadTestdata(t, "returned_group_chi", spec.DefaultChiConfig())
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 
-	assertExactGetPaths(t, out, []string{"/api/inside", "/api/outside", "/x"})
+	assertExactGetPaths(t, out, []string{
+		"/api/inside",
+		"/api/outside",
+		"/sub/x",
+		"/in/y",
+		"/a/ya",
+		"/b/yb",
+		"/v1/s/z1",
+		"/v2/s/z2",
+		"/with/w",
+		"/base/own",
+		"/base/xb",
+		"/ba/own",
+		"/ba/xa",
+		"/bb/own",
+		"/bb/xbb",
+		"/deep/own",
+		"/deep/xd",
+		// Change detector, not a wanted path: a helper mounting a router at
+		// its prefix parameter, called with two different prefixes, also
+		// leaves a copy of its Mount that no invocation binds, documented with
+		// the placeholder. Present on main without any returned router
+		// (MountAt(r, "/a"); MountAt(r, "/b")); the caller's routes do not
+		// reach it. Drop this line once that copy is gone.
+		"/{at}/own",
+		"/notmounted",
+	})
 }

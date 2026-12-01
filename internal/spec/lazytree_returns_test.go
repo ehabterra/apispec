@@ -727,3 +727,151 @@ func TestReturnResolverPendingBindings(t *testing.T) {
 		t.Error("resolvePending bound a binding it could not resolve")
 	}
 }
+
+// mountedReturnSrc is issue #639's shape: a helper that mounts the router it
+// returns. Mux and NewRouter have no bodies, as a framework's have none to the
+// analysis, so NewRouter's call is the producer of the helper's local.
+const mountedReturnSrc = `package main
+
+type Mux struct{}
+
+func (m *Mux) Mount(p string, sub *Mux)
+func (m *Mux) Get(p string)
+
+func NewRouter() *Mux
+
+func Sub(parent *Mux, prefix string) *Mux {
+	s := NewRouter()
+	parent.Mount(prefix, s)
+	return s
+}
+
+func Other(parent *Mux) *Mux {
+	s := NewRouter()
+	o := NewRouter()
+	parent.Mount("/other", o)
+	return s
+}
+
+func main() {
+	r := NewRouter()
+	a := Sub(r, "/a")
+	a.Get("/x")
+	b := Sub(r, "/b")
+	b.Get("/y")
+	Sub(r, "/c").Get("/z")
+	n := Other(r)
+	n.Get("/n")
+}
+`
+
+// TestLazyTreeMountedReturnBindsPerInvocation covers issue #639 at the tracker
+// layer: the Mount's argument node stands for the helper's NewRouter, so the
+// caller's calls on the returned router hang beneath it — those of the
+// Mount's own invocation only. The copy of the Mount that a parameter binding
+// moved under main's router belongs to all three Sub calls and carries none.
+func TestLazyTreeMountedReturnBindsPerInvocation(t *testing.T) {
+	tree, meta := buildModuleTree(t, mountedReturnSrc)
+
+	const (
+		lineSubA = 25 // a := Sub(r, "/a")
+		lineSubB = 27 // b := Sub(r, "/b")
+		lineSubC = 29 // Sub(r, "/c").Get("/z")
+	)
+	// Per Mount copy: the line of the Sub call above it (0 for none), and the
+	// paths of the Get calls beneath it.
+	type mountCopy struct {
+		sub  int
+		gets []string
+	}
+	var mounts []mountCopy
+	var collect func(n TrackerNodeInterface, gets *[]string, depth int)
+	collect = func(n TrackerNodeInterface, gets *[]string, depth int) {
+		if depth > 20 {
+			return
+		}
+		if e := n.GetEdge(); e != nil && n.GetArgument() == nil && getString(meta, e.Callee.Name) == "Get" && len(e.Args) > 0 {
+			*gets = append(*gets, e.Args[0].GetValue())
+		}
+		for _, c := range n.GetChildren() {
+			collect(c, gets, depth+1)
+		}
+	}
+	var walk func(n TrackerNodeInterface, depth int)
+	walk = func(n TrackerNodeInterface, depth int) {
+		if depth > 20 {
+			return
+		}
+		if e := n.GetEdge(); e != nil && n.GetArgument() == nil && getString(meta, e.Callee.Name) == "Mount" {
+			m := mountCopy{}
+			for p := n.GetParent(); p != nil; p = p.GetParent() {
+				if pe := p.GetEdge(); pe != nil && p.GetArgument() == nil && getString(meta, pe.Callee.Name) == "Sub" {
+					m.sub = lineOf(t, getString(meta, pe.Position))
+					break
+				}
+			}
+			collect(n, &m.gets, depth)
+			mounts = append(mounts, m)
+			return
+		}
+		for _, c := range n.GetChildren() {
+			walk(c, depth+1)
+		}
+	}
+	for _, root := range tree.GetRoots() {
+		walk(root, 0)
+	}
+
+	want := map[int]string{lineSubA: `"/x"`, lineSubB: `"/y"`, lineSubC: `"/z"`}
+	seen := map[int]bool{}
+	for _, m := range mounts {
+		w, inSub := want[m.sub]
+		switch {
+		case inSub && len(m.gets) > 0:
+			seen[m.sub] = true
+			for _, g := range m.gets {
+				if g != w {
+					t.Errorf("Mount under the Sub call at line %d carries Get(%s), want only Get(%s)", m.sub, g, w)
+				}
+			}
+		case !inSub && len(m.gets) > 0:
+			// The copy under main's router, which all three calls moved there,
+			// and Other's Mount, which mounts a router it does not return.
+			t.Errorf("Mount outside any one Sub invocation carries %v, want none", m.gets)
+		}
+	}
+	for line, w := range want {
+		if !seen[line] {
+			t.Errorf("Get(%s) is under no Mount of the Sub call at line %d", w, line)
+		}
+	}
+}
+
+// buildModuleTree is buildReturnsTree with a module path, under which the
+// metadata records a helper's own locals (`s := NewRouter()` in Sub), as it
+// does for a real project.
+func buildModuleTree(t *testing.T, src string) (*LazyTree, *metadata.Metadata) {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "main.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{},
+		Defs:  map[*ast.Ident]types.Object{},
+		Uses:  map[*ast.Ident]types.Object{},
+	}
+	if _, err := (&types.Config{}).Check("main", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	meta := metadata.GenerateMetadataWithLogger(
+		map[string]map[string]*ast.File{"main": {"main.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"main.go": "main"}, fset, nil, "main", "",
+	)
+	tree := NewLazyTree(meta, metadata.TrackerLimits{
+		MaxNodesPerTree: 10000, MaxChildrenPerNode: 1000, MaxArgsPerFunction: 100,
+		MaxNestedArgsDepth: 10, MaxRecursionDepth: 10,
+	})
+	return tree, meta
+}

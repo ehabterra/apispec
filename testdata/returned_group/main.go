@@ -25,10 +25,17 @@
 //	/opub/lf/v/o1     OuterP forwards its parameter to LocalFwd: each
 //	/oadm/lf/v/o2       caller's own group (issue #636), an inline one too
 //	/oin/lf/v/o3
+//	/direct/inl       the calls above made inline on a helper's result
+//	/public/v/ia        (issue #639): Direct(r).GET, Version(pub).GET, ...
+//	/admin/v/ib
+//	/lpub/lv/l3
+//	/kept/inl
 //
 // Negative cases:
 //
 //	/fresh            New() returns a fresh engine that nothing mounts
+//	/freshinl         ... and inline
+//	/pickinl          Pick inline: still no single prefix
 //	/kept/same        Same(g) returns its parameter: the caller's prefix only
 //	/pick             Pick returns one of two groups: no single prefix to choose
 //	/reassigned       Reassigned returns a local it reassigns on one path
@@ -351,6 +358,15 @@ func main() {
 	gsr.GET("/gsret", h)
 	gsv := GroupSwapV(gp, gq, false)
 	gsv.GET("/gsv", h)
+
+	// The same helpers with the call made inline on their result (issue #639).
+	Direct(r).GET("/inl", h)
+	Version(pub).GET("/ia", h)
+	Version(adm).GET("/ib", h)
+	LocalWrap(lpub).GET("/l3", h)
+	Same(kept).GET("/inl", h)
+	Pick(r, true).GET("/pickinl", h)
+	New().GET("/freshinl", h)
 
 	_ = r.Run(":8080")
 }
