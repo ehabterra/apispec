@@ -129,8 +129,10 @@ func TestTestdata_MuxVerbFirstChain_NoPhantomPost(t *testing.T) {
 		t.Errorf("/root: want the PATCH only, got %+v", it)
 	}
 
-	if it := out.Paths["/paramverb"]; it.Get == nil && it.Post == nil {
-		t.Errorf("/paramverb: chain with an unresolved verb was dropped: %+v", it)
+	// The verb reaches the head as a helper parameter and resolves through the
+	// caller's argument (issue #694): the GET it names, and no POST beside it.
+	if it := out.Paths["/paramverb"]; it.Get == nil || it.Post != nil {
+		t.Errorf("/paramverb: want the caller's GET only, got %+v", it)
 	}
 
 	// A chain with no Path() has no path of its own: no operation, as before.
@@ -140,8 +142,8 @@ func TestTestdata_MuxVerbFirstChain_NoPhantomPost(t *testing.T) {
 			posts++
 		}
 	}
-	// m, plus /paramverb whose verb is unresolved and keeps the POST default.
-	if posts != 2 {
-		t.Errorf("POST operations = %d, want 2 (case m and /paramverb); have %v", posts, mapPathKeys(out.Paths))
+	// Case m is the only POST written.
+	if posts != 1 {
+		t.Errorf("POST operations = %d, want 1 (case m); have %v", posts, mapPathKeys(out.Paths))
 	}
 }

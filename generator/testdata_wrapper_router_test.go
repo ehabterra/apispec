@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	intspec "github.com/ehabterra/apispec/internal/spec"
+	"github.com/ehabterra/apispec/spec"
 )
 
 // wrapperRouterConfig describes the fixture's house router the way a project
@@ -154,6 +155,21 @@ func TestTestdata_WrapperRouter(t *testing.T) {
 	if op := opFor(out.Paths["/"], "DELETE"); op != nil {
 		t.Errorf("DELETE / is still documented (%q); the folded path replaces it", op.OperationID)
 	}
+
+	assertOverlappingVerbSets(t, out)
+}
+
+// assertOverlappingVerbSets pins one handler registered on one path twice, with
+// verb sets that share their first verb: each registration resolves to Method
+// GET, so the second merged into the first and lost the rest of its set —
+// written directly, and through a helper handed the set.
+func assertOverlappingVerbSets(t *testing.T, out *spec.OpenAPISpec) {
+	t.Helper()
+	assertExactVerbs(t, out, map[string][]string{
+		"/verbs/helper": {"GET", "POST", "DELETE"},
+		"/verbs/direct": {"GET", "POST", "DELETE"},
+		"/verbs/repeat": {"GET", "PUT"},
+	})
 }
 
 // TestTestdata_WrapperRouterIsDetected is the same fixture with NO wrapper
@@ -222,6 +238,8 @@ func TestTestdata_WrapperRouterIsDetected(t *testing.T) {
 	if op := opFor(out.Paths["/"], "DELETE"); op != nil {
 		t.Errorf("DELETE / is still documented (%q); the folded path replaces it", op.OperationID)
 	}
+
+	assertOverlappingVerbSets(t, out)
 }
 
 // statusKeys lists an operation's documented statuses, for failure output.

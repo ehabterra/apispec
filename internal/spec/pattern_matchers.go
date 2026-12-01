@@ -868,7 +868,13 @@ func (r *RoutePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 // a registration with its verb — no path, no handler of its own, like mux's
 // `.Methods("GET")`. A call chained after one inherits that verb, so it cannot
 // stand as a registration without it (issue #691).
-func (r *RoutePatternMatcherImpl) IsVerbModifier(edge *metadata.CallGraphEdge) bool {
+//
+// node is the call chained after edge, and the verb is read as bound there:
+// the chain is one expression, so the head's helper parameters hold the same
+// invocation's arguments at the continuation. `reg(r, "DELETE")` makes the head
+// a modifier while `reg(r, os.Getenv("M"))` leaves its continuation to stand
+// on its own (issue #694).
+func (r *RoutePatternMatcherImpl) IsVerbModifier(edge *metadata.CallGraphEdge, node TrackerNodeInterface) bool {
 	p := r.pattern
 	carriesVerb := p.MethodFromCall || p.MethodFromHandler || p.MethodFromArg || p.MethodFromPath
 	if !carriesVerb || p.PathFromArg || p.HandlerFromArg || !r.MatchEdge(edge) {
@@ -877,11 +883,8 @@ func (r *RoutePatternMatcherImpl) IsVerbModifier(edge *metadata.CallGraphEdge) b
 	// A verb that does not resolve (`Methods(method)` with a helper parameter)
 	// leaves the head without a route of its own to continue, so its chain must
 	// keep extracting from the continuation rather than vanish.
-	if !p.MethodFromCall && !p.MethodFromPath {
-		if p.MethodArgIndex < 0 || p.MethodArgIndex >= len(edge.Args) ||
-			len(r.verbsFromArg(edge.Args[p.MethodArgIndex])) == 0 {
-			return false
-		}
+	if !p.MethodFromCall && !p.MethodFromPath && len(r.verbsAt(edge, node)) == 0 {
+		return false
 	}
 	return true
 }
@@ -1055,43 +1058,14 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 			routeInfo.MethodExplicit = matched
 			found = true
 		}
-	} else if r.pattern.MethodFromArg && len(edge.Args) > r.pattern.MethodArgIndex {
+	} else if methods := r.verbsAt(edge, node); len(methods) > 0 {
 		// The verb travels as an argument, and may name several:
 		// `Methods("GET,POST", path, h)` registers both (issue #221). The rest are
 		// carried on the route and expanded once the set is collected.
-		if methods := r.verbsFromArg(edge.Args[r.pattern.MethodArgIndex]); len(methods) > 0 {
-			routeInfo.Method = methods[0]
-			routeInfo.ExtraMethods = methods[1:]
-			routeInfo.MethodExplicit = true
-			found = true
-		}
-	} else if r.pattern.MethodArgIndex >= 0 && len(edge.Args) > r.pattern.MethodArgIndex {
-		methodArg := edge.Args[r.pattern.MethodArgIndex]
-		methodValue := methodArg.GetValue()
-
-		// Handle different method extraction patterns
-		if methodValue != "" {
-			// Clean up method value - remove quotes and extract HTTP method
-			cleanMethod := strings.Trim(methodValue, "\"'")
-
-			// Check if it's a valid HTTP method
-			if r.isValidHTTPMethod(cleanMethod) {
-				routeInfo.Method = strings.ToUpper(cleanMethod)
-				routeInfo.MethodExplicit = true
-				found = true
-			} else {
-				// If not a valid method, try to extract from argument info
-				argInfo := r.contextProvider.GetArgumentInfo(methodArg)
-				if argInfo != "" {
-					cleanArgInfo := strings.Trim(argInfo, "\"'")
-					if r.isValidHTTPMethod(cleanArgInfo) {
-						routeInfo.Method = strings.ToUpper(cleanArgInfo)
-						routeInfo.MethodExplicit = true
-						found = true
-					}
-				}
-			}
-		}
+		routeInfo.Method = methods[0]
+		routeInfo.ExtraMethods = methods[1:]
+		routeInfo.MethodExplicit = true
+		found = true
 	}
 
 	if r.pattern.PathFromArg && len(edge.Args) > r.pattern.PathArgIndex {
@@ -2218,6 +2192,78 @@ func splitNameWords(name string) []string {
 	}
 	flush()
 	return words
+}
+
+// verbsAt returns the verbs the pattern reads from edge's verb argument, as the
+// invocation node belongs to bound it, or nil. MethodFromArg reads a list
+// (verbsFromArg); the implicit MethodArgIndex reads one verb. It is the single
+// read behind both the route's method and IsVerbModifier, so a chain is never
+// suppressed for a verb its head did not take.
+func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node TrackerNodeInterface) []string {
+	p := r.pattern
+	if p.MethodArgIndex < 0 || p.MethodArgIndex >= len(edge.Args) {
+		return nil
+	}
+	arg := r.verbArgAt(edge, node)
+	if p.MethodFromArg {
+		return r.verbsFromArg(arg)
+	}
+	if v := r.singleVerbFromArg(arg); v != "" {
+		return []string{v}
+	}
+	return nil
+}
+
+// verbArgAt returns the argument a registration carries its verb in, as the
+// caller passed it at this invocation.
+//
+// A registration inside a helper receives its verb as a parameter —
+// `func reg(r *mux.Router, m string) { r.Methods(m)… }` — and the parameter
+// itself names no verb, so the route fell to the POST default whatever the
+// caller wrote (issue #694). The value is the caller's argument, bound on the
+// invocation's ParamArgMap: resolveArgThroughParams follows it hop by hop,
+// per call site, so `reg(r, "PUT")` and `reg(r, "PATCH")` each document their
+// own verb. It is the path argument's resolution applied to the verb.
+//
+// The implicit MethodArgIndex defaults to 0, which on a verb-less pattern is
+// the path or the handler; that argument is not a verb and is returned as it
+// is, so its own resolution stays where it already happens.
+func (r *RoutePatternMatcherImpl) verbArgAt(edge *metadata.CallGraphEdge, node TrackerNodeInterface) *metadata.CallArgument {
+	p := r.pattern
+	arg := edge.Args[p.MethodArgIndex]
+	if (p.PathFromArg && p.MethodArgIndex == p.PathArgIndex) ||
+		(p.HandlerFromArg && p.MethodArgIndex == p.HandlerArgIndex) {
+		return arg
+	}
+	resolved, _ := resolveArgThroughParams(arg, node)
+	return resolved
+}
+
+// singleVerbFromArg reads the one HTTP verb an argument names, or "". It is
+// the read behind the implicit MethodArgIndex: the argument's literal value,
+// its rendering, then a constant this project declares (`const verbDel =
+// "DELETE"`). A value that is not a verb — or not statically known, like
+// `os.Getenv("M")` — names none, and the route keeps its default (golden
+// rule #7).
+func (r *RoutePatternMatcherImpl) singleVerbFromArg(arg *metadata.CallArgument) string {
+	if arg == nil {
+		return ""
+	}
+	candidates := [2]string{arg.GetValue()}
+	if candidates[0] != "" {
+		candidates[1] = r.contextProvider.GetArgumentInfo(arg)
+	}
+	for _, c := range candidates {
+		if v := strings.Trim(c, "\"'"); v != "" && r.isValidHTTPMethod(v) {
+			return strings.ToUpper(v)
+		}
+	}
+	if v, ok := r.contextProvider.ConstantValue(arg); ok {
+		if v = strings.Trim(v, "\"'"); v != "" && r.isValidHTTPMethod(v) {
+			return strings.ToUpper(v)
+		}
+	}
+	return ""
 }
 
 // verbsFromArg reads the HTTP verbs an argument names, in order, or nil.
