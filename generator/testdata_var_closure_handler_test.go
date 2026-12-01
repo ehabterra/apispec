@@ -95,7 +95,7 @@ func TestTestdata_VarClosureHandler(t *testing.T) {
 				"/health":    {response: "Status"},
 				"/wrapped":   {query: "page", literal: "main.go:100:"},
 				"/converted": {query: "q", literal: "main.go:107:"}, // http.HandlerFunc(c)
-				"/inline":    {query: "count", literal: "main.go:121:"},
+				"/inline":    {query: "count", literal: "main.go:123:"},
 				// An inner block's closure resolves for the call inside it…
 				"/shadow/inner":  {literal: "main.go:35:", response: "Inner"},
 				"/shadowp/inner": {literal: "main.go:44:", response: "Inner"},
@@ -121,6 +121,15 @@ func TestTestdata_VarClosureHandler(t *testing.T) {
 				// method's recorded regions tell the two `pkgHandler`s apart.
 				"/mshadowpkg/inner": {literal: "main.go:74:", response: "Inner"},
 				"/mshadowpkg/outer": {response: "Pkg"},
+				// The handler as a function's only parameter, on a package-level
+				// mux (issue #620): the inner call names the shadowing local
+				// closure, never the caller's argument; the outer call names the
+				// argument. Methods record their regions too (#617), so the
+				// method shape resolves the same way.
+				"/fshadow/inner": {literal: "main.go:191:", response: "Inner"},
+				"/fshadow/outer": {response: "Status"},
+				"/sshadow/inner": {literal: "main.go:201:", response: "Inner"},
+				"/sshadow/outer": {response: "Status"},
 				// A closure declared in an if/switch/type-switch/for
 				// initializer (issue #618) is the handler inside the
 				// statement — else arm included — and NOT after it, where
@@ -128,13 +137,13 @@ func TestTestdata_VarClosureHandler(t *testing.T) {
 				"/ifinit/inner":  {response: "Inner"}, // one closure at two routes: no literal in the id
 				"/ifinit/else":   {response: "Inner"},
 				"/ifinit/outer":  {response: "Pkg"},
-				"/swinit/inner":  {literal: "main.go:150:", response: "Inner"},
+				"/swinit/inner":  {literal: "main.go:152:", response: "Inner"},
 				"/swinit/outer":  {response: "Pkg"},
-				"/tsinit/inner":  {literal: "main.go:159:", response: "Inner"},
+				"/tsinit/inner":  {literal: "main.go:161:", response: "Inner"},
 				"/tsinit/outer":  {response: "Pkg"},
-				"/forinit/inner": {literal: "main.go:167:", response: "Inner"},
+				"/forinit/inner": {literal: "main.go:169:", response: "Inner"},
 				"/forinit/outer": {response: "Pkg"},
-				"/minit/inner":   {literal: "main.go:176:", response: "Inner"},
+				"/minit/inner":   {literal: "main.go:178:", response: "Inner"},
 				"/minit/outer":   {response: "Pkg"},
 			},
 		},
