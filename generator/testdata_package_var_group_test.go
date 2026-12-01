@@ -43,13 +43,16 @@ func TestTestdata_PackageVarGroup(t *testing.T) {
 			"/api/inline", "/api/method", "/api/helped", "/api/helped-local", "/api/forwarded", "/loc/forwarded",
 			"/v1/ret/direct", "/v1/ret/forwarded", "/v1/ret/local-ret",
 			"/api/at", "/api/at-local", "/api/identity", "/api/identity-local",
+			"/api/n1", "/api/n2", "/api/di-lit", "/api/di-ok", "/v1/ret/rp1", "/v1/ret/rp2",
 		}, absent: []string{
 			"/forwarded", "/loc/api/forwarded", "/api/loc/forwarded",
 			"/direct", "/local-ret", "/ret/direct", "/ret/forwarded", "/ret/local-ret",
 			"/at", "/at-local", "/identity", "/identity-local",
+			"/with", "/di", "/di-lit", "/di-ok", "/n1", "/n2", "/rp1", "/rp2", "/ret/rp1", "/ret/rp2",
+			"/api/rp1", "/api/rp2", "/api/recur",
 		}},
-		{fixture: "package_var_group_echo", verb: "GET", cfg: spec.DefaultEchoConfig},
-		{fixture: "package_var_group_fiber", verb: "GET", cfg: spec.DefaultFiberConfig},
+		{fixture: "package_var_group_echo", verb: "GET", cfg: spec.DefaultEchoConfig, extra: []string{"/api/p2"}},
+		{fixture: "package_var_group_fiber", verb: "GET", cfg: spec.DefaultFiberConfig, extra: []string{"/api/p2"}},
 		// chi's prefix comes from Mount, of the var as an argument, and from the
 		// router Route returns. Wired is mounted through an in-module wrapper
 		// whose Mount argument is its parameter, as is a local beside it: each
@@ -58,7 +61,7 @@ func TestTestdata_PackageVarGroup(t *testing.T) {
 		// call sees it: /secret stays bare, since the Mount of the helper's result
 		// mounts another router.
 		{fixture: "package_var_group_chi", verb: "GET", cfg: spec.DefaultChiConfig,
-			extra:  []string{"/v2/routed", "/wired/wired-same", "/wired/wired-cross", "/loc/x", "/secret"},
+			extra:  []string{"/api/p2", "/v2/routed", "/wired/wired-same", "/wired/wired-cross", "/loc/x", "/secret"},
 			absent: []string{"/wired-same", "/wired-cross", "/x", "/wired/x", "/loc/wired-same", "/loc/wired-cross", "/public/secret"},
 		},
 	}
@@ -67,7 +70,9 @@ func TestTestdata_PackageVarGroup(t *testing.T) {
 			out := loadTestdata(t, c.fixture, c.cfg())
 			noDanglingRefs(t, out)
 
-			for _, path := range append([]string{"/api/same", "/api/cross"}, c.extra...) {
+			// Plugin registers the path and handler each call site passes, on
+			// the group: one frame per call site beneath the group's producer.
+			for _, path := range append([]string{"/api/same", "/api/cross", "/api/p1"}, c.extra...) {
 				op := opFor(out.Paths[path], c.verb)
 				if op == nil {
 					t.Errorf("%s %s missing; have %v", c.verb, path, mapPathKeys(out.Paths))
@@ -78,9 +83,15 @@ func TestTestdata_PackageVarGroup(t *testing.T) {
 					t.Errorf("%s %s 200 = %q, want a $ref ending _Item", c.verb, path, ref)
 				}
 			}
-			for _, path := range append([]string{"/same", "/cross", "/inline", "/helped", "/helped-local", "/routed"}, c.absent...) {
+			for _, path := range append([]string{"/same", "/cross", "/inline", "/helped", "/helped-local", "/routed", "/p1", "/p2"}, c.absent...) {
 				if _, ok := out.Paths[path]; ok {
 					t.Errorf("%s documented without its group's prefix", path)
+				}
+			}
+			// A parameter read beneath the group but outside its call site.
+			for path := range out.Paths {
+				if strings.Contains(path, "{path}") || strings.Contains(path, "{p}") {
+					t.Errorf("%s documented: a parameter-bound path was read outside its call site", path)
 				}
 			}
 
@@ -156,20 +167,29 @@ func TestTestdata_PackageVarGroupScopes(t *testing.T) {
 		}
 	}
 
-	// Plugin registers its own parameters (path, handler) and RegisterWith a
-	// handler read off its parameter. Moved under the Group call, the calls
-	// would lose the bindings their call sites give them — one /api/{path} in
-	// place of /p1 and /p2 — so they keep their invocation and stay unprefixed.
-	// Change detector: these gain /api once a claim can carry a frame per call
-	// site beneath the producer.
-	for _, path := range []string{"/p1", "/p2", "/with"} {
-		if opFor(out.Paths[path], "GET") == nil {
+	// The handlers a frame-reading registration passes are bound per call site
+	// too: Plugin's two calls keep their own (OK's Item, listWidgets' array),
+	// RegisterWith and RegisterDI's method value resolves to List.
+	for path, want := range map[string]string{
+		"/api/p1":   "application/json=#/components/schemas/github_com_ehabterra_apispec_testdata_package_var_group_server_Item",
+		"/api/p2":   "application/json=[]#/components/schemas/github_com_ehabterra_apispec_testdata_package_var_group_routes_Widget",
+		"/api/with": "application/json=[]#/components/schemas/github_com_ehabterra_apispec_testdata_package_var_group_routes_Widget",
+		"/api/di":   "application/json=[]#/components/schemas/github_com_ehabterra_apispec_testdata_package_var_group_routes_Widget",
+	} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
 			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+			continue
+		}
+		if got := responseSchemaRef(op, "200"); got != want {
+			t.Errorf("GET %s 200 = %q, want %q", path, got, want)
 		}
 	}
-	for path := range out.Paths {
-		if strings.Contains(path, "{path}") {
-			t.Errorf("%s documented: a parameter-bound path was read outside its call site", path)
-		}
+
+	// Recur reaches its registration through a call to itself: the chain of
+	// call sites binding its path never ends, so the call keeps its invocation
+	// and no prefix rather than a path no call site gave it.
+	if opFor(out.Paths["/recur"], "GET") == nil {
+		t.Errorf("GET /recur missing; have %v", mapPathKeys(out.Paths))
 	}
 }

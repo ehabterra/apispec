@@ -3,6 +3,9 @@
 //
 //	/api/same     RegisterLocal, another file of package server, reads API
 //	/api/cross    routes.Register reads server.API across packages
+//	/api/p1, /api/p2
+//	              Plugin registers the path and handler each of its two call
+//	              sites passes
 //	/ambig        Ambig is assigned two different groups: no prefix
 package main
 
@@ -18,6 +21,7 @@ func main() {
 
 	server.RegisterLocal()
 	routes.Register()
+	routes.RegisterPlugins()
 
 	_ = server.Engine.Listen(":8080")
 }

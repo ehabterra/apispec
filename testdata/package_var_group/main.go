@@ -12,9 +12,15 @@
 //	/api/helped-local  the same, read bare inside package server
 //	/api/forwarded     the same, through a helper forwarding it to another;
 //	/loc/forwarded     a local through that helper, beside it
-//	/p1, /p2, /with    Plugin and RegisterWith read their own parameters: the
-//	                   calls keep their invocation, and with it no prefix (see
-//	                   the test)
+//	/api/p1, /api/p2   Plugin registers the path and handler its two call
+//	                   sites pass: one frame per call site beneath the group
+//	/api/with          RegisterWith's handler is read off its parameter
+//	/api/n1, /api/n2   Nested hands its own parameter on to Plugin
+//	/api/di, /api/di-lit RegisterDI's handlers read its parameters: a method
+//	                   value and a literal capturing one; /api/di-ok reads none
+//	/v1/ret/rp1, /v1/ret/rp2 PluginRet registers its parameter on Ret
+//	/recur             Recur reaches its registration through itself: no frame
+//	                   ends the chain, so no prefix
 //	/ambig             Ambig is assigned two different groups: no prefix is
 //	                   honest, either one would be a guess
 //	/twice, /inited    the same for a var assigned twice in one function, and
@@ -58,6 +64,10 @@ func main() {
 	routes.Register()
 	admin.Register()
 	routes.RegisterPlugins()
+	routes.RegisterNested()
+	routes.RegisterRecur()
+	routes.RegisterDI(&routes.Handlers{}, "x")
+	server.RegisterPluginRet()
 	h := &routes.Handlers{}
 	h.Mount()
 	routes.RegisterWith(h)
