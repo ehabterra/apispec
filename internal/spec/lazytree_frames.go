@@ -145,14 +145,20 @@ func (f *invocationFramer) ends(fn string, hops int) bool {
 // whether it was made now. The argument is one pointer per frame, as a node's
 // identity compares its argument by pointer (specIdentity); its key is the
 // call's, marked, so the frames of two call sites never share an instance
-// count or a cycle-guard handle, and never pass for the call itself.
+// count or a cycle-guard handle, and never pass for the call itself. The key
+// names the owner too — its producer and variable — because instance counts
+// are per key within a scope, and the frames two claims give one call site
+// usually sit in the same one (the wiring's): sharing a key, the cap would
+// drop the second claim's frame, and with it calls already claimed away from
+// the body that would otherwise have listed them.
 func (t *LazyTree) invocationFrame(owner *metadata.AssignmentLink, inv *metadata.CallGraphEdge) (childSpec, bool) {
 	k := invFrameKey{owner: owner, inv: inv}
 	if spec, ok := t.invFrames[k]; ok {
 		return spec, false
 	}
 	arg := metadata.NewCallArgument(t.meta)
-	key := "frame:" + strings.TrimPrefix(inv.Callee.ID(), "*")
+	key := "frame:" + strings.TrimPrefix(inv.Callee.ID(), "*") +
+		" for " + owner.AssignmentKey.Pkg + "." + owner.AssignmentKey.Name + "=" + producerKeyOf(owner)
 	spec := childSpec{key: key, keyID: t.internKey(key), arg: arg, argEdge: inv, argType: classifyArgument(arg)}
 	t.invFrames[k] = spec
 	t.frameArgs[arg] = true

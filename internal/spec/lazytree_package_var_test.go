@@ -485,39 +485,7 @@ func TestLazyTreeInvocationFrames(t *testing.T) {
 		MaxNodesPerTree: 10000, MaxChildrenPerNode: 100, MaxArgsPerFunction: 100,
 		MaxNestedArgsDepth: 10, MaxRecursionDepth: 100,
 	})
-	unquote := func(a *metadata.CallArgument) string {
-		return strings.Trim(metadata.CallArgToString(a), "\"")
-	}
-
-	// "path handler group framed" for every GET reached, by its function.
-	got := map[string][]string{}
-	var walk func(n TrackerNodeInterface, group string, depth int)
-	walk = func(n TrackerNodeInterface, group string, depth int) {
-		if depth > 30 {
-			return
-		}
-		if e := n.GetEdge(); e != nil && n.GetArgument() == nil && len(e.Args) > 0 {
-			switch getString(meta, e.Callee.Name) {
-			case "Group":
-				group = unquote(e.Args[0])
-			case "GET":
-				path, _ := resolveArgThroughParams(e.Args[0], n)
-				handler, _ := resolveArgThroughParams(e.Args[1], n)
-				framed := false
-				if p, ok := n.GetParent().(*LazyNode); ok && p.isArgument {
-					framed = tree.frameArgs[p.arg]
-				}
-				fn := getString(meta, e.Caller.Name)
-				got[fn] = append(got[fn], fmt.Sprintf("%s %s %s %v", unquote(path), metadata.CallArgToString(handler), group, framed))
-			}
-		}
-		for _, c := range n.GetChildren() {
-			walk(c, group, depth+1)
-		}
-	}
-	for _, root := range tree.GetRoots() {
-		walk(root, "", 0)
-	}
+	got := framedGETs(meta, tree)
 
 	for fn, want := range map[string][]string{
 		// Two call sites, two frames, each with its own path and handler; the
@@ -549,5 +517,97 @@ func TestLazyTreeInvocationFrames(t *testing.T) {
 		if e := &meta.CallGraph[i]; getString(meta, e.Callee.Name) == "Sub" && tree.claimed[e] {
 			t.Error("api.Sub(path), returned by sub, was claimed into a frame")
 		}
+	}
+}
+
+// framedGETs walks tree and lists every GET reached, by the function it is
+// written in, as "path handler group framed".
+func framedGETs(meta *metadata.Metadata, tree *LazyTree) map[string][]string {
+	unquote := func(a *metadata.CallArgument) string {
+		return strings.Trim(metadata.CallArgToString(a), "\"")
+	}
+
+	got := map[string][]string{}
+	var walk func(n TrackerNodeInterface, group string, depth int)
+	walk = func(n TrackerNodeInterface, group string, depth int) {
+		if depth > 30 {
+			return
+		}
+		if e := n.GetEdge(); e != nil && n.GetArgument() == nil && len(e.Args) > 0 {
+			switch getString(meta, e.Callee.Name) {
+			case "Group":
+				group = unquote(e.Args[0])
+			case "GET":
+				path, _ := resolveArgThroughParams(e.Args[0], n)
+				handler, _ := resolveArgThroughParams(e.Args[1], n)
+				framed := false
+				if p, ok := n.GetParent().(*LazyNode); ok && p.isArgument {
+					framed = tree.frameArgs[p.arg]
+				}
+				fn := getString(meta, e.Caller.Name)
+				got[fn] = append(got[fn], fmt.Sprintf("%s %s %s %v", unquote(path), metadata.CallArgToString(handler), group, framed))
+			}
+		}
+		for _, c := range n.GetChildren() {
+			walk(c, group, depth+1)
+		}
+	}
+	for _, root := range tree.GetRoots() {
+		walk(root, "", 0)
+	}
+
+	return got
+}
+
+// twoGroupFrameSrc registers one helper's parameters on two package groups
+// (issue #685).
+const twoGroupFrameSrc = `package main
+
+type Group struct{}
+
+func (g *Group) GET(p string, h func()) {}
+
+type Engine struct{}
+
+func (e *Engine) Group(p string) *Group { return &Group{} }
+
+var api, admin *Group
+
+func h1() {}
+
+func setup() {
+	e := &Engine{}
+	api = e.Group("/api")
+	admin = e.Group("/admin")
+}
+
+func both(path string) {
+	api.GET(path, h1)
+	admin.GET(path, h1)
+}
+
+func main() {
+	setup()
+	both("/b")
+}
+`
+
+// TestLazyTreeInvocationFramesPerOwner checks that one call site framed for
+// two package groups keeps a frame under each, even at one instance per key:
+// the frames are two nodes, and must not count as copies of one.
+func TestLazyTreeInvocationFramesPerOwner(t *testing.T) {
+	meta := packageVarMetaOf(t, twoGroupFrameSrc)
+	tree := NewLazyTree(meta, metadata.TrackerLimits{
+		MaxNodesPerTree: 10000, MaxChildrenPerNode: 100, MaxArgsPerFunction: 100,
+		MaxNestedArgsDepth: 10, MaxRecursionDepth: 100, MaxInstancesPerKey: 1,
+	})
+	have := framedGETs(meta, tree)["both"]
+	sort.Strings(have)
+	want := []string{"/b h1 /admin true", "/b h1 /api true"}
+	if strings.Join(have, "|") != strings.Join(want, "|") {
+		t.Errorf("both's GETs reached as %q, want %q", have, want)
+	}
+	if len(tree.invFrames) != 2 {
+		t.Errorf("%d invocation frames, want 2", len(tree.invFrames))
 	}
 }
