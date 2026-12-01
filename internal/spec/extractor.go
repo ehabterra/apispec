@@ -16,6 +16,7 @@ package spec
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -373,6 +374,11 @@ type Extractor struct {
 	// fwdFrames interns the forwarding frames that more than one call
 	// contributes to (composeFrame), so a route-walk visit names one in O(1).
 	fwdFrames map[fwdLink]int32
+	// fwdBindings interns the parameter bindings of forward-only calls
+	// (rebind): fwdBindingIDs names each by its canonical form, and
+	// fwdBindings[id-1] maps a parameter to the frame argument it holds.
+	fwdBindingIDs map[string]int32
+	fwdBindings   []map[string]string
 
 	// scc is the call graph's SCC condensation, built lazily and shared by
 	// every reachability summary (docs/TRACKER_REDESIGN.md step 3).
@@ -5858,12 +5864,15 @@ func alternateBodyTypes(cur, next *ResponseInfo) []string {
 // fwdFrame is a forwarding frame: the call, or chain of calls, whose arguments
 // decide the values a forwarding call passes on. at is the call that opened or
 // last extended it; id is 0 when at alone is the frame and names an interned
-// chain otherwise (composeFrame), links calls long. The zero value is no
-// frame.
+// chain otherwise (composeFrame), links calls long. bind says which of the
+// frame's arguments the current function's parameters hold: 0 when they are
+// the frame call's own parameters, an interned binding (rebind) below a
+// forward-only call. The zero value is no frame.
 type fwdFrame struct {
 	at    TrackerNodeInterface
 	id    int32
 	links int32
+	bind  int32
 }
 
 // maxFrameLinks bounds how many calls a frame chain names. A forwarded value
@@ -5874,21 +5883,28 @@ type fwdFrame struct {
 const maxFrameLinks = 8
 
 // identity names the frame in a visit key: at's own key for a single call, the
-// interned chain's number otherwise. Either way it is O(1) in the chain length.
+// interned chain's number otherwise, and the binding it is read through. Either
+// way it is O(1) in the chain length.
 func (f fwdFrame) identity() string {
-	if f.id == 0 {
-		return f.at.GetKey()
+	id := f.at.GetKey()
+	if f.id != 0 {
+		id = "#" + strconv.Itoa(int(f.id))
 	}
-	return "#" + strconv.Itoa(int(f.id))
+	if f.bind != 0 {
+		id += "/" + strconv.Itoa(int(f.bind))
+	}
+	return id
 }
 
 // fwdLink is one step of an interned frame chain: the frame below which a
-// call extended it, and that call's key. upKey names a single-call frame and
-// up an interned one, so composing never renders the chain.
+// call extended it, the binding it was read through, and that call's key.
+// upKey names a single-call frame and up an interned one, so composing never
+// renders the chain.
 type fwdLink struct {
-	up    int32
-	upKey string
-	at    string
+	up     int32
+	upKey  string
+	upBind int32
+	at     string
 }
 
 // forwardingFrames returns the frame node's own values are read from (read,
@@ -5915,6 +5931,17 @@ type fwdLink struct {
 // — the frame above alone makes both UFwd calls one invocation and /b is never
 // walked; the UFwd call alone makes Top(ga) and Top(gb) one invocation when
 // Top's own values decide a route too.
+//
+// A call that only forwards stays in its parent's frame but may still choose
+// among its values —
+//
+//	func BFwd(g *gin.RouterGroup, p string)    { BInner(g, p) }
+//	func BTop(g *gin.RouterGroup, a, b string) { BFwd(g, a); BFwd(g, b) }
+//
+// — and the two BFwd calls read the same frame through different bindings, so
+// own carries the binding along (rebind). Two calls that bind alike, the
+// common case of helpers each passing the same router on, keep one identity
+// and the walk still deduplicates their shared subtrees.
 func (e *Extractor) forwardingFrames(node TrackerNodeInterface, parentFrame fwdFrame) (read, own fwdFrame) {
 	if parentFrame.at == nil {
 		return fwdFrame{}, fwdFrame{at: node}
@@ -5924,7 +5951,9 @@ func (e *Extractor) forwardingFrames(node TrackerNodeInterface, parentFrame fwdF
 	case !forwards:
 		return fwdFrame{}, fwdFrame{at: node}
 	case !adds:
-		return parentFrame, parentFrame
+		own := parentFrame
+		own.bind = e.rebind(node, parentFrame.bind)
+		return parentFrame, own
 	default:
 		return parentFrame, e.composeFrame(parentFrame, node)
 	}
@@ -5937,7 +5966,7 @@ func (e *Extractor) composeFrame(frame fwdFrame, node TrackerNodeInterface) fwdF
 	if frame.links >= maxFrameLinks {
 		return frame
 	}
-	link := fwdLink{up: frame.id, at: node.GetKey()}
+	link := fwdLink{up: frame.id, upBind: frame.bind, at: node.GetKey()}
 	if frame.id == 0 {
 		link.upKey = frame.at.GetKey()
 	}
@@ -5950,6 +5979,52 @@ func (e *Extractor) composeFrame(frame fwdFrame, node TrackerNodeInterface) fwdF
 		e.fwdFrames[link] = id
 	}
 	return fwdFrame{at: node, id: id, links: frame.links + 1}
+}
+
+// rebind returns the binding of node's parameters to frame arguments, given
+// the binding up of the function node is called from. node only forwards, so
+// each of its arguments is a parameter of that function and holds the frame
+// argument up binds it to. Bindings are interned by their canonical form, so
+// one frame reached through calls that pass the same values on has one
+// binding however many calls it took.
+func (e *Extractor) rebind(node TrackerNodeInterface, up int32) int32 {
+	bound := node.GetEdge().ParamArgMap
+	pe := node.GetParent().GetEdge()
+	m := make(map[string]string, len(bound))
+	for name, arg := range bound {
+		if arg.GetKind() != metadata.KindIdent {
+			continue
+		}
+		from := arg.GetName()
+		if _, ok := pe.ParamArgMap[from]; !ok {
+			continue
+		}
+		if up != 0 {
+			var ok bool
+			if from, ok = e.fwdBindings[up-1][from]; !ok {
+				continue
+			}
+		}
+		m[name] = from
+	}
+	var b strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		b.WriteString(name)
+		b.WriteByte('=')
+		b.WriteString(m[name])
+		b.WriteByte(';')
+	}
+	canon := b.String()
+	if id, ok := e.fwdBindingIDs[canon]; ok {
+		return id
+	}
+	if e.fwdBindingIDs == nil {
+		e.fwdBindingIDs = make(map[string]int32)
+	}
+	e.fwdBindings = append(e.fwdBindings, m)
+	id := int32(len(e.fwdBindings))
+	e.fwdBindingIDs[canon] = id
+	return id
 }
 
 // forwardsParam reports whether one of node's call arguments is a parameter

@@ -52,6 +52,18 @@ func NInner(g *gin.RouterGroup, p, q string) { g.GET(p+q, h) }
 func NMid(g *gin.RouterGroup, p string)      { NInner(g, p, "/n1"); NInner(g, p, "/n2") }
 func NTop(g *gin.RouterGroup)                { NMid(g, "/na"); NMid(g, "/nb") }
 
+// Forward-only calls that pick different parameters of one frame: both BFwd
+// calls forward only, so they share BTop's frame, and differ only in which of
+// its arguments they pass on.
+func BInner(g *gin.RouterGroup, p string)  { g.GET(p, h) }
+func BFwd(g *gin.RouterGroup, p string)    { BInner(g, p) }
+func BTop(g *gin.RouterGroup, a, b string) { BFwd(g, a); BFwd(g, b) }
+
+// The same choice made above a call that forwards and adds.
+func OInner(g *gin.RouterGroup, p, q string) { g.GET(p+q, h) }
+func OFwd(g *gin.RouterGroup, p string)      { OInner(g, p, "/z") }
+func OTop(g *gin.RouterGroup, a, b string)   { OFwd(g, a); OFwd(g, b) }
+
 func main() {
 	r := gin.New()
 
@@ -83,6 +95,10 @@ func main() {
 	// /m1 (dropSubsumedMountPrefixes), hiding whether it was walked at all.
 	MTop(k.g)
 	NTop(e.g)
+	BTop(e.g, "/b1", "/b2")
+	OTop(e.g, "/o1", "/o2")
+	// The same argument picked twice: one route.
+	BTop(e.g, "/b3", "/b3")
 
 	ss := r.Group("/ss")
 	SFwd(ss, "/s")

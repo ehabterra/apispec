@@ -344,3 +344,130 @@ func TestForwardsParamReadsExpressions(t *testing.T) {
 		}
 	}
 }
+
+// pickedInvocations builds the tree of forward-only calls that pass on
+// different parameters of one frame —
+//
+//	func BInner(g *gin.RouterGroup, p string)  { g.GET(p, h) }
+//	func BFwd(g *gin.RouterGroup, p string)    { BInner(g, p) }
+//	func BTop(g *gin.RouterGroup, a, b string) { BFwd(g, picks[0]); BFwd(g, picks[1]) }
+//	BTop(pa, "/a", "/b")
+//
+// — and returns its root and the g.GET node beneath each BFwd call.
+func pickedInvocations(meta *metadata.Metadata, picks [2]string) (root *TrackerNode, gets [2]*TrackerNode) {
+	innerEdge := sweepEdge(meta, "BFwd", "app", "BInner", "app", "", "fwd.go:2:45",
+		sweepIdent(meta, "g"), sweepIdent(meta, "p"))
+	innerEdge.ParamArgMap = map[string]metadata.CallArgument{
+		"g": *sweepIdent(meta, "g"),
+		"p": *sweepIdent(meta, "p"),
+	}
+	getEdge := sweepEdge(meta, "BInner", "app", "GET", "gin", "RouterGroup", "fwd.go:1:45",
+		sweepIdent(meta, "p"), sweepIdent(meta, "h"))
+	topEdge := sweepEdge(meta, "main", "app", "BTop", "app", "", "main.go:10:2",
+		sweepIdent(meta, "pa"), sweepLit(meta, `"/a"`), sweepLit(meta, `"/b"`))
+	topEdge.ParamArgMap = map[string]metadata.CallArgument{
+		"g": *sweepIdent(meta, "pa"),
+		"a": *sweepLit(meta, `"/a"`),
+		"b": *sweepLit(meta, `"/b"`),
+	}
+
+	root = &TrackerNode{key: "main"}
+	top := &TrackerNode{CallGraphEdge: topEdge, Parent: root}
+	root.Children = []*TrackerNode{top}
+	for i, pick := range picks {
+		pos := []string{"top.go:1:50", "top.go:1:66"}[i]
+		fwdEdge := sweepEdge(meta, "BTop", "app", "BFwd", "app", "", pos,
+			sweepIdent(meta, "g"), sweepIdent(meta, pick))
+		fwdEdge.ParamArgMap = map[string]metadata.CallArgument{
+			"g": *sweepIdent(meta, "g"),
+			"p": *sweepIdent(meta, pick),
+		}
+		fwd := &TrackerNode{CallGraphEdge: fwdEdge, Parent: top}
+		inner := &TrackerNode{CallGraphEdge: innerEdge, Parent: fwd}
+		get := &TrackerNode{CallGraphEdge: getEdge, Parent: inner}
+		inner.Children = []*TrackerNode{get}
+		fwd.Children = []*TrackerNode{inner}
+		top.Children = append(top.Children, fwd)
+		gets[i] = get
+	}
+	return root, gets
+}
+
+// TestForwardingFrameBindsForwardOnlyCalls: forward-only calls share their
+// parent's frame, so the parameters they pass on are part of the identity.
+// BFwd(g, a) and BFwd(g, b) are two routes below one BTop frame; keyed by the
+// frame alone the second was never walked. BFwd(g, a) twice is one route and
+// stays one visit.
+func TestForwardingFrameBindsForwardOnlyCalls(t *testing.T) {
+	for _, tc := range []struct {
+		picks [2]string
+		want  int
+	}{
+		{[2]string{"a", "b"}, 2},
+		{[2]string{"a", "a"}, 1},
+	} {
+		meta := exSweepMeta()
+		root, gets := pickedInvocations(meta, tc.picks)
+		ext := NewExtractor(NewMockTrackerTree(meta, metadata.TrackerLimits{}), &APISpecConfig{})
+
+		var routes []*RouteInfo
+		visited := map[string]bool{}
+		ext.traverseForRoutesWithVisited(root, fwdFrame{}, "", nil, nil, nil, &routes, visited)
+		n := 0
+		for key := range visited {
+			if strings.HasPrefix(key, gets[0].GetKey()+"@") {
+				n++
+			}
+		}
+		if n != tc.want {
+			t.Errorf("picks %v: g.GET visited %d times, want %d; visited = %v", tc.picks, n, tc.want, visited)
+		}
+	}
+}
+
+// TestForwardingFrameSwapCycleTerminates: a function that forwards its
+// parameters to itself in swapped order rebinds on every lap, and the walk
+// still stops because the bindings repeat.
+func TestForwardingFrameSwapCycleTerminates(t *testing.T) {
+	meta := exSweepMeta()
+	entry := sweepEdge(meta, "main", "app", "R", "app", "", "main.go:5:2",
+		sweepIdent(meta, "pa"), sweepLit(meta, `"/r"`), sweepLit(meta, `"/s"`))
+	entry.ParamArgMap = map[string]metadata.CallArgument{
+		"g": *sweepIdent(meta, "pa"),
+		"p": *sweepLit(meta, `"/r"`),
+		"q": *sweepLit(meta, `"/s"`),
+	}
+	self := sweepEdge(meta, "R", "app", "R", "app", "", "r.go:1:30",
+		sweepIdent(meta, "g"), sweepIdent(meta, "q"), sweepIdent(meta, "p"))
+	self.ParamArgMap = map[string]metadata.CallArgument{
+		"g": *sweepIdent(meta, "g"),
+		"p": *sweepIdent(meta, "q"),
+		"q": *sweepIdent(meta, "p"),
+	}
+
+	root := &TrackerNode{key: "main"}
+	n1 := &TrackerNode{CallGraphEdge: entry, Parent: root}
+	n2 := &TrackerNode{CallGraphEdge: self, Parent: n1}
+	n3 := &TrackerNode{CallGraphEdge: self, Parent: n2}
+	root.Children = []*TrackerNode{n1}
+	n1.Children = []*TrackerNode{n2}
+	n2.Children = []*TrackerNode{n3}
+	n3.Children = []*TrackerNode{n2} // back to an ancestor
+
+	ext := NewExtractor(NewMockTrackerTree(meta, metadata.TrackerLimits{}), &APISpecConfig{})
+	var routes []*RouteInfo
+	visited := map[string]bool{}
+	done := make(chan struct{})
+	go func() {
+		ext.traverseForRoutesWithVisited(root, fwdFrame{}, "", nil, nil, nil, &routes, visited)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the walk did not terminate over a cycle that swaps its parameters")
+	}
+	if len(ext.fwdBindings) > 2 {
+		t.Errorf("%d bindings interned over a swap cycle, want 2: %v", len(ext.fwdBindings), ext.fwdBindings)
+	}
+}

@@ -39,7 +39,9 @@ import (
 // group to MFwd(g, "/m1") and MFwd(g, "/m2") — is decided by both the call
 // above and itself, and keying it by either alone dropped /m2; reading the
 // forwarded values inside an expression (`g.GET(p+q, h)`) dropped /nb/n1 and
-// /nb/n2 the same way.
+// /nb/n2 the same way. Forward-only calls share their frame but may pass on
+// different parameters of it — BTop(g, a, b) calling BFwd(g, a) and
+// BFwd(g, b) — and keying by the frame alone dropped /b2 and /o2/z.
 //
 // The struct-field callers' routes are bare: no binding places a field's
 // group yet (issue #676), and borrowing another caller's prefix would be
@@ -75,13 +77,19 @@ func TestTestdata_ForwardedHelperReinvoked(t *testing.T) {
 		"/na/n2",
 		"/nb/n1",
 		"/nb/n2",
+		// Forward-only calls that pass on different parameters of one frame.
+		"/b1",
+		"/b2",
+		"/b3",
+		"/o1/z",
+		"/o2/z",
 		// Identical arguments twice: one route.
 		"/ss/s",
 	})
 
 	// A later invocation must not take an earlier one's prefix, nor the
 	// reverse.
-	for _, bad := range []string{"/ta/t2", "/tb/t1", "/ta/t3", "/ta/t4", "/ca/c2", "/cb/c1", "/ca/c3", "/cb/c4", "/gm/g3/x", "/gm/g4/x", "/ud/u1", "/ud/u2", "/n1", "/n2", "/na", "/nb"} {
+	for _, bad := range []string{"/ta/t2", "/tb/t1", "/ta/t3", "/ta/t4", "/ca/c2", "/cb/c1", "/ca/c3", "/cb/c4", "/gm/g3/x", "/gm/g4/x", "/ud/u1", "/ud/u2", "/n1", "/n2", "/na", "/nb", "/z", "/ud/b1", "/ud/b2"} {
 		if _, ok := out.Paths[bad]; ok {
 			t.Errorf("path %q documented: a route under another invocation's group", bad)
 		}
