@@ -182,6 +182,11 @@ func (t *LazyTree) buildReachIndex() {
 			for _, child := range t.inlineSpecs[spec.arg] {
 				add(child)
 			}
+			// And the producer copies a mounted argument materialises
+			// (LazyNode.producerCopies), whichever invocation's they are.
+			for _, child := range t.producerCopySpecs(t.specNode(spec)) {
+				add(child)
+			}
 		}
 		return out
 	}
