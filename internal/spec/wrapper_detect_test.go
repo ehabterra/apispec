@@ -850,3 +850,95 @@ func TestValueWrapperSeedsEveryResolvedRole(t *testing.T) {
 		}
 	}
 }
+
+// TestDeriveWrapperRejectsLiteralPath pins that a wrapper whose path expression
+// writes fixed text around the parameter is reported incomplete (issue #630).
+//
+// The derived pattern records only WHICH parameter feeds the path, so applying
+// it would document each caller's argument alone and drop the text. The
+// receiver-helper and plain-forwarding shapes carry no literal and still derive.
+// The inner pattern is built the way a gin/echo registration reads (verb from
+// the call, path then handler), so the check is not tied to one framework.
+func TestDeriveWrapperRejectsLiteralPath(t *testing.T) {
+	meta := wrapperGraph(t)
+	m := meta
+	lit := func(v string) *metadata.CallArgument {
+		a := metadata.NewCallArgument(m)
+		a.SetKind(metadata.KindLiteral)
+		a.SetValue(v)
+		return a
+	}
+	id := func(name string) *metadata.CallArgument {
+		a := metadata.NewCallArgument(m)
+		a.SetKind(metadata.KindIdent)
+		a.SetName(name)
+		return a
+	}
+	sel := func(x, name string) *metadata.CallArgument {
+		a := metadata.NewCallArgument(m)
+		a.SetKind(metadata.KindSelector)
+		a.X = id(x)
+		a.Sel = id(name)
+		return a
+	}
+	call := func(fun *metadata.CallArgument, args ...*metadata.CallArgument) *metadata.CallArgument {
+		a := metadata.NewCallArgument(m)
+		a.SetKind(metadata.KindCall)
+		a.Fun = fun
+		a.Args = args
+		return a
+	}
+	binary := func(x, y *metadata.CallArgument) *metadata.CallArgument {
+		a := metadata.NewCallArgument(m)
+		a.SetKind(metadata.KindBinary)
+		a.SetValue("+")
+		a.X, a.Fun = x, y
+		return a
+	}
+
+	tests := []struct {
+		name string
+		path *metadata.CallArgument
+		want bool
+		// verbPath marks an inner pattern that reads its verb from the path.
+		verbPath bool
+	}{
+		{"plain forward", id("pattern"), true, false},
+		{"receiver helper", call(sel("r", "pattern"), id("pattern")), true, false},
+		{"join literal first", call(sel("path", "Join"), lit(`"/fixed"`), id("pattern")), false, false},
+		{"literal prefix concat", binary(lit(`"/v2"`), id("pattern")), false, false},
+		{"literal suffix concat", binary(id("pattern"), lit(`"/"`)), false, false},
+		// An identity format writes no text; one that adds text still does.
+		{"identity sprintf", call(sel("fmt", "Sprintf"), lit(`"%s"`), id("pattern")), true, false},
+		{"sprintf joining two values", call(sel("fmt", "Sprintf"), lit(`"%s%s"`), id("base"), id("pattern")), false, false},
+		// The exemption is the Sprintf format position only: a bare "%s" operand is text.
+		{"bare verb concat suffix", binary(id("pattern"), lit(`"%s"`)), false, false},
+		{"bare verb concat prefix", binary(lit(`"%v"`), id("pattern")), false, false},
+		{"bare verb as non-format arg", call(sel("path", "Join"), lit(`"%s"`), id("pattern")), false, false},
+		{"sprintf adding text", call(sel("fmt", "Sprintf"), lit(`"/v2%s"`), id("pattern")), false, false},
+		// `mux.HandleFunc("GET "+pattern, h)`: the literal is the verb carrier.
+		{"verb prefix, verb read from path", binary(lit(`"GET "`), id("pattern")), true, true},
+		{"verb prefix, verb not read from path", binary(lit(`"GET "`), id("pattern")), false, false},
+		{"path text beside verb prefix", binary(lit(`"GET /x"`), id("pattern")), false, true},
+	}
+	// A gin/echo-style inner pattern: verb from the call, path 0, handler 1.
+	inner := RoutePattern{CallRegex: `^GET$`, PathFromArg: true, PathArgIndex: 0, HandlerFromArg: true, HandlerArgIndex: 1, MethodFromCall: true}
+	cp := NewContextProvider(meta)
+	idx := newParamIndex(meta)
+	w := &wrapperMethod{pkg: "example.com/app", recvType: "*Router", name: "Get"}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			edge := &metadata.CallGraphEdge{
+				Caller: meta.CallGraph[0].Caller,
+				Callee: meta.CallGraph[0].Callee,
+				Args:   []*metadata.CallArgument{tt.path, id("h")},
+			}
+			inner := inner
+			inner.MethodFromPath = tt.verbPath
+			got, _ := deriveWrapper(cp, idx, w, inner, edge)
+			if got.Complete != tt.want {
+				t.Errorf("Complete = %v, want %v", got.Complete, tt.want)
+			}
+		})
+	}
+}

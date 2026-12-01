@@ -17,6 +17,7 @@ package spec
 import (
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
@@ -133,7 +134,7 @@ func deriveForwardingMount(cp ContextProvider, params *paramIndex, w *wrapperMet
 	}
 
 	pathOK := !inner.PathFromArg
-	if inner.PathFromArg && !addsLiteralText(params, w, arg(inner.PathArgIndex)) {
+	if inner.PathFromArg && !addsLiteralText(params, w, arg(inner.PathArgIndex), false) {
 		if i, ok := params.indexOf(w, arg(inner.PathArgIndex)); ok {
 			mount.PathFromArg, mount.PathArgIndex = true, i
 			pathOK = true
@@ -169,13 +170,13 @@ func deriveForwardingMount(cp ContextProvider, params *paramIndex, w *wrapperMet
 // A literal that removes rather than adds text (`strings.TrimSuffix(pattern,
 // "/")`) is rejected too; leaving such a wrapper unapplied loses its prefix, the
 // behavior before the derivation existed, rather than inventing one.
-func addsLiteralText(params *paramIndex, w *wrapperMethod, arg *metadata.CallArgument) bool {
+func addsLiteralText(params *paramIndex, w *wrapperMethod, arg *metadata.CallArgument, verbPrefixOK bool) bool {
 	exprs := []*metadata.CallArgument{arg}
 	seen := map[string]bool{}
 	for hop := 0; hop < wrapperAssignHops && len(exprs) > 0; hop++ {
 		var next []*metadata.CallArgument
 		for _, e := range exprs {
-			if hasStringLiteral(e, wrapperExprDepth) {
+			if hasStringLiteral(e, wrapperExprDepth, verbPrefixOK) {
 				return true
 			}
 			for _, name := range identsIn(e, wrapperExprDepth) {
@@ -194,25 +195,56 @@ func addsLiteralText(params *paramIndex, w *wrapperMethod, arg *metadata.CallArg
 	return false
 }
 
+// isVerbPrefixLiteral reports whether a quoted literal is only an HTTP verb and
+// a space — the `"GET "` in `mux.HandleFunc("GET "+pattern, h)`. For a pattern
+// that reads its verb from the path (MethodFromPath) that text is the verb
+// carrier, not path text, so it does not count as text the wrapper adds.
+func isVerbPrefixLiteral(quoted string) bool {
+	inner := quoted[1 : len(quoted)-1]
+	verb, rest, ok := strings.Cut(inner, " ")
+	return ok && rest == "" && isHTTPMethod(verb)
+}
+
+// identityFormatRE matches a format that is a single string verb, such as the
+// "%s" in fmt.Sprintf("%s", pattern): it writes no text of its own. Several
+// verbs ("%s%s") join values, so they are not an identity and stay rejected.
+// The exemption applies only to the format position of a Sprintf call.
+var identityFormatRE = regexp.MustCompile(`^%[sv]$`)
+
+// isIdentityFormat reports whether format is the first argument of a Sprintf
+// call and a single string verb. Only that position is exempt: a bare "%s"
+// anywhere else (`prefix + "%s"`) is literal text the wrapper adds.
+func isIdentityFormat(call, format *metadata.CallArgument) bool {
+	if call.Fun == nil || calleeNameOf(call.Fun) != "Sprintf" || len(call.Args) != 2 || format == nil ||
+		format.GetKind() != metadata.KindLiteral {
+		return false
+	}
+	v := format.GetValue()
+	return len(v) > 2 && (v[0] == '"' || v[0] == '`') && identityFormatRE.MatchString(v[1:len(v)-1])
+}
+
 // hasStringLiteral reports whether an expression contains a non-empty string
 // literal, searching the same sub-expressions identsIn does.
-func hasStringLiteral(arg *metadata.CallArgument, depth int) bool {
+func hasStringLiteral(arg *metadata.CallArgument, depth int, verbPrefixOK bool) bool {
 	if arg == nil || depth <= 0 {
 		return false
 	}
 	if arg.GetKind() == metadata.KindLiteral {
 		v := arg.GetValue()
-		if len(v) > 2 && (v[0] == '"' || v[0] == '`') {
+		if len(v) > 2 && (v[0] == '"' || v[0] == '`') && (!verbPrefixOK || !isVerbPrefixLiteral(v)) {
 			return true
 		}
 	}
 	for _, child := range []*metadata.CallArgument{arg.X, arg.Sel, arg.Fun} {
-		if hasStringLiteral(child, depth-1) {
+		if hasStringLiteral(child, depth-1, verbPrefixOK) {
 			return true
 		}
 	}
-	for _, a := range arg.Args {
-		if hasStringLiteral(a, depth-1) {
+	for i, a := range arg.Args {
+		if i == 0 && isIdentityFormat(arg, a) {
+			continue
+		}
+		if hasStringLiteral(a, depth-1, verbPrefixOK) {
 			return true
 		}
 	}

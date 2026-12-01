@@ -350,7 +350,11 @@ func deriveWrapper(cp ContextProvider, params *paramIndex, w *wrapperMethod, inn
 	}
 
 	pathOK, handlerOK := false, false
-	if inner.PathFromArg {
+	// A path that writes fixed text around the parameter cannot be forwarded: the
+	// derived pattern records only WHICH parameter feeds the path, so a call site
+	// would document its own argument alone (#630). The wrapper stays incomplete
+	// and its inner registration resolves the path instead.
+	if inner.PathFromArg && !addsLiteralText(params, w, arg(inner.PathArgIndex), inner.MethodFromPath) {
 		if i, ok := params.indexOf(w, arg(inner.PathArgIndex)); ok {
 			out.Pattern.PathFromArg, out.Pattern.PathArgIndex = true, i
 			pathOK = true
