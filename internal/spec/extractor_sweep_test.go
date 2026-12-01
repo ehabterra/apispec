@@ -835,7 +835,7 @@ func TestSweepExtractorGuards(t *testing.T) {
 
 	t.Run("traverse tolerates nil node", func(t *testing.T) {
 		var routes []*RouteInfo
-		ext.traverseForRoutesWithVisited(nil, "", nil, nil, nil, &routes, map[string]bool{})
+		ext.traverseForRoutesWithVisited(nil, nil, "", nil, nil, nil, &routes, map[string]bool{})
 		if len(routes) != 0 {
 			t.Errorf("routes = %v, want none", routes)
 		}
@@ -947,7 +947,7 @@ func TestSweepHandleMountNodeWithAssignment(t *testing.T) {
 	node := &TrackerNode{}
 	// Path empty on purpose: handleRouterAssignment must inherit mountTags
 	// (the mountPath == "" branch), not synthesize tags from the path.
-	ext.handleMountNode(node, MountInfo{Assignment: assignment}, "", []string{"inherited"}, nil, nil, &routes, visited)
+	ext.handleMountNode(node, nil, MountInfo{Assignment: assignment}, "", []string{"inherited"}, nil, nil, &routes, visited)
 	if len(routes) != 0 {
 		t.Errorf("no route patterns configured: routes = %v, want none", routes)
 	}
