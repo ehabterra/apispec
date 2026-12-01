@@ -41,6 +41,17 @@ func muxForward(r *mux.Router, verb string, path string) {
 	muxVerbFirst(r, verb, path)
 }
 
+// muxFwdLastInner is reached only through muxFwdLast, with the verb at the
+// tail of a chain whose head passes nothing forwarded.
+func muxFwdLastInner(r *mux.Router, m string) {
+	r.HandleFunc("/fwdlast", h).Methods(m)
+}
+
+// muxFwdLast forwards the verb one helper deeper.
+func muxFwdLast(r *mux.Router, m string) {
+	muxFwdLastInner(r, m)
+}
+
 // chiVerb registers through chi's r.Method(verb, path, h).
 func chiVerb(r chi.Router, m string, path string) {
 	r.Method(m, path, http.HandlerFunc(h))
@@ -49,6 +60,44 @@ func chiVerb(r chi.Router, m string, path string) {
 // chiVerbFunc registers through chi's r.MethodFunc(verb, path, fn).
 func chiVerbFunc(r chi.Router, m string, path string) {
 	r.MethodFunc(m, path, h)
+}
+
+// pkgRouter is registered on by helpers that are handed only the verb, so no
+// argument node sits above their registrations: each invocation is told apart
+// by the call into the helper.
+var pkgRouter = mux.NewRouter()
+
+// pkgVerbLast keeps the path literal with the verb at the tail.
+func pkgVerbLast(m string) {
+	pkgRouter.HandleFunc("/pkgsame", h).Methods(m)
+}
+
+// pkgPathLast takes the path too.
+func pkgPathLast(m, path string) {
+	pkgRouter.HandleFunc(path, h).Methods(m)
+}
+
+// pkgInner is reached only through pkgForward.
+func pkgInner(m string) {
+	pkgRouter.HandleFunc("/pkgfwd", h).Methods(m)
+}
+
+// pkgForward forwards the verb one helper deeper, so both invocations share
+// the inner call site.
+func pkgForward(m string) {
+	pkgInner(m)
+}
+
+func pkgRoutes() {
+	pkgVerbLast("PUT")
+	pkgVerbLast("PATCH")
+	pkgPathLast("PUT", "/pkgpath")
+	pkgPathLast("PATCH", "/pkgpath")
+	pkgForward("GET")
+	pkgForward("DELETE")
+
+	// Honest: no verb was named, so the default stays.
+	pkgVerbLast("everything")
 }
 
 func muxRoutes() *mux.Router {
@@ -70,10 +119,15 @@ func muxRoutes() *mux.Router {
 	muxFixedFirst(r, "PATCH")
 	muxFixedLast(r, "PUT")
 	muxFixedLast(r, "PATCH")
+	muxFwdLast(r, "PUT")
+	muxFwdLast(r, "PATCH")
 
 	// Honest: neither names a verb, so the default stays.
 	muxVerbFirst(r, "everything", "/notverb")
 	muxVerbFirst(r, os.Getenv("M"), "/runtimeverb")
+
+	pkgRoutes()
+	r.PathPrefix("/").Handler(pkgRouter)
 	return r
 }
 

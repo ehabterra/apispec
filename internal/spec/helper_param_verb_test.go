@@ -150,3 +150,80 @@ func TestInvocationArgs(t *testing.T) {
 		t.Errorf("a root keyed %q, want none", got)
 	}
 }
+
+// verbLastInvocation builds `router.HandleFunc("/x", h).Methods(<verb>)`
+// written inside `reg(m string)` on a router reg was not handed, under the
+// invocation `reg(<passed>)` at pos. The chain link is a copy of the head's
+// edge, as the call graph hands it out, so it matches by identity only.
+func verbLastInvocation(meta *metadata.Metadata, pos string, passed, verb *metadata.CallArgument) (reg, head *TrackerNode) {
+	regEdge := sweepEdge(meta, "setup", "app", "reg", "app", "", pos, passed)
+	regEdge.ParamArgMap = map[string]metadata.CallArgument{"m": *passed}
+	headEdge := sweepEdge(meta, "reg", "app", "HandleFunc", "mux", "Router", "reg.go:2:2",
+		sweepLit(meta, `"/x"`), sweepIdent(meta, "h"))
+	link := *headEdge
+	methodsEdge := sweepEdge(meta, "reg", "app", "Methods", "mux", "Route", "reg.go:2:2", verb)
+	methodsEdge.ChainParent = &link
+
+	reg = &TrackerNode{CallGraphEdge: regEdge}
+	head = &TrackerNode{CallGraphEdge: headEdge, Parent: reg}
+	head.Children = []*TrackerNode{{CallGraphEdge: methodsEdge, Parent: reg}}
+	reg.Children = []*TrackerNode{head}
+	return reg, head
+}
+
+// TestChainForwardsParam: a registration whose chain reads a parameter of the
+// helper it is written in forwards it, though its own arguments are literals.
+// A literal verb, an unbound name, or no chain at all forwards nothing.
+func TestChainForwardsParam(t *testing.T) {
+	meta := exSweepMeta()
+	m := sweepIdent(meta, "m")
+	for _, tc := range []struct {
+		name string
+		verb *metadata.CallArgument
+		want bool
+	}{
+		{"parameter verb", m, true},
+		{"literal verb", sweepLit(meta, `"GET"`), false},
+		{"unbound name", sweepIdent(meta, "other"), false},
+	} {
+		_, head := verbLastInvocation(meta, "setup.go:3:2", sweepLit(meta, `"PUT"`), tc.verb)
+		if got := chainForwardsParam(head); got != tc.want {
+			t.Errorf("%s: chainForwardsParam = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	_, head := verbLastInvocation(meta, "setup.go:3:2", sweepLit(meta, `"PUT"`), m)
+	head.Children = nil
+	if chainForwardsParam(head) {
+		t.Error("a registration with no chain forwards its helper's parameter")
+	}
+}
+
+// TestRouteHeadReadsItsInvocation: two invocations of `reg(m)` reach the same
+// head under the same call site; the head reads its verb from its own reg call,
+// so it reads from two frames. Without a route matcher on the head the chain is
+// not consulted and nothing changes.
+func TestRouteHeadReadsItsInvocation(t *testing.T) {
+	meta := exSweepMeta()
+	m := sweepIdent(meta, "m")
+	var regs, heads [2]*TrackerNode
+	for i, pos := range []string{"setup.go:3:2", "setup.go:4:2"} {
+		regs[i], heads[i] = verbLastInvocation(meta, pos, sweepLit(meta, []string{`"PUT"`, `"PATCH"`}[i]), m)
+	}
+
+	cfg := &APISpecConfig{Framework: FrameworkConfig{RoutePatterns: []RoutePattern{{
+		CallRegex: `^HandleFunc$`, HandlerArgIndex: 1,
+	}}}}
+	ext := NewExtractor(NewMockTrackerTree(meta, metadata.TrackerLimits{}), cfg)
+	for i := range heads {
+		read, _ := ext.forwardingFrames(heads[i], fwdFrame{at: regs[i]})
+		if read.at != TrackerNodeInterface(regs[i]) {
+			t.Errorf("invocation %d: head reads from %+v, want its reg call", i, read)
+		}
+	}
+
+	plain := NewExtractor(NewMockTrackerTree(meta, metadata.TrackerLimits{}), &APISpecConfig{})
+	if read, _ := plain.forwardingFrames(heads[0], fwdFrame{at: regs[0]}); read.at != nil {
+		t.Errorf("a non-registration consulted its chain: reads from %+v", read)
+	}
+}

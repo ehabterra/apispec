@@ -73,12 +73,22 @@ func TestTestdata_HelperParamVerb(t *testing.T) {
 			"/constverb":  {"DELETE"},
 			"/forwarded":  {"GET"},
 			"/forwarded2": {"GET"},
+			// Forwarded one helper deeper with different verbs, the verb at the
+			// tail of a chain whose head forwards nothing.
+			"/fwdlast": {"PUT", "PATCH"},
 			// Honest: no verb was named, so the default stays.
 			"/notverb":     {"POST"},
 			"/runtimeverb": {"POST"},
+			// On a package-level router the helper is handed no router, so no
+			// argument sits above the registration: each invocation is still
+			// told apart, directly and one helper deeper. The "everything"
+			// invocation keeps the default beside the named verbs.
+			"/pkgsame": {"POST", "PUT", "PATCH"},
+			"/pkgpath": {"PUT", "PATCH"},
+			"/pkgfwd":  {"GET", "DELETE"},
 		})
-		if n := len(out.Paths); n != 11 {
-			t.Errorf("paths = %d, want 11; have %v", n, mapPathKeys(out.Paths))
+		if n := len(out.Paths); n != 15 {
+			t.Errorf("paths = %d, want 15; have %v", n, mapPathKeys(out.Paths))
 		}
 	})
 

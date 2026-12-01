@@ -680,7 +680,7 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 		e.handleMountNode(node, frame, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
 	} else if isRoute := !e.continuesVerbModifier(node) && e.executeRoutePattern(node, routeInfo); isRoute {
 		// Check for route patterns
-		e.handleRouteNode(node, routeInfo, mountPath, mountTags, mountDynParams, mountMW, routes)
+		e.handleRouteNode(node, read, routeInfo, mountPath, mountTags, mountDynParams, mountMW, routes)
 	} else {
 		// Continue traversing children. Router-scoped auth middleware (e.g.
 		// chi/echo `Use`) applies to its sibling routes/mounts that share the
@@ -1214,7 +1214,10 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 }
 
 // handleRouteNode handles a route node
-func (e *Extractor) handleRouteNode(node TrackerNodeInterface, routeInfo *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
+//
+// read is the forwarding frame the registration reads its forwarded values
+// from (forwardingFrames), the zero frame when it forwards none.
+func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, routeInfo *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
 	routeInfo.Node = node
@@ -1296,11 +1299,17 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, routeInfo *RouteI
 	// and not the verb. `reg(r, "PUT")` then `reg(r, "PATCH")` documented the
 	// first verb only (issue #694). The registration hangs from the argument
 	// its helper was handed, and those argument nodes name the invocation, so
-	// they join the key — see invocationArgs.
+	// they join the key — see invocationArgs. A helper registering on a router
+	// it was not handed (a package-level one) has no argument above it; there
+	// the frame its forwarded values are read from names the invocation, and
+	// it is already carried down the walk, so it costs nothing to add.
 	if edge := node.GetEdge(); edge != nil {
 		routeID := routeInfo.MountPath + chainSep + edge.Callee.ID() +
 			chainSep + routeInfo.Path + chainSep + routeInfo.Method +
 			invocationArgs(node)
+		if read.at != nil {
+			routeID += chainSep + "^" + read.identity()
+		}
 		if e.extractedRouteIDs[routeID] {
 			return
 		}
@@ -1819,7 +1828,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, r
 			priorDyn := route.DynamicParams
 			if isRoute := e.executeRoutePattern(child, route); isRoute {
 				disambiguateLateResolvedPath(route, priorDyn)
-				e.handleRouteNode(child, route, "", mountTags, route.DynamicParams, nil, routes)
+				e.handleRouteNode(child, fwdFrame{}, route, "", mountTags, route.DynamicParams, nil, routes)
 			}
 		}
 
@@ -5974,11 +5983,23 @@ type fwdLink struct {
 // own carries the binding along (rebind). Two calls that bind alike, the
 // common case of helpers each passing the same router on, keep one identity
 // and the walk still deduplicates their shared subtrees.
+//
+// A route registration also forwards when the value is read by its chain
+// rather than by the call itself — `router.HandleFunc("/x", h).Methods(m)`
+// inside `reg(m string)`. The tracker lists `.Methods(m)` under the head, and
+// the head's walk reads the verb from it, so it is the head that must tell
+// `reg("PUT")` from `reg("PATCH")`: read alone, its literal arguments made
+// every invocation one, and the second verb was never documented (#694).
+// Only route registrations are asked, so no other node's children are
+// materialised for it.
 func (e *Extractor) forwardingFrames(node TrackerNodeInterface, parentFrame fwdFrame) (read, own fwdFrame) {
 	if parentFrame.at == nil {
 		return fwdFrame{}, fwdFrame{at: node}
 	}
 	forwards, adds := forwardsParam(node)
+	if !forwards && len(e.routeMatchersFor(node)) > 0 && chainForwardsParam(node) {
+		forwards, adds = true, true
+	}
 	switch {
 	case !forwards:
 		return fwdFrame{}, fwdFrame{at: node}
@@ -6101,16 +6122,8 @@ func (e *Extractor) rebind(node TrackerNodeInterface, up int32) int32 {
 // whose prefix reaches the route through the argument frames of a forwarded
 // binding (issue #636), not through this walk's own ancestry.
 func forwardsParam(node TrackerNodeInterface) (forwards, adds bool) {
-	if node.GetArgument() != nil {
-		return false, false
-	}
-	edge := node.GetEdge()
-	parent := node.GetParent()
-	if edge == nil || len(edge.Args) == 0 || parent == nil || parent.GetArgument() != nil {
-		return false, false
-	}
-	pe := parent.GetEdge()
-	if pe == nil || len(pe.ParamArgMap) == 0 || madeFromSameFrame(pe, edge) {
+	edge, bound := forwardingBinding(node)
+	if bound == nil || len(edge.Args) == 0 {
 		return false, false
 	}
 	for _, arg := range edge.Args {
@@ -6118,16 +6131,72 @@ func forwardsParam(node TrackerNodeInterface) (forwards, adds bool) {
 			continue
 		}
 		if arg.GetKind() == metadata.KindIdent {
-			if _, ok := pe.ParamArgMap[arg.GetName()]; ok {
+			if _, ok := bound[arg.GetName()]; ok {
 				forwards = true
 				continue
 			}
-		} else if readsParam(arg, pe.ParamArgMap) {
+		} else if readsParam(arg, bound) {
 			forwards = true
 		}
 		adds = true
 	}
 	return forwards, adds
+}
+
+// forwardingBinding returns node's call and the parameter bindings its
+// arguments may read — those of the parent call, when that call entered the
+// function node is written in — or a nil binding when node cannot forward:
+// it is an argument, hangs from one, or its parent only shares a parameter's
+// name (madeFromSameFrame).
+func forwardingBinding(node TrackerNodeInterface) (*metadata.CallGraphEdge, map[string]metadata.CallArgument) {
+	if node.GetArgument() != nil {
+		return nil, nil
+	}
+	edge := node.GetEdge()
+	parent := node.GetParent()
+	if edge == nil || parent == nil || parent.GetArgument() != nil {
+		return nil, nil
+	}
+	pe := parent.GetEdge()
+	if pe == nil || len(pe.ParamArgMap) == 0 || madeFromSameFrame(pe, edge) {
+		return nil, nil
+	}
+	return edge, pe.ParamArgMap
+}
+
+// chainForwardsParam reports whether a call chained onto node's call reads a
+// parameter node's own call could forward — `.Methods(m)` on
+// `router.HandleFunc("/x", h)`. Chained calls are written in the head's
+// frame, so the head's binding is theirs. The chain is listed under its head
+// one link at a time, so the walk is as long as the chain.
+func chainForwardsParam(node TrackerNodeInterface) bool {
+	edge, bound := forwardingBinding(node)
+	if bound == nil {
+		return false
+	}
+	return chainReads(node, edge, bound)
+}
+
+// chainReads walks the calls chained onto edge, listed under node. The link is
+// matched by identity, not by pointer: ChainParent is taken while the call
+// graph is still being appended to (see lazytree_returns.go).
+func chainReads(node TrackerNodeInterface, edge *metadata.CallGraphEdge, bound map[string]metadata.CallArgument) bool {
+	id := edge.Callee.ID()
+	for _, child := range node.GetChildren() {
+		ce := child.GetEdge()
+		if ce == nil || ce.ChainParent == nil || ce.ChainParent.Callee.ID() != id {
+			continue
+		}
+		for _, arg := range ce.Args {
+			if readsParam(arg, bound) {
+				return true
+			}
+		}
+		if chainReads(child, ce, bound) {
+			return true
+		}
+	}
+	return false
 }
 
 // readsParam reports whether an argument expression reads a parameter in
