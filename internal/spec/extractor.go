@@ -730,7 +730,7 @@ func (e *Extractor) continuesVerbModifier(node TrackerNodeInterface) bool {
 	}
 	for parent := node.GetEdge().ChainParent; parent != nil; parent = parent.ChainParent {
 		for _, m := range e.routeMatchers {
-			if m.IsVerbModifier(parent) {
+			if m.IsVerbModifier(parent, node) {
 				return true
 			}
 		}
@@ -1288,9 +1288,19 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, routeInfo *RouteI
 	// key made of fields alone would alias every such chain in the package onto
 	// one identity. Empty fields contribute nothing and leave those exactly as
 	// they were.
+	//
+	// Nor do the fields tell apart two invocations of one helper whose
+	// registration reads the helper's parameters, since what differs is a value
+	// the chain has not resolved yet: `r.Methods(m).Path(p)` arrives with the
+	// verb and not the path, `r.HandleFunc("/x", h).Methods(m)` with the path
+	// and not the verb. `reg(r, "PUT")` then `reg(r, "PATCH")` documented the
+	// first verb only (issue #694). The registration hangs from the argument
+	// its helper was handed, and those argument nodes name the invocation, so
+	// they join the key — see invocationArgs.
 	if edge := node.GetEdge(); edge != nil {
 		routeID := routeInfo.MountPath + chainSep + edge.Callee.ID() +
-			chainSep + routeInfo.Path + chainSep + routeInfo.Method
+			chainSep + routeInfo.Path + chainSep + routeInfo.Method +
+			invocationArgs(node)
 		if e.extractedRouteIDs[routeID] {
 			return
 		}
@@ -1339,6 +1349,24 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, routeInfo *RouteI
 			*routes = append(*routes, routeInfo)
 		}
 	}
+}
+
+// invocationArgs names the invocation a registration is reached through: the
+// keys of the argument nodes it hangs from, nearest first, or "" when its
+// parent is not an argument. A registration inside a helper hangs from the
+// argument the helper was handed — `.r@main.go:57` under `reg(r, "PUT")` — and
+// through a forwarding helper from each argument down the chain, so every
+// invocation keys apart while a copy of one invocation, reached through
+// another context (re-homed under the router's producer), keys the same. A
+// registration written where its router is made has no argument above it and
+// keys exactly as before. It runs once per route node, not per child, and is
+// as long as the forwarding chain.
+func invocationArgs(node TrackerNodeInterface) string {
+	var key string
+	for p := node.GetParent(); p != nil && p.GetArgument() != nil; p = p.GetParent() {
+		key += chainSep + p.GetKey()
+	}
+	return key
 }
 
 // mergeRouteExtraction folds a re-extraction of the same route (reached
