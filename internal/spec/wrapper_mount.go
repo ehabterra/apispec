@@ -208,8 +208,20 @@ func isVerbPrefixLiteral(quoted string) bool {
 // identityFormatRE matches a format that is a single string verb, such as the
 // "%s" in fmt.Sprintf("%s", pattern): it writes no text of its own. Several
 // verbs ("%s%s") join values, so they are not an identity and stay rejected.
-// The exemption is meant for the format position of a Sprintf call.
+// The exemption applies only to the format position of a Sprintf call.
 var identityFormatRE = regexp.MustCompile(`^%[sv]$`)
+
+// isIdentityFormat reports whether format is the first argument of a Sprintf
+// call and a single string verb. Only that position is exempt: a bare "%s"
+// anywhere else (`prefix + "%s"`) is literal text the wrapper adds.
+func isIdentityFormat(call, format *metadata.CallArgument) bool {
+	if call.Fun == nil || calleeNameOf(call.Fun) != "Sprintf" || format == nil ||
+		format.GetKind() != metadata.KindLiteral {
+		return false
+	}
+	v := format.GetValue()
+	return len(v) > 2 && (v[0] == '"' || v[0] == '`') && identityFormatRE.MatchString(v[1:len(v)-1])
+}
 
 // hasStringLiteral reports whether an expression contains a non-empty string
 // literal, searching the same sub-expressions identsIn does.
@@ -219,8 +231,7 @@ func hasStringLiteral(arg *metadata.CallArgument, depth int, verbPrefixOK bool) 
 	}
 	if arg.GetKind() == metadata.KindLiteral {
 		v := arg.GetValue()
-		if len(v) > 2 && (v[0] == '"' || v[0] == '`') && (!verbPrefixOK || !isVerbPrefixLiteral(v)) &&
-			!identityFormatRE.MatchString(v[1:len(v)-1]) {
+		if len(v) > 2 && (v[0] == '"' || v[0] == '`') && (!verbPrefixOK || !isVerbPrefixLiteral(v)) {
 			return true
 		}
 	}
@@ -229,7 +240,10 @@ func hasStringLiteral(arg *metadata.CallArgument, depth int, verbPrefixOK bool) 
 			return true
 		}
 	}
-	for _, a := range arg.Args {
+	for i, a := range arg.Args {
+		if i == 0 && isIdentityFormat(arg, a) {
+			continue
+		}
 		if hasStringLiteral(a, depth-1, verbPrefixOK) {
 			return true
 		}

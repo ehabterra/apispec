@@ -911,6 +911,10 @@ func TestDeriveWrapperRejectsLiteralPath(t *testing.T) {
 		// An identity format writes no text; one that adds text still does.
 		{"identity sprintf", call(sel("fmt", "Sprintf"), lit(`"%s"`), id("pattern")), true, false},
 		{"sprintf joining two values", call(sel("fmt", "Sprintf"), lit(`"%s%s"`), id("base"), id("pattern")), false, false},
+		// The exemption is the Sprintf format position only: a bare "%s" operand is text.
+		{"bare verb concat suffix", binary(id("pattern"), lit(`"%s"`)), false, false},
+		{"bare verb concat prefix", binary(lit(`"%v"`), id("pattern")), false, false},
+		{"bare verb as non-format arg", call(sel("path", "Join"), lit(`"%s"`), id("pattern")), false, false},
 		{"sprintf adding text", call(sel("fmt", "Sprintf"), lit(`"/v2%s"`), id("pattern")), false, false},
 		// `mux.HandleFunc("GET "+pattern, h)`: the literal is the verb carrier.
 		{"verb prefix, verb read from path", binary(lit(`"GET "`), id("pattern")), true, true},
