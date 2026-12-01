@@ -16,6 +16,7 @@ package spec
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -370,6 +371,19 @@ type Extractor struct {
 	// read only by that function's re-visit check.
 	mountEdge *metadata.CallGraphEdge
 
+	// fwdFrames interns the forwarding frames that more than one call
+	// contributes to (composeFrame), so a route-walk visit names one in O(1).
+	// fwdChains[id-1] is the link frame id was interned from, and fwdTrimmed
+	// memoizes each chain without its oldest call (trimOldest).
+	fwdFrames  map[fwdLink]int32
+	fwdChains  []fwdLink
+	fwdTrimmed map[int32]int32
+	// fwdBindings interns the parameter bindings of forward-only calls
+	// (rebind): fwdBindingIDs names each by its canonical form, and
+	// fwdBindings[id-1] maps a parameter to the frame argument it holds.
+	fwdBindingIDs map[string]int32
+	fwdBindings   []map[string]string
+
 	// scc is the call graph's SCC condensation, built lazily and shared by
 	// every reachability summary (docs/TRACKER_REDESIGN.md step 3).
 	scc *metadata.CallGraphSCC
@@ -631,11 +645,18 @@ func isSubsequence(a, b []string) bool {
 
 // traverseForRoutes traverses the tree to find routes
 func (e *Extractor) traverseForRoutes(node TrackerNodeInterface, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
-	e.traverseForRoutesWithVisited(node, mountPath, mountTags, mountDynParams, mountMW, routes, make(map[string]bool))
+	e.traverseForRoutesWithVisited(node, fwdFrame{}, mountPath, mountTags, mountDynParams, mountMW, routes, make(map[string]bool))
 }
 
-// traverseForRoutesWithVisited traverses with visited tracking to prevent cycles
-func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+// traverseForRoutesWithVisited traverses with visited tracking to prevent cycles.
+//
+// parentFrame is the forwarding frame node's parent hands its children (see
+// forwardingFrames), carried down the walk rather than recomputed from the
+// ancestry. A walk that enters a subtree out of containment — a mounted router
+// reached through its assignment or its caller's argument — passes the zero
+// frame: the stack above it is not the subtree's ancestry, so the frame starts
+// over at the subtree.
+func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, parentFrame fwdFrame, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
 	if node == nil {
 		return
 	}
@@ -645,7 +666,8 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, moun
 	// the sub-tree under a different mount). Cycles within a single mount
 	// context still short-circuit because mountPath only changes when a
 	// Mount call introduces a new prefix — see issue #34 follow-up.
-	nodeKey := visitKey(node, mountPath)
+	read, frame := e.forwardingFrames(node, parentFrame)
+	nodeKey := visitKey(node, read, mountPath)
 	if visited[nodeKey] {
 		return
 	}
@@ -655,7 +677,7 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, moun
 
 	// Check for mount patterns first
 	if mountInfo, isMount := e.executeMountPattern(node); isMount {
-		e.handleMountNode(node, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+		e.handleMountNode(node, frame, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
 	} else if isRoute := !e.continuesVerbModifier(node) && e.executeRoutePattern(node, routeInfo); isRoute {
 		// Check for route patterns
 		e.handleRouteNode(node, routeInfo, mountPath, mountTags, mountDynParams, mountMW, routes)
@@ -668,7 +690,7 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, moun
 		routerByCaller := e.collectRouterSecurityByCaller(children)
 		for _, child := range children {
 			childMW := mergeMW(mountMW, routerByCaller[e.callerKey(child)])
-			e.traverseForRoutesWithVisited(child, mountPath, mountTags, mountDynParams, childMW, routes, visited)
+			e.traverseForRoutesWithVisited(child, frame, mountPath, mountTags, mountDynParams, childMW, routes, visited)
 		}
 	}
 }
@@ -1083,7 +1105,7 @@ func (e *Extractor) calleeMiddlewareRef(edge *metadata.CallGraphEdge) Middleware
 }
 
 // handleMountNode handles a mount node
-func (e *Extractor) handleMountNode(node TrackerNodeInterface, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
 	outerPath, outerTags, outerDynParams, outerMW := mountPath, mountTags, mountDynParams, mountMW
 	outerEdge := e.mountEdge
 	// The enclosing prefix's synthesized names yield to a real param this mount
@@ -1176,7 +1198,7 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, mountInfo MountIn
 			// caller's prefix, a path nothing serves.
 			inner := e.mountEdge
 			e.mountEdge = outerEdge
-			e.traverseForRoutesWithVisited(child, outerPath, outerTags, outerDynParams, outerMW, routes, visited)
+			e.traverseForRoutesWithVisited(child, frame, outerPath, outerTags, outerDynParams, outerMW, routes, visited)
 			e.mountEdge = inner
 			continue
 		}
@@ -1187,7 +1209,7 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, mountInfo MountIn
 			newTags = mountTags
 		}
 		childMW := mergeMW(subtreeMW, routerByCaller[e.callerKey(child)])
-		e.traverseForRoutesWithVisited(child, mountPath, newTags, childDynParams, childMW, routes, visited)
+		e.traverseForRoutesWithVisited(child, frame, mountPath, newTags, childDynParams, childMW, routes, visited)
 	}
 }
 
@@ -1377,7 +1399,7 @@ func (e *Extractor) mountRouterSubtree(target TrackerNodeInterface, mountPath st
 			newTags = []string{mountPath}
 		}
 		childMW := mergeMW(mountMW, routerByCaller[e.callerKey(child)])
-		e.traverseForRoutesWithVisited(child, mountPath, newTags, mountDynParams, childMW, routes, visited)
+		e.traverseForRoutesWithVisited(child, fwdFrame{}, mountPath, newTags, mountDynParams, childMW, routes, visited)
 	}
 }
 
@@ -5843,6 +5865,266 @@ func alternateBodyTypes(cur, next *ResponseInfo) []string {
 	return out
 }
 
+// fwdFrame is a forwarding frame: the call, or chain of calls, whose arguments
+// decide the values a forwarding call passes on. at is the call that opened or
+// last extended it; id is 0 when at alone is the frame and names an interned
+// chain otherwise (composeFrame), links calls long. bind says which of the
+// frame's arguments the current function's parameters hold: 0 when they are
+// the frame call's own parameters, an interned binding (rebind) below a
+// forward-only call. The zero value is no frame.
+type fwdFrame struct {
+	at    TrackerNodeInterface
+	id    int32
+	links int32
+	bind  int32
+}
+
+// maxFrameLinks bounds how many calls a frame chain names: the newest ones,
+// since a forwarded value is resolved upward through at most that many hops
+// (resolveArgThroughParams) and a call further up decides nothing a route
+// could show. A cap is what lets a walk over a cycle of calls that each
+// forward and add still repeat a key and stop.
+const maxFrameLinks = 8
+
+// identity names the frame in a visit key: at's own key for a single call, the
+// interned chain's number otherwise, and the binding it is read through. Either
+// way it is O(1) in the chain length.
+func (f fwdFrame) identity() string {
+	id := f.at.GetKey()
+	if f.id != 0 {
+		id = "#" + strconv.Itoa(int(f.id))
+	}
+	if f.bind != 0 {
+		id += "/" + strconv.Itoa(int(f.bind))
+	}
+	return id
+}
+
+// fwdLink is one step of an interned frame chain: the frame below which a
+// call extended it, the binding it was read through, and that call's key.
+// upKey names a single-call frame and up an interned one, so composing never
+// renders the chain.
+type fwdLink struct {
+	up     int32
+	upKey  string
+	upBind int32
+	at     string
+}
+
+// forwardingFrames returns the frame node's own values are read from (read,
+// the zero frame when node forwards nothing) and the frame node hands its
+// children (own). parentFrame is the frame node's parent handed down; the
+// zero frame (a walk root, or a subtree entered out of containment) restarts
+// at node.
+//
+// A forwarded argument's value is bound one call up, and if that call forwards
+// it too, one more, until a call passes something of its own — a literal, a
+// local, a field. That call is the frame: two nodes reached through different
+// ones may register different routes even when everything below the frame is
+// the same code. A call that forwards nothing opens a frame of its own; one
+// that only forwards stays in its parent's.
+//
+// A call that forwards some arguments and passes others of its own belongs to
+// both: its forwarded values come from the frame above, and the values it
+// adds are its own. Its children read from the chain of the two. Taking
+// either alone drops a route —
+//
+//	func UFwd(g *gin.RouterGroup, p string) { UInner(g, p) }
+//	func Top(g *gin.RouterGroup)            { UFwd(g, "/a"); UFwd(g, "/b") }
+//
+// — the frame above alone makes both UFwd calls one invocation and /b is never
+// walked; the UFwd call alone makes Top(ga) and Top(gb) one invocation when
+// Top's own values decide a route too.
+//
+// A call that only forwards stays in its parent's frame but may still choose
+// among its values —
+//
+//	func BFwd(g *gin.RouterGroup, p string)    { BInner(g, p) }
+//	func BTop(g *gin.RouterGroup, a, b string) { BFwd(g, a); BFwd(g, b) }
+//
+// — and the two BFwd calls read the same frame through different bindings, so
+// own carries the binding along (rebind). Two calls that bind alike, the
+// common case of helpers each passing the same router on, keep one identity
+// and the walk still deduplicates their shared subtrees.
+func (e *Extractor) forwardingFrames(node TrackerNodeInterface, parentFrame fwdFrame) (read, own fwdFrame) {
+	if parentFrame.at == nil {
+		return fwdFrame{}, fwdFrame{at: node}
+	}
+	forwards, adds := forwardsParam(node)
+	switch {
+	case !forwards:
+		return fwdFrame{}, fwdFrame{at: node}
+	case !adds:
+		own := parentFrame
+		own.bind = e.rebind(node, parentFrame.bind)
+		return parentFrame, own
+	default:
+		return parentFrame, e.composeFrame(parentFrame, node)
+	}
+}
+
+// composeFrame extends frame by node, interning the chain so it is named in
+// O(1) however many calls contributed to it. A chain at maxFrameLinks drops
+// its oldest call to make room: node is the call nearest the registration, so
+// it is the one that tells two invocations apart, and keeping it is what
+// documents FwdN(g, "/a") and FwdN(g, "/b") nine forwarding calls deep.
+func (e *Extractor) composeFrame(frame fwdFrame, node TrackerNodeInterface) fwdFrame {
+	link := fwdLink{up: frame.id, upBind: frame.bind, at: node.GetKey()}
+	links := frame.links + 1
+	if frame.links >= maxFrameLinks {
+		link.up = e.trimOldest(frame.id)
+		links = frame.links
+	}
+	if link.up == 0 {
+		link.upKey = frame.at.GetKey()
+	}
+	return fwdFrame{at: node, id: e.internFrame(link), links: links}
+}
+
+// internFrame names a frame chain by the link that last extended it.
+func (e *Extractor) internFrame(link fwdLink) int32 {
+	if id, ok := e.fwdFrames[link]; ok {
+		return id
+	}
+	if e.fwdFrames == nil {
+		e.fwdFrames = make(map[fwdLink]int32)
+	}
+	e.fwdChains = append(e.fwdChains, link)
+	id := int32(len(e.fwdChains))
+	e.fwdFrames[link] = id
+	return id
+}
+
+// trimOldest returns the chain id names without its oldest call: 0 when only
+// the newest call is left, which is then a single-call frame. It rebuilds the
+// chain link by link, at most maxFrameLinks deep, and memoizes the result, so
+// a walk that keeps a chain at the cap pays it once per chain.
+func (e *Extractor) trimOldest(id int32) int32 {
+	if t, ok := e.fwdTrimmed[id]; ok {
+		return t
+	}
+	l := e.fwdChains[id-1]
+	var t int32
+	if l.up != 0 {
+		below := fwdLink{up: e.trimOldest(l.up), upBind: l.upBind, at: l.at}
+		if below.up == 0 {
+			below.upKey = e.fwdChains[l.up-1].at
+		}
+		t = e.internFrame(below)
+	}
+	if e.fwdTrimmed == nil {
+		e.fwdTrimmed = make(map[int32]int32)
+	}
+	e.fwdTrimmed[id] = t
+	return t
+}
+
+// rebind returns the binding of node's parameters to frame arguments, given
+// the binding up of the function node is called from. node only forwards, so
+// each of its arguments is a parameter of that function and holds the frame
+// argument up binds it to. Bindings are interned by their canonical form, so
+// one frame reached through calls that pass the same values on has one
+// binding however many calls it took.
+func (e *Extractor) rebind(node TrackerNodeInterface, up int32) int32 {
+	bound := node.GetEdge().ParamArgMap
+	pe := node.GetParent().GetEdge()
+	m := make(map[string]string, len(bound))
+	for name, arg := range bound {
+		if arg.GetKind() != metadata.KindIdent {
+			continue
+		}
+		from := arg.GetName()
+		if _, ok := pe.ParamArgMap[from]; !ok {
+			continue
+		}
+		if up != 0 {
+			var ok bool
+			if from, ok = e.fwdBindings[up-1][from]; !ok {
+				continue
+			}
+		}
+		m[name] = from
+	}
+	var b strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		b.WriteString(name)
+		b.WriteByte('=')
+		b.WriteString(m[name])
+		b.WriteByte(';')
+	}
+	canon := b.String()
+	if id, ok := e.fwdBindingIDs[canon]; ok {
+		return id
+	}
+	if e.fwdBindingIDs == nil {
+		e.fwdBindingIDs = make(map[string]int32)
+	}
+	e.fwdBindings = append(e.fwdBindings, m)
+	id := int32(len(e.fwdBindings))
+	e.fwdBindingIDs[canon] = id
+	return id
+}
+
+// forwardsParam reports whether one of node's call arguments is a parameter
+// of the function the call is written in, bound by the parent call — the hop
+// argViaParent takes, with the same guard against a parent that only shares a
+// parameter's name — and, if so, whether node also passes an argument of its
+// own. Arguments only: a receiver forwarded the same way carries the router,
+// whose prefix reaches the route through the argument frames of a forwarded
+// binding (issue #636), not through this walk's own ancestry.
+func forwardsParam(node TrackerNodeInterface) (forwards, adds bool) {
+	if node.GetArgument() != nil {
+		return false, false
+	}
+	edge := node.GetEdge()
+	parent := node.GetParent()
+	if edge == nil || len(edge.Args) == 0 || parent == nil || parent.GetArgument() != nil {
+		return false, false
+	}
+	pe := parent.GetEdge()
+	if pe == nil || len(pe.ParamArgMap) == 0 || madeFromSameFrame(pe, edge) {
+		return false, false
+	}
+	for _, arg := range edge.Args {
+		if arg == nil {
+			continue
+		}
+		if arg.GetKind() == metadata.KindIdent {
+			if _, ok := pe.ParamArgMap[arg.GetName()]; ok {
+				forwards = true
+				continue
+			}
+		} else if readsParam(arg, pe.ParamArgMap) {
+			forwards = true
+		}
+		adds = true
+	}
+	return forwards, adds
+}
+
+// readsParam reports whether an argument expression reads a parameter in
+// bound: a forwarded value can reach a call inside an expression of its own —
+// `g.GET(p+q, h)`, `New(d.g)`, `strings.ToLower(p)` — and such a call both
+// forwards and adds. Selector fields are names, not reads, so Sel is skipped.
+func readsParam(arg *metadata.CallArgument, bound map[string]metadata.CallArgument) bool {
+	if arg == nil {
+		return false
+	}
+	if arg.GetKind() == metadata.KindIdent {
+		_, ok := bound[arg.GetName()]
+		return ok
+	}
+	if readsParam(arg.X, bound) || readsParam(arg.Fun, bound) {
+		return true
+	}
+	for _, a := range arg.Args {
+		if readsParam(a, bound) {
+			return true
+		}
+	}
+	return false
+}
+
 // visitKey identifies a node FOR THE ROUTE WALK: its own identity, the mount
 // context it is being walked under, and the call it was reached through.
 //
@@ -5886,13 +6168,34 @@ func alternateBodyTypes(cur, next *ResponseInfo) []string {
 // argument. Those copies differ in nothing below the Mount but what hangs from
 // its argument; keyed by the Mount alone, whichever copy the walk met first
 // stood for all of them. A call whose parent is a call pays nothing.
-func visitKey(node TrackerNodeInterface, mountPath string) string {
+//
+// The last component is the frame the node reads its forwarded values from
+// (forwardingFrames), and only when it lies above the parent: the call, or
+// chain of calls, whose arguments a forwarding chain reads its values from. A
+// chain counts even when its last call is the parent, because the rest of it
+// does not. A helper invoked twice through a forwarding helper —
+//
+//	func PartInner(g *gin.RouterGroup, p string) { g.GET(p, h) }
+//	func PartFwd(g *gin.RouterGroup, p string)   { PartInner(g, p) }
+//	PartFwd(pa, "/p1"); PartFwd(d.g, "/p2")
+//
+// — reaches two distinct g.GET nodes, but they share their own key, their
+// parent's (the one PartInner call site in PartFwd) and the mount, and the
+// second was dropped as already seen: /p2 was never documented (issue #675).
+// What tells them apart is which PartFwd call supplied p, which is the frame.
+// It is carried down the walk, so naming it costs nothing per child, and it
+// sits above the parent only inside a chain of forwarding calls, so a walk
+// over ordinary helpers keys exactly as before.
+func visitKey(node TrackerNodeInterface, frame fwdFrame, mountPath string) string {
 	key := node.GetKey() + "@" + mountPath
 	parent := node.GetParent()
 	if parent == nil {
 		return key
 	}
 	key += "|" + parent.GetKey()
+	if frame.at != nil && frame.at != node && (frame.at != parent || frame.id != 0) {
+		key += "|^" + frame.identity()
+	}
 	p := parent
 	for p.GetArgument() != nil {
 		if p = p.GetParent(); p == nil {

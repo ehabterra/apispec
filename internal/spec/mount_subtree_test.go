@@ -135,7 +135,7 @@ func TestHandleMountNodeIgnoresAnUnresolvableRouterArg(t *testing.T) {
 
 	var routes []*RouteInfo
 	visited := map[string]bool{}
-	ext.handleMountNode(&TrackerNode{}, MountInfo{Path: "/api", RouterArg: routerArg},
+	ext.handleMountNode(&TrackerNode{}, fwdFrame{}, MountInfo{Path: "/api", RouterArg: routerArg},
 		"", nil, nil, nil, &routes, visited)
 
 	if len(routes) != 0 {

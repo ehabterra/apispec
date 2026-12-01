@@ -49,7 +49,7 @@ func TestHandleMountNodeRevisitIsTheMountCall(t *testing.T) {
 	walk := func(ext *Extractor, root *TrackerNode) map[string]bool {
 		var routes []*RouteInfo
 		visited := map[string]bool{}
-		ext.traverseForRoutesWithVisited(root, "", nil, nil, nil, &routes, visited)
+		ext.traverseForRoutesWithVisited(root, fwdFrame{}, "", nil, nil, nil, &routes, visited)
 		return visited
 	}
 	link := func(parent *TrackerNode, children ...*TrackerNode) *TrackerNode {
@@ -67,10 +67,10 @@ func TestHandleMountNodeRevisitIsTheMountCall(t *testing.T) {
 
 		visited := walk(ext, root)
 
-		if !visited[visitKey(l, "/v1/v1")] {
+		if !visited[visitKey(l, fwdFrame{}, "/v1/v1")] {
 			t.Errorf("the leaf was not reached under /v1/v1; visited = %v", visited)
 		}
-		if visited[visitKey(l, "/v1")] {
+		if visited[visitKey(l, fwdFrame{}, "/v1")] {
 			t.Error("the nested /v1 was taken for a re-visit of its parent")
 		}
 	})
@@ -86,10 +86,10 @@ func TestHandleMountNodeRevisitIsTheMountCall(t *testing.T) {
 
 		visited := walk(ext, root)
 
-		if !visited[visitKey(l, "/v1")] {
+		if !visited[visitKey(l, fwdFrame{}, "/v1")] {
 			t.Errorf("the leaf was not reached under /v1; visited = %v", visited)
 		}
-		if visited[visitKey(l, "/v1/v1")] {
+		if visited[visitKey(l, fwdFrame{}, "/v1/v1")] {
 			t.Error("the re-visit applied the mount's prefix a second time")
 		}
 	})
@@ -109,7 +109,7 @@ func TestHandleMountNodeRevisitIsTheMountCall(t *testing.T) {
 		if ext.mountEdge != nil {
 			t.Error("the walk left a mount edge behind")
 		}
-		if !visited[visitKey(l, "/v1")] {
+		if !visited[visitKey(l, fwdFrame{}, "/v1")] {
 			t.Errorf("the sibling's leaf was not reached under /v1; visited = %v", visited)
 		}
 	})
@@ -144,16 +144,16 @@ func TestVisitKeyCarriesTheInvocationOfAnArgument(t *testing.T) {
 	argA, prodA, callA := mountedUnder("Sub@main.go:10")
 	argB, prodB, callB := mountedUnder("Sub@main.go:12")
 
-	if visitKey(argA, "/sub") == visitKey(argB, "/sub") {
+	if visitKey(argA, fwdFrame{}, "/sub") == visitKey(argB, fwdFrame{}, "/sub") {
 		t.Error("a Mount's argument beneath two invocations shares one visit key")
 	}
-	if visitKey(prodA, "/sub") == visitKey(prodB, "/sub") {
+	if visitKey(prodA, fwdFrame{}, "/sub") == visitKey(prodB, fwdFrame{}, "/sub") {
 		t.Error("a node beneath a Mount's argument shares one visit key across two invocations")
 	}
-	if got, want := visitKey(callA, "/sub"), "Get@sub.go:4@/sub|Mount@sub.go:3"; got != want {
+	if got, want := visitKey(callA, fwdFrame{}, "/sub"), "Get@sub.go:4@/sub|Mount@sub.go:3"; got != want {
 		t.Errorf("a call beneath a call: visit key %q, want %q", got, want)
 	}
-	if visitKey(callA, "/sub") != visitKey(callB, "/sub") {
+	if visitKey(callA, fwdFrame{}, "/sub") != visitKey(callB, fwdFrame{}, "/sub") {
 		t.Error("a call beneath a call changed its key with the invocation above")
 	}
 }
