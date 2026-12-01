@@ -79,17 +79,21 @@ func TestTestdata_ForwardedParamBinding(t *testing.T) {
 		// SwapFwd reassigns the parameter it forwards on one path, so the
 		// group is sa or sb: neither prefix (golden rule #7).
 		"/swapin",
-		// PartFwd's second caller passes a struct field no binding places;
-		// the first caller keeps its prefix. The second caller's own route,
-		// /p2, is not documented at all: both calls reach PartInner's g.GET
-		// through the same PartInner node with no mount between them, and the
-		// route walk's visit key (node, mount, immediate parent) cannot tell
-		// the two invocations apart. That is the walk's gap, not this
-		// binding's — change-detector, flips to include "/p2" when fixed.
+		// PartFwd's second caller passes a struct field no binding places
+		// (issue #676): the first caller keeps its prefix, the second's own
+		// route is documented bare rather than under the first's group. It
+		// was not documented at all: both calls reach PartInner's g.GET
+		// through the same PartInner call site with no mount between them,
+		// and the route walk's visit key could not tell the two invocations
+		// apart (issue #675).
 		"/pa/p1",
+		"/p2",
+		// The same helper from two more callers with placed groups.
+		"/qa/q1",
+		"/qb/q2",
 	})
 
-	for _, bad := range []string{"/ra/two", "/rb/one", "/rb/three", "/oa/five", "/ob/four", "/pa/p2", "/pd/p2", "/sa/swapin", "/sb/swapin", "/t2", "/mk/sx/sy/lit"} {
+	for _, bad := range []string{"/ra/two", "/rb/one", "/rb/three", "/oa/five", "/ob/four", "/pa/p2", "/pd/p2", "/qa/q2", "/qb/q1", "/q1", "/q2", "/qa/p2", "/qb/p2", "/sa/swapin", "/sb/swapin", "/t2", "/mk/sx/sy/lit"} {
 		if _, ok := out.Paths[bad]; ok {
 			t.Errorf("path %q documented: a route under another caller's group", bad)
 		}

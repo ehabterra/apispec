@@ -56,7 +56,8 @@ func SwapFwd(g, other *gin.RouterGroup, swap bool) {
 
 // PartFwd is called once with a group variable and once with a struct field,
 // which no binding places: the first caller's route takes its prefix, and the
-// second must not borrow it.
+// second must not borrow it. Two more callers pass placed groups, so each of
+// the four invocations reaches the same PartInner call site in PartFwd.
 type deps struct{ g *gin.RouterGroup }
 
 func PartInner(g *gin.RouterGroup, p string) { g.GET(p, h) }
@@ -126,6 +127,10 @@ func main() {
 	PartFwd(pa, "/p1")
 	d := deps{g: r.Group("/pd")}
 	PartFwd(d.g, "/p2")
+	qa := r.Group("/qa")
+	PartFwd(qa, "/q1")
+	qb := r.Group("/qb")
+	PartFwd(qb, "/q2")
 
 	_ = r.Run()
 }
