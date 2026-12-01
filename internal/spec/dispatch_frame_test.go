@@ -75,6 +75,32 @@ func TestFrameChainKeyDispatch(t *testing.T) {
 		}
 	})
 
+	// `codec.NewEncoder(w).Encode(v)` in the handler: Encode hangs beneath the
+	// call inside NewEncoder that produced the encoder (issue #639), below the
+	// interface call there. It is still the handler's statement.
+	newEnc := call("", "NewEncoder", "main.go:12:6")
+	ifaceEnc := call("Interface", "NewEncoder", "codec.go:30:9")
+	newEncNode := &TrackerNode{CallGraphEdge: edge(handler, newEnc)}
+	ifaceEncNode := &TrackerNode{CallGraphEdge: edge(call("", "NewEncoder", ""), ifaceEnc), Parent: newEncNode}
+	encode := &TrackerNode{CallGraphEdge: edge(handler, call("Encoder", "Encode", "main.go:12:6")), Parent: ifaceEncNode}
+	newEncID, ifaceEncID := newEnc.ID(), ifaceEnc.ID()
+
+	t.Run("a call hung beneath its own function's call stays in that call's frame", func(t *testing.T) {
+		key, at := frameChainKey([]string{newEncID, ifaceEncID}, encode)
+		if key != "" || at != "" {
+			t.Errorf("got (%q, %q), want the handler frame", key, at)
+		}
+		// Beneath a frame on the chain, it takes that frame and not the call
+		// it hangs under.
+		key, at = frameChainKey([]string{ctxID, newEncID, ifaceEncID}, &TrackerNode{
+			CallGraphEdge: edge(call("Context", "HTML", ""), call("Encoder", "Encode", "ctx.go:31:6")),
+			Parent:        &TrackerNode{CallGraphEdge: edge(call("", "NewEncoder", ""), ifaceEnc), Parent: &TrackerNode{CallGraphEdge: edge(call("Context", "HTML", ""), newEnc), Parent: ctxNode}},
+		})
+		if key != ctxID || at != "" {
+			t.Errorf("in a helper frame: got (%q, %q), want (%q, \"\")", key, at, ctxID)
+		}
+	})
+
 	t.Run("no frame on the chain dispatched it: the handler frame", func(t *testing.T) {
 		orphan := &TrackerNode{CallGraphEdge: edge(impl, call("ResponseWriter", "Write", "render.go:24:3"))}
 		key, at := frameChainKey([]string{ctxID}, orphan)

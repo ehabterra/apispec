@@ -3,6 +3,8 @@
 //
 //	/api/items        return r.PathPrefix("/api").Subrouter()
 //	/admin/users      s := r.PathPrefix("/admin").Subrouter(); return s
+//	/api/inline       API(r).HandleFunc(...).Methods(...): the registration
+//	                  made inline on the helper's result (issue #639)
 package main
 
 import (
@@ -27,6 +29,8 @@ func main() {
 
 	api := API(r)
 	api.HandleFunc("/items", items).Methods(http.MethodGet)
+
+	API(r).HandleFunc("/inline", items).Methods(http.MethodGet)
 
 	admin := Admin(r)
 	admin.HandleFunc("/users", users).Methods(http.MethodGet)

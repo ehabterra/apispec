@@ -78,10 +78,13 @@ func TestTestdata_EmbeddedRouter(t *testing.T) {
 	if _, ok := out.Paths["/ignored/s"]; ok {
 		t.Errorf("/ignored/s present: the embedding type's own Group was matched as echo's")
 	}
-	// Change-detector: the honest path is "/fixed/s", the group Shadow.Group
-	// returns. A group returned from a helper loses its prefix in general, with
-	// or without embedding (issue #633); when that is fixed this flips.
-	if _, ok := out.Paths["/s"]; !ok {
-		t.Errorf("/s missing; the returned-group gap (#633) changed, update this test: %v", mapPathKeys(out.Paths))
+	// The route sits on the group Shadow.Group returns, "/fixed". A call made
+	// inline on a helper's result is placed beneath the value the helper
+	// returns, as the assigned form is (issues #633, #639).
+	if _, ok := out.Paths["/fixed/s"]; !ok {
+		t.Errorf("/fixed/s missing: a route on a returned group lost its prefix: %v", mapPathKeys(out.Paths))
+	}
+	if _, ok := out.Paths["/s"]; ok {
+		t.Errorf("/s present: a route on a returned group kept the root as well")
 	}
 }

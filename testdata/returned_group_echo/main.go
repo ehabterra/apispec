@@ -6,6 +6,9 @@
 //	/public/v/a       Version(pub) and Version(adm): one helper, two parents,
 //	/admin/v/b        no route leaking into the other
 //	/kept/same        Same(g) returns its parameter (negative: no doubling)
+//	/direct/inl       the same helpers with the call made inline on their
+//	/public/v/ia      result (issue #639)
+//	/kept/inl
 package main
 
 import (
@@ -43,6 +46,10 @@ func main() {
 	kept := e.Group("/kept")
 	same := Same(kept)
 	same.GET("/same", h)
+
+	Direct(e).GET("/inl", h)
+	Version(pub).GET("/ia", h)
+	Same(kept).GET("/inl", h)
 
 	_ = e.Start(":8080")
 }

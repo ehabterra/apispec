@@ -114,3 +114,46 @@ func TestHandleMountNodeRevisitIsTheMountCall(t *testing.T) {
 		}
 	})
 }
+
+// keyNode is a fakeNode with a key and, for an argument node, an argument:
+// all visitKey reads.
+type keyNode struct {
+	fakeNode
+	key string
+	arg *metadata.CallArgument
+}
+
+func (k *keyNode) GetKey() string                      { return k.key }
+func (k *keyNode) GetArgument() *metadata.CallArgument { return k.arg }
+
+// TestVisitKeyCarriesTheInvocationOfAnArgument pins issue #639's part of the
+// walk's visit identity. One Mount call is reached beneath several helper
+// invocations, and what hangs from its router argument depends on which: the
+// copy of the argument, and of anything beneath it, is told apart by the
+// call's own parent. A call beneath a call keeps the key it had.
+func TestVisitKeyCarriesTheInvocationOfAnArgument(t *testing.T) {
+	arg := &metadata.CallArgument{}
+	mountedUnder := func(invocation string) (mountArg, producer, call *keyNode) {
+		inv := &keyNode{key: invocation}
+		mount := &keyNode{key: "Mount@sub.go:3", fakeNode: fakeNode{parent: inv}}
+		mountArg = &keyNode{key: "s@sub.go:3", arg: arg, fakeNode: fakeNode{parent: mount}}
+		producer = &keyNode{key: "NewRouter@sub.go:2", fakeNode: fakeNode{parent: mountArg}}
+		call = &keyNode{key: "Get@sub.go:4", fakeNode: fakeNode{parent: mount}}
+		return mountArg, producer, call
+	}
+	argA, prodA, callA := mountedUnder("Sub@main.go:10")
+	argB, prodB, callB := mountedUnder("Sub@main.go:12")
+
+	if visitKey(argA, "/sub") == visitKey(argB, "/sub") {
+		t.Error("a Mount's argument beneath two invocations shares one visit key")
+	}
+	if visitKey(prodA, "/sub") == visitKey(prodB, "/sub") {
+		t.Error("a node beneath a Mount's argument shares one visit key across two invocations")
+	}
+	if got, want := visitKey(callA, "/sub"), "Get@sub.go:4@/sub|Mount@sub.go:3"; got != want {
+		t.Errorf("a call beneath a call: visit key %q, want %q", got, want)
+	}
+	if visitKey(callA, "/sub") != visitKey(callB, "/sub") {
+		t.Error("a call beneath a call changed its key with the invocation above")
+	}
+}
