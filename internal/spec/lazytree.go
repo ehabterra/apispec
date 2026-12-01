@@ -161,8 +161,16 @@ type LazyTree struct {
 	// beneath that argument's frame (issue #636): the frames of the calls that
 	// forward its parameter on — WrapReg(a) → the IdReg(parent) argument inside
 	// WrapReg — and, on the last of them, the helper's calls (g.GET). Listed
-	// only beneath a copy hung as a frame (LazyNode.forwardedSpecs).
+	// only beneath a copy hung as a frame (LazyNode.forwardedSpecs). An
+	// invocation frame (invFrames) lists what it holds here too.
 	forwardSpecs map[*metadata.CallArgument][]childSpec
+	// invFrames holds, per claim and call site, the invocation frame that
+	// carries the call site beneath the claim's producer, and frameArgs marks
+	// the arguments those frames are made of, which plan nothing of their own
+	// (see lazytree_frames.go, issue #685). What a frame holds is listed
+	// through forwardSpecs.
+	invFrames map[invFrameKey]childSpec
+	frameArgs map[*metadata.CallArgument]bool
 	// inlineSpecs is forwardSpecs for a call argument that is itself the
 	// forwarded group (`WrapReg(r.Group("/rc"))`), listed beneath every copy of
 	// that argument node (see forwardAttach.inline).
@@ -904,6 +912,8 @@ func (t *LazyTree) buildRelations() {
 	t.pkgVarFramed = map[*metadata.CallArgument]map[*metadata.CallGraphEdge]bool{}
 	t.forwardSpecs = map[*metadata.CallArgument][]childSpec{}
 	t.inlineSpecs = map[*metadata.CallArgument][]childSpec{}
+	t.invFrames = map[invFrameKey]childSpec{}
+	t.frameArgs = map[*metadata.CallArgument]bool{}
 	t.argInstanceIDs = map[string]bool{}
 	meta := t.meta
 	var entrypointKeys []string
@@ -1002,7 +1012,8 @@ func (t *LazyTree) buildRelations() {
 	}
 	// A package-level variable is one variable whichever function reads it, so
 	// its reads are claimed by its assignment in another scope (issue #582).
-	for _, c := range t.packageVarClaims(rels, res.claimedBy) {
+	pkgClaims, framed, framer := t.packageVarClaims(rels, res.claimedBy)
+	for _, c := range pkgClaims {
 		claims = append(claims, c)
 		for _, edge := range c.edges {
 			res.claimedBy[edge] = c.rel
@@ -1072,6 +1083,15 @@ func (t *LazyTree) buildRelations() {
 		}
 		producerKey := producerKeyOf(c.rel)
 		t.receiverChildren[producerKey] = append(t.receiverChildren[producerKey], c.edges...)
+	}
+	// Reads of a package variable that read their own invocation too hang
+	// beneath the producer inside a frame per call site (issue #685).
+	for _, c := range framed {
+		place, ok := res.returned(c.rel.Edge, c.rel.Assignment.ReturnIndex, noInvocation, 0)
+		if !ok {
+			place = returnPlace{key: producerKeyOf(c.rel)}
+		}
+		framer.hang(c.rel, c.fn, c.edges, place)
 	}
 	t.bindChainedReturns(res)
 
@@ -2117,6 +2137,9 @@ func (t *LazyTree) planFor(n *LazyNode) []childSpec {
 // node's parent — per-path concerns live in GetChildren.
 func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	t.buildRelations()
+	if n.isArgument && t.frameArgs[n.arg] {
+		return nil // an invocation frame: its children are per path (forwardedSpecs)
+	}
 	meta := t.meta
 	var plan []childSpec
 

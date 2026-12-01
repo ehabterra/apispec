@@ -20,6 +20,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"sort"
 	"strings"
 	"testing"
 
@@ -179,7 +180,7 @@ func TestLazyTreePackageVarClaims(t *testing.T) {
 		"/helped":    "/api", // the var passed to a helper
 		"/forwarded": "/api", // and on, to a second helper
 		"/y":         "",     // two groups were stored in ambig
-		"path":       "",     // plugin's call reads its own parameter
+		"path":       "/api", // plugin's call reads its own parameter: framed
 	} {
 		got := under[path]
 		if got == nil {
@@ -194,15 +195,16 @@ func TestLazyTreePackageVarClaims(t *testing.T) {
 		}
 	}
 
-	// A call reading its invocation keeps it (readsFrame): a func literal,
-	// which may capture a parameter, a call passed a parameter, and a method
-	// called on one. A call reading nothing the invocation binds is claimed.
-	// ret holds the group newGroup returns, built on root: the route forwarded
-	// to it hangs under that Group call, wherever root's claim put it.
+	// A call reading its invocation (readsFrame) — a func literal, which may
+	// capture a parameter, a call passed a parameter, a method called on one —
+	// is claimed inside a frame of that invocation, and one reading nothing
+	// the invocation binds is claimed directly. ret holds the group newGroup
+	// returns, built on root: the route forwarded to it hangs under that Group
+	// call, wherever root's claim put it.
 	for fn, want := range map[string]string{
-		"pluginLit":   "",
-		"pluginCall":  "",
-		"pluginRecv":  "",
+		"pluginLit":   "/api",
+		"pluginCall":  "/api",
+		"pluginRecv":  "/api",
 		"pluginConst": "/api",
 		"registerRet": "/ret",
 	} {
@@ -288,8 +290,13 @@ func TestLazyTreePackageVarEdges(t *testing.T) {
 
 func packageVarMeta(t *testing.T) *metadata.Metadata {
 	t.Helper()
+	return packageVarMetaOf(t, packageVarSrc)
+}
+
+func packageVarMetaOf(t *testing.T, src string) *metadata.Metadata {
+	t.Helper()
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "main.go", packageVarSrc, parser.ParseComments)
+	file, err := parser.ParseFile(fset, "main.go", src, parser.ParseComments)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -416,3 +423,131 @@ func TestReachesExternalCallOrderIndependent(t *testing.T) {
 type pkgImporter struct{ pkg *types.Package }
 
 func (i pkgImporter) Import(string) (*types.Package, error) { return i.pkg, nil }
+
+// invocationFrameSrc registers on a package var with the path and handler a
+// function's call sites pass (issue #685).
+const invocationFrameSrc = `package main
+
+type Group struct{}
+
+func (g *Group) GET(p string, h func()) {}
+
+func (g *Group) Sub(p string) *Group { return g }
+
+type Engine struct{}
+
+func (e *Engine) Group(p string) *Group { return &Group{} }
+
+var api *Group
+
+func h1() {}
+
+func h2() {}
+
+func setup() { api = (&Engine{}).Group("/api") }
+
+func plugin(path string, h func()) { api.GET(path, h) }
+
+func single(path string) { api.GET(path, h1) }
+
+func nested(p string) { plugin(p, h2) }
+
+func recur(path string, n int) {
+	if n > 0 {
+		recur(path, n-1)
+		return
+	}
+	api.GET(path, h1)
+}
+
+func sub(path string) *Group { return api.Sub(path) }
+
+func main() {
+	setup()
+	plugin("/a", h1)
+	plugin("/b", h2)
+	single("/s")
+	nested("/n")
+	recur("/r", 1)
+	sub("/x").GET("/y", h1)
+}
+`
+
+// TestLazyTreeInvocationFrames checks that a package var read made with its
+// function's parameters hangs under the var's producer once per call site of
+// that function, each copy binding the path and handler its own call site
+// passed — through a further call site when that one forwards its parameter —
+// and that a chain of call sites that never ends, or a value that outlives its
+// statement, keeps its invocation instead.
+func TestLazyTreeInvocationFrames(t *testing.T) {
+	meta := packageVarMetaOf(t, invocationFrameSrc)
+	tree := NewLazyTree(meta, metadata.TrackerLimits{
+		MaxNodesPerTree: 10000, MaxChildrenPerNode: 100, MaxArgsPerFunction: 100,
+		MaxNestedArgsDepth: 10, MaxRecursionDepth: 100,
+	})
+	unquote := func(a *metadata.CallArgument) string {
+		return strings.Trim(metadata.CallArgToString(a), "\"")
+	}
+
+	// "path handler group framed" for every GET reached, by its function.
+	got := map[string][]string{}
+	var walk func(n TrackerNodeInterface, group string, depth int)
+	walk = func(n TrackerNodeInterface, group string, depth int) {
+		if depth > 30 {
+			return
+		}
+		if e := n.GetEdge(); e != nil && n.GetArgument() == nil && len(e.Args) > 0 {
+			switch getString(meta, e.Callee.Name) {
+			case "Group":
+				group = unquote(e.Args[0])
+			case "GET":
+				path, _ := resolveArgThroughParams(e.Args[0], n)
+				handler, _ := resolveArgThroughParams(e.Args[1], n)
+				framed := false
+				if p, ok := n.GetParent().(*LazyNode); ok && p.isArgument {
+					framed = tree.frameArgs[p.arg]
+				}
+				fn := getString(meta, e.Caller.Name)
+				got[fn] = append(got[fn], fmt.Sprintf("%s %s %s %v", unquote(path), metadata.CallArgToString(handler), group, framed))
+			}
+		}
+		for _, c := range n.GetChildren() {
+			walk(c, group, depth+1)
+		}
+	}
+	for _, root := range tree.GetRoots() {
+		walk(root, "", 0)
+	}
+
+	for fn, want := range map[string][]string{
+		// Two call sites, two frames, each with its own path and handler; the
+		// third reached through nested's call site, which forwards its p.
+		"plugin": {"/a h1 /api true", "/b h2 /api true", "/n h2 /api true"},
+		// One call site: one frame.
+		"single": {"/s h1 /api true"},
+		// recur reaches its call through itself: no frame chain ends, so the
+		// call stays in recur's body, outside the group, bound by its call —
+		// once in each of recur's two invocations.
+		"recur": {"/r h1  false", "/r h1  false"},
+	} {
+		have := append([]string(nil), got[fn]...)
+		sort.Strings(have)
+		if strings.Join(have, "|") != strings.Join(want, "|") {
+			t.Errorf("%s's GET reached as %q, want %q", fn, have, want)
+		}
+	}
+
+	// One frame per call site: plugin's three, single's, and the frame of
+	// nested's call that plugin's frame inside nested hangs beneath.
+	if len(tree.invFrames) != 5 {
+		t.Errorf("%d invocation frames, want 5", len(tree.invFrames))
+	}
+
+	// sub returns the group its read builds: where that value is placed is
+	// read from the call's own position, so the call keeps it.
+	for i := range meta.CallGraph {
+		if e := &meta.CallGraph[i]; getString(meta, e.Callee.Name) == "Sub" && tree.claimed[e] {
+			t.Error("api.Sub(path), returned by sub, was claimed into a frame")
+		}
+	}
+}

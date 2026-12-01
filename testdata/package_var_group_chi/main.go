@@ -3,6 +3,9 @@
 //
 //	/api/same       RegisterLocal, another file of package server, reads API
 //	/api/cross      routes.Register reads server.API across packages
+//	/api/p1, /api/p2
+//	                Plugin registers the path and handler each of its two call
+//	                sites passes
 //	/v2/routed      V2 holds the router Route returned
 //	/wired/wired-same, /wired/wired-cross
 //	                Wired is mounted through an in-module wrapper, mountAt
@@ -27,6 +30,7 @@ func main() {
 
 	server.RegisterLocal()
 	routes.Register()
+	routes.RegisterPlugins()
 
 	_ = http.ListenAndServe(":8080", server.Engine)
 }

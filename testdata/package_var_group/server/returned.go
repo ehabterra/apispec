@@ -25,3 +25,11 @@ func RegisterReturned() {
 	l := newRet()
 	l.GET("/local-ret", OK)
 }
+
+// PluginRet registers its parameter on the returned group.
+func PluginRet(path string) { Ret.GET(path, OK) }
+
+func RegisterPluginRet() {
+	PluginRet("/rp1")
+	PluginRet("/rp2")
+}

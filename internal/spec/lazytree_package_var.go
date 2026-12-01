@@ -39,15 +39,24 @@ type receiverClaim struct {
 // local shadowing the variable keeps its own binding and two packages' `API`
 // stay apart.
 //
-// Edges the same-scope claim already placed (claimedBy) are left where they are,
-// and so is a call that reads its invocation (see readsFrame). It also builds
-// pkgVarProducer, which an argument naming the variable reads.
-func (t *LazyTree) packageVarClaims(rels []*metadata.AssignmentLink, claimedBy map[*metadata.CallGraphEdge]*metadata.AssignmentLink) []receiverClaim {
+// Edges the same-scope claim already placed (claimedBy) are left where they
+// are. A call that reads its invocation (see readsFrame) is returned apart, in
+// framed, to hang beneath the producer inside a frame per call site of its
+// function (invocationFramer) — unless its value outlives the statement
+// (resultEscapes), which keeps it where it is. It also builds pkgVarProducer,
+// which an argument naming the variable reads.
+func (t *LazyTree) packageVarClaims(rels []*metadata.AssignmentLink, claimedBy map[*metadata.CallGraphEdge]*metadata.AssignmentLink) (claims []receiverClaim, framed []framedClaim, framer *invocationFramer) {
 	meta := t.meta
 	readers := map[metadata.PackageVar][]*metadata.CallGraphEdge{}
 	read := map[metadata.PackageVar]bool{}
 	var order []metadata.PackageVar // first-read order, so claims are deterministic
-	frameNames := map[string]map[string]bool{}
+	ordered := map[metadata.PackageVar]bool{}
+	framer = &invocationFramer{t: t, frameNames: map[string]map[string]bool{}, framable: map[framableKey]bool{}}
+	var assigned map[*metadata.CallGraphEdge]bool
+	// Frame-reading reads per variable, grouped by the function making them in
+	// first-read order: one claim per function, whose frames they share.
+	framedBy := map[metadata.PackageVar]map[string]int{}
+	framedReads := map[metadata.PackageVar][]framedClaim{}
 	for i := range meta.CallGraph {
 		edge := &meta.CallGraph[i]
 		for _, pv := range edge.ArgVars {
@@ -59,24 +68,63 @@ func (t *LazyTree) packageVarClaims(rels []*metadata.AssignmentLink, claimedBy m
 			continue
 		}
 		read[*edge.ReceiverVar] = true
-		if _, placed := claimedBy[edge]; placed || t.readsFrame(edge, frameNames) {
+		if _, placed := claimedBy[edge]; placed {
 			continue
 		}
 		pv := *edge.ReceiverVar
-		if _, seen := readers[pv]; !seen {
+		if t.readsFrame(edge, framer.frameNames) {
+			if assigned == nil {
+				assigned = make(map[*metadata.CallGraphEdge]bool, len(rels))
+				for _, rel := range rels {
+					assigned[rel.Edge] = true
+				}
+			}
+			if t.resultEscapes(edge, assigned) {
+				continue
+			}
+			fn := edge.Caller.BaseID()
+			if framedBy[pv] == nil {
+				framedBy[pv] = map[string]int{}
+			}
+			idx, seen := framedBy[pv][fn]
+			if !seen {
+				idx = len(framedReads[pv])
+				framedBy[pv][fn] = idx
+				framedReads[pv] = append(framedReads[pv], framedClaim{fn: fn})
+			}
+			framedReads[pv][idx].edges = append(framedReads[pv][idx].edges, edge)
+		} else {
+			readers[pv] = append(readers[pv], edge)
+		}
+		if !ordered[pv] {
+			ordered[pv] = true
 			order = append(order, pv)
 		}
-		readers[pv] = append(readers[pv], edge)
 	}
 	t.pkgVarProducer = t.packageVarProducers(rels, read)
 
-	var claims []receiverClaim
 	for _, pv := range order {
-		if rel, ok := t.pkgVarProducer[pv]; ok {
+		rel, ok := t.pkgVarProducer[pv]
+		if !ok {
+			continue
+		}
+		if len(readers[pv]) > 0 {
 			claims = append(claims, receiverClaim{rel: rel, edges: readers[pv]})
 		}
+		for _, c := range framedReads[pv] {
+			c.rel = rel
+			framed = append(framed, c)
+		}
 	}
-	return claims
+	return claims, framed, framer
+}
+
+// framedClaim is a package variable's frame-reading reads made in one
+// function, fn, claimed for the assignment rel (see invocationFramer).
+type framedClaim struct {
+	rel   *metadata.AssignmentLink
+	fn    string
+	edges []*metadata.CallGraphEdge
 }
 
 // packageVarProducers resolves each read package-level variable to the
@@ -355,9 +403,9 @@ func paramOf(edge *metadata.CallGraphEdge, arg *metadata.CallArgument) string {
 // as its reads are made where the variable was assigned; a package variable's
 // are made anywhere, and `func Plugin(path string, h gin.HandlerFunc) {
 // server.API.GET(path, h) }` hung under the Group call documented one route,
-// /api/{path}, in place of every path its callers passed. Such a call keeps its
-// invocation and, with it, the paths it resolved before — without the prefix,
-// which needs a frame per call site under the producer.
+// /api/{path}, in place of every path its callers passed. Such a call takes
+// its invocation with it instead: a frame per call site under the producer
+// (invocationFramer, issue #685).
 //
 // A func literal argument counts as a read: its body may capture either, and
 // nothing recorded on the argument says whether it does.

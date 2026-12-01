@@ -11,10 +11,35 @@ func Plugin(path string, h gin.HandlerFunc) {
 	server.API.GET(path, h)
 }
 
+// RegisterPlugins calls Plugin twice with different handlers: each route keeps
+// its own, never the other call's.
 func RegisterPlugins() {
 	Plugin("/p1", server.OK)
-	Plugin("/p2", server.OK)
+	Plugin("/p2", listWidgets)
 }
+
+func listWidgets(c *gin.Context) { c.JSON(200, []Widget{}) }
+
+// Nested hands its own parameter on to Plugin, so Plugin's path is bound by
+// Nested's caller, one invocation further out.
+func Nested(p string) { Plugin(p, server.OK) }
+
+func RegisterNested() {
+	Nested("/n1")
+	Nested("/n2")
+}
+
+// Recur reaches its registration through itself: its frames never end, so the
+// route keeps its invocation and no prefix.
+func Recur(path string, n int) {
+	if n > 0 {
+		Recur(path, n-1)
+		return
+	}
+	server.API.GET(path, server.OK)
+}
+
+func RegisterRecur() { Recur("/recur", 1) }
 
 type Widget struct {
 	Name string `json:"name"`
@@ -32,6 +57,14 @@ func (h *Handlers) Mount() {
 // RegisterWith's handler is read off its parameter.
 func RegisterWith(h *Handlers) {
 	server.API.GET("/with", h.List)
+}
+
+// RegisterDI reads its parameters in the handlers it registers: a method value
+// off one, and a literal capturing another. /di-ok reads neither.
+func RegisterDI(h *Handlers, name string) {
+	server.API.GET("/di", h.List)
+	server.API.GET("/di-lit", func(c *gin.Context) { c.JSON(200, server.Item{ID: name}) })
+	server.API.GET("/di-ok", server.OK)
 }
 
 // Helper registers on the group it is handed; Pass hands it server's.
