@@ -205,6 +205,10 @@ func isVerbPrefixLiteral(quoted string) bool {
 	return ok && rest == "" && isHTTPMethod(verb)
 }
 
+// identityFormatRE matches a format string made only of string verbs, such as
+// the "%s" in fmt.Sprintf("%s", pattern): it writes no text of its own.
+var identityFormatRE = regexp.MustCompile(`^(%[sv])+$`)
+
 // hasStringLiteral reports whether an expression contains a non-empty string
 // literal, searching the same sub-expressions identsIn does.
 func hasStringLiteral(arg *metadata.CallArgument, depth int, verbPrefixOK bool) bool {
@@ -213,7 +217,8 @@ func hasStringLiteral(arg *metadata.CallArgument, depth int, verbPrefixOK bool) 
 	}
 	if arg.GetKind() == metadata.KindLiteral {
 		v := arg.GetValue()
-		if len(v) > 2 && (v[0] == '"' || v[0] == '`') && (!verbPrefixOK || !isVerbPrefixLiteral(v)) {
+		if len(v) > 2 && (v[0] == '"' || v[0] == '`') && (!verbPrefixOK || !isVerbPrefixLiteral(v)) &&
+			!identityFormatRE.MatchString(v[1:len(v)-1]) {
 			return true
 		}
 	}

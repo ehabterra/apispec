@@ -17,10 +17,16 @@
 //
 //	Plain     r.chi.Get(p, h)              -> /plain
 //	Helper    r.chi.Get(r.pattern(p), h)   -> /helper (receiver helper)
+//	Ident     r.chi.Get(fmt.Sprintf("%s", p), h) -> /ident (format adds no text)
+//
+// Format that adds text must still be rejected:
+//
+//	Fmt       r.chi.Get(fmt.Sprintf("/v3%s", p), h)
 package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path"
 
@@ -48,6 +54,9 @@ func (r *Router) Hop(p string, h http.HandlerFunc) {
 func (r *Router) Plain(p string, h http.HandlerFunc)  { r.chi.Get(p, h) }
 func (r *Router) Helper(p string, h http.HandlerFunc) { r.chi.Get(r.pattern(p), h) }
 
+func (r *Router) Ident(p string, h http.HandlerFunc) { r.chi.Get(fmt.Sprintf("%s", p), h) }
+func (r *Router) Fmt(p string, h http.HandlerFunc)   { r.chi.Get(fmt.Sprintf("/v3%s", p), h) }
+
 func item(w http.ResponseWriter, req *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: 1})
 }
@@ -61,5 +70,7 @@ func main() {
 	r.Hop("/books", item)
 	r.Plain("/plain", item)
 	r.Helper("/helper", item)
+	r.Ident("/ident", item)
+	r.Fmt("/formatted", item)
 	_ = http.ListenAndServe(":8080", c)
 }

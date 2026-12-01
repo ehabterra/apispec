@@ -33,12 +33,12 @@ func TestTestdata_WrapperRouteLiteralPath(t *testing.T) {
 	out := loadTestdata(t, "wrapper_route_literal_path", spec.DefaultChiConfig())
 	noDanglingRefs(t, out)
 
-	for _, bare := range []string{"/users", "/orders", "/carts", "/books"} {
+	for _, bare := range []string{"/users", "/orders", "/carts", "/books", "/formatted"} {
 		if _, ok := out.Paths[bare]; ok {
 			t.Errorf("%s documented at the bare caller path; the wrapper writes fixed text around it", bare)
 		}
 	}
-	for _, control := range []string{"/plain", "/helper"} {
+	for _, control := range []string{"/plain", "/helper", "/ident"} {
 		// The wrapper methods are not named for a verb, so the route sits on the
 		// default; the point is that the control is documented at its own path.
 		if item, ok := out.Paths[control]; !ok || (item.Get == nil && item.Post == nil) {
@@ -56,7 +56,7 @@ func TestTestdata_WrapperRouteLiteralPath(t *testing.T) {
 	}
 	for path := range out.Paths {
 		switch path {
-		case "/v2/orders", "/carts/", "/plain", "/helper":
+		case "/v2/orders", "/carts/", "/plain", "/helper", "/ident":
 		default:
 			t.Errorf("unexpected path %q", path)
 		}
