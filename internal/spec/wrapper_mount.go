@@ -205,9 +205,11 @@ func isVerbPrefixLiteral(quoted string) bool {
 	return ok && rest == "" && isHTTPMethod(verb)
 }
 
-// identityFormatRE matches a format string made only of string verbs, such as
-// the "%s" in fmt.Sprintf("%s", pattern): it writes no text of its own.
-var identityFormatRE = regexp.MustCompile(`^(%[sv])+$`)
+// identityFormatRE matches a format that is a single string verb, such as the
+// "%s" in fmt.Sprintf("%s", pattern): it writes no text of its own. Several
+// verbs ("%s%s") join values, so they are not an identity and stay rejected.
+// The exemption is meant for the format position of a Sprintf call.
+var identityFormatRE = regexp.MustCompile(`^%[sv]$`)
 
 // hasStringLiteral reports whether an expression contains a non-empty string
 // literal, searching the same sub-expressions identsIn does.
