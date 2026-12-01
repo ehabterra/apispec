@@ -36,16 +36,16 @@ func TestContinuesVerbModifier(t *testing.T) {
 	tail := sweepEdge(meta, "main", "app", "HandlerFunc", "app", "", "")
 	tail.ChainParent = mid
 
-	if !methods.IsVerbModifier(head) {
+	if !methods.IsVerbModifier(head, nil) {
 		t.Error("Methods should be a verb modifier")
 	}
 	// A verb that does not resolve (a helper parameter) leaves nothing for the
 	// chain to inherit, so the head is not a modifier and the continuation
 	// extracts on its own rather than the chain being dropped.
-	if methods.IsVerbModifier(sweepEdge(meta, "main", "app", "Methods", "app", "", "", sweepIdent(meta, "method"))) {
+	if methods.IsVerbModifier(sweepEdge(meta, "main", "app", "Methods", "app", "", "", sweepIdent(meta, "method")), nil) {
 		t.Error("Methods with an unresolved verb must not suppress its continuation")
 	}
-	if path.IsVerbModifier(mid) || handle.IsVerbModifier(sweepEdge(meta, "main", "app", "Handle", "app", "", "")) {
+	if path.IsVerbModifier(mid, nil) || handle.IsVerbModifier(sweepEdge(meta, "main", "app", "Handle", "app", "", ""), nil) {
 		t.Error("a call carrying a path or handler is not a verb modifier")
 	}
 

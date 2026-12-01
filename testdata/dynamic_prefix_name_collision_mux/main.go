@@ -13,8 +13,8 @@ func (c *Config) BaseUri(res string) string { return c.base + res }
 
 func h(w http.ResponseWriter, r *http.Request) {}
 
-// registerVerb takes the verb as a parameter: the head cannot resolve it, so
-// the continuation must still document the route.
+// registerVerb takes the verb as a parameter: the head resolves it through the
+// caller's argument (#694), and the continuation adds no route of its own.
 func registerVerb(r *mux.Router, method string) {
 	r.Methods(method).Path("/paramverb").HandlerFunc(h)
 }
