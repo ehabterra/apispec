@@ -448,6 +448,27 @@ func TestReturnedVariable(t *testing.T) {
 			wantKind: KindIdent, wantName: "a",
 		},
 		{
+			name: "same field read on every branch agrees", ret: sel("s", "router"),
+			returns: [][]CallArgument{stmt(sel("s", "router")), stmt(sel("s", "router"))},
+			wantVar: true, wantKind: KindIdent, wantName: "router",
+		},
+		{
+			name: "same address-of on every branch agrees", ret: addr(ident("x")),
+			returns: [][]CallArgument{stmt(addr(ident("x"))), stmt(ident("nil")), stmt(addr(ident("x")))},
+			wantVar: true, wantKind: KindIdent, wantName: "x",
+		},
+		{
+			// Both unwrap to router, but they read two different fields.
+			name: "same field on different bases disagrees", ret: sel("a", "router"),
+			returns:  [][]CallArgument{stmt(sel("a", "router")), stmt(sel("b", "router"))},
+			wantKind: KindIdent, wantName: "router",
+		},
+		{
+			name: "plain variable and field read of the same name disagree", ret: ident("router"),
+			returns:  [][]CallArgument{stmt(ident("router")), stmt(sel("s", "router"))},
+			wantKind: KindIdent, wantName: "router",
+		},
+		{
 			name: "call on one branch, variable on the other", ret: ident("r"),
 			returns:  [][]CallArgument{stmt(call("New")), stmt(ident("r"))},
 			wantKind: KindIdent, wantName: "r",

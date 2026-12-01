@@ -732,25 +732,51 @@ func traceVariableOriginHelper(
 // (`return other()` beside `return r, nil`) is not checked: what the spread
 // call returns at idx is unknown here, and the trace follows r as it always
 // has.
+//
+// Agreement is decided on the expressions as written, before unwrapping:
+// `return a.router` and `return b.router` both unwrap to router, yet they
+// read two different fields, so they disagree — as do `return router` and
+// `return s.router`.
 func returnedVariable(ret CallArgument, returns [][]CallArgument, idx int) (CallArgument, bool) {
-	var picked *CallArgument
+	var first *CallArgument
 	for i := range returns {
 		if idx >= len(returns[i]) || isNilIdent(returns[i][idx]) {
 			continue
 		}
-		v := unwrapReturned(returns[i][idx])
-		if !isNamedVar(v) || (picked != nil && v.GetName() != picked.GetName()) {
+		expr := &returns[i][idx]
+		if !isNamedVar(unwrapReturned(*expr)) || (first != nil && !sameReturnedExpr(*first, *expr)) {
 			return unwrapReturned(ret), false
 		}
-		if picked == nil {
-			picked = &v
+		if first == nil {
+			first = expr
 		}
 	}
-	if picked == nil {
+	if first == nil {
 		v := unwrapReturned(ret)
 		return v, isNamedVar(v) && !isNilIdent(v)
 	}
-	return *picked, true
+	return unwrapReturned(*first), true
+}
+
+// sameReturnedExpr reports whether two return expressions name the same
+// variable by the same path: identical identifiers, field reads with the same
+// base and field, and the same unary operator over the same operand. Any other
+// shape — a selector over a call result, say — is never the same, which only
+// costs the trace its callee-side origin, never a wrong one.
+func sameReturnedExpr(a, b CallArgument) bool {
+	if a.GetKind() != b.GetKind() {
+		return false
+	}
+	switch a.GetKind() {
+	case KindIdent:
+		return a.Name == b.Name && a.Pkg == b.Pkg
+	case KindSelector:
+		return a.X != nil && b.X != nil && a.Sel != nil && b.Sel != nil &&
+			sameReturnedExpr(*a.X, *b.X) && sameReturnedExpr(*a.Sel, *b.Sel)
+	case KindUnary:
+		return a.Value == b.Value && a.X != nil && b.X != nil && sameReturnedExpr(*a.X, *b.X)
+	}
+	return false
 }
 
 // unwrapReturned strips field reads and address-of operators from a return
