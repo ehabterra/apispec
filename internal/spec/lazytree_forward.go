@@ -327,8 +327,14 @@ func (t *LazyTree) framesBinding(edge *metadata.CallGraphEdge) bool {
 func (t *LazyTree) hangForwarded(h *forwardHanger, c paramClaim) {
 	fp := c.forward
 	if !t.framesBinding(c.bind.edge) {
+		// Moved straight under each producer, the edges no longer show the
+		// invocation they run in, which a Mount inside the helper needs to
+		// carry the caller's routes on the router it returns (see
+		// argInvocation): `api(pub)` mounting and returning its own router
+		// lost the mount prefix for every forwarded caller (issue #680).
 		for _, top := range fp.tops {
 			t.bindReturned(top, c.edges)
+			t.noteMoved(c.bind.edge, top.key, c.edges)
 		}
 	} else {
 		frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg)

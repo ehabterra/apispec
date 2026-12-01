@@ -133,6 +133,12 @@ func buildReturnsTree(t *testing.T, src string) (*LazyTree, *metadata.Metadata) 
 func getGroupLines(t *testing.T, src string) map[string][][]int {
 	t.Helper()
 	tree, meta := buildReturnsTree(t, src)
+	return groupLinesOf(t, tree, meta)
+}
+
+// groupLinesOf is getGroupLines over a tree already built.
+func groupLinesOf(t *testing.T, tree *LazyTree, meta *metadata.Metadata) map[string][][]int {
+	t.Helper()
 	groupsAbove := map[string][][]int{}
 	var walk func(n TrackerNodeInterface, depth int)
 	walk = func(n TrackerNodeInterface, depth int) {

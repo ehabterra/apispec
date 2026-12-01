@@ -19,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ehabterra/apispec/internal/metadata"
 )
 
 // forwardedSrc forwards a group parameter through one and two helpers, from
@@ -209,5 +211,290 @@ func TestLazyTreeForwardedParamHopCap(t *testing.T) {
 	want := []string{fmt.Sprintf("group@0 call@%d", srcLine(t, src, "r.Group"))}
 	if !slices.Equal(got, want) {
 		t.Errorf("g.GET copies:\n got  %v\n want %v", got, want)
+	}
+}
+
+// forwardedReturnSrc hands a forwarded parameter to a helper that returns a
+// group made on it (issue #680): the caller's routes on the result belong
+// beneath the helper's Group copy under the group the forwarding function's
+// own caller passed. Mux and New have no bodies, as a framework's have none
+// to the analysis, so each Group call is a producer.
+const forwardedReturnSrc = `package main
+
+type Mux struct{}
+
+func (m *Mux) Group(p string) *Mux
+func (m *Mux) GET(p string)
+
+func New() *Mux
+
+func api(parent *Mux) *Mux { return parent.Group("/api") }
+
+func mountPub(pub *Mux) {
+	g := api(pub)
+	g.GET("/a")
+}
+
+func mountAdm(adm *Mux) {
+	g := api(adm)
+	g.GET("/b")
+}
+
+func mountTwo(p *Mux) {
+	g := api(p)
+	g.GET("/two")
+}
+
+func main() {
+	r := New()
+	pub := r.Group("/pub")
+	mountPub(pub)
+	mountAdm(r.Group("/adm"))
+	mountTwo(r.Group("/ta"))
+	mountTwo(r.Group("/tb"))
+}
+`
+
+// TestLazyTreeForwardedReturnedGroup checks the copies of the routes made on
+// a group a helper returned for a forwarded parameter: beneath the helper's
+// Group under the caller's own group, and under no other caller's. Read
+// outside any invocation of the forwarding function, the binding gave up, and
+// the routes hung beside the Group under the helper's call, unprefixed.
+//
+// A copy beneath the argument node of the forwarding call lists only the
+// helper's Group: that node stands for the caller's group, a variable's or an
+// inline one, without being counted as a Group call itself.
+func TestLazyTreeForwardedReturnedGroup(t *testing.T) {
+	line := func(text string) int { return srcLine(t, forwardedReturnSrc, text) }
+	tree, meta := buildModuleTree(t, forwardedReturnSrc)
+	groupsAbove := groupLinesOf(t, tree, meta)
+	api := line(`return parent.Group("/api")`)
+	for _, c := range []struct {
+		arg     string
+		own     []int
+		allowed [][]int
+	}{
+		{`"/a"`, []int{api, line(`pub := r.Group("/pub")`)}, [][]int{{api}}},
+		{`"/b"`, []int{api, line(`mountAdm(r.Group("/adm"))`)}, [][]int{{api}}},
+	} {
+		got := groupsAbove[c.arg]
+		if !slices.ContainsFunc(got, func(l []int) bool { return slices.Equal(l, c.own) }) {
+			t.Errorf("GET(%s) copies sit under groups at lines %v, want one under %v", c.arg, got, c.own)
+		}
+		for _, lines := range got {
+			if !slices.Equal(lines, c.own) && !slices.ContainsFunc(c.allowed, func(l []int) bool { return slices.Equal(l, lines) }) {
+				t.Errorf("GET(%s) has a copy under groups at lines %v, want only %v", c.arg, lines, c.own)
+			}
+		}
+	}
+	// Change detector: mountTwo is called with two groups, so its parameter
+	// has no one producer outside an invocation, and the local assigned from
+	// api(p) is claimed once for both. The routes keep the helper's call as
+	// their parent, unprefixed, rather than take one caller's group.
+	for _, lines := range groupsAbove[`"/two"`] {
+		if len(lines) != 0 {
+			t.Errorf("GET(\"/two\") has a copy under groups at lines %v, want none", lines)
+		}
+	}
+	if len(groupsAbove[`"/two"`]) == 0 {
+		t.Error(`GET("/two") is not in the tree`)
+	}
+}
+
+// TestReturnResolverForwardedPathAtCallerScope covers forwardedPath read at
+// the forwarding function's own scope (no invocation above it): the parameter
+// is the producer every call site of that function passes, and the place is
+// that producer only when it is one of the binding's tops.
+func TestReturnResolverForwardedPathAtCallerScope(t *testing.T) {
+	tree, meta := buildModuleTree(t, forwardedReturnSrc)
+	res := &returnResolver{
+		t:        tree,
+		boundTo:  map[string]map[*metadata.CallGraphEdge]paramBind{},
+		moves:    map[*metadata.CallGraphEdge]int{},
+		params:   map[string]paramMemo{},
+		memo:     map[returnMemoKey]returnMemo{},
+		visiting: map[returnMemoKey]bool{},
+	}
+	edge := func(caller, callee string) *metadata.CallGraphEdge {
+		t.Helper()
+		var found *metadata.CallGraphEdge
+		for i := range meta.CallGraph {
+			e := &meta.CallGraph[i]
+			if getString(meta, e.Caller.Name) == caller && getString(meta, e.Callee.Name) == callee {
+				found = e
+			}
+		}
+		if found == nil {
+			t.Fatalf("no %s -> %s edge", caller, callee)
+		}
+		return found
+	}
+	apiAdm, apiTwo := edge("mountAdm", "api"), edge("mountTwo", "api")
+	top := func(e *metadata.CallGraphEdge, param string) returnPlace {
+		t.Helper()
+		p, ok := res.argPlace(e.ParamArgMap[param], e, 0)
+		if !ok {
+			t.Fatalf("no place for %s's argument", getString(meta, e.Callee.Name))
+		}
+		return p
+	}
+	adm := top(edge("main", "mountAdm"), "adm")
+	var ta, tb returnPlace
+	for i := range meta.CallGraph {
+		if e := &meta.CallGraph[i]; getString(meta, e.Callee.Name) == "mountTwo" {
+			if p := top(e, "p"); ta.key == "" {
+				ta = p
+			} else {
+				tb = p
+			}
+		}
+	}
+	at := func(e *metadata.CallGraphEdge) invocationFrame {
+		return invocationFrame{edge: e, site: "site", up: noInvocation}
+	}
+
+	b := paramBind{arg: apiAdm.ParamArgMap["parent"], edge: apiAdm, param: "parent", tops: []returnPlace{adm}}
+	if got, ok := res.forwardedPath(b, at(apiAdm), 0); !ok || !slices.Equal(got, []string{adm.key}) {
+		t.Errorf("forwardedPath with one caller = %v, %v; want [%s]", got, ok, adm.key)
+	}
+	// The caller's producer is not one the binding moved the edge under.
+	other := b
+	other.tops = []returnPlace{ta}
+	if _, ok := res.forwardedPath(other, at(apiAdm), 0); ok {
+		t.Error("forwardedPath under a top the parameter does not hold: want none")
+	}
+	// A framed binding hangs the edge beneath argument frames, which no
+	// ancestry of producers names.
+	framed := b
+	framed.framed = true
+	if _, ok := res.forwardedPath(framed, at(apiAdm), 0); ok {
+		t.Error("forwardedPath of a framed binding: want none")
+	}
+	// Two call sites passing different groups: no one producer to read.
+	two := paramBind{arg: apiTwo.ParamArgMap["p"], edge: apiTwo, param: "parent", tops: []returnPlace{ta, tb}}
+	if _, ok := res.forwardedPath(two, at(apiTwo), 0); ok {
+		t.Error("forwardedPath of a parameter two callers pass differently: want none")
+	}
+}
+
+// forwardedMountSrc is forwardedReturnSrc's shape for a helper that mounts
+// the router it returns (issue #680): the forwarded binding moves api's Mount
+// under each caller's router, and the caller's routes on the returned router
+// belong beneath that Mount's argument, in that caller's copy only.
+const forwardedMountSrc = `package main
+
+type Mux struct{}
+
+func (m *Mux) Mount(p string, sub *Mux)
+func (m *Mux) Get(p string)
+
+func NewRouter() *Mux
+
+func api(parent *Mux) *Mux {
+	s := NewRouter()
+	parent.Mount("/api", s)
+	return s
+}
+
+func mountPub(pub *Mux) {
+	g := api(pub)
+	g.Get("/a")
+}
+
+func mountAdm(adm *Mux) {
+	g := api(adm)
+	g.Get("/b")
+}
+
+func main() {
+	r := NewRouter()
+	pub := NewRouter()
+	r.Mount("/pub", pub)
+	mountPub(pub)
+	adm := NewRouter()
+	r.Mount("/adm", adm)
+	mountAdm(adm)
+}
+`
+
+// TestLazyTreeForwardedMountedReturn checks every copy of api's Mount: one
+// under a caller's router, or under the argument standing for it, carries
+// that caller's routes and no other's. The forwarded binding moved the Mount
+// without recording the call site that moved it, so no copy could tell which
+// invocation it ran in and none carried any route.
+func TestLazyTreeForwardedMountedReturn(t *testing.T) {
+	tree, meta := buildModuleTree(t, forwardedMountSrc)
+	routers := map[int]string{
+		srcLine(t, forwardedMountSrc, `pub := NewRouter()`): "pub",
+		srcLine(t, forwardedMountSrc, `adm := NewRouter()`): "adm",
+	}
+	want := map[string]string{"pub": `"/a"`, "adm": `"/b"`}
+	// owner names the caller's router above n: its NewRouter call, or an
+	// argument node passing it on.
+	owner := func(n TrackerNodeInterface) string {
+		for p := n.GetParent(); p != nil; p = p.GetParent() {
+			pe := p.GetEdge()
+			if pe == nil {
+				continue
+			}
+			if a := p.GetArgument(); a != nil {
+				if _, ok := want[a.GetName()]; ok {
+					return a.GetName()
+				}
+				continue
+			}
+			if getString(meta, pe.Callee.Name) == "NewRouter" {
+				if name, ok := routers[lineOf(t, getString(meta, pe.Position))]; ok {
+					return name
+				}
+			}
+		}
+		return ""
+	}
+	var collect func(n TrackerNodeInterface, gets *[]string, depth int)
+	collect = func(n TrackerNodeInterface, gets *[]string, depth int) {
+		if depth > 20 {
+			return
+		}
+		if e := n.GetEdge(); e != nil && n.GetArgument() == nil && getString(meta, e.Callee.Name) == "Get" && len(e.Args) > 0 {
+			*gets = append(*gets, e.Args[0].GetValue())
+		}
+		for _, c := range n.GetChildren() {
+			collect(c, gets, depth+1)
+		}
+	}
+	seen := map[string]bool{}
+	var walk func(n TrackerNodeInterface, depth int)
+	walk = func(n TrackerNodeInterface, depth int) {
+		if depth > 20 {
+			return
+		}
+		e := n.GetEdge()
+		if e != nil && n.GetArgument() == nil && getString(meta, e.Callee.Name) == "Mount" &&
+			len(e.Args) > 0 && e.Args[0].GetValue() == `"/api"` {
+			o := owner(n)
+			var gets []string
+			collect(n, &gets, depth)
+			for _, g := range gets {
+				if g != want[o] {
+					t.Errorf("Mount(\"/api\") under router %q carries Get(%s), want only %s", o, g, want[o])
+				}
+			}
+			if len(gets) > 0 {
+				seen[o] = true
+			}
+			return
+		}
+		for _, c := range n.GetChildren() {
+			walk(c, depth+1)
+		}
+	}
+	for _, root := range tree.GetRoots() {
+		walk(root, 0)
+	}
+	for o, w := range want {
+		if !seen[o] {
+			t.Errorf("Get(%s) is under no Mount(\"/api\") copy of router %q", w, o)
+		}
 	}
 }
