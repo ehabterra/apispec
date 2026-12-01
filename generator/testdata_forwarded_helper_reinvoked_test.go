@@ -41,7 +41,9 @@ import (
 // forwarded values inside an expression (`g.GET(p+q, h)`) dropped /nb/n1 and
 // /nb/n2 the same way. Forward-only calls share their frame but may pass on
 // different parameters of it — BTop(g, a, b) calling BFwd(g, a) and
-// BFwd(g, b) — and keying by the frame alone dropped /b2 and /o2/z.
+// BFwd(g, b) — and keying by the frame alone dropped /b2 and /o2/z. A frame
+// keeps only the newest calls of a long chain, and keeping the oldest instead
+// dropped /d2 nine forward-and-add calls deep.
 //
 // The struct-field callers' routes are bare: no binding places a field's
 // group yet (issue #676), and borrowing another caller's prefix would be
@@ -83,6 +85,10 @@ func TestTestdata_ForwardedHelperReinvoked(t *testing.T) {
 		"/b3",
 		"/o1/z",
 		"/o2/z",
+		// Two calls that differ only in their own literal, nine
+		// forward-and-add calls deep.
+		"/d1",
+		"/d2",
 		// Identical arguments twice: one route.
 		"/ss/s",
 	})

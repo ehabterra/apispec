@@ -471,3 +471,44 @@ func TestForwardingFrameSwapCycleTerminates(t *testing.T) {
 		t.Errorf("%d bindings interned over a swap cycle, want 2: %v", len(ext.fwdBindings), ext.fwdBindings)
 	}
 }
+
+// TestForwardingFrameCapKeepsNewestCalls: a chain at maxFrameLinks makes room
+// by dropping its oldest call, never the one being added. The newest call is
+// the one nearest the registration, and two invocations nine forward-and-add
+// calls deep that differ only there — Fwd(g, "/a") and Fwd(g, "/b") — kept one
+// identity while the cap discarded it.
+func TestForwardingFrameCapKeepsNewestCalls(t *testing.T) {
+	ext := NewExtractor(NewMockTrackerTree(exSweepMeta(), metadata.TrackerLimits{}), &APISpecConfig{})
+	node := func(k string) *TrackerNode { return &TrackerNode{key: k} }
+	chain := func(keys ...string) fwdFrame {
+		f := fwdFrame{at: node(keys[0])}
+		for _, k := range keys[1:] {
+			f = ext.composeFrame(f, node(k))
+		}
+		return f
+	}
+	deep := []string{"main", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9"}
+	full := chain(deep...)
+	if full.links != maxFrameLinks {
+		t.Fatalf("chain of %d calls has %d links, want it at the cap %d", len(deep), full.links, maxFrameLinks)
+	}
+
+	a := ext.composeFrame(full, node("Fwd@a"))
+	b := ext.composeFrame(full, node("Fwd@b"))
+	if a.identity() == b.identity() {
+		t.Errorf("two calls past the cap share identity %q: the newest call was dropped", a.identity())
+	}
+	if a.links != maxFrameLinks {
+		t.Errorf("a chain past the cap has %d links, want %d", a.links, maxFrameLinks)
+	}
+	if again := ext.composeFrame(full, node("Fwd@a")); again.identity() != a.identity() {
+		t.Errorf("one call composed twice past the cap gave %q and %q, want one frame", a.identity(), again.identity())
+	}
+
+	// The trimmed chain is the one the newest calls alone would have built,
+	// so two chains that differ only in a call beyond the cap name one frame.
+	alt := chain(append([]string{"other"}, deep[1:]...)...)
+	if got := ext.composeFrame(alt, node("Fwd@a")); got.identity() != a.identity() {
+		t.Errorf("chains differing only past the cap gave %q and %q, want one frame", got.identity(), a.identity())
+	}
+}

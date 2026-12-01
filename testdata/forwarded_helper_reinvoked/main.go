@@ -64,6 +64,21 @@ func OInner(g *gin.RouterGroup, p, q string) { g.GET(p+q, h) }
 func OFwd(g *gin.RouterGroup, p string)      { OInner(g, p, "/z") }
 func OTop(g *gin.RouterGroup, a, b string)   { OFwd(g, a); OFwd(g, b) }
 
+// A forwarding chain deeper than the frame keeps: D1..D9 each forward the
+// group and add a value of their own, so the DFwd calls sit nine
+// forward-and-add calls below main and differ only in their own literal.
+func DInner(g *gin.RouterGroup, p string) { g.GET(p, h) }
+func DFwd(g *gin.RouterGroup, p string)   { DInner(g, p) }
+func D9(g *gin.RouterGroup, _ string)     { DFwd(g, "/d1"); DFwd(g, "/d2") }
+func D8(g *gin.RouterGroup, _ string)     { D9(g, "9") }
+func D7(g *gin.RouterGroup, _ string)     { D8(g, "8") }
+func D6(g *gin.RouterGroup, _ string)     { D7(g, "7") }
+func D5(g *gin.RouterGroup, _ string)     { D6(g, "6") }
+func D4(g *gin.RouterGroup, _ string)     { D5(g, "5") }
+func D3(g *gin.RouterGroup, _ string)     { D4(g, "4") }
+func D2(g *gin.RouterGroup, _ string)     { D3(g, "3") }
+func D1(g *gin.RouterGroup, _ string)     { D2(g, "2") }
+
 func main() {
 	r := gin.New()
 
@@ -99,6 +114,7 @@ func main() {
 	OTop(e.g, "/o1", "/o2")
 	// The same argument picked twice: one route.
 	BTop(e.g, "/b3", "/b3")
+	D1(e.g, "1")
 
 	ss := r.Group("/ss")
 	SFwd(ss, "/s")

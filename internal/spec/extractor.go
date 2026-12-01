@@ -373,7 +373,11 @@ type Extractor struct {
 
 	// fwdFrames interns the forwarding frames that more than one call
 	// contributes to (composeFrame), so a route-walk visit names one in O(1).
-	fwdFrames map[fwdLink]int32
+	// fwdChains[id-1] is the link frame id was interned from, and fwdTrimmed
+	// memoizes each chain without its oldest call (trimOldest).
+	fwdFrames  map[fwdLink]int32
+	fwdChains  []fwdLink
+	fwdTrimmed map[int32]int32
 	// fwdBindings interns the parameter bindings of forward-only calls
 	// (rebind): fwdBindingIDs names each by its canonical form, and
 	// fwdBindings[id-1] maps a parameter to the frame argument it holds.
@@ -5875,11 +5879,11 @@ type fwdFrame struct {
 	bind  int32
 }
 
-// maxFrameLinks bounds how many calls a frame chain names. A forwarded value
-// is resolved through at most that many hops (resolveArgThroughParams), so a
-// longer chain tells apart nothing the routes could show, and a cap is what
-// lets a walk over a cycle of calls that each forward and add still repeat a
-// key and stop.
+// maxFrameLinks bounds how many calls a frame chain names: the newest ones,
+// since a forwarded value is resolved upward through at most that many hops
+// (resolveArgThroughParams) and a call further up decides nothing a route
+// could show. A cap is what lets a walk over a cycle of calls that each
+// forward and add still repeat a key and stop.
 const maxFrameLinks = 8
 
 // identity names the frame in a visit key: at's own key for a single call, the
@@ -5960,25 +5964,59 @@ func (e *Extractor) forwardingFrames(node TrackerNodeInterface, parentFrame fwdF
 }
 
 // composeFrame extends frame by node, interning the chain so it is named in
-// O(1) however many calls contributed to it. A chain at maxFrameLinks stays
-// as it is.
+// O(1) however many calls contributed to it. A chain at maxFrameLinks drops
+// its oldest call to make room: node is the call nearest the registration, so
+// it is the one that tells two invocations apart, and keeping it is what
+// documents FwdN(g, "/a") and FwdN(g, "/b") nine forwarding calls deep.
 func (e *Extractor) composeFrame(frame fwdFrame, node TrackerNodeInterface) fwdFrame {
-	if frame.links >= maxFrameLinks {
-		return frame
-	}
 	link := fwdLink{up: frame.id, upBind: frame.bind, at: node.GetKey()}
-	if frame.id == 0 {
+	links := frame.links + 1
+	if frame.links >= maxFrameLinks {
+		link.up = e.trimOldest(frame.id)
+		links = frame.links
+	}
+	if link.up == 0 {
 		link.upKey = frame.at.GetKey()
 	}
-	id, ok := e.fwdFrames[link]
-	if !ok {
-		if e.fwdFrames == nil {
-			e.fwdFrames = make(map[fwdLink]int32)
-		}
-		id = int32(len(e.fwdFrames) + 1)
-		e.fwdFrames[link] = id
+	return fwdFrame{at: node, id: e.internFrame(link), links: links}
+}
+
+// internFrame names a frame chain by the link that last extended it.
+func (e *Extractor) internFrame(link fwdLink) int32 {
+	if id, ok := e.fwdFrames[link]; ok {
+		return id
 	}
-	return fwdFrame{at: node, id: id, links: frame.links + 1}
+	if e.fwdFrames == nil {
+		e.fwdFrames = make(map[fwdLink]int32)
+	}
+	e.fwdChains = append(e.fwdChains, link)
+	id := int32(len(e.fwdChains))
+	e.fwdFrames[link] = id
+	return id
+}
+
+// trimOldest returns the chain id names without its oldest call: 0 when only
+// the newest call is left, which is then a single-call frame. It rebuilds the
+// chain link by link, at most maxFrameLinks deep, and memoizes the result, so
+// a walk that keeps a chain at the cap pays it once per chain.
+func (e *Extractor) trimOldest(id int32) int32 {
+	if t, ok := e.fwdTrimmed[id]; ok {
+		return t
+	}
+	l := e.fwdChains[id-1]
+	var t int32
+	if l.up != 0 {
+		below := fwdLink{up: e.trimOldest(l.up), upBind: l.upBind, at: l.at}
+		if below.up == 0 {
+			below.upKey = e.fwdChains[l.up-1].at
+		}
+		t = e.internFrame(below)
+	}
+	if e.fwdTrimmed == nil {
+		e.fwdTrimmed = make(map[int32]int32)
+	}
+	e.fwdTrimmed[id] = t
+	return t
 }
 
 // rebind returns the binding of node's parameters to frame arguments, given
