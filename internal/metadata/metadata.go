@@ -406,6 +406,9 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					EndLine:       bodyEndLine(fn, fset),
 					Blocks:        collectBlocks(fn.Body, fset),
 				}
+				if names := fn.Recv.List[0].Names; len(names) == 1 && names[0].Name != "_" {
+					m.RecvName = names[0].Name
+				}
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
 			}
@@ -1885,11 +1888,18 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				// without the check it was handed to the next call the walk met —
 				// `c.JSON(…)` on the following line — which then recorded itself
 				// as the producer of `c` (issue #550).
-				if assignStmt != nil && !assignsCall(assignStmt, call, info) {
-					assignStmt = nil
+				//
+				// It stays pending past a call that is not one of them: in
+				// `a, b := f(x()), g()` the walk meets f, then x inside f's
+				// arguments, then g, and clearing it at x left g — the producer
+				// of `b` — with no assignment at all (issue #631). The check above
+				// is by identity, so a statement left pending can never be handed
+				// to a call outside it.
+				parent := assignStmt
+				if parent != nil && !assignsCall(parent, call, info) {
+					parent = nil
 				}
-				processCallExpression(call, file, pkgs, pkgName, assignStmt, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
-				assignStmt = nil
+				processCallExpression(call, file, pkgs, pkgName, parent, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
 			} else if assign, ok := n.(*ast.AssignStmt); ok {
 				// Find which variable this call is assigned to
 				assignStmt = assign
@@ -2102,8 +2112,16 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		// If this call's result is assigned to a variable in the caller, record that mapping as an assignment entry
 		if parentAssign != nil {
 			assignments := processAssignment(parentAssign, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
+			// In a parallel assignment, `a, b := f(), g()`, each call produces
+			// one name only. Every name was recorded on every call, and the
+			// last one named the call's result, so f stood as the producer of
+			// `b` and a router built by g was linked to f's routes (issue #631).
+			own := parallelTarget(parentAssign, call, info, pkgName, fset, metadata)
 			for _, assign := range assignments {
 				varName := CallArgToString(&assign.Lhs)
+				if own != "" && varName != own {
+					continue
+				}
 				assignVarName = varName
 				if isEntryFunc(callerFunc, callerParts) {
 					assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
@@ -2298,6 +2316,22 @@ func assignsCall(assign *ast.AssignStmt, call *ast.CallExpr, info *types.Info) b
 		}
 	}
 	return false
+}
+
+// parallelTarget returns the name a call's result is stored in when the call is
+// one right-hand side of a parallel assignment (`a, b := f(), g()`), rendered as
+// the recorded Lhs is; "" for any other assignment, where every name the
+// statement records comes from the call (`a, b := f()`, `x := f()`).
+func parallelTarget(assign *ast.AssignStmt, call *ast.CallExpr, info *types.Info, pkgName string, fset *token.FileSet, metadata *Metadata) string {
+	if len(assign.Rhs) < 2 || len(assign.Rhs) != len(assign.Lhs) {
+		return ""
+	}
+	for i, rhs := range assign.Rhs {
+		if unwrapConversions(rhs, info) == call {
+			return CallArgToString(ExprToCallArgument(ast.Unparen(assign.Lhs[i]), info, pkgName, fset, metadata))
+		}
+	}
+	return ""
 }
 
 // unwrapConversions strips parentheses and type conversions (`T(x)`, which

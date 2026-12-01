@@ -112,6 +112,47 @@ func main() {
 	}
 }
 
+// In a parallel assignment each call produces its own name only (issue #631).
+// Every name used to be recorded on the first call, the last one as its
+// result's variable, and the walk cleared the pending statement at the first
+// call, so `b` was produced by f() and g() produced nothing. A call nested in
+// an earlier right-hand side (x() inside f's arguments) must not end the
+// statement for the calls after it.
+func TestParallelAssignmentLinksEachNameToItsOwnCall(t *testing.T) {
+	meta := metadataFor(t, `package p
+
+type R struct{}
+
+func x() int     { return 0 }
+func f(int) *R   { return &R{} }
+func g() *R      { return &R{} }
+func h() *R      { return &R{} }
+func use(...*R)  {}
+
+func main() {
+	a, b, c := f(x()), g(), (h())
+	use(a, b, c)
+}
+`)
+	linked := map[string]string{}
+	for key, rel := range meta.BuildAssignmentRelationships() {
+		linked[key.Name] = meta.StringPool.GetString(rel.Edge.Callee.Name)
+	}
+	for v, want := range map[string]string{"a": "f", "b": "g", "c": "h"} {
+		if linked[v] != want {
+			t.Errorf("%s linked to %q, want %s(); have %v", v, linked[v], want, linked)
+		}
+	}
+	for i := range meta.CallGraph {
+		e := &meta.CallGraph[i]
+		name := meta.StringPool.GetString(e.Callee.Name)
+		want := map[string]string{"f": "a", "g": "b", "h": "c"}[name]
+		if got := e.CalleeRecvVarName; got != want {
+			t.Errorf("%s() recorded its result as %q, want %q", name, got, want)
+		}
+	}
+}
+
 // fieldProducers returns, for every relation whose key names a struct field,
 // the callee of the edge that produces it.
 func fieldProducers(meta *Metadata) map[string]string {
