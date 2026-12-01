@@ -1,0 +1,64 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"testing"
+
+	"github.com/ehabterra/apispec/spec"
+)
+
+// TestTestdata_WrapperRouteLiteralPath pins a house-router route wrapper whose
+// method writes fixed text around its path parameter (issue #630):
+//
+//	func (r *Router) Join(p string, h http.HandlerFunc) { r.chi.Get(path.Join("/fixed", p), h) }
+//
+// A derived wrapper records only which parameter feeds the path, so applying it
+// documented the caller's argument alone — `/users` — a route at a path the
+// server does not serve. None of the literal shapes may leave a route at the
+// bare caller path; the forwarding and receiver-helper controls still do.
+func TestTestdata_WrapperRouteLiteralPath(t *testing.T) {
+	out := loadTestdata(t, "wrapper_route_literal_path", spec.DefaultChiConfig())
+	noDanglingRefs(t, out)
+
+	for _, bare := range []string{"/users", "/orders", "/carts", "/books"} {
+		if _, ok := out.Paths[bare]; ok {
+			t.Errorf("%s documented at the bare caller path; the wrapper writes fixed text around it", bare)
+		}
+	}
+	for _, control := range []string{"/plain", "/helper"} {
+		// The wrapper methods are not named for a verb, so the route sits on the
+		// default; the point is that the control is documented at its own path.
+		if item, ok := out.Paths[control]; !ok || (item.Get == nil && item.Post == nil) {
+			t.Errorf("control %s missing; have %v", control, mapPathKeys(out.Paths))
+		}
+	}
+
+	// Where the inner registration's path resolves, it is the one documented:
+	// the fixed text is kept. `path.Join(...)` shapes do not resolve, so those
+	// routes are left out (reported at runtime) rather than put at a wrong path.
+	for _, want := range []string{"/v2/orders", "/carts/"} {
+		if _, ok := out.Paths[want]; !ok {
+			t.Errorf("%s missing; have %v", want, mapPathKeys(out.Paths))
+		}
+	}
+	for path := range out.Paths {
+		switch path {
+		case "/v2/orders", "/carts/", "/plain", "/helper":
+		default:
+			t.Errorf("unexpected path %q", path)
+		}
+	}
+}
