@@ -524,10 +524,17 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 // forwardedPath is parentPath for an edge a forwarded binding moved: beneath
 // the producer the invocation f.up passed. A framed binding hangs the edge
 // beneath that invocation's argument frames, which no ancestry of producers
-// describes; read outside any invocation of the forwarding function, the
-// parameter holds no one producer.
+// describes.
+//
+// With no invocation above (the helper is called from the forwarding
+// function's own scope, `func mountPub(pub) { g := api(pub) }`), the
+// parameter is read as argPlace reads one: the producer every call site of
+// the forwarding function passes, when they all agree. Giving up there left
+// the helper's returned group with no place, and the caller's routes on it
+// fell back to the helper's call node, documented without either prefix
+// (issue #680). Callers that disagree still have no one producer.
 func (r *returnResolver) forwardedPath(b paramBind, f invocationFrame, hops int) ([]string, bool) {
-	if b.framed || f.up == noInvocation {
+	if b.framed {
 		return nil, false
 	}
 	p, ok := r.paramArgPlace(b.arg, b.edge, f.up, hops+1)
