@@ -38,6 +38,20 @@ func GFwd(g *gin.RouterGroup, p string)   { GInner(g, p) }
 func SInner(g *gin.RouterGroup, p string) { g.GET(p, h) }
 func SFwd(g *gin.RouterGroup, p string)   { SInner(g, p) }
 
+// Mixed arguments: a forwarding call that also passes its own path. MTop
+// forwards its group to both MFwd calls, which differ only in the literal,
+// so the frame above them alone does not tell the two apart.
+func MInner(g *gin.RouterGroup, p string) { g.GET(p, h) }
+func MFwd(g *gin.RouterGroup, p string)   { MInner(g, p) }
+func MTop(g *gin.RouterGroup)             { MFwd(g, "/m1"); MFwd(g, "/m2") }
+
+// Mixed arguments at two levels: each level adds its own literal to what it
+// forwards, so a route is decided by both calls. The registration reads the
+// forwarded values inside an expression rather than as bare parameters.
+func NInner(g *gin.RouterGroup, p, q string) { g.GET(p+q, h) }
+func NMid(g *gin.RouterGroup, p string)      { NInner(g, p, "/n1"); NInner(g, p, "/n2") }
+func NTop(g *gin.RouterGroup)                { NMid(g, "/na"); NMid(g, "/nb") }
+
 func main() {
 	r := gin.New()
 
@@ -64,6 +78,11 @@ func main() {
 	GFwd(gm, "/g2")
 	GFwd(e.g, "/g3")
 	GFwd(e.g, "/g4")
+
+	// Unplaced groups only: a placed caller's /ma/m1 would subsume a bare
+	// /m1 (dropSubsumedMountPrefixes), hiding whether it was walked at all.
+	MTop(k.g)
+	NTop(e.g)
 
 	ss := r.Group("/ss")
 	SFwd(ss, "/s")

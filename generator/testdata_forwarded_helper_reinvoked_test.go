@@ -35,6 +35,12 @@ import (
 // no warning. Callers with placed groups were spared only because their
 // routes also hang under the argument frames of the forwarded binding (#636).
 //
+// A forwarding call that also passes a value of its own — MTop forwarding its
+// group to MFwd(g, "/m1") and MFwd(g, "/m2") — is decided by both the call
+// above and itself, and keying it by either alone dropped /m2; reading the
+// forwarded values inside an expression (`g.GET(p+q, h)`) dropped /nb/n1 and
+// /nb/n2 the same way.
+//
 // The struct-field callers' routes are bare: no binding places a field's
 // group yet (issue #676), and borrowing another caller's prefix would be
 // wrong. They gain the field's prefix when that lands.
@@ -62,13 +68,20 @@ func TestTestdata_ForwardedHelperReinvoked(t *testing.T) {
 		"/gm/g2/x",
 		"/g3/x",
 		"/g4/x",
+		// Forwarding calls that add a path of their own, at one and two levels.
+		"/m1",
+		"/m2",
+		"/na/n1",
+		"/na/n2",
+		"/nb/n1",
+		"/nb/n2",
 		// Identical arguments twice: one route.
 		"/ss/s",
 	})
 
 	// A later invocation must not take an earlier one's prefix, nor the
 	// reverse.
-	for _, bad := range []string{"/ta/t2", "/tb/t1", "/ta/t3", "/ta/t4", "/ca/c2", "/cb/c1", "/ca/c3", "/cb/c4", "/gm/g3/x", "/gm/g4/x", "/ud/u1", "/ud/u2"} {
+	for _, bad := range []string{"/ta/t2", "/tb/t1", "/ta/t3", "/ta/t4", "/ca/c2", "/cb/c1", "/ca/c3", "/cb/c4", "/gm/g3/x", "/gm/g4/x", "/ud/u1", "/ud/u2", "/n1", "/n2", "/na", "/nb"} {
 		if _, ok := out.Paths[bad]; ok {
 			t.Errorf("path %q documented: a route under another invocation's group", bad)
 		}

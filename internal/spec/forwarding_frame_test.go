@@ -69,31 +69,32 @@ func TestForwardingFrameTellsInvocationsApart(t *testing.T) {
 	meta := exSweepMeta()
 	root, fwds, gets := forwardedInvocations(meta)
 
+	ext := NewExtractor(NewMockTrackerTree(meta, metadata.TrackerLimits{}), &APISpecConfig{})
+
 	t.Run("the frame is the call that bound the forwarded arguments", func(t *testing.T) {
 		for i, get := range gets {
-			rootFrame := forwardingFrame(root, nil)
-			fwdFrame := forwardingFrame(fwds[i], rootFrame)
-			innerFrame := forwardingFrame(get.Parent, fwdFrame)
-			if got := forwardingFrame(get, innerFrame); got != TrackerNodeInterface(fwds[i]) {
-				t.Errorf("invocation %d: GET's frame is %q, want the PartFwd call %q", i, got.GetKey(), fwds[i].GetKey())
+			_, rootFrame := ext.forwardingFrames(root, fwdFrame{})
+			_, fwd := ext.forwardingFrames(fwds[i], rootFrame)
+			_, inner := ext.forwardingFrames(get.Parent, fwd)
+			if got, _ := ext.forwardingFrames(get, inner); got.at != TrackerNodeInterface(fwds[i]) || got.id != 0 {
+				t.Errorf("invocation %d: GET reads from %+v, want the PartFwd call %q alone", i, got, fwds[i].GetKey())
 			}
 		}
 	})
 
 	t.Run("the two registrations key apart, and only through the frame", func(t *testing.T) {
-		if visitKey(gets[0], nil, "") != visitKey(gets[1], nil, "") {
+		if visitKey(gets[0], fwdFrame{}, "") != visitKey(gets[1], fwdFrame{}, "") {
 			t.Fatal("fixture: the registrations already differ without a frame")
 		}
-		if visitKey(gets[0], fwds[0], "") == visitKey(gets[1], fwds[1], "") {
+		if visitKey(gets[0], fwdFrame{at: fwds[0]}, "") == visitKey(gets[1], fwdFrame{at: fwds[1]}, "") {
 			t.Error("two invocations of PartFwd share one visit key for g.GET")
 		}
 	})
 
 	t.Run("the walk visits both registrations", func(t *testing.T) {
-		ext := NewExtractor(NewMockTrackerTree(meta, metadata.TrackerLimits{}), &APISpecConfig{})
 		var routes []*RouteInfo
 		visited := map[string]bool{}
-		ext.traverseForRoutesWithVisited(root, nil, "", nil, nil, nil, &routes, visited)
+		ext.traverseForRoutesWithVisited(root, fwdFrame{}, "", nil, nil, nil, &routes, visited)
 		n := 0
 		for key := range visited {
 			if strings.HasPrefix(key, gets[0].GetKey()+"@") {
@@ -119,10 +120,12 @@ func TestForwardingFrameLeavesOrdinaryCallsAlone(t *testing.T) {
 			sweepLit(meta, `"/lit"`), sweepIdent(meta, "h")),
 		Parent: inner,
 	}
-	if got := forwardingFrame(lit, fwds[0]); got != TrackerNodeInterface(lit) {
-		t.Errorf("a call passing only its own values took frame %q", got.GetKey())
+	ext := NewExtractor(NewMockTrackerTree(meta, metadata.TrackerLimits{}), &APISpecConfig{})
+	read, own := ext.forwardingFrames(lit, fwdFrame{at: fwds[0]})
+	if read.at != nil || own.at != TrackerNodeInterface(lit) || own.id != 0 {
+		t.Errorf("a call passing only its own values read %+v and opened %+v", read, own)
 	}
-	if visitKey(lit, forwardingFrame(lit, fwds[0]), "") != visitKey(lit, nil, "") {
+	if visitKey(lit, read, "") != visitKey(lit, fwdFrame{}, "") {
 		t.Error("a call that forwards nothing changed its visit key")
 	}
 
@@ -133,13 +136,13 @@ func TestForwardingFrameLeavesOrdinaryCallsAlone(t *testing.T) {
 	sibling.ParamArgMap = map[string]metadata.CallArgument{"p": *sweepLit(meta, `"x"`)}
 	under := &TrackerNode{CallGraphEdge: sibling, Parent: inner}
 	named := &TrackerNode{CallGraphEdge: gets[0].CallGraphEdge, Parent: under}
-	if forwardsParam(named) {
+	if forwards, _ := forwardsParam(named); forwards {
 		t.Error("a parent made from the node's own function was read as binding its parameter")
 	}
 
 	// The root has no parent to bind anything, and a walk root has no frame.
-	if got := forwardingFrame(fwds[0], nil); got != TrackerNodeInterface(fwds[0]) {
-		t.Errorf("a node walked without a parent frame took frame %q", got.GetKey())
+	if read, own := ext.forwardingFrames(fwds[0], fwdFrame{}); read.at != nil || own.at != TrackerNodeInterface(fwds[0]) {
+		t.Errorf("a node walked without a parent frame read %+v and opened %+v", read, own)
 	}
 }
 
@@ -168,7 +171,7 @@ func TestForwardingFrameCycleTerminates(t *testing.T) {
 	visited := map[string]bool{}
 	done := make(chan struct{})
 	go func() {
-		ext.traverseForRoutesWithVisited(root, nil, "", nil, nil, nil, &routes, visited)
+		ext.traverseForRoutesWithVisited(root, fwdFrame{}, "", nil, nil, nil, &routes, visited)
 		close(done)
 	}()
 	select {
@@ -178,5 +181,166 @@ func TestForwardingFrameCycleTerminates(t *testing.T) {
 	}
 	if len(visited) != 4 {
 		t.Errorf("visited %d keys over a 4-node cycle, want 4: %v", len(visited), visited)
+	}
+}
+
+// mixedInvocations builds the tree of a forwarding call that also passes a
+// value of its own —
+//
+//	func UInner(g *gin.RouterGroup, p string) { g.GET(p, h) }
+//	func UFwd(g *gin.RouterGroup, p string)   { UInner(g, p) }
+//	func Top(g *gin.RouterGroup)              { UFwd(g, "/a"); UFwd(g, "/b") }
+//	Top(ga); Top(gb)
+//
+// — and returns its root and the four g.GET nodes, indexed [Top][UFwd]. Only
+// the Top and UFwd call sites differ; every edge below them is shared.
+func mixedInvocations(meta *metadata.Metadata) (root *TrackerNode, gets [2][2]*TrackerNode) {
+	innerEdge := sweepEdge(meta, "UFwd", "app", "UInner", "app", "", "fwd.go:2:45",
+		sweepIdent(meta, "g"), sweepIdent(meta, "p"))
+	innerEdge.ParamArgMap = map[string]metadata.CallArgument{
+		"g": *sweepIdent(meta, "g"),
+		"p": *sweepIdent(meta, "p"),
+	}
+	getEdge := sweepEdge(meta, "UInner", "app", "GET", "gin", "RouterGroup", "fwd.go:1:45",
+		sweepIdent(meta, "p"), sweepIdent(meta, "h"))
+	var fwdEdges [2]*metadata.CallGraphEdge
+	for j, path := range []string{`"/a"`, `"/b"`} {
+		pos := []string{"top.go:1:40", "top.go:1:56"}[j]
+		fwdEdges[j] = sweepEdge(meta, "Top", "app", "UFwd", "app", "", pos,
+			sweepIdent(meta, "g"), sweepLit(meta, path))
+		fwdEdges[j].ParamArgMap = map[string]metadata.CallArgument{
+			"g": *sweepIdent(meta, "g"),
+			"p": *sweepLit(meta, path),
+		}
+	}
+
+	root = &TrackerNode{key: "main"}
+	for i, group := range []string{"ga", "gb"} {
+		pos := []string{"main.go:10:2", "main.go:11:2"}[i]
+		topEdge := sweepEdge(meta, "main", "app", "Top", "app", "", pos, sweepIdent(meta, group))
+		topEdge.ParamArgMap = map[string]metadata.CallArgument{"g": *sweepIdent(meta, group)}
+		top := &TrackerNode{CallGraphEdge: topEdge, Parent: root}
+		root.Children = append(root.Children, top)
+		for j := range fwdEdges {
+			fwd := &TrackerNode{CallGraphEdge: fwdEdges[j], Parent: top}
+			inner := &TrackerNode{CallGraphEdge: innerEdge, Parent: fwd}
+			get := &TrackerNode{CallGraphEdge: getEdge, Parent: inner}
+			inner.Children = []*TrackerNode{get}
+			fwd.Children = []*TrackerNode{inner}
+			top.Children = append(top.Children, fwd)
+			gets[i][j] = get
+		}
+	}
+	return root, gets
+}
+
+// TestForwardingFrameChainsMixedCalls: a call that forwards one argument and
+// passes another of its own belongs to two frames, and the registration below
+// it is a different route for every combination of the two. Keyed by the frame
+// above alone, UFwd(g, "/b") was the same visit as UFwd(g, "/a") and /b was
+// never walked; keyed by the UFwd call alone, Top(gb) would be Top(ga).
+func TestForwardingFrameChainsMixedCalls(t *testing.T) {
+	meta := exSweepMeta()
+	root, gets := mixedInvocations(meta)
+	ext := NewExtractor(NewMockTrackerTree(meta, metadata.TrackerLimits{}), &APISpecConfig{})
+
+	var routes []*RouteInfo
+	visited := map[string]bool{}
+	ext.traverseForRoutesWithVisited(root, fwdFrame{}, "", nil, nil, nil, &routes, visited)
+	n := 0
+	for key := range visited {
+		if strings.HasPrefix(key, gets[0][0].GetKey()+"@") {
+			n++
+		}
+	}
+	if n != 4 {
+		t.Errorf("g.GET visited %d times, want once per Top and UFwd call; visited = %v", n, visited)
+	}
+
+	// The same chain composed twice is one frame, so a copy of a subtree the
+	// walk already finished is still deduplicated.
+	top := gets[0][0].Parent.Parent.Parent
+	_, topFrame := ext.forwardingFrames(top, fwdFrame{at: root})
+	_, a1 := ext.forwardingFrames(gets[0][0].Parent.Parent, topFrame)
+	_, a2 := ext.forwardingFrames(gets[0][0].Parent.Parent, topFrame)
+	if a1 != a2 || a1.id == 0 {
+		t.Errorf("one chain composed twice gave %+v and %+v, want the same interned frame", a1, a2)
+	}
+}
+
+// TestForwardingFrameMixedCycleTerminates: a function that forwards one
+// argument to itself and adds another extends its frame on every lap, so the
+// chain is capped or a walk over the cycle never repeats a key.
+func TestForwardingFrameMixedCycleTerminates(t *testing.T) {
+	meta := exSweepMeta()
+	entry := sweepEdge(meta, "main", "app", "R", "app", "", "main.go:5:2", sweepIdent(meta, "pa"), sweepLit(meta, `"/r"`))
+	entry.ParamArgMap = map[string]metadata.CallArgument{"g": *sweepIdent(meta, "pa"), "p": *sweepLit(meta, `"/r"`)}
+	self := sweepEdge(meta, "R", "app", "R", "app", "", "r.go:1:30", sweepIdent(meta, "g"), sweepLit(meta, `"/x"`))
+	self.ParamArgMap = map[string]metadata.CallArgument{"g": *sweepIdent(meta, "g"), "p": *sweepLit(meta, `"/x"`)}
+
+	root := &TrackerNode{key: "main"}
+	n1 := &TrackerNode{CallGraphEdge: entry, Parent: root}
+	n2 := &TrackerNode{CallGraphEdge: self, Parent: n1}
+	n3 := &TrackerNode{CallGraphEdge: self, Parent: n2}
+	root.Children = []*TrackerNode{n1}
+	n1.Children = []*TrackerNode{n2}
+	n2.Children = []*TrackerNode{n3}
+	n3.Children = []*TrackerNode{n2} // back to an ancestor
+
+	ext := NewExtractor(NewMockTrackerTree(meta, metadata.TrackerLimits{}), &APISpecConfig{})
+	var routes []*RouteInfo
+	visited := map[string]bool{}
+	done := make(chan struct{})
+	go func() {
+		ext.traverseForRoutesWithVisited(root, fwdFrame{}, "", nil, nil, nil, &routes, visited)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the walk did not terminate over a cycle that forwards and adds")
+	}
+	if len(visited) > 2*maxFrameLinks+4 {
+		t.Errorf("visited %d keys over a 4-node cycle, want the chain capped: %v", len(visited), visited)
+	}
+}
+
+// TestForwardsParamReadsExpressions: a parameter read inside an argument
+// expression is forwarded too, and the expression is the call's own addition.
+// A selector's field name is not a read, so `x.p` forwards only when x does.
+func TestForwardsParamReadsExpressions(t *testing.T) {
+	meta := exSweepMeta()
+	_, _, gets := forwardedInvocations(meta)
+	inner := gets[0].Parent // bound by PartFwd: g, p
+
+	expr := func(kind string, x, y *metadata.CallArgument) *metadata.CallArgument {
+		a := metadata.NewCallArgument(meta)
+		a.SetKind(kind)
+		a.X, a.Fun = x, y
+		return a
+	}
+	sel := func(x *metadata.CallArgument, field string) *metadata.CallArgument {
+		a := metadata.NewCallArgument(meta)
+		a.SetKind(metadata.KindSelector)
+		a.X, a.Sel = x, sweepIdent(meta, field)
+		return a
+	}
+	for _, tc := range []struct {
+		name          string
+		arg           *metadata.CallArgument
+		forwards, own bool
+	}{
+		{"concatenated parameters", expr(metadata.KindBinary, sweepIdent(meta, "p"), sweepLit(meta, `"/x"`)), true, true},
+		{"field of a parameter", sel(sweepIdent(meta, "g"), "prefix"), true, true},
+		{"parameter-named field of a local", sel(sweepIdent(meta, "local"), "p"), false, true},
+		{"expression over locals", expr(metadata.KindBinary, sweepIdent(meta, "a"), sweepIdent(meta, "b")), false, true},
+	} {
+		node := &TrackerNode{
+			CallGraphEdge: sweepEdge(meta, "PartInner", "app", "GET", "gin", "RouterGroup", "fwd.go:1:70", tc.arg),
+			Parent:        inner,
+		}
+		if forwards, own := forwardsParam(node); forwards != tc.forwards || own != tc.own {
+			t.Errorf("%s: forwards=%v adds=%v, want %v %v", tc.name, forwards, own, tc.forwards, tc.own)
+		}
 	}
 }

@@ -442,7 +442,7 @@ func TestTraverseForRoutesWithVisited_CycleDetection(t *testing.T) {
 	visited := make(map[string]bool)
 
 	start := time.Now()
-	extractor.traverseForRoutesWithVisited(node1, nil, "", []string{}, nil, nil, &routes, visited)
+	extractor.traverseForRoutesWithVisited(node1, fwdFrame{}, "", []string{}, nil, nil, &routes, visited)
 	duration := time.Since(start)
 
 	// Should complete quickly (cycle detection should work)
@@ -484,7 +484,7 @@ func TestTraverseForRoutesWithVisited_NoCycle(t *testing.T) {
 	routes := []*RouteInfo{}
 	visited := make(map[string]bool)
 
-	extractor.traverseForRoutesWithVisited(node1, nil, "", []string{}, nil, nil, &routes, visited)
+	extractor.traverseForRoutesWithVisited(node1, fwdFrame{}, "", []string{}, nil, nil, &routes, visited)
 
 	// Check that visited map was populated
 	if len(visited) == 0 {
