@@ -227,3 +227,29 @@ func TestRouteHeadReadsItsInvocation(t *testing.T) {
 		t.Errorf("a non-registration consulted its chain: reads from %+v", read)
 	}
 }
+
+// TestMergeRouteExtractionUnionsVerbs pins the merge of two registrations of
+// one route whose verb sets share only their first verb: the match is on
+// Method, so the rest of the second set must be folded in, once each, and the
+// slice the first set came from must not be written through.
+func TestMergeRouteExtractionUnionsVerbs(t *testing.T) {
+	split := []string{"GET", "POST", "spare"}
+	existing := &RouteInfo{Method: split[0], ExtraMethods: split[1:2], Response: map[string]*ResponseInfo{}}
+
+	mergeRouteExtraction(existing, &RouteInfo{Method: "GET", ExtraMethods: []string{"DELETE", "POST"}})
+	mergeRouteExtraction(existing, &RouteInfo{Method: "PUT"})
+	mergeRouteExtraction(existing, &RouteInfo{Method: "GET"})
+
+	if want := []string{"POST", "DELETE", "PUT"}; !reflect.DeepEqual(existing.ExtraMethods, want) {
+		t.Errorf("ExtraMethods = %v, want %v", existing.ExtraMethods, want)
+	}
+	if split[2] != "spare" {
+		t.Errorf("the merge wrote into the slice the first verb set was split from: %v", split)
+	}
+
+	single := &RouteInfo{Method: "GET", Response: map[string]*ResponseInfo{}}
+	mergeRouteExtraction(single, &RouteInfo{Method: "GET"})
+	if single.ExtraMethods != nil {
+		t.Errorf("a single-verb route gained verbs: %v", single.ExtraMethods)
+	}
+}

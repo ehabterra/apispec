@@ -88,6 +88,16 @@ func listAPIItems(w http.ResponseWriter, r *http.Request) {
 	c.JSON(http.StatusOK, []Item{})
 }
 
+func serveVerbs(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// regVerbs registers serveVerbs under whatever verbs its caller names. Two
+// calls naming overlapping sets register the union on one path.
+func regVerbs(r *Router, verbs string) {
+	r.Methods(verbs, "/verbs/helper", serveVerbs)
+}
+
 func main() {
 	r := NewRouter()
 
@@ -105,6 +115,16 @@ func main() {
 
 	r.Put("/items", updateItem)
 	r.Get("/api-items", listAPIItems)
+
+	// The same handler and path registered twice with overlapping verb sets:
+	// the first verb matches, the rest differ. Each set must survive.
+	regVerbs(r, "GET,POST")
+	regVerbs(r, "GET,DELETE")
+	r.Methods("GET,POST", "/verbs/direct", serveVerbs)
+	r.Methods("GET,DELETE", "/verbs/direct", serveVerbs)
+	// Repeating one set adds nothing.
+	r.Methods("GET,PUT", "/verbs/repeat", serveVerbs)
+	r.Methods("GET,PUT", "/verbs/repeat", serveVerbs)
 
 	registerCRUD(r.chiRouter, "/users")
 

@@ -1303,10 +1303,18 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	// it was not handed (a package-level one) has no argument above it; there
 	// the frame its forwarded values are read from names the invocation, and
 	// it is already carried down the walk, so it costs nothing to add.
+	//
+	// A registration naming several verbs keys on all of them, not only the
+	// first: `Methods("GET,POST", p, h)` beside `Methods("GET,DELETE", p, h)`
+	// share Method GET, and the second was skipped with its DELETE. Keyed apart,
+	// it reaches the merge below, which folds its verbs into the first route.
 	if edge := node.GetEdge(); edge != nil {
 		routeID := routeInfo.MountPath + chainSep + edge.Callee.ID() +
 			chainSep + routeInfo.Path + chainSep + routeInfo.Method +
 			invocationArgs(node)
+		if len(routeInfo.ExtraMethods) > 0 {
+			routeID += chainSep + strings.Join(routeInfo.ExtraMethods, ",")
+		}
 		if read.at != nil {
 			routeID += chainSep + "^" + read.identity()
 		}
@@ -1411,6 +1419,23 @@ func mergeRouteExtraction(existing, next *RouteInfo) {
 	if len(existing.Security) == 0 {
 		existing.Security = next.Security
 	}
+	// The match is on Method alone, so a re-extraction can name verbs the
+	// existing route does not: `reg(r, "GET,POST")` then `reg(r, "GET,DELETE")`
+	// both arrive as GET. Their union is what the handler serves.
+	for _, verb := range next.ExtraMethods {
+		existing.addVerb(verb)
+	}
+	existing.addVerb(next.Method)
+}
+
+// addVerb records verb as one more method the route is registered for, unless
+// it already is. ExtraMethods is clipped first because it can be a tail of the
+// slice the registration's verbs were split into.
+func (r *RouteInfo) addVerb(verb string) {
+	if verb == "" || verb == r.Method || slices.Contains(r.ExtraMethods, verb) {
+		return
+	}
+	r.ExtraMethods = append(slices.Clip(r.ExtraMethods), verb)
 }
 
 // handleRouterAssignment handles router assignment for mounts
