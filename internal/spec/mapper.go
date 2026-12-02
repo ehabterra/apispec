@@ -1933,21 +1933,12 @@ func uniqueTypeInNamedPackage(pkgName, typeName string, meta *metadata.Metadata)
 }
 
 // uniqueTypeByBareName resolves an UNQUALIFIED name, which is the one case
-// where the bare name is all the evidence there is. Sorted so a second
-// declaration is found rather than raced past (golden rule #1).
+// where the bare name is all the evidence there is, so a second declaration
+// makes it unresolvable. Answered from metadata's whole-program index: the
+// per-package scan it replaces re-fingerprinted every package per lookup, and
+// the response resolvers ask this for every body argument (issue #721).
 func uniqueTypeByBareName(typeName string, meta *metadata.Metadata) *metadata.Type {
-	var found *metadata.Type
-	for _, pkg := range meta.SortedPackageNames() {
-		typ := meta.TypeInPackage(pkg, typeName)
-		if typ == nil {
-			continue
-		}
-		if found != nil {
-			return nil
-		}
-		found = typ
-	}
-	return found
+	return meta.UniqueTypeAnywhere(typeName)
 }
 
 // normalizeGenericInstanceName rewrites a generic instantiation rendered in

@@ -238,8 +238,12 @@ type Metadata struct {
 	// resolved once in sorted-file order so the answer matches a scan.
 	// pkgShape records the (files, types) the index was built at, since these
 	// lookups can run while metadata is still being assembled.
-	typeIndex      map[string]map[string]*Type
-	typeIndexFor   map[string]pkgShape
+	typeIndex    map[string]map[string]*Type
+	typeIndexFor map[string]pkgShape
+	// typeAnywhere is UniqueTypeAnywhere's whole-program index: a bare type
+	// name to its one declaration, or to nil when several packages declare it.
+	// Built once, without a guard — see UniqueTypeAnywhere for why that is safe.
+	typeAnywhere   map[string]*Type
 	typeIndexMutex sync.RWMutex
 
 	// funcIndex is TypeInPackage's counterpart for functions: a package's
@@ -617,6 +621,75 @@ func (m *Metadata) TypeInPackage(pkgName, typeName string) *Type {
 	m.typeIndex[pkgName] = idx
 	m.typeIndexFor[pkgName] = shape
 	return idx[typeName]
+}
+
+// UniqueTypeAnywhere returns the type declared under a bare name when exactly
+// one package declares it, and nil when none or several do.
+//
+// It is what resolving an UNQUALIFIED type name means — the bare name is all the
+// evidence there is, so two declarations leave nothing to choose between and a
+// wrong type is worse than none (golden rule #7) — answered from one index
+// instead of a TypeInPackage per package. That scan fingerprinted every file of
+// every package per lookup, and the response resolvers ask it for every body
+// argument they inspect (isInterfaceTypeName, up to three times per node): on a
+// large service it was the single largest share of response extraction, and it
+// grew with every response call the tree reaches (issue #721).
+//
+// Within a package the first file in sorted order wins, as in TypeInPackage, so
+// the answer is the one the per-package scan gave.
+//
+// Built once for the whole program, unguarded, on the same layer-boundary
+// argument as FunctionAnywhere: every caller is in the spec layer, which runs
+// after assembly has returned, so the declaration set is already final.
+// TestFunctionAnywhereIsSpecLayerOnly enforces that for this lookup too.
+func (m *Metadata) UniqueTypeAnywhere(name string) *Type {
+	m.typeIndexMutex.RLock()
+	idx := m.typeAnywhere
+	m.typeIndexMutex.RUnlock()
+	if idx != nil {
+		return idx[name]
+	}
+
+	// SortedPackageNames takes cacheMutex, not typeIndexMutex; resolve it
+	// before taking the write lock all the same, so the two never nest.
+	pkgNames := m.SortedPackageNames()
+
+	m.typeIndexMutex.Lock()
+	defer m.typeIndexMutex.Unlock()
+	if m.typeAnywhere != nil {
+		return m.typeAnywhere[name] // another goroutine won the race
+	}
+	idx = map[string]*Type{}
+	for _, pkgName := range pkgNames {
+		pkg := m.Packages[pkgName]
+		if pkg == nil {
+			continue
+		}
+		// What THIS package declares, first sorted file winning; only then is
+		// it compared with the packages before it, so a name a package happens
+		// to record in two files is still one declaration, not an ambiguity.
+		declared := map[string]*Type{}
+		for _, fileName := range m.SortedFileNames(pkgName) {
+			f := pkg.Files[fileName]
+			if f == nil {
+				continue
+			}
+			for typeName, typ := range f.Types {
+				if _, seen := declared[typeName]; !seen {
+					declared[typeName] = typ
+				}
+			}
+		}
+		for typeName, typ := range declared {
+			if _, seen := idx[typeName]; seen {
+				idx[typeName] = nil // a second package: ambiguous from here on
+				continue
+			}
+			idx[typeName] = typ
+		}
+	}
+	m.typeAnywhere = idx
+	return idx[name]
 }
 
 // FunctionInPackage returns the function a package declares under name, or nil.
