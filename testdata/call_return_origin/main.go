@@ -25,11 +25,9 @@
 //	                  under /pa and /pb, and the route belongs to neither
 //	                  prefix rather than to the first return statement's
 //
-// Change detector:
-//
-//	/n                Named returns a local assigned a composite literal: the
-//	                  origin is that local, which no call produced, so the
-//	                  route passed through V4 still has no producer
+//	/named/n          Named returns a local assigned a composite literal: no
+//	                  call produced that local, so the origin is the caller's
+//	                  variable, as for a returned literal (issue #712)
 package main
 
 import (

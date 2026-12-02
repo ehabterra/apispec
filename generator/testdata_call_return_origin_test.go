@@ -46,11 +46,10 @@ func TestTestdata_CallReturnOrigin(t *testing.T) {
 		"/namedcall/z",    // a local assigned from a call returned (control)
 		"/nameddirect/nd", // registered on the result directly (control)
 		"/pick",           // negative: one of two routers, neither prefix
-		// Change detector: Named returns a local holding a composite literal.
-		// The origin is that local, which no call produced, so the parameter
-		// binding still finds no producer and the route stays at the root.
-		// Flips to /named/n when a literal-assigned local gets a producer.
-		"/n",
+		// Named returns a local holding a composite literal. No call produced
+		// that local, so the origin is the caller's own variable, as for a
+		// returned literal (issue #712).
+		"/named/n",
 	}
 	for _, path := range want {
 		item, ok := out.Paths[path]

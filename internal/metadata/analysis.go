@@ -643,10 +643,11 @@ func traceVariableOriginHelper(
 				if assign.CalleeFunc != "" && assign.CalleePkg != "" {
 					var retVars []CallArgument
 					var returns [][]CallArgument
+					var calleeAssigns map[string][]Assignment
 					found := false
 					for _, calleeFile := range metadata.SortedFiles(assign.CalleePkg) {
 						if calleeFn, ok := calleeFile.Functions[assign.CalleeFunc]; ok {
-							retVars, returns, found = calleeFn.ReturnVars, calleeFn.Returns, true
+							retVars, returns, calleeAssigns, found = calleeFn.ReturnVars, calleeFn.Returns, calleeFn.AssignmentMap, true
 							break
 						}
 					}
@@ -669,11 +670,19 @@ func traceVariableOriginHelper(
 					// stops at the first file that declares one.
 					if !found {
 						if calleeMethod := metadata.methodInPackage(assign.CalleePkg, assign.CalleeFunc); calleeMethod != nil {
-							retVars, returns, found = calleeMethod.ReturnVars, calleeMethod.Returns, true
+							retVars, returns, calleeAssigns, found = calleeMethod.ReturnVars, calleeMethod.Returns, calleeMethod.AssignmentMap, true
 						}
 					}
 					if found && assign.ReturnIndex < len(retVars) {
 						retArg, isVar := returnedVariable(retVars[assign.ReturnIndex], returns, assign.ReturnIndex)
+						// A returned local that only ever holds a composite literal
+						// (`r := &Router{...}; return r`) is a value with no producing
+						// call, as much as `return &Router{...}` is: the callee's local
+						// is a name nothing produced, so the caller's own variable is
+						// the origin (issue #712).
+						if isVar && onlyLiteralAssignments(calleeAssigns[retArg.GetName()]) {
+							isVar = false
+						}
 						if !isVar {
 							// Not one variable — a call, a composite literal, or
 							// different values on different paths: the value has
@@ -792,6 +801,29 @@ func unwrapReturned(ret CallArgument) CallArgument {
 			return ret
 		}
 	}
+}
+
+// onlyLiteralAssignments reports whether every assignment to a variable stores a
+// composite literal, `&T{...}` included — a value no call produced. A variable
+// with no recorded assignment is not one: it may be a parameter or a named result.
+func onlyLiteralAssignments(assigns []Assignment) bool {
+	if len(assigns) == 0 {
+		return false
+	}
+	for i := range assigns {
+		a := &assigns[i]
+		if a.CalleeFunc != "" || a.Target != nil {
+			return false
+		}
+		v := a.Value
+		for v.GetKind() == KindUnary && v.X != nil {
+			v = *v.X
+		}
+		if v.GetKind() != KindCompositeLit {
+			return false
+		}
+	}
+	return true
 }
 
 func isNamedVar(a CallArgument) bool { return a.GetKind() == KindIdent && a.Name != -1 }
