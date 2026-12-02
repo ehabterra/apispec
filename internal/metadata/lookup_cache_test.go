@@ -507,6 +507,61 @@ func TestFunctionAnywhereIsDeterministic(t *testing.T) {
 	}
 }
 
+// TestUniqueTypeAnywhereMatchesPerPackageScan pins the index to the scan it
+// replaced (issue #721): for every name, the one package declaring it answers
+// with TypeInPackage's own declaration, and a second declaring package makes
+// the name unresolvable — whichever of the two sorts first, and however many
+// times it is asked.
+func TestUniqueTypeAnywhereMatchesPerPackageScan(t *testing.T) {
+	// The per-package scan the index replaces, kept verbatim as the oracle.
+	scan := func(m *Metadata, name string) *Type {
+		var found *Type
+		for _, pkg := range m.SortedPackageNames() {
+			typ := m.TypeInPackage(pkg, name)
+			if typ == nil {
+				continue
+			}
+			if found != nil {
+				return nil
+			}
+			found = typ
+		}
+		return found
+	}
+	newMeta := func() *Metadata {
+		return &Metadata{StringPool: NewStringPool(), Packages: map[string]*Package{
+			"app": {Files: map[string]*File{
+				// Twice in ONE package (deserialised metadata need not be
+				// well-formed): still one declaration, the first sorted file's.
+				"a.go": {Types: map[string]*Type{"Only": {Name: 1}, "Twice": {Name: 2}, "Shared": {Name: 3}}},
+				"b.go": {Types: map[string]*Type{"Twice": {Name: 4}}},
+				"c.go": nil,
+			}},
+			"zoo":   {Files: map[string]*File{"z.go": {Types: map[string]*Type{"Shared": {Name: 5}, "Last": {Name: 6}}}}},
+			"empty": nil,
+		}}
+	}
+	names := []string{"Only", "Twice", "Shared", "Last", "Absent", ""}
+	for range 16 {
+		m := newMeta()
+		for _, name := range names {
+			if got, want := m.UniqueTypeAnywhere(name), scan(m, name); got != want {
+				t.Fatalf("UniqueTypeAnywhere(%q) = %+v, want the scan's %+v", name, got, want)
+			}
+		}
+	}
+	m := newMeta()
+	if got := m.UniqueTypeAnywhere("Twice"); got == nil || got.Name != 2 {
+		t.Errorf("Twice = %+v, want a.go's declaration (Name 2)", got)
+	}
+	if m.UniqueTypeAnywhere("Shared") != nil {
+		t.Error("a name two packages declare must not resolve to either")
+	}
+	if m.UniqueTypeAnywhere("Last") == nil {
+		t.Error("a name only the last-sorted package declares must still resolve")
+	}
+}
+
 // TestFunctionAnywhereIsSpecLayerOnly enforces the invariant that lets
 // FunctionAnywhere memoize once instead of re-fingerprinting the program on
 // every lookup: it may only be called from the spec layer. Spec-layer code does
@@ -521,8 +576,11 @@ func TestFunctionAnywhereIsDeterministic(t *testing.T) {
 // live anywhere, and it is the CALLER'S PHASE that matters. Allowing only
 // internal/spec is the enforceable form of that.
 //
-// If this fails, either move the caller into the spec layer or give
-// FunctionAnywhere a shape guard (and pay for it — see its doc comment).
+// UniqueTypeAnywhere is built once on the same argument, so it is held to the
+// same rule.
+//
+// If this fails, either move the caller into the spec layer or give the lookup
+// a shape guard (and pay for it — see FunctionAnywhere's doc comment).
 func TestFunctionAnywhereIsSpecLayerOnly(t *testing.T) {
 	const allowedDir = "internal/spec"
 
@@ -571,10 +629,10 @@ func TestFunctionAnywhereIsSpecLayerOnly(t *testing.T) {
 			case *ast.SelectorExpr:
 				called = fn.Sel.Name
 			}
-			if called == "FunctionAnywhere" && !allowed {
-				t.Errorf("%s calls FunctionAnywhere from outside %s; its memo is only "+
+			if (called == "FunctionAnywhere" || called == "UniqueTypeAnywhere") && !allowed {
+				t.Errorf("%s calls %s from outside %s; its memo is only "+
 					"safe because every caller runs after metadata assembly has finished",
-					fset.Position(call.Pos()), allowedDir)
+					fset.Position(call.Pos()), called, allowedDir)
 			}
 			return true
 		})
