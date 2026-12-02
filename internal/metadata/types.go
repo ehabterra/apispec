@@ -1074,6 +1074,15 @@ type Method struct {
 	// every control-flow query inside a method body answered on missing facts:
 	// dominance yes, exclusivity and shared regions no (issue #617).
 	Blocks []Block `yaml:"blocks,omitempty"`
+
+	// RecvName is the receiver's identifier as the declaration names it (`r` in
+	// `func (r *Router) Get(...)`), "" for an unnamed or blank receiver. A call
+	// edge binds the callee's parameters by name (ParamArgMap) but not its
+	// receiver, so without this a value the body reaches through its receiver
+	// (`r.ChiRouter.Get(...)`) cannot be followed back to the expression the
+	// method was called on (issue #631). Not serialized, like the edge's
+	// Receiver: an in-memory fact for the spec layer.
+	RecvName string `yaml:"-"`
 }
 
 // Function represents a function

@@ -255,15 +255,26 @@ func hasStringLiteral(arg *metadata.CallArgument, depth int, verbPrefixOK bool) 
 // variable itself, or the variable a field selector chain, address-of or
 // dereference starts from — and "" for anything that computes a new value.
 func valueRootIdent(arg *metadata.CallArgument) string {
+	if root := valueRoot(arg); root != nil {
+		return root.GetName()
+	}
+	return ""
+}
+
+// valueRoot is valueRootIdent returning the identifier node itself, for a caller
+// that resolves it further (a parameter traced back to its caller's argument).
+// nil when the expression computes a new value — a call, a literal — since
+// that value is no part of any variable.
+func valueRoot(arg *metadata.CallArgument) *metadata.CallArgument {
 	for depth := 0; arg != nil && depth < wrapperExprDepth; depth++ {
 		switch arg.GetKind() {
 		case metadata.KindIdent:
-			return arg.GetName()
+			return arg
 		case metadata.KindSelector, metadata.KindUnary, metadata.KindStar, metadata.KindParen:
 			arg = arg.X
 		default:
-			return ""
+			return nil
 		}
 	}
-	return ""
+	return nil
 }
