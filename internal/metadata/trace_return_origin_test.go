@@ -148,7 +148,7 @@ func TestTraceVariableOriginReturnedValue(t *testing.T) {
 		name     string
 		variable string
 		want     answer
-		literal  bool // the origin type is the returned value itself
+		literal  bool // an origin value is reported
 	}{
 		{"composite literal address", "r", answer{"r", pkg, "Build"}, true},
 		{"composite literal value", "v", answer{"v", pkg, "Build"}, true},
@@ -168,7 +168,8 @@ func TestTraceVariableOriginReturnedValue(t *testing.T) {
 		{"returned local holding a literal then a call", "lc", answer{"k", pkg, "LitThenCall"}, false},
 		// A parameter given a default literal keeps the answer it had.
 		{"parameter with a default literal", "d", answer{"dp", pkg, "Build"}, false},
-		// A field read is not the same-named local beside it.
+		// A field read is not the same-named local beside it. The answer is main's
+		// (the trace follows the field name to that local, an older gap), kept.
 		{"field read beside a same-named local", "fr", answer{"router", pkg, "Get"}, false},
 	}
 	for _, tc := range cases {

@@ -817,7 +817,11 @@ func unwrapReturned(ret CallArgument) CallArgument {
 // variable with no recorded assignment is not one: it may be a named result,
 // and the trace should not decide anything from an absence of facts.
 // Only assignments are recorded for a function (a `var r = f()` declaration is
-// not), so "every" is every assignment the metadata holds.
+// not), so "every" is every assignment the metadata holds. The map is keyed by
+// name across the whole function, nested literals and inner blocks included, and
+// misses `for _, r := range` and type-switch bindings: a same-named literal in an
+// inner scope can make a variable look literal-only. The trace followed that
+// same literal before, with no producer either, so nothing is lost.
 func onlyLiteralAssignments(assigns []Assignment) bool {
 	if len(assigns) == 0 {
 		return false
@@ -841,7 +845,8 @@ func onlyLiteralAssignments(assigns []Assignment) bool {
 // returnsBareLocal reports whether every value a function returns at index idx
 // is a bare identifier or its address (`r`, `&r`), as written. returnedVariable
 // unwraps a field read (`s.router`) down to its last name, which says nothing
-// about a local of the same name.
+// about a local of the same name. With no return statement recorded it falls
+// back to the recorded return value alone, as returnedVariable does.
 func returnsBareLocal(ret CallArgument, returns [][]CallArgument, idx int) bool {
 	bare := func(a CallArgument) bool {
 		if a.GetKind() == KindUnary && a.GetValue() == "&" && a.X != nil {
