@@ -127,18 +127,25 @@ func x() int     { return 0 }
 func f(int) *R   { return &R{} }
 func g() *R      { return &R{} }
 func h() *R      { return &R{} }
+func y() int     { return 0 }
+func k(int) *R   { return &R{} }
+func m() *R      { return &R{} }
 func use(...*R)  {}
 
 func main() {
 	a, b, c := f(x()), g(), (h())
 	use(a, b, c)
+	// A nested assignment inside an earlier right-hand side must not take
+	// the place of the outer one: m() still produces e.
+	d, e := k(func() int { n := y(); return n }()), m()
+	use(d, e)
 }
 `)
 	linked := map[string]string{}
 	for key, rel := range meta.BuildAssignmentRelationships() {
 		linked[key.Name] = meta.StringPool.GetString(rel.Edge.Callee.Name)
 	}
-	for v, want := range map[string]string{"a": "f", "b": "g", "c": "h"} {
+	for v, want := range map[string]string{"a": "f", "b": "g", "c": "h", "d": "k", "e": "m"} {
 		if linked[v] != want {
 			t.Errorf("%s linked to %q, want %s(); have %v", v, linked[v], want, linked)
 		}
@@ -146,7 +153,7 @@ func main() {
 	for i := range meta.CallGraph {
 		e := &meta.CallGraph[i]
 		name := meta.StringPool.GetString(e.Callee.Name)
-		want := map[string]string{"f": "a", "g": "b", "h": "c"}[name]
+		want := map[string]string{"f": "a", "g": "b", "h": "c", "k": "d", "m": "e", "y": "n"}[name]
 		if got := e.CalleeRecvVarName; got != want {
 			t.Errorf("%s() recorded its result as %q, want %q", name, got, want)
 		}
