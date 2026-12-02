@@ -16,6 +16,7 @@ package spec
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
@@ -47,6 +48,9 @@ type fieldScope struct {
 	path []string
 	// recvNames memoizes the receiver name of each method the walk enters.
 	recvNames map[string]string
+	// key tells this scope's visits apart from another field's over the same
+	// subtree (see traverseForRoutesWithVisited); built once per scope.
+	key string
 }
 
 // fieldClass is what the walk does with a node inside a field scope.
@@ -94,10 +98,12 @@ func (e *Extractor) producerFieldScope(target TrackerNodeInterface, field []stri
 	if root == "" {
 		return nil
 	}
+	full := append(slices.Clip(path), field...)
 	return &fieldScope{
 		frame: producer.BaseID(),
 		root:  root,
-		path:  append(slices.Clip(path), field...),
+		path:  full,
+		key:   "|field:" + root + "." + strings.Join(full, "."),
 	}
 }
 

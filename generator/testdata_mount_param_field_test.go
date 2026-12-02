@@ -60,6 +60,21 @@ func TestTestdata_MountParamField(t *testing.T) {
 		// linked, so the route keeps its own path instead of a guessed prefix.
 		"/ipub":   true,
 		"/orphan": true, // never mounted: stays at the root
+		// Two fields at the same prefix, registered through one shared call:
+		// each field mount walks that call for itself.
+		"/api/apub": true,
+		"/api/aadm": true,
+		// A field of the caller's parameter handed to the mounting helper:
+		// the chain (Rs.Public / Rs.Admin) is carried through the hop.
+		"/cpub/cp": true,
+		"/cadm/ca": true,
+		// Change detector: a router bound from a multi-value call has no
+		// producer in the tree (also when mounted directly, no helper), so
+		// nothing is linked. They belong at /ver1/v1p, /ver2/v2p and
+		// /late/latep; this flips when that gap is fixed.
+		"/v1p":   true,
+		"/v2p":   true,
+		"/latep": true,
 		// Negative: the helper mounts a field of its OWN local, which no caller
 		// passed in, so no caller's argument may be linked to it — /l must not
 		// show up under /fv, /a1, ... It belongs at /loc/l, but a field of a
@@ -84,8 +99,20 @@ func TestTestdata_MountParamField(t *testing.T) {
 			continue
 		}
 		media, ok := resp.Content["application/json"]
-		if !ok || media.Schema == nil || !strings.HasSuffix(media.Schema.Ref, "_Item") {
+		if !ok || media.Schema == nil {
+			t.Errorf("%s: 200 response has no JSON body", path)
+			continue
+		}
+		// noDanglingRefs walks the component schemas only, so the operation's
+		// own reference is checked against the components here.
+		const prefix = "#/components/schemas/"
+		name, local := strings.CutPrefix(media.Schema.Ref, prefix)
+		if !local || !strings.HasSuffix(name, "_Item") {
 			t.Errorf("%s: 200 body is not a $ref to Item: %+v", path, media.Schema)
+			continue
+		}
+		if out.Components == nil || out.Components.Schemas[name] == nil {
+			t.Errorf("%s: 200 body references %q, which is not a component", path, name)
 		}
 	}
 

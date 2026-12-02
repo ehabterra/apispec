@@ -38,6 +38,18 @@
 //	            intermediate local (`pub.Get(...)`, then `Public: pub`), which
 //	            does not narrow to the field, so nothing is linked and the
 //	            route keeps its own path rather than a guessed prefix
+//	/api/apub   two fields mounted at the SAME prefix (on two servers), both
+//	/api/aadm   registered through one shared call (`rs.SetupAPI()`): each
+//	            field walks that call for itself
+//	/cpub/cp    the helper is handed a FIELD of its caller's parameter
+//	/cadm/ca    (`MountBothC(r, c.Rs)`): the field chain is carried through
+//	            the hop, so each mount still narrows to Rs.Public / Rs.Admin
+//	/v1p /v2p   negative (current behavior): a router bound from a multi-value
+//	/latep      call (`v1, v2 := BuildVersions()`, `_, late := BuildLate()`) has
+//	            no producer in the tree, even mounted directly with no helper,
+//	            so nothing is linked and the routes stay at the root. They
+//	            belong at /ver1/v1p, /ver2/v2p, /late/latep; this flips when
+//	            that gap is fixed
 package main
 
 import (
@@ -119,6 +131,61 @@ func BuildRoutersLocal() *Routers {
 	return &Routers{Public: pub, Admin: chi.NewRouter()}
 }
 
+// MountServers mounts each field at the SAME prefix, on two different servers
+// (a public and an internal listener).
+func MountServers(pub, adm chi.Router, rs *Routers) {
+	pub.Mount("/api", rs.Public)
+	adm.Mount("/api", rs.Admin)
+}
+
+// SetupAPI registers on both fields through one shared call.
+func (rs *Routers) SetupAPI() {
+	rs.Public.Get("/apub", getItem)
+	rs.Admin.Get("/aadm", getItem)
+}
+
+func BuildRoutersAPI() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	rs.SetupAPI()
+	return rs
+}
+
+// Config carries the routers one field further down.
+type Config struct{ Rs *Routers }
+
+// MountConfig hands a FIELD of its parameter to the helper that mounts.
+func MountConfig(r chi.Router, c *Config) { MountBothC(r, c.Rs) }
+
+func MountBothC(r chi.Router, rs *Routers) {
+	r.Mount("/cpub", rs.Public)
+	r.Mount("/cadm", rs.Admin)
+}
+
+func BuildConfig() *Config {
+	c := &Config{Rs: &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}}
+	c.Rs.Public.Get("/cp", getItem)
+	c.Rs.Admin.Get("/ca", getItem)
+	return c
+}
+
+// BuildVersions returns two values; each caller variable takes its own slot.
+func BuildVersions() (*Routers, *Routers) {
+	v1 := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	v1.Public.Get("/v1p", getItem)
+	v2 := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	v2.Public.Get("/v2p", getItem)
+	return v1, v2
+}
+
+// BuildLate returns the routers in its second slot.
+func BuildLate() (error, *Routers) {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	rs.Public.Get("/latep", getItem)
+	return nil, rs
+}
+
+func MountPublicAt(r chi.Router, p string, rs *Routers) { r.Mount(p, rs.Public) }
+
 type Item struct {
 	ID string `json:"id"`
 }
@@ -162,6 +229,20 @@ func main() {
 	MountBoth(r.ChiRouter, rsv)
 	MountBoth(r.ChiRouter, BuildRoutersSetup())
 	MountBoth(r.ChiRouter, BuildRoutersLocal())
+
+	pubSrv, admSrv := chi.NewRouter(), chi.NewRouter()
+	api := BuildRoutersAPI()
+	MountServers(pubSrv, admSrv, api)
+	go func() { _ = http.ListenAndServe(":8081", admSrv) }()
+	go func() { _ = http.ListenAndServe(":8082", pubSrv) }()
+
+	MountConfig(r.ChiRouter, BuildConfig())
+
+	v1, v2 := BuildVersions()
+	MountPublicAt(r.ChiRouter, "/ver1", v1)
+	MountPublicAt(r.ChiRouter, "/ver2", v2)
+	_, late := BuildLate()
+	MountPublicAt(r.ChiRouter, "/late", late)
 
 	_ = http.ListenAndServe(":8080", r.ChiRouter)
 }

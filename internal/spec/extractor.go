@@ -688,6 +688,12 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 
 	read, frame := e.forwardingFrames(node, parentFrame)
 	nodeKey := visitKey(node, read, mountPath)
+	if s := e.fieldScope; s != nil {
+		// Two fields of one value mounted at the same prefix walk the same
+		// producer subtree; a call shared by both (`rs.Setup()`) must be
+		// entered once per field, or the second field's routes are lost.
+		nodeKey += s.key
+	}
 	if visited[nodeKey] {
 		return
 	}
@@ -4841,6 +4847,8 @@ func (e *Extractor) mountedCallerArg(routerArg *metadata.CallArgument, node Trac
 		return nil, nil
 	}
 	arg, cur := root, node
+	var found *metadata.CallArgument
+	var foundField []string
 	for i := 0; i < paramHopLimit; i++ {
 		next, at := argViaParent(arg, cur)
 		if next == nil || at == nil {
@@ -4849,12 +4857,22 @@ func (e *Extractor) mountedCallerArg(routerArg *metadata.CallArgument, node Trac
 		if outer, ok := e.executeMountPattern(at); ok && outer.RouterArg != nil && outer.RouterArg.ID() == next.ID() {
 			return nil, nil
 		}
-		arg, cur = next, at
+		found, foundField, cur = next, field, at
+		// A caller that passes a field of its own variable (`inner(r, c.Rs)`)
+		// selects part of that variable's value: the fields it selects go in
+		// front of the chain, and the variable is what is followed further.
+		// Where the variable resolves no further, the argument as written is
+		// the link, with the chain below it.
+		if vr, p := selectorPath(next); vr != nil && len(p) > 0 {
+			arg, field = vr, append(slices.Clip(p), field...)
+		} else {
+			arg = next
+		}
 	}
-	if arg == root {
+	if found == nil {
 		return nil, nil
 	}
-	return arg, field
+	return found, foundField
 }
 
 // paramHopLimit caps how many wrapper calls a parameter is followed up through
