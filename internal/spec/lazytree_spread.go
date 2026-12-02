@@ -41,6 +41,20 @@ type spreadKey struct {
 //
 // Per path, like boundSpec, because the binding lives on the parent frame; nil
 // for anything but a call node whose parent is that frame.
+//
+// Also nil inside a route for elements the caller passed (outer): those are
+// the arguments of the call this node's parent stands for, which that node
+// already lists as its own argument children — and inside a route, the
+// registration is this node's parent or above it, so the route's subtree holds
+// every one of them. Replacing the spread there only walked each body again in the
+// same route: gitea's `Router.Post` forwards its chain as `r.Methods("POST",
+// pattern, h...)`, and the copy below Methods was 346K nodes, 12% of the tree,
+// with nothing in it the route did not already have (issue #722). Above every
+// route the registration can be this very call (`c.r.Get(c.pattern,
+// append(c.h, h...)...)`), whose subtree holds the handler only through the
+// elements — the case they exist for. An element the function writes itself
+// (`append(h, extra)`) is no argument of the parent and is always kept. The
+// slice then stays as written and boundSpec binds it as any other parameter.
 func (n *LazyNode) spreadSpecs() []childSpec {
 	if n.isArgument || n.parent == nil || spreadArgOf(n.edge) == nil {
 		return nil
@@ -49,32 +63,43 @@ func (n *LazyNode) spreadSpecs() []childSpec {
 	if inv == nil || inv.Callee.BaseID() != n.edge.Caller.BaseID() {
 		return nil
 	}
-	return n.tree.spreadSpecsFor(inv, n.edge)
+	elems := n.tree.spreadElementsFor(inv, n.edge)
+	if elems.outer && n.routeScope != 0 {
+		return nil
+	}
+	return elems.specs
 }
 
-// spreadSpecsFor builds, once per (invocation, call), the element children of
-// call's spread argument. Memoized so the expansion and the prune's index
+// spreadElements is one spread chain's element children in one frame, and
+// whether they are written in the frame's caller (spreadTail's outer).
+type spreadElements struct {
+	specs []childSpec
+	outer bool
+}
+
+// spreadElementsFor builds, once per (invocation, call), the element children
+// of call's spread argument. Memoized so the expansion and the prune's index
 // (spreadSpecVariants) hold the same pointers, and with them the same
 // identities — the agreement internBoundArg exists for.
-func (t *LazyTree) spreadSpecsFor(inv, call *metadata.CallGraphEdge) []childSpec {
+func (t *LazyTree) spreadElementsFor(inv, call *metadata.CallGraphEdge) spreadElements {
 	key := spreadKey{inv: inv, call: call}
-	if specs, ok := t.spreadElems[key]; ok {
-		return specs
+	if elems, ok := t.spreadElems[key]; ok {
+		return elems
 	}
 	slice := spreadArgOf(call)
-	elems, outer, _ := spreadTail(slice, inv, 0)
+	values, outer, _ := spreadTail(slice, inv, 0)
 	base := childSpec{arg: slice, argEdge: call}
-	var specs []childSpec
-	for _, elem := range elems {
+	elems := spreadElements{outer: outer}
+	for _, elem := range values {
 		if sub, ok := t.substituteWith(base, t.spreadElementValue(inv, call, elem, outer)); ok {
-			specs = append(specs, sub)
+			elems.specs = append(elems.specs, sub)
 		}
 	}
 	if t.spreadElems == nil {
-		t.spreadElems = map[spreadKey][]childSpec{}
+		t.spreadElems = map[spreadKey]spreadElements{}
 	}
-	t.spreadElems[key] = specs
-	return specs
+	t.spreadElems[key] = elems
+	return elems
 }
 
 // spreadElementValue resolves one element of a spread chain to the value whose
@@ -111,7 +136,10 @@ func (t *LazyTree) spreadElementValue(inv, call *metadata.CallGraphEdge, elem *m
 
 // spreadSpecVariants lists the element children a spread chain can take across
 // every invocation of the function it is written in, for the prune's reach
-// index — boundSpecVariants' enumeration, for the spread form.
+// index — boundSpecVariants' enumeration, for the spread form. Listed whether
+// or not a given path takes them (spreadSpecs declines outer elements inside a
+// route): an identity the expansion never asks about costs the index nothing,
+// while a missing one is what drops a child.
 func (t *LazyTree) spreadSpecVariants(spec childSpec) []childSpec {
 	enclosing := spec.argEdge.Caller.BaseID()
 	if enclosing == "" {
@@ -119,7 +147,7 @@ func (t *LazyTree) spreadSpecVariants(spec childSpec) []childSpec {
 	}
 	var out []childSpec
 	for _, in := range t.meta.Callees[enclosing] {
-		out = append(out, t.spreadSpecsFor(in, spec.argEdge)...)
+		out = append(out, t.spreadElementsFor(in, spec.argEdge).specs...)
 	}
 	return out
 }

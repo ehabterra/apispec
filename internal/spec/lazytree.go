@@ -330,8 +330,8 @@ type LazyTree struct {
 	boundArgs map[boundArgKey]*metadata.CallArgument
 
 	// spreadElems memoizes the children a spread chain is replaced by, per
-	// (invocation, call) — see spreadSpecsFor.
-	spreadElems map[spreadKey][]childSpec
+	// (invocation, call), and where they are written — see spreadElementsFor.
+	spreadElems map[spreadKey]spreadElements
 
 	// plans memoizes each node content-identity's expansion plan — the
 	// "(edgeID, relevant bindings)" memoization from the redesign doc §7:
@@ -1739,7 +1739,7 @@ func (t *LazyTree) substituteBound(spec childSpec, inv *metadata.CallGraphEdge, 
 
 // substituteWith is substituteBound's rule for a value already in hand: spec
 // carries boundArg instead, when that gains a body to expand. The spread
-// elements of a forwarded chain (spreadSpecsFor) take it too, so they are held
+// elements of a forwarded chain (spreadElementsFor) take it too, so they are held
 // to the same function-valued, has-calls test as a single bound parameter.
 func (t *LazyTree) substituteWith(spec childSpec, boundArg *metadata.CallArgument) (childSpec, bool) {
 	if boundArg == nil || spec.arg == nil {
