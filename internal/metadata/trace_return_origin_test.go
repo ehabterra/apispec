@@ -89,6 +89,20 @@ func (h *Holder) Get() *Router {
 	return h.router
 }
 
+// OrNew reassigns its receiver a literal when it is nil.
+func (r *Router) OrNew() *Router {
+	if r == nil {
+		r = &Router{prefix: ""}
+	}
+	return r
+}
+
+// NamedRes holds its literal in a named result and returns it bare.
+func NamedRes() (res *Router) {
+	res = &Router{prefix: ""}
+	return
+}
+
 func Pick(a, b *Router, alt bool) *Router {
 	if alt {
 		return a
@@ -122,6 +136,11 @@ func Build() {
 	h := &Holder{}
 	fr := h.Get()
 	use(fr)
+	rv := New()
+	ro := rv.OrNew()
+	use(ro)
+	nr := NamedRes()
+	use(nr)
 	a := New()
 	b := New()
 	p := Pick(a, b, true)
@@ -168,6 +187,14 @@ func TestTraceVariableOriginReturnedValue(t *testing.T) {
 		{"returned local holding a literal then a call", "lc", answer{"k", pkg, "LitThenCall"}, false},
 		// A parameter given a default literal keeps the answer it had.
 		{"parameter with a default literal", "d", answer{"dp", pkg, "Build"}, false},
+		// A method receiver is not in the signature, so one reassigned a literal
+		// takes the shortcut; main followed it to the callee's `r`, which no
+		// call produced either (this is the one shape the guards do not hold).
+		{"receiver reassigned a literal", "ro", answer{"ro", pkg, "Build"}, true},
+		// A named result that only holds a literal and is returned bare keeps
+		// main's answer: the bare return is skipped, so the decision falls to
+		// the recorded return value.
+		{"named result holding a literal", "nr", answer{"nr", pkg, "Build"}, true},
 		// A field read is not the same-named local beside it. The answer is main's
 		// (the trace follows the field name to that local, an older gap), kept.
 		{"field read beside a same-named local", "fr", answer{"router", pkg, "Get"}, false},

@@ -816,12 +816,16 @@ func unwrapReturned(ret CallArgument) CallArgument {
 // stores a composite literal, `&T{...}` included — a value no call produced. A
 // variable with no recorded assignment is not one: it may be a named result,
 // and the trace should not decide anything from an absence of facts.
-// Only assignments are recorded for a function (a `var r = f()` declaration is
-// not), so "every" is every assignment the metadata holds. The map is keyed by
-// name across the whole function, nested literals and inner blocks included, and
-// misses `for _, r := range` and type-switch bindings: a same-named literal in an
-// inner scope can make a variable look literal-only. The trace followed that
-// same literal before, with no producer either, so nothing is lost.
+//
+// What is recorded differs by kind. A function's map holds its assignments and
+// its `var r = f()` declarations; a method's map holds only assignments, so a
+// `var` form in a method is invisible here. Type-switch bindings
+// (`switch r := x.(type)`) are assignments and are recorded; `for _, r := range`
+// bindings are not. The map is keyed by name across the whole body, nested
+// literals and inner blocks included. So a same-named literal in an inner scope,
+// next to a binding that is not recorded, can make a variable look literal-only.
+// The answer can then change from the callee's local to the caller's variable;
+// main's answer was already unresolved there, since neither has a producer.
 func onlyLiteralAssignments(assigns []Assignment) bool {
 	if len(assigns) == 0 {
 		return false
