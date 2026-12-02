@@ -824,8 +824,17 @@ func unwrapReturned(ret CallArgument) CallArgument {
 // bindings are not. The map is keyed by name across the whole body, nested
 // literals and inner blocks included. So a same-named literal in an inner scope,
 // next to a binding that is not recorded, can make a variable look literal-only.
-// The answer can then change from the callee's local to the caller's variable;
-// main's answer was already unresolved there, since neither has a producer.
+// The traced origin can then change from the callee's local to the caller's
+// variable; before #712 it was already unresolved there, since neither has a
+// producer.
+//
+// The same holds when the returned name is really a package variable and an inner
+// block declares a same-named literal local: the map has no scope, so the shortcut
+// applies. The traced origin then changes from the package variable to the caller's
+// variable. Before #712 the trace stopped at the package variable, whose producer
+// is linked only to reads of the variable itself (ReceiverVar, ArgVars), never to a
+// caller's variable traced through a getter, so no producer was lost. No test pins
+// this case.
 func onlyLiteralAssignments(assigns []Assignment) bool {
 	if len(assigns) == 0 {
 		return false
