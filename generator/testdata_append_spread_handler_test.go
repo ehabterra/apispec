@@ -57,7 +57,7 @@ func TestTestdata_AppendSpreadHandler(t *testing.T) {
 		// another handler; the element is already the caller's value, so
 		// rebinding it would document direct's User body.
 		"/shadow": {"viaShadow", "Star"},
-		"/hook":   {"FuncLit:main.go:90:", "Hook"},
+		"/hook":   {"FuncLit:main.go:103:", "Hook"},
 	}
 	for path, w := range resolved {
 		item, ok := out.Paths[path]
@@ -78,6 +78,24 @@ func TestTestdata_AppendSpreadHandler(t *testing.T) {
 		}
 		if !strings.HasSuffix(schemaRefAt(op, "200"), "_"+w.response) {
 			t.Errorf("GET %s: 200 body is %q, want %s", path, schemaRefAt(op, "200"), w.response)
+		}
+	}
+
+	// The registrar that forwards its own chain (`r.Methods("POST", pattern,
+	// h...)`) is the route: its handler is its own last argument, and the
+	// forwarding call below it is not where the body comes from (issue #722).
+	// Regression coverage only: the route resolves the same with the second
+	// walk; the flip test is TestLazyTreeSpreadInsideRouteScopeIsNotReexpanded.
+	if item, ok := out.Paths["/post"]; !ok {
+		t.Errorf("path /post missing; have %v", mapPathKeys(out.Paths))
+	} else if op := opFor(item, "POST"); op == nil {
+		t.Errorf("POST /post: operation missing")
+	} else {
+		if !strings.Contains(op.OperationID, ".viaPost") {
+			t.Errorf("POST /post: operationId %q does not name viaPost", op.OperationID)
+		}
+		if !strings.HasSuffix(schemaRefAt(op, "200"), "_Note") {
+			t.Errorf("POST /post: 200 body is %q, want Note", schemaRefAt(op, "200"))
 		}
 	}
 

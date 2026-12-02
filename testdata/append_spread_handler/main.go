@@ -14,6 +14,14 @@ func (r *Router) Get(pattern string, h ...any) {
 	r.chiRouter.Get(pattern, h[len(h)-1].(func(http.ResponseWriter, *http.Request)))
 }
 
+// gitea's other shape: the registrar forwards its own chain one call deeper,
+// inside the route its call opens.
+func (r *Router) Post(pattern string, h ...any) { r.Methods("POST", pattern, h...) }
+
+func (r *Router) Methods(method, pattern string, h ...any) {
+	r.chiRouter.Method(method, pattern, http.HandlerFunc(h[len(h)-1].(func(http.ResponseWriter, *http.Request))))
+}
+
 func (r *Router) Combo(pattern string, h ...any) *Combo { return &Combo{r: r, pattern: pattern, h: h} }
 
 type Combo struct {
@@ -66,6 +74,9 @@ type Star struct {
 type Hook struct {
 	URL string `json:"url"`
 }
+type Note struct {
+	Text string `json:"text"`
+}
 
 func direct(w http.ResponseWriter, _ *http.Request)      { json.NewEncoder(w).Encode(User{}) }
 func viaCombo(w http.ResponseWriter, _ *http.Request)    { json.NewEncoder(w).Encode(Repo{}) }
@@ -75,11 +86,13 @@ func viaNoSpread(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).En
 func viaChain(w http.ResponseWriter, _ *http.Request)    { json.NewEncoder(w).Encode(Key{}) }
 func viaTwo(w http.ResponseWriter, _ *http.Request)      { json.NewEncoder(w).Encode(Email{}) }
 func viaShadow(w http.ResponseWriter, _ *http.Request)   { json.NewEncoder(w).Encode(Star{}) }
+func viaPost(w http.ResponseWriter, _ *http.Request)     { json.NewEncoder(w).Encode(Note{}) }
 func mw(w http.ResponseWriter, _ *http.Request)          {}
 
 func main() {
 	r := &Router{chiRouter: chi.NewRouter()}
 	r.Get("/direct", mw, direct)
+	r.Post("/post", mw, viaPost)
 	r.Combo("/combo", mw).Get(viaCombo)
 	r.Combo("/nomw").GetNoMW(viaNoMW)
 	// Several elements: the handler is the LAST one, never the middleware the
