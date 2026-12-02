@@ -68,6 +68,12 @@ func TestTestdata_MountParamField(t *testing.T) {
 		// the chain (Rs.Public / Rs.Admin) is carried through the hop.
 		"/cpub/cp": true,
 		"/cadm/ca": true,
+		// Project wrappers called on the whole value: one registering on both
+		// fields is served under each mount; one registering on a single field
+		// belongs to that field's mount only (/public/wadm must not appear).
+		"/public/wb":  true,
+		"/admin/wb":   true,
+		"/admin/wadm": true,
 		// Change detector: a router bound from a multi-value call has no
 		// producer in the tree (also when mounted directly, no helper), so
 		// nothing is linked. They belong at /ver1/v1p, /ver2/v2p and
@@ -83,17 +89,23 @@ func TestTestdata_MountParamField(t *testing.T) {
 		// its current root path: this flips when that gap is fixed.
 		"/l": true,
 	}
+	// The single-field wrapper registers a POST; every other route is a GET.
+	posts := map[string]bool{"/admin/wadm": true}
 	for path := range want {
 		item, ok := out.Paths[path]
 		if !ok {
 			t.Errorf("path %q missing; have %v", path, mapPathKeys(out.Paths))
 			continue
 		}
-		if item.Get == nil {
-			t.Errorf("%s: no GET operation", path)
+		op, verb := item.Get, "GET"
+		if posts[path] {
+			op, verb = item.Post, "POST"
+		}
+		if op == nil {
+			t.Errorf("%s: no %s operation", path, verb)
 			continue
 		}
-		resp, ok := item.Get.Responses["200"]
+		resp, ok := op.Responses["200"]
 		if !ok {
 			t.Errorf("%s: no 200 response", path)
 			continue

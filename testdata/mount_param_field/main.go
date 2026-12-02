@@ -44,6 +44,10 @@
 //	/cpub/cp    the helper is handed a FIELD of its caller's parameter
 //	/cadm/ca    (`MountBothC(r, c.Rs)`): the field chain is carried through
 //	            the hop, so each mount still narrows to Rs.Public / Rs.Admin
+//	/public/wb  a project wrapper on the whole value registers on BOTH fields
+//	/admin/wb   (`rs.Get(p, h)`): the route is served under each mount
+//	/admin/wadm POST: a wrapper registering on one field only (`rs.Post`): it
+//	            belongs to that field's mount, never the sibling's (/public/wadm)
 //	/v1p /v2p   negative (current behavior): a router bound from a multi-value
 //	/latep      call (`v1, v2 := BuildVersions()`, `_, late := BuildLate()`) has
 //	            no producer in the tree, even mounted directly with no helper,
@@ -129,6 +133,22 @@ func BuildRoutersLocal() *Routers {
 	pub := chi.NewRouter()
 	pub.Get("/ipub", getItem)
 	return &Routers{Public: pub, Admin: chi.NewRouter()}
+}
+
+// Get registers one route on both fields.
+func (rs *Routers) Get(p string, h http.HandlerFunc) {
+	rs.Public.Get(p, h)
+	rs.Admin.Get(p, h)
+}
+
+// Post registers on the admin field only.
+func (rs *Routers) Post(p string, h http.HandlerFunc) { rs.Admin.Post(p, h) }
+
+func BuildRoutersWrap() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	rs.Get("/wb", getItem)
+	rs.Post("/wadm", getItem)
+	return rs
 }
 
 // MountServers mounts each field at the SAME prefix, on two different servers
@@ -229,6 +249,7 @@ func main() {
 	MountBoth(r.ChiRouter, rsv)
 	MountBoth(r.ChiRouter, BuildRoutersSetup())
 	MountBoth(r.ChiRouter, BuildRoutersLocal())
+	MountBoth(r.ChiRouter, BuildRoutersWrap())
 
 	pubSrv, admSrv := chi.NewRouter(), chi.NewRouter()
 	api := BuildRoutersAPI()

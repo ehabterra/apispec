@@ -154,8 +154,8 @@ func (e *Extractor) returnedValue(fn *metadata.Call) (string, []string) {
 // another one. A call on the WHOLE value (`m.Get(...)` on a project router
 // whose method registers on `m.ChiRouter`) is open, so the walk reaches the
 // registration inside it — unless it is itself a registration or mount, which
-// the walk does not look inside: that one is on only when the method's own
-// body registers on the field of its receiver. A registration or mount whose
+// the walk does not look inside: that one is on when the method's own body
+// registers on the field of its receiver, among whatever else it registers on. A registration or mount whose
 // router cannot be followed back at all is off.
 func (s *fieldScope) classify(e *Extractor, node TrackerNodeInterface) fieldClass {
 	edge := node.GetEdge()
@@ -269,28 +269,25 @@ func (s *fieldScope) relate(e *Extractor, node TrackerNodeInterface, edge *metad
 }
 
 // bodyRegistersOn reports whether the method edge enters registers on the
-// field chain rest of its own receiver, and on no other part of it — read off
-// the method's call-graph edges, since a registration matched at its call site
-// is not walked into. `func (r *Router) Get(p string, h http.HandlerFunc) {
-// r.ChiRouter.Get(p, h) }` registers on `ChiRouter`.
+// field chain rest of its own receiver — read off the method's call-graph
+// edges, since a registration matched at its call site is not walked into.
+// `func (r *Router) Get(p string, h http.HandlerFunc) { r.ChiRouter.Get(p, h) }`
+// registers on `ChiRouter`. A method that also registers on a sibling field
+// (`rs.Public.Get(p, h); rs.Admin.Get(p, h)`) serves the route on both, so it
+// is on for each field's mount; only one that never touches the field is off.
 func (s *fieldScope) bodyRegistersOn(e *Extractor, edge *metadata.CallGraphEdge, rest []string) bool {
 	recv := s.recvName(e, edge)
 	meta := e.tree.GetMetadata()
 	if recv == "" || meta == nil {
 		return false
 	}
-	found := false
 	for _, inner := range meta.Callers[edge.Callee.BaseID()] {
 		root, path := selectorPath(receiverExpr(inner))
-		if root == nil || root.GetName() != recv || !e.isRouterCall(newEdgeNode(inner)) {
-			continue
+		if root != nil && root.GetName() == recv && hasPathPrefix(path, rest) && e.isRouterCall(newEdgeNode(inner)) {
+			return true
 		}
-		if !hasPathPrefix(path, rest) {
-			return false
-		}
-		found = true
 	}
-	return found
+	return false
 }
 
 // recvName returns the receiver name of the method edge calls, "" for a
