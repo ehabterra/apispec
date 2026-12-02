@@ -684,7 +684,9 @@ func traceVariableOriginHelper(
 						// literal (`if r == nil { r = &Router{} }`) is not: it is
 						// bound to the caller's argument, which the trace into the
 						// callee follows. Nor is a field read, whose name only
-						// happens to match a local.
+						// happens to match a local. A method receiver is not in the
+						// signature, so a receiver reassigned a literal takes the
+						// shortcut: nothing bound it before either.
 						if isVar && returnsBareLocal(retVars[assign.ReturnIndex], returns, assign.ReturnIndex) &&
 							!isParamNamed(calleeParams, retArg.GetName()) &&
 							onlyLiteralAssignments(calleeAssigns[retArg.GetName()]) {
@@ -812,7 +814,8 @@ func unwrapReturned(ret CallArgument) CallArgument {
 
 // onlyLiteralAssignments reports whether every recorded assignment to a variable
 // stores a composite literal, `&T{...}` included — a value no call produced. A
-// variable with no recorded assignment is not one: it may be a named result.
+// variable with no recorded assignment is not one: it may be a named result,
+// and the trace should not decide anything from an absence of facts.
 // Only assignments are recorded for a function (a `var r = f()` declaration is
 // not), so "every" is every assignment the metadata holds.
 func onlyLiteralAssignments(assigns []Assignment) bool {

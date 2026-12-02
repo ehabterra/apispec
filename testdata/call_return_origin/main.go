@@ -25,8 +25,8 @@
 //	                  under /pa and /pb, and the route belongs to neither
 //	                  prefix rather than to the first return statement's
 //
-//	/mixed/mx         Mixed assigns a literal and then a call, so a call produced the
-//	                  result: the trace still follows the callee (control)
+//	/mixed/mx         Mixed assigns a literal and then a call, so a call
+//	                  produced the result: still followed (control)
 //	/named/n          Named returns a local assigned a composite literal: no
 //	                  call produced that local, so the origin is the caller's
 //	                  variable, as for a returned literal (issue #712)
