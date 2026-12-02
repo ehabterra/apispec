@@ -644,10 +644,11 @@ func traceVariableOriginHelper(
 					var retVars []CallArgument
 					var returns [][]CallArgument
 					var calleeAssigns map[string][]Assignment
+					var calleeParams []*CallArgument
 					found := false
 					for _, calleeFile := range metadata.SortedFiles(assign.CalleePkg) {
 						if calleeFn, ok := calleeFile.Functions[assign.CalleeFunc]; ok {
-							retVars, returns, calleeAssigns, found = calleeFn.ReturnVars, calleeFn.Returns, calleeFn.AssignmentMap, true
+							retVars, returns, calleeAssigns, calleeParams, found = calleeFn.ReturnVars, calleeFn.Returns, calleeFn.AssignmentMap, calleeFn.Signature.Args, true
 							break
 						}
 					}
@@ -670,7 +671,7 @@ func traceVariableOriginHelper(
 					// stops at the first file that declares one.
 					if !found {
 						if calleeMethod := metadata.methodInPackage(assign.CalleePkg, assign.CalleeFunc); calleeMethod != nil {
-							retVars, returns, calleeAssigns, found = calleeMethod.ReturnVars, calleeMethod.Returns, calleeMethod.AssignmentMap, true
+							retVars, returns, calleeAssigns, calleeParams, found = calleeMethod.ReturnVars, calleeMethod.Returns, calleeMethod.AssignmentMap, calleeMethod.Signature.Args, true
 						}
 					}
 					if found && assign.ReturnIndex < len(retVars) {
@@ -679,8 +680,14 @@ func traceVariableOriginHelper(
 						// (`r := &Router{...}; return r`) is a value with no producing
 						// call, as much as `return &Router{...}` is: the callee's local
 						// is a name nothing produced, so the caller's own variable is
-						// the origin (issue #712).
-						if isVar && onlyLiteralAssignments(calleeAssigns[retArg.GetName()]) {
+						// the origin (issue #712). A parameter given a default
+						// literal (`if r == nil { r = &Router{} }`) is not: it is
+						// bound to the caller's argument, which the trace into the
+						// callee follows. Nor is a field read, whose name only
+						// happens to match a local.
+						if isVar && returnsBareLocal(retVars[assign.ReturnIndex], returns, assign.ReturnIndex) &&
+							!isParamNamed(calleeParams, retArg.GetName()) &&
+							onlyLiteralAssignments(calleeAssigns[retArg.GetName()]) {
 							isVar = false
 						}
 						if !isVar {
@@ -803,9 +810,11 @@ func unwrapReturned(ret CallArgument) CallArgument {
 	}
 }
 
-// onlyLiteralAssignments reports whether every assignment to a variable stores a
-// composite literal, `&T{...}` included — a value no call produced. A variable
-// with no recorded assignment is not one: it may be a parameter or a named result.
+// onlyLiteralAssignments reports whether every recorded assignment to a variable
+// stores a composite literal, `&T{...}` included — a value no call produced. A
+// variable with no recorded assignment is not one: it may be a named result.
+// Only assignments are recorded for a function (a `var r = f()` declaration is
+// not), so "every" is every assignment the metadata holds.
 func onlyLiteralAssignments(assigns []Assignment) bool {
 	if len(assigns) == 0 {
 		return false
@@ -816,7 +825,7 @@ func onlyLiteralAssignments(assigns []Assignment) bool {
 			return false
 		}
 		v := a.Value
-		for v.GetKind() == KindUnary && v.X != nil {
+		if v.GetKind() == KindUnary && v.GetValue() == "&" && v.X != nil {
 			v = *v.X
 		}
 		if v.GetKind() != KindCompositeLit {
@@ -824,6 +833,40 @@ func onlyLiteralAssignments(assigns []Assignment) bool {
 		}
 	}
 	return true
+}
+
+// returnsBareLocal reports whether every value a function returns at index idx
+// is a bare identifier or its address (`r`, `&r`), as written. returnedVariable
+// unwraps a field read (`s.router`) down to its last name, which says nothing
+// about a local of the same name.
+func returnsBareLocal(ret CallArgument, returns [][]CallArgument, idx int) bool {
+	bare := func(a CallArgument) bool {
+		if a.GetKind() == KindUnary && a.GetValue() == "&" && a.X != nil {
+			a = *a.X
+		}
+		return a.GetKind() == KindIdent
+	}
+	seen := false
+	for i := range returns {
+		if idx >= len(returns[i]) || isNilIdent(returns[i][idx]) {
+			continue
+		}
+		if !bare(returns[i][idx]) {
+			return false
+		}
+		seen = true
+	}
+	return seen || bare(ret)
+}
+
+// isParamNamed reports whether a declared parameter has the given name.
+func isParamNamed(params []*CallArgument, name string) bool {
+	for _, p := range params {
+		if p != nil && p.GetName() == name {
+			return true
+		}
+	}
+	return false
 }
 
 func isNamedVar(a CallArgument) bool { return a.GetKind() == KindIdent && a.Name != -1 }

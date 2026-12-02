@@ -46,6 +46,7 @@ func TestTestdata_CallReturnOrigin(t *testing.T) {
 		"/namedcall/z",    // a local assigned from a call returned (control)
 		"/nameddirect/nd", // registered on the result directly (control)
 		"/pick",           // negative: one of two routers, neither prefix
+		"/mixed/mx",       // a literal, then a call, assigned to the returned local (control)
 		// Named returns a local holding a composite literal. No call produced
 		// that local, so the origin is the caller's own variable, as for a
 		// returned literal (issue #712).

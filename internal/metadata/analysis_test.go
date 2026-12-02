@@ -511,3 +511,94 @@ func TestReturnedVariable(t *testing.T) {
 		})
 	}
 }
+
+// TestReturnedLocalFromLiteral pins the three questions behind treating a
+// returned local like a returned literal (issue #712): is it returned as a bare
+// local, is it a parameter, and does it only ever hold a composite literal.
+func TestReturnedLocalFromLiteral(t *testing.T) {
+	meta := &Metadata{StringPool: NewStringPool()}
+	arg := func(kind string) *CallArgument {
+		a := NewCallArgument(meta)
+		a.SetKind(kind)
+		return a
+	}
+	ident := func(name string) CallArgument {
+		a := arg(KindIdent)
+		a.SetName(name)
+		return *a
+	}
+	unary := func(op string, x CallArgument) CallArgument {
+		a := arg(KindUnary)
+		a.SetValue(op)
+		a.X = &x
+		return *a
+	}
+	sel := func(x, name string) CallArgument {
+		a := arg(KindSelector)
+		xv, sv := ident(x), ident(name)
+		a.X, a.Sel = &xv, &sv
+		return *a
+	}
+	composite := func() CallArgument {
+		a := arg(KindCompositeLit)
+		tv := ident("Router")
+		a.X = &tv
+		return *a
+	}
+	stmt := func(vals ...CallArgument) []CallArgument { return vals }
+	assign := func(v CallArgument) Assignment { return Assignment{Value: v} }
+
+	t.Run("bare local", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			ret     CallArgument
+			returns [][]CallArgument
+			want    bool
+		}{
+			{"identifier", ident("r"), [][]CallArgument{stmt(ident("r"))}, true},
+			{"address of identifier", unary("&", ident("r")), [][]CallArgument{stmt(unary("&", ident("r")))}, true},
+			{"nil skipped", ident("r"), [][]CallArgument{stmt(ident("nil")), stmt(ident("r"))}, true},
+			{"field read", sel("s", "router"), [][]CallArgument{stmt(sel("s", "router"))}, false},
+			{"identifier on one branch, field on another", ident("r"), [][]CallArgument{stmt(ident("r")), stmt(sel("s", "r"))}, false},
+			{"no return statements recorded", ident("r"), nil, true},
+		} {
+			if got := returnsBareLocal(tc.ret, tc.returns, 0); got != tc.want {
+				t.Errorf("%s: returnsBareLocal = %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("parameter", func(t *testing.T) {
+		a, b := ident("a"), ident("b")
+		params := []*CallArgument{&a, nil, &b}
+		if !isParamNamed(params, "b") {
+			t.Error("b is a parameter")
+		}
+		if isParamNamed(params, "r") || isParamNamed(nil, "r") {
+			t.Error("r is not a parameter")
+		}
+	})
+
+	t.Run("only literals", func(t *testing.T) {
+		call := Assignment{CalleeFunc: "New", CalleePkg: "p", Value: ident("x")}
+		for _, tc := range []struct {
+			name    string
+			assigns []Assignment
+			want    bool
+		}{
+			{"none recorded", nil, false},
+			{"literal", []Assignment{assign(composite())}, true},
+			{"address of literal", []Assignment{assign(unary("&", composite()))}, true},
+			{"literal twice", []Assignment{assign(composite()), assign(unary("&", composite()))}, true},
+			{"literal then call", []Assignment{assign(composite()), call}, false},
+			{"call then literal", []Assignment{call, assign(composite())}, false},
+			{"identifier", []Assignment{assign(ident("other"))}, false},
+			{"dereference of literal", []Assignment{assign(unary("*", composite()))}, false},
+			{"package variable", []Assignment{{Value: composite(), Target: &PackageVar{}}}, false},
+		} {
+			if got := onlyLiteralAssignments(tc.assigns); got != tc.want {
+				t.Errorf("%s: onlyLiteralAssignments = %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	})
+}
