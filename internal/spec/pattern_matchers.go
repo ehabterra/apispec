@@ -1400,6 +1400,15 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 		return false
 	}
 
+	// A stripped mount is one only through its wrapper, and judges the router
+	// inside it (issue #696).
+	if len(m.pattern.StripWrappers) > 0 {
+		if w, _, _ := m.strippedRouter(edge); w == nil {
+			return false
+		}
+		return m.pattern.IsMount
+	}
+
 	// Router-type gate: where the same call registers both routes and mounts,
 	// only the argument's type tells them apart (issue #138).
 	if m.pattern.RouterArgTypeRegex != "" && !m.routerArgIsRouter(edge) {
@@ -1407,6 +1416,54 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	}
 
 	return m.pattern.IsMount
+}
+
+// strippedRouter resolves the pattern's router argument to one of its
+// StripWrappers, returning that wrapper, its call and the router it wraps. The
+// wrapper is written inline (`.Handler(http.StripPrefix("/api", sub))`) or
+// assigned to a local first (`sh := http.StripPrefix("/api", sub)`), the
+// variable form golden rule 11 asks for; the local resolves to the assignment
+// in effect at the call. The wrapped argument must be a router per
+// RouterArgTypeRegex when one is set: a stripped FileServer is a route, not a
+// mount.
+func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (wrapper *StripWrapper, call, router *metadata.CallArgument) {
+	idx := m.pattern.RouterArgIndex
+	if idx < 0 || len(edge.Args) <= idx || edge.Args[idx] == nil {
+		return nil, nil, nil
+	}
+	call = edge.Args[idx]
+	if call.GetKind() == metadata.KindIdent {
+		// The latest assignment, not the one dominating the call (#610's
+		// distinction): a local reassigned to another wrapper on a branch
+		// resolves to whichever comes last.
+		call = latestAssignment(m.contextProvider, edge, call.GetName())
+	}
+	if call == nil || call.GetKind() != metadata.KindCall {
+		return nil, nil, nil
+	}
+	name, pkg := calleeNameOf(call.Fun), calleePkgOf(call.Fun)
+	for i := range m.pattern.StripWrappers {
+		w := &m.pattern.StripWrappers[i]
+		if !m.matchPattern(w.CallRegex, name) || !m.matchPattern(w.CalleePkgRegex, pkg) {
+			continue
+		}
+		if w.PathArgIndex < 0 || w.HandlerArgIndex < 0 ||
+			len(call.Args) <= w.PathArgIndex || len(call.Args) <= w.HandlerArgIndex {
+			continue
+		}
+		inner := call.Args[w.HandlerArgIndex]
+		if inner == nil {
+			continue
+		}
+		if m.pattern.RouterArgTypeRegex != "" {
+			re, err := cachedRegex(m.pattern.RouterArgTypeRegex)
+			if err != nil || !re.MatchString(inner.GetType()) {
+				continue
+			}
+		}
+		return w, call, inner
+	}
+	return nil, nil, nil
 }
 
 // routerArgIsRouter reports whether the pattern's router argument really holds a
@@ -1470,6 +1527,20 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 	}
 
 	edge := node.GetEdge()
+	// A stripped mount takes its path from the wrapper, and its router is the
+	// one the wrapper wraps: that is the value the caller's binding names when
+	// the mount sits in a helper (`http.StripPrefix("/h", sub)`, sub a
+	// parameter).
+	if len(m.pattern.StripWrappers) > 0 {
+		w, call, router := m.strippedRouter(edge)
+		if w == nil {
+			return mountInfo
+		}
+		mountInfo.Path, mountInfo.DynamicParams = m.resolvePathArg(call.Args[w.PathArgIndex], node)
+		mountInfo.RouterArg = router
+		mountInfo.Assignment = m.findAssignmentFunction(router)
+		return mountInfo
+	}
 	// Extract path if available
 	if m.pattern.PathFromArg && len(edge.Args) > m.pattern.PathArgIndex {
 		path, dynNames := m.resolvePathArg(edge.Args[m.pattern.PathArgIndex], node)

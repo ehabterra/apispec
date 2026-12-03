@@ -16,6 +16,22 @@ package spec
 
 import "net/http"
 
+// mountableRouterTypeRegex matches the router types of every supported
+// framework: what a mount pattern's RouterArgTypeRegex accepts where the same
+// call takes a plain handler too (issue #138).
+const mountableRouterTypeRegex = `^\*?(github\.com/go-chi/chi(/v\d)?\.(Mux|Router)|github\.com/gorilla/mux\.Router|net/http\.ServeMux|github\.com/labstack/echo(/v\d)?\.Echo|github\.com/gin-gonic/gin\.(Engine|RouterGroup)|github\.com/gofiber/fiber(/v\d)?\.App)$`
+
+// stdlibStripWrappers are the standard library's prefix-stripping wrappers:
+// `http.StripPrefix(prefix, h)`.
+func stdlibStripWrappers() []StripWrapper {
+	return []StripWrapper{{
+		CallRegex:       `^StripPrefix$`,
+		CalleePkgRegex:  `^net/http$`,
+		PathArgIndex:    0,
+		HandlerArgIndex: 1,
+	}}
+}
+
 // netHTTPRequestContext is the RequestContext preset for plain net/http
 // handlers. Chi and Mux share it because their handlers also bind to
 // *http.Request; both refer to it directly within this package.
@@ -161,7 +177,7 @@ func DefaultHTTPConfig() *APISpecConfig {
 					IsMount:        true,
 					RecvTypeRegex:  `^net/http(\.\*ServeMux)?$`,
 					// Only a mounted ROUTER, never an ordinary handler (issue #138).
-					RouterArgTypeRegex: `^\*?(github\.com/go-chi/chi(/v\d)?\.(Mux|Router)|github\.com/gorilla/mux\.Router|net/http\.ServeMux|github\.com/labstack/echo(/v\d)?\.Echo|github\.com/gin-gonic/gin\.(Engine|RouterGroup)|github\.com/gofiber/fiber(/v\d)?\.App)$`,
+					RouterArgTypeRegex: mountableRouterTypeRegex,
 				},
 			},
 			RequestBodyPatterns: []RequestBodyPattern{
