@@ -560,6 +560,21 @@ type RoutePattern struct {
 	// the handler stays at the fixed index and the middleware follows it.
 	HandlerArgFromEnd bool `yaml:"handlerArgFromEnd,omitempty" json:"handlerArgFromEnd,omitempty"`
 
+	// RouterHandlerTypeRegex names the argument types that make a registration
+	// no route at all: its handler is a ROUTER, mounted rather than served.
+	// net/http's `Handle(p, sub)` takes a sub-mux as readily as a handler, and a
+	// sub-mux that is not stripped (issue #730) serves its own routes at their
+	// own paths. The mount pattern declines it, and without this gate the same
+	// call fell through to a route at p whose handler is the router, an
+	// operation nothing serves. The argument is judged as a mount's router
+	// argument is: one wrapper call is looked through, so a middleware around
+	// a router (`Handle(p, logMW(sub))`) is no route either, and a local holding
+	// one is judged by its assignment. A router behind a strip wrapper is
+	// declined here and taken by the mount pattern; a strip wrapper around a
+	// non-router (a FileServer) stays a route. Empty means every handler
+	// argument is a handler.
+	RouterHandlerTypeRegex string `yaml:"routerHandlerTypeRegex,omitempty" json:"routerHandlerTypeRegex,omitempty"`
+
 	// Extraction hints
 	MethodFromCall    bool `yaml:"methodFromCall,omitempty" json:"methodFromCall,omitempty"`       // Extract method from function name
 	MethodFromHandler bool `yaml:"methodFromHandler,omitempty" json:"methodFromHandler,omitempty"` // Extract method from handler function name

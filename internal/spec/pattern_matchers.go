@@ -16,6 +16,7 @@ package spec
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -920,7 +921,39 @@ func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
 		return false
 	}
 
+	// A router passed where the handler goes is mounted, not served (issue
+	// #730).
+	if r.pattern.RouterHandlerTypeRegex != "" && r.handlerArgIsRouter(edge) {
+		return false
+	}
+
 	return true
+}
+
+// handlerArgIsRouter reports whether the handler argument holds a router per
+// RouterHandlerTypeRegex, judged as the mount side judges its router argument
+// (argHoldsRouter): a middleware around a router serves that router, so
+// `Handle("/api/", logMW(api))` is no route at `/api/` any more than the bare
+// router is. A local is judged by the assignment in effect at the call, the
+// variable form golden rule 11 asks for: `h := logMW(api)` held first is the
+// same registration.
+func (r *RoutePatternMatcherImpl) handlerArgIsRouter(edge *metadata.CallGraphEdge) bool {
+	hi, ok := r.handlerArgIndex(edge)
+	if !ok || edge.Args[hi] == nil {
+		return false
+	}
+	re, err := cachedRegex(r.pattern.RouterHandlerTypeRegex)
+	if err != nil {
+		return false
+	}
+	arg := edge.Args[hi]
+	if argHoldsRouter(arg, re) {
+		return true
+	}
+	if arg.GetKind() == metadata.KindIdent {
+		return argHoldsRouter(assignmentInEffect(r.contextProvider, edge, arg.GetName()), re)
+	}
+	return false
 }
 
 // GetPattern returns the route pattern
@@ -1505,13 +1538,7 @@ func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (
 }
 
 // routerArgIsRouter reports whether the pattern's router argument really holds a
-// router, per RouterArgTypeRegex.
-//
-// A pass-through wrapper is looked through: `http.StripPrefix("/api", api)` has
-// the type of its own result (net/http.Handler, which any handler satisfies), so
-// judging the outer expression would tell us nothing — the router is the
-// argument inside. Only one level is unwrapped, which covers the idiomatic
-// shape without inviting a search through arbitrary call nesting.
+// router, per RouterArgTypeRegex (argHoldsRouter).
 func (m *MountPatternMatcherImpl) routerArgIsRouter(edge *metadata.CallGraphEdge) bool {
 	if m.pattern.RouterArgIndex < 0 || len(edge.Args) <= m.pattern.RouterArgIndex {
 		return false
@@ -1520,7 +1547,21 @@ func (m *MountPatternMatcherImpl) routerArgIsRouter(edge *metadata.CallGraphEdge
 	if err != nil {
 		return false
 	}
-	arg := edge.Args[m.pattern.RouterArgIndex]
+	return argHoldsRouter(edge.Args[m.pattern.RouterArgIndex], re)
+}
+
+// argHoldsRouter reports whether a registration argument holds a router whose
+// type re matches. It is the one judgement both sides of a call that registers
+// routes and mounts alike share (issues #138, #730): the mount pattern takes
+// what it accepts, and the route pattern declines the same.
+//
+// A pass-through wrapper is looked through: `http.StripPrefix("/api", api)` or a
+// middleware `logMW(api)` has the type of its own result (net/http.Handler,
+// which any handler satisfies), so judging the outer expression would tell us
+// nothing — the router is the argument inside. Only one level is unwrapped,
+// which covers the idiomatic shape without inviting a search through arbitrary
+// call nesting.
+func argHoldsRouter(arg *metadata.CallArgument, re *regexp.Regexp) bool {
 	if arg == nil {
 		return false
 	}
@@ -1574,7 +1615,7 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 		if w == nil {
 			return mountInfo
 		}
-		mountInfo.Path, mountInfo.DynamicParams = m.resolvePathArg(call.Args[w.PathArgIndex], node)
+		mountInfo.Path, mountInfo.DynamicParams = m.resolvePathArg(call.Args[w.PathArgIndex], m.wrapperSite(node, edge, call))
 		mountInfo.RouterArg = router
 		mountInfo.Assignment = m.findAssignmentFunction(router)
 		return mountInfo
@@ -1598,6 +1639,56 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 
 	return mountInfo
 }
+
+// wrapperSite is the node a stripped mount's prefix is resolved at.
+//
+// The prefix is evaluated when the wrapper is CONSTRUCTED, not when it is
+// mounted: in
+//
+//	prefix := "/api"
+//	h := http.StripPrefix(prefix, sub)
+//	prefix = "/other"
+//	mux.Handle("/api/", h)
+//
+// h strips "/api", but resolving `prefix` at the Handle call reads "/other". So
+// a wrapper held in a local is read at its own call edge. That edge sits in the
+// same function as the mount (assignmentInEffect requires it), so every
+// frame-based rung of the path ladder still walks the mount's ancestors. An
+// inline wrapper is constructed at the mount call; a wrapper call with no
+// recorded edge keeps the mount node, the answer before this existed.
+func (m *MountPatternMatcherImpl) wrapperSite(node TrackerNodeInterface, edge *metadata.CallGraphEdge, call *metadata.CallArgument) TrackerNodeInterface {
+	if call == nil || edge.Args[m.pattern.RouterArgIndex] == call {
+		return node
+	}
+	impl, ok := m.contextProvider.(*ContextProviderImpl)
+	if !ok || impl.meta == nil {
+		return node
+	}
+	// An assignment's right-hand side carries no edge link (only call
+	// arguments do), so the wrapper's edge is found by its position among the
+	// calls this function makes.
+	pos := impl.GetString(call.Position)
+	if pos == "" {
+		return node
+	}
+	callerID := edge.Caller.ID()
+	for _, e := range impl.meta.Callers[edge.Caller.BaseID()] {
+		if e != edge && impl.GetString(e.Position) == pos && e.Caller.ID() == callerID {
+			return edgeAtNode{TrackerNodeInterface: node, edge: e}
+		}
+	}
+	return node
+}
+
+// edgeAtNode is a tracker node read at another call edge of the same function:
+// its ancestors, bindings and children are the node's own.
+type edgeAtNode struct {
+	TrackerNodeInterface
+	edge *metadata.CallGraphEdge
+}
+
+// GetEdge returns the substituted edge.
+func (n edgeAtNode) GetEdge() *metadata.CallGraphEdge { return n.edge }
 
 // SecurityPatternMatcherImpl implements SecurityPatternMatcher
 type SecurityPatternMatcherImpl struct {
