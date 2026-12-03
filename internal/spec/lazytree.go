@@ -1119,31 +1119,8 @@ func (t *LazyTree) buildRelations() {
 		// call was given (WithCartRouter(cartRest.CartAPIs(app)) stores
 		// CartAPIs' result, not WithCartRouter's).
 		edge := rel.Edge
-		callerPkg := getString(meta, edge.Caller.Pkg)
-		callerFn := getString(meta, edge.Caller.Name)
-		for _, arg := range edge.Args {
-			if arg == nil {
-				continue
-			}
-			switch arg.GetKind() {
-			case metadata.KindIdent:
-				if p, ok := producerByVar[recvKey{name: arg.GetName(), pkg: callerPkg, fn: callerFn}]; ok {
-					t.producerArgs[producerID] = append(t.producerArgs[producerID], p)
-				}
-			case metadata.KindCall:
-				if arg.Edge != nil {
-					t.producerArgs[producerID] = append(t.producerArgs[producerID], strings.TrimPrefix(arg.Edge.Callee.ID(), "*"))
-				} else if arg.Fun != nil {
-					fun := arg.Fun
-					if fun.GetKind() == metadata.KindSelector && fun.Sel != nil {
-						fun = fun.Sel
-					}
-					if name, fpkg := fun.GetName(), fun.GetPkg(); name != "" && fpkg != "" {
-						t.producerArgs[producerID] = append(t.producerArgs[producerID], fpkg+"."+name)
-					}
-				}
-			}
-		}
+		t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], edge.Args,
+			recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, producerByVar)
 	}
 
 	hanger := &forwardHanger{t: t, attaches: map[*forwardParam][]forwardAttach{}, hung: map[hungKey]bool{}}
@@ -1173,6 +1150,44 @@ func (t *LazyTree) buildRelations() {
 		t.noteMoved(c.bind.edge, place.key, c.edges)
 		t.markBound(c.site, c.edges)
 	}
+}
+
+// appendArgProducers appends to ids the producers of the values a producing
+// call was given: a local's producer (looked up in the caller scope, whose name
+// field is ignored) and a nested call's own callee — and then, through that
+// call's arguments, the values IT was given.
+//
+// The descent follows the expression's own nesting, never a callee. It is what
+// lets a value wrapped twice reach the router it holds: in
+// `h := logMW(http.StripPrefix("/api", api))` the stored value is api, two calls
+// in, and stopping one level down left h with StripPrefix's producer only, so
+// api's routes never hung under the mount of h (issue #734).
+func appendArgProducers(ids []string, args []*metadata.CallArgument, scope recvKey, producerByVar map[recvKey]string) []string {
+	for _, arg := range args {
+		if arg == nil {
+			continue
+		}
+		switch arg.GetKind() {
+		case metadata.KindIdent:
+			if p, ok := producerByVar[recvKey{name: arg.GetName(), pkg: scope.pkg, fn: scope.fn}]; ok {
+				ids = append(ids, p)
+			}
+		case metadata.KindCall:
+			if arg.Edge != nil {
+				ids = append(ids, strings.TrimPrefix(arg.Edge.Callee.ID(), "*"))
+			} else if arg.Fun != nil {
+				fun := arg.Fun
+				if fun.GetKind() == metadata.KindSelector && fun.Sel != nil {
+					fun = fun.Sel
+				}
+				if name, fpkg := fun.GetName(), fun.GetPkg(); name != "" && fpkg != "" {
+					ids = append(ids, fpkg+"."+name)
+				}
+			}
+			ids = appendArgProducers(ids, arg.Args, scope, producerByVar)
+		}
+	}
+	return ids
 }
 
 // markBound records that the call site moved edges out of its helper's body

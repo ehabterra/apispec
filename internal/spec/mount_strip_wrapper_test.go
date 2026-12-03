@@ -141,6 +141,9 @@ func TestMountStripWrapper(t *testing.T) {
 		{"same name in another package is no strip wrapper", handlerEdge(wrapperCall("example.com/web", "StripPrefix", "/x", typedIdent("x", muxRouter))), false, "", ""},
 		{"another net/http wrapper is no strip wrapper", handlerEdge(wrapperCall("net/http", "TimeoutHandler", "/x", typedIdent("x", muxRouter))), false, "", ""},
 		{"untyped local with no assignment", handlerEdge(sweepIdent(meta, "u")), false, "", ""},
+		{"middleware outside the strip wrapper", handlerEdge(wrapperCall("app", "logMW", "/unused", strip("/mo", typedIdent("mo", muxRouter)))), true, "/mo", "mo"},
+		{"middleware inside the strip wrapper", handlerEdge(strip("/mi", wrapperCall("app", "logMW", "/unused", typedIdent("mi", muxRouter)))), true, "/mi", "mi"},
+		{"middleware around an unstripped router is no mount", handlerEdge(wrapperCall("app", "logMW", "/unused", typedIdent("mp", muxRouter))), false, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node := sweepNode(tc.edge)
@@ -331,6 +334,38 @@ func TestNetHTTPHandleMount(t *testing.T) {
 	viaLocal.AssignmentMap = map[string][]metadata.Assignment{
 		"vw": {{Value: *strip("/v", typedIdent("vm", serveMux)), Position: meta.StringPool.Get(file + ":5:2")}},
 	}
+	// mw(args...) is any other call around a handler: TimeoutHandler(h, d,
+	// msg), or a combinator over two handlers.
+	mw := func(name string, args ...*metadata.CallArgument) *metadata.CallArgument {
+		c := metadata.NewCallArgument(meta)
+		c.SetKind(metadata.KindCall)
+		c.SetType("net/http.Handler")
+		c.Fun = sweepIdent(meta, name)
+		c.Args = args
+		return c
+	}
+	assign := func(line int, v *metadata.CallArgument) metadata.Assignment {
+		return metadata.Assignment{Value: *v, Position: meta.StringPool.Get(fmt.Sprintf("%s:%d:2", file, line))}
+	}
+	// Issue #734: middleware on either side of the strip wrapper.
+	wrappedLocal := handleEdge("/lh/", typedIdent("h", "net/http.Handler"))
+	wrappedLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"h": {assign(5, logMW(strip("/lh", typedIdent("lh", serveMux))))},
+	}
+	innerLocal := handleEdge("/li/", strip("/li", typedIdent("lw", "net/http.Handler")))
+	innerLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"lw": {assign(5, logMW(typedIdent("li", serveMux)))},
+	}
+	// `h := StripPrefix("/rh", rh); h = logMW(h)`: the h inside the second
+	// value was built at its assignment, not at the call, and is not read again
+	// at the call (handlerWalk) — the boundary, kept as a route.
+	reassigned := handleEdge("/rh/", typedIdent("rw", "net/http.Handler"))
+	reassigned.AssignmentMap = map[string][]metadata.Assignment{
+		"rw": {
+			assign(5, strip("/rh", typedIdent("rh", serveMux))),
+			assign(6, logMW(typedIdent("rw", "net/http.Handler"))),
+		},
+	}
 
 	cases := []struct {
 		name       string
@@ -350,6 +385,17 @@ func TestNetHTTPHandleMount(t *testing.T) {
 		{"method pattern takes the wrapper's prefix", handleEdge("GET /m/", strip("/m", typedIdent("mm", serveMux))), true, false, "/m", "mm"},
 		{"stripped non-router is a route", handleEdge("/static/", strip("/static/", typedIdent("fs", "net/http.Handler"))), false, true, "", ""},
 		{"handler value is a route", handleEdge("GET /status", typedIdent("status", "*app.statusHandler")), false, true, "", ""},
+		{"middleware outside the strip wrapper", handleEdge("/api/", logMW(strip("/api", typedIdent("api", serveMux)))), true, false, "/api", "api"},
+		{"middleware inside the strip wrapper", handleEdge("/in/", strip("/in", logMW(typedIdent("in", serveMux)))), true, false, "/in", "in"},
+		{"middleware on both sides of the strip wrapper", handleEdge("/both/", logMW(logMW(strip("/both", logMW(typedIdent("both", serveMux)))))), true, false, "/both", "both"},
+		{"wrapped strip held in a local", wrappedLocal, true, false, "/lh", "lh"},
+		{"middleware inside the strip held in a local", innerLocal, true, false, "/li", "li"},
+		{"multi-argument middleware around the strip wrapper", handleEdge("/to/", mw("TimeoutHandler", strip("/to", typedIdent("to", serveMux)), sweepLit(meta, "1"), sweepLit(meta, `"t"`))), true, false, "/to", "to"},
+		{"middleware around a stripped non-router is a route", handleEdge("/static/", logMW(strip("/static", typedIdent("fs", "net/http.Handler")))), false, true, "", ""},
+		{"two strip wrappers side by side are no mount and no route", handleEdge("/ab/", mw("either", strip("/a", typedIdent("a", serveMux)), strip("/b", typedIdent("b", serveMux)))), false, false, "", ""},
+		{"two routers inside one strip are no mount and no route", handleEdge("/two/", strip("/two", mw("either", typedIdent("x", serveMux), typedIdent("y", serveMux)))), false, false, "", ""},
+		{"stacked strips are no mount and no route", handleEdge("/n/", strip("/n", strip("/m", typedIdent("nm", serveMux)))), false, false, "", ""},
+		{"wrapper reassigned through itself stays a route", reassigned, false, true, "", ""},
 	}
 	for _, cfg := range []struct {
 		name string

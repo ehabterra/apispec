@@ -934,9 +934,7 @@ func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
 // RouterHandlerTypeRegex, judged as the mount side judges its router argument
 // (argHoldsRouter): a middleware around a router serves that router, so
 // `Handle("/api/", logMW(api))` is no route at `/api/` any more than the bare
-// router is. A local is judged by the assignment in effect at the call, the
-// variable form golden rule 11 asks for: `h := logMW(api)` held first is the
-// same registration.
+// router is, and neither is `Handle("/api/", logMW(http.StripPrefix(…, api)))`.
 func (r *RoutePatternMatcherImpl) handlerArgIsRouter(edge *metadata.CallGraphEdge) bool {
 	hi, ok := r.handlerArgIndex(edge)
 	if !ok || edge.Args[hi] == nil {
@@ -946,14 +944,7 @@ func (r *RoutePatternMatcherImpl) handlerArgIsRouter(edge *metadata.CallGraphEdg
 	if err != nil {
 		return false
 	}
-	arg := edge.Args[hi]
-	if argHoldsRouter(arg, re) {
-		return true
-	}
-	if arg.GetKind() == metadata.KindIdent {
-		return argHoldsRouter(assignmentInEffect(r.contextProvider, edge, arg.GetName()), re)
-	}
-	return false
+	return argHoldsRouter(r.contextProvider, edge, edge.Args[hi], re)
 }
 
 // GetPattern returns the route pattern
@@ -1492,26 +1483,54 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 }
 
 // strippedRouter resolves the pattern's router argument to one of its
-// StripWrappers, returning that wrapper, its call and the router it wraps. The
-// wrapper is written inline (`.Handler(http.StripPrefix("/api", sub))`) or
+// StripWrappers, returning that wrapper, its call and the router it wraps.
+//
+// The wrapper is written inline (`.Handler(http.StripPrefix("/api", sub))`) or
 // assigned to a local first (`sh := http.StripPrefix("/api", sub)`), the
 // variable form golden rule 11 asks for; the local resolves to the assignment
 // in effect at the call (assignmentInEffect), and a wrapper reassigned on a
-// branch is no mount match. The wrapped argument must be a router per
-// RouterArgTypeRegex when one is set: a stripped FileServer is a route, not a
-// mount.
+// branch is no mount match. Middleware on either side of it is looked through
+// (handlerWalk, issue #734): `logMW(http.StripPrefix("/api", api))` and
+// `http.StripPrefix("/in", logMW(in))` mount api and in exactly as the bare
+// wrapper does.
+//
+// The wrapped handler must hold exactly one router per RouterArgTypeRegex when
+// one is set: a stripped FileServer is a route, not a mount. Anything that
+// leaves the prefix ambiguous is no mount either (golden rule 7): two strip
+// wrappers side by side, two routers inside one, or a second strip wrapper
+// inside the first, whose prefixes compose into a path one MountInfo.Path
+// cannot carry.
 func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (wrapper *StripWrapper, call, router *metadata.CallArgument) {
 	idx := m.pattern.RouterArgIndex
 	if idx < 0 || len(edge.Args) <= idx || edge.Args[idx] == nil {
 		return nil, nil, nil
 	}
-	call = edge.Args[idx]
-	if call.GetKind() == metadata.KindIdent {
-		call = assignmentInEffect(m.contextProvider, edge, call.GetName())
+	walk := handlerWalk{cp: m.contextProvider, edge: edge, strip: m.stripWrapperOf}
+	if m.pattern.RouterArgTypeRegex != "" {
+		re, err := cachedRegex(m.pattern.RouterArgTypeRegex)
+		if err != nil {
+			return nil, nil, nil
+		}
+		walk.router = re
 	}
-	if call == nil || call.GetKind() != metadata.KindCall {
+	wrapper, call, inline := walk.findStrip(edge.Args[idx], true)
+	if wrapper == nil {
 		return nil, nil, nil
 	}
+	inner := call.Args[wrapper.HandlerArgIndex]
+	if walk.router == nil {
+		return wrapper, call, inner
+	}
+	routers, nested := walk.routers(inner, inline, nil)
+	if len(routers) != 1 || nested {
+		return nil, nil, nil
+	}
+	return wrapper, call, routers[0]
+}
+
+// stripWrapperOf returns the StripWrapper a call is, or nil. A wrapper call
+// missing the arguments the wrapper reads is none.
+func (m *MountPatternMatcherImpl) stripWrapperOf(call *metadata.CallArgument) *StripWrapper {
 	name, pkg := calleeNameOf(call.Fun), calleePkgOf(call.Fun)
 	for i := range m.pattern.StripWrappers {
 		w := &m.pattern.StripWrappers[i]
@@ -1519,22 +1538,13 @@ func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (
 			continue
 		}
 		if w.PathArgIndex < 0 || w.HandlerArgIndex < 0 ||
-			len(call.Args) <= w.PathArgIndex || len(call.Args) <= w.HandlerArgIndex {
+			len(call.Args) <= w.PathArgIndex || len(call.Args) <= w.HandlerArgIndex ||
+			call.Args[w.HandlerArgIndex] == nil {
 			continue
 		}
-		inner := call.Args[w.HandlerArgIndex]
-		if inner == nil {
-			continue
-		}
-		if m.pattern.RouterArgTypeRegex != "" {
-			re, err := cachedRegex(m.pattern.RouterArgTypeRegex)
-			if err != nil || !re.MatchString(inner.GetType()) {
-				continue
-			}
-		}
-		return w, call, inner
+		return w
 	}
-	return nil, nil, nil
+	return nil
 }
 
 // routerArgIsRouter reports whether the pattern's router argument really holds a
@@ -1547,35 +1557,128 @@ func (m *MountPatternMatcherImpl) routerArgIsRouter(edge *metadata.CallGraphEdge
 	if err != nil {
 		return false
 	}
-	return argHoldsRouter(edge.Args[m.pattern.RouterArgIndex], re)
+	return argHoldsRouter(m.contextProvider, edge, edge.Args[m.pattern.RouterArgIndex], re)
 }
 
 // argHoldsRouter reports whether a registration argument holds a router whose
 // type re matches. It is the one judgement both sides of a call that registers
-// routes and mounts alike share (issues #138, #730): the mount pattern takes
-// what it accepts, and the route pattern declines the same.
+// routes and mounts alike share (issues #138, #730, #734): the mount pattern
+// takes what it accepts, and the route pattern declines the same. It looks
+// through wrapper calls as strippedRouter does (handlerWalk), so whatever a
+// stripped mount finds inside a middleware, the route side finds too.
+func argHoldsRouter(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metadata.CallArgument, re *regexp.Regexp) bool {
+	routers, _ := handlerWalk{cp: cp, edge: edge, router: re}.routers(arg, true, nil)
+	return len(routers) > 0
+}
+
+// handlerWalk looks through the calls wrapped around a handler argument of a
+// registration, to the router and strip wrapper they serve.
 //
-// A pass-through wrapper is looked through: `http.StripPrefix("/api", api)` or a
-// middleware `logMW(api)` has the type of its own result (net/http.Handler,
-// which any handler satisfies), so judging the outer expression would tell us
-// nothing — the router is the argument inside. Only one level is unwrapped,
-// which covers the idiomatic shape without inviting a search through arbitrary
-// call nesting.
-func argHoldsRouter(arg *metadata.CallArgument, re *regexp.Regexp) bool {
-	if arg == nil {
-		return false
+// A wrapper call has the type of its own result — net/http.Handler for
+// `logMW(api)` and `http.StripPrefix("/api", api)` alike, which any handler
+// satisfies — so judging the outer expression tells nothing; the router is an
+// argument inside. Every call is looked through, whatever its name: deciding
+// which calls are middleware by name is exactly the list golden rule 9 rules
+// out, and multi-argument middleware (`http.TimeoutHandler(h, d, msg)`) is as
+// common as the one-argument kind.
+//
+// The boundary this draws: a call that takes a router and returns a handler NOT
+// built from it — a docs page rendered from the router's routes — reads as a
+// middleware around that router. Telling the two apart needs the flow from a
+// callee's parameter to its result, which the metadata does not record (and a
+// dependency's declarations are not loaded at all), so that shape is judged the
+// way the one-level look-through since #730 already judged it.
+//
+// The walk is bounded by the expression's own nesting: it never follows a call
+// into its callee. A local written in the registration's own expression is
+// read through the assignment in effect at the call (assignmentInEffect) — the
+// variable form golden rule 11 asks for — but a local inside a value already
+// read that way is not: that value was built at its assignment, where the
+// local may have held something else (`h = logMW(h)`), and reading it again at
+// the call would answer with the wrong one or loop.
+type handlerWalk struct {
+	cp   ContextProvider
+	edge *metadata.CallGraphEdge
+	// router matches the types that are routers.
+	router *regexp.Regexp
+	// strip, when set, names the calls that are strip wrappers.
+	strip func(*metadata.CallArgument) *StripWrapper
+}
+
+// resolve returns the value e stands for: a local in the registration's own
+// expression (inline) is the assignment in effect at the call, after which the
+// walk is no longer inline. Anything else is itself.
+func (w handlerWalk) resolve(e *metadata.CallArgument, inline bool) (*metadata.CallArgument, bool) {
+	if !inline || e.GetKind() != metadata.KindIdent {
+		return e, inline
 	}
-	if re.MatchString(arg.GetType()) {
-		return true
+	return assignmentInEffect(w.cp, w.edge, e.GetName()), false
+}
+
+// isRouter reports whether e has a router type.
+func (w handlerWalk) isRouter(e *metadata.CallArgument) bool {
+	return w.router != nil && w.router.MatchString(e.GetType())
+}
+
+// routers appends to out every router e serves: e itself when it is one,
+// otherwise the routers inside the calls wrapped around it. nested reports a
+// strip wrapper met on the way, which strippedRouter declines.
+func (w handlerWalk) routers(e *metadata.CallArgument, inline bool, out []*metadata.CallArgument) (_ []*metadata.CallArgument, nested bool) {
+	if e == nil {
+		return out, false
 	}
-	if arg.GetKind() == metadata.KindCall {
-		for _, inner := range arg.Args {
-			if inner != nil && re.MatchString(inner.GetType()) {
-				return true
-			}
+	if w.isRouter(e) {
+		return append(out, e), false
+	}
+	if e, inline = w.resolve(e, inline); e == nil {
+		return out, false
+	}
+	if w.isRouter(e) {
+		return append(out, e), false
+	}
+	if e.GetKind() != metadata.KindCall {
+		return out, false
+	}
+	nested = w.strip != nil && w.strip(e) != nil
+	for _, a := range e.Args {
+		var n bool
+		out, n = w.routers(a, inline, out)
+		nested = nested || n
+	}
+	return out, nested
+}
+
+// findStrip returns the one strip wrapper call e is or wraps, and whether that
+// call is still in the registration's own expression. It stops at a router (a
+// router is not wrapped around anything) and at the first strip wrapper on
+// each branch; a second one beside it leaves the prefix ambiguous and finds
+// none.
+func (w handlerWalk) findStrip(e *metadata.CallArgument, inline bool) (*StripWrapper, *metadata.CallArgument, bool) {
+	if e == nil || w.isRouter(e) {
+		return nil, nil, false
+	}
+	if e, inline = w.resolve(e, inline); e == nil || e.GetKind() != metadata.KindCall {
+		return nil, nil, false
+	}
+	if sw := w.strip(e); sw != nil {
+		return sw, e, inline
+	}
+	var (
+		found      *StripWrapper
+		call       *metadata.CallArgument
+		callInline bool
+	)
+	for _, a := range e.Args {
+		sw, c, in := w.findStrip(a, inline)
+		if sw == nil {
+			continue
 		}
+		if found != nil {
+			return nil, nil, false
+		}
+		found, call, callInline = sw, c, in
 	}
-	return false
+	return found, call, callInline
 }
 
 // GetPattern returns the mount pattern
@@ -1654,8 +1757,10 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 // a wrapper held in a local is read at its own call edge. That edge sits in the
 // same function as the mount (assignmentInEffect requires it), so every
 // frame-based rung of the path ladder still walks the mount's ancestors. An
-// inline wrapper is constructed at the mount call; a wrapper call with no
-// recorded edge keeps the mount node, the answer before this existed.
+// inline wrapper is constructed at the mount call; one nested inside a
+// middleware written there (`logMW(http.StripPrefix(prefix, sub))`, issue #734)
+// is read at its own edge too, which is the same statement. A wrapper call with
+// no recorded edge keeps the mount node, the answer before this existed.
 func (m *MountPatternMatcherImpl) wrapperSite(node TrackerNodeInterface, edge *metadata.CallGraphEdge, call *metadata.CallArgument) TrackerNodeInterface {
 	if call == nil || edge.Args[m.pattern.RouterArgIndex] == call {
 		return node
