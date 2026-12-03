@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -51,8 +52,31 @@ func TestMountStripWrapper(t *testing.T) {
 	strip := func(prefix string, inner *metadata.CallArgument) *metadata.CallArgument {
 		return wrapperCall("net/http", "StripPrefix", prefix, inner)
 	}
+	// Every Handler call sits at main.go:20:2, below an `if` arm at lines 10-12.
+	// A local's wrapper is resolved only from assignments that dominate the
+	// call, so the edges carry positions and main carries its block facts.
+	const file = "main.go"
+	meta.Packages = map[string]*metadata.Package{
+		"app": {Files: map[string]*metadata.File{
+			file: {Functions: map[string]*metadata.Function{
+				"main": {
+					Position: meta.StringPool.Get(file + ":1:1"),
+					EndLine:  30,
+					Blocks: []metadata.Block{{
+						Kind:      metadata.BlockIf,
+						StartLine: 10, StartCol: 2,
+						EndLine: 12, EndCol: 3,
+						Group: 1,
+					}},
+				},
+			}},
+		}},
+	}
 	handlerEdge := func(arg *metadata.CallArgument) *metadata.CallGraphEdge {
-		return sweepEdge(meta, "main", "app", "Handler", "github.com/gorilla/mux", "*Route", "", arg)
+		return sweepEdge(meta, "main", "app", "Handler", "github.com/gorilla/mux", "*Route", file+":20:2", arg)
+	}
+	assignAt := func(line int, v *metadata.CallArgument) metadata.Assignment {
+		return metadata.Assignment{Value: *v, Position: meta.StringPool.Get(fmt.Sprintf("%s:%d:2", file, line))}
 	}
 
 	pattern := MountPattern{
@@ -68,11 +92,34 @@ func TestMountStripWrapper(t *testing.T) {
 
 	viaLocal := handlerEdge(typedIdent("sh", "net/http.Handler"))
 	viaLocal.AssignmentMap = map[string][]metadata.Assignment{
-		"sh": {{Value: *strip("/v", typedIdent("vr", muxRouter))}},
+		"sh": {assignAt(5, strip("/v", typedIdent("vr", muxRouter)))},
 	}
 	plainLocal := handlerEdge(typedIdent("h", "net/http.Handler"))
 	plainLocal.AssignmentMap = map[string][]metadata.Assignment{
-		"h": {{Value: *typedIdent("other", muxRouter)}},
+		"h": {assignAt(5, typedIdent("other", muxRouter))},
+	}
+	// `kw := StripPrefix("/k", ka); if … { kw = StripPrefix("/kb", kb) }`: the
+	// branch's wrapper reaches the call only when the branch ran.
+	branchLocal := handlerEdge(typedIdent("kw", "net/http.Handler"))
+	branchLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"kw": {
+			assignAt(5, strip("/k", typedIdent("ka", muxRouter))),
+			assignAt(11, strip("/kb", typedIdent("kb", muxRouter))),
+		},
+	}
+	// `dw := StripPrefix("/old", u); dw = StripPrefix("/d", dr2)`: both run, the
+	// second last.
+	overwrittenLocal := handlerEdge(typedIdent("dw", "net/http.Handler"))
+	overwrittenLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"dw": {
+			assignAt(5, strip("/old", typedIdent("u", muxRouter))),
+			assignAt(14, strip("/d", typedIdent("dr2", muxRouter))),
+		},
+	}
+	// A write below the call is not the value the call was handed.
+	belowLocal := handlerEdge(typedIdent("bw", "net/http.Handler"))
+	belowLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"bw": {assignAt(25, strip("/b", typedIdent("br", muxRouter)))},
 	}
 
 	for _, tc := range []struct {
@@ -84,6 +131,9 @@ func TestMountStripWrapper(t *testing.T) {
 	}{
 		{"inline StripPrefix around a router", handlerEdge(strip("/strip", typedIdent("strip", muxRouter))), true, "/strip", "strip"},
 		{"StripPrefix held in a local", viaLocal, true, "/v", "vr"},
+		{"local overwritten before the call takes the last wrapper", overwrittenLocal, true, "/d", "dr2"},
+		{"local reassigned on a branch is no mount", branchLocal, false, "", ""},
+		{"local assigned below the call is no mount", belowLocal, false, "", ""},
 		{"strip prefix wins over any enclosing path", handlerEdge(strip("/api/docs", typedIdent("dr", muxRouter))), true, "/api/docs", "dr"},
 		{"unstripped router is no mount: mux does not strip", handlerEdge(typedIdent("plain", muxRouter)), false, "", ""},
 		{"local holding a bare router is no mount", plainLocal, false, "", ""},

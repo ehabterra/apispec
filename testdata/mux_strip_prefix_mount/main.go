@@ -11,6 +11,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 
 	"github.com/gorilla/mux"
 )
@@ -45,6 +46,18 @@ func nestedHandler(w http.ResponseWriter, r *http.Request) {
 
 func deepHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: "deep"})
+}
+
+func branchAHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "branch-a"})
+}
+
+func branchBHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "branch-b"})
+}
+
+func reassignedHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "reassigned"})
 }
 
 // mountStripped mounts a router passed in by the caller, one function deeper
@@ -101,6 +114,28 @@ func main() {
 	deep.HandleFunc("/t", deepHandler).Methods("GET")
 	mx.PathPrefix("/c").Handler(http.StripPrefix("/x/c", deep))
 	r.PathPrefix("/a").Handler(http.StripPrefix("/a", mid))
+
+	// A wrapper local reassigned on a branch: which wrapper reaches the call
+	// depends on the condition, so neither one's prefix may be documented as
+	// the mount's. The branch-only `/kb` must never be taken as certain.
+	ka := mux.NewRouter()
+	ka.HandleFunc("/ka", branchAHandler).Methods("GET")
+	kb := mux.NewRouter()
+	kb.HandleFunc("/kb2", branchBHandler).Methods("GET")
+	kw := http.StripPrefix("/k", ka)
+	if os.Getenv("ALT_MOUNT") != "" {
+		kw = http.StripPrefix("/kb", kb)
+	}
+	r.PathPrefix("/k").Handler(kw)
+
+	// A wrapper local overwritten unconditionally before the call: only the
+	// second wrapper is in effect. Served at /d/dd2.
+	unused := mux.NewRouter()
+	dr2 := mux.NewRouter()
+	dr2.HandleFunc("/dd2", reassignedHandler).Methods("GET")
+	dw := http.StripPrefix("/old", unused)
+	dw = http.StripPrefix("/d", dr2)
+	r.PathPrefix("/d").Handler(dw)
 
 	// A stripped handler that is no router is not a mount.
 	r.PathPrefix("/static/").Handler(http.StripPrefix("/static/", http.FileServer(http.Dir("."))))

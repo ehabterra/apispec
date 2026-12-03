@@ -1328,6 +1328,46 @@ func closureAssignedTo(cp ContextProvider, edge *metadata.CallGraphEdge, arg *me
 	return lit
 }
 
+// assignmentInEffect returns the value a local holds at the call, or nil when
+// the facts do not pin one down.
+//
+// latestAssignment answers with the last assignment in source order, which is
+// wrong for a local reassigned on a branch: `sh := A; if cond { sh = B }` then
+// `use(sh)` would read B although A reaches the call whenever cond is false.
+// Here every assignment must sit above the call and dominate it, as
+// closureAssignedTo requires; then all of them run, in order, before the call,
+// and the one written last is the value — `sh := A; sh = B; use(sh)` still
+// resolves to B. Any assignment that fails the test (a branch, a write below
+// the call that a loop can carry back, an inner block's shadowing `:=`) leaves
+// the value unresolved rather than guessed (golden rule #7).
+func assignmentInEffect(cp ContextProvider, edge *metadata.CallGraphEdge, name string) *metadata.CallArgument {
+	impl, ok := cp.(*ContextProviderImpl)
+	if !ok || edge == nil || name == "" {
+		return nil
+	}
+	callFile, callLine, callCol := positionOfInstanceID(edge.Callee.ID())
+	call := codePos{file: callFile, line: callLine, col: callCol}
+	if !call.valid() {
+		return nil
+	}
+	flow := impl.controlFlow()
+	var (
+		value  *metadata.CallArgument
+		latest codePos
+	)
+	for _, a := range pathVarAssignments(cp, edge, name) {
+		at := assignmentPos(impl.meta, &a)
+		if !at.valid() || at.file != call.file || !at.beforeOrAt(call) || !flow.dominates(at, call) || !flow.inScope(at, call) {
+			return nil
+		}
+		if value == nil || latest.beforeOrAt(at) {
+			v := a.Value
+			value, latest = &v, at
+		}
+	}
+	return value
+}
+
 // closureAt is closureAssignedTo at a tracker node's call, nil without a node.
 func closureAt(cp ContextProvider, node TrackerNodeInterface, arg *metadata.CallArgument) *metadata.CallArgument {
 	if node == nil {
@@ -1423,7 +1463,8 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 // wrapper is written inline (`.Handler(http.StripPrefix("/api", sub))`) or
 // assigned to a local first (`sh := http.StripPrefix("/api", sub)`), the
 // variable form golden rule 11 asks for; the local resolves to the assignment
-// in effect at the call. The wrapped argument must be a router per
+// in effect at the call (assignmentInEffect), and a wrapper reassigned on a
+// branch is no mount match. The wrapped argument must be a router per
 // RouterArgTypeRegex when one is set: a stripped FileServer is a route, not a
 // mount.
 func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (wrapper *StripWrapper, call, router *metadata.CallArgument) {
@@ -1433,10 +1474,7 @@ func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (
 	}
 	call = edge.Args[idx]
 	if call.GetKind() == metadata.KindIdent {
-		// The latest assignment, not the one dominating the call (#610's
-		// distinction): a local reassigned to another wrapper on a branch
-		// resolves to whichever comes last.
-		call = latestAssignment(m.contextProvider, edge, call.GetName())
+		call = assignmentInEffect(m.contextProvider, edge, call.GetName())
 	}
 	if call == nil || call.GetKind() != metadata.KindCall {
 		return nil, nil, nil
