@@ -129,6 +129,24 @@ func BuildRoutersSetup() *Routers {
 	return rs
 }
 
+// BuildRoutersCopy registers through a plain copy of the value it returns.
+func BuildRoutersCopy() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	out := rs
+	out.Public.Get("/cppub", getItem)
+	out.Admin.Get("/cpadm", getItem)
+	return out
+}
+
+// BuildRoutersCopyBack registers on the value and returns a copy of it.
+func BuildRoutersCopyBack() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	out := rs
+	rs.Public.Get("/cbpub", getItem)
+	rs.Admin.Get("/cbadm", getItem)
+	return out
+}
+
 func BuildRoutersLocal() *Routers {
 	pub := chi.NewRouter()
 	pub.Get("/ipub", getItem)
@@ -250,6 +268,8 @@ func main() {
 	MountBoth(r.ChiRouter, BuildRoutersSetup())
 	MountBoth(r.ChiRouter, BuildRoutersLocal())
 	MountBoth(r.ChiRouter, BuildRoutersWrap())
+	MountBoth(r.ChiRouter, BuildRoutersCopy())
+	MountBoth(r.ChiRouter, BuildRoutersCopyBack())
 
 	pubSrv, admSrv := chi.NewRouter(), chi.NewRouter()
 	api := BuildRoutersAPI()

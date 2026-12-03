@@ -55,6 +55,13 @@ func TestTestdata_MountParamField(t *testing.T) {
 		"/admin/av":    true,
 		"/public/spub": true,
 		"/admin/sadm":  true,
+		// A plain copy of the returned value, registered through on either
+		// side of the return (`out := rs`): each field still takes only its
+		// own routes.
+		"/public/cppub": true,
+		"/admin/cpadm":  true,
+		"/public/cbpub": true,
+		"/admin/cbadm":  true,
 		// Negative: the field holds a router registered through an
 		// intermediate local, which does not narrow to the field. Nothing is
 		// linked, so the route keeps its own path instead of a guessed prefix.
