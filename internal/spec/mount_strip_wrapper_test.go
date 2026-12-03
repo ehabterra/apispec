@@ -366,6 +366,20 @@ func TestNetHTTPHandleMount(t *testing.T) {
 			assign(6, logMW(typedIdent("rw", "net/http.Handler"))),
 		},
 	}
+	// `stripped := StripPrefix("/sl", sl); sh := logMW(stripped)`: the
+	// stripped inside sh's value is read where sh was assigned.
+	strippedLocal := handleEdge("/sl/", typedIdent("sh", "net/http.Handler"))
+	strippedLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"stripped": {assign(5, strip("/sl", typedIdent("sl", serveMux)))},
+		"sh":       {assign(6, logMW(typedIdent("stripped", "net/http.Handler")))},
+	}
+	// The same, with stripped written only after sh was built: what sh holds
+	// is not the strip, so it stays a route.
+	strippedLater := handleEdge("/sz/", typedIdent("sh", "net/http.Handler"))
+	strippedLater.AssignmentMap = map[string][]metadata.Assignment{
+		"sh":       {assign(5, logMW(typedIdent("stripped", "net/http.Handler")))},
+		"stripped": {assign(6, strip("/sz", typedIdent("sz", serveMux)))},
+	}
 
 	cases := []struct {
 		name       string
@@ -396,6 +410,10 @@ func TestNetHTTPHandleMount(t *testing.T) {
 		{"two routers inside one strip are no mount and no route", handleEdge("/two/", strip("/two", mw("either", typedIdent("x", serveMux), typedIdent("y", serveMux)))), false, false, "", ""},
 		{"stacked strips are no mount and no route", handleEdge("/n/", strip("/n", strip("/m", typedIdent("nm", serveMux)))), false, false, "", ""},
 		{"wrapper reassigned through itself stays a route", reassigned, false, true, "", ""},
+		{"strip held in a local wrapped in another local", strippedLocal, true, false, "/sl", "sl"},
+		{"strip local written after the value reading it stays a route", strippedLater, false, true, "", ""},
+		{"router beside the strip wrapper is no mount and no route", handleEdge("/ar/", mw("either", strip("/a", typedIdent("a", serveMux)), typedIdent("b", serveMux))), false, false, "", ""},
+		{"two strips inside one middleware beside a third are no mount and no route", handleEdge("/abc/", mw("either", mw("either", strip("/a", typedIdent("a", serveMux)), strip("/b", typedIdent("b", serveMux))), strip("/c", typedIdent("c", serveMux)))), false, false, "", ""},
 	}
 	for _, cfg := range []struct {
 		name string

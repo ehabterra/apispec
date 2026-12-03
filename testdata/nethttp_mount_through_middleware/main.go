@@ -49,6 +49,10 @@ func innerLocalHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: "inner-local"})
 }
 
+func strippedLocalHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "stripped-local"})
+}
+
 func timeoutHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: "timeout"})
 }
@@ -92,6 +96,14 @@ func main() {
 	lh.HandleFunc("GET /l", localHandler)
 	h := logMW(http.StripPrefix("/lh", lh))
 	std.Handle("/lh/", h)
+
+	// The strip held in a local of its own, wrapped in another: served at
+	// /sl/s.
+	sl := http.NewServeMux()
+	sl.HandleFunc("GET /s", strippedLocalHandler)
+	stripped := http.StripPrefix("/sl", sl)
+	sh := logMW(stripped)
+	std.Handle("/sl/", sh)
 
 	// The middleware inside the strip held in a local: served at /li/x.
 	li := http.NewServeMux()

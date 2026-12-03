@@ -338,3 +338,23 @@ func TestAppendArgProducersDescendsNestedCalls(t *testing.T) {
 		t.Errorf("producers = %v, want only the ids passed in", got)
 	}
 }
+
+// TestWithArgProducersFollowsLocals covers the local form of issue #734:
+// `stripped := http.StripPrefix("/api", api); h := logMW(stripped)` records
+// stripped's producer under logMW and api's under StripPrefix, so the producers
+// of h must be followed through both to reach api. A local wrapped through
+// itself records a producer as its own argument; that must end, not loop.
+func TestWithArgProducersFollowsLocals(t *testing.T) {
+	tree := &LazyTree{producerArgs: map[string][]string{
+		"app.logMW@6":            {"net/http.StripPrefix@5", "app.logMW@6"},
+		"net/http.StripPrefix@5": {"net/http.NewServeMux@3"},
+	}}
+	got := tree.withArgProducers("app.logMW@6")
+	want := []string{"app.logMW@6", "net/http.StripPrefix@5", "app.logMW@6", "net/http.NewServeMux@3"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("withArgProducers = %v, want %v (direct arguments as recorded, then the ones below them)", got, want)
+	}
+	if got := tree.withArgProducers("app.other@9"); !reflect.DeepEqual(got, []string{"app.other@9"}) {
+		t.Errorf("withArgProducers without arguments = %v, want the producer alone", got)
+	}
+}

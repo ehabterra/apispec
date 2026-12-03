@@ -1352,27 +1352,44 @@ func closureAssignedTo(cp ContextProvider, edge *metadata.CallGraphEdge, arg *me
 	return lit
 }
 
-// assignmentInEffect returns the value a local holds at the call, or nil when
-// the facts do not pin one down.
+// readPoint is where a local is read. At the registration call itself an
+// assignment may sit at the point; inside a value already read from a local it
+// is that value's own assignment, whose right-hand side sees only what was
+// written strictly above it; `rw = logMW(rw)` meets its own write there, which
+// leaves the inner rw unread (localAt) rather than read as itself.
+type readPoint struct {
+	pos    codePos
+	strict bool
+}
+
+// callPoint is the read point of an edge's call.
+func callPoint(edge *metadata.CallGraphEdge) readPoint {
+	file, line, col := positionOfInstanceID(edge.Callee.ID())
+	return readPoint{pos: codePos{file: file, line: line, col: col}}
+}
+
+// above reports whether an assignment at p is written ahead of the point.
+func (r readPoint) above(p codePos) bool {
+	return p.beforeOrAt(r.pos) && (!r.strict || p != r.pos)
+}
+
+// localAt returns the value a local holds at a read point, or nil when the
+// facts do not pin one down, with the point that value was built at, where the
+// locals inside it are read in turn.
 //
 // latestAssignment answers with the last assignment in source order, which is
 // wrong for a local reassigned on a branch: `sh := A; if cond { sh = B }` then
 // `use(sh)` would read B although A reaches the call whenever cond is false.
-// Here every assignment must sit above the call and dominate it, as
-// closureAssignedTo requires; then all of them run, in order, before the call,
+// Here every assignment must sit above the point and dominate it, as
+// closureAssignedTo requires; then all of them run, in order, before the point,
 // and the one written last is the value — `sh := A; sh = B; use(sh)` still
 // resolves to B. Any assignment that fails the test (a branch, a write below
-// the call that a loop can carry back, an inner block's shadowing `:=`) leaves
+// the point that a loop can carry back, an inner block's shadowing `:=`) leaves
 // the value unresolved rather than guessed (golden rule #7).
-func assignmentInEffect(cp ContextProvider, edge *metadata.CallGraphEdge, name string) *metadata.CallArgument {
+func localAt(cp ContextProvider, edge *metadata.CallGraphEdge, name string, at readPoint) (*metadata.CallArgument, readPoint) {
 	impl, ok := cp.(*ContextProviderImpl)
-	if !ok || edge == nil || name == "" {
-		return nil
-	}
-	callFile, callLine, callCol := positionOfInstanceID(edge.Callee.ID())
-	call := codePos{file: callFile, line: callLine, col: callCol}
-	if !call.valid() {
-		return nil
+	if !ok || edge == nil || name == "" || !at.pos.valid() {
+		return nil, readPoint{}
 	}
 	flow := impl.controlFlow()
 	var (
@@ -1380,16 +1397,19 @@ func assignmentInEffect(cp ContextProvider, edge *metadata.CallGraphEdge, name s
 		latest codePos
 	)
 	for _, a := range pathVarAssignments(cp, edge, name) {
-		at := assignmentPos(impl.meta, &a)
-		if !at.valid() || at.file != call.file || !at.beforeOrAt(call) || !flow.dominates(at, call) || !flow.inScope(at, call) {
-			return nil
+		pos := assignmentPos(impl.meta, &a)
+		if !pos.valid() || pos.file != at.pos.file || !at.above(pos) || !flow.dominates(pos, at.pos) || !flow.inScope(pos, at.pos) {
+			return nil, readPoint{}
 		}
-		if value == nil || latest.beforeOrAt(at) {
+		if value == nil || latest.beforeOrAt(pos) {
 			v := a.Value
-			value, latest = &v, at
+			value, latest = &v, pos
 		}
 	}
-	return value
+	if value == nil {
+		return nil, readPoint{}
+	}
+	return value, readPoint{pos: latest, strict: true}
 }
 
 // closureAt is closureAssignedTo at a tracker node's call, nil without a node.
@@ -1488,7 +1508,7 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 // The wrapper is written inline (`.Handler(http.StripPrefix("/api", sub))`) or
 // assigned to a local first (`sh := http.StripPrefix("/api", sub)`), the
 // variable form golden rule 11 asks for; the local resolves to the assignment
-// in effect at the call (assignmentInEffect), and a wrapper reassigned on a
+// in effect at the call (localAt), and a wrapper reassigned on a
 // branch is no mount match. Middleware on either side of it is looked through
 // (handlerWalk, issue #734): `logMW(http.StripPrefix("/api", api))` and
 // `http.StripPrefix("/in", logMW(in))` mount api and in exactly as the bare
@@ -1497,9 +1517,10 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 // The wrapped handler must hold exactly one router per RouterArgTypeRegex when
 // one is set: a stripped FileServer is a route, not a mount. Anything that
 // leaves the prefix ambiguous is no mount either (golden rule 7): two strip
-// wrappers side by side, two routers inside one, or a second strip wrapper
-// inside the first, whose prefixes compose into a path one MountInfo.Path
-// cannot carry.
+// wrappers anywhere in the expression, two routers inside one, a router served
+// beside the wrapper rather than through it, or a second strip wrapper inside
+// the first, whose prefixes compose into a path one MountInfo.Path cannot
+// carry.
 func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (wrapper *StripWrapper, call, router *metadata.CallArgument) {
 	idx := m.pattern.RouterArgIndex
 	if idx < 0 || len(edge.Args) <= idx || edge.Args[idx] == nil {
@@ -1513,19 +1534,25 @@ func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (
 		}
 		walk.router = re
 	}
-	wrapper, call, inline := walk.findStrip(edge.Args[idx], true)
-	if wrapper == nil {
+	start := callPoint(edge)
+	hit, ambiguous := walk.findStrip(edge.Args[idx], start)
+	if hit.wrapper == nil || ambiguous {
 		return nil, nil, nil
 	}
-	inner := call.Args[wrapper.HandlerArgIndex]
+	inner := hit.call.Args[hit.wrapper.HandlerArgIndex]
 	if walk.router == nil {
-		return wrapper, call, inner
+		return hit.wrapper, hit.call, inner
 	}
-	routers, nested := walk.routers(inner, inline, nil)
+	routers, nested := walk.routers(inner, hit.at, nil)
 	if len(routers) != 1 || nested {
 		return nil, nil, nil
 	}
-	return wrapper, call, routers[0]
+	// The router inside the wrapper must be the only one the whole argument
+	// serves: `either(http.StripPrefix("/a", a), b)` also serves b, unstripped.
+	if all, _ := walk.routers(edge.Args[idx], start, nil); len(all) != 1 {
+		return nil, nil, nil
+	}
+	return hit.wrapper, hit.call, routers[0]
 }
 
 // stripWrapperOf returns the StripWrapper a call is, or nil. A wrapper call
@@ -1567,7 +1594,11 @@ func (m *MountPatternMatcherImpl) routerArgIsRouter(edge *metadata.CallGraphEdge
 // through wrapper calls as strippedRouter does (handlerWalk), so whatever a
 // stripped mount finds inside a middleware, the route side finds too.
 func argHoldsRouter(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metadata.CallArgument, re *regexp.Regexp) bool {
-	routers, _ := handlerWalk{cp: cp, edge: edge, router: re}.routers(arg, true, nil)
+	var at readPoint
+	if edge != nil {
+		at = callPoint(edge)
+	}
+	routers, _ := handlerWalk{cp: cp, edge: edge, router: re}.routers(arg, at, nil)
 	return len(routers) > 0
 }
 
@@ -1590,12 +1621,14 @@ func argHoldsRouter(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metad
 // way the one-level look-through since #730 already judged it.
 //
 // The walk is bounded by the expression's own nesting: it never follows a call
-// into its callee. A local written in the registration's own expression is
-// read through the assignment in effect at the call (assignmentInEffect) — the
-// variable form golden rule 11 asks for — but a local inside a value already
-// read that way is not: that value was built at its assignment, where the
-// local may have held something else (`h = logMW(h)`), and reading it again at
-// the call would answer with the wrong one or loop.
+// into its callee. A local is read through the assignment in effect where it is
+// read (localAt) — the variable form golden rule 11 asks for. In the
+// registration's own expression that is the call; inside a value already read
+// from a local it is that value's assignment, strictly above it, since the
+// value was built there: `stripped := http.StripPrefix(p, api); h :=
+// logMW(stripped)` reads stripped where h was assigned, while `rw = logMW(rw)`
+// finds its own write at that point and stays unread rather than looping. Each
+// read moves the point strictly up the function, so the walk ends.
 type handlerWalk struct {
 	cp   ContextProvider
 	edge *metadata.CallGraphEdge
@@ -1605,14 +1638,14 @@ type handlerWalk struct {
 	strip func(*metadata.CallArgument) *StripWrapper
 }
 
-// resolve returns the value e stands for: a local in the registration's own
-// expression (inline) is the assignment in effect at the call, after which the
-// walk is no longer inline. Anything else is itself.
-func (w handlerWalk) resolve(e *metadata.CallArgument, inline bool) (*metadata.CallArgument, bool) {
-	if !inline || e.GetKind() != metadata.KindIdent {
-		return e, inline
+// resolve returns the value e stands for at the point: a local is the
+// assignment in effect there, read in turn at that assignment. Anything else is
+// itself.
+func (w handlerWalk) resolve(e *metadata.CallArgument, at readPoint) (*metadata.CallArgument, readPoint) {
+	if e.GetKind() != metadata.KindIdent {
+		return e, at
 	}
-	return assignmentInEffect(w.cp, w.edge, e.GetName()), false
+	return localAt(w.cp, w.edge, e.GetName(), at)
 }
 
 // isRouter reports whether e has a router type.
@@ -1623,14 +1656,14 @@ func (w handlerWalk) isRouter(e *metadata.CallArgument) bool {
 // routers appends to out every router e serves: e itself when it is one,
 // otherwise the routers inside the calls wrapped around it. nested reports a
 // strip wrapper met on the way, which strippedRouter declines.
-func (w handlerWalk) routers(e *metadata.CallArgument, inline bool, out []*metadata.CallArgument) (_ []*metadata.CallArgument, nested bool) {
+func (w handlerWalk) routers(e *metadata.CallArgument, at readPoint, out []*metadata.CallArgument) (_ []*metadata.CallArgument, nested bool) {
 	if e == nil {
 		return out, false
 	}
 	if w.isRouter(e) {
 		return append(out, e), false
 	}
-	if e, inline = w.resolve(e, inline); e == nil {
+	if e, at = w.resolve(e, at); e == nil {
 		return out, false
 	}
 	if w.isRouter(e) {
@@ -1642,43 +1675,49 @@ func (w handlerWalk) routers(e *metadata.CallArgument, inline bool, out []*metad
 	nested = w.strip != nil && w.strip(e) != nil
 	for _, a := range e.Args {
 		var n bool
-		out, n = w.routers(a, inline, out)
+		out, n = w.routers(a, at, out)
 		nested = nested || n
 	}
 	return out, nested
 }
 
-// findStrip returns the one strip wrapper call e is or wraps, and whether that
-// call is still in the registration's own expression. It stops at a router (a
-// router is not wrapped around anything) and at the first strip wrapper on
-// each branch; a second one beside it leaves the prefix ambiguous and finds
-// none.
-func (w handlerWalk) findStrip(e *metadata.CallArgument, inline bool) (*StripWrapper, *metadata.CallArgument, bool) {
+// stripHit is a strip wrapper call findStrip found, with the point the locals
+// inside it are read at.
+type stripHit struct {
+	wrapper *StripWrapper
+	call    *metadata.CallArgument
+	at      readPoint
+}
+
+// findStrip returns the strip wrapper call e is or wraps. It stops at a router
+// (a router is not wrapped around anything) and at the first strip wrapper on
+// each branch. More than one wrapper anywhere below e leaves the prefix
+// ambiguous: that is reported rather than read as none, so a middleware
+// holding two wrappers is not taken for one without any beside a third.
+func (w handlerWalk) findStrip(e *metadata.CallArgument, at readPoint) (hit stripHit, ambiguous bool) {
 	if e == nil || w.isRouter(e) {
-		return nil, nil, false
+		return stripHit{}, false
 	}
-	if e, inline = w.resolve(e, inline); e == nil || e.GetKind() != metadata.KindCall {
-		return nil, nil, false
+	if e, at = w.resolve(e, at); e == nil || e.GetKind() != metadata.KindCall {
+		return stripHit{}, false
 	}
 	if sw := w.strip(e); sw != nil {
-		return sw, e, inline
+		return stripHit{wrapper: sw, call: e, at: at}, false
 	}
-	var (
-		found      *StripWrapper
-		call       *metadata.CallArgument
-		callInline bool
-	)
 	for _, a := range e.Args {
-		sw, c, in := w.findStrip(a, inline)
-		if sw == nil {
+		sub, amb := w.findStrip(a, at)
+		if amb {
+			return stripHit{}, true
+		}
+		if sub.wrapper == nil {
 			continue
 		}
-		if found != nil {
-			return nil, nil, false
+		if hit.wrapper != nil {
+			return stripHit{}, true
 		}
-		found, call, callInline = sw, c, in
+		hit = sub
 	}
-	return found, call, callInline
+	return hit, false
 }
 
 // GetPattern returns the mount pattern
@@ -1755,7 +1794,7 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 //
 // h strips "/api", but resolving `prefix` at the Handle call reads "/other". So
 // a wrapper held in a local is read at its own call edge. That edge sits in the
-// same function as the mount (assignmentInEffect requires it), so every
+// same function as the mount (localAt requires it), so every
 // frame-based rung of the path ladder still walks the mount's ancestors. An
 // inline wrapper is constructed at the mount call; one nested inside a
 // middleware written there (`logMW(http.StripPrefix(prefix, sub))`, issue #734)

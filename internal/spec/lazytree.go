@@ -2550,7 +2550,37 @@ func (t *LazyTree) producersFor(akey assignmentKey) []string {
 	if !ok {
 		return nil
 	}
-	return append([]string{producer}, t.producerArgs[producer]...)
+	return t.withArgProducers(producer)
+}
+
+// withArgProducers returns producer followed by the producers of the values it
+// was given, transitively. appendArgProducers already descends a call nested
+// in the producing expression; a local in it stops at that local's own
+// producer, whose arguments are recorded under it in turn, so they are
+// followed here: `stripped := http.StripPrefix("/api", api); h :=
+// logMW(stripped)` stores api two producers down, exactly where the inline
+// `logMW(http.StripPrefix("/api", api))` stores it (issue #734). The direct
+// arguments come first, as recorded; a producer met again further down — a
+// local wrapped through itself — is not followed twice.
+func (t *LazyTree) withArgProducers(producer string) []string {
+	direct := t.producerArgs[producer]
+	out := append([]string{producer}, direct...)
+	if len(direct) == 0 {
+		return out
+	}
+	seen := make(map[string]bool, len(out))
+	for _, p := range out {
+		seen[p] = true
+	}
+	for i := 1; i < len(out); i++ {
+		for _, p := range t.producerArgs[out[i]] {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }
 
 // implementerKeys returns "implPkg.ImplType.method" for every recorded
