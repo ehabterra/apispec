@@ -1630,7 +1630,11 @@ func argHoldsRouter(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metad
 // middleware around that router. Telling the two apart needs the flow from a
 // callee's parameter to its result, which the metadata does not record (and a
 // dependency's declarations are not loaded at all), so that shape is judged the
-// way the one-level look-through since #730 already judged it.
+// way the one-level look-through since #730 already judged it. The same gap
+// covers a router handed to a configuration argument, `http.TimeoutHandler(
+// http.StripPrefix("/a", a), timeoutFor(b), msg)`: nothing records that
+// timeoutFor's result cannot carry a handler, so b counts as served and the
+// mount is declined as ambiguous rather than skipped by argument position.
 //
 // The walk is bounded by the expression's own nesting: it never follows a call
 // into its callee. A local is read through the assignment in effect where it is

@@ -47,6 +47,12 @@ func TestTestdata_NetHTTPMountThroughMiddleware(t *testing.T) {
 		// it is not read, since the tracker binds the local to its last write.
 		{"/tf", "sub-mux behind a later-rewritten strip local keeps its own path"},
 		{"/wb/ts", "rewritten strip local mounted at its own registration"},
+		// Change-detector: a router passed only to a configuration call
+		// (`timeoutFor(cfg)`) is counted as served, since nothing records
+		// that the call's result cannot carry a handler; the mount is
+		// declined as ambiguous, so the stripped sub-mux keeps its own path.
+		{"/c", "sub-mux beside a router in a configuration argument keeps its own path"},
+		{"/cf/g", "router used in a configuration argument mounted at its own registration"},
 	}, []unstrippedMountPathCase{
 		{"/users", "outer-middleware mount dropped its prefix"},
 		{"/items", "inner-middleware mount dropped its prefix"},
@@ -69,6 +75,9 @@ func TestTestdata_NetHTTPMountThroughMiddleware(t *testing.T) {
 		{"/m/k", "stacked strips documented under only the inner prefix"},
 		{"/al/", "mount through an aliased strip documented as a route"},
 		{"/wa/ts", "routes of a strip local's later write hung under its earlier mount"},
+		{"/tc/", "mount beside a router in a configuration argument documented as a route"},
+		{"/tc/g", "router in a configuration argument hung under the strip's mount"},
+		{"/g", "router used in a configuration argument dropped its own mount prefix"},
 	})
 	for _, route := range []string{"/static/", "/plain", "/rh/"} {
 		if _, ok := out.Paths[route]; !ok {

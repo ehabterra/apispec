@@ -85,6 +85,20 @@ func secondHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: "second"})
 }
 
+func configuredHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "configured"})
+}
+
+func configHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "config"})
+}
+
+// timeoutFor computes a timeout from a router without serving it.
+func timeoutFor(m *http.ServeMux) time.Duration {
+	_ = m
+	return time.Second
+}
+
 func main() {
 	std := http.NewServeMux()
 
@@ -183,6 +197,19 @@ func main() {
 	ws = http.StripPrefix("/wb", second)
 	std.Handle("/wa/", wh)
 	std.Handle("/wb/", ws)
+
+	// A router passed to a configuration argument, not served: TimeoutHandler
+	// serves only the strip, so /tc/ serves tc's routes at /tc/c. Telling the
+	// timeoutFor call apart from a middleware needs to know its result cannot
+	// carry a handler, a type fact the metadata does not record; the walk
+	// counts cfg too and declines the mount as ambiguous, so tc keeps its own
+	// path and /tc/ is not a route.
+	tc := http.NewServeMux()
+	tc.HandleFunc("GET /c", configuredHandler)
+	cfg := http.NewServeMux()
+	cfg.HandleFunc("GET /g", configHandler)
+	std.Handle("/tc/", http.TimeoutHandler(http.StripPrefix("/tc", tc), timeoutFor(cfg), "timeout"))
+	std.Handle("/cf/", http.StripPrefix("/cf", cfg))
 
 	_ = http.ListenAndServe(":8080", std)
 }
