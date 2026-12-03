@@ -79,6 +79,18 @@ func targetTwice() {
 	local.Use(mw)
 }
 
+func writtenAfterCopy(admin R) {
+	local := admin
+	admin = New()
+	local.Use(mw)
+}
+
+func copiedAfterWrite() {
+	m := &M{}
+	local := m
+	local.Use(mw)
+}
+
 func produced() {
 	r := New()
 	r.Use(mw)
@@ -166,6 +178,12 @@ func TestIdentAliasFollowsOnlyAProvenCopy(t *testing.T) {
 		{"a copy in a branch", "branch", "local", "local", ""},
 		// The copied variable was written twice: the copy may hold either.
 		{"a copy of a variable written twice", "targetTwice", "local", "local", ""},
+		// The copied variable's one write comes after the copy, so the copy
+		// holds what the variable held before it (`local := g; g =
+		// g.Group(...)`): not followed.
+		{"a copy of a variable written after it", "writtenAfterCopy", "local", "local", ""},
+		// The copied variable's one write comes before the copy: followed.
+		{"a copy of a variable written before it", "copiedAfterWrite", "local", "m", "m"},
 		// A closure's copy is not followed: a closure parameter can share the
 		// name with the enclosing function's copy.
 		{"a copy read in a closure", metadata.FuncLitPrefix, "local", "local", ""},

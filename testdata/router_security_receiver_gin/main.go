@@ -75,6 +75,17 @@ func registerH(pub, admin *gin.Engine) {
 	admin.GET("/h/adm", h)
 }
 
+// Shape M: the parameter is reassigned to a group derived from it after the
+// copy, so the copy still holds the group the caller passed: its route is
+// neither under /new nor guarded by the derived group's Use.
+func registerM(g *gin.RouterGroup) {
+	local := g
+	g = g.Group("/new")
+	g.Use(auth())
+	g.GET("/m/new", h)
+	local.GET("/m/loc", h)
+}
+
 func shapes(r *gin.Engine) {
 	pa, aa := r.Group("/pa"), r.Group("/aa")
 	registerA(pa, aa)
@@ -90,6 +101,8 @@ func shapes(r *gin.Engine) {
 
 	pf, af := r.Group("/pf"), r.Group("/af")
 	registerF(pf, af)
+
+	registerM(r.Group("/am"))
 }
 
 // Shape E: two engines in one function, no groups, served separately.

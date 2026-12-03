@@ -108,8 +108,9 @@ func producesValue(v *metadata.CallArgument) bool {
 //   - the local has exactly ONE recorded write, a plain identifier, written
 //     above the call in a region the call is inside (localAt's test), so no
 //     branch, loop or shadowing block can put another value there;
-//   - the variable copied has at most one write of its own, so the copy cannot
-//     have captured a value it later stopped holding;
+//   - the variable copied has at most one write of its own, and that write
+//     passes the same test against the COPY: `local := g; g = g.Group("/v")`
+//     leaves local holding the g passed in, not the group g holds at the call;
 //   - the call is written in a declared function or method. A closure's calls
 //     are not pinned at all: its own parameter can share a name with a copy in
 //     the function around it, the name-keyed scope cannot tell the two apart,
@@ -124,9 +125,11 @@ func (c *ContextProviderImpl) followCopies(edge *metadata.CallGraphEdge, name st
 	if strings.HasPrefix(c.GetString(edge.Caller.Name), metadata.FuncLitPrefix) {
 		return name, copyUnproven
 	}
+	// at is where cur is read: the call for the local itself, then each copy
+	// for the variable it copies.
 	at := callPoint(edge)
 	cur := name
-	for range aliasHopLimit {
+	for hop := range aliasHopLimit {
 		w := c.aliasWriteOf(edge, frame, cur)
 		switch {
 		case w.writes == 0:
@@ -135,18 +138,22 @@ func (c *ContextProviderImpl) followCopies(edge *metadata.CallGraphEdge, name st
 			return cur, copyVariable
 		case w.writes > 1:
 			return name, copyUnproven
+		}
+		// The local's own write is tested only when it is a copy to follow;
+		// any other ends the walk at name itself, which is the old answer.
+		isCopy := w.assign.Value.GetKind() == metadata.KindIdent
+		if hop > 0 || isCopy {
+			pos, ok := c.writeReaches(w.assign, at)
+			if !ok {
+				return name, copyUnproven
+			}
+			at = readPoint{pos: pos, strict: true}
+		}
+		switch {
 		case producesValue(&w.assign.Value):
 			return cur, copyProduced
-		case w.assign.Value.GetKind() != metadata.KindIdent:
+		case !isCopy:
 			return cur, copyRead
-		}
-		if !at.pos.valid() {
-			return name, copyUnproven
-		}
-		flow := c.controlFlow()
-		pos := assignmentPos(c.meta, w.assign)
-		if !pos.valid() || pos.file != at.pos.file || !at.above(pos) || !flow.dominates(pos, at.pos) || !flow.inScope(pos, at.pos) {
-			return name, copyUnproven
 		}
 		next := w.assign.Value.GetName()
 		if next == "" || next == cur || next == "nil" {
@@ -155,6 +162,21 @@ func (c *ContextProviderImpl) followCopies(edge *metadata.CallGraphEdge, name st
 		cur = next
 	}
 	return name, copyUnproven
+}
+
+// writeReaches returns the position of a, when a is written above the read
+// point at, dominates it and encloses it (localAt's test) — so a runs, and is
+// the variable's value, whenever the read does.
+func (c *ContextProviderImpl) writeReaches(a *metadata.Assignment, at readPoint) (codePos, bool) {
+	if !at.pos.valid() {
+		return codePos{}, false
+	}
+	flow := c.controlFlow()
+	pos := assignmentPos(c.meta, a)
+	if !pos.valid() || pos.file != at.pos.file || !at.above(pos) || !flow.dominates(pos, at.pos) || !flow.inScope(pos, at.pos) {
+		return codePos{}, false
+	}
+	return pos, true
 }
 
 // aliasWriteOf returns the writes recorded to name in the frame, memoized: the

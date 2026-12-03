@@ -36,6 +36,7 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 		cfg     func() *spec.APISpecConfig
 		secured []string
 		open    []string
+		absent  []string
 	}{
 		{
 			name: "router_security_receiver",
@@ -92,6 +93,7 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				"/e/adm",
 				"/af/v1/f/sub", // a group derived from the Use receiver
 				"/h/adm",       // engines passed in, Use through a copy
+				"/am/new/m/new",
 			},
 			open: []string{
 				"/pa/a/pub",
@@ -101,7 +103,15 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				"/e/pub",
 				"/pf/f/pub",
 				"/h/pub",
+				// M: the copy was taken before the parameter was reassigned
+				// to a derived group, so it is the passed group, unguarded.
+				// Change-detector: it belongs at /am/m/loc, but a copy of a
+				// parameter the frame writes again is not followed, so the
+				// route has no producer link (as on main); flips when it does.
+				"/m/loc",
 			},
+			// M: the copy must not take on the derived group's prefix or Use.
+			absent: []string{"/am/new/m/loc"},
 		},
 	}
 
@@ -129,6 +139,11 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 			for _, path := range tc.open {
 				if op := get(path); op.Security != nil {
 					t.Errorf("GET %s: expected no security (another router's Use), got %v", path, *op.Security)
+				}
+			}
+			for _, path := range tc.absent {
+				if _, ok := out.Paths[path]; ok {
+					t.Errorf("unexpected path %s", path)
 				}
 			}
 		})
