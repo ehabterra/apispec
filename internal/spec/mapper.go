@@ -3379,6 +3379,9 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 
 // detectEnumFromConstants detects if a type has associated constants that form an enum
 // This is a generic implementation using enhanced metadata with types.Info
+//
+// The package's constants come from a per-run index and the answer is memoized
+// per (package, type) — see enumCache. The returned slice is the caller's own.
 func detectEnumFromConstants(goType string, pkgName string, meta *metadata.Metadata) []interface{} {
 	if meta == nil {
 		return nil
@@ -3391,75 +3394,102 @@ func detectEnumFromConstants(goType string, pkgName string, meta *metadata.Metad
 		goType = core.Name
 	}
 
-	// Group constants by their resolved type and group index
-	constantGroups := make(map[string]map[int][]EnumConstant)
-
 	targetPkgName := pkgName
 	if goTypePkgName != "" {
 		targetPkgName = goTypePkgName
 	}
 
-	// Collect all constants and group them. Files in sorted order: a constant
-	// group can span files, and map order must never reach the output (golden
-	// rule #1).
-	if pkg, exist := meta.Packages[targetPkgName]; exist {
-		for _, fileName := range meta.SortedFileNames(targetPkgName) {
-			file := pkg.Files[fileName]
-			if file == nil {
-				continue
-			}
-			for _, variable := range sortedVariables(meta, file.Variables) {
-				if getStringFromPool(meta, variable.Tok) == "const" {
-					varType := getStringFromPool(meta, variable.Type)
-					resolvedType := getStringFromPool(meta, variable.ResolvedType)
-					varName := getStringFromPool(meta, variable.Name)
+	pkg, exist := meta.Packages[targetPkgName]
+	if !exist {
+		return nil
+	}
 
-					// For enum detection, we want to match against the declared type, not the underlying type
-					// Use the declared type if available, otherwise fall back to resolved type
-					targetType := varType
-					if targetType == "" {
-						targetType = resolvedType
-					}
+	cache := enumCacheOf(meta)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
 
-					// Check if this constant's type matches our target enum type
-					// For iota constants, we also need to check if they're in the same group as a typed constant
-					sameGroupAsTyped := varType == "" &&
-						isInSameGroupAsTypedConstant(variable.GroupIndex, goType, file.Variables, meta)
-					if typeMatches(targetType, goType, meta) || sameGroupAsTyped {
-						groupIndex := variable.GroupIndex
+	idx := cache.packageIndex(meta, targetPkgName, pkg)
+	values, ok := idx.results[goType]
+	if !ok {
+		values = idx.enumFor(goType, meta)
+		idx.results[goType] = values
+	}
+	// A copy, because the memo is shared and a schema owns its Enum.
+	return slices.Clone(values)
+}
 
-						// Key on the type the constant BELONGS to, not on what its
-						// own declaration happens to say. Only the first member of
-						// an iota block carries the type (`Low Priority = iota`,
-						// then Medium, High, Critical); keying those by their
-						// resolved `int` split one enum across two keys, which cost
-						// `Priority` the value 0 — the typed member sat alone in its
-						// own group and lost the "biggest group" contest.
-						groupType := targetType
-						if sameGroupAsTyped {
-							groupType = goType
-						}
-
-						if constantGroups[groupType] == nil {
-							constantGroups[groupType] = make(map[int][]EnumConstant)
-						}
-
-						enumConst := EnumConstant{
-							Name:     varName,
-							Type:     varType,
-							Resolved: resolvedType,
-							Value:    variable.ComputedValue,
-							Group:    groupIndex,
-						}
-
-						constantGroups[groupType][groupIndex] = append(
-							constantGroups[groupType][groupIndex],
-							enumConst,
-						)
-					}
-				}
-			}
+// enumFor collects goType's enum from the package's indexed constants.
+func (idx *pkgConstIndex) enumFor(goType string, meta *metadata.Metadata) []interface{} {
+	// typeMatches depends only on the two type names, and a package declares far
+	// fewer types than constants, so each distinct name is matched once.
+	matched := make(map[string]bool)
+	matches := func(constType string) bool {
+		m, ok := matched[constType]
+		if !ok {
+			m = typeMatches(constType, goType, meta)
+			matched[constType] = m
 		}
+		return m
+	}
+	// Whether a block holds a constant that declares goType — asked for every
+	// untyped member of the block, answered once per block.
+	blockTyped := make(map[int]bool)
+	inTypedBlock := func(block int) bool {
+		typed, ok := blockTyped[block]
+		if !ok {
+			typed = slices.ContainsFunc(idx.blockTypes[block], matches)
+			blockTyped[block] = typed
+		}
+		return typed
+	}
+
+	// Group constants by their resolved type and group index
+	constantGroups := make(map[string]map[int][]EnumConstant)
+
+	// The index lists constants in sorted file order, then sorted name order: a
+	// group index recurs across files, and map order must never reach the
+	// output (golden rule #1).
+	for _, c := range idx.consts {
+		// For enum detection, we want to match against the declared type, not the underlying type
+		// Use the declared type if available, otherwise fall back to resolved type
+		targetType := c.declared
+		if targetType == "" {
+			targetType = c.resolved
+		}
+
+		// Check if this constant's type matches our target enum type
+		// For iota constants, we also need to check if they're in the same group as a typed constant
+		sameGroupAsTyped := c.declared == "" && inTypedBlock(c.block)
+		if !sameGroupAsTyped && !matches(targetType) {
+			continue
+		}
+
+		// Key on the type the constant BELONGS to, not on what its
+		// own declaration happens to say. Only the first member of
+		// an iota block carries the type (`Low Priority = iota`,
+		// then Medium, High, Critical); keying those by their
+		// resolved `int` split one enum across two keys, which cost
+		// `Priority` the value 0 — the typed member sat alone in its
+		// own group and lost the "biggest group" contest.
+		groupType := targetType
+		if sameGroupAsTyped {
+			groupType = goType
+		}
+
+		if constantGroups[groupType] == nil {
+			constantGroups[groupType] = make(map[int][]EnumConstant)
+		}
+
+		constantGroups[groupType][c.group] = append(
+			constantGroups[groupType][c.group],
+			EnumConstant{
+				Name:     c.name,
+				Type:     c.declared,
+				Resolved: c.resolved,
+				Value:    c.value,
+				Group:    c.group,
+			},
+		)
 	}
 
 	// One declared type, or none. Constants of two different declared types are
@@ -3501,19 +3531,6 @@ func detectEnumFromConstants(goType string, pkgName string, meta *metadata.Metad
 	}
 
 	return extractEnumValues(all)
-}
-
-// sortedVariables returns a file's variables in name order. Enum detection reads
-// them to build constant groups, and a group's membership must not depend on map
-// order.
-func sortedVariables(meta *metadata.Metadata, vars map[string]*metadata.Variable) []*metadata.Variable {
-	out := make([]*metadata.Variable, 0, len(vars))
-	for _, name := range slices.Sorted(maps.Keys(vars)) {
-		if v := vars[name]; v != nil {
-			out = append(out, v)
-		}
-	}
-	return out
 }
 
 // EnumConstant represents a constant that might be part of an enum
@@ -4396,20 +4413,6 @@ func addRefSchemaForType(goType string) *Schema {
 	// For custom types not found in metadata, create a reference
 	goType = strings.TrimPrefix(goType, "*")
 	return &Schema{Ref: refComponentsSchemasPrefix + schemaComponentNameReplacer.Replace(goType)}
-}
-
-// isInSameGroupAsTypedConstant checks if a constant is in the same group as a typed constant
-func isInSameGroupAsTypedConstant(groupIndex int, targetType string, variables map[string]*metadata.Variable, meta *metadata.Metadata) bool {
-	for _, variable := range variables {
-		if getStringFromPool(meta, variable.Tok) == "const" &&
-			variable.GroupIndex == groupIndex {
-			varType := getStringFromPool(meta, variable.Type)
-			if typeMatches(varType, targetType, meta) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // parseArraySize parses the array size from Go array syntax
