@@ -1615,7 +1615,7 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 		if w == nil {
 			return mountInfo
 		}
-		mountInfo.Path, mountInfo.DynamicParams = m.resolvePathArg(call.Args[w.PathArgIndex], node)
+		mountInfo.Path, mountInfo.DynamicParams = m.resolvePathArg(call.Args[w.PathArgIndex], m.wrapperSite(node, edge, call))
 		mountInfo.RouterArg = router
 		mountInfo.Assignment = m.findAssignmentFunction(router)
 		return mountInfo
@@ -1639,6 +1639,56 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 
 	return mountInfo
 }
+
+// wrapperSite is the node a stripped mount's prefix is resolved at.
+//
+// The prefix is evaluated when the wrapper is CONSTRUCTED, not when it is
+// mounted: in
+//
+//	prefix := "/api"
+//	h := http.StripPrefix(prefix, sub)
+//	prefix = "/other"
+//	mux.Handle("/api/", h)
+//
+// h strips "/api", but resolving `prefix` at the Handle call reads "/other". So
+// a wrapper held in a local is read at its own call edge. That edge sits in the
+// same function as the mount (assignmentInEffect requires it), so every
+// frame-based rung of the path ladder still walks the mount's ancestors. An
+// inline wrapper is constructed at the mount call; a wrapper call with no
+// recorded edge keeps the mount node, the answer before this existed.
+func (m *MountPatternMatcherImpl) wrapperSite(node TrackerNodeInterface, edge *metadata.CallGraphEdge, call *metadata.CallArgument) TrackerNodeInterface {
+	if call == nil || edge.Args[m.pattern.RouterArgIndex] == call {
+		return node
+	}
+	impl, ok := m.contextProvider.(*ContextProviderImpl)
+	if !ok || impl.meta == nil {
+		return node
+	}
+	// An assignment's right-hand side carries no edge link (only call
+	// arguments do), so the wrapper's edge is found by its position among the
+	// calls this function makes.
+	pos := impl.GetString(call.Position)
+	if pos == "" {
+		return node
+	}
+	callerID := edge.Caller.ID()
+	for _, e := range impl.meta.Callers[edge.Caller.BaseID()] {
+		if e != edge && impl.GetString(e.Position) == pos && e.Caller.ID() == callerID {
+			return edgeAtNode{TrackerNodeInterface: node, edge: e}
+		}
+	}
+	return node
+}
+
+// edgeAtNode is a tracker node read at another call edge of the same function:
+// its ancestors, bindings and children are the node's own.
+type edgeAtNode struct {
+	TrackerNodeInterface
+	edge *metadata.CallGraphEdge
+}
+
+// GetEdge returns the substituted edge.
+func (n edgeAtNode) GetEdge() *metadata.CallGraphEdge { return n.edge }
 
 // SecurityPatternMatcherImpl implements SecurityPatternMatcher
 type SecurityPatternMatcherImpl struct {

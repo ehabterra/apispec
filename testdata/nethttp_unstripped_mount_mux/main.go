@@ -34,6 +34,10 @@ func deepHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: "deep"})
 }
 
+func lateHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "late"})
+}
+
 func main() {
 	std := http.NewServeMux()
 
@@ -62,6 +66,17 @@ func main() {
 	inner.HandleFunc("/z", deepHandler).Methods("GET")
 	muxR.PathPrefix("/y").Handler(http.StripPrefix("/y", inner))
 	std.Handle("/x/", http.StripPrefix("/x", muxR))
+
+	// A mux stripped mount through a local wrapper whose prefix variable is
+	// reassigned after the wrapper is built: the wrapper strips "/q", so the
+	// route is served at /x/q/late, never /x/gone/late.
+	lateR := mux.NewRouter()
+	lateR.HandleFunc("/late", lateHandler).Methods("GET")
+	qp := "/q"
+	qw := http.StripPrefix(qp, lateR)
+	qp = "/gone"
+	muxR.PathPrefix("/q").Handler(qw)
+	_ = qp
 
 	_ = http.ListenAndServe(":8080", std)
 }

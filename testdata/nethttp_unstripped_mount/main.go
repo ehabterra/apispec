@@ -56,6 +56,14 @@ func mwLocalHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: "mw-local"})
 }
 
+func lateHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "late"})
+}
+
+func earlyHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "early"})
+}
+
 func wrappedHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: "wrapped"})
 }
@@ -111,6 +119,25 @@ func main() {
 	vm.HandleFunc("GET /vv", varHandler)
 	vw := http.StripPrefix("/v", vm)
 	std.Handle("/v/", vw)
+
+	// The prefix is read when the wrapper is built: rw strips "/rp" though rp
+	// holds "/late" by the time it is mounted. Served at /rp/items.
+	rpm := http.NewServeMux()
+	rpm.HandleFunc("GET /items", lateHandler)
+	rp := "/rp"
+	rw := http.StripPrefix(rp, rpm)
+	rp = "/late"
+	std.Handle("/rp/", rw)
+	_ = rp
+
+	// The control: a reassignment BEFORE the wrapper is built is the value it
+	// strips. Served at /lp/items, never /early/items.
+	lpm := http.NewServeMux()
+	lpm.HandleFunc("GET /items", earlyHandler)
+	lp := "/early"
+	lp = "/lp"
+	lw := http.StripPrefix(lp, lpm)
+	std.Handle("/lp/", lw)
 
 	// Stripped with a Go 1.22 method pattern: the path the wrapper strips is
 	// the prefix, the verb is not part of it. Served at /m/mm.

@@ -61,6 +61,8 @@ func TestTestdata_NetHTTPUnstrippedMount(t *testing.T) {
 		{"/hu/hh", "unstripped sub-mux mounted inside a helper"},
 		{"/api/users", "sub-mux behind an inline StripPrefix"},
 		{"/v/vv", "StripPrefix assigned to a local first"},
+		{"/rp/items", "local StripPrefix strips the prefix it was built with"},
+		{"/lp/items", "prefix reassigned before the wrapper was built"},
 		{"/m/mm", "stripped mount with a Go 1.22 method pattern"},
 		{"/x/y/z", "stripped mount inside a sub-mux that is itself served stripped"},
 		{"/x/w/q", "unstripped sub-mux inside a stripped one"},
@@ -78,6 +80,8 @@ func TestTestdata_NetHTTPUnstrippedMount(t *testing.T) {
 		{"/hu/", "helper's unstripped sub-mux documented as a route of its own"},
 		{"/v/", "a local-held StripPrefix mount documented as a route"},
 		{"/vv", "local-held StripPrefix mount dropped its prefix"},
+		{"/late/items", "local StripPrefix read its prefix at the mount, after a reassignment"},
+		{"/early/items", "prefix overwritten before the wrapper was built still used"},
 		{"/mm", "method-pattern StripPrefix mount dropped its prefix"},
 		{"/users", "stripped mount dropped its prefix"},
 		{"/y/z", "inner strip dropped the outer stripped prefix"},
@@ -106,6 +110,7 @@ func TestTestdata_NetHTTPUnstrippedMountMux(t *testing.T) {
 		{"/full/c", "unstripped sub-mux spelling the whole path"},
 		{"/api/users", "mux router behind an inline StripPrefix"},
 		{"/x/y/z", "mux stripped mount inside a ServeMux stripped mount"},
+		{"/x/q/late", "mux local StripPrefix strips the prefix it was built with"},
 	}, []unstrippedMountPathCase{
 		{"/sb/b", "unstripped mount prefix composed: ServeMux does not strip"},
 		{"/full/full/c", "unstripped mount prefix doubled"},
@@ -113,5 +118,6 @@ func TestTestdata_NetHTTPUnstrippedMountMux(t *testing.T) {
 		{"/full/", "unstripped sub-mux documented as a route of its own"},
 		{"/y/z", "inner strip replaced the outer ServeMux strip"},
 		{"/users", "stripped mount dropped its prefix"},
+		{"/x/gone/late", "mux local StripPrefix read its prefix at the mount, after a reassignment"},
 	})
 }
