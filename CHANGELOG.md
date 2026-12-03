@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.12] - 2026-12-03
+
+Routers keep their prefixes through the helpers real services wrap them in.
+A group or router returned by a helper, forwarded through helpers, held in a
+package-level variable, embedded in a struct, stored in a field, or mounted
+through a wrapper's own `Mount`, through `http.StripPrefix` or through
+middleware around it now documents its routes under the right path, and a
+helper called from several places prefixes each call's routes with that
+call's group. Handlers in a local variable, a closure, or forwarded with
+`append(c.h, h...)` are documented, and a status or `Content-Type` set before
+a helper call applies to the body the helper writes. On a large project this
+costs about the same CPU as 0.5.11 and runs faster, with more routes found.
+
 ### Added
 
 - **Parameters bound from a whole struct are documented.** Binding a struct
@@ -104,6 +117,165 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `c.Response().WriteHeader` was lost: an echo handler that commits a 201 and
   then sends a file was documented as 200. These writers now behave like
   net/http's (#576).
+
+- **A handler closure held in a local variable is documented.**
+  `h := func(c *gin.Context) {...}; r.GET("/geo", h)` found the route but
+  documented no parameters or responses, where the same literal written
+  inline was fully documented. The variable now resolves to its closure, also
+  through a helper's parameter and as `var h http.HandlerFunc = func…`. A
+  variable reassigned between two closures stays unresolved rather than
+  naming one of them (#610).
+- **A closure declared in an `if`, `switch` or `for` initializer no longer
+  names a later handler.** In `if h := func…; h != nil {}` the name `h` ends
+  with the statement, but a later `register(h)` of a different `h` was
+  documented with the initializer's closure (#618).
+- **An empty sub-path is documented at the prefix, without a trailing
+  slash.** `users := api.Group("/users"); users.GET("", h)` is served at
+  `/users` by gin, echo and fiber but was documented as `/users/`, so a
+  generated client called the wrong URL. An explicit `"/"` still documents
+  the trailing slash its router registers (#609).
+- **A handler registered at two prefixes, one extending the other, is
+  documented at both.** The shorter registration was dropped as an echo of a
+  nested mount, losing routes such as
+  `/{username}/{reponame}/attachments/{uuid}` on gitea. Only one
+  registration reached through nested mounts is collapsed now (#614).
+- **Routes mounted through a wrapper router's own `Mount` method keep the
+  mount prefix.** A `func (r *Router) Mount(p string, sub *Router)` that
+  forwards into chi's `Mount` was not recognised as a mount, so every
+  mounted route was documented at the root. A sub-router held in a variable
+  (`api := APIRoutes()`) resolves too (#611).
+- **A group or router returned by a helper keeps its prefix.**
+  `v1 := V1(r); v1.GET("/same", h)` documented `/same` instead of
+  `/v1/same`, and a helper that creates, mounts and returns a router
+  (`s := Sub(r); s.Get("/x", h)`, or inline `Sub(r).Get(...)`) lost the
+  mount prefix. Each call of the helper gets its own prefix, also when it is
+  called from a function that was itself handed the router (#633, #639,
+  #680).
+- **A router forwarded through helpers documents each caller's routes under
+  that caller's group.** A router parameter passed on through helpers
+  (`WrapReg(parent)` calling `IdReg(parent)`) resolved to the first caller's
+  group for every caller, and a second call of the same forwarding helper
+  (`PartFwd(pa, "/p1"); PartFwd(d.g, "/p2")`) was skipped entirely (#636,
+  #675).
+- **A helper taking both a group and a handler documents each route once,
+  under the group.** `reg(api, "/x", h)` documented the route twice, under
+  the prefix with no handler and unprefixed with the real one, plus an
+  `/api/{path}` copy. It is now one route with the handler's parameters and
+  responses (#615).
+- **A group created inline on a gin engine and passed to a function keeps
+  its prefix.** `register(r.Group("/x"))` with `r := gin.New()` documented
+  its routes without `/x` (#635).
+- **Routes registered through a router embedded in a user struct keep their
+  group prefix.** `type Server struct{ *gin.Engine }`, and the same with
+  echo's `*echo.Echo` or chi's `chi.Router`, lost the prefix. A responder
+  method promoted through an embedded type (`Base.JSON`) now documents what
+  it writes, so many operations replace `default` with specific statuses
+  (#643).
+- **A router built by a factory keeps its mount prefix when the factory's
+  local shares the caller's variable name.** `r := NewRouter()` in the caller
+  and `r := chi.NewRouter()` inside `NewRouter` sent the mounted routes to
+  the root (#628).
+- **A router a constructor returns as a literal or a call keeps its
+  bindings.** With `func New() *Router { return &Router{...} }`,
+  `r := New(); V1(r)` never bound `V1`'s parameter to `r`, so any prefix or
+  middleware carried on `r` was lost. When a function's returns disagree,
+  the origin stays unresolved rather than guessed (#640).
+- **A router field of a parameter keeps its mount prefix.** Inside a helper,
+  `r.Mount("/p", sub.ChiRouter)` (or fiber's `app.Mount("/p", s.App)`)
+  documented the sub-router's routes unprefixed. With several router fields,
+  each mount prefixes only its own field's routes, and a parallel assignment
+  `a, b := f(), g()` no longer links both names to the first call (#631).
+- **A group stored in a package-level variable keeps its prefix wherever it
+  is registered on.** `API = r.Group("/api")` in one function and
+  `API.GET(...)` in another function or package documented the route
+  without `/api`, sometimes twice, including when the registration reads
+  the registering function's parameters. A variable assigned more than once,
+  or with an initializer, stays unprefixed rather than guessed (#582, #685).
+- **A route wrapper that adds literal text to the path no longer documents
+  the bare caller path.** A wrapper registering `"/v2"+p` or `p+"/"` was
+  treated as a plain forwarder, so `/orders` was documented instead of
+  `/v2/orders`. `path.Join("/fixed", p)` is now reported as built at runtime
+  instead of documented wrongly (#630).
+- **Nested groups with unresolved or repeated prefixes each keep their own
+  segment.** `g.Group(f()).Group(f())` collapsed into a single `{path}` and
+  a literally repeated `/v1/v1/x` into `/v1/x`; they now document
+  `/{path}/{path2}/leaf` and `/v1/v1/x` (#690).
+- **An unresolved prefix placeholder no longer repeats a route's parameter
+  name.** A group whose prefix is computed at runtime, over a route with its
+  own `{path}`, gave `/{path}/folders/import/{path}`, an invalid template
+  that merged two parameters into one. The prefix's placeholder is renamed
+  (`/{path2}/folders/import/{path}`) and the route keeps its own name (#687).
+- **A verb-first gorilla/mux chain no longer adds a phantom POST.**
+  `r.Methods("PUT").Path("/x").HandlerFunc(h)` also documented `POST /x`, or
+  `POST /{path}` under an unresolved prefix (#691).
+- **A verb passed to a registration through a helper's parameter is
+  resolved per call.** `func reg(r *mux.Router, m string) { r.Methods(m)… }`
+  (or chi's `r.Method(m, …)`) documented every route as POST. Repeated calls
+  of one helper no longer collapse into one, and a value that is not an HTTP
+  verb keeps the POST default (#694).
+- **A router mounted through `http.StripPrefix` is documented under its
+  prefix.** gorilla/mux's
+  `r.PathPrefix("/api").Handler(http.StripPrefix("/api", sub))` documented
+  `sub`'s routes without `/api`. On net/http, chi and mux, middleware around
+  the strip (`Handle("/api/", mw(http.StripPrefix("/api", sub)))`) also
+  dropped the prefix and added a phantom `POST /api/` (#696, #734).
+- **A net/http sub-mux mounted without `StripPrefix` keeps its own paths.**
+  `mux.Handle("/p/", sub)` was documented under `/p` although `ServeMux`
+  never strips the prefix, and a router passed as a handler invented a POST
+  route at the mount pattern. Only `Handle(p, http.StripPrefix(p, sub))`
+  composes the prefix now (#730).
+- **Router-scope middleware secures only the router it is called on.**
+  `admin.Use(auth)` also marked `public.GET(...)` in the same function as
+  requiring bearer auth, while `local := admin; local.Use(auth)` secured
+  nothing. Groups derived from the router still inherit its `Use` (#718).
+- **A handler forwarded through `append(c.h, h...)` is documented.** The
+  builder shape behind gitea's `Combo` left those routes empty, and a
+  variadic parameter received only its first argument, so a middleware was
+  documented as the endpoint (#612).
+- **Responses inside a method handler are paired like a function's.**
+  Methods recorded no control flow, so an early-return error in
+  `func (h *H) Create(...)` could not be told apart from the success
+  response; it now documents `201` and `400` as separate responses, and
+  alternative arms become an `anyOf` (#617).
+- **A status or `Content-Type` a handler sets before calling a helper
+  applies to the body the helper writes.** `w.WriteHeader(201);
+  writeItem(w, item)` documented the body under `200` or `default`, and a
+  `Content-Type: application/pdf` set in the handler left a phantom `200`
+  beside the helper's real status. A status or declaration set after the
+  call, or in a branch that does not cover it, still does not apply
+  (#622, #665).
+- **A declared `Content-Type` becomes the media type of the body encoded
+  after it.** `w.Header().Set("Content-Type", "application/problem+json")`
+  followed by `json.NewEncoder(w).Encode(p)` documented the body under
+  `application/json` plus an empty phantom `200`. chi's `render.JSON` is
+  recognised as setting its own type, and a declaration in only one branch
+  behaves as before (#652).
+- **A plain-text writer reached through a method no longer documents a stray
+  `application/json` body.** `ctx.PlainText(...)`,
+  `http.Error(b.Resp, ...)` and interface-dispatched writes documented JSON
+  beside `text/plain`, and an overridden `Content-Type` left phantom `200`
+  bodies (#645).
+- **A response argument derived from a parameter no longer documents the
+  parameter's type.** A wrapper calling `http.Error(w, "bad "+r.URL.Path,
+  400)` documented `*http.Request` as the response body; only an argument
+  that is the parameter itself maps to it now, and redirects lose a bogus
+  JSON string body (#659).
+- **A helper's reads on a value it was handed stay on the routes that call
+  it.** With `v := requestValues(r)` in two handlers and
+  `readVerbose(v, &b)` in only one, `verbose` was documented as a query
+  parameter on both routes (#649).
+
+### Performance
+
+- **A large project generates at about v0.5.11's CPU cost while documenting
+  more routes.** Bare type names are resolved through one index built once
+  instead of a scan of every package per lookup, enum detection indexes a
+  package's constants once instead of rescanning the package per type, and
+  handlers forwarded with `h...` inside the route they came from are no
+  longer walked twice (#721, #722, #688). Against 0.5.11 on gitea, CPU work
+  is within 2% and generation is about 20% faster in wall time, with 77 more
+  paths documented; photoprism uses 3% less CPU. Peak memory on gitea is
+  about 18% higher (3.35 GB to 3.95 GB); that is tracked in #742.
 
 ## [0.5.11] - 2026-10-10
 
@@ -1752,7 +1924,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.11...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.12...HEAD
+[0.5.12]: https://github.com/ehabterra/apispec/compare/v0.5.11...v0.5.12
 [0.5.11]: https://github.com/ehabterra/apispec/compare/v0.5.10...v0.5.11
 [0.5.10]: https://github.com/ehabterra/apispec/compare/v0.5.9...v0.5.10
 [0.5.9]: https://github.com/ehabterra/apispec/compare/v0.5.8...v0.5.9
