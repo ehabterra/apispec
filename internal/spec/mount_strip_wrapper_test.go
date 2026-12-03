@@ -216,3 +216,126 @@ func TestCalleePkgOf(t *testing.T) {
 		t.Errorf("selector without Sel pkg = %q, want app", got)
 	}
 }
+
+// TestNetHTTPHandleMount covers ServeMux.Handle as a mount (issue #730), on the
+// net/http config and on the stdlib view merged into every other framework.
+// ServeMux never strips what it matched, so `Handle(p, sub)` is no mount and,
+// its argument being a router, no route either: sub serves its own paths. A
+// middleware around sub changes neither. Only `Handle(p, http.StripPrefix(s,
+// sub))` mounts sub, under s, and the route pattern declines that call outright
+// rather than leaning on the mount's priority.
+func TestNetHTTPHandleMount(t *testing.T) {
+	meta := exSweepMeta()
+	const serveMux = "*net/http.ServeMux"
+
+	typedIdent := func(name, typ string) *metadata.CallArgument {
+		a := sweepIdent(meta, name)
+		a.SetType(typ)
+		return a
+	}
+	strip := func(prefix string, inner *metadata.CallArgument) *metadata.CallArgument {
+		sel := sweepIdent(meta, "StripPrefix")
+		sel.SetPkg("net/http")
+		fun := metadata.NewCallArgument(meta)
+		fun.SetKind(metadata.KindSelector)
+		fun.Sel = sel
+		c := metadata.NewCallArgument(meta)
+		c.SetKind(metadata.KindCall)
+		c.SetType("net/http.Handler")
+		c.Fun = fun
+		c.Args = []*metadata.CallArgument{sweepLit(meta, `"`+prefix+`"`), inner}
+		return c
+	}
+	const file = "main.go"
+	meta.Packages = map[string]*metadata.Package{
+		"app": {Files: map[string]*metadata.File{
+			file: {Functions: map[string]*metadata.Function{
+				"main": {Position: meta.StringPool.Get(file + ":1:1"), EndLine: 30},
+			}},
+		}},
+	}
+	handleEdge := func(path string, arg *metadata.CallArgument) *metadata.CallGraphEdge {
+		return sweepEdge(meta, "main", "app", "Handle", "net/http", "*ServeMux", file+":20:2", sweepLit(meta, `"`+path+`"`), arg)
+	}
+	// logMW(inner) is a middleware call: its type is the result's, not inner's.
+	logMW := func(inner *metadata.CallArgument) *metadata.CallArgument {
+		c := metadata.NewCallArgument(meta)
+		c.SetKind(metadata.KindCall)
+		c.SetType("net/http.Handler")
+		c.Fun = sweepIdent(meta, "logMW")
+		c.Args = []*metadata.CallArgument{inner}
+		return c
+	}
+	mwLocal := handleEdge("/ml/", typedIdent("mlh", "net/http.Handler"))
+	mwLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"mlh": {{Value: *logMW(typedIdent("ml", serveMux)), Position: meta.StringPool.Get(file + ":6:2")}},
+	}
+	viaLocal := handleEdge("/v/", typedIdent("vw", "net/http.Handler"))
+	viaLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"vw": {{Value: *strip("/v", typedIdent("vm", serveMux)), Position: meta.StringPool.Get(file + ":5:2")}},
+	}
+
+	cases := []struct {
+		name       string
+		edge       *metadata.CallGraphEdge
+		wantMount  bool
+		wantRoute  bool
+		wantPath   string
+		wantRouter string
+	}{
+		{"bare sub-mux is no mount and no route", handleEdge("/full/", typedIdent("full", serveMux)), false, false, "", ""},
+		{"bare chi router is no mount and no route", handleEdge("/c/", typedIdent("c", "*github.com/go-chi/chi/v5.Mux")), false, false, "", ""},
+		{"middleware around a bare sub-mux is no mount and no route", handleEdge("/mw/", logMW(typedIdent("mw", serveMux))), false, false, "", ""},
+		{"middleware around a sub-mux held in a local is no mount and no route", mwLocal, false, false, "", ""},
+		{"middleware around a handler is a route", handleEdge("GET /wrapped", logMW(typedIdent("h", "net/http.HandlerFunc"))), false, true, "", ""},
+		{"inline StripPrefix around a sub-mux", handleEdge("/api/", strip("/api", typedIdent("api", serveMux))), true, false, "/api", "api"},
+		{"StripPrefix held in a local", viaLocal, true, false, "/v", "vm"},
+		{"method pattern takes the wrapper's prefix", handleEdge("GET /m/", strip("/m", typedIdent("mm", serveMux))), true, false, "/m", "mm"},
+		{"stripped non-router is a route", handleEdge("/static/", strip("/static/", typedIdent("fs", "net/http.Handler"))), false, true, "", ""},
+		{"handler value is a route", handleEdge("GET /status", typedIdent("status", "*app.statusHandler")), false, true, "", ""},
+	}
+	for _, cfg := range []struct {
+		name string
+		cfg  *APISpecConfig
+	}{
+		{"net/http", DefaultHTTPConfig()},
+		{"stdlib view", HTTPSecondaryConfig()},
+	} {
+		var mount *MountPatternMatcherImpl
+		for _, p := range cfg.cfg.Framework.MountPatterns {
+			if p.CallRegex == `^Handle$` {
+				mount = NewMountPatternMatcher(p, cfg.cfg, NewContextProvider(meta))
+			}
+		}
+		var route *RoutePatternMatcherImpl
+		for _, p := range cfg.cfg.Framework.RoutePatterns {
+			if p.CallRegex == `^Handle$` {
+				route = NewRoutePatternMatcher(p, cfg.cfg, NewContextProvider(meta))
+			}
+		}
+		if mount == nil || route == nil {
+			t.Fatalf("%s: no ^Handle$ mount and route pattern", cfg.name)
+		}
+		for _, tc := range cases {
+			t.Run(cfg.name+"/"+tc.name, func(t *testing.T) {
+				node := sweepNode(tc.edge)
+				if got := mount.MatchNode(node); got != tc.wantMount {
+					t.Fatalf("mount MatchNode = %v, want %v", got, tc.wantMount)
+				}
+				if got := route.MatchNode(node); got != tc.wantRoute {
+					t.Errorf("route MatchNode = %v, want %v", got, tc.wantRoute)
+				}
+				if !tc.wantMount {
+					return
+				}
+				info := mount.ExtractMount(node)
+				if info.Path != tc.wantPath {
+					t.Errorf("mount path = %q, want %q (the wrapper's prefix)", info.Path, tc.wantPath)
+				}
+				if info.RouterArg == nil || info.RouterArg.GetName() != tc.wantRouter {
+					t.Errorf("router arg = %v, want the wrapped router %q", info.RouterArg, tc.wantRouter)
+				}
+			})
+		}
+	}
+}
