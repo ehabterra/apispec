@@ -1,0 +1,136 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"testing"
+
+	intspec "github.com/ehabterra/apispec/internal/spec"
+	"github.com/ehabterra/apispec/spec"
+)
+
+// TestTestdata_RouterSecurityReceiver pins router-scope middleware to the
+// router it is called on (issue #718). Each shape wires two routers from one
+// function; a `Use` on one of them must guard that router's routes only, and a
+// copy of the router (`local := admin`) must count as the router itself.
+//
+// Router-scope middleware was folded into every sibling sharing the Use's
+// caller, so wherever the two routers' registrations stayed flat under the
+// helper the admin Use secured the public routes too (C, D), and a Use through
+// a copy belonged to no router at all (B).
+func TestTestdata_RouterSecurityReceiver(t *testing.T) {
+	cases := []struct {
+		name    string
+		cfg     func() *spec.APISpecConfig
+		secured []string
+		open    []string
+	}{
+		{
+			name: "router_security_receiver",
+			cfg:  spec.DefaultChiConfig,
+			secured: []string{
+				"/admin/a/adm",
+				"/admin/b/adm", // through `local := admin`
+				// C and D: struct-field routers have no producer link (#676),
+				// so these paths stay unprefixed until that is fixed.
+				"/c/adm",
+				"/d/adm",
+				"/e/adm",
+				// Routers derived from the Use receiver keep its middleware.
+				"/admin/f/v1/sub",
+				"/admin/f/with",
+				"/admin/i/adm",
+				// J: the local may hold either router, so the Use still reaches
+				// both siblings, as before — nothing pins it to one.
+				"/j/adm",
+				"/j/pub",
+				// K: two locals read from one field may be one router; a read
+				// is not a distinct router, so the Use is not confined.
+				"/k/s",
+				// L: a call may return the router it was handed, so its
+				// result is not a distinct router either.
+				"/b/l/s",
+				// Change-detector: a Use on a FIELD (`x.Admin.Use`) names no
+				// variable, so it reaches the flat copy of the public route,
+				// whose security the prefixed copy inherits when the two are
+				// merged. Flips to open when field receivers are told apart.
+				"/public/i/pub",
+			},
+			open: []string{
+				"/public/a/pub",
+				"/public/b/pub",
+				"/c/pub",
+				"/d/pub",
+				"/e/pub",
+				"/public/f/pub",
+				// G: the local is written twice and nothing nests its Use with
+				// either router's routes, so neither is guarded — as before.
+				"/admin/g/adm",
+				"/public/g/pub",
+			},
+		},
+		{
+			name: "router_security_receiver_gin",
+			cfg:  spec.DefaultGinConfig,
+			secured: []string{
+				"/aa/a/adm",
+				"/ab/b/adm", // through `local := admin`
+				"/c/adm",    // unprefixed: struct-field groups, #676
+				"/d/adm",
+				"/e/adm",
+				"/af/v1/f/sub", // a group derived from the Use receiver
+				"/h/adm",       // engines passed in, Use through a copy
+			},
+			open: []string{
+				"/pa/a/pub",
+				"/pb/b/pub",
+				"/c/pub",
+				"/d/pub",
+				"/e/pub",
+				"/pf/f/pub",
+				"/h/pub",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := loadTestdata(t, tc.name, tc.cfg())
+			noDanglingRefs(t, out)
+
+			get := func(path string) *intspec.Operation {
+				t.Helper()
+				item, ok := out.Paths[path]
+				if !ok {
+					t.Fatalf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+				}
+				if item.Get == nil {
+					t.Fatalf("GET %s: no GET operation", path)
+				}
+				return item.Get
+			}
+			for _, path := range tc.secured {
+				if op := get(path); !hasSecurityScheme(op.Security, "bearerAuth") {
+					t.Errorf("GET %s: expected bearerAuth from the router's Use, got none", path)
+				}
+			}
+			for _, path := range tc.open {
+				if op := get(path); op.Security != nil {
+					t.Errorf("GET %s: expected no security (another router's Use), got %v", path, *op.Security)
+				}
+			}
+		})
+	}
+}
