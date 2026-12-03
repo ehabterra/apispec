@@ -186,6 +186,63 @@ func TestMountStripWrapper(t *testing.T) {
 	})
 }
 
+// TestWrapperSite pins where a stripped mount's prefix is resolved (#730): a
+// wrapper held in a local is read at its own call edge, found among the
+// mounting function's calls by position, because the prefix is evaluated when
+// the wrapper is built. Anything else stays at the mount node.
+func TestWrapperSite(t *testing.T) {
+	meta := exSweepMeta()
+	pattern := MountPattern{RouterFromArg: true, RouterArgIndex: 0, IsMount: true, StripWrappers: stdlibStripWrappers()}
+	m := NewMountPatternMatcher(pattern, &APISpecConfig{}, NewContextProvider(meta))
+
+	const wrapperPos = "main.go:5:7"
+	wrapper := metadata.NewCallArgument(meta)
+	wrapper.SetKind(metadata.KindCall)
+	wrapper.SetPosition(wrapperPos)
+
+	mount := sweepEdge(meta, "main", "app", "Handle", "net/http", "*ServeMux", "", sweepIdent(meta, "h"))
+	inline := sweepEdge(meta, "main", "app", "Handle", "net/http", "*ServeMux", "", wrapper)
+	wrapperEdge := sweepEdge(meta, "main", "app", "StripPrefix", "net/http", "", "")
+	wrapperEdge.Position = meta.StringPool.Get(wrapperPos)
+	// The same function's base ID at another instance: its calls are not the
+	// mount's.
+	otherInstance := sweepEdge(meta, "main", "app", "StripPrefix", "net/http", "", "")
+	otherInstance.Caller.Position = meta.StringPool.Get("main.go:40:1")
+	otherInstance.Position = meta.StringPool.Get(wrapperPos)
+	meta.Callers = map[string][]*metadata.CallGraphEdge{
+		mount.Caller.BaseID(): {otherInstance, mount, wrapperEdge},
+	}
+
+	node := sweepNode(mount)
+	t.Run("local wrapper is read at its own edge", func(t *testing.T) {
+		got := m.wrapperSite(node, mount, wrapper)
+		if got.GetEdge() != wrapperEdge {
+			t.Fatalf("site edge = %v, want the StripPrefix edge", got.GetEdge())
+		}
+		if _, ok := got.(edgeAtNode); !ok {
+			t.Errorf("site = %T, want the mount node read at the wrapper edge", got)
+		}
+	})
+	t.Run("inline wrapper stays at the mount", func(t *testing.T) {
+		if got := m.wrapperSite(sweepNode(inline), inline, wrapper); got.GetEdge() != inline {
+			t.Errorf("site edge = %v, want the mount edge", got.GetEdge())
+		}
+	})
+	t.Run("no wrapper call stays at the mount", func(t *testing.T) {
+		if got := m.wrapperSite(node, mount, nil); got != TrackerNodeInterface(node) {
+			t.Errorf("site = %v, want the mount node", got)
+		}
+	})
+	t.Run("wrapper with no recorded edge stays at the mount", func(t *testing.T) {
+		unrecorded := metadata.NewCallArgument(meta)
+		unrecorded.SetKind(metadata.KindCall)
+		unrecorded.SetPosition("main.go:9:7")
+		if got := m.wrapperSite(node, mount, unrecorded); got != TrackerNodeInterface(node) {
+			t.Errorf("site = %v, want the mount node", got)
+		}
+	})
+}
+
 // TestCalleePkgOf pins where a call's package is read from: the selector's
 // .Sel for a cross-package call, the ident for a same-package one (the
 // package-shaped callee of golden rule 10).
