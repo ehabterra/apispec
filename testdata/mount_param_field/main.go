@@ -129,6 +129,54 @@ func BuildRoutersSetup() *Routers {
 	return rs
 }
 
+// BuildRoutersCopy registers through a plain copy of the value it returns.
+func BuildRoutersCopy() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	out := rs
+	out.Public.Get("/cppub", getItem)
+	out.Admin.Get("/cpadm", getItem)
+	return out
+}
+
+// BuildRoutersCopyBack registers on the value and returns a copy of it.
+func BuildRoutersCopyBack() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	out := rs
+	rs.Public.Get("/cbpub", getItem)
+	rs.Admin.Get("/cbadm", getItem)
+	return out
+}
+
+// MountBothV mounts each field of a Routers value.
+func MountBothV(r chi.Router, rs Routers) {
+	r.Mount("/vpublic", rs.Public)
+	r.Mount("/vadmin", rs.Admin)
+}
+
+// BuildRoutersCopyDiverged copies a Routers VALUE, then replaces a field on
+// the source: the copy it returns still holds the first Admin router, so only
+// /dvold is served under /vadmin; /dvnew is registered on a router nothing
+// mounts.
+func BuildRoutersCopyDiverged() Routers {
+	rs := Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	out := rs
+	rs.Admin = chi.NewRouter()
+	rs.Admin.Get("/dvnew", getItem)
+	out.Admin.Get("/dvold", getItem)
+	return out
+}
+
+// BuildRoutersCopyDivergedOut is the mirror: the copy's field is replaced, so
+// the source's registration (/dvsrc) is not on the returned Admin router.
+func BuildRoutersCopyDivergedOut() Routers {
+	rs := Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	out := rs
+	out.Admin = chi.NewRouter()
+	rs.Admin.Get("/dvsrc", getItem)
+	out.Admin.Get("/dvown", getItem)
+	return out
+}
+
 func BuildRoutersLocal() *Routers {
 	pub := chi.NewRouter()
 	pub.Get("/ipub", getItem)
@@ -250,6 +298,10 @@ func main() {
 	MountBoth(r.ChiRouter, BuildRoutersSetup())
 	MountBoth(r.ChiRouter, BuildRoutersLocal())
 	MountBoth(r.ChiRouter, BuildRoutersWrap())
+	MountBoth(r.ChiRouter, BuildRoutersCopy())
+	MountBoth(r.ChiRouter, BuildRoutersCopyBack())
+	MountBothV(r.ChiRouter, BuildRoutersCopyDiverged())
+	MountBothV(r.ChiRouter, BuildRoutersCopyDivergedOut())
 
 	pubSrv, admSrv := chi.NewRouter(), chi.NewRouter()
 	api := BuildRoutersAPI()

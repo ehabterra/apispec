@@ -947,6 +947,7 @@ func (t *LazyTree) buildRelations() {
 	recvEdgeKey := func(varName string, caller *metadata.Call) string {
 		return varName + "\x00" + caller.BaseID()
 	}
+	cp := t.contextProvider()
 	for i := range meta.CallGraph {
 		edge := &meta.CallGraph[i]
 		if edge.ChainParent != nil {
@@ -954,7 +955,10 @@ func (t *LazyTree) buildRelations() {
 			t.chainChildren[parentKey] = append(t.chainChildren[parentKey], edge)
 		}
 		if edge.CalleeVarName != "" {
-			k := recvEdgeKey(edge.CalleeVarName, &edge.Caller)
+			// A call on a plain copy of a variable is a call on that
+			// variable (`local := admin; local.Use(auth)`), so it is grouped,
+			// claimed and bound with the variable's own calls (issue #718).
+			k := recvEdgeKey(cp.identAlias(edge, edge.CalleeVarName), &edge.Caller)
 			edgesByRecvVar[k] = append(edgesByRecvVar[k], edge)
 		}
 	}
