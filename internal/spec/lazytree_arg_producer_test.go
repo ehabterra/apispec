@@ -302,3 +302,59 @@ func TestLazyTreeArgProducerAmbiguousSite(t *testing.T) {
 		t.Errorf("ambiguous site resolved to %q, want the argument's own ID %q", got, own)
 	}
 }
+
+// TestAppendArgProducersDescendsNestedCalls covers issue #734's variable form:
+// `h := logMW(http.StripPrefix("/api", api))` stores api two calls in, and the
+// step-through has to reach api's producer through both, or api's routes never
+// hang under the node of h and the mount loses its prefix.
+func TestAppendArgProducersDescendsNestedCalls(t *testing.T) {
+	meta := exSweepMeta()
+	call := func(name, pkg string, args ...*metadata.CallArgument) *metadata.CallArgument {
+		fun := sweepIdent(meta, name)
+		fun.SetPkg(pkg)
+		c := metadata.NewCallArgument(meta)
+		c.SetKind(metadata.KindCall)
+		c.Fun = fun
+		c.Args = args
+		return c
+	}
+	scope := recvKey{pkg: "app", fn: "main"}
+	byVar := map[recvKey]string{
+		{name: "api", pkg: "app", fn: "main"}:   "net/http.NewServeMux@api",
+		{name: "other", pkg: "app", fn: "else"}: "net/http.NewServeMux@other",
+	}
+	strip := call("StripPrefix", "net/http", sweepLit(meta, `"/api"`), sweepIdent(meta, "api"))
+	got := appendArgProducers(nil, []*metadata.CallArgument{call("logMW", "app", strip), nil}, scope, byVar)
+	want := []string{"app.logMW", "net/http.StripPrefix", "net/http.NewServeMux@api"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("producers = %v, want %v", got, want)
+	}
+
+	// A local of another function, a literal and an unnamed call add nothing.
+	got = appendArgProducers([]string{"kept"}, []*metadata.CallArgument{
+		sweepIdent(meta, "other"), sweepLit(meta, "1"), call("", ""),
+	}, scope, byVar)
+	if !reflect.DeepEqual(got, []string{"kept"}) {
+		t.Errorf("producers = %v, want only the ids passed in", got)
+	}
+}
+
+// TestWithArgProducersFollowsLocals covers the local form of issue #734:
+// `stripped := http.StripPrefix("/api", api); h := logMW(stripped)` records
+// stripped's producer under logMW and api's under StripPrefix, so the producers
+// of h must be followed through both to reach api. A local wrapped through
+// itself records a producer as its own argument; that must end, not loop.
+func TestWithArgProducersFollowsLocals(t *testing.T) {
+	tree := &LazyTree{producerArgs: map[string][]string{
+		"app.logMW@6":            {"net/http.StripPrefix@5", "app.logMW@6"},
+		"net/http.StripPrefix@5": {"net/http.NewServeMux@3"},
+	}}
+	got := tree.withArgProducers("app.logMW@6")
+	want := []string{"app.logMW@6", "net/http.StripPrefix@5", "app.logMW@6", "net/http.NewServeMux@3"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("withArgProducers = %v, want %v (direct arguments as recorded, then the ones below them)", got, want)
+	}
+	if got := tree.withArgProducers("app.other@9"); !reflect.DeepEqual(got, []string{"app.other@9"}) {
+		t.Errorf("withArgProducers without arguments = %v, want the producer alone", got)
+	}
+}

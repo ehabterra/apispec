@@ -308,7 +308,7 @@ func (n *LazyNode) packageVarArgProducerIDs() []string {
 			return nil
 		}
 		key := producerKeyOf(rel)
-		return append([]string{key}, t.producerArgs[key]...)
+		return t.withArgProducers(key)
 	}
 	return nil
 }
