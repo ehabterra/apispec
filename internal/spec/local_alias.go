@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -48,6 +49,54 @@ func (c *ContextProviderImpl) identAlias(edge *metadata.CallGraphEdge, name stri
 		return v
 	}
 	return name
+}
+
+// fieldAlias is identAlias for a name whose fields are read through the
+// answer, as a field mount reads `out.Admin` (issue #718). A copy of a struct
+// value shares each field only until one side's field is written:
+// after `out := rs; rs.Admin = chi.NewRouter()` the two Admin fields hold
+// different routers, and the route registered on either one belongs to that
+// one only. So the copy is followed only while no variable on the chain has a
+// field written at or below the earliest copy in it. A pointer copy would still
+// share the field, but it is not followed then either — that is the old
+// answer, the name itself, never a guess.
+func (c *ContextProviderImpl) fieldAlias(edge *metadata.CallGraphEdge, name string) string {
+	v := c.identAlias(edge, name)
+	if v == name {
+		return name
+	}
+	frame := edge.Caller.BaseID()
+	chain := []string{name}
+	var first codePos
+	for cur, hop := name, 0; cur != v; hop++ {
+		w := c.aliasWriteOf(edge, frame, cur)
+		if w.assign == nil || hop >= aliasHopLimit {
+			return name
+		}
+		first, cur = assignmentPos(c.meta, w.assign), w.assign.Value.GetName()
+		chain = append(chain, cur)
+	}
+	// A field write is recorded under the field's name, not its holder's, so
+	// every write in the frame is read for a holder on the chain.
+	am := callerAssignmentMap(c, edge, name)
+	if am == nil {
+		am = edge.AssignmentMap
+	}
+	for _, assigns := range am {
+		for i := range assigns {
+			a := &assigns[i]
+			if a.Lhs.GetKind() != metadata.KindSelector {
+				continue
+			}
+			if root, path := selectorPath(&a.Lhs); root == nil || len(path) == 0 || !slices.Contains(chain, root.GetName()) {
+				continue
+			}
+			if p := assignmentPos(c.meta, a); !p.valid() || !p.beforeOrAt(first) || p == first {
+				return name
+			}
+		}
+	}
+	return v
 }
 
 // receiverIdent names the variable that edge's call reads `name` as, with a

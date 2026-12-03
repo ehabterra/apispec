@@ -205,6 +205,81 @@ func TestIdentAliasFollowsOnlyAProvenCopy(t *testing.T) {
 	}
 }
 
+const fieldAliasSrc = `package main
+
+type R interface{ Get(p string) }
+
+func New() R { return nil }
+
+type Rs struct{ Admin, Public R }
+
+func shared() Rs {
+	rs := Rs{Admin: New()}
+	rs.Public = New()
+	out := rs
+	out.Admin.Get("/a")
+	return out
+}
+
+func sourceWritten() Rs {
+	rs := Rs{Admin: New()}
+	out := rs
+	rs.Admin = New()
+	out.Admin.Get("/b")
+	return out
+}
+
+func copyWritten() Rs {
+	rs := Rs{Admin: New()}
+	out := rs
+	out.Admin.Get("/c")
+	out.Admin = New()
+	return out
+}
+
+func chainWritten() Rs {
+	rs := Rs{Admin: New()}
+	mid := rs
+	out := mid
+	mid.Public = New()
+	out.Admin.Get("/d")
+	return out
+}
+`
+
+// TestFieldAliasStopsAtAFieldWrite covers the field half of issue #718: a copy
+// of a struct value shares its fields only until a field of either side is
+// written, so the copy is followed for a field mount only when no field of a
+// variable on the chain is written after the earliest copy.
+func TestFieldAliasStopsAtAFieldWrite(t *testing.T) {
+	md := typedMeta(t, fieldAliasSrc)
+	cp := NewContextProvider(md)
+
+	cases := []struct {
+		name, caller, want string
+	}{
+		// Field writes above the copy (a literal's keys, `rs.Public = ...`)
+		// are copied with it.
+		{"fields written before the copy", "shared", "rs"},
+		{"the source's field written after the copy", "sourceWritten", "out"},
+		// Below the call too: the returned copy's field is not the one the
+		// call registered on.
+		{"the copy's field written after the call", "copyWritten", "out"},
+		{"a middle copy's field written", "chainWritten", "out"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := aliasEdge(t, md, tc.caller, "Get", "")
+			if got := cp.identAlias(e, "out"); got != "rs" {
+				t.Fatalf("identAlias(out) = %q, want rs", got)
+			}
+			if got := cp.fieldAlias(e, "out"); got != tc.want {
+				t.Errorf("fieldAlias(out) = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestRouterSecurityForKeysOnTheUseReceiver covers the keying half of issue
 // #718: a router-scope Use reaches the same-caller siblings made on its own
 // router — or on a copy of it, or handed it — and no route of another router.

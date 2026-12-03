@@ -237,7 +237,7 @@ func (s *fieldScope) relate(e *Extractor, node TrackerNodeInterface, edge *metad
 	// A plain copy of a variable (`x := rs; x.Admin.Get(...)`) is followed to
 	// the variable in each frame, or the copy binds to nothing (issue #718).
 	impl, _ := e.contextProvider.(*ContextProviderImpl)
-	name := impl.identAlias(edge, root.GetName())
+	name := impl.fieldAlias(edge, root.GetName())
 	frame, at, in := edge.Caller.BaseID(), node, edge
 	for hops := 0; frame != s.frame; hops++ {
 		if hops >= paramHopLimit {
@@ -258,7 +258,7 @@ func (s *fieldScope) relate(e *Extractor, node TrackerNodeInterface, edge *metad
 		if outerRoot == nil {
 			return nil, relUnknown
 		}
-		name, path = impl.identAlias(into, outerRoot.GetName()), append(slices.Clip(outerPath), path...)
+		name, path = impl.fieldAlias(into, outerRoot.GetName()), append(slices.Clip(outerPath), path...)
 		frame, at, in = into.Caller.BaseID(), enc, into
 	}
 	// The returned local takes the same alias rule at the call reached in the
@@ -267,7 +267,7 @@ func (s *fieldScope) relate(e *Extractor, node TrackerNodeInterface, edge *metad
 	// A copy written below that call is not followed there, which leaves the
 	// registration off the field rather than guessed onto it.
 	switch {
-	case name != impl.identAlias(in, s.root):
+	case name != impl.fieldAlias(in, s.root):
 		return path, relOther
 	case hasPathPrefix(path, s.path):
 		return path, relField
