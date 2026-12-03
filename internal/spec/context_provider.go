@@ -37,6 +37,10 @@ type ContextProviderImpl struct {
 	// assignFuncs indexes assignment-producing calls for mount resolution,
 	// built on first use — see assignmentFunction.
 	assignFuncs map[assignFuncKey]*metadata.CallArgument
+
+	// aliasNameSet and aliasWrites back identAlias, built on first use.
+	aliasNameSet map[string]bool
+	aliasWrites  map[aliasFrameKey]aliasWrite
 }
 
 // NewContextProvider creates a new context provider

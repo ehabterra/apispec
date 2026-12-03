@@ -234,6 +234,10 @@ func (s *fieldScope) relate(e *Extractor, node TrackerNodeInterface, edge *metad
 	if root == nil {
 		return nil, relUnknown
 	}
+	// A plain copy of a variable (`x := rs; x.Admin.Get(...)`) is followed to
+	// the variable in each frame, or the copy binds to nothing (issue #718).
+	impl, _ := e.contextProvider.(*ContextProviderImpl)
+	name := impl.identAlias(edge, root.GetName())
 	frame, at := edge.Caller.BaseID(), node
 	for hops := 0; frame != s.frame; hops++ {
 		if hops >= paramHopLimit {
@@ -245,20 +249,20 @@ func (s *fieldScope) relate(e *Extractor, node TrackerNodeInterface, edge *metad
 		}
 		into := enc.GetEdge()
 		var bound *metadata.CallArgument
-		if a, ok := into.ParamArgMap[root.GetName()]; ok {
+		if a, ok := into.ParamArgMap[name]; ok {
 			bound = &a
-		} else if root.GetName() == s.recvName(e, into) {
+		} else if name == s.recvName(e, into) {
 			bound = receiverExpr(into)
 		}
 		outerRoot, outerPath := selectorPath(bound)
 		if outerRoot == nil {
 			return nil, relUnknown
 		}
-		root, path = outerRoot, append(slices.Clip(outerPath), path...)
+		name, path = impl.identAlias(into, outerRoot.GetName()), append(slices.Clip(outerPath), path...)
 		frame, at = into.Caller.BaseID(), enc
 	}
 	switch {
-	case root.GetName() != s.root:
+	case name != s.root:
 		return path, relOther
 	case hasPathPrefix(path, s.path):
 		return path, relField

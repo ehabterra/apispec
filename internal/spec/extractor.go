@@ -723,7 +723,7 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 		children := e.fieldScopedChildren(node.GetChildren())
 		routerByCaller := e.collectRouterSecurityByCaller(children)
 		for _, child := range children {
-			childMW := mergeMW(mountMW, routerByCaller[e.callerKey(child)])
+			childMW := mergeMW(mountMW, e.routerSecurityFor(routerByCaller, child))
 			e.traverseForRoutesWithVisited(child, frame, mountPath, mountTags, mountDynParams, childMW, routes, visited)
 		}
 	}
@@ -881,27 +881,133 @@ func (e *Extractor) collectChainSecurity(node TrackerNodeInterface) []Middleware
 	return refs
 }
 
+// routerUse is one router-scope middleware call (`admin.Use(auth)`) with the
+// variable it is called on, "" where that cannot be named.
+type routerUse struct {
+	refs []MiddlewareRef
+	recv string
+}
+
 // collectRouterSecurityByCaller gathers router-scope middleware (e.g. `Use`)
 // from a set of sibling nodes, grouped by their caller, so each sibling only
 // inherits middleware declared in its own enclosing scope. This is an
 // over-approximation of Go's "applies to routes registered after this call":
 // in real code Use precedes the routes it guards, so folding it into every
-// same-caller sibling is correct in practice.
-func (e *Extractor) collectRouterSecurityByCaller(children []TrackerNodeInterface) map[string][]MiddlewareRef {
+// same-caller sibling is correct in practice. Which of those siblings a Use
+// reaches is narrowed by the router it is called on — see routerSecurityFor.
+func (e *Extractor) collectRouterSecurityByCaller(children []TrackerNodeInterface) map[string][]routerUse {
 	if len(e.securityMatchers) == 0 {
 		return nil
 	}
-	var byCaller map[string][]MiddlewareRef
+	var byCaller map[string][]routerUse
 	for _, child := range children {
 		if refs, scope, ok := e.collectNodeSecurity(child); ok && scope == SecurityScopeRouter && len(refs) > 0 {
 			if byCaller == nil {
-				byCaller = make(map[string][]MiddlewareRef)
+				byCaller = make(map[string][]routerUse)
 			}
 			k := e.callerKey(child)
-			byCaller[k] = append(byCaller[k], refs...)
+			byCaller[k] = append(byCaller[k], routerUse{refs: refs, recv: e.receiverVar(child)})
 		}
 	}
 	return byCaller
+}
+
+// routerSecurityFor returns the router-scope middleware of child's caller that
+// applies to child.
+//
+// The scope means "routes registered on the SAME router", and the caller alone
+// does not say that: one function routinely wires two routers
+// (`admin.Use(auth); pub.Get(...); admin.Get(...)`), and where nothing nests
+// their registrations under their producers they all sit here as siblings, so
+// admin's auth was put on pub's routes (issue #718). Two different variables a
+// router call is made on are two routers — a copy of one is resolved to it
+// (identAlias) — so a route, mount or router middleware call on another
+// variable is left out.
+//
+// Everything the receiver cannot decide keeps the caller's middleware, as
+// before: a Use or a child whose variable cannot be named (a chain from a
+// call, a field, a local written twice, any call written in a closure), a
+// call that is not a router call (`s.registerRoutes()` registers on whatever
+// it reaches), and a router call handed the Use's router as an argument
+// (`root.Mount("/admin", admin)`).
+//
+// A parameter's identity is its name, not what the call site binds to it:
+// `register(x, x)` still reads as two routers inside register.
+func (e *Extractor) routerSecurityFor(byCaller map[string][]routerUse, child TrackerNodeInterface) []MiddlewareRef {
+	uses := byCaller[e.callerKey(child)]
+	if len(uses) == 0 {
+		return nil
+	}
+	if len(uses) == 1 && uses[0].recv == "" {
+		return uses[0].refs
+	}
+	var refs []MiddlewareRef
+	decided, recv := false, ""
+	for _, u := range uses {
+		if u.recv != "" {
+			if !decided {
+				decided = true
+				if e.isRouterCall(child) || e.isSecurityCall(child) {
+					recv = e.receiverVar(child)
+				}
+			}
+			if recv != "" && recv != u.recv && !e.passesVar(child, u.recv) {
+				continue
+			}
+		}
+		refs = append(refs, u.refs...)
+	}
+	return refs
+}
+
+// receiverVar names the variable a node's call is made on, a chained call's
+// being the one its chain starts from (`admin.With(mw).Get(...)` is on admin),
+// with a plain copy resolved to the variable it copies. "" when the call is not
+// made on a variable, or on one that cannot be pinned (receiverIdent).
+func (e *Extractor) receiverVar(node TrackerNodeInterface) string {
+	if node == nil || node.GetEdge() == nil {
+		return ""
+	}
+	head := node.GetEdge()
+	for hops := 0; head.ChainParent != nil && hops < maxChainHops; hops++ {
+		head = head.ChainParent
+	}
+	if head.ChainParent != nil || head.CalleeVarName == "" {
+		return ""
+	}
+	impl, ok := e.contextProvider.(*ContextProviderImpl)
+	if !ok {
+		return ""
+	}
+	return impl.receiverIdent(head, head.CalleeVarName)
+}
+
+// passesVar reports whether node's call may be handed the variable name as an
+// argument: the variable itself, a copy of it, or a variable that cannot be
+// pinned to another one.
+func (e *Extractor) passesVar(node TrackerNodeInterface, name string) bool {
+	edge := node.GetEdge()
+	if edge == nil {
+		return false
+	}
+	impl, _ := e.contextProvider.(*ContextProviderImpl)
+	for _, arg := range edge.Args {
+		if arg == nil || arg.GetKind() != metadata.KindIdent {
+			continue
+		}
+		// A variable that cannot be pinned may hold the router: undecided.
+		if v := impl.receiverIdent(edge, arg.GetName()); v == "" || v == name {
+			return true
+		}
+	}
+	return false
+}
+
+// isSecurityCall reports whether any security pattern matches node — a call
+// such as chi's `With` that derives a router from the one it is made on.
+func (e *Extractor) isSecurityCall(node TrackerNodeInterface) bool {
+	_, _, ok := e.collectNodeSecurity(node)
+	return ok
 }
 
 // mergeMW returns base + extra, deduped, without mutating base. Returns base
@@ -1287,7 +1393,7 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 		} else {
 			newTags = mountTags
 		}
-		childMW := mergeMW(subtreeMW, routerByCaller[e.callerKey(child)])
+		childMW := mergeMW(subtreeMW, e.routerSecurityFor(routerByCaller, child))
 		e.traverseForRoutesWithVisited(child, frame, mountPath, newTags, childDynParams, childMW, routes, visited)
 	}
 }
@@ -1539,7 +1645,7 @@ func (e *Extractor) mountRouterSubtree(target TrackerNodeInterface, mountPath st
 		if mountPath != "" {
 			newTags = []string{mountPath}
 		}
-		childMW := mergeMW(mountMW, routerByCaller[e.callerKey(child)])
+		childMW := mergeMW(mountMW, e.routerSecurityFor(routerByCaller, child))
 		e.traverseForRoutesWithVisited(child, fwdFrame{}, mountPath, newTags, mountDynParams, childMW, routes, visited)
 	}
 }
