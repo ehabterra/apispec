@@ -163,6 +163,31 @@ func TestMountStripWrapper(t *testing.T) {
 		})
 	}
 
+	// A pattern may list StripWrappers without RouterArgTypeRegex. With no
+	// router types the stacked-strip rule still holds: one mount path cannot
+	// carry two prefixes.
+	t.Run("untyped pattern declines stacked strips", func(t *testing.T) {
+		untyped := pattern
+		untyped.RouterArgTypeRegex = ""
+		um := NewMountPatternMatcher(untyped, &APISpecConfig{}, NewContextProvider(meta))
+		logMW := func(inner *metadata.CallArgument) *metadata.CallArgument {
+			return wrapperCall("app", "logMW", "/unused", inner)
+		}
+		if um.MatchNode(sweepNode(handlerEdge(logMW(strip("/a", strip("/b", sweepIdent(meta, "sub"))))))) {
+			t.Error("stacked strips behind a middleware must not match")
+		}
+		if um.MatchNode(sweepNode(handlerEdge(strip("/a", strip("/b", sweepIdent(meta, "sub")))))) {
+			t.Error("stacked strips must not match")
+		}
+		node := sweepNode(handlerEdge(logMW(strip("/one", logMW(sweepIdent(meta, "sub"))))))
+		if !um.MatchNode(node) {
+			t.Fatal("a single strip behind middleware must still match")
+		}
+		if info := um.ExtractMount(node); info.Path != "/one" {
+			t.Errorf("mount path = %q, want /one", info.Path)
+		}
+	})
+
 	t.Run("missing router argument", func(t *testing.T) {
 		if m.MatchNode(sweepNode(handlerEdge(nil))) {
 			t.Error("a nil router argument must not match")
@@ -380,6 +405,30 @@ func TestNetHTTPHandleMount(t *testing.T) {
 		"sh":       {assign(5, logMW(typedIdent("stripped", "net/http.Handler")))},
 		"stripped": {assign(6, strip("/sz", typedIdent("sz", serveMux)))},
 	}
+	// `s := StripPrefix("/al", al); alias := s; ah := logMW(alias)`: the alias
+	// is followed to the strip it holds.
+	aliasLocal := handleEdge("/al/", typedIdent("ah", "net/http.Handler"))
+	aliasLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"s":     {assign(5, strip("/al", typedIdent("al", serveMux)))},
+		"alias": {assign(6, typedIdent("s", "net/http.Handler"))},
+		"ah":    {assign(7, logMW(typedIdent("alias", "net/http.Handler")))},
+	}
+	// `s := StripPrefix("/wa", wa); h := logMW(s); s = StripPrefix("/wb", wb)`:
+	// h holds /wa, but the tracker binds s to its last write, so the mount
+	// stays unread (localAt) rather than pairing /wa with wb's routes.
+	strippedRewritten := handleEdge("/wa/", typedIdent("wh", "net/http.Handler"))
+	strippedRewritten.AssignmentMap = map[string][]metadata.Assignment{
+		"s":  {assign(5, strip("/wa", typedIdent("wa", serveMux))), assign(7, strip("/wb", typedIdent("wb", serveMux)))},
+		"wh": {assign(6, logMW(typedIdent("s", "net/http.Handler")))},
+	}
+	// `var nh http.Handler = newMux(StripPrefix("/wrong", wm))`: the local holds
+	// a router built by a call, not a wrapper around one.
+	built := mw("newMux", strip("/wrong", typedIdent("wm", serveMux)))
+	built.SetType(serveMux)
+	routerLocal := handleEdge("/nh/", logMW(typedIdent("nh", "net/http.Handler")))
+	routerLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"nh": {assign(5, built)},
+	}
 
 	cases := []struct {
 		name       string
@@ -414,6 +463,9 @@ func TestNetHTTPHandleMount(t *testing.T) {
 		{"strip local written after the value reading it stays a route", strippedLater, false, true, "", ""},
 		{"router beside the strip wrapper is no mount and no route", handleEdge("/ar/", mw("either", strip("/a", typedIdent("a", serveMux)), typedIdent("b", serveMux))), false, false, "", ""},
 		{"two strips inside one middleware beside a third are no mount and no route", handleEdge("/abc/", mw("either", mw("either", strip("/a", typedIdent("a", serveMux)), strip("/b", typedIdent("b", serveMux))), strip("/c", typedIdent("c", serveMux)))), false, false, "", ""},
+		{"strip local followed through an alias", aliasLocal, true, false, "/al", "al"},
+		{"strip local rewritten after the value reading it stays a route", strippedRewritten, false, true, "", ""},
+		{"local holding a router built from a strip is no mount and no route", routerLocal, false, false, "", ""},
 	}
 	for _, cfg := range []struct {
 		name string

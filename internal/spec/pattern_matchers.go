@@ -1386,6 +1386,13 @@ func (r readPoint) above(p codePos) bool {
 // resolves to B. Any assignment that fails the test (a branch, a write below
 // the point that a loop can carry back, an inner block's shadowing `:=`) leaves
 // the value unresolved rather than guessed (golden rule #7).
+//
+// That includes a write below the point that cannot reach it: `s :=
+// StripPrefix("/a", a); h := logMW(s); s = StripPrefix("/b", b)` leaves h
+// unread. Reading /a there would be right, but the tracker binds a local to
+// its last write (producerByVar), so it hangs b's routes under the mount; until
+// that binding is positional, this stays conservative rather than documenting
+// b under /a.
 func localAt(cp ContextProvider, edge *metadata.CallGraphEdge, name string, at readPoint) (*metadata.CallArgument, readPoint) {
 	impl, ok := cp.(*ContextProviderImpl)
 	if !ok || edge == nil || name == "" || !at.pos.valid() {
@@ -1541,6 +1548,11 @@ func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (
 	}
 	inner := hit.call.Args[hit.wrapper.HandlerArgIndex]
 	if walk.router == nil {
+		// Without router types only the stacked-strip check applies; it does
+		// not depend on them.
+		if _, nested := walk.routers(inner, hit.at, nil); nested {
+			return nil, nil, nil
+		}
 		return hit.wrapper, hit.call, inner
 	}
 	routers, nested := walk.routers(inner, hit.at, nil)
@@ -1639,13 +1651,16 @@ type handlerWalk struct {
 }
 
 // resolve returns the value e stands for at the point: a local is the
-// assignment in effect there, read in turn at that assignment. Anything else is
+// assignment in effect there, read in turn at that assignment. A local holding
+// another local (`alias := s`) is followed on to what that one holds, until a
+// router, a value that is not a local, or nothing; each step reads at the
+// previous assignment, strictly above it, so the chain ends. Anything else is
 // itself.
 func (w handlerWalk) resolve(e *metadata.CallArgument, at readPoint) (*metadata.CallArgument, readPoint) {
-	if e.GetKind() != metadata.KindIdent {
-		return e, at
+	for e != nil && e.GetKind() == metadata.KindIdent && !w.isRouter(e) {
+		e, at = localAt(w.cp, w.edge, e.GetName(), at)
 	}
-	return localAt(w.cp, w.edge, e.GetName(), at)
+	return e, at
 }
 
 // isRouter reports whether e has a router type.
@@ -1698,7 +1713,9 @@ func (w handlerWalk) findStrip(e *metadata.CallArgument, at readPoint) (hit stri
 	if e == nil || w.isRouter(e) {
 		return stripHit{}, false
 	}
-	if e, at = w.resolve(e, at); e == nil || e.GetKind() != metadata.KindCall {
+	// A local can hold a router built by a call (`var h http.Handler =
+	// newMux(…)`): it is a router like any other, not a wrapper to descend.
+	if e, at = w.resolve(e, at); e == nil || w.isRouter(e) || e.GetKind() != metadata.KindCall {
 		return stripHit{}, false
 	}
 	if sw := w.strip(e); sw != nil {

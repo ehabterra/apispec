@@ -73,6 +73,18 @@ func nestedHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: "nested"})
 }
 
+func aliasHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "alias"})
+}
+
+func firstHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "first"})
+}
+
+func secondHandler(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{ID: "second"})
+}
+
 func main() {
 	std := http.NewServeMux()
 
@@ -146,6 +158,31 @@ func main() {
 	var rw http.Handler = http.StripPrefix("/rh", rh)
 	rw = logMW(rw)
 	std.Handle("/rh/", rw)
+
+	// The strip reached through an alias. The mount reads through the alias,
+	// but the tracker has no producer link for `alias := as`, so the sub-mux's
+	// routes are not hung under it yet: it keeps its own path, and the mount is
+	// not a route at /al/.
+	al := http.NewServeMux()
+	al.HandleFunc("GET /ta", aliasHandler)
+	as := http.StripPrefix("/al", al)
+	alias := as
+	ah := logMW(alias)
+	std.Handle("/al/", ah)
+
+	// A strip local rewritten after a middleware captured it: /wa/ serves
+	// first's routes and /wb/ second's. The tracker binds ws to its last
+	// write, so /wa/ is not read as a mount (it would hang second's routes
+	// under it); first keeps its own path and /wa/ stays a route.
+	first := http.NewServeMux()
+	first.HandleFunc("GET /tf", firstHandler)
+	second := http.NewServeMux()
+	second.HandleFunc("GET /ts", secondHandler)
+	ws := http.StripPrefix("/wa", first)
+	wh := logMW(ws)
+	ws = http.StripPrefix("/wb", second)
+	std.Handle("/wa/", wh)
+	std.Handle("/wb/", ws)
 
 	_ = http.ListenAndServe(":8080", std)
 }

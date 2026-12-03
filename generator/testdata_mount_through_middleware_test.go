@@ -40,6 +40,13 @@ func TestTestdata_NetHTTPMountThroughMiddleware(t *testing.T) {
 		// Change-detector: a wrapper reassigned through itself
 		// (`rw = logMW(rw)`) is not read back to its strip yet.
 		{"/r", "sub-mux behind a self-reassigned wrapper keeps its own path"},
+		// Change-detector: the mount reads through `alias := as`, but the
+		// tracker has no producer link for an alias, so the routes stay put.
+		{"/ta", "sub-mux behind an aliased strip keeps its own path"},
+		// Change-detector: a strip local rewritten after a middleware captured
+		// it is not read, since the tracker binds the local to its last write.
+		{"/tf", "sub-mux behind a later-rewritten strip local keeps its own path"},
+		{"/wb/ts", "rewritten strip local mounted at its own registration"},
 	}, []unstrippedMountPathCase{
 		{"/users", "outer-middleware mount dropped its prefix"},
 		{"/items", "inner-middleware mount dropped its prefix"},
@@ -60,11 +67,18 @@ func TestTestdata_NetHTTPMountThroughMiddleware(t *testing.T) {
 		{"/n/", "stacked-strip mount documented as a route"},
 		{"/n/k", "stacked strips documented under only the outer prefix"},
 		{"/m/k", "stacked strips documented under only the inner prefix"},
+		{"/al/", "mount through an aliased strip documented as a route"},
+		{"/wa/ts", "routes of a strip local's later write hung under its earlier mount"},
 	})
 	for _, route := range []string{"/static/", "/plain", "/rh/"} {
 		if _, ok := out.Paths[route]; !ok {
 			t.Errorf("%s missing: a middleware around a non-router stays a route; have %v", route, mapPathKeys(out.Paths))
 		}
+	}
+	// Change-detector: the later-rewritten strip local is not read as a
+	// mount yet, so its registration stays a route.
+	if _, ok := out.Paths["/wa/"]; !ok {
+		t.Errorf("/wa/ missing: the unread mount should stay a route until it is read; have %v", mapPathKeys(out.Paths))
 	}
 }
 
