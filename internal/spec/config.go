@@ -980,6 +980,21 @@ type StructBinding struct {
 	OptionDefault  string `yaml:"optionDefault,omitempty" json:"optionDefault,omitempty"`
 }
 
+// StripWrapper names a call that serves a handler with a prefix removed from
+// the request path, such as `http.StripPrefix(prefix, h)`. See
+// MountPattern.StripWrappers.
+type StripWrapper struct {
+	// CallRegex matches the wrapper function's name, CalleePkgRegex the
+	// package it is declared in. Both are required to match.
+	CallRegex      string `yaml:"callRegex" json:"callRegex"`
+	CalleePkgRegex string `yaml:"calleePkgRegex" json:"calleePkgRegex"`
+	// PathArgIndex is the stripped prefix, HandlerArgIndex the wrapped handler.
+	// The wrapped handler is judged against the owning pattern's
+	// RouterArgTypeRegex, which is why a stripped FileServer is no mount.
+	PathArgIndex    int `yaml:"pathArgIndex" json:"pathArgIndex"`
+	HandlerArgIndex int `yaml:"handlerArgIndex" json:"handlerArgIndex"`
+}
+
 // MountPattern defines how to extract mount/subrouter information
 type MountPattern struct {
 	// Function call patterns to match
@@ -1005,6 +1020,22 @@ type MountPattern struct {
 	// `http.StripPrefix("/api", api)` is judged by the router inside it.
 	// Empty means the pattern does not discriminate on the argument type.
 	RouterArgTypeRegex string `yaml:"routerArgTypeRegex,omitempty" json:"routerArgTypeRegex,omitempty"`
+
+	// StripWrappers make the pattern a STRIPPED mount (issue #696): it matches
+	// only when its router argument is one of these wrapper calls around a
+	// router — inline, or a local the call is assigned to — and the mount path
+	// is the prefix the wrapper strips, not a path of the matched call.
+	//
+	// It exists for routers that never strip what they matched. gorilla/mux's
+	// `PathPrefix("/api").Handler(sub)` only gates dispatch: sub sees the full
+	// request path, so its `/users` route is served at `/users` and composing
+	// `/api` in front of it would document a path nothing serves. Only
+	// `.Handler(http.StripPrefix("/api", sub))` serves sub's routes under the
+	// prefix, and the prefix is the one the wrapper removes from the request
+	// path the router received — the whole path matched so far, which is why
+	// the stripped prefix REPLACES the enclosing one rather than joining it.
+	// Empty means an ordinary mount.
+	StripWrappers []StripWrapper `yaml:"stripWrappers,omitempty" json:"stripWrappers,omitempty"`
 
 	// Package/type filtering: narrow this pattern by where the call is MADE and
 	// what it is made on. Each list is a set of alternatives, an empty list is no

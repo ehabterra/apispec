@@ -371,6 +371,14 @@ type Extractor struct {
 	// read only by that function's re-visit check.
 	mountEdge *metadata.CallGraphEdge
 
+	// stripBase is the prefix composed at the innermost enclosing stripped
+	// mount, empty outside one: the part of the request path a strip wrapper
+	// already removed before the router the walk is in saw it. A nested strip
+	// prefix spells out only what was matched below that boundary, so it
+	// composes onto stripBase, not onto the whole enclosing prefix (issue
+	// #696). Set and restored by handleMountNode, like mountEdge.
+	stripBase stripBase
+
 	// fieldScope narrows the walk of a linked producer subtree to the routes
 	// registered on the one field a mount selected (issue #631); nil outside
 	// such a walk. Set and restored by handleMountNode, like mountEdge.
@@ -1130,19 +1138,48 @@ func (e *Extractor) calleeMiddlewareRef(edge *metadata.CallGraphEdge) Middleware
 	}
 }
 
+// stripBase is a prefix a strip wrapper removed, with the placeholder names it
+// carries (see Extractor.stripBase).
+type stripBase struct {
+	path      string
+	dynParams []string
+}
+
 // handleMountNode handles a mount node
 func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
 	outerPath, outerTags, outerDynParams, outerMW := mountPath, mountTags, mountDynParams, mountMW
-	outerEdge := e.mountEdge
+	outerEdge, outerBase := e.mountEdge, e.stripBase
+	// A stripped mount's prefix is what the wrapper removes from the request
+	// path the router received, and a router that never strips received the
+	// whole path matched since the last strip: the prefix already spells out
+	// that part, so it replaces it rather than joining it (issue #696). What a
+	// strip wrapper further out removed is not part of it, and stays: the
+	// prefix composes onto stripBase. The re-visit through the call's own
+	// argument nodes already carries the result and must not compose again,
+	// told apart by the call as the join below is.
+	stripped := len(mountInfo.Pattern.StripWrappers) > 0
+	if stripped && (node.GetEdge() == nil || node.GetEdge() != e.mountEdge) {
+		e.mountEdge = node.GetEdge()
+		defer func() { e.mountEdge, e.stripBase = outerEdge, outerBase }()
+		if len(mountInfo.DynamicParams) > 0 {
+			mountInfo.Path, mountInfo.DynamicParams = disambiguateDynamicNames(
+				mountInfo.Path, mountInfo.DynamicParams, templateParamNames(outerBase.path, outerBase.dynParams))
+		}
+		mountPath, mountDynParams = mountInfo.Path, outerBase.dynParams
+		if outerBase.path != "" {
+			mountPath = joinPaths(outerBase.path, mountInfo.Path)
+		}
+		e.stripBase = stripBase{path: mountPath, dynParams: appendUniqueStrings(mountDynParams, mountInfo.DynamicParams...)}
+	}
 	// The enclosing prefix's synthesized names yield to a real param this mount
 	// declares (`/:path` under an unresolved group). Runs first: a re-visit of
 	// the same synthesized mount (chi Route reaches here twice) has no real names,
 	// so it is a no-op there.
-	if len(mountDynParams) > 0 && mountInfo.Path != "" {
+	if !stripped && len(mountDynParams) > 0 && mountInfo.Path != "" {
 		mountPath, mountDynParams = disambiguateDynamicNames(
 			mountPath, mountDynParams, realParamNames(mountInfo.Path, mountInfo.DynamicParams))
 	}
-	if mountInfo.Path != "" {
+	if !stripped && mountInfo.Path != "" {
 		// A mount is reached again, with its own prefix already applied, through
 		// the argument nodes of its own call (chi Route's FuncLit, a Group's
 		// prefix argument, a Mount's sub-router): the tracker hangs them under the
@@ -1238,10 +1275,10 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 			// argsOnly). A second router argument the body mounts at a fixed
 			// path of its own would otherwise also be documented under the
 			// caller's prefix, a path nothing serves.
-			inner := e.mountEdge
-			e.mountEdge = outerEdge
+			innerEdge, innerBase := e.mountEdge, e.stripBase
+			e.mountEdge, e.stripBase = outerEdge, outerBase
 			e.traverseForRoutesWithVisited(child, frame, outerPath, outerTags, outerDynParams, outerMW, routes, visited)
-			e.mountEdge = inner
+			e.mountEdge, e.stripBase = innerEdge, innerBase
 			continue
 		}
 		var newTags []string
@@ -5079,6 +5116,21 @@ func calleeNameOf(fun *metadata.CallArgument) string {
 		return fun.Sel.GetName()
 	}
 	return ""
+}
+
+// calleePkgOf is calleeNameOf's package: the package a call's function is
+// declared in, read from the selector's .Sel for a cross-package call
+// (`http.StripPrefix`) and from the ident for a same-package one.
+func calleePkgOf(fun *metadata.CallArgument) string {
+	if fun == nil {
+		return ""
+	}
+	if fun.GetKind() == metadata.KindSelector && fun.Sel != nil {
+		if pkg := fun.Sel.GetPkg(); pkg != "" {
+			return pkg
+		}
+	}
+	return fun.GetPkg()
 }
 
 // findCallEdge returns the call-graph edge from callerID to a callee named

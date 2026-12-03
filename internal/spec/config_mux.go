@@ -131,6 +131,19 @@ func DefaultMuxConfig() *APISpecConfig {
 					IsMount:       true,
 					RecvTypeRegex: `^github\.com/gorilla/mux\.\*?Route$`,
 				},
+				{
+					// `PathPrefix(p).Handler(http.StripPrefix(p, sub))` serves sub's
+					// routes under p (issue #696). Without the wrapper mux hands
+					// sub the full request path, so `.Handler(sub)` is no mount
+					// at all and sub keeps its own paths; see StripWrappers.
+					CallRegex:          `^Handler$`,
+					RouterFromArg:      true,
+					RouterArgIndex:     0,
+					IsMount:            true,
+					RecvTypeRegex:      `^github\.com/gorilla/mux\.\*?Route$`,
+					RouterArgTypeRegex: mountableRouterTypeRegex,
+					StripWrappers:      stdlibStripWrappers(),
+				},
 			},
 		},
 		Defaults: stdDefaults(http.StatusOK),

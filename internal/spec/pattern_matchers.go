@@ -1328,6 +1328,46 @@ func closureAssignedTo(cp ContextProvider, edge *metadata.CallGraphEdge, arg *me
 	return lit
 }
 
+// assignmentInEffect returns the value a local holds at the call, or nil when
+// the facts do not pin one down.
+//
+// latestAssignment answers with the last assignment in source order, which is
+// wrong for a local reassigned on a branch: `sh := A; if cond { sh = B }` then
+// `use(sh)` would read B although A reaches the call whenever cond is false.
+// Here every assignment must sit above the call and dominate it, as
+// closureAssignedTo requires; then all of them run, in order, before the call,
+// and the one written last is the value — `sh := A; sh = B; use(sh)` still
+// resolves to B. Any assignment that fails the test (a branch, a write below
+// the call that a loop can carry back, an inner block's shadowing `:=`) leaves
+// the value unresolved rather than guessed (golden rule #7).
+func assignmentInEffect(cp ContextProvider, edge *metadata.CallGraphEdge, name string) *metadata.CallArgument {
+	impl, ok := cp.(*ContextProviderImpl)
+	if !ok || edge == nil || name == "" {
+		return nil
+	}
+	callFile, callLine, callCol := positionOfInstanceID(edge.Callee.ID())
+	call := codePos{file: callFile, line: callLine, col: callCol}
+	if !call.valid() {
+		return nil
+	}
+	flow := impl.controlFlow()
+	var (
+		value  *metadata.CallArgument
+		latest codePos
+	)
+	for _, a := range pathVarAssignments(cp, edge, name) {
+		at := assignmentPos(impl.meta, &a)
+		if !at.valid() || at.file != call.file || !at.beforeOrAt(call) || !flow.dominates(at, call) || !flow.inScope(at, call) {
+			return nil
+		}
+		if value == nil || latest.beforeOrAt(at) {
+			v := a.Value
+			value, latest = &v, at
+		}
+	}
+	return value
+}
+
 // closureAt is closureAssignedTo at a tracker node's call, nil without a node.
 func closureAt(cp ContextProvider, node TrackerNodeInterface, arg *metadata.CallArgument) *metadata.CallArgument {
 	if node == nil {
@@ -1400,6 +1440,15 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 		return false
 	}
 
+	// A stripped mount is one only through its wrapper, and judges the router
+	// inside it (issue #696).
+	if len(m.pattern.StripWrappers) > 0 {
+		if w, _, _ := m.strippedRouter(edge); w == nil {
+			return false
+		}
+		return m.pattern.IsMount
+	}
+
 	// Router-type gate: where the same call registers both routes and mounts,
 	// only the argument's type tells them apart (issue #138).
 	if m.pattern.RouterArgTypeRegex != "" && !m.routerArgIsRouter(edge) {
@@ -1407,6 +1456,52 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	}
 
 	return m.pattern.IsMount
+}
+
+// strippedRouter resolves the pattern's router argument to one of its
+// StripWrappers, returning that wrapper, its call and the router it wraps. The
+// wrapper is written inline (`.Handler(http.StripPrefix("/api", sub))`) or
+// assigned to a local first (`sh := http.StripPrefix("/api", sub)`), the
+// variable form golden rule 11 asks for; the local resolves to the assignment
+// in effect at the call (assignmentInEffect), and a wrapper reassigned on a
+// branch is no mount match. The wrapped argument must be a router per
+// RouterArgTypeRegex when one is set: a stripped FileServer is a route, not a
+// mount.
+func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (wrapper *StripWrapper, call, router *metadata.CallArgument) {
+	idx := m.pattern.RouterArgIndex
+	if idx < 0 || len(edge.Args) <= idx || edge.Args[idx] == nil {
+		return nil, nil, nil
+	}
+	call = edge.Args[idx]
+	if call.GetKind() == metadata.KindIdent {
+		call = assignmentInEffect(m.contextProvider, edge, call.GetName())
+	}
+	if call == nil || call.GetKind() != metadata.KindCall {
+		return nil, nil, nil
+	}
+	name, pkg := calleeNameOf(call.Fun), calleePkgOf(call.Fun)
+	for i := range m.pattern.StripWrappers {
+		w := &m.pattern.StripWrappers[i]
+		if !m.matchPattern(w.CallRegex, name) || !m.matchPattern(w.CalleePkgRegex, pkg) {
+			continue
+		}
+		if w.PathArgIndex < 0 || w.HandlerArgIndex < 0 ||
+			len(call.Args) <= w.PathArgIndex || len(call.Args) <= w.HandlerArgIndex {
+			continue
+		}
+		inner := call.Args[w.HandlerArgIndex]
+		if inner == nil {
+			continue
+		}
+		if m.pattern.RouterArgTypeRegex != "" {
+			re, err := cachedRegex(m.pattern.RouterArgTypeRegex)
+			if err != nil || !re.MatchString(inner.GetType()) {
+				continue
+			}
+		}
+		return w, call, inner
+	}
+	return nil, nil, nil
 }
 
 // routerArgIsRouter reports whether the pattern's router argument really holds a
@@ -1470,6 +1565,20 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 	}
 
 	edge := node.GetEdge()
+	// A stripped mount takes its path from the wrapper, and its router is the
+	// one the wrapper wraps: that is the value the caller's binding names when
+	// the mount sits in a helper (`http.StripPrefix("/h", sub)`, sub a
+	// parameter).
+	if len(m.pattern.StripWrappers) > 0 {
+		w, call, router := m.strippedRouter(edge)
+		if w == nil {
+			return mountInfo
+		}
+		mountInfo.Path, mountInfo.DynamicParams = m.resolvePathArg(call.Args[w.PathArgIndex], node)
+		mountInfo.RouterArg = router
+		mountInfo.Assignment = m.findAssignmentFunction(router)
+		return mountInfo
+	}
 	// Extract path if available
 	if m.pattern.PathFromArg && len(edge.Args) > m.pattern.PathArgIndex {
 		path, dynNames := m.resolvePathArg(edge.Args[m.pattern.PathArgIndex], node)

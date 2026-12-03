@@ -1,0 +1,218 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package spec
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/ehabterra/apispec/internal/metadata"
+)
+
+// TestMountStripWrapper covers the stripped-mount matcher (issue #696): a mount
+// pattern with StripWrappers matches only a router reached through one of the
+// wrappers, and takes its path from the wrapper's prefix argument, never from
+// the matched call.
+func TestMountStripWrapper(t *testing.T) {
+	meta := exSweepMeta()
+	const muxRouter = "*github.com/gorilla/mux.Router"
+
+	typedIdent := func(name, typ string) *metadata.CallArgument {
+		a := sweepIdent(meta, name)
+		a.SetType(typ)
+		return a
+	}
+	// wrapperCall models pkg.fn(prefix, inner), the cross-package call shape:
+	// the function's name and package live on the selector's .Sel.
+	wrapperCall := func(pkg, fn, prefix string, inner *metadata.CallArgument) *metadata.CallArgument {
+		sel := sweepIdent(meta, fn)
+		sel.SetPkg(pkg)
+		fun := metadata.NewCallArgument(meta)
+		fun.SetKind(metadata.KindSelector)
+		fun.Sel = sel
+		c := metadata.NewCallArgument(meta)
+		c.SetKind(metadata.KindCall)
+		c.SetType("net/http.Handler")
+		c.Fun = fun
+		c.Args = []*metadata.CallArgument{sweepLit(meta, `"`+prefix+`"`), inner}
+		return c
+	}
+	strip := func(prefix string, inner *metadata.CallArgument) *metadata.CallArgument {
+		return wrapperCall("net/http", "StripPrefix", prefix, inner)
+	}
+	// Every Handler call sits at main.go:20:2, below an `if` arm at lines 10-12.
+	// A local's wrapper is resolved only from assignments that dominate the
+	// call, so the edges carry positions and main carries its block facts.
+	const file = "main.go"
+	meta.Packages = map[string]*metadata.Package{
+		"app": {Files: map[string]*metadata.File{
+			file: {Functions: map[string]*metadata.Function{
+				"main": {
+					Position: meta.StringPool.Get(file + ":1:1"),
+					EndLine:  30,
+					Blocks: []metadata.Block{{
+						Kind:      metadata.BlockIf,
+						StartLine: 10, StartCol: 2,
+						EndLine: 12, EndCol: 3,
+						Group: 1,
+					}},
+				},
+			}},
+		}},
+	}
+	handlerEdge := func(arg *metadata.CallArgument) *metadata.CallGraphEdge {
+		return sweepEdge(meta, "main", "app", "Handler", "github.com/gorilla/mux", "*Route", file+":20:2", arg)
+	}
+	assignAt := func(line int, v *metadata.CallArgument) metadata.Assignment {
+		return metadata.Assignment{Value: *v, Position: meta.StringPool.Get(fmt.Sprintf("%s:%d:2", file, line))}
+	}
+
+	pattern := MountPattern{
+		CallRegex:          `^Handler$`,
+		RouterFromArg:      true,
+		RouterArgIndex:     0,
+		IsMount:            true,
+		RecvTypeRegex:      `^github\.com/gorilla/mux\.\*?Route$`,
+		RouterArgTypeRegex: mountableRouterTypeRegex,
+		StripWrappers:      stdlibStripWrappers(),
+	}
+	m := NewMountPatternMatcher(pattern, &APISpecConfig{}, NewContextProvider(meta))
+
+	viaLocal := handlerEdge(typedIdent("sh", "net/http.Handler"))
+	viaLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"sh": {assignAt(5, strip("/v", typedIdent("vr", muxRouter)))},
+	}
+	plainLocal := handlerEdge(typedIdent("h", "net/http.Handler"))
+	plainLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"h": {assignAt(5, typedIdent("other", muxRouter))},
+	}
+	// `kw := StripPrefix("/k", ka); if … { kw = StripPrefix("/kb", kb) }`: the
+	// branch's wrapper reaches the call only when the branch ran.
+	branchLocal := handlerEdge(typedIdent("kw", "net/http.Handler"))
+	branchLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"kw": {
+			assignAt(5, strip("/k", typedIdent("ka", muxRouter))),
+			assignAt(11, strip("/kb", typedIdent("kb", muxRouter))),
+		},
+	}
+	// `dw := StripPrefix("/old", u); dw = StripPrefix("/d", dr2)`: both run, the
+	// second last.
+	overwrittenLocal := handlerEdge(typedIdent("dw", "net/http.Handler"))
+	overwrittenLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"dw": {
+			assignAt(5, strip("/old", typedIdent("u", muxRouter))),
+			assignAt(14, strip("/d", typedIdent("dr2", muxRouter))),
+		},
+	}
+	// A write below the call is not the value the call was handed.
+	belowLocal := handlerEdge(typedIdent("bw", "net/http.Handler"))
+	belowLocal.AssignmentMap = map[string][]metadata.Assignment{
+		"bw": {assignAt(25, strip("/b", typedIdent("br", muxRouter)))},
+	}
+
+	for _, tc := range []struct {
+		name       string
+		edge       *metadata.CallGraphEdge
+		wantMount  bool
+		wantPath   string
+		wantRouter string
+	}{
+		{"inline StripPrefix around a router", handlerEdge(strip("/strip", typedIdent("strip", muxRouter))), true, "/strip", "strip"},
+		{"StripPrefix held in a local", viaLocal, true, "/v", "vr"},
+		{"local overwritten before the call takes the last wrapper", overwrittenLocal, true, "/d", "dr2"},
+		{"local reassigned on a branch is no mount", branchLocal, false, "", ""},
+		{"local assigned below the call is no mount", belowLocal, false, "", ""},
+		{"strip prefix wins over any enclosing path", handlerEdge(strip("/api/docs", typedIdent("dr", muxRouter))), true, "/api/docs", "dr"},
+		{"unstripped router is no mount: mux does not strip", handlerEdge(typedIdent("plain", muxRouter)), false, "", ""},
+		{"local holding a bare router is no mount", plainLocal, false, "", ""},
+		{"stripped non-router is no mount", handlerEdge(strip("/static/", typedIdent("fs", "net/http.Handler"))), false, "", ""},
+		{"same name in another package is no strip wrapper", handlerEdge(wrapperCall("example.com/web", "StripPrefix", "/x", typedIdent("x", muxRouter))), false, "", ""},
+		{"another net/http wrapper is no strip wrapper", handlerEdge(wrapperCall("net/http", "TimeoutHandler", "/x", typedIdent("x", muxRouter))), false, "", ""},
+		{"untyped local with no assignment", handlerEdge(sweepIdent(meta, "u")), false, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := sweepNode(tc.edge)
+			if got := m.MatchNode(node); got != tc.wantMount {
+				t.Fatalf("MatchNode = %v, want %v", got, tc.wantMount)
+			}
+			if !tc.wantMount {
+				return
+			}
+			info := m.ExtractMount(node)
+			if info.Path != tc.wantPath {
+				t.Errorf("mount path = %q, want %q (the wrapper's prefix)", info.Path, tc.wantPath)
+			}
+			if info.RouterArg == nil || info.RouterArg.GetName() != tc.wantRouter {
+				t.Errorf("router arg = %v, want the wrapped router %q", info.RouterArg, tc.wantRouter)
+			}
+		})
+	}
+
+	t.Run("missing router argument", func(t *testing.T) {
+		if m.MatchNode(sweepNode(handlerEdge(nil))) {
+			t.Error("a nil router argument must not match")
+		}
+		edge := sweepEdge(meta, "main", "app", "Handler", "github.com/gorilla/mux", "*Route", "")
+		if m.MatchNode(sweepNode(edge)) {
+			t.Error("an edge with no router argument must not match")
+		}
+	})
+
+	t.Run("wrapper with too few arguments", func(t *testing.T) {
+		short := strip("/x", typedIdent("x", muxRouter))
+		short.Args = short.Args[:1]
+		if m.MatchNode(sweepNode(handlerEdge(short))) {
+			t.Error("a wrapper missing its handler argument must not match")
+		}
+	})
+
+	t.Run("ExtractMount on a non-match is empty", func(t *testing.T) {
+		info := m.ExtractMount(sweepNode(handlerEdge(typedIdent("plain", muxRouter))))
+		if info.Path != "" || info.RouterArg != nil {
+			t.Errorf("got path %q router %v, want neither", info.Path, info.RouterArg)
+		}
+	})
+}
+
+// TestCalleePkgOf pins where a call's package is read from: the selector's
+// .Sel for a cross-package call, the ident for a same-package one (the
+// package-shaped callee of golden rule 10).
+func TestCalleePkgOf(t *testing.T) {
+	meta := exSweepMeta()
+	if got := calleePkgOf(nil); got != "" {
+		t.Errorf("nil fun = %q, want empty", got)
+	}
+	ident := sweepIdent(meta, "local")
+	ident.SetPkg("app")
+	if got := calleePkgOf(ident); got != "app" {
+		t.Errorf("ident = %q, want app", got)
+	}
+	sel := sweepIdent(meta, "StripPrefix")
+	sel.SetPkg("net/http")
+	fun := metadata.NewCallArgument(meta)
+	fun.SetKind(metadata.KindSelector)
+	fun.Sel = sel
+	if got := calleePkgOf(fun); got != "net/http" {
+		t.Errorf("selector = %q, want net/http", got)
+	}
+	// A selector whose .Sel carries no package falls back to its own.
+	bare := metadata.NewCallArgument(meta)
+	bare.SetKind(metadata.KindSelector)
+	bare.Sel = sweepIdent(meta, "Do")
+	bare.SetPkg("app")
+	if got := calleePkgOf(bare); got != "app" {
+		t.Errorf("selector without Sel pkg = %q, want app", got)
+	}
+}
