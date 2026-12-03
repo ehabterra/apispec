@@ -221,6 +221,10 @@ type Metadata struct {
 	// package and type (with two sorts) on every call.
 	implementersCache map[string][]string
 	implementersMutex sync.RWMutex
+	// memo holds what the layers above derive from these facts and reuse for
+	// the rest of the run — see Memo.
+	memo      map[any]any
+	memoMutex sync.Mutex
 	// sortedFiles caches each package's file names in sorted order, with the
 	// file count they were sorted at. Kept here rather than on Package because
 	// Package is copied and serialised — a mutex on it would make it
@@ -812,6 +816,35 @@ func (m *Metadata) FunctionAnywhere(name string) *Function {
 	}
 	m.funcAnywhere = idx
 	return idx[name]
+}
+
+// Memo returns the value stored under key, storing build's result there first
+// if there is none.
+//
+// It gives a layer above a cache whose lifetime is exactly this Metadata's — one
+// analysis run. A package-level cache would outlive the run and answer the next
+// one (tests generate many specs in one process) from the previous project's
+// facts. What is stored is the caller's business: this is a slot, not a
+// decision, so spec-layer policy stays in the spec layer (golden rule #4).
+//
+// Keys follow the context.Value convention: an unexported type owned by the
+// calling package, so two callers cannot collide. build runs under the lock and
+// must not call Memo itself.
+func (m *Metadata) Memo(key any, build func() any) any {
+	if m == nil {
+		return build()
+	}
+	m.memoMutex.Lock()
+	defer m.memoMutex.Unlock()
+	if v, ok := m.memo[key]; ok {
+		return v
+	}
+	v := build()
+	if m.memo == nil {
+		m.memo = make(map[any]any, 1)
+	}
+	m.memo[key] = v
+	return v
 }
 
 // ImplementersOf returns "pkg.Type" for every recorded type that implements the

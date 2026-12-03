@@ -158,6 +158,3 @@ func TestGetCachedRegex(t *testing.T) {
 
 // Note: Many of the functions tested above are methods on structs or have complex signatures
 // that require more setup. These tests are simplified to focus on the functions that can be easily tested.
-
-// Note: isInSameGroupAsTypedConstant has a complex signature that requires more setup
-// This test is simplified to avoid complex dependencies
