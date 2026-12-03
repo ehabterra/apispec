@@ -161,6 +161,8 @@ func DefaultHTTPConfig() *APISpecConfig {
 					// handler's name is not a path any client can call
 					// (issue #506).
 					RecvTypeRegex: `^net/http(\.\*ServeMux)?$`,
+					// A router here is mounted, never served (issue #730).
+					RouterHandlerTypeRegex: mountableRouterTypeRegex,
 				},
 			},
 			SecurityPatterns: httpSecurityPatterns(),
@@ -178,6 +180,13 @@ func DefaultHTTPConfig() *APISpecConfig {
 					RecvTypeRegex:  `^net/http(\.\*ServeMux)?$`,
 					// Only a mounted ROUTER, never an ordinary handler (issue #138).
 					RouterArgTypeRegex: mountableRouterTypeRegex,
+					// ServeMux never strips the pattern it matched: a router
+					// mounted with `Handle("/full/", full)` receives the full
+					// request path, so its own patterns already spell it out and
+					// composing `/full` in front documents `/full/full/c`, a path
+					// nothing serves. Only `Handle(p, http.StripPrefix(s, sub))`
+					// serves sub's routes under s (issue #730).
+					StripWrappers: stdlibStripWrappers(),
 				},
 			},
 			RequestBodyPatterns: []RequestBodyPattern{

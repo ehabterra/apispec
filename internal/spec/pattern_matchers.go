@@ -16,6 +16,7 @@ package spec
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -920,7 +921,39 @@ func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
 		return false
 	}
 
+	// A router passed where the handler goes is mounted, not served (issue
+	// #730).
+	if r.pattern.RouterHandlerTypeRegex != "" && r.handlerArgIsRouter(edge) {
+		return false
+	}
+
 	return true
+}
+
+// handlerArgIsRouter reports whether the handler argument holds a router per
+// RouterHandlerTypeRegex, judged as the mount side judges its router argument
+// (argHoldsRouter): a middleware around a router serves that router, so
+// `Handle("/api/", logMW(api))` is no route at `/api/` any more than the bare
+// router is. A local is judged by the assignment in effect at the call, the
+// variable form golden rule 11 asks for: `h := logMW(api)` held first is the
+// same registration.
+func (r *RoutePatternMatcherImpl) handlerArgIsRouter(edge *metadata.CallGraphEdge) bool {
+	hi, ok := r.handlerArgIndex(edge)
+	if !ok || edge.Args[hi] == nil {
+		return false
+	}
+	re, err := cachedRegex(r.pattern.RouterHandlerTypeRegex)
+	if err != nil {
+		return false
+	}
+	arg := edge.Args[hi]
+	if argHoldsRouter(arg, re) {
+		return true
+	}
+	if arg.GetKind() == metadata.KindIdent {
+		return argHoldsRouter(assignmentInEffect(r.contextProvider, edge, arg.GetName()), re)
+	}
+	return false
 }
 
 // GetPattern returns the route pattern
@@ -1505,13 +1538,7 @@ func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (
 }
 
 // routerArgIsRouter reports whether the pattern's router argument really holds a
-// router, per RouterArgTypeRegex.
-//
-// A pass-through wrapper is looked through: `http.StripPrefix("/api", api)` has
-// the type of its own result (net/http.Handler, which any handler satisfies), so
-// judging the outer expression would tell us nothing — the router is the
-// argument inside. Only one level is unwrapped, which covers the idiomatic
-// shape without inviting a search through arbitrary call nesting.
+// router, per RouterArgTypeRegex (argHoldsRouter).
 func (m *MountPatternMatcherImpl) routerArgIsRouter(edge *metadata.CallGraphEdge) bool {
 	if m.pattern.RouterArgIndex < 0 || len(edge.Args) <= m.pattern.RouterArgIndex {
 		return false
@@ -1520,7 +1547,21 @@ func (m *MountPatternMatcherImpl) routerArgIsRouter(edge *metadata.CallGraphEdge
 	if err != nil {
 		return false
 	}
-	arg := edge.Args[m.pattern.RouterArgIndex]
+	return argHoldsRouter(edge.Args[m.pattern.RouterArgIndex], re)
+}
+
+// argHoldsRouter reports whether a registration argument holds a router whose
+// type re matches. It is the one judgement both sides of a call that registers
+// routes and mounts alike share (issues #138, #730): the mount pattern takes
+// what it accepts, and the route pattern declines the same.
+//
+// A pass-through wrapper is looked through: `http.StripPrefix("/api", api)` or a
+// middleware `logMW(api)` has the type of its own result (net/http.Handler,
+// which any handler satisfies), so judging the outer expression would tell us
+// nothing — the router is the argument inside. Only one level is unwrapped,
+// which covers the idiomatic shape without inviting a search through arbitrary
+// call nesting.
+func argHoldsRouter(arg *metadata.CallArgument, re *regexp.Regexp) bool {
 	if arg == nil {
 		return false
 	}

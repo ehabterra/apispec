@@ -61,6 +61,8 @@ func HTTPSecondaryConfig() *APISpecConfig {
 					MethodArgIndex:  -1,
 					HandlerArgIndex: 1,
 					RecvTypeRegex:   serveMuxRecv,
+					// A router here is mounted, never served (issue #730).
+					RouterHandlerTypeRegex: mountableRouterTypeRegex,
 				},
 			},
 			MountPatterns: []MountPattern{
@@ -72,8 +74,11 @@ func HTTPSecondaryConfig() *APISpecConfig {
 					RouterArgIndex: 1,
 					IsMount:        true,
 					RecvTypeRegex:  serveMuxRecv,
-					// Only a mounted ROUTER, never an ordinary handler (issue #138).
+					// Only a mounted ROUTER, never an ordinary handler (issue #138),
+					// and only through a strip wrapper: ServeMux never strips what
+					// it matched (issue #730, see DefaultHTTPConfig).
 					RouterArgTypeRegex: mountableRouterTypeRegex,
+					StripWrappers:      stdlibStripWrappers(),
 				},
 			},
 			SecurityPatterns: httpSecurityPatterns(),
