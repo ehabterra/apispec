@@ -643,10 +643,12 @@ func traceVariableOriginHelper(
 				if assign.CalleeFunc != "" && assign.CalleePkg != "" {
 					var retVars []CallArgument
 					var returns [][]CallArgument
+					var calleeAssigns map[string][]Assignment
+					var calleeParams []*CallArgument
 					found := false
 					for _, calleeFile := range metadata.SortedFiles(assign.CalleePkg) {
 						if calleeFn, ok := calleeFile.Functions[assign.CalleeFunc]; ok {
-							retVars, returns, found = calleeFn.ReturnVars, calleeFn.Returns, true
+							retVars, returns, calleeAssigns, calleeParams, found = calleeFn.ReturnVars, calleeFn.Returns, calleeFn.AssignmentMap, calleeFn.Signature.Args, true
 							break
 						}
 					}
@@ -669,11 +671,27 @@ func traceVariableOriginHelper(
 					// stops at the first file that declares one.
 					if !found {
 						if calleeMethod := metadata.methodInPackage(assign.CalleePkg, assign.CalleeFunc); calleeMethod != nil {
-							retVars, returns, found = calleeMethod.ReturnVars, calleeMethod.Returns, true
+							retVars, returns, calleeAssigns, calleeParams, found = calleeMethod.ReturnVars, calleeMethod.Returns, calleeMethod.AssignmentMap, calleeMethod.Signature.Args, true
 						}
 					}
 					if found && assign.ReturnIndex < len(retVars) {
 						retArg, isVar := returnedVariable(retVars[assign.ReturnIndex], returns, assign.ReturnIndex)
+						// A returned local that only ever holds a composite literal
+						// (`r := &Router{...}; return r`) is a value with no producing
+						// call, as much as `return &Router{...}` is: the callee's local
+						// is a name nothing produced, so the caller's own variable is
+						// the origin (issue #712). A parameter given a default
+						// literal (`if r == nil { r = &Router{} }`) is not: it is
+						// bound to the caller's argument, which the trace into the
+						// callee follows. Nor is a field read, whose name only
+						// happens to match a local. A method receiver is not in the
+						// signature, so a receiver reassigned a literal takes the
+						// shortcut: nothing bound it before either.
+						if isVar && returnsBareLocal(retVars[assign.ReturnIndex], returns, assign.ReturnIndex) &&
+							!isParamNamed(calleeParams, retArg.GetName()) &&
+							onlyLiteralAssignments(calleeAssigns[retArg.GetName()]) {
+							isVar = false
+						}
 						if !isVar {
 							// Not one variable — a call, a composite literal, or
 							// different values on different paths: the value has
@@ -792,6 +810,84 @@ func unwrapReturned(ret CallArgument) CallArgument {
 			return ret
 		}
 	}
+}
+
+// onlyLiteralAssignments reports whether every recorded assignment to a variable
+// stores a composite literal, `&T{...}` included — a value no call produced. A
+// variable with no recorded assignment is not one: it may be a named result,
+// and the trace should not decide anything from an absence of facts.
+//
+// What is recorded differs by kind. A function's map holds its assignments and
+// its `var r = f()` declarations; a method's map holds only assignments, so a
+// `var` form in a method is invisible here. Type-switch bindings
+// (`switch r := x.(type)`) are assignments and are recorded; `for _, r := range`
+// bindings are not. The map is keyed by name across the whole body, nested
+// literals and inner blocks included. So a same-named literal in an inner scope,
+// next to a binding that is not recorded, can make a variable look literal-only.
+// The traced origin can then change from the callee's local to the caller's
+// variable; before #712 it was already unresolved there, since neither has a
+// producer.
+//
+// The same holds when the returned name is really a package variable and an inner
+// block declares a same-named literal local: the map has no scope, so the shortcut
+// applies. The traced origin then changes from the package variable to the caller's
+// variable. Before #712 the trace stopped at the package variable, whose producer
+// is linked only to reads of the variable itself (ReceiverVar, ArgVars), never to a
+// caller's variable traced through a getter, so no producer was lost. No test pins
+// this case.
+func onlyLiteralAssignments(assigns []Assignment) bool {
+	if len(assigns) == 0 {
+		return false
+	}
+	for i := range assigns {
+		a := &assigns[i]
+		if a.CalleeFunc != "" || a.Target != nil {
+			return false
+		}
+		v := a.Value
+		if v.GetKind() == KindUnary && v.GetValue() == "&" && v.X != nil {
+			v = *v.X
+		}
+		if v.GetKind() != KindCompositeLit {
+			return false
+		}
+	}
+	return true
+}
+
+// returnsBareLocal reports whether every value a function returns at index idx
+// is a bare identifier or its address (`r`, `&r`), as written. returnedVariable
+// unwraps a field read (`s.router`) down to its last name, which says nothing
+// about a local of the same name. With no return statement recorded it falls
+// back to the recorded return value alone, as returnedVariable does.
+func returnsBareLocal(ret CallArgument, returns [][]CallArgument, idx int) bool {
+	bare := func(a CallArgument) bool {
+		if a.GetKind() == KindUnary && a.GetValue() == "&" && a.X != nil {
+			a = *a.X
+		}
+		return a.GetKind() == KindIdent
+	}
+	seen := false
+	for i := range returns {
+		if idx >= len(returns[i]) || isNilIdent(returns[i][idx]) {
+			continue
+		}
+		if !bare(returns[i][idx]) {
+			return false
+		}
+		seen = true
+	}
+	return seen || bare(ret)
+}
+
+// isParamNamed reports whether a declared parameter has the given name.
+func isParamNamed(params []*CallArgument, name string) bool {
+	for _, p := range params {
+		if p != nil && p.GetName() == name {
+			return true
+		}
+	}
+	return false
 }
 
 func isNamedVar(a CallArgument) bool { return a.GetKind() == KindIdent && a.Name != -1 }

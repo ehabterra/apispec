@@ -25,11 +25,11 @@
 //	                  under /pa and /pb, and the route belongs to neither
 //	                  prefix rather than to the first return statement's
 //
-// Change detector:
-//
-//	/n                Named returns a local assigned a composite literal: the
-//	                  origin is that local, which no call produced, so the
-//	                  route passed through V4 still has no producer
+//	/mixed/mx         Mixed assigns a literal and then a call, so a call
+//	                  produced the result: still followed (control)
+//	/named/n          Named returns a local assigned a composite literal: no
+//	                  call produced that local, so the origin is the caller's
+//	                  variable, as for a returned literal (issue #712)
 package main
 
 import (
@@ -51,6 +51,15 @@ func Wrapped() *Router { return New() }
 func Named() *Router { r := &Router{mux: chi.NewRouter()}; return r }
 
 func NamedCall() *Router { r := New(); return r }
+
+// Mixed assigns a literal and then a call, so a call produced the result.
+func Mixed(alt bool) *Router {
+	r := &Router{mux: chi.NewRouter()}
+	if alt {
+		r = New()
+	}
+	return r
+}
 
 func Plain() *chi.Mux { return chi.NewRouter() }
 
@@ -85,6 +94,7 @@ func V4(r *Router)    { r.Get("/n", h) }
 func V5(r *Router)    { r.Get("/m", h) }
 func VP(m *chi.Mux)   { m.Get("/p", h) }
 func VPick(r *Router) { r.Get("/pick", h) }
+func VM(r *Router)    { r.Get("/mx", h) }
 
 func main() {
 	root := New()
@@ -117,6 +127,10 @@ func main() {
 	named := Named()
 	V4(named)
 	root.Mount("/named", named)
+
+	mx := Mixed(true)
+	VM(mx)
+	root.Mount("/mixed", mx)
 
 	a := New()
 	b := New()

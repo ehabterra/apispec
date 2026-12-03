@@ -60,6 +60,49 @@ func WithErr(bad bool) (*Router, error) {
 	return y, nil
 }
 
+// LitLocal builds its router in a local: no call produced it (issue #712).
+func LitLocal() *Router { z := &Router{prefix: ""}; return z }
+
+// LitThenCall assigns a literal and then a call to the returned local.
+func LitThenCall(alt bool) *Router {
+	k := &Router{prefix: ""}
+	if alt {
+		k = New()
+	}
+	return k
+}
+
+// Def gives its parameter a literal only when none was passed.
+func Def(dp *Router) *Router {
+	if dp == nil {
+		dp = &Router{prefix: ""}
+	}
+	return dp
+}
+
+// Holder returns a field; the local of the same name is not what it returns.
+type Holder struct{ router *Router }
+
+func (h *Holder) Get() *Router {
+	router := &Router{prefix: ""}
+	_ = router
+	return h.router
+}
+
+// OrNew reassigns its receiver a literal when it is nil.
+func (r *Router) OrNew() *Router {
+	if r == nil {
+		r = &Router{prefix: ""}
+	}
+	return r
+}
+
+// NamedRes holds its literal in a named result and returns it bare.
+func NamedRes() (res *Router) {
+	res = &Router{prefix: ""}
+	return
+}
+
 func Pick(a, b *Router, alt bool) *Router {
 	if alt {
 		return a
@@ -83,6 +126,21 @@ func Build() {
 	use(n)
 	w, _ := WithErr(false)
 	use(w)
+	l := LitLocal()
+	use(l)
+	lc := LitThenCall(true)
+	use(lc)
+	d0 := New()
+	d := Def(d0)
+	use(d)
+	h := &Holder{}
+	fr := h.Get()
+	use(fr)
+	rv := New()
+	ro := rv.OrNew()
+	use(ro)
+	nr := NamedRes()
+	use(nr)
 	a := New()
 	b := New()
 	p := Pick(a, b, true)
@@ -109,7 +167,7 @@ func TestTraceVariableOriginReturnedValue(t *testing.T) {
 		name     string
 		variable string
 		want     answer
-		literal  bool // the origin type is the returned value itself
+		literal  bool // an origin value is reported
 	}{
 		{"composite literal address", "r", answer{"r", pkg, "Build"}, true},
 		{"composite literal value", "v", answer{"v", pkg, "Build"}, true},
@@ -121,6 +179,25 @@ func TestTraceVariableOriginReturnedValue(t *testing.T) {
 		// Two return statements, two parameters: following the first would
 		// pick one router of the two (golden rule #7).
 		{"one of two returns", "p", answer{"p", pkg, "Build"}, false},
+		// A returned local that only ever holds a literal has no producer in
+		// the helper either, so it ends at the caller's variable (issue #712).
+		{"returned local holding a literal", "l", answer{"l", pkg, "Build"}, true},
+		// A literal and then a call: a call may have produced it, so it is
+		// still followed into the helper.
+		{"returned local holding a literal then a call", "lc", answer{"k", pkg, "LitThenCall"}, false},
+		// A parameter given a default literal keeps the answer it had.
+		{"parameter with a default literal", "d", answer{"dp", pkg, "Build"}, false},
+		// A method receiver is not in the signature, so one reassigned a literal
+		// takes the shortcut; main followed it to the callee's `r`, which no
+		// call produced either (this is the one shape the guards do not hold).
+		{"receiver reassigned a literal", "ro", answer{"ro", pkg, "Build"}, true},
+		// A named result that only holds a literal and is returned bare keeps
+		// main's answer: the bare return is skipped, so the decision falls to
+		// the recorded return value.
+		{"named result holding a literal", "nr", answer{"nr", pkg, "Build"}, true},
+		// A field read is not the same-named local beside it. The answer is main's
+		// (the trace follows the field name to that local, an older gap), kept.
+		{"field read beside a same-named local", "fr", answer{"router", pkg, "Get"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

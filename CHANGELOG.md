@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A route registered on a router returned as a literal-assigned local keeps
+  its mount prefix.** `func Named() *Router { r := &Router{}; return r }`
+  traced the origin to the callee's `r`, which no call produced, so the route
+  lost the prefix its caller mounted it under. A returned local that only ever
+  holds a composite literal now behaves like `return &Router{}`: the caller's
+  own variable is the origin (#712).
 - **gin request bodies document their `binding:` rules.** gin validates with
   the `binding` struct-tag key, but body schemas read only `validate:`, so a
   body declared the gin way (`binding:"required,min=3"`) listed no required
