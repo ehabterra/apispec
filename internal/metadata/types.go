@@ -1433,6 +1433,11 @@ type Assignment struct {
 	CalleeFunc  string `yaml:"callee_func,omitempty"`
 	CalleePkg   string `yaml:"callee_pkg,omitempty"`
 	ReturnIndex int    `yaml:"return_index,omitempty"`
+	// Tuple marks a name taken from a call that yields several values (`a, b
+	// := f()`), whichever slot it holds: ReturnIndex 0 alone cannot tell the
+	// first of several results from a call's only one. Not serialized, like
+	// Target.
+	Tuple bool `yaml:"-"`
 
 	// Target is the package-level variable the assignment writes, when it
 	// writes one: `API = engine.Group("/api")` inside a function. Nil for a

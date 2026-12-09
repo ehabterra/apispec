@@ -1363,7 +1363,9 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 	if callerArg, field := e.mountedCallerArg(mountInfo.RouterArg, node); callerArg != nil {
 		if target := e.findTargetNode(callerArg); target != nil {
 			if len(field) == 0 {
-				e.mountRouterSubtree(target, mountPath, mountTags, childDynParams, subtreeMW, routes, visited)
+				if scope, ok := e.resultScope(target); ok {
+					e.mountScopedSubtree(target, scope, mountPath, mountTags, childDynParams, subtreeMW, routes, visited)
+				}
 			} else if scope := e.producerFieldScope(target, field); scope != nil {
 				outer := e.fieldScope
 				e.fieldScope = scope
@@ -1394,8 +1396,31 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 			newTags = mountTags
 		}
 		childMW := mergeMW(subtreeMW, e.routerSecurityFor(routerByCaller, child))
+		// The mounted router taken from a call returning several values owns
+		// only its own result's routes (see resultScope).
+		if child.GetArgument() != nil && child.GetArgument() == mountInfo.RouterArg {
+			if scope, ok := e.resultScope(child); !ok {
+				continue
+			} else if scope != nil {
+				e.mountScopedSubtree(child, scope, mountPath, mountTags, childDynParams, childMW, routes, visited)
+				continue
+			}
+		}
 		e.traverseForRoutesWithVisited(child, frame, mountPath, newTags, childDynParams, childMW, routes, visited)
 	}
+}
+
+// mountScopedSubtree is mountRouterSubtree narrowed to scope; a nil scope
+// walks the whole subtree.
+func (e *Extractor) mountScopedSubtree(target TrackerNodeInterface, scope *fieldScope, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+	if scope == nil {
+		e.mountRouterSubtree(target, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+		return
+	}
+	outer := e.fieldScope
+	e.fieldScope = scope
+	e.mountRouterSubtree(target, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+	e.fieldScope = outer
 }
 
 // handleRouteNode handles a route node

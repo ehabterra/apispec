@@ -90,13 +90,11 @@ func TestTestdata_MountParamField(t *testing.T) {
 		"/public/wb":  true,
 		"/admin/wb":   true,
 		"/admin/wadm": true,
-		// Change detector: a router bound from a multi-value call has no
-		// producer in the tree (also when mounted directly, no helper), so
-		// nothing is linked. They belong at /ver1/v1p, /ver2/v2p and
-		// /late/latep; this flips when that gap is fixed.
-		"/v1p":   true,
-		"/v2p":   true,
-		"/latep": true,
+		// A router bound from a multi-value call takes its own result, so
+		// each mount narrows to the local returned in that slot (issue #717).
+		"/ver1/v1p":   true,
+		"/ver2/v2p":   true,
+		"/late/latep": true,
 		// Negative: the helper mounts a field of its OWN local, which no caller
 		// passed in, so no caller's argument may be linked to it — /l must not
 		// show up under /fv, /a1, ... It belongs at /loc/l, but a field of a

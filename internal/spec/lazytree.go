@@ -200,6 +200,13 @@ type LazyTree struct {
 	// so variable and struct-field arguments resolve to their producers the
 	// same way (functional options, builder wiring, plain var mounts).
 	assignIndex map[assignmentKey]string
+	// assignSlot is the result index the assignIndex winner takes from its
+	// producing call, recorded only when that call yields several values:
+	// `_, s := Second()` holds Second's second result, `f, _ := First()` its
+	// first. A call returning several routers produces them all, so the slot
+	// is what tells a mount which one it owns (issue #717); a key absent here
+	// took a call's only result.
+	assignSlot map[assignmentKey]int
 	// producerArgs: producer callee ID (an option/builder call like
 	// WithCartRouter(x)) -> the producer IDs of its own arguments, so a
 	// field lookup that lands on the option call can step through to the
@@ -1104,6 +1111,7 @@ func (t *LazyTree) buildRelations() {
 	// selector-Lhs container override). Last write wins over the same sorted
 	// order the eager build uses, so ambiguous keys pick the same winner.
 	t.assignIndex = map[assignmentKey]string{}
+	t.assignSlot = map[assignmentKey]int{}
 	t.producerArgs = map[string][]string{}
 	for _, rel := range rels {
 		akey := assignmentKey{
@@ -1118,6 +1126,11 @@ func (t *LazyTree) buildRelations() {
 		}
 		producerID := strings.TrimPrefix(rel.Edge.Callee.ID(), "*")
 		t.assignIndex[akey] = producerID
+		if rel.Assignment.Tuple {
+			t.assignSlot[akey] = rel.Assignment.ReturnIndex
+		} else {
+			delete(t.assignSlot, akey) // last write wins, as for assignIndex
+		}
 
 		// Step-through for option/builder producers: the values the producing
 		// call was given (WithCartRouter(cartRest.CartAPIs(app)) stores
@@ -2495,13 +2508,40 @@ func (n *LazyNode) argProducerIDs() []string {
 // scopeArgProducerIDs is argProducerIDs through the assignment index, keyed by
 // the enclosing function or the selector's container type.
 func (n *LazyNode) scopeArgProducerIDs() []string {
+	akey, ok := n.scopeArgKey()
+	if !ok {
+		return nil
+	}
+	return n.tree.producersFor(akey)
+}
+
+// argReturnSlot is the result index the argument's value takes from the call
+// that produced it, and whether that call yields several values: (1, true)
+// for `s` in `_, s := Second()`, (0, false) for a single-result producer or an
+// argument with none.
+func (n *LazyNode) argReturnSlot() (int, bool) {
+	akey, ok := n.scopeArgKey()
+	if !ok {
+		return 0, false
+	}
+	slot, tuple := n.tree.assignSlot[akey]
+	return slot, tuple
+}
+
+// scopeArgKey returns the assignment-index key a variable or field argument
+// resolves through, and false when the index holds none for it.
+func (n *LazyNode) scopeArgKey() (assignmentKey, bool) {
 	arg := n.arg
 	if !n.isArgument || arg == nil || n.edge == nil {
-		return nil
+		return assignmentKey{}, false
 	}
 	meta := n.tree.meta
 	callerName := getString(meta, n.edge.Caller.Name)
 	callerPkg := getString(meta, n.edge.Caller.Pkg)
+	indexed := func(akey assignmentKey) (assignmentKey, bool) {
+		_, ok := n.tree.assignIndex[akey]
+		return akey, ok
+	}
 
 	switch {
 	case n.argType == ArgTypeSelector && arg.X != nil:
@@ -2518,15 +2558,15 @@ func (n *LazyNode) scopeArgProducerIDs() []string {
 		if parentType != "" {
 			akey.Container = parentType
 		}
-		return n.tree.producersFor(akey)
+		return indexed(akey)
 
 	case n.argType == ArgTypeVariable:
 		varName := metadata.CallArgToString(arg)
 		originVar, originPkg, _ := n.tree.traceOrigin(varName, callerName, callerPkg)
-		if ids := n.tree.producersFor(assignmentKey{
+		if akey, ok := indexed(assignmentKey{
 			Name: originVar, Pkg: originPkg, Type: arg.GetType(), Container: callerName,
-		}); ids != nil || (originVar == varName && originPkg == callerPkg) {
-			return ids
+		}); ok || (originVar == varName && originPkg == callerPkg) {
+			return akey, ok
 		}
 		// The trace followed the variable INTO the function that produced it
 		// (`api := APIRoutes()` traces to APIRoutes' own `m`), whose name no
@@ -2539,11 +2579,11 @@ func (n *LazyNode) scopeArgProducerIDs() []string {
 		// variable's own assignment here is still its producer — the same call
 		// the inline form `Mount("/x", APIRoutes())` expands — and without it
 		// a router assigned first and mounted second lost its prefix (#611).
-		return n.tree.producersFor(assignmentKey{
+		return indexed(assignmentKey{
 			Name: varName, Pkg: callerPkg, Type: arg.GetType(), Container: callerName,
 		})
 	}
-	return nil
+	return assignmentKey{}, false
 }
 
 // producersFor resolves an assignment key to its producer plus, when the
