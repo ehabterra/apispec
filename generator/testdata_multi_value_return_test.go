@@ -51,6 +51,9 @@ func TestTestdata_MultiValueReturn(t *testing.T) {
 		// change detector for the missing prefix; never the sibling's), and
 		// only the caller's own registration on the variable is linked.
 		"/na", "/nb", "/naked/nax",
+		// A producer whose body makes no call leaves only the caller's own
+		// registration on the variable to link.
+		"/unwrap/ux",
 	}
 	for _, path := range want {
 		item, ok := out.Paths[path]
@@ -68,7 +71,7 @@ func TestTestdata_MultiValueReturn(t *testing.T) {
 		"/d", "/dx", "/s", "/k", "/v", "/sv", "/one",
 		"/ta", "/tax", "/a/tb", "/a/tbx",
 		"/pb", "/pb/pa",
-		"/ba", "/built/bb", "/mc", "/mixed/mx", "/naked/nb", "/nax",
+		"/ba", "/built/bb", "/mc", "/mixed/mx", "/naked/nb", "/nax", "/ux",
 	} {
 		if _, ok := out.Paths[p]; ok {
 			t.Errorf("path %q present: a route is under the wrong prefix", p)

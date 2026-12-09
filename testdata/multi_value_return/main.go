@@ -28,6 +28,9 @@
 //	            are not linked, so both stay at the root (missing prefix),
 //	            never /naked/nb
 //	/naked/nax  the caller's own registration on the variable still is
+//	/unwrap/ux  a producer whose body makes no call has no statements to
+//	            narrow; the caller's own registration on the variable is
+//	            still the mounted router's
 package main
 
 import (
@@ -133,6 +136,11 @@ func Naked() (a, b *chi.Mux) {
 	return
 }
 
+type Server struct{ Router *chi.Mux }
+
+// Unwrap's body makes no call: the producer has no statements in the tree.
+func Unwrap(s *Server) (*chi.Mux, error) { return s.Router, nil }
+
 // mountAt mounts one function deeper than the value is produced.
 func mountAt(r chi.Router, p string, sub chi.Router) { r.Mount(p, sub) }
 
@@ -182,6 +190,11 @@ func main() {
 	na, _ := Naked()
 	na.Get("/nax", h)
 	r.Mount("/naked", na)
+
+	srv := &Server{Router: chi.NewRouter()}
+	u, _ := Unwrap(srv)
+	u.Get("/ux", h)
+	r.Mount("/unwrap", u)
 
 	_ = http.ListenAndServe(":8080", r)
 }

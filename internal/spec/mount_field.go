@@ -132,6 +132,12 @@ func (s *fieldScope) holdBy(e *Extractor, target TrackerNodeInterface) {
 // walked under the sibling's is documented at a path nothing serves (golden
 // rule 7).
 //
+// A producer that leaves no single frame of statements below the argument
+// (`return s.Router, nil` makes no call; or they come from several frames)
+// gets the same caller-only scope: its frame matches no node, so nothing of
+// the producer's is linked, while the caller's registrations on the variable
+// still are.
+//
 // It returns (nil, true) for a link to a single-result call, which owns the
 // whole subtree, and (nil, false) when nothing can be linked at all.
 func (e *Extractor) resultScope(target TrackerNodeInterface) (*fieldScope, bool) {
@@ -141,7 +147,12 @@ func (e *Extractor) resultScope(target TrackerNodeInterface) (*fieldScope, bool)
 	}
 	producer := producerFrame(target)
 	if producer == nil {
-		return nil, false
+		s := &fieldScope{bySlot: true}
+		if s.holdBy(e, target); s.holder == "" {
+			return nil, false
+		}
+		s.key = "|caller:" + s.holder
+		return s, true
 	}
 	if s := e.producerFieldScope(target, nil); s != nil {
 		return s, true
