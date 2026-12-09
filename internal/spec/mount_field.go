@@ -16,6 +16,7 @@ package spec
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -46,6 +47,20 @@ type fieldScope struct {
 	// mount selects from it (the returned expression's own fields first).
 	root string
 	path []string
+	// caller is the frame the linked argument is written in and holder the
+	// variable it names there, "" when the argument is no plain variable. The
+	// value has that second name, so a registration the caller makes on it
+	// (`d, _ := Direct(); d.Get(...)`) is as much the mount's as one the
+	// producer makes on its returned local.
+	caller, holder string
+	// retPath is the field chain the producer's return selects from root;
+	// the holder names the value below it.
+	retPath []string
+	// bySlot marks the scope of a result slot that names no local (see
+	// resultScope): in the producer's frame only the call the slot returns
+	// belongs, the one at slotCall when hasSlotCall, and nothing otherwise.
+	bySlot, hasSlotCall bool
+	slotCall            int
 	// recvNames memoizes the receiver name of each method the walk enters.
 	recvNames map[string]string
 	// key tells this scope's visits apart from another field's over the same
@@ -73,6 +88,85 @@ const (
 // returns no single local (`return &Routers{Public: pub}` names no variable the
 // registrations could be matched against). nil links nothing.
 func (e *Extractor) producerFieldScope(target TrackerNodeInterface, field []string) *fieldScope {
+	producer := producerFrame(target)
+	if producer == nil {
+		return nil
+	}
+	slot, _ := argReturnSlot(target)
+	root, path := e.returnedValue(producer, slot)
+	if root == "" {
+		return nil
+	}
+	full := append(slices.Clip(path), field...)
+	s := &fieldScope{
+		frame:   producer.BaseID(),
+		root:    root,
+		path:    full,
+		retPath: path,
+		key:     "|field:" + root + "." + strings.Join(full, "."),
+	}
+	s.holdBy(e, target)
+	return s
+}
+
+// holdBy records the variable the caller holds the linked value in, when
+// target's argument is a plain variable.
+func (s *fieldScope) holdBy(e *Extractor, target TrackerNodeInterface) {
+	if te, arg := target.GetEdge(), target.GetArgument(); te != nil && arg != nil && arg.GetKind() == metadata.KindIdent {
+		impl, _ := e.contextProvider.(*ContextProviderImpl)
+		s.caller, s.holder = te.Caller.BaseID(), impl.fieldAlias(te, arg.GetName())
+	}
+}
+
+// resultScope is the scope of a whole-value link to a call returning several
+// values. `ta, tb := Two()` links both names to the one Two() call, whose
+// subtree registers on both routers, so mounting ta walked tb's routes under
+// ta's prefix too (issue #717). Only what the producer returns in ta's slot
+// belongs, exactly as only the selected field does for a field mount: the
+// local returned there, or else the call returned there (`return buildA(),
+// buildB()`), whose whole subtree is that result's.
+//
+// A slot that names neither (a naked return, returns that disagree) leaves
+// the producer's routes unlinked, and only the registrations the caller makes
+// on the variable belong: a route left at the root is missing its prefix, one
+// walked under the sibling's is documented at a path nothing serves (golden
+// rule 7).
+//
+// A producer that leaves no single frame of statements below the argument
+// (`return s.Router, nil` makes no call; or they come from several frames)
+// gets the same caller-only scope: its frame matches no node, so nothing of
+// the producer's is linked, while the caller's registrations on the variable
+// still are.
+//
+// It returns (nil, true) for a link to a single-result call, which owns the
+// whole subtree, and (nil, false) when nothing can be linked at all.
+func (e *Extractor) resultScope(target TrackerNodeInterface) (*fieldScope, bool) {
+	slot, tuple := argReturnSlot(target)
+	if !tuple {
+		return nil, true
+	}
+	producer := producerFrame(target)
+	if producer == nil {
+		s := &fieldScope{bySlot: true}
+		if s.holdBy(e, target); s.holder == "" {
+			return nil, false
+		}
+		s.key = "|caller:" + s.holder
+		return s, true
+	}
+	if s := e.producerFieldScope(target, nil); s != nil {
+		return s, true
+	}
+	s := &fieldScope{frame: producer.BaseID(), bySlot: true}
+	s.slotCall, s.hasSlotCall = e.returnedCall(producer, slot)
+	s.key = "|slot:" + strconv.Itoa(slot)
+	s.holdBy(e, target)
+	return s, true
+}
+
+// producerFrame returns the function whose statements the linked argument
+// subtree target carries, or nil when they come from more than one.
+func producerFrame(target TrackerNodeInterface) *metadata.Call {
 	// The argument node's own call, and the argument nodes of it, are written
 	// in the CALLER's frame; the producer's statements are the rest.
 	outer := ""
@@ -91,47 +185,79 @@ func (e *Extractor) producerFieldScope(target TrackerNodeInterface, field []stri
 			return nil
 		}
 	}
-	if producer == nil {
-		return nil
-	}
-	root, path := e.returnedValue(producer)
-	if root == "" {
-		return nil
-	}
-	full := append(slices.Clip(path), field...)
-	return &fieldScope{
-		frame: producer.BaseID(),
-		root:  root,
-		path:  full,
-		key:   "|field:" + root + "." + strings.Join(full, "."),
-	}
+	return producer
 }
 
-// returnedValue returns the local every return statement of fn returns as its
-// first value, with the field chain the return selects from it, or "" when the
-// returns disagree or one returns anything but a variable. A bare `nil` return
-// (an error path) returns no router and is skipped.
-func (e *Extractor) returnedValue(fn *metadata.Call) (string, []string) {
+// argReturnSlot is the result of its producing call an argument node's value
+// takes, and whether that call yields several (see LazyNode.argReturnSlot);
+// (0, false) for any other node.
+func argReturnSlot(target TrackerNodeInterface) (int, bool) {
+	if n, ok := target.(*LazyNode); ok {
+		return n.argReturnSlot()
+	}
+	return 0, false
+}
+
+// returnsOf returns the return statements recorded for fn.
+func (e *Extractor) returnsOf(fn *metadata.Call) [][]metadata.CallArgument {
 	meta := e.tree.GetMetadata()
 	if meta == nil || meta.StringPool == nil {
-		return "", nil
+		return nil
 	}
 	name := meta.StringPool.GetString(fn.Name)
 	pkg := meta.StringPool.GetString(fn.Pkg)
-	var returns [][]metadata.CallArgument
 	if recv := meta.StringPool.GetString(fn.RecvType); recv != "" {
 		if m := findMethodByName(meta, pkg, recv, name); m != nil {
-			returns = m.Returns
+			return m.Returns
 		}
 	} else if f := findFunctionByName(meta, pkg, name); f != nil {
-		returns = f.Returns
+		return f.Returns
 	}
-	root, path := "", []string(nil)
-	for _, ret := range returns {
+	return nil
+}
+
+// returnedCall returns the position of the one call every return statement
+// of fn returns in result slot, and false when a return holds anything else
+// there or two returns hold different calls. A bare `nil` is skipped as in
+// returnedValue. The position is the call's own, so it matches the edge the
+// call made in fn.
+func (e *Extractor) returnedCall(fn *metadata.Call, slot int) (int, bool) {
+	pos, found := 0, false
+	for _, ret := range e.returnsOf(fn) {
 		if len(ret) == 0 {
 			continue
 		}
-		r, p := selectorPath(&ret[0])
+		if slot >= len(ret) {
+			return 0, false
+		}
+		v := &ret[slot]
+		switch {
+		case v.GetKind() == metadata.KindIdent && v.GetName() == "nil":
+			continue
+		case v.GetKind() != metadata.KindCall, found && v.Position != pos:
+			return 0, false
+		}
+		pos, found = v.Position, true
+	}
+	return pos, found
+}
+
+// returnedValue returns the local every return statement of fn returns in
+// result slot, with the field chain the return selects from it, or "" when
+// the returns disagree or one returns anything but a variable. A bare `nil`
+// return (an error path) returns no router and is skipped. The slot is the
+// caller's: `_, late := BuildLate()` owns BuildLate's second result, and
+// reading the first scoped it against the routers of another value.
+func (e *Extractor) returnedValue(fn *metadata.Call, slot int) (string, []string) {
+	root, path := "", []string(nil)
+	for _, ret := range e.returnsOf(fn) {
+		if len(ret) == 0 {
+			continue
+		}
+		if slot >= len(ret) {
+			return "", nil
+		}
+		r, p := selectorPath(&ret[slot])
 		if r == nil {
 			return "", nil
 		}
@@ -161,6 +287,12 @@ func (s *fieldScope) classify(e *Extractor, node TrackerNodeInterface) fieldClas
 	edge := node.GetEdge()
 	if edge == nil {
 		return fieldOpen
+	}
+	if s.bySlot && edge.Caller.BaseID() == s.frame {
+		if s.hasSlotCall && edge.Position == s.slotCall {
+			return fieldOn
+		}
+		return fieldOff
 	}
 	path, rel := s.relate(e, node, edge)
 	switch rel {
@@ -243,6 +375,12 @@ func (s *fieldScope) relate(e *Extractor, node TrackerNodeInterface, edge *metad
 		if hops >= paramHopLimit {
 			return nil, relUnknown
 		}
+		if s.holder != "" && frame == s.caller {
+			if name != s.holder {
+				return path, relOther
+			}
+			return s.compare(append(slices.Clip(s.retPath), path...))
+		}
 		enc := enclosingFrame(at, frame, false)
 		if enc == nil {
 			return nil, relUnknown
@@ -266,9 +404,15 @@ func (s *fieldScope) relate(e *Extractor, node TrackerNodeInterface, edge *metad
 	// `out := rs; out.Admin.Get(...); return out` both name rs on each side.
 	// A copy written below that call is not followed there, which leaves the
 	// registration off the field rather than guessed onto it.
-	switch {
-	case name != impl.fieldAlias(in, s.root):
+	if name != impl.fieldAlias(in, s.root) {
 		return path, relOther
+	}
+	return s.compare(path)
+}
+
+// compare relates a field chain below the produced value to the scope's.
+func (s *fieldScope) compare(path []string) ([]string, fieldRelation) {
+	switch {
 	case hasPathPrefix(path, s.path):
 		return path, relField
 	case hasPathPrefix(s.path, path):

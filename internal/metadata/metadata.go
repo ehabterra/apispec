@@ -1470,29 +1470,10 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 				// so it isn't caught above — but the concrete right-hand side is
 				// exactly what lets interface-typed bodies resolve. Synthesize an
 				// assignment per (name, value) and reuse processAssignment.
-				gd, ok := expr.Decl.(*ast.GenDecl)
-				if !ok || gd.Tok != token.VAR {
-					break
-				}
-				for _, spec := range gd.Specs {
-					vs, ok := spec.(*ast.ValueSpec)
-					if !ok {
-						continue
-					}
-					for i, name := range vs.Names {
-						if name.Name == "_" || i >= len(vs.Values) {
-							continue
-						}
-						synth := &ast.AssignStmt{
-							Lhs:    []ast.Expr{name},
-							TokPos: name.Pos(),
-							Tok:    token.ASSIGN,
-							Rhs:    []ast.Expr{vs.Values[i]},
-						}
-						for _, assign := range processAssignment(synth, file, info, pkgName, fset, fileToInfo, funcMap, metadata) {
-							varName := metadata.StringPool.GetString(assign.VariableName)
-							assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
-						}
+				for _, synth := range declAssigns(expr) {
+					for _, assign := range processAssignment(synth, file, info, pkgName, fset, fileToInfo, funcMap, metadata) {
+						varName := metadata.StringPool.GetString(assign.VariableName)
+						assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
 					}
 				}
 			}
@@ -1518,6 +1499,45 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
 	}
+}
+
+// declAssigns synthesizes the assignments a local `var` declaration makes, one
+// per (name, value) pair. `var v, err = f()` has one call for both names, so
+// it is one statement, as `v, err := f()` is: split per name, the call went to
+// the first name alone, and as the whole result tuple rather than its first
+// value (issue #717).
+func declAssigns(stmt *ast.DeclStmt) []*ast.AssignStmt {
+	gd, ok := stmt.Decl.(*ast.GenDecl)
+	if !ok || gd.Tok != token.VAR {
+		return nil
+	}
+	var out []*ast.AssignStmt
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok || len(vs.Values) == 0 {
+			continue
+		}
+		if len(vs.Values) == 1 && len(vs.Names) > 1 {
+			lhs := make([]ast.Expr, len(vs.Names))
+			for i, name := range vs.Names {
+				lhs[i] = name
+			}
+			out = append(out, &ast.AssignStmt{Lhs: lhs, TokPos: vs.Names[0].Pos(), Tok: token.ASSIGN, Rhs: vs.Values})
+			continue
+		}
+		for i, name := range vs.Names {
+			if name.Name == "_" || i >= len(vs.Values) {
+				continue
+			}
+			out = append(out, &ast.AssignStmt{
+				Lhs:    []ast.Expr{name},
+				TokPos: name.Pos(),
+				Tok:    token.ASSIGN,
+				Rhs:    []ast.Expr{vs.Values[i]},
+			})
+		}
+	}
+	return out
 }
 
 // processVariables processes all variable and constant declarations in a file
@@ -1707,6 +1727,16 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 				if concreteTypeArg != nil {
 					concreteType = concreteTypeArg.GetType()
 				}
+				// The call's type is the whole result tuple, `(*chi.Mux, error)`,
+				// which no name holds: `d, _ := Direct()` holds the slot it takes.
+				// Keyed by the tuple, `d` matched no lookup by its own type, and a
+				// router built in a multi-value constructor lost its mount prefix
+				// (issue #717).
+				if tupleCall && info != nil {
+					if tuple, ok := info.TypeOf(rhsExpr).(*types.Tuple); ok && returnIndex < tuple.Len() {
+						concreteType = typeStringOf(metadata, tuple.At(returnIndex).Type())
+					}
+				}
 
 				if funcName == "" {
 					continue
@@ -1730,6 +1760,7 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 					assignment.CalleeFunc = calleeFunc
 					assignment.CalleePkg = calleePkg
 					assignment.ReturnIndex = returnIndex
+					assignment.Tuple = tupleCall
 				}
 				assignments = append(assignments, assignment)
 				assignmentCount++
@@ -1749,6 +1780,7 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 					Lhs:          *ExprToCallArgument(lhsExpr, info, pkgName, fset, metadata),
 					// `_, server.API = pair()` takes pair's second result.
 					ReturnIndex: returnIndex,
+					Tuple:       tupleCall,
 					// `server.API = …` from another package writes the same
 					// variable a bare `API = …` in its own package does.
 					Target: packageVarOf(expr, info, metadata),
@@ -1902,6 +1934,16 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				for _, rhs := range assign.Rhs {
 					if call, ok := unwrapConversions(rhs, info).(*ast.CallExpr); ok {
 						rhsAssign[call] = assign
+					}
+				}
+			} else if decl, ok := n.(*ast.DeclStmt); ok {
+				// `var v = Build()` stores Build()'s result as `v := Build()`
+				// does; without the statement the call produced no variable.
+				for _, assign := range declAssigns(decl) {
+					for _, rhs := range assign.Rhs {
+						if call, ok := unwrapConversions(rhs, info).(*ast.CallExpr); ok {
+							rhsAssign[call] = assign
+						}
 					}
 				}
 			}

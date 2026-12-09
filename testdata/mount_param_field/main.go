@@ -48,12 +48,10 @@
 //	/admin/wb   (`rs.Get(p, h)`): the route is served under each mount
 //	/admin/wadm POST: a wrapper registering on one field only (`rs.Post`): it
 //	            belongs to that field's mount, never the sibling's (/public/wadm)
-//	/v1p /v2p   negative (current behavior): a router bound from a multi-value
-//	/latep      call (`v1, v2 := BuildVersions()`, `_, late := BuildLate()`) has
-//	            no producer in the tree, even mounted directly with no helper,
-//	            so nothing is linked and the routes stay at the root. They
-//	            belong at /ver1/v1p, /ver2/v2p, /late/latep; this flips when
-//	            that gap is fixed
+//	/ver1/v1p   a router bound from a multi-value call (`v1, v2 :=
+//	/ver2/v2p   BuildVersions()`, `_, late := BuildLate()`): each name takes
+//	/late/latep its own result, so each mount narrows to the routers of the
+//	            local returned in that slot, never another's (/ver2/v1p)
 package main
 
 import (
