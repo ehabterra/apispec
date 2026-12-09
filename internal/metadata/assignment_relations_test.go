@@ -17,6 +17,7 @@ package metadata
 import (
 	"go/ast"
 	"go/types"
+	"sort"
 	"strings"
 	"testing"
 
@@ -156,6 +157,53 @@ func main() {
 		want := map[string]string{"f": "a", "g": "b", "h": "c", "k": "d", "m": "e", "y": "n"}[name]
 		if got := e.CalleeRecvVarName; got != want {
 			t.Errorf("%s() recorded its result as %q, want %q", name, got, want)
+		}
+	}
+}
+
+// Two calls of one function in a parallel assignment are two producers, told
+// apart by their call sites (issue #711). `c1, c2 := New(), New()` linked both
+// names to one New() edge, so a router mounted under either prefix carried the
+// routes registered on both.
+func TestParallelAssignmentOfOneCalleeLinksEachNameToItsOwnCall(t *testing.T) {
+	meta := metadataFor(t, `package p
+
+type R struct{}
+
+func New() *R   { return &R{} }
+func use(...*R) {}
+
+func main() {
+	c1, c2 := New(), New()
+	use(c1, c2)
+}
+`)
+	var calls []*CallGraphEdge
+	for i := range meta.CallGraph {
+		if e := &meta.CallGraph[i]; meta.StringPool.GetString(e.Callee.Name) == "New" {
+			calls = append(calls, e)
+		}
+	}
+	if len(calls) != 2 {
+		t.Fatalf("got %d New() edges, want 2", len(calls))
+	}
+	sort.Slice(calls, func(i, j int) bool { return calls[i].Position < calls[j].Position })
+	if calls[0].Position == calls[1].Position {
+		t.Fatalf("both New() edges sit at position %d: the call sites are indistinguishable", calls[0].Position)
+	}
+	for i, want := range []string{"c1", "c2"} {
+		if got := calls[i].CalleeRecvVarName; got != want {
+			t.Errorf("New() #%d recorded its result as %q, want %q", i+1, got, want)
+		}
+	}
+
+	linked := map[string]*CallGraphEdge{}
+	for key, rel := range meta.BuildAssignmentRelationships() {
+		linked[key.Name] = rel.Edge
+	}
+	for i, name := range []string{"c1", "c2"} {
+		if linked[name] != calls[i] {
+			t.Errorf("%s is not linked to New() #%d (position %d)", name, i+1, calls[i].Position)
 		}
 	}
 }
