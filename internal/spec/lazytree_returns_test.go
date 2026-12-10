@@ -775,7 +775,9 @@ func main() {
 // layer: the Mount's argument node stands for the helper's NewRouter, so the
 // caller's calls on the returned router hang beneath it — those of the
 // Mount's own invocation only. The copy of the Mount that a parameter binding
-// moved under main's router belongs to all three Sub calls and carries none.
+// moved under main's router belongs to all three Sub calls and carries none;
+// each call's own copy there sits beneath that call's argument for parent,
+// hung as a frame (issue #703), which names the invocation as the call does.
 func TestLazyTreeMountedReturnBindsPerInvocation(t *testing.T) {
 	tree, meta := buildModuleTree(t, mountedReturnSrc)
 
@@ -811,7 +813,7 @@ func TestLazyTreeMountedReturnBindsPerInvocation(t *testing.T) {
 		if e := n.GetEdge(); e != nil && n.GetArgument() == nil && getString(meta, e.Callee.Name) == "Mount" {
 			m := mountCopy{}
 			for p := n.GetParent(); p != nil; p = p.GetParent() {
-				if pe := p.GetEdge(); pe != nil && p.GetArgument() == nil && getString(meta, pe.Callee.Name) == "Sub" {
+				if pe := p.GetEdge(); pe != nil && getString(meta, pe.Callee.Name) == "Sub" {
 					m.sub = lineOf(t, getString(meta, pe.Position))
 					break
 				}

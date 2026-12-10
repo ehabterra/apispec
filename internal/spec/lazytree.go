@@ -116,11 +116,13 @@ type LazyTree struct {
 	// slice rather than a map because every expansion consults it.
 	returnBound [][]returnBinding
 	// movedBy records, per helper edge a parameter binding moved under a
-	// producer, the call site that moved it there: the helper call's node key
-	// handle, or noSite once two call sites moved it under the same producer.
-	// It names the invocation a moved copy of the edge runs in, which the tree
-	// above that copy no longer shows (see argInvocation, issue #639).
-	movedBy map[movedEdge]int32
+	// producer, the call sites that moved it there. One names the invocation a
+	// moved copy of the edge runs in, which the tree above that copy no longer
+	// shows (see argInvocation, issue #639); two or more give each site a
+	// frame of its own (see noteMoved, issue #703), and movedFrames records
+	// the frames hung.
+	movedBy     map[movedEdge][]movedSite
+	movedFrames map[movedFrame]bool
 	// argBound memoises, per argument, the producers argProducerIDs resolves it
 	// to that have returnBound entries: an argument node stands for its
 	// producer, so it can carry them too (see returnBoundSpecs).
@@ -1168,7 +1170,7 @@ func (t *LazyTree) buildRelations() {
 		} else {
 			t.bindReturned(place, c.edges)
 		}
-		t.noteMoved(c.bind.edge, place.key, c.edges)
+		t.noteMoved(c.bind.edge, c.bind.arg, place, c.edges)
 		t.markBound(c.site, c.edges)
 	}
 }

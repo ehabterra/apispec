@@ -429,33 +429,108 @@ func main() {
 // without recording the call site that moved it, so no copy could tell which
 // invocation it ran in and none carried any route.
 func TestLazyTreeForwardedMountedReturn(t *testing.T) {
-	tree, meta := buildModuleTree(t, forwardedMountSrc)
-	routers := map[int]string{
-		srcLine(t, forwardedMountSrc, `pub := NewRouter()`): "pub",
-		srcLine(t, forwardedMountSrc, `adm := NewRouter()`): "adm",
+	copies := mountCopies(t, forwardedMountSrc, map[string]string{
+		`pub := NewRouter()`: "pub",
+		`adm := NewRouter()`: "adm",
+	})
+	checkMountCopies(t, copies, map[string][]string{"pub": {`"/a"`}, "adm": {`"/b"`}})
+}
+
+// forwardedSharedMountSrc hands api the same router from two forwarding
+// functions, and different routers from two others (issue #703).
+const forwardedSharedMountSrc = `package main
+
+type Mux struct{}
+
+func (m *Mux) Mount(p string, sub *Mux)
+func (m *Mux) Get(p string)
+
+func NewRouter() *Mux
+
+func api(parent *Mux) *Mux {
+	s := NewRouter()
+	parent.Mount("/api", s)
+	return s
+}
+
+func mountS1(p *Mux) { g := api(p); g.Get("/s1") }
+func mountS2(p *Mux) { g := api(p); g.Get("/s2") }
+func mountD1(p *Mux) { g := api(p); g.Get("/d1") }
+func mountD2(p *Mux) { g := api(p); g.Get("/d2") }
+
+func main() {
+	r := NewRouter()
+	sh := NewRouter()
+	r.Mount("/sh", sh)
+	mountS1(sh)
+	mountS2(sh)
+	da := NewRouter()
+	r.Mount("/da", da)
+	mountD1(da)
+	db := NewRouter()
+	r.Mount("/db", db)
+	mountD2(db)
+}
+`
+
+// TestLazyTreeForwardedSharedMount checks the Mount two call sites moved under
+// one router (issue #703). The copy moved there runs in either invocation and
+// carries neither's routes; each call site's own copy sits beneath its binding
+// argument, hung under the router as a frame, and carries that site's only.
+// Without the frames both routes were under no copy of the router at all.
+// Different routers keep each route under its own caller's copy.
+func TestLazyTreeForwardedSharedMount(t *testing.T) {
+	copies := mountCopies(t, forwardedSharedMountSrc, map[string]string{
+		`sh := NewRouter()`: "sh",
+		`da := NewRouter()`: "da",
+		`db := NewRouter()`: "db",
+	})
+	checkMountCopies(t, copies, map[string][]string{
+		"sh":         nil,
+		"sh/mountS1": {`"/s1"`},
+		"sh/mountS2": {`"/s2"`},
+		"da":         {`"/d1"`},
+		"db":         {`"/d2"`},
+	})
+}
+
+// mountCopies builds a lazy tree over src and lists, per copy of a
+// Mount("/api"), the Get paths beneath it, keyed by the caller's router above
+// the copy — its NewRouter call (routers maps that call's source text to a
+// name) or an argument passing it on — and, as "name/fn", by the function fn
+// whose call to api is the frame the copy hangs beneath, if any.
+func mountCopies(t *testing.T, src string, routers map[string]string) map[string][][]string {
+	t.Helper()
+	tree, meta := buildModuleTree(t, src)
+	byLine := map[int]string{}
+	names := map[string]bool{}
+	for text, name := range routers {
+		byLine[srcLine(t, src, text)] = name
+		names[name] = true
 	}
-	want := map[string]string{"pub": `"/a"`, "adm": `"/b"`}
-	// owner names the caller's router above n: its NewRouter call, or an
-	// argument node passing it on.
 	owner := func(n TrackerNodeInterface) string {
+		frame := ""
 		for p := n.GetParent(); p != nil; p = p.GetParent() {
 			pe := p.GetEdge()
 			if pe == nil {
 				continue
 			}
+			name := ""
 			if a := p.GetArgument(); a != nil {
-				if _, ok := want[a.GetName()]; ok {
-					return a.GetName()
+				if frame == "" && getString(meta, pe.Callee.Name) == "api" {
+					frame = "/" + getString(meta, pe.Caller.Name)
 				}
-				continue
+				if names[a.GetName()] {
+					name = a.GetName()
+				}
+			} else if getString(meta, pe.Callee.Name) == "NewRouter" {
+				name = byLine[lineOf(t, getString(meta, pe.Position))]
 			}
-			if getString(meta, pe.Callee.Name) == "NewRouter" {
-				if name, ok := routers[lineOf(t, getString(meta, pe.Position))]; ok {
-					return name
-				}
+			if name != "" {
+				return name + frame
 			}
 		}
-		return ""
+		return frame
 	}
 	var collect func(n TrackerNodeInterface, gets *[]string, depth int)
 	collect = func(n TrackerNodeInterface, gets *[]string, depth int) {
@@ -469,7 +544,7 @@ func TestLazyTreeForwardedMountedReturn(t *testing.T) {
 			collect(c, gets, depth+1)
 		}
 	}
-	seen := map[string]bool{}
+	copies := map[string][][]string{}
 	var walk func(n TrackerNodeInterface, depth int)
 	walk = func(n TrackerNodeInterface, depth int) {
 		if depth > 20 {
@@ -478,17 +553,11 @@ func TestLazyTreeForwardedMountedReturn(t *testing.T) {
 		e := n.GetEdge()
 		if e != nil && n.GetArgument() == nil && getString(meta, e.Callee.Name) == "Mount" &&
 			len(e.Args) > 0 && e.Args[0].GetValue() == `"/api"` {
-			o := owner(n)
 			var gets []string
 			collect(n, &gets, depth)
-			for _, g := range gets {
-				if g != want[o] {
-					t.Errorf("Mount(\"/api\") under router %q carries Get(%s), want only %s", o, g, want[o])
-				}
-			}
-			if len(gets) > 0 {
-				seen[o] = true
-			}
+			slices.Sort(gets)
+			o := owner(n)
+			copies[o] = append(copies[o], gets)
 			return
 		}
 		for _, c := range n.GetChildren() {
@@ -498,9 +567,32 @@ func TestLazyTreeForwardedMountedReturn(t *testing.T) {
 	for _, root := range tree.GetRoots() {
 		walk(root, 0)
 	}
+	return copies
+}
+
+// checkMountCopies requires every Mount("/api") copy under an owner named in
+// want to carry exactly that owner's routes, each once, every such owner to
+// have a copy, and a copy under any other owner to carry no route.
+func checkMountCopies(t *testing.T, copies map[string][][]string, want map[string][]string) {
+	t.Helper()
+	for o, list := range copies {
+		if _, ok := want[o]; ok {
+			continue
+		}
+		for _, gets := range list {
+			if len(gets) > 0 {
+				t.Errorf("Mount(\"/api\") under %q carries %v, want none", o, gets)
+			}
+		}
+	}
 	for o, w := range want {
-		if !seen[o] {
-			t.Errorf("Get(%s) is under no Mount(\"/api\") copy of router %q", w, o)
+		if len(copies[o]) == 0 {
+			t.Errorf("no Mount(\"/api\") copy under %q, want one carrying %v", o, w)
+		}
+		for _, gets := range copies[o] {
+			if !slices.Equal(gets, w) {
+				t.Errorf("Mount(\"/api\") under %q carries %v, want %v", o, gets, w)
+			}
 		}
 	}
 }

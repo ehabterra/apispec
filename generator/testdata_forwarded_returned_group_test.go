@@ -106,6 +106,16 @@ func TestTestdata_ForwardedReturnedGroupEcho(t *testing.T) {
 // forwarded binding moved the Mount under each caller's router without
 // recording which call site moved it, so no Mount copy could name its
 // invocation and the caller's routes stayed unprefixed.
+//
+// Issue #703: two forwarding functions handing the helper the same router
+// (mountS1(sh), mountS2(sh)) both moved its Mount under sh, and the copy
+// there, claimed by two call sites, carried neither's routes: /s1 and /s2.
+// It runs in either invocation, and both mount on sh, so it carries both.
+// Different routers (mountD1, mountD2) keep each route under its own caller's
+// prefix, and a call site whose router does not resolve (mountU2) keeps only
+// the helper's own /api rather than borrowing the other site's /su. The same
+// helper called twice from main with one router (/dv) had the same gap: its
+// routes lost /dv.
 func TestTestdata_ForwardedReturnedGroupChi(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "forwarded_returned_group_chi", spec.DefaultChiConfig())
 	checkForwardedReturnedGroup(t, out, []string{
@@ -116,13 +126,22 @@ func TestTestdata_ForwardedReturnedGroupChi(t *testing.T) {
 		"/tb/api/two",
 		"/ctl/api/list",
 		"/x/api/list",
-		// Change detector: the Mount moved under /sh belongs to both
-		// mountS1 and mountS2, so it carries neither's routes.
-		"/s1",
-		"/s2",
+		"/sh/api/s1",
+		"/sh/api/s2",
+		"/da/api/d1",
+		"/db/api/d2",
+		"/su/api/u1",
+		"/api/u2",
+		"/dv/api/dv1",
+		"/dv/api/dv2",
 	}, []string{
 		"/list", "/other", "/deep", "/two", "/api/list", "/api/other",
-		"/pub/api/other", "/adm/api/list", "/ta/api/list", "/api/s1", "/api/s2",
+		"/pub/api/other", "/adm/api/list", "/ta/api/list",
+		"/s1", "/s2", "/api/s1", "/api/s2", "/sh/s1", "/sh/s2",
+		"/sh/api/api/s1", "/sh/api/api/s2",
+		"/d1", "/d2", "/api/d1", "/api/d2", "/da/api/d2", "/db/api/d1",
+		"/u1", "/api/u1", "/u2", "/su/api/u2", "/su/u2",
+		"/dv1", "/dv2", "/api/dv1", "/api/dv2", "/dv/dv1", "/dv/dv2",
 	})
 }
 
