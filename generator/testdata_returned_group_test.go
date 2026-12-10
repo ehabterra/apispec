@@ -252,13 +252,6 @@ func TestTestdata_ReturnedGroupChi(t *testing.T) {
 		"/bb/xbb",
 		"/deep/own",
 		"/deep/xd",
-		// Change detector, not a wanted path: a helper mounting a router at
-		// its prefix parameter, called with two different prefixes, also
-		// leaves a copy of its Mount that no invocation binds, documented with
-		// the placeholder. Present on main without any returned router
-		// (MountAt(r, "/a"); MountAt(r, "/b")); the caller's routes do not
-		// reach it. Drop this line once that copy is gone.
-		"/{at}/own",
 		"/notmounted",
 	})
 }

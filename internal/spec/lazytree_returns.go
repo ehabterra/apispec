@@ -1327,6 +1327,9 @@ type movedSite struct {
 	helper *metadata.CallGraphEdge
 	bound  metadata.CallArgument
 	place  returnPlace
+	// framed records that the site's frame beneath the producer carries the
+	// edge (see frameMoved).
+	framed bool
 }
 
 // movedFrame identifies a call site's frame hung beneath a producer.
@@ -1376,7 +1379,17 @@ func (m mountInvocation) matches(path []int32) bool {
 // the producer, as a binding into a helper that returns nothing hangs its
 // edges (see bindingFrames): the frame names the invocation (argInvocation)
 // and binds its parameters, so every site's routes sit under the producer's
-// prefix with their own (issue #703). The shared copy stays, carrying none.
+// prefix with their own (issue #703).
+//
+// The shared copy then belongs to no invocation. One that reads nothing of its
+// invocation but the router it is made on stays: it is the same in every
+// invocation, and a returned group's routes are bound beneath it
+// (`return parent.Group("/api")`). One that reads a parameter as well cannot
+// be bound there, and once every site has a frame of its own it is not listed
+// at all (see framedApart): the router `parent.Mount(at, base())` mounts
+// brings routes of its own, and with no invocation to bind `at` they were
+// documented a second time under a placeholder, /{at}/own beside /a/own and
+// /b/own (issue #697). A site without a frame keeps it, as its only copy.
 func (t *LazyTree) noteMoved(helper *metadata.CallGraphEdge, bound metadata.CallArgument, place returnPlace, edges []*metadata.CallGraphEdge) {
 	if t.movedBy == nil {
 		t.movedBy = map[movedEdge][]movedSite{}
@@ -1390,14 +1403,33 @@ func (t *LazyTree) noteMoved(helper *metadata.CallGraphEdge, bound metadata.Call
 			continue
 		}
 		sites = append(sites, site)
-		t.movedBy[k] = sites
 		if len(sites) == 2 {
-			t.frameMoved(sites[0], e)
+			sites[0].framed = t.frameMoved(sites[0], e)
 		}
 		if len(sites) >= 2 {
-			t.frameMoved(site, e)
+			sites[len(sites)-1].framed = t.frameMoved(site, e)
+		}
+		t.movedBy[k] = sites
+	}
+}
+
+// framedApart reports whether edge, moved under the producer key by parameter
+// bindings, runs beneath a frame of its own at every call site that moved it
+// and reads a parameter of the function it is written in, so the shared copy
+// listed with the producer's receiver calls stands for no invocation and
+// binds nothing it reads (see noteMoved).
+func (t *LazyTree) framedApart(edge *metadata.CallGraphEdge, key int32) bool {
+	sites := t.movedBy[movedEdge{edge: edge, key: key}]
+	if len(sites) < 2 {
+		return false
+	}
+	for _, s := range sites {
+		if !s.framed {
+			return false
 		}
 	}
+	bound := sites[0].helper.ParamArgMap
+	return slices.ContainsFunc(edge.Args, func(a *metadata.CallArgument) bool { return readsParam(a, bound) })
 }
 
 // frameMoved hangs edge beneath a frame of site's binding argument under the
@@ -1408,13 +1440,14 @@ func (t *LazyTree) noteMoved(helper *metadata.CallGraphEdge, bound metadata.Call
 // producers its variable traces to, and a frame beneath that copy would nest
 // their other calls under it, as forwardParamOf records for the same place.
 // A binding into a helper that returns nothing hung its own frame already.
-func (t *LazyTree) frameMoved(site movedSite, edge *metadata.CallGraphEdge) {
+// It reports whether the frame lists edge.
+func (t *LazyTree) frameMoved(site movedSite, edge *metadata.CallGraphEdge) bool {
 	if len(site.place.path) > 0 || t.framesBinding(site.helper) {
-		return
+		return false
 	}
 	frame, ok := t.bindingFrame(site.helper, site.bound)
 	if !ok {
-		return
+		return false
 	}
 	if mf := (movedFrame{frame: frame.arg, key: site.place.key}); !t.movedFrames[mf] {
 		if t.movedFrames == nil {
@@ -1426,10 +1459,11 @@ func (t *LazyTree) frameMoved(site movedSite, edge *metadata.CallGraphEdge) {
 	// One frame can be hung under several producers (`mountTwo(ta)`,
 	// `mountTwo(tb)`): it lists each edge once.
 	if slices.ContainsFunc(t.forwardSpecs[frame.arg], func(c childSpec) bool { return c.edge == edge }) {
-		return
+		return true
 	}
 	k := strings.TrimPrefix(edge.Callee.ID(), "*")
 	t.forwardSpecs[frame.arg] = append(t.forwardSpecs[frame.arg], childSpec{key: k, keyID: t.internKey(k), edge: edge})
+	return true
 }
 
 // producerCopies returns, for an argument node, a copy of each producer it
