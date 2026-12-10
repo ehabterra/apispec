@@ -4936,9 +4936,15 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 	// re-homed under a producer written in ANOTHER function is the same trap
 	// one frame removed (enteredAbove).
 	if parent := node.GetParent(); parent != nil {
-		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil && !madeFromSameFrame(pe, node.GetEdge()) && !enteredAbove(parent, node.GetEdge()) {
-			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok {
-				return &callerArg, parent
+		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil {
+			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !madeFromSameFrame(pe, node.GetEdge()) &&
+				!enteredAbove(parent, node.GetEdge()) {
+				if !framesOther(parent, node.GetEdge()) {
+					return &callerArg, parent
+				}
+				if fwd, ok := forwardedInto(pe, node.GetEdge(), arg.GetName()); ok {
+					return fwd, parent
+				}
 			}
 		}
 	}
@@ -4995,6 +5001,78 @@ func madeFromSameFrame(into, edge *metadata.CallGraphEdge) bool {
 	}
 	frame := edge.Caller.BaseID()
 	return into.Caller.BaseID() == frame && into.Callee.BaseID() != frame
+}
+
+// framesOther reports whether parent is an argument node whose call does not
+// enter the function edge is written in. An argument node is a frame only to
+// the calls of the function its call enters — the helper's calls a binding
+// hangs beneath it (see LazyTree.bindingFrames). It also stands for the value
+// it passes, and lists every call a parameter binding moved under that value's
+// producer, from any call site: `SubAt(r, "/a")` and `SubBaseAt(r, "/b")` both
+// move their `parent.Mount(prefix, s)` under r, and each argument r lists
+// both. Read through SubAt's call, SubBaseAt's Mount bound its `prefix` to
+// "/a" and documented /a/own beside /b/own (issue #697).
+//
+// Two cross-name entries reach a body beneath an argument: a closure runs in
+// the frame of the factory that defines it (`GET("/x", respond(200, Geo{}))`),
+// and an interface call dispatches into its implementer.
+func framesOther(parent TrackerNodeInterface, edge *metadata.CallGraphEdge) bool {
+	if edge == nil || parent.GetArgument() == nil {
+		return false
+	}
+	pe := parent.GetEdge()
+	frame, callee := edge.Caller.BaseID(), pe.Callee.BaseID()
+	if frame == "" || callee == frame {
+		return false
+	}
+	if edge.ParentFunction != nil && edge.ParentFunction.BaseID() == callee {
+		return false
+	}
+	return !dispatchesInto(pe, frame)
+}
+
+// forwardedInto reads parameter name of the function edge is written in
+// through the call that actually enters it from the function pe enters, when
+// an argument node of pe frames a call one level further down (framesOther).
+// A forwarding binding moves a helper's call under the router its caller's
+// caller passed, beneath that outer call's argument:
+//
+//	func viaFwd(p *gin.RouterGroup, at string) { g := apiAt(p, at); ... }
+//	func apiAt(parent *gin.RouterGroup, at string) *gin.RouterGroup { g := parent.Group(at); ... }
+//
+// apiAt's `at` is whatever viaFwd passed for it, here viaFwd's own `at`. That
+// call — the only one viaFwd makes to apiAt — is what binds it; a name shared
+// with one of viaFwd's parameters binds nothing. Two calls that pass different
+// values leave no single answer, and neither does a value that is not one of
+// pe's parameters.
+func forwardedInto(pe, edge *metadata.CallGraphEdge, name string) (*metadata.CallArgument, bool) {
+	meta := edge.Caller.Meta
+	if meta == nil {
+		return nil, false
+	}
+	from := pe.Callee.BaseID()
+	var via string
+	for _, c := range meta.Callees[edge.Caller.BaseID()] {
+		if c.Caller.BaseID() != from {
+			continue
+		}
+		a, ok := c.ParamArgMap[name]
+		if !ok || a.GetKind() != metadata.KindIdent {
+			return nil, false
+		}
+		if via != "" && via != a.GetName() {
+			return nil, false
+		}
+		via = a.GetName()
+	}
+	if via == "" {
+		return nil, false
+	}
+	callerArg, ok := pe.ParamArgMap[via]
+	if !ok {
+		return nil, false
+	}
+	return &callerArg, true
 }
 
 // enteredAbove reports whether the frame edge is written in was entered by an

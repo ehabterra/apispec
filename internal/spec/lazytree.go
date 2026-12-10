@@ -2330,8 +2330,14 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	ownFrame := n.isArgument && (len(t.paramEdgesAt[n.arg]) > 0 || len(t.forwardSpecs[n.arg]) > 0)
 	var frames []childSpec
 	for _, producerID := range n.argProducerIDs() {
-		for _, edge := range t.receiverChildren[producerID] {
-			appendCallee(edge, false)
+		if edges := t.receiverChildren[producerID]; len(edges) > 0 {
+			keyID, interned := t.keyIDs[producerID]
+			for _, edge := range edges {
+				if interned && t.framedApart(edge, keyID) {
+					continue
+				}
+				appendCallee(edge, false)
+			}
 		}
 		if !ownFrame {
 			frames = append(frames, t.bindingFrames[producerID]...)
@@ -2349,7 +2355,12 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	for _, edge := range t.chainChildren[t.keyString(n.key)] {
 		appendCallee(edge, true)
 	}
+	// A copy every call site moving it framed apart stands for none of them
+	// (see noteMoved): the frames below carry it instead.
 	for _, edge := range t.receiverChildren[t.keyString(n.key)] {
+		if t.framedApart(edge, n.key) {
+			continue
+		}
 		appendCallee(edge, false)
 	}
 	frames = append(frames, t.bindingFrames[t.keyString(n.key)]...)
