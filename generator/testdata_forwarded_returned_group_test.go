@@ -33,9 +33,18 @@ import (
 // pub gave the returned group no place, and the routes fell back to the
 // helper's call node: /list and /other, with neither prefix.
 //
-// The one-caller, inline, two-level and shared-group shapes resolve; a
-// forwarding function called with two different groups (mountTwo) is a change
-// detector, unprefixed, rather than one caller's group for both.
+// The one-caller, inline, two-level and shared-group shapes resolve. Issue
+// #702: a forwarding function called with two different groups (mountTwo)
+// read its parameter where every call site must agree, so the local holding
+// api's result had no place and the route fell back to the helper's call,
+// documented as bare /two. It is now placed once per invocation, each under
+// its own caller's group, and a function called twice with the same group
+// still documents its route once.
+//
+// A route re-homed under api's Group call reads its path parameter from the
+// enclosing function's invocation, not from Group's binding of a parameter
+// that merely shares the name (mountName's relativePath): that read
+// documented /na/api/api for every caller, and a single caller's /n1/api/api.
 func TestTestdata_ForwardedReturnedGroup(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "forwarded_returned_group", spec.DefaultGinConfig())
 	checkForwardedReturnedGroup(t, out, []string{
@@ -47,16 +56,27 @@ func TestTestdata_ForwardedReturnedGroup(t *testing.T) {
 		"/sh/api/s2",
 		"/ctl/api/list",
 		"/x/api/list",
-		// Change detector: no one producer for mountTwo's parameter (see
-		// the fixture). It gains /ta/api/two and /tb/api/two when a local
-		// derived from a parameter is resolved per invocation.
-		"/two",
-	}, []string{
+		"/ta/api/two",
+		"/tb/api/two",
+		"/va/api/vtwo",
+		"/vb/api/vtwo",
+		"/oa/api/odeep",
+		"/ob/api/odeep",
+		"/ca/api/chain",
+		"/cb/api/chain",
+		"/same/api/once",
+		"/na/api/nx",
+		"/nb/api/ny",
+		"/ka/api/kx",
+		"/kb/api/ky",
+		"/n1/api/n1x",
+	}, append([]string{
+		"/n1/api/api",
+		"/chain", "/api/chain", "/ca/chain", "/cb/chain", "/cb/ca/api/chain",
 		"/list", "/other", "/il", "/deep", "/api/list", "/api/other",
 		"/pub/api/other", "/adm/api/list", "/pub/list", "/adm/other",
 		"/inl/il", "/o/deep", "/s1", "/s2",
-		"/api/two",
-	})
+	}, perInvocationAbsent...))
 }
 
 // TestTestdata_ForwardedReturnedGroupEcho is the echo form of issue #680.
@@ -66,10 +86,19 @@ func TestTestdata_ForwardedReturnedGroupEcho(t *testing.T) {
 		"/pub/api/list",
 		"/adm/api/other",
 		"/inl/api/il",
-	}, []string{
+		"/ta/api/two",
+		"/tb/api/two",
+		"/va/api/vtwo",
+		"/vb/api/vtwo",
+		"/same/api/once",
+		"/na/api/nx",
+		"/nb/api/ny",
+		"/ka/api/kx",
+		"/kb/api/ky",
+	}, append([]string{
 		"/list", "/other", "/il", "/api/list", "/api/other",
 		"/pub/api/other", "/adm/api/list",
-	})
+	}, perInvocationAbsent...))
 }
 
 // TestTestdata_ForwardedReturnedGroupChi is the chi form of issue #680: the
@@ -95,6 +124,17 @@ func TestTestdata_ForwardedReturnedGroupChi(t *testing.T) {
 		"/list", "/other", "/deep", "/two", "/api/list", "/api/other",
 		"/pub/api/other", "/adm/api/list", "/ta/api/list", "/api/s1", "/api/s2",
 	})
+}
+
+// perInvocationAbsent are the paths issue #702's shapes must not document: the
+// route without a prefix, with only one of its two, or under another caller's.
+var perInvocationAbsent = []string{
+	"/two", "/api/two", "/ta/two", "/tb/two", "/tb/ta/api/two", "/ta/tb/api/two",
+	"/vtwo", "/api/vtwo", "/va/vtwo", "/vb/vtwo", "/vb/va/api/vtwo", "/va/vb/api/vtwo",
+	"/odeep", "/api/odeep", "/oa/odeep", "/ob/odeep", "/ob/oa/api/odeep", "/oa/ob/api/odeep",
+	"/once", "/api/once", "/same/once", "/same/same/api/once",
+	"/na/api/api", "/nb/api/api", "/ka/api/api", "/kb/api/api", "/api/api",
+	"/nx", "/ny", "/kx", "/ky", "/na/api/ny", "/nb/api/nx", "/ka/api/ky", "/kb/api/kx",
 }
 
 func checkForwardedReturnedGroup(t *testing.T, out *spec.OpenAPISpec, want, absent []string) {

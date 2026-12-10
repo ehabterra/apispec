@@ -4932,9 +4932,11 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 	// merely shares a name with its parameter: `h := func…;
 	// mux.HandleFunc("GET /geo", h)` in main, attached under
 	// `register(mux, "GET /wrapped", wrapped)`, resolved its `h` to `wrapped`
-	// (issue #610). See madeFromSameFrame for why that is the test.
+	// (issue #610). See madeFromSameFrame for why that is the test. A node
+	// re-homed under a producer written in ANOTHER function is the same trap
+	// one frame removed (enteredAbove).
 	if parent := node.GetParent(); parent != nil {
-		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil && !madeFromSameFrame(pe, node.GetEdge()) {
+		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil && !madeFromSameFrame(pe, node.GetEdge()) && !enteredAbove(parent, node.GetEdge()) {
 			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok {
 				return &callerArg, parent
 			}
@@ -4993,6 +4995,54 @@ func madeFromSameFrame(into, edge *metadata.CallGraphEdge) bool {
 	}
 	frame := edge.Caller.BaseID()
 	return into.Caller.BaseID() == frame && into.Callee.BaseID() != frame
+}
+
+// enteredAbove reports whether the frame edge is written in was entered by an
+// ancestor ABOVE parent, so parent — a call into some other function — is not
+// that frame's entry and its bindings only share names with the frame's
+// parameters. That is how a node re-homed under the producer of the value it
+// is called on sits: `g := api(p); g.GET(path, h)` hangs the GET beneath the
+// `Group` call api makes, and Group's own `path` parameter is not the
+// enclosing function's (CodeRabbit review on PR #749). Every documented
+// cross-name entry (madeFromSameFrame) has no ancestor entering the node's
+// frame further up, so it still binds; a parent that IS a call to the frame
+// (recursion) is the entry by definition.
+//
+// So is a parent that reaches the frame by interface dispatch, recursion or
+// not: LazyTree hangs an implementer's body directly beneath the interface
+// call, so a method re-entering itself through an interface it implements
+// (`T.F` → helper → `I.F`, run as `T.F`) has the OUTER direct `T.F` above, and
+// that older invocation must not stand in for the nearer one (CodeRabbit
+// review on PR #749). The dispatch check runs only on the rejecting path.
+func enteredAbove(parent TrackerNodeInterface, edge *metadata.CallGraphEdge) bool {
+	if edge == nil {
+		return false
+	}
+	frame := edge.Caller.BaseID()
+	pe := parent.GetEdge()
+	if frame == "" || pe.Callee.BaseID() == frame {
+		return false
+	}
+	return enclosingFrame(parent, frame, false) != nil && !dispatchesInto(pe, frame)
+}
+
+// dispatchesInto reports whether into is a call to an interface method that
+// frame implements — the call LazyTree expands into frame's body.
+func dispatchesInto(into *metadata.CallGraphEdge, frame string) bool {
+	meta := into.Callee.Meta
+	if meta == nil {
+		return false
+	}
+	recv := strings.TrimPrefix(getString(meta, into.Callee.RecvType), "*")
+	if recv == "" {
+		return false
+	}
+	for _, key := range implementerKeysOf(meta, getString(meta, into.Callee.Pkg), recv, getString(meta, into.Callee.Name)) {
+		if key == frame {
+			return true
+		}
+	}
+	return false
 }
 
 // mountedCallerArg returns the caller's argument a mount's router is part of,
@@ -6465,7 +6515,7 @@ func forwardsParam(node TrackerNodeInterface) (forwards, adds bool) {
 // arguments may read — those of the parent call, when that call entered the
 // function node is written in — or a nil binding when node cannot forward:
 // it is an argument, hangs from one, or its parent only shares a parameter's
-// name (madeFromSameFrame).
+// name (madeFromSameFrame, enteredAbove).
 func forwardingBinding(node TrackerNodeInterface) (*metadata.CallGraphEdge, map[string]metadata.CallArgument) {
 	if node.GetArgument() != nil {
 		return nil, nil
@@ -6476,7 +6526,7 @@ func forwardingBinding(node TrackerNodeInterface) (*metadata.CallGraphEdge, map[
 		return nil, nil
 	}
 	pe := parent.GetEdge()
-	if pe == nil || len(pe.ParamArgMap) == 0 || madeFromSameFrame(pe, edge) {
+	if pe == nil || len(pe.ParamArgMap) == 0 || madeFromSameFrame(pe, edge) || enteredAbove(parent, edge) {
 		return nil, nil
 	}
 	return edge, pe.ParamArgMap

@@ -36,8 +36,9 @@ import (
 // recursive helper keeps its route, a helper that reassigns the parameter it
 // returns, or groups on, gets no prefix, and two calls whose returned groups
 // collapse into one node, in either statement order, or are moved copies that
-// read their suffix from no one call, or whose local holds a parameter their
-// callers disagree on, get no prefix rather than each other's. A helper-local
+// read their suffix from no one call, get no prefix rather than each other's;
+// a local holding a parameter its function's callers disagree on is placed
+// once per invocation, each under its own caller's group. A helper-local
 // group handed back through one, two or three more helpers stays per
 // invocation, and where a copy for the invocation is not built, or not
 // placed, the route stays unprefixed rather than under another caller's.
@@ -72,6 +73,13 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		"/wadm/w2",
 		"/wtwo/w3",
 		"/vx/via/one",
+		// ViaTwice groups on `g := Identity(parent)`, and its two callers
+		// pass /ty and /tz: tracing parent followed the first caller and put
+		// both routes under /ty, and with no one producer at ViaTwice's own
+		// scope they then stayed unprefixed. The claim on g is placed once
+		// per invocation (issue #702), each route under its own parent.
+		"/ty/via/t1",
+		"/tz/via/t2",
 		// Suffixed returns parent.Group(suffix). Both calls pass /vp, so the
 		// parameter binding moves the Group under /vp once for the two of
 		// them, and that node carries neither "/a" nor "/b". Binding the
@@ -91,12 +99,6 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		// prefix. Both were documented under /sp.
 		"/swap",
 		"/swapret",
-		// ViaTwice groups on `g := Identity(parent)`. The claim on g is
-		// resolved once for the function, and its two callers pass /ty and
-		// /tz: tracing parent followed the first caller and put both routes
-		// under /ty. With no one producer they stay unprefixed.
-		"/t1",
-		"/t2",
 		// LocalWrap and LocalVersion return a helper's result for a group of
 		// their own local. Each invocation builds its own copy of that local's
 		// Group, so each caller's route belongs beneath its own copy only;

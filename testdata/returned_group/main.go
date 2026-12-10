@@ -16,6 +16,10 @@
 //	/wadm/w2            forwarded, and each call resolves to its own argument
 //	/wtwo/w3          Wrap2 forwards through Wrap: two hops of forwarding
 //	/vx/via/one       Via groups on a local holding its forwarded parameter
+//	/ty/via/t1        ViaTwice is Via called from two parents: the local's
+//	/tz/via/t2          producer depends on the invocation, so the claim on
+//	                    it is placed once per invocation, each under its own
+//	                    parent (issue #702)
 //	/lpub/lv/l1       LocalWrap returns Identity(g) for its own local group g:
 //	/ladm/lv/l2         followed in each invocation, not shared by both
 //	/lpub/lw/v/m1     LocalVersion returns Version(g) for its own local group:
@@ -51,9 +55,6 @@
 //	                  statement comes first
 //	/swap, /swapret   Swap and SwapRet reassign the parameter they return on
 //	                  one path: not the caller's argument on every path
-//	/t1, /t2          ViaTwice is Via called from two parents: the local's
-//	                  producer depends on the invocation, and the claim on it
-//	                  cannot say which, so neither parent is applied
 //	/swapgroup        SwapGroup groups on a parameter it reassigns on one path
 //	/ba, /bb          Branch(bp, "/a") and Branch(Identity(bp), "/b"): two
 //	                  keys for the one Group node moved under /bp
