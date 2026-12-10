@@ -123,12 +123,87 @@ func shapeH() {
 	_ = admin.Run(":8088")
 }
 
+// Engines holds two engines its producer registers on through a method.
+type Engines struct {
+	Site    *gin.Engine
+	Console *gin.Engine
+}
+
+// Shape I: the method reaches the fields through a copy of its receiver; the
+// console engine's Use guards console's route only.
+func (p *Engines) setup() {
+	x := p
+	x.Console.Use(auth())
+	x.Site.GET("/i/pub", h)
+	x.Console.GET("/i/adm", h)
+}
+
+func shapeI() {
+	p := &Engines{Site: gin.New(), Console: gin.New()}
+	p.setup()
+	go func() { _ = p.Site.Run(":8089") }()
+	_ = p.Console.Run(":8090")
+}
+
+// Pair holds two engines too, but its field names are the ones Groups sets
+// from r.Group(...) above.
+type Pair struct {
+	Public *gin.Engine
+	Admin  *gin.Engine
+}
+
+// Shape R: as I. Writes to a field are found by the field's name, whatever
+// type they write, and Groups' Public and Admin are set from a method call,
+// which may hand back a router held elsewhere — so these fields stay
+// undecided and the Use reaches both routes.
+func (p *Pair) setup() {
+	p.Admin.Use(auth())
+	p.Public.GET("/r/pub", h)
+	p.Admin.GET("/r/adm", h)
+}
+
+func shapeR() {
+	p := &Pair{Public: gin.New(), Admin: gin.New()}
+	p.setup()
+	go func() { _ = p.Public.Run(":8092") }()
+	_ = p.Admin.Run(":8093")
+}
+
+// Shared's fields are both set to one engine.
+type Shared struct {
+	Left  *gin.Engine
+	Right *gin.Engine
+}
+
+// Shape P: both fields hold the same engine, so the Use guards both routes.
+func (s *Shared) setup() {
+	s.Right.Use(auth())
+	s.Left.GET("/p/pub", h)
+	s.Right.GET("/p/adm", h)
+}
+
+func shapeP() {
+	e := gin.New()
+	s := &Shared{Left: e, Right: e}
+	s.setup()
+	_ = e.Run(":8091")
+}
+
 func main() {
 	if os.Getenv("E") != "" {
 		shapeE()
 	}
 	if os.Getenv("H") != "" {
 		shapeH()
+	}
+	if os.Getenv("I") != "" {
+		shapeI()
+	}
+	if os.Getenv("P") != "" {
+		shapeP()
+	}
+	if os.Getenv("R") != "" {
+		shapeR()
 	}
 	r := gin.New()
 	shapes(r)

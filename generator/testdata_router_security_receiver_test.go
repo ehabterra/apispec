@@ -63,11 +63,22 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				// L: a call may return the router it was handed, so its
 				// result is not a distinct router either.
 				"/b/l/s",
-				// Change-detector: a Use on a FIELD (`x.Admin.Use`) names no
-				// variable, so it reaches the flat copy of the public route,
-				// whose security the prefixed copy inherits when the two are
-				// merged. Flips to open when field receivers are told apart.
-				"/public/i/pub",
+				"/n/adm",
+				// O: link sets one field to the other, so the two fields may
+				// hold one router; the Use reaches both, as before.
+				"/o/adm",
+				"/o/pub",
+				// P: both fields are made from the same router.
+				"/p/adm",
+				"/p/pub",
+				// Q: the Use is on a copy that may hold another value, so it
+				// is not confined to p's admin router.
+				"/q/adm",
+				"/q/pub",
+				// S: the fields are promoted from an embedded struct handed
+				// in holding one router in both.
+				"/s/adm",
+				"/s/pub",
 			},
 			open: []string{
 				"/public/a/pub",
@@ -80,6 +91,10 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				// either router's routes, so neither is guarded — as before.
 				"/admin/g/adm",
 				"/public/g/pub",
+				// I and N: a Use on one field of a value leaves a sibling
+				// field's routes alone, mounted (I) or flat (N).
+				"/public/i/pub",
+				"/n/pub",
 			},
 		},
 		{
@@ -94,6 +109,17 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				"/af/v1/f/sub", // a group derived from the Use receiver
 				"/h/adm",       // engines passed in, Use through a copy
 				"/am/new/m/new",
+				"/i/adm",
+				// P: both fields hold the same engine.
+				"/p/adm",
+				"/p/pub",
+				// Change-detector for R: field writes are found by name, and
+				// Groups sets fields of the same names from r.Group(...), a
+				// method call that may return a router held elsewhere — so
+				// the Use is not confined. Flips to open if writes are told
+				// apart by the type they write.
+				"/r/adm",
+				"/r/pub",
 			},
 			open: []string{
 				"/pa/a/pub",
@@ -109,6 +135,8 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				// parameter the frame writes again is not followed, so the
 				// route has no producer link (as on main); flips when it does.
 				"/m/loc",
+				// I: another field's Use, on another engine.
+				"/i/pub",
 			},
 			// M: the copy must not take on the derived group's prefix or Use.
 			absent: []string{"/am/new/m/loc"},
