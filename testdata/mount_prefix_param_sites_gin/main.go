@@ -25,6 +25,10 @@
 //	/w/wa/own, /w/wb/own   twinAt reached through viaTwin, which passes its
 //	/w/wa/more, /w/wb/more   group twice: each invocation still binds its
 //	                         own prefix
+//	/x/mc/own, /x/md/own,  mixAt called directly between two invocations of
+//	/x/me/own,               viaMix: every copy sits under /x with its own
+//	/x/mc/more,              prefix; there is no /x/{mx}/own and no
+//	/x/me/more               unprefixed /md/own (issue #753)
 package main
 
 import (
@@ -101,6 +105,17 @@ func viaTwin(p *gin.RouterGroup, x string) {
 	g.GET("/more", h)
 }
 
+func mixAt(parent *gin.RouterGroup, mx string) *gin.RouterGroup {
+	g := parent.Group(mx)
+	g.GET("/own", h)
+	return g
+}
+
+func viaMix(p *gin.RouterGroup, x string) {
+	g := mixAt(p, x)
+	g.GET("/more", h)
+}
+
 func main() {
 	r := gin.New()
 	sh := r.Group("/sh")
@@ -128,6 +143,11 @@ func main() {
 	w := r.Group("/w")
 	viaTwin(w, "/wa")
 	viaTwin(w, "/wb")
+
+	x := r.Group("/x")
+	viaMix(x, "/mc")
+	mixAt(x, "/md")
+	viaMix(x, "/me")
 
 	_ = r.Run()
 }

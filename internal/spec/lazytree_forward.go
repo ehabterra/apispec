@@ -327,15 +327,22 @@ func (t *LazyTree) framesBinding(edge *metadata.CallGraphEdge) bool {
 func (t *LazyTree) hangForwarded(h *forwardHanger, c paramClaim) {
 	fp := c.forward
 	if !t.framesBinding(c.bind.edge) {
-		shared := t.framePerInvocation(h, c)
+		shared, framed := t.framePerInvocation(h, c)
 		// Moved straight under each producer, the edges no longer show the
 		// invocation they run in, which a Mount inside the helper needs to
 		// carry the caller's routes on the router it returns (see
 		// argInvocation): `api(pub)` mounting and returning its own router
 		// lost the mount prefix for every forwarded caller (issue #680).
+		//
+		// The framed edges still count as moved there by this site: a direct
+		// call site of the helper moving the same edge under the same producer
+		// (`MountAt(x, "/a")` beside `via(x)`) must learn it is not alone, or
+		// its shared copy stays listed as the only one and documents the
+		// forwarded invocation's routes under a placeholder (see noteMoved).
 		for _, top := range fp.tops {
 			t.bindReturned(top, shared)
 			t.noteMoved(c.bind.edge, c.bind.arg, top, shared)
+			t.noteFramed(c.bind.edge, c.bind.arg, top, framed)
 		}
 	} else {
 		frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg)
@@ -376,13 +383,13 @@ func (t *LazyTree) hangForwarded(h *forwardHanger, c paramClaim) {
 // Only a call that can document a route is framed (see framesInvocation).
 //
 // Frames are shared by the invocations that pass through them (see
-// forwardHanger), so the work is linear in the call sites.
-func (t *LazyTree) framePerInvocation(h *forwardHanger, c paramClaim) []*metadata.CallGraphEdge {
+// forwardHanger), so the work is linear in the call sites. It returns the
+// framed calls as well.
+func (t *LazyTree) framePerInvocation(h *forwardHanger, c paramClaim) (shared, framed []*metadata.CallGraphEdge) {
 	frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg)
 	if !ok {
-		return c.edges
+		return c.edges, nil
 	}
-	var shared, framed []*metadata.CallGraphEdge
 	for _, e := range c.edges {
 		if t.framesInvocation(e, c.bind.edge) {
 			framed = append(framed, e)
@@ -391,13 +398,13 @@ func (t *LazyTree) framePerInvocation(h *forwardHanger, c paramClaim) []*metadat
 		}
 	}
 	if len(framed) == 0 {
-		return shared
+		return shared, nil
 	}
 	for _, a := range h.attachments(c.forward) {
 		h.hangFrame(a, frame)
 	}
 	h.hangEdges(forwardAttach{frame: &frame}, framed)
-	return shared
+	return shared, framed
 }
 
 // framesInvocation reports whether a forwarded binding hangs e, a call in

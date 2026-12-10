@@ -1441,10 +1441,30 @@ func (m mountInvocation) matches(path []int32) bool {
 // documented a second time under a placeholder, /{at}/own beside /a/own and
 // /b/own (issue #697). A site without a frame keeps it, as its only copy.
 func (t *LazyTree) noteMoved(helper *metadata.CallGraphEdge, bound metadata.CallArgument, place returnPlace, edges []*metadata.CallGraphEdge) {
+	t.recordMoved(helper, bound, place, edges, false)
+}
+
+// noteFramed records that the forwarded binding of bound at helper would have
+// moved edges under place, but hung them beneath a frame per invocation of the
+// forwarding chain instead (see framePerInvocation). The site needs no frame
+// beneath the producer, yet it is one of the sites moving the edge there: a
+// direct call site beside it then frames its own copy, and the shared copy,
+// which stood for that site alone, is not listed (issue #753).
+func (t *LazyTree) noteFramed(helper *metadata.CallGraphEdge, bound metadata.CallArgument, place returnPlace, edges []*metadata.CallGraphEdge) {
+	t.recordMoved(helper, bound, place, edges, true)
+}
+
+// recordMoved adds the site to movedBy for each of edges, framing every site
+// once a second one moves the same edge (see noteMoved). A site framed per
+// invocation already is not framed again.
+func (t *LazyTree) recordMoved(helper *metadata.CallGraphEdge, bound metadata.CallArgument, place returnPlace, edges []*metadata.CallGraphEdge, framed bool) {
+	if len(edges) == 0 {
+		return
+	}
 	if t.movedBy == nil {
 		t.movedBy = map[movedEdge][]movedSite{}
 	}
-	site := movedSite{site: t.internKey(strings.TrimPrefix(helper.Callee.ID(), "*")), helper: helper, bound: bound, place: place}
+	site := movedSite{site: t.internKey(strings.TrimPrefix(helper.Callee.ID(), "*")), helper: helper, bound: bound, place: place, framed: framed}
 	keyID := t.internKey(place.key)
 	for _, e := range edges {
 		k := movedEdge{edge: e, key: keyID}
@@ -1453,10 +1473,10 @@ func (t *LazyTree) noteMoved(helper *metadata.CallGraphEdge, bound metadata.Call
 			continue
 		}
 		sites = append(sites, site)
-		if len(sites) == 2 {
+		if len(sites) == 2 && !sites[0].framed {
 			sites[0].framed = t.frameMoved(sites[0], e)
 		}
-		if len(sites) >= 2 {
+		if len(sites) >= 2 && !framed {
 			sites[len(sites)-1].framed = t.frameMoved(site, e)
 		}
 		t.movedBy[k] = sites

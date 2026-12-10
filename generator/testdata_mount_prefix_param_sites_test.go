@@ -49,6 +49,11 @@ import (
 // of its own beneath its frames — through two forwarding levels as through
 // one — and a runtime prefix passed to one invocation keeps its placeholder,
 // once, beside the literal one.
+//
+// Called directly beside a forwarding call site, the helper documented
+// /{mx}/own as well: the forwarded copies no longer counted as moved under
+// the router, so the direct site's copy stood alone, unframed, and was
+// listed for the forwarded invocations too.
 func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_chi", spec.DefaultChiConfig())
 	noDanglingRefs(t, out)
@@ -71,6 +76,11 @@ func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 		"/{kp}/own",
 		"/ha/own",
 		"/hb/own",
+		"/ma/own",
+		"/mb/own",
+		"/mc/own",
+		"/md/own",
+		"/me/own",
 	})
 }
 
@@ -86,7 +96,9 @@ func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 // sits under /t with its own prefix, and carries that invocation's routes.
 // So does an invocation handed a group made in its argument list, and each
 // invocation of the outer of two forwarding levels. A prefix read at runtime
-// keeps its placeholder, once, beside the literal one.
+// keeps its placeholder, once, beside the literal one. The helper called
+// directly between two forwarded invocations keeps /x on every copy, and no
+// /x/{mx}/own.
 func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_gin", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
@@ -115,13 +127,20 @@ func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 		"/w/wb/own",
 		"/w/wa/more",
 		"/w/wb/more",
+		"/x/mc/own",
+		"/x/md/own",
+		"/x/me/own",
+		"/x/mc/more",
+		"/x/me/more",
 	})
 }
 
 // TestTestdata_MountPrefixParamSitesMux is the gorilla/mux form of issue
 // #697, with PathPrefix(at).Subrouter(), and of issue #753: reached through
 // one forwarding function invoked twice, the helper documented /f/{at}/own
-// in place of /f/c/own and /f/d/own.
+// in place of /f/c/own and /f/d/own. Called directly beside a forwarding
+// call site, the helper lost the router's prefix on the direct copy and
+// documented /x/{mx}/own.
 func TestTestdata_MountPrefixParamSitesMux(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_mux", spec.DefaultMuxConfig())
 	noDanglingRefs(t, out)
@@ -134,5 +153,10 @@ func TestTestdata_MountPrefixParamSitesMux(t *testing.T) {
 		"/v/sc/owna",
 		"/f/c/own",
 		"/f/d/own",
+		"/x/ma/own",
+		"/x/mb/own",
+		"/y/mc/own",
+		"/y/md/own",
+		"/y/me/own",
 	})
 }

@@ -24,6 +24,11 @@
 //	/ha/own, /hb/own   the helper reached through two forwarding levels,
 //	                     the outer invoked twice: no placeholder, and
 //	                     neither invocation reads the other's prefix
+//	/ma/own, /mb/own   the helper called directly and through a forwarding
+//	                     function: the direct site's copy binds its own
+//	                     prefix, and there is no /{mx}/own (issue #753)
+//	/mc/own, /md/own,  the same, the direct call between two invocations of
+//	/me/own              a forwarding function passing its own prefix
 package main
 
 import (
@@ -123,6 +128,17 @@ func MountTwo(parent chi.Router, at string) chi.Router {
 func viaInner(q chi.Router, in string)  { MountTwo(q, in) }
 func viaOuter(p chi.Router, out string) { viaInner(p, out) }
 
+// MountMix is called directly and through viaMix, which passes a literal.
+func MountMix(parent chi.Router, mx string) chi.Router {
+	s := base()
+	parent.Mount(mx, s)
+	return s
+}
+
+func viaMix(p chi.Router) { MountMix(p, "/mb") }
+
+func viaMixP(p chi.Router, v string) { MountMix(p, v) }
+
 func main() {
 	r := chi.NewRouter()
 	MountAt(r, "/a")
@@ -159,6 +175,15 @@ func main() {
 	viaOuter(w, "/ha")
 	viaOuter(w, "/hb")
 
+	x := chi.NewRouter()
+	MountMix(x, "/ma")
+	viaMix(x)
+
+	y := chi.NewRouter()
+	viaMixP(y, "/mc")
+	MountMix(y, "/md")
+	viaMixP(y, "/me")
+
 	r.Mount("/", v)
 	r.Mount("/", o)
 	r.Mount("/", e)
@@ -167,5 +192,7 @@ func main() {
 	r.Mount("/", g)
 	r.Mount("/", k)
 	r.Mount("/", w)
+	r.Mount("/", x)
+	r.Mount("/", y)
 	_ = http.ListenAndServe(":8080", r)
 }
