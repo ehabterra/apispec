@@ -88,11 +88,17 @@ const (
 // returns no single local (`return &Routers{Public: pub}` names no variable the
 // registrations could be matched against). nil links nothing.
 func (e *Extractor) producerFieldScope(target TrackerNodeInterface, field []string) *fieldScope {
+	slot, _ := argReturnSlot(target)
+	return e.producerFieldScopeAt(target, field, slot)
+}
+
+// producerFieldScopeAt is producerFieldScope for the value target's producer
+// returns in result slot.
+func (e *Extractor) producerFieldScopeAt(target TrackerNodeInterface, field []string, slot int) *fieldScope {
 	producer := producerFrame(target)
 	if producer == nil {
 		return nil
 	}
-	slot, _ := argReturnSlot(target)
 	root, path := e.returnedValue(producer, slot)
 	if root == "" {
 		return nil
@@ -107,6 +113,142 @@ func (e *Extractor) producerFieldScope(target TrackerNodeInterface, field []stri
 	}
 	s.holdBy(e, target)
 	return s
+}
+
+// localFieldLink links a mount of a field of the mounting function's own local
+// to the call that produced the local (issue #716):
+//
+//	ml := MainLocal()
+//	r.Mount("/mainloc", ml.ChiRouter)
+//
+// The routes MainLocal registers on its returned value's ChiRouter hang below
+// the MainLocal() call node, a sibling of the Mount, so the prefix never
+// reached them by containment. A bare local (`r.Mount("/x", lm)`) needs no
+// link: its argument node expands into the producer's subtree, with the
+// caller's own calls on lm claimed below it. A field of one has neither, and
+// giving every selector argument an expansion would materialise a producer
+// subtree under each `x.Field` passed anywhere.
+//
+// The link is the producer call of THIS invocation of the mount's frame, so
+// two locals from one constructor (`ta, tb := Build(), Build()`) never share
+// routes. The calls the frame itself makes on the local — `ta.Public.Get(...)`
+// on it, `RegisterOn(ta.Public)` with it — are the mount's too, and are not
+// below the producer, since their receiver is a field rather than the local;
+// they are walked with it. All of it is narrowed to the mounted field as for a
+// parameter's field (see fieldScope). The local is read through plain copies;
+// one assigned more than once, or from anything but a call, has no single
+// producer and links nothing (golden rule 7); neither does one whose mounted
+// field the frame replaces (holderFieldWritten).
+//
+// It returns the producer call node, the nodes to walk as the mounted router's
+// statements and the scope to walk them with; a nil scope links nothing.
+func (e *Extractor) localFieldLink(routerArg *metadata.CallArgument, node TrackerNodeInterface) (TrackerNodeInterface, []TrackerNodeInterface, *fieldScope) {
+	root, field := selectorPath(routerArg)
+	if root == nil || len(field) == 0 {
+		return nil, nil, nil
+	}
+	lt, ok := e.tree.(*LazyTree)
+	impl, isImpl := e.contextProvider.(*ContextProviderImpl)
+	edge := node.GetEdge()
+	if !ok || !isImpl || edge == nil {
+		return nil, nil, nil
+	}
+	frame := edge.Caller.BaseID()
+	name := impl.fieldAlias(edge, root.GetName())
+	prod, slot, alias, local := lt.localProducer(name, &edge.Caller)
+	if !local || prod == nil || alias != "" || holderFieldWritten(impl, edge, name, field) {
+		return nil, nil, nil
+	}
+	var target TrackerNodeInterface
+	var own []TrackerNodeInterface
+	holds := func(arg *metadata.CallArgument, at *metadata.CallGraphEdge) bool {
+		r, _ := selectorPath(arg)
+		return r != nil && impl.fieldAlias(at, r.GetName()) == name
+	}
+	frameCalls(node, frame, func(n TrackerNodeInterface, ce *metadata.CallGraphEdge) bool {
+		switch {
+		case ce == prod:
+			target = n
+		case n == node:
+			// The mount itself names the local as its argument.
+		case holds(receiverExpr(ce), ce) || slices.ContainsFunc(ce.Args, func(a *metadata.CallArgument) bool { return holds(a, ce) }):
+			own = append(own, n)
+		default:
+			return true
+		}
+		return false
+	})
+	if target == nil {
+		return nil, nil, nil
+	}
+	scope := e.producerFieldScopeAt(target, field, slot)
+	if scope == nil {
+		return nil, nil, nil
+	}
+	scope.caller, scope.holder = frame, name
+	return target, append(slices.Clip(target.GetChildren()), own...), scope
+}
+
+// holderFieldWritten reports whether edge's frame writes the field chain field
+// of holder, or a field above it that holds it, directly or through a copy of
+// holder. `x := Build(); x.Public = NewR()` mounts the replacement router, not
+// the one Build registered on, so linking Build would document Build's routes
+// at a prefix nothing serves them under. Where the write sits relative to the
+// mount is not weighed: a field the frame replaces anywhere has no single
+// producer, and the mount links nothing (golden rule 7).
+func holderFieldWritten(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, holder string, field []string) bool {
+	am := callerAssignmentMap(impl, edge, holder)
+	if am == nil {
+		am = edge.AssignmentMap
+	}
+	for _, assigns := range am {
+		for i := range assigns {
+			a := &assigns[i]
+			if a.Lhs.GetKind() != metadata.KindSelector {
+				continue
+			}
+			root, path := selectorPath(&a.Lhs)
+			if root == nil || len(path) == 0 || !hasPathPrefix(field, path) {
+				continue
+			}
+			if r := root.GetName(); r == holder || impl.identAlias(edge, r) == holder {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// frameCalls visits the calls made in frame, in the invocation of frame that
+// node sits in: it climbs to the node that entered the frame (a root for an
+// entry function) and walks the frame's own calls below it, descending into a
+// call only when visit returns true.
+func frameCalls(node TrackerNodeInterface, frame string, visit func(TrackerNodeInterface, *metadata.CallGraphEdge) bool) {
+	enc := node
+	for steps := 0; ; steps++ {
+		p := enc.GetParent()
+		if p == nil {
+			break
+		}
+		if steps >= enclosingFrameLimit {
+			return
+		}
+		enc = p
+		if pe := p.GetEdge(); pe == nil || pe.Callee.BaseID() == frame {
+			break
+		}
+	}
+	queue := enc.GetChildren()
+	for i := 0; i < len(queue); i++ {
+		n := queue[i]
+		ce := n.GetEdge()
+		if n.GetArgument() != nil || ce == nil || ce.Caller.BaseID() != frame {
+			continue
+		}
+		if visit(n, ce) {
+			queue = append(queue, n.GetChildren()...)
+		}
+	}
 }
 
 // holdBy records the variable the caller holds the linked value in, when

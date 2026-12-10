@@ -1373,6 +1373,12 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 				e.fieldScope = outer
 			}
 		}
+	} else if producer, nodes, scope := e.localFieldLink(mountInfo.RouterArg, node); scope != nil {
+		// A field of the mounting function's own local (issue #716).
+		outer := e.fieldScope
+		e.fieldScope = scope
+		e.mountRouterNodes(nodes, producer, mountPath, mountTags, childDynParams, subtreeMW, routes, visited)
+		e.fieldScope = outer
 	}
 
 	// Continue traversing children
@@ -1661,9 +1667,23 @@ func (e *Extractor) handleRouterAssignment(mountInfo MountInfo, mountPath string
 // router can live outside the mount node's own subtree: assigned to a variable
 // (`api := r.Group(...)`) and passed in as a parameter (issue #275).
 func (e *Extractor) mountRouterSubtree(target TrackerNodeInterface, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+	e.mountRouterNodes(target.GetChildren(), nil, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+}
+
+// mountRouterNodes walks nodes as the statements of a sub-router mounted at
+// mountPath (see mountRouterSubtree).
+//
+// A node whose parent is producer starts in producer's frame, the one a plain
+// walk would have entered it in. Without it a value a producer forwards one
+// helper down (`Build("/a")` calling `setup(rs, p)`) named no invocation, so
+// two locals from one constructor mounted at one prefix reached setup's
+// registration under one key and the second route was dropped as already
+// seen. Any other node is a statement of the mount's own frame, and starts a
+// frame of its own as before.
+func (e *Extractor) mountRouterNodes(nodes []TrackerNodeInterface, producer TrackerNodeInterface, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
 	// Router-scope middleware among the sub-router's children (e.g. a `Use`
 	// registered on it) guards its routes, correlated per caller.
-	children := e.fieldScopedChildren(target.GetChildren())
+	children := e.fieldScopedChildren(nodes)
 	routerByCaller := e.collectRouterSecurityByCaller(children)
 	for _, child := range children {
 		newTags := mountTags
@@ -1671,7 +1691,11 @@ func (e *Extractor) mountRouterSubtree(target TrackerNodeInterface, mountPath st
 			newTags = []string{mountPath}
 		}
 		childMW := mergeMW(mountMW, e.routerSecurityFor(routerByCaller, child))
-		e.traverseForRoutesWithVisited(child, fwdFrame{}, mountPath, newTags, mountDynParams, childMW, routes, visited)
+		var from fwdFrame
+		if producer != nil && child.GetParent() == producer {
+			from.at = producer
+		}
+		e.traverseForRoutesWithVisited(child, from, mountPath, newTags, mountDynParams, childMW, routes, visited)
 	}
 }
 
@@ -4996,7 +5020,8 @@ func madeFromSameFrame(into, edge *metadata.CallGraphEdge) bool {
 // What a parameter binding names is the selector chain's ROOT, so that is what
 // is followed. A router computed from the parameter (`e.Build()`) has no root:
 // it is a new value no caller produced. Neither is a mount of the function's
-// own local linked: its root is no parameter, so it resolves to itself.
+// own local linked: its root is no parameter, so it resolves to itself; a
+// field of one is linked to the local's producer instead (localFieldLink).
 //
 // The walk stops, linking nothing, at a call that is itself a mount of the very
 // argument it binds — a project router's forwarding Mount method (#611):

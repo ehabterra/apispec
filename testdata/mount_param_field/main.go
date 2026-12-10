@@ -21,11 +21,9 @@
 //	/q1/z1      MountFieldAt with variables from ONE parallel assignment
 //	/q2/z2      (`q1, q2 := …`): each name links its own producer only
 //	/hop/h      MountHop forwards its parameter into MountFieldAt: two hops
-//	/l          negative: the helper mounts a field of its OWN local, which no
-//	            caller passed in, so it must never pick up a caller's argument.
-//	            It belongs at /loc/l; a field of a local is not linked to the
-//	            local's producer (a separate gap, also without any helper), so
-//	            the route stays at the root for now
+//	/loc/l      the helper mounts a field of its OWN local, which no caller
+//	            passed in: it links the local's producer (issue #716) and never
+//	            a caller's argument (/fv/l, /a1/l, ...)
 //	/orphan     negative: a wrapper router registered on but never mounted
 //	/public/pub one parameter carrying TWO routers, each mounted at its own
 //	/admin/adm  prefix: a field mount takes only the routes registered on that
@@ -52,6 +50,30 @@
 //	/ver2/v2p   BuildVersions()`, `_, late := BuildLate()`): each name takes
 //	/late/latep its own result, so each mount narrows to the routers of the
 //	            local returned in that slot, never another's (/ver2/v1p)
+//
+// Fields of main's own locals (issue #716), linked to the local's producer
+// call in main:
+//
+//	/mainloc/ml  the issue's shape: `ml := MainLocal(); Mount(.., ml.ChiRouter)`
+//	/ta/tw       one constructor, two locals: each mount links its own call,
+//	/tb/tw       and takes the registrations main makes on that local only
+//	/ta/twa      (/ta/twb, /tb/twa must not appear); /twadm is on the Admin
+//	/tb/twb      field nothing mounts and stays at the root
+//	/lpublic/wb  wrappers on the whole value: /wb on both fields, /wadm on
+//	/ladmin/wb   Admin only (/lpublic/wadm must not appear)
+//	/ladmin/wadm
+//	/lv2/v2p     the local takes the second result (/lv2/v1p must not appear)
+//	/alias/ml    the mounted local is a plain copy of the producer's local
+//	/helper/ml   a helper main hands the field to registers on it
+//	/helper/hreg
+//	/first       negative: the local is assigned twice, so it has no single
+//	/second      producer and nothing is linked (/reassigned/... absent)
+//	/same/sa     one constructor, two locals mounted at ONE prefix on two
+//	/same/sb     routers, registering one helper down: each invocation keeps
+//	             its own route
+//	/repold      negative: main replaces the mounted field, so the mount
+//	/repnew      serves the replacement and Build's route is not linked
+//	             (/replaced/repold absent)
 package main
 
 import (
@@ -252,6 +274,58 @@ func BuildLate() (error, *Routers) {
 
 func MountPublicAt(r chi.Router, p string, rs *Routers) { r.Mount(p, rs.Public) }
 
+// MainLocal builds the value main holds in a local and mounts a field of.
+func MainLocal() *Router {
+	m := &Router{ChiRouter: chi.NewRouter()}
+	m.ChiRouter.Get("/ml", getItem)
+	return m
+}
+
+// BuildTwin is called twice: each local mounts its own Public field.
+func BuildTwin() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	rs.Public.Get("/tw", getItem)
+	rs.Admin.Get("/twadm", getItem)
+	return rs
+}
+
+func BuildFirst() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	rs.Public.Get("/first", getItem)
+	return rs
+}
+
+func BuildSecond() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	rs.Public.Get("/second", getItem)
+	return rs
+}
+
+// BuildVia registers its path one helper down, so the route node is the same
+// in every invocation and only the BuildVia call tells them apart.
+func BuildVia(p string) *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	setupVia(rs, p)
+	return rs
+}
+
+func setupVia(rs *Routers, p string) { rs.Public.Get(p, getItem) }
+
+func BuildRepOld() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	rs.Public.Get("/repold", getItem)
+	return rs
+}
+
+func NewRepRouter() *chi.Mux {
+	m := chi.NewRouter()
+	m.Get("/repnew", getItem)
+	return m
+}
+
+// RegisterOn registers on a router it is handed.
+func RegisterOn(r chi.Router) { r.Get("/hreg", getItem) }
+
 type Item struct {
 	ID string `json:"id"`
 }
@@ -314,6 +388,46 @@ func main() {
 	MountPublicAt(r.ChiRouter, "/ver2", v2)
 	_, late := BuildLate()
 	MountPublicAt(r.ChiRouter, "/late", late)
+
+	// Fields of locals of main itself (issue #716).
+	ml := MainLocal()
+	r.ChiRouter.Mount("/mainloc", ml.ChiRouter)
+
+	ta, tb := BuildTwin(), BuildTwin()
+	ta.Public.Get("/twa", getItem)
+	tb.Public.Get("/twb", getItem)
+	r.ChiRouter.Mount("/ta", ta.Public)
+	r.ChiRouter.Mount("/tb", tb.Public)
+
+	wl := BuildRoutersWrap()
+	r.ChiRouter.Mount("/lpublic", wl.Public)
+	r.ChiRouter.Mount("/ladmin", wl.Admin)
+
+	_, tv2 := BuildVersions()
+	r.ChiRouter.Mount("/lv2", tv2.Public)
+
+	alias := MainLocal()
+	same := alias
+	r.ChiRouter.Mount("/alias", same.ChiRouter)
+
+	ra := BuildFirst()
+	ra = BuildSecond()
+	r.ChiRouter.Mount("/reassigned", ra.Public)
+
+	hl := MainLocal()
+	RegisterOn(hl.ChiRouter)
+	r.ChiRouter.Mount("/helper", hl.ChiRouter)
+
+	sa, sb := BuildVia("/sa"), BuildVia("/sb")
+	left, right := chi.NewRouter(), chi.NewRouter()
+	left.Mount("/same", sa.Public)
+	right.Mount("/same", sb.Public)
+	go func() { _ = http.ListenAndServe(":8081", left) }()
+	go func() { _ = http.ListenAndServe(":8082", right) }()
+
+	rp := BuildRepOld()
+	rp.Public = NewRepRouter()
+	r.ChiRouter.Mount("/replaced", rp.Public)
 
 	_ = http.ListenAndServe(":8080", r.ChiRouter)
 }

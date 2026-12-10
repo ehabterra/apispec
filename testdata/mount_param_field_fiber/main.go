@@ -7,6 +7,7 @@
 //	/fv/b      MountField, variable argument
 //	/s1/c      MountFieldAt, path and field from parameters, first caller
 //	/s2/d      second caller, a different service — neither borrows the other's
+//	/le/e      main mounts a field of its own local (issue #716)
 package main
 
 import "github.com/gofiber/fiber/v2"
@@ -26,6 +27,7 @@ func ServiceA() *Service { s := &Service{App: fiber.New()}; s.App.Get("/a", getI
 func ServiceB() *Service { s := &Service{App: fiber.New()}; s.App.Get("/b", getItem); return s }
 func ServiceC() *Service { s := &Service{App: fiber.New()}; s.App.Get("/c", getItem); return s }
 func ServiceD() *Service { s := &Service{App: fiber.New()}; s.App.Get("/d", getItem); return s }
+func ServiceE() *Service { s := &Service{App: fiber.New()}; s.App.Get("/e", getItem); return s }
 
 func MountField(app *fiber.App, s *Service) { app.Mount("/fv", s.App) }
 
@@ -40,6 +42,9 @@ func main() {
 
 	MountFieldAt(app, "/s1", ServiceC())
 	MountFieldAt(app, "/s2", ServiceD())
+
+	le := ServiceE()
+	app.Mount("/le", le.App)
 
 	_ = app.Listen(":8080")
 }
