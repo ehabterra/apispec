@@ -95,16 +95,41 @@ func TestTestdata_MountParamField(t *testing.T) {
 		"/ver1/v1p":   true,
 		"/ver2/v2p":   true,
 		"/late/latep": true,
-		// Negative: the helper mounts a field of its OWN local, which no caller
-		// passed in, so no caller's argument may be linked to it — /l must not
-		// show up under /fv, /a1, ... It belongs at /loc/l, but a field of a
-		// local is not linked to the local's producer at all (the same gap
-		// shows with the local in main, no helper involved), so it is pinned at
-		// its current root path: this flips when that gap is fixed.
-		"/l": true,
+		// The helper mounts a field of its OWN local, which no caller passed
+		// in: the local's producer is linked (issue #716), and no caller's
+		// argument is — /l must not show up under /fv, /a1, ..., nor at the
+		// root.
+		"/loc/l": true,
+		// Fields of main's own locals (issue #716): the issue's shape, ...
+		"/mainloc/ml": true,
+		// ... one constructor called for two locals, each mount taking its
+		// own call and only the registrations main makes on that local
+		// (/ta/twb, /tb/twa must not appear). /twadm is registered on the
+		// Admin field, which nothing mounts.
+		"/ta/tw":  true,
+		"/tb/tw":  true,
+		"/ta/twa": true,
+		"/tb/twb": true,
+		"/twadm":  true,
+		// ... wrappers on the whole value, the single-field one on Admin only
+		// (/lpublic/wadm must not appear), ...
+		"/lpublic/wb":  true,
+		"/ladmin/wb":   true,
+		"/ladmin/wadm": true,
+		// ... the second result of a multi-value call (/lv2/v1p must not
+		// appear), a plain copy of the local, and a helper main hands the
+		// field to.
+		"/lv2/v2p":     true,
+		"/alias/ml":    true,
+		"/helper/ml":   true,
+		"/helper/hreg": true,
+		// Negative: a local assigned twice has no single producer, so its
+		// mount links nothing and both candidates keep their own paths.
+		"/first":  true,
+		"/second": true,
 	}
 	// The single-field wrapper registers a POST; every other route is a GET.
-	posts := map[string]bool{"/admin/wadm": true}
+	posts := map[string]bool{"/admin/wadm": true, "/ladmin/wadm": true}
 	for path := range want {
 		item, ok := out.Paths[path]
 		if !ok {
@@ -165,6 +190,7 @@ func TestTestdata_MountParamFieldFiber(t *testing.T) {
 		"/fv/b": true, // variable argument
 		"/s1/c": true, // path and field from params, first caller
 		"/s2/d": true, // second caller, a different service
+		"/le/e": true, // a field of main's own local (issue #716)
 	}
 	for path := range want {
 		if item, ok := out.Paths[path]; !ok || item.Get == nil {
