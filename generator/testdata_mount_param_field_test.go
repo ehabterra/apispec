@@ -127,6 +127,14 @@ func TestTestdata_MountParamField(t *testing.T) {
 		// mount links nothing and both candidates keep their own paths.
 		"/first":  true,
 		"/second": true,
+		// One constructor, two locals mounted at one prefix: the second
+		// invocation's route is walked too.
+		"/same/sa": true,
+		"/same/sb": true,
+		// Negative: main replaces the mounted field, so Build's route is not
+		// linked to the mount (/replaced/repold must not appear).
+		"/repold": true,
+		"/repnew": true,
 	}
 	// The single-field wrapper registers a POST; every other route is a GET.
 	posts := map[string]bool{"/admin/wadm": true, "/ladmin/wadm": true}

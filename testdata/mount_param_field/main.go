@@ -68,6 +68,12 @@
 //	/helper/hreg
 //	/first       negative: the local is assigned twice, so it has no single
 //	/second      producer and nothing is linked (/reassigned/... absent)
+//	/same/sa     one constructor, two locals mounted at ONE prefix on two
+//	/same/sb     routers, registering one helper down: each invocation keeps
+//	             its own route
+//	/repold      negative: main replaces the mounted field, so the mount
+//	/repnew      serves the replacement and Build's route is not linked
+//	             (/replaced/repold absent)
 package main
 
 import (
@@ -295,6 +301,28 @@ func BuildSecond() *Routers {
 	return rs
 }
 
+// BuildVia registers its path one helper down, so the route node is the same
+// in every invocation and only the BuildVia call tells them apart.
+func BuildVia(p string) *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	setupVia(rs, p)
+	return rs
+}
+
+func setupVia(rs *Routers, p string) { rs.Public.Get(p, getItem) }
+
+func BuildRepOld() *Routers {
+	rs := &Routers{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	rs.Public.Get("/repold", getItem)
+	return rs
+}
+
+func NewRepRouter() *chi.Mux {
+	m := chi.NewRouter()
+	m.Get("/repnew", getItem)
+	return m
+}
+
 // RegisterOn registers on a router it is handed.
 func RegisterOn(r chi.Router) { r.Get("/hreg", getItem) }
 
@@ -389,6 +417,17 @@ func main() {
 	hl := MainLocal()
 	RegisterOn(hl.ChiRouter)
 	r.ChiRouter.Mount("/helper", hl.ChiRouter)
+
+	sa, sb := BuildVia("/sa"), BuildVia("/sb")
+	left, right := chi.NewRouter(), chi.NewRouter()
+	left.Mount("/same", sa.Public)
+	right.Mount("/same", sb.Public)
+	go func() { _ = http.ListenAndServe(":8081", left) }()
+	go func() { _ = http.ListenAndServe(":8082", right) }()
+
+	rp := BuildRepOld()
+	rp.Public = NewRepRouter()
+	r.ChiRouter.Mount("/replaced", rp.Public)
 
 	_ = http.ListenAndServe(":8080", r.ChiRouter)
 }

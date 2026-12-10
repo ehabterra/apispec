@@ -137,26 +137,27 @@ func (e *Extractor) producerFieldScopeAt(target TrackerNodeInterface, field []st
 // they are walked with it. All of it is narrowed to the mounted field as for a
 // parameter's field (see fieldScope). The local is read through plain copies;
 // one assigned more than once, or from anything but a call, has no single
-// producer and links nothing (golden rule 7).
+// producer and links nothing (golden rule 7); neither does one whose mounted
+// field the frame replaces (holderFieldWritten).
 //
-// It returns the nodes to walk as the mounted router's statements and the
-// scope to walk them with; a nil scope links nothing.
-func (e *Extractor) localFieldLink(routerArg *metadata.CallArgument, node TrackerNodeInterface) ([]TrackerNodeInterface, *fieldScope) {
+// It returns the producer call node, the nodes to walk as the mounted router's
+// statements and the scope to walk them with; a nil scope links nothing.
+func (e *Extractor) localFieldLink(routerArg *metadata.CallArgument, node TrackerNodeInterface) (TrackerNodeInterface, []TrackerNodeInterface, *fieldScope) {
 	root, field := selectorPath(routerArg)
 	if root == nil || len(field) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	lt, ok := e.tree.(*LazyTree)
 	impl, isImpl := e.contextProvider.(*ContextProviderImpl)
 	edge := node.GetEdge()
 	if !ok || !isImpl || edge == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	frame := edge.Caller.BaseID()
 	name := impl.fieldAlias(edge, root.GetName())
 	prod, slot, alias, local := lt.localProducer(name, &edge.Caller)
-	if !local || prod == nil || alias != "" {
-		return nil, nil
+	if !local || prod == nil || alias != "" || holderFieldWritten(impl, edge, name, field) {
+		return nil, nil, nil
 	}
 	var target TrackerNodeInterface
 	var own []TrackerNodeInterface
@@ -178,14 +179,44 @@ func (e *Extractor) localFieldLink(routerArg *metadata.CallArgument, node Tracke
 		return false
 	})
 	if target == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	scope := e.producerFieldScopeAt(target, field, slot)
 	if scope == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	scope.caller, scope.holder = frame, name
-	return append(slices.Clip(target.GetChildren()), own...), scope
+	return target, append(slices.Clip(target.GetChildren()), own...), scope
+}
+
+// holderFieldWritten reports whether edge's frame writes the field chain field
+// of holder, or a field above it that holds it, directly or through a copy of
+// holder. `x := Build(); x.Public = NewR()` mounts the replacement router, not
+// the one Build registered on, so linking Build would document Build's routes
+// at a prefix nothing serves them under. Where the write sits relative to the
+// mount is not weighed: a field the frame replaces anywhere has no single
+// producer, and the mount links nothing (golden rule 7).
+func holderFieldWritten(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, holder string, field []string) bool {
+	am := callerAssignmentMap(impl, edge, holder)
+	if am == nil {
+		am = edge.AssignmentMap
+	}
+	for _, assigns := range am {
+		for i := range assigns {
+			a := &assigns[i]
+			if a.Lhs.GetKind() != metadata.KindSelector {
+				continue
+			}
+			root, path := selectorPath(&a.Lhs)
+			if root == nil || len(path) == 0 || !hasPathPrefix(field, path) {
+				continue
+			}
+			if r := root.GetName(); r == holder || impl.identAlias(edge, r) == holder {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // frameCalls visits the calls made in frame, in the invocation of frame that

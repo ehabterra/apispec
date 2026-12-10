@@ -76,6 +76,19 @@ func main() {
 	bare := NewR()
 	r.Mount("/bare", bare)
 
+	rf := Build()
+	rf.Public = NewR()
+	r.Mount("/replaced", rf.Public)
+
+	rc := Build()
+	rcopy := rc
+	rcopy.Public = NewR()
+	r.Mount("/replacedcopy", rc.Public)
+
+	ra := Build()
+	ra.Admin = NewR()
+	r.Mount("/sibling", ra.Public)
+
 	mountParam(r, Build())
 }
 `
@@ -85,7 +98,9 @@ func main() {
 // the local in that frame, together with the frame's own calls on the local,
 // narrowed to the field. A local with no single producer, a parameter (linked
 // through the caller's argument instead) and a bare local (expanded by its
-// argument node) link nothing here.
+// argument node) link nothing here, and neither does a local whose mounted
+// field the frame replaces, directly or through a copy: the mount takes the
+// replacement, not the router the producer registered on.
 func TestLocalFieldLink(t *testing.T) {
 	meta := typedMeta(t, localFieldSrc)
 	e := &Extractor{
@@ -136,6 +151,11 @@ func TestLocalFieldLink(t *testing.T) {
 		`"/re"`:     {},
 		`"/bare"`:   {},
 		`"/param"`:  {},
+		// The field written: the producer's router is no longer the one
+		// mounted. A write to another field leaves the link alone.
+		`"/replaced"`:     {},
+		`"/replacedcopy"`: {},
+		`"/sibling"`:      {linked: true, holder: "ra", root: "rs", path: []string{"Public"}},
 	}
 	producers := map[string]string{}
 	for p, w := range cases {
@@ -143,7 +163,7 @@ func TestLocalFieldLink(t *testing.T) {
 		if n == nil {
 			t.Fatalf("no Mount node for %s", p)
 		}
-		nodes, scope := e.localFieldLink(n.GetEdge().Args[1], n)
+		producer, nodes, scope := e.localFieldLink(n.GetEdge().Args[1], n)
 		if (scope != nil) != w.linked {
 			t.Errorf("%s: linked = %v, want %v", p, scope != nil, w.linked)
 			continue
@@ -165,7 +185,10 @@ func TestLocalFieldLink(t *testing.T) {
 				own = append(own, getString(meta, ed.Callee.Name))
 			}
 		}
-		producers[p] = scopeProducer(t, nodes, meta).Callee.ID()
+		if got := scopeProducer(t, nodes, meta); got != producer.GetEdge() {
+			t.Errorf("%s: the walk's producer frame %v is not the call the nodes hang below", p, producer.GetEdge())
+		}
+		producers[p] = producer.GetEdge().Callee.ID()
 		slices.Sort(own)
 		if !slices.Equal(own, w.own) {
 			t.Errorf("%s: the frame's own calls walked = %v, want %v", p, own, w.own)
