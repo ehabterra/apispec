@@ -13,6 +13,10 @@
 //	I  a method reaching its fields through a copy of its receiver
 //	J  as G, flat: the Use still reaches both siblings, as before
 //	K  one struct-held router read into two locals: the same router
+//	N  as I, flat: two fields of one value, nothing mounts them
+//	O  as N, one field set to the other elsewhere: may be one router
+//	P  as N, both fields made from one router: one router
+//	Q  Use on a copy of the holder that is written twice: not pinned
 package main
 
 import (
@@ -253,6 +257,244 @@ func shapeL() {
 	_ = http.ListenAndServe(":8092", root)
 }
 
+// Flat holds two routers its method registers on, each served on its own.
+type Flat struct {
+	Open    *chi.Mux
+	Guarded *chi.Mux
+}
+
+// Shape N: two fields of one value hold two routers, so the Use on one
+// guards its routes only, with nothing mounting either.
+func (f *Flat) setup() {
+	f.Guarded.Use(auth)
+	f.Open.Get("/n/pub", h)
+	f.Guarded.Get("/n/adm", h)
+}
+
+func shapeN() {
+	f := &Flat{Open: chi.NewRouter(), Guarded: chi.NewRouter()}
+	f.setup()
+	go func() { _ = http.ListenAndServe(":8093", f.Open) }()
+	_ = http.ListenAndServe(":8094", f.Guarded)
+}
+
+// Twin's fields are made apart, but link sets one to the other.
+type Twin struct {
+	Front *chi.Mux
+	Back  *chi.Mux
+}
+
+func link(t *Twin) { t.Front = t.Back }
+
+// Shape O: a field written anywhere from another router may hold the Use's
+// router, so the Use still reaches both.
+func (t *Twin) setup() {
+	t.Back.Use(auth)
+	t.Front.Get("/o/pub", h)
+	t.Back.Get("/o/adm", h)
+}
+
+func shapeO() {
+	t := &Twin{Front: chi.NewRouter(), Back: chi.NewRouter()}
+	link(t)
+	t.setup()
+	_ = http.ListenAndServe(":8095", t.Back)
+}
+
+// Shared's fields are both made from one router.
+type Shared struct {
+	Left  *chi.Mux
+	Right *chi.Mux
+}
+
+// Shape P: both fields hold the same router, so the Use guards both routes.
+func (s *Shared) setup() {
+	s.Right.Use(auth)
+	s.Left.Get("/p/pub", h)
+	s.Right.Get("/p/adm", h)
+}
+
+func shapeP() {
+	r := chi.NewRouter()
+	s := &Shared{Left: r, Right: r}
+	s.setup()
+	_ = http.ListenAndServe(":8096", r)
+}
+
+// Shape Q: the Use is on a copy of p that may hold other instead, so it may be
+// either value's admin router; nothing confines it to p's.
+func registerQ(p, other *Pair, flip bool) {
+	q := p
+	if flip {
+		q = other
+	}
+	q.Admin.Use(auth)
+	p.Public.Get("/q/pub", h)
+	p.Admin.Get("/q/adm", h)
+}
+
+func shapeQ(flip bool) {
+	p := &Pair{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	o := &Pair{Public: chi.NewRouter(), Admin: chi.NewRouter()}
+	registerQ(p, o, flip)
+	go func() { _ = http.ListenAndServe(":8097", p.Public) }()
+	_ = http.ListenAndServe(":8098", p.Admin)
+}
+
+// Halves holds two routers; Server takes them in by embedding it.
+type Halves struct {
+	Up   *chi.Mux
+	Down *chi.Mux
+}
+
+// Server promotes Up and Down from the embedded Halves.
+type Server struct{ Halves }
+
+// Shape S: the literal that makes the server keys the embedded Halves, not
+// Up and Down, and the Halves handed in holds one router in both. A promoted
+// field is not read off the literal, so the Use guards both routes.
+func (s *Server) setup() {
+	s.Down.Use(auth)
+	s.Up.Get("/s/pub", h)
+	s.Down.Get("/s/adm", h)
+}
+
+func newServer(hs Halves) *Server {
+	s := &Server{Halves: hs}
+	s.setup()
+	return s
+}
+
+func shapeS() {
+	r := chi.NewRouter()
+	_ = newServer(Halves{Up: r, Down: r})
+	_ = http.ListenAndServe(":8099", r)
+}
+
+// Wrapped forwards every router method to the router it embeds.
+type Wrapped struct{ chi.Router }
+
+// Boxes holds two wrappers.
+type Boxes struct {
+	Lo *Wrapped
+	Hi *Wrapped
+}
+
+// Shape T: two wrappers are two values, but both forward to one router, so the
+// Use guards both routes.
+func (b *Boxes) setup() {
+	b.Hi.Use(auth)
+	b.Lo.Get("/t/pub", h)
+	b.Hi.Get("/t/adm", h)
+}
+
+func shapeT() {
+	r := chi.NewRouter()
+	b := &Boxes{Lo: &Wrapped{Router: r}, Hi: &Wrapped{Router: r}}
+	b.setup()
+	_ = http.ListenAndServe(":8100", r)
+}
+
+// Duo holds two routers made by pickU.
+type Duo struct {
+	West *chi.Mux
+	East *chi.Mux
+}
+
+var (
+	sharedU  = chi.NewRouter()
+	useFresh = len(http.MethodGet) > 3
+)
+
+// pickU makes a router on one path and hands back sharedU on the other,
+// through a bare return of its named result.
+func pickU() (r *chi.Mux) {
+	r = sharedU
+	if useFresh {
+		return chi.NewRouter()
+	}
+	return
+}
+
+// Shape U: both fields may hold sharedU, so the Use guards both routes.
+func (d *Duo) setup() {
+	d.East.Use(auth)
+	d.West.Get("/u/pub", h)
+	d.East.Get("/u/adm", h)
+}
+
+func shapeU() {
+	d := &Duo{West: pickU(), East: pickU()}
+	d.setup()
+	_ = http.ListenAndServe(":8101", sharedU)
+}
+
+// Slots holds two routers, replaced wholesale after they are made.
+type Slots struct {
+	North *chi.Mux
+	South *chi.Mux
+}
+
+// Shape V: the value is overwritten with one holding a single router in both
+// fields, so the Use guards both routes.
+func (s *Slots) setup() {
+	s.South.Use(auth)
+	s.North.Get("/v/pub", h)
+	s.South.Get("/v/adm", h)
+}
+
+func shapeV() {
+	r := chi.NewRouter()
+	s := &Slots{North: chi.NewRouter(), South: chi.NewRouter()}
+	*s = Slots{r, r}
+	s.setup()
+	_ = http.ListenAndServe(":8102", r)
+}
+
+// Cells holds two routers, replaced wholesale by a helper's result.
+type Cells struct {
+	Inner *chi.Mux
+	Outer *chi.Mux
+}
+
+func sameCells(r *chi.Mux) Cells { return Cells{Inner: r, Outer: r} }
+
+// Shape W: as V, with the replacement made by a call.
+func (c *Cells) setup() {
+	c.Outer.Use(auth)
+	c.Inner.Get("/w/pub", h)
+	c.Outer.Get("/w/adm", h)
+}
+
+func shapeW() {
+	r := chi.NewRouter()
+	c := &Cells{Inner: chi.NewRouter(), Outer: chi.NewRouter()}
+	*c = sameCells(r)
+	c.setup()
+	_ = http.ListenAndServe(":8103", r)
+}
+
+// Crates holds two wrappers, each around a router of its own.
+type Crates struct {
+	Fore *Wrapped
+	Aft  *Wrapped
+}
+
+// Shape X: as T, with each wrapper around a router it makes, so the Use guards
+// its own field's routes only.
+func (c *Crates) setup() {
+	c.Aft.Use(auth)
+	c.Fore.Get("/x/pub", h)
+	c.Aft.Get("/x/adm", h)
+}
+
+func shapeX() {
+	c := &Crates{Fore: &Wrapped{Router: chi.NewRouter()}, Aft: &Wrapped{Router: chi.NewRouter()}}
+	c.setup()
+	go func() { _ = http.ListenAndServe(":8104", c.Fore) }()
+	_ = http.ListenAndServe(":8105", c.Aft)
+}
+
 func main() {
 	go shapeA()
 	go shapeB()
@@ -265,5 +507,15 @@ func main() {
 	go shapeJ(len(http.MethodGet) > 3)
 	go shapeK()
 	go shapeL()
+	go shapeN()
+	go shapeO()
+	go shapeP()
+	go shapeQ(len(http.MethodGet) > 3)
+	go shapeS()
+	go shapeT()
+	go shapeU()
+	go shapeV()
+	go shapeW()
+	go shapeX()
 	select {}
 }

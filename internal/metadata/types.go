@@ -1151,6 +1151,10 @@ type Method struct {
 	// fields enumerated. See #192.
 	ReturnVars []CallArgument   `yaml:"return_vars,omitempty"`
 	Returns    [][]CallArgument `yaml:"returns,omitempty"`
+	// NakedReturn records that the body hands back its named results with a
+	// bare `return`, which carries no expression and so is not in Returns:
+	// Returns then holds only some of what the function can return.
+	NakedReturn bool `yaml:"naked_return,omitempty"`
 
 	// map of variable name to all assignments (for alias/reassignment tracking)
 	AssignmentMap map[string][]Assignment `yaml:"assignments,omitempty"`
@@ -1213,6 +1217,10 @@ type Function struct {
 	// fields enumerated. See #192.
 	ReturnVars []CallArgument   `yaml:"return_vars,omitempty"`
 	Returns    [][]CallArgument `yaml:"returns,omitempty"`
+	// NakedReturn records that the body hands back its named results with a
+	// bare `return`, which carries no expression and so is not in Returns:
+	// Returns then holds only some of what the function can return.
+	NakedReturn bool `yaml:"naked_return,omitempty"`
 
 	// map of variable name to all assignments (for alias/reassignment tracking)
 	AssignmentMap map[string][]Assignment `yaml:"assignments,omitempty"`

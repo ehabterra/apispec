@@ -353,6 +353,9 @@ type Extractor struct {
 	// mwReadsCred memoizes readsCredential per function BaseID.
 	mwReadsCred map[string]bool
 
+	// freshFields memoizes fieldWritesFresh per field name.
+	freshFields map[string]bool
+
 	// pathParamMismatches collects handlers that read a map-key path variable
 	// (e.g. mux.Vars(r)["userId"]) whose key is not declared as a `{placeholder}`
 	// in the route path — a likely typo, since the read will always be empty.
@@ -882,10 +885,10 @@ func (e *Extractor) collectChainSecurity(node TrackerNodeInterface) []Middleware
 }
 
 // routerUse is one router-scope middleware call (`admin.Use(auth)`) with the
-// variable it is called on, "" where that cannot be named.
+// router it is called on, the zero routerRecv where that cannot be named.
 type routerUse struct {
 	refs []MiddlewareRef
-	recv string
+	recv routerRecv
 }
 
 // collectRouterSecurityByCaller gathers router-scope middleware (e.g. `Use`)
@@ -906,7 +909,7 @@ func (e *Extractor) collectRouterSecurityByCaller(children []TrackerNodeInterfac
 				byCaller = make(map[string][]routerUse)
 			}
 			k := e.callerKey(child)
-			byCaller[k] = append(byCaller[k], routerUse{refs: refs, recv: e.receiverVar(child)})
+			byCaller[k] = append(byCaller[k], routerUse{refs: refs, recv: e.receiverOf(child)})
 		}
 	}
 	return byCaller
@@ -922,14 +925,17 @@ func (e *Extractor) collectRouterSecurityByCaller(children []TrackerNodeInterfac
 // admin's auth was put on pub's routes (issue #718). Two different variables a
 // router call is made on are two routers — a copy of one is resolved to it
 // (identAlias) — so a route, mount or router middleware call on another
-// variable is left out.
+// variable is left out. So is one on another field of the same variable
+// (`p.Admin.Use(auth); p.Public.Get(...)`), where nothing can put one router
+// in both fields (fieldsApart, issue #740).
 //
-// Everything the receiver cannot decide keeps the caller's middleware, as
-// before: a Use or a child whose variable cannot be named (a chain from a
-// call, a field, a local written twice, any call written in a closure), a
-// call that is not a router call (`s.registerRoutes()` registers on whatever
-// it reaches), and a router call handed the Use's router as an argument
-// (`root.Mount("/admin", admin)`).
+// Everything the receivers cannot decide keeps the caller's middleware, as
+// before: a Use or a child whose router cannot be named (a chain from a call,
+// a field of a field, a local written twice, any call written in a closure), a
+// variable against a field, fields of two variables or two fields that may
+// hold one router, a call that is not a router call (`s.registerRoutes()`
+// registers on whatever it reaches), and a router call handed the Use's router
+// as an argument (`root.Mount("/admin", admin)`).
 //
 // A parameter's identity is its name, not what the call site binds to it:
 // `register(x, x)` still reads as two routers inside register.
@@ -938,48 +944,26 @@ func (e *Extractor) routerSecurityFor(byCaller map[string][]routerUse, child Tra
 	if len(uses) == 0 {
 		return nil
 	}
-	if len(uses) == 1 && uses[0].recv == "" {
+	if len(uses) == 1 && uses[0].recv.name == "" {
 		return uses[0].refs
 	}
 	var refs []MiddlewareRef
-	decided, recv := false, ""
+	decided, recv := false, routerRecv{}
 	for _, u := range uses {
-		if u.recv != "" {
+		if u.recv.name != "" {
 			if !decided {
 				decided = true
 				if e.isRouterCall(child) || e.isSecurityCall(child) {
-					recv = e.receiverVar(child)
+					recv = e.receiverOf(child)
 				}
 			}
-			if recv != "" && recv != u.recv && !e.passesVar(child, u.recv) {
+			if e.recvApart(child, recv, u.recv) && !e.passesRecv(child, u.recv) {
 				continue
 			}
 		}
 		refs = append(refs, u.refs...)
 	}
 	return refs
-}
-
-// receiverVar names the variable a node's call is made on, a chained call's
-// being the one its chain starts from (`admin.With(mw).Get(...)` is on admin),
-// with a plain copy resolved to the variable it copies. "" when the call is not
-// made on a variable, or on one that cannot be pinned (receiverIdent).
-func (e *Extractor) receiverVar(node TrackerNodeInterface) string {
-	if node == nil || node.GetEdge() == nil {
-		return ""
-	}
-	head := node.GetEdge()
-	for hops := 0; head.ChainParent != nil && hops < maxChainHops; hops++ {
-		head = head.ChainParent
-	}
-	if head.ChainParent != nil || head.CalleeVarName == "" {
-		return ""
-	}
-	impl, ok := e.contextProvider.(*ContextProviderImpl)
-	if !ok {
-		return ""
-	}
-	return impl.receiverIdent(head, head.CalleeVarName)
 }
 
 // passesVar reports whether node's call may be handed the variable name as an

@@ -588,22 +588,11 @@ func (s *fieldScope) bodyRegistersOn(e *Extractor, edge *metadata.CallGraphEdge,
 // recvName returns the receiver name of the method edge calls, "" for a
 // function or an unnamed receiver.
 func (s *fieldScope) recvName(e *Extractor, edge *metadata.CallGraphEdge) string {
-	meta := e.tree.GetMetadata()
-	if meta == nil || meta.StringPool == nil {
-		return ""
-	}
-	recvType := meta.StringPool.GetString(edge.Callee.RecvType)
-	if recvType == "" {
-		return ""
-	}
 	id := edge.Callee.BaseID()
 	if name, ok := s.recvNames[id]; ok {
 		return name
 	}
-	name := ""
-	if m := findMethodByName(meta, meta.StringPool.GetString(edge.Callee.Pkg), recvType, meta.StringPool.GetString(edge.Callee.Name)); m != nil {
-		name = m.RecvName
-	}
+	name := e.calleeRecvName(edge)
 	if s.recvNames == nil {
 		s.recvNames = map[string]string{}
 	}

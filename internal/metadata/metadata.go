@@ -401,6 +401,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					TypeParams:    typeParams,
 					ReturnVars:    returnVars,
 					Returns:       allReturns,
+					NakedReturn:   hasNakedReturn(fn),
 					Filename:      metadata.StringPool.Get(fileName),
 					Dispatch:      detectBodyDispatch(fn.Body, info, fset, metadata),
 					EndLine:       bodyEndLine(fn, fset),
@@ -1491,6 +1492,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			TypeParams:     typeParams,
 			ReturnVars:     returnVars,
 			Returns:        allReturns,
+			NakedReturn:    hasNakedReturn(fn),
 			AssignmentMap:  assignmentsInFunc,
 			MethodDispatch: detectMethodDispatch(fn.Body, info, fset),
 			EndLine:        bodyEndLine(fn, fset),
@@ -1869,6 +1871,28 @@ func extractReturns(body *ast.BlockStmt, info *types.Info, pkgName string, fset 
 		return true
 	})
 	return returnVars, allReturns
+}
+
+// hasNakedReturn reports whether fn returns its named results with a bare
+// `return` — the one return statement extractReturns cannot record. A closure's
+// returns are its own, as there.
+func hasNakedReturn(fn *ast.FuncDecl) bool {
+	if fn.Body == nil || fn.Type.Results == nil || fn.Type.Results.NumFields() == 0 {
+		return false
+	}
+	found := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			if len(n.Results) == 0 {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.File, pkgName string, fileToInfo map[*ast.File]*types.Info, fset *token.FileSet, funcMap map[string]*ast.FuncDecl, metadata *Metadata) {
