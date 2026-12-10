@@ -5007,15 +5007,42 @@ func madeFromSameFrame(into, edge *metadata.CallGraphEdge) bool {
 // cross-name entry (madeFromSameFrame) has no ancestor entering the node's
 // frame further up, so it still binds; a parent that IS a call to the frame
 // (recursion) is the entry by definition.
+//
+// So is a parent that reaches the frame by interface dispatch, recursion or
+// not: LazyTree hangs an implementer's body directly beneath the interface
+// call, so a method re-entering itself through an interface it implements
+// (`T.F` → helper → `I.F`, run as `T.F`) has the OUTER direct `T.F` above, and
+// that older invocation must not stand in for the nearer one (CodeRabbit
+// review on PR #749). The dispatch check runs only on the rejecting path.
 func enteredAbove(parent TrackerNodeInterface, edge *metadata.CallGraphEdge) bool {
 	if edge == nil {
 		return false
 	}
 	frame := edge.Caller.BaseID()
-	if frame == "" || parent.GetEdge().Callee.BaseID() == frame {
+	pe := parent.GetEdge()
+	if frame == "" || pe.Callee.BaseID() == frame {
 		return false
 	}
-	return enclosingFrame(parent, frame, false) != nil
+	return enclosingFrame(parent, frame, false) != nil && !dispatchesInto(pe, frame)
+}
+
+// dispatchesInto reports whether into is a call to an interface method that
+// frame implements — the call LazyTree expands into frame's body.
+func dispatchesInto(into *metadata.CallGraphEdge, frame string) bool {
+	meta := into.Callee.Meta
+	if meta == nil {
+		return false
+	}
+	recv := strings.TrimPrefix(getString(meta, into.Callee.RecvType), "*")
+	if recv == "" {
+		return false
+	}
+	for _, key := range implementerKeysOf(meta, getString(meta, into.Callee.Pkg), recv, getString(meta, into.Callee.Name)) {
+		if key == frame {
+			return true
+		}
+	}
+	return false
 }
 
 // mountedCallerArg returns the caller's argument a mount's router is part of,

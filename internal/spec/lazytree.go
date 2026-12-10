@@ -2634,7 +2634,13 @@ func (t *LazyTree) withArgProducers(producer string) []string {
 // implementerKeys returns "implPkg.ImplType.method" for every recorded
 // implementer when (pkg, recv) names an interface type; nil otherwise.
 func (t *LazyTree) implementerKeys(pkg, recv, method string) []string {
-	p, ok := t.meta.Packages[pkg]
+	return implementerKeysOf(t.meta, pkg, recv, method)
+}
+
+// implementerKeysOf is implementerKeys for callers holding only the metadata:
+// the extractor asks it whether an interface call dispatches into a frame.
+func implementerKeysOf(meta *metadata.Metadata, pkg, recv, method string) []string {
+	p, ok := meta.Packages[pkg]
 	if !ok {
 		return nil
 	}
@@ -2646,11 +2652,11 @@ func (t *LazyTree) implementerKeys(pkg, recv, method string) []string {
 	var out []string
 	for _, name := range fileNames {
 		typ, ok := p.Files[name].Types[recv]
-		if !ok || getString(t.meta, typ.Kind) != "interface" {
+		if !ok || getString(meta, typ.Kind) != "interface" {
 			continue
 		}
 		for _, implIdx := range typ.ImplementedBy {
-			impl := getString(t.meta, implIdx) // "import/path.Type"
+			impl := getString(meta, implIdx) // "import/path.Type"
 			if impl != "" {
 				out = append(out, impl+"."+method)
 			}
