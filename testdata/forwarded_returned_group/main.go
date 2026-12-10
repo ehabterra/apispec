@@ -11,12 +11,18 @@
 //	/ctl/api/list     control: forwarding without a returned group
 //	/x/api/list       control: the helper called from main
 //
-// Change detector:
+// Issue #702, a forwarding function with several callers:
 //
-//	/two              mountTwo is called with /ta and /tb: its parameter has
-//	                  no one producer outside an invocation, and the local
-//	                  assigned from api(p) is claimed once for both calls, so
-//	                  the route keeps the helper's call as its parent
+//	/ta/api/two       mountTwo(r.Group("/ta")) and mountTwo(r.Group("/tb")):
+//	/tb/api/two         the local assigned from api(p) is placed once per
+//	                    invocation of mountTwo, each under its own caller's group
+//	/va/api/vtwo      the same, called with variables
+//	/vb/api/vtwo
+//	/oa/api/odeep     outerTwo, called twice, forwards to mountODeep: the
+//	/ob/api/odeep       invocation that disagrees is one level further up
+//	/ca/api/chain     mountChain, called twice, chains the GET on api(p)
+//	/cb/api/chain       without a variable
+//	/same/api/once    mountSame called twice with one group: one route
 package main
 
 import "github.com/gin-gonic/gin"
@@ -48,6 +54,13 @@ func mountS2(p *gin.RouterGroup) { g := api(p); g.GET("/s2", h) }
 // One forwarding function called with two different groups.
 func mountTwo(p *gin.RouterGroup) { g := api(p); g.GET("/two", h) }
 
+// Issue #702: one forwarding function, several callers.
+func mountVar(p *gin.RouterGroup)   { g := api(p); g.GET("/vtwo", h) }
+func mountODeep(d *gin.RouterGroup) { g := api(d); g.GET("/odeep", h) }
+func outerTwo(o *gin.RouterGroup)   { mountODeep(o) }
+func mountSame(p *gin.RouterGroup)  { g := api(p); g.GET("/once", h) }
+func mountChain(p *gin.RouterGroup) { api(p).GET("/chain", h) }
+
 // The control the issue names: forwarding without a returned group.
 func mountCtl(ctl *gin.RouterGroup) { RegA(ctl.Group("/api")) }
 
@@ -71,6 +84,21 @@ func main() {
 
 	mountTwo(r.Group("/ta"))
 	mountTwo(r.Group("/tb"))
+
+	va := r.Group("/va")
+	mountVar(va)
+	vb := r.Group("/vb")
+	mountVar(vb)
+
+	outerTwo(r.Group("/oa"))
+	outerTwo(r.Group("/ob"))
+
+	mountChain(r.Group("/ca"))
+	mountChain(r.Group("/cb"))
+
+	same := r.Group("/same")
+	mountSame(same)
+	mountSame(same)
 
 	// Direct, from the caller's own scope.
 	x := api(r.Group("/x"))

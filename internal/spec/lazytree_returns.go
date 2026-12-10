@@ -141,6 +141,10 @@ type returnResolver struct {
 	params map[string]paramMemo
 	// forwardMemo memoises forwardParamOf the same way (see lazytree_forward.go).
 	forwardMemo map[string]*forwardParam
+	// placesMemo memoises places per call and result index; frameNames is
+	// readsFrame's memo for the invocations places climbs through.
+	placesMemo map[returnMemoKey]placesMemo
+	frameNames map[string]map[string]bool
 
 	memo     map[returnMemoKey]returnMemo
 	visiting map[returnMemoKey]bool
@@ -392,6 +396,114 @@ func (r *returnResolver) follow(pe *metadata.CallGraphEdge, idx int, in invocati
 	return place, ok, !ok && r.defers != before
 }
 
+// Per-invocation places (issue #702).
+//
+// A value read at the caller's own scope is placed only where every
+// invocation of that scope agrees: `func mountTwo(p) { g := api(p);
+// g.GET("/two", h) }` reads p, and with mountTwo called for /ta and for /tb,
+// the group api returns has no one place there. Every invocation has one,
+// though — api's Group copy beneath that invocation's argument — and the
+// resolver already answers in an invocation's chain. So a value without a
+// place at its own scope is resolved once per call site of the function it is
+// in, and placed beneath each answer: each caller's route under its own group.
+//
+// A call site whose own arguments read ITS caller's invocation (`func
+// outerTwo(o) { mountODeep(o) }`) is no more one place than the scope was, so
+// it is read once per call site of that caller in turn, in the longer chain.
+// One invocation with no place leaves the value with none: the others' groups
+// are no answer for it (golden rule #7), and the call node stays its holder.
+// The chains tried are bounded by the call sites of the scope times the hop
+// bound, so a function reached through many callers costs at most that.
+
+// placesMemo is a memoised answer of places.
+type placesMemo struct {
+	places []returnPlace
+	ok     bool
+}
+
+// places resolves where the value at index idx returned by pe lives, for pe at
+// its caller's own scope: one place when every invocation of that scope agrees
+// (returned with noInvocation), otherwise one per invocation, distinct places
+// listed once. ok is false when some invocation has no place, or the answer
+// waited on a pending binding.
+func (r *returnResolver) places(pe *metadata.CallGraphEdge, idx int, hops int) ([]returnPlace, bool) {
+	before := r.defers
+	if p, ok := r.returned(pe, idx, noInvocation, hops); ok {
+		return []returnPlace{p}, true
+	}
+	if r.defers != before {
+		return nil, false // the scope's answer may yet change
+	}
+	mk := returnMemoKey{edge: pe, idx: idx}
+	if m, ok := r.placesMemo[mk]; ok {
+		return m.places, m.ok
+	}
+	capped := r.capped
+	places, ok := r.invocationPlaces(pe, idx, hops)
+	if !ok && r.defers != before {
+		return nil, false // not memoised: a pending binding may decide it
+	}
+	if r.capped != capped {
+		return places, ok // the bound's answer, not the call's (see capped)
+	}
+	if r.placesMemo == nil {
+		r.placesMemo = map[returnMemoKey]placesMemo{}
+	}
+	r.placesMemo[mk] = placesMemo{places: places, ok: ok}
+	return places, ok
+}
+
+// invocationPlaces is places for a value with no place at its own scope: the
+// value's place in every invocation chain of pe's caller, climbing past a call
+// site that reads its own caller's invocation (see readsFrame).
+func (r *returnResolver) invocationPlaces(pe *metadata.CallGraphEdge, idx int, hops int) ([]returnPlace, bool) {
+	sites := r.t.meta.Callees[pe.Caller.BaseID()]
+	if len(sites) == 0 {
+		return nil, false
+	}
+	if r.frameNames == nil {
+		r.frameNames = map[string]map[string]bool{}
+	}
+	budget := len(sites) * maxReturnHops
+	var places []returnPlace
+	// chain is the invocation's call sites, nearest first.
+	var place func(chain []*metadata.CallGraphEdge) bool
+	place = func(chain []*metadata.CallGraphEdge) bool {
+		if budget--; budget < 0 {
+			return false
+		}
+		in := noInvocation
+		for i := len(chain) - 1; i >= 0; i-- {
+			in = r.enter(chain[i], strings.TrimPrefix(chain[i].Callee.ID(), "*"), in)
+		}
+		before := r.defers
+		if p, ok := r.returned(pe, idx, in, hops); ok {
+			places = appendPlace(places, p)
+			return true
+		}
+		top := chain[len(chain)-1]
+		if r.defers != before || len(chain) >= maxReturnHops || !r.t.readsFrame(top, r.frameNames) {
+			return false
+		}
+		up := r.t.meta.Callees[top.Caller.BaseID()]
+		if len(up) == 0 {
+			return false
+		}
+		for _, c := range up {
+			if !place(append(chain[:len(chain):len(chain)], c)) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, c := range sites {
+		if !place([]*metadata.CallGraphEdge{c}) {
+			return nil, false
+		}
+	}
+	return places, true
+}
+
 // holder is the place of the value at index idx of the call e, for e inside a
 // function invoked through in: what e's result resolves to when e is itself a
 // helper returning a producer, otherwise e's own node.
@@ -505,11 +617,13 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 			return nil, false
 		}
 		if inside && hin != noInvocation {
-			tree, ok := r.returned(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1)
+			// The claim hung e beneath one place per invocation of its scope
+			// when the scope had none of its own (issue #702).
+			trees, ok := r.places(rel.Edge, rel.Assignment.ReturnIndex, hops+1)
 			if !ok {
-				tree = returnPlace{key: strings.TrimPrefix(rel.Edge.Callee.ID(), "*")}
+				trees = []returnPlace{{key: strings.TrimPrefix(rel.Edge.Callee.ID(), "*")}}
 			}
-			if !extends(h, tree) {
+			if !slices.ContainsFunc(trees, func(tree returnPlace) bool { return extends(h, tree) }) {
 				return nil, false
 			}
 		}
@@ -715,6 +829,7 @@ func (r *returnResolver) forget() {
 	clear(r.memo)
 	clear(r.params)
 	clear(r.forwardMemo)
+	clear(r.placesMemo)
 }
 
 // argPlace resolves the value passed as arg at the call edge, following it
@@ -1121,11 +1236,13 @@ func (t *LazyTree) bindChainedReturns(res *returnResolver) {
 		if len(t.calleeBody(parent).returns) == 0 {
 			continue
 		}
-		place, ok := res.returned(parent, 0, noInvocation, 0)
-		if !ok || place.key == k {
+		places, ok := res.places(parent, 0, 0)
+		if !ok || slices.ContainsFunc(places, func(p returnPlace) bool { return p.key == k }) {
 			continue
 		}
-		t.bindReturned(place, edges)
+		for _, place := range places {
+			t.bindReturned(place, edges)
+		}
 		delete(t.chainChildren, k)
 	}
 }

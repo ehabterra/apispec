@@ -1083,13 +1083,17 @@ func (t *LazyTree) buildRelations() {
 	paramClaims = append(paramClaims, res.resolvePending(unresolved)...)
 
 	// A variable a helper returned belongs under the node that produced the
-	// returned value, not under the helper's call (issue #633).
+	// returned value, not under the helper's call (issue #633) — under that
+	// node's copy in each invocation of the variable's function, when the
+	// function's own scope places it nowhere (issue #702).
 	for _, c := range claims {
 		for _, edge := range c.edges {
 			t.claimed[edge] = true
 		}
-		if place, ok := res.returned(c.rel.Edge, c.rel.Assignment.ReturnIndex, noInvocation, 0); ok {
-			t.bindReturned(place, c.edges)
+		if places, ok := res.places(c.rel.Edge, c.rel.Assignment.ReturnIndex, 0); ok {
+			for _, place := range places {
+				t.bindReturned(place, c.edges)
+			}
 			continue
 		}
 		producerKey := producerKeyOf(c.rel)

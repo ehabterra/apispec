@@ -287,17 +287,23 @@ func TestLazyTreeForwardedReturnedGroup(t *testing.T) {
 			}
 		}
 	}
-	// Change detector: mountTwo is called with two groups, so its parameter
-	// has no one producer outside an invocation, and the local assigned from
-	// api(p) is claimed once for both. The routes keep the helper's call as
-	// their parent, unprefixed, rather than take one caller's group.
-	for _, lines := range groupsAbove[`"/two"`] {
-		if len(lines) != 0 {
-			t.Errorf("GET(\"/two\") has a copy under groups at lines %v, want none", lines)
+	// mountTwo is called with two groups, so its parameter has no one
+	// producer outside an invocation: the local assigned from api(p) is
+	// placed once per invocation (issue #702), a copy beneath the helper's
+	// Group under each caller's group and none under the other's, or beside
+	// the Group. TestLazyTreeClaimPlacedPerInvocation covers the shape's
+	// variants.
+	ta, tb := []int{api, line(`mountTwo(r.Group("/ta"))`)}, []int{api, line(`mountTwo(r.Group("/tb"))`)}
+	two := groupsAbove[`"/two"`]
+	for _, own := range [][]int{ta, tb} {
+		if !slices.ContainsFunc(two, func(l []int) bool { return slices.Equal(l, own) }) {
+			t.Errorf("GET(\"/two\") copies sit under groups at lines %v, want one under %v", two, own)
 		}
 	}
-	if len(groupsAbove[`"/two"`]) == 0 {
-		t.Error(`GET("/two") is not in the tree`)
+	for _, lines := range two {
+		if !slices.Equal(lines, ta) && !slices.Equal(lines, tb) && !slices.Equal(lines, []int{api}) {
+			t.Errorf("GET(\"/two\") has a copy under groups at lines %v, want only %v or %v", lines, ta, tb)
+		}
 	}
 }
 

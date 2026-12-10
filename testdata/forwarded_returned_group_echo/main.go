@@ -4,6 +4,14 @@
 //	/pub/api/list     mountPub(pub): a variable forwarded
 //	/adm/api/other    mountAdm(adm): the same helper, the other caller's group
 //	/inl/api/il       mountIn(e.Group("/inl")): an inline group forwarded
+//
+// Issue #702, a forwarding function with several callers:
+//
+//	/ta/api/two       mountTwo(e.Group("/ta")) and mountTwo(e.Group("/tb")):
+//	/tb/api/two         each invocation's route under its own caller's group
+//	/va/api/vtwo      the same, called with variables
+//	/vb/api/vtwo
+//	/same/api/once    mountSame called twice with one group: one route
 package main
 
 import (
@@ -23,6 +31,10 @@ func mountPub(pub *echo.Group) { g := api(pub); RegA(g) }
 func mountAdm(adm *echo.Group) { g := api(adm); RegB(g) }
 func mountIn(in *echo.Group)   { g := api(in); g.GET("/il", h) }
 
+func mountTwo(p *echo.Group)  { g := api(p); g.GET("/two", h) }
+func mountVar(p *echo.Group)  { g := api(p); g.GET("/vtwo", h) }
+func mountSame(p *echo.Group) { g := api(p); g.GET("/once", h) }
+
 func main() {
 	e := echo.New()
 
@@ -32,6 +44,18 @@ func main() {
 	mountAdm(adm)
 
 	mountIn(e.Group("/inl"))
+
+	mountTwo(e.Group("/ta"))
+	mountTwo(e.Group("/tb"))
+
+	va := e.Group("/va")
+	mountVar(va)
+	vb := e.Group("/vb")
+	mountVar(vb)
+
+	same := e.Group("/same")
+	mountSame(same)
+	mountSame(same)
 
 	e.Logger.Fatal(e.Start(":8080"))
 }
