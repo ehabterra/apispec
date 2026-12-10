@@ -7,6 +7,9 @@
 //	/v/sa/owna       subA and subB share the parameter name `prefix` and
 //	/v/sb/ownb         both make a subrouter on v: neither reads the other's
 //	/v/sc/owna         call
+//	/f/c/own           subFwd reached through ONE forwarding function,
+//	/f/d/own             viaFwd, invoked twice on one router: there is no
+//	                     /f/{at}/own (issue #753)
 package main
 
 import (
@@ -35,6 +38,14 @@ func subB(parent *mux.Router, prefix string) *mux.Router {
 	return s
 }
 
+func subFwd(parent *mux.Router, at string) *mux.Router {
+	s := parent.PathPrefix(at).Subrouter()
+	s.HandleFunc("/own", h).Methods(http.MethodGet)
+	return s
+}
+
+func viaFwd(p *mux.Router, x string) { subFwd(p, x) }
+
 func main() {
 	r := mux.NewRouter()
 	subAt(r, "/a")
@@ -44,6 +55,10 @@ func main() {
 	subA(v, "/sa")
 	subB(v, "/sb")
 	subA(v, "/sc")
+
+	f := r.PathPrefix("/f").Subrouter()
+	viaFwd(f, "/c")
+	viaFwd(f, "/d")
 
 	_ = http.ListenAndServe(":8080", r)
 }
