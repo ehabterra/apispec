@@ -858,7 +858,7 @@ func TestLazyTreeMountedReturnBindsPerInvocation(t *testing.T) {
 // buildModuleTree is buildReturnsTree with a module path, under which the
 // metadata records a helper's own locals (`s := NewRouter()` in Sub), as it
 // does for a real project.
-func buildModuleTree(t *testing.T, src string) (*LazyTree, *metadata.Metadata) {
+func buildModuleTree(t *testing.T, src string, opts ...LazyTreeOption) (*LazyTree, *metadata.Metadata) {
 	t.Helper()
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "main.go", src, parser.ParseComments)
@@ -880,6 +880,6 @@ func buildModuleTree(t *testing.T, src string) (*LazyTree, *metadata.Metadata) {
 	tree := NewLazyTree(meta, metadata.TrackerLimits{
 		MaxNodesPerTree: 10000, MaxChildrenPerNode: 1000, MaxArgsPerFunction: 100,
 		MaxNestedArgsDepth: 10, MaxRecursionDepth: 10,
-	})
+	}, opts...)
 	return tree, meta
 }

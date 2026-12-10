@@ -41,6 +41,9 @@ import "github.com/ehabterra/apispec/internal/metadata"
 //
 // The result is a HINT, never a gate. Ordering by it defers work; it never drops
 // any, so a function this set misses is expanded late rather than not at all.
+// The one decision made by it, whether a forwarded call is framed per
+// invocation (framesInvocation), has the same property: a miss keeps the
+// call's shared placement.
 func routeReachSet(meta *metadata.Metadata, match func(*metadata.CallGraphEdge) bool) map[string]bool {
 	if meta == nil || match == nil {
 		return nil
