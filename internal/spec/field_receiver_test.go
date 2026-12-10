@@ -189,6 +189,65 @@ func froutes(f *F) {
 type FH struct{ f *F }
 
 func viaField(h *FH) { froutes(h.f) }
+
+type WholePos struct{ P5, P6 R }
+
+func wholePos(r R) {
+	w := &WholePos{P5: New(), P6: New()}
+	*w = WholePos{r, r}
+	w.P6.Use(mw)
+	w.P5.Get("/p")
+}
+
+type WholeCall struct{ C5, C6 R }
+
+func mkWhole(r R) WholeCall { return WholeCall{C5: r, C6: r} }
+
+func wholeCall(r R) {
+	w := &WholeCall{C5: New(), C6: New()}
+	*w = mkWhole(r)
+	w.C6.Use(mw)
+	w.C5.Get("/c")
+}
+
+type WholeFresh struct{ F5, F6 R }
+
+func wholeFresh() {
+	w := &WholeFresh{F5: New(), F6: New()}
+	*w = WholeFresh{F5: New(), F6: New()}
+	w.F6.Use(mw)
+	w.F5.Get("/f")
+}
+
+type WholePosFresh struct{ G5, G6 R }
+
+func wholePosFresh() {
+	w := &WholePosFresh{G5: New(), G6: New()}
+	*w = WholePosFresh{New(), New()}
+	w.G6.Use(mw)
+	w.G5.Get("/g")
+}
+
+type Wr struct {
+	R
+	Name string
+}
+
+type Wraps struct{ S5, S6 *Wr }
+
+func wrapped(r R) {
+	w := &Wraps{S5: &Wr{R: r}, S6: &Wr{R: r}}
+	w.S6.Use(mw)
+	w.S5.Get("/s")
+}
+
+type FreshWraps struct{ T5, T6 *Wr }
+
+func freshWrapped(name string) {
+	w := &FreshWraps{T5: &Wr{R: New(), Name: name}, T6: &Wr{New(), "x"}}
+	w.T6.Use(mw)
+	w.T5.Get("/t")
+}
 `
 
 // fieldRecvEdge returns the call graph edge of the first call to callee made
@@ -273,7 +332,12 @@ func TestRouterSecurityForTellsFieldsApart(t *testing.T) {
 	// Each negative is undecided for its own reason: the field writes, read
 	// program-wide by name, or (for the parameter) the missing producer.
 	t.Run("field writes", func(t *testing.T) {
-		for field, want := range map[string]bool{"Public": true, "Admin": true, "A": false, "C": false, "E": false, "I": true, "K": true, "L": true, "N1": false, "N2": true, "F1": true, "X3": true, "Y1": false} {
+		for field, want := range map[string]bool{"Public": true, "Admin": true, "A": false, "C": false, "E": false, "I": true, "K": true, "L": true, "N1": false, "N2": true, "F1": true, "X3": true, "Y1": false,
+			// Replaced wholesale with a positional literal or a call holding
+			// a variable, or set to a wrapper of one: not fresh.
+			"P5": false, "C5": false, "S5": false,
+			"F5": true, "G5": true, "T5": true, "T6": true,
+		} {
 			if got := e.fieldWritesFresh(field); got != want {
 				t.Errorf("fieldWritesFresh(%s) = %v, want %v", field, got, want)
 			}
@@ -306,6 +370,27 @@ func TestRouterSecurityForTellsFieldsApart(t *testing.T) {
 			caller: "wroutes",
 			frame:  [2]string{"viaRecv", "w"},
 			calls:  [][2]string{{"Use", "w.W2"}, {"Get", "w.W1"}},
+			want:   []bool{true, false},
+		},
+		{
+			// The value is replaced wholesale, but with fresh routers, by key
+			// or by position.
+			name:   "a holder replaced with fresh fields",
+			caller: "wholeFresh",
+			calls:  [][2]string{{"Use", "w.F6"}, {"Get", "w.F5"}},
+			want:   []bool{true, false},
+		},
+		{
+			name:   "a holder replaced with fresh positional fields",
+			caller: "wholePosFresh",
+			calls:  [][2]string{{"Use", "w.G6"}, {"Get", "w.G5"}},
+			want:   []bool{true, false},
+		},
+		{
+			// A wrapper around a router it makes, beside a basic value.
+			name:   "fields holding wrappers of fresh routers",
+			caller: "freshWrapped",
+			calls:  [][2]string{{"Use", "w.T6"}, {"Get", "w.T5"}},
 			want:   []bool{true, false},
 		},
 		{
@@ -383,6 +468,25 @@ func TestRouterSecurityForTellsFieldsApart(t *testing.T) {
 			want:   []bool{true, true},
 		},
 		{
+			name:   "a holder replaced by a positional literal of one router",
+			caller: "wholePos",
+			calls:  [][2]string{{"Use", "w.P6"}, {"Get", "w.P5"}},
+			want:   []bool{true, true},
+		},
+		{
+			name:   "a holder replaced by a call's value",
+			caller: "wholeCall",
+			calls:  [][2]string{{"Use", "w.C6"}, {"Get", "w.C5"}},
+			want:   []bool{true, true},
+		},
+		{
+			// Two wrappers are two values forwarding to one router.
+			name:   "fields holding wrappers of one router",
+			caller: "wrapped",
+			calls:  [][2]string{{"Use", "w.S6"}, {"Get", "w.S5"}},
+			want:   []bool{true, true},
+		},
+		{
 			name:   "an anonymous struct",
 			caller: "anonymous",
 			calls:  [][2]string{{"Use", "a.X2"}, {"Get", "a.X1"}},
@@ -450,7 +554,22 @@ func NewNamed() (m R) {
 	return
 }
 
-func fresh(r R, f func() R, s *Srv, c *Cfg) {
+var shared R = &mux{}
+
+func NewMixed(ok int) (m R) {
+	m = shared
+	if ok == 0 {
+		return &mux{}
+	}
+	return
+}
+
+type Wrapped struct {
+	R
+	Name string
+}
+
+func fresh(r R, f func() R, s *Srv, c *Cfg, label string) {
 	lit := &mux{}
 	withLit := NewWith("x")
 	withCfg := NewCfg(Cfg{Name: "a", Tags: []string{"t"}})
@@ -468,7 +587,14 @@ func fresh(r R, f func() R, s *Srv, c *Cfg) {
 	ptrVar := NewPtr(c)
 	funcLit := func() R { return &mux{} }()
 	named := NewNamed()
+	mixed := NewMixed(1)
+	wrapVar := &Wrapped{R: r}
+	wrapFresh := &Wrapped{R: &mux{}, Name: label}
+	wrapNil := Wrapped{nil, "x"}
+	wrapCall := &Wrapped{R: NewWith("x")}
+	wrapDeep := &Wrapped{R: Deep2()}
 	_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ = lit, withLit, withCfg, withPtr, local, orNil, twice, onlyNil, same, wrap, deep, value, method, cfgVar, ptrVar, funcLit, named
+	_, _, _, _, _, _ = mixed, wrapVar, wrapFresh, wrapNil, wrapCall, wrapDeep
 }
 `
 
@@ -485,6 +611,12 @@ func TestFreshValue(t *testing.T) {
 	}
 	for v, want := range map[string]bool{
 		"lit": true, "withLit": true, "withCfg": true, "withPtr": true, "local": true, "orNil": true,
+		// A literal holding only fresh, literal, nil or basic values.
+		"wrapFresh": true, "wrapNil": true, "wrapCall": true,
+		// A literal holding a variable that may be a router, or a call past
+		// the depth bound; a function whose bare return of its named result
+		// may hand back a router it did not make, beside a fresh one.
+		"wrapVar": false, "wrapDeep": false, "mixed": false,
 		// A local written twice, a function returning only nil or a value
 		// handed in (directly or through a call handed nil), a chain of calls
 		// past the depth bound, a function value, a method, and a call handed

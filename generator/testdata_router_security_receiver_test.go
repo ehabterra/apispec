@@ -79,6 +79,21 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				// in holding one router in both.
 				"/s/adm",
 				"/s/pub",
+				// T: two wrappers made apart forward to one router.
+				"/t/adm",
+				"/t/pub",
+				// U: the factory may hand back a shared router through a
+				// bare return of its named result.
+				"/u/adm",
+				"/u/pub",
+				// V and W: the value is replaced wholesale with one holding
+				// a single router in both fields, by a positional literal
+				// (V) or a call (W).
+				"/v/adm",
+				"/v/pub",
+				"/w/adm",
+				"/w/pub",
+				"/x/adm",
 			},
 			open: []string{
 				"/public/a/pub",
@@ -95,6 +110,8 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				// field's routes alone, mounted (I) or flat (N).
 				"/public/i/pub",
 				"/n/pub",
+				// X: each wrapper holds a router of its own.
+				"/x/pub",
 			},
 		},
 		{

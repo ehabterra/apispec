@@ -18,6 +18,7 @@ import (
 	"slices"
 
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
 // routerRecv names the router a call is made on: a variable, or one field of a
@@ -124,9 +125,10 @@ func (e *Extractor) passesRecv(node TrackerNodeInterface, r routerRecv) bool {
 //     keyed by field name alone, whatever type they write, so an unrelated
 //     type's write can only keep the fields undecided.
 //
-// Not seen: a positional literal or a literal that is never assigned (passed
-// or returned straight), copied wholesale onto the value (`*p = *q`), and
-// writes through reflection or unsafe.
+// A write that replaces the whole value — `*p = Pair{r, r}`, `*p = *q`,
+// `*p = mk(r)` — counts as a write to both fields. Not seen: a value moved
+// by `copy` or through a slice element, and writes through reflection or
+// unsafe.
 func (e *Extractor) fieldsApart(node TrackerNodeInterface, name, a, b string) bool {
 	if !e.fieldWritesFresh(a) || !e.fieldWritesFresh(b) {
 		return false
@@ -201,19 +203,25 @@ func (e *Extractor) producerLiteral(node TrackerNodeInterface, name string) *met
 // unseen. A type metadata does not declare, an anonymous struct among them, is
 // not known either.
 func (e *Extractor) declaresFields(lit *metadata.CallArgument, fields ...string) bool {
+	if lit.X == nil {
+		return false
+	}
+	return e.typeDeclares(lit.X, lit.X.TypeRef(), fields...)
+}
+
+// typeDeclares reports whether ref, the type of the expression at, is a named
+// type of the program that declares every one of fields itself; see
+// declaresFields.
+func (e *Extractor) typeDeclares(at *metadata.CallArgument, ref *typemodel.TypeRef, fields ...string) bool {
 	meta := e.tree.GetMetadata()
-	if meta == nil || meta.StringPool == nil || lit.X == nil {
+	if meta == nil || meta.StringPool == nil || !ref.IsNamed() {
 		return false
 	}
-	core := lit.X.TypeRef().Core()
-	if !core.IsNamed() {
-		return false
-	}
-	pkg := core.Pkg
+	pkg := ref.Pkg
 	if pkg == "" {
-		pkg = lit.X.GetPkg()
+		pkg = at.GetPkg()
 	}
-	typ := meta.TypeInPackage(pkg, core.Name)
+	typ := meta.TypeInPackage(pkg, ref.Name)
 	if typ == nil {
 		return false
 	}
@@ -238,8 +246,9 @@ func compositeOf(v *metadata.CallArgument) *metadata.CallArgument {
 
 // freshValue reports whether v makes a value at the point it is written, so
 // that no other place can hold it unless copied from there: a composite
-// literal or its address, or a call to a package function handed nothing it
-// could return (literal arguments only) — `chi.NewRouter()`, `gin.New()`.
+// literal or its address holding only fresh values (literalHoldsFresh), or a
+// call to a package function handed nothing it could return (literal
+// arguments only) — `chi.NewRouter()`, `gin.New()`.
 //
 // A method call or a call through a function value is not fresh: it may hand
 // back what it holds (`s.Router()`, `r.Group("")` on a framework that returns
@@ -250,8 +259,8 @@ func compositeOf(v *metadata.CallArgument) *metadata.CallArgument {
 // one value this does not see is a package-level router such a function
 // returns as is.
 func (e *Extractor) freshValue(v *metadata.CallArgument, depth int) bool {
-	if compositeOf(v) != nil {
-		return true
+	if lit := compositeOf(v); lit != nil {
+		return e.literalHoldsFresh(lit, depth)
 	}
 	if v == nil || v.GetKind() != metadata.KindCall || v.Fun == nil || depth >= freshValueDepth {
 		return false
@@ -287,10 +296,59 @@ func (e *Extractor) freshValue(v *metadata.CallArgument, depth int) bool {
 	return fun.GetKind() == metadata.KindSelector
 }
 
+// literalHoldsFresh reports whether every element of the composite literal
+// lit is fresh, or a literal, nil or basic value that cannot hold a router.
+// The literal is a new value, but not a new router when it holds one: two
+// `&Wrapped{Router: r}` made from one r forward every call to r.
+func (e *Extractor) literalHoldsFresh(lit *metadata.CallArgument, depth int) bool {
+	for _, el := range lit.Args {
+		if el == nil {
+			continue
+		}
+		val := el
+		if el.GetKind() == metadata.KindKeyValue {
+			val = el.Fun
+		}
+		if inertArg(val) || basicValue(val) {
+			continue
+		}
+		if depth >= freshValueDepth || !e.freshValue(val, depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
+// basicTypes are the predeclared types whose values hold no reference.
+var basicTypes = map[string]bool{
+	"bool": true, "string": true, "byte": true, "rune": true,
+	"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
+	"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true, "uintptr": true,
+	"float32": true, "float64": true, "complex64": true, "complex128": true,
+}
+
+// basicValue reports whether v is nil, or of a predeclared type that holds
+// no reference — a router can sit in neither.
+func basicValue(v *metadata.CallArgument) bool {
+	if v == nil {
+		return false
+	}
+	if v.GetKind() == metadata.KindIdent && v.GetName() == "nil" {
+		return true
+	}
+	ref := v.TypeRef()
+	return ref.IsNamed() && ref.Pkg == "" && basicTypes[ref.Name]
+}
+
 // returnsFresh reports whether every return of fn makes a fresh value in its
 // first result, directly or in a local written once with one. A bare `nil`
-// (an error path) is skipped; a function returning nothing else is not fresh.
+// (an error path) is skipped; a function returning nothing else is not fresh,
+// and neither is one returning its named results bare, which Returns does not
+// hold.
 func (e *Extractor) returnsFresh(fn *metadata.Function, depth int) bool {
+	if fn.NakedReturn {
+		return false
+	}
 	seen := false
 	for _, ret := range fn.Returns {
 		if len(ret) == 0 {
@@ -342,9 +400,12 @@ func inertArg(arg *metadata.CallArgument) bool {
 // fieldWritesFresh reports whether every write the program records to a field
 // named field stores a fresh value (freshValue): a selector assignment
 // (`x.Admin = …`, including the store a struct literal's call element is
-// recorded as), or a keyed element of a composite literal anywhere in an
-// assigned value. Memoized by field name; the answer is one conjunction over
-// every write, so the order the scopes are read in cannot reach it.
+// recorded as), a keyed element of a composite literal anywhere in an assigned
+// value, or a positional literal of a type declaring field. A write of a whole
+// value through a pointer (`*p = Pair{r, r}`, `*p = *q`) to a type declaring
+// field replaces the field too, so it must be fresh as a whole. Memoized by
+// field name; the answer is one conjunction over every write, so the order the
+// scopes are read in cannot reach it.
 func (e *Extractor) fieldWritesFresh(field string) bool {
 	if fresh, ok := e.freshFields[field]; ok {
 		return fresh
@@ -358,10 +419,13 @@ func (e *Extractor) fieldWritesFresh(field string) bool {
 						return
 					}
 					a := &assigns[i]
-					if a.Lhs.GetKind() == metadata.KindSelector && a.Lhs.Sel != nil && a.Lhs.Sel.GetName() == field && !e.freshValue(&a.Value, 0) {
-						fresh = false
-					} else if !e.literalFieldsFresh(&a.Value, field, 0) {
-						fresh = false
+					switch {
+					case a.Lhs.GetKind() == metadata.KindSelector && a.Lhs.Sel != nil && a.Lhs.Sel.GetName() == field:
+						fresh = e.freshValue(&a.Value, 0)
+					case compositeOf(&a.Value) == nil && e.wholeValueWrite(a, field):
+						fresh = e.freshValue(&a.Value, 0)
+					default:
+						fresh = e.literalFieldsFresh(&a.Value, field, 0)
 					}
 				}
 			}
@@ -397,15 +461,33 @@ func (e *Extractor) fieldWritesFresh(field string) bool {
 	return fresh
 }
 
+// wholeValueWrite reports whether a writes a whole value through a pointer
+// (`*p = …`) to a type that declares field.
+func (e *Extractor) wholeValueWrite(a *metadata.Assignment, field string) bool {
+	if a.Lhs.GetKind() != metadata.KindStar || a.Lhs.X == nil {
+		return false
+	}
+	ref := a.Lhs.X.TypeRef()
+	if ref != nil && ref.Kind == typemodel.KindPointer {
+		ref = ref.Elem
+	}
+	return e.typeDeclares(a.Lhs.X, ref, field)
+}
+
 // literalFieldsFresh reports whether every composite literal in v — v itself,
 // its address, or one nested in its elements — that keys field sets it to a
-// fresh value.
+// fresh value. A positional literal of a type declaring field sets it to one
+// of its elements, so all of them must be fresh.
 func (e *Extractor) literalFieldsFresh(v *metadata.CallArgument, field string, depth int) bool {
 	lit := compositeOf(v)
 	if lit == nil {
 		return true
 	}
 	if depth >= wrapperExprDepth {
+		return false
+	}
+	if len(lit.Args) > 0 && lit.Args[0] != nil && lit.Args[0].GetKind() != metadata.KindKeyValue &&
+		lit.X != nil && e.typeDeclares(lit.X, lit.X.TypeRef(), field) && !e.literalHoldsFresh(lit, 0) {
 		return false
 	}
 	for _, el := range lit.Args {
