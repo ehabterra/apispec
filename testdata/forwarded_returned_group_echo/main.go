@@ -12,6 +12,14 @@
 //	/va/api/vtwo      the same, called with variables
 //	/vb/api/vtwo
 //	/same/api/once    mountSame called twice with one group: one route
+//
+// A path parameter named like echo's Group parameter (prefix) is read from
+// the enclosing function's own invocation, never from Group's binding (/api):
+//
+//	/na/api/nx        mountName called with ("/na", "/nx") and ("/nb", "/ny")
+//	/nb/api/ny
+//	/ka/api/kx        mountNameChain, the same chained on api(p)
+//	/kb/api/ky
 package main
 
 import (
@@ -35,6 +43,9 @@ func mountTwo(p *echo.Group)  { g := api(p); g.GET("/two", h) }
 func mountVar(p *echo.Group)  { g := api(p); g.GET("/vtwo", h) }
 func mountSame(p *echo.Group) { g := api(p); g.GET("/once", h) }
 
+func mountName(p *echo.Group, prefix string)      { g := api(p); g.GET(prefix, h) }
+func mountNameChain(p *echo.Group, prefix string) { api(p).GET(prefix, h) }
+
 func main() {
 	e := echo.New()
 
@@ -56,6 +67,11 @@ func main() {
 	same := e.Group("/same")
 	mountSame(same)
 	mountSame(same)
+
+	mountName(e.Group("/na"), "/nx")
+	mountName(e.Group("/nb"), "/ny")
+	mountNameChain(e.Group("/ka"), "/kx")
+	mountNameChain(e.Group("/kb"), "/ky")
 
 	e.Logger.Fatal(e.Start(":8080"))
 }

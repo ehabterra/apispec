@@ -40,6 +40,11 @@ import (
 // documented as bare /two. It is now placed once per invocation, each under
 // its own caller's group, and a function called twice with the same group
 // still documents its route once.
+//
+// A route re-homed under api's Group call reads its path parameter from the
+// enclosing function's invocation, not from Group's binding of a parameter
+// that merely shares the name (mountName's relativePath): that read
+// documented /na/api/api for every caller, and a single caller's /n1/api/api.
 func TestTestdata_ForwardedReturnedGroup(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "forwarded_returned_group", spec.DefaultGinConfig())
 	checkForwardedReturnedGroup(t, out, []string{
@@ -60,7 +65,13 @@ func TestTestdata_ForwardedReturnedGroup(t *testing.T) {
 		"/ca/api/chain",
 		"/cb/api/chain",
 		"/same/api/once",
+		"/na/api/nx",
+		"/nb/api/ny",
+		"/ka/api/kx",
+		"/kb/api/ky",
+		"/n1/api/n1x",
 	}, append([]string{
+		"/n1/api/api",
 		"/chain", "/api/chain", "/ca/chain", "/cb/chain", "/cb/ca/api/chain",
 		"/list", "/other", "/il", "/deep", "/api/list", "/api/other",
 		"/pub/api/other", "/adm/api/list", "/pub/list", "/adm/other",
@@ -80,6 +91,10 @@ func TestTestdata_ForwardedReturnedGroupEcho(t *testing.T) {
 		"/va/api/vtwo",
 		"/vb/api/vtwo",
 		"/same/api/once",
+		"/na/api/nx",
+		"/nb/api/ny",
+		"/ka/api/kx",
+		"/kb/api/ky",
 	}, append([]string{
 		"/list", "/other", "/il", "/api/list", "/api/other",
 		"/pub/api/other", "/adm/api/list",
@@ -118,6 +133,8 @@ var perInvocationAbsent = []string{
 	"/vtwo", "/api/vtwo", "/va/vtwo", "/vb/vtwo", "/vb/va/api/vtwo", "/va/vb/api/vtwo",
 	"/odeep", "/api/odeep", "/oa/odeep", "/ob/odeep", "/ob/oa/api/odeep", "/oa/ob/api/odeep",
 	"/once", "/api/once", "/same/once", "/same/same/api/once",
+	"/na/api/api", "/nb/api/api", "/ka/api/api", "/kb/api/api", "/api/api",
+	"/nx", "/ny", "/kx", "/ky", "/na/api/ny", "/nb/api/nx", "/ka/api/ky", "/kb/api/kx",
 }
 
 func checkForwardedReturnedGroup(t *testing.T, out *spec.OpenAPISpec, want, absent []string) {

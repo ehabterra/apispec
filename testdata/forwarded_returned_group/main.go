@@ -23,6 +23,16 @@
 //	/ca/api/chain     mountChain, called twice, chains the GET on api(p)
 //	/cb/api/chain       without a variable
 //	/same/api/once    mountSame called twice with one group: one route
+//
+// A path parameter named like the Group parameter of the call the route is
+// re-homed under (gin's relativePath) is still read from the enclosing
+// function's own invocation, never from Group's binding (/api):
+//
+//	/na/api/nx        mountName called with ("/na", "/nx") and ("/nb", "/ny")
+//	/nb/api/ny
+//	/ka/api/kx        mountNameChain, the same chained on api(p)
+//	/kb/api/ky
+//	/n1/api/n1x       mountNameOne, a single caller
 package main
 
 import "github.com/gin-gonic/gin"
@@ -60,6 +70,13 @@ func mountODeep(d *gin.RouterGroup) { g := api(d); g.GET("/odeep", h) }
 func outerTwo(o *gin.RouterGroup)   { mountODeep(o) }
 func mountSame(p *gin.RouterGroup)  { g := api(p); g.GET("/once", h) }
 func mountChain(p *gin.RouterGroup) { api(p).GET("/chain", h) }
+
+// A path parameter sharing its name with Group's own.
+func mountName(p *gin.RouterGroup, relativePath string) { g := api(p); g.GET(relativePath, h) }
+func mountNameChain(p *gin.RouterGroup, relativePath string) {
+	api(p).GET(relativePath, h)
+}
+func mountNameOne(p *gin.RouterGroup, relativePath string) { g := api(p); g.GET(relativePath, h) }
 
 // The control the issue names: forwarding without a returned group.
 func mountCtl(ctl *gin.RouterGroup) { RegA(ctl.Group("/api")) }
@@ -99,6 +116,12 @@ func main() {
 	same := r.Group("/same")
 	mountSame(same)
 	mountSame(same)
+
+	mountName(r.Group("/na"), "/nx")
+	mountName(r.Group("/nb"), "/ny")
+	mountNameChain(r.Group("/ka"), "/kx")
+	mountNameChain(r.Group("/kb"), "/ky")
+	mountNameOne(r.Group("/n1"), "/n1x")
 
 	// Direct, from the caller's own scope.
 	x := api(r.Group("/x"))
