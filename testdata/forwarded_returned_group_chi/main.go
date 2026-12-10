@@ -8,14 +8,17 @@
 //	/o/api/deep       outer forwards to mountDeep: two forwarding levels
 //	/ta/api/two       mountTwo called with two routers: each Mount copy
 //	/tb/api/two         names its own invocation, so each route is prefixed
+//	/sh/api/s1        mountS1 and mountS2 hand the same router to the helper:
+//	/sh/api/s2          the Mount moved under it runs in both call sites
+//	/da/api/d1        mountD1 and mountD2 hand different routers to the
+//	/db/api/d2          helper: neither's route lands under the other's
+//	/su/api/u1        mountU1's router resolves; mountU2's does not, so its
+//	/api/u2             route carries only the helper's own Mount prefix,
+//	                    never mountU1's /su
 //	/ctl/api/list     control: forwarding without a returned router
 //	/x/api/list       control: the helper called from main
-//
-// Change detector:
-//
-//	/s1, /s2          mountS1 and mountS2 hand the same router to the helper:
-//	                  the Mount moved under it belongs to both call sites, so
-//	                  it carries neither's routes, which stay unprefixed
+//	/dv/api/dv1       the helper called from main twice with the same router:
+//	/dv/api/dv2         the direct form of mountS1 and mountS2
 package main
 
 import (
@@ -45,6 +48,15 @@ func outer(o chi.Router)     { mountDeep(o) }
 // Two forwarding functions handing the same router to the helper.
 func mountS1(p chi.Router) { g := api(p); g.Get("/s1", h) }
 func mountS2(p chi.Router) { g := api(p); g.Get("/s2", h) }
+
+// Two forwarding functions handing different routers to the helper.
+func mountD1(p chi.Router) { g := api(p); g.Get("/d1", h) }
+func mountD2(p chi.Router) { g := api(p); g.Get("/d2", h) }
+
+// Two forwarding functions, only one of whose routers resolves: the other is
+// read out of a slice element, which names no producer.
+func mountU1(p chi.Router) { g := api(p); g.Get("/u1", h) }
+func mountU2(p chi.Router) { g := api(p); g.Get("/u2", h) }
 
 // One forwarding function called with two different routers.
 func mountTwo(p chi.Router) { g := api(p); g.Get("/two", h) }
@@ -76,6 +88,19 @@ func main() {
 	mountS1(sh)
 	mountS2(sh)
 
+	da := chi.NewRouter()
+	r.Mount("/da", da)
+	mountD1(da)
+	db := chi.NewRouter()
+	r.Mount("/db", db)
+	mountD2(db)
+
+	su := chi.NewRouter()
+	r.Mount("/su", su)
+	mountU1(su)
+	routers := []chi.Router{chi.NewRouter()}
+	mountU2(routers[0])
+
 	ta := chi.NewRouter()
 	r.Mount("/ta", ta)
 	mountTwo(ta)
@@ -91,6 +116,13 @@ func main() {
 	r.Mount("/x", x)
 	g := api(x)
 	RegA(g)
+
+	dv := chi.NewRouter()
+	r.Mount("/dv", dv)
+	g1 := api(dv)
+	g1.Get("/dv1", h)
+	g2 := api(dv)
+	g2.Get("/dv2", h)
 
 	_ = http.ListenAndServe(":8080", r)
 }

@@ -1319,8 +1319,21 @@ func (n *LazyNode) returnBoundSpecs() []childSpec {
 // parameter binding moves the Mount under the caller's router, out of Sub's
 // call (see argInvocation).
 
-// noSite marks a movedBy entry that two call sites claim.
-const noSite int32 = -1
+// movedSite is a call site whose parameter binding moved a helper's edge under
+// a producer: the helper call's node key handle, the call, the argument it
+// bound, and the place it moved the edge to.
+type movedSite struct {
+	site   int32
+	helper *metadata.CallGraphEdge
+	bound  metadata.CallArgument
+	place  returnPlace
+}
+
+// movedFrame identifies a call site's frame hung beneath a producer.
+type movedFrame struct {
+	frame *metadata.CallArgument
+	key   string
+}
 
 type movedEdge struct {
 	edge *metadata.CallGraphEdge
@@ -1350,22 +1363,73 @@ func (m mountInvocation) matches(path []int32) bool {
 	return len(path) == 1 || (m.node != nil && m.node.hasAncestry(path[1:]))
 }
 
-// noteMoved records that the binding at helper moved edges under producer key
-// (see LazyTree.movedBy).
-func (t *LazyTree) noteMoved(helper *metadata.CallGraphEdge, key string, edges []*metadata.CallGraphEdge) {
+// noteMoved records that the binding of bound at helper moved edges under
+// place (see LazyTree.movedBy).
+//
+// A copy moved there by one call site runs in that site's invocation. Once a
+// second call site moves the same edge under the same producer
+// (`mountS1(sh)` and `mountS2(sh)`, each calling `api(p)`), the copy runs in
+// either and can name neither: its other arguments read the invocation's
+// parameters (`parent.Mount(prefix, s)`), so carrying both sites' routes
+// would document each under every site's prefix. Each call site then gets a
+// copy of its own instead, beneath its binding argument hung as a frame under
+// the producer, as a binding into a helper that returns nothing hangs its
+// edges (see bindingFrames): the frame names the invocation (argInvocation)
+// and binds its parameters, so every site's routes sit under the producer's
+// prefix with their own (issue #703). The shared copy stays, carrying none.
+func (t *LazyTree) noteMoved(helper *metadata.CallGraphEdge, bound metadata.CallArgument, place returnPlace, edges []*metadata.CallGraphEdge) {
 	if t.movedBy == nil {
-		t.movedBy = map[movedEdge]int32{}
+		t.movedBy = map[movedEdge][]movedSite{}
 	}
-	site := t.internKey(strings.TrimPrefix(helper.Callee.ID(), "*"))
-	keyID := t.internKey(key)
+	site := movedSite{site: t.internKey(strings.TrimPrefix(helper.Callee.ID(), "*")), helper: helper, bound: bound, place: place}
+	keyID := t.internKey(place.key)
 	for _, e := range edges {
 		k := movedEdge{edge: e, key: keyID}
-		if prev, ok := t.movedBy[k]; ok && prev != site {
-			t.movedBy[k] = noSite
+		sites := t.movedBy[k]
+		if slices.ContainsFunc(sites, func(s movedSite) bool { return s.site == site.site }) {
 			continue
 		}
-		t.movedBy[k] = site
+		sites = append(sites, site)
+		t.movedBy[k] = sites
+		if len(sites) == 2 {
+			t.frameMoved(sites[0], e)
+		}
+		if len(sites) >= 2 {
+			t.frameMoved(site, e)
+		}
 	}
+}
+
+// frameMoved hangs edge beneath a frame of site's binding argument under the
+// producer site moved it to (see noteMoved). A call site with no frame — its
+// argument a call, or listed twice — keeps only the shared copy. So does one
+// that moved the edge to a copy of a call inside a helper that returned it
+// (a place with a path, issue #633): the argument there still stands for the
+// producers its variable traces to, and a frame beneath that copy would nest
+// their other calls under it, as forwardParamOf records for the same place.
+// A binding into a helper that returns nothing hung its own frame already.
+func (t *LazyTree) frameMoved(site movedSite, edge *metadata.CallGraphEdge) {
+	if len(site.place.path) > 0 || t.framesBinding(site.helper) {
+		return
+	}
+	frame, ok := t.bindingFrame(site.helper, site.bound)
+	if !ok {
+		return
+	}
+	if mf := (movedFrame{frame: frame.arg, key: site.place.key}); !t.movedFrames[mf] {
+		if t.movedFrames == nil {
+			t.movedFrames = map[movedFrame]bool{}
+		}
+		t.movedFrames[mf] = true
+		t.bindingFrames[site.place.key] = append(t.bindingFrames[site.place.key], frame)
+	}
+	// One frame can be hung under several producers (`mountTwo(ta)`,
+	// `mountTwo(tb)`): it lists each edge once.
+	if slices.ContainsFunc(t.forwardSpecs[frame.arg], func(c childSpec) bool { return c.edge == edge }) {
+		return
+	}
+	k := strings.TrimPrefix(edge.Callee.ID(), "*")
+	t.forwardSpecs[frame.arg] = append(t.forwardSpecs[frame.arg], childSpec{key: k, keyID: t.internKey(k), edge: edge})
 }
 
 // producerCopies returns, for an argument node, a copy of each producer it
@@ -1483,8 +1547,8 @@ func (n *LazyNode) boundProducers() []int32 {
 //   - beneath the producer a parameter binding moved it under: the call site
 //     that moved it is the invocation, if only one did. Two call sites that
 //     pass the same router leave the copy belonging to both, so it carries
-//     neither's routes (golden rule #7); each still finds its own beneath its
-//     own argument.
+//     neither's routes (golden rule #7); each finds its own beneath its own
+//     binding argument, hung under the producer as a frame (see noteMoved).
 //
 // The walk stays inside the function's body, so it is bounded by how deeply
 // one function nests its own calls, not by the depth of the tree.
@@ -1540,8 +1604,11 @@ func (n *LazyNode) movedSite(edge *metadata.CallGraphEdge) (int32, bool) {
 		return 0, false
 	}
 	lookup := func(key int32) (int32, bool) {
-		site, ok := t.movedBy[movedEdge{edge: edge, key: key}]
-		return site, ok && site != noSite
+		sites := t.movedBy[movedEdge{edge: edge, key: key}]
+		if len(sites) != 1 {
+			return 0, false
+		}
+		return sites[0].site, true
 	}
 	if !n.isArgument {
 		return lookup(n.key)
