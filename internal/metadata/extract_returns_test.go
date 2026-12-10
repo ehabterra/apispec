@@ -60,3 +60,42 @@ func Factory() func() E {
 		t.Errorf("Factory's return should be the func literal, not a struct composite from the closure body")
 	}
 }
+
+// TestHasNakedReturn covers the fact a function records for the bare returns
+// extractReturns skips: only a function with results returning them bare
+// sets it, and a closure's own bare return is not the function's.
+func TestHasNakedReturn(t *testing.T) {
+	src := `package p
+func Bare() (n int) {
+	n = 1
+	if n > 0 {
+		return 2
+	}
+	return
+}
+func Explicit() (n int) {
+	n = 1
+	return n
+}
+func Void() {
+	if true {
+		return
+	}
+}
+func Closure() (n int) {
+	f := func() (m int) { return }
+	return f()
+}
+func Stub() (n int)`
+	file, _, _ := sweepTypeCheck(t, src)
+	want := map[string]bool{"Bare": true, "Explicit": false, "Void": false, "Closure": false, "Stub": false}
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		if got := hasNakedReturn(fn); got != want[fn.Name.Name] {
+			t.Errorf("hasNakedReturn(%s) = %v, want %v", fn.Name.Name, got, want[fn.Name.Name])
+		}
+	}
+}
