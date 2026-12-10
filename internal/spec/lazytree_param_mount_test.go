@@ -16,6 +16,8 @@ package spec
 
 import (
 	"slices"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -271,5 +273,150 @@ func TestLazyTreeForwardedNonRoutingCallShared(t *testing.T) {
 	}
 	if framed, shared := placements(); framed != 2 || shared != 0 {
 		t.Errorf("without a route matcher Describe: %d framed, %d shared copies; want 2 framed, one per invocation", framed, shared)
+	}
+}
+
+// TestLazyTreeForwardedSharedCallReadsItsInvocation checks what the shared
+// placement still binds now that routing calls are framed per invocation
+// (issue #753). Describe registers nothing, so it keeps its copy beneath the
+// argument node standing for the router's producer in each of viaPre's
+// invocations (issue #633). Its `pre` is the helper's parameter, read through
+// the one call viaPre makes to the helper, so each copy reads the prefix its
+// own invocation passed: viaPre's `pre` is only a name shared with the
+// helper's, and binding by it would have read the argument's call directly.
+func TestLazyTreeForwardedSharedCallReadsItsInvocation(t *testing.T) {
+	src := strings.Replace(forwardedDescribeSrc,
+		"func viaPre(p *Mux, x string) { MountPre(p, x) }",
+		"func viaPre(p *Mux, pre string) { MountPre(p, pre) }", 1)
+	_, meta := buildModuleTree(t, src)
+	withMatcher := WithEntrypoints(nil, func(e *metadata.CallGraphEdge) bool {
+		name := getString(meta, e.Callee.Name)
+		return name == "Mount" || name == "Get"
+	}, nil)
+	tree, meta := buildModuleTree(t, src, withMatcher)
+
+	var got []string
+	var walk func(n TrackerNodeInterface, depth int)
+	walk = func(n TrackerNodeInterface, depth int) {
+		if n == nil || depth > 40 {
+			return
+		}
+		if e := n.GetEdge(); e != nil && n.GetArgument() == nil && getString(meta, e.Callee.Name) == "Describe" {
+			if p := n.GetParent(); p != nil && p.GetArgument() != nil && p.GetArgument().GetName() == "g" {
+				value := ""
+				if arg, _ := argViaParent(e.Args[0], n); arg != nil {
+					value = arg.GetValue()
+				}
+				got = append(got, value)
+			}
+		}
+		for _, c := range n.GetChildren() {
+			walk(c, depth+1)
+		}
+	}
+	for _, root := range tree.GetRoots() {
+		walk(root, 0)
+	}
+	slices.Sort(got)
+	got = slices.Compact(got)
+	if want := []string{`"/ga"`, `"/gb"`}; !slices.Equal(got, want) {
+		t.Errorf("Describe beneath g reads %q, want %q (\"\" is a copy that read no invocation)", got, want)
+	}
+}
+
+// framedGiveUpSrc has the invocations framedPath cannot name one copy for.
+const framedGiveUpSrc = `package main
+
+type Mux struct{}
+
+func (m *Mux) Group(p string) *Mux
+func (m *Mux) GET(p string)
+
+func New() *Mux
+
+func At(parent *Mux, at string) *Mux { g := parent.Group(at); g.GET("/own"); return g }
+
+func viaFwd(p *Mux, x string) { g := At(p, x); g.GET("/more") }
+
+func viaRe(p *Mux, x string) { p = New(); g := At(p, x); g.GET("/more") }
+
+func pair(a, b *Mux, x string) { g := At(a, x); g.GET("/more") }
+
+func main() {
+	r := New()
+	viaFwd(r.Group("/t"), "/c")
+	m := map[int]*Mux{}
+	viaFwd(m[0], "/m")
+	viaRe(r, "/re")
+	pair(r, r, "/pr")
+}
+`
+
+// TestReturnResolverFramedPathGivesUp covers the invocations framedPath names
+// no copy for, so the returned value keeps no place rather than one another
+// invocation's arguments bind: no invocation at all, a chain past
+// maxReturnHops, a frame argument the invocation does not bind (not its
+// parameter, or one its function reassigns), and a router the invocation
+// passes that has no place.
+func TestReturnResolverFramedPathGivesUp(t *testing.T) {
+	tree, meta := buildModuleTree(t, framedGiveUpSrc)
+	res := &returnResolver{
+		t:        tree,
+		boundTo:  map[string]map[*metadata.CallGraphEdge]paramBind{},
+		moves:    map[*metadata.CallGraphEdge]int{},
+		params:   map[string]paramMemo{},
+		memo:     map[returnMemoKey]returnMemo{},
+		visiting: map[returnMemoKey]bool{},
+	}
+	edges := func(caller, callee string) []*metadata.CallGraphEdge {
+		t.Helper()
+		var found []*metadata.CallGraphEdge
+		for i := range meta.CallGraph {
+			e := &meta.CallGraph[i]
+			if getString(meta, e.Caller.Name) == caller && getString(meta, e.Callee.Name) == callee {
+				found = append(found, e)
+			}
+		}
+		if len(found) == 0 {
+			t.Fatalf("no %s -> %s edge", caller, callee)
+		}
+		return found
+	}
+	// arg is the parameter of the function the invocation enters, as the
+	// helper's call inside it passes it on.
+	param := func(e *metadata.CallGraphEdge, name string) metadata.CallArgument {
+		t.Helper()
+		a, ok := e.ParamArgMap[name]
+		if !ok {
+			t.Fatalf("%s has no parameter %s", getString(meta, e.Callee.Name), name)
+		}
+		return a
+	}
+	frame := childSpec{key: "frame"}
+	fwd := edges("main", "viaFwd")
+	sort.Slice(fwd, func(i, j int) bool { return fwd[i].Position < fwd[j].Position })
+	inT, inM := res.enter(fwd[0], "t", noInvocation), res.enter(fwd[1], "m", noInvocation)
+	p := param(edges("viaFwd", "At")[0], "parent")
+
+	if got, ok := res.framedPath(frame, p, inT, 0); !ok || len(got) < 2 || got[0] != "frame" {
+		t.Fatalf("framedPath through viaFwd(r.Group(\"/t\")) = %v, %v; want the frame above the group", got, ok)
+	}
+	if _, ok := res.framedPath(frame, p, noInvocation, 0); ok {
+		t.Error("framedPath outside any invocation: want none, every invocation has a copy of its own")
+	}
+	capped := res.capped
+	if _, ok := res.framedPath(frame, p, inT, maxReturnHops+1); ok || res.capped != capped+1 {
+		t.Errorf("framedPath past maxReturnHops: ok=%v, capped %d -> %d; want none, counted", ok, capped, res.capped)
+	}
+	// pair's `a` is none of viaFwd's parameters.
+	if _, ok := res.framedPath(frame, param(edges("pair", "At")[0], "parent"), inT, 0); ok {
+		t.Error("framedPath for an argument the invocation does not bind: want none")
+	}
+	if _, ok := res.framedPath(frame, p, inM, 0); ok {
+		t.Error("framedPath for a router passed as m[0], which has no place: want none")
+	}
+	inRe := res.enter(edges("main", "viaRe")[0], "re", noInvocation)
+	if _, ok := res.framedPath(frame, param(edges("viaRe", "At")[0], "parent"), inRe, 0); ok {
+		t.Error("framedPath through viaRe, which reassigns p: want none")
 	}
 }

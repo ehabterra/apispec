@@ -84,7 +84,9 @@ func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 // documented /t/{at}/own only; the forwarding function's own routes on the
 // returned group lost /t and the prefix (/more). Each invocation's Group now
 // sits under /t with its own prefix, and carries that invocation's routes.
-// So does an invocation handed a group made in its argument list.
+// So does an invocation handed a group made in its argument list, and each
+// invocation of the outer of two forwarding levels. A prefix read at runtime
+// keeps its placeholder, once, beside the literal one.
 func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_gin", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
@@ -101,6 +103,18 @@ func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 		"/t/d/more",
 		"/i/e/own",
 		"/i/e/more",
+		"/u/m/own",
+		"/u/n/own",
+		"/u/m/more",
+		"/u/n/more",
+		"/k/ka/own",
+		"/k/ka/more",
+		"/k/{kp}/own",
+		"/k/{kp}/more",
+		"/w/wa/own",
+		"/w/wb/own",
+		"/w/wa/more",
+		"/w/wb/more",
 	})
 }
 

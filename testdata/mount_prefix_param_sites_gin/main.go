@@ -14,10 +14,22 @@
 //	                         group sit under it; there is no /t/{at}/own and
 //	                         no unprefixed /c/own (issue #753)
 //	/i/e/own, /i/e/more    viaFwd handed a group made inside its argument list
+//	/u/m/own, /u/n/own     twoAt reached through two forwarding levels,
+//	/u/m/more, /u/n/more     viaOut -> viaIn, the outer invoked twice: each
+//	                         invocation's Group binds the prefix viaOut was
+//	                         passed, and viaIn's routes on the returned group
+//	                         sit under it
+//	/k/ka/own, /k/ka/more  keepAt reached through viaKeep, invoked with a
+//	/k/{kp}/own,             literal and with a value read at runtime: the
+//	/k/{kp}/more             placeholder stays, once
+//	/w/wa/own, /w/wb/own   twinAt reached through viaTwin, which passes its
+//	/w/wa/more, /w/wb/more   group twice: each invocation still binds its
+//	                         own prefix
 package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/gin-gonic/gin"
 )
@@ -53,6 +65,42 @@ func viaFwd(p *gin.RouterGroup, x string) {
 	g.GET("/more", h)
 }
 
+func twoAt(parent *gin.RouterGroup, at string) *gin.RouterGroup {
+	g := parent.Group(at)
+	g.GET("/own", h)
+	return g
+}
+
+func viaIn(q *gin.RouterGroup, in string) {
+	g := twoAt(q, in)
+	g.GET("/more", h)
+}
+
+func viaOut(p *gin.RouterGroup, out string) { viaIn(p, out) }
+
+func keepAt(parent *gin.RouterGroup, kp string) *gin.RouterGroup {
+	g := parent.Group(kp)
+	g.GET("/own", h)
+	return g
+}
+
+func viaKeep(p *gin.RouterGroup, v string) {
+	g := keepAt(p, v)
+	g.GET("/more", h)
+}
+
+func twinAt(parent, other *gin.RouterGroup, at string) *gin.RouterGroup {
+	_ = other
+	g := parent.Group(at)
+	g.GET("/own", h)
+	return g
+}
+
+func viaTwin(p *gin.RouterGroup, x string) {
+	g := twinAt(p, p, x)
+	g.GET("/more", h)
+}
+
 func main() {
 	r := gin.New()
 	sh := r.Group("/sh")
@@ -68,6 +116,18 @@ func main() {
 	viaFwd(t, "/c")
 	viaFwd(t, "/d")
 	viaFwd(r.Group("/i"), "/e")
+
+	u := r.Group("/u")
+	viaOut(u, "/m")
+	viaOut(u, "/n")
+
+	k := r.Group("/k")
+	viaKeep(k, "/ka")
+	viaKeep(k, os.Getenv("KEEP"))
+
+	w := r.Group("/w")
+	viaTwin(w, "/wa")
+	viaTwin(w, "/wb")
 
 	_ = r.Run()
 }
