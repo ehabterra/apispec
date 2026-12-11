@@ -77,6 +77,13 @@ right as far as they go, they just say less than your code knows.
   written outside the handler, so they do not appear on the operations they
   protect. Add them with [`overrides`](CONFIGURATION.md#overrides) or a
   document-level convention.
+- **A conditionally registered route is documented as always present.** A
+  route added behind a runtime condition —
+  `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
+  feature flag read from config — is found and documented like any other, and
+  nothing in the document says it may be absent from a running server. A route
+  table populated at start-up is a different case: its paths are runtime values
+  (see below).
 - **A media type must be a constant.** The renderer or encoder decides it
   where there is one — `c.XML(...)`, an `xml`/`yaml` `Encoder`, `http.Error`,
   the framework's `String`/`HTML`/`ProtoBuf` helpers — and a handler that
@@ -139,14 +146,6 @@ right as far as they go, they just say less than your code knows.
   A cross-package type used as a **type argument** also loses its package in the
   component name (`app_Page_Product`, where the same type returned directly is
   `app_inner_Product`).
-- Command libraries that dispatch through a **factory map** (`mitchellh/cli`,
-  `hashicorp/cli`) or **reflection-invoked methods** (`alecthomas/kong`) — the
-  command body is never reached from your code, so nothing it registers is
-  documented.
-
-- **Conditional registration** — routes added behind a runtime condition
-  (a feature flag read from config, a plugin registry populated at start-up) are
-  generally not resolved.
 - Command libraries that dispatch through a **factory map** (`mitchellh/cli`,
   `hashicorp/cli`) or **reflection-invoked methods** (`alecthomas/kong`) — the
   command body is never reached from your code, so nothing it registers is
