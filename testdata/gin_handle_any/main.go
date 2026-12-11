@@ -58,6 +58,20 @@ func items(c *gin.Context) {
 	}
 }
 
+// getOrders is named for GET but serves GET and PUT by dispatching on the
+// request method. Any sends it every verb, so the name is a guess the switch
+// overrides: it splits like items.
+func getOrders(c *gin.Context) {
+	switch c.Request.Method {
+	case http.MethodGet:
+		c.JSON(http.StatusOK, []Entry{})
+	case http.MethodPut:
+		c.JSON(http.StatusAccepted, Entry{})
+	default:
+		c.Status(http.StatusMethodNotAllowed)
+	}
+}
+
 // register forwards the caller's verb to Handle.
 func register(g *gin.RouterGroup, method, path string, h gin.HandlerFunc) {
 	g.Handle(method, path, h)
@@ -80,6 +94,7 @@ func main() {
 	api := r.Group("/api")
 	api.Any("/status", status)
 	api.Any("/items", items)
+	api.Any("/orders", getOrders)
 
 	// Per-route auth on the verb-argument and every-verb registrations: the
 	// middleware sits between the path (after the verb for Handle) and the

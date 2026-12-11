@@ -60,6 +60,9 @@ func TestTestdata_GinHandleAny(t *testing.T) {
 		"/api/status": {"GET"},
 		// Any whose handler switches on c.Request.Method: one per arm.
 		"/api/items": {"GET", "PUT"},
+		// A verb-named handler on Any still splits: Any sends it every verb,
+		// so the name is only the fallback when nothing dispatches.
+		"/api/orders": {"GET", "PUT"},
 		// Per-route auth on Handle and Any.
 		"/vault":   {"POST"},
 		"/private": {"GET"},
@@ -73,6 +76,19 @@ func TestTestdata_GinHandleAny(t *testing.T) {
 	assertRouteAuth(t, out,
 		[][2]string{{"POST", "/vault"}, {"GET", "/private"}},
 		[][2]string{{"GET", "/ping"}, {"DELETE", "/dav/{path}"}, {"GET", "/health"}})
+
+	// The split attributes each arm's body to its own verb.
+	orders := out.Paths["/api/orders"]
+	if put := opFor(orders, "PUT"); put != nil {
+		if _, ok := put.Responses["202"]; !ok {
+			t.Errorf("PUT /api/orders: want the PUT arm's 202, got %v", keysOf(put.Responses))
+		}
+	}
+	if get := opFor(orders, "GET"); get != nil {
+		if _, ok := get.Responses["202"]; ok {
+			t.Errorf("GET /api/orders must not carry the PUT arm's 202")
+		}
+	}
 
 	dav := out.Paths["/dav/{path}"]
 	if del := opFor(dav, "DELETE"); del != nil {

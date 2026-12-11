@@ -254,8 +254,10 @@ func TestSweepExtractRouteDetails(t *testing.T) {
 		if !m.extractRouteDetails(sweepNode(edge), route) {
 			t.Fatal("expected details to be found")
 		}
-		if route.Method != "DELETE" || !route.MethodExplicit {
-			t.Errorf("Method = %q (explicit=%v), want DELETE explicit", route.Method, route.MethodExplicit)
+		// A name-inferred verb is never explicit: the registration sends the
+		// handler every verb, so a method dispatch in it must still split.
+		if route.Method != "DELETE" || route.MethodExplicit {
+			t.Errorf("Method = %q (explicit=%v), want DELETE not explicit", route.Method, route.MethodExplicit)
 		}
 	})
 

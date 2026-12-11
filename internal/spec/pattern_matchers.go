@@ -1138,15 +1138,16 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		routeInfo.MethodExplicit = true
 		found = true
 	} else if hi, ok := r.handlerArgIndex(edge); ok && r.pattern.MethodFromHandler {
-		// Extract method from handler function name. Only a real mapping hit
-		// makes the verb explicit — a DefaultMethod fallback keeps the route
-		// open so a `switch r.Method` handler still splits per dispatch verb.
+		// Extract method from handler function name. The verb is never
+		// explicit, mapping hit or not: a registration that reads its verb from
+		// the handler's name sends that handler every verb (chi Handle, gin/echo
+		// Any, fiber All), so the name is a guess and a `switch r.Method` in
+		// the handler outranks it — `Any("/x", getX)` serving GET and PUT
+		// splits into both (golden rule #8: dispatch before name inference).
 		handlerArg, _ := r.spreadHandlerArg(edge, hi, node)
 		handlerName := r.contextProvider.GetArgumentInfo(handlerArg)
 		if handlerName != "" {
-			var matched bool
-			routeInfo.Method, matched = r.methodFromFunctionName(handlerName, r.pattern.MethodExtraction)
-			routeInfo.MethodExplicit = matched
+			routeInfo.Method, _ = r.methodFromFunctionName(handlerName, r.pattern.MethodExtraction)
 			found = true
 		}
 	} else if methods := r.verbsAt(edge, node); len(methods) > 0 {
