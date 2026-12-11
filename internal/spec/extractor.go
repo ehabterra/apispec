@@ -5680,7 +5680,7 @@ func (p *ParamPatternMatcherImpl) paramWireName(arg *metadata.CallArgument, node
 	// every assignment the call can actually reach has to agree. A name
 	// assigned once resolves; one the code rewrites on a branch stays
 	// unresolved and the parameter is left out (issue #453).
-	if value, ok := p.variableValue(arg, node, 0); ok && value != "" {
+	if value, ok := p.variableValue(arg, node, codePos{}, 0); ok && value != "" {
 		return value, true
 	}
 	// An empty resolution is NOT a name. For a path the empty string is a

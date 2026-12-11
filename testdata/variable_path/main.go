@@ -105,6 +105,23 @@ func main() {
 	}
 	mux.HandleFunc("GET "+arm+"/d", list)
 
+	// A variable's value is read where it is ASSIGNED: src is written again
+	// after copied and joinedLate took it, and the registrations must see what
+	// those two hold, not what src holds by then.
+	src := "/before"
+	copied := src
+	joinedLate := src + "/cat"
+	src = "/after"
+	_ = src
+	mux.HandleFunc("GET "+copied+"/v", list)
+	mux.HandleFunc("GET "+joinedLate, list)
+
+	// A variable extended from its own value: the right-hand side reads the
+	// write before the statement, not the statement's own.
+	grown := "/grown"
+	grown = grown + "/more"
+	mux.HandleFunc("GET "+grown, list)
+
 	later := "/first"
 	mux.HandleFunc("GET "+later+"/c", list)
 	later = "/second"

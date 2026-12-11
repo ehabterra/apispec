@@ -45,6 +45,8 @@ func dyn(c *gin.Context)    { c.String(200, "ok") }
 func helper(c *gin.Context) { c.String(200, "ok") }
 func cat(c *gin.Context)    { c.String(200, "ok") }
 func fixed(c *gin.Context)  { c.String(200, "ok") }
+func paren(c *gin.Context)  { c.String(200, "ok") }
+func old(c *gin.Context)    { c.String(200, "ok") }
 
 func main() {
 	r := gin.New()
@@ -88,6 +90,19 @@ func main() {
 	// Negative: the prefix is a constant, a segment of the API.
 	xg := r.Group(conf.Fixed("/fixed"))
 	xg.GET("/c", fixed)
+
+	// Negative: the same constant prefix, in parentheses.
+	qg := r.Group(conf.Paren("/paren"))
+	qg.GET("/q", paren)
+
+	// The call's argument is read where the call is made: sp is written again
+	// after ob took its value, and the group is under the value ob holds.
+	sp := "/old"
+	ob := conf.BaseUri(sp)
+	sp = "/new"
+	_ = sp
+	og := r.Group(ob)
+	og.GET("/o", old)
 
 	// Package-level group, registered on from another function and package.
 	APIv1 = r.Group(conf.BaseUri(api.PkgUri))

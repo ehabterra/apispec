@@ -69,6 +69,14 @@ func runtimeCall(meta *metadata.Metadata, args ...*metadata.CallArgument) *metad
 	return call
 }
 
+// parenOf builds `(inner)`.
+func parenOf(meta *metadata.Metadata, inner *metadata.CallArgument) *metadata.CallArgument {
+	p := metadata.NewCallArgument(meta)
+	p.SetKind(metadata.KindParen)
+	p.X = inner
+	return p
+}
+
 // rets wraps single-valued return statements.
 func rets(values ...*metadata.CallArgument) [][]metadata.CallArgument {
 	out := make([][]metadata.CallArgument, len(values))
@@ -124,6 +132,31 @@ func TestCallResultPath(t *testing.T) {
 				concatOf(meta, concatLit(meta, "/v0"), concatIdent(meta, "res")),
 			)}
 		}, ""},
+		{"a parenthesized constant prefix declines", func(meta *metadata.Metadata) pathCallee {
+			// `("/v0") + res`: the parentheses do not make the segment a
+			// runtime value.
+			return pathCallee{returns: rets(
+				concatIdent(meta, "res"),
+				concatOf(meta, parenOf(meta, concatLit(meta, "/v0")), concatIdent(meta, "res")),
+			)}
+		}, ""},
+		{"an unclassified prefix kind declines", func(meta *metadata.Metadata) pathCallee {
+			// An index expression is neither a call nor a field read; it may
+			// hold anything, so it is not assumed to be runtime.
+			idx := metadata.NewCallArgument(meta)
+			idx.SetKind(metadata.KindIndex)
+			idx.X = concatSelector(meta, "c", "parts")
+			return pathCallee{returns: rets(
+				concatIdent(meta, "res"),
+				concatOf(meta, idx, concatIdent(meta, "res")),
+			)}
+		}, ""},
+		{"a parenthesized runtime prefix and bare parameter resolve", func(meta *metadata.Metadata) pathCallee {
+			return pathCallee{returns: rets(
+				parenOf(meta, concatIdent(meta, "res")),
+				concatOf(meta, parenOf(meta, runtimeCall(meta)), concatIdent(meta, "res")),
+			)}
+		}, "/api/v1"},
 		{"a prefix that is another parameter or a local declines", func(meta *metadata.Metadata) pathCallee {
 			return pathCallee{returns: rets(
 				concatIdent(meta, "res"),
@@ -166,7 +199,7 @@ func TestCallResultPath(t *testing.T) {
 			call := pathCall(meta, "BaseUri", edge, bound(meta))
 			node := &pathNode{edge: edge}
 
-			v, ok := b.callResultPath(call, node, 0)
+			v, ok := b.callResultPath(call, node, codePos{}, 0)
 			if tc.want == "" {
 				if ok {
 					t.Errorf("want the rung to decline, got %q", v)
@@ -177,7 +210,7 @@ func TestCallResultPath(t *testing.T) {
 				t.Errorf("got (%q, %v), want (%q, true)", v, ok, tc.want)
 			}
 			// Frame-free (a call-site rung) reads a literal argument the same.
-			if v, ok := b.callResultPath(call, nil, 0); !ok || v != tc.want {
+			if v, ok := b.callResultPath(call, nil, codePos{}, 0); !ok || v != tc.want {
 				t.Errorf("frame-free: got (%q, %v), want (%q, true)", v, ok, tc.want)
 			}
 		})
@@ -203,7 +236,7 @@ func TestCallResultPathArgument(t *testing.T) {
 		arg := concatOf(meta, concatLit(meta, "/api"), concatLit(meta, "/v1"))
 		b, call, edge := setup(nil)
 		call.ParamArgMap["res"] = *arg
-		if v, ok := b.callResultPath(call, &pathNode{edge: edge}, 0); !ok || v != "/api/v1" {
+		if v, ok := b.callResultPath(call, &pathNode{edge: edge}, codePos{}, 0); !ok || v != "/api/v1" {
 			t.Errorf("got (%q, %v), want (\"/api/v1\", true)", v, ok)
 		}
 	})
@@ -212,17 +245,17 @@ func TestCallResultPathArgument(t *testing.T) {
 		meta := newTestMeta()
 		b, call, edge := setup(nil)
 		call.ParamArgMap["res"] = *concatIdent(meta, "unknown")
-		if v, ok := b.callResultPath(call, &pathNode{edge: edge}, 0); ok {
+		if v, ok := b.callResultPath(call, &pathNode{edge: edge}, codePos{}, 0); ok {
 			t.Errorf("want no value for an unreadable argument, got %q", v)
 		}
-		if v, ok := b.callResultPath(call, nil, 0); ok {
+		if v, ok := b.callResultPath(call, nil, codePos{}, 0); ok {
 			t.Errorf("frame-free: want no value for a frame-dependent argument, got %q", v)
 		}
 	})
 
 	t.Run("a call that binds nothing declines", func(t *testing.T) {
 		b, call, edge := setup(nil)
-		if v, ok := b.callResultPath(call, &pathNode{edge: edge}, 0); ok {
+		if v, ok := b.callResultPath(call, &pathNode{edge: edge}, codePos{}, 0); ok {
 			t.Errorf("want no value, got %q", v)
 		}
 	})
@@ -230,21 +263,21 @@ func TestCallResultPathArgument(t *testing.T) {
 	t.Run("guards", func(t *testing.T) {
 		meta := newTestMeta()
 		b, call, edge := setup(map[string]metadata.CallArgument{"res": *concatLit(meta, "/x")})
-		if _, ok := b.callResultPath(nil, nil, 0); ok {
+		if _, ok := b.callResultPath(nil, nil, codePos{}, 0); ok {
 			t.Error("nil call must not resolve")
 		}
-		if _, ok := b.callResultPath(concatLit(meta, "/x"), nil, 0); ok {
+		if _, ok := b.callResultPath(concatLit(meta, "/x"), nil, codePos{}, 0); ok {
 			t.Error("a non-call must not resolve here")
 		}
-		if _, ok := b.callResultPath(call, &pathNode{edge: edge}, maxPathVarDepth); ok {
+		if _, ok := b.callResultPath(call, &pathNode{edge: edge}, codePos{}, maxPathVarDepth); ok {
 			t.Error("the depth bound must stop the walk")
 		}
 		call.Edge = nil
-		if _, ok := b.callResultPath(call, nil, 0); ok {
+		if _, ok := b.callResultPath(call, nil, codePos{}, 0); ok {
 			t.Error("a call with no edge and no frame to find one in must not resolve")
 		}
 		other := &BasePatternMatcher{contextProvider: &stubContextProvider{}}
-		if _, ok := other.callResultPath(call, nil, 0); ok {
+		if _, ok := other.callResultPath(call, nil, codePos{}, 0); ok {
 			t.Error("no metadata means no callee body to read")
 		}
 	})

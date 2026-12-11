@@ -49,9 +49,10 @@ import "github.com/ehabterra/apispec/internal/metadata"
 // the body itself shows the prefix can be absent.
 //
 // The call-site argument is resolved by the rest of the ladder in node's frame,
-// where the call is written; with no node (a call-site rung with no frame to
-// evaluate in) only a frame-free value — a literal or a constant — is accepted.
-func (b *BasePatternMatcher) callResultPath(call *metadata.CallArgument, node TrackerNodeInterface, depth int) (string, bool) {
+// where the call is written, and read at `at` (see variableValue); with no node
+// (a call-site rung with no frame to evaluate in) only a frame-free value — a
+// literal or a constant — is accepted.
+func (b *BasePatternMatcher) callResultPath(call *metadata.CallArgument, node TrackerNodeInterface, at codePos, depth int) (string, bool) {
 	if call == nil || call.GetKind() != metadata.KindCall || depth >= maxPathVarDepth {
 		return "", false
 	}
@@ -78,17 +79,17 @@ func (b *BasePatternMatcher) callResultPath(call *metadata.CallArgument, node Tr
 	if node == nil {
 		return b.callSiteArgValue(&bound, depth+1)
 	}
-	return b.pathValue(&bound, node, depth+1)
+	return b.pathValue(&bound, node, at, depth+1)
 }
 
-// pathValue resolves a whole path expression in node's frame, reporting false
-// when any part of it would have needed a placeholder.
-func (b *BasePatternMatcher) pathValue(arg *metadata.CallArgument, node TrackerNodeInterface, depth int) (string, bool) {
+// pathValue resolves a whole path expression in node's frame, read at `at`,
+// reporting false when any part of it would have needed a placeholder.
+func (b *BasePatternMatcher) pathValue(arg *metadata.CallArgument, node TrackerNodeInterface, at codePos, depth int) (string, bool) {
 	if arg.GetKind() == metadata.KindBinary {
-		v, dyn := b.resolveConcatenatedPath(arg, node, depth)
+		v, dyn := b.resolveConcatenatedPath(arg, node, at, depth)
 		return v, len(dyn) == 0
 	}
-	v, name := b.resolvePathOperand(arg, node, depth)
+	v, name := b.resolvePathOperand(arg, node, at, depth)
 	return v, name == ""
 }
 
@@ -126,9 +127,7 @@ func (b *BasePatternMatcher) passedThroughParam(body calleeBody, params map[stri
 // returnedParam classifies one returned value: the bare parameter, or the
 // parameter concatenated after a runtime prefix.
 func (b *BasePatternMatcher) returnedParam(rv *metadata.CallArgument, params map[string]metadata.CallArgument) (name string, bare, ok bool) {
-	if inner, isConv := conversionOperand(rv); isConv {
-		rv = inner
-	}
+	rv = unwrapValue(rv)
 	if name, ok := paramIdent(rv, params); ok {
 		return name, true, true
 	}
@@ -148,11 +147,10 @@ func (b *BasePatternMatcher) returnedParam(rv *metadata.CallArgument, params map
 	return name, false, true
 }
 
-// paramIdent reports the parameter an identifier names, through a conversion.
+// paramIdent reports the parameter an identifier names, through parentheses
+// and conversions.
 func paramIdent(arg *metadata.CallArgument, params map[string]metadata.CallArgument) (string, bool) {
-	if inner, isConv := conversionOperand(arg); isConv {
-		arg = inner
-	}
+	arg = unwrapValue(arg)
 	if arg.GetKind() != metadata.KindIdent {
 		return "", false
 	}
@@ -165,23 +163,42 @@ func paramIdent(arg *metadata.CallArgument, params map[string]metadata.CallArgum
 // runtime — a call or a field read — rather than something the path would be
 // wrong without.
 //
-// An identifier is refused whatever it names: a parameter's value comes from
-// the caller and may well be a literal segment, and a local may hold a
-// constant. A constant is refused because it IS a segment of the API. An
-// operand that reads any parameter is refused too, since its value then
-// depends on the path rather than on the deployment.
+// Only those two forms are accepted, after looking through parentheses and
+// conversions; every other kind is refused rather than assumed runtime, since a
+// kind this does not classify can hold a constant — `("/v0") + res` is a
+// constant segment in parentheses. An identifier is refused whatever it names:
+// a parameter's value comes from the caller and may well be a literal segment,
+// and a local may hold a constant. A constant is refused because it IS a
+// segment of the API. An operand that reads any parameter is refused too, since
+// its value then depends on the path rather than on the deployment.
 func (b *BasePatternMatcher) runtimeOperand(op *metadata.CallArgument, params map[string]metadata.CallArgument) bool {
-	if inner, isConv := conversionOperand(op); isConv {
-		op = inner
-	}
+	op = unwrapValue(op)
 	switch op.GetKind() {
-	case metadata.KindIdent, metadata.KindLiteral, "":
+	case metadata.KindCall, metadata.KindSelector:
+	default:
 		return false
 	}
 	if _, isConst := b.contextProvider.ConstantValue(op); isConst {
 		return false
 	}
 	return !readsParam(op, params)
+}
+
+// unwrapValue looks through parentheses and conversions, neither of which
+// changes the string an operand holds.
+func unwrapValue(arg *metadata.CallArgument) *metadata.CallArgument {
+	for arg != nil {
+		if arg.GetKind() == metadata.KindParen {
+			arg = arg.X
+			continue
+		}
+		inner, ok := conversionOperand(arg)
+		if !ok {
+			return arg
+		}
+		arg = inner
+	}
+	return nil
 }
 
 // callEdgeAt finds the call graph edge of a call expression that carries none

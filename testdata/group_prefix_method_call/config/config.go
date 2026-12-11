@@ -49,3 +49,12 @@ func (c *Config) Fixed(res string) string {
 	}
 	return "/v0" + res
 }
+
+// Paren is Fixed with the constant in parentheses: the same constant segment,
+// so it must decline the same way.
+func (c *Config) Paren(res string) string {
+	if c.u == nil {
+		return res
+	}
+	return ("/v0") + res
+}

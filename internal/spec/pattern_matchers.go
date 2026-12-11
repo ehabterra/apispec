@@ -64,12 +64,12 @@ func (b *BasePatternMatcher) resolvePathArg(arg *metadata.CallArgument, node Tra
 	}
 	switch arg.GetKind() {
 	case metadata.KindBinary:
-		return b.resolveConcatenatedPath(arg, node, 0)
+		return b.resolveConcatenatedPath(arg, node, codePos{}, 0)
 	case metadata.KindCall:
 		// A call is evaluated only when its body hands back the argument it was
 		// given (callResultPath, issue #686); anything else stays the
 		// placeholder.
-		if v, ok := b.callResultPath(arg, node, 0); ok {
+		if v, ok := b.callResultPath(arg, node, codePos{}, 0); ok {
 			return v, nil
 		}
 		p, name := placeholderFor(arg)
@@ -86,7 +86,7 @@ func (b *BasePatternMatcher) resolvePathArg(arg *metadata.CallArgument, node Tra
 		// two different helper parameters collapsed onto that one key. A
 		// placeholder says what is true when nothing resolves, and #428 reports
 		// it rather than emitting it.
-		value, name := b.resolvePathOperand(arg, node, 0)
+		value, name := b.resolvePathOperand(arg, node, codePos{}, 0)
 		return value, dynamicNameList(name)
 	case metadata.KindLiteral:
 		// The literal IS the path, and this is the overwhelmingly common case:
@@ -107,7 +107,7 @@ func (b *BasePatternMatcher) resolvePathArg(arg *metadata.CallArgument, node Tra
 	//
 	// A placeholder is the honest answer instead, and #428 reports the
 	// registration rather than emitting a path built at runtime.
-	value, name := b.resolvePathOperand(arg, node, 0)
+	value, name := b.resolvePathOperand(arg, node, codePos{}, 0)
 	return value, dynamicNameList(name)
 }
 
@@ -162,7 +162,9 @@ func conversionOperand(arg *metadata.CallArgument) (*metadata.CallArgument, bool
 // order. An operand that cannot be evaluated becomes a {placeholder} rather
 // than disappearing: an unresolved prefix must leave the route addressable and
 // visibly incomplete, not silently shorten its path.
-func (b *BasePatternMatcher) resolveConcatenatedPath(arg *metadata.CallArgument, node TrackerNodeInterface, depth int) (path string, dynamicNames []string) {
+//
+// at is where a variable among the operands is read (see variableValue).
+func (b *BasePatternMatcher) resolveConcatenatedPath(arg *metadata.CallArgument, node TrackerNodeInterface, at codePos, depth int) (path string, dynamicNames []string) {
 	operands := flattenConcat(arg, nil)
 	if operands == nil {
 		// Not a `+` chain (no other operator builds a path); treat the whole
@@ -173,7 +175,7 @@ func (b *BasePatternMatcher) resolveConcatenatedPath(arg *metadata.CallArgument,
 
 	var sb strings.Builder
 	for _, operand := range operands {
-		value, name := b.resolvePathOperand(operand, node, depth)
+		value, name := b.resolvePathOperand(operand, node, at, depth)
 		sb.WriteString(value)
 		// EVERY placeholder needs its name reported: each one becomes a declared
 		// path parameter, and a `{name}` left undeclared is an invalid path
@@ -208,14 +210,14 @@ func flattenConcat(arg *metadata.CallArgument, acc []*metadata.CallArgument) []*
 // resolvePathOperand evaluates one operand of a concatenated path. It returns
 // the value to append and, when the operand had to be approximated, the
 // placeholder name the caller registers as a parameter.
-func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node TrackerNodeInterface, depth int) (value, dynamicName string) {
+func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node TrackerNodeInterface, at codePos, depth int) (value, dynamicName string) {
 	if arg == nil {
 		return "", ""
 	}
 	// A conversion changes the TYPE and never the string inside it, so
 	// `string(prefix)` is resolved as `prefix` is (issue #433).
 	if inner, ok := conversionOperand(arg); ok {
-		return b.resolvePathOperand(inner, node, depth)
+		return b.resolvePathOperand(inner, node, at, depth)
 	}
 	// Literals and constants, including a const declared in another package.
 	if v, ok := b.contextProvider.ConstantValue(arg); ok {
@@ -235,12 +237,12 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 		// `mount(r, conf.BaseUri("/x"))`: the caller passed a call. Its own
 		// argument lives in the caller's frame, which this rung does not hold,
 		// so only a frame-free one is read.
-		if v, ok := b.callResultPath(caller, nil, depth); ok {
+		if v, ok := b.callResultPath(caller, nil, codePos{}, depth); ok {
 			return v, ""
 		}
 	}
 	// A call written as this operand: `conf.BaseUri("/api") + "/items"`.
-	if v, ok := b.callResultPath(arg, node, depth); ok {
+	if v, ok := b.callResultPath(arg, node, at, depth); ok {
 		return v, ""
 	}
 	// A field read off a struct the caller passed in, which is how a generated
@@ -251,7 +253,7 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 		return v, ""
 	}
 	// A local variable holding this part of the path (issue #431).
-	if v, ok := b.variableValue(arg, node, depth); ok {
+	if v, ok := b.variableValue(arg, node, at, depth); ok {
 		return v, ""
 	}
 	// A parameter of the enclosing function, resolved from that function's CALL
@@ -343,7 +345,7 @@ func (b *BasePatternMatcher) callSiteArgValue(arg *metadata.CallArgument, depth 
 		return b.callSiteArgValue(inner, depth+1)
 	}
 	if arg.GetKind() == metadata.KindBinary {
-		if v, dyn := b.resolveConcatenatedPath(arg, nil, depth+1); len(dyn) == 0 {
+		if v, dyn := b.resolveConcatenatedPath(arg, nil, codePos{}, depth+1); len(dyn) == 0 {
 			return v, true
 		}
 		return "", false
@@ -351,7 +353,7 @@ func (b *BasePatternMatcher) callSiteArgValue(arg *metadata.CallArgument, depth 
 	if arg.GetKind() == metadata.KindCall {
 		// Frame-free as well: the call's own argument is read only when it is
 		// a literal or a constant.
-		return b.callResultPath(arg, nil, depth+1)
+		return b.callResultPath(arg, nil, codePos{}, depth+1)
 	}
 	return b.contextProvider.ConstantValue(arg)
 }
@@ -378,7 +380,12 @@ const maxPathVarDepth = 8
 //   - a value that is not itself readable — assigned from a call, read off a
 //     request — resolves to nothing, which is the case the placeholder exists
 //     for.
-func (b *BasePatternMatcher) variableValue(arg *metadata.CallArgument, node TrackerNodeInterface, depth int) (string, bool) {
+//
+// The writes that count are the ones reaching `at`; the zero position means
+// node's own call. A variable read inside another assignment's right-hand side
+// passes that assignment's position (assignedPathValue), since that is where
+// its value was taken.
+func (b *BasePatternMatcher) variableValue(arg *metadata.CallArgument, node TrackerNodeInterface, at codePos, depth int) (string, bool) {
 	if arg == nil || node == nil || depth >= maxPathVarDepth {
 		return "", false
 	}
@@ -390,7 +397,11 @@ func (b *BasePatternMatcher) variableValue(arg *metadata.CallArgument, node Trac
 		return "", false
 	}
 	assigns := pathVarAssignments(b.contextProvider, edge, arg.GetName())
-	assigns = b.assignmentsReaching(assigns, node)
+	if at.valid() {
+		assigns = b.assignmentsReachingAt(assigns, at)
+	} else {
+		assigns = b.assignmentsReaching(assigns, node)
+	}
 	if len(assigns) == 0 {
 		return "", false
 	}
@@ -581,10 +592,17 @@ func assignmentPos(meta *metadata.Metadata, a *metadata.Assignment) codePos {
 // A concatenation is accepted only when EVERY operand resolved: a placeholder
 // inside the value would be reported as what the variable holds, which is a
 // worse answer than reporting the variable as unreadable.
+//
+// The right-hand side is read where it is written, not at the registration:
+// in `p := "/old"; base := conf.BaseUri(p); p = "/new"; r.Group(base)` the
+// prefix is /old, and reading p at the Group took the later write and
+// documented /new. The read point is just before the statement, so
+// `p = p + "/x"` reads the write above it rather than itself.
 func (b *BasePatternMatcher) assignedPathValue(a *metadata.Assignment, node TrackerNodeInterface, depth int) (string, bool) {
 	if a == nil {
 		return "", false
 	}
+	at := b.assignmentReadPoint(a)
 	rhs := &a.Value
 	if inner, ok := conversionOperand(rhs); ok {
 		rhs = inner // `p := RoutePrefix("/x")` holds the string, not the type
@@ -594,17 +612,34 @@ func (b *BasePatternMatcher) assignedPathValue(a *metadata.Assignment, node Trac
 	}
 	switch rhs.GetKind() {
 	case metadata.KindIdent:
-		return b.variableValue(rhs, node, depth+1)
+		return b.variableValue(rhs, node, at, depth+1)
 	case metadata.KindBinary:
-		if v, dyn := b.resolveConcatenatedPath(rhs, node, depth+1); len(dyn) == 0 {
+		if v, dyn := b.resolveConcatenatedPath(rhs, node, at, depth+1); len(dyn) == 0 {
 			return v, true
 		}
 	case metadata.KindCall:
 		// `base := conf.BaseUri(api.ApiUri)`: the same rule as the call written
 		// straight into the registration (issue #686).
-		return b.callResultPath(rhs, node, depth+1)
+		return b.callResultPath(rhs, node, at, depth+1)
 	}
 	return "", false
+}
+
+// assignmentReadPoint is where an assignment's right-hand side is evaluated:
+// one column before the statement, so the statement's own write is not among
+// the values it reads. An unplaceable assignment yields the zero position,
+// which reads at the registration as before.
+func (b *BasePatternMatcher) assignmentReadPoint(a *metadata.Assignment) codePos {
+	impl, ok := b.contextProvider.(*ContextProviderImpl)
+	if !ok {
+		return codePos{}
+	}
+	at := assignmentPos(impl.meta, a)
+	if !at.valid() {
+		return codePos{}
+	}
+	at.col--
+	return at
 }
 
 // structFieldValue resolves `x.Field` when x traces back to a composite literal

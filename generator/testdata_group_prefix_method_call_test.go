@@ -34,12 +34,15 @@ import (
 // in api), the same call assigned to a variable first, a same-package method,
 // the call written straight into a registration, as one operand of a
 // concatenation, passed to a helper that groups on its parameter, and behind a
-// package-level group registered on from another package.
+// package-level group registered on from another package. The argument is read
+// where the call is made, so a variable written again before the group is
+// registered does not change the prefix.
 //
 // The negative shapes must stay placeholders: a method returning two different
 // literals, one returning a runtime value unrelated to its argument, one that
 // always prepends a runtime value, and one that prepends a constant in one
-// branch. Each would document a path the server may not serve.
+// branch, bare or parenthesized. Each would document a path the server may not
+// serve.
 func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 	out := loadTestdata(t, "group_prefix_method_call", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
@@ -53,10 +56,12 @@ func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 		"/api/v1/cat":          "GET", // the call is one operand of a concatenation
 		"/helper/h":            "GET", // the call is passed to a helper that groups on it
 		"/api/v2/albums/{uid}": "GET", // package-level group, registered on elsewhere
+		"/old/o":               "GET", // the argument as it was when the call was made
 		"/{path}/p":            "GET", // negative: two different literals
 		"/{path}/f":            "GET", // negative: a runtime value unrelated to the argument
 		"/{path}/d":            "GET", // negative: no branch returns the bare argument
 		"/{path}/c":            "GET", // negative: a constant prefix in one branch
+		"/{path}/q":            "GET", // negative: the same, in parentheses
 	}
 	for path, method := range want {
 		item, ok := out.Paths[path]
@@ -75,7 +80,7 @@ func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 	// None of the negatives may adopt a literal from the callee's body or the
 	// call's argument: that is the guess the rule exists to refuse.
 	for path := range out.Paths {
-		for _, guess := range []string{"/a/", "/b/", "/ignored", "/only", "/fixed", "/v0"} {
+		for _, guess := range []string{"/a/", "/b/", "/ignored", "/only", "/fixed", "/v0", "/paren", "/new"} {
 			if strings.HasPrefix(path, guess) {
 				t.Errorf("path %q adopted %q from a callee whose result is ambiguous", path, guess)
 			}
