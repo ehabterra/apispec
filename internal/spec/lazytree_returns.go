@@ -952,17 +952,32 @@ func (r *returnResolver) reforward(claims []paramClaim) bool {
 // sameForward reports whether two answers for a forwarded parameter place
 // every call site alike, through the forwarding levels above. The answers
 // are rebuilt on every reading, so the levels are compared by content.
+//
+// A level is shared by every link that reaches its parameter (forwardParamOf
+// memoises it), so the answer is a DAG whose paths multiply with each helper
+// that calls the next several times; pairs already compared are remembered,
+// as forwardHanger.attachments remembers the levels it hung.
 func sameForward(a, b *forwardParam) bool {
+	return sameForwardSeen(a, b, map[[2]*forwardParam]bool{})
+}
+
+func sameForwardSeen(a, b *forwardParam, seen map[[2]*forwardParam]bool) bool {
 	if a == b {
 		return true
 	}
 	if a == nil || b == nil || a.full != b.full || !slices.EqualFunc(a.tops, b.tops, samePlace) {
 		return false
 	}
-	return slices.EqualFunc(a.links, b.links, func(x, y forwardLink) bool {
+	pair := [2]*forwardParam{a, b}
+	if same, ok := seen[pair]; ok {
+		return same
+	}
+	same := slices.EqualFunc(a.links, b.links, func(x, y forwardLink) bool {
 		return x.edge == y.edge && x.hasFrame == y.hasFrame && x.inline == y.inline &&
-			samePlace(x.top, y.top) && sameForward(x.up, y.up)
+			samePlace(x.top, y.top) && sameForwardSeen(x.up, y.up, seen)
 	})
+	seen[pair] = same
+	return same
 }
 
 // pend adds delta to the pending bindings of edges at site.
