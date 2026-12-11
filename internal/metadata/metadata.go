@@ -1980,6 +1980,21 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				arg.Edge = edge
 			}
 		}
+		// A parameter's argument is a copy of the call's own, taken before the
+		// calls it holds were linked above: link it the same way, or a call
+		// passed inline (`reg(dirAt(gt, "/c"))`) has no edge wherever it is
+		// read through the parameter it was passed for (issue #760).
+		for _, edge := range calleeMap {
+			for param, arg := range edge.ParamArgMap {
+				if arg.Edge != nil || arg.GetKind() != KindCall {
+					continue
+				}
+				if linked, ok := calleeMap[arg.ID()]; ok {
+					arg.Edge = linked
+					edge.ParamArgMap[param] = arg
+				}
+			}
+		}
 	}
 }
 

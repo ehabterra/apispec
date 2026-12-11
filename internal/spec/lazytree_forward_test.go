@@ -596,3 +596,38 @@ func checkMountCopies(t *testing.T, copies map[string][][]string, want map[strin
 		}
 	}
 }
+
+// TestSameForwardSharedLevels compares answers whose levels are shared by
+// every link above them, as forwardParamOf memoises them: forty levels of
+// six links each have 6^40 paths, so only a comparison that remembers the
+// pairs it has seen finishes. A difference at the bottom level must still
+// tell the answers apart.
+func TestSameForwardSharedLevels(t *testing.T) {
+	edges := make([]*metadata.CallGraphEdge, 6)
+	for i := range edges {
+		edges[i] = &metadata.CallGraphEdge{}
+	}
+	build := func(bottom string) *forwardParam {
+		fp := &forwardParam{full: true, tops: []returnPlace{{key: bottom}}}
+		for range 40 {
+			next := &forwardParam{full: true, tops: fp.tops}
+			for _, e := range edges {
+				next.links = append(next.links, forwardLink{edge: e, hasFrame: true, up: fp})
+			}
+			fp = next
+		}
+		return fp
+	}
+	if !sameForward(build("g"), build("g")) {
+		t.Error("equal answers built separately compare unequal")
+	}
+	a, b := build("g"), build("g")
+	bottom := b
+	for bottom.links != nil {
+		bottom = bottom.links[len(bottom.links)-1].up
+	}
+	bottom.full = false
+	if sameForward(a, b) {
+		t.Error("answers differing at the bottom level compare equal")
+	}
+}

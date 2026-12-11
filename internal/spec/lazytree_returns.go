@@ -867,19 +867,8 @@ func (r *returnResolver) resolvePending(claims []paramClaim) []paramClaim {
 				if fp == nil || len(fp.tops) == 0 {
 					continue
 				}
-				c.forward = fp
+				r.bindForward(&c, fp)
 				resolved = append(resolved, c)
-				// Only a binding every invocation shares moves the helper's
-				// calls out of its body; otherwise the invocations it could not
-				// place keep them there (see LazyTree.boundAt).
-				if fp.full {
-					c.bind.tops = fp.tops
-					c.bind.framed = r.t.framesBinding(c.bind.edge)
-					r.bind(c.site, c.bind, c.edges)
-					for _, e := range c.edges {
-						r.moves[e] += len(fp.tops) - 1
-					}
-				}
 				continue
 			}
 			place, ok := r.argPlace(c.bind.arg, c.bind.edge, 0)
@@ -905,6 +894,90 @@ func (r *returnResolver) resolvePending(claims []paramClaim) []paramClaim {
 	}
 	r.forget()
 	return resolved
+}
+
+// bindForward resolves the forwarded claim c to fp. Only a binding every
+// invocation shares moves the helper's calls out of its body; otherwise the
+// invocations it could not place keep them there (see LazyTree.boundAt).
+func (r *returnResolver) bindForward(c *paramClaim, fp *forwardParam) {
+	c.forward = fp
+	c.bind.tops, c.bind.framed = nil, false
+	if !fp.full {
+		return
+	}
+	c.bind.tops = fp.tops
+	c.bind.framed = r.t.framesBinding(c.bind.edge)
+	r.bind(c.site, c.bind, c.edges)
+	for _, e := range c.edges {
+		r.moves[e] += len(fp.tops) - 1
+	}
+}
+
+// unbindForward undoes bindForward for c.
+func (r *returnResolver) unbindForward(c *paramClaim) {
+	if c.forward == nil || !c.forward.full {
+		return
+	}
+	for _, e := range c.edges {
+		delete(r.boundTo[c.site], e)
+		r.moves[e] -= len(c.forward.tops)
+	}
+}
+
+// reforward resolves the forwarded claims again, against the frames
+// res.moved holds, and rebinds those whose answer changed (see planMoved).
+// A claim whose parameter no longer resolves keeps its answer. It reports
+// whether any claim was rebound.
+func (r *returnResolver) reforward(claims []paramClaim) bool {
+	changed := false
+	for i := range claims {
+		c := &claims[i]
+		if c.forward == nil {
+			continue
+		}
+		fp, ok := r.forwardOf(c.bind.arg.GetName(), c.bind.edge, 0)
+		if !ok || fp == nil || len(fp.tops) == 0 || sameForward(fp, c.forward) {
+			continue
+		}
+		r.unbindForward(c)
+		r.bindForward(c, fp)
+		changed = true
+	}
+	if changed {
+		r.forget()
+	}
+	return changed
+}
+
+// sameForward reports whether two answers for a forwarded parameter place
+// every call site alike, through the forwarding levels above. The answers
+// are rebuilt on every reading, so the levels are compared by content.
+//
+// A level is shared by every link that reaches its parameter (forwardParamOf
+// memoises it), so the answer is a DAG whose paths multiply with each helper
+// that calls the next several times; pairs already compared are remembered,
+// as forwardHanger.attachments remembers the levels it hung.
+func sameForward(a, b *forwardParam) bool {
+	return sameForwardSeen(a, b, map[[2]*forwardParam]bool{})
+}
+
+func sameForwardSeen(a, b *forwardParam, seen map[[2]*forwardParam]bool) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil || a.full != b.full || !slices.EqualFunc(a.tops, b.tops, samePlace) {
+		return false
+	}
+	pair := [2]*forwardParam{a, b}
+	if same, ok := seen[pair]; ok {
+		return same
+	}
+	same := slices.EqualFunc(a.links, b.links, func(x, y forwardLink) bool {
+		return x.edge == y.edge && x.hasFrame == y.hasFrame && x.inline == y.inline &&
+			samePlace(x.top, y.top) && sameForwardSeen(x.up, y.up, seen)
+	})
+	seen[pair] = same
+	return same
 }
 
 // pend adds delta to the pending bindings of edges at site.
@@ -1553,13 +1626,58 @@ func (t *LazyTree) addMoved(into map[movedEdge][]movedSite, frame func(movedSite
 // edges under, which hanging it must reuse: read once every returned value
 // can be placed, the place could differ from the one the frames were
 // decided for.
+//
+// A claim's place can itself depend on the frames: `gc := dirAt(gt, "/c");
+// reg(gc)` binds reg's calls to the group dirAt returns, and with dirAt
+// called from several sites that group lives only in the frame this site
+// hangs under gt (movedFramePath). Read before any frame was decided, the
+// place fell back to the group's node shared by every site, and reg's
+// routes were documented under all of them (issue #760). So the places are
+// read again against the frames the previous reading decided, until they
+// stop changing (one more reading, nearly always; the hop bound caps it);
+// the frames returned with them are always the ones decided for them.
 func (t *LazyTree) planMoved(res *returnResolver, claims []paramClaim) []returnPlace {
+	places := t.claimPlaces(res, claims)
+	for round := 0; ; round++ {
+		res.moved = t.movedFor(claims, places)
+		res.forget()
+		if round == maxReturnHops {
+			return places
+		}
+		rebound := res.reforward(claims)
+		next := t.claimPlaces(res, claims)
+		if !rebound && slices.EqualFunc(places, next, samePlace) {
+			return places
+		}
+		places = next
+	}
+}
+
+// claimPlaces reads, per claim that is not forwarded, the place its argument
+// moves its edges under, against the frames res.moved holds.
+func (t *LazyTree) claimPlaces(res *returnResolver, claims []paramClaim) []returnPlace {
+	places := make([]returnPlace, len(claims))
+	for i, c := range claims {
+		if c.forward != nil {
+			continue
+		}
+		place, ok := res.argPlace(c.bind.arg, c.bind.edge, 0)
+		if !ok {
+			place = returnPlace{key: c.bind.key}
+		}
+		places[i] = place
+	}
+	return places
+}
+
+// movedFor is the moved map the claims, hung at places, leave behind (see
+// planMoved).
+func (t *LazyTree) movedFor(claims []paramClaim, places []returnPlace) map[movedEdge][]movedSite {
 	moved := map[movedEdge][]movedSite{}
 	frames := func(s movedSite, _ *metadata.CallGraphEdge) bool {
 		_, ok := t.siteFrame(s)
 		return ok
 	}
-	places := make([]returnPlace, len(claims))
 	for i, c := range claims {
 		if c.forward != nil {
 			if t.framesBinding(c.bind.edge) {
@@ -1576,18 +1694,11 @@ func (t *LazyTree) planMoved(res *returnResolver, claims []paramClaim) []returnP
 			}
 			continue
 		}
-		place, ok := res.argPlace(c.bind.arg, c.bind.edge, 0)
-		if !ok {
-			place = returnPlace{key: c.bind.key}
-		}
-		places[i] = place
 		if len(c.edges) > 0 {
-			t.addMoved(moved, frames, c.bind.edge, c.bind.arg, place, c.edges, false)
+			t.addMoved(moved, frames, c.bind.edge, c.bind.arg, places[i], c.edges, false)
 		}
 	}
-	res.moved = moved
-	res.forget()
-	return places
+	return moved
 }
 
 // framedApart reports whether edge, moved under the producer key by parameter

@@ -118,8 +118,12 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		"/swapgroup",
 		// Branch's Group is moved under /bp by both calls, once named by bp
 		// and once by Identity(bp): one node carrying neither suffix, which
-		// documented /a/ba, /b/ba, /b/bb and /bp/{suffix}/ba.
-		"/ba",
+		// documented /a/ba, /b/ba, /b/bb and /bp/{suffix}/ba. Identity(bp)
+		// is now followed to bp (issue #760), so the bp call site's Group
+		// sits beneath a frame of its own, carrying its suffix and its
+		// caller's route; the inline call site has no frame to name it, and
+		// its route stays unprefixed.
+		"/bp/a/ba",
 		"/bb",
 		// Area's calls move the Group under distinct parents, but each moved
 		// copy reads the suffix from neither call: /ap/{suffix}/aa beside
