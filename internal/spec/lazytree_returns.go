@@ -126,6 +126,10 @@ type returnResolver struct {
 	// different keys for one node (`pub` and `Identity(pub)`), and a moved
 	// call reads its arguments from no single one of them (see parentPath).
 	moves map[*metadata.CallGraphEdge]int
+	// moved is movedBy as the parameter bindings will leave it, decided
+	// before any returned value is placed (see LazyTree.planMoved): which
+	// call sites hang a moved call beneath a frame of their own.
+	moved map[movedEdge][]movedSite
 	// pending counts, per helper edge, the parameter bindings that may still
 	// move it once resolved, and pendingAt marks them per call site. A
 	// binding is pending from before the first one is resolved until it is
@@ -577,7 +581,7 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 			if r.argsVary(e, b.edge) {
 				moves := r.moves[e]
 				if moves > 1 {
-					return nil, false
+					return r.movedFramePath(b, e, f, hops)
 				}
 				if moves+r.pending[e] > 1 {
 					r.defers++
@@ -641,6 +645,53 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 		return nil, true
 	}
 	return []string{f.site}, true
+}
+
+// movedFramePath is parentPath for e, moved by the binding b at the call site
+// f along with other call sites: beneath the frame that site hangs under the
+// producer, when it hangs one (see noteMoved). That frame's copy of e runs in
+// the site's invocation alone, so the value e makes there is the one the
+// site's call returns.
+//
+// `c := MountAt(t, "/c"); c.GET("/more", h)` beside `MountAt(t, "/d")` gave
+// up here: both sites move MountAt's `parent.Group(at)` under t, so the
+// shared copy names neither. But each site's Group sits beneath its own
+// frame (issue #703) and the shared copy is not listed at all, so the
+// caller's routes had no place and fell back to MountAt's call node,
+// documented with no prefix (issue #756). A site with no frame still has no
+// one copy: its moved call runs in the shared one.
+func (r *returnResolver) movedFramePath(b paramBind, e *metadata.CallGraphEdge, f invocationFrame, hops int) ([]string, bool) {
+	if b.tops != nil {
+		return nil, false
+	}
+	p, ok := r.argPlace(b.arg, b.edge, hops+1)
+	if !ok {
+		p = returnPlace{key: b.key}
+	}
+	key, ok := r.t.keyIDs[p.key]
+	if !ok {
+		return nil, false
+	}
+	site, ok := r.t.keyIDs[f.site]
+	if !ok || !slices.ContainsFunc(r.moved[movedEdge{edge: e, key: key}], func(s movedSite) bool {
+		return s.site == site && s.framed
+	}) {
+		return nil, false
+	}
+	frame, ok := r.t.siteFrame(movedSite{helper: b.edge, bound: b.arg, place: p})
+	if !ok {
+		return nil, false
+	}
+	if f.up != noInvocation {
+		// The frame hangs beneath every copy of the producer: read the
+		// argument in the invocation b.edge's caller runs in, among them.
+		tree := p
+		p, ok = r.paramArgPlace(b.arg, b.edge, f.up, hops+1)
+		if !ok || !extends(p, tree) {
+			return nil, false
+		}
+	}
+	return append([]string{frame.key, p.key}, p.path...), true
 }
 
 // forwardedPath is parentPath for an edge a forwarded binding moved: beneath
@@ -1464,23 +1515,79 @@ func (t *LazyTree) recordMoved(helper *metadata.CallGraphEdge, bound metadata.Ca
 	if t.movedBy == nil {
 		t.movedBy = map[movedEdge][]movedSite{}
 	}
+	t.addMoved(t.movedBy, t.frameMoved, helper, bound, place, edges, framed)
+}
+
+// addMoved is recordMoved into the map into, with frame deciding, and
+// hanging, each site's frame.
+func (t *LazyTree) addMoved(into map[movedEdge][]movedSite, frame func(movedSite, *metadata.CallGraphEdge) bool,
+	helper *metadata.CallGraphEdge, bound metadata.CallArgument, place returnPlace, edges []*metadata.CallGraphEdge, framed bool) {
 	site := movedSite{site: t.internKey(strings.TrimPrefix(helper.Callee.ID(), "*")), helper: helper, bound: bound, place: place, framed: framed}
 	keyID := t.internKey(place.key)
 	for _, e := range edges {
 		k := movedEdge{edge: e, key: keyID}
-		sites := t.movedBy[k]
+		sites := into[k]
 		if slices.ContainsFunc(sites, func(s movedSite) bool { return s.site == site.site }) {
 			continue
 		}
 		sites = append(sites, site)
 		if len(sites) == 2 && !sites[0].framed {
-			sites[0].framed = t.frameMoved(sites[0], e)
+			sites[0].framed = frame(sites[0], e)
 		}
 		if len(sites) >= 2 && !framed {
-			sites[len(sites)-1].framed = t.frameMoved(site, e)
+			sites[len(sites)-1].framed = frame(site, e)
 		}
-		t.movedBy[k] = sites
+		into[k] = sites
 	}
+}
+
+// planMoved decides how the parameter bindings in claims will move the
+// helpers' calls, as the hanging of those claims records it (noteMoved,
+// noteFramed), but before anything is hung: a value a helper returns is
+// placed before the bindings are applied (see buildRelations), and in a
+// helper called from several sites it lives in the frame the site hangs
+// (see returnResolver.movedFramePath). Nothing is hung here, so the order
+// in which frames join the tree is unchanged.
+//
+// It returns, per claim, the place a claim that is not forwarded moves its
+// edges under, which hanging it must reuse: read once every returned value
+// can be placed, the place could differ from the one the frames were
+// decided for.
+func (t *LazyTree) planMoved(res *returnResolver, claims []paramClaim) []returnPlace {
+	moved := map[movedEdge][]movedSite{}
+	frames := func(s movedSite, _ *metadata.CallGraphEdge) bool {
+		_, ok := t.siteFrame(s)
+		return ok
+	}
+	places := make([]returnPlace, len(claims))
+	for i, c := range claims {
+		if c.forward != nil {
+			if t.framesBinding(c.bind.edge) {
+				continue
+			}
+			shared, framed := t.splitPerInvocation(c)
+			for _, top := range c.forward.tops {
+				if len(shared) > 0 {
+					t.addMoved(moved, frames, c.bind.edge, c.bind.arg, top, shared, false)
+				}
+				if len(framed) > 0 {
+					t.addMoved(moved, frames, c.bind.edge, c.bind.arg, top, framed, true)
+				}
+			}
+			continue
+		}
+		place, ok := res.argPlace(c.bind.arg, c.bind.edge, 0)
+		if !ok {
+			place = returnPlace{key: c.bind.key}
+		}
+		places[i] = place
+		if len(c.edges) > 0 {
+			t.addMoved(moved, frames, c.bind.edge, c.bind.arg, place, c.edges, false)
+		}
+	}
+	res.moved = moved
+	res.forget()
+	return places
 }
 
 // framedApart reports whether edge, moved under the producer key by parameter
@@ -1512,10 +1619,7 @@ func (t *LazyTree) framedApart(edge *metadata.CallGraphEdge, key int32) bool {
 // A binding into a helper that returns nothing hung its own frame already.
 // It reports whether the frame lists edge.
 func (t *LazyTree) frameMoved(site movedSite, edge *metadata.CallGraphEdge) bool {
-	if len(site.place.path) > 0 || t.framesBinding(site.helper) {
-		return false
-	}
-	frame, ok := t.bindingFrame(site.helper, site.bound)
+	frame, ok := t.siteFrame(site)
 	if !ok {
 		return false
 	}
@@ -1534,6 +1638,14 @@ func (t *LazyTree) frameMoved(site movedSite, edge *metadata.CallGraphEdge) bool
 	k := strings.TrimPrefix(edge.Callee.ID(), "*")
 	t.forwardSpecs[frame.arg] = append(t.forwardSpecs[frame.arg], childSpec{key: k, keyID: t.internKey(k), edge: edge})
 	return true
+}
+
+// siteFrame is the frame frameMoved hangs for site, if it hangs one.
+func (t *LazyTree) siteFrame(site movedSite) (childSpec, bool) {
+	if len(site.place.path) > 0 || t.framesBinding(site.helper) {
+		return childSpec{}, false
+	}
+	return t.bindingFrame(site.helper, site.bound)
 }
 
 // producerCopies returns, for an argument node, a copy of each producer it

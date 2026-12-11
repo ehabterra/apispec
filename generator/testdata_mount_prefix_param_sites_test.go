@@ -54,6 +54,11 @@ import (
 // /{mx}/own as well: the forwarded copies no longer counted as moved under
 // the router, so the direct site's copy stood alone, unframed, and was
 // listed for the forwarded invocations too.
+//
+// A helper called directly from two sites whose first caller registers on
+// the router it returns (issue #756) already resolves on chi: the returned
+// router is the factory's, not a call the bindings move. Kept as regression
+// coverage beside the gin and mux forms, variable-first and inline.
 func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_chi", spec.DefaultChiConfig())
 	noDanglingRefs(t, out)
@@ -81,6 +86,12 @@ func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 		"/mc/own",
 		"/md/own",
 		"/me/own",
+		"/dc/own",
+		"/dd/own",
+		"/dc/dmore",
+		"/ic/own",
+		"/id/own",
+		"/ic/imore",
 	})
 }
 
@@ -99,8 +110,24 @@ func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 // keeps its placeholder, once, beside the literal one. The helper called
 // directly between two forwarded invocations keeps /x on every copy, and no
 // /x/{mx}/own.
+//
+// Called directly from two sites, the helper's own routes had their prefixes
+// but the caller's routes on the returned group had none (issue #756):
+// `c := dirAt(dt, "/c"); c.GET("/dmore", h)` beside `dirAt(dt, "/d")`
+// documented /dmore. Both sites move the helper's Group under dt, so the
+// shared copy names neither invocation; each site's copy beneath its own
+// frame does, and the caller's route now sits there, inline as well as
+// through a variable. A site whose prefix is read at runtime keeps its
+// placeholder for its caller's route too, beside the literal site's. A
+// helper that may group on another router than its parameter still places
+// its group nowhere.
 func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_gin", spec.DefaultGinConfig())
+	for _, wrong := range []string{"/dmore", "/c/dmore", "/dt/dmore", "/dt/{at}/dmore", "/dt/d/dmore", "/imore", "/it/d/imore", "/rmore", "/also", "/rt/c/also"} {
+		if hasPath(out, wrong) {
+			t.Errorf("unexpected path %q: the caller's route is not under its own call site's group", wrong)
+		}
+	}
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 	assertExactGetPaths(t, out, []string{
@@ -132,6 +159,19 @@ func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 		"/x/me/own",
 		"/x/mc/more",
 		"/x/me/more",
+		"/dt/c/own",
+		"/dt/d/own",
+		"/dt/c/dmore",
+		"/it/c/own",
+		"/it/d/own",
+		"/it/c/imore",
+		"/ot/c/own",
+		"/ot/c/omore",
+		"/rt/c/own",
+		"/rt/{rp}/own",
+		"/rt/c/rmore",
+		"/rt/{rp}/also",
+		"/smore",
 	})
 }
 
@@ -141,6 +181,10 @@ func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 // in place of /f/c/own and /f/d/own. Called directly beside a forwarding
 // call site, the helper lost the router's prefix on the direct copy and
 // documented /x/{mx}/own.
+//
+// Called directly from two sites, the helper's subrouter carried each site's
+// prefix but the caller's routes on the returned subrouter had none (issue
+// #756): /dmore and /imore in place of /d/c/dmore and /d/ic/imore.
 func TestTestdata_MountPrefixParamSitesMux(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_mux", spec.DefaultMuxConfig())
 	noDanglingRefs(t, out)
@@ -158,5 +202,11 @@ func TestTestdata_MountPrefixParamSitesMux(t *testing.T) {
 		"/y/mc/own",
 		"/y/md/own",
 		"/y/me/own",
+		"/d/c/own",
+		"/d/e/own",
+		"/d/c/dmore",
+		"/d/ic/own",
+		"/d/id/own",
+		"/d/ic/imore",
 	})
 }

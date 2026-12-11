@@ -386,8 +386,23 @@ func (t *LazyTree) hangForwarded(h *forwardHanger, c paramClaim) {
 // forwardHanger), so the work is linear in the call sites. It returns the
 // framed calls as well.
 func (t *LazyTree) framePerInvocation(h *forwardHanger, c paramClaim) (shared, framed []*metadata.CallGraphEdge) {
-	frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg)
-	if !ok {
+	shared, framed = t.splitPerInvocation(c)
+	if len(framed) == 0 {
+		return shared, nil
+	}
+	frame, _ := t.bindingFrame(c.bind.edge, c.bind.arg)
+	for _, a := range h.attachments(c.forward) {
+		h.hangFrame(a, frame)
+	}
+	h.hangEdges(forwardAttach{frame: &frame}, framed)
+	return shared, framed
+}
+
+// splitPerInvocation splits a forwarded claim's edges into those moved
+// straight under the producers and those framed per invocation (see
+// framePerInvocation), without hanging anything.
+func (t *LazyTree) splitPerInvocation(c paramClaim) (shared, framed []*metadata.CallGraphEdge) {
+	if _, ok := t.bindingFrame(c.bind.edge, c.bind.arg); !ok {
 		return c.edges, nil
 	}
 	for _, e := range c.edges {
@@ -397,13 +412,6 @@ func (t *LazyTree) framePerInvocation(h *forwardHanger, c paramClaim) (shared, f
 			shared = append(shared, e)
 		}
 	}
-	if len(framed) == 0 {
-		return shared, nil
-	}
-	for _, a := range h.attachments(c.forward) {
-		h.hangFrame(a, frame)
-	}
-	h.hangEdges(forwardAttach{frame: &frame}, framed)
 	return shared, framed
 }
 

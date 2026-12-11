@@ -100,6 +100,119 @@ func TestLazyTreeReturnedProducerBindsPerInvocation(t *testing.T) {
 	}
 }
 
+// twoSiteReturnSrc is issue #756's shape: a helper grouping on its parameter at
+// its prefix parameter, called from more than one site on one group, whose
+// callers register on the group it returns — through a variable and inline.
+// MountTwo's sites pass two different groups, so neither hangs a frame.
+const twoSiteReturnSrc = `package main
+
+type Router interface {
+	Group(p string) Router
+	GET(p string)
+}
+
+func New() Router { return nil }
+
+func MountAt(parent Router, at string) Router {
+	g := parent.Group(at)
+	g.GET("/own")
+	return g
+}
+
+func MountTwo(parent Router, at string) Router {
+	g := parent.Group(at)
+	return g
+}
+
+func main() {
+	r := New()
+	t := r.Group("/t")
+	c := MountAt(t, "/c")
+	c.GET("/more")
+	MountAt(t, "/d")
+	MountAt(t, "/e").GET("/inl")
+	u := r.Group("/u")
+	w := r.Group("/w")
+	p := MountTwo(u, "/p")
+	p.GET("/sep")
+	MountTwo(w, "/q")
+}
+`
+
+// TestLazyTreeReturnedFromFramedSite covers issue #756 at the relations layer:
+// two call sites move MountAt's Group under t, so the shared copy there names
+// neither invocation and each site hangs a copy beneath a frame of its own.
+// The caller's route on the returned group belongs beneath its own site's
+// frame; with no place it fell back to the helper's call node, outside every
+// group. Sites that pass different groups hang no frame, and the caller's
+// route still has no one copy to sit under (golden rule #7).
+func TestLazyTreeReturnedFromFramedSite(t *testing.T) {
+	tree, meta := buildModuleTree(t, twoSiteReturnSrc)
+	const (
+		lineHelperGroup = 11 // g := parent.Group(at) in MountAt
+		lineT           = 23 // t := r.Group("/t")
+		lineSiteC       = 24 // c := MountAt(t, "/c")
+		lineSiteE       = 27 // MountAt(t, "/e").GET("/inl")
+	)
+	// For every GET copy: the Group lines above it, and the line of the
+	// nearest argument frame above it (0 for none).
+	type copyOf struct {
+		groups []int
+		frame  int
+	}
+	copies := map[string][]copyOf{}
+	var walk func(n TrackerNodeInterface, depth int)
+	walk = func(n TrackerNodeInterface, depth int) {
+		if depth > 20 {
+			return
+		}
+		if e := n.GetEdge(); e != nil && n.GetArgument() == nil && getString(meta, e.Callee.Name) == "GET" {
+			var c copyOf
+			for p := n.GetParent(); p != nil; p = p.GetParent() {
+				pe := p.GetEdge()
+				if pe == nil {
+					continue
+				}
+				switch {
+				case p.GetArgument() != nil && c.frame == 0:
+					c.frame = lineOf(t, getString(meta, pe.Position))
+				case p.GetArgument() == nil && getString(meta, pe.Callee.Name) == "Group":
+					c.groups = append(c.groups, lineOf(t, getString(meta, pe.Position)))
+				}
+			}
+			copies[e.Args[0].GetValue()] = append(copies[e.Args[0].GetValue()], c)
+		}
+		for _, c := range n.GetChildren() {
+			walk(c, depth+1)
+		}
+	}
+	for _, root := range tree.GetRoots() {
+		walk(root, 0)
+	}
+
+	for arg, site := range map[string]int{`"/more"`: lineSiteC, `"/inl"`: lineSiteE} {
+		placed := 0
+		for _, c := range copies[arg] {
+			if len(c.groups) == 0 && c.frame == 0 {
+				continue // the chained call's listing under main, which routes nothing
+			}
+			placed++
+			if !slices.Equal(c.groups, []int{lineHelperGroup, lineT}) || c.frame != site {
+				t.Errorf("GET(%s) sits under groups %v in the frame of line %d, want groups %v in the frame of the call at line %d",
+					arg, c.groups, c.frame, []int{lineHelperGroup, lineT}, site)
+			}
+		}
+		if placed == 0 {
+			t.Errorf("GET(%s) is under no copy of MountAt's Group: %v", arg, copies[arg])
+		}
+	}
+	for _, c := range copies[`"/sep"`] {
+		if len(c.groups) > 0 {
+			t.Errorf("GET(\"/sep\") sits under groups %v, want none: no one copy of MountTwo's Group is its site's", c.groups)
+		}
+	}
+}
+
 // buildReturnsTree type-checks the single-file package src and builds its
 // lazy tree.
 func buildReturnsTree(t *testing.T, src string) (*LazyTree, *metadata.Metadata) {
