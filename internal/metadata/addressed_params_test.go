@@ -1,0 +1,128 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package metadata
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"slices"
+	"testing"
+)
+
+// typeCheckWithSelections type-checks src with the method selections recorded,
+// which the implicit address of a pointer-method call is read from.
+func typeCheckWithSelections(t *testing.T, src string) (*ast.File, *types.Info) {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	return file, info
+}
+
+// TestAddressedParams covers the parameters whose address a body takes: an
+// explicit `&`, through a field or an index too, inside a closure, and the
+// implicit one of a pointer method called on a value. A value method, a
+// pointer-typed parameter's method, a shadowing local and a plain read take
+// none.
+func TestAddressedParams(t *testing.T) {
+	src := `package p
+type Seg string
+func (s *Seg) Clean() { *s = "/x" }
+func (s Seg) Len() int { return len(s) }
+type S struct{ f string }
+func set(p *string) { *p = "/x" }
+func Explicit(res string) string { set(&res); return res }
+func Paren(res string) string { set(&(res)); return res }
+func Field(v S, w [2]string) string { set(&v.f); set(&w[0]); return v.f }
+func Closure(res string) string { func() { set(&res) }(); return res }
+func PtrMethod(res Seg) Seg { res.Clean(); return res }
+func MethodValue(res Seg) Seg { f := res.Clean; f(); return res }
+func ValueMethod(res Seg) int { return res.Len() }
+func PtrParam(res *Seg) *Seg { res.Clean(); return res }
+func Shadow(res string) string { { res := "/y"; set(&res) }; return res }
+func Read(res string) string { return res }
+func (s Seg) Recv(res string) string { set(&res); return res }
+`
+	file, info := typeCheckWithSelections(t, src)
+	want := map[string][]string{
+		"Explicit":    {"res"},
+		"Paren":       {"res"},
+		"Field":       {"v", "w"},
+		"Closure":     {"res"},
+		"PtrMethod":   {"res"},
+		"MethodValue": {"res"},
+		"Recv":        {"res"},
+	}
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		if got := addressedParams(fn, info); !slices.Equal(got, want[fn.Name.Name]) {
+			t.Errorf("addressedParams(%s) = %v, want %v", fn.Name.Name, got, want[fn.Name.Name])
+		}
+	}
+}
+
+// TestIsCodePointConversion covers the one conversion to a string that does
+// not keep its operand's text: an integer's, typed, untyped or behind a type
+// parameter. Strings, named strings, byte and rune slices keep it, and a
+// conversion to anything but a string is not one.
+func TestIsCodePointConversion(t *testing.T) {
+	src := `package p
+type Name string
+type Code int
+func f[T ~int | ~string](n int, c Code, s string, b []byte, r []rune, nm Name, g T) {
+	_ = string(rune(n))
+	_ = string(c)
+	_ = Name(rune(47))
+	_ = string(g)
+	_ = string(s)
+	_ = string(nm)
+	_ = Name(s)
+	_ = string(b)
+	_ = string(r)
+	_ = []byte(s)
+	_ = int64(n)
+}
+`
+	file, info := typeCheckWithSelections(t, src)
+	var got []bool
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || !isTypeConversion(call, info) {
+			return true
+		}
+		got = append(got, isCodePointConversion(call, info))
+		return false // the outer conversion is the one written to the path
+	})
+	want := []bool{true, true, true, true, false, false, false, false, false, false, false}
+	if !slices.Equal(got, want) {
+		t.Errorf("isCodePointConversion = %v, want %v", got, want)
+	}
+}

@@ -1193,6 +1193,9 @@ type Method struct {
 	// method was called on (issue #631). Not serialized, like the edge's
 	// Receiver: an in-memory fact for the spec layer.
 	RecvName string `yaml:"-"`
+
+	// AddressedParams: see Function.AddressedParams.
+	AddressedParams []string `yaml:"-"`
 }
 
 // Function represents a function
@@ -1224,6 +1227,14 @@ type Function struct {
 
 	// map of variable name to all assignments (for alias/reassignment tracking)
 	AssignmentMap map[string][]Assignment `yaml:"assignments,omitempty"`
+
+	// AddressedParams names the parameters whose address the body takes —
+	// `rewrite(&res)`, or `res.Clean()` on a pointer method. A write through
+	// that address is not an assignment, so AssignmentMap cannot show it: a
+	// parameter named here may hold something other than what the caller
+	// passed. Not serialized, like Method.RecvName: an in-memory fact for the
+	// spec layer.
+	AddressedParams []string `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function
@@ -1498,6 +1509,13 @@ type CallArgument struct {
 	// nested as an argument (`append(c.h, h...)`) has no edge of its own to
 	// carry it. Placed beside IsGenericType so it fits that field's padding.
 	Spread bool `yaml:"-"`
+
+	// CodePoint records, for a type conversion, that it turns an integer into
+	// a string: `string(rune(47))` is "/", the character with that code point,
+	// not the digits. Every other conversion to a string type keeps the text it
+	// is given, so this is the one a reader of the value must not look through.
+	// Beside Spread for the same padding.
+	CodePoint bool `yaml:"-"`
 
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 

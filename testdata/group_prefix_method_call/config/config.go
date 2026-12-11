@@ -58,3 +58,38 @@ func (c *Config) Paren(res string) string {
 	}
 	return ("/v0") + res
 }
+
+// Escaped hands res to a function that may rewrite it through its address:
+// what it returns is then not what the caller passed.
+func (c *Config) Escaped(res string) string {
+	normalize(&res)
+	if c.u == nil {
+		return res
+	}
+	return strings.TrimRight(c.u.EscapedPath(), "/") + res
+}
+
+func normalize(p *string) { *p = "/normalized" }
+
+// Seg is a path segment whose pointer method rewrites it in place.
+type Seg string
+
+func (s *Seg) Clean() { *s = "/cleaned" }
+
+// Method calls a pointer method on res, which takes res's address implicitly.
+func (c *Config) Method(res Seg) string {
+	res.Clean()
+	if c.u == nil {
+		return string(res)
+	}
+	return strings.TrimRight(c.u.EscapedPath(), "/") + string(res)
+}
+
+// Rune converts an integer to the character with that code point: the string
+// it returns is not the argument's digits.
+func (c *Config) Rune(n int) string {
+	if c.u == nil {
+		return string(rune(n))
+	}
+	return strings.TrimRight(c.u.EscapedPath(), "/") + string(rune(n))
+}

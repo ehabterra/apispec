@@ -14,7 +14,11 @@
 
 package spec
 
-import "github.com/ehabterra/apispec/internal/metadata"
+import (
+	"slices"
+
+	"github.com/ehabterra/apispec/internal/metadata"
+)
 
 // callResultPath resolves a path operand that is a CALL by reading what the
 // called function returns (issue #686).
@@ -116,9 +120,10 @@ func (b *BasePatternMatcher) passedThroughParam(body calleeBody, params map[stri
 	if !bare {
 		return "", false
 	}
-	// Reassigned in the body, or shadowed by a local of the same name: the
-	// identifier the return names is then not (only) what the caller passed.
-	if len(body.assigns[param]) > 0 {
+	// Reassigned in the body, shadowed by a local of the same name, or handed
+	// out by address (`rewrite(&res)`, a pointer method): the identifier the
+	// return names is then not (only) what the caller passed.
+	if len(body.assigns[param]) > 0 || slices.Contains(body.addressed, param) {
 		return "", false
 	}
 	return param, true
@@ -184,8 +189,9 @@ func (b *BasePatternMatcher) runtimeOperand(op *metadata.CallArgument, params ma
 	return !readsParam(op, params)
 }
 
-// unwrapValue looks through parentheses and conversions, neither of which
-// changes the string an operand holds.
+// unwrapValue looks through parentheses and the conversions that keep the
+// string an operand holds; a code-point conversion is left in place (see
+// conversionOperand), so it is neither the parameter nor a runtime prefix.
 func unwrapValue(arg *metadata.CallArgument) *metadata.CallArgument {
 	for arg != nil {
 		if arg.GetKind() == metadata.KindParen {

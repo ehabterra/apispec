@@ -144,8 +144,12 @@ func placeholderFor(arg *metadata.CallArgument) (path, dynamicName string) {
 // `/string/…` in the document: a key that looks literal, carries no warning,
 // and matches nothing (issue #433). Metadata records the conversion as its own
 // kind, so this is a fact to read rather than a shape to guess at.
+//
+// An integer converted to a string is not looked through: its value is the
+// character with that code point, so `string(rune(47))` is "/" and reading the
+// operand would document "47" (metadata.CallArgument.CodePoint).
 func conversionOperand(arg *metadata.CallArgument) (*metadata.CallArgument, bool) {
-	if arg == nil || arg.GetKind() != metadata.KindTypeConversion || len(arg.Args) != 1 {
+	if arg == nil || arg.GetKind() != metadata.KindTypeConversion || len(arg.Args) != 1 || arg.CodePoint {
 		return nil, false
 	}
 	return arg.Args[0], arg.Args[0] != nil

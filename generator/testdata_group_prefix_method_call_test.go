@@ -41,8 +41,10 @@ import (
 // The negative shapes must stay placeholders: a method returning two different
 // literals, one returning a runtime value unrelated to its argument, one that
 // always prepends a runtime value, and one that prepends a constant in one
-// branch, bare or parenthesized. Each would document a path the server may not
-// serve.
+// branch, bare or parenthesized. So must a method whose parameter's address
+// escapes, to a function or to a pointer method, since a write through it
+// changes what is returned, and one that converts an integer argument to its
+// code point's character. Each would document a path the server may not serve.
 func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 	out := loadTestdata(t, "group_prefix_method_call", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
@@ -62,6 +64,9 @@ func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 		"/{path}/d":            "GET", // negative: no branch returns the bare argument
 		"/{path}/c":            "GET", // negative: a constant prefix in one branch
 		"/{path}/q":            "GET", // negative: the same, in parentheses
+		"/{path}/e":            "GET", // negative: the parameter's address escapes
+		"/{path}/m":            "GET", // negative: a pointer method takes its address
+		"/{path}/r":            "GET", // negative: string(rune(47)) is "/", not "47"
 	}
 	for path, method := range want {
 		item, ok := out.Paths[path]
@@ -80,7 +85,7 @@ func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 	// None of the negatives may adopt a literal from the callee's body or the
 	// call's argument: that is the guess the rule exists to refuse.
 	for path := range out.Paths {
-		for _, guess := range []string{"/a/", "/b/", "/ignored", "/only", "/fixed", "/v0", "/paren", "/new"} {
+		for _, guess := range []string{"/a/", "/b/", "/ignored", "/only", "/fixed", "/v0", "/paren", "/new", "/escaped", "/normalized", "/method", "/cleaned", "/47"} {
 			if strings.HasPrefix(path, guess) {
 				t.Errorf("path %q adopted %q from a callee whose result is ambiguous", path, guess)
 			}

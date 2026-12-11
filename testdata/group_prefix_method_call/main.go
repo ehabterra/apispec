@@ -47,6 +47,9 @@ func cat(c *gin.Context)    { c.String(200, "ok") }
 func fixed(c *gin.Context)  { c.String(200, "ok") }
 func paren(c *gin.Context)  { c.String(200, "ok") }
 func old(c *gin.Context)    { c.String(200, "ok") }
+func esc(c *gin.Context)    { c.String(200, "ok") }
+func meth(c *gin.Context)   { c.String(200, "ok") }
+func cp(c *gin.Context)     { c.String(200, "ok") }
 
 func main() {
 	r := gin.New()
@@ -94,6 +97,18 @@ func main() {
 	// Negative: the same constant prefix, in parentheses.
 	qg := r.Group(conf.Paren("/paren"))
 	qg.GET("/q", paren)
+
+	// Negative: the parameter's address escapes, so it may be rewritten.
+	eg := r.Group(conf.Escaped("/escaped"))
+	eg.GET("/e", esc)
+
+	// Negative: a pointer method takes the parameter's address implicitly.
+	mg := r.Group(conf.Method("/method"))
+	mg.GET("/m", meth)
+
+	// Negative: 47 converts to "/", not to "47".
+	rg := r.Group(conf.Rune(47))
+	rg.GET("/r", cp)
 
 	// The call's argument is read where the call is made: sp is written again
 	// after ob took its value, and the group is under the value ob holds.

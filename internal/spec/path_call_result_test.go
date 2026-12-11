@@ -22,9 +22,10 @@ import (
 
 // pathCallee describes the body of a function a path operand calls.
 type pathCallee struct {
-	returns [][]metadata.CallArgument
-	assigns map[string][]metadata.Assignment
-	naked   bool
+	returns   [][]metadata.CallArgument
+	assigns   map[string][]metadata.Assignment
+	addressed []string
+	naked     bool
 }
 
 // installCallee records fn in package app of meta and returns the call graph
@@ -34,11 +35,12 @@ func installCallee(meta *metadata.Metadata, name string, body pathCallee) *metad
 		"app": {Files: map[string]*metadata.File{
 			"app.go": {Functions: map[string]*metadata.Function{
 				name: {
-					Name:          meta.StringPool.Get(name),
-					Pkg:           meta.StringPool.Get("app"),
-					Returns:       body.returns,
-					AssignmentMap: body.assigns,
-					NakedReturn:   body.naked,
+					Name:            meta.StringPool.Get(name),
+					Pkg:             meta.StringPool.Get("app"),
+					Returns:         body.returns,
+					AssignmentMap:   body.assigns,
+					NakedReturn:     body.naked,
+					AddressedParams: body.addressed,
 				},
 			}},
 		}},
@@ -181,6 +183,28 @@ func TestCallResultPath(t *testing.T) {
 				assigns: map[string][]metadata.Assignment{"res": {assignTo(meta, "res", concatLit(meta, "/x"))}},
 			}
 		}, ""},
+		{"a parameter whose address the body takes declines", func(meta *metadata.Metadata) pathCallee {
+			// `rewrite(&res)` can write through the address without an
+			// assignment, so the returned res may not be what was passed.
+			return pathCallee{returns: rets(concatIdent(meta, "res")), addressed: []string{"res"}}
+		}, ""},
+		{"another parameter's address does not decline", func(meta *metadata.Metadata) pathCallee {
+			return pathCallee{returns: rets(concatIdent(meta, "res")), addressed: []string{"out"}}
+		}, "/api/v1"},
+		{"a code-point conversion of the parameter declines", func(meta *metadata.Metadata) pathCallee {
+			// `string(rune(n))` is the character n names, not n's digits.
+			conv := metadata.NewCallArgument(meta)
+			conv.SetKind(metadata.KindTypeConversion)
+			conv.Args = []*metadata.CallArgument{concatIdent(meta, "res")}
+			conv.CodePoint = true
+			return pathCallee{returns: rets(conv)}
+		}, ""},
+		{"a text-keeping conversion of the parameter resolves", func(meta *metadata.Metadata) pathCallee {
+			conv := metadata.NewCallArgument(meta)
+			conv.SetKind(metadata.KindTypeConversion)
+			conv.Args = []*metadata.CallArgument{concatIdent(meta, "res")}
+			return pathCallee{returns: rets(conv)}
+		}, "/api/v1"},
 		{"a naked return declines", func(meta *metadata.Metadata) pathCallee {
 			return pathCallee{returns: rets(concatIdent(meta, "res")), naked: true}
 		}, ""},
