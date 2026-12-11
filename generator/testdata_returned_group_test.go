@@ -36,7 +36,9 @@ import (
 // recursive helper keeps its route, a helper that reassigns the parameter it
 // returns, or groups on, gets no prefix, and two calls whose returned groups
 // collapse into one node, in either statement order, or are moved copies that
-// read their suffix from no one call, get no prefix rather than each other's;
+// read their suffix from no one call, get no prefix rather than each other's
+// — while two calls on one plain group each find their own site's copy
+// (issue #756);
 // a local holding a parameter its function's callers disagree on is placed
 // once per invocation, each under its own caller's group. A helper-local
 // group handed back through one, two or three more helpers stays per
@@ -81,16 +83,19 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		"/ty/via/t1",
 		"/tz/via/t2",
 		// Suffixed returns parent.Group(suffix). Both calls pass /vp, so the
-		// parameter binding moves the Group under /vp once for the two of
-		// them, and that node carries neither "/a" nor "/b". Binding the
-		// routes there documented each under both suffixes; no invocation
-		// owns the node, so they stay where they were before #633.
-		"/sa",
-		"/sb",
-		// The same shape with the first returned group passed on to RegO
-		// before the second Suffixed call. RegO's claim was resolved while
-		// only one call site had moved the Group, so it took the node as
-		// unshared and documented /mk/{suffix}/o.
+		// parameter binding moves the Group under /vp for the two of them,
+		// and that shared node carries neither "/a" nor "/b". Binding the
+		// routes there documented each under both suffixes. Each call site
+		// hangs a copy of its own beneath its frame under /vp, though, and
+		// each caller's route belongs to its site's copy (issue #756).
+		"/vp/a/sa",
+		"/vp/b/sb",
+		// The same shape on a group Mk returns, with the first returned
+		// group passed on to RegO before the second Suffixed call. RegO's
+		// claim was resolved while only one call site had moved the Group,
+		// so it took the node as unshared and documented /mk/{suffix}/o.
+		// No call site frames a copy beneath a returned group, so the
+		// shared node is the only one and no invocation owns it.
 		"/o",
 		"/p",
 		// Swap and SwapRet assign `parent = other` on one path before

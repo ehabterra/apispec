@@ -1083,6 +1083,10 @@ func (t *LazyTree) buildRelations() {
 		}
 	}
 	paramClaims = append(paramClaims, res.resolvePending(unresolved)...)
+	// Which call sites hang the calls they move beneath frames of their own
+	// is decided now, for the returned values placed next (issue #756); the
+	// frames are hung with the bindings below.
+	paramPlaces := t.planMoved(res, paramClaims)
 
 	// A variable a helper returned belongs under the node that produced the
 	// returned value, not under the helper's call (issue #633) — under that
@@ -1147,15 +1151,12 @@ func (t *LazyTree) buildRelations() {
 	}
 
 	hanger := &forwardHanger{t: t, attaches: map[*forwardParam][]forwardAttach{}, hung: map[hungKey]bool{}}
-	for _, c := range paramClaims {
+	for i, c := range paramClaims {
 		if c.forward != nil {
 			t.hangForwarded(hanger, c)
 			continue
 		}
-		place, ok := res.argPlace(c.bind.arg, c.bind.edge, 0)
-		if !ok {
-			place = returnPlace{key: c.bind.key}
-		}
+		place := paramPlaces[i]
 		// A helper that returns a value may hand back one its calls produced
 		// (issue #633): that placement is read from the producer's direct
 		// children, so a frame in between would hide the producing call.

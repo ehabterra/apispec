@@ -29,6 +29,10 @@
 //	                     prefix, and there is no /{mx}/own (issue #753)
 //	/mc/own, /md/own,  the same, the direct call between two invocations of
 //	/me/own              a forwarding function passing its own prefix
+//	/dc/own, /dd/own,  MountRet called from two sites, the first caller
+//	/dc/dmore            registering on the router it returns; MountRetInl
+//	/ic/own, /id/own,    the same with the result used inline (issue #756)
+//	/ic/imore
 package main
 
 import (
@@ -139,6 +143,21 @@ func viaMix(p chi.Router) { MountMix(p, "/mb") }
 
 func viaMixP(p chi.Router, v string) { MountMix(p, v) }
 
+// MountRet is called from two sites on one router, and the first site's
+// caller adds routes to the router it returns; MountRetInl the same, with
+// the result used inline.
+func MountRet(parent chi.Router, at string) chi.Router {
+	s := base()
+	parent.Mount(at, s)
+	return s
+}
+
+func MountRetInl(parent chi.Router, at string) chi.Router {
+	s := base()
+	parent.Mount(at, s)
+	return s
+}
+
 func main() {
 	r := chi.NewRouter()
 	MountAt(r, "/a")
@@ -184,6 +203,13 @@ func main() {
 	MountMix(y, "/md")
 	viaMixP(y, "/me")
 
+	d := chi.NewRouter()
+	dc := MountRet(d, "/dc")
+	dc.Get("/dmore", h)
+	MountRet(d, "/dd")
+	MountRetInl(d, "/ic").Get("/imore", h)
+	MountRetInl(d, "/id")
+
 	r.Mount("/", v)
 	r.Mount("/", o)
 	r.Mount("/", e)
@@ -194,5 +220,6 @@ func main() {
 	r.Mount("/", w)
 	r.Mount("/", x)
 	r.Mount("/", y)
+	r.Mount("/", d)
 	_ = http.ListenAndServe(":8080", r)
 }

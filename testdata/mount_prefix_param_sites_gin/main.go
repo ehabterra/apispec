@@ -29,6 +29,19 @@
 //	/x/me/own,               viaMix: every copy sits under /x with its own
 //	/x/mc/more,              prefix; there is no /x/{mx}/own and no
 //	/x/me/more               unprefixed /md/own (issue #753)
+//	/dt/c/own, /dt/d/own,  dirAt called directly from two sites on one group,
+//	/dt/c/dmore              the first caller registering on the group it
+//	                         returns: the route sits under that site's
+//	                         group, not at /dmore (issue #756)
+//	/it/c/own, /it/d/own,  inlAt, the same with the result used inline
+//	/it/c/imore
+//	/ot/c/own, /ot/c/omore oneAt, one call site only
+//	/rt/c/own, /rt/{rp}/own, rtAt called with a literal and with a value read
+//	/rt/c/rmore,             at runtime: each caller's route under its own
+//	/rt/{rp}/also            site's group, the placeholder kept once
+//	/smore                 swapAt may group on another router than its
+//	                         parameter, so its group has no one place and the
+//	                         caller's route keeps no prefix
 package main
 
 import (
@@ -116,6 +129,37 @@ func viaMix(p *gin.RouterGroup, x string) {
 	g.GET("/more", h)
 }
 
+func dirAt(parent *gin.RouterGroup, at string) *gin.RouterGroup {
+	g := parent.Group(at)
+	g.GET("/own", h)
+	return g
+}
+
+func inlAt(parent *gin.RouterGroup, at string) *gin.RouterGroup {
+	g := parent.Group(at)
+	g.GET("/own", h)
+	return g
+}
+
+func oneAt(parent *gin.RouterGroup, at string) *gin.RouterGroup {
+	g := parent.Group(at)
+	g.GET("/own", h)
+	return g
+}
+
+func rtAt(parent *gin.RouterGroup, rp string) *gin.RouterGroup {
+	g := parent.Group(rp)
+	g.GET("/own", h)
+	return g
+}
+
+func swapAt(parent, other *gin.RouterGroup, at string) *gin.RouterGroup {
+	if at == "" {
+		parent = other
+	}
+	return parent.Group(at)
+}
+
 func main() {
 	r := gin.New()
 	sh := r.Group("/sh")
@@ -148,6 +192,30 @@ func main() {
 	viaMix(x, "/mc")
 	mixAt(x, "/md")
 	viaMix(x, "/me")
+
+	dt := r.Group("/dt")
+	dc := dirAt(dt, "/c")
+	dc.GET("/dmore", h)
+	dirAt(dt, "/d")
+
+	it := r.Group("/it")
+	inlAt(it, "/c").GET("/imore", h)
+	inlAt(it, "/d")
+
+	ot := r.Group("/ot")
+	oc := oneAt(ot, "/c")
+	oc.GET("/omore", h)
+
+	rt := r.Group("/rt")
+	rc := rtAt(rt, "/c")
+	rc.GET("/rmore", h)
+	rd := rtAt(rt, os.Getenv("RT"))
+	rd.GET("/also", h)
+
+	st := r.Group("/st")
+	sc := swapAt(st, r.Group("/other"), "/c")
+	sc.GET("/smore", h)
+	swapAt(st, r.Group("/other"), "/d")
 
 	_ = r.Run()
 }

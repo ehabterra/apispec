@@ -15,6 +15,11 @@
 //	                     /x/{mx}/own (issue #753)
 //	/y/mc/own, /y/md/own,  the same, the direct call between two
 //	/y/me/own                invocations of viaMixP passing its own prefix
+//	/d/c/own, /d/e/own,  subRet called directly from two sites, the first
+//	/d/c/dmore             caller registering on the subrouter it returns;
+//	/d/ic/own, /d/id/own,  subRetInl the same with the result used inline:
+//	/d/ic/imore            the route sits under that site's subrouter, not
+//	                       at /dmore (issue #756)
 package main
 
 import (
@@ -61,6 +66,18 @@ func viaMix(p *mux.Router) { subMix(p, "/mb") }
 
 func viaMixP(p *mux.Router, x string) { subMix(p, x) }
 
+func subRet(parent *mux.Router, at string) *mux.Router {
+	s := parent.PathPrefix(at).Subrouter()
+	s.HandleFunc("/own", h).Methods(http.MethodGet)
+	return s
+}
+
+func subRetInl(parent *mux.Router, at string) *mux.Router {
+	s := parent.PathPrefix(at).Subrouter()
+	s.HandleFunc("/own", h).Methods(http.MethodGet)
+	return s
+}
+
 func main() {
 	r := mux.NewRouter()
 	subAt(r, "/a")
@@ -83,6 +100,13 @@ func main() {
 	viaMixP(y, "/mc")
 	subMix(y, "/md")
 	viaMixP(y, "/me")
+
+	d := r.PathPrefix("/d").Subrouter()
+	dc := subRet(d, "/c")
+	dc.HandleFunc("/dmore", h).Methods(http.MethodGet)
+	subRet(d, "/e")
+	subRetInl(d, "/ic").HandleFunc("/imore", h).Methods(http.MethodGet)
+	subRetInl(d, "/id")
 
 	_ = http.ListenAndServe(":8080", r)
 }
