@@ -1,7 +1,7 @@
 // Issue #694: an HTTP verb that reaches the registration as a helper's
 // parameter. The verb is resolved through the caller's argument at each call
-// site; a value that names no verb (or is only known at runtime) keeps the
-// default.
+// site; a value only known at runtime keeps the default, and a known value
+// that names no verb documents no operation on a one-call registration.
 package main
 
 import (
@@ -139,6 +139,8 @@ func chiRoutes() chi.Router {
 	chiVerb(r, "PATCH", "/chitwice")
 	chiVerbFunc(r, verbDel, "/chiconst")
 
+	// A known value naming no verb is the only verb chi serves there: no
+	// operation, not the POST default (issue #766).
 	chiVerb(r, "everything", "/chinotverb")
 	chiVerb(r, os.Getenv("M"), "/chiruntimeverb")
 	return r
