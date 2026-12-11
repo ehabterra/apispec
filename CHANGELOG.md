@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.13] - 2026-12-11
+
+Router prefixes stay right when the same helper is reached from several
+places. A group or sub-router passed through forwarding functions, returned
+by a mount helper, or mounted at a prefix parameter now gets its own prefix at
+each call site, instead of every prefix at once, none, or an extra
+`/{param}/...` copy. A group prefix built by a method call
+(`r.Group(conf.BaseUri("/api/v1"))`) resolves to its value, which fixes the
+v0.5.12 regression that put 137 of photoprism's 140 operations under an
+undeclared `/{path}/...`. Peak memory on large projects is lower than in
+0.5.12, though still above 0.5.11.
+
+### Fixed
+
+- **A group prefix built by a method call resolves.** `r.Group(conf.BaseUri("/api/v1"))`
+  documented every route under an opaque `/{path}/...` with no matching
+  parameter, an invalid spec. It now documents `/api/v1/...`. On photoprism, all
+  142 operations sit under `/api/v1`; v0.5.12 put 137 of 140 under `/{path}`
+  (#686).
+- **A router forwarded from several sites gets one prefix per site.** A group
+  derived from a forwarded parameter (`g := api(p)` called as
+  `mountTwo(r.Group("/ta"))` and `mountTwo(r.Group("/tb"))`), a chi sub-router
+  passed the same router by two forwarding functions, and a forwarded mount
+  helper's prefix are now bound per invocation instead of merged or lost
+  (#702, #703, #753).
+- **A mount helper's returned group lands in the caller's frame.** A group
+  returned by a helper called from two sites keeps each site's prefix when the
+  caller registers on it directly. When the caller passes it on to a register
+  helper, its routes no longer appear under every invocation (#756, #760).
+- **No phantom `/{param}/...` copy for a helper mounted at its prefix
+  parameter** from two call sites (#697).
+- **Mount prefixes survive more wiring shapes:** a router returned from a
+  multi-value call (#717), a mounted field of a router held in a local (#716),
+  and a multi-value assignment of two constructor calls
+  (`c1, c2 := New(), New()`), which used to mount every route under both
+  prefixes (#711).
+- **Security from a `Use` on a struct-field router no longer leaks** onto a
+  sibling field router's routes (#740).
+
+### Performance
+
+- **Peak memory on large projects is lower.** The change behind it leaves the
+  generated spec byte-identical; it cut gitea's peak RSS from 4.03 GB to 3.75 GB
+  (-7%) and photoprism's from 1066 MB to 974 MB, measured against main just
+  before it. Against the figures recorded for 0.5.12 (3.35 GB in 0.5.11, 3.95 GB
+  in 0.5.12), that recovers about a third of the increase tracked in #742.
+
 ## [0.5.12] - 2026-12-03
 
 Routers keep their prefixes through the helpers real services wrap them in.
@@ -1924,7 +1971,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.12...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.13...HEAD
+[0.5.13]: https://github.com/ehabterra/apispec/compare/v0.5.12...v0.5.13
 [0.5.12]: https://github.com/ehabterra/apispec/compare/v0.5.11...v0.5.12
 [0.5.11]: https://github.com/ehabterra/apispec/compare/v0.5.10...v0.5.11
 [0.5.10]: https://github.com/ehabterra/apispec/compare/v0.5.9...v0.5.10
