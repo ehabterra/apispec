@@ -2252,10 +2252,10 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// hang under that producer instead (see boundAt); every other call site of
 	// the helper keeps them.
 	boundHere := t.boundAt[t.keyString(n.key)]
-	expandKey := func(key string) {
+	expandBound := func(key string, bound map[*metadata.CallGraphEdge]bool) {
 		edges := t.edgesFor(key)
 		for _, edge := range edges {
-			if boundHere[edge] {
+			if bound[edge] {
 				continue
 			}
 			appendCallee(edge, false)
@@ -2269,6 +2269,7 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 			}
 		}
 	}
+	expandKey := func(key string) { expandBound(key, boundHere) }
 	expandKey(metadata.StripToBase(t.keyString(n.key)))
 	// Interface-method callee (module.RegisterRoutes(...) where module is an
 	// interface): fan out into the concrete implementers' method bodies —
@@ -2343,7 +2344,13 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 		if !ownFrame {
 			frames = append(frames, t.bindingFrames[producerID]...)
 		}
-		expandKey(metadata.StripToBase(producerID))
+		// The producer's body as its call node lists it: the calls that
+		// call site's bindings moved under the producers they were passed
+		// hang there, with that invocation's arguments, not here, where no
+		// invocation binds them. `gc := dirAt(gt, "/c"); reg(gc)` beside a
+		// second dirAt call listed dirAt's moved Group under reg's argument,
+		// reading `at` from neither call (issue #760).
+		expandBound(metadata.StripToBase(producerID), t.boundAt[producerID])
 	}
 	if n.isArgument {
 		for _, edge := range t.paramEdgesAt[n.arg] {

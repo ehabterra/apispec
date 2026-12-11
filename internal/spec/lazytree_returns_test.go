@@ -428,13 +428,15 @@ func TestLazyTreeReturnedProducerEdgeShapes(t *testing.T) {
 		`"/via"`:   nil,
 		`"/fresh"`: nil,
 		`"/api"`:   {lineAPIGroup},
-		// Change detectors: a bare return of a named result, a helper call
-		// passed inline, and a group passed inline through a helper returning
-		// its parameter are not followed yet, so their routes keep the
-		// helper's call as their parent, unprefixed.
+		// Change detectors: a bare return of a named result and a group
+		// passed inline through a helper returning its parameter are not
+		// followed yet, so their routes keep the helper's call as their
+		// parent, unprefixed.
 		`"/named"`: nil,
-		`"/reg"`:   nil,
 		`"/arg"`:   nil,
+		// A helper call passed inline is followed to the group it returns
+		// (issue #760): the parameter's argument now carries the call's edge.
+		`"/reg"`: {lineV1Group},
 		// A returned group passed on through two helpers: pass forwards its
 		// parameter, and its one call site says which group that is.
 		`"/passed"`: {lineV1Group},
