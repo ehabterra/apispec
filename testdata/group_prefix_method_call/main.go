@@ -50,6 +50,8 @@ func old(c *gin.Context)    { c.String(200, "ok") }
 func esc(c *gin.Context)    { c.String(200, "ok") }
 func meth(c *gin.Context)   { c.String(200, "ok") }
 func cp(c *gin.Context)     { c.String(200, "ok") }
+func shd(c *gin.Context)    { c.String(200, "ok") }
+func rng(c *gin.Context)    { c.String(200, "ok") }
 
 func main() {
 	r := gin.New()
@@ -109,6 +111,14 @@ func main() {
 	// Negative: 47 converts to "/", not to "47".
 	rg := r.Group(conf.Rune(47))
 	rg.GET("/r", cp)
+
+	// Negative: a local declared in one branch shadows the parameter.
+	sg := r.Group(conf.Shadow("/shadow"))
+	sg.GET("/sh", shd)
+
+	// Negative: a range variable shadows the parameter.
+	ng := r.Group(conf.Ranged("/ranged"))
+	ng.GET("/rg", rng)
 
 	// The call's argument is read where the call is made: sp is written again
 	// after ob took its value, and the group is under the value ob holds.

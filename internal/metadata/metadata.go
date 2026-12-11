@@ -411,6 +411,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					m.RecvName = names[0].Name
 				}
 				m.AddressedParams = addressedParams(fn, info)
+				m.ShadowedParams = shadowedParams(fn, info)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
 			}
@@ -1499,6 +1500,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			EndLine:         bodyEndLine(fn, fset),
 			Blocks:          collectBlocks(fn.Body, fset),
 			AddressedParams: addressedParams(fn, info),
+			ShadowedParams:  shadowedParams(fn, info),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
@@ -1921,6 +1923,56 @@ func addressedParams(fn *ast.FuncDecl, info *types.Info) []string {
 		case *ast.SelectorExpr:
 			if takesAddress(info.Selections[n]) {
 				mark(n.X)
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// shadowedParams returns the parameters of fn that a declaration in its body
+// shadows, in the order the body first does so: `var res = …` or `res := …` in
+// an inner block, a range or type-switch variable, a closure's own parameter.
+// An identifier spelled like the parameter may then name the local instead, and
+// AssignmentMap cannot tell: it keys by name, and a method's map holds no `var`
+// declarations or range variables at all.
+func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
+	if fn.Body == nil || info == nil || fn.Type.Params == nil {
+		return nil
+	}
+	params := map[string]types.Object{}
+	for _, field := range fn.Type.Params.List {
+		for _, name := range field.Names {
+			if obj := info.Defs[name]; obj != nil {
+				params[name.Name] = obj
+			}
+		}
+	}
+	if len(params) == 0 {
+		return nil
+	}
+	var out []string
+	mark := func(name string) {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Ident:
+			if param, isParam := params[n.Name]; isParam {
+				if obj := info.Defs[n]; obj != nil && obj != param {
+					mark(n.Name)
+				}
+			}
+		case *ast.TypeSwitchStmt:
+			// The guard `switch res := x.(type)` always declares a new
+			// variable, but go/types gives its identifier no object in Defs:
+			// it records one per case clause instead (Implicits).
+			if as, ok := n.Assign.(*ast.AssignStmt); ok && len(as.Lhs) == 1 {
+				if id, ok := as.Lhs[0].(*ast.Ident); ok && params[id.Name] != nil {
+					mark(id.Name)
+				}
 			}
 		}
 		return true

@@ -123,7 +123,7 @@ func (b *BasePatternMatcher) passedThroughParam(body calleeBody, params map[stri
 	// Reassigned in the body, shadowed by a local of the same name, or handed
 	// out by address (`rewrite(&res)`, a pointer method): the identifier the
 	// return names is then not (only) what the caller passed.
-	if len(body.assigns[param]) > 0 || slices.Contains(body.addressed, param) {
+	if len(body.assigns[param]) > 0 || slices.Contains(body.shadowed, param) || slices.Contains(body.addressed, param) {
 		return "", false
 	}
 	return param, true

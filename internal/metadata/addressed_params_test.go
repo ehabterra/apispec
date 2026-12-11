@@ -89,6 +89,43 @@ func (s Seg) Recv(res string) string { set(&res); return res }
 	}
 }
 
+// TestShadowedParams covers every declaration form that can shadow a
+// parameter inside the body, and the forms that reuse or only read it: a
+// top-level `:=` that redeclares res alongside a new variable is a write to
+// the parameter, not a shadow.
+func TestShadowedParams(t *testing.T) {
+	src := `package p
+func f() (string, error) { return "", nil }
+func Var(res string) string { if res == "" { var res = "/x"; return res }; return res }
+func Define(res string) string { { res := "/x"; _ = res }; return res }
+func Range(res string, xs []string) string { for _, res := range xs { return res }; return res }
+func Switch(res any) any { switch res := res.(type) { case string: return res }; return res }
+func Closure(res, other string) string { g := func(other string) string { return other }; return g(res) }
+func Redeclare(res string) string { res, err := f(); _ = err; return res }
+func Read(res string) string { return res }
+func (s S) Method(res string) string { if s.ok { var res string; return res }; return res }
+type S struct{ ok bool }
+`
+	file, info := typeCheckWithSelections(t, src)
+	want := map[string][]string{
+		"Var":     {"res"},
+		"Define":  {"res"},
+		"Range":   {"res"},
+		"Switch":  {"res"},
+		"Closure": {"other"},
+		"Method":  {"res"},
+	}
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		if got := shadowedParams(fn, info); !slices.Equal(got, want[fn.Name.Name]) {
+			t.Errorf("shadowedParams(%s) = %v, want %v", fn.Name.Name, got, want[fn.Name.Name])
+		}
+	}
+}
+
 // TestIsCodePointConversion covers the one conversion to a string that does
 // not keep its operand's text: an integer's, typed, untyped or behind a type
 // parameter. Strings, named strings, byte and rune slices keep it, and a

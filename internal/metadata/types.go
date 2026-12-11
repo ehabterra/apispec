@@ -1196,6 +1196,8 @@ type Method struct {
 
 	// AddressedParams: see Function.AddressedParams.
 	AddressedParams []string `yaml:"-"`
+	// ShadowedParams: see Function.ShadowedParams.
+	ShadowedParams []string `yaml:"-"`
 }
 
 // Function represents a function
@@ -1235,6 +1237,11 @@ type Function struct {
 	// passed. Not serialized, like Method.RecvName: an in-memory fact for the
 	// spec layer.
 	AddressedParams []string `yaml:"-"`
+	// ShadowedParams names the parameters a declaration in the body shadows —
+	// `var res = …` in a branch, a range variable, a closure parameter. A
+	// return of `res` may then hand back the local, not what the caller
+	// passed. Not serialized, like AddressedParams.
+	ShadowedParams []string `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function

@@ -1259,6 +1259,9 @@ type calleeBody struct {
 	// addressed names the parameters whose address the body takes, which a
 	// write through that address can change without an assignment.
 	addressed []string
+	// shadowed names the parameters a declaration in the body shadows, so an
+	// identifier spelled like one may name the local.
+	shadowed []string
 	// naked records a bare `return` of named results, which returns lists
 	// nothing for: returns is then only part of what the callee can return.
 	naked bool
@@ -1295,13 +1298,13 @@ func bodyOfCall(meta *metadata.Metadata, c *metadata.Call) calleeBody {
 		}
 		for i := range typ.Methods {
 			if m := &typ.Methods[i]; getString(meta, m.Name) == name {
-				return calleeBody{returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, naked: m.NakedReturn}
+				return calleeBody{returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn}
 			}
 		}
 		return calleeBody{}
 	}
 	if fn := meta.FunctionInPackage(pkg, name); fn != nil {
-		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, naked: fn.NakedReturn}
+		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, shadowed: fn.ShadowedParams, naked: fn.NakedReturn}
 	}
 	return calleeBody{}
 }

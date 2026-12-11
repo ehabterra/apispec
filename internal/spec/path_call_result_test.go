@@ -25,6 +25,7 @@ type pathCallee struct {
 	returns   [][]metadata.CallArgument
 	assigns   map[string][]metadata.Assignment
 	addressed []string
+	shadowed  []string
 	naked     bool
 }
 
@@ -41,6 +42,7 @@ func installCallee(meta *metadata.Metadata, name string, body pathCallee) *metad
 					AssignmentMap:   body.assigns,
 					NakedReturn:     body.naked,
 					AddressedParams: body.addressed,
+					ShadowedParams:  body.shadowed,
 				},
 			}},
 		}},
@@ -188,6 +190,14 @@ func TestCallResultPath(t *testing.T) {
 			// assignment, so the returned res may not be what was passed.
 			return pathCallee{returns: rets(concatIdent(meta, "res")), addressed: []string{"res"}}
 		}, ""},
+		{"a parameter a body declaration shadows declines", func(meta *metadata.Metadata) pathCallee {
+			// `var res = "/x"; return res` in a branch returns the local, and
+			// a method's AssignmentMap holds no var declaration to show it.
+			return pathCallee{returns: rets(concatIdent(meta, "res")), shadowed: []string{"res"}}
+		}, ""},
+		{"another parameter's shadow does not decline", func(meta *metadata.Metadata) pathCallee {
+			return pathCallee{returns: rets(concatIdent(meta, "res")), shadowed: []string{"out"}}
+		}, "/api/v1"},
 		{"another parameter's address does not decline", func(meta *metadata.Metadata) pathCallee {
 			return pathCallee{returns: rets(concatIdent(meta, "res")), addressed: []string{"out"}}
 		}, "/api/v1"},

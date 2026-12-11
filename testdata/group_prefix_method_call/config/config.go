@@ -10,6 +10,7 @@ import (
 type Config struct {
 	u      *url.URL
 	prefix string
+	alts   []string
 }
 
 func New() *Config { return &Config{} }
@@ -92,4 +93,22 @@ func (c *Config) Rune(n int) string {
 		return string(rune(n))
 	}
 	return strings.TrimRight(c.u.EscapedPath(), "/") + string(rune(n))
+}
+
+// Shadow returns a local that shadows res in one branch: the identifier the
+// return names there is not the parameter.
+func (c *Config) Shadow(res string) string {
+	if c.u == nil {
+		var res = "/shadowed"
+		return res
+	}
+	return res
+}
+
+// Ranged returns a range variable that shadows res.
+func (c *Config) Ranged(res string) string {
+	for _, res := range c.alts {
+		return res
+	}
+	return res
 }

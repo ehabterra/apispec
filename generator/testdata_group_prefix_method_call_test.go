@@ -67,6 +67,8 @@ func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 		"/{path}/e":            "GET", // negative: the parameter's address escapes
 		"/{path}/m":            "GET", // negative: a pointer method takes its address
 		"/{path}/r":            "GET", // negative: string(rune(47)) is "/", not "47"
+		"/{path}/sh":           "GET", // negative: a local shadows the parameter
+		"/{path}/rg":           "GET", // negative: a range variable shadows the parameter
 	}
 	for path, method := range want {
 		item, ok := out.Paths[path]
@@ -85,7 +87,7 @@ func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 	// None of the negatives may adopt a literal from the callee's body or the
 	// call's argument: that is the guess the rule exists to refuse.
 	for path := range out.Paths {
-		for _, guess := range []string{"/a/", "/b/", "/ignored", "/only", "/fixed", "/v0", "/paren", "/new", "/escaped", "/normalized", "/method", "/cleaned", "/47"} {
+		for _, guess := range []string{"/a/", "/b/", "/ignored", "/only", "/fixed", "/v0", "/paren", "/new", "/escaped", "/normalized", "/method", "/cleaned", "/47", "/shadow", "/ranged"} {
 			if strings.HasPrefix(path, guess) {
 				t.Errorf("path %q adopted %q from a callee whose result is ambiguous", path, guess)
 			}
