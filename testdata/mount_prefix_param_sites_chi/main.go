@@ -17,7 +17,18 @@
 //	                     parameter its own `at` shares the name of: the
 //	                     helper reads the literal, never /wrong
 //	/ga/own, /gb/own   the helper reached through ONE forwarding function
-//	/{pre}/own           invoked twice: the change detector below
+//	                     invoked twice: each invocation binds its own
+//	                     prefix, and there is no /{pre}/own (issue #753)
+//	/ka/own            the same, invoked with a literal and with a value
+//	/{kp}/own            read at runtime: the placeholder stays, once
+//	/ha/own, /hb/own   the helper reached through two forwarding levels,
+//	                     the outer invoked twice: no placeholder, and
+//	                     neither invocation reads the other's prefix
+//	/ma/own, /mb/own   the helper called directly and through a forwarding
+//	                     function: the direct site's copy binds its own
+//	                     prefix, and there is no /{mx}/own (issue #753)
+//	/mc/own, /md/own,  the same, the direct call between two invocations of
+//	/me/own              a forwarding function passing its own prefix
 package main
 
 import (
@@ -88,9 +99,7 @@ func MountLit(parent chi.Router, at string) chi.Router {
 func viaLit(p chi.Router, at string) { _ = at; MountLit(p, "/lit") }
 
 // MountPre is reached through one forwarding call site, viaPre, which main
-// invokes twice. The binding moves the Mount under g once, for the one call
-// site, and that copy stands for both of viaPre's invocations, so it still
-// documents /{pre}/own. Change detector: see the structural test.
+// invokes twice: one Mount copy per invocation.
 func MountPre(parent chi.Router, pre string) chi.Router {
 	s := base()
 	parent.Mount(pre, s)
@@ -98,6 +107,37 @@ func MountPre(parent chi.Router, pre string) chi.Router {
 }
 
 func viaPre(p chi.Router, pre string) { MountPre(p, pre) }
+
+// MountKeep is reached through viaKeep, invoked with a literal and with a
+// value read at runtime.
+func MountKeep(parent chi.Router, kp string) chi.Router {
+	s := base()
+	parent.Mount(kp, s)
+	return s
+}
+
+func viaKeep(p chi.Router, v string) { MountKeep(p, v) }
+
+// MountTwo is reached through viaOuter -> viaInner, the outer invoked twice.
+func MountTwo(parent chi.Router, at string) chi.Router {
+	s := base()
+	parent.Mount(at, s)
+	return s
+}
+
+func viaInner(q chi.Router, in string)  { MountTwo(q, in) }
+func viaOuter(p chi.Router, out string) { viaInner(p, out) }
+
+// MountMix is called directly and through viaMix, which passes a literal.
+func MountMix(parent chi.Router, mx string) chi.Router {
+	s := base()
+	parent.Mount(mx, s)
+	return s
+}
+
+func viaMix(p chi.Router) { MountMix(p, "/mb") }
+
+func viaMixP(p chi.Router, v string) { MountMix(p, v) }
 
 func main() {
 	r := chi.NewRouter()
@@ -127,11 +167,32 @@ func main() {
 	viaPre(g, "/ga")
 	viaPre(g, "/gb")
 
+	k := chi.NewRouter()
+	viaKeep(k, "/ka")
+	viaKeep(k, os.Getenv("KEEP"))
+
+	w := chi.NewRouter()
+	viaOuter(w, "/ha")
+	viaOuter(w, "/hb")
+
+	x := chi.NewRouter()
+	MountMix(x, "/ma")
+	viaMix(x)
+
+	y := chi.NewRouter()
+	viaMixP(y, "/mc")
+	MountMix(y, "/md")
+	viaMixP(y, "/me")
+
 	r.Mount("/", v)
 	r.Mount("/", o)
 	r.Mount("/", e)
 	r.Mount("/", f)
 	r.Mount("/", l)
 	r.Mount("/", g)
+	r.Mount("/", k)
+	r.Mount("/", w)
+	r.Mount("/", x)
+	r.Mount("/", y)
 	_ = http.ListenAndServe(":8080", r)
 }

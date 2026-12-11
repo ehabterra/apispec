@@ -327,14 +327,22 @@ func (t *LazyTree) framesBinding(edge *metadata.CallGraphEdge) bool {
 func (t *LazyTree) hangForwarded(h *forwardHanger, c paramClaim) {
 	fp := c.forward
 	if !t.framesBinding(c.bind.edge) {
+		shared, framed := t.framePerInvocation(h, c)
 		// Moved straight under each producer, the edges no longer show the
 		// invocation they run in, which a Mount inside the helper needs to
 		// carry the caller's routes on the router it returns (see
 		// argInvocation): `api(pub)` mounting and returning its own router
 		// lost the mount prefix for every forwarded caller (issue #680).
+		//
+		// The framed edges still count as moved there by this site: a direct
+		// call site of the helper moving the same edge under the same producer
+		// (`MountAt(x, "/a")` beside `via(x)`) must learn it is not alone, or
+		// its shared copy stays listed as the only one and documents the
+		// forwarded invocation's routes under a placeholder (see noteMoved).
 		for _, top := range fp.tops {
-			t.bindReturned(top, c.edges)
-			t.noteMoved(c.bind.edge, c.bind.arg, top, c.edges)
+			t.bindReturned(top, shared)
+			t.noteMoved(c.bind.edge, c.bind.arg, top, shared)
+			t.noteFramed(c.bind.edge, c.bind.arg, top, framed)
 		}
 	} else {
 		frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg)
@@ -352,6 +360,85 @@ func (t *LazyTree) hangForwarded(h *forwardHanger, c paramClaim) {
 	if fp.full {
 		t.markBound(c.site, c.edges)
 	}
+}
+
+// framePerInvocation hangs, beneath a frame of each invocation of the
+// forwarding chain, the helper's calls on its parameter that read another of
+// its parameters, and returns the calls left to move straight under the
+// producers.
+//
+// A helper that returns a value has its calls moved under each producer with
+// no frame between, so the placement of what it returns is read from the
+// producer's direct children (issue #633). A call that reads one of the
+// helper's other parameters — `parent.Mount(pre, s)`, `parent.Group(at)` —
+// cannot run there: the argument is whatever the forwarding call passed,
+// typically a parameter of the forwarding function in turn, which only an
+// invocation of it binds. Moved under the producer, the copy named none, so
+// it documented /{pre}/own however many invocations there were, and an
+// argument node standing for the producer listed it once more outside the
+// producer's own prefix (issue #753). Hung as the binding into a helper that
+// returns nothing hangs it, one frame per invocation, each copy reads its own
+// invocation's arguments through the frames above it.
+//
+// Only a call that can document a route is framed (see framesInvocation).
+//
+// Frames are shared by the invocations that pass through them (see
+// forwardHanger), so the work is linear in the call sites. It returns the
+// framed calls as well.
+func (t *LazyTree) framePerInvocation(h *forwardHanger, c paramClaim) (shared, framed []*metadata.CallGraphEdge) {
+	frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg)
+	if !ok {
+		return c.edges, nil
+	}
+	for _, e := range c.edges {
+		if t.framesInvocation(e, c.bind.edge) {
+			framed = append(framed, e)
+		} else {
+			shared = append(shared, e)
+		}
+	}
+	if len(framed) == 0 {
+		return shared, nil
+	}
+	for _, a := range h.attachments(c.forward) {
+		h.hangFrame(a, frame)
+	}
+	h.hangEdges(forwardAttach{frame: &frame}, framed)
+	return shared, framed
+}
+
+// framesInvocation reports whether a forwarded binding hangs e, a call in
+// helper's callee body on the bound parameter, beneath a frame per invocation
+// (see framePerInvocation); the returned-value placement then reads it there
+// (see returnResolver.framedPath).
+//
+// It takes a call that reads one of the helper's other parameters and is, or
+// leads to, a route registration, mount or group. The frame exists to carry
+// such an argument — a prefix, a path — to the registration one invocation at
+// a time, since routing facts reach a route only by containment. A call that
+// cannot reach a registration has no routing fact to bind, yet framing it
+// still reshapes the handler subtrees it runs in, and their copies are
+// charged to the handler's instance budget — which a handler argument's
+// wiring-level copy shares with its copy inside the route, and spends first.
+// On a large service framing every such call (markup renderers reading their
+// input, repository loaders reading an ID) grew one handler's wiring-level
+// copy past the cap on its own, so the route's copy got no request-header
+// read at all: two operations lost five header parameters each, and nothing
+// anywhere gained. Those calls keep the shared placement (issue #633).
+//
+// The reach set is a hint (see routeReachSet), and deciding by it is safe for
+// the same reason ordering by it is: a call it misses keeps the shared
+// placement it had before issue #753, so nothing is dropped. It answers "yes"
+// when no route matcher is installed, so a tree built without one frames every
+// call that reads a helper parameter.
+func (t *LazyTree) framesInvocation(e, helper *metadata.CallGraphEdge) bool {
+	if !slices.ContainsFunc(e.Args, func(a *metadata.CallArgument) bool { return readsParam(a, helper.ParamArgMap) }) {
+		return false
+	}
+	if t.routeMatch != nil && t.routeMatch(e) {
+		return true
+	}
+	return t.leadsToRoute(e.Callee.BaseID())
 }
 
 // forwardedSpecs returns what forwarded bindings hang beneath this argument

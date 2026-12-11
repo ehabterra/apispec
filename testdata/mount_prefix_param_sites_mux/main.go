@@ -7,6 +7,14 @@
 //	/v/sa/owna       subA and subB share the parameter name `prefix` and
 //	/v/sb/ownb         both make a subrouter on v: neither reads the other's
 //	/v/sc/owna         call
+//	/f/c/own           subFwd reached through ONE forwarding function,
+//	/f/d/own             viaFwd, invoked twice on one router: there is no
+//	                     /f/{at}/own (issue #753)
+//	/x/ma/own          subMix called directly and through viaMix, which
+//	/x/mb/own            passes a literal: no unprefixed /ma/own, no
+//	                     /x/{mx}/own (issue #753)
+//	/y/mc/own, /y/md/own,  the same, the direct call between two
+//	/y/me/own                invocations of viaMixP passing its own prefix
 package main
 
 import (
@@ -35,6 +43,24 @@ func subB(parent *mux.Router, prefix string) *mux.Router {
 	return s
 }
 
+func subFwd(parent *mux.Router, at string) *mux.Router {
+	s := parent.PathPrefix(at).Subrouter()
+	s.HandleFunc("/own", h).Methods(http.MethodGet)
+	return s
+}
+
+func viaFwd(p *mux.Router, x string) { subFwd(p, x) }
+
+func subMix(parent *mux.Router, mx string) *mux.Router {
+	s := parent.PathPrefix(mx).Subrouter()
+	s.HandleFunc("/own", h).Methods(http.MethodGet)
+	return s
+}
+
+func viaMix(p *mux.Router) { subMix(p, "/mb") }
+
+func viaMixP(p *mux.Router, x string) { subMix(p, x) }
+
 func main() {
 	r := mux.NewRouter()
 	subAt(r, "/a")
@@ -44,6 +70,19 @@ func main() {
 	subA(v, "/sa")
 	subB(v, "/sb")
 	subA(v, "/sc")
+
+	f := r.PathPrefix("/f").Subrouter()
+	viaFwd(f, "/c")
+	viaFwd(f, "/d")
+
+	x := r.PathPrefix("/x").Subrouter()
+	subMix(x, "/ma")
+	viaMix(x)
+
+	y := r.PathPrefix("/y").Subrouter()
+	viaMixP(y, "/mc")
+	subMix(y, "/md")
+	viaMixP(y, "/me")
 
 	_ = http.ListenAndServe(":8080", r)
 }

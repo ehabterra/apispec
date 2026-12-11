@@ -40,8 +40,20 @@ import (
 // whose own `at` is not what it passes.
 //
 // A prefix read at runtime keeps its placeholder, once, beside the known
-// site's path. /{pre}/own is a change detector: one forwarding call site
-// invoked twice still leaves a copy that stands for both invocations.
+// site's path.
+//
+// The helper reached through one forwarding call site, `viaPre(g, "/ga");
+// viaPre(g, "/gb")`, documented /{pre}/own beside both (issue #753): the
+// binding moved the Mount under g with no frame of viaPre's invocation above
+// it, so the copy read `pre` from neither. Each invocation now hangs a copy
+// of its own beneath its frames — through two forwarding levels as through
+// one — and a runtime prefix passed to one invocation keeps its placeholder,
+// once, beside the literal one.
+//
+// Called directly beside a forwarding call site, the helper documented
+// /{mx}/own as well: the forwarded copies no longer counted as moved under
+// the router, so the direct site's copy stood alone, unframed, and was
+// listed for the forwarded invocations too.
 func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_chi", spec.DefaultChiConfig())
 	noDanglingRefs(t, out)
@@ -60,9 +72,15 @@ func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 		"/lit/own",
 		"/ga/own",
 		"/gb/own",
-		// Change detector, not a wanted path: drop it once each invocation of
-		// a forwarding function gets a Mount copy of its own.
-		"/{pre}/own",
+		"/ka/own",
+		"/{kp}/own",
+		"/ha/own",
+		"/hb/own",
+		"/ma/own",
+		"/mb/own",
+		"/mc/own",
+		"/md/own",
+		"/me/own",
 	})
 }
 
@@ -70,6 +88,17 @@ func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 // helper making a group at its prefix parameter documented /sh/{at}/own from
 // two call sites, and two helpers sharing a parameter name read each other's
 // (/v/sa/ownb, and /sb/owna without v's prefix).
+//
+// A helper returning the group it makes at its prefix parameter, reached
+// through one forwarding function invoked twice on /t (issue #753),
+// documented /t/{at}/own only; the forwarding function's own routes on the
+// returned group lost /t and the prefix (/more). Each invocation's Group now
+// sits under /t with its own prefix, and carries that invocation's routes.
+// So does an invocation handed a group made in its argument list, and each
+// invocation of the outer of two forwarding levels. A prefix read at runtime
+// keeps its placeholder, once, beside the literal one. The helper called
+// directly between two forwarded invocations keeps /x on every copy, and no
+// /x/{mx}/own.
 func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_gin", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
@@ -80,11 +109,38 @@ func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 		"/v/sa/owna",
 		"/v/sb/ownb",
 		"/v/sc/owna",
+		"/t/c/own",
+		"/t/d/own",
+		"/t/c/more",
+		"/t/d/more",
+		"/i/e/own",
+		"/i/e/more",
+		"/u/m/own",
+		"/u/n/own",
+		"/u/m/more",
+		"/u/n/more",
+		"/k/ka/own",
+		"/k/ka/more",
+		"/k/{kp}/own",
+		"/k/{kp}/more",
+		"/w/wa/own",
+		"/w/wb/own",
+		"/w/wa/more",
+		"/w/wb/more",
+		"/x/mc/own",
+		"/x/md/own",
+		"/x/me/own",
+		"/x/mc/more",
+		"/x/me/more",
 	})
 }
 
 // TestTestdata_MountPrefixParamSitesMux is the gorilla/mux form of issue
-// #697, with PathPrefix(at).Subrouter().
+// #697, with PathPrefix(at).Subrouter(), and of issue #753: reached through
+// one forwarding function invoked twice, the helper documented /f/{at}/own
+// in place of /f/c/own and /f/d/own. Called directly beside a forwarding
+// call site, the helper lost the router's prefix on the direct copy and
+// documented /x/{mx}/own.
 func TestTestdata_MountPrefixParamSitesMux(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_mux", spec.DefaultMuxConfig())
 	noDanglingRefs(t, out)
@@ -95,5 +151,12 @@ func TestTestdata_MountPrefixParamSitesMux(t *testing.T) {
 		"/v/sa/owna",
 		"/v/sb/ownb",
 		"/v/sc/owna",
+		"/f/c/own",
+		"/f/d/own",
+		"/x/ma/own",
+		"/x/mb/own",
+		"/y/mc/own",
+		"/y/md/own",
+		"/y/me/own",
 	})
 }
