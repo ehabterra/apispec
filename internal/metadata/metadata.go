@@ -410,6 +410,8 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				if names := fn.Recv.List[0].Names; len(names) == 1 && names[0].Name != "_" {
 					m.RecvName = names[0].Name
 				}
+				m.AddressedParams = addressedParams(fn, info)
+				m.ShadowedParams = shadowedParams(fn, info)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
 			}
@@ -1483,20 +1485,22 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 
 		name := metadata.declName(fn)
 		f.Functions[name] = &Function{
-			Name:           metadata.StringPool.Get(name),
-			Pkg:            metadata.StringPool.Get(pkgName),
-			Signature:      *ExprToCallArgument(fn.Type, info, pkgName, fset, metadata),
-			Position:       metadata.funcPositionIndex(fn, fset),
-			Scope:          metadata.StringPool.Get(getScope(name)),
-			Comments:       metadata.StringPool.Get(comments),
-			TypeParams:     typeParams,
-			ReturnVars:     returnVars,
-			Returns:        allReturns,
-			NakedReturn:    hasNakedReturn(fn),
-			AssignmentMap:  assignmentsInFunc,
-			MethodDispatch: detectMethodDispatch(fn.Body, info, fset),
-			EndLine:        bodyEndLine(fn, fset),
-			Blocks:         collectBlocks(fn.Body, fset),
+			Name:            metadata.StringPool.Get(name),
+			Pkg:             metadata.StringPool.Get(pkgName),
+			Signature:       *ExprToCallArgument(fn.Type, info, pkgName, fset, metadata),
+			Position:        metadata.funcPositionIndex(fn, fset),
+			Scope:           metadata.StringPool.Get(getScope(name)),
+			Comments:        metadata.StringPool.Get(comments),
+			TypeParams:      typeParams,
+			ReturnVars:      returnVars,
+			Returns:         allReturns,
+			NakedReturn:     hasNakedReturn(fn),
+			AssignmentMap:   assignmentsInFunc,
+			MethodDispatch:  detectMethodDispatch(fn.Body, info, fset),
+			EndLine:         bodyEndLine(fn, fset),
+			Blocks:          collectBlocks(fn.Body, fset),
+			AddressedParams: addressedParams(fn, info),
+			ShadowedParams:  shadowedParams(fn, info),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
@@ -1871,6 +1875,126 @@ func extractReturns(body *ast.BlockStmt, info *types.Info, pkgName string, fset 
 		return true
 	})
 	return returnVars, allReturns
+}
+
+// addressedParams returns the parameters of fn whose address its body takes,
+// in the order the body first does so: `&res` (or `&res.f`, `&res[i]`), or a
+// pointer method called on res, which takes its address implicitly. A closure
+// in the body counts, since it can write through the address as well.
+func addressedParams(fn *ast.FuncDecl, info *types.Info) []string {
+	if fn.Body == nil || info == nil || fn.Type.Params == nil {
+		return nil
+	}
+	params := map[types.Object]bool{}
+	for _, field := range fn.Type.Params.List {
+		for _, name := range field.Names {
+			if obj := info.Defs[name]; obj != nil {
+				params[obj] = true
+			}
+		}
+	}
+	if len(params) == 0 {
+		return nil
+	}
+	var out []string
+	mark := func(e ast.Expr) {
+		for {
+			switch x := ast.Unparen(e).(type) {
+			case *ast.SelectorExpr:
+				e = x.X
+				continue
+			case *ast.IndexExpr:
+				e = x.X
+				continue
+			case *ast.Ident:
+				if params[info.Uses[x]] && !slices.Contains(out, x.Name) {
+					out = append(out, x.Name)
+				}
+			}
+			return
+		}
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				mark(n.X)
+			}
+		case *ast.SelectorExpr:
+			if takesAddress(info.Selections[n]) {
+				mark(n.X)
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// shadowedParams returns the parameters of fn that a declaration in its body
+// shadows, in the order the body first does so: `var res = …` or `res := …` in
+// an inner block, a range or type-switch variable, a closure's own parameter.
+// An identifier spelled like the parameter may then name the local instead, and
+// AssignmentMap cannot tell: it keys by name, and a method's map holds no `var`
+// declarations or range variables at all.
+func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
+	if fn.Body == nil || info == nil || fn.Type.Params == nil {
+		return nil
+	}
+	params := map[string]types.Object{}
+	for _, field := range fn.Type.Params.List {
+		for _, name := range field.Names {
+			if obj := info.Defs[name]; obj != nil {
+				params[name.Name] = obj
+			}
+		}
+	}
+	if len(params) == 0 {
+		return nil
+	}
+	var out []string
+	mark := func(name string) {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Ident:
+			if param, isParam := params[n.Name]; isParam {
+				if obj := info.Defs[n]; obj != nil && obj != param {
+					mark(n.Name)
+				}
+			}
+		case *ast.TypeSwitchStmt:
+			// The guard `switch res := x.(type)` always declares a new
+			// variable, but go/types gives its identifier no object in Defs:
+			// it records one per case clause instead (Implicits).
+			if as, ok := n.Assign.(*ast.AssignStmt); ok && len(as.Lhs) == 1 {
+				if id, ok := as.Lhs[0].(*ast.Ident); ok && params[id.Name] != nil {
+					mark(id.Name)
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// takesAddress reports whether a method selection takes its operand's address
+// implicitly: a pointer method selected on a value that is not a pointer.
+func takesAddress(sel *types.Selection) bool {
+	if sel == nil || sel.Kind() != types.MethodVal {
+		return false
+	}
+	sig, ok := sel.Obj().Type().(*types.Signature)
+	if !ok || sig.Recv() == nil {
+		return false
+	}
+	if _, ptrRecv := sig.Recv().Type().(*types.Pointer); !ptrRecv {
+		return false
+	}
+	_, ptrOperand := sel.Recv().Underlying().(*types.Pointer)
+	return !ptrOperand
 }
 
 // hasNakedReturn reports whether fn returns its named results with a bare

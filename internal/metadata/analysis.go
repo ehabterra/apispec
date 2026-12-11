@@ -222,6 +222,36 @@ func isTypeConversion(call *ast.CallExpr, info *types.Info) bool {
 	return false
 }
 
+// isCodePointConversion reports whether conversion call turns something other
+// than text into a string — in practice an integer, which converts to the
+// character with that code point (`string(rune(47))` is "/"). A string, a byte
+// slice and a rune slice keep their text through the conversion; any other
+// operand, a type parameter that admits an integer included, does not.
+func isCodePointConversion(call *ast.CallExpr, info *types.Info) bool {
+	if info == nil || len(call.Args) != 1 {
+		return false
+	}
+	to, from := info.TypeOf(call), info.TypeOf(call.Args[0])
+	if to == nil || from == nil || !isStringType(to) {
+		return false
+	}
+	if isStringType(from) {
+		return false
+	}
+	if sl, ok := from.Underlying().(*types.Slice); ok {
+		if el, ok := sl.Elem().Underlying().(*types.Basic); ok {
+			return el.Kind() != types.Byte && el.Kind() != types.Rune
+		}
+	}
+	return true
+}
+
+// isStringType reports whether t is a string type, a named one included.
+func isStringType(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
 // getCalleeFunctionNameAndPackage extracts function name, package, and receiver
 // type from a call expression, plus the fully-qualified receiver the call was
 // WRITTEN against when that differs from the one recorded (see

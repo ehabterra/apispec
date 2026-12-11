@@ -54,7 +54,7 @@ func TestVariableValue(t *testing.T) {
 		node := nodeWithAssignments(meta, map[string][]metadata.Assignment{
 			"p": {assignTo(meta, "p", concatLit(meta, "/users"))},
 		})
-		if v, ok := b.variableValue(concatIdent(meta, "p"), node, 0); !ok || v != "/users" {
+		if v, ok := b.variableValue(concatIdent(meta, "p"), node, codePos{}, 0); !ok || v != "/users" {
 			t.Errorf("got (%q, %v), want (\"/users\", true)", v, ok)
 		}
 	})
@@ -64,7 +64,7 @@ func TestVariableValue(t *testing.T) {
 			"first":  {assignTo(meta, "first", concatLit(meta, "/aliased"))},
 			"second": {assignTo(meta, "second", concatIdent(meta, "first"))},
 		})
-		if v, ok := b.variableValue(concatIdent(meta, "second"), node, 0); !ok || v != "/aliased" {
+		if v, ok := b.variableValue(concatIdent(meta, "second"), node, codePos{}, 0); !ok || v != "/aliased" {
 			t.Errorf("got (%q, %v), want (\"/aliased\", true)", v, ok)
 		}
 	})
@@ -74,7 +74,7 @@ func TestVariableValue(t *testing.T) {
 			"root":   {assignTo(meta, "root", concatLit(meta, "/v2"))},
 			"joined": {assignTo(meta, "joined", concatOf(meta, concatIdent(meta, "root"), concatLit(meta, "/joined")))},
 		})
-		if v, ok := b.variableValue(concatIdent(meta, "joined"), node, 0); !ok || v != "/v2/joined" {
+		if v, ok := b.variableValue(concatIdent(meta, "joined"), node, codePos{}, 0); !ok || v != "/v2/joined" {
 			t.Errorf("got (%q, %v), want (\"/v2/joined\", true)", v, ok)
 		}
 	})
@@ -88,7 +88,7 @@ func TestVariableValue(t *testing.T) {
 				assignTo(meta, "amb", concatLit(meta, "/second")),
 			},
 		})
-		if v, ok := b.variableValue(concatIdent(meta, "amb"), node, 0); ok {
+		if v, ok := b.variableValue(concatIdent(meta, "amb"), node, codePos{}, 0); ok {
 			t.Errorf("want no value for an ambiguous variable, got %q", v)
 		}
 	})
@@ -100,7 +100,7 @@ func TestVariableValue(t *testing.T) {
 				assignTo(meta, "same", concatLit(meta, "/same")),
 			},
 		})
-		if v, ok := b.variableValue(concatIdent(meta, "same"), node, 0); !ok || v != "/same" {
+		if v, ok := b.variableValue(concatIdent(meta, "same"), node, codePos{}, 0); !ok || v != "/same" {
 			t.Errorf("got (%q, %v), want (\"/same\", true)", v, ok)
 		}
 	})
@@ -112,7 +112,7 @@ func TestVariableValue(t *testing.T) {
 		node := nodeWithAssignments(meta, map[string][]metadata.Assignment{
 			"built": {assignTo(meta, "built", call)},
 		})
-		if v, ok := b.variableValue(concatIdent(meta, "built"), node, 0); ok {
+		if v, ok := b.variableValue(concatIdent(meta, "built"), node, codePos{}, 0); ok {
 			t.Errorf("a runtime-built path must stay unresolved, got %q", v)
 		}
 	})
@@ -125,7 +125,7 @@ func TestVariableValue(t *testing.T) {
 		node := nodeWithAssignments(meta, map[string][]metadata.Assignment{
 			"mixed": {assignTo(meta, "mixed", concatOf(meta, call, concatLit(meta, "/tail")))},
 		})
-		if v, ok := b.variableValue(concatIdent(meta, "mixed"), node, 0); ok {
+		if v, ok := b.variableValue(concatIdent(meta, "mixed"), node, codePos{}, 0); ok {
 			t.Errorf("want no value when part of it is unreadable, got %q", v)
 		}
 	})
@@ -134,26 +134,26 @@ func TestVariableValue(t *testing.T) {
 		node := nodeWithAssignments(meta, map[string][]metadata.Assignment{
 			"loop": {assignTo(meta, "loop", concatIdent(meta, "loop"))},
 		})
-		if v, ok := b.variableValue(concatIdent(meta, "loop"), node, 0); ok {
+		if v, ok := b.variableValue(concatIdent(meta, "loop"), node, codePos{}, 0); ok {
 			t.Errorf("want no value for a cyclic alias, got %q", v)
 		}
 	})
 
 	t.Run("guards", func(t *testing.T) {
 		node := nodeWithAssignments(meta, nil)
-		if _, ok := b.variableValue(nil, node, 0); ok {
+		if _, ok := b.variableValue(nil, node, codePos{}, 0); ok {
 			t.Error("nil argument must not resolve")
 		}
-		if _, ok := b.variableValue(concatIdent(meta, "p"), nil, 0); ok {
+		if _, ok := b.variableValue(concatIdent(meta, "p"), nil, codePos{}, 0); ok {
 			t.Error("no node means no call site to read assignments at")
 		}
-		if _, ok := b.variableValue(concatLit(meta, "/x"), node, 0); ok {
+		if _, ok := b.variableValue(concatLit(meta, "/x"), node, codePos{}, 0); ok {
 			t.Error("only an identifier names a variable")
 		}
-		if _, ok := b.variableValue(concatIdent(meta, "unknown"), node, 0); ok {
+		if _, ok := b.variableValue(concatIdent(meta, "unknown"), node, codePos{}, 0); ok {
 			t.Error("a variable with no recorded assignment must not resolve")
 		}
-		if _, ok := b.variableValue(concatIdent(meta, "p"), node, maxPathVarDepth); ok {
+		if _, ok := b.variableValue(concatIdent(meta, "p"), node, codePos{}, maxPathVarDepth); ok {
 			t.Error("the depth bound must stop the walk")
 		}
 	})
@@ -194,7 +194,7 @@ func TestPathVarAssignmentsPrefersFunctionScope(t *testing.T) {
 	}
 
 	b := &BasePatternMatcher{contextProvider: cp}
-	if v, ok := b.variableValue(concatIdent(meta, "amb"), &pathNode{edge: edge}, 0); ok {
+	if v, ok := b.variableValue(concatIdent(meta, "amb"), &pathNode{edge: edge}, codePos{}, 0); ok {
 		t.Errorf("the ambiguity must survive the lookup, got %q", v)
 	}
 }
@@ -265,7 +265,7 @@ func TestConversionOperand(t *testing.T) {
 		node := nodeWithAssignments(meta, map[string][]metadata.Assignment{
 			"p": {assignTo(meta, "p", conv("RoutePrefix", concatLit(meta, "/assigned")))},
 		})
-		if v, ok := b.variableValue(concatIdent(meta, "p"), node, 0); !ok || v != "/assigned" {
+		if v, ok := b.variableValue(concatIdent(meta, "p"), node, codePos{}, 0); !ok || v != "/assigned" {
 			t.Errorf("got (%q, %v), want (\"/assigned\", true)", v, ok)
 		}
 	})

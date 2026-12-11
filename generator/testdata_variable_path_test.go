@@ -69,6 +69,23 @@ func TestTestdata_VariablePath(t *testing.T) {
 		}
 	})
 
+	// A variable's value is read where it is assigned, not where the path is
+	// registered: src is written again after copied and joinedLate took it.
+	// Reading src at the registration documented /after for both. And a
+	// variable extended from itself reads the write before the statement.
+	t.Run("a right-hand side is read at its assignment", func(t *testing.T) {
+		for _, want := range []string{"/before/v", "/before/cat", "/grown/more"} {
+			if _, ok := out.Paths[want]; !ok {
+				t.Errorf("missing %s; have %v", want, mapPathKeys(out.Paths))
+			}
+		}
+		for path := range out.Paths {
+			if strings.HasPrefix(path, "/after") {
+				t.Errorf("path %q took a value written after the variable was assigned", path)
+			}
+		}
+	})
+
 	// A shadow declared in the registration's own block dominates it: the
 	// outer write is overwritten on every path there, whichever binding it
 	// belongs to, so the inner value is the value (#579).
