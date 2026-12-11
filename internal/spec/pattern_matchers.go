@@ -66,6 +66,12 @@ func (b *BasePatternMatcher) resolvePathArg(arg *metadata.CallArgument, node Tra
 	case metadata.KindBinary:
 		return b.resolveConcatenatedPath(arg, node, 0)
 	case metadata.KindCall:
+		// A call is evaluated only when its body hands back the argument it was
+		// given (callResultPath, issue #686); anything else stays the
+		// placeholder.
+		if v, ok := b.callResultPath(arg, node, 0); ok {
+			return v, nil
+		}
 		p, name := placeholderFor(arg)
 		return p, dynamicNameList(name)
 	case metadata.KindIdent, metadata.KindTypeConversion:
@@ -226,6 +232,16 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 		if v, ok := b.contextProvider.ConstantValue(caller); ok {
 			return v, ""
 		}
+		// `mount(r, conf.BaseUri("/x"))`: the caller passed a call. Its own
+		// argument lives in the caller's frame, which this rung does not hold,
+		// so only a frame-free one is read.
+		if v, ok := b.callResultPath(caller, nil, depth); ok {
+			return v, ""
+		}
+	}
+	// A call written as this operand: `conf.BaseUri("/api") + "/items"`.
+	if v, ok := b.callResultPath(arg, node, depth); ok {
+		return v, ""
 	}
 	// A field read off a struct the caller passed in, which is how a generated
 	// server takes its base URL: `HandlerWithOptions(si, ChiServerOptions{})`
@@ -331,6 +347,11 @@ func (b *BasePatternMatcher) callSiteArgValue(arg *metadata.CallArgument, depth 
 			return v, true
 		}
 		return "", false
+	}
+	if arg.GetKind() == metadata.KindCall {
+		// Frame-free as well: the call's own argument is read only when it is
+		// a literal or a constant.
+		return b.callResultPath(arg, nil, depth+1)
 	}
 	return b.contextProvider.ConstantValue(arg)
 }
@@ -578,6 +599,10 @@ func (b *BasePatternMatcher) assignedPathValue(a *metadata.Assignment, node Trac
 		if v, dyn := b.resolveConcatenatedPath(rhs, node, depth+1); len(dyn) == 0 {
 			return v, true
 		}
+	case metadata.KindCall:
+		// `base := conf.BaseUri(api.ApiUri)`: the same rule as the call written
+		// straight into the registration (issue #686).
+		return b.callResultPath(rhs, node, depth+1)
 	}
 	return "", false
 }
