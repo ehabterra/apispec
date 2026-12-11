@@ -16,8 +16,8 @@ each call site, instead of every prefix at once, none, or an extra
 `/{param}/...` copy. A group prefix built by a method call
 (`r.Group(conf.BaseUri("/api/v1"))`) resolves to its value, which fixes the
 v0.5.12 regression that put 137 of photoprism's 140 operations under an
-undeclared `/{path}/...`. Peak memory on large projects drops about 7%
-with byte-identical output.
+undeclared `/{path}/...`. Peak memory on large projects is lower than in
+0.5.12, though still above 0.5.11.
 
 ### Fixed
 
@@ -48,9 +48,11 @@ with byte-identical output.
 
 ### Performance
 
-- **Peak memory on large projects is lower, with byte-identical output.** This
-  recovers about half of the v0.5.12 increase (#742). Peak RSS on gitea
-  drops from 4.03 GB to 3.75 GB (-7%), and photoprism from 1066 MB to 974 MB.
+- **Peak memory on large projects is lower.** The change behind it leaves the
+  generated spec byte-identical; it cut gitea's peak RSS from 4.03 GB to 3.75 GB
+  (-7%) and photoprism's from 1066 MB to 974 MB, measured against main just
+  before it. Against the figures recorded for 0.5.12 (3.35 GB in 0.5.11, 3.95 GB
+  in 0.5.12), that recovers about a third of the increase tracked in #742.
 
 ## [0.5.12] - 2026-12-03
 
