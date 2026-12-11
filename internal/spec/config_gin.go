@@ -123,6 +123,38 @@ func DefaultGinConfig() *APISpecConfig {
 					HandlerArgFromEnd: true,
 					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
 				},
+				{
+					// gin: Handle(httpMethod, relativePath string, handlers
+					// ...HandlerFunc) — the verb is the first argument (a
+					// WebDAV router registers every route this way, issue
+					// #766). A verb no OpenAPI path item can hold (PROPFIND)
+					// documents no operation rather than a guessed one.
+					CallRegex:         `^Handle$`,
+					PathFromArg:       true,
+					HandlerFromArg:    true,
+					MethodArgIndex:    0,
+					PathArgIndex:      1,
+					HandlerArgIndex:   2,
+					HandlerArgFromEnd: true,
+					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+				},
+				{
+					// gin: Any(relativePath string, handlers ...HandlerFunc)
+					// serves every verb. Like chi's and net/http's verb-less
+					// Handle, it documents the handler-name verb or the
+					// default without marking it explicit, so a handler that
+					// switches on c.Request.Method splits into one operation
+					// per verb it serves.
+					CallRegex:         `^Any$`,
+					PathFromArg:       true,
+					HandlerFromArg:    true,
+					MethodFromHandler: true,
+					MethodArgIndex:    -1,
+					PathArgIndex:      0,
+					HandlerArgIndex:   1,
+					HandlerArgFromEnd: true,
+					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+				},
 			},
 			RequestContext: ginRequestContext,
 			ResponseContext: ResponseContextConfig{

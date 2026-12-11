@@ -1045,6 +1045,9 @@ func (r *RoutePatternMatcherImpl) ExtractRoute(node TrackerNodeInterface, routeI
 	found := false
 
 	edge := node.GetEdge()
+	if r.namesOnlyUnservableVerbs(edge, node) {
+		return false
+	}
 	// FILL what is missing; never replace the struct.
 	//
 	// This used to be `*routeInfo = RouteInfo{…}` whenever File or Package was
@@ -2693,6 +2696,48 @@ func (r *RoutePatternMatcherImpl) singleVerbFromArg(arg *metadata.CallArgument) 
 		}
 	}
 	return ""
+}
+
+// namesOnlyUnservableVerbs reports whether a one-call registration names its
+// verb as an argument whose known value holds no verb an OpenAPI path item can
+// carry: gin's `Handle("PROPFIND", "/*path", h)` for a WebDAV route (issue
+// #766). The router serves that verb and nothing else, so the POST default
+// would document an operation that does not exist (golden rule #7); the honest
+// result is no operation. Only a value the analysis knows qualifies — a literal
+// or a project constant, through the caller's argument when a helper forwards
+// it. `http.MethodGet` (a package not analysed) or `os.Getenv("M")` is unknown,
+// not unservable, and keeps the default.
+//
+// It is limited to a registration that names verb, path and handler in one
+// call. A chain that splits them (mux `Methods(m).Path(p)`) composes the route
+// across calls, and withdrawing it there is the chain's decision, not this
+// read's. A list in which any element is a real verb is left to verbsFromArg.
+func (r *RoutePatternMatcherImpl) namesOnlyUnservableVerbs(edge *metadata.CallGraphEdge, node TrackerNodeInterface) bool {
+	p := r.pattern
+	if edge == nil || !p.PathFromArg || !p.HandlerFromArg ||
+		p.MethodFromCall || p.MethodFromHandler || p.MethodFromPath {
+		return false
+	}
+	if p.MethodArgIndex < 0 || p.MethodArgIndex >= len(edge.Args) ||
+		p.MethodArgIndex == p.PathArgIndex || p.MethodArgIndex == p.HandlerArgIndex {
+		return false
+	}
+	raw, ok := r.contextProvider.ConstantValue(r.verbArgAt(edge, node))
+	if !ok {
+		return false
+	}
+	named := false
+	for _, part := range strings.Split(raw, ",") {
+		verb := strings.TrimSpace(strings.Trim(part, "\"'"))
+		if verb == "" {
+			continue
+		}
+		if r.isValidHTTPMethod(verb) {
+			return false
+		}
+		named = true
+	}
+	return named
 }
 
 // verbsFromArg reads the HTTP verbs an argument names, in order, or nil.

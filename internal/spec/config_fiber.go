@@ -139,6 +139,34 @@ func DefaultFiberConfig() *APISpecConfig {
 					HandlerArgFromEnd: true,
 					RecvTypeRegex:     `^github\.com/gofiber/fiber(/v\d)?\.\*?(App|Router|Group)$`,
 				},
+				{
+					// fiber: Add(method, path string, handlers ...Handler) —
+					// the verb is the first argument and the endpoint handler
+					// is last (issue #766). A verb no OpenAPI path item can
+					// hold documents no operation rather than a guessed one.
+					CallRegex:         `^Add$`,
+					PathFromArg:       true,
+					HandlerFromArg:    true,
+					MethodArgIndex:    0,
+					PathArgIndex:      1,
+					HandlerArgIndex:   2,
+					HandlerArgFromEnd: true,
+					RecvTypeRegex:     `^github\.com/gofiber/fiber(/v\d)?\.\*?(App|Router|Group)$`,
+				},
+				{
+					// fiber: All(path, handlers...) serves every verb. Like
+					// chi's verb-less Handle, it documents the handler-name verb
+					// or the default without marking it explicit.
+					CallRegex:         `^All$`,
+					PathFromArg:       true,
+					HandlerFromArg:    true,
+					MethodFromHandler: true,
+					MethodArgIndex:    -1,
+					PathArgIndex:      0,
+					HandlerArgIndex:   1,
+					HandlerArgFromEnd: true,
+					RecvTypeRegex:     `^github\.com/gofiber/fiber(/v\d)?\.\*?(App|Router|Group)$`,
+				},
 			},
 			RequestContext:  fiberRequestContext,
 			CredentialReads: frameworkCredentialReads(`^github\.com/gofiber/fiber(/v\d+)?\.\*?Ctx$`),
