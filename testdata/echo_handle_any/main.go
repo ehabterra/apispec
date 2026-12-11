@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
 )
 
 // MethodPropfind is a WebDAV verb: no OpenAPI path item can hold it.
@@ -36,6 +37,10 @@ func ping(c echo.Context) error { return c.JSON(http.StatusOK, Pong{OK: true}) }
 
 func both(c echo.Context) error { return c.JSON(http.StatusOK, Entry{}) }
 
+func secret(c echo.Context) error { return c.JSON(http.StatusOK, Entry{}) }
+
+func check(user, pass string, c echo.Context) (bool, error) { return user == pass, nil }
+
 // items serves two verbs by dispatching on the request method.
 func items(c echo.Context) error {
 	switch c.Request().Method {
@@ -61,6 +66,11 @@ func main() {
 	api.Any("/items", items)
 
 	e.Match([]string{http.MethodGet, http.MethodPost}, "/both", both)
+
+	// Per-route auth: echo takes route middleware after the handler — from
+	// argument 3 on Add (verb, path, handler) and argument 2 on Any.
+	e.Add(http.MethodPost, "/vault", secret, middleware.BasicAuth(check))
+	e.Any("/private", secret, middleware.BasicAuth(check))
 
 	e.GET("/health", ping)
 

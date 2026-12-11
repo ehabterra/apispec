@@ -42,6 +42,10 @@ func status(c *gin.Context) { c.JSON(http.StatusOK, Pong{OK: true}) }
 
 func authMW(c *gin.Context) { c.Next() }
 
+func secret(c *gin.Context) { c.JSON(http.StatusOK, Entry{}) }
+
+var accounts = gin.Accounts{"admin": "secret"}
+
 // items serves two verbs by dispatching on the request method.
 func items(c *gin.Context) {
 	switch c.Request.Method {
@@ -76,6 +80,12 @@ func main() {
 	api := r.Group("/api")
 	api.Any("/status", status)
 	api.Any("/items", items)
+
+	// Per-route auth on the verb-argument and every-verb registrations: the
+	// middleware sits between the path (after the verb for Handle) and the
+	// final handler.
+	r.Handle(http.MethodPost, "/vault", gin.BasicAuth(accounts), secret)
+	r.Any("/private", gin.BasicAuth(accounts), secret)
 
 	r.GET("/health", ping)
 

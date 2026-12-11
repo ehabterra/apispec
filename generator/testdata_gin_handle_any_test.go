@@ -60,9 +60,19 @@ func TestTestdata_GinHandleAny(t *testing.T) {
 		"/api/status": {"GET"},
 		// Any whose handler switches on c.Request.Method: one per arm.
 		"/api/items": {"GET", "PUT"},
+		// Per-route auth on Handle and Any.
+		"/vault":   {"POST"},
+		"/private": {"GET"},
 		// The verb helper is unchanged.
 		"/health": {"GET"},
 	})
+
+	// gin route middleware sits between the path and the final handler: after
+	// the verb on Handle, from argument 1 on Any. authMW on DELETE /dav is not
+	// an auth library, so it adds no requirement.
+	assertRouteAuth(t, out,
+		[][2]string{{"POST", "/vault"}, {"GET", "/private"}},
+		[][2]string{{"GET", "/ping"}, {"DELETE", "/dav/{path}"}, {"GET", "/health"}})
 
 	dav := out.Paths["/dav/{path}"]
 	if del := opFor(dav, "DELETE"); del != nil {

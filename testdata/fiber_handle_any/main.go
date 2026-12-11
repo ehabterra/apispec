@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/basicauth"
 )
 
 // MethodPropfind is a WebDAV verb: no OpenAPI path item can hold it.
@@ -36,6 +37,8 @@ func ping(c *fiber.Ctx) error { return c.JSON(Pong{OK: true}) }
 
 func authMW(c *fiber.Ctx) error { return c.Next() }
 
+func secret(c *fiber.Ctx) error { return c.JSON(Entry{}) }
+
 // items serves two verbs by dispatching on the request method.
 func items(c *fiber.Ctx) error {
 	switch c.Method() {
@@ -59,6 +62,12 @@ func main() {
 	app.All("/ping", ping)
 	api := app.Group("/api")
 	api.All("/items", items)
+
+	// Per-route auth: the middleware sits between the path and the final
+	// handler on Add (after the verb) and All.
+	guard := basicauth.New(basicauth.Config{Users: map[string]string{"admin": "secret"}})
+	app.Add(http.MethodPost, "/vault", guard, secret)
+	app.All("/private", guard, secret)
 
 	app.Get("/health", ping)
 

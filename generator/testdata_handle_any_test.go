@@ -20,6 +20,28 @@ import (
 	"github.com/ehabterra/apispec/spec"
 )
 
+// assertRouteAuth pins per-route middleware on a verb-argument or every-verb
+// registration: the guarded operations carry basicAuth, and the open ones none
+// (a registration's path or handler must never be read as its middleware).
+func assertRouteAuth(t *testing.T, out *spec.OpenAPISpec, guarded, open [][2]string) {
+	t.Helper()
+	for _, g := range guarded {
+		op := opFor(out.Paths[g[1]], g[0])
+		if op == nil {
+			t.Errorf("%s %s: missing", g[0], g[1])
+			continue
+		}
+		if !hasSecurityScheme(op.Security, "basicAuth") {
+			t.Errorf("%s %s: want basicAuth from the per-route middleware, got %v", g[0], g[1], op.Security)
+		}
+	}
+	for _, o := range open {
+		if op := opFor(out.Paths[o[1]], o[0]); op != nil && op.Security != nil && len(*op.Security) > 0 {
+			t.Errorf("%s %s: want no security requirement, got %v", o[0], o[1], *op.Security)
+		}
+	}
+}
+
 // TestTestdata_EchoHandleAny is gin's #766 shape on echo: Add(method, path, h)
 // reads its verb from the first argument and omits a verb OpenAPI cannot hold;
 // Any documents the default verb, split by a handler that switches on the
@@ -33,11 +55,18 @@ func TestTestdata_EchoHandleAny(t *testing.T) {
 		"/dav/{wildcard}": {"GET", "DELETE"},
 		"/ping":           {"GET"},
 		"/api/items":      {"GET", "PUT"},
+		"/vault":          {"POST"},
+		"/private":        {"GET"},
 		"/health":         {"GET"},
 		// Change-detector: Match([]string{...}, "/both", h) names its verbs in a
 		// slice literal, which the verb read does not resolve, so /both is not
 		// documented yet. When it is, add "/both": {"GET", "POST"} here.
 	})
+
+	// echo route middleware follows the handler: argument 3 on Add, 2 on Any.
+	assertRouteAuth(t, out,
+		[][2]string{{"POST", "/vault"}, {"GET", "/private"}},
+		[][2]string{{"GET", "/ping"}, {"GET", "/dav/{wildcard}"}, {"GET", "/health"}})
 }
 
 // TestTestdata_FiberHandleAny is gin's #766 shape on fiber: Add(method, path,
@@ -57,8 +86,15 @@ func TestTestdata_FiberHandleAny(t *testing.T) {
 		// handler keeps the single default verb. When dispatch on c.Method()
 		// is recognised this becomes {"GET", "PUT"}.
 		"/api/items": {"GET"},
+		"/vault":     {"POST"},
+		"/private":   {"GET"},
 		"/health":    {"GET"},
 	})
+
+	// fiber route middleware sits between the path and the final handler.
+	assertRouteAuth(t, out,
+		[][2]string{{"POST", "/vault"}, {"GET", "/private"}},
+		[][2]string{{"GET", "/ping"}, {"DELETE", "/dav/{wildcard}"}, {"GET", "/health"}})
 
 	if del := opFor(out.Paths["/dav/{wildcard}"], "DELETE"); del != nil {
 		if _, ok := del.Responses["204"]; !ok {

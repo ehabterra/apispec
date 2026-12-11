@@ -49,27 +49,32 @@ func chiSecurityPatterns() []SecurityPattern {
 }
 
 // echoSecurityPatterns: e.Use(mw...) (router), e.Group("/x", mw...) (subtree),
-// and e.GET("/x", h, mw...) (per-route, middleware after the handler).
+// and e.GET("/x", h, mw...) (per-route, middleware after the handler). Any
+// takes the same arguments; Add puts its verb first, so its middleware starts
+// one argument later.
 func echoSecurityPatterns() []SecurityPattern {
 	recv := `^github\.com/labstack/echo(/v\d)?\.\*(Echo|Group)$`
 	return []SecurityPattern{
 		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		{CallRegex: `^Group$`, Scope: SecurityScopeSubtree, MiddlewareArgIndex: 1, MiddlewareVariadic: true, RecvTypeRegex: recv},
-		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, RecvTypeRegex: recv},
+		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|Any)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, RecvTypeRegex: recv},
+		{CallRegex: `^Add$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 3, MiddlewareVariadic: true, RecvTypeRegex: recv},
 	}
 }
 
-// ginSecurityPatterns: r.Use(mw...) (router) and r.Group("/x", mw...) (subtree).
-// Per-route middleware (where the handler is the last variadic arg) is not
-// modeled to avoid mistaking the handler for middleware.
+// ginSecurityPatterns: r.Use(mw...) (router), r.Group("/x", mw...) (subtree)
+// and per-route middleware, where the handler is the last variadic argument
+// and is excluded so it is never mistaken for middleware.
 func ginSecurityPatterns() []SecurityPattern {
 	recv := `^github\.com/gin-gonic/gin\.\*(Engine|RouterGroup)$`
 	return []SecurityPattern{
 		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		{CallRegex: `^Group$`, Scope: SecurityScopeSubtree, MiddlewareArgIndex: 1, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		// r.GET("/x", mw..., handler): middleware are the args between the path
-		// and the final handler arg.
-		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|Handle)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 1, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
+		// and the final handler arg. Any takes the same arguments; Handle puts
+		// its verb first, so its middleware starts one argument later.
+		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|Any)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 1, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
+		{CallRegex: `^Handle$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
 	}
 }
 
@@ -82,8 +87,10 @@ func fiberSecurityPatterns() []SecurityPattern {
 		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		{CallRegex: `^Group$`, Scope: SecurityScopeSubtree, MiddlewareArgIndex: 1, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		// app.Get("/x", mw..., handler): middleware between the path and the
-		// final handler arg.
-		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|All|Add)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 1, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
+		// final handler arg. Add puts its verb first, so its middleware starts
+		// one argument later.
+		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|All)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 1, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
+		{CallRegex: `^Add$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
 	}
 }
 
