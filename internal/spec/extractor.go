@@ -2119,7 +2119,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, r
 
 		// Extract parameters
 		if read {
-			route.Params = append(route.Params, e.extractParamsFromNode(child, route)...)
+			route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(child, route))
 		}
 
 		// Recursive extraction. The chain grows only through CALL nodes —
@@ -2145,7 +2145,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, r
 	// `read` gate. Reading it again here would let a frame — an argument
 	// outside its own call — contribute its call's parameter after all.
 	if depth == 0 {
-		route.Params = append(route.Params, e.extractParamsFromNode(routeNode, route)...)
+		route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(routeNode, route))
 	}
 }
 
@@ -3608,6 +3608,44 @@ func (e *Extractor) extractRequestFromNode(node TrackerNodeInterface, route *Rou
 		return nil
 	}
 	return e.requestMatchers[idx].ExtractRequest(node, route)
+}
+
+// appendDistinctParams appends each parameter of add that have does not
+// already hold in identical form.
+//
+// The route walk meets the same accessor read once per path that reaches it —
+// every copy of a helper the tree materialises reads `ctx.FormString("q")`
+// again — and each read builds its own Parameter with its own Schema, so a
+// route on a large service accumulated dozens of identical copies of every
+// parameter. They were held until the mapper dropped them (deduplicateParameters
+// keeps the first of a name and location), which on a real service was tens of
+// megabytes of live heap at the run's peak (issue #742).
+//
+// Only an IDENTICAL copy is dropped, never merely a same-named one: the first
+// occurrence already stands for it in every later step — deduplication keeps
+// the first, and a later copy can displace it only by being declared where the
+// first is not, which an identical copy is not — while two reads that differ
+// (a typed and an untyped one, a required and an optional one) are both still
+// handed on for the mapper to decide between.
+func appendDistinctParams(have, add []Parameter) []Parameter {
+	for _, p := range add {
+		if !containsParam(have, p) {
+			have = append(have, p)
+		}
+	}
+	return have
+}
+
+// containsParam reports whether params holds a parameter identical to p. The
+// name and location are compared first, so the deep comparison runs only on a
+// real candidate.
+func containsParam(params []Parameter, p Parameter) bool {
+	for i := range params {
+		if params[i].Name == p.Name && params[i].In == p.In && reflect.DeepEqual(params[i], p) {
+			return true
+		}
+	}
+	return false
 }
 
 // extractParamsFromNode extracts parameter information from a node. Most

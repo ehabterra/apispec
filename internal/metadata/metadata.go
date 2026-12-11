@@ -537,7 +537,27 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 		logger.Println("assignment Count:", assignmentCount)
 	}
 
+	metadata.releaseGenerationCaches()
 	return metadata
+}
+
+// releaseGenerationCaches drops the memos that only generation can consult.
+//
+// Both are keyed by values that exist only while the packages are loaded — a
+// go/types Type, a token.Pos of the FileSet being walked — so no lookup can
+// reach them once generation returns. They are not merely dead weight, either:
+// typeStrCache's keys are the go/types graph itself, so holding it kept every
+// loaded package's types (export data included) alive through the whole spec
+// stage, which is where the run peaks. On a large service that was ~70 MB of
+// live heap, about twice that in RSS, for nothing (issue #742). Both memos
+// rebuild on demand, so a later call with types in hand still works.
+func (m *Metadata) releaseGenerationCaches() {
+	m.typeStrMutex.Lock()
+	m.typeStrCache = nil
+	m.typeStrMutex.Unlock()
+	m.posMutex.Lock()
+	m.posCache = nil
+	m.posMutex.Unlock()
 }
 
 // BuildAssignmentRelationships builds assignment relationships for all call graph edges

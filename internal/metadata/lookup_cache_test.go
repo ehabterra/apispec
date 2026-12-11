@@ -159,6 +159,69 @@ func TestTypeStringOf(t *testing.T) {
 	}
 }
 
+// TestGenerationCachesReleased pins issue #742: generation hands back metadata
+// that no longer holds its go/types and token.Pos memos — the type memo's keys
+// kept every loaded package's types alive through the spec stage — and a lookup
+// made after the release answers exactly as it did before it, hit or miss.
+func TestGenerationCachesReleased(t *testing.T) {
+	file, info, fset := sweepTypeCheck(t, `package p
+
+type Item struct{ Name string }
+
+func Make(n string) *Item { return &Item{Name: n} }
+
+func use() { _ = Make("x") }
+`)
+	meta := GenerateMetadata(
+		map[string]map[string]*ast.File{"p": {"sweep.go": file}},
+		map[*ast.File]*types.Info{file: info},
+		map[string]string{"sweep.go": "p"},
+		fset,
+	)
+	if meta.typeStrCache != nil || meta.posCache != nil {
+		t.Fatalf("generation kept its memos: %d types, %d positions", len(meta.typeStrCache), len(meta.posCache))
+	}
+
+	// A position generation already interned resolves to the same pool slot:
+	// the pool does not grow, and the slot holds what token renders.
+	var makeDecl *ast.FuncDecl
+	for _, d := range file.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == "Make" {
+			makeDecl = fd
+		}
+	}
+	if makeDecl == nil {
+		t.Fatal("Make not found")
+	}
+	size := meta.StringPool.GetSize()
+	idx := meta.positionIndex(makeDecl.Pos(), fset)
+	if got, want := meta.StringPool.GetString(idx), fset.Position(makeDecl.Pos()).String(); got != want {
+		t.Errorf("position after release = %q, want %q", got, want)
+	}
+	if meta.StringPool.GetSize() != size {
+		t.Errorf("an already-interned position grew the pool from %d to %d — it no longer maps to its slot", size, meta.StringPool.GetSize())
+	}
+	if again := meta.positionIndex(makeDecl.Pos(), fset); again != idx {
+		t.Errorf("repeat lookup = %d, want %d", again, idx)
+	}
+	// A position never seen before still gets its own slot.
+	if other := meta.positionIndex(makeDecl.Body.Rbrace, fset); other == idx || other < 0 {
+		t.Errorf("unseen position = %d, want a fresh slot distinct from %d", other, idx)
+	}
+
+	// Types render as before, whether the rebuilt memo hits or misses.
+	typ := info.Defs[makeDecl.Name].Type()
+	if got := typeStringOf(meta, typ); got != typ.String() {
+		t.Errorf("type after release = %q, want %q", got, typ.String())
+	}
+	if got := typeStringOf(meta, typ); got != typ.String() {
+		t.Errorf("memoized type after release = %q, want %q", got, typ.String())
+	}
+	if got := typeStringOf(meta, nil); got != "" {
+		t.Errorf("nil type after release = %q, want empty", got)
+	}
+}
+
 // TestImplementersOf covers the memoized implementers query: sorted order, and
 // the guards.
 func TestImplementersOf(t *testing.T) {
