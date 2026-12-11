@@ -104,9 +104,11 @@ right as far as they go, they just say less than your code knows.
   documents no streamed body at all**.
 
 - **Methods OpenAPI has no slot for.** A path item holds only the standard
-  verbs, so a registration whose verb is known to be anything else — WebDAV's
-  `Handle("PROPFIND", …)` — documents no operation. It is left out, not turned
-  into the POST default. A registration that serves every verb (gin/echo `Any`,
+  verbs, so a single-call registration whose verb argument is known to be
+  anything else — WebDAV's `Handle("PROPFIND", …)` — documents no operation. It
+  is left out, not turned into the POST default. A gorilla/mux chain that names
+  the verb in its own call (`r.HandleFunc(p, h).Methods("PROPFIND")`) still
+  documents the POST default. A registration that serves every verb (gin/echo `Any`,
   fiber `All`) is documented under the verbs its handler dispatches on, or one
   default verb, not all nine.
 
