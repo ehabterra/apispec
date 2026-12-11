@@ -145,6 +145,7 @@ func DefaultFiberConfig() *APISpecConfig {
 					// is last (issue #766). A verb no OpenAPI path item can
 					// hold documents no operation rather than a guessed one.
 					CallRegex:         `^Add$`,
+					MethodFromArg:     true,
 					PathFromArg:       true,
 					HandlerFromArg:    true,
 					MethodArgIndex:    0,

@@ -94,10 +94,48 @@ func TestGinHandleReadsVerbFromArgument(t *testing.T) {
 	}
 }
 
+// TestUndeclaredVerbArgumentKeepsDefault pins the custom-pattern side of the
+// gate end to end: `Register("routeName", "/x", h)` configured with only path
+// and handler indexes leaves MethodArgIndex at its zero value, so argument 0 is
+// read for a verb by the implicit fallback. It names none, and the route keeps
+// the POST default instead of being withdrawn as an unservable verb.
+func TestUndeclaredVerbArgumentKeepsDefault(t *testing.T) {
+	m := wireNameMeta()
+	cp := NewContextProvider(m)
+	matcher := NewRoutePatternMatcher(RoutePattern{
+		CallRegex: `^Register$`, PathFromArg: true, HandlerFromArg: true, PathArgIndex: 1, HandlerArgIndex: 2,
+	}, &APISpecConfig{}, cp)
+
+	handler := metadata.NewCallArgument(m)
+	handler.SetKind(metadata.KindIdent)
+	handler.SetName("list")
+	edge := &metadata.CallGraphEdge{
+		Callee: metadata.Call{
+			Name: m.StringPool.Get("Register"),
+			Pkg:  m.StringPool.Get("example.com/app"),
+			Meta: m,
+		},
+		Position: m.StringPool.Get("main.go:10:2"),
+		Args:     []*metadata.CallArgument{verbArg(m, "routeName"), verbArg(m, "/x"), handler},
+	}
+	route := NewRouteInfo()
+	if !matcher.ExtractRoute(&TrackerNode{key: "register", CallGraphEdge: edge}, route) {
+		t.Fatal("ExtractRoute = false: a route name in argument 0 must not withdraw the route")
+	}
+	if route.Method != "POST" || route.MethodExplicit {
+		t.Errorf("method = %q explicit=%v, want the POST default", route.Method, route.MethodExplicit)
+	}
+	if route.Path != "/x" {
+		t.Errorf("path = %q, want /x", route.Path)
+	}
+}
+
 // TestUnservableVerbGateScope pins where the gate applies: only to a pattern
-// that reads verb, path and handler from one call's arguments. A verb from the
-// call name, the handler name or the path is never judged by it, and neither
-// is an argument that is the path itself (the implicit MethodArgIndex 0).
+// that declares its verb argument (MethodFromArg) and reads verb, path and
+// handler from one call's arguments. A verb from the call name, the handler
+// name or the path is never judged by it, and neither is the implicit
+// MethodArgIndex 0 of a pattern that never said argument 0 is a verb — a
+// custom `Register("routeName", "/x", h)` keeps its POST default.
 func TestUnservableVerbGateScope(t *testing.T) {
 	m := wireNameMeta()
 	cp := NewContextProvider(m)
@@ -111,8 +149,8 @@ func TestUnservableVerbGateScope(t *testing.T) {
 		p    RoutePattern
 		want bool
 	}{
-		{"verb argument", RoutePattern{PathFromArg: true, HandlerFromArg: true, PathArgIndex: 1, HandlerArgIndex: 2}, true},
-		{"verb list argument", RoutePattern{MethodFromArg: true, PathFromArg: true, HandlerFromArg: true, PathArgIndex: 1, HandlerArgIndex: 2}, true},
+		{"declared verb argument", RoutePattern{MethodFromArg: true, PathFromArg: true, HandlerFromArg: true, PathArgIndex: 1, HandlerArgIndex: 2}, true},
+		{"implicit argument 0 (route name)", RoutePattern{PathFromArg: true, HandlerFromArg: true, PathArgIndex: 1, HandlerArgIndex: 2}, false},
 		{"verb from call name", RoutePattern{MethodFromCall: true, PathFromArg: true, HandlerFromArg: true, PathArgIndex: 1, HandlerArgIndex: 2}, false},
 		{"verb from handler name", RoutePattern{MethodFromHandler: true, PathFromArg: true, HandlerFromArg: true, PathArgIndex: 1, HandlerArgIndex: 2}, false},
 		{"verb from path", RoutePattern{MethodFromPath: true, PathFromArg: true, HandlerFromArg: true, PathArgIndex: 1, HandlerArgIndex: 2}, false},

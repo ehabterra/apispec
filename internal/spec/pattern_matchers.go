@@ -2628,7 +2628,10 @@ func splitNameWords(name string) []string {
 
 // verbsAt returns the verbs the pattern reads from edge's verb argument, as the
 // invocation node belongs to bound it, or nil. MethodFromArg reads a list
-// (verbsFromArg); the implicit MethodArgIndex reads one verb. It is the single
+// (verbsFromArg), falling back to the one-verb read when the list does not
+// resolve: a stdlib constant like `http.MethodGet` carries its value on the
+// argument but is no project constant. The implicit MethodArgIndex reads one
+// verb. It is the single
 // read behind both the route's method and IsVerbModifier, so a chain is never
 // suppressed for a verb its head did not take.
 func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node TrackerNodeInterface) []string {
@@ -2638,7 +2641,9 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 	}
 	arg := r.verbArgAt(edge, node)
 	if p.MethodFromArg {
-		return r.verbsFromArg(arg)
+		if verbs := r.verbsFromArg(arg); verbs != nil {
+			return verbs
+		}
 	}
 	if v := r.singleVerbFromArg(arg); v != "" {
 		return []string{v}
@@ -2708,13 +2713,16 @@ func (r *RoutePatternMatcherImpl) singleVerbFromArg(arg *metadata.CallArgument) 
 // it. `http.MethodGet` (a package not analysed) or `os.Getenv("M")` is unknown,
 // not unservable, and keeps the default.
 //
-// It is limited to a registration that names verb, path and handler in one
-// call. A chain that splits them (mux `Methods(m).Path(p)`) composes the route
+// It is limited to a pattern that declares its verb argument (MethodFromArg)
+// and names verb, path and handler in one call. The implicit MethodArgIndex
+// defaults to 0, so a custom `Register("routeName", "/x", h)` would otherwise
+// have its route name judged as a verb and lose a route the POST default used
+// to document. A chain that splits them (mux `Methods(m).Path(p)`) composes the route
 // across calls, and withdrawing it there is the chain's decision, not this
 // read's. A list in which any element is a real verb is left to verbsFromArg.
 func (r *RoutePatternMatcherImpl) namesOnlyUnservableVerbs(edge *metadata.CallGraphEdge, node TrackerNodeInterface) bool {
 	p := r.pattern
-	if edge == nil || !p.PathFromArg || !p.HandlerFromArg ||
+	if edge == nil || !p.MethodFromArg || !p.PathFromArg || !p.HandlerFromArg ||
 		p.MethodFromCall || p.MethodFromHandler || p.MethodFromPath {
 		return false
 	}

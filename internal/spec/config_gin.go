@@ -130,6 +130,7 @@ func DefaultGinConfig() *APISpecConfig {
 					// #766). A verb no OpenAPI path item can hold (PROPFIND)
 					// documents no operation rather than a guessed one.
 					CallRegex:         `^Handle$`,
+					MethodFromArg:     true,
 					PathFromArg:       true,
 					HandlerFromArg:    true,
 					MethodArgIndex:    0,
