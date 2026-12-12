@@ -1371,6 +1371,15 @@ func processStructFields(structType *ast.StructType, pkgName string, metadata *M
 		}
 		t.EmbedTags = nil
 	}()
+	// EmbedComments is pruned the same way, for the same reason.
+	defer func() {
+		for _, c := range t.EmbedComments {
+			if c != NoString {
+				return
+			}
+		}
+		t.EmbedComments = nil
+	}()
 
 	for _, field := range structType.Fields.List {
 		fieldType := getTypeName(field.Type, info)
@@ -1407,6 +1416,7 @@ func processStructFields(structType *ast.StructType, pkgName string, metadata *M
 			t.Embeds = append(t.Embeds, metadata.StringPool.Get(fieldType))
 			t.EmbedTags = append(t.EmbedTags, metadata.StringPool.Get(tag))
 			t.EmbedAt = append(t.EmbedAt, len(t.Fields))
+			t.EmbedComments = append(t.EmbedComments, metadata.StringPool.Get(comments))
 			continue
 		}
 

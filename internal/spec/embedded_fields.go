@@ -141,6 +141,12 @@ func collectEmbed(meta *metadata.Metadata, typ *metadata.Type, i, depth int, via
 	if i < len(typ.EmbedTags) {
 		tag = getStringFromPool(meta, typ.EmbedTags[i])
 	}
+	// The embed's own comment documents the property only where the embed IS
+	// one property — tagged, or a non-struct. Promoted fields keep theirs.
+	comments := metadata.NoString
+	if i < len(typ.EmbedComments) {
+		comments = typ.EmbedComments[i]
+	}
 	// `json:"-"` on an embed drops it whole, promotion and all.
 	if jsonFieldOmitted(tag) {
 		return
@@ -151,9 +157,10 @@ func collectEmbed(meta *metadata.Metadata, typ *metadata.Type, i, depth int, via
 		// schema mapping, collision resolution — treats it like any other.
 		*out = append(*out, effectiveField{
 			field: metadata.Field{
-				Name: embedIdx,
-				Type: embedIdx,
-				Tag:  typ.EmbedTags[i],
+				Name:     embedIdx,
+				Type:     embedIdx,
+				Tag:      typ.EmbedTags[i],
+				Comments: comments,
 			},
 			owner:      typ,
 			depth:      depth,
@@ -178,7 +185,7 @@ func collectEmbed(meta *metadata.Metadata, typ *metadata.Type, i, depth int, via
 		// type. Only claimed when the declaration is visible enough to show it
 		// is not a struct; otherwise the branch above applies.
 		*out = append(*out, effectiveField{
-			field:  metadata.Field{Name: meta.StringPool.Get(embeddedFieldName(name)), Type: embedIdx},
+			field:  metadata.Field{Name: meta.StringPool.Get(embeddedFieldName(name)), Type: embedIdx, Comments: comments},
 			owner:  typ,
 			depth:  depth,
 			tagged: false,

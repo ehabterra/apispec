@@ -718,7 +718,10 @@ named container types.
 A doc-comment paragraph that starts with `Deprecated: ` — Go's convention, the
 one gopls and staticcheck read — marks the declaration deprecated: on a handler,
 the operation gets `deprecated: true`; on a type, its component schema; on a
-struct field, that property (beside its `$ref`, when it has one). swaggo's
+struct field, that property (beside its `$ref`, when it has one). An embedded
+field that is published as one property — a tagged embed
+(``Address `json:"shipping"` ``) or an embedded non-struct type — counts as a field; an
+untagged struct embed is promoted, so its comment marks nothing. swaggo's
 `@Deprecated` annotation in a handler comment does the same.
 
 ```go

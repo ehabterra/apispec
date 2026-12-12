@@ -32,7 +32,32 @@ type CreateOrder struct {
 	// Current reuses the deprecated type without deprecating the field: the
 	// component carries the flag, this property must not.
 	Current *LegacyOrder `json:"current,omitempty"`
+
+	// Shipping is a tagged embed: one property, documented like a named field.
+	//
+	// Deprecated: use the address on the customer.
+	Address `json:"shipping"`
+
+	// Deprecated: an untagged struct embed is promoted; it has no property of
+	// its own, so this flags nothing and its fields stay current.
+	Audit
+
+	// Deprecated: send the reference in the path.
+	OrderRef
 }
+
+// Address is a delivery address, current in its own right.
+type Address struct {
+	Street string `json:"street"`
+}
+
+// Audit records who placed an order.
+type Audit struct {
+	CreatedBy string `json:"created_by"`
+}
+
+// OrderRef is an external order reference.
+type OrderRef string
 
 // LegacyOrder is the v1 order shape.
 //

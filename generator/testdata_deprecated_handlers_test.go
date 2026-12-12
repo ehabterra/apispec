@@ -74,7 +74,8 @@ func TestTestdata_DeprecatedHandlers(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "deprecated_handlers", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
 
-	// 3 operations + 2 properties (coupon, legacy) + 1 component (LegacyOrder).
+	// 3 operations + 4 properties (coupon, legacy, shipping, OrderRef) + 1
+	// component (LegacyOrder).
 	assertDeprecatedOps(t, out, []deprecatedOp{
 		{"GET", "/v1/orders", true, "Deprecated: paragraph after the synopsis"},
 		{"POST", "/v1/orders", true, "a comment that is only the Deprecated: paragraph"},
@@ -82,7 +83,7 @@ func TestTestdata_DeprecatedHandlers(t *testing.T) {
 		{"GET", "/orders", false, "the word in prose"},
 		{"POST", "/orders", false, "lowercase deprecated:"},
 		{"GET", "/orders/{id}", false, "Deprecated: mid-line"},
-	}, 6)
+	}, 8)
 
 	order := docComponentFor(t, out, "CreateOrder")
 	if order.Deprecated {
@@ -94,6 +95,11 @@ func TestTestdata_DeprecatedHandlers(t *testing.T) {
 		"notes":   false, // "replace the deprecated `comment` field": prose
 		"legacy":  true,
 		"current": false, // its TYPE is deprecated, the field is not
+		// Embeds: a tagged one and a non-struct one are each one property and
+		// take the embed's comment; a promoted one has no property to flag.
+		"shipping":   true,
+		"OrderRef":   true,
+		"created_by": false,
 	} {
 		p, ok := order.Properties[prop]
 		if !ok {
@@ -109,6 +115,14 @@ func TestTestdata_DeprecatedHandlers(t *testing.T) {
 	// a sibling, as the description is.
 	if ref := order.Properties["legacy"].Ref; !strings.HasSuffix(ref, "_LegacyOrder") {
 		t.Errorf("deprecated $ref property lost its ref: %q", ref)
+	}
+	// The embed's comment documents the property, so it is described like a
+	// named field — and stays off the shared Address component.
+	if d := order.Properties["shipping"].Description; !strings.HasPrefix(d, "Shipping is a tagged embed") {
+		t.Errorf("tagged embed property description = %q, want the embed's doc comment", d)
+	}
+	if docComponentFor(t, out, "Address").Deprecated {
+		t.Error("Address component deprecated; only the embed that carries it is")
 	}
 	if !docComponentFor(t, out, "LegacyOrder").Deprecated {
 		t.Error("LegacyOrder component not deprecated; its type comment says so")
