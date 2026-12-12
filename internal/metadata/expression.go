@@ -477,10 +477,16 @@ func handleCompositeLit(e *ast.CompositeLit, info *types.Info, pkgName string, f
 	// (`mux.Handle("/x", health{})`) had nothing to resolve its ServeHTTP
 	// from (issue #783). Unnamed map/slice literals keep being described by
 	// their type expression.
+	//
+	// An alias (`type Alias = health`) is recorded as its target: it is the
+	// same type, and its own Type record carries none of the target's methods,
+	// so `Alias{}` would otherwise resolve no ServeHTTP. Only the literal is
+	// unaliased here: a variable's type is rendered as written by handleIdent,
+	// and the schema side reads that alias name.
 	if info != nil {
 		if t := info.TypeOf(e); t != nil {
-			if _, isNamed := types.Unalias(t).(*types.Named); isNamed {
-				arg.SetType(typeStringOf(meta, t))
+			if named, isNamed := types.Unalias(t).(*types.Named); isNamed {
+				arg.SetType(typeStringOf(meta, named))
 			}
 		}
 	}

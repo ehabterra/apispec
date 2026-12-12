@@ -319,7 +319,9 @@ func TestHandleBinaryExpr_NoInfoNoType(t *testing.T) {
 // type records the type go/types proved for it, so a value written as a literal
 // (`mux.Handle("/x", health{})`) carries its type exactly as a variable holding
 // it does. Unnamed map and slice literals stay described by their type
-// expression, and an inline anonymous struct keeps its synthetic key.
+// expression, and an inline anonymous struct keeps its synthetic key. A literal
+// of an alias (`type alias = health`) records the target: the alias declares no
+// methods of its own, so `alias{}` must resolve health's ServeHTTP.
 func TestHandleCompositeLit_RecordsNamedType(t *testing.T) {
 	const src = `package p
 
@@ -365,7 +367,7 @@ func f() {
 
 	assert.Equal(t, map[string]string{
 		`health{}`:         "p.health",
-		`alias{}`:          "p.alias", // rendered as written, like a variable of the alias
+		`alias{}`:          "p.health", // an alias is its target: the methods live there
 		`list{}`:           "p.list",
 		`map[string]int{}`: "",
 		`[]int{}`:          "",

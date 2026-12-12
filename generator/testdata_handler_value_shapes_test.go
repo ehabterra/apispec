@@ -31,20 +31,24 @@ const (
 // routes ("/m…") are the same shapes on two frameworks.
 var (
 	httprouterValueShapes = map[string]string{
-		"/lit":       shapesOut,  // health{}
-		"/var":       shapesOut,  // h := health{}
-		"/ptrlit":    shapesOut,  // &phealth{}
-		"/ptrvar":    shapesOut,  // p := &phealth{}
-		"/pkglit":    shapesPong, // handlers.Ping{}
-		"/pkgptrlit": shapesPong, // &handlers.PPing{}
+		"/lit":         shapesOut,  // health{}
+		"/var":         shapesOut,  // h := health{}
+		"/ptrlit":      shapesOut,  // &phealth{}
+		"/ptrvar":      shapesOut,  // p := &phealth{}
+		"/pkglit":      shapesPong, // handlers.Ping{}
+		"/pkgptrlit":   shapesPong, // &handlers.PPing{}
+		"/aliaslit":    shapesOut,  // healthAlias{} (type healthAlias = health)
+		"/aliasptrlit": shapesOut,  // &phealthAlias{}
 	}
 	serveMuxValueShapes = map[string]string{
-		"/mlit":       shapesOut,
-		"/mvar":       shapesOut,
-		"/mptrlit":    shapesOut,
-		"/mptrvar":    shapesOut,
-		"/mpkglit":    shapesPong,
-		"/mpkgptrlit": shapesPong,
+		"/mlit":         shapesOut,
+		"/mvar":         shapesOut,
+		"/mptrlit":      shapesOut,
+		"/mptrvar":      shapesOut,
+		"/mpkglit":      shapesPong,
+		"/mpkgptrlit":   shapesPong,
+		"/maliaslit":    shapesOut,
+		"/maliasptrlit": shapesOut,
 	}
 )
 
@@ -111,9 +115,26 @@ func TestTestdata_HandlerValueShapes(t *testing.T) {
 		})
 	}
 
+	out := loadTestdataWithFixtureConfig(t, "handler_value_shapes", nil)
+
+	// Change-detector: a VARIABLE of an alias type (`a := healthAlias{}`) still
+	// documents `default` alone. Its type is recorded as the alias name, and the
+	// alias's Type record cannot say whether it is `type A = health` (which has
+	// health's methods) or `type A health` (which has none), so following it to
+	// health would be a guess. Flip this when metadata records that fact.
+	for _, path := range []string{"/aliasvar", "/maliasvar"} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+			continue
+		}
+		if _, ok := op.Responses["200"]; ok {
+			t.Errorf("GET %s now documents a 200: alias-typed variables resolve, update this change-detector", path)
+		}
+	}
+
 	// An INTERFACE-typed value keeps the #204 behaviour: it fans out to the
 	// recorded implementers rather than being narrowed to the one assigned.
-	out := loadTestdataWithFixtureConfig(t, "handler_value_shapes", spec.DefaultHTTPConfig())
 	if op := opFor(out.Paths["/miface"], "GET"); op == nil || !responseRefsAt(op.Responses, "200", shapesOut) {
 		t.Errorf("GET /miface: interface-typed value lost its implementers' bodies")
 	}

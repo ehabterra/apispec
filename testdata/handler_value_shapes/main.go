@@ -40,6 +40,12 @@ func (*phealth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Out{OK: true})
 }
 
+// healthAlias and phealthAlias name the same types under another name: a
+// literal of the alias must serve through the target's methods.
+type healthAlias = health
+
+type phealthAlias = phealth
+
 // serveOnly is an http.Handler only through its embedded interface: it
 // declares Serve, not ServeHTTP, so nothing it declares serves the route and
 // Serve's body must not be documented for it.
@@ -56,6 +62,7 @@ func main() {
 	mux := http.NewServeMux()
 	h := health{}
 	p := &phealth{}
+	a := healthAlias{}
 
 	router.Handler(http.MethodGet, "/lit", health{})
 	router.Handler(http.MethodGet, "/var", h)
@@ -63,6 +70,9 @@ func main() {
 	router.Handler(http.MethodGet, "/ptrvar", p)
 	router.Handler(http.MethodGet, "/pkglit", handlers.Ping{})
 	router.Handler(http.MethodGet, "/pkgptrlit", &handlers.PPing{})
+	router.Handler(http.MethodGet, "/aliaslit", healthAlias{})
+	router.Handler(http.MethodGet, "/aliasvar", a)
+	router.Handler(http.MethodGet, "/aliasptrlit", &phealthAlias{})
 	router.Handler(http.MethodGet, "/serveonly", serveOnly{Handler: http.NotFoundHandler()})
 
 	mux.Handle("GET /mlit", health{})
@@ -71,6 +81,9 @@ func main() {
 	mux.Handle("GET /mptrvar", p)
 	mux.Handle("GET /mpkglit", handlers.Ping{})
 	mux.Handle("GET /mpkgptrlit", &handlers.PPing{})
+	mux.Handle("GET /maliaslit", healthAlias{})
+	mux.Handle("GET /maliasvar", a)
+	mux.Handle("GET /maliasptrlit", &phealthAlias{})
 	mux.Handle("GET /mserveonly", serveOnly{Handler: http.NotFoundHandler()})
 
 	// An INTERFACE-typed value names no concrete type, so it fans out to every
