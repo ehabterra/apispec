@@ -15,8 +15,11 @@
 package metadata
 
 import (
+	"go/ast"
 	"go/constant"
+	"go/parser"
 	"go/token"
+	"go/types"
 	"testing"
 )
 
@@ -99,5 +102,66 @@ func main() {
 	}
 	if (&Metadata{}).PackageVarAddressed("p", "flagged") {
 		t.Error("metadata without the fact reports an address taken")
+	}
+}
+
+// TestPackageVarAddressed_CrossPackage covers an address taken in one package
+// of a variable declared in another: the fact is recorded under the declaring
+// package, not the file's own, and a same-named variable of the file's package
+// is left alone.
+func TestPackageVarAddressed_CrossPackage(t *testing.T) {
+	fset := token.NewFileSet()
+	check := func(path, src string, imp types.Importer) (*ast.File, *types.Info, *types.Package) {
+		t.Helper()
+		file, err := parser.ParseFile(fset, path+".go", src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+		}
+		pkg, err := (&types.Config{Importer: imp}).Check(path, fset, []*ast.File{file}, info)
+		if err != nil {
+			t.Fatalf("typecheck %s: %v", path, err)
+		}
+		return file, info, pkg
+	}
+	_, _, q := check("example.com/q", `package q
+type Counter struct{ N int }
+func (c *Counter) Inc() { c.N++ }
+var Cfg struct{ Name string }
+var Hits Counter
+var Plain string
+`, nil)
+	file, info, _ := check("example.com/p", `package p
+import "example.com/q"
+var Cfg string
+func set(*string) {}
+func main() {
+	set(&q.Cfg.Name)
+	q.Hits.Inc()
+	_ = q.Plain
+	_ = Cfg
+}
+`, importerFunc(func(string) (*types.Package, error) { return q, nil }))
+
+	meta := &Metadata{StringPool: NewStringPool()}
+	recordAddressedVars(file, info, meta)
+
+	for _, c := range []struct {
+		pkg, name string
+		want      bool
+	}{
+		{"example.com/q", "Cfg", true},
+		{"example.com/q", "Hits", true},
+		{"example.com/q", "Plain", false},
+		{"example.com/p", "Cfg", false},
+	} {
+		if got := meta.PackageVarAddressed(c.pkg, c.name); got != c.want {
+			t.Errorf("%s.%s: addressed = %v, want %v", c.pkg, c.name, got, c.want)
+		}
 	}
 }
