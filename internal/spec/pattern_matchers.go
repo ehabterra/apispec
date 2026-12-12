@@ -1045,6 +1045,9 @@ func (r *RoutePatternMatcherImpl) ExtractRoute(node TrackerNodeInterface, routeI
 	found := false
 
 	edge := node.GetEdge()
+	if r.namesOnlyUnservableVerbs(edge, node) {
+		return false
+	}
 	// FILL what is missing; never replace the struct.
 	//
 	// This used to be `*routeInfo = RouteInfo{…}` whenever File or Package was
@@ -1135,15 +1138,16 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		routeInfo.MethodExplicit = true
 		found = true
 	} else if hi, ok := r.handlerArgIndex(edge); ok && r.pattern.MethodFromHandler {
-		// Extract method from handler function name. Only a real mapping hit
-		// makes the verb explicit — a DefaultMethod fallback keeps the route
-		// open so a `switch r.Method` handler still splits per dispatch verb.
+		// Extract method from handler function name. The verb is never
+		// explicit, mapping hit or not: a registration that reads its verb from
+		// the handler's name sends that handler every verb (chi Handle, gin/echo
+		// Any, fiber All), so the name is a guess and a `switch r.Method` in
+		// the handler outranks it — `Any("/x", getX)` serving GET and PUT
+		// splits into both (golden rule #8: dispatch before name inference).
 		handlerArg, _ := r.spreadHandlerArg(edge, hi, node)
 		handlerName := r.contextProvider.GetArgumentInfo(handlerArg)
 		if handlerName != "" {
-			var matched bool
-			routeInfo.Method, matched = r.methodFromFunctionName(handlerName, r.pattern.MethodExtraction)
-			routeInfo.MethodExplicit = matched
+			routeInfo.Method, _ = r.methodFromFunctionName(handlerName, r.pattern.MethodExtraction)
 			found = true
 		}
 	} else if methods := r.verbsAt(edge, node); len(methods) > 0 {
@@ -2625,7 +2629,10 @@ func splitNameWords(name string) []string {
 
 // verbsAt returns the verbs the pattern reads from edge's verb argument, as the
 // invocation node belongs to bound it, or nil. MethodFromArg reads a list
-// (verbsFromArg); the implicit MethodArgIndex reads one verb. It is the single
+// (verbsFromArg), falling back to the one-verb read when the list does not
+// resolve: a stdlib constant like `http.MethodGet` carries its value on the
+// argument but is no project constant. The implicit MethodArgIndex reads one
+// verb. It is the single
 // read behind both the route's method and IsVerbModifier, so a chain is never
 // suppressed for a verb its head did not take.
 func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node TrackerNodeInterface) []string {
@@ -2635,7 +2642,9 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 	}
 	arg := r.verbArgAt(edge, node)
 	if p.MethodFromArg {
-		return r.verbsFromArg(arg)
+		if verbs := r.verbsFromArg(arg); verbs != nil {
+			return verbs
+		}
 	}
 	if v := r.singleVerbFromArg(arg); v != "" {
 		return []string{v}
@@ -2693,6 +2702,51 @@ func (r *RoutePatternMatcherImpl) singleVerbFromArg(arg *metadata.CallArgument) 
 		}
 	}
 	return ""
+}
+
+// namesOnlyUnservableVerbs reports whether a one-call registration names its
+// verb as an argument whose known value holds no verb an OpenAPI path item can
+// carry: gin's `Handle("PROPFIND", "/*path", h)` for a WebDAV route (issue
+// #766). The router serves that verb and nothing else, so the POST default
+// would document an operation that does not exist (golden rule #7); the honest
+// result is no operation. Only a value the analysis knows qualifies — a literal
+// or a project constant, through the caller's argument when a helper forwards
+// it. `http.MethodGet` (a package not analysed) or `os.Getenv("M")` is unknown,
+// not unservable, and keeps the default.
+//
+// It is limited to a pattern that declares its verb argument (MethodFromArg)
+// and names verb, path and handler in one call. The implicit MethodArgIndex
+// defaults to 0, so a custom `Register("routeName", "/x", h)` would otherwise
+// have its route name judged as a verb and lose a route the POST default used
+// to document. A chain that splits them (mux `Methods(m).Path(p)`) composes the route
+// across calls, and withdrawing it there is the chain's decision, not this
+// read's. A list in which any element is a real verb is left to verbsFromArg.
+func (r *RoutePatternMatcherImpl) namesOnlyUnservableVerbs(edge *metadata.CallGraphEdge, node TrackerNodeInterface) bool {
+	p := r.pattern
+	if edge == nil || !p.MethodFromArg || !p.PathFromArg || !p.HandlerFromArg ||
+		p.MethodFromCall || p.MethodFromHandler || p.MethodFromPath {
+		return false
+	}
+	if p.MethodArgIndex < 0 || p.MethodArgIndex >= len(edge.Args) ||
+		p.MethodArgIndex == p.PathArgIndex || p.MethodArgIndex == p.HandlerArgIndex {
+		return false
+	}
+	raw, ok := r.contextProvider.ConstantValue(r.verbArgAt(edge, node))
+	if !ok {
+		return false
+	}
+	named := false
+	for _, part := range strings.Split(raw, ",") {
+		verb := strings.TrimSpace(strings.Trim(part, "\"'"))
+		if verb == "" {
+			continue
+		}
+		if r.isValidHTTPMethod(verb) {
+			return false
+		}
+		named = true
+	}
+	return named
 }
 
 // verbsFromArg reads the HTTP verbs an argument names, in order, or nil.

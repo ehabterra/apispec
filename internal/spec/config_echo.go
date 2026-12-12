@@ -115,6 +115,36 @@ func DefaultEchoConfig() *APISpecConfig {
 					HandlerArgIndex: 1,
 					RecvTypeRegex:   "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
 				},
+				{
+					// echo: Add(method, path string, handler HandlerFunc,
+					// middleware ...MiddlewareFunc) — the verb is the first
+					// argument, the handler stays at its fixed index (issue
+					// #766). A verb no OpenAPI path item can hold documents no
+					// operation rather than a guessed one.
+					CallRegex:       `^Add$`,
+					MethodFromArg:   true,
+					PathFromArg:     true,
+					HandlerFromArg:  true,
+					MethodArgIndex:  0,
+					PathArgIndex:    1,
+					HandlerArgIndex: 2,
+					RecvTypeRegex:   "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
+				},
+				{
+					// echo: Any(path, handler, middleware...) serves every
+					// verb. Like chi's verb-less Handle, it documents the
+					// handler-name verb or the default without marking it
+					// explicit, so a handler switching on the request method
+					// splits into one operation per verb it serves.
+					CallRegex:         `^Any$`,
+					PathFromArg:       true,
+					HandlerFromArg:    true,
+					MethodFromHandler: true,
+					MethodArgIndex:    -1,
+					PathArgIndex:      0,
+					HandlerArgIndex:   1,
+					RecvTypeRegex:     "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
+				},
 			},
 			RequestContext: echoRequestContext,
 			ResponseContext: ResponseContextConfig{

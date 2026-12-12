@@ -69,6 +69,7 @@ func DefaultChiConfig() *APISpecConfig {
 					// r.MethodFunc(http.MethodPost, "/ready", fn) — the verb is
 					// the first argument.
 					CallRegex:       `^Method(Func)?$`,
+					MethodFromArg:   true,
 					PathFromArg:     true,
 					HandlerFromArg:  true,
 					MethodArgIndex:  0,

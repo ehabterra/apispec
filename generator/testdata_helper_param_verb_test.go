@@ -50,10 +50,13 @@ func assertExactVerbs(t *testing.T, out *spec.OpenAPISpec, want map[string][]str
 
 // TestTestdata_HelperParamVerb pins issue #694: a verb that reaches the
 // registration as a helper's parameter is the verb the caller passed, at each
-// call site. Every route here took the POST default before. A value that names
-// no verb, or one only known at runtime, still keeps that default (golden rule
-// #7), and neither the head nor the continuation of a mux chain adds a verb
-// nobody wrote.
+// call site. Every route here took the POST default before. A value only known
+// at runtime still keeps that default (golden rule #7), and neither the head nor
+// the continuation of a mux chain adds a verb nobody wrote. A known value that
+// names no verb is the router's verb, not a POST: a one-call registration
+// (chi's Method) documents no operation for it (issue #766). A mux chain still
+// keeps the default there; it composes the route across calls and is outside
+// that gate.
 func TestTestdata_HelperParamVerb(t *testing.T) {
 	t.Run("mux", func(t *testing.T) {
 		out := loadTestdata(t, "helper_param_verb", spec.DefaultMuxConfig())
@@ -99,11 +102,15 @@ func TestTestdata_HelperParamVerb(t *testing.T) {
 			"/chiverb":        {"DELETE"},
 			"/chitwice":       {"PUT", "PATCH"},
 			"/chiconst":       {"DELETE"},
-			"/chinotverb":     {"POST"},
 			"/chiruntimeverb": {"POST"},
 		})
-		if n := len(out.Paths); n != 5 {
-			t.Errorf("paths = %d, want 5; have %v", n, mapPathKeys(out.Paths))
+		// Method("everything", …) serves that verb only: no POST is invented
+		// for it (issue #766).
+		if _, ok := out.Paths["/chinotverb"]; ok {
+			t.Errorf("/chinotverb documented %v; a known non-verb value is no operation", documentedVerbs(out.Paths["/chinotverb"]))
+		}
+		if n := len(out.Paths); n != 4 {
+			t.Errorf("paths = %d, want 4; have %v", n, mapPathKeys(out.Paths))
 		}
 	})
 }
