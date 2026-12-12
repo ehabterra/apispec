@@ -71,6 +71,7 @@ func TestTestdata_EchoHandleAny(t *testing.T) {
 		// Parentheses are looked through; keyed elements read in index order.
 		"/paren":     {"GET"},
 		"/keyed":     {"GET", "PUT"},
+		"/hexkeys":   {"GET", "PUT"},
 		"/mixedkeys": {"POST", "PUT"},
 		// Unreadable lists (non-literal key, written element, unreadable
 		// named slice) have no operation: "/constkey", "/written",

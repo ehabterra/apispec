@@ -2925,7 +2925,8 @@ func (r *RoutePatternMatcherImpl) verbsFromList(arg *metadata.CallArgument) (ver
 
 // orderedElements returns a literal's element values in runtime index order.
 // A keyed element (`[]string{1: "PUT", 0: "GET"}`) carries its value in Fun and
-// its index in X; keys that are not integer literals leave the order unknown.
+// its index in X, read with Go integer-literal syntax (0x1, 0b1, 1_0); keys that
+// are not integer literals leave the order unknown.
 // An unkeyed literal is returned as it is.
 func orderedElements(elts []*metadata.CallArgument) ([]*metadata.CallArgument, bool) {
 	keyed := false
@@ -2950,11 +2951,11 @@ func orderedElements(elts []*metadata.CallArgument) ([]*metadata.CallArgument, b
 			if el.X == nil || el.Fun == nil {
 				return nil, false
 			}
-			n, err := strconv.Atoi(strings.TrimSpace(el.X.GetValue()))
-			if err != nil || n < 0 {
+			n64, err := strconv.ParseInt(strings.TrimSpace(el.X.GetValue()), 0, 32)
+			if err != nil || n64 < 0 {
 				return nil, false
 			}
-			next, val = n, el.Fun
+			next, val = int(n64), el.Fun
 		}
 		slots = append(slots, slot{next, val})
 		next++

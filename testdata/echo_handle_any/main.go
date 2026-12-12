@@ -106,6 +106,7 @@ func main() {
 	e.Match(([]string{http.MethodGet}), "/paren", both)
 	e.Match([]string{1: "PUT", 0: "GET"}, "/keyed", both)
 	e.Match([]string{"POST", 2: "PUT"}, "/mixedkeys", both)
+	e.Match([]string{0x1: "PUT", 0x0: "GET"}, "/hexkeys", both)
 	// A key that is not an integer literal leaves the order unknown.
 	e.Match([]string{idxZero: "GET"}, "/constkey", both)
 	// An element written after the initializer is not the initializer.
