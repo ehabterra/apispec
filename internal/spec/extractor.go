@@ -2638,9 +2638,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// frame prefixes for every copy of a header write, and the exit scan walks
 	// every write in the file.
 	var exitWrites map[string][]chainPos
-	reaches := func(chain string, earlier, later codePos) bool {
+	reaches := func(chain string, earlier, later codePos, post bool) bool {
 		flow := e.controlFlow()
-		if !flow.alwaysFollows(earlier, later) {
+		if post {
+			if !flow.postFollows(earlier, later) {
+				return false
+			}
+		} else if !flow.alwaysFollows(earlier, later) {
 			return false
 		}
 		exits := flow.exitsBetween(earlier, later)
@@ -2674,16 +2678,25 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	type reachKey struct {
 		chain          string
 		earlier, later codePos
+		post           bool
 	}
 	reached := map[reachKey]bool{}
-	alwaysReaches := func(chain string, earlier, later codePos) bool {
-		k := reachKey{chain, earlier, later}
+	reachesVia := func(chain string, earlier, later codePos, post bool) bool {
+		k := reachKey{chain, earlier, later, post}
 		r, ok := reached[k]
 		if !ok {
-			r = reaches(chain, earlier, later)
+			r = reaches(chain, earlier, later, post)
 			reached[k] = r
 		}
 		return r
+	}
+	alwaysReaches := func(chain string, earlier, later codePos) bool {
+		return reachesVia(chain, earlier, later, false)
+	}
+	// alwaysReachesPost is alwaysReaches for an earlier point that may sit in
+	// a branch later is past (see blockIndex.postFollows).
+	alwaysReachesPost := func(chain string, earlier, later codePos) bool {
+		return reachesVia(chain, earlier, later, true)
 	}
 	// inheritedDeclaration returns the Content-Type declaration the statement
 	// f inherits from the frames that called into its own: the
@@ -3295,7 +3308,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	}
 	// follows reports whether b always runs once a has: in the frame both
 	// are reached through, a's point always goes on to b's (see
-	// alwaysReaches), and every frame below on b's side always runs it. It
+	// alwaysReaches), and every frame below on b's side always runs it. a
+	// may sit in a branch b is past — `if ok { render() }; set()` — since
+	// what is asked is that b follows a, not that a precedes b on every
+	// path (blockIndex.postFollows). It
 	// is the other direction of runsBefore, asked only of a response that
 	// leaves the headers open until the handler returns.
 	followed := map[[2]int]bool{}
@@ -3303,11 +3319,11 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		ap, bp := posOf(a), posOf(b)
 		if a.chain == b.chain {
 			x, y := framePositions(ap, bp)
-			return dominatesIn(x, y) && alwaysReaches(a.chain, x, y)
+			return x.valid() && x.file == y.file && x != y && alwaysReachesPost(a.chain, x, y)
 		}
 		frame := commonFrame(a.chain, b.chain)
 		x, y := pointIn(a.chain, frame, ap.at), pointIn(b.chain, frame, bp.at)
-		return dominatesIn(x, y) && alwaysReaches(frame, x, y) && alwaysRuns(b.chain, frame, bp.at)
+		return x.valid() && x.file == y.file && x != y && alwaysReachesPost(frame, x, y) && alwaysRuns(b.chain, frame, bp.at)
 	}
 	follows := func(a, b point) bool {
 		k := [2]int{a.id, b.id}

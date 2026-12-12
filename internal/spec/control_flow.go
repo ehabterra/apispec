@@ -365,6 +365,37 @@ func (idx *blockIndex) alwaysFollows(earlier, later codePos) bool {
 	return true
 }
 
+// postFollows reports whether later runs whenever earlier does, where earlier
+// may sit in a branch later is past: `if ok { render() }; set()`. It is
+// alwaysFollows without dominance, which asks the other question — that
+// earlier is on every path TO later.
+//
+// later sits in no region earlier's path can skip, and earlier sits in no
+// region that ends the function (a `return` on its own arm) or the literal it
+// is written in before later is reached. Early exits between the two are
+// exitsBetween's to answer. Missing facts answer true, as dominates does.
+func (idx *blockIndex) postFollows(earlier, later codePos) bool {
+	if idx == nil || !earlier.valid() || !later.valid() || earlier.file != later.file {
+		return true
+	}
+	if !earlier.beforeOrAt(later) {
+		return false
+	}
+	for _, b := range idx.byFile[later.file] {
+		if b.Kind == metadata.BlockScope {
+			continue
+		}
+		inEarlier, inLater := blockContains(b.Block, earlier), blockContains(b.Block, later)
+		switch {
+		case inLater && !inEarlier:
+			return false
+		case inEarlier && !inLater && (b.Terminates || b.Kind == metadata.BlockFuncLit):
+			return false
+		}
+	}
+	return true
+}
+
 // exitsBetween returns the regions written between earlier and later, in the
 // function holding both, whose control leaves that function: the early-return
 // arms a path from earlier can take without ever reaching later. A region

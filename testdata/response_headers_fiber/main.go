@@ -80,6 +80,48 @@ func renderItem(c *fiber.Ctx) {
 	_ = c.JSON(Item{ID: 1})
 }
 
+// afterBranch renders on one path only, then sets X-After on every path: each
+// response that is sent is followed by it.
+func afterBranch(c *fiber.Ctx) error {
+	if c.Query("ok") != "" {
+		_ = c.JSON(Item{ID: 1})
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
+// afterBranchHelper does the same through a helper, so the render and the
+// header meet in the handler's own frame.
+func afterBranchHelper(c *fiber.Ctx) error {
+	if c.Query("ok") != "" {
+		renderItem(c)
+	}
+	c.Set("X-Helper", "1")
+	return nil
+}
+
+// afterBranchReturns leaves on the arm that renders, so the header below is
+// never set after it; afterBranchExit leaves on a path between the render and
+// the header. Neither documents X-Skipped.
+func afterBranchReturns(c *fiber.Ctx) error {
+	if c.Query("ok") != "" {
+		return c.JSON(Item{ID: 1})
+	}
+	c.Set("X-Skipped", "1")
+	return nil
+}
+
+func afterBranchExit(c *fiber.Ctx) error {
+	if c.Query("ok") != "" {
+		_ = c.JSON(Item{ID: 1})
+	}
+	if c.Query("skip") != "" {
+		return nil
+	}
+	c.Set("X-Skipped", "1")
+	return nil
+}
+
 func main() {
 	app := fiber.New()
 	app.Get("/items", list)
@@ -88,5 +130,9 @@ func main() {
 	app.Get("/after", after)
 	app.Get("/after-sometimes", afterSometimes)
 	app.Get("/after-helper", afterHelper)
+	app.Get("/after-branch", afterBranch)
+	app.Get("/after-branch-helper", afterBranchHelper)
+	app.Get("/after-branch-returns", afterBranchReturns)
+	app.Get("/after-branch-exit", afterBranchExit)
 	_ = app.Listen(":8080")
 }

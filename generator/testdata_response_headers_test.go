@@ -96,6 +96,12 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			"GET /after":           {"200": {"X-After"}},
 			"GET /after-sometimes": {"200": nil},
 			"GET /after-helper":    {"200": {"X-Helper"}},
+			// A render on one branch, the header past it on every path.
+			"GET /after-branch":        {"200": {"X-After"}},
+			"GET /after-branch-helper": {"200": {"X-Helper"}},
+			// The arm that renders returns, or a return sits between.
+			"GET /after-branch-returns": {"200": nil},
+			"GET /after-branch-exit":    {"200": nil},
 		}},
 		{"response_headers_httprouter", spec.DefaultHttprouterConfig(), shared},
 	}
