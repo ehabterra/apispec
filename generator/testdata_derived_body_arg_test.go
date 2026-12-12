@@ -229,6 +229,21 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 		t.Errorf("/aliased 200 = %q, want the Ticket sendAliased hands back to its own parameter", ref)
 	}
 
+	// Only a write to the parameter that can reach the call counts. A local
+	// declared under v's name in an inner block is another variable, and a
+	// write below the Encode never runs before it: both bodies are still the
+	// caller's. Below the call inside the loop the call is in, the write runs
+	// before every pass but the first, so the caller's Token is no longer
+	// certain.
+	for path, want := range map[string]string{"/ledgers": "_Ledger", "/badges": "_Badge"} {
+		if ref := schemaRefAt(opAt(path), "200"); !strings.HasSuffix(ref, want) {
+			t.Errorf("%s 200 = %q, want the %s the caller hands a helper that never overwrites it "+
+				"before encoding", path, ref, want[1:])
+		}
+	}
+	wantObject("/tokens 200", jsonSchemaAt("/tokens", opAt("/tokens"), "200"), "Token")
+	noComponent("_Token", "a write the loop carries back to the call was read as unreachable")
+
 	// Only the callee's assignments decide: the caller's own `v := Voucher{}`
 	// shares send's parameter name, and send never overwrites its v.
 	if ref := schemaRefAt(opAt("/vouchers"), "200"); !strings.HasSuffix(ref, "_Voucher") {

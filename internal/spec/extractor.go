@@ -5030,7 +5030,7 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil {
 			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !madeFromSameFrame(pe, node.GetEdge()) &&
 				!enteredAbove(parent, node.GetEdge()) {
-				if e := node.GetEdge(); value && e != nil && overwritesParam(e.Caller, arg.GetName()) {
+				if e := node.GetEdge(); value && e != nil && overwritesParam(e.Caller, arg.GetName(), callPoint(e).pos) {
 					return nil, nil
 				}
 				if !framesOther(parent, node.GetEdge()) {
@@ -5064,7 +5064,7 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 	if pe.ParamArgMap == nil {
 		return nil, nil
 	}
-	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(edge.Caller, arg.GetName())) {
+	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(edge.Caller, arg.GetName(), callPoint(edge).pos)) {
 		return &callerArg, p
 	}
 	return nil, nil
@@ -5092,8 +5092,14 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 // The assignments read are the frame's own (frameAssignments), so a caller's
 // local that shares the parameter's name says nothing here, and the common
 // case — a parameter never assigned — costs an indexed lookup and a map miss.
-func overwritesParam(frame metadata.Call, name string) bool {
-	am := frameAssignments(frame)
+// Of those, only a write that can reach a use counts (writeReachesUse), and
+// only a write to the parameter itself: a local declared in an inner block
+// under the parameter's name is another variable (Assignment.Shadow).
+//
+// uses are the call sites in frame that read the parameter; a write that
+// reaches any of them is an overwrite.
+func overwritesParam(frame metadata.Call, name string, uses ...codePos) bool {
+	am, blocks := frameAssignments(frame)
 	assigns := am[name]
 	if len(assigns) == 0 {
 		return false
@@ -5102,6 +5108,9 @@ func overwritesParam(frame metadata.Call, name string) bool {
 	params := []string{name}
 	onPath := map[string]bool{name: true}
 	for i := range assigns {
+		if assigns[i].Shadow || !writeReachesUse(frame.Meta, &assigns[i], uses, blocks) {
+			continue
+		}
 		value := assigns[i].Value
 		if _, ok := paramIdentity(lookup, params, &value, wrapperAssignHops-1, onPath); !ok {
 			return true
@@ -5110,8 +5119,40 @@ func overwritesParam(frame metadata.Call, name string) bool {
 	return false
 }
 
-// frameAssignments returns the assignments recorded for the declared function
-// or method c names, or nil when it has no record.
+// writeReachesUse reports whether an assignment may run before one of the
+// uses: it is written above the use, or below it inside a loop or a function
+// literal that also holds the use, so a later pass runs it first —
+//
+//	_ = json.NewEncoder(w).Encode(v)
+//	v = map[string]any{"data": v}   // never reaches the Encode above
+//
+//	for … { Encode(v); v = wrap(v) } // reaches it on every pass but the first
+//
+// blocks are the frame's own regions. Missing facts — no use, an unplaceable
+// write, another file — answer true, which declines the hop as an overwrite
+// does: the conservative direction for a value role. A goto that jumps back
+// over the use is not modelled.
+func writeReachesUse(meta *metadata.Metadata, a *metadata.Assignment, uses []codePos, blocks []metadata.Block) bool {
+	at := assignmentPos(meta, a)
+	if !at.valid() || len(uses) == 0 {
+		return true
+	}
+	for _, use := range uses {
+		if !use.valid() || use.file != at.file || at.beforeOrAt(use) {
+			return true
+		}
+		for _, b := range blocks {
+			if (b.Kind == metadata.BlockLoop || b.Kind == metadata.BlockFuncLit) && blockContains(b, at) && blockContains(b, use) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// frameAssignments returns the assignments and the control-flow regions
+// recorded for the declared function or method c names, or nil when it has no
+// record.
 //
 // It is deliberately narrower than callerAssignmentMap. That lookup answers
 // "where might this variable have been assigned" and so falls back to a
@@ -5122,33 +5163,33 @@ func overwritesParam(frame metadata.Call, name string) bool {
 // receiver's Type, never a scan of the package's methods. A frame with no
 // record (a closure, a receiver the type index does not key, such as a
 // generic instantiation) yields nil, which keeps the hop as it was.
-func frameAssignments(c metadata.Call) map[string][]metadata.Assignment {
+func frameAssignments(c metadata.Call) (map[string][]metadata.Assignment, []metadata.Block) {
 	meta := c.Meta
 	if meta == nil {
-		return nil
+		return nil, nil
 	}
 	pkg, name := getString(meta, c.Pkg), getString(meta, c.Name)
 	if name == "" {
-		return nil
+		return nil, nil
 	}
 	recv := strings.TrimPrefix(getString(meta, c.RecvType), "*")
 	if recv == "" {
 		if fn := meta.FunctionInPackage(pkg, name); fn != nil {
-			return fn.AssignmentMap
+			return fn.AssignmentMap, fn.Blocks
 		}
-		return nil
+		return nil, nil
 	}
 	t := meta.TypeInPackage(pkg, recv)
 	if t == nil {
-		return nil
+		return nil, nil
 	}
 	for i := range t.Methods {
 		m := &t.Methods[i]
 		if getString(meta, m.Name) == name && strings.TrimPrefix(getString(meta, m.Receiver), "*") == recv {
-			return m.AssignmentMap
+			return m.AssignmentMap, m.Blocks
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // madeFromSameFrame reports whether `into` — the call a node hangs under — was
@@ -5231,6 +5272,7 @@ func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*
 	}
 	from := pe.Callee.BaseID()
 	var via string
+	var forwards []codePos
 	for _, c := range meta.Callees[edge.Caller.BaseID()] {
 		if c.Caller.BaseID() != from {
 			continue
@@ -5243,12 +5285,13 @@ func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*
 			return nil, false
 		}
 		via = a.GetName()
+		forwards = append(forwards, callPoint(c).pos)
 	}
-	if via == "" || (value && overwritesParam(edge.Caller, name)) {
+	if via == "" || (value && overwritesParam(edge.Caller, name, callPoint(edge).pos)) {
 		return nil, false
 	}
 	callerArg, ok := pe.ParamArgMap[via]
-	if !ok || (value && overwritesParam(pe.Callee, via)) {
+	if !ok || (value && overwritesParam(pe.Callee, via, forwards...)) {
 		return nil, false
 	}
 	return &callerArg, true

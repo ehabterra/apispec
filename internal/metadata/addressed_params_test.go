@@ -126,6 +126,84 @@ type S struct{ ok bool }
 	}
 }
 
+// TestAssignmentShadow covers which recorded writes to a parameter's name
+// write another variable: an inner block's `:=` and the writes after it, a
+// branch's `var` and a closure's own parameter are shadows. A plain write, a
+// top-level `:=` that redeclares the parameter beside a new variable, and a
+// write inside a closure to the parameter it captures all write the parameter
+// itself, in a function and in a method alike.
+func TestAssignmentShadow(t *testing.T) {
+	src := `package p
+func f() (string, error) { return "", nil }
+func Fn(res string, ok bool) {
+	{
+		res := "a"
+		res = "b"
+		_ = res
+	}
+	if ok {
+		var res = "c"
+		_ = res
+	}
+	g := func(res string) { res = "d"; _ = res }
+	g("")
+	res, err := f()
+	_ = err
+	res = "e"
+	func() { res = "f" }()
+}
+type S struct{}
+func (S) M(res string) {
+	{
+		res := "g"
+		_ = res
+	}
+	res = "h"
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+
+	// value → whether its write to res is a shadow.
+	shadows := func(am map[string][]Assignment) map[string]bool {
+		got := map[string]bool{}
+		for _, a := range am["res"] {
+			got[a.Value.GetValue()] = a.Shadow
+		}
+		return got
+	}
+	check := func(scope string, got, want map[string]bool) {
+		t.Helper()
+		for v, w := range want {
+			if g, ok := got[v]; !ok {
+				t.Errorf("%s: no write of %s to res recorded; have %v", scope, v, got)
+			} else if g != w {
+				t.Errorf("%s: write of %s to res Shadow = %v, want %v", scope, v, g, w)
+			}
+		}
+	}
+	check("Fn", shadows(md.FunctionInPackage("p", "Fn").AssignmentMap), map[string]bool{
+		`"a"`: true, `"b"`: true, `"c"`: true, `"d"`: true, `"e"`: false, `"f"`: false,
+	})
+	check("S.M", shadows(md.TypeInPackage("p", "S").Methods[0].AssignmentMap), map[string]bool{
+		`"g"`: true, `"h"`: false,
+	})
+}
+
 // TestIsCodePointConversion covers the one conversion to a string that does
 // not keep its operand's text: an integer's, typed, untyped or behind a type
 // parameter. Strings, named strings, byte and rune slices keep it, and a

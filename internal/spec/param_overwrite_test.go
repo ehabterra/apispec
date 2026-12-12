@@ -68,6 +68,46 @@ func defaulted(v any) {
 	enc(v)
 }
 
+// shadowed writes only locals that share v's name: an inner block's own v,
+// a branch's var and a closure's parameter.
+func shadowed(v any, ok bool) {
+	{
+		v := 0
+		v = 1
+		_ = v
+	}
+	if ok {
+		var v = 2
+		_ = v
+	}
+	f := func(v any) { v = 3; _ = v }
+	f(nil)
+	enc(v)
+}
+
+// shadowedThenWrapped shadows v and also overwrites it.
+func shadowedThenWrapped(v any) {
+	{
+		v := 0
+		_ = v
+	}
+	v = map[string]any{"data": v}
+	enc(v)
+}
+
+func afterUse(v any) {
+	enc(v)
+	v = map[string]any{"data": v}
+	_ = v
+}
+
+func looped(v any) {
+	for i := 0; i < 2; i++ {
+		enc(v)
+		v = map[string]any{"data": v}
+	}
+}
+
 func handler() {
 	v := Receipt{}
 	wrapped(Receipt{})
@@ -76,6 +116,10 @@ func handler() {
 	aliased(Receipt{})
 	defaulted(Receipt{})
 	(&R{}).wrappedMethod(Receipt{})
+	shadowed(Receipt{}, true)
+	shadowedThenWrapped(Receipt{})
+	afterUse(Receipt{})
+	looped(Receipt{})
 }
 `
 	meta := typedMeta(t, src)
@@ -96,12 +140,16 @@ func handler() {
 		helper      string
 		overwritten bool
 	}{
-		{"wrapped", true},       // the map it builds is what enc receives
-		{"plain", false},        // never assigned; handler's own v is not plain's
-		{"selfAssigned", false}, // `v = v` hands on v itself
-		{"aliased", false},      // so does a detour through a local
-		{"defaulted", true},     // the caller's value is one of two candidates
-		{"wrappedMethod", true}, // a method's assignments live on its receiver's type
+		{"wrapped", true},             // the map it builds is what enc receives
+		{"plain", false},              // never assigned; handler's own v is not plain's
+		{"selfAssigned", false},       // `v = v` hands on v itself
+		{"aliased", false},            // so does a detour through a local
+		{"defaulted", true},           // the caller's value is one of two candidates
+		{"wrappedMethod", true},       // a method's assignments live on its receiver's type
+		{"shadowed", false},           // every write is to another variable named v
+		{"shadowedThenWrapped", true}, // a shadow does not hide a write to v itself
+		{"afterUse", false},           // written below enc, outside any loop: never reaches it
+		{"looped", true},              // below enc, but the loop carries it back
 	}
 	for _, tc := range cases {
 		t.Run(tc.helper, func(t *testing.T) {
@@ -111,7 +159,7 @@ func handler() {
 				t.Fatalf("metadata did not bind %s's parameter: ParamArgMap=%v args=%d",
 					tc.helper, into.ParamArgMap, len(use.Args))
 			}
-			if got := overwritesParam(use.Caller, "v"); got != tc.overwritten {
+			if got := overwritesParam(use.Caller, "v", callPoint(use).pos); got != tc.overwritten {
 				t.Errorf("overwritesParam(%s, v) = %v, want %v", tc.helper, got, tc.overwritten)
 			}
 

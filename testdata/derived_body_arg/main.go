@@ -116,6 +116,35 @@ func (rt *R) bindWrapped(r *http.Request, dst any) error {
 	return json.NewDecoder(r.Body).Decode(dst)
 }
 
+// sendShadowed declares, in an inner block, a local that shares its
+// parameter's name and writes it again. Neither write touches the parameter:
+// the value encoded below the block is still the caller's.
+func (rt *R) sendShadowed(w http.ResponseWriter, v any) {
+	{
+		v := 0
+		v = 1
+		_ = v
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// sendThenWrap reassigns its parameter only AFTER encoding it: the write never
+// reaches the call, so the body is the caller's value.
+func (rt *R) sendThenWrap(w http.ResponseWriter, v any) {
+	_ = json.NewEncoder(w).Encode(v)
+	v = map[string]any{"data": v}
+	_ = v
+}
+
+// sendLooped writes its parameter below the call too, but inside the loop the
+// call is in: every pass after the first encodes the wrapped value.
+func (rt *R) sendLooped(w http.ResponseWriter, v any) {
+	for i := 0; i < 2; i++ {
+		_ = json.NewEncoder(w).Encode(v)
+		v = map[string]any{"data": v}
+	}
+}
+
 // reject builds its message from the request and forwards its status: the
 // status is the caller's, the body is not.
 func (rt *R) reject(w http.ResponseWriter, req *http.Request, code int) {
@@ -166,6 +195,21 @@ type Coupon struct {
 // Voucher is held by a caller local that shares send's parameter name.
 type Voucher struct {
 	Amount int `json:"amount"`
+}
+
+// Ledger is handed to sendShadowed.
+type Ledger struct {
+	Balance int `json:"balance"`
+}
+
+// Badge is handed to sendThenWrap.
+type Badge struct {
+	Label string `json:"label"`
+}
+
+// Token is handed to sendLooped.
+type Token struct {
+	Value string `json:"value"`
 }
 
 // Shipment is the payload handed to bindWrapped.
@@ -273,6 +317,18 @@ func createShipment(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusCreated)
 }
 
+func ledgers(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendShadowed(w, Ledger{})
+}
+
+func badges(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendThenWrap(w, Badge{})
+}
+
+func tokens(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendLooped(w, Token{})
+}
+
 func denied(w http.ResponseWriter, r *http.Request) {
 	rt := &R{}
 	if r.URL.Query().Get("token") == "" {
@@ -297,5 +353,8 @@ func main() {
 	mux.HandleFunc("GET /defaulted", defaulted)
 	mux.HandleFunc("GET /vouchers", vouchers)
 	mux.HandleFunc("POST /shipments", createShipment)
+	mux.HandleFunc("GET /ledgers", ledgers)
+	mux.HandleFunc("GET /badges", badges)
+	mux.HandleFunc("GET /tokens", tokens)
 	_ = http.ListenAndServe(":8080", mux)
 }

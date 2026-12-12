@@ -1464,6 +1464,13 @@ type Assignment struct {
 	// first of several results from a call's only one. Not serialized, like
 	// Target.
 	Tuple bool `yaml:"-"`
+	// Shadow marks a write to a local that merely shares its name with a
+	// parameter of the declaration it is written in — declared in an inner
+	// block, a `var` in a branch, a closure's own parameter — and so is not a
+	// write to that parameter. AssignmentMap keys by name and cannot tell the
+	// two apart; a consumer asking whether a function overwrites a parameter
+	// needs to. Not serialized, like Tuple.
+	Shadow bool `yaml:"-"`
 
 	// Target is the package-level variable the assignment writes, when it
 	// writes one: `API = engine.Group("/api")` inside a function. Nil for a
