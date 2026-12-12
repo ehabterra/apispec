@@ -19,6 +19,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 )
 
@@ -52,6 +53,8 @@ func detectMethodDispatch(body *ast.BlockStmt, info *types.Info, fset *token.Fil
 				return true
 			}
 			var arms, verbless []MethodBranch
+			var named []string // verbs of the clauses so far
+			var defaults []int // indexes into verbless of the `default:` arms
 			for _, clause := range stmt.Body.List {
 				cc, ok := clause.(*ast.CaseClause)
 				if !ok {
@@ -67,10 +70,22 @@ func detectMethodDispatch(body *ast.BlockStmt, info *types.Info, fset *token.Fil
 					arm.Methods = caseMethodVerbs(cc.List, info)
 				}
 				if len(arm.Methods) == 0 {
+					// A case that matches nothing the checker can name still
+					// runs for the verbs no earlier clause took; `default:` runs
+					// for those no clause at all took, which is settled below.
+					if len(cc.List) > 0 {
+						arm.Excludes = slices.Clone(named)
+					} else {
+						defaults = append(defaults, len(verbless))
+					}
 					verbless = append(verbless, arm)
 					continue
 				}
+				named = appendVerbs(named, arm.Methods)
 				arms = append(arms, arm)
+			}
+			for _, i := range defaults {
+				verbless[i].Excludes = slices.Clone(named)
 			}
 			if len(arms) > 0 {
 				branches = append(branches, arms...)
@@ -206,27 +221,33 @@ func constMethodVerb(e ast.Expr, info *types.Info) string {
 // An arm whose condition names no verb, and a trailing `else`, are returned as
 // verb-less arms (see MethodBranch) once the chain is known to dispatch.
 func methodIfBranches(ifStmt *ast.IfStmt, info *types.Info, fset *token.FileSet) (arms []MethodBranch, ok bool) {
-	armOf := func(body ast.Stmt, methods []string) MethodBranch {
+	armOf := func(body ast.Stmt, methods, excludes []string) MethodBranch {
 		return MethodBranch{
 			Methods:   methods,
+			Excludes:  slices.Clone(excludes),
 			StartLine: fset.Position(body.Pos()).Line,
 			EndLine:   fset.Position(body.End()).Line,
 		}
 	}
+	var named []string // verbs of the arms so far
 	for cur := ifStmt; cur != nil; {
 		if cur.Body != nil {
 			if verb := ifMethodEqVerb(cur.Cond, info); verb != "" {
 				ok = true
-				arms = append(arms, armOf(cur.Body, []string{verb}))
+				arms = append(arms, armOf(cur.Body, []string{verb}, nil))
+				named = appendVerbs(named, []string{verb})
 			} else {
-				arms = append(arms, armOf(cur.Body, nil))
+				// Any other condition is open to every verb the arms above
+				// did not take: `if r.URL.Path == "/a"` ahead of the verb
+				// tests runs for GET too.
+				arms = append(arms, armOf(cur.Body, nil, named))
 			}
 		}
 		switch els := cur.Else.(type) {
 		case *ast.IfStmt:
 			cur = els
 		case *ast.BlockStmt:
-			arms = append(arms, armOf(els, nil))
+			arms = append(arms, armOf(els, nil, named))
 			cur = nil
 		default:
 			cur = nil
@@ -236,6 +257,17 @@ func methodIfBranches(ifStmt *ast.IfStmt, info *types.Info, fset *token.FileSet)
 		return nil, false
 	}
 	return arms, true
+}
+
+// appendVerbs adds verbs to a list, once each, keeping the order they were
+// named in.
+func appendVerbs(list, verbs []string) []string {
+	for _, v := range verbs {
+		if !slices.Contains(list, v) {
+			list = append(list, v)
+		}
+	}
+	return list
 }
 
 // ifMethodEqVerb returns the verb when cond is `r.Method == <method>` (in either

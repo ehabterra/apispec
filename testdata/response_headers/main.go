@@ -13,6 +13,10 @@
 //	GET  /early-hints   X-Final under 200: a 103 sends the headers so far
 //	                    and leaves them open
 //	GET|POST /dispatch  X-Both under both methods' 200; X-Get under GET's only
+//	GET|POST /modes     X-Mode under both, its example each method's own value
+//	GET|POST /path-arm  X-Path under both: a path test ahead of the verbs is
+//	                    one either can reach
+//	GET|POST /path-after-get  X-Not-Get under POST only
 //
 // Not documented:
 //
@@ -29,6 +33,8 @@
 //	wire, though a second Write follows it
 //	X-Default on /dispatch, set only by the switch's default arm, which
 //	answers neither GET nor POST though it sends the same 200
+//	X-Other on /path-arm, set past both verbs' arms
+//	an X-Mode example on /mode-clash GET, set twice to different values
 package main
 
 import (
@@ -196,6 +202,62 @@ func dispatch(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// modes sets X-Mode to a different constant on each method's arm: each
+// operation documents its own value, not the clash of the two.
+func modes(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		w.Header().Set("X-Mode", "read")
+		_ = json.NewEncoder(w).Encode(Item{})
+	case http.MethodPost:
+		w.Header().Set("X-Mode", "write")
+		_ = json.NewEncoder(w).Encode(Item{})
+	}
+}
+
+// modeClash sets X-Mode twice on GET's one path, to different constants, so
+// GET has no one value to document; POST's is its own.
+func modeClash(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		w.Header().Set("X-Mode", "read")
+		w.Header().Set("X-Mode", "peek")
+		_ = json.NewEncoder(w).Encode(Item{})
+	case http.MethodPost:
+		w.Header().Set("X-Mode", "write")
+		_ = json.NewEncoder(w).Encode(Item{})
+	}
+}
+
+// pathArm tests the path ahead of the verbs: GET and POST both reach that arm,
+// so its X-Path is theirs. The arm below the verbs' is not reached by either of
+// them, and its X-Other is neither's.
+func pathArm(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/path-arm/a" {
+		w.Header().Set("X-Path", "1")
+		_ = json.NewEncoder(w).Encode(Item{})
+	} else if r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(Item{})
+	} else if r.Method == http.MethodPost {
+		_ = json.NewEncoder(w).Encode(Item{})
+	} else if r.URL.Path == "/path-arm/b" {
+		w.Header().Set("X-Other", "1")
+		_ = json.NewEncoder(w).Encode(Item{})
+	}
+}
+
+// pathAfterGet tests the path once GET's arm has passed: only POST reaches it.
+func pathAfterGet(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(Item{})
+	} else if r.URL.Path == "/path-after-get/a" {
+		w.Header().Set("X-Not-Get", "1")
+		_ = json.NewEncoder(w).Encode(Item{})
+	} else if r.Method == http.MethodPost {
+		_ = json.NewEncoder(w).Encode(Item{})
+	}
+}
+
 func main() {
 	headerName = os.Getenv("HEADER_NAME")
 	flag.StringVar(&flagName, "header", "X-Flag-Initial", "response header name")
@@ -217,5 +279,9 @@ func main() {
 	mux.HandleFunc("GET /early-hints", earlyHints)
 	mux.HandleFunc("GET /two-writes", twoWrites)
 	mux.HandleFunc("/dispatch", dispatch)
+	mux.HandleFunc("/modes", modes)
+	mux.HandleFunc("/mode-clash", modeClash)
+	mux.HandleFunc("/path-arm", pathArm)
+	mux.HandleFunc("/path-after-get", pathAfterGet)
 	_ = http.ListenAndServe(":8080", mux)
 }

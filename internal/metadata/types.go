@@ -1405,8 +1405,15 @@ const (
 // written in such an arm, which no named verb runs, from code written outside
 // the dispatch, which every verb runs. A dispatch is only recorded when at
 // least one arm names a verb.
+//
+// A verb-less arm still runs for some verbs: Excludes lists the ones an arm
+// above it takes first (a `default:` excludes every verb the switch names;
+// `else if r.URL.Path == "/a"` after `if r.Method == GET` excludes GET). A
+// verb outside Excludes can reach the arm, so what is written in it is not
+// provably another verb's alone.
 type MethodBranch struct {
 	Methods   []string `yaml:"methods,omitempty"`    // e.g. ["GET"] or ["GET","HEAD"]
+	Excludes  []string `yaml:"excludes,omitempty"`   // verbs that never reach a verb-less arm
 	StartLine int      `yaml:"start_line,omitempty"` // first line of the branch body (inclusive)
 	EndLine   int      `yaml:"end_line,omitempty"`   // last line of the branch body (inclusive)
 }

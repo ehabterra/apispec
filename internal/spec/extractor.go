@@ -349,19 +349,42 @@ type ResponseHeaderWrite struct {
 	// at runtime, or when two writes reaching one response set it to
 	// different constants and neither is the example.
 	Example string
-	// mixed records that writes of this header disagree on the value, so a
-	// later agreeing one does not bring an example back.
-	mixed bool
 	// detached reports whether the header map written is provably not the
 	// response's (HeaderWriteDetached, issue #543); nil when nothing needs
 	// asking. Set on the write as extracted, never on a response's Headers.
 	detached func() bool
-	// tops are the handler statements the writes of this header run
-	// through. One status slot can hold the responses of several
-	// `switch r.Method` arms, and a method-dispatch split keeps the slot for
-	// each of them: a header set on GET's arm is GET's alone, while one set
-	// ahead of the switch is every method's (see routeScopedToArm).
-	tops []codePos
+	// origins are the writes of this header: the handler statement each runs
+	// through, and the value it sets. One status slot can hold the responses
+	// of several `switch r.Method` arms, and a method-dispatch split keeps
+	// the slot for each of them: a header set on GET's arm is GET's alone,
+	// while one set ahead of the switch is every method's (see
+	// routeScopedToArm). The values are kept per write, not folded into
+	// Example, so that split can settle the example of each method's copy:
+	// GET's `X-Mode: read` and POST's `X-Mode: write` disagree only across
+	// operations.
+	origins []headerSetAt
+}
+
+// headerSetAt is one write of a response header: the handler statement it
+// runs through and the value it sets.
+type headerSetAt struct {
+	top     codePos
+	example string
+}
+
+// originsExample is the example writes agree on: their common value, and none
+// when they set different ones (or any is decided at runtime), since no one
+// value is what the client sees.
+func originsExample(origins []headerSetAt) string {
+	if len(origins) == 0 {
+		return ""
+	}
+	for _, o := range origins {
+		if o.example != origins[0].example {
+			return ""
+		}
+	}
+	return origins[0].example
 }
 
 // Extractor provides a cleaner, more modular approach to extraction
@@ -3403,7 +3426,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		detached := write.detached
 		write.detached = nil
 		top := topAt[h.top]
-		write.tops = []codePos{top}
+		write.origins = []headerSetAt{{top, write.Example}}
 		asked, sent := false, false
 		key := textproto.CanonicalMIMEHeaderKey(write.Name)
 		for _, t := range targets {
@@ -3411,8 +3434,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			if resp == nil {
 				continue
 			}
-			if have, ok := resp.Headers[key]; ok && (have.mixed || have.Example == write.Example) &&
-				slices.Contains(have.tops, top) {
+			if have, ok := resp.Headers[key]; ok && slices.Contains(have.origins, write.origins[0]) {
 				continue // nothing this write would change
 			}
 			if !runsBefore(h, t.point) && (!t.f.resp.DefersHeaders || !follows(t.point, h)) {
@@ -3441,8 +3463,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 
 // addResponseHeader records a header write on the response it is sent with.
 // Writes that agree keep their example; writes that set different values keep
-// none, since no one value is what the client sees. The handler statements
-// they run through accumulate either way.
+// none, since no one value is what the client sees. Every write is kept with
+// its handler statement and value either way (see originsExample).
 func addResponseHeader(resp *ResponseInfo, key string, write ResponseHeaderWrite) {
 	if resp.Headers == nil {
 		resp.Headers = map[string]ResponseHeaderWrite{}
@@ -3452,17 +3474,15 @@ func addResponseHeader(resp *ResponseInfo, key string, write ResponseHeaderWrite
 		resp.Headers[key] = write
 		return
 	}
-	if !have.mixed && have.Example != write.Example {
-		have.Example, have.mixed = "", true
-	}
-	for _, top := range write.tops {
-		if !slices.Contains(have.tops, top) {
+	for _, o := range write.origins {
+		if !slices.Contains(have.origins, o) {
 			// Full slice expression: a cloned Headers map shares the
 			// backing array, and appending in place would write into the
 			// other copy's.
-			have.tops = append(have.tops[:len(have.tops):len(have.tops)], top)
+			have.origins = append(have.origins[:len(have.origins):len(have.origins)], o)
 		}
 	}
+	have.Example = originsExample(have.origins)
 	resp.Headers[key] = have
 }
 

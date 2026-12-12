@@ -80,6 +80,18 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// sends the same 200.
 			"GET /dispatch":  {"200": {"X-Both", "X-Get"}},
 			"POST /dispatch": {"200": {"X-Both"}},
+			// The same header set to a different value on each arm.
+			"GET /modes":  {"200": {"X-Mode"}},
+			"POST /modes": {"200": {"X-Mode"}},
+			// Two values on one method's path.
+			"GET /mode-clash":  {"200": {"X-Mode"}},
+			"POST /mode-clash": {"200": {"X-Mode"}},
+			// An arm whose condition names no verb is reached by the verbs
+			// that did not take an arm above it.
+			"GET /path-arm":        {"200": {"X-Path"}},
+			"POST /path-arm":       {"200": {"X-Path"}},
+			"GET /path-after-get":  {"200": nil},
+			"POST /path-after-get": {"200": {"X-Not-Get"}},
 		}},
 		{"response_headers_chi", spec.DefaultChiConfig(), shared},
 		{"response_headers_mux", spec.DefaultMuxConfig(), shared},
@@ -156,6 +168,17 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 				named := opFor(out.Paths["/named"], "GET")
 				if ex := named.Responses["200"].Headers["Link"].Example; ex != `</items?page=2>; rel="next"` {
 					t.Errorf("named-constant Link example = %v", ex)
+				}
+				for path, want := range map[string]map[string]any{
+					"/modes":      {"GET": "read", "POST": "write"},
+					"/mode-clash": {"GET": nil, "POST": "write"},
+				} {
+					for method, ex := range want {
+						got := opFor(out.Paths[path], method).Responses["200"].Headers["X-Mode"].Example
+						if got != ex {
+							t.Errorf("%s %s X-Mode example = %v, want %v", method, path, got, ex)
+						}
+					}
 				}
 				esc := opFor(out.Paths["/escaped"], "GET")
 				if ex := esc.Responses["200"].Headers["X-Test"].Example; ex != `W/"1"` {

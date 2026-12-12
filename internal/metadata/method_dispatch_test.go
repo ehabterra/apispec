@@ -20,6 +20,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -229,6 +230,62 @@ func TestDetectMethodDispatch_LineRanges(t *testing.T) {
 	// The two case ranges must not overlap (each verb owns distinct lines).
 	if branches[0].EndLine >= branches[1].StartLine {
 		t.Errorf("case ranges overlap: %+v", branches)
+	}
+}
+
+// TestDetectMethodDispatch_Excludes pins which verbs a verb-less arm is closed
+// to (issue #363): only those an arm above it takes first. A condition that
+// names no verb ahead of the verb tests is open to all of them.
+func TestDetectMethodDispatch_Excludes(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       []string // Excludes of each verb-less arm, in source order
+	}{
+		{"default excludes every named case", `switch r.Method {
+		default:
+			_ = w
+		case http.MethodGet:
+			_ = r
+		case http.MethodPost, http.MethodPut:
+			_ = r
+		}`, []string{"GET,POST,PUT"}},
+		{"path test ahead of the verbs is open to all", `if r.URL.Path == "/a" {
+			_ = w
+		} else if r.Method == http.MethodGet {
+			_ = r
+		}`, []string{""}},
+		{"path test and else below a verb exclude it", `if r.Method == http.MethodGet {
+			_ = r
+		} else if r.URL.Path == "/a" {
+			_ = w
+		} else if r.Method == http.MethodPost {
+			_ = r
+		} else {
+			_ = w
+		}`, []string{"GET", "GET,POST"}},
+		{"a case on a variable is open to the verbs above it only", `var m string
+		switch r.Method {
+		case http.MethodGet:
+			_ = r
+		case m:
+			_ = w
+		case http.MethodPost:
+			_ = r
+		}`, []string{"GET"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, info, fset := typeCheckHandler(t, tc.body)
+			var got []string
+			for _, b := range detectMethodDispatch(body, info, fset) {
+				if len(b.Methods) == 0 {
+					got = append(got, strings.Join(b.Excludes, ","))
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("verb-less arms exclude %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

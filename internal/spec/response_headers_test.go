@@ -145,40 +145,40 @@ func TestPairingAttachesResponseHeaders(t *testing.T) {
 // third write agreeing with the first does not bring its example back.
 func TestAddResponseHeader(t *testing.T) {
 	resp := &ResponseInfo{}
-	addResponseHeader(resp, "Etag", ResponseHeaderWrite{Name: "ETag", Example: "a"})
-	addResponseHeader(resp, "Etag", ResponseHeaderWrite{Name: "ETag", Example: "a"})
+	addResponseHeader(resp, "Etag", ResponseHeaderWrite{Name: "ETag", Example: "a", origins: []headerSetAt{{example: "a"}}})
+	addResponseHeader(resp, "Etag", ResponseHeaderWrite{Name: "ETag", Example: "a", origins: []headerSetAt{{example: "a"}}})
 	if h := resp.Headers["Etag"]; h.Example != "a" {
 		t.Fatalf("agreeing writes: example = %q, want a", h.Example)
 	}
-	addResponseHeader(resp, "Etag", ResponseHeaderWrite{Name: "ETag", Example: "b"})
-	addResponseHeader(resp, "Etag", ResponseHeaderWrite{Name: "ETag", Example: "a"})
+	addResponseHeader(resp, "Etag", ResponseHeaderWrite{Name: "ETag", Example: "b", origins: []headerSetAt{{example: "b"}}})
+	addResponseHeader(resp, "Etag", ResponseHeaderWrite{Name: "ETag", Example: "a", origins: []headerSetAt{{example: "a"}}})
 	if h := resp.Headers["Etag"]; h.Example != "" || h.Name != "ETag" {
 		t.Errorf("after a disagreement: %+v, want the spelling kept and no example", h)
 	}
 
 	// The handler statements the writes run through accumulate, once each,
 	// and a cloned Headers map never sees the other copy's.
-	at := func(line int) []codePos { return []codePos{{file: "h.go", line: line}} }
+	at := func(line int) []headerSetAt { return []headerSetAt{{top: codePos{file: "h.go", line: line}}} }
 	base := &ResponseInfo{}
 	// Spare capacity, as a slice grown by append has.
-	spare := append(make([]codePos, 0, 4), at(3)...)
-	addResponseHeader(base, "X-A", ResponseHeaderWrite{Name: "X-A", tops: spare})
+	spare := append(make([]headerSetAt, 0, 4), at(3)...)
+	addResponseHeader(base, "X-A", ResponseHeaderWrite{Name: "X-A", origins: spare})
 	left := &ResponseInfo{Headers: maps.Clone(base.Headers)}
 	right := &ResponseInfo{Headers: maps.Clone(base.Headers)}
-	addResponseHeader(left, "X-A", ResponseHeaderWrite{Name: "X-A", tops: at(5)})
-	addResponseHeader(right, "X-A", ResponseHeaderWrite{Name: "X-A", tops: at(6)})
-	addResponseHeader(right, "X-A", ResponseHeaderWrite{Name: "X-A", tops: at(6)})
+	addResponseHeader(left, "X-A", ResponseHeaderWrite{Name: "X-A", origins: at(5)})
+	addResponseHeader(right, "X-A", ResponseHeaderWrite{Name: "X-A", origins: at(6)})
+	addResponseHeader(right, "X-A", ResponseHeaderWrite{Name: "X-A", origins: at(6)})
 	lines := func(r *ResponseInfo) (out []int) {
-		for _, p := range r.Headers["X-A"].tops {
-			out = append(out, p.line)
+		for _, p := range r.Headers["X-A"].origins {
+			out = append(out, p.top.line)
 		}
 		return out
 	}
 	if got := lines(left); !slices.Equal(got, []int{3, 5}) {
-		t.Errorf("left tops = %v, want [3 5]", got)
+		t.Errorf("left origins = %v, want [3 5]", got)
 	}
 	if got := lines(right); !slices.Equal(got, []int{3, 6}) {
-		t.Errorf("right tops = %v, want [3 6]", got)
+		t.Errorf("right origins = %v, want [3 6]", got)
 	}
 }
 
