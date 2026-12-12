@@ -67,6 +67,7 @@ func DefaultHttprouterConfig() *APISpecConfig {
 					// without a handler body: file content, no invented schema.
 					CallRegex:       `^ServeFiles$`,
 					Method:          http.MethodGet,
+					FileServer:      true,
 					PathFromArg:     true,
 					PathArgIndex:    0,
 					HandlerArgIndex: -1,

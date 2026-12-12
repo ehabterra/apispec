@@ -742,7 +742,7 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 
 		// Add responses
 		operation.Responses = buildResponses(route.Response)
-		if route.HandlerNone && len(route.Response) == 0 {
+		if route.FileServer && len(route.Response) == 0 {
 			operation.Responses = fileServerResponses()
 		}
 

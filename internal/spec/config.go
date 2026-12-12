@@ -603,6 +603,13 @@ type RoutePattern struct {
 	// sets both, because a pattern that fixes its verb has nothing left to read.
 	Method string `yaml:"method,omitempty" json:"method,omitempty"`
 
+	// FileServer marks a call that serves files from a file system rather than
+	// running a handler, so its operation answers with file bytes and a
+	// not-found. It is separate from a missing handler argument: a handlerless
+	// registrar that is not a file server (a redirect, say) must not inherit
+	// file responses just because it has no handler to read.
+	FileServer bool `yaml:"fileServer,omitempty" json:"fileServer,omitempty"`
+
 	PathFromArg    bool `yaml:"pathFromArg,omitempty" json:"pathFromArg,omitempty"`       // Extract path from argument
 	HandlerFromArg bool `yaml:"handlerFromArg,omitempty" json:"handlerFromArg,omitempty"` // Extract handler from argument
 

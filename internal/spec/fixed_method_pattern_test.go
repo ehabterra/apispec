@@ -66,6 +66,9 @@ func TestFixedMethodPattern(t *testing.T) {
 		if route.Path != "/static/*filepath" || route.Handler != "" || route.Function != "" || !route.HandlerNone {
 			t.Errorf("want path read and no handler, got %+v", route)
 		}
+		if !route.FileServer {
+			t.Error("ServeFiles must be marked a file server")
+		}
 		if !route.IsValid() {
 			t.Error("a handlerless fixed-verb route must be valid")
 		}
@@ -80,6 +83,18 @@ func TestFixedMethodPattern(t *testing.T) {
 		matcher.ExtractRoute(node, route)
 		if route.Method != "GET" {
 			t.Errorf("want the fixed GET, got %q", route.Method)
+		}
+	})
+
+	t.Run("handlerless without fileServer is not a file server", func(t *testing.T) {
+		p := base
+		p.FileServer = false
+		matcher := NewRoutePatternMatcher(p, &APISpecConfig{}, cp)
+		route := NewRouteInfo()
+		node := &TrackerNode{key: "sf", CallGraphEdge: fixedMethodEdge(m, "ServeFiles")}
+		matcher.ExtractRoute(node, route)
+		if !route.HandlerNone || route.FileServer {
+			t.Errorf("want handlerless but not a file server, got %+v", route)
 		}
 	})
 

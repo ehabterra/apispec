@@ -656,6 +656,7 @@ const PATTERN_FIELDS = {
     ["handlerFromArg", "Handler from arg", "bool", "Resolve the handler from the handler argument."],
     ["methodFromPath", "Method from path", "bool", "The path argument may carry the verb, Go 1.22 style: mux.HandleFunc('GET /users', h). An explicit verb here wins over every other source and suppresses switch-on-r.Method splitting."],
     ["method", "Fixed method", "string", "The one verb this call always registers, for a registrar that names it nowhere: httprouter's ServeFiles(path, fs) serves GET. It wins over every other verb source and suppresses switch-on-r.Method splitting; leave empty when the verb is read from the call, an argument or the path."],
+    ["fileServer", "File server", "bool", "The call serves files from a file system, not a handler: the operation answers with file content and a not-found. Needs a fixed 'Method' and no handler argument."],
     ["methodFromArg", "Method from arg", "bool", "The verb travels as the argument at 'Method arg index', and may name several: a house router's Methods('GET,POST', path, h) registers both, and one operation per verb is emitted. Use this for a registrar whose entry point takes the verb as a value."],
     ...SCOPE_FILTERS,
   ],

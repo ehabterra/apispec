@@ -1139,6 +1139,7 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		routeInfo.Method = strings.ToUpper(r.pattern.Method)
 		routeInfo.MethodExplicit = true
 		routeInfo.HandlerNone = !r.pattern.HandlerFromArg
+		routeInfo.FileServer = r.pattern.FileServer && routeInfo.HandlerNone
 		found = true
 	} else if r.pattern.MethodFromCall {
 		funcName := r.contextProvider.GetString(edge.Callee.Name)
