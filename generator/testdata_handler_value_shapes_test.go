@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	intspec "github.com/ehabterra/apispec/internal/spec"
 	"github.com/ehabterra/apispec/spec"
 )
 
@@ -83,7 +84,7 @@ func TestTestdata_HandlerValueShapes(t *testing.T) {
 						t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
 						continue
 					}
-					if !responseRefsAt(op.Responses, "200", body) {
+					if !responseRefsComponent(out, op.Responses, "200", body) {
 						t.Errorf("GET %s: want 200 -> %s from the handler's ServeHTTP (#783), got %v", path, body, keysOf(op.Responses))
 					}
 				}
@@ -135,7 +136,33 @@ func TestTestdata_HandlerValueShapes(t *testing.T) {
 
 	// An INTERFACE-typed value keeps the #204 behaviour: it fans out to the
 	// recorded implementers rather than being narrowed to the one assigned.
-	if op := opFor(out.Paths["/miface"], "GET"); op == nil || !responseRefsAt(op.Responses, "200", shapesOut) {
+	if op := opFor(out.Paths["/miface"], "GET"); op == nil || !responseRefsComponent(out, op.Responses, "200", shapesOut) {
 		t.Errorf("GET /miface: interface-typed value lost its implementers' bodies")
 	}
+}
+
+// responseRefsComponent reports whether the response at status has a content
+// schema whose $ref names a component ending in name AND that component is
+// defined. noDanglingRefs only walks component schemas, so without the second
+// check a route could pass while pointing at a component that was never
+// registered.
+func responseRefsComponent(out *spec.OpenAPISpec, responses map[string]intspec.Response, status, name string) bool {
+	const prefix = "#/components/schemas/"
+	resp, ok := responses[status]
+	if !ok || out.Components == nil {
+		return false
+	}
+	for _, media := range resp.Content {
+		if media.Schema == nil || !strings.HasPrefix(media.Schema.Ref, prefix) {
+			continue
+		}
+		target := strings.TrimPrefix(media.Schema.Ref, prefix)
+		if !strings.HasSuffix(target, name) {
+			continue
+		}
+		if _, ok := out.Components.Schemas[target]; ok {
+			return true
+		}
+	}
+	return false
 }
