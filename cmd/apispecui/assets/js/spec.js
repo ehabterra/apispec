@@ -258,8 +258,8 @@ function Onboarding({ s, onGenerate, onBrowse }) {
             APISpec walks your call graph from route registration to the real
             handler and infers request/response types from actual code —
             struct tags, literals, generics, wrapper/envelope responses. It
-            detects routes for Gin, Echo, Chi, Fiber, Gorilla Mux and
-            net/http. Pick your project, confirm the framework, and generate.
+            detects routes for Gin, Echo, Chi, Fiber, Gorilla Mux, httprouter
+            and net/http. Pick your project, confirm the framework, and generate.
           </p>`}
         </div>
       </div>

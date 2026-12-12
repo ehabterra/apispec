@@ -9,7 +9,7 @@ const state = {
   moduleRoot: "",
   modulePath: "",
   framework: "net/http",
-  supportedFrameworks: ["gin", "chi", "echo", "fiber", "mux", "net/http"],
+  supportedFrameworks: ["gin", "chi", "echo", "fiber", "mux", "httprouter", "net/http"],
   openapiVersion: "3.1.0",
   // Tree-expansion limits. Empty means "use the engine default" — the server
   // fills any unset field, so the UI never has to hardcode a number that would

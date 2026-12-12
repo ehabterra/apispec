@@ -452,7 +452,7 @@ configuration.
 
 The `framework` block holds the pattern system that drives route, request-body,
 response, parameter, mount, and security detection. The bundled defaults cover
-gin, echo, chi, fiber, gorilla/mux, and net/http; you normally extend this only
+gin, echo, chi, fiber, gorilla/mux, httprouter, and net/http; you normally extend this only
 to support a bespoke wrapper or an unsupported framework.
 
 ```yaml

@@ -29,7 +29,7 @@ brew install ehabterra/tap/apispec
 cd my-go-service && apispec -o openapi.yaml
 ```
 
-**Routers:** Gin · Echo · Chi · Fiber · Gorilla Mux · `net/http` — including
+**Routers:** Gin · Echo · Chi · Fiber · Gorilla Mux · httprouter · `net/http` — including
 binaries that serve several of them, and projects that put their own router type
 in front of one.
 
@@ -207,6 +207,7 @@ for a reason you cannot see.
 | **[Chi](https://apispec.ehabterra.com/chi-openapi-generator/)** | ✅ | ✅ | ✅ (incl. `render`) | ✅ | ✅ | ✅ |
 | **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Gorilla Mux](https://apispec.ehabterra.com/gorilla-mux-openapi-generator/)** | ✅ | ✅ | ✅ (`PathPrefix`, `Subrouter`) | ✅ | ✅ | ✅ |
+| **httprouter** (julienschmidt) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
 | **[`net/http`](https://apispec.ehabterra.com/net-http-openapi-generator/)** | ✅ (Go 1.22 method patterns) | ✅ (`{id}`, `r.PathValue`) | basic | ✅ | ✅ | ✅ |
 
 Beyond the matrix, and with no configuration: **your own router and context

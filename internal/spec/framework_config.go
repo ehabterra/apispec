@@ -23,12 +23,13 @@ import "strings"
 // framework added to the registry without a config fails the build's tests
 // instead of silently falling back to net/http.
 var frameworkConfigs = map[string]func() *APISpecConfig{
-	"gin":      DefaultGinConfig,
-	"chi":      DefaultChiConfig,
-	"echo":     DefaultEchoConfig,
-	"fiber":    DefaultFiberConfig,
-	"mux":      DefaultMuxConfig,
-	"net/http": DefaultHTTPConfig,
+	"gin":        DefaultGinConfig,
+	"chi":        DefaultChiConfig,
+	"echo":       DefaultEchoConfig,
+	"fiber":      DefaultFiberConfig,
+	"mux":        DefaultMuxConfig,
+	"httprouter": DefaultHttprouterConfig,
+	"net/http":   DefaultHTTPConfig,
 }
 
 // DefaultConfigForFramework returns the default pattern config for the named

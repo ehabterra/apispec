@@ -162,3 +162,47 @@ func TestDetect_InvalidDirectory(t *testing.T) {
 		t.Error("Expected error for non-existent directory")
 	}
 }
+
+// TestDetect_HttprouterOverStdlib covers issue #378: an httprouter handler
+// imports net/http as well, and net/http is never detected, only fallen back
+// to — so the module is classified httprouter, and its config leads.
+func TestDetect_HttprouterOverStdlib(t *testing.T) {
+	dir := t.TempDir()
+	src := `package main
+
+import (
+	"net/http"
+
+	"github.com/julienschmidt/httprouter"
+)
+
+func main() {
+	router := httprouter.New()
+	_ = http.ListenAndServe(":8080", router)
+}`
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	got, err := NewFrameworkDetector().DetectAll(dir)
+	if err != nil {
+		t.Fatalf("DetectAll: %v", err)
+	}
+	if len(got) != 1 || got[0] != "httprouter" {
+		t.Errorf("DetectAll = %v, want [httprouter]", got)
+	}
+
+	// The dependency analyser's order: ahead of the stdlib bucket.
+	var httprouterRank, stdlibRank int
+	for i, fw := range FrameworksByDetectionRank() {
+		switch fw.Name {
+		case "httprouter":
+			httprouterRank = i
+		case StdlibFramework:
+			stdlibRank = i
+		}
+	}
+	if httprouterRank >= stdlibRank {
+		t.Errorf("httprouter ranks %d, net/http %d: httprouter must be classified first", httprouterRank, stdlibRank)
+	}
+}

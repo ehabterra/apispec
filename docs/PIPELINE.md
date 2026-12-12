@@ -45,7 +45,7 @@ graph TD
 
 ## 3. Detect the framework
 
-- *Role:* Inspect the module's dependencies to identify the web framework in use (Gin, Echo, Chi, Fiber, Gorilla Mux, or plain `net/http`).
+- *Role:* Inspect the module's dependencies to identify the web framework in use (Gin, Echo, Chi, Fiber, Gorilla Mux, httprouter, or plain `net/http`).
 - *Purpose:* Choose the default pattern set that describes how *that* framework registers routes, params, bodies, and responses.
 - *Importance:* Every framework expresses the same concept ("GET /users/{id} → handler") with different API calls. Detection picks the config that already knows those idioms, so the common case needs zero hand-written patterns.
 
