@@ -172,7 +172,14 @@ func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
 		c.scope(s.Init, s, parent)
 		c.stmt(s.Init, parent)
 		c.exprs(parent, s.Cond)
-		c.stmt(s.Post, parent)
+		// The post statement is written before the body but runs after each
+		// pass of it, so it is a loop region of its own: inside the body's
+		// region it would read as running first, outside any region as
+		// running once, unconditionally.
+		if s.Post != nil {
+			post := c.add(BlockLoop, s.Post.Pos(), s.Post.End(), parent, 0, nil)
+			c.stmt(s.Post, post)
+		}
 		idx := c.add(BlockLoop, s.Body.Lbrace, s.Body.Rbrace, parent, 0, s.Body.List)
 		c.stmts(s.Body.List, idx)
 
@@ -248,8 +255,11 @@ func (c *blockCollector) clauses(body *ast.BlockStmt, parent int) {
 			if cl.Comm == nil {
 				kind = BlockDefault
 			}
-			c.stmt(cl.Comm, parent)
-			idx := c.add(kind, cl.Colon, cl.End(), parent, group, cl.Body)
+			// Unlike a case expression, a select's communication runs only
+			// when its arm is chosen — `case v = <-ch:` writes v on that arm
+			// alone — so the region starts at the `case` keyword.
+			idx := c.add(kind, cl.Case, cl.End(), parent, group, cl.Body)
+			c.stmt(cl.Comm, idx)
 			c.stmts(cl.Body, idx)
 		}
 	}

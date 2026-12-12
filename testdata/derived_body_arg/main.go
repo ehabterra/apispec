@@ -202,6 +202,91 @@ func (rt *R) sendAliasReset(w http.ResponseWriter, v any) {
 	_ = out
 }
 
+// sendAliasShadowed hands its parameter back through a local while a sibling
+// block declares another local of the same name: the body is the caller's.
+func (rt *R) sendAliasShadowed(w http.ResponseWriter, v any) {
+	out := v
+	{
+		out := 0
+		_ = out
+	}
+	v = out
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// sendAliasRewritten rewrites the outer local in a block before handing it
+// back: the body is the map, not the caller's value.
+func (rt *R) sendAliasRewritten(w http.ResponseWriter, v any) {
+	out := v
+	{
+		out = map[string]any{"data": v}
+	}
+	v = out
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// sendInnerAlias reads the parameter's new value from a block's own local:
+// the body is that local's map.
+func (rt *R) sendInnerAlias(w http.ResponseWriter, v any) {
+	out := v
+	_ = out
+	{
+		out := map[string]any{"data": v}
+		v = out
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// maybeRestore wraps its parameter, then may put the saved incoming value
+// back: the body is the caller's Parcel OR the Wrapper.
+func maybeRestore(w http.ResponseWriter, v Payload, restore bool) {
+	out := v
+	v = Wrapper{Data: v}
+	if restore {
+		v = out
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// restoreThenWrap may put the saved value back before wrapping it on every
+// path: the body is the Wrapper.
+func restoreThenWrap(w http.ResponseWriter, v Payload, restore bool) {
+	out := v
+	if restore {
+		v = out
+	}
+	v = Wrapper{Data: v}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// wrapThenLoop wraps its parameter before a loop that encodes it: every pass
+// encodes the Wrapper.
+func wrapThenLoop(w http.ResponseWriter, v Payload, n int) {
+	v = Wrapper{Data: v}
+	for i := 0; i < n; i++ {
+		_ = json.NewEncoder(w).Encode(v)
+	}
+}
+
+// postWrap wraps its parameter in the loop's post statement, which runs only
+// after the body: the first pass encodes the caller's Parcel.
+func postWrap(w http.ResponseWriter, v Payload, n int) {
+	for i := 0; i < n; v = (Wrapper{Data: v}) {
+		_ = json.NewEncoder(w).Encode(v)
+		i++
+	}
+}
+
+// selectWrap overwrites its parameter only when a receive is chosen: with
+// nothing ready the default arm runs and the caller's Parcel is encoded.
+func selectWrap(w http.ResponseWriter, v Payload, ch chan Wrapper) {
+	select {
+	case v = <-ch:
+	default:
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
 // reject builds its message from the request and forwards its status: the
 // status is the caller's, the body is not.
 func (rt *R) reject(w http.ResponseWriter, req *http.Request, code int) {
@@ -303,6 +388,21 @@ type Pass struct {
 // Stamp is handed to sendAliasReset.
 type Stamp struct {
 	Mark string `json:"mark"`
+}
+
+// Tag is handed to sendAliasShadowed.
+type Tag struct {
+	Name string `json:"name"`
+}
+
+// Seal is handed to sendAliasRewritten.
+type Seal struct {
+	Code string `json:"code"`
+}
+
+// Chip is handed to sendInnerAlias.
+type Chip struct {
+	Serial string `json:"serial"`
 }
 
 // Shipment is the payload handed to bindWrapped.
@@ -446,6 +546,38 @@ func stamps(w http.ResponseWriter, r *http.Request) {
 	(&R{}).sendAliasReset(w, Stamp{})
 }
 
+func tags(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendAliasShadowed(w, Tag{})
+}
+
+func seals(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendAliasRewritten(w, Seal{})
+}
+
+func chips(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendInnerAlias(w, Chip{})
+}
+
+func crates(w http.ResponseWriter, r *http.Request) {
+	maybeRestore(w, Parcel{}, r.URL.Query().Get("restore") != "")
+}
+
+func lids(w http.ResponseWriter, r *http.Request) {
+	restoreThenWrap(w, Parcel{}, r.URL.Query().Get("restore") != "")
+}
+
+func coils(w http.ResponseWriter, r *http.Request) {
+	wrapThenLoop(w, Parcel{}, 1)
+}
+
+func pallets(w http.ResponseWriter, r *http.Request) {
+	postWrap(w, Parcel{}, 1)
+}
+
+func bins(w http.ResponseWriter, r *http.Request) {
+	selectWrap(w, Parcel{}, nil)
+}
+
 func denied(w http.ResponseWriter, r *http.Request) {
 	rt := &R{}
 	if r.URL.Query().Get("token") == "" {
@@ -479,5 +611,13 @@ func main() {
 	mux.HandleFunc("GET /boxes", boxes)
 	mux.HandleFunc("GET /passes", passes)
 	mux.HandleFunc("GET /stamps", stamps)
+	mux.HandleFunc("GET /tags", tags)
+	mux.HandleFunc("GET /seals", seals)
+	mux.HandleFunc("GET /chips", chips)
+	mux.HandleFunc("GET /crates", crates)
+	mux.HandleFunc("GET /pallets", pallets)
+	mux.HandleFunc("GET /lids", lids)
+	mux.HandleFunc("GET /coils", coils)
+	mux.HandleFunc("GET /bins", bins)
 	_ = http.ListenAndServe(":8080", mux)
 }

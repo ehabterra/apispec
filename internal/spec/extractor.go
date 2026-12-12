@@ -5110,23 +5110,7 @@ func overwritesParam(frame metadata.Call, name string, uses ...codePos) bool {
 	if len(assigns) == 0 {
 		return false
 	}
-	// A local the parameter is handed back through is read where that
-	// assignment is written, so only its writes that reach that point count:
-	// `out := v; v = out; Encode(v); out = 0` still sends the caller's value.
-	lookup := func(n string, reader *metadata.Assignment) []metadata.Assignment {
-		writes := am[n]
-		if reader == nil {
-			return writes
-		}
-		at := []codePos{assignmentPos(frame.Meta, reader)}
-		var live []metadata.Assignment
-		for i := range writes {
-			if writeReachesUse(frame.Meta, &writes[i], at, blocks) {
-				live = append(live, writes[i])
-			}
-		}
-		return live
-	}
+	lookup := aliasWrites(frame.Meta, am, blocks)
 	params := []string{name}
 	onPath := map[string]bool{name: true}
 	for i := range assigns {
@@ -5135,6 +5119,56 @@ func overwritesParam(frame metadata.Call, name string, uses ...codePos) bool {
 		}
 		value := assigns[i].Value
 		if _, ok := paramIdentity(lookup, params, &value, &assigns[i], wrapperAssignHops-1, onPath); !ok {
+			return true
+		}
+	}
+	return false
+}
+
+// aliasWrites returns paramIdentity's lookup over one frame's assignments,
+// keeping of a local's writes only those that can be the value the reader —
+// the assignment that reads the local — sees. A write that cannot run before
+// the reader says nothing about it:
+//
+//	out := v; v = out; Encode(v); out = 0   // still the caller's value
+//
+// and neither does a declaration in a block that does not hold the reader,
+// which is another variable of the same name:
+//
+//	out := v; { out := 0 }; v = out         // still the caller's value
+//
+// A write the block facts cannot place is kept, which declines the identity:
+// the conservative direction for a value role.
+func aliasWrites(meta *metadata.Metadata, am map[string][]metadata.Assignment, blocks []metadata.Block) func(string, *metadata.Assignment) []metadata.Assignment {
+	return func(n string, reader *metadata.Assignment) []metadata.Assignment {
+		writes := am[n]
+		if reader == nil {
+			return writes
+		}
+		readAt := assignmentPos(meta, reader)
+		at := []codePos{readAt}
+		var live []metadata.Assignment
+		for i := range writes {
+			if writeReachesUse(meta, &writes[i], at, blocks) && !declaredOutOfReach(meta, &writes[i], readAt, blocks) {
+				live = append(live, writes[i])
+			}
+		}
+		return live
+	}
+}
+
+// declaredOutOfReach reports whether a declares the variable it writes inside
+// a region that does not hold reader, so reader names another variable.
+func declaredOutOfReach(meta *metadata.Metadata, a *metadata.Assignment, reader codePos, blocks []metadata.Block) bool {
+	if !a.Decl {
+		return false
+	}
+	at := assignmentPos(meta, a)
+	if !at.valid() || !reader.valid() || at.file != reader.file {
+		return false
+	}
+	for _, b := range blocks {
+		if blockContains(b, at) && !blockContains(b, reader) {
 			return true
 		}
 	}
@@ -6089,7 +6123,14 @@ func (r *BasePatternMatcher) concreteSetFromEnclosingFunc(arg *metadata.CallArgu
 // The assignments list only the Wrapper, but the false branch encodes the
 // caller's value, so the Wrapper is one of two candidates and narrowing to it
 // is a guess. An unconditional `v = Wrapper{Data: v}` above the use leaves the
-// Wrapper as the only value, and the narrowing stands.
+// Wrapper as the only value, and the narrowing stands — unless a write that
+// hands the incoming value back runs after it and can reach the use:
+//
+//	out := v
+//	v = Wrapper{Data: v}
+//	if restore {
+//		v = out
+//	}
 //
 // A write the block facts cannot place counts as reaching every use, which
 // keeps the narrowing as it was: missing facts must not change a spec.
@@ -6105,21 +6146,43 @@ func incomingReaches(meta *metadata.Metadata, fn *metadata.Function, name string
 		return false
 	}
 	am := fn.AssignmentMap
-	lookup := func(n string, _ *metadata.Assignment) []metadata.Assignment { return am[n] }
+	lookup := aliasWrites(meta, am, fn.Blocks)
 	assigns := am[name]
+	// last is the latest write that replaces the incoming value on every path
+	// to the use; restores are the writes that hand it back and can reach it.
+	var last codePos
+	killed := false
+	var restores []codePos
 	for i := range assigns {
 		if assigns[i].Shadow {
 			continue
 		}
+		at := assignmentPos(meta, &assigns[i])
 		value := assigns[i].Value
 		if _, identity := paramIdentity(lookup, []string{name}, &value, &assigns[i], wrapperAssignHops-1, map[string]bool{name: true}); identity {
+			if writeReachesUse(meta, &assigns[i], []codePos{use}, fn.Blocks) {
+				restores = append(restores, at)
+			}
 			continue
 		}
-		if writeDominates(assignmentPos(meta, &assigns[i]), use, fn.Blocks) {
-			return false
+		if writeDominates(at, use, fn.Blocks) {
+			if !at.valid() {
+				return false
+			}
+			if !killed || last.beforeOrAt(at) {
+				last, killed = at, true
+			}
 		}
 	}
-	return true
+	if !killed {
+		return true
+	}
+	for _, r := range restores {
+		if r.valid() && r != last && last.beforeOrAt(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // writeDominates reports whether a write at `at` runs on every path through

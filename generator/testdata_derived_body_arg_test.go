@@ -275,6 +275,35 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 		t.Errorf("/wrappers 200 = %q, want the Wrapper alwaysWrap assigns on every path", ref)
 	}
 
+	// The incoming value still reaches the use when a saved copy may be put
+	// back after the wrap, when the wrap is a loop's post statement (it runs
+	// after the first pass), or when it is a select receive (it runs on its arm
+	// only). Restored before an unconditional wrap, or wrapped before the loop,
+	// the Wrapper stays the body.
+	for _, path := range []string{"/crates", "/pallets", "/bins"} {
+		if ref := schemaRefAt(opAt(path), "200"); !strings.HasSuffix(ref, "_Payload") {
+			t.Errorf("%s 200 = %q, want the declared Payload — the caller's Parcel can still "+
+				"reach the encode", path, ref)
+		}
+	}
+	for _, path := range []string{"/lids", "/coils"} {
+		if ref := schemaRefAt(opAt(path), "200"); !strings.HasSuffix(ref, "_Wrapper") {
+			t.Errorf("%s 200 = %q, want the Wrapper written on every path to the encode", path, ref)
+		}
+	}
+
+	// A local of the alias's name declared in a block the hand-back is not in
+	// is another variable: the body is still the caller's Tag. A write to the
+	// alias itself in that block, or a hand-back from the block's own local,
+	// is not the caller's value.
+	if ref := schemaRefAt(opAt("/tags"), "200"); !strings.HasSuffix(ref, "_Tag") {
+		t.Errorf("/tags 200 = %q, want the Tag a sibling block's same-named local does not change", ref)
+	}
+	wantObject("/seals 200", jsonSchemaAt("/seals", opAt("/seals"), "200"), "Seal")
+	noComponent("_Seal", "an alias rewritten in a block was read as the parameter")
+	wantObject("/chips 200", jsonSchemaAt("/chips", opAt("/chips"), "200"), "Chip")
+	noComponent("_Chip", "a block's own local was read as the outer alias")
+
 	// Only the callee's assignments decide: the caller's own `v := Voucher{}`
 	// shares send's parameter name, and send never overwrites its v.
 	if ref := schemaRefAt(opAt("/vouchers"), "200"); !strings.HasSuffix(ref, "_Voucher") {

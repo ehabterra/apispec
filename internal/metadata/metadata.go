@@ -383,6 +383,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					case *ast.AssignStmt:
 						assignments := processAssignment(expr, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
 						markShadowWrites(expr, info, params, assignments, metadata)
+						markDeclWrites(expr, info, assignments, metadata)
 						processAssignmentCount++
 						for _, assign := range assignments {
 							varName := metadata.StringPool.GetString(assign.VariableName)
@@ -1488,6 +1489,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			case *ast.AssignStmt:
 				assignments := processAssignment(expr, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
 				markShadowWrites(expr, info, params, assignments, metadata)
+				markDeclWrites(expr, info, assignments, metadata)
 				for _, assign := range assignments {
 					varName := metadata.StringPool.GetString(assign.VariableName)
 					assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
@@ -1500,6 +1502,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 				for _, synth := range declAssigns(expr) {
 					assignments := processAssignment(synth, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
 					markShadowWrites(synth, info, params, assignments, metadata)
+					markDeclWrites(synth, info, assignments, metadata)
 					for _, assign := range assignments {
 						varName := metadata.StringPool.GetString(assign.VariableName)
 						assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
@@ -2040,6 +2043,25 @@ func markShadowWrites(stmt *ast.AssignStmt, info *types.Info, params map[string]
 				if obj := info.ObjectOf(id); obj != nil && obj != param {
 					assigns[i].Shadow = true
 				}
+				break
+			}
+		}
+	}
+}
+
+// markDeclWrites sets Assignment.Decl on the assignments stmt records that
+// declare the variable they write: `out := 0`, `var out = 0`. A `:=` that
+// reuses a name already declared in the same scope (`out, err := f()`) writes
+// that existing variable and is left unmarked, as go/types records it a use.
+func markDeclWrites(stmt *ast.AssignStmt, info *types.Info, assigns []Assignment, metadata *Metadata) {
+	if info == nil || len(assigns) == 0 {
+		return
+	}
+	for i := range assigns {
+		name := metadata.StringPool.GetString(assigns[i].VariableName)
+		for _, lhs := range stmt.Lhs {
+			if id, ok := ast.Unparen(lhs).(*ast.Ident); ok && id.Name == name {
+				assigns[i].Decl = info.Defs[id] != nil
 				break
 			}
 		}

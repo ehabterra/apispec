@@ -274,6 +274,39 @@ func local() {
 	enc(v)
 }
 
+func restored(v any, ok bool) {
+	out := v
+	v = W{D: v}
+	if ok {
+		v = out
+	}
+	enc(v)
+}
+
+func restoredFirst(v any, ok bool) {
+	out := v
+	if ok {
+		v = out
+	}
+	v = W{D: v}
+	enc(v)
+}
+
+func posted(v any) {
+	for i := 0; i < 1; v = (W{D: v}) {
+		enc(v)
+		i++
+	}
+}
+
+func selected(v any, ch chan W) {
+	select {
+	case v = <-ch:
+	default:
+	}
+	enc(v)
+}
+
 func main() {
 	maybe(1, true)
 	always(1)
@@ -281,6 +314,10 @@ func main() {
 	afterUse(1)
 	aliased(1)
 	local()
+	restored(1, true)
+	restoredFirst(1, true)
+	posted(1)
+	selected(1, nil)
 }
 `
 	meta := typedMeta(t, src)
@@ -288,12 +325,16 @@ func main() {
 		fn   string
 		want bool
 	}{
-		{"maybe", true},     // the false branch encodes the caller's value
-		{"always", false},   // the write runs on every path to enc
-		{"inClosure", true}, // the closure may never run
-		{"afterUse", true},  // written below enc
-		{"aliased", true},   // `v = out` hands on v itself
-		{"local", false},    // not a parameter: no incoming value
+		{"maybe", true},          // the false branch encodes the caller's value
+		{"always", false},        // the write runs on every path to enc
+		{"inClosure", true},      // the closure may never run
+		{"afterUse", true},       // written below enc
+		{"aliased", true},        // `v = out` hands on v itself
+		{"local", false},         // not a parameter: no incoming value
+		{"restored", true},       // the saved value may be put back after the wrap
+		{"restoredFirst", false}, // put back before a wrap on every path
+		{"posted", true},         // a post statement runs after the first pass
+		{"selected", true},       // the receive runs on its arm only
 	} {
 		t.Run(tc.fn, func(t *testing.T) {
 			fn := meta.FunctionInPackage("main", tc.fn)

@@ -1471,6 +1471,12 @@ type Assignment struct {
 	// two apart; a consumer asking whether a function overwrites a parameter
 	// needs to. Not serialized, like Tuple.
 	Shadow bool `yaml:"-"`
+	// Decl marks a write that declares the variable it writes (`out := v`,
+	// `var out = v`) rather than assigning an existing one. A declaration's
+	// name is visible only inside the block it is written in, so a reader of
+	// that name outside the block reads another variable — which a name-keyed
+	// AssignmentMap otherwise conflates. Not serialized, like Shadow.
+	Decl bool `yaml:"-"`
 
 	// Target is the package-level variable the assignment writes, when it
 	// writes one: `API = engine.Group("/api")` inside a function. Nil for a

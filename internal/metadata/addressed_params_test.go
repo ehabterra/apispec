@@ -209,6 +209,64 @@ func (S) M(res string) {
 	})
 }
 
+// TestAssignmentDecl covers which recorded writes declare the variable they
+// write: a `:=` that introduces the name and a `var` with a value do; a plain
+// write and a `:=` that reuses a name already declared in its scope beside a
+// new one do not.
+func TestAssignmentDecl(t *testing.T) {
+	src := `package p
+func f() (int, error) { return 0, nil }
+func Fn() {
+	out := 1
+	out = 2
+	out, err := f()
+	_ = err
+	{
+		out := 3
+		_ = out
+	}
+	if true {
+		var out = 4
+		_ = out
+	}
+	_ = out
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+
+	got := map[string]bool{}
+	for _, a := range md.FunctionInPackage("p", "Fn").AssignmentMap["out"] {
+		key := a.Value.GetValue()
+		if a.Value.GetKind() == KindCall && a.Value.Fun != nil {
+			key = a.Value.Fun.GetName() + "()"
+		}
+		got[key] = a.Decl
+	}
+	want := map[string]bool{"1": true, "2": false, "f()": false, "3": true, "4": true}
+	for v, w := range want {
+		if g, ok := got[v]; !ok {
+			t.Errorf("no write of %s to out recorded; have %v", v, got)
+		} else if g != w {
+			t.Errorf("write of %s to out Decl = %v, want %v", v, g, w)
+		}
+	}
+}
+
 // TestCallArgumentLocal pins which identifiers name a local: one a function
 // body or a named result declares. A parameter — the declaration's, a
 // closure's or the receiver — and a package variable do not, so a binding by
