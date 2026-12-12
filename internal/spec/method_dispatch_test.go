@@ -142,21 +142,27 @@ func TestSplitRouteByMethodBranches_ScopesHeaders(t *testing.T) {
 	branches := []metadata.MethodBranch{
 		{Methods: []string{"GET"}, StartLine: 5, EndLine: 7},
 		{Methods: []string{"POST"}, StartLine: 8, EndLine: 9},
+		// The default arm: inside the dispatch, answering neither verb.
+		{StartLine: 10, EndLine: 11},
 	}
 	shared := &ResponseInfo{
 		StatusCode: 200, BodyType: "T",
-		EntrySites: []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 9}},
+		EntrySites: []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 9}, {file: "h.go", line: 11}},
 		Headers: map[string]ResponseHeaderWrite{
-			"X-Get":    {Name: "X-Get", tops: []codePos{{file: "h.go", line: 6}}},
-			"X-Both":   {Name: "X-Both", tops: []codePos{{file: "h.go", line: 3}}},
-			"X-Mixed":  {Name: "X-Mixed", tops: []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 3}}},
-			"X-Helper": {Name: "X-Helper", tops: []codePos{{file: "other.go", line: 6}}},
+			"X-Default": {Name: "X-Default", tops: []codePos{{file: "h.go", line: 11}}},
+			"X-Get":     {Name: "X-Get", tops: []codePos{{file: "h.go", line: 6}}},
+			"X-Both":    {Name: "X-Both", tops: []codePos{{file: "h.go", line: 3}}},
+			"X-Mixed":   {Name: "X-Mixed", tops: []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 3}}},
+			"X-Helper":  {Name: "X-Helper", tops: []codePos{{file: "other.go", line: 6}}},
 		},
 	}
 	route := &RouteInfo{Function: "pkg.items", Response: map[string]*ResponseInfo{"200": shared}}
 	got := splitRouteByMethodBranches(route, branches, handlerScope{
-		file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 10},
+		file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 12},
 	})
+	if len(got) != 2 {
+		t.Fatalf("split into %d routes, want GET and POST only", len(got))
+	}
 	want := map[string][]string{
 		"GET":  {"X-Both", "X-Get", "X-Helper", "X-Mixed"},
 		"POST": {"X-Both", "X-Helper", "X-Mixed"},
@@ -171,7 +177,7 @@ func TestSplitRouteByMethodBranches_ScopesHeaders(t *testing.T) {
 			t.Errorf("%s headers = %v, want %v", r.Method, names, want[r.Method])
 		}
 	}
-	if len(shared.Headers) != 4 {
+	if len(shared.Headers) != 5 {
 		t.Errorf("the shared response was changed: %v", shared.Headers)
 	}
 }

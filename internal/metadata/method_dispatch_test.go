@@ -55,10 +55,14 @@ func typeCheckHandler(t *testing.T, body string) (*ast.BlockStmt, *types.Info, *
 }
 
 // methodsOf flattens a branch list to a sorted, comma-joined method string for
-// order-independent comparison.
+// order-independent comparison. A verb-less arm renders as "-".
 func methodsOf(branches []MethodBranch) string {
 	var all []string
 	for _, b := range branches {
+		if len(b.Methods) == 0 {
+			all = append(all, "-")
+			continue
+		}
 		all = append(all, strings.Join(b.Methods, "+"))
 	}
 	sort.Strings(all)
@@ -81,7 +85,8 @@ func TestDetectMethodDispatch(t *testing.T) {
 			default:
 				_ = w
 			}`,
-			want: "GET,POST",
+			// The default arm is recorded, naming no verb.
+			want: "-,GET,POST",
 		},
 		{
 			name: "if/else-if chain GET and DELETE",
@@ -91,6 +96,26 @@ func TestDetectMethodDispatch(t *testing.T) {
 				_ = r
 			}`,
 			want: "DELETE,GET",
+		},
+		{
+			name: "if chain: a trailing else and a non-method arm are verb-less",
+			body: `if r.URL.Path == "/a" {
+				_ = w
+			} else if r.Method == http.MethodGet {
+				_ = r
+			} else {
+				_ = w
+			}`,
+			want: "-,-,GET",
+		},
+		{
+			name: "if chain naming no verb is no dispatch",
+			body: `if r.URL.Path == "/a" {
+				_ = w
+			} else {
+				_ = r
+			}`,
+			want: "",
 		},
 		{
 			name: "multi-method case GET,HEAD",
@@ -140,14 +165,14 @@ func TestDetectMethodDispatch(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "case string that is not a known verb is skipped",
+			name: "case string that is not a known verb is verb-less",
 			body: `switch r.Method {
 			case "BOGUS":
 				_ = w
 			case http.MethodGet:
 				_ = r
 			}`,
-			want: "GET",
+			want: "-,GET",
 		},
 		{
 			name: "non-constant case expression is skipped",

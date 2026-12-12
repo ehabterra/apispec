@@ -35,7 +35,7 @@ import (
 // the arm that says which verb reached it. A body with a site inside the handler
 // belongs to the arms containing such a site; one whose sites are all outside
 // the handler (a shared helper with no recoverable chain) is attached to every
-// method; one written inside the handler but in no arm (the `default:` case's
+// method; one written inside the handler but in no verb's arm (the `default:` case's
 // 405) is dropped. Two branches that return the *same* status with different
 // bodies are a known limitation — the earlier status-slot pairing keeps one, so
 // they don't split.
@@ -182,6 +182,10 @@ func splitRouteByMethodBranches(route *RouteInfo, branches []metadata.MethodBran
 	return result
 }
 
+// verblessArms is the dispatchRanges key of the arms that name no verb. No
+// HTTP method is spelled "", so it cannot collide with one.
+const verblessArms = ""
+
 // lineRange is one dispatch arm's source range, lines only (see Block: a case
 // clause is compared against, where the column distinction does not arise).
 type lineRange struct{ start, end int }
@@ -190,10 +194,18 @@ type lineRange struct{ start, end int }
 // methods in source order so a split is deterministic (golden rule #1). One
 // method may have several arms, and one arm several methods
 // (`case http.MethodGet, http.MethodHead:`).
+//
+// The verb-less arms (`default:`, a trailing `else`) are grouped under
+// verblessArms and never appear in order: no operation is split for them, but
+// a line inside one is still inside the dispatch.
 func dispatchRanges(branches []metadata.MethodBranch) (map[string][]lineRange, []string) {
 	ranges := map[string][]lineRange{}
 	var order []string
 	for _, b := range branches {
+		if len(b.Methods) == 0 {
+			ranges[verblessArms] = append(ranges[verblessArms], lineRange{b.StartLine, b.EndLine})
+			continue
+		}
 		for _, m := range b.Methods {
 			if _, seen := ranges[m]; !seen {
 				order = append(order, m)
@@ -217,8 +229,9 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[stri
 		return false
 	}
 	inArm := func(line int) bool { return in(ranges[method], line) }
-	// inAnyArm is asked of a line outside method's arms, so whichever verb's
-	// arm holds it, that arm is not this method's.
+	// inAnyArm is asked of a line outside method's arms, so whichever arm
+	// holds it, another verb's or a verb-less one, that arm is not this
+	// method's.
 	inAnyArm := func(line int) bool {
 		for _, rs := range ranges {
 			if in(rs, line) {
@@ -229,7 +242,7 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[stri
 	}
 	// belongsTo reports whether a body reached through these call sites belongs
 	// to method m. A site inside one of m's arms is decisive; a site inside the
-	// handler but in no arm (the `default:` case, or code before the switch)
+	// handler but in no verb's arm (the `default:` case, or code before the switch)
 	// belongs to no method; and a body with no site inside the handler at all —
 	// a shared helper whose chain was not recovered — is attached to every
 	// method rather than dropped, since it is genuinely part of this route.
@@ -260,9 +273,9 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[stri
 	// headerBelongs reports whether a response header is sent for method.
 	// Unlike a body, a header set ahead of the switch — inside the handler, in
 	// no arm — goes out with every method's response, so only a header whose
-	// every write is on other verbs' arms leaves this method's copy. One
-	// response slot holds what several arms send (see belongsTo), and its
-	// headers are each arm's own.
+	// every write is on other arms (other verbs', or the `default:` one)
+	// leaves this method's copy. One response slot holds what several arms
+	// send (see belongsTo), and its headers are each arm's own.
 	headerBelongs := func(tops []codePos) bool {
 		insideHandler := false
 		for _, s := range tops {

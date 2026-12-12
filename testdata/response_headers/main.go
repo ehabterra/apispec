@@ -27,6 +27,8 @@
 //	X-Maybe, set by a helper only on one of its paths
 //	X-Late on /two-writes, set after the first Write put the headers on the
 //	wire, though a second Write follows it
+//	X-Default on /dispatch, set only by the switch's default arm, which
+//	answers neither GET nor POST though it sends the same 200
 package main
 
 import (
@@ -178,7 +180,8 @@ func twoWrites(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("last"))
 }
 
-// dispatch sets X-Both ahead of the method switch and X-Get on the GET arm.
+// dispatch sets X-Both ahead of the method switch, X-Get on the GET arm and
+// X-Default on the arm that serves every other method.
 func dispatch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Both", "1")
 	switch r.Method {
@@ -186,6 +189,9 @@ func dispatch(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Get", "1")
 		_ = json.NewEncoder(w).Encode(Item{})
 	case http.MethodPost:
+		_ = json.NewEncoder(w).Encode(Item{})
+	default:
+		w.Header().Set("X-Default", "1")
 		_ = json.NewEncoder(w).Encode(Item{})
 	}
 }

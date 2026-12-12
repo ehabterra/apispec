@@ -1398,6 +1398,13 @@ const (
 // MethodBranch is one arm of an `r.Method` dispatch: the HTTP method(s) it
 // handles and the source line range of its body, used to attribute each
 // branch's request/response to the right operation.
+//
+// An arm with no Methods is part of the dispatch but answers no verb the type
+// checker can name: the `default:` case, a trailing `else`, or a case on a
+// non-constant or unknown method. It is recorded so a consumer can tell code
+// written in such an arm, which no named verb runs, from code written outside
+// the dispatch, which every verb runs. A dispatch is only recorded when at
+// least one arm names a verb.
 type MethodBranch struct {
 	Methods   []string `yaml:"methods,omitempty"`    // e.g. ["GET"] or ["GET","HEAD"]
 	StartLine int      `yaml:"start_line,omitempty"` // first line of the branch body (inclusive)

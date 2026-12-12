@@ -51,20 +51,30 @@ func detectMethodDispatch(body *ast.BlockStmt, info *types.Info, fset *token.Fil
 			if !isRequestMethodExpr(stmt.Tag, info) {
 				return true
 			}
+			var arms, verbless []MethodBranch
 			for _, clause := range stmt.Body.List {
 				cc, ok := clause.(*ast.CaseClause)
-				if !ok || len(cc.List) == 0 {
-					continue // the `default:` arm names no method
-				}
-				methods := caseMethodVerbs(cc.List, info)
-				if len(methods) == 0 {
+				if !ok {
 					continue
 				}
-				branches = append(branches, MethodBranch{
-					Methods:   methods,
+				arm := MethodBranch{
 					StartLine: fset.Position(cc.Pos()).Line,
 					EndLine:   fset.Position(cc.End()).Line,
-				})
+				}
+				// The `default:` arm, and a case naming no known verb, answer
+				// no method; they are still recorded (see MethodBranch).
+				if len(cc.List) > 0 {
+					arm.Methods = caseMethodVerbs(cc.List, info)
+				}
+				if len(arm.Methods) == 0 {
+					verbless = append(verbless, arm)
+					continue
+				}
+				arms = append(arms, arm)
+			}
+			if len(arms) > 0 {
+				branches = append(branches, arms...)
+				branches = append(branches, verbless...)
 			}
 			return false // switch handled; nested method-switches are not expected
 		case *ast.IfStmt:
@@ -192,23 +202,40 @@ func constMethodVerb(e ast.Expr, info *types.Info) string {
 // methodIfBranches walks an `if r.Method == X { … } else if r.Method == Y { … }`
 // chain, returning one MethodBranch per matching arm. ok is false when the head
 // `if` does not compare the request method (so the caller keeps descending).
+//
+// An arm whose condition names no verb, and a trailing `else`, are returned as
+// verb-less arms (see MethodBranch) once the chain is known to dispatch.
 func methodIfBranches(ifStmt *ast.IfStmt, info *types.Info, fset *token.FileSet) (arms []MethodBranch, ok bool) {
-	for cur := ifStmt; cur != nil; {
-		if verb := ifMethodEqVerb(cur.Cond, info); verb != "" && cur.Body != nil {
-			ok = true
-			arms = append(arms, MethodBranch{
-				Methods:   []string{verb},
-				StartLine: fset.Position(cur.Body.Pos()).Line,
-				EndLine:   fset.Position(cur.Body.End()).Line,
-			})
+	armOf := func(body ast.Stmt, methods []string) MethodBranch {
+		return MethodBranch{
+			Methods:   methods,
+			StartLine: fset.Position(body.Pos()).Line,
+			EndLine:   fset.Position(body.End()).Line,
 		}
-		if elseIf, isIf := cur.Else.(*ast.IfStmt); isIf {
-			cur = elseIf
-		} else {
+	}
+	for cur := ifStmt; cur != nil; {
+		if cur.Body != nil {
+			if verb := ifMethodEqVerb(cur.Cond, info); verb != "" {
+				ok = true
+				arms = append(arms, armOf(cur.Body, []string{verb}))
+			} else {
+				arms = append(arms, armOf(cur.Body, nil))
+			}
+		}
+		switch els := cur.Else.(type) {
+		case *ast.IfStmt:
+			cur = els
+		case *ast.BlockStmt:
+			arms = append(arms, armOf(els, nil))
+			cur = nil
+		default:
 			cur = nil
 		}
 	}
-	return arms, ok
+	if !ok {
+		return nil, false
+	}
+	return arms, true
 }
 
 // ifMethodEqVerb returns the verb when cond is `r.Method == <method>` (in either

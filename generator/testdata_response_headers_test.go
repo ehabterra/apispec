@@ -76,7 +76,8 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// header set between them.
 			"GET /two-writes": {"200": nil},
 			// The header on the GET arm is GET's; the one ahead of the switch
-			// is both methods'.
+			// is both methods'; the default arm's is neither's, though it
+			// sends the same 200.
 			"GET /dispatch":  {"200": {"X-Both", "X-Get"}},
 			"POST /dispatch": {"200": {"X-Both"}},
 		}},
