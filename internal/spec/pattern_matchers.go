@@ -2233,7 +2233,7 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 
 		// Check if this is a literal value - if so, determine appropriate type
 		if arg.GetKind() == metadata.KindLiteral {
-			bodyType = determineLiteralType(bodyType)
+			bodyType = literalArgType(arg)
 		} else {
 			// Call-expression body args (e.g. helper(r) decoded into a
 			// schema, or err.Error() rendered as a response) carry their

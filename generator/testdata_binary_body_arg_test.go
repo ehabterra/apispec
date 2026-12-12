@@ -80,7 +80,12 @@ func TestTestdata_BinaryBodyArg(t *testing.T) {
 
 	// A comparison is a bool and int arithmetic an int: the result's own type,
 	// never the operands' string, and never an empty object.
-	for path, want := range map[string]string{"/compared": "boolean", "/wrapped-compared": "boolean", "/summed": "integer"} {
+	// A quoted literal is a string whatever it spells; only an unquoted one is
+	// a number.
+	for path, want := range map[string]string{
+		"/compared": "boolean", "/wrapped-compared": "boolean", "/summed": "integer",
+		"/quoted-number": "string", "/wrapped-quoted-number": "string", "/bare-number": "integer",
+	} {
 		got := bodyTypes(path, "200")
 		if got["application/json"] != want {
 			t.Errorf("%s 200 = %v, want application/json %s", path, got, want)
@@ -96,7 +101,10 @@ func TestTestdata_BinaryBodyArg(t *testing.T) {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	want := []string{"/api/x", "/api/y", "/built", "/compared", "/formatted", "/nested", "/plain", "/summed", "/wrapped", "/wrapped-compared"}
+	want := []string{
+		"/api/x", "/api/y", "/bare-number", "/built", "/compared", "/formatted", "/nested", "/plain",
+		"/quoted-number", "/summed", "/wrapped", "/wrapped-compared", "/wrapped-quoted-number",
+	}
 	if len(paths) != len(want) {
 		t.Fatalf("paths = %v, want %v", paths, want)
 	}

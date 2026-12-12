@@ -766,6 +766,20 @@ func TestSweepSmallHelpers(t *testing.T) {
 		}
 	})
 
+	// A literal body is typed by its token, not its rendering: rendering drops
+	// a string's quotes, and `"123"` is a JSON string, never an integer.
+	t.Run("literalArgType reads the token", func(t *testing.T) {
+		meta := exSweepMeta()
+		for tok, want := range map[string]string{
+			`"123"`: "string", "`1.5`": "string", `"true"`: "string", `"hi"`: "string",
+			"'a'": "int32", "123": "int", "1.5": "float64", "18446744073709551615": "uint",
+		} {
+			if got := literalArgType(sweepLit(meta, tok)); got != want {
+				t.Errorf("literalArgType(%s) = %q, want %q", tok, got, want)
+			}
+		}
+	})
+
 	t.Run("preprocessingBodyType", func(t *testing.T) {
 		for in, want := range map[string]string{"*User": "User", "&User": "User", "[]User": "User", "*": "*"} {
 			if got := preprocessingBodyType(in); got != want {

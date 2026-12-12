@@ -61,6 +61,22 @@ func summed(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(n * 2)
 }
 
+// quotedNumber encodes a string that happens to spell a number: JSON writes
+// "123", a string, whatever its contents.
+func quotedNumber(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode("123")
+}
+
+// wrappedQuotedNumber parenthesises the same string: still a string.
+func wrappedQuotedNumber(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(("123"))
+}
+
+// bareNumber encodes an untyped integer constant: the number itself.
+func bareNumber(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode((123))
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /plain", plain)
@@ -71,6 +87,9 @@ func main() {
 	mux.HandleFunc("GET /compared", compared)
 	mux.HandleFunc("GET /wrapped-compared", wrappedCompared)
 	mux.HandleFunc("GET /summed", summed)
+	mux.HandleFunc("GET /quoted-number", quotedNumber)
+	mux.HandleFunc("GET /wrapped-quoted-number", wrappedQuotedNumber)
+	mux.HandleFunc("GET /bare-number", bareNumber)
 	// Registration paths composed with +: the path must not change now that the
 	// sum carries a type.
 	mux.HandleFunc("GET "+prefix+"/x", plain)

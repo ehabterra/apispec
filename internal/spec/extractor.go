@@ -4226,8 +4226,7 @@ func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, 
 
 	// Check if this is a literal value - if so, determine appropriate type
 	if arg.GetKind() == metadata.KindLiteral {
-		// For literal values, determine the appropriate type based on the value
-		bodyType = determineLiteralType(bodyType)
+		bodyType = literalArgType(arg)
 	} else {
 		// For ident arguments referring to a `const` declaration, the
 		// context-provider rendering above returns the constant's
@@ -4303,6 +4302,22 @@ func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, 
 	// (pkg.Envelope[pkg.Product]); fold them into the internal form so they
 	// key to the same clean component as a written Envelope[Product].
 	return normalizeGenericInstanceName(bodyType), oneOfTypes
+}
+
+// literalArgType is the Go type of a literal response body, read from its
+// source token. The token has to be read before any rendering: rendering strips
+// a string's quotes, after which `"123"` is indistinguishable from `123` and a
+// JSON string would be documented as an integer. A rune literal is an int32,
+// which JSON writes as a number.
+func literalArgType(arg *metadata.CallArgument) string {
+	raw := arg.GetValue()
+	switch {
+	case strings.HasPrefix(raw, "\""), strings.HasPrefix(raw, "`"):
+		return "string"
+	case strings.HasPrefix(raw, "'"):
+		return "int32"
+	}
+	return determineLiteralType(raw)
 }
 
 // determineLiteralType determines the appropriate Go type for a literal value
