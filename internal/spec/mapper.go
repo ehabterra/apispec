@@ -681,9 +681,13 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		// #168) when not already set by a more specific source.
 		// Each field falls back independently: a comment carrying only a
 		// @Description (no @Summary) must still contribute its description.
+		//
+		// Deprecation is read from the same comment regardless (issue #358): it
+		// is a fact about the handler, not prose a more specific source replaces.
+		doc := handlerComments(route, handlerMethods...)
 		summary, description := route.Summary, route.Description
 		if summary == "" || description == "" {
-			s, d := handlerDoc(route, handlerMethods...)
+			s, d := docSummary(doc)
 			if summary == "" {
 				summary = s
 			}
@@ -696,6 +700,7 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 			Summary:     summary,
 			Description: description,
 			Tags:        route.Tags,
+			Deprecated:  handlerDeprecated(doc),
 		}
 
 		// Add request body if present. A detected request body means the handler
@@ -2036,6 +2041,7 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 	// Before markUsedType, so the schema registered as the component is the one
 	// carrying the description.
 	schema = withDescription(schema, docComment(cfg, meta, typ.Comments))
+	schema = withDeprecated(schema, deprecatedDoc(meta, typ.Comments))
 
 	markUsedType(usedTypes, key, schema)
 
@@ -2384,6 +2390,7 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 		if doc := docComment(cfg, meta, field.Comments); doc != "" {
 			prop = withDescription(prop, doc)
 		}
+		prop = withDeprecated(prop, deprecatedDoc(meta, field.Comments))
 		if !selfMarshaling {
 			prop = nullableWhenNil(cfg, prop, getStringFromPool(meta, field.Type),
 				getStringFromPool(meta, field.Tag))
@@ -2407,6 +2414,17 @@ func docComment(cfg *APISpecConfig, meta *metadata.Metadata, idx int) string {
 		return ""
 	}
 	return strings.TrimSpace(getStringFromPool(meta, idx))
+}
+
+// deprecatedDoc reports whether a pooled type or field doc comment marks the
+// declaration deprecated (issue #358).
+//
+// Deliberately NOT gated by ExcludeTypeComments, unlike docComment: that switch
+// keeps internal prose out of a published spec, and `deprecated: true` is not
+// prose but a fact about the API's contract, which a client generator needs
+// whether or not the project publishes its comments.
+func deprecatedDoc(meta *metadata.Metadata, idx int) bool {
+	return isDeprecatedDoc(strings.TrimSpace(getStringFromPool(meta, idx)))
 }
 
 // withDescription returns a schema carrying desc, copying rather than mutating.
@@ -2948,10 +2966,12 @@ func isSpaceByte(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b =
 // anonymous or undocumented — callers keep whatever summary/description they
 // already had.
 func handlerDoc(route *RouteInfo, handlerMethods ...string) (summary, description string) {
-	if route == nil || route.Metadata == nil || route.Function == "" {
-		return "", ""
-	}
-	doc := handlerComments(route, handlerMethods...)
+	return docSummary(handlerComments(route, handlerMethods...))
+}
+
+// docSummary splits a resolved handler doc comment into summary and
+// description, as handlerDoc documents.
+func docSummary(doc string) (summary, description string) {
 	if doc == "" {
 		return "", ""
 	}
@@ -4585,12 +4605,13 @@ func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag string) *S
 		}
 	}
 	inner := *prop
-	// The description belongs to the FIELD, not to the non-null branch, or it
-	// disappears from where a reader looks for it.
-	desc := inner.Description
-	inner.Description = ""
+	// The description and the deprecation belong to the FIELD, not to the
+	// non-null branch, or they disappear from where a reader looks for them.
+	desc, deprecated := inner.Description, inner.Deprecated
+	inner.Description, inner.Deprecated = "", false
 	return &Schema{
 		Description: desc,
+		Deprecated:  deprecated,
 		AnyOf:       []*Schema{&inner, {Type: "null"}},
 	}
 }
