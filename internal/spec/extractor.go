@@ -4211,6 +4211,13 @@ func joinPaths(a, b string) string {
 func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, typeNode TrackerNodeInterface) (string, []string) {
 	var bodyType string
 	var oneOfTypes []string
+	// A parenthesised value is the value: `("bad path "+r.URL.Path)` carries
+	// no type or rendering of its own, so every step below would see an empty
+	// argument and document the status with no content (issue #661). Only the
+	// argument's own parentheses go; a conversion keeps its shape.
+	for arg.GetKind() == metadata.KindParen && arg.X != nil {
+		arg = arg.X
+	}
 	if arg.GetKind() == metadata.KindTypeConversion && arg.Fun != nil {
 		bodyType = r.contextProvider.GetArgumentInfo(arg.Fun)
 	} else {

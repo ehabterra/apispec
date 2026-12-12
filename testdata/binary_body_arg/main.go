@@ -32,6 +32,12 @@ func nested(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "a: "+(x+"b"), http.StatusConflict)
 }
 
+// wrapped parenthesises the whole sum: the argument is the parenthesis, and
+// its type is the sum's.
+func wrapped(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, ("bad path " + r.URL.Path), http.StatusGone)
+}
+
 // formatted is the Sprintf body beside them, already a string through the
 // call's return type.
 func formatted(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +48,11 @@ func formatted(w http.ResponseWriter, r *http.Request) {
 // it compares.
 func compared(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(r.URL.Path == "/x")
+}
+
+// wrappedCompared parenthesises a comparison: still a bool, not a string.
+func wrappedCompared(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode((r.URL.Path == "/x"))
 }
 
 // summed encodes integer arithmetic: the body is an int.
@@ -55,8 +66,10 @@ func main() {
 	mux.HandleFunc("GET /plain", plain)
 	mux.HandleFunc("GET /built", built)
 	mux.HandleFunc("GET /nested", nested)
+	mux.HandleFunc("GET /wrapped", wrapped)
 	mux.HandleFunc("GET /formatted", formatted)
 	mux.HandleFunc("GET /compared", compared)
+	mux.HandleFunc("GET /wrapped-compared", wrappedCompared)
 	mux.HandleFunc("GET /summed", summed)
 	// Registration paths composed with +: the path must not change now that the
 	// sum carries a type.

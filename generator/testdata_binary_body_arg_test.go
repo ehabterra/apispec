@@ -75,11 +75,12 @@ func TestTestdata_BinaryBodyArg(t *testing.T) {
 	wantText("/plain", "404")
 	wantText("/built", "400")     // the issue's shape
 	wantText("/nested", "409")    // a parenthesised sum inside a sum
+	wantText("/wrapped", "410")   // the whole sum parenthesised
 	wantText("/formatted", "422") // regression guard: a call's return type
 
 	// A comparison is a bool and int arithmetic an int: the result's own type,
 	// never the operands' string, and never an empty object.
-	for path, want := range map[string]string{"/compared": "boolean", "/summed": "integer"} {
+	for path, want := range map[string]string{"/compared": "boolean", "/wrapped-compared": "boolean", "/summed": "integer"} {
 		got := bodyTypes(path, "200")
 		if got["application/json"] != want {
 			t.Errorf("%s 200 = %v, want application/json %s", path, got, want)
@@ -95,7 +96,7 @@ func TestTestdata_BinaryBodyArg(t *testing.T) {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	want := []string{"/api/x", "/api/y", "/built", "/compared", "/formatted", "/nested", "/plain", "/summed"}
+	want := []string{"/api/x", "/api/y", "/built", "/compared", "/formatted", "/nested", "/plain", "/summed", "/wrapped", "/wrapped-compared"}
 	if len(paths) != len(want) {
 		t.Fatalf("paths = %v, want %v", paths, want)
 	}
