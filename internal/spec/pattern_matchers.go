@@ -17,6 +17,7 @@ package spec
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -2674,7 +2675,30 @@ func (r *RoutePatternMatcherImpl) verbArgAt(edge *metadata.CallGraphEdge, node T
 		return arg
 	}
 	resolved, _ := resolveArgThroughParams(arg, node)
-	return resolved
+	return r.listBehindVariable(resolved, edge)
+}
+
+// isSliceArg reports whether the argument's type is a slice, read from the
+// structured type rather than the rendered string.
+func isSliceArg(a *metadata.CallArgument) bool {
+	t := a.TypeRef()
+	return t != nil && t.Kind == typemodel.KindSlice
+}
+
+// listBehindVariable follows a variable naming a verb list to the composite
+// literal it was assigned (`methods := []string{...}; e.Match(methods, …)`),
+// when the variable has one assignment in scope. Anything else is returned as
+// it was; with several assignments the value in effect is not knowable here.
+func (r *RoutePatternMatcherImpl) listBehindVariable(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) *metadata.CallArgument {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || !isSliceArg(arg) {
+		return arg
+	}
+	assigns := assignmentsAt(r.contextProvider, edge, arg.GetName())
+	if len(assigns) != 1 || assigns[0].Value.GetKind() != metadata.KindCompositeLit {
+		return arg
+	}
+	rhs := assigns[0].Value
+	return &rhs
 }
 
 // singleVerbFromArg reads the one HTTP verb an argument names, or "". It is
@@ -2731,7 +2755,23 @@ func (r *RoutePatternMatcherImpl) namesOnlyUnservableVerbs(edge *metadata.CallGr
 		p.MethodArgIndex == p.PathArgIndex || p.MethodArgIndex == p.HandlerArgIndex {
 		return false
 	}
-	raw, ok := r.contextProvider.ConstantValue(r.verbArgAt(edge, node))
+	verbArg := r.verbArgAt(edge, node)
+	if verbArg != nil && verbArg.GetKind() == metadata.KindCompositeLit {
+		verbs, known := r.verbsFromList(verbArg)
+		if !known {
+			// A list with an element nobody can read: the route is served,
+			// for verbs unknown here. POST would be a guess presented as an
+			// explicit verb (golden rule #7), so no operation is documented.
+			return true
+		}
+		// An empty list serves no verb at all, so it is withdrawn too.
+		return len(verbs) == 0
+	}
+	if verbArg != nil && isSliceArg(verbArg) {
+		// A list held in a variable or returned by a call, unresolved: same.
+		return true
+	}
+	raw, ok := r.contextProvider.ConstantValue(verbArg)
 	if !ok {
 		return false
 	}
@@ -2764,6 +2804,10 @@ func (r *RoutePatternMatcherImpl) verbsFromArg(arg *metadata.CallArgument) []str
 	if arg == nil {
 		return nil
 	}
+	if arg.GetKind() == metadata.KindCompositeLit {
+		verbs, _ := r.verbsFromList(arg)
+		return verbs
+	}
 	raw, ok := r.contextProvider.ConstantValue(arg)
 	if !ok || raw == "" {
 		return nil
@@ -2783,6 +2827,35 @@ func (r *RoutePatternMatcherImpl) verbsFromArg(arg *metadata.CallArgument) []str
 		}
 	}
 	return methods
+}
+
+// verbsFromList reads the verbs of a `[]string{...}` literal, in order and
+// deduplicated (echo's `Match([]string{http.MethodGet, "POST"}, path, h)`,
+// issue #772). Each element is read like a single verb argument: a literal, a
+// carried stdlib constant value or a project constant. An element whose value
+// is known but names no verb an OpenAPI path item can hold ("PROPFIND") is
+// skipped, so a mixed list documents the servable verbs only. An element that
+// is not statically known (`os.Getenv("M")`, a parameter) makes the whole list
+// unknown: known is false and no verbs are returned, since a partial list
+// would pass a guess off as explicit (golden rule #7). known with no verbs
+// means the list named only unservable verbs.
+func (r *RoutePatternMatcherImpl) verbsFromList(arg *metadata.CallArgument) (verbs []string, known bool) {
+	if arg == nil || arg.GetKind() != metadata.KindCompositeLit {
+		return nil, false
+	}
+	for _, el := range arg.Args {
+		if v := r.singleVerbFromArg(el); v != "" {
+			if !slices.Contains(verbs, v) {
+				verbs = append(verbs, v)
+			}
+			continue
+		}
+		if v, ok := r.contextProvider.ConstantValue(el); ok && strings.Trim(v, "\"'") != "" {
+			continue
+		}
+		return nil, false
+	}
+	return verbs, true
 }
 
 // handlerArgValue returns the value a handler argument really names, looking

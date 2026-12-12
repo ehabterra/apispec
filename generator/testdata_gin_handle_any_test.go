@@ -66,6 +66,12 @@ func TestTestdata_GinHandleAny(t *testing.T) {
 		// Per-route auth on Handle and Any.
 		"/vault":   {"POST"},
 		"/private": {"GET"},
+		// Match reads its verbs from the slice literal (issue #772).
+		"/both":    {"GET", "POST"},
+		"/mixed":   {"GET"},
+		"/dupes":   {"GET"},
+		"/held":    {"POST", "PUT"},
+		"/guarded": {"GET", "PUT"},
 		// The verb helper is unchanged.
 		"/health": {"GET"},
 	})
@@ -74,7 +80,7 @@ func TestTestdata_GinHandleAny(t *testing.T) {
 	// the verb on Handle, from argument 1 on Any. authMW on DELETE /dav is not
 	// an auth library, so it adds no requirement.
 	assertRouteAuth(t, out,
-		[][2]string{{"POST", "/vault"}, {"GET", "/private"}},
+		[][2]string{{"POST", "/vault"}, {"GET", "/private"}, {"GET", "/guarded"}, {"PUT", "/guarded"}},
 		[][2]string{{"GET", "/ping"}, {"DELETE", "/dav/{path}"}, {"GET", "/health"}})
 
 	// The split attributes each arm's body to its own verb.

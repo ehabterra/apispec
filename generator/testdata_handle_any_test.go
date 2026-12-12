@@ -58,15 +58,34 @@ func TestTestdata_EchoHandleAny(t *testing.T) {
 		"/vault":          {"POST"},
 		"/private":        {"GET"},
 		"/health":         {"GET"},
-		// Change-detector: Match([]string{...}, "/both", h) names its verbs in a
-		// slice literal, which the verb read does not resolve, so /both is not
-		// documented yet. When it is, add "/both": {"GET", "POST"} here.
+		// Match reads its verbs from the slice literal, in list order.
+		"/both":   {"GET", "POST"},
+		"/mixed":  {"GET"},
+		"/dupes":  {"GET"},
+		"/consts": {"PUT", "DELETE"},
+		// Only PROPFIND: no /dav-only operation (asserted absent by the exact map).
+		// Verbs not statically known document nothing, never a guessed POST;
+		// a variable with one literal assignment is read.
+		"/held":    {"POST", "PUT"},
+		"/guarded": {"GET", "PUT"},
 	})
 
 	// echo route middleware follows the handler: argument 3 on Add, 2 on Any.
 	assertRouteAuth(t, out,
-		[][2]string{{"POST", "/vault"}, {"GET", "/private"}},
-		[][2]string{{"GET", "/ping"}, {"GET", "/dav/{wildcard}"}, {"GET", "/health"}})
+		[][2]string{{"POST", "/vault"}, {"GET", "/private"}, {"GET", "/guarded"}, {"PUT", "/guarded"}},
+		[][2]string{{"GET", "/ping"}, {"GET", "/dav/{wildcard}"}, {"GET", "/health"}, {"GET", "/both"}})
+
+	// Every verb of a Match shares the one handler's response.
+	for _, m := range []string{"GET", "POST"} {
+		op := opFor(out.Paths["/both"], m)
+		if op == nil {
+			t.Errorf("%s /both: missing", m)
+			continue
+		}
+		if _, ok := op.Responses["200"]; !ok {
+			t.Errorf("%s /both: want the handler's 200, got %v", m, keysOf(op.Responses))
+		}
+	}
 }
 
 // TestTestdata_FiberHandleAny is gin's #766 shape on fiber: Add(method, path,

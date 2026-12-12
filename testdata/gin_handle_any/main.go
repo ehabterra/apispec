@@ -10,12 +10,16 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/gin-gonic/gin"
 )
 
 // MethodPropfind is a WebDAV verb: no OpenAPI path item can hold it.
 const MethodPropfind = "PROPFIND"
+
+// pkgMethods is a package-level verb list, which is not read statically.
+var pkgMethods = []string{"PUT", "POST"}
 
 // MethodRemove is a project constant naming a standard verb.
 const MethodRemove = "DELETE"
@@ -101,6 +105,19 @@ func main() {
 	// final handler.
 	r.Handle(http.MethodPost, "/vault", gin.BasicAuth(accounts), secret)
 	r.Any("/private", gin.BasicAuth(accounts), secret)
+
+	// Match: one handler for a list of verbs. PROPFIND is dropped from a mixed
+	// list; a list of only PROPFIND documents nothing; an unknown list
+	// documents nothing.
+	r.Match([]string{http.MethodGet, http.MethodPost}, "/both", status)
+	r.Match([]string{http.MethodGet, MethodPropfind}, "/mixed", status)
+	r.Match([]string{"GET", "GET"}, "/dupes", status)
+	r.Match([]string{MethodPropfind}, "/dav-only", props)
+	r.Match([]string{os.Getenv("M")}, "/dynamic", status)
+	methods := []string{http.MethodPut, http.MethodPost}
+	r.Match(methods, "/held", status)
+	r.Match(pkgMethods, "/pkgheld", status)
+	r.Match([]string{http.MethodGet, http.MethodPut}, "/guarded", gin.BasicAuth(accounts), secret)
 
 	r.GET("/health", ping)
 

@@ -140,6 +140,22 @@ func DefaultGinConfig() *APISpecConfig {
 					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
 				},
 				{
+					// gin: Match(methods []string, relativePath string,
+					// handlers ...HandlerFunc) registers one handler for a
+					// list of verbs, read from the slice literal (issue
+					// #772). A list that is not statically known keeps the
+					// default.
+					CallRegex:         `^Match$`,
+					MethodFromArg:     true,
+					PathFromArg:       true,
+					HandlerFromArg:    true,
+					MethodArgIndex:    0,
+					PathArgIndex:      1,
+					HandlerArgIndex:   2,
+					HandlerArgFromEnd: true,
+					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+				},
+				{
 					// gin: Any(relativePath string, handlers ...HandlerFunc)
 					// serves every verb. Like chi's and net/http's verb-less
 					// Handle, it documents the handler-name verb or the

@@ -8,6 +8,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
@@ -15,6 +16,9 @@ import (
 
 // MethodPropfind is a WebDAV verb: no OpenAPI path item can hold it.
 const MethodPropfind = "PROPFIND"
+
+// pkgMethods is a package-level verb list, which is not read statically.
+var pkgMethods = []string{"PUT", "POST"}
 
 // MethodRemove is a project constant naming a standard verb.
 const MethodRemove = "DELETE"
@@ -53,6 +57,8 @@ func items(c echo.Context) error {
 	}
 }
 
+func loadVerbs() []string { return []string{os.Getenv("VERBS")} }
+
 func main() {
 	e := echo.New()
 
@@ -66,6 +72,25 @@ func main() {
 	api.Any("/items", items)
 
 	e.Match([]string{http.MethodGet, http.MethodPost}, "/both", both)
+	// Mixed servable and unservable: GET only. Duplicates: one operation.
+	e.Match([]string{http.MethodGet, MethodPropfind}, "/mixed", both)
+	e.Match([]string{"GET", "GET"}, "/dupes", both)
+	e.Match([]string{MethodRemove, "PUT"}, "/consts", both)
+	// Only unservable verbs: no operation.
+	e.Match([]string{MethodPropfind}, "/dav-only", props)
+	// Not statically known: no operation, never a guessed verb.
+	e.Match([]string{os.Getenv("M")}, "/dynamic", both)
+	e.Match(loadVerbs(), "/loaded", both)
+	// A list held in a variable resolves through its one assignment; a package
+	// variable and a reassigned one are not read, so they document nothing.
+	methods := []string{http.MethodPut, http.MethodPost}
+	e.Match(methods, "/held", both)
+	e.Match(pkgMethods, "/pkgheld", both)
+	moving := []string{http.MethodGet}
+	moving = loadVerbs()
+	e.Match(moving, "/moving", both)
+	// Route middleware follows the handler.
+	e.Match([]string{http.MethodGet, http.MethodPut}, "/guarded", secret, middleware.BasicAuth(check))
 
 	// Per-route auth: echo takes route middleware after the handler — from
 	// argument 3 on Add (verb, path, handler) and argument 2 on Any.
