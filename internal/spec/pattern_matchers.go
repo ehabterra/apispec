@@ -2691,10 +2691,26 @@ func (r *RoutePatternMatcherImpl) verbArgAt(edge *metadata.CallGraphEdge, node T
 }
 
 // isSliceArg reports whether the argument's type is a slice, read from the
-// structured type rather than the rendered string.
+// structured type rather than the rendered string. A named slice type
+// (`type Methods []string`) is a slice by its declaration: the declaring type's
+// Target is the underlying type, which metadata records as a fact.
 func isSliceArg(a *metadata.CallArgument) bool {
 	t := a.TypeRef()
-	return t != nil && t.Kind == typemodel.KindSlice
+	if t == nil {
+		return false
+	}
+	if t.Kind == typemodel.KindSlice {
+		return true
+	}
+	if t.Kind != typemodel.KindNamed || a.Meta == nil {
+		return false
+	}
+	decl := findType(a.Meta, t.Pkg, t.Name)
+	if decl == nil {
+		return false
+	}
+	under := a.Meta.TypeRefOf(decl.Target)
+	return under != nil && under.Kind == typemodel.KindSlice
 }
 
 // listBehindVariable follows a variable naming a verb list to the composite
@@ -2719,13 +2735,17 @@ func (r *RoutePatternMatcherImpl) listBehindVariable(arg *metadata.CallArgument,
 }
 
 // elementWritten reports whether the variable has an indexed write
-// (`name[i] = …`) in scope, recorded under its own assignment key.
+// (`name[i] = …`) in scope. The write is recorded under a key rendered from the
+// slice's type (`[]string[0]`), not its name, so the variable is read from the
+// assignment's left-hand side.
 func (r *RoutePatternMatcherImpl) elementWritten(edge *metadata.CallGraphEdge, name string) bool {
-	prefix := name + "["
-	hasPrefix := func(m map[string][]metadata.Assignment) bool {
-		for k := range m {
-			if strings.HasPrefix(k, prefix) {
-				return true
+	writes := func(m map[string][]metadata.Assignment) bool {
+		for _, as := range m {
+			for i := range as {
+				lhs := as[i].Lhs
+				if lhs.GetKind() == metadata.KindIndex && lhs.X != nil && lhs.X.GetName() == name {
+					return true
+				}
 			}
 		}
 		return false
@@ -2733,11 +2753,11 @@ func (r *RoutePatternMatcherImpl) elementWritten(edge *metadata.CallGraphEdge, n
 	if edge == nil {
 		return false
 	}
-	if hasPrefix(edge.AssignmentMap) {
+	if writes(edge.AssignmentMap) {
 		return true
 	}
 	if impl, ok := r.contextProvider.(*ContextProviderImpl); ok {
-		return hasPrefix(callerAssignmentMap(impl, edge, name))
+		return writes(callerAssignmentMap(impl, edge, name))
 	}
 	return false
 }

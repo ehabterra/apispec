@@ -59,6 +59,19 @@ func items(c echo.Context) error {
 
 func loadVerbs() []string { return []string{os.Getenv("VERBS")} }
 
+// Methods is a named slice type: a slice by declaration, not by spelling.
+type Methods []string
+
+func loadNamed() Methods { return Methods{os.Getenv("VERBS")} }
+
+// register receives its verb list from the caller, so the list is the
+// caller's variable and not anything this function holds under that name.
+func register(e *echo.Echo, verbs []string) {
+	e.Match(verbs, "/helped", both)
+}
+
+const idxZero = 0
+
 func main() {
 	e := echo.New()
 
@@ -89,6 +102,24 @@ func main() {
 	moving := []string{http.MethodGet}
 	moving = loadVerbs()
 	e.Match(moving, "/moving", both)
+	// Parenthesised, keyed (index order, not source order) and mixed lists.
+	e.Match(([]string{http.MethodGet}), "/paren", both)
+	e.Match([]string{1: "PUT", 0: "GET"}, "/keyed", both)
+	e.Match([]string{"POST", 2: "PUT"}, "/mixedkeys", both)
+	// A key that is not an integer literal leaves the order unknown.
+	e.Match([]string{idxZero: "GET"}, "/constkey", both)
+	// An element written after the initializer is not the initializer.
+	written := []string{http.MethodGet}
+	written[0] = http.MethodPut
+	e.Match(written, "/written", both)
+	// A list passed through a helper is the caller's literal.
+	helped := []string{http.MethodPatch, http.MethodDelete}
+	register(e, helped)
+	// A named slice type resolves like a slice; an unreadable one documents
+	// nothing rather than the default verb.
+	named := Methods{http.MethodPut}
+	e.Match(named, "/named", both)
+	e.Match(loadNamed(), "/namedloaded", both)
 	// Route middleware follows the handler.
 	e.Match([]string{http.MethodGet, http.MethodPut}, "/guarded", secret, middleware.BasicAuth(check))
 

@@ -107,3 +107,97 @@ func TestVerbsFromListLiteral(t *testing.T) {
 		t.Error("an empty list serves no verb")
 	}
 }
+
+// TestVerbListShapes pins the spellings of a verb list that must read the same
+// as the plain literal, and the ones that must not be read at all: a list that
+// is parenthesised, keyed or of a named slice type, and a variable whose
+// elements are written after its initializer. A shape that cannot be read
+// withdraws the route; it never falls to the POST default.
+func TestVerbListShapes(t *testing.T) {
+	m := wireNameMeta()
+	m.Packages["example.com/pkg/verbs"] = &metadata.Package{
+		Types: map[string]*metadata.Type{"Methods": {Target: m.StringPool.Get("[]string")}},
+	}
+	matcher := NewRoutePatternMatcher(
+		RoutePattern{CallRegex: "^Match$", MethodFromArg: true, PathFromArg: true, HandlerFromArg: true, PathArgIndex: 1, HandlerArgIndex: 2},
+		&APISpecConfig{}, NewContextProvider(m),
+	)
+
+	list := func(elts ...*metadata.CallArgument) *metadata.CallArgument {
+		l := metadata.NewCallArgument(m)
+		l.SetKind(metadata.KindCompositeLit)
+		l.Args = elts
+		return l
+	}
+	keyed := func(key string, val *metadata.CallArgument) *metadata.CallArgument {
+		k := metadata.NewCallArgument(m)
+		k.SetKind(metadata.KindKeyValue)
+		k.X = metadata.NewCallArgument(m)
+		k.X.SetKind(metadata.KindLiteral)
+		k.X.SetValue(key)
+		k.Fun = val
+		return k
+	}
+	paren := func(x *metadata.CallArgument) *metadata.CallArgument {
+		p := metadata.NewCallArgument(m)
+		p.SetKind(metadata.KindParen)
+		p.X = x
+		return p
+	}
+	ident := func(name, typ string) *metadata.CallArgument {
+		v := metadata.NewCallArgument(m)
+		v.SetKind(metadata.KindIdent)
+		v.SetName(name)
+		v.SetType(typ)
+		return v
+	}
+	assign := func(v *metadata.CallArgument) []metadata.Assignment {
+		return []metadata.Assignment{{Value: *v}}
+	}
+	indexWrite := metadata.Assignment{Lhs: *func() *metadata.CallArgument {
+		ix := metadata.NewCallArgument(m)
+		ix.SetKind(metadata.KindIndex)
+		ix.X = ident("methods", "[]string")
+		return ix
+	}()}
+
+	tests := []struct {
+		name      string
+		arg       *metadata.CallArgument
+		assigns   map[string][]metadata.Assignment
+		want      []string
+		withdrawn bool
+	}{
+		{"parenthesised literal", paren(list(verbArg(m, "PUT"))), nil, []string{"PUT"}, false},
+		{"parenthesised ident", paren(ident("methods", "[]string")),
+			map[string][]metadata.Assignment{"methods": assign(list(verbArg(m, "GET")))}, []string{"GET"}, false},
+		{"keyed list reads in index order", list(keyed("1", verbArg(m, "PUT")), keyed("0", verbArg(m, "GET"))), nil, []string{"GET", "PUT"}, false},
+		{"mixed keyed and unkeyed", list(verbArg(m, "POST"), keyed("2", verbArg(m, "PUT"))), nil, []string{"POST", "PUT"}, false},
+		{"key that is not a literal int", list(keyed("idx", verbArg(m, "GET"))), nil, nil, true},
+		{"negative key", list(keyed("-1", verbArg(m, "GET"))), nil, nil, true},
+		{"element written after the initializer", ident("methods", "[]string"),
+			map[string][]metadata.Assignment{"methods": assign(list(verbArg(m, "GET"))), "[]string[0]": {indexWrite}}, nil, true},
+		{"named slice with one initializer", ident("methods", "example.com/pkg/verbs-->Methods"),
+			map[string][]metadata.Assignment{"methods": assign(list(verbArg(m, "PUT")))}, []string{"PUT"}, false},
+		{"named slice that cannot be read", ident("methods", "example.com/pkg/verbs-->Methods"), nil, nil, true},
+		{"named non-slice keeps the default", ident("methods", "example.com/pkg/verbs-->Missing"), nil, nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			edge := &metadata.CallGraphEdge{
+				Args:          []*metadata.CallArgument{tc.arg, verbArg(m, "/x"), verbArg(m, "h")},
+				AssignmentMap: tc.assigns,
+			}
+			node := &TrackerNode{key: tc.name, CallGraphEdge: edge}
+			if got := matcher.namesOnlyUnservableVerbs(edge, node); got != tc.withdrawn {
+				t.Errorf("withdrawn = %v, want %v", got, tc.withdrawn)
+			}
+			if tc.withdrawn {
+				return
+			}
+			if got := matcher.verbsAt(edge, node); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("verbsAt = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
