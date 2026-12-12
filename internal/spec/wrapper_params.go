@@ -178,9 +178,18 @@ func (p *paramIndex) valueIndexOf(w *wrapperMethod, arg *metadata.CallArgument) 
 	return p.identityOf(w, params, arg, wrapperAssignHops, map[string]bool{})
 }
 
-// identityOf resolves one value expression for valueIndexOf. onPath holds the
-// locals on the current assignment path, so a cycle (`a = b; b = a`) stops while
-// two branches through the same local both still resolve.
+// identityOf resolves one value expression for valueIndexOf, against the
+// wrapper method's own assignments (see paramIdentity for the rule).
+func (p *paramIndex) identityOf(w *wrapperMethod, params []string, arg *metadata.CallArgument, hops int, onPath map[string]bool) (int, bool) {
+	return paramIdentity(func(name string) []metadata.Assignment { return p.assignmentsOf(w, name) },
+		params, arg, hops, onPath)
+}
+
+// paramIdentity resolves which of params a value expression IS, following the
+// locals it names back through assignmentsOf, the assignments of the function
+// it is written in. onPath holds the locals on the current assignment path, so
+// a cycle (`a = b; b = a`) stops while two branches through the same local both
+// still resolve.
 //
 // A parameter is a local whose first assignment is the caller's argument, and
 // it is held to the same rule as any other: the method may overwrite it.
@@ -190,7 +199,11 @@ func (p *paramIndex) valueIndexOf(w *wrapperMethod, arg *metadata.CallArgument) 
 // assignment hands on the parameter itself — a cycle back to its own name is
 // that — and a conditional default (`if v == nil { v = []T{} }`) declines like
 // any local with one branch that builds its own value.
-func (p *paramIndex) identityOf(w *wrapperMethod, params []string, arg *metadata.CallArgument, hops int, onPath map[string]bool) (int, bool) {
+//
+// The rule is shared: the derived wrapper patterns ask it which parameter a
+// body role is, and the walk from a parameter to its caller's argument
+// (argViaParent) asks it whether the parameter still holds that argument.
+func paramIdentity(assignmentsOf func(string) []metadata.Assignment, params []string, arg *metadata.CallArgument, hops int, onPath map[string]bool) (int, bool) {
 	name := valueOperandIdent(arg)
 	if name == "" {
 		return 0, false
@@ -199,7 +212,7 @@ func (p *paramIndex) identityOf(w *wrapperMethod, params []string, arg *metadata
 	if onPath[name] {
 		return param, param >= 0
 	}
-	assigns := p.assignmentsOf(w, name)
+	assigns := assignmentsOf(name)
 	if len(assigns) == 0 {
 		return param, param >= 0
 	}
@@ -211,7 +224,7 @@ func (p *paramIndex) identityOf(w *wrapperMethod, params []string, arg *metadata
 	found := param
 	for _, assign := range assigns {
 		value := assign.Value
-		i, ok := p.identityOf(w, params, &value, hops-1, onPath)
+		i, ok := paramIdentity(assignmentsOf, params, &value, hops-1, onPath)
 		if !ok || (found >= 0 && i != found) {
 			return 0, false
 		}

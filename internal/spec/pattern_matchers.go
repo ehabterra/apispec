@@ -2222,7 +2222,7 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		// wrapper's `interface{}` parameter. Per-route tracker isolation makes
 		// this sound: each route resolves its own call-site value.
 		typeNode := node
-		if resolved, rnode := resolveArgThroughParams(arg, node); resolved != arg && rnode != nil {
+		if resolved, rnode := resolveValueThroughParams(arg, node); resolved != arg && rnode != nil {
 			arg = resolved
 			typeNode = rnode
 		}

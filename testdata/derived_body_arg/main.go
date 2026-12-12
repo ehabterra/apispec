@@ -92,6 +92,30 @@ func (rt *R) sendWrapped(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// sendAliased hands its parameter back to itself through a local: whatever the
+// detour, the value encoded is still the caller's.
+func (rt *R) sendAliased(w http.ResponseWriter, v any) {
+	out := v
+	v = out
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// sendDefault substitutes its own value only when the caller passes nil, so
+// the body is the caller's value OR the default slice: neither alone is certain.
+func (rt *R) sendDefault(w http.ResponseWriter, v any) {
+	if v == nil {
+		v = []Coupon{}
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// bindWrapped reassigns its destination before decoding into it: the request
+// body is the Envelope, not the bare value the caller hands in.
+func (rt *R) bindWrapped(r *http.Request, dst any) error {
+	dst = &Envelope{Data: dst}
+	return json.NewDecoder(r.Body).Decode(dst)
+}
+
 // reject builds its message from the request and forwards its status: the
 // status is the caller's, the body is not.
 func (rt *R) reject(w http.ResponseWriter, req *http.Request, code int) {
@@ -127,6 +151,26 @@ type Part struct {
 // Receipt is the value sendWrapped wraps.
 type Receipt struct {
 	Total int `json:"total"`
+}
+
+// Ticket is the value sendAliased and sendDefault are handed.
+type Ticket struct {
+	Seat string `json:"seat"`
+}
+
+// Coupon is sendDefault's own default.
+type Coupon struct {
+	Code string `json:"code"`
+}
+
+// Voucher is held by a caller local that shares send's parameter name.
+type Voucher struct {
+	Amount int `json:"amount"`
+}
+
+// Shipment is the payload handed to bindWrapped.
+type Shipment struct {
+	Weight int `json:"weight"`
 }
 
 // Item is the body send documents.
@@ -205,6 +249,30 @@ func receipts(w http.ResponseWriter, r *http.Request) {
 	(&R{}).sendWrapped(w, Receipt{})
 }
 
+func aliased(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendAliased(w, Ticket{})
+}
+
+func defaulted(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendDefault(w, Ticket{})
+}
+
+// vouchers assigns a local named like send's parameter. Only send's own
+// assignments say whether its v was overwritten; the caller's v is the value
+// handed in.
+func vouchers(w http.ResponseWriter, r *http.Request) {
+	v := Voucher{Amount: 5}
+	(&R{}).send(w, v)
+}
+
+func createShipment(w http.ResponseWriter, r *http.Request) {
+	var in Shipment
+	if err := (&R{}).bindWrapped(r, &in); err != nil {
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
 func denied(w http.ResponseWriter, r *http.Request) {
 	rt := &R{}
 	if r.URL.Query().Get("token") == "" {
@@ -225,5 +293,9 @@ func main() {
 	mux.HandleFunc("POST /parts", createPart)
 	mux.HandleFunc("GET /receipts", receipts)
 	mux.HandleFunc("GET /denied", denied)
+	mux.HandleFunc("GET /aliased", aliased)
+	mux.HandleFunc("GET /defaulted", defaulted)
+	mux.HandleFunc("GET /vouchers", vouchers)
+	mux.HandleFunc("POST /shipments", createShipment)
 	_ = http.ListenAndServe(":8080", mux)
 }

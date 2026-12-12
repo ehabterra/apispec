@@ -163,18 +163,75 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 		t.Errorf("/denied 200 = %q, want the Item the caller hands send(w, v)", ref)
 	}
 
-	// A parameter the method reassigns before encoding is not the caller's
-	// value: `v = map[string]any{"data": v}` sends the map, never a bare Receipt,
-	// and the derived sendWrapped pattern now declines (the unit cases in
-	// TestParamIndexValueIndexOf pin that). CHANGE-DETECTOR: the walk into
-	// sendWrapped still binds `v` to the caller's argument without reading the
-	// method's own assignment to it — the response-body side of the gap #638
-	// files for router parameters — so Receipt is documented anyway. When that
-	// binding learns to see the reassignment, this flips: assert the Receipt is
-	// gone instead.
-	receipts := opAt("/receipts")
-	if ref := schemaRefAt(receipts, "200"); !strings.HasSuffix(ref, "_Receipt") {
-		t.Errorf("/receipts 200 = %q — the walk no longer reads the caller's Receipt through a "+
-			"reassigned parameter; flip this to assert the Receipt is absent", ref)
+	// A parameter the method reassigns before encoding it is not the caller's
+	// value: `v = map[string]any{"data": v}` sends the map, never a bare Receipt
+	// (issue #662). The derived sendWrapped pattern declines (the unit cases in
+	// TestParamIndexValueIndexOf pin that), and so does the walk from Encode's
+	// v to the caller's argument; v is then resolved in the method's own scope.
+	// A general object is the honest answer there, a Receipt is not.
+	jsonSchemaAt := func(path string, op *spec.Operation, status string) *spec.Schema {
+		t.Helper()
+		resp, ok := op.Responses[status]
+		if !ok {
+			t.Fatalf("%s lost its %s; have %v", path, status, sortedStatusKeys(op))
+		}
+		mt, ok := resp.Content["application/json"]
+		if !ok || mt.Schema == nil {
+			t.Fatalf("%s %s has no JSON schema; content = %v", path, status, resp.Content)
+		}
+		return mt.Schema
+	}
+	wantObject := func(what string, sc *spec.Schema, notType string) {
+		t.Helper()
+		if sc.Ref != "" || sc.Type != "object" {
+			t.Errorf("%s = {$ref: %q, type: %q}, want an object — not the caller's %s handed to a "+
+				"parameter the method overwrites", what, sc.Ref, sc.Type, notType)
+		}
+	}
+	noComponent := func(suffix, why string) {
+		t.Helper()
+		for name := range out.Components.Schemas {
+			if strings.HasSuffix(name, suffix) {
+				t.Errorf("component %s registered — %s", name, why)
+			}
+		}
+	}
+	wantObject("/receipts 200", jsonSchemaAt("/receipts", opAt("/receipts"), "200"), "Receipt")
+	noComponent("_Receipt", "the caller's bare value was read as the body of a helper that wraps it")
+
+	// The same hole on the request side: `dst = &Envelope{Data: dst};
+	// Decode(dst)` fills the envelope, not the caller's Shipment.
+	shipments := opOf("POST", "/shipments")
+	if shipments.RequestBody == nil {
+		t.Fatalf("POST /shipments lost its request body")
+	}
+	if mt, ok := shipments.RequestBody.Content["application/json"]; !ok || mt.Schema == nil {
+		t.Errorf("POST /shipments request has no JSON schema: %v", shipments.RequestBody.Content)
+	} else {
+		wantObject("POST /shipments request", mt.Schema, "Shipment")
+	}
+	noComponent("_Shipment", "the caller's bare value was read as the request body of a decoder "+
+		"that reassigns its destination")
+
+	// A conditional default (`if v == nil { v = []Coupon{} }`) leaves the
+	// caller's Ticket as one of two candidates. Claiming it alone is a guess,
+	// and the default alone is no better: the parameter's own general type is
+	// what is left.
+	defaulted := jsonSchemaAt("/defaulted", opAt("/defaulted"), "200")
+	wantObject("/defaulted 200", defaulted, "Ticket")
+	if defaulted.Items != nil {
+		t.Errorf("/defaulted 200 documents the default's array as if certain: %+v", defaulted)
+	}
+
+	// Handing the parameter back to itself through a local (`out := v; v =
+	// out`) is no overwrite: the body is still the caller's Ticket.
+	if ref := schemaRefAt(opAt("/aliased"), "200"); !strings.HasSuffix(ref, "_Ticket") {
+		t.Errorf("/aliased 200 = %q, want the Ticket sendAliased hands back to its own parameter", ref)
+	}
+
+	// Only the callee's assignments decide: the caller's own `v := Voucher{}`
+	// shares send's parameter name, and send never overwrites its v.
+	if ref := schemaRefAt(opAt("/vouchers"), "200"); !strings.HasSuffix(ref, "_Voucher") {
+		t.Errorf("/vouchers 200 = %q, want the Voucher the caller's same-named local holds", ref)
 	}
 }

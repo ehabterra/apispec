@@ -4936,7 +4936,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 // routes that call the same helper with different values each resolve to their
 // own value independently.
 func (r *ResponsePatternMatcherImpl) traceArgViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
-	resolved, resolvedNode := resolveArgThroughParams(arg, node)
+	resolved, resolvedNode := resolveValueThroughParams(arg, node)
 	if resolved == arg {
 		return nil, nil
 	}
@@ -5000,6 +5000,19 @@ func enclosingFrame(node TrackerNodeInterface, enclosing string, requireParams b
 // (issue #180 / CodeRabbit review on PR #183). Returns (nil, nil) when the arg
 // isn't a parameter reachable from the parent chain.
 func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+	return paramViaParent(arg, node, false)
+}
+
+// paramViaParent is argViaParent for either kind of role. A VALUE role — a
+// body the call writes or decodes into — is whatever the parameter holds when
+// the call runs, so value refuses the hop when the function overwrites the
+// parameter first (overwritesParam). The other roles keep following the
+// parameter through a reassignment, because for them the caller's value is
+// still the answer: `h = withLogging(h); mux.HandleFunc(p, h)` registers the
+// caller's handler, wrapped, and a router reassigned to a group of itself is
+// still where the caller's prefix applies. It is the same split the derived
+// wrapper patterns make between valueIndexOf and indexOf.
+func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
 	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil {
 		return nil, nil
 	}
@@ -5017,10 +5030,13 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil {
 			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !madeFromSameFrame(pe, node.GetEdge()) &&
 				!enteredAbove(parent, node.GetEdge()) {
+				if e := node.GetEdge(); value && e != nil && overwritesParam(e.Caller, arg.GetName()) {
+					return nil, nil
+				}
 				if !framesOther(parent, node.GetEdge()) {
 					return &callerArg, parent
 				}
-				if fwd, ok := forwardedInto(pe, node.GetEdge(), arg.GetName()); ok {
+				if fwd, ok := forwardedInto(pe, node.GetEdge(), arg.GetName(), value); ok {
 					return fwd, parent
 				}
 			}
@@ -5048,10 +5064,91 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 	if pe.ParamArgMap == nil {
 		return nil, nil
 	}
-	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok {
+	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(edge.Caller, arg.GetName())) {
 		return &callerArg, p
 	}
 	return nil, nil
+}
+
+// overwritesParam reports whether the function frame may hold something other
+// than its caller's argument for parameter name by the time it uses it: some
+// assignment in its body gives the parameter a value that is not the parameter
+// itself.
+//
+//	func (rt *R) sendWrapped(w http.ResponseWriter, v any) {
+//		v = map[string]any{"data": v}
+//		_ = json.NewEncoder(w).Encode(v)
+//	}
+//
+// Read through the call's binding, Encode's v was the caller's Receipt, and
+// the map the method actually sends was never seen (issue #662). Declining the
+// hop leaves v to be resolved in the method's own scope, where the assignment
+// is. What counts as handing the parameter on is paramIdentity's rule, the one
+// the derived wrapper patterns hold a reassigned parameter to: `v = v`, a
+// detour through a local, its address or a type assertion still qualify, while
+// a conditional default (`if v == nil { v = []T{} }`) does not — the caller's
+// value is then one of two candidates, and claiming it alone is a guess.
+//
+// The assignments read are the frame's own (frameAssignments), so a caller's
+// local that shares the parameter's name says nothing here, and the common
+// case — a parameter never assigned — costs an indexed lookup and a map miss.
+func overwritesParam(frame metadata.Call, name string) bool {
+	am := frameAssignments(frame)
+	assigns := am[name]
+	if len(assigns) == 0 {
+		return false
+	}
+	lookup := func(n string) []metadata.Assignment { return am[n] }
+	params := []string{name}
+	onPath := map[string]bool{name: true}
+	for i := range assigns {
+		value := assigns[i].Value
+		if _, ok := paramIdentity(lookup, params, &value, wrapperAssignHops-1, onPath); !ok {
+			return true
+		}
+	}
+	return false
+}
+
+// frameAssignments returns the assignments recorded for the declared function
+// or method c names, or nil when it has no record.
+//
+// It is deliberately narrower than callerAssignmentMap. That lookup answers
+// "where might this variable have been assigned" and so falls back to a
+// same-named function in ANY package and to the enclosing function of a
+// closure; here the question is what one frame does to its own parameter, and
+// a fallback scope would decline a hop on another function's local. It also
+// stays indexed: a function through FunctionInPackage, a method through its
+// receiver's Type, never a scan of the package's methods. A frame with no
+// record (a closure, a receiver the type index does not key, such as a
+// generic instantiation) yields nil, which keeps the hop as it was.
+func frameAssignments(c metadata.Call) map[string][]metadata.Assignment {
+	meta := c.Meta
+	if meta == nil {
+		return nil
+	}
+	pkg, name := getString(meta, c.Pkg), getString(meta, c.Name)
+	if name == "" {
+		return nil
+	}
+	recv := strings.TrimPrefix(getString(meta, c.RecvType), "*")
+	if recv == "" {
+		if fn := meta.FunctionInPackage(pkg, name); fn != nil {
+			return fn.AssignmentMap
+		}
+		return nil
+	}
+	t := meta.TypeInPackage(pkg, recv)
+	if t == nil {
+		return nil
+	}
+	for i := range t.Methods {
+		m := &t.Methods[i]
+		if getString(meta, m.Name) == name && strings.TrimPrefix(getString(meta, m.Receiver), "*") == recv {
+			return m.AssignmentMap
+		}
+	}
+	return nil
 }
 
 // madeFromSameFrame reports whether `into` — the call a node hangs under — was
@@ -5123,7 +5220,11 @@ func framesOther(parent TrackerNodeInterface, edge *metadata.CallGraphEdge) bool
 // with one of viaFwd's parameters binds nothing. Two calls that pass different
 // values leave no single answer, and neither does a value that is not one of
 // pe's parameters.
-func forwardedInto(pe, edge *metadata.CallGraphEdge, name string) (*metadata.CallArgument, bool) {
+//
+// For a value role (paramViaParent) neither function may overwrite the name it
+// forwards on (overwritesParam): edge's function its `name`, nor the function
+// pe enters its `via`.
+func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*metadata.CallArgument, bool) {
 	meta := edge.Caller.Meta
 	if meta == nil {
 		return nil, false
@@ -5143,11 +5244,11 @@ func forwardedInto(pe, edge *metadata.CallGraphEdge, name string) (*metadata.Cal
 		}
 		via = a.GetName()
 	}
-	if via == "" {
+	if via == "" || (value && overwritesParam(edge.Caller, name)) {
 		return nil, false
 	}
 	callerArg, ok := pe.ParamArgMap[via]
-	if !ok {
+	if !ok || (value && overwritesParam(pe.Callee, via)) {
 		return nil, false
 	}
 	return &callerArg, true
@@ -5271,9 +5372,21 @@ const paramHopLimit = 8
 // local, literal, composite, …) or after a small hop cap. Returns the original
 // arg unchanged when nothing resolves.
 func resolveArgThroughParams(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+	return followParams(arg, node, false)
+}
+
+// resolveValueThroughParams is resolveArgThroughParams for a value role: the
+// body a call writes or decodes into. It stops below any function that
+// overwrites the parameter before the call uses it, leaving the argument to be
+// resolved in that function's own scope (see paramViaParent).
+func resolveValueThroughParams(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+	return followParams(arg, node, true)
+}
+
+func followParams(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
 	cur := node
 	for i := 0; i < paramHopLimit; i++ {
-		next, nextNode := argViaParent(arg, cur)
+		next, nextNode := paramViaParent(arg, cur, value)
 		if next == nil {
 			break
 		}
