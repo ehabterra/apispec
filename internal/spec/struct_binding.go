@@ -87,7 +87,7 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 // following it through a binding wrapper's parameters to the caller's value.
 func (p *ParamPatternMatcherImpl) boundStruct(arg *metadata.CallArgument, node TrackerNodeInterface, meta *metadata.Metadata) *metadata.Type {
 	typeNode := node
-	if resolved, rnode := resolveArgThroughParams(arg, node); resolved != arg && rnode != nil {
+	if resolved, rnode := resolveValueThroughParams(arg, node); resolved != arg && rnode != nil {
 		arg, typeNode = resolved, rnode
 	}
 	goType := p.resolveTypeOrigin(arg, typeNode, p.contextProvider.GetArgumentInfo(arg))

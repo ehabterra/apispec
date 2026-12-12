@@ -375,12 +375,15 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				// Use funcMap to get callee function declaration
 				var assignmentsInFunc = make(map[string][]Assignment)
 				seenLiterals := map[*ast.CompositeLit]bool{}
+				params := paramObjects(fn, info)
 
 				ast.Inspect(fn, func(nd ast.Node) bool {
 					addLiteralFieldStores(nd, seenLiterals, assignmentsInFunc, info, pkgName, fset, metadata)
 					switch expr := nd.(type) {
 					case *ast.AssignStmt:
 						assignments := processAssignment(expr, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
+						markShadowWrites(expr, info, params, assignments, metadata)
+						markDeclWrites(expr, info, assignments, metadata)
 						processAssignmentCount++
 						for _, assign := range assignments {
 							varName := metadata.StringPool.GetString(assign.VariableName)
@@ -1478,12 +1481,15 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 		// Use funcMap to get callee function declaration
 		var assignmentsInFunc = make(map[string][]Assignment)
 		seenLiterals := map[*ast.CompositeLit]bool{}
+		params := paramObjects(fn, info)
 
 		ast.Inspect(fn, func(nd ast.Node) bool {
 			addLiteralFieldStores(nd, seenLiterals, assignmentsInFunc, info, pkgName, fset, metadata)
 			switch expr := nd.(type) {
 			case *ast.AssignStmt:
 				assignments := processAssignment(expr, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
+				markShadowWrites(expr, info, params, assignments, metadata)
+				markDeclWrites(expr, info, assignments, metadata)
 				for _, assign := range assignments {
 					varName := metadata.StringPool.GetString(assign.VariableName)
 					assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
@@ -1494,7 +1500,10 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 				// exactly what lets interface-typed bodies resolve. Synthesize an
 				// assignment per (name, value) and reuse processAssignment.
 				for _, synth := range declAssigns(expr) {
-					for _, assign := range processAssignment(synth, file, info, pkgName, fset, fileToInfo, funcMap, metadata) {
+					assignments := processAssignment(synth, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
+					markShadowWrites(synth, info, params, assignments, metadata)
+					markDeclWrites(synth, info, assignments, metadata)
+					for _, assign := range assignments {
 						varName := metadata.StringPool.GetString(assign.VariableName)
 						assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
 					}
@@ -1957,17 +1966,10 @@ func addressedParams(fn *ast.FuncDecl, info *types.Info) []string {
 // AssignmentMap cannot tell: it keys by name, and a method's map holds no `var`
 // declarations or range variables at all.
 func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
-	if fn.Body == nil || info == nil || fn.Type.Params == nil {
+	if fn.Body == nil {
 		return nil
 	}
-	params := map[string]types.Object{}
-	for _, field := range fn.Type.Params.List {
-		for _, name := range field.Names {
-			if obj := info.Defs[name]; obj != nil {
-				params[name.Name] = obj
-			}
-		}
-	}
+	params := paramObjects(fn, info)
 	if len(params) == 0 {
 		return nil
 	}
@@ -1998,6 +2000,72 @@ func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
 		return true
 	})
 	return out
+}
+
+// paramObjects maps each named parameter of fn to the variable go/types
+// declares for it, or returns nil when there is none to map.
+func paramObjects(fn *ast.FuncDecl, info *types.Info) map[string]types.Object {
+	if info == nil || fn.Type == nil || fn.Type.Params == nil {
+		return nil
+	}
+	var params map[string]types.Object
+	for _, field := range fn.Type.Params.List {
+		for _, name := range field.Names {
+			if obj := info.Defs[name]; obj != nil {
+				if params == nil {
+					params = map[string]types.Object{}
+				}
+				params[name.Name] = obj
+			}
+		}
+	}
+	return params
+}
+
+// markShadowWrites sets Assignment.Shadow on the assignments stmt records that
+// write a variable named like one of the declaration's parameters without
+// being it: the identifier on the left resolves to another object, declared by
+// this statement (`v := 0` in an inner block) or by an earlier one in a scope
+// the statement sits in. Only an identifier is judged; a field or element
+// store on the left is left as recorded.
+func markShadowWrites(stmt *ast.AssignStmt, info *types.Info, params map[string]types.Object, assigns []Assignment, metadata *Metadata) {
+	if len(params) == 0 || len(assigns) == 0 {
+		return
+	}
+	for i := range assigns {
+		name := metadata.StringPool.GetString(assigns[i].VariableName)
+		param, ok := params[name]
+		if !ok {
+			continue
+		}
+		for _, lhs := range stmt.Lhs {
+			if id, ok := ast.Unparen(lhs).(*ast.Ident); ok && id.Name == name {
+				if obj := info.ObjectOf(id); obj != nil && obj != param {
+					assigns[i].Shadow = true
+				}
+				break
+			}
+		}
+	}
+}
+
+// markDeclWrites sets Assignment.Decl on the assignments stmt records that
+// declare the variable they write: `out := 0`, `var out = 0`. A `:=` that
+// reuses a name already declared in the same scope (`out, err := f()`) writes
+// that existing variable and is left unmarked, as go/types records it a use.
+func markDeclWrites(stmt *ast.AssignStmt, info *types.Info, assigns []Assignment, metadata *Metadata) {
+	if info == nil || len(assigns) == 0 {
+		return
+	}
+	for i := range assigns {
+		name := metadata.StringPool.GetString(assigns[i].VariableName)
+		for _, lhs := range stmt.Lhs {
+			if id, ok := ast.Unparen(lhs).(*ast.Ident); ok && id.Name == name {
+				assigns[i].Decl = info.Defs[id] != nil
+				break
+			}
+		}
+	}
 }
 
 // takesAddress reports whether a method selection takes its operand's address

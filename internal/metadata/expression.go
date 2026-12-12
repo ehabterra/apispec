@@ -114,9 +114,11 @@ func handleIdent(e *ast.Ident, info *types.Info, pkgName string, fset *token.Fil
 	name := e.Name
 	pkg := pkgName
 	typeStr := ""
+	local := false
 
 	if info != nil {
 		if obj := info.ObjectOf(e); obj != nil {
+			local = isLocalVar(obj)
 			if typePkgName, ok := obj.(*types.PkgName); ok {
 				// This is an imported package identifier
 				// Use the real import path and the real package name
@@ -169,7 +171,16 @@ func handleIdent(e *ast.Ident, info *types.Info, pkgName string, fset *token.Fil
 	arg.SetType(typeStr)
 	arg.SetPosition(meta.positionString(e.Pos(), fset))
 	setConstStringValue(arg, e, info)
+	arg.Local = local
 	return arg
+}
+
+// isLocalVar reports whether obj is a variable a function body or a named
+// result declares (CallArgument.Local). A parameter, a receiver, a package
+// variable and anything that is not a variable answer false.
+func isLocalVar(obj types.Object) bool {
+	v, ok := obj.(*types.Var)
+	return ok && (v.Kind() == types.LocalVar || v.Kind() == types.ResultVar)
 }
 
 // setConstStringValue records a constant expression's evaluated value — a

@@ -1464,6 +1464,19 @@ type Assignment struct {
 	// first of several results from a call's only one. Not serialized, like
 	// Target.
 	Tuple bool `yaml:"-"`
+	// Shadow marks a write to a local that merely shares its name with a
+	// parameter of the declaration it is written in — declared in an inner
+	// block, a `var` in a branch, a closure's own parameter — and so is not a
+	// write to that parameter. AssignmentMap keys by name and cannot tell the
+	// two apart; a consumer asking whether a function overwrites a parameter
+	// needs to. Not serialized, like Tuple.
+	Shadow bool `yaml:"-"`
+	// Decl marks a write that declares the variable it writes (`out := v`,
+	// `var out = v`) rather than assigning an existing one. A declaration's
+	// name is visible only inside the block it is written in, so a reader of
+	// that name outside the block reads another variable — which a name-keyed
+	// AssignmentMap otherwise conflates. Not serialized, like Shadow.
+	Decl bool `yaml:"-"`
 
 	// Target is the package-level variable the assignment writes, when it
 	// writes one: `API = engine.Group("/api")` inside a function. Nil for a
@@ -1523,6 +1536,14 @@ type CallArgument struct {
 	// is given, so this is the one a reader of the value must not look through.
 	// Beside Spread for the same padding.
 	CodePoint bool `yaml:"-"`
+
+	// Local records, for an identifier, that it names a variable declared in a
+	// function body or as a named result, never a parameter. A call's
+	// ParamArgMap binds by name, and inside `{ v := wrap(v); Encode(v) }` the
+	// name v is a parameter's only by coincidence: the caller's argument for
+	// that parameter is not what the identifier holds. Beside CodePoint for the
+	// same padding.
+	Local bool `yaml:"-"`
 
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 

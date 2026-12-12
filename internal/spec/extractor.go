@@ -4936,7 +4936,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 // routes that call the same helper with different values each resolve to their
 // own value independently.
 func (r *ResponsePatternMatcherImpl) traceArgViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
-	resolved, resolvedNode := resolveArgThroughParams(arg, node)
+	resolved, resolvedNode := resolveValueThroughParams(arg, node)
 	if resolved == arg {
 		return nil, nil
 	}
@@ -5000,7 +5000,24 @@ func enclosingFrame(node TrackerNodeInterface, enclosing string, requireParams b
 // (issue #180 / CodeRabbit review on PR #183). Returns (nil, nil) when the arg
 // isn't a parameter reachable from the parent chain.
 func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
-	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil {
+	return paramViaParent(arg, node, false)
+}
+
+// paramViaParent is argViaParent for either kind of role. A VALUE role — a
+// body the call writes or decodes into — is whatever the parameter holds when
+// the call runs, so value refuses the hop when the function overwrites the
+// parameter first (overwritesParam). The other roles keep following the
+// parameter through a reassignment, because for them the caller's value is
+// still the answer: `h = withLogging(h); mux.HandleFunc(p, h)` registers the
+// caller's handler, wrapped, and a router reassigned to a group of itself is
+// still where the caller's prefix applies. It is the same split the derived
+// wrapper patterns make between valueIndexOf and indexOf.
+//
+// A value role also refuses an identifier that names a local (Local): the
+// bindings are keyed by parameter name, and `{ v := map[string]any{"data": v};
+// Encode(v) }` encodes the map, not the caller's argument for the parameter v.
+func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (value && arg.Local) {
 		return nil, nil
 	}
 	// Fast path: the immediate parent is normally the call into the enclosing
@@ -5017,10 +5034,13 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil {
 			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !madeFromSameFrame(pe, node.GetEdge()) &&
 				!enteredAbove(parent, node.GetEdge()) {
+				if e := node.GetEdge(); value && e != nil && overwritesParam(e.Caller, arg.GetName(), callPoint(e).pos) {
+					return nil, nil
+				}
 				if !framesOther(parent, node.GetEdge()) {
 					return &callerArg, parent
 				}
-				if fwd, ok := forwardedInto(pe, node.GetEdge(), arg.GetName()); ok {
+				if fwd, ok := forwardedInto(pe, node.GetEdge(), arg.GetName(), value); ok {
 					return fwd, parent
 				}
 			}
@@ -5048,8 +5068,182 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 	if pe.ParamArgMap == nil {
 		return nil, nil
 	}
-	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok {
+	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(edge.Caller, arg.GetName(), callPoint(edge).pos)) {
 		return &callerArg, p
+	}
+	return nil, nil
+}
+
+// overwritesParam reports whether the function frame may hold something other
+// than its caller's argument for parameter name by the time it uses it: some
+// assignment in its body gives the parameter a value that is not the parameter
+// itself.
+//
+//	func (rt *R) sendWrapped(w http.ResponseWriter, v any) {
+//		v = map[string]any{"data": v}
+//		_ = json.NewEncoder(w).Encode(v)
+//	}
+//
+// Read through the call's binding, Encode's v was the caller's Receipt, and
+// the map the method actually sends was never seen (issue #662). Declining the
+// hop leaves v to be resolved in the method's own scope, where the assignment
+// is. What counts as handing the parameter on is paramIdentity's rule, the one
+// the derived wrapper patterns hold a reassigned parameter to: `v = v`, a
+// detour through a local, its address or a type assertion still qualify, while
+// a conditional default (`if v == nil { v = []T{} }`) does not — the caller's
+// value is then one of two candidates, and claiming it alone is a guess.
+//
+// The assignments read are the frame's own (frameAssignments), so a caller's
+// local that shares the parameter's name says nothing here, and the common
+// case — a parameter never assigned — costs an indexed lookup and a map miss.
+// Of those, only a write that can reach a use counts (writeReachesUse), and
+// only a write to the parameter itself: a local declared in an inner block
+// under the parameter's name is another variable (Assignment.Shadow). That is
+// sound because a use reaching here reads the parameter: one that reads such
+// a local is refused before (CallArgument.Local).
+//
+// uses are the call sites in frame that read the parameter; a write that
+// reaches any of them is an overwrite.
+func overwritesParam(frame metadata.Call, name string, uses ...codePos) bool {
+	am, blocks := frameAssignments(frame)
+	assigns := am[name]
+	if len(assigns) == 0 {
+		return false
+	}
+	lookup := aliasWrites(frame.Meta, am, blocks)
+	params := []string{name}
+	onPath := map[string]bool{name: true}
+	for i := range assigns {
+		if assigns[i].Shadow || !writeReachesUse(frame.Meta, &assigns[i], uses, blocks) {
+			continue
+		}
+		value := assigns[i].Value
+		if _, ok := paramIdentity(lookup, params, &value, &assigns[i], wrapperAssignHops-1, onPath); !ok {
+			return true
+		}
+	}
+	return false
+}
+
+// aliasWrites returns paramIdentity's lookup over one frame's assignments,
+// keeping of a local's writes only those that can be the value the reader —
+// the assignment that reads the local — sees. A write that cannot run before
+// the reader says nothing about it:
+//
+//	out := v; v = out; Encode(v); out = 0   // still the caller's value
+//
+// and neither does a declaration in a block that does not hold the reader,
+// which is another variable of the same name:
+//
+//	out := v; { out := 0 }; v = out         // still the caller's value
+//
+// A write the block facts cannot place is kept, which declines the identity:
+// the conservative direction for a value role.
+func aliasWrites(meta *metadata.Metadata, am map[string][]metadata.Assignment, blocks []metadata.Block) func(string, *metadata.Assignment) []metadata.Assignment {
+	return func(n string, reader *metadata.Assignment) []metadata.Assignment {
+		writes := am[n]
+		if reader == nil {
+			return writes
+		}
+		readAt := assignmentPos(meta, reader)
+		at := []codePos{readAt}
+		var live []metadata.Assignment
+		for i := range writes {
+			if writeReachesUse(meta, &writes[i], at, blocks) && !declaredOutOfReach(meta, &writes[i], readAt, blocks) {
+				live = append(live, writes[i])
+			}
+		}
+		return live
+	}
+}
+
+// declaredOutOfReach reports whether a declares the variable it writes inside
+// a region that does not hold reader, so reader names another variable.
+func declaredOutOfReach(meta *metadata.Metadata, a *metadata.Assignment, reader codePos, blocks []metadata.Block) bool {
+	if !a.Decl {
+		return false
+	}
+	at := assignmentPos(meta, a)
+	if !at.valid() || !reader.valid() || at.file != reader.file {
+		return false
+	}
+	for _, b := range blocks {
+		if blockContains(b, at) && !blockContains(b, reader) {
+			return true
+		}
+	}
+	return false
+}
+
+// writeReachesUse reports whether an assignment may run before one of the
+// uses: it is written above the use, or below it inside a loop or a function
+// literal that also holds the use, so a later pass runs it first —
+//
+//	_ = json.NewEncoder(w).Encode(v)
+//	v = map[string]any{"data": v}   // never reaches the Encode above
+//
+//	for … { Encode(v); v = wrap(v) } // reaches it on every pass but the first
+//
+// blocks are the frame's own regions. Missing facts — no use, an unplaceable
+// write, another file — answer true, which declines the hop as an overwrite
+// does: the conservative direction for a value role. A goto that jumps back
+// over the use is not modelled.
+func writeReachesUse(meta *metadata.Metadata, a *metadata.Assignment, uses []codePos, blocks []metadata.Block) bool {
+	at := assignmentPos(meta, a)
+	if !at.valid() || len(uses) == 0 {
+		return true
+	}
+	for _, use := range uses {
+		if !use.valid() || use.file != at.file || at.beforeOrAt(use) {
+			return true
+		}
+		for _, b := range blocks {
+			if (b.Kind == metadata.BlockLoop || b.Kind == metadata.BlockFuncLit) && blockContains(b, at) && blockContains(b, use) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// frameAssignments returns the assignments and the control-flow regions
+// recorded for the declared function or method c names, or nil when it has no
+// record.
+//
+// It is deliberately narrower than callerAssignmentMap. That lookup answers
+// "where might this variable have been assigned" and so falls back to a
+// same-named function in ANY package and to the enclosing function of a
+// closure; here the question is what one frame does to its own parameter, and
+// a fallback scope would decline a hop on another function's local. It also
+// stays indexed: a function through FunctionInPackage, a method through its
+// receiver's Type, never a scan of the package's methods. A frame with no
+// record (a closure, a receiver the type index does not key, such as a
+// generic instantiation) yields nil, which keeps the hop as it was.
+func frameAssignments(c metadata.Call) (map[string][]metadata.Assignment, []metadata.Block) {
+	meta := c.Meta
+	if meta == nil {
+		return nil, nil
+	}
+	pkg, name := getString(meta, c.Pkg), getString(meta, c.Name)
+	if name == "" {
+		return nil, nil
+	}
+	recv := strings.TrimPrefix(getString(meta, c.RecvType), "*")
+	if recv == "" {
+		if fn := meta.FunctionInPackage(pkg, name); fn != nil {
+			return fn.AssignmentMap, fn.Blocks
+		}
+		return nil, nil
+	}
+	t := meta.TypeInPackage(pkg, recv)
+	if t == nil {
+		return nil, nil
+	}
+	for i := range t.Methods {
+		m := &t.Methods[i]
+		if getString(meta, m.Name) == name && strings.TrimPrefix(getString(meta, m.Receiver), "*") == recv {
+			return m.AssignmentMap, m.Blocks
+		}
 	}
 	return nil, nil
 }
@@ -5123,31 +5317,38 @@ func framesOther(parent TrackerNodeInterface, edge *metadata.CallGraphEdge) bool
 // with one of viaFwd's parameters binds nothing. Two calls that pass different
 // values leave no single answer, and neither does a value that is not one of
 // pe's parameters.
-func forwardedInto(pe, edge *metadata.CallGraphEdge, name string) (*metadata.CallArgument, bool) {
+//
+// For a value role (paramViaParent) neither function may overwrite the name it
+// forwards on (overwritesParam): edge's function its `name`, nor the function
+// pe enters its `via`, and the value forwarded must be that parameter, not a
+// local sharing its name (CallArgument.Local).
+func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*metadata.CallArgument, bool) {
 	meta := edge.Caller.Meta
 	if meta == nil {
 		return nil, false
 	}
 	from := pe.Callee.BaseID()
 	var via string
+	var forwards []codePos
 	for _, c := range meta.Callees[edge.Caller.BaseID()] {
 		if c.Caller.BaseID() != from {
 			continue
 		}
 		a, ok := c.ParamArgMap[name]
-		if !ok || a.GetKind() != metadata.KindIdent {
+		if !ok || a.GetKind() != metadata.KindIdent || (value && a.Local) {
 			return nil, false
 		}
 		if via != "" && via != a.GetName() {
 			return nil, false
 		}
 		via = a.GetName()
+		forwards = append(forwards, callPoint(c).pos)
 	}
-	if via == "" {
+	if via == "" || (value && overwritesParam(edge.Caller, name, callPoint(edge).pos)) {
 		return nil, false
 	}
 	callerArg, ok := pe.ParamArgMap[via]
-	if !ok {
+	if !ok || (value && overwritesParam(pe.Callee, via, forwards...)) {
 		return nil, false
 	}
 	return &callerArg, true
@@ -5271,9 +5472,21 @@ const paramHopLimit = 8
 // local, literal, composite, …) or after a small hop cap. Returns the original
 // arg unchanged when nothing resolves.
 func resolveArgThroughParams(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+	return followParams(arg, node, false)
+}
+
+// resolveValueThroughParams is resolveArgThroughParams for a value role: the
+// body a call writes or decodes into. It stops below any function that
+// overwrites the parameter before the call uses it, leaving the argument to be
+// resolved in that function's own scope (see paramViaParent).
+func resolveValueThroughParams(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+	return followParams(arg, node, true)
+}
+
+func followParams(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
 	cur := node
 	for i := 0; i < paramHopLimit; i++ {
-		next, nextNode := argViaParent(arg, cur)
+		next, nextNode := paramViaParent(arg, cur, value)
 		if next == nil {
 			break
 		}
@@ -5889,8 +6102,106 @@ func (r *BasePatternMatcher) concreteSetFromEnclosingFunc(arg *metadata.CallArgu
 			set = append(set, ct)
 		}
 	}
+	if len(set) > 0 && !arg.Local && incomingReaches(meta, fn, arg.GetName(), callPoint(edge).pos) {
+		return nil
+	}
 	slices.Sort(set)
 	return set
+}
+
+// incomingReaches reports whether name is a parameter of fn that may still
+// hold its caller's argument at use: no write to it that hands on something
+// else runs on every path to the use.
+//
+//	func maybeWrap(w http.ResponseWriter, v Payload, wrap bool) {
+//		if wrap {
+//			v = Wrapper{Data: v}
+//		}
+//		_ = json.NewEncoder(w).Encode(v)
+//	}
+//
+// The assignments list only the Wrapper, but the false branch encodes the
+// caller's value, so the Wrapper is one of two candidates and narrowing to it
+// is a guess. An unconditional `v = Wrapper{Data: v}` above the use leaves the
+// Wrapper as the only value, and the narrowing stands — unless a write that
+// hands the incoming value back runs after it and can reach the use:
+//
+//	out := v
+//	v = Wrapper{Data: v}
+//	if restore {
+//		v = out
+//	}
+//
+// A write the block facts cannot place counts as reaching every use, which
+// keeps the narrowing as it was: missing facts must not change a spec.
+func incomingReaches(meta *metadata.Metadata, fn *metadata.Function, name string, use codePos) bool {
+	isParam := false
+	for i := range fn.Signature.Args {
+		if fn.Signature.Args[i].GetName() == name {
+			isParam = true
+			break
+		}
+	}
+	if !isParam {
+		return false
+	}
+	am := fn.AssignmentMap
+	lookup := aliasWrites(meta, am, fn.Blocks)
+	assigns := am[name]
+	// last is the latest write that replaces the incoming value on every path
+	// to the use; restores are the writes that hand it back and can reach it.
+	var last codePos
+	killed := false
+	var restores []codePos
+	for i := range assigns {
+		if assigns[i].Shadow {
+			continue
+		}
+		at := assignmentPos(meta, &assigns[i])
+		value := assigns[i].Value
+		if _, identity := paramIdentity(lookup, []string{name}, &value, &assigns[i], wrapperAssignHops-1, map[string]bool{name: true}); identity {
+			if writeReachesUse(meta, &assigns[i], []codePos{use}, fn.Blocks) {
+				restores = append(restores, at)
+			}
+			continue
+		}
+		if writeDominates(at, use, fn.Blocks) {
+			if !at.valid() {
+				return false
+			}
+			if !killed || last.beforeOrAt(at) {
+				last, killed = at, true
+			}
+		}
+	}
+	if !killed {
+		return true
+	}
+	for _, r := range restores {
+		if r.valid() && r != last && last.beforeOrAt(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// writeDominates reports whether a write at `at` runs on every path through
+// the frame that reaches use: it is written above the use, and no region of
+// the frame (an if arm, a case, a loop, a function literal) holds the write
+// without also holding the use. Unplaceable positions answer true.
+func writeDominates(at, use codePos, blocks []metadata.Block) bool {
+	if !at.valid() || !use.valid() || at.file != use.file {
+		return true
+	}
+	if !at.beforeOrAt(use) {
+		return false
+	}
+	for _, b := range blocks {
+		if b.Kind != metadata.BlockScope && blockContains(b, at) && !blockContains(b, use) {
+			return false
+		}
+	}
+	return true
 }
 
 // concreteFromParamBinding resolves an interface-typed parameter used as a
@@ -5919,6 +6230,13 @@ func (r *BasePatternMatcher) concreteFromParamBinding(arg *metadata.CallArgument
 	}
 	callerArg, ok := p.GetEdge().ParamArgMap[arg.GetName()]
 	if !ok {
+		return ""
+	}
+	// The binding is the parameter's value only while the function has not
+	// overwritten it before the use, and only for an identifier that reads the
+	// parameter — the rule the walk to the caller's argument already holds a
+	// value role to (paramViaParent).
+	if arg.Local || overwritesParam(edge.Caller, arg.GetName(), callPoint(edge).pos) {
 		return ""
 	}
 	ct := r.contextProvider.GetArgumentInfo(&callerArg)

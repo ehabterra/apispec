@@ -20,6 +20,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -122,6 +123,208 @@ type S struct{ ok bool }
 		}
 		if got := shadowedParams(fn, info); !slices.Equal(got, want[fn.Name.Name]) {
 			t.Errorf("shadowedParams(%s) = %v, want %v", fn.Name.Name, got, want[fn.Name.Name])
+		}
+	}
+}
+
+// TestAssignmentShadow covers which recorded writes to a parameter's name
+// write another variable: an inner block's `:=` and the writes after it, a
+// branch's `var` and a closure's own parameter are shadows. A plain write, a
+// top-level `:=` that redeclares the parameter beside a new variable, and a
+// write inside a closure to the parameter it captures all write the parameter
+// itself, in a function and in a method alike.
+func TestAssignmentShadow(t *testing.T) {
+	src := `package p
+func f() (string, error) { return "", nil }
+func Fn(res string, ok bool) {
+	{
+		res := "a"
+		res = "b"
+		_ = res
+	}
+	if ok {
+		var res = "c"
+		_ = res
+	}
+	g := func(res string) { res = "d"; _ = res }
+	g("")
+	res, err := f()
+	_ = err
+	res = "e"
+	func() { res = "f" }()
+}
+type S struct{}
+func (S) M(res string) {
+	{
+		res := "g"
+		_ = res
+	}
+	res = "h"
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+
+	// value → whether its write to res is a shadow. A call is keyed `f()`.
+	shadows := func(am map[string][]Assignment) map[string]bool {
+		got := map[string]bool{}
+		for _, a := range am["res"] {
+			key := a.Value.GetValue()
+			if a.Value.GetKind() == KindCall && a.Value.Fun != nil {
+				key = a.Value.Fun.GetName() + "()"
+			}
+			got[key] = a.Shadow
+		}
+		return got
+	}
+	check := func(scope string, got, want map[string]bool) {
+		t.Helper()
+		for v, w := range want {
+			if g, ok := got[v]; !ok {
+				t.Errorf("%s: no write of %s to res recorded; have %v", scope, v, got)
+			} else if g != w {
+				t.Errorf("%s: write of %s to res Shadow = %v, want %v", scope, v, g, w)
+			}
+		}
+	}
+	check("Fn", shadows(md.FunctionInPackage("p", "Fn").AssignmentMap), map[string]bool{
+		`"a"`: true, `"b"`: true, `"c"`: true, `"d"`: true, "f()": false, `"e"`: false, `"f"`: false,
+	})
+	check("S.M", shadows(md.TypeInPackage("p", "S").Methods[0].AssignmentMap), map[string]bool{
+		`"g"`: true, `"h"`: false,
+	})
+}
+
+// TestAssignmentDecl covers which recorded writes declare the variable they
+// write: a `:=` that introduces the name and a `var` with a value do; a plain
+// write and a `:=` that reuses a name already declared in its scope beside a
+// new one do not.
+func TestAssignmentDecl(t *testing.T) {
+	src := `package p
+func f() (int, error) { return 0, nil }
+func Fn() {
+	out := 1
+	out = 2
+	out, err := f()
+	_ = err
+	{
+		out := 3
+		_ = out
+	}
+	if true {
+		var out = 4
+		_ = out
+	}
+	_ = out
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+
+	got := map[string]bool{}
+	for _, a := range md.FunctionInPackage("p", "Fn").AssignmentMap["out"] {
+		key := a.Value.GetValue()
+		if a.Value.GetKind() == KindCall && a.Value.Fun != nil {
+			key = a.Value.Fun.GetName() + "()"
+		}
+		got[key] = a.Decl
+	}
+	want := map[string]bool{"1": true, "2": false, "f()": false, "3": true, "4": true}
+	for v, w := range want {
+		if g, ok := got[v]; !ok {
+			t.Errorf("no write of %s to out recorded; have %v", v, got)
+		} else if g != w {
+			t.Errorf("write of %s to out Decl = %v, want %v", v, g, w)
+		}
+	}
+}
+
+// TestCallArgumentLocal pins which identifiers name a local: one a function
+// body or a named result declares. A parameter — the declaration's, a
+// closure's or the receiver — and a package variable do not, so a binding by
+// parameter name is read only for an identifier that is not Local.
+func TestCallArgumentLocal(t *testing.T) {
+	src := `package p
+var pkgVar int
+func use(tag string, x any) {}
+func Fn(v any) (out int) {
+	use("param", v)
+	{
+		v := 0
+		use("shadow", v)
+	}
+	for _, v := range []int{1} {
+		use("range", v)
+	}
+	use("result", out)
+	use("package", pkgVar)
+	func(v any) { use("closure param", v) }(nil)
+	return
+}
+type S struct{}
+func (s S) M() { use("receiver", s) }
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{},
+		Defs:  map[*ast.Ident]types.Object{},
+		Uses:  map[*ast.Ident]types.Object{},
+	}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+
+	got := map[string]bool{}
+	for i := range md.CallGraph {
+		e := &md.CallGraph[i]
+		if md.StringPool.GetString(e.Callee.Name) != "use" || len(e.Args) != 2 {
+			continue
+		}
+		got[strings.Trim(e.Args[0].GetValue(), `"`)] = e.Args[1].Local
+	}
+	want := map[string]bool{
+		"param": false, "shadow": true, "range": true, "result": true,
+		"package": false, "closure param": false, "receiver": false,
+	}
+	for tag, w := range want {
+		if g, ok := got[tag]; !ok {
+			t.Errorf("no call use(%q, …) recorded; have %v", tag, got)
+		} else if g != w {
+			t.Errorf("use(%q, …): argument Local = %v, want %v", tag, g, w)
 		}
 	}
 }

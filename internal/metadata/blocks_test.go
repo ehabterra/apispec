@@ -108,10 +108,11 @@ func TestCollectBlocksShapes(t *testing.T) {
 			want: "case:-:1 default:-:1",
 		},
 		{
-			// A loop body is exclusive with nothing, so it carries no group.
+			// A loop body is exclusive with nothing, so it carries no group. A
+			// for's post statement is a loop region of its own.
 			name: "for and range bodies carry no group",
 			body: "for i := 0; i < 3; i++ {\n a()\n}\nfor range s() {\n b()\n}",
-			want: "scope:-:- loop:-:- loop:-:-",
+			want: "scope:-:- loop:-:- loop:-:- loop:-:-",
 		},
 		{
 			// The initializer's names end with the statement, and the scope is
@@ -210,6 +211,49 @@ func TestCollectBlocksRangesAreColumnPrecise(t *testing.T) {
 	}
 	if !contains(arm, inside) {
 		t.Errorf("call in the if's body reported as outside the arm")
+	}
+}
+
+// TestCollectBlocksRunLaterParts guards the two statements written outside the
+// region they run in: a for's post statement runs after each pass of the body,
+// not before it and not once, and a select's communication runs only on its
+// own arm.
+func TestCollectBlocksRunLaterParts(t *testing.T) {
+	src := "for i := 0; i < 3; post() {\n inBody()\n}\nselect {\ncase v = <-recv():\n _ = v\ndefault:\n}"
+	blocks, fset, fn := parseBody(t, src)
+	at := map[string]token.Position{}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if ident, ok := call.Fun.(*ast.Ident); ok {
+				at[ident.Name] = fset.Position(ident.Pos())
+			}
+		}
+		return true
+	})
+	holding := func(name string) []BlockKind {
+		var kinds []BlockKind
+		for _, b := range blocks {
+			if contains(b, at[name]) {
+				kinds = append(kinds, b.Kind)
+			}
+		}
+		return kinds
+	}
+	// The scope holds the whole for statement; the post sits in one loop
+	// region more, and it is not the body's.
+	if got := holding("post"); len(got) != 2 || got[1] != BlockLoop {
+		t.Errorf("post statement held by %v, want the for's scope and its own loop region", got)
+	}
+	if got := holding("inBody"); len(got) != 2 || got[1] != BlockLoop {
+		t.Errorf("body call held by %v, want the for's scope and the body's loop region", got)
+	}
+	for _, b := range blocks {
+		if b.Kind == BlockLoop && contains(b, at["post"]) && contains(b, at["inBody"]) {
+			t.Errorf("one loop region holds both the post statement and the body")
+		}
+	}
+	if got := holding("recv"); len(got) != 1 || got[0] != BlockCase {
+		t.Errorf("select communication held by %v, want its case arm", got)
 	}
 }
 

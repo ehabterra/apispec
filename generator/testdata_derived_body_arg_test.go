@@ -163,18 +163,150 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 		t.Errorf("/denied 200 = %q, want the Item the caller hands send(w, v)", ref)
 	}
 
-	// A parameter the method reassigns before encoding is not the caller's
-	// value: `v = map[string]any{"data": v}` sends the map, never a bare Receipt,
-	// and the derived sendWrapped pattern now declines (the unit cases in
-	// TestParamIndexValueIndexOf pin that). CHANGE-DETECTOR: the walk into
-	// sendWrapped still binds `v` to the caller's argument without reading the
-	// method's own assignment to it — the response-body side of the gap #638
-	// files for router parameters — so Receipt is documented anyway. When that
-	// binding learns to see the reassignment, this flips: assert the Receipt is
-	// gone instead.
-	receipts := opAt("/receipts")
-	if ref := schemaRefAt(receipts, "200"); !strings.HasSuffix(ref, "_Receipt") {
-		t.Errorf("/receipts 200 = %q — the walk no longer reads the caller's Receipt through a "+
-			"reassigned parameter; flip this to assert the Receipt is absent", ref)
+	// A parameter the method reassigns before encoding it is not the caller's
+	// value: `v = map[string]any{"data": v}` sends the map, never a bare Receipt
+	// (issue #662). The derived sendWrapped pattern declines (the unit cases in
+	// TestParamIndexValueIndexOf pin that), and so does the walk from Encode's
+	// v to the caller's argument; v is then resolved in the method's own scope.
+	// A general object is the honest answer there, a Receipt is not.
+	jsonSchemaAt := func(path string, op *spec.Operation, status string) *spec.Schema {
+		t.Helper()
+		resp, ok := op.Responses[status]
+		if !ok {
+			t.Fatalf("%s lost its %s; have %v", path, status, sortedStatusKeys(op))
+		}
+		mt, ok := resp.Content["application/json"]
+		if !ok || mt.Schema == nil {
+			t.Fatalf("%s %s has no JSON schema; content = %v", path, status, resp.Content)
+		}
+		return mt.Schema
+	}
+	wantObject := func(what string, sc *spec.Schema, notType string) {
+		t.Helper()
+		if sc.Ref != "" || sc.Type != "object" {
+			t.Errorf("%s = {$ref: %q, type: %q}, want an object — not the caller's %s handed to a "+
+				"parameter the method overwrites", what, sc.Ref, sc.Type, notType)
+		}
+	}
+	noComponent := func(suffix, why string) {
+		t.Helper()
+		for name := range out.Components.Schemas {
+			if strings.HasSuffix(name, suffix) {
+				t.Errorf("component %s registered — %s", name, why)
+			}
+		}
+	}
+	wantObject("/receipts 200", jsonSchemaAt("/receipts", opAt("/receipts"), "200"), "Receipt")
+	noComponent("_Receipt", "the caller's bare value was read as the body of a helper that wraps it")
+
+	// The same hole on the request side: `dst = &Envelope{Data: dst};
+	// Decode(dst)` fills the envelope, not the caller's Shipment.
+	shipments := opOf("POST", "/shipments")
+	if shipments.RequestBody == nil {
+		t.Fatalf("POST /shipments lost its request body")
+	}
+	if mt, ok := shipments.RequestBody.Content["application/json"]; !ok || mt.Schema == nil {
+		t.Errorf("POST /shipments request has no JSON schema: %v", shipments.RequestBody.Content)
+	} else {
+		wantObject("POST /shipments request", mt.Schema, "Shipment")
+	}
+	noComponent("_Shipment", "the caller's bare value was read as the request body of a decoder "+
+		"that reassigns its destination")
+
+	// A conditional default (`if v == nil { v = []Coupon{} }`) leaves the
+	// caller's Ticket as one of two candidates. Claiming it alone is a guess,
+	// and the default alone is no better: the parameter's own general type is
+	// what is left.
+	defaulted := jsonSchemaAt("/defaulted", opAt("/defaulted"), "200")
+	wantObject("/defaulted 200", defaulted, "Ticket")
+	if defaulted.Items != nil {
+		t.Errorf("/defaulted 200 documents the default's array as if certain: %+v", defaulted)
+	}
+
+	// Handing the parameter back to itself through a local (`out := v; v =
+	// out`) is no overwrite: the body is still the caller's Ticket.
+	if ref := schemaRefAt(opAt("/aliased"), "200"); !strings.HasSuffix(ref, "_Ticket") {
+		t.Errorf("/aliased 200 = %q, want the Ticket sendAliased hands back to its own parameter", ref)
+	}
+
+	// Only a write to the parameter that can reach the call counts. A local
+	// declared under v's name in an inner block is another variable, and a
+	// write below the Encode never runs before it: both bodies are still the
+	// caller's. Below the call inside the loop the call is in, the write runs
+	// before every pass but the first, so the caller's Token is no longer
+	// certain.
+	for path, want := range map[string]string{"/ledgers": "_Ledger", "/badges": "_Badge"} {
+		if ref := schemaRefAt(opAt(path), "200"); !strings.HasSuffix(ref, want) {
+			t.Errorf("%s 200 = %q, want the %s the caller hands a helper that never overwrites it "+
+				"before encoding", path, ref, want[1:])
+		}
+	}
+	wantObject("/tokens 200", jsonSchemaAt("/tokens", opAt("/tokens"), "200"), "Token")
+	noComponent("_Token", "a write the loop carries back to the call was read as unreachable")
+
+	// The other way round: the Encode reads the shadow, `v := map{"data": v}`,
+	// so the caller's binding of the parameter v says nothing about it. The
+	// body is the map, never the caller's bare Beta.
+	betas := jsonSchemaAt("/betas", opAt("/betas"), "200")
+	wantObject("/betas 200", betas, "Beta")
+	noComponent("_Beta", "the caller's argument was bound to a local that only shares the parameter's name")
+
+	// A detour through a local counts only for what reaches it. `out` set from
+	// a shadow of v (`{ v := map{"data": v}; out = v }; v = out`) hands on the
+	// map, not the caller's Pass; a write to `out` below the Encode never
+	// reaches `v = out`, so the caller's Stamp is still the body.
+	wantObject("/passes 200", jsonSchemaAt("/passes", opAt("/passes"), "200"), "Pass")
+	noComponent("_Pass", "a local set from a shadow of the parameter was read as the parameter")
+	if ref := schemaRefAt(opAt("/stamps"), "200"); !strings.HasSuffix(ref, "_Stamp") {
+		t.Errorf("/stamps 200 = %q, want the Stamp a later write to the alias does not change", ref)
+	}
+
+	// An interface-typed parameter wrapped on one branch is the caller's Parcel
+	// OR the Wrapper. Neither the assignment in the helper nor the caller's
+	// binding may narrow it alone; the declared Payload is what is left. On
+	// every path, the Wrapper is the body.
+	for _, path := range []string{"/parcels", "/boxes"} {
+		if ref := schemaRefAt(opAt(path), "200"); !strings.HasSuffix(ref, "_Payload") {
+			t.Errorf("%s 200 = %q, want the declared Payload — the parameter is wrapped on one "+
+				"branch only", path, ref)
+		}
+	}
+	if ref := schemaRefAt(opAt("/wrappers"), "200"); !strings.HasSuffix(ref, "_Wrapper") {
+		t.Errorf("/wrappers 200 = %q, want the Wrapper alwaysWrap assigns on every path", ref)
+	}
+
+	// The incoming value still reaches the use when a saved copy may be put
+	// back after the wrap, when the wrap is a loop's post statement (it runs
+	// after the first pass), or when it is a select receive (it runs on its arm
+	// only). Restored before an unconditional wrap, or wrapped before the loop,
+	// the Wrapper stays the body.
+	for _, path := range []string{"/crates", "/pallets", "/bins"} {
+		if ref := schemaRefAt(opAt(path), "200"); !strings.HasSuffix(ref, "_Payload") {
+			t.Errorf("%s 200 = %q, want the declared Payload — the caller's Parcel can still "+
+				"reach the encode", path, ref)
+		}
+	}
+	for _, path := range []string{"/lids", "/coils"} {
+		if ref := schemaRefAt(opAt(path), "200"); !strings.HasSuffix(ref, "_Wrapper") {
+			t.Errorf("%s 200 = %q, want the Wrapper written on every path to the encode", path, ref)
+		}
+	}
+
+	// A local of the alias's name declared in a block the hand-back is not in
+	// is another variable: the body is still the caller's Tag. A write to the
+	// alias itself in that block, or a hand-back from the block's own local,
+	// is not the caller's value.
+	if ref := schemaRefAt(opAt("/tags"), "200"); !strings.HasSuffix(ref, "_Tag") {
+		t.Errorf("/tags 200 = %q, want the Tag a sibling block's same-named local does not change", ref)
+	}
+	wantObject("/seals 200", jsonSchemaAt("/seals", opAt("/seals"), "200"), "Seal")
+	noComponent("_Seal", "an alias rewritten in a block was read as the parameter")
+	wantObject("/chips 200", jsonSchemaAt("/chips", opAt("/chips"), "200"), "Chip")
+	noComponent("_Chip", "a block's own local was read as the outer alias")
+
+	// Only the callee's assignments decide: the caller's own `v := Voucher{}`
+	// shares send's parameter name, and send never overwrites its v.
+	if ref := schemaRefAt(opAt("/vouchers"), "200"); !strings.HasSuffix(ref, "_Voucher") {
+		t.Errorf("/vouchers 200 = %q, want the Voucher the caller's same-named local holds", ref)
 	}
 }

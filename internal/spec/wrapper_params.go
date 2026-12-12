@@ -178,9 +178,18 @@ func (p *paramIndex) valueIndexOf(w *wrapperMethod, arg *metadata.CallArgument) 
 	return p.identityOf(w, params, arg, wrapperAssignHops, map[string]bool{})
 }
 
-// identityOf resolves one value expression for valueIndexOf. onPath holds the
-// locals on the current assignment path, so a cycle (`a = b; b = a`) stops while
-// two branches through the same local both still resolve.
+// identityOf resolves one value expression for valueIndexOf, against the
+// wrapper method's own assignments (see paramIdentity for the rule).
+func (p *paramIndex) identityOf(w *wrapperMethod, params []string, arg *metadata.CallArgument, hops int, onPath map[string]bool) (int, bool) {
+	return paramIdentity(func(name string, _ *metadata.Assignment) []metadata.Assignment { return p.assignmentsOf(w, name) },
+		params, arg, nil, hops, onPath)
+}
+
+// paramIdentity resolves which of params a value expression IS, following the
+// locals it names back through assignmentsOf, the assignments of the function
+// it is written in. onPath holds the locals on the current assignment path, so
+// a cycle (`a = b; b = a`) stops while two branches through the same local both
+// still resolve.
 //
 // A parameter is a local whose first assignment is the caller's argument, and
 // it is held to the same rule as any other: the method may overwrite it.
@@ -190,16 +199,36 @@ func (p *paramIndex) valueIndexOf(w *wrapperMethod, arg *metadata.CallArgument) 
 // assignment hands on the parameter itself — a cycle back to its own name is
 // that — and a conditional default (`if v == nil { v = []T{} }`) declines like
 // any local with one branch that builds its own value.
-func (p *paramIndex) identityOf(w *wrapperMethod, params []string, arg *metadata.CallArgument, hops int, onPath map[string]bool) (int, bool) {
-	name := valueOperandIdent(arg)
-	if name == "" {
+//
+// An identifier that names a local declared under a parameter's name is not
+// that parameter (CallArgument.Local), and it declines: assignments are keyed
+// by name, so the shadow's own writes cannot be told apart from the
+// parameter's. `{ v := map[string]any{"data": v}; out = v }; v = out` hands
+// on the map, and reading the inner v as the parameter took it for the
+// caller's value.
+//
+// reader is the assignment whose right-hand side arg is, or nil for a value
+// read at the call itself; assignmentsOf receives it with each name, so a
+// caller that knows positions can keep only the writes that reach the point
+// the local is read at (overwritesParam does).
+//
+// The rule is shared: the derived wrapper patterns ask it which parameter a
+// body role is, and the walk from a parameter to its caller's argument
+// (argViaParent) asks it whether the parameter still holds that argument.
+func paramIdentity(assignmentsOf func(name string, reader *metadata.Assignment) []metadata.Assignment, params []string, arg *metadata.CallArgument, reader *metadata.Assignment, hops int, onPath map[string]bool) (int, bool) {
+	ident := valueOperand(arg)
+	if ident == nil {
 		return 0, false
 	}
+	name := ident.GetName()
 	param := slices.Index(params, name)
+	if param >= 0 && ident.Local {
+		return 0, false
+	}
 	if onPath[name] {
 		return param, param >= 0
 	}
-	assigns := p.assignmentsOf(w, name)
+	assigns := assignmentsOf(name, reader)
 	if len(assigns) == 0 {
 		return param, param >= 0
 	}
@@ -209,9 +238,9 @@ func (p *paramIndex) identityOf(w *wrapperMethod, params []string, arg *metadata
 	onPath[name] = true
 	defer delete(onPath, name)
 	found := param
-	for _, assign := range assigns {
-		value := assign.Value
-		i, ok := p.identityOf(w, params, &value, hops-1, onPath)
+	for k := range assigns {
+		value := assigns[k].Value
+		i, ok := paramIdentity(assignmentsOf, params, &value, &assigns[k], hops-1, onPath)
 		if !ok || (found >= 0 && i != found) {
 			return 0, false
 		}
@@ -220,18 +249,18 @@ func (p *paramIndex) identityOf(w *wrapperMethod, params []string, arg *metadata
 	return found, true
 }
 
-// valueOperandIdent returns the identifier an expression passes on unchanged,
-// and "" for one that computes a new value. `&v`, `*v`, `(v)`, `v.(T)` and
-// `T(v)` all hand on v itself; a selector into v, an index into it, arithmetic
-// or a call over it do not.
-func valueOperandIdent(arg *metadata.CallArgument) string {
+// valueOperand returns the identifier an expression passes on unchanged, and
+// nil for one that computes a new value. `&v`, `*v`, `(v)`, `v.(T)` and `T(v)`
+// all hand on v itself; a selector into v, an index into it, arithmetic or a
+// call over it do not.
+func valueOperand(arg *metadata.CallArgument) *metadata.CallArgument {
 	for depth := 0; arg != nil && depth < wrapperExprDepth; depth++ {
 		switch arg.GetKind() {
 		case metadata.KindIdent:
-			return arg.GetName()
+			return arg
 		case metadata.KindUnary:
 			if arg.GetValue() != "&" {
-				return ""
+				return nil
 			}
 			arg = arg.X
 		case metadata.KindStar, metadata.KindParen, metadata.KindTypeAssert:
@@ -239,14 +268,14 @@ func valueOperandIdent(arg *metadata.CallArgument) string {
 		case metadata.KindTypeConversion:
 			inner, ok := conversionOperand(arg)
 			if !ok {
-				return ""
+				return nil
 			}
 			arg = inner
 		default:
-			return ""
+			return nil
 		}
 	}
-	return ""
+	return nil
 }
 
 // paramsOf returns a method's parameter names in declaration order.
