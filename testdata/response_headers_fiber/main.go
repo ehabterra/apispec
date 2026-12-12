@@ -1,0 +1,47 @@
+// Package main sets response headers from fiber handlers (issue #363); see
+// testdata/response_headers for the shapes.
+package main
+
+import (
+	"strconv"
+
+	"github.com/gofiber/fiber/v2"
+)
+
+type Item struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type Error struct {
+	Message string `json:"message"`
+}
+
+func list(c *fiber.Ctx) error {
+	items := []Item{{ID: 1, Name: "a"}}
+	c.Set("X-Total-Count", strconv.Itoa(len(items)))
+	c.Set("Link", "</items?page=2>; rel=\"next\"")
+	return c.JSON(items)
+}
+
+func create(c *fiber.Ctx) error {
+	c.Set("X-Request-Id", "req-1")
+	var in Item
+	if err := c.BodyParser(&in); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(Error{Message: err.Error()})
+	}
+	if in.Name == "" {
+		c.Set("Retry-After", "30")
+		return c.SendStatus(fiber.StatusTooManyRequests)
+	}
+	c.Set(c.Method()+"-Echo", "1")
+	c.Set("Location", "/items/1")
+	return c.Status(fiber.StatusCreated).JSON(in)
+}
+
+func main() {
+	app := fiber.New()
+	app.Get("/items", list)
+	app.Post("/items", create)
+	_ = app.Listen(":8080")
+}
