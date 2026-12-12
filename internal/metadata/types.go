@@ -1103,7 +1103,18 @@ type Type struct {
 	// reader sees that order in `required` and in every generated client that
 	// preserves it. With this the original sequence is recoverable exactly
 	// (issue #487).
-	EmbedAt  []int    `yaml:"embed_at,omitempty"`
+	EmbedAt []int `yaml:"embed_at,omitempty"`
+
+	// EmbedComments holds each embed's doc and line comment, positionally
+	// aligned with Embeds and NoString where there is none.
+	//
+	// An embed that is published as ONE property — a tagged embed, or an
+	// embedded non-struct — is a field like any other to a reader, and its
+	// comment documents that property (description, `Deprecated:`). Promoted
+	// struct embeds ignore it: their properties carry their own field comments.
+	// Nil when no embed has a comment, so omitempty keeps it out of the goldens.
+	EmbedComments []int `yaml:"embed_comments,omitempty"`
+
 	Fields   []Field  `yaml:"fields,omitempty"`
 	Scope    int      `yaml:"scope,omitempty"`
 	Methods  []Method `yaml:"methods,omitempty"`

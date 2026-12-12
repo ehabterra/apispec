@@ -56,6 +56,7 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 - External package types resolved to underlying primitives, with `externalTypes` for custom overrides.
 - `go-playground/validator` tags mapped to OpenAPI constraints, routed by field type (`min` on a string → `minLength`, on a number → `minimum`, on a slice → `minItems`), with `dive` applying post-`dive` rules to elements.
 - Go doc comments on handlers → operation `summary`/`description`; on types and fields → schema and property `description`.
+- `Deprecated:` doc paragraphs (and swaggo `@Deprecated`) → `deprecated: true` on the operation, component schema or property.
 - CGO packages can be skipped to avoid build errors.
 
 ## Auth

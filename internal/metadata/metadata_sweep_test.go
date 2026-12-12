@@ -910,6 +910,43 @@ func TestSweepProcessStructFieldsEmbedded(t *testing.T) {
 	}
 }
 
+// TestProcessStructFieldsEmbedComments: an embed's comment is recorded
+// positionally, and the slice is dropped whole when no embed has one, so it
+// stays out of the goldens (issue #358).
+func TestProcessStructFieldsEmbedComments(t *testing.T) {
+	structOf := func(src string) *ast.StructType {
+		t.Helper()
+		file, err := parser.ParseFile(token.NewFileSet(), "e.go", src, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("ParseFile: %v", err)
+		}
+		st, ok := file.Decls[0].(*ast.GenDecl).Specs[0].(*ast.TypeSpec).Type.(*ast.StructType)
+		if !ok {
+			t.Fatal("not a struct type")
+		}
+		return st
+	}
+
+	m := sweepMeta()
+	typ := &Type{}
+	processStructFields(structOf("package p\n\ntype T struct {\n\tA\n\t// Deprecated: use C.\n\tB `json:\"b\"`\n}\n"), "p", m, typ, nil)
+	if len(typ.EmbedComments) != 2 {
+		t.Fatalf("EmbedComments = %v, want one slot per embed", typ.EmbedComments)
+	}
+	if typ.EmbedComments[0] != NoString {
+		t.Errorf("uncommented embed A recorded %q", m.StringPool.GetString(typ.EmbedComments[0]))
+	}
+	if got := m.StringPool.GetString(typ.EmbedComments[1]); got != "Deprecated: use C." {
+		t.Errorf("embed B comment = %q", got)
+	}
+
+	bare := &Type{}
+	processStructFields(structOf("package p\n\ntype T struct {\n\tA\n\tB\n}\n"), "p", m, bare, nil)
+	if bare.EmbedComments != nil {
+		t.Errorf("EmbedComments = %v, want nil when no embed has a comment", bare.EmbedComments)
+	}
+}
+
 func TestSweepProcessFunctionsMockNamedAndConstDecl(t *testing.T) {
 	m := sweepMeta()
 	file, fset := sweepParseFile(t, "package p\n\nfunc MockThing() {}\n\nfunc realFn() { const c = 1 }\n")

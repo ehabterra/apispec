@@ -89,6 +89,7 @@ type Operation struct {
 	Parameters  []Parameter         `yaml:"parameters,omitempty" json:"parameters,omitempty"`
 	RequestBody *RequestBody        `yaml:"requestBody,omitempty" json:"requestBody,omitempty"`
 	Responses   map[string]Response `yaml:"responses" json:"responses"`
+	Deprecated  bool                `yaml:"deprecated,omitempty" json:"deprecated,omitempty"`
 	// Security is a pointer so its three states are distinguishable: nil =>
 	// omitted (the operation inherits the document-level security); a non-nil
 	// pointer to an empty slice => `security: []` (explicitly public, overriding

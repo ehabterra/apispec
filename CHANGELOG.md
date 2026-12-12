@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `router.ServeFiles("/static/*filepath", fs)` is documented as `GET` with an
   opaque binary body; a route pattern can now fix its verb with `method:` for
   a registrar that names it nowhere (#784).
+- **`deprecated: true` from Go doc comments.** A deprecated endpoint, type or
+  field was indistinguishable from a current one. A doc-comment paragraph
+  starting `Deprecated: ` (Go's convention) now marks the handler's operation,
+  the type's component schema, or the field's property deprecated; swaggo's
+  `@Deprecated` marks the operation. The match is exact, so the word in prose
+  marks nothing, and it holds under `excludeTypeComments` (#358).
 
 ## [0.5.13] - 2026-12-11
 
