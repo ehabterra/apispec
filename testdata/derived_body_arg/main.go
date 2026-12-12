@@ -155,6 +155,53 @@ func (rt *R) sendLooped(w http.ResponseWriter, v any) {
 	}
 }
 
+// maybeWrap wraps its interface-typed parameter only on one branch: the body
+// is the caller's Parcel OR the Wrapper, and the Wrapper alone is no more
+// certain than the Parcel alone.
+func maybeWrap(w http.ResponseWriter, v Payload, wrap bool) {
+	if wrap {
+		v = Wrapper{Data: v}
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// alwaysWrap wraps its interface-typed parameter on every path: the body is
+// the Wrapper.
+func alwaysWrap(w http.ResponseWriter, v Payload) {
+	v = Wrapper{Data: v}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// sendMaybeWrapped is maybeWrap as a method.
+func (rt *R) sendMaybeWrapped(w http.ResponseWriter, v Payload, wrap bool) {
+	if wrap {
+		v = Wrapper{Data: v}
+	}
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// sendDetoured hands its parameter a value through a local that was set from
+// a shadow of it: the encoded value is the shadow's map, not the caller's.
+func (rt *R) sendDetoured(w http.ResponseWriter, v any) {
+	var out any
+	{
+		v := map[string]any{"data": v}
+		out = v
+	}
+	v = out
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// sendAliasReset hands its parameter back to itself through a local and
+// rewrites the local only after the call: the body is still the caller's.
+func (rt *R) sendAliasReset(w http.ResponseWriter, v any) {
+	out := v
+	v = out
+	_ = json.NewEncoder(w).Encode(v)
+	out = 0
+	_ = out
+}
+
 // reject builds its message from the request and forwards its status: the
 // status is the caller's, the body is not.
 func (rt *R) reject(w http.ResponseWriter, req *http.Request, code int) {
@@ -225,6 +272,37 @@ type Badge struct {
 // Token is handed to sendLooped.
 type Token struct {
 	Value string `json:"value"`
+}
+
+// Payload is the interface maybeWrap, alwaysWrap and sendMaybeWrapped accept.
+type Payload interface {
+	Kind() string
+}
+
+// Parcel is the Payload the callers hand in.
+type Parcel struct {
+	Weight int `json:"weight"`
+}
+
+// Kind implements Payload.
+func (Parcel) Kind() string { return "parcel" }
+
+// Wrapper is the Payload the helpers wrap a value in.
+type Wrapper struct {
+	Data Payload `json:"data"`
+}
+
+// Kind implements Payload.
+func (Wrapper) Kind() string { return "wrapper" }
+
+// Pass is handed to sendDetoured.
+type Pass struct {
+	Gate string `json:"gate"`
+}
+
+// Stamp is handed to sendAliasReset.
+type Stamp struct {
+	Mark string `json:"mark"`
 }
 
 // Shipment is the payload handed to bindWrapped.
@@ -348,6 +426,26 @@ func tokens(w http.ResponseWriter, r *http.Request) {
 	(&R{}).sendLooped(w, Token{})
 }
 
+func parcels(w http.ResponseWriter, r *http.Request) {
+	maybeWrap(w, Parcel{}, r.URL.Query().Get("wrap") != "")
+}
+
+func wrappers(w http.ResponseWriter, r *http.Request) {
+	alwaysWrap(w, Parcel{})
+}
+
+func boxes(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendMaybeWrapped(w, Parcel{}, r.URL.Query().Get("wrap") != "")
+}
+
+func passes(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendDetoured(w, Pass{})
+}
+
+func stamps(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendAliasReset(w, Stamp{})
+}
+
 func denied(w http.ResponseWriter, r *http.Request) {
 	rt := &R{}
 	if r.URL.Query().Get("token") == "" {
@@ -376,5 +474,10 @@ func main() {
 	mux.HandleFunc("GET /betas", betas)
 	mux.HandleFunc("GET /badges", badges)
 	mux.HandleFunc("GET /tokens", tokens)
+	mux.HandleFunc("GET /parcels", parcels)
+	mux.HandleFunc("GET /wrappers", wrappers)
+	mux.HandleFunc("GET /boxes", boxes)
+	mux.HandleFunc("GET /passes", passes)
+	mux.HandleFunc("GET /stamps", stamps)
 	_ = http.ListenAndServe(":8080", mux)
 }

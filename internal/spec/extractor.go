@@ -5110,7 +5110,23 @@ func overwritesParam(frame metadata.Call, name string, uses ...codePos) bool {
 	if len(assigns) == 0 {
 		return false
 	}
-	lookup := func(n string) []metadata.Assignment { return am[n] }
+	// A local the parameter is handed back through is read where that
+	// assignment is written, so only its writes that reach that point count:
+	// `out := v; v = out; Encode(v); out = 0` still sends the caller's value.
+	lookup := func(n string, reader *metadata.Assignment) []metadata.Assignment {
+		writes := am[n]
+		if reader == nil {
+			return writes
+		}
+		at := []codePos{assignmentPos(frame.Meta, reader)}
+		var live []metadata.Assignment
+		for i := range writes {
+			if writeReachesUse(frame.Meta, &writes[i], at, blocks) {
+				live = append(live, writes[i])
+			}
+		}
+		return live
+	}
 	params := []string{name}
 	onPath := map[string]bool{name: true}
 	for i := range assigns {
@@ -5118,7 +5134,7 @@ func overwritesParam(frame metadata.Call, name string, uses ...codePos) bool {
 			continue
 		}
 		value := assigns[i].Value
-		if _, ok := paramIdentity(lookup, params, &value, wrapperAssignHops-1, onPath); !ok {
+		if _, ok := paramIdentity(lookup, params, &value, &assigns[i], wrapperAssignHops-1, onPath); !ok {
 			return true
 		}
 	}
@@ -6052,8 +6068,77 @@ func (r *BasePatternMatcher) concreteSetFromEnclosingFunc(arg *metadata.CallArgu
 			set = append(set, ct)
 		}
 	}
+	if len(set) > 0 && !arg.Local && incomingReaches(meta, fn, arg.GetName(), callPoint(edge).pos) {
+		return nil
+	}
 	slices.Sort(set)
 	return set
+}
+
+// incomingReaches reports whether name is a parameter of fn that may still
+// hold its caller's argument at use: no write to it that hands on something
+// else runs on every path to the use.
+//
+//	func maybeWrap(w http.ResponseWriter, v Payload, wrap bool) {
+//		if wrap {
+//			v = Wrapper{Data: v}
+//		}
+//		_ = json.NewEncoder(w).Encode(v)
+//	}
+//
+// The assignments list only the Wrapper, but the false branch encodes the
+// caller's value, so the Wrapper is one of two candidates and narrowing to it
+// is a guess. An unconditional `v = Wrapper{Data: v}` above the use leaves the
+// Wrapper as the only value, and the narrowing stands.
+//
+// A write the block facts cannot place counts as reaching every use, which
+// keeps the narrowing as it was: missing facts must not change a spec.
+func incomingReaches(meta *metadata.Metadata, fn *metadata.Function, name string, use codePos) bool {
+	isParam := false
+	for i := range fn.Signature.Args {
+		if fn.Signature.Args[i].GetName() == name {
+			isParam = true
+			break
+		}
+	}
+	if !isParam {
+		return false
+	}
+	am := fn.AssignmentMap
+	lookup := func(n string, _ *metadata.Assignment) []metadata.Assignment { return am[n] }
+	assigns := am[name]
+	for i := range assigns {
+		if assigns[i].Shadow {
+			continue
+		}
+		value := assigns[i].Value
+		if _, identity := paramIdentity(lookup, []string{name}, &value, &assigns[i], wrapperAssignHops-1, map[string]bool{name: true}); identity {
+			continue
+		}
+		if writeDominates(assignmentPos(meta, &assigns[i]), use, fn.Blocks) {
+			return false
+		}
+	}
+	return true
+}
+
+// writeDominates reports whether a write at `at` runs on every path through
+// the frame that reaches use: it is written above the use, and no region of
+// the frame (an if arm, a case, a loop, a function literal) holds the write
+// without also holding the use. Unplaceable positions answer true.
+func writeDominates(at, use codePos, blocks []metadata.Block) bool {
+	if !at.valid() || !use.valid() || at.file != use.file {
+		return true
+	}
+	if !at.beforeOrAt(use) {
+		return false
+	}
+	for _, b := range blocks {
+		if b.Kind != metadata.BlockScope && blockContains(b, at) && !blockContains(b, use) {
+			return false
+		}
+	}
+	return true
 }
 
 // concreteFromParamBinding resolves an interface-typed parameter used as a
@@ -6082,6 +6167,13 @@ func (r *BasePatternMatcher) concreteFromParamBinding(arg *metadata.CallArgument
 	}
 	callerArg, ok := p.GetEdge().ParamArgMap[arg.GetName()]
 	if !ok {
+		return ""
+	}
+	// The binding is the parameter's value only while the function has not
+	// overwritten it before the use, and only for an identifier that reads the
+	// parameter — the rule the walk to the caller's argument already holds a
+	// value role to (paramViaParent).
+	if arg.Local || overwritesParam(edge.Caller, arg.GetName(), callPoint(edge).pos) {
 		return ""
 	}
 	ct := r.contextProvider.GetArgumentInfo(&callerArg)

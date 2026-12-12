@@ -251,6 +251,30 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 	wantObject("/betas 200", betas, "Beta")
 	noComponent("_Beta", "the caller's argument was bound to a local that only shares the parameter's name")
 
+	// A detour through a local counts only for what reaches it. `out` set from
+	// a shadow of v (`{ v := map{"data": v}; out = v }; v = out`) hands on the
+	// map, not the caller's Pass; a write to `out` below the Encode never
+	// reaches `v = out`, so the caller's Stamp is still the body.
+	wantObject("/passes 200", jsonSchemaAt("/passes", opAt("/passes"), "200"), "Pass")
+	noComponent("_Pass", "a local set from a shadow of the parameter was read as the parameter")
+	if ref := schemaRefAt(opAt("/stamps"), "200"); !strings.HasSuffix(ref, "_Stamp") {
+		t.Errorf("/stamps 200 = %q, want the Stamp a later write to the alias does not change", ref)
+	}
+
+	// An interface-typed parameter wrapped on one branch is the caller's Parcel
+	// OR the Wrapper. Neither the assignment in the helper nor the caller's
+	// binding may narrow it alone; the declared Payload is what is left. On
+	// every path, the Wrapper is the body.
+	for _, path := range []string{"/parcels", "/boxes"} {
+		if ref := schemaRefAt(opAt(path), "200"); !strings.HasSuffix(ref, "_Payload") {
+			t.Errorf("%s 200 = %q, want the declared Payload — the parameter is wrapped on one "+
+				"branch only", path, ref)
+		}
+	}
+	if ref := schemaRefAt(opAt("/wrappers"), "200"); !strings.HasSuffix(ref, "_Wrapper") {
+		t.Errorf("/wrappers 200 = %q, want the Wrapper alwaysWrap assigns on every path", ref)
+	}
+
 	// Only the callee's assignments decide: the caller's own `v := Voucher{}`
 	// shares send's parameter name, and send never overwrites its v.
 	if ref := schemaRefAt(opAt("/vouchers"), "200"); !strings.HasSuffix(ref, "_Voucher") {
