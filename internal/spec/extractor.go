@@ -52,10 +52,18 @@ type RouteInfo struct {
 	MountPath string
 	Method    string
 	Handler   string
-	Package   string
-	File      string
-	Function  string
-	Summary   string
+	// HandlerNone marks a registration that serves without a handler function
+	// (httprouter's ServeFiles takes a file system). It stands in for the
+	// handler in IsValid, and the operation carries no handler-derived summary,
+	// body or operationId: the id falls back to the method-and-path form.
+	HandlerNone bool
+	// FileServer marks a registration whose pattern declares it serves files,
+	// which selects the file-content responses. Handler absence alone does not.
+	FileServer bool
+	Package    string
+	File       string
+	Function   string
+	Summary    string
 	// Description is the operation's long description, sourced from the handler's
 	// Go doc comment (issue #168) when not otherwise set.
 	Description string
@@ -169,7 +177,7 @@ func NewRouteInfo() *RouteInfo {
 
 // IsValid checks if the route info is valid
 func (r *RouteInfo) IsValid() bool {
-	return r.hasPath() && r.Handler != ""
+	return r.hasPath() && (r.Handler != "" || r.HandlerNone)
 }
 
 // hasPath reports whether a registration path has been extracted, counting an

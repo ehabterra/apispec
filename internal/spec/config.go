@@ -590,7 +590,26 @@ type RoutePattern struct {
 	// as a fallback: that read is implicit (the index defaults to 0, so it
 	// inspects the first argument of every verb-less pattern) and it accepts only
 	// a single verb.
-	MethodFromArg  bool `yaml:"methodFromArg,omitempty" json:"methodFromArg,omitempty"`
+	MethodFromArg bool `yaml:"methodFromArg,omitempty" json:"methodFromArg,omitempty"`
+
+	// Method is the one verb a call registers by its nature, for a registrar
+	// that names it nowhere: httprouter's `ServeFiles(path, fs)` always serves
+	// GET, with the verb in neither the call name nor an argument, so without
+	// this the route fell to the POST default or, with no handler, vanished.
+	//
+	// It is an explicit verb source (golden rule #8): the route is marked
+	// MethodExplicit, so `switch r.Method` splitting and name inference stay
+	// off. It outranks MethodFromCall/MethodFromArg when a hand-written config
+	// sets both, because a pattern that fixes its verb has nothing left to read.
+	Method string `yaml:"method,omitempty" json:"method,omitempty"`
+
+	// FileServer marks a call that serves files from a file system rather than
+	// running a handler, so its operation answers with file bytes and a
+	// not-found. It is separate from a missing handler argument: a handlerless
+	// registrar that is not a file server (a redirect, say) must not inherit
+	// file responses just because it has no handler to read.
+	FileServer bool `yaml:"fileServer,omitempty" json:"fileServer,omitempty"`
+
 	PathFromArg    bool `yaml:"pathFromArg,omitempty" json:"pathFromArg,omitempty"`       // Extract path from argument
 	HandlerFromArg bool `yaml:"handlerFromArg,omitempty" json:"handlerFromArg,omitempty"` // Extract handler from argument
 

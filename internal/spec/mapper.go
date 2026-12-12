@@ -674,7 +674,7 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		}
 		// An unbound handler renders as its type; left empty, the id is
 		// repaired to the operation's method and path (repairOperationIDs).
-		if route.HandlerUnbound {
+		if route.HandlerUnbound || route.HandlerNone {
 			operationID = ""
 		}
 		// Fill the summary/description from the handler's Go doc comment (issue
@@ -742,6 +742,9 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 
 		// Add responses
 		operation.Responses = buildResponses(route.Response)
+		if route.FileServer && len(route.Response) == 0 {
+			operation.Responses = fileServerResponses()
+		}
 
 		// Per-operation security resolved from detected auth middleware.
 		// route.Security: nil => inherit the document-level security (field
@@ -1223,6 +1226,22 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 // sentinels the mapper consumes rather than emits.
 func isFormSentinel(in string) bool {
 	return in == paramInForm || in == paramInFormFile
+}
+
+// fileServerResponses is the response of a registration that serves files with
+// no handler to read: the bytes of whatever file the path names, so an opaque
+// binary body rather than the JSON object the no-response default would invent
+// (golden rule #7). A missing file is the other outcome every file server has.
+func fileServerResponses() map[string]Response {
+	return map[string]Response{
+		"200": {
+			Description: "File content",
+			Content: map[string]MediaType{
+				"application/octet-stream": {Schema: &Schema{Type: "string", Format: "binary"}},
+			},
+		},
+		"404": {Description: "File not found"},
+	}
 }
 
 func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {

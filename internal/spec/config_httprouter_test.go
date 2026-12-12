@@ -57,7 +57,7 @@ func TestDefaultHttprouterConfig(t *testing.T) {
 			t.Errorf("%s: want one verb-from-arg pattern (method 0, path 1, handler 2), got %+v", call, ps)
 		}
 	}
-	for _, call := range []string{"Get", "Lookup", "ServeFiles", "HandleFunc", "Handlers"} {
+	for _, call := range []string{"Get", "Lookup", "HandleFunc", "Handlers"} {
 		if ps := matching(call); len(ps) != 0 {
 			t.Errorf("%s: want no route pattern, got %+v", call, ps)
 		}

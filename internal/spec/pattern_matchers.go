@@ -944,7 +944,7 @@ func (r *RoutePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 // on its own (issue #694).
 func (r *RoutePatternMatcherImpl) IsVerbModifier(edge *metadata.CallGraphEdge, node TrackerNodeInterface) bool {
 	p := r.pattern
-	carriesVerb := p.MethodFromCall || p.MethodFromHandler || p.MethodFromArg || p.MethodFromPath
+	carriesVerb := p.Method != "" || p.MethodFromCall || p.MethodFromHandler || p.MethodFromArg || p.MethodFromPath
 	if !carriesVerb || p.PathFromArg || p.HandlerFromArg || !r.MatchEdge(edge) {
 		return false
 	}
@@ -1135,7 +1135,13 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 	found := false
 	edge := node.GetEdge()
 
-	if r.pattern.MethodFromCall {
+	if r.pattern.Method != "" {
+		routeInfo.Method = strings.ToUpper(r.pattern.Method)
+		routeInfo.MethodExplicit = true
+		routeInfo.HandlerNone = !r.pattern.HandlerFromArg
+		routeInfo.FileServer = r.pattern.FileServer && routeInfo.HandlerNone
+		found = true
+	} else if r.pattern.MethodFromCall {
 		funcName := r.contextProvider.GetString(edge.Callee.Name)
 		routeInfo.Method = r.extractMethodFromFunctionNameWithConfig(funcName, r.pattern.MethodExtraction)
 		routeInfo.MethodExplicit = true
