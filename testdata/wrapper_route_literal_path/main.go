@@ -23,12 +23,19 @@
 //
 //	Fmt       r.chi.Get(fmt.Sprintf("/v3%s", p), h)
 //	Concat    r.chi.Get(p+"%s", h)       (a bare "%s" outside Sprintf is text)
+//
+// path.Join resolves once every argument does, cleaned the way path.Join
+// cleans (issue #708): Join("/a/") is /fixed/a and Join("/b/../c") is
+// /fixed/c. A runtime argument — at the call site or inside the Join — leaves
+// the route reported, never documented at the literal part alone, and a
+// module's own function named Join is not taken for path.Join.
 package main
 
 import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path"
 
 	"github.com/go-chi/chi/v5"
@@ -59,6 +66,10 @@ func (r *Router) Ident(p string, h http.HandlerFunc)  { r.chi.Get(fmt.Sprintf("%
 func (r *Router) Fmt(p string, h http.HandlerFunc)    { r.chi.Get(fmt.Sprintf("/v3%s", p), h) }
 func (r *Router) Concat(p string, h http.HandlerFunc) { r.chi.Get(p+"%s", h) }
 
+// Join is this module's own function, not path.Join: it returns its second
+// argument, which the call-result rung reads as /only.
+func Join(prefix, p string) string { return p }
+
 func item(w http.ResponseWriter, req *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{ID: 1})
 }
@@ -75,5 +86,10 @@ func main() {
 	r.Ident("/ident", item)
 	r.Fmt("/formatted", item)
 	r.Concat("/concat", item)
+	r.Join("/a/", item)
+	r.Join("/b/../c", item)
+	r.Join(os.Getenv("ROUTE"), item)
+	c.Get(path.Join("/x", os.Getenv("ROUTE")), item)
+	c.Get(Join("/neg", "/only"), item)
 	_ = http.ListenAndServe(":8080", c)
 }

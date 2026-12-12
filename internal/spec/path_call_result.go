@@ -60,6 +60,11 @@ func (b *BasePatternMatcher) callResultPath(call *metadata.CallArgument, node Tr
 	if call == nil || call.GetKind() != metadata.KindCall || depth >= maxPathVarDepth {
 		return "", false
 	}
+	// The standard library's path.Join has no body to read, and its result is
+	// known exactly once its arguments are (issue #708).
+	if isPathJoin(call) {
+		return b.joinedPath(call, node, at, depth)
+	}
 	meta := b.metadata()
 	if meta == nil {
 		return "", false

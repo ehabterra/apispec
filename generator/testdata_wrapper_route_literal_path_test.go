@@ -47,17 +47,37 @@ func TestTestdata_WrapperRouteLiteralPath(t *testing.T) {
 	}
 
 	// Where the inner registration's path resolves, it is the one documented:
-	// the fixed text is kept. `path.Join(...)` shapes do not resolve, so those
-	// routes are left out (reported at runtime) rather than put at a wrong path.
-	for _, want := range []string{"/v2/orders", "/carts/", "/concat%s"} {
-		if _, ok := out.Paths[want]; !ok {
-			t.Errorf("%s missing; have %v", want, mapPathKeys(out.Paths))
+	// the fixed text is kept. A path.Join resolves once every argument does,
+	// cleaned as path.Join cleans it (issue #708).
+	want := []string{
+		"/v2/orders", "/carts/", "/concat%s",
+		"/fixed/users", "/hop/books",
+		"/fixed/a", // Join("/a/"): the trailing slash is dropped
+		"/fixed/c", // Join("/b/../c"): the parent step is collapsed
+		"/only",    // the module's own Join, read through its body
+	}
+	for _, p := range want {
+		if item, ok := out.Paths[p]; !ok || item.Get == nil {
+			t.Errorf("GET %s missing; have %v", p, mapPathKeys(out.Paths))
 		}
 	}
+
+	// Negative cases. A runtime argument — the caller's os.Getenv, or one
+	// written into the Join — must not leave the route at the literal part
+	// alone; the registration is reported instead. Neither the uncleaned path
+	// nor the module's own Join read as path.Join may appear.
+	for _, never := range []string{"/fixed", "/x", "/fixed/a/", "/fixed/b/../c", "/neg/only"} {
+		if _, ok := out.Paths[never]; ok {
+			t.Errorf("%s must not be documented", never)
+		}
+	}
+
+	allowed := map[string]bool{"/plain": true, "/helper": true, "/ident": true}
+	for _, p := range want {
+		allowed[p] = true
+	}
 	for path := range out.Paths {
-		switch path {
-		case "/v2/orders", "/carts/", "/concat%s", "/plain", "/helper", "/ident":
-		default:
+		if !allowed[path] {
 			t.Errorf("unexpected path %q", path)
 		}
 	}

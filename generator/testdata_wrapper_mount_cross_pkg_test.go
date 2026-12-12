@@ -33,7 +33,7 @@ import (
 //     documented under the caller's prefix;
 //   - a wrapper that adds its own text to the pattern (`path.Join("/fixed",
 //     pattern)`) is not applied, so no route is documented at a path the
-//     wrapper never mounts it at.
+//     wrapper never mounts it at; the mount in its body is, at the joined path.
 //
 // The whole path set is asserted: a route without its prefix, or under one it
 // does not belong to, fails here.
@@ -55,10 +55,10 @@ func TestTestdata_WrapperMountCrossPkg(t *testing.T) {
 		// MountFixed is not derived as a forwarding mount: applying the call
 		// site's "/v1" would document "/v1/f", dropping the wrapper's "/fixed".
 		// The framework mount in its body links the sub-router it was handed
-		// (#631) at the path it can read, `path.Join("/fixed", pattern)`, which
-		// does not resolve and renders as a placeholder, as any mount at an
-		// unresolved path does. It is never "/f": nothing serves the route there.
-		"/{path}/f": true,
+		// (#631) at the path it reads, `path.Join("/fixed", pattern)`, with the
+		// call site's "/v1" bound to pattern (issues #708, #720). It is never
+		// "/f" or "/v1/f": nothing serves the route there.
+		"/fixed/v1/f": true,
 		// Mount, the factory's local has the caller variable's own name
 		// (issue #628).
 		"/api/same/same": true,
