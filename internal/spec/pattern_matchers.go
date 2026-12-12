@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -2674,8 +2676,18 @@ func (r *RoutePatternMatcherImpl) verbArgAt(edge *metadata.CallGraphEdge, node T
 		(p.HandlerFromArg && p.MethodArgIndex == p.HandlerArgIndex) {
 		return arg
 	}
-	resolved, _ := resolveArgThroughParams(arg, node)
-	return r.listBehindVariable(resolved, edge)
+	resolved, at := resolveArgThroughParams(arg, node)
+	// The argument is looked up in the frame it resolved in: a list a caller
+	// passes into a registration helper is that caller's variable, not
+	// whatever the helper's own scope holds under the same name.
+	scope := edge
+	if at != nil && at.GetEdge() != nil {
+		scope = at.GetEdge()
+	}
+	for resolved != nil && resolved.GetKind() == metadata.KindParen && resolved.X != nil {
+		resolved = resolved.X
+	}
+	return r.listBehindVariable(resolved, scope)
 }
 
 // isSliceArg reports whether the argument's type is a slice, read from the
@@ -2690,15 +2702,44 @@ func isSliceArg(a *metadata.CallArgument) bool {
 // when the variable has one assignment in scope. Anything else is returned as
 // it was; with several assignments the value in effect is not knowable here.
 func (r *RoutePatternMatcherImpl) listBehindVariable(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) *metadata.CallArgument {
-	if arg == nil || arg.GetKind() != metadata.KindIdent || !isSliceArg(arg) {
+	if arg == nil || arg.GetKind() != metadata.KindIdent {
 		return arg
 	}
 	assigns := assignmentsAt(r.contextProvider, edge, arg.GetName())
 	if len(assigns) != 1 || assigns[0].Value.GetKind() != metadata.KindCompositeLit {
 		return arg
 	}
+	// `methods[0] = "PUT"` is its own assignment, so the one initializer is
+	// not proof the elements are unchanged.
+	if r.elementWritten(edge, arg.GetName()) {
+		return arg
+	}
 	rhs := assigns[0].Value
 	return &rhs
+}
+
+// elementWritten reports whether the variable has an indexed write
+// (`name[i] = …`) in scope, recorded under its own assignment key.
+func (r *RoutePatternMatcherImpl) elementWritten(edge *metadata.CallGraphEdge, name string) bool {
+	prefix := name + "["
+	hasPrefix := func(m map[string][]metadata.Assignment) bool {
+		for k := range m {
+			if strings.HasPrefix(k, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	if edge == nil {
+		return false
+	}
+	if hasPrefix(edge.AssignmentMap) {
+		return true
+	}
+	if impl, ok := r.contextProvider.(*ContextProviderImpl); ok {
+		return hasPrefix(callerAssignmentMap(impl, edge, name))
+	}
+	return false
 }
 
 // singleVerbFromArg reads the one HTTP verb an argument names, or "". It is
@@ -2843,7 +2884,11 @@ func (r *RoutePatternMatcherImpl) verbsFromList(arg *metadata.CallArgument) (ver
 	if arg == nil || arg.GetKind() != metadata.KindCompositeLit {
 		return nil, false
 	}
-	for _, el := range arg.Args {
+	elems, ok := orderedElements(arg.Args)
+	if !ok {
+		return nil, false
+	}
+	for _, el := range elems {
 		if v := r.singleVerbFromArg(el); v != "" {
 			if !slices.Contains(verbs, v) {
 				verbs = append(verbs, v)
@@ -2856,6 +2901,50 @@ func (r *RoutePatternMatcherImpl) verbsFromList(arg *metadata.CallArgument) (ver
 		return nil, false
 	}
 	return verbs, true
+}
+
+// orderedElements returns a literal's element values in runtime index order.
+// A keyed element (`[]string{1: "PUT", 0: "GET"}`) carries its value in Fun and
+// its index in X; keys that are not integer literals leave the order unknown.
+// An unkeyed literal is returned as it is.
+func orderedElements(elts []*metadata.CallArgument) ([]*metadata.CallArgument, bool) {
+	keyed := false
+	for _, el := range elts {
+		if el != nil && el.GetKind() == metadata.KindKeyValue {
+			keyed = true
+			break
+		}
+	}
+	if !keyed {
+		return elts, true
+	}
+	type slot struct {
+		idx int
+		val *metadata.CallArgument
+	}
+	slots := make([]slot, 0, len(elts))
+	next := 0
+	for _, el := range elts {
+		val := el
+		if el != nil && el.GetKind() == metadata.KindKeyValue {
+			if el.X == nil || el.Fun == nil {
+				return nil, false
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(el.X.GetValue()))
+			if err != nil || n < 0 {
+				return nil, false
+			}
+			next, val = n, el.Fun
+		}
+		slots = append(slots, slot{next, val})
+		next++
+	}
+	sort.SliceStable(slots, func(i, j int) bool { return slots[i].idx < slots[j].idx })
+	out := make([]*metadata.CallArgument, len(slots))
+	for i, sl := range slots {
+		out[i] = sl.val
+	}
+	return out, true
 }
 
 // handlerArgValue returns the value a handler argument really names, looking
