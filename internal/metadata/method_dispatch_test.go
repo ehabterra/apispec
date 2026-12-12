@@ -272,6 +272,17 @@ func TestDetectMethodDispatch_Excludes(t *testing.T) {
 		case http.MethodPost:
 			_ = r
 		}`, []string{"GET"}},
+		{"a constant no verb equals is closed to all", `switch r.Method {
+		case "BOGUS":
+			_ = w
+		case http.MethodGet:
+			_ = r
+		}`, []string{"CONNECT,DELETE,GET,HEAD,OPTIONS,PATCH,POST,PUT,TRACE"}},
+		{"a negated test excludes its verb", `if r.Method != http.MethodGet {
+			_ = w
+		} else if r.Method == http.MethodGet {
+			_ = r
+		}`, []string{"GET"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

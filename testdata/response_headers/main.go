@@ -34,6 +34,8 @@
 //	X-Default on /dispatch, set only by the switch's default arm, which
 //	answers neither GET nor POST though it sends the same 200
 //	X-Other on /path-arm, set past both verbs' arms
+//	X-Bogus on /bogus, set on a case no verb equals
+//	X-Not-Get on /not-get GET, set where `r.Method != GET`
 //	an X-Mode example on /mode-clash GET, set twice to different values
 package main
 
@@ -258,6 +260,30 @@ func pathAfterGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// bogus has a case on a constant no verb equals, ahead of GET's: GET and POST
+// never reach it, so its X-Bogus is neither's.
+func bogus(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case "BOGUS":
+		w.Header().Set("X-Bogus", "1")
+		_ = json.NewEncoder(w).Encode(Item{})
+	case http.MethodGet:
+		_ = json.NewEncoder(w).Encode(Item{})
+	case http.MethodPost:
+		_ = json.NewEncoder(w).Encode(Item{})
+	}
+}
+
+// notGet sets X-Not-Get on the arm a negated test guards: GET never runs it.
+func notGet(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("X-Not-Get", "1")
+		_ = json.NewEncoder(w).Encode(Item{})
+	} else if r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(Item{})
+	}
+}
+
 func main() {
 	headerName = os.Getenv("HEADER_NAME")
 	flag.StringVar(&flagName, "header", "X-Flag-Initial", "response header name")
@@ -283,5 +309,7 @@ func main() {
 	mux.HandleFunc("/mode-clash", modeClash)
 	mux.HandleFunc("/path-arm", pathArm)
 	mux.HandleFunc("/path-after-get", pathAfterGet)
+	mux.HandleFunc("/bogus", bogus)
+	mux.HandleFunc("/not-get", notGet)
 	_ = http.ListenAndServe(":8080", mux)
 }

@@ -75,6 +75,11 @@ func detectMethodDispatch(body *ast.BlockStmt, info *types.Info, fset *token.Fil
 					// for those no clause at all took, which is settled below.
 					if len(cc.List) > 0 {
 						arm.Excludes = slices.Clone(named)
+						if allConstant(cc.List, info) {
+							// Constants no verb equals (`case "BOGUS":`)
+							// are reached by none of them.
+							arm.Excludes = allVerbs()
+						}
 					} else {
 						defaults = append(defaults, len(verbless))
 					}
@@ -236,6 +241,9 @@ func methodIfBranches(ifStmt *ast.IfStmt, info *types.Info, fset *token.FileSet)
 				ok = true
 				arms = append(arms, armOf(cur.Body, []string{verb}, nil))
 				named = appendVerbs(named, []string{verb})
+			} else if verb := ifMethodNeVerb(cur.Cond, info); verb != "" {
+				// `r.Method != GET` keeps GET out of the arm.
+				arms = append(arms, armOf(cur.Body, nil, appendVerbs(slices.Clone(named), []string{verb})))
 			} else {
 				// Any other condition is open to every verb the arms above
 				// did not take: `if r.URL.Path == "/a"` ahead of the verb
@@ -257,6 +265,39 @@ func methodIfBranches(ifStmt *ast.IfStmt, info *types.Info, fset *token.FileSet)
 		return nil, false
 	}
 	return arms, true
+}
+
+// allConstant reports whether every expression is a compile-time constant, so
+// what a case compares the method with is known.
+func allConstant(exprs []ast.Expr, info *types.Info) bool {
+	for _, e := range exprs {
+		if tv, ok := info.Types[e]; !ok || tv.Value == nil {
+			return false
+		}
+	}
+	return len(exprs) > 0
+}
+
+// allVerbs lists every verb a dispatch can name, in a fixed order.
+func allVerbs() []string {
+	return []string{"CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"}
+}
+
+// ifMethodNeVerb returns the verb when cond is `r.Method != <method>` (in either
+// operand order), else "".
+func ifMethodNeVerb(cond ast.Expr, info *types.Info) string {
+	be, ok := cond.(*ast.BinaryExpr)
+	if !ok || be.Op != token.NEQ {
+		return ""
+	}
+	switch {
+	case isRequestMethodExpr(be.X, info):
+		return constMethodVerb(be.Y, info)
+	case isRequestMethodExpr(be.Y, info):
+		return constMethodVerb(be.X, info)
+	default:
+		return ""
+	}
 }
 
 // appendVerbs adds verbs to a list, once each, keeping the order they were

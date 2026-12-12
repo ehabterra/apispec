@@ -122,6 +122,21 @@ func afterBranchExit(c *fiber.Ctx) error {
 	return nil
 }
 
+// afterLoopContinue leaves the 201's arm with `continue`, which skips the
+// header below it, so X-After is not sent with the 201. Change-detector: the
+// block facts do not treat `continue` as leaving the arm, so it is documented
+// today (issue #806).
+func afterLoopContinue(c *fiber.Ctx) error {
+	for i := 0; i < 1; i++ {
+		if c.Query("bad") != "" {
+			_ = c.Status(fiber.StatusCreated).JSON(Item{})
+			continue
+		}
+		c.Set("X-After", "1")
+	}
+	return nil
+}
+
 func main() {
 	app := fiber.New()
 	app.Get("/items", list)
@@ -134,5 +149,6 @@ func main() {
 	app.Get("/after-branch-helper", afterBranchHelper)
 	app.Get("/after-branch-returns", afterBranchReturns)
 	app.Get("/after-branch-exit", afterBranchExit)
+	app.Get("/after-loop-continue", afterLoopContinue)
 	_ = app.Listen(":8080")
 }

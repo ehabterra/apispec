@@ -92,6 +92,10 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			"POST /path-arm":       {"200": {"X-Path"}},
 			"GET /path-after-get":  {"200": nil},
 			"POST /path-after-get": {"200": {"X-Not-Get"}},
+			// A case no verb equals, and an arm a `!=` test keeps GET out of.
+			"GET /bogus":   {"200": nil},
+			"POST /bogus":  {"200": nil},
+			"GET /not-get": {"200": nil},
 		}},
 		{"response_headers_chi", spec.DefaultChiConfig(), shared},
 		{"response_headers_mux", spec.DefaultMuxConfig(), shared},
@@ -114,6 +118,9 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// The arm that renders returns, or a return sits between.
 			"GET /after-branch-returns": {"200": nil},
 			"GET /after-branch-exit":    {"200": nil},
+			// Change-detector (issue #806): `continue` leaves the 201 arm before
+			// the header, which is not sent with it; today it is documented.
+			"GET /after-loop-continue": {"201": {"X-After"}},
 		}},
 		{"response_headers_httprouter", spec.DefaultHttprouterConfig(), shared},
 	}
