@@ -22,10 +22,11 @@ for several different jobs and APISpec is not equally good at all of them.
 | **A spec-first workflow** — the spec is the source of truth and the code follows | ❌ **Wrong tool** | APISpec derives the spec *from* the code. If you want the spec to lead, use a spec-first generator (oapi-codegen, ogen) — APISpec can still document the server it produces. |
 | **A non-Go service, or Go without static routing** | ❌ **Wrong tool** | Routes assembled from runtime tables or config files are reported as unresolved rather than guessed at. |
 
-**Run it unattended?** Only behind a check. APISpec logs what it could not
-resolve, but it still exits `0` — there is no `--strict` mode that turns a
-warning into a non-zero exit. If the spec matters, read stderr, count your
-routes, and diff the spec in CI. See [Guardrails worth having](#guardrails-worth-having).
+**Run it unattended?** Only behind a check. By default APISpec logs what it
+could not resolve and still exits `0`; run it with
+[`--strict`](../README.md#fail-the-build-when-the-spec-comes-out-incomplete) so
+a shortfall exits `3` instead, then count your routes and diff the spec in CI.
+See [Guardrails worth having](#guardrails-worth-having).
 
 ## What APISpec does not state
 
@@ -166,13 +167,18 @@ name their registration site on stderr and come back from
 
 ## Guardrails worth having
 
-Because there is no strict mode yet, wire the checks yourself. A useful set:
+`--strict` catches what APISpec itself knows it missed; the rest of this list
+catches what it cannot know. A useful set:
 
-1. **Count the routes.** Assert the number of paths in the generated spec against
-   a floor you ratchet upward, so a truncated or degraded run fails loudly.
-2. **Fail on unresolved paths.** Grep stderr, or call
-   `Generator.UnresolvedPaths()` from a small Go check and exit non-zero when it
-   is non-empty.
+1. **Run with `--strict`.** It exits `3` when auth middleware matched no
+   security mapping, a path was built at runtime, a schema came out empty, an
+   expansion budget cut the walk short, or a package failed to load. Gate on a
+   subset with `--strict=security,paths`. The spec is written either way, so the
+   job can still publish and diff it. From the library,
+   `Generator.UnresolvedPaths()` returns the unresolved paths themselves.
+2. **Count the routes.** Assert the number of paths in the generated spec against
+   a floor you ratchet upward. A route `--strict` never saw (registered in code
+   the walk does not reach) only shows up as a lower count.
 3. **Diff the spec in CI.** Regenerate and `git diff --exit-code` the committed
    spec: output is deterministic, so any diff is a real change.
 4. **Read the Insight report** (`apispecui`, the ◷ tab) after a version bump. It
