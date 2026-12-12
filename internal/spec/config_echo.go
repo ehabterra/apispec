@@ -131,6 +131,20 @@ func DefaultEchoConfig() *APISpecConfig {
 					RecvTypeRegex:   "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
 				},
 				{
+					// echo: Match(methods []string, path, handler,
+					// middleware...) registers one handler for a list of
+					// verbs, read from the slice literal (issue #772). A list
+					// that is not statically known keeps the default.
+					CallRegex:       `^Match$`,
+					MethodFromArg:   true,
+					PathFromArg:     true,
+					HandlerFromArg:  true,
+					MethodArgIndex:  0,
+					PathArgIndex:    1,
+					HandlerArgIndex: 2,
+					RecvTypeRegex:   "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
+				},
+				{
 					// echo: Any(path, handler, middleware...) serves every
 					// verb. Like chi's verb-less Handle, it documents the
 					// handler-name verb or the default without marking it

@@ -59,6 +59,8 @@ func echoSecurityPatterns() []SecurityPattern {
 		{CallRegex: `^Group$`, Scope: SecurityScopeSubtree, MiddlewareArgIndex: 1, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|Any)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		{CallRegex: `^Add$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 3, MiddlewareVariadic: true, RecvTypeRegex: recv},
+		// Match takes its verb list first, so it lines up with Add.
+		{CallRegex: `^Match$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 3, MiddlewareVariadic: true, RecvTypeRegex: recv},
 	}
 }
 
@@ -74,7 +76,7 @@ func ginSecurityPatterns() []SecurityPattern {
 		// and the final handler arg. Any takes the same arguments; Handle puts
 		// its verb first, so its middleware starts one argument later.
 		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|Any)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 1, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
-		{CallRegex: `^Handle$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
+		{CallRegex: `^(Handle|Match)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
 	}
 }
 

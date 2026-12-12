@@ -17,6 +17,9 @@ package spec
 import (
 	"net/http"
 	"regexp"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -2673,8 +2676,90 @@ func (r *RoutePatternMatcherImpl) verbArgAt(edge *metadata.CallGraphEdge, node T
 		(p.HandlerFromArg && p.MethodArgIndex == p.HandlerArgIndex) {
 		return arg
 	}
-	resolved, _ := resolveArgThroughParams(arg, node)
-	return resolved
+	resolved, at := resolveArgThroughParams(arg, node)
+	// The argument is looked up in the frame it resolved in: a list a caller
+	// passes into a registration helper is that caller's variable, not
+	// whatever the helper's own scope holds under the same name.
+	scope := edge
+	if at != nil && at.GetEdge() != nil {
+		scope = at.GetEdge()
+	}
+	for resolved != nil && resolved.GetKind() == metadata.KindParen && resolved.X != nil {
+		resolved = resolved.X
+	}
+	return r.listBehindVariable(resolved, scope)
+}
+
+// isSliceArg reports whether the argument's type is a slice, read from the
+// structured type rather than the rendered string. A named slice type
+// (`type Methods []string`) is a slice by its declaration: the declaring type's
+// Target is the underlying type, which metadata records as a fact.
+func isSliceArg(a *metadata.CallArgument) bool {
+	t := a.TypeRef()
+	if t == nil {
+		return false
+	}
+	if t.Kind == typemodel.KindSlice {
+		return true
+	}
+	if t.Kind != typemodel.KindNamed || a.Meta == nil {
+		return false
+	}
+	decl := findType(a.Meta, t.Pkg, t.Name)
+	if decl == nil {
+		return false
+	}
+	under := a.Meta.TypeRefOf(decl.Target)
+	return under != nil && under.Kind == typemodel.KindSlice
+}
+
+// listBehindVariable follows a variable naming a verb list to the composite
+// literal it was assigned (`methods := []string{...}; e.Match(methods, …)`),
+// when the variable has one assignment in scope. Anything else is returned as
+// it was; with several assignments the value in effect is not knowable here.
+func (r *RoutePatternMatcherImpl) listBehindVariable(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) *metadata.CallArgument {
+	if arg == nil || arg.GetKind() != metadata.KindIdent {
+		return arg
+	}
+	assigns := assignmentsAt(r.contextProvider, edge, arg.GetName())
+	if len(assigns) != 1 || assigns[0].Value.GetKind() != metadata.KindCompositeLit {
+		return arg
+	}
+	// `methods[0] = "PUT"` is its own assignment, so the one initializer is
+	// not proof the elements are unchanged.
+	if r.elementWritten(edge, arg.GetName()) {
+		return arg
+	}
+	rhs := assigns[0].Value
+	return &rhs
+}
+
+// elementWritten reports whether the variable has an indexed write
+// (`name[i] = …`) in scope. The write is recorded under a key rendered from the
+// slice's type (`[]string[0]`), not its name, so the variable is read from the
+// assignment's left-hand side.
+func (r *RoutePatternMatcherImpl) elementWritten(edge *metadata.CallGraphEdge, name string) bool {
+	writes := func(m map[string][]metadata.Assignment) bool {
+		for _, as := range m {
+			for i := range as {
+				lhs := as[i].Lhs
+				if lhs.GetKind() == metadata.KindIndex && lhs.X != nil && lhs.X.GetName() == name {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if edge == nil {
+		return false
+	}
+	if writes(edge.AssignmentMap) {
+		return true
+	}
+	if impl, ok := r.contextProvider.(*ContextProviderImpl); ok {
+		return writes(callerAssignmentMap(impl, edge, name))
+	}
+	return false
 }
 
 // singleVerbFromArg reads the one HTTP verb an argument names, or "". It is
@@ -2731,7 +2816,23 @@ func (r *RoutePatternMatcherImpl) namesOnlyUnservableVerbs(edge *metadata.CallGr
 		p.MethodArgIndex == p.PathArgIndex || p.MethodArgIndex == p.HandlerArgIndex {
 		return false
 	}
-	raw, ok := r.contextProvider.ConstantValue(r.verbArgAt(edge, node))
+	verbArg := r.verbArgAt(edge, node)
+	if verbArg != nil && verbArg.GetKind() == metadata.KindCompositeLit {
+		verbs, known := r.verbsFromList(verbArg)
+		if !known {
+			// A list with an element nobody can read: the route is served,
+			// for verbs unknown here. POST would be a guess presented as an
+			// explicit verb (golden rule #7), so no operation is documented.
+			return true
+		}
+		// An empty list serves no verb at all, so it is withdrawn too.
+		return len(verbs) == 0
+	}
+	if verbArg != nil && isSliceArg(verbArg) {
+		// A list held in a variable or returned by a call, unresolved: same.
+		return true
+	}
+	raw, ok := r.contextProvider.ConstantValue(verbArg)
 	if !ok {
 		return false
 	}
@@ -2764,6 +2865,10 @@ func (r *RoutePatternMatcherImpl) verbsFromArg(arg *metadata.CallArgument) []str
 	if arg == nil {
 		return nil
 	}
+	if arg.GetKind() == metadata.KindCompositeLit {
+		verbs, _ := r.verbsFromList(arg)
+		return verbs
+	}
 	raw, ok := r.contextProvider.ConstantValue(arg)
 	if !ok || raw == "" {
 		return nil
@@ -2783,6 +2888,84 @@ func (r *RoutePatternMatcherImpl) verbsFromArg(arg *metadata.CallArgument) []str
 		}
 	}
 	return methods
+}
+
+// verbsFromList reads the verbs of a `[]string{...}` literal, in order and
+// deduplicated (echo's `Match([]string{http.MethodGet, "POST"}, path, h)`,
+// issue #772). Each element is read like a single verb argument: a literal, a
+// carried stdlib constant value or a project constant. An element whose value
+// is known but names no verb an OpenAPI path item can hold ("PROPFIND") is
+// skipped, so a mixed list documents the servable verbs only. An element that
+// is not statically known (`os.Getenv("M")`, a parameter) makes the whole list
+// unknown: known is false and no verbs are returned, since a partial list
+// would pass a guess off as explicit (golden rule #7). known with no verbs
+// means the list named only unservable verbs.
+func (r *RoutePatternMatcherImpl) verbsFromList(arg *metadata.CallArgument) (verbs []string, known bool) {
+	if arg == nil || arg.GetKind() != metadata.KindCompositeLit {
+		return nil, false
+	}
+	elems, ok := orderedElements(arg.Args)
+	if !ok {
+		return nil, false
+	}
+	for _, el := range elems {
+		if v := r.singleVerbFromArg(el); v != "" {
+			if !slices.Contains(verbs, v) {
+				verbs = append(verbs, v)
+			}
+			continue
+		}
+		if v, ok := r.contextProvider.ConstantValue(el); ok && strings.Trim(v, "\"'") != "" {
+			continue
+		}
+		return nil, false
+	}
+	return verbs, true
+}
+
+// orderedElements returns a literal's element values in runtime index order.
+// A keyed element (`[]string{1: "PUT", 0: "GET"}`) carries its value in Fun and
+// its index in X, read with Go integer-literal syntax (0x1, 0b1, 1_0); keys that
+// are not integer literals leave the order unknown.
+// An unkeyed literal is returned as it is.
+func orderedElements(elts []*metadata.CallArgument) ([]*metadata.CallArgument, bool) {
+	keyed := false
+	for _, el := range elts {
+		if el != nil && el.GetKind() == metadata.KindKeyValue {
+			keyed = true
+			break
+		}
+	}
+	if !keyed {
+		return elts, true
+	}
+	type slot struct {
+		idx int
+		val *metadata.CallArgument
+	}
+	slots := make([]slot, 0, len(elts))
+	next := 0
+	for _, el := range elts {
+		val := el
+		if el != nil && el.GetKind() == metadata.KindKeyValue {
+			if el.X == nil || el.Fun == nil {
+				return nil, false
+			}
+			n64, err := strconv.ParseInt(strings.TrimSpace(el.X.GetValue()), 0, 32)
+			if err != nil || n64 < 0 {
+				return nil, false
+			}
+			next, val = int(n64), el.Fun
+		}
+		slots = append(slots, slot{next, val})
+		next++
+	}
+	sort.SliceStable(slots, func(i, j int) bool { return slots[i].idx < slots[j].idx })
+	out := make([]*metadata.CallArgument, len(slots))
+	for i, sl := range slots {
+		out[i] = sl.val
+	}
+	return out, true
 }
 
 // handlerArgValue returns the value a handler argument really names, looking
