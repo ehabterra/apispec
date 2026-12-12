@@ -4308,7 +4308,10 @@ func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, 
 // source token. The token has to be read before any rendering: rendering strips
 // a string's quotes, after which `"123"` is indistinguishable from `123` and a
 // JSON string would be documented as an integer. A rune literal is an int32,
-// which JSON writes as a number.
+// which JSON writes as a number. A numeric token is classified by Go's own
+// literal syntax (base 0): `0x10`, `0o17`, `0b1` and `1_000` are integers,
+// where decimal-only parsing would call the first a string and the last a
+// float.
 func literalArgType(arg *metadata.CallArgument) string {
 	raw := arg.GetValue()
 	switch {
@@ -4316,6 +4319,12 @@ func literalArgType(arg *metadata.CallArgument) string {
 		return "string"
 	case strings.HasPrefix(raw, "'"):
 		return "int32"
+	}
+	if _, err := strconv.ParseInt(raw, 0, 64); err == nil {
+		return "int"
+	}
+	if _, err := strconv.ParseUint(raw, 0, 64); err == nil {
+		return "uint"
 	}
 	return determineLiteralType(raw)
 }

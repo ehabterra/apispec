@@ -77,6 +77,22 @@ func bareNumber(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode((123))
 }
 
+// hexNumber encodes an integer written in hex: JSON writes 16, a number.
+func hexNumber(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode((0x10))
+}
+
+// separatedNumber encodes an integer with digit separators: still an integer.
+func separatedNumber(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(1_000)
+}
+
+// separatedFraction is the negative case: separators do not make a float an
+// integer.
+func separatedFraction(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(1_000.5)
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /plain", plain)
@@ -90,6 +106,9 @@ func main() {
 	mux.HandleFunc("GET /quoted-number", quotedNumber)
 	mux.HandleFunc("GET /wrapped-quoted-number", wrappedQuotedNumber)
 	mux.HandleFunc("GET /bare-number", bareNumber)
+	mux.HandleFunc("GET /hex-number", hexNumber)
+	mux.HandleFunc("GET /separated-number", separatedNumber)
+	mux.HandleFunc("GET /separated-fraction", separatedFraction)
 	// Registration paths composed with +: the path must not change now that the
 	// sum carries a type.
 	mux.HandleFunc("GET "+prefix+"/x", plain)
