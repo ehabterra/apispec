@@ -4240,6 +4240,15 @@ func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, 
 		// over the stringified call, which would otherwise produce
 		// an unresolvable name like "error.Error" or "pkg.Helper".
 		resolvedConcrete := false
+		if arg.GetKind() == metadata.KindBinary {
+			// A binary expression's result type is recorded the same way
+			// (metadata.handleBinaryExpr, issue #661): `"bad path "+r.URL.Path`
+			// is a string, `a == b` a bool. Its rendering is source text, which
+			// names no type at all.
+			if t := arg.GetType(); t != "" {
+				bodyType = t
+			}
+		}
 		if arg.GetKind() == metadata.KindCall {
 			if t := arg.GetType(); t != "" {
 				bodyType = t
