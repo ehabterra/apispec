@@ -91,6 +91,11 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// fasthttp sends the response when the handler returns: a header
 			// set between two renders still goes out.
 			"GET /twice": {"200": {"X-After"}},
+			// ...and so does one set after the only render, but not one set
+			// on a path the render can take without it.
+			"GET /after":           {"200": {"X-After"}},
+			"GET /after-sometimes": {"200": nil},
+			"GET /after-helper":    {"200": {"X-Helper"}},
 		}},
 		{"response_headers_httprouter", spec.DefaultHttprouterConfig(), shared},
 	}

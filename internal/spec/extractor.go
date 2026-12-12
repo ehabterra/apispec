@@ -3293,6 +3293,31 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		return r
 	}
+	// follows reports whether b always runs once a has: in the frame both
+	// are reached through, a's point always goes on to b's (see
+	// alwaysReaches), and every frame below on b's side always runs it. It
+	// is the other direction of runsBefore, asked only of a response that
+	// leaves the headers open until the handler returns.
+	followed := map[[2]int]bool{}
+	followsAt := func(a, b *fragment) bool {
+		ap, bp := posOf(a), posOf(b)
+		if a.chain == b.chain {
+			x, y := framePositions(ap, bp)
+			return dominatesIn(x, y) && alwaysReaches(a.chain, x, y)
+		}
+		frame := commonFrame(a.chain, b.chain)
+		x, y := pointIn(a.chain, frame, ap.at), pointIn(b.chain, frame, bp.at)
+		return dominatesIn(x, y) && alwaysReaches(frame, x, y) && alwaysRuns(b.chain, frame, bp.at)
+	}
+	follows := func(a, b point) bool {
+		k := [2]int{a.id, b.id}
+		r, ok := followed[k]
+		if !ok {
+			r = followsAt(a.f, b.f)
+			followed[k] = r
+		}
+		return r
+	}
 	// The responses a header can go with: each stored fragment once per
 	// point and status, with the slot it was stored in.
 	type target struct {
@@ -3337,6 +3362,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// of its own — a handler that only sets a header sends whatever it sends
 	// without it — and one set after the status went out is never sent.
 	//
+	// A response that defers the headers (fiber's, sent when the handler
+	// returns) also takes a header that always follows it: `c.JSON(v);
+	// c.Set("X-After", "1"); return nil` sends X-After.
+	//
 	// The cheap question goes first: a write that changes no slot (the
 	// header is already there with its value) asks nothing of control flow,
 	// and only one that would change a slot is asked whether it is sent at
@@ -3370,7 +3399,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				slices.Contains(have.tops, top) {
 				continue // nothing this write would change
 			}
-			if !runsBefore(h, t.point) {
+			if !runsBefore(h, t.point) && (!t.f.resp.DefersHeaders || !follows(t.point, h)) {
 				continue
 			}
 			if !asked {

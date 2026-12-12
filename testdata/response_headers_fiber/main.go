@@ -47,10 +47,46 @@ func twice(c *fiber.Ctx) error {
 	return c.JSON(Item{ID: 2})
 }
 
+// after sets X-After past its only render. The response is still unsent, so
+// the header goes out with it.
+func after(c *fiber.Ctx) error {
+	_ = c.JSON(Item{ID: 1})
+	c.Set("X-After", "1")
+	return nil
+}
+
+// afterSometimes sets X-Maybe after the render on one path only, and X-Skipped
+// past a return that leaves without it: neither is documented.
+func afterSometimes(c *fiber.Ctx) error {
+	_ = c.JSON(Item{ID: 1})
+	if c.Query("maybe") != "" {
+		c.Set("X-Maybe", "1")
+	}
+	if c.Query("skip") != "" {
+		return nil
+	}
+	c.Set("X-Skipped", "1")
+	return nil
+}
+
+// afterHelper sets X-Helper after a helper rendered the response.
+func afterHelper(c *fiber.Ctx) error {
+	renderItem(c)
+	c.Set("X-Helper", "1")
+	return nil
+}
+
+func renderItem(c *fiber.Ctx) {
+	_ = c.JSON(Item{ID: 1})
+}
+
 func main() {
 	app := fiber.New()
 	app.Get("/items", list)
 	app.Post("/items", create)
 	app.Get("/twice", twice)
+	app.Get("/after", after)
+	app.Get("/after-sometimes", afterSometimes)
+	app.Get("/after-helper", afterHelper)
 	_ = app.Listen(":8080")
 }
