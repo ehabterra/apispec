@@ -31,6 +31,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"net/http"
 	"os"
 	"strconv"
@@ -135,6 +136,20 @@ func mutable(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{})
 }
 
+// flagName and aliasedName are never assigned, but main hands their
+// addresses out: flag.StringVar writes the flag's value through one, and a
+// pointer write the other. Neither names X-Flag-Initial or X-Alias-Initial.
+var (
+	flagName    = "X-Flag-Initial"
+	aliasedName = "X-Alias-Initial"
+)
+
+func flagged(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(flagName, "1")
+	w.Header().Set(aliasedName, "1")
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
 // escapedName and escapedTag are spelled with escapes; their values are
 // X-Test and W/"1".
 var (
@@ -177,6 +192,10 @@ func dispatch(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	headerName = os.Getenv("HEADER_NAME")
+	flag.StringVar(&flagName, "header", "X-Flag-Initial", "response header name")
+	p := &aliasedName
+	*p = os.Getenv("ALIAS_HEADER")
+	flag.Parse()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /items", list)
 	mux.HandleFunc("POST /items", create)
@@ -188,6 +207,7 @@ func main() {
 	mux.HandleFunc("GET /named", named)
 	mux.HandleFunc("GET /mutable", mutable)
 	mux.HandleFunc("GET /escaped", escaped)
+	mux.HandleFunc("GET /flagged", flagged)
 	mux.HandleFunc("GET /early-hints", earlyHints)
 	mux.HandleFunc("GET /two-writes", twoWrites)
 	mux.HandleFunc("/dispatch", dispatch)

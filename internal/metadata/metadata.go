@@ -459,6 +459,11 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			// Process variables and constants
 			processVariables(file, info, pkgName, fset, f, metadata)
 
+			// Whole-file, not per function body: an address taken in a
+			// package-level initializer (`var p = &name`) or function literal
+			// is handed out just the same.
+			recordAddressedVars(file, info, metadata)
+
 			// Process struct instances and assignments
 			processStructInstances(file, info, pkgName, fset, f, constMap, metadata)
 
@@ -1969,6 +1974,53 @@ func addressedParams(fn *ast.FuncDecl, info *types.Info) []string {
 	return out
 }
 
+// recordAddressedVars notes, in Metadata.addressedVars, every package-level
+// variable whose address file takes, the way addressedParams does for a
+// function's parameters: `&v`, `&v.Field`, `&v[i]`, or a pointer method on v.
+// The variable may be declared in another package (`&cfg.Name`).
+func recordAddressedVars(file *ast.File, info *types.Info, metadata *Metadata) {
+	if info == nil {
+		return
+	}
+	mark := func(e ast.Expr) {
+		for {
+			if pv := packageVarObject(e, info); pv != nil {
+				path := pv.Pkg().Path()
+				if metadata.addressedVars == nil {
+					metadata.addressedVars = map[string]map[string]bool{}
+				}
+				if metadata.addressedVars[path] == nil {
+					metadata.addressedVars[path] = map[string]bool{}
+				}
+				metadata.addressedVars[path][pv.Name()] = true
+				return
+			}
+			switch x := ast.Unparen(e).(type) {
+			case *ast.SelectorExpr:
+				e = x.X
+				continue
+			case *ast.IndexExpr:
+				e = x.X
+				continue
+			}
+			return
+		}
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				mark(n.X)
+			}
+		case *ast.SelectorExpr:
+			if takesAddress(info.Selections[n]) {
+				mark(n.X)
+			}
+		}
+		return true
+	})
+}
+
 // shadowedParams returns the parameters of fn that a declaration in its body
 // shadows, in the order the body first does so: `var res = …` or `res := …` in
 // an inner block, a range or type-switch variable, a closure's own parameter.
@@ -2673,6 +2725,19 @@ func methodReceiver(sel *ast.SelectorExpr, info *types.Info, pkgName string, fse
 // a parameter, a field, a package name. The type checker's object is what
 // decides it, so a local shadowing a package variable is never taken for it.
 func packageVarOf(expr ast.Expr, info *types.Info, metadata *Metadata) *PackageVar {
+	v := packageVarObject(expr, info)
+	if v == nil {
+		return nil
+	}
+	return &PackageVar{
+		Pkg:  metadata.StringPool.Get(v.Pkg().Path()),
+		Name: metadata.StringPool.Get(v.Name()),
+	}
+}
+
+// packageVarObject is the package-level variable expr names, directly or
+// through its package's name, or nil.
+func packageVarObject(expr ast.Expr, info *types.Info) *types.Var {
 	if info == nil {
 		return nil
 	}
@@ -2696,10 +2761,7 @@ func packageVarOf(expr ast.Expr, info *types.Info, metadata *Metadata) *PackageV
 	if !ok || v.IsField() || v.Pkg() == nil || v.Parent() != v.Pkg().Scope() {
 		return nil
 	}
-	return &PackageVar{
-		Pkg:  metadata.StringPool.Get(v.Pkg().Path()),
-		Name: metadata.StringPool.Get(v.Name()),
-	}
+	return v
 }
 
 // astFileFromFn locates the *ast.File declaring fnName in pkgName. recvType

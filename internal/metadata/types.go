@@ -232,6 +232,10 @@ type Metadata struct {
 	sortedFiles      map[string][]string
 	sortedFilesFor   map[string]int
 	sortedFilesMutex sync.RWMutex
+	// addressedVars records the package-level variables whose address some
+	// code takes, by package path then name — see PackageVarAddressed. Not
+	// serialised, like Assignment.Target, which it complements.
+	addressedVars map[string]map[string]bool
 	// sortedTypeNames caches each FILE's type names in sorted order, with the
 	// type count they were sorted at — the same shape and the same reason as
 	// sortedFiles above, for the inner loop of astFileFromFn.
@@ -411,6 +415,18 @@ func (m *Metadata) calleeEdgesByNamePkg(name, pkg int) (edges []*CallGraphEdge, 
 		return nil, false
 	}
 	return m.calleeByNamePkg[calleeNamePkg{name: name, pkg: pkg}], true
+}
+
+// PackageVarAddressed reports whether code anywhere in the loaded packages
+// takes the address of package pkgPath's package-level variable name:
+// `flag.StringVar(&name, …)`, `p := &name`, or a pointer method called on it.
+//
+// A write through that address is not an assignment, so no Assignment.Target
+// shows it, yet it replaces the variable's initializer just the same. A reader
+// asking whether the initializer is still the value needs both facts. Metadata
+// read back from YAML records neither, and answers false.
+func (m *Metadata) PackageVarAddressed(pkgPath, name string) bool {
+	return m.addressedVars[pkgPath][name]
 }
 
 // SortedFileNames returns a package's file names in sorted order.

@@ -58,3 +58,46 @@ var other = escaped
 		}
 	}
 }
+
+// TestPackageVarAddressed covers the package variables recorded as having
+// their address taken (issue #363): through `&`, a field or element of one,
+// a pointer method, or a package-level initializer. A value-receiver method,
+// a plain read, and an address taken of a local that shadows the name are
+// not.
+func TestPackageVarAddressed(t *testing.T) {
+	file, info := typeCheckWithSelections(t, `package p
+type counter struct{ n int }
+func (c *counter) inc()    { c.n++ }
+func (c counter) get() int { return c.n }
+func set(*string)          {}
+var flagged, viaInit, untouched, shadowed, read string
+var cfg struct{ name string }
+var list [2]string
+var ptr counter
+var val counter
+var alias = &viaInit
+func main() {
+	set(&flagged)
+	set(&cfg.name)
+	set(&list[0])
+	ptr.inc()
+	_ = val.get()
+	_ = read
+	shadowed := "local"
+	set(&shadowed)
+	_ = untouched
+}
+`)
+	meta := &Metadata{StringPool: NewStringPool()}
+	recordAddressedVars(file, info, meta)
+
+	want := map[string]bool{"flagged": true, "cfg": true, "list": true, "ptr": true, "viaInit": true}
+	for _, name := range []string{"flagged", "cfg", "list", "ptr", "viaInit", "val", "read", "shadowed", "untouched"} {
+		if got := meta.PackageVarAddressed("p", name); got != want[name] {
+			t.Errorf("%s: addressed = %v, want %v", name, got, want[name])
+		}
+	}
+	if (&Metadata{}).PackageVarAddressed("p", "flagged") {
+		t.Error("metadata without the fact reports an address taken")
+	}
+}

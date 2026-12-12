@@ -64,6 +64,10 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// Named by a package variable main overwrites: the name is the
 			// environment's, not its initializer's.
 			"GET /mutable": {"200": nil},
+			// Named by package variables whose address main hands out: a
+			// write through it is not an assignment, but it still replaces
+			// the initializer.
+			"GET /flagged": {"200": nil},
 			// Named and valued by package variables spelled with escapes.
 			"GET /escaped": {"200": {"X-Test"}},
 			// A 103 sends the headers so far but leaves them open.
