@@ -17,6 +17,7 @@ package spec
 import (
 	"fmt"
 	"maps"
+	"net/http"
 	"net/textproto"
 	"reflect"
 	"regexp"
@@ -355,6 +356,12 @@ type ResponseHeaderWrite struct {
 	// response's (HeaderWriteDetached, issue #543); nil when nothing needs
 	// asking. Set on the write as extracted, never on a response's Headers.
 	detached func() bool
+	// tops are the handler statements the writes of this header run
+	// through. One status slot can hold the responses of several
+	// `switch r.Method` arms, and a method-dispatch split keeps the slot for
+	// each of them: a header set on GET's arm is GET's alone, while one set
+	// ahead of the switch is every method's (see routeScopedToArm).
+	tops []codePos
 }
 
 // Extractor provides a cleaner, more modular approach to extraction
@@ -2594,13 +2601,25 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 			liveDecls[g.chain] = append(liveDecls[g.chain], g)
 			liveDeclAt[g.chain] = append(liveDeclAt[g.chain], at.at)
-		case g.resp.StatusCode >= 100 && g.resp.StatusCode < 600 && g.resp.BodyType == "" && !g.resp.DefersHeaders:
+		case g.resp.DefersHeaders || informationalStatus(g.resp.StatusCode):
+			// Neither puts the headers on the wire for good: a deferring
+			// write leaves them to the first body, and a 103 sends the header
+			// map as it stands and leaves it open for the final response.
+		case g.resp.StatusCode >= 100 && g.resp.StatusCode < 600 && g.resp.BodyType == "":
 			committedAt[g.chain] = posOf(g)
 			commits = append(commits, g)
-		case g.resp.StatusUnresolved && g.resp.BodyType == "" && !g.resp.DefersHeaders:
+		case g.resp.StatusUnresolved && g.resp.BodyType == "":
 			// A status we could not read still put the headers on the wire:
 			// `WriteHeader(statusFor(r))` sends them as surely as
 			// `WriteHeader(202)`, and a header set after it is never sent.
+			commits = append(commits, g)
+		case g.resp.BodyType != "" && !g.resp.DeclarationOnly:
+			// A body write commits them too, under whatever status it goes out
+			// with: after `w.Write(first)` a header set ahead of a second
+			// Write is never sent, though that Write is a response it
+			// precedes. Header commits only — the Content-Type gate above
+			// reads declarations against status writes, and a body is
+			// paired with the declaration it follows.
 			commits = append(commits, g)
 		}
 	}
@@ -3338,6 +3357,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		seenHeader[k] = true
 		detached := write.detached
 		write.detached = nil
+		top := topAt[h.top]
+		write.tops = []codePos{top}
 		asked, sent := false, false
 		key := textproto.CanonicalMIMEHeaderKey(write.Name)
 		for _, t := range targets {
@@ -3345,7 +3366,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			if resp == nil {
 				continue
 			}
-			if have, ok := resp.Headers[key]; ok && (have.mixed || have.Example == write.Example) {
+			if have, ok := resp.Headers[key]; ok && (have.mixed || have.Example == write.Example) &&
+				slices.Contains(have.tops, top) {
 				continue // nothing this write would change
 			}
 			if !runsBefore(h, t.point) {
@@ -3374,20 +3396,37 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 
 // addResponseHeader records a header write on the response it is sent with.
 // Writes that agree keep their example; writes that set different values keep
-// none, since no one value is what the client sees.
+// none, since no one value is what the client sees. The handler statements
+// they run through accumulate either way.
 func addResponseHeader(resp *ResponseInfo, key string, write ResponseHeaderWrite) {
 	if resp.Headers == nil {
 		resp.Headers = map[string]ResponseHeaderWrite{}
 	}
 	have, ok := resp.Headers[key]
-	switch {
-	case !ok:
+	if !ok {
 		resp.Headers[key] = write
-	case have.mixed || have.Example == write.Example:
-	default:
-		have.Example, have.mixed = "", true
-		resp.Headers[key] = have
+		return
 	}
+	if !have.mixed && have.Example != write.Example {
+		have.Example, have.mixed = "", true
+	}
+	for _, top := range write.tops {
+		if !slices.Contains(have.tops, top) {
+			// Full slice expression: a cloned Headers map shares the
+			// backing array, and appending in place would write into the
+			// other copy's.
+			have.tops = append(have.tops[:len(have.tops):len(have.tops)], top)
+		}
+	}
+	resp.Headers[key] = have
+}
+
+// informationalStatus reports whether a status write is an interim 1xx
+// response. net/http sends one with the header map as it stands and leaves
+// the map open for the final response; 101 is the exception, since the
+// connection then speaks another protocol.
+func informationalStatus(code int) bool {
+	return code >= 100 && code < 200 && code != http.StatusSwitchingProtocols
 }
 
 // isFrameOf reports whether frame is chain itself or a frame it was entered

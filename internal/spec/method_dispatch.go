@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 
@@ -72,11 +73,10 @@ func splitMethodDispatchRoutes(routes []*RouteInfo) []*RouteInfo {
 // would be a guess (golden rule #7).
 func scopeRouteToDispatchArm(route *RouteInfo, branches []metadata.MethodBranch, scope handlerScope) *RouteInfo {
 	ranges, _ := dispatchRanges(branches)
-	rs, ok := ranges[route.Method]
-	if !ok {
+	if _, ok := ranges[route.Method]; !ok {
 		return route
 	}
-	return routeScopedToArm(route, route.Method, "", rs, scope)
+	return routeScopedToArm(route, route.Method, "", ranges, scope)
 }
 
 // handlerScope is where a route's handler is written: the file, and the range
@@ -177,7 +177,7 @@ func splitRouteByMethodBranches(route *RouteInfo, branches []metadata.MethodBran
 		// The method is the operationId suffix too: neither verb of a split is
 		// the primary one, and two operations differing only in method would
 		// otherwise collide.
-		result = append(result, routeScopedToArm(route, m, m, ranges[m], scope))
+		result = append(result, routeScopedToArm(route, m, m, ranges, scope))
 	}
 	return result
 }
@@ -204,12 +204,24 @@ func dispatchRanges(branches []metadata.MethodBranch) (map[string][]lineRange, [
 	return ranges, order
 }
 
-// routeScopedToArm copies the route with only the request and responses that
-// belong to one verb's arms.
-func routeScopedToArm(route *RouteInfo, method, idSuffix string, rs []lineRange, scope handlerScope) *RouteInfo {
-	inArm := func(line int) bool {
+// routeScopedToArm copies the route with only the request, responses and
+// response headers that belong to one verb's arms. ranges holds every verb's
+// arms, method's among them.
+func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[string][]lineRange, scope handlerScope) *RouteInfo {
+	in := func(rs []lineRange, line int) bool {
 		for _, r := range rs {
 			if line >= r.start && line <= r.end {
+				return true
+			}
+		}
+		return false
+	}
+	inArm := func(line int) bool { return in(ranges[method], line) }
+	// inAnyArm is asked of a line outside method's arms, so whichever verb's
+	// arm holds it, that arm is not this method's.
+	inAnyArm := func(line int) bool {
+		for _, rs := range ranges {
+			if in(rs, line) {
 				return true
 			}
 		}
@@ -245,10 +257,46 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, rs []lineRange,
 	nr.Response = map[string]*ResponseInfo{}
 	nr.Request = nil
 
-	for slot, resp := range route.Response {
-		if resp != nil && belongsTo(sitesOf(resp.EntrySites, resp.File, resp.Line)) {
-			nr.Response[slot] = resp
+	// headerBelongs reports whether a response header is sent for method.
+	// Unlike a body, a header set ahead of the switch — inside the handler, in
+	// no arm — goes out with every method's response, so only a header whose
+	// every write is on other verbs' arms leaves this method's copy. One
+	// response slot holds what several arms send (see belongsTo), and its
+	// headers are each arm's own.
+	headerBelongs := func(tops []codePos) bool {
+		insideHandler := false
+		for _, s := range tops {
+			if !scope.contains(s) {
+				continue
+			}
+			insideHandler = true
+			if inArm(s.line) || !inAnyArm(s.line) {
+				return true
+			}
 		}
+		return !insideHandler
+	}
+
+	for slot, resp := range route.Response {
+		if resp == nil || !belongsTo(sitesOf(resp.EntrySites, resp.File, resp.Line)) {
+			continue
+		}
+		var drop []string
+		for key, h := range resp.Headers {
+			if !headerBelongs(h.tops) {
+				drop = append(drop, key)
+			}
+		}
+		if len(drop) > 0 {
+			// The response is shared with the other methods' copies.
+			cp := *resp
+			cp.Headers = maps.Clone(resp.Headers)
+			for _, key := range drop {
+				delete(cp.Headers, key)
+			}
+			resp = &cp
+		}
+		nr.Response[slot] = resp
 	}
 	if route.Request != nil &&
 		belongsTo(sitesOf(route.Request.EntrySites, route.Request.File, route.Request.Line)) {

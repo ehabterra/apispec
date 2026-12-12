@@ -133,6 +133,49 @@ func TestSplitRouteByMethodBranches_MultiMethodBranch(t *testing.T) {
 	}
 }
 
+// TestSplitRouteByMethodBranches_ScopesHeaders covers the headers of one
+// status slot both arms send (issue #363): a header set on GET's arm stays
+// GET's, one set ahead of the switch is both methods', and one whose writes
+// were reached outside the handler goes with every method. The shared
+// response is copied, not changed.
+func TestSplitRouteByMethodBranches_ScopesHeaders(t *testing.T) {
+	branches := []metadata.MethodBranch{
+		{Methods: []string{"GET"}, StartLine: 5, EndLine: 7},
+		{Methods: []string{"POST"}, StartLine: 8, EndLine: 9},
+	}
+	shared := &ResponseInfo{
+		StatusCode: 200, BodyType: "T",
+		EntrySites: []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 9}},
+		Headers: map[string]ResponseHeaderWrite{
+			"X-Get":    {Name: "X-Get", tops: []codePos{{file: "h.go", line: 6}}},
+			"X-Both":   {Name: "X-Both", tops: []codePos{{file: "h.go", line: 3}}},
+			"X-Mixed":  {Name: "X-Mixed", tops: []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 3}}},
+			"X-Helper": {Name: "X-Helper", tops: []codePos{{file: "other.go", line: 6}}},
+		},
+	}
+	route := &RouteInfo{Function: "pkg.items", Response: map[string]*ResponseInfo{"200": shared}}
+	got := splitRouteByMethodBranches(route, branches, handlerScope{
+		file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 10},
+	})
+	want := map[string][]string{
+		"GET":  {"X-Both", "X-Get", "X-Helper", "X-Mixed"},
+		"POST": {"X-Both", "X-Helper", "X-Mixed"},
+	}
+	for _, r := range got {
+		var names []string
+		for k := range r.Response["200"].Headers {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		if !equalStrs(names, want[r.Method]) {
+			t.Errorf("%s headers = %v, want %v", r.Method, names, want[r.Method])
+		}
+	}
+	if len(shared.Headers) != 4 {
+		t.Errorf("the shared response was changed: %v", shared.Headers)
+	}
+}
+
 // TestSplitMethodDispatchRoutes_SplitsDispatchHandler drives the full split
 // path via real (hand-built) metadata: a handler whose Function carries a
 // MethodDispatch is expanded into one route per method with scoped responses.

@@ -64,12 +64,29 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// Named by a package variable main overwrites: the name is the
 			// environment's, not its initializer's.
 			"GET /mutable": {"200": nil},
+			// Named and valued by package variables spelled with escapes.
+			"GET /escaped": {"200": {"X-Test"}},
+			// A 103 sends the headers so far but leaves them open.
+			"GET /early-hints": {"103": nil, "200": {"X-Final"}},
+			// The first Write committed the headers; the second sends no
+			// header set between them.
+			"GET /two-writes": {"200": nil},
+			// The header on the GET arm is GET's; the one ahead of the switch
+			// is both methods'.
+			"GET /dispatch":  {"200": {"X-Both", "X-Get"}},
+			"POST /dispatch": {"200": {"X-Both"}},
 		}},
 		{"response_headers_chi", spec.DefaultChiConfig(), shared},
 		{"response_headers_mux", spec.DefaultMuxConfig(), shared},
 		{"response_headers_gin", spec.DefaultGinConfig(), shared},
 		{"response_headers_echo", spec.DefaultEchoConfig(), shared},
-		{"response_headers_fiber", spec.DefaultFiberConfig(), shared},
+		{"response_headers_fiber", spec.DefaultFiberConfig(), map[string]map[string][]string{
+			"GET /items":  shared["GET /items"],
+			"POST /items": shared["POST /items"],
+			// fasthttp sends the response when the handler returns: a header
+			// set between two renders still goes out.
+			"GET /twice": {"200": {"X-After"}},
+		}},
 		{"response_headers_httprouter", spec.DefaultHttprouterConfig(), shared},
 	}
 	for _, tc := range cases {
@@ -123,6 +140,10 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 				named := opFor(out.Paths["/named"], "GET")
 				if ex := named.Responses["200"].Headers["Link"].Example; ex != `</items?page=2>; rel="next"` {
 					t.Errorf("named-constant Link example = %v", ex)
+				}
+				esc := opFor(out.Paths["/escaped"], "GET")
+				if ex := esc.Responses["200"].Headers["X-Test"].Example; ex != `W/"1"` {
+					t.Errorf("escaped-variable X-Test example = %v, want W/\"1\"", ex)
 				}
 			}
 		})

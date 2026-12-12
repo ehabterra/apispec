@@ -8,6 +8,11 @@
 //	                    arm); Location under 201 only
 //	GET  /search        X-Total-Count, set by a helper the handler calls first
 //	GET  /named         Link, its value a named constant decoded as Go reads it
+//	GET  /escaped       X-Test and its ETag example, named and valued by
+//	                    package variables decoded as Go reads them
+//	GET  /early-hints   X-Final under 200: a 103 sends the headers so far
+//	                    and leaves them open
+//	GET|POST /dispatch  X-Both under both methods' 200; X-Get under GET's only
 //
 // Not documented:
 //
@@ -20,6 +25,8 @@
 //	not the status it wrote can be read
 //	a header named by a package variable that is reassigned at runtime
 //	X-Maybe, set by a helper only on one of its paths
+//	X-Late on /two-writes, set after the first Write put the headers on the
+//	wire, though a second Write follows it
 package main
 
 import (
@@ -128,6 +135,46 @@ func mutable(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{})
 }
 
+// escapedName and escapedTag are spelled with escapes; their values are
+// X-Test and W/"1".
+var (
+	escapedName = "X-\x54est"
+	escapedTag  = "W/\"1\""
+)
+
+func escaped(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(escapedName, escapedTag)
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
+// earlyHints sends a 103 first. Informational responses leave the header
+// map open, so X-Final still goes out with the 200.
+func earlyHints(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusEarlyHints)
+	w.Header().Set("X-Final", "1")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
+// twoWrites commits the headers with its first Write.
+func twoWrites(w http.ResponseWriter, r *http.Request) {
+	_, _ = w.Write([]byte("first"))
+	w.Header().Set("X-Late", "1")
+	_, _ = w.Write([]byte("last"))
+}
+
+// dispatch sets X-Both ahead of the method switch and X-Get on the GET arm.
+func dispatch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Both", "1")
+	switch r.Method {
+	case http.MethodGet:
+		w.Header().Set("X-Get", "1")
+		_ = json.NewEncoder(w).Encode(Item{})
+	case http.MethodPost:
+		_ = json.NewEncoder(w).Encode(Item{})
+	}
+}
+
 func main() {
 	headerName = os.Getenv("HEADER_NAME")
 	mux := http.NewServeMux()
@@ -140,5 +187,9 @@ func main() {
 	mux.HandleFunc("GET /late-runtime", lateRuntime)
 	mux.HandleFunc("GET /named", named)
 	mux.HandleFunc("GET /mutable", mutable)
+	mux.HandleFunc("GET /escaped", escaped)
+	mux.HandleFunc("GET /early-hints", earlyHints)
+	mux.HandleFunc("GET /two-writes", twoWrites)
+	mux.HandleFunc("/dispatch", dispatch)
 	_ = http.ListenAndServe(":8080", mux)
 }

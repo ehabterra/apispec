@@ -39,9 +39,18 @@ func create(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(in)
 }
 
+// twice renders twice. fasthttp sends the response when the handler returns,
+// so X-After, set between the two, still goes out.
+func twice(c *fiber.Ctx) error {
+	_ = c.JSON(Item{ID: 1})
+	c.Set("X-After", "1")
+	return c.JSON(Item{ID: 2})
+}
+
 func main() {
 	app := fiber.New()
 	app.Get("/items", list)
 	app.Post("/items", create)
+	app.Get("/twice", twice)
 	_ = app.Listen(":8080")
 }
