@@ -244,6 +244,13 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 	wantObject("/tokens 200", jsonSchemaAt("/tokens", opAt("/tokens"), "200"), "Token")
 	noComponent("_Token", "a write the loop carries back to the call was read as unreachable")
 
+	// The other way round: the Encode reads the shadow, `v := map{"data": v}`,
+	// so the caller's binding of the parameter v says nothing about it. The
+	// body is the map, never the caller's bare Beta.
+	betas := jsonSchemaAt("/betas", opAt("/betas"), "200")
+	wantObject("/betas 200", betas, "Beta")
+	noComponent("_Beta", "the caller's argument was bound to a local that only shares the parameter's name")
+
 	// Only the callee's assignments decide: the caller's own `v := Voucher{}`
 	// shares send's parameter name, and send never overwrites its v.
 	if ref := schemaRefAt(opAt("/vouchers"), "200"); !strings.HasSuffix(ref, "_Voucher") {

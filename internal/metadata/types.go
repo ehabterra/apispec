@@ -1531,6 +1531,14 @@ type CallArgument struct {
 	// Beside Spread for the same padding.
 	CodePoint bool `yaml:"-"`
 
+	// Local records, for an identifier, that it names a variable declared in a
+	// function body or as a named result, never a parameter. A call's
+	// ParamArgMap binds by name, and inside `{ v := wrap(v); Encode(v) }` the
+	// name v is a parameter's only by coincidence: the caller's argument for
+	// that parameter is not what the identifier holds. Beside CodePoint for the
+	// same padding.
+	Local bool `yaml:"-"`
+
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 
 	ReceiverType *CallArgument `yaml:"receiver_type,omitempty"` // The type of the receiver

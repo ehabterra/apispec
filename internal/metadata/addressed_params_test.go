@@ -20,6 +20,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -178,11 +179,15 @@ func (S) M(res string) {
 	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
 		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
 
-	// value → whether its write to res is a shadow.
+	// value → whether its write to res is a shadow. A call is keyed `f()`.
 	shadows := func(am map[string][]Assignment) map[string]bool {
 		got := map[string]bool{}
 		for _, a := range am["res"] {
-			got[a.Value.GetValue()] = a.Shadow
+			key := a.Value.GetValue()
+			if a.Value.GetKind() == KindCall && a.Value.Fun != nil {
+				key = a.Value.Fun.GetName() + "()"
+			}
+			got[key] = a.Shadow
 		}
 		return got
 	}
@@ -197,11 +202,73 @@ func (S) M(res string) {
 		}
 	}
 	check("Fn", shadows(md.FunctionInPackage("p", "Fn").AssignmentMap), map[string]bool{
-		`"a"`: true, `"b"`: true, `"c"`: true, `"d"`: true, `"e"`: false, `"f"`: false,
+		`"a"`: true, `"b"`: true, `"c"`: true, `"d"`: true, "f()": false, `"e"`: false, `"f"`: false,
 	})
 	check("S.M", shadows(md.TypeInPackage("p", "S").Methods[0].AssignmentMap), map[string]bool{
 		`"g"`: true, `"h"`: false,
 	})
+}
+
+// TestCallArgumentLocal pins which identifiers name a local: one a function
+// body or a named result declares. A parameter — the declaration's, a
+// closure's or the receiver — and a package variable do not, so a binding by
+// parameter name is read only for an identifier that is not Local.
+func TestCallArgumentLocal(t *testing.T) {
+	src := `package p
+var pkgVar int
+func use(tag string, x any) {}
+func Fn(v any) (out int) {
+	use("param", v)
+	{
+		v := 0
+		use("shadow", v)
+	}
+	for _, v := range []int{1} {
+		use("range", v)
+	}
+	use("result", out)
+	use("package", pkgVar)
+	func(v any) { use("closure param", v) }(nil)
+	return
+}
+type S struct{}
+func (s S) M() { use("receiver", s) }
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("ParseFile: %v", err)
+	}
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{},
+		Defs:  map[*ast.Ident]types.Object{},
+		Uses:  map[*ast.Ident]types.Object{},
+	}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("typecheck: %v", err)
+	}
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+
+	got := map[string]bool{}
+	for i := range md.CallGraph {
+		e := &md.CallGraph[i]
+		if md.StringPool.GetString(e.Callee.Name) != "use" || len(e.Args) != 2 {
+			continue
+		}
+		got[strings.Trim(e.Args[0].GetValue(), `"`)] = e.Args[1].Local
+	}
+	want := map[string]bool{
+		"param": false, "shadow": true, "range": true, "result": true,
+		"package": false, "closure param": false, "receiver": false,
+	}
+	for tag, w := range want {
+		if g, ok := got[tag]; !ok {
+			t.Errorf("no call use(%q, …) recorded; have %v", tag, got)
+		} else if g != w {
+			t.Errorf("use(%q, …): argument Local = %v, want %v", tag, g, w)
+		}
+	}
 }
 
 // TestIsCodePointConversion covers the one conversion to a string that does

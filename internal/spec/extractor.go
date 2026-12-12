@@ -5012,8 +5012,12 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 // caller's handler, wrapped, and a router reassigned to a group of itself is
 // still where the caller's prefix applies. It is the same split the derived
 // wrapper patterns make between valueIndexOf and indexOf.
+//
+// A value role also refuses an identifier that names a local (Local): the
+// bindings are keyed by parameter name, and `{ v := map[string]any{"data": v};
+// Encode(v) }` encodes the map, not the caller's argument for the parameter v.
 func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
-	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (value && arg.Local) {
 		return nil, nil
 	}
 	// Fast path: the immediate parent is normally the call into the enclosing
@@ -5094,7 +5098,9 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 // case — a parameter never assigned — costs an indexed lookup and a map miss.
 // Of those, only a write that can reach a use counts (writeReachesUse), and
 // only a write to the parameter itself: a local declared in an inner block
-// under the parameter's name is another variable (Assignment.Shadow).
+// under the parameter's name is another variable (Assignment.Shadow). That is
+// sound because a use reaching here reads the parameter: one that reads such
+// a local is refused before (CallArgument.Local).
 //
 // uses are the call sites in frame that read the parameter; a write that
 // reaches any of them is an overwrite.
@@ -5264,7 +5270,8 @@ func framesOther(parent TrackerNodeInterface, edge *metadata.CallGraphEdge) bool
 //
 // For a value role (paramViaParent) neither function may overwrite the name it
 // forwards on (overwritesParam): edge's function its `name`, nor the function
-// pe enters its `via`.
+// pe enters its `via`, and the value forwarded must be that parameter, not a
+// local sharing its name (CallArgument.Local).
 func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*metadata.CallArgument, bool) {
 	meta := edge.Caller.Meta
 	if meta == nil {
@@ -5278,7 +5285,7 @@ func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*
 			continue
 		}
 		a, ok := c.ParamArgMap[name]
-		if !ok || a.GetKind() != metadata.KindIdent {
+		if !ok || a.GetKind() != metadata.KindIdent || (value && a.Local) {
 			return nil, false
 		}
 		if via != "" && via != a.GetName() {

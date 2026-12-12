@@ -128,6 +128,16 @@ func (rt *R) sendShadowed(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// sendShadowUsed encodes the shadow, not the parameter: the local declared
+// under v's name wraps the caller's value, and that map is the body.
+func (rt *R) sendShadowUsed(w http.ResponseWriter, v any) {
+	if true {
+		v := map[string]any{"data": v}
+		_ = json.NewEncoder(w).Encode(v)
+		return
+	}
+}
+
 // sendThenWrap reassigns its parameter only AFTER encoding it: the write never
 // reaches the call, so the body is the caller's value.
 func (rt *R) sendThenWrap(w http.ResponseWriter, v any) {
@@ -200,6 +210,11 @@ type Voucher struct {
 // Ledger is handed to sendShadowed.
 type Ledger struct {
 	Balance int `json:"balance"`
+}
+
+// Beta is handed to sendShadowUsed.
+type Beta struct {
+	Stage string `json:"stage"`
 }
 
 // Badge is handed to sendThenWrap.
@@ -321,6 +336,10 @@ func ledgers(w http.ResponseWriter, r *http.Request) {
 	(&R{}).sendShadowed(w, Ledger{})
 }
 
+func betas(w http.ResponseWriter, r *http.Request) {
+	(&R{}).sendShadowUsed(w, Beta{})
+}
+
 func badges(w http.ResponseWriter, r *http.Request) {
 	(&R{}).sendThenWrap(w, Badge{})
 }
@@ -354,6 +373,7 @@ func main() {
 	mux.HandleFunc("GET /vouchers", vouchers)
 	mux.HandleFunc("POST /shipments", createShipment)
 	mux.HandleFunc("GET /ledgers", ledgers)
+	mux.HandleFunc("GET /betas", betas)
 	mux.HandleFunc("GET /badges", badges)
 	mux.HandleFunc("GET /tokens", tokens)
 	_ = http.ListenAndServe(":8080", mux)
