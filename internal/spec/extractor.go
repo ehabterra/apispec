@@ -2597,6 +2597,11 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		case g.resp.StatusCode >= 100 && g.resp.StatusCode < 600 && g.resp.BodyType == "" && !g.resp.DefersHeaders:
 			committedAt[g.chain] = posOf(g)
 			commits = append(commits, g)
+		case g.resp.StatusUnresolved && g.resp.BodyType == "" && !g.resp.DefersHeaders:
+			// A status we could not read still put the headers on the wire:
+			// `WriteHeader(statusFor(r))` sends them as surely as
+			// `WriteHeader(202)`, and a header set after it is never sent.
+			commits = append(commits, g)
 		}
 	}
 	// alwaysReaches reports whether a path that runs earlier always goes on to

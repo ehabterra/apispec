@@ -7,6 +7,7 @@
 //	                    every branch); Retry-After under 429 only (set on its
 //	                    arm); Location under 201 only
 //	GET  /search        X-Total-Count, set by a helper the handler calls first
+//	GET  /named         Link, its value a named constant decoded as Go reads it
 //
 // Not documented:
 //
@@ -15,13 +16,16 @@
 //	Content-Type — a media type, never a header
 //	X-Outbound on a request the handler builds
 //	X-Only on a handler that writes nothing: it gains no response
-//	X-Late, set after WriteHeader put the headers on the wire
+//	X-Late, set after WriteHeader put the headers on the wire — whether or
+//	not the status it wrote can be read
+//	a header named by a package variable that is reassigned at runtime
 //	X-Maybe, set by a helper only on one of its paths
 package main
 
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strconv"
 )
 
@@ -96,7 +100,36 @@ func late(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{})
 }
 
+// lateRuntime commits the headers under a status only known at runtime.
+func lateRuntime(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(statusFor(r))
+	w.Header().Set("X-Late", "1")
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
+func statusFor(r *http.Request) int {
+	n, _ := strconv.Atoi(r.URL.Query().Get("status"))
+	return n
+}
+
+const nextLink = "</items?page=2>; rel=\"next\""
+
+func named(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Link", nextLink)
+	_ = json.NewEncoder(w).Encode([]Item{})
+}
+
+// headerName starts as X-Initial, but the header main sets is whatever the
+// environment names.
+var headerName = "X-Initial"
+
+func mutable(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(headerName, "1")
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
 func main() {
+	headerName = os.Getenv("HEADER_NAME")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /items", list)
 	mux.HandleFunc("POST /items", create)
@@ -104,5 +137,8 @@ func main() {
 	mux.HandleFunc("GET /negatives", negatives)
 	mux.HandleFunc("GET /header-only", headerOnly)
 	mux.HandleFunc("GET /late", late)
+	mux.HandleFunc("GET /late-runtime", lateRuntime)
+	mux.HandleFunc("GET /named", named)
+	mux.HandleFunc("GET /mutable", mutable)
 	_ = http.ListenAndServe(":8080", mux)
 }

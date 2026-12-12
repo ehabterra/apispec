@@ -55,8 +55,15 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// A runtime name, a read, Content-Type, and an outbound request's
 			// header: none is a response header.
 			"GET /negatives": {"200": nil},
-			// Set after WriteHeader sent the headers.
-			"GET /late": {"202": nil},
+			// Set after WriteHeader sent the headers — and so whether or not
+			// the status it wrote can be read.
+			"GET /late":         {"202": nil},
+			"GET /late-runtime": {"default": nil},
+			// A named constant's value, decoded as Go reads it.
+			"GET /named": {"200": {"Link"}},
+			// Named by a package variable main overwrites: the name is the
+			// environment's, not its initializer's.
+			"GET /mutable": {"200": nil},
 		}},
 		{"response_headers_chi", spec.DefaultChiConfig(), shared},
 		{"response_headers_mux", spec.DefaultMuxConfig(), shared},
@@ -111,6 +118,12 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			}
 			if ex := list.Responses["200"].Headers["Link"].Example; ex != `</items?page=2>; rel="next"` {
 				t.Errorf("Link example = %v", ex)
+			}
+			if tc.fixture == "response_headers" {
+				named := opFor(out.Paths["/named"], "GET")
+				if ex := named.Responses["200"].Headers["Link"].Example; ex != `</items?page=2>; rel="next"` {
+					t.Errorf("named-constant Link example = %v", ex)
+				}
 			}
 		})
 	}
