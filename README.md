@@ -120,6 +120,9 @@ than guessing one option. Where it stops:
   reported on stderr and left out, not documented at a guessed path.
 - **A payload erased in a generic envelope** (`APIResponse[any]{Data: data}`)
   is documented as an open object.
+- **Response headers need a constant name.** `Location`, `X-Total-Count`,
+  `ETag` and the like are documented on the responses they are sent with; a
+  header whose name is computed at runtime is not.
 
 All known limits: **[docs/LIMITATIONS.md](docs/LIMITATIONS.md)**
 

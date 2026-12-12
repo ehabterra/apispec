@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"go/constant"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -41,6 +42,10 @@ type ContextProviderImpl struct {
 	// aliasNameSet and aliasWrites back identAlias, built on first use.
 	aliasNameSet map[string]bool
 	aliasWrites  map[aliasFrameKey]aliasWrite
+
+	// reassigned backs reassignedPackageVar, built on first use: package path
+	// -> the package-level variables some function body assigns.
+	reassigned map[string]map[string]bool
 }
 
 // NewContextProvider creates a new context provider
@@ -79,7 +84,7 @@ func (c *ContextProviderImpl) ConstantValue(arg *metadata.CallArgument) (string,
 	}
 	switch arg.GetKind() {
 	case metadata.KindLiteral:
-		return strings.Trim(arg.GetValue(), "\""), true
+		return literalValue(arg.GetValue()), true
 	case metadata.KindSelector:
 		if arg.X == nil || arg.Sel == nil {
 			return "", false
@@ -89,6 +94,26 @@ func (c *ContextProviderImpl) ConstantValue(arg *metadata.CallArgument) (string,
 		return c.constantInPackage(arg.GetPkg(), arg)
 	}
 	return "", false
+}
+
+// literalValue is the value a literal's source text denotes. A string literal
+// is unquoted as Go reads it: a raw string's backticks and an escape are
+// spelling, not value, and trimming double quotes alone documented
+// `</items?page=2>; rel="next"` with its backticks (issue #363). Any other
+// literal — a number — is its text.
+//
+// A declaration's rendered initializer is the same source text, and reads the
+// same way: `const link = "</items>; rel=\"next\""` is not a value with
+// backslashes in it. Text that does not unquote — a hand-written metadata.yaml
+// — only loses its quoting, backticks included: a header called `X-Raw`,
+// backticks and all, is not one any client can send.
+func literalValue(text string) string {
+	if strings.HasPrefix(text, "\"") || strings.HasPrefix(text, "`") {
+		if v, err := strconv.Unquote(text); err == nil {
+			return v
+		}
+	}
+	return strings.Trim(text, "\"`")
 }
 
 // constantInPackage looks up the named constant's recorded value in one package.
@@ -117,10 +142,60 @@ func (c *ContextProviderImpl) constantInPackage(pkgKey string, arg *metadata.Cal
 			continue
 		}
 		if variable, ok := file.Variables[name]; ok && variable != nil {
+			if c.GetString(variable.Tok) == "var" && c.reassignedPackageVar(pkgKey, name) {
+				return "", false
+			}
 			return c.declaredValue(variable)
 		}
 	}
 	return "", false
+}
+
+// reassignedPackageVar reports whether a function or method body assigns the
+// package-level variable name of package pkgKey, or whether any code takes its
+// address — `flag.StringVar(&name, …)` writes through it without an
+// assignment.
+//
+// Its initializer is then only the value it STARTS with: `var header =
+// "X-Initial"` that main overwrites from the environment names whatever the
+// environment says, and documenting X-Initial is a guess the code does not
+// make (golden rule #7). Assignment.Target answers it exactly — the type
+// checker's object, so a local that shadows the variable is not a write to it.
+//
+// Metadata read back from YAML carries no Target, and reads every initializer
+// as before.
+func (c *ContextProviderImpl) reassignedPackageVar(pkgKey, name string) bool {
+	if c.reassigned == nil {
+		c.reassigned = map[string]map[string]bool{}
+		note := func(assigns map[string][]metadata.Assignment) {
+			for _, list := range assigns {
+				for i := range list {
+					pv := list[i].Target
+					if pv == nil {
+						continue
+					}
+					pkg := c.GetString(pv.Pkg)
+					if c.reassigned[pkg] == nil {
+						c.reassigned[pkg] = map[string]bool{}
+					}
+					c.reassigned[pkg][c.GetString(pv.Name)] = true
+				}
+			}
+		}
+		for _, pkg := range c.meta.Packages {
+			for _, file := range pkg.Files {
+				for _, fn := range file.Functions {
+					note(fn.AssignmentMap)
+				}
+				for _, typ := range file.Types {
+					for i := range typ.Methods {
+						note(typ.Methods[i].AssignmentMap)
+					}
+				}
+			}
+		}
+	}
+	return c.reassigned[pkgKey][name] || c.meta.PackageVarAddressed(pkgKey, name)
 }
 
 // selectorPackageKey derives the package a selector's base refers to, matching
@@ -532,22 +607,29 @@ func strPtr(s string) *string { return &s }
 // producing a parameter with no name at all, which is where issue #452 started.
 //
 // A value whose initializer is a call, a binary expression or another name is
-// NOT resolved here. It may well be knowable — `"X-" + "Joined"` is — but the
-// flattened rendering is not the place to learn it, and a wrong name is worse
-// than an absent parameter (golden rule #7).
+// NOT resolved from its rendering. It may well be knowable — `"X-" + "Joined"`
+// is — but the flattened rendering is not the place to learn it, and a wrong
+// name is worse than an absent parameter (golden rule #7). go/types is: a
+// constant expression, const or var, carries the value it evaluated
+// (Variable.ComputedValue).
 func (c *ContextProviderImpl) declaredValue(variable *metadata.Variable) (string, bool) {
-	// The rendered LITERAL first, and the computed value only after it. A
-	// go/constant renders through String(), which TRUNCATES past 72 characters
+	// A string constant's value as go/types evaluated it, first. Read through
+	// StringVal it is exact: not String(), which TRUNCATES past 72 characters
 	// and appends "..." — on gitea that silently shortened a 76-character route
 	// const and moved a whole endpoint to a path no client could call:
 	//
 	//	/_apis/…/steps/{step_index}/summary  ->  /_apis/…/steps/{step_index}...
 	//
-	// Caught by the fixture A/B, not by reasoning. The literal's own rendering
-	// is exact, so it answers wherever there is one.
+	// Nor the rendered literal, which metadata records with its outer quotes
+	// trimmed and its escapes left as written: `const link = "</items>;
+	// rel=\"next\""` renders as `</items>; rel=\"next\` (issue #363).
+	if cv, ok := variable.ComputedValue.(constant.Value); ok && cv.Kind() == constant.String {
+		return constant.StringVal(cv), true
+	}
+	// Without a computed value, the rendering is what there is.
 	switch c.GetString(variable.ValueKind) {
 	case metadata.KindLiteral:
-		return unquoteLiteral(c.GetString(variable.Value)), true
+		return literalValue(c.GetString(variable.Value)), true
 	}
 	// A computed constant — `A + B`, an iota — has no literal to read, and
 	// go/types has already evaluated it. StringVal unquotes a string constant
@@ -581,13 +663,4 @@ func computedValueString(v any) string {
 	}
 	// A deserialised metadata.yaml carries it as a plain value.
 	return strings.Trim(fmt.Sprintf("%v", v), "\"")
-}
-
-// unquoteLiteral strips the quoting a rendered string literal carries.
-//
-// BACKTICKS as well as double quotes: a raw string literal renders with the
-// backticks it was written with, and a header called `X-Raw` — backticks
-// included — is not one any client can send.
-func unquoteLiteral(s string) string {
-	return strings.Trim(s, "\"`")
 }
