@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"go/constant"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -79,7 +80,7 @@ func (c *ContextProviderImpl) ConstantValue(arg *metadata.CallArgument) (string,
 	}
 	switch arg.GetKind() {
 	case metadata.KindLiteral:
-		return strings.Trim(arg.GetValue(), "\""), true
+		return literalValue(arg.GetValue()), true
 	case metadata.KindSelector:
 		if arg.X == nil || arg.Sel == nil {
 			return "", false
@@ -89,6 +90,20 @@ func (c *ContextProviderImpl) ConstantValue(arg *metadata.CallArgument) (string,
 		return c.constantInPackage(arg.GetPkg(), arg)
 	}
 	return "", false
+}
+
+// literalValue is the value a literal's source text denotes. A string literal
+// is unquoted as Go reads it: a raw string's backticks and an escape are
+// spelling, not value, and trimming double quotes alone documented
+// `</items?page=2>; rel="next"` with its backticks (issue #363). Any other
+// literal — a number — is its text.
+func literalValue(text string) string {
+	if strings.HasPrefix(text, "\"") || strings.HasPrefix(text, "`") {
+		if v, err := strconv.Unquote(text); err == nil {
+			return v
+		}
+	}
+	return strings.Trim(text, "\"")
 }
 
 // constantInPackage looks up the named constant's recorded value in one package.

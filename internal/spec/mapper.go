@@ -1311,8 +1311,9 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 		// per the OpenAPI spec — emit them with no `content` block. Any body the
 		// handler appears to write is spurious for these codes and would produce
 		// an invalid document.
+		headers := responseHeaders(resp)
 		if isBodylessStatus(resp.StatusCode) {
-			responses[statusCode] = Response{Description: description}
+			responses[statusCode] = Response{Description: description, Headers: headers}
 			continue
 		}
 
@@ -1326,7 +1327,7 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 		// BodyType means a body is really written here, and dropping it would
 		// assert an empty response just as wrongly (golden rule #7).
 		if resp.Schema == nil && resp.BodyType == "" {
-			responses[statusCode] = Response{Description: description}
+			responses[statusCode] = Response{Description: description, Headers: headers}
 			continue
 		}
 
@@ -1344,11 +1345,32 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 
 		responses[statusCode] = Response{
 			Description: description,
+			Headers:     headers,
 			Content:     content,
 		}
 	}
 
 	return responses
+}
+
+// responseHeaders documents the headers a response is sent with (issue #363).
+// The value a handler sets is a string on the wire whatever produced it, so
+// that is the schema; a constant it is set to is the example. nil when the
+// response sets none, which keeps `headers` out of the document.
+func responseHeaders(resp *ResponseInfo) map[string]Header {
+	if len(resp.Headers) == 0 {
+		return nil
+	}
+	out := make(map[string]Header, len(resp.Headers))
+	for _, key := range sortedKeys(resp.Headers) {
+		h := resp.Headers[key]
+		doc := Header{Schema: &Schema{Type: "string"}}
+		if h.Example != "" {
+			doc.Example = h.Example
+		}
+		out[h.Name] = doc
+	}
+	return out
 }
 
 // schemaOrAny replaces a schema that could not be derived with the empty

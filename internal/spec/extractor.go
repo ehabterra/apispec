@@ -17,6 +17,7 @@ package spec
 import (
 	"fmt"
 	"maps"
+	"net/textproto"
 	"reflect"
 	"regexp"
 	"slices"
@@ -322,12 +323,38 @@ type ResponseInfo struct {
 	// describes the body that follows.
 	DefersHeaders bool
 
+	// HeaderWrite marks a fragment that is a response header write rather than
+	// a response (issue #363): pairing attaches it to the responses it is sent
+	// with, and it is never stored itself.
+	HeaderWrite *ResponseHeaderWrite
+
+	// Headers are the response headers this response is sent with, keyed by
+	// their canonical MIME form so two spellings of one header are one entry.
+	Headers map[string]ResponseHeaderWrite
+
 	// StatusUnresolved marks a status WRITE whose value could not be read
 	// (`w.WriteHeader(computeStatus())`). It documents nothing itself — no status,
 	// no body — and is never stored; it exists so pairing knows the handler does
 	// set a status on this chain, which stops a body written afterwards from
 	// claiming the framework's implicit status (issue #369).
 	StatusUnresolved bool
+}
+
+// ResponseHeaderWrite is one response header a handler sets.
+type ResponseHeaderWrite struct {
+	// Name is the header as the handler spells it.
+	Name string
+	// Example is the constant value it is set to; "" when the value is decided
+	// at runtime, or when two writes reaching one response set it to
+	// different constants and neither is the example.
+	Example string
+	// mixed records that writes of this header disagree on the value, so a
+	// later agreeing one does not bring an example back.
+	mixed bool
+	// detached reports whether the header map written is provably not the
+	// response's (HeaderWriteDetached, issue #543); nil when nothing needs
+	// asking. Set on the write as extracted, never on a response's Headers.
+	detached func() bool
 }
 
 // Extractor provides a cleaner, more modular approach to extraction
@@ -2300,7 +2327,14 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 
 	saved := route.Response
 	var frags []fragment
-	seen := map[string]bool{}
+	// A struct key, not one string: a key composed per fragment allocated
+	// for every response a candidate yields, header writes included.
+	type fragKey struct {
+		chain, site         string
+		status              int
+		bodyType, mediaType string
+	}
+	seen := map[fragKey]bool{}
 	for _, cand := range candidates {
 		route.Response = map[string]*ResponseInfo{} // pure extraction: no slot peeking
 		resps := e.extractResponsesMatched(cand.node, route)
@@ -2325,7 +2359,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// so on both counts it looked like nothing resolved and was dropped
 			// here, after ExtractResponse had already returned it (issue #517).
 			if resp == nil || (resp.BodyType == "" && resp.Schema == nil &&
-				resp.StatusCode < 100 && !resp.StatusUnresolved) {
+				resp.StatusCode < 100 && !resp.StatusUnresolved && resp.HeaderWrite == nil) {
 				continue // nothing resolved
 			}
 			status := resp.StatusCode
@@ -2337,8 +2371,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// same value as XML and as JSON produces two fragments that agree on
 			// everything else, and without it the second is dropped here before
 			// the store below ever sees it (issue #470).
-			dedupeKey := cand.chain + chainSep + siteID + chainSep + strconv.Itoa(status) +
-				chainSep + resp.BodyType + chainSep + resp.ContentType
+			dedupeKey := fragKey{cand.chain, siteID, status, resp.BodyType, resp.ContentType}
 			if seen[dedupeKey] {
 				continue
 			}
@@ -2389,6 +2422,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// that moved to its body's status can tell whether its own default-status
 	// slot holds anything but itself (see storeBody).
 	storedAt := map[string]int{}
+	// fragment -> the status it was stored under: the response it is sent as,
+	// which is what a header write it follows is attached to (issue #363).
+	sentAs := map[*fragment]int{}
 	store := func(resp *ResponseInfo, statusStated bool) {
 		slot := fmt.Sprintf("%d", resp.StatusCode)
 		existing := route.Response[slot]
@@ -2536,9 +2572,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		at stmtPos
 	}
 	frameDeclSeen := map[frameDecl]bool{}
+	// The response header writes, and the status writes that put the headers
+	// on the wire, in source order: a header set after one is never sent
+	// (issue #363).
+	var headerWrites, commits []*fragment
 	for i := range frags {
 		g := &frags[i]
 		switch {
+		case g.resp.HeaderWrite != nil:
+			headerWrites = append(headerWrites, g)
 		case g.resp.HeaderDeclaration:
 			at := posOf(g)
 			if c, ok := committedAt[g.chain]; ok && c.at.file == at.at.file && e.controlFlow().dominates(framePositions(c, at)) {
@@ -2554,6 +2596,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			liveDeclAt[g.chain] = append(liveDeclAt[g.chain], at.at)
 		case g.resp.StatusCode >= 100 && g.resp.StatusCode < 600 && g.resp.BodyType == "" && !g.resp.DefersHeaders:
 			committedAt[g.chain] = posOf(g)
+			commits = append(commits, g)
 		}
 	}
 	// alwaysReaches reports whether a path that runs earlier always goes on to
@@ -2566,8 +2609,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// An exit holding a status or body on the chain, or reached through a
 	// call from it — `if err != nil { http.Error(w, …); return }` — sends that
 	// response, not the default one.
+	//
+	// Answers are memoized: header attachment (issue #363) asks it of the same
+	// frame prefixes for every copy of a header write, and the exit scan walks
+	// every write in the file.
 	var exitWrites map[string][]chainPos
-	alwaysReaches := func(chain string, earlier, later codePos) bool {
+	reaches := func(chain string, earlier, later codePos) bool {
 		flow := e.controlFlow()
 		if !flow.alwaysFollows(earlier, later) {
 			return false
@@ -2582,7 +2629,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			exitWrites = map[string][]chainPos{}
 			for i := range frags {
 				g := &frags[i]
-				if g.resp.HeaderDeclaration {
+				// Setting a header answers nothing: an exit that only does
+				// that still sends the response the path goes on to.
+				if g.resp.HeaderDeclaration || g.resp.HeaderWrite != nil {
 					continue
 				}
 				at := codePos{file: g.file, line: g.line, col: g.col}
@@ -2597,6 +2646,20 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 		}
 		return true
+	}
+	type reachKey struct {
+		chain          string
+		earlier, later codePos
+	}
+	reached := map[reachKey]bool{}
+	alwaysReaches := func(chain string, earlier, later codePos) bool {
+		k := reachKey{chain, earlier, later}
+		r, ok := reached[k]
+		if !ok {
+			r = reaches(chain, earlier, later)
+			reached[k] = r
+		}
+		return r
 	}
 	// inheritedDeclaration returns the Content-Type declaration the statement
 	// f inherits from the frames that called into its own: the
@@ -2700,6 +2763,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// text/plain bytes on one 404 documented application/json beside both
 	// (issue #645).
 	storeBody := func(f *fragment, statusStated bool) {
+		sentAs[f] = f.resp.StatusCode
 		if d, always := adoptedBy(f); d != nil {
 			cp := *f.resp
 			cp.ContentType = d.resp.ContentType
@@ -2941,6 +3005,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			declared[f.chain] = append(declared[f.chain], f)
 		}
 		switch {
+		case f.resp.HeaderWrite != nil:
+			// A header is sent with a response and is none: attached once the
+			// responses are known, below.
 		case f.resp.HeaderDeclaration && f.resp.DeclarationOnly:
 			// A tentative declaration describes only raw bytes written on its
 			// own chain, so it is recorded above and paired by storeBody
@@ -2955,8 +3022,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// `Header().Set(...)`, `WriteHeader(err.Code)`, `Encode(err)` —
 			// wherever the code did not resolve (issue #596).
 			store(f.resp, false)
+			sentAs[f] = f.resp.StatusCode
 		case known && body == "":
 			store(f.resp, f.resp.StatusInFrame)
+			sentAs[f] = status
 			pending[f.chain] = true
 			pendingWrite[f.chain] = f.resp
 			localWrites[f.chain] = append(localWrites[f.chain], f)
@@ -3097,6 +3166,271 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			documentUndeclaredRawBytes(resp)
 		}
 	}
+
+	if len(headerWrites) == 0 {
+		return
+	}
+	flow := e.controlFlow()
+	// Every node copy of a statement is its own fragment, so one header write
+	// arrives as many — on a real service a shared responder's header once per
+	// route it serves — against as many copies of the responses. Copies that
+	// share a chain and a position answer every question below alike, so each
+	// distinct point gets an id once (pointOf) and answers are memoized by
+	// ids: keyed by the chains themselves, each lookup rehashed them.
+	//
+	// A point also carries its top: the handler statement it runs through.
+	// Two points under different tops meet in the handler's own frame, so
+	// whether one runs before the other is a question about two handler
+	// statements, asked once per pair of them, and about whether the first
+	// point's own frames always run it, asked once per point. That is nearly
+	// every pair — a handler's header writes against its responses — and the
+	// full walk is left to points that share a top.
+	type pointKey struct {
+		chain string
+		at    stmtPos
+	}
+	type point struct {
+		f       *fragment
+		id, top int
+	}
+	points := map[pointKey]point{}
+	topIDs := map[codePos]int{}
+	var topAt []codePos
+	pointOf := func(f *fragment) point {
+		k := pointKey{f.chain, posOf(f)}
+		p, ok := points[k]
+		if !ok {
+			at := pointIn(f.chain, "", k.at.at)
+			top, seen := topIDs[at]
+			if !seen {
+				top = len(topAt)
+				topIDs[at] = top
+				topAt = append(topAt, at)
+			}
+			p = point{f: f, id: len(points), top: top}
+			points[k] = p
+		}
+		p.f = f
+		return p
+	}
+	// runsBefore reports whether a always ran by the time b runs: in the
+	// frame both are reached through, what a runs at dominates what b runs
+	// at, and every frame below on a's side always runs it. A header set
+	// inside a helper — `setTotal(w, n)`, then the body — goes with the body
+	// only when the helper sets it on every path through.
+	dominatesIn := func(x, y codePos) bool {
+		return x.valid() && x.file == y.file && x != y && flow.dominates(x, y)
+	}
+	alwaysRuns := func(chain, frame string, at codePos) bool {
+		for _, step := range framesBelow(chain, frame, at) {
+			entry := flow.declEntry(step.pos)
+			if !entry.valid() || !alwaysReaches(step.chain, entry, step.pos) {
+				return false
+			}
+		}
+		return true
+	}
+	runsBeforeAt := func(a, b *fragment) bool {
+		ap, bp := posOf(a), posOf(b)
+		if a.chain == b.chain {
+			x, y := framePositions(ap, bp)
+			return x.file == y.file && x != y && flow.dominates(x, y)
+		}
+		frame := commonFrame(a.chain, b.chain)
+		x, y := pointIn(a.chain, frame, ap.at), pointIn(b.chain, frame, bp.at)
+		return dominatesIn(x, y) && alwaysRuns(a.chain, frame, ap.at)
+	}
+	ran := map[[2]int]bool{}
+	topRan := map[[2]int]bool{}
+	runsAlways := map[int]bool{}
+	runsBefore := func(a, b point) bool {
+		if a.top != b.top {
+			k := [2]int{a.top, b.top}
+			d, ok := topRan[k]
+			if !ok {
+				d = dominatesIn(topAt[a.top], topAt[b.top])
+				topRan[k] = d
+			}
+			if !d {
+				return false
+			}
+			r, ok := runsAlways[a.id]
+			if !ok {
+				r = alwaysRuns(a.f.chain, "", posOf(a.f).at)
+				runsAlways[a.id] = r
+			}
+			return r
+		}
+		k := [2]int{a.id, b.id}
+		r, ok := ran[k]
+		if !ok {
+			r = runsBeforeAt(a.f, b.f)
+			ran[k] = r
+		}
+		return r
+	}
+	// The responses a header can go with: each stored fragment once per
+	// point and status, with the slot it was stored in.
+	type target struct {
+		point
+		slot string
+	}
+	var targets []target
+	seenTarget := map[[2]int]bool{}
+	for i := range frags {
+		g := &frags[i]
+		status, ok := sentAs[g]
+		if !ok || (g.resp.HeaderDeclaration && moved[g.resp]) {
+			continue
+		}
+		if p := pointOf(g); !seenTarget[[2]int{p.id, status}] {
+			seenTarget[[2]int{p.id, status}] = true
+			targets = append(targets, target{p, strconv.Itoa(status)})
+		}
+	}
+	var liveCommits []point
+	seenCommit := map[int]bool{}
+	for _, c := range commits {
+		if p := pointOf(c); !seenCommit[p.id] {
+			seenCommit[p.id] = true
+			liveCommits = append(liveCommits, p)
+		}
+	}
+	// dead reports whether the header at h's point is set after a status
+	// went out, so it is never sent.
+	deadAt := map[int]bool{}
+	dead := func(h point) bool {
+		d, ok := deadAt[h.id]
+		if !ok {
+			d = slices.ContainsFunc(liveCommits, func(c point) bool { return runsBefore(c, h) })
+			deadAt[h.id] = d
+		}
+		return d
+	}
+	// A header goes with every response it always precedes: set ahead of an
+	// if/else that writes 400 or 201 it is sent with both, and set on the arm
+	// that writes 429 it is sent with that one only. It never makes a response
+	// of its own — a handler that only sets a header sends whatever it sends
+	// without it — and one set after the status went out is never sent.
+	//
+	// The cheap question goes first: a write that changes no slot (the
+	// header is already there with its value) asks nothing of control flow,
+	// and only one that would change a slot is asked whether it is sent at
+	// all — after a commit, or to a header map that is not the response's.
+	owned := map[string]bool{}
+	type headerAt struct {
+		point         int
+		name, example string
+	}
+	seenHeader := map[headerAt]bool{}
+	for _, hf := range headerWrites {
+		h := pointOf(hf)
+		write := *hf.resp.HeaderWrite
+		k := headerAt{h.id, write.Name, write.Example}
+		if seenHeader[k] {
+			continue // another copy of the same write
+		}
+		seenHeader[k] = true
+		detached := write.detached
+		write.detached = nil
+		asked, sent := false, false
+		key := textproto.CanonicalMIMEHeaderKey(write.Name)
+		for _, t := range targets {
+			resp := route.Response[t.slot]
+			if resp == nil {
+				continue
+			}
+			if have, ok := resp.Headers[key]; ok && (have.mixed || have.Example == write.Example) {
+				continue // nothing this write would change
+			}
+			if !runsBefore(h, t.point) {
+				continue
+			}
+			if !asked {
+				asked = true
+				sent = !dead(h) && (detached == nil || !detached())
+			}
+			if !sent {
+				break
+			}
+			// The slot's response may be shared with another route's
+			// (preset slots), so it is copied before it is changed.
+			if !owned[t.slot] {
+				cp := *resp
+				cp.Headers = maps.Clone(resp.Headers)
+				resp = &cp
+				route.Response[t.slot] = resp
+				owned[t.slot] = true
+			}
+			addResponseHeader(resp, key, write)
+		}
+	}
+}
+
+// addResponseHeader records a header write on the response it is sent with.
+// Writes that agree keep their example; writes that set different values keep
+// none, since no one value is what the client sees.
+func addResponseHeader(resp *ResponseInfo, key string, write ResponseHeaderWrite) {
+	if resp.Headers == nil {
+		resp.Headers = map[string]ResponseHeaderWrite{}
+	}
+	have, ok := resp.Headers[key]
+	switch {
+	case !ok:
+		resp.Headers[key] = write
+	case have.mixed || have.Example == write.Example:
+	default:
+		have.Example, have.mixed = "", true
+		resp.Headers[key] = have
+	}
+}
+
+// isFrameOf reports whether frame is chain itself or a frame it was entered
+// through. The handler's own frame, "", is a frame of every chain.
+//
+// It is asked per fragment pair during pairing, so it compares in place: a
+// `frame+chainSep` prefix built per call was most of the allocation on a real
+// service.
+func isFrameOf(frame, chain string) bool {
+	if frame == "" || chain == frame {
+		return true
+	}
+	return len(chain) > len(frame) && strings.HasPrefix(chain, frame) &&
+		strings.HasPrefix(chain[len(frame):], chainSep)
+}
+
+// commonFrame returns the innermost frame both chains were entered through.
+func commonFrame(a, b string) string {
+	if isFrameOf(a, b) {
+		return a
+	}
+	if isFrameOf(b, a) {
+		return b
+	}
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	if cut := strings.LastIndex(a[:n], chainSep); cut >= 0 {
+		return a[:cut]
+	}
+	return ""
+}
+
+// pointIn returns where, in frame, a statement at at on chain runs: at itself
+// when chain is that frame, else the call frame makes to enter the rest of
+// chain. frame must be a frame of chain (see isFrameOf).
+func pointIn(chain, frame string, at codePos) codePos {
+	if chain == frame {
+		return at
+	}
+	rest := chain[len(frame):]
+	if frame != "" {
+		rest = strings.TrimPrefix(rest, chainSep)
+	}
+	call, _, _ := strings.Cut(rest, chainSep)
+	file, line, col := positionOfInstanceID(call)
+	return codePos{file: file, line: line, col: col}
 }
 
 // documentUndeclaredRawBytes documents bytes written verbatim under no declared
@@ -3312,24 +3646,26 @@ func framesBelow(chain, frame string, at codePos) []chainPos {
 	if len(frame) >= len(chain) {
 		return nil
 	}
-	rest := chain[len(frame):]
+	// Every frame is a prefix of chain, so each is sliced off it in place: a
+	// frame composed call by call reallocated the whole prefix per step.
+	start := len(frame)
 	if frame != "" {
-		rest = strings.TrimPrefix(rest, chainSep)
+		start += len(chainSep)
 	}
-	var steps []chainPos
-	for cur := frame; ; {
-		call, next, more := strings.Cut(rest, chainSep)
-		if cur == "" {
-			cur = call
-		} else {
-			cur += chainSep + call
+	steps := make([]chainPos, 0, strings.Count(chain[start:], chainSep)+1)
+	for {
+		end := strings.Index(chain[start:], chainSep)
+		if end < 0 {
+			return append(steps, chainPos{chain: chain, pos: at})
 		}
-		if !more {
-			return append(steps, chainPos{chain: cur, pos: at})
+		end += start
+		start = end + len(chainSep)
+		call := chain[start:]
+		if i := strings.Index(call, chainSep); i >= 0 {
+			call = call[:i]
 		}
-		file, line, col := positionOfInstanceID(next[:strings.Index(next+chainSep, chainSep)])
-		steps = append(steps, chainPos{chain: cur, pos: codePos{file: file, line: line, col: col}})
-		rest = next
+		file, line, col := positionOfInstanceID(call)
+		steps = append(steps, chainPos{chain: chain[:end], pos: codePos{file: file, line: line, col: col}})
 	}
 }
 
@@ -3337,7 +3673,7 @@ func framesBelow(chain, frame string, at codePos) []chainPos {
 // runs through the region: an exit that answers the response itself.
 func writesIn(writes []chainPos, chain string, region metadata.Block) bool {
 	for _, w := range writes {
-		if (chain == "" || w.chain == chain || strings.HasPrefix(w.chain, chain+chainSep)) &&
+		if isFrameOf(chain, w.chain) &&
 			blockContains(region, w.pos) {
 			return true
 		}
@@ -4601,9 +4937,16 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// the same coarse CallRegex and declares nothing about the body, so a call
 	// that does not name Content-Type — or names it with a value decided at
 	// runtime — is not a response at all (issue #517).
+	//
+	// What it does name is a response HEADER (issue #363). That comes back as
+	// a fragment of its own, which pairing attaches to the responses the write
+	// is sent with and never stores: setting a header sends no status.
 	if r.pattern.ContentTypeFromHeaderWrite {
 		declared, isTentative, ok := r.headerDeclaration(node)
 		if !ok {
+			if h, ok := r.responseHeaderWrite(node); ok {
+				return []*ResponseInfo{h}
+			}
 			return nil
 		}
 		tentative = isTentative
