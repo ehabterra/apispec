@@ -605,9 +605,11 @@ func strPtr(s string) *string { return &s }
 // producing a parameter with no name at all, which is where issue #452 started.
 //
 // A value whose initializer is a call, a binary expression or another name is
-// NOT resolved here. It may well be knowable — `"X-" + "Joined"` is — but the
-// flattened rendering is not the place to learn it, and a wrong name is worse
-// than an absent parameter (golden rule #7).
+// NOT resolved from its rendering. It may well be knowable — `"X-" + "Joined"`
+// is — but the flattened rendering is not the place to learn it, and a wrong
+// name is worse than an absent parameter (golden rule #7). go/types is: a
+// constant expression, const or var, carries the value it evaluated
+// (Variable.ComputedValue).
 func (c *ContextProviderImpl) declaredValue(variable *metadata.Variable) (string, bool) {
 	// A string constant's value as go/types evaluated it, first. Read through
 	// StringVal it is exact: not String(), which TRUNCATES past 72 characters
@@ -622,7 +624,7 @@ func (c *ContextProviderImpl) declaredValue(variable *metadata.Variable) (string
 	if cv, ok := variable.ComputedValue.(constant.Value); ok && cv.Kind() == constant.String {
 		return constant.StringVal(cv), true
 	}
-	// A variable has no computed value, and the rendering is what there is.
+	// Without a computed value, the rendering is what there is.
 	switch c.GetString(variable.ValueKind) {
 	case metadata.KindLiteral:
 		return literalValue(c.GetString(variable.Value)), true

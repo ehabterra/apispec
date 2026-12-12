@@ -1635,6 +1635,16 @@ func processVariables(file *ast.File, info *types.Info, pkgName string, fset *to
 					// The kind travels with the rendering, because the rendering
 					// alone cannot say whether it is a value (Variable.ValueKind).
 					v.ValueKind = metadata.StringPool.Get(init.GetKind())
+					// A var initialised by a constant expression has a value
+					// go/types already evaluated. The rendering alone loses
+					// it: its outer quotes are trimmed and its escapes kept,
+					// so `var name = "X-\x54est"` read back as X-\x54est
+					// (issue #363).
+					if tok == "var" && info != nil {
+						if tv, ok := info.Types[vspec.Values[i]]; ok && tv.Value != nil {
+							v.ComputedValue = tv.Value
+						}
+					}
 				} else if len(vspec.Values) > 0 {
 					v.TupleInit = true
 				}

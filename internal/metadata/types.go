@@ -1406,7 +1406,7 @@ type Variable struct {
 	// the second as a value put a rendered Go expression into a response
 	// document as a header NAME — something no client can send (issue #452).
 	ValueKind     int         `yaml:"value_kind,omitempty"`
-	ComputedValue interface{} `yaml:"computed_value,omitempty"` // actual value from types.Info (for constants)
+	ComputedValue interface{} `yaml:"computed_value,omitempty"` // actual value from types.Info (constants, and vars a constant expression initialises)
 	Position      int         `yaml:"position,omitempty"`
 	Comments      int         `yaml:"comments,omitempty"`
 	GroupIndex    int         `yaml:"group_index,omitempty"` // which const group this belongs to
