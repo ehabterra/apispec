@@ -11,18 +11,24 @@
 [![Downloads](https://img.shields.io/github/downloads/ehabterra/apispec/total?logo=github)](https://github.com/ehabterra/apispec/releases)
 
 <!-- markdownlint-disable MD033 -->
-<div align="center">
-  <img src="logo.png" alt="APISpec Logo" width="200">
-</div>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
+    <img src="logo.png" alt="apispec" width="360">
+  </picture>
+</p>
 <!-- markdownlint-enable MD033 -->
 
-**Point APISpec at a Go module and get an OpenAPI 3.1 spec.** It detects your
-router, follows the call graph from every route registration into the real
-handler, and reads parameters, request bodies and response schemas from the
-types the compiler already resolved.
+**APISpec writes the OpenAPI 3.1 spec your Go code already implies, read from
+the code itself, and tells you where it can't see.** It detects your router,
+follows the call graph from every route registration into the real handler, and
+reads parameters, request bodies and response schemas from the types the
+compiler already resolved.
 
-No annotations to write. No code to change. Nothing is executed — it is static
-analysis, so the spec can be regenerated in CI on every commit.
+No annotations to keep in sync. No code to change. Nothing is executed — it is
+static analysis, so the spec can be regenerated in CI on every commit, and
+`--strict` fails the job when the result comes out incomplete.
 
 ```bash
 brew install ehabterra/tap/apispec
@@ -31,12 +37,17 @@ cd my-go-service && apispec -o openapi.yaml
 
 **Routers:** Gin · Echo · Chi · Fiber · Gorilla Mux · httprouter · `net/http` — including
 binaries that serve several of them, and projects that put their own router type
-in front of one.
+in front of one. (httprouter is on `main` and ships in the next release; v0.5.13
+does not have it.)
 
 📖 **[apispec.ehabterra.com](https://apispec.ehabterra.com)** — installation, CLI
 reference, CI drift checking, and a per-framework walkthrough showing the spec
 APISpec actually produces. Coming from an annotation-based tool? See
-[APISpec vs swaggo/swag](https://apispec.ehabterra.com/vs/swaggo/).
+[APISpec vs swaggo/swag](https://apispec.ehabterra.com/vs/swaggo/). What changed
+in each release: **[CHANGELOG.md](CHANGELOG.md)**.
+
+Listed on [awesome-go](https://github.com/avelino/awesome-go#generators), under
+Generators, as `ehabterra/apispec`.
 
 ![apispecui — generate an OpenAPI 3.1 spec from Go source, no annotations](docs/demo.gif)
 
@@ -44,6 +55,32 @@ APISpec actually produces. Coming from an annotation-based tool? See
 install → generate → explore → configure → insight.
 
 ---
+
+## Tested on real services, not just the sample
+
+Every number below comes from the release notes; follow the link to the entry.
+
+1. **It follows the wiring real services use** — groups made by helpers,
+   forwarded routers, mount helpers, and prefixes built by method calls. On
+   photoprism, all 142 operations sit under `/api/v1` in v0.5.13, which fixed a
+   v0.5.12 regression that had put 137 of 140 under an undeclared `/{path}`
+   ([0.5.13](CHANGELOG.md#0513---2026-12-11),
+   [#686](https://github.com/ehabterra/apispec/issues/686)). gitea's
+   `/{username}/{reponame}/attachments/{uuid}` is documented
+   ([0.5.12](CHANGELOG.md#0512---2026-12-03),
+   [#614](https://github.com/ehabterra/apispec/issues/614)).
+2. **It finds routes that used to slip through.** v0.5.9 recovered 89 silently
+   dropped endpoints on a ~900-route project, 899 → 988 paths
+   ([0.5.9](CHANGELOG.md#059---2026-09-18)). v0.5.10 documents the errors the
+   framework itself writes: 21 → 106 of 140 operations on one service
+   ([0.5.10](CHANGELOG.md#0510---2026-09-22)). What a limit costs is reported
+   per endpoint, and `--strict` fails CI on it.
+3. **The output is valid and repeatable.** Every fixture project (244 at the
+   v0.5.13 tag) has its generated spec validated in CI against the official
+   OpenAPI 3.1 document schema, as YAML and as JSON
+   ([0.5.12](CHANGELOG.md#0512---2026-12-03),
+   [#589](https://github.com/ehabterra/apispec/issues/589)). Unchanged code
+   regenerates byte-identically, so `git diff --exit-code` is a drift check.
 
 ## Is APISpec right for your project?
 
@@ -67,6 +104,24 @@ than after an afternoon:
 > under [`--strict`](#fail-the-build-when-the-spec-comes-out-incomplete). If the
 > spec matters, turn it on in CI and diff the committed spec.
 > [Guardrails worth having →](docs/LIMITATIONS.md#guardrails-worth-having)
+
+### What static analysis can't see
+
+A spec that claims more than the code shows is worse than one with gaps. Where
+resolution is ambiguous, APISpec keeps the general type and says so rather
+than guessing one option. Where it stops:
+
+- **Responses written by middleware** — an auth middleware's `401`, a rate
+  limiter's `429` — happen outside the handler, so they are not on the
+  operations they protect. Add them with [`overrides`](docs/CONFIGURATION.md#overrides).
+- **A route registered behind a runtime condition** (an env var, a feature
+  flag) is documented as always present.
+- **Routes built from a runtime table** (`for _, r := range routes`) are
+  reported on stderr and left out, not documented at a guessed path.
+- **A payload erased in a generic envelope** (`APIResponse[any]{Data: data}`)
+  is documented as an open object.
+
+All known limits: **[docs/LIMITATIONS.md](docs/LIMITATIONS.md)**
 
 ## Quick start
 
@@ -108,6 +163,15 @@ apispec -o openapi.yaml --strict                      # gate on everything
 apispec -o openapi.yaml --strict=security,paths       # only these (attach with =)
 ```
 
+In CI, combine it with a diff against the committed spec, so the job fails both
+when the spec is incomplete and when the code changed but the spec was not
+regenerated:
+
+```bash
+apispec -o openapi.yaml --strict
+git diff --exit-code openapi.yaml
+```
+
 | Category | Fails when | What it costs the document |
 |---|---|---|
 | `security` | auth middleware matched no `securityMappings` entry | the endpoints behind it are documented as **public** |
@@ -145,33 +209,52 @@ func GetUser(c *gin.Context) {
 r.GET("/users/:id", GetUser)
 ```
 
-APISpec produces:
+APISpec v0.5.13 produces (run with the `naming` flags from the next section;
+`openapi` and `info` omitted):
 
 ```yaml
-/users/{id}:
-  get:
-    summary: Get a user by ID        # from the doc comment
-    operationId: getUsersById
-    parameters:
-      - name: id                     # from c.Param("id")
-        in: path
-        required: true
-        schema: { type: string }
-    responses:
-      "200":                         # from c.JSON(http.StatusOK, user)
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/User' }
-      "400":
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/H' }
+paths:
+  /users/{id}:
+    get:
+      summary: Get a user by ID
+      operationId: getUsersById
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/H'
+components:
+  schemas:
+    H:
+      type: object
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
 ```
 
-Both status codes, the path parameter, the summary and the `User` schema come
-from the code itself — the handler was reached by following `r.GET`'s handler
-argument, not by matching a comment. (Names are shown with the `naming` block
-from the next section; by default they are fully-qualified Go symbols.)
+The summary comes from the doc comment, the `id` parameter from `c.Param("id")`,
+and both status codes and their schemas from the two `c.JSON` calls — the
+handler was reached by following `r.GET`'s handler argument, not by matching a
+comment. `gin.H` is a map, so `H` is an open object. (By default operation ids
+and schema names are fully-qualified Go symbols; see the next section.)
 
 ### Make the names readable
 
@@ -207,7 +290,7 @@ for a reason you cannot see.
 | **[Chi](https://apispec.ehabterra.com/chi-openapi-generator/)** | ✅ | ✅ | ✅ (incl. `render`) | ✅ | ✅ | ✅ |
 | **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Gorilla Mux](https://apispec.ehabterra.com/gorilla-mux-openapi-generator/)** | ✅ | ✅ | ✅ (`PathPrefix`, `Subrouter`) | ✅ | ✅ | ✅ |
-| **httprouter** (julienschmidt) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
+| **httprouter** (julienschmidt; on `main`, next release) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
 | **[`net/http`](https://apispec.ehabterra.com/net-http-openapi-generator/)** | ✅ (Go 1.22 method patterns) | ✅ (`{id}`, `r.PathValue`) | basic | ✅ | ✅ | ✅ |
 
 Beyond the matrix, and with no configuration: **your own router and context
