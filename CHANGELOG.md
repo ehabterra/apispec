@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   routes; `:id` and `*filepath` segments become path parameters, read through
   `ps.ByName` or `httprouter.ParamsFromContext(ctx).ByName`; request bodies,
   responses and handler-wrapping auth are read as for net/http handlers (#378).
+  `router.ServeFiles("/static/*filepath", fs)` is documented as `GET` with an
+  opaque binary body; a route pattern can now fix its verb with `method:` for
+  a registrar that names it nowhere (#784).
 
 ## [0.5.13] - 2026-12-11
 

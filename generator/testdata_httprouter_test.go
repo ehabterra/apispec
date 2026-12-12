@@ -29,6 +29,7 @@ var httprouterOperations = map[string][]string{
 	"/items":                {"GET", "POST"},
 	"/items/{id}":           {"GET", "PUT", "PATCH", "DELETE"},
 	"/static/{filepath}":    {"GET"},
+	"/files/{filepath}":     {"GET"},
 	"/dav/{name}":           {"GET"},
 	"/users/{user}/profile": {"GET"},
 	"/health":               {"GET"},
@@ -103,6 +104,27 @@ func TestTestdata_Httprouter(t *testing.T) {
 	// The method value's body is reached: its query parameter.
 	if get := opFor(out.Paths["/items"], "GET"); get != nil && paramNamed(get, "limit", "query") == nil {
 		t.Errorf("GET /items: the method value's query parameter is missing")
+	}
+	// ServeFiles registers GET with a file system, not a handler: the route
+	// survives with no handler-derived identity, an opaque binary body, and an
+	// operationId that is neither empty nor a rendered type.
+	if files := opFor(out.Paths["/files/{filepath}"], "GET"); files == nil {
+		t.Errorf("GET /files/{filepath} missing")
+	} else {
+		if files.OperationID == "" || strings.ContainsAny(files.OperationID, "*/") || strings.Contains(files.OperationID, "FileSystem") {
+			t.Errorf("GET /files/{filepath}: operationId %q must be a plain method-path id", files.OperationID)
+		}
+		if ok := files.Responses["200"].Content["application/octet-stream"].Schema; ok == nil || ok.Format != "binary" {
+			t.Errorf("GET /files/{filepath}: want a binary 200, got %+v", files.Responses["200"])
+		}
+		if _, ok := files.Responses["200"].Content["application/json"]; ok {
+			t.Errorf("GET /files/{filepath}: must not invent a JSON body")
+		}
+	}
+	for path := range out.Paths {
+		if strings.Contains(path, "{local}") || strings.Contains(path, "fake") {
+			t.Errorf("unexpected path %q", path)
+		}
 	}
 	// PROPFIND's 207 belongs to no documented operation.
 	if get := opFor(out.Paths["/dav/{name}"], "GET"); get != nil {

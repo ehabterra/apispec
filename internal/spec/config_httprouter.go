@@ -60,6 +60,18 @@ func DefaultHttprouterConfig() *APISpecConfig {
 					HandlerArgIndex: 2,
 					RecvTypeRegex:   httprouterRouterRecv,
 				},
+				{
+					// ServeFiles(path, fs) serves a directory tree on GET. Its
+					// second argument is an http.FileSystem, not a handler, so
+					// the pattern names none and the route is documented
+					// without a handler body: file content, no invented schema.
+					CallRegex:       `^ServeFiles$`,
+					Method:          http.MethodGet,
+					PathFromArg:     true,
+					PathArgIndex:    0,
+					HandlerArgIndex: -1,
+					RecvTypeRegex:   httprouterRouterRecv,
+				},
 			},
 			RequestContext:  netHTTPRequestContext,
 			CredentialReads: stdlibCredentialReads(),

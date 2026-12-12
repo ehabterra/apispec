@@ -107,6 +107,8 @@ type fakeRouter struct{}
 
 func (fakeRouter) GET(path string, h func()) {}
 
+func (fakeRouter) ServeFiles(path string, fs http.FileSystem) {}
+
 func main() {
 	router := httprouter.New()
 	s := &server{}
@@ -130,6 +132,9 @@ func main() {
 
 	router.GET("/static/*filepath", serveStatic)
 
+	// ServeFiles registers GET with no handler: its argument is a file system.
+	router.ServeFiles("/files/*filepath", http.Dir("."))
+
 	router.Handle(http.MethodGet, "/dav/:name", listDAV)
 	router.Handle(MethodPropfind, "/dav/:name", props)
 
@@ -141,6 +146,7 @@ func main() {
 
 	var fake fakeRouter
 	fake.GET("/fake", func() {})
+	fake.ServeFiles("/fake-files/*filepath", http.Dir("."))
 
 	_ = http.ListenAndServe(":8080", router)
 }
