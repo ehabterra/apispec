@@ -46,36 +46,74 @@ func TestSplitTypeKey(t *testing.T) {
 
 func TestHandlerValueTypeOf(t *testing.T) {
 	meta := &metadata.Metadata{StringPool: metadata.NewStringPool()}
+	newArg := func(kind, name, typ, pkg string) *metadata.CallArgument {
+		a := metadata.NewCallArgument(meta)
+		a.SetKind(kind)
+		if name != "" {
+			a.SetName(name)
+		}
+		if typ != "" {
+			a.SetType(typ)
+		}
+		if pkg != "" {
+			a.SetPkg(pkg)
+		}
+		return a
+	}
+	addr := func(x *metadata.CallArgument) *metadata.CallArgument {
+		a := newArg(metadata.KindUnary, "", "", "")
+		a.SetValue("&")
+		a.X = x
+		return a
+	}
 
-	named := metadata.NewCallArgument(meta)
-	named.SetKind(metadata.KindIdent)
-	named.SetName("h")
-	named.SetType("*app.H")
+	named := newArg(metadata.KindIdent, "h", "*app.H", "app")
+	// handleIdent trims the variable's own package off its type, so a value
+	// variable of a same-package type records a bare name (issue #783).
+	valueVar := newArg(metadata.KindIdent, "h", "health", "app")
+	foreignVar := newArg(metadata.KindIdent, "h", "lib.Ping", "app")
+	lit := newArg(metadata.KindCompositeLit, "", "app.health", "")
+	pkgLit := newArg(metadata.KindCompositeLit, "", "github.com/acme/handlers.Ping", "")
+	// A composite has no package of its own, so an unqualified type cannot be
+	// placed and is declined rather than guessed.
+	bareLit := newArg(metadata.KindCompositeLit, "", "health", "")
+	slice := newArg(metadata.KindIdent, "hs", "[]app.H", "app")
+	prim := newArg(metadata.KindIdent, "n", "int", "app")
+	neg := newArg(metadata.KindUnary, "", "", "")
+	neg.SetValue("-")
+	neg.X = newArg(metadata.KindIdent, "h", "health", "app")
 
 	// A method value's type is a signature, not a named type: those resolve via
 	// the method-value paths, so this must decline them.
-	fn := metadata.NewCallArgument(meta)
-	fn.SetKind(metadata.KindSelector)
-	fn.SetType("func(w net/http.ResponseWriter, r *net/http.Request)")
-
-	untyped := metadata.NewCallArgument(meta)
-	untyped.SetKind(metadata.KindIdent)
-	untyped.SetName("x")
+	fn := newArg(metadata.KindSelector, "", "func(w net/http.ResponseWriter, r *net/http.Request)", "")
+	untyped := newArg(metadata.KindIdent, "x", "", "")
 
 	for _, tc := range []struct {
 		name       string
 		arg        *metadata.CallArgument
 		pkg, tname string
+		pointer    bool
 	}{
-		{"named pointer type", named, "app", "H"},
-		{"func signature declines", fn, "", ""},
-		{"untyped declines", untyped, "", ""},
-		{"nil declines", nil, "", ""},
+		{"named pointer type", named, "app", "H", true},
+		{"value variable of a same-package type", valueVar, "app", "health", false},
+		{"value variable of a foreign type", foreignVar, "lib", "Ping", false},
+		{"composite literal", lit, "app", "health", false},
+		{"cross-package composite literal", pkgLit, "github.com/acme/handlers", "Ping", false},
+		{"address of a literal", addr(lit), "app", "health", true},
+		{"address of a value variable", addr(valueVar), "app", "health", true},
+		{"address of a pointer declines", addr(named), "", "", false},
+		{"unqualified literal declines", bareLit, "", "", false},
+		{"slice of handlers declines", slice, "", "", false},
+		{"primitive declines", prim, "", "", false},
+		{"non-address unary declines", neg, "", "", false},
+		{"func signature declines", fn, "", "", false},
+		{"untyped declines", untyped, "", "", false},
+		{"nil declines", nil, "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pkg, name := handlerValueTypeOf(tc.arg)
-			if pkg != tc.pkg || name != tc.tname {
-				t.Errorf("got (%q, %q), want (%q, %q)", pkg, name, tc.pkg, tc.tname)
+			pkg, name, pointer := handlerValueTypeOf(tc.arg)
+			if pkg != tc.pkg || name != tc.tname || pointer != tc.pointer {
+				t.Errorf("got (%q, %q, %v), want (%q, %q, %v)", pkg, name, pointer, tc.pkg, tc.tname, tc.pointer)
 			}
 		})
 	}
@@ -93,6 +131,22 @@ func TestHandlerMethodKeys(t *testing.T) {
 			{Name: meta.StringPool.Get("Other"), Receiver: meta.StringPool.Get("*H")},
 		},
 	}
+	// Serves through a value receiver: in the method set of V and of *V.
+	v := &metadata.Type{
+		Name:       meta.StringPool.Get("V"),
+		Implements: []int{meta.StringPool.Get("net/http.Handler")},
+		Methods: []metadata.Method{
+			{Name: meta.StringPool.Get("ServeHTTP"), Receiver: meta.StringPool.Get("V")},
+		},
+	}
+	// Serves through a pointer receiver: only *P is a handler.
+	p := &metadata.Type{
+		Name:       meta.StringPool.Get("P"),
+		Implements: []int{meta.StringPool.Get("net/http.Handler")},
+		Methods: []metadata.Method{
+			{Name: meta.StringPool.Get("ServeHTTP"), Receiver: meta.StringPool.Get("*P")},
+		},
+	}
 	// Declares no handler method at all.
 	plain := &metadata.Type{
 		Name:    meta.StringPool.Get("Plain"),
@@ -104,7 +158,7 @@ func TestHandlerMethodKeys(t *testing.T) {
 		Kind:          meta.StringPool.Get("interface"),
 		ImplementedBy: []int{meta.StringPool.Get("app.H")},
 	}
-	types := map[string]*metadata.Type{"H": h, "Plain": plain, "Local": local}
+	types := map[string]*metadata.Type{"H": h, "V": v, "P": p, "Plain": plain, "Local": local}
 	meta.Packages = map[string]*metadata.Package{
 		"app": {Types: types, Files: map[string]*metadata.File{"app.go": {Types: types}}},
 	}
@@ -112,26 +166,36 @@ func TestHandlerMethodKeys(t *testing.T) {
 	methods := []string{"ServeHTTP"}
 	for _, tc := range []struct {
 		name, pkg, tname string
+		pointer          bool
 		methods          []string
 		want             []string
 	}{
-		{"concrete type declaring the method", "app", "H", methods, []string{"app.H.ServeHTTP"}},
-		{"type declaring no handler method", "app", "Plain", methods, nil},
-		{"local interface fans out to implementers", "app", "Local", methods, []string{"app.H.ServeHTTP"}},
-		{"no configured methods", "app", "H", nil, nil},
-		{"unknown type", "app", "Missing", methods, nil},
-		{"empty package", "", "H", methods, nil},
-		{"empty name", "app", "", methods, nil},
+		{"concrete type declaring the method", "app", "H", true, methods, []string{"app.H.ServeHTTP"}},
+		{"value receiver serves a value", "app", "V", false, methods, []string{"app.V.ServeHTTP"}},
+		{"value receiver serves a pointer", "app", "V", true, methods, []string{"app.V.ServeHTTP"}},
+		{"pointer receiver serves a pointer", "app", "P", true, methods, []string{"app.P.ServeHTTP"}},
+		// A P value's method set lacks (*P).ServeHTTP: resolving it would
+		// widen the lookup past what the value can call (golden rule #7).
+		{"pointer receiver does not serve a value", "app", "P", false, methods, nil},
+		{"type declaring no handler method", "app", "Plain", true, methods, nil},
+		{"local interface fans out to implementers", "app", "Local", false, methods, []string{"app.H.ServeHTTP"}},
+		// Both implementers, the pointer-receiver one included: an interface
+		// value is never narrowed to one of them.
+		{"external interface fans out to every implementer", "net/http", "Handler", false, methods, []string{"app.P.ServeHTTP", "app.V.ServeHTTP"}},
+		{"no configured methods", "app", "H", true, nil, nil},
+		{"unknown type", "app", "Missing", true, methods, nil},
+		{"empty package", "", "H", true, methods, nil},
+		{"empty name", "app", "", true, methods, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := handlerMethodKeys(meta, tc.methods, tc.pkg, tc.tname)
+			got := handlerMethodKeys(meta, tc.methods, tc.pkg, tc.tname, tc.pointer)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("got %v, want %v", got, tc.want)
 			}
 		})
 	}
 
-	if got := handlerMethodKeys(nil, methods, "app", "H"); got != nil {
+	if got := handlerMethodKeys(nil, methods, "app", "H", true); got != nil {
 		t.Errorf("nil metadata: got %v, want nil", got)
 	}
 }

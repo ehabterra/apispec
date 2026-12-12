@@ -468,6 +468,21 @@ func handleCompositeLit(e *ast.CompositeLit, info *types.Info, pkgName string, f
 		if _, isStruct := info.TypeOf(e).(*types.Struct); isStruct {
 			arg.SetType(AnonStructKey(e.Pos(), fset, pkgName))
 		}
+		return arg
+	}
+	// A NAMED literal records the type go/types proved for it, fully
+	// qualified like a call's return type. Its type expression only spells the
+	// name as written (`health`, `handlers.Ping`), so without this the value
+	// itself carried no type — and a handler registered as a literal
+	// (`mux.Handle("/x", health{})`) had nothing to resolve its ServeHTTP
+	// from (issue #783). Unnamed map/slice literals keep being described by
+	// their type expression.
+	if info != nil {
+		if t := info.TypeOf(e); t != nil {
+			if _, isNamed := types.Unalias(t).(*types.Named); isNamed {
+				arg.SetType(typeStringOf(meta, t))
+			}
+		}
 	}
 	return arg
 }

@@ -1347,8 +1347,8 @@ func handlerUnbound(arg *metadata.CallArgument, handlerMethods []string) bool {
 			return false
 		}
 	}
-	tpkg, tname := handlerValueTypeOf(arg)
-	return len(handlerMethodKeys(arg.Meta, handlerMethods, tpkg, tname)) == 0
+	tpkg, tname, pointer := handlerValueTypeOf(arg)
+	return len(handlerMethodKeys(arg.Meta, handlerMethods, tpkg, tname, pointer)) == 0
 }
 
 // closureAssignedTo returns the function literal a local variable holds at a

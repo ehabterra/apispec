@@ -2475,8 +2475,8 @@ func (n *LazyNode) handlerValueKeys() []string {
 	if !n.isArgument || n.arg == nil || len(n.tree.handlerMethods) == 0 {
 		return nil
 	}
-	pkg, name := handlerValueTypeOf(n.arg)
-	return handlerMethodKeys(n.tree.meta, n.tree.handlerMethods, pkg, name)
+	pkg, name, pointer := handlerValueTypeOf(n.arg)
+	return handlerMethodKeys(n.tree.meta, n.tree.handlerMethods, pkg, name, pointer)
 }
 
 // closureValueKey resolves an ident argument that holds a function literal to

@@ -38,6 +38,7 @@ string_pool:
   - generic/generic.go:16:30
   - key_value
   - composite_lit
+  - generic.Container[T]
   - unary
   - '&'
   - generic/generic.go:16:9
@@ -311,7 +312,7 @@ packages:
               - T
         functions:
           NewContainer:
-            name: 42
+            name: 43
             pkg: 1
             signature:
               kind: 13
@@ -322,7 +323,7 @@ packages:
                 name: -1
                 value: -1
                 args:
-                  - kind: 48
+                  - kind: 49
                     name: -1
                     value: -1
                     x:
@@ -336,7 +337,7 @@ packages:
                         raw: -1
                         pkg: 1
                         type: 31
-                        position: 46
+                        position: 47
                         resolved_type: -1
                         generic_type_name: -1
                       fun:
@@ -346,19 +347,19 @@ packages:
                         raw: -1
                         pkg: 1
                         type: 7
-                        position: 47
+                        position: 48
                         resolved_type: -1
                         generic_type_name: -1
                       raw: -1
                       pkg: -1
                       type: -1
-                      position: 46
+                      position: 47
                       resolved_type: -1
                       generic_type_name: -1
                     raw: -1
                     pkg: -1
                     type: -1
-                    position: 49
+                    position: 50
                     resolved_type: -1
                     generic_type_name: -1
                 raw: -1
@@ -374,7 +375,7 @@ packages:
                   raw: -1
                   pkg: 1
                   type: 7
-                  position: 43
+                  position: 44
                   resolved_type: -1
                   generic_type_name: -1
               tparams:
@@ -383,26 +384,26 @@ packages:
                   value: -1
                   raw: -1
                   pkg: -1
-                  type: 44
-                  position: 45
+                  type: 45
+                  position: 46
                   resolved_type: -1
                   generic_type_name: -1
               raw: -1
               pkg: -1
               type: -1
               position: -1
-              resolved_type: 106
+              resolved_type: 107
               generic_type_name: -1
-            signature_str: 51
-            position: 50
+            signature_str: 52
+            position: 51
             scope: 16
             comments: -1
             type_params:
               - T
             return_vars:
-              - kind: 39
+              - kind: 40
                 name: -1
-                value: 40
+                value: 41
                 x:
                   kind: 38
                   name: -1
@@ -469,20 +470,20 @@ packages:
                       generic_type_name: -1
                   raw: -1
                   pkg: -1
-                  type: -1
+                  type: 39
                   position: 32
                   resolved_type: -1
                   generic_type_name: -1
                 raw: -1
                 pkg: -1
                 type: -1
-                position: 41
+                position: 42
                 resolved_type: -1
                 generic_type_name: -1
             returns:
-              - - kind: 39
+              - - kind: 40
                   name: -1
-                  value: 40
+                  value: 41
                   x:
                     kind: 38
                     name: -1
@@ -549,19 +550,19 @@ packages:
                         generic_type_name: -1
                     raw: -1
                     pkg: -1
-                    type: -1
+                    type: 39
                     position: 32
                     resolved_type: -1
                     generic_type_name: -1
                   raw: -1
                   pkg: -1
                   type: -1
-                  position: 41
+                  position: 42
                   resolved_type: -1
                   generic_type_name: -1
             end_line: 17
           Process:
-            name: 59
+            name: 60
             pkg: 1
             signature:
               kind: 13
@@ -578,7 +579,7 @@ packages:
                     raw: -1
                     pkg: 1
                     type: 7
-                    position: 65
+                    position: 66
                     resolved_type: -1
                     generic_type_name: -1
                 raw: -1
@@ -588,8 +589,8 @@ packages:
                 resolved_type: -1
                 generic_type_name: -1
               args:
-                - kind: 61
-                  name: 54
+                - kind: 62
+                  name: 55
                   value: -1
                   x:
                     kind: 2
@@ -598,13 +599,13 @@ packages:
                     raw: -1
                     pkg: 1
                     type: 7
-                    position: 60
+                    position: 61
                     resolved_type: -1
                     generic_type_name: -1
                   raw: -1
                   pkg: -1
                   type: -1
-                  position: 62
+                  position: 63
                   resolved_type: -1
                   generic_type_name: -1
               tparams:
@@ -613,8 +614,8 @@ packages:
                   value: -1
                   raw: -1
                   pkg: -1
-                  type: 63
-                  position: 64
+                  type: 64
+                  position: 65
                   resolved_type: -1
                   generic_type_name: -1
               raw: -1
@@ -623,30 +624,30 @@ packages:
               position: -1
               resolved_type: 7
               generic_type_name: -1
-            signature_str: 67
-            position: 66
+            signature_str: 68
+            position: 67
             scope: 16
             comments: -1
             type_params:
               - T
             return_vars:
               - kind: 2
-                name: 52
+                name: 53
                 value: -1
                 raw: -1
                 pkg: 1
                 type: 7
-                position: 53
+                position: 54
                 resolved_type: -1
                 generic_type_name: -1
             returns:
               - - kind: 2
-                  name: 52
+                  name: 53
                   value: -1
                   raw: -1
                   pkg: 1
                   type: 7
-                  position: 53
+                  position: 54
                   resolved_type: -1
                   generic_type_name: -1
               - - kind: 34
@@ -654,18 +655,18 @@ packages:
                   value: -1
                   x:
                     kind: 2
-                    name: 54
+                    name: 55
                     value: -1
                     raw: -1
                     pkg: 1
-                    type: 55
-                    position: 56
+                    type: 56
+                    position: 57
                     resolved_type: -1
                     generic_type_name: -1
                   fun:
-                    kind: 57
+                    kind: 58
                     name: -1
-                    value: 58
+                    value: 59
                     raw: -1
                     pkg: -1
                     type: -1
@@ -675,7 +676,7 @@ packages:
                   raw: -1
                   pkg: -1
                   type: -1
-                  position: 56
+                  position: 57
                   resolved_type: -1
                   generic_type_name: -1
             end_line: 25
@@ -688,7 +689,7 @@ packages:
                 terminates: true
                 group: 1
           main:
-            name: 77
+            name: 78
             pkg: 1
             signature:
               kind: 13
@@ -710,19 +711,19 @@ packages:
               position: -1
               resolved_type: -1
               generic_type_name: -1
-            signature_str: 95
-            position: 94
-            scope: 76
+            signature_str: 96
+            position: 95
+            scope: 77
             comments: -1
             assignments:
               c:
                 - variable_name: 3
                   pkg: 1
-                  concrete_type: 74
-                  position: 75
-                  scope: 76
+                  concrete_type: 75
+                  position: 76
+                  scope: 77
                   value:
-                    kind: 73
+                    kind: 74
                     name: -1
                     value: -1
                     fun:
@@ -731,34 +732,34 @@ packages:
                       value: -1
                       x:
                         kind: 2
-                        name: 42
+                        name: 43
                         value: -1
                         raw: -1
                         pkg: 1
-                        type: 69
-                        position: 70
+                        type: 70
+                        position: 71
                         resolved_type: -1
                         generic_type_name: -1
                       fun:
                         kind: 2
-                        name: 71
+                        name: 72
                         value: -1
                         raw: -1
                         pkg: -1
-                        type: 71
-                        position: 72
+                        type: 72
+                        position: 73
                         resolved_type: -1
                         generic_type_name: -1
                       raw: -1
                       pkg: -1
                       type: -1
-                      position: 70
+                      position: 71
                       resolved_type: -1
                       generic_type_name: -1
                     args:
-                      - kind: 57
+                      - kind: 58
                         name: -1
-                        value: 68
+                        value: 69
                         raw: -1
                         pkg: -1
                         type: -1
@@ -767,8 +768,8 @@ packages:
                         generic_type_name: -1
                     raw: -1
                     pkg: -1
-                    type: 74
-                    position: 70
+                    type: 75
+                    position: 71
                     resolved_type: -1
                     generic_type_name: -1
                   lhs:
@@ -777,21 +778,21 @@ packages:
                     value: -1
                     raw: -1
                     pkg: 1
-                    type: 74
-                    position: 75
+                    type: 75
+                    position: 76
                     resolved_type: -1
                     generic_type_name: -1
-                  func: 77
+                  func: 78
                   callee_func: NewContainer
                   callee_pkg: generic
               result:
-                - variable_name: 92
+                - variable_name: 93
                   pkg: 1
-                  concrete_type: 84
-                  position: 93
-                  scope: 76
+                  concrete_type: 85
+                  position: 94
+                  scope: 77
                   value:
-                    kind: 73
+                    kind: 74
                     name: -1
                     value: -1
                     fun:
@@ -800,28 +801,28 @@ packages:
                       value: -1
                       x:
                         kind: 2
-                        name: 59
+                        name: 60
                         value: -1
                         raw: -1
                         pkg: 1
-                        type: 89
-                        position: 90
+                        type: 90
+                        position: 91
                         resolved_type: -1
                         generic_type_name: -1
                       fun:
                         kind: 2
-                        name: 84
+                        name: 85
                         value: -1
                         raw: -1
                         pkg: -1
-                        type: 84
-                        position: 91
+                        type: 85
+                        position: 92
                         resolved_type: -1
                         generic_type_name: -1
                       raw: -1
                       pkg: -1
                       type: -1
-                      position: 90
+                      position: 91
                       resolved_type: -1
                       generic_type_name: -1
                     args:
@@ -829,38 +830,38 @@ packages:
                         name: -1
                         value: -1
                         x:
-                          kind: 61
+                          kind: 62
                           name: -1
                           value: -1
                           x:
                             kind: 2
-                            name: 84
+                            name: 85
                             value: -1
                             raw: -1
                             pkg: -1
-                            type: 84
-                            position: 85
+                            type: 85
+                            position: 86
                             resolved_type: -1
                             generic_type_name: -1
                           raw: -1
                           pkg: -1
                           type: -1
-                          position: 86
+                          position: 87
                           resolved_type: -1
                           generic_type_name: -1
                         args:
-                          - kind: 57
+                          - kind: 58
                             name: -1
-                            value: 87
+                            value: 88
                             raw: -1
                             pkg: -1
                             type: -1
                             position: -1
                             resolved_type: -1
                             generic_type_name: -1
-                          - kind: 57
+                          - kind: 58
                             name: -1
-                            value: 88
+                            value: 89
                             raw: -1
                             pkg: -1
                             type: -1
@@ -870,36 +871,36 @@ packages:
                         raw: -1
                         pkg: -1
                         type: -1
-                        position: 86
+                        position: 87
                         resolved_type: -1
                         generic_type_name: -1
                     raw: -1
                     pkg: -1
-                    type: 84
-                    position: 90
+                    type: 85
+                    position: 91
                     resolved_type: -1
                     generic_type_name: -1
                   lhs:
                     kind: 2
-                    name: 92
+                    name: 93
                     value: -1
                     raw: -1
                     pkg: 1
-                    type: 84
-                    position: 93
+                    type: 85
+                    position: 94
                     resolved_type: -1
                     generic_type_name: -1
-                  func: 77
+                  func: 78
                   callee_func: Process
                   callee_pkg: generic
               val:
-                - variable_name: 82
+                - variable_name: 83
                   pkg: 1
-                  concrete_type: 71
-                  position: 83
-                  scope: 76
+                  concrete_type: 72
+                  position: 84
+                  scope: 77
                   value:
-                    kind: 73
+                    kind: 74
                     name: -1
                     value: -1
                     fun:
@@ -912,8 +913,8 @@ packages:
                         value: -1
                         raw: -1
                         pkg: 1
-                        type: 74
-                        position: 78
+                        type: 75
+                        position: 79
                         resolved_type: -1
                         generic_type_name: -1
                       sel:
@@ -922,57 +923,57 @@ packages:
                         value: -1
                         raw: -1
                         pkg: 1
-                        type: 79
-                        position: 80
+                        type: 80
+                        position: 81
                         resolved_type: -1
                         generic_type_name: -1
                       raw: -1
                       pkg: 1
-                      type: 79
-                      position: 78
+                      type: 80
+                      position: 79
                       resolved_type: -1
                       generic_type_name: -1
                       receiver_type:
                         kind: 2
-                        name: 81
+                        name: 82
                         value: -1
                         raw: -1
                         pkg: 1
-                        type: 81
+                        type: 82
                         position: -1
                         resolved_type: -1
                         generic_type_name: -1
                     raw: -1
                     pkg: -1
-                    type: 71
-                    position: 78
+                    type: 72
+                    position: 79
                     resolved_type: -1
                     generic_type_name: -1
                   lhs:
                     kind: 2
-                    name: 82
+                    name: 83
                     value: -1
                     raw: -1
                     pkg: 1
-                    type: 71
-                    position: 83
+                    type: 72
+                    position: 84
                     resolved_type: -1
                     generic_type_name: -1
-                  func: 77
+                  func: 78
                   callee_func: Get
                   callee_pkg: generic
             end_line: 35
         struct_instances:
-          - type: 96
+          - type: 97
             pkg: 1
             position: 32
             fields:
               6: 20
             field_kinds:
               6: 2
-          - type: 97
+          - type: 98
             pkg: 1
-            position: 86
+            position: 87
         imports: {}
     types:
       Container:
@@ -1176,49 +1177,49 @@ packages:
     name: 1
 call_graph:
   - caller:
-      name: 59
+      name: 60
       pkg: 1
       position: -1
       recv_type: -1
       scope: 16
-      signature_str: 67
+      signature_str: 68
     callee:
-      name: 100
+      name: 101
       pkg: 1
-      position: 99
+      position: 100
       recv_type: -1
-      scope: 76
-      signature_str: 101
-    position: 99
+      scope: 77
+      signature_str: 102
+    position: 100
     args:
       - kind: 2
-        name: 54
+        name: 55
         value: -1
         raw: -1
         pkg: 1
-        type: 55
-        position: 98
+        type: 56
+        position: 99
         resolved_type: -1
         generic_type_name: -1
   - caller:
-      name: 77
+      name: 78
       pkg: 1
       position: -1
       recv_type: -1
-      scope: 76
-      signature_str: 95
+      scope: 77
+      signature_str: 96
     callee:
-      name: 42
+      name: 43
       pkg: 1
-      position: 70
+      position: 71
       recv_type: -1
       scope: 16
-      signature_str: 69
-    position: 70
+      signature_str: 70
+    position: 71
     args:
-      - kind: 57
+      - kind: 58
         name: -1
-        value: 68
+        value: 69
         raw: -1
         pkg: -1
         type: -1
@@ -1229,11 +1230,11 @@ call_graph:
       c:
         - variable_name: 3
           pkg: 1
-          concrete_type: 74
-          position: 75
-          scope: 76
+          concrete_type: 75
+          position: 76
+          scope: 77
           value:
-            kind: 73
+            kind: 74
             name: -1
             value: -1
             fun:
@@ -1242,34 +1243,34 @@ call_graph:
               value: -1
               x:
                 kind: 2
-                name: 42
+                name: 43
                 value: -1
                 raw: -1
                 pkg: 1
-                type: 69
-                position: 70
+                type: 70
+                position: 71
                 resolved_type: -1
                 generic_type_name: -1
               fun:
                 kind: 2
-                name: 71
+                name: 72
                 value: -1
                 raw: -1
                 pkg: -1
-                type: 71
-                position: 72
+                type: 72
+                position: 73
                 resolved_type: -1
                 generic_type_name: -1
               raw: -1
               pkg: -1
               type: -1
-              position: 70
+              position: 71
               resolved_type: -1
               generic_type_name: -1
             args:
-              - kind: 57
+              - kind: 58
                 name: -1
-                value: 68
+                value: 69
                 raw: -1
                 pkg: -1
                 type: -1
@@ -1278,8 +1279,8 @@ call_graph:
                 generic_type_name: -1
             raw: -1
             pkg: -1
-            type: 74
-            position: 70
+            type: 75
+            position: 71
             resolved_type: -1
             generic_type_name: -1
           lhs:
@@ -1288,18 +1289,18 @@ call_graph:
             value: -1
             raw: -1
             pkg: 1
-            type: 74
-            position: 75
+            type: 75
+            position: 76
             resolved_type: -1
             generic_type_name: -1
-          func: 77
+          func: 78
           callee_func: NewContainer
           callee_pkg: generic
     param_arg_map:
       value:
-        kind: 57
+        kind: 58
         name: -1
-        value: 68
+        value: 69
         raw: -1
         pkg: -1
         type: -1
@@ -1310,29 +1311,29 @@ call_graph:
       T: int
     callee_recv_var_name: c
   - caller:
-      name: 77
+      name: 78
       pkg: 1
       position: -1
       recv_type: -1
-      scope: 76
-      signature_str: 95
+      scope: 77
+      signature_str: 96
     callee:
       name: 10
       pkg: 1
-      position: 78
-      recv_type: 102
+      position: 79
+      recv_type: 103
       scope: 16
-      signature_str: 79
-    position: 78
+      signature_str: 80
+    position: 79
     assignments:
       val:
-        - variable_name: 82
+        - variable_name: 83
           pkg: 1
-          concrete_type: 71
-          position: 83
-          scope: 76
+          concrete_type: 72
+          position: 84
+          scope: 77
           value:
-            kind: 73
+            kind: 74
             name: -1
             value: -1
             fun:
@@ -1345,8 +1346,8 @@ call_graph:
                 value: -1
                 raw: -1
                 pkg: 1
-                type: 74
-                position: 78
+                type: 75
+                position: 79
                 resolved_type: -1
                 generic_type_name: -1
               sel:
@@ -1355,67 +1356,67 @@ call_graph:
                 value: -1
                 raw: -1
                 pkg: 1
-                type: 79
-                position: 80
+                type: 80
+                position: 81
                 resolved_type: -1
                 generic_type_name: -1
               raw: -1
               pkg: 1
-              type: 79
-              position: 78
+              type: 80
+              position: 79
               resolved_type: -1
               generic_type_name: -1
               receiver_type:
                 kind: 2
-                name: 81
+                name: 82
                 value: -1
                 raw: -1
                 pkg: 1
-                type: 81
+                type: 82
                 position: -1
                 resolved_type: -1
                 generic_type_name: -1
             raw: -1
             pkg: -1
-            type: 71
-            position: 78
+            type: 72
+            position: 79
             resolved_type: -1
             generic_type_name: -1
           lhs:
             kind: 2
-            name: 82
+            name: 83
             value: -1
             raw: -1
             pkg: 1
-            type: 71
-            position: 83
+            type: 72
+            position: 84
             resolved_type: -1
             generic_type_name: -1
-          func: 77
+          func: 78
           callee_func: Get
           callee_pkg: generic
     callee_var_name: c
     callee_recv_var_name: val
     chain_root: c
   - caller:
-      name: 77
+      name: 78
       pkg: 1
       position: -1
       recv_type: -1
-      scope: 76
-      signature_str: 95
+      scope: 77
+      signature_str: 96
     callee:
       name: 25
       pkg: 1
-      position: 104
-      recv_type: 102
+      position: 105
+      recv_type: 103
       scope: 16
-      signature_str: 105
-    position: 104
+      signature_str: 106
+    position: 105
     args:
-      - kind: 57
+      - kind: 58
         name: -1
-        value: 103
+        value: 104
         raw: -1
         pkg: -1
         type: -1
@@ -1424,9 +1425,9 @@ call_graph:
         generic_type_name: -1
     param_arg_map:
       value:
-        kind: 57
+        kind: 58
         name: -1
-        value: 103
+        value: 104
         raw: -1
         pkg: -1
         type: -1
@@ -1436,57 +1437,57 @@ call_graph:
     callee_var_name: c
     chain_root: c
   - caller:
-      name: 77
+      name: 78
       pkg: 1
       position: -1
       recv_type: -1
-      scope: 76
-      signature_str: 95
+      scope: 77
+      signature_str: 96
     callee:
-      name: 59
+      name: 60
       pkg: 1
-      position: 90
+      position: 91
       recv_type: -1
       scope: 16
-      signature_str: 89
-    position: 90
+      signature_str: 90
+    position: 91
     args:
       - kind: 38
         name: -1
         value: -1
         x:
-          kind: 61
+          kind: 62
           name: -1
           value: -1
           x:
             kind: 2
-            name: 84
+            name: 85
             value: -1
             raw: -1
             pkg: -1
-            type: 84
-            position: 85
+            type: 85
+            position: 86
             resolved_type: -1
             generic_type_name: -1
           raw: -1
           pkg: -1
           type: -1
-          position: 86
+          position: 87
           resolved_type: -1
           generic_type_name: -1
         args:
-          - kind: 57
+          - kind: 58
             name: -1
-            value: 87
+            value: 88
             raw: -1
             pkg: -1
             type: -1
             position: -1
             resolved_type: -1
             generic_type_name: -1
-          - kind: 57
+          - kind: 58
             name: -1
-            value: 88
+            value: 89
             raw: -1
             pkg: -1
             type: -1
@@ -1496,18 +1497,18 @@ call_graph:
         raw: -1
         pkg: -1
         type: -1
-        position: 86
+        position: 87
         resolved_type: -1
         generic_type_name: -1
     assignments:
       result:
-        - variable_name: 92
+        - variable_name: 93
           pkg: 1
-          concrete_type: 84
-          position: 93
-          scope: 76
+          concrete_type: 85
+          position: 94
+          scope: 77
           value:
-            kind: 73
+            kind: 74
             name: -1
             value: -1
             fun:
@@ -1516,28 +1517,28 @@ call_graph:
               value: -1
               x:
                 kind: 2
-                name: 59
+                name: 60
                 value: -1
                 raw: -1
                 pkg: 1
-                type: 89
-                position: 90
+                type: 90
+                position: 91
                 resolved_type: -1
                 generic_type_name: -1
               fun:
                 kind: 2
-                name: 84
+                name: 85
                 value: -1
                 raw: -1
                 pkg: -1
-                type: 84
-                position: 91
+                type: 85
+                position: 92
                 resolved_type: -1
                 generic_type_name: -1
               raw: -1
               pkg: -1
               type: -1
-              position: 90
+              position: 91
               resolved_type: -1
               generic_type_name: -1
             args:
@@ -1545,38 +1546,38 @@ call_graph:
                 name: -1
                 value: -1
                 x:
-                  kind: 61
+                  kind: 62
                   name: -1
                   value: -1
                   x:
                     kind: 2
-                    name: 84
+                    name: 85
                     value: -1
                     raw: -1
                     pkg: -1
-                    type: 84
-                    position: 85
+                    type: 85
+                    position: 86
                     resolved_type: -1
                     generic_type_name: -1
                   raw: -1
                   pkg: -1
                   type: -1
-                  position: 86
+                  position: 87
                   resolved_type: -1
                   generic_type_name: -1
                 args:
-                  - kind: 57
+                  - kind: 58
                     name: -1
-                    value: 87
+                    value: 88
                     raw: -1
                     pkg: -1
                     type: -1
                     position: -1
                     resolved_type: -1
                     generic_type_name: -1
-                  - kind: 57
+                  - kind: 58
                     name: -1
-                    value: 88
+                    value: 89
                     raw: -1
                     pkg: -1
                     type: -1
@@ -1586,26 +1587,26 @@ call_graph:
                 raw: -1
                 pkg: -1
                 type: -1
-                position: 86
+                position: 87
                 resolved_type: -1
                 generic_type_name: -1
             raw: -1
             pkg: -1
-            type: 84
-            position: 90
+            type: 85
+            position: 91
             resolved_type: -1
             generic_type_name: -1
           lhs:
             kind: 2
-            name: 92
+            name: 93
             value: -1
             raw: -1
             pkg: 1
-            type: 84
-            position: 93
+            type: 85
+            position: 94
             resolved_type: -1
             generic_type_name: -1
-          func: 77
+          func: 78
           callee_func: Process
           callee_pkg: generic
     param_arg_map:
@@ -1614,38 +1615,38 @@ call_graph:
         name: -1
         value: -1
         x:
-          kind: 61
+          kind: 62
           name: -1
           value: -1
           x:
             kind: 2
-            name: 84
+            name: 85
             value: -1
             raw: -1
             pkg: -1
-            type: 84
-            position: 85
+            type: 85
+            position: 86
             resolved_type: -1
             generic_type_name: -1
           raw: -1
           pkg: -1
           type: -1
-          position: 86
+          position: 87
           resolved_type: -1
           generic_type_name: -1
         args:
-          - kind: 57
+          - kind: 58
             name: -1
-            value: 87
+            value: 88
             raw: -1
             pkg: -1
             type: -1
             position: -1
             resolved_type: -1
             generic_type_name: -1
-          - kind: 57
+          - kind: 58
             name: -1
-            value: 88
+            value: 89
             raw: -1
             pkg: -1
             type: -1
@@ -1655,7 +1656,7 @@ call_graph:
         raw: -1
         pkg: -1
         type: -1
-        position: 86
+        position: 87
         resolved_type: -1
         generic_type_name: -1
     type_param_map:
