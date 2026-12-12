@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
 // Handler-value resolution (issue #204), shared by both tracker engines so they
@@ -97,7 +98,13 @@ func oneOfSchemaFor(usedTypes map[string]*Schema, concretes []string, meta *meta
 // recorded implementers — never a same-named method picked from elsewhere
 // (golden rules #7/#9). Frameworks whose handlers are plain func types pass no
 // methods and get no keys.
-func handlerMethodKeys(meta *metadata.Metadata, handlerMethods []string, pkg, name string) []string {
+//
+// pointer says whether the value is a *T rather than a T, because the two have
+// different method sets: a T carries only its value-receiver methods, so a
+// pointer-receiver ServeHTTP does not serve a T value (issue #783). An
+// implementer reached through an interface is passed as pointer: the recorded
+// Implements fact already decided which form satisfies the interface.
+func handlerMethodKeys(meta *metadata.Metadata, handlerMethods []string, pkg, name string, pointer bool) []string {
 	if meta == nil || len(handlerMethods) == 0 || pkg == "" || name == "" {
 		return nil
 	}
@@ -113,7 +120,7 @@ func handlerMethodKeys(meta *metadata.Metadata, handlerMethods []string, pkg, na
 			if !ok {
 				continue
 			}
-			out = append(out, handlerMethodKeys(meta, handlerMethods, implPkg, implName)...)
+			out = append(out, handlerMethodKeys(meta, handlerMethods, implPkg, implName, true)...)
 		}
 		return out
 	}
@@ -124,28 +131,46 @@ func handlerMethodKeys(meta *metadata.Metadata, handlerMethods []string, pkg, na
 			if !ok {
 				continue
 			}
-			out = append(out, handlerMethodKeys(meta, handlerMethods, implPkg, implName)...)
+			out = append(out, handlerMethodKeys(meta, handlerMethods, implPkg, implName, true)...)
 		}
 		return out
 	}
 	var out []string
 	for _, method := range handlerMethods {
 		for i := range typ.Methods {
-			if getStringFromPool(meta, typ.Methods[i].Name) == method {
-				out = append(out, pkg+"."+name+"."+method)
+			if getStringFromPool(meta, typ.Methods[i].Name) != method {
+				continue
+			}
+			if !pointer && isPointerRef(meta.TypeRefOf(typ.Methods[i].Receiver)) {
 				break
 			}
+			out = append(out, pkg+"."+name+"."+method)
+			break
 		}
 	}
 	return out
 }
 
 // handlerValueTypeOf returns the named type of an argument that is a handler
-// *value*, or ("", "") when the argument is a func/method value (whose type is a
-// signature, resolved by the method-value paths instead) or is untyped.
-func handlerValueTypeOf(arg *metadata.CallArgument) (pkg, name string) {
+// *value*, and whether the value is a pointer to it, or ("", "", false) when
+// the argument is a func/method value (whose type is a signature, resolved by
+// the method-value paths instead), is untyped, or is not a T or *T at all.
+//
+// Every shape a handler value is written in resolves here (issue #783): a
+// variable (`h`, `p`), a composite literal (`health{}`, `handlers.Ping{}`),
+// whose type metadata records as a fact, and the address of one (`&phealth{}`),
+// whose type is the operand's behind a pointer.
+func handlerValueTypeOf(arg *metadata.CallArgument) (pkg, name string, pointer bool) {
 	if arg == nil {
-		return "", ""
+		return "", "", false
+	}
+	if arg.GetKind() == metadata.KindUnary && arg.GetValue() == "&" && arg.X != nil {
+		pkg, name, pointer = handlerValueTypeOf(arg.X)
+		if pointer || name == "" {
+			// &p of a pointer is a **T, which has no methods at all.
+			return "", "", false
+		}
+		return pkg, name, true
 	}
 	// A func signature has to be rejected up front: the type model has no
 	// function kind (a signature is "otherwise opaque" KindNamed), so TypeRef
@@ -154,13 +179,33 @@ func handlerValueTypeOf(arg *metadata.CallArgument) (pkg, name string) {
 	// then simply miss, but resolving a garbage type is not something to rely on.
 	// The prefix check is how classifyArgument already distinguishes the two.
 	if strings.HasPrefix(arg.GetType(), "func(") || strings.HasPrefix(arg.GetType(), "func[") {
-		return "", ""
+		return "", "", false
 	}
-	core := arg.TypeRef().Core()
-	if !core.IsNamed() || core.Pkg == "" || core.Name == "" {
-		return "", ""
+	ref := arg.TypeRef()
+	if isPointerRef(ref) {
+		pointer = true
+		ref = ref.Elem
 	}
-	return core.Pkg, core.Name
+	// Only a T or a *T carries T's methods; a []T or chan T carries none, so the
+	// element's ServeHTTP must not be read through the container.
+	if !ref.IsNamed() || ref.Name == "" || metadata.IsPrimitiveType(ref.Name) {
+		return "", "", false
+	}
+	pkg = ref.Pkg
+	if pkg == "" && arg.GetKind() == metadata.KindIdent {
+		// A variable's type is recorded relative to the variable's own package
+		// when the two match (handleIdent trims that qualifier), so the
+		// unqualified name is declared in arg's package.
+		pkg = arg.GetPkg()
+	}
+	if pkg == "" {
+		return "", "", false
+	}
+	return pkg, ref.Name, pointer
+}
+
+func isPointerRef(ref *typemodel.TypeRef) bool {
+	return ref != nil && ref.Kind == typemodel.KindPointer
 }
 
 // splitTypeKey splits an "import/path.Type" key. Package paths contain dots

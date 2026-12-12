@@ -314,3 +314,66 @@ func TestHandleBinaryExpr_NoInfoNoType(t *testing.T) {
 	assert.Equal(t, "+", arg.GetValue())
 	assert.Empty(t, arg.GetType())
 }
+
+// TestHandleCompositeLit_RecordsNamedType pins issue #783: a literal of a NAMED
+// type records the type go/types proved for it, so a value written as a literal
+// (`mux.Handle("/x", health{})`) carries its type exactly as a variable holding
+// it does. Unnamed map and slice literals stay described by their type
+// expression, and an inline anonymous struct keeps its synthetic key. A literal
+// of an alias (`type alias = health`) records the target: the alias declares no
+// methods of its own, so `alias{}` must resolve health's ServeHTTP.
+func TestHandleCompositeLit_RecordsNamedType(t *testing.T) {
+	const src = `package p
+
+type health struct{}
+type alias = health
+type list []int
+
+func sink(v any) {}
+
+func f() {
+	sink(health{})
+	sink(alias{})
+	sink(list{})
+	sink(map[string]int{})
+	sink([]int{})
+	sink(&health{})
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{},
+		Defs:  map[*ast.Ident]types.Object{},
+		Uses:  map[*ast.Ident]types.Object{},
+	}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	meta := &Metadata{StringPool: NewStringPool()}
+
+	got := map[string]string{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if e, ok := n.(*ast.CompositeLit); ok {
+			arg := ExprToCallArgument(e, info, "p", fset, meta)
+			assert.Equal(t, KindCompositeLit, arg.GetKind())
+			got[types.ExprString(e)] = arg.GetType()
+		}
+		return true
+	})
+
+	assert.Equal(t, map[string]string{
+		`health{}`:         "p.health",
+		`alias{}`:          "p.health", // an alias is its target: the methods live there
+		`list{}`:           "p.list",
+		`map[string]int{}`: "",
+		`[]int{}`:          "",
+	}, got)
+
+	// Without type information there is no fact to record.
+	lit := &ast.CompositeLit{Type: &ast.Ident{Name: "health"}}
+	assert.Empty(t, handleCompositeLit(lit, nil, "p", fset, meta).GetType())
+}

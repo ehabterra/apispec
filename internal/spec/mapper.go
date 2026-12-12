@@ -2751,9 +2751,13 @@ func resolveHandlerDecl(route *RouteInfo, handlerMethods ...string) *handlerDecl
 // both of which receiverTypeName resolves to the declaring type.
 //
 // This mirrors LazyTree.handlerValueKeys so the summary and the expanded body
-// agree on which method serves the route: whenever one resolves, so does the
-// other. A value whose type declares no configured handler method yields nil,
-// never a same-named method picked from elsewhere.
+// agree on which method serves the route. The one shape it does not reach yet is
+// a literal (`health{}`, `&phealth{}`): the body expands from the literal's
+// recorded type (issue #783), but its rendered name keeps the full package path
+// ("example.com/app.health"), which this name lookup does not resolve, so the
+// summary stays empty — absent, never wrong. A value whose type declares no
+// configured handler method yields nil, never a same-named method picked from
+// elsewhere.
 func handlerValueDecl(route *RouteInfo, name string, handlerMethods ...string) *handlerDeclInfo {
 	if len(handlerMethods) == 0 || name == "" {
 		return nil
