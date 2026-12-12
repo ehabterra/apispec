@@ -5,7 +5,7 @@ The APISpec CLI tool is the main command-line interface for generating OpenAPI s
 ## Features
 
 - **Automated OpenAPI Generation**: Generate OpenAPI 3.1 specs from real Go code
-- **Framework Detection**: Automatically detects Gin, Echo, Chi, Fiber, and net/http
+- **Framework Detection**: Automatically detects Gin, Echo, Chi, Fiber, Gorilla Mux, httprouter, and net/http
 - **Call Graph Analysis**: Builds call graphs to resolve handlers, parameters, and responses
 - **Smart Type Resolution**: Resolves aliases, enums, and generic types
 - **Validator Tag Support**: Comprehensive support for go-playground/validator tags

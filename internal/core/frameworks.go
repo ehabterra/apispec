@@ -123,6 +123,18 @@ var frameworks = []Framework{
 		HasDefaultConfig: true,
 	},
 	{
+		Name:             "httprouter",
+		DependencyKey:    "httprouter",
+		SourcePatterns:   []string{"julienschmidt/httprouter"},
+		ImportPatterns:   []string{"github.com/julienschmidt/httprouter"},
+		ExternalPrefixes: []string{"github.com/julienschmidt/httprouter"},
+		// After the existing frameworks, so a package that imports another
+		// router as well keeps the classification it had before httprouter
+		// was known; ahead of net/http like every framework.
+		DetectionRank:    7,
+		HasDefaultConfig: true,
+	},
+	{
 		// No route-extraction config yet: fasthttp is classified during
 		// dependency analysis only, so a project using it is analysed with the
 		// stdlib surface rather than being silently dropped.

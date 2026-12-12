@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **julienschmidt/httprouter support.** A project routing with httprouter
+  documented no paths at all. Its verb methods (`router.GET(path, h)`),
+  `Handle(method, path, h)` and the `Handler`/`HandlerFunc` adapters are now
+  routes; `:id` and `*filepath` segments become path parameters, read through
+  `ps.ByName` or `httprouter.ParamsFromContext(ctx).ByName`; request bodies,
+  responses and handler-wrapping auth are read as for net/http handlers (#378).
+
 ## [0.5.13] - 2026-12-11
 
 Router prefixes stay right when the same helper is reached from several

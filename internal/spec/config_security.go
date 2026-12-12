@@ -104,6 +104,16 @@ func muxSecurityPatterns() []SecurityPattern {
 	}
 }
 
+// httprouterSecurityPatterns: httprouter has no middleware slot either, so auth
+// wraps the handle: router.GET("/x", auth(h)), or
+// router.Handler("GET", "/x", auth(h)) on the adapters, whose verb comes first.
+func httprouterSecurityPatterns() []SecurityPattern {
+	return []SecurityPattern{
+		{CallRegex: `^(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)$`, Scope: SecurityScopeWrapper, HandlerArgIndex: 1, RecvTypeRegex: httprouterRouterRecv},
+		{CallRegex: `^Handle(r|rFunc)?$`, Scope: SecurityScopeWrapper, HandlerArgIndex: 2, RecvTypeRegex: httprouterRouterRecv},
+	}
+}
+
 // httpSecurityPatterns: net/http has no dedicated middleware slot — auth is
 // applied by wrapping the handler: mux.Handle("/x", auth(h)) or
 // http.Handle("/x", auth(h)). This is the wrapper scope; whether the wrapping

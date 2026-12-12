@@ -48,15 +48,16 @@ type Components = intspec.Components
 type OpenAPISpec = intspec.OpenAPISpec
 
 // Default framework configurations
-func DefaultGinConfig() *APISpecConfig   { return intspec.DefaultGinConfig() }
-func DefaultChiConfig() *APISpecConfig   { return intspec.DefaultChiConfig() }
-func DefaultEchoConfig() *APISpecConfig  { return intspec.DefaultEchoConfig() }
-func DefaultFiberConfig() *APISpecConfig { return intspec.DefaultFiberConfig() }
-func DefaultMuxConfig() *APISpecConfig   { return intspec.DefaultMuxConfig() }
-func DefaultHTTPConfig() *APISpecConfig  { return intspec.DefaultHTTPConfig() }
+func DefaultGinConfig() *APISpecConfig        { return intspec.DefaultGinConfig() }
+func DefaultChiConfig() *APISpecConfig        { return intspec.DefaultChiConfig() }
+func DefaultEchoConfig() *APISpecConfig       { return intspec.DefaultEchoConfig() }
+func DefaultFiberConfig() *APISpecConfig      { return intspec.DefaultFiberConfig() }
+func DefaultMuxConfig() *APISpecConfig        { return intspec.DefaultMuxConfig() }
+func DefaultHttprouterConfig() *APISpecConfig { return intspec.DefaultHttprouterConfig() }
+func DefaultHTTPConfig() *APISpecConfig       { return intspec.DefaultHTTPConfig() }
 
 // DefaultConfigForFramework returns the default configuration for a framework
-// by name ("gin", "chi", "echo", "fiber", "mux", "net/http"), falling back to
+// by name ("gin", "chi", "echo", "fiber", "mux", "httprouter", "net/http"), falling back to
 // the net/http configuration for anything unrecognised.
 func DefaultConfigForFramework(name string) *APISpecConfig {
 	return intspec.DefaultConfigForFramework(name)

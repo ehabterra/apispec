@@ -28,6 +28,7 @@ func TestDefaultConfigs(t *testing.T) {
 		{"Fiber", DefaultFiberConfig},
 		{"Gin", DefaultGinConfig},
 		{"HTTP", DefaultHTTPConfig},
+		{"Httprouter", DefaultHttprouterConfig},
 	}
 
 	for _, tt := range tests {

@@ -93,11 +93,15 @@ var netHTTPResponseContext = ResponseContextConfig{
 	ImplicitStatus:    http.StatusOK,
 }
 
-// DefaultHTTPConfig returns a default configuration for net/http.
-func DefaultHTTPConfig() *APISpecConfig {
-	// net/http response patterns come from netHTTPResponsePatterns(); the
-	// only HTTP-specific renderer is the (?i)(JSON|String|XML|...) catch-all
-	// for the helper packages that wrap ResponseWriter.
+// stdlibHandlerResponsePatterns is the response surface of a plain net/http
+// handler: whatever routes to it, the handler answers through its
+// http.ResponseWriter the same way. net/http itself and httprouter, whose
+// handlers are net/http handlers with a Params argument added, share it.
+//
+// net/http response patterns come from netHTTPResponsePatterns(); the only
+// HTTP-specific renderer is the (?i)(JSON|String|XML|...) catch-all for the
+// helper packages that wrap ResponseWriter.
+func stdlibHandlerResponsePatterns() []ResponsePattern {
 	responsePatterns := netHTTPResponsePatterns()
 	responsePatterns = append(responsePatterns, rendererResponsePatterns(ResponsePattern{
 		StatusArgIndex: 0,
@@ -120,7 +124,11 @@ func DefaultHTTPConfig() *APISpecConfig {
 	responsePatterns = append(responsePatterns, nonJSONEncodePatterns()...)
 	responsePatterns = append(responsePatterns, contentTypeResponsePattern(netHTTPResponseContext.ContentTypeWrites))
 	responsePatterns = append(responsePatterns, jsonEncodePattern(""))
+	return responsePatterns
+}
 
+// DefaultHTTPConfig returns a default configuration for net/http.
+func DefaultHTTPConfig() *APISpecConfig {
 	return &APISpecConfig{
 		Framework: FrameworkConfig{
 			// A handler passed as a value (r.Handle("/x", h)) is invoked through
@@ -193,74 +201,83 @@ func DefaultHTTPConfig() *APISpecConfig {
 				jsonDecodeRequestPattern(""),
 				jsonUnmarshalRequestPattern(""),
 			},
-			ResponsePatterns: responsePatterns,
-			ParamPatterns: append([]ParamPattern{
-				{
-					CallRegex:     "^FormValue$",
-					ParamIn:       "form",
-					ParamArgIndex: 0,
-					// On *http.Request, not the router: scoping lets it survive
-					// SecondaryView (issue #211).
-					RecvType: "net/http.*Request",
-				},
-				{
-					// r.Header.Get("X-Foo") — scope to the http.Header
-					// receiver so package-level funcs that happen to be named
-					// Get (e.g. http.Get(url), client.Get(url)) are not
-					// mistaken for header reads. See body_source/sync.
-					CallRegex:     "^Get$",
-					ParamIn:       "header",
-					ParamArgIndex: 0,
-					RecvType:      "net/http.Header",
-					// ...but only the REQUEST's headers: the same type carries the
-					// response's, and `w.Header().Get(k)` reads what the server sends.
-					// It is also the header map of every outbound exchange, so a
-					// read must trace to the request: `resp.Header.Get(k)` on an
-					// http.Client response is not a parameter (issue #569).
-					ExcludeRecvOriginRegex: responseOriginRegex,
-					RequireRequestOrigin:   true,
-				},
-				{
-					// r.Header.Values("X-Foo") — the repeatable twin of Get, and
-					// the same header either way: what differs is that the client
-					// may send it more than once (issue #365).
-					CallRegex:              "^Values$",
-					ParamIn:                "header",
-					ParamArgIndex:          0,
-					Multi:                  true,
-					RecvType:               "net/http.Header",
-					ExcludeRecvOriginRegex: responseOriginRegex,
-					RequireRequestOrigin:   true,
-				},
-				{
-					// r.URL.Query().Get("q") — query parameter. Query()
-					// returns net/url.Values, whose Get reads a query key —
-					// of the REQUEST only when the Values came from it: any
-					// URL a handler parses has a Query() too (issue #552).
-					CallRegex:            "^Get$",
-					ParamIn:              "query",
-					ParamArgIndex:        0,
-					RecvType:             "net/url.Values",
-					RequireRequestOrigin: true,
-				},
-				{
-					CallRegex:     "^Cookie$",
-					ParamIn:       "cookie",
-					ParamArgIndex: 0,
-					// On *http.Request, not the router: scoping lets it survive
-					// SecondaryView (issue #211).
-					RecvType: "net/http.*Request",
-				},
-				{
+			ResponsePatterns: stdlibHandlerResponsePatterns(),
+			ParamPatterns: append(append(stdlibRequestParamPatterns(),
+				ParamPattern{
 					// Go 1.22 ServeMux path wildcards: id := r.PathValue("id")
 					CallRegex:     "^PathValue$",
 					ParamIn:       "path",
 					ParamArgIndex: 0,
 					RecvType:      "net/http.*Request",
-				},
-			}, append(requestMultipartParamPatterns(), gorillaSchemaParamPatterns()...)...),
+				}),
+				append(requestMultipartParamPatterns(), gorillaSchemaParamPatterns()...)...),
 		},
 		Defaults: stdDefaults(http.StatusOK),
+	}
+}
+
+// stdlibRequestParamPatterns are the parameter reads a net/http handler makes
+// on its *http.Request, whatever router is in front of it. PathValue is not
+// among them: only ServeMux fills it, so a router with its own path-parameter
+// store (httprouter's Params) would document a parameter nothing sets.
+func stdlibRequestParamPatterns() []ParamPattern {
+	return []ParamPattern{
+		{
+			CallRegex:     "^FormValue$",
+			ParamIn:       "form",
+			ParamArgIndex: 0,
+			// On *http.Request, not the router: scoping lets it survive
+			// SecondaryView (issue #211).
+			RecvType: "net/http.*Request",
+		},
+		{
+			// r.Header.Get("X-Foo") — scope to the http.Header
+			// receiver so package-level funcs that happen to be named
+			// Get (e.g. http.Get(url), client.Get(url)) are not
+			// mistaken for header reads. See body_source/sync.
+			CallRegex:     "^Get$",
+			ParamIn:       "header",
+			ParamArgIndex: 0,
+			RecvType:      "net/http.Header",
+			// ...but only the REQUEST's headers: the same type carries the
+			// response's, and `w.Header().Get(k)` reads what the server sends.
+			// It is also the header map of every outbound exchange, so a
+			// read must trace to the request: `resp.Header.Get(k)` on an
+			// http.Client response is not a parameter (issue #569).
+			ExcludeRecvOriginRegex: responseOriginRegex,
+			RequireRequestOrigin:   true,
+		},
+		{
+			// r.Header.Values("X-Foo") — the repeatable twin of Get, and
+			// the same header either way: what differs is that the client
+			// may send it more than once (issue #365).
+			CallRegex:              "^Values$",
+			ParamIn:                "header",
+			ParamArgIndex:          0,
+			Multi:                  true,
+			RecvType:               "net/http.Header",
+			ExcludeRecvOriginRegex: responseOriginRegex,
+			RequireRequestOrigin:   true,
+		},
+		{
+			// r.URL.Query().Get("q") — query parameter. Query()
+			// returns net/url.Values, whose Get reads a query key —
+			// of the REQUEST only when the Values came from it: any
+			// URL a handler parses has a Query() too (issue #552).
+			CallRegex:            "^Get$",
+			ParamIn:              "query",
+			ParamArgIndex:        0,
+			RecvType:             "net/url.Values",
+			RequireRequestOrigin: true,
+		},
+		{
+			CallRegex:     "^Cookie$",
+			ParamIn:       "cookie",
+			ParamArgIndex: 0,
+			// On *http.Request, not the router: scoping lets it survive
+			// SecondaryView (issue #211).
+			RecvType: "net/http.*Request",
+		},
 	}
 }
 

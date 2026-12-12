@@ -1,6 +1,6 @@
 # Contributing to APISpec
 
-**APISpec** analyzes your Go code and automatically generates OpenAPI 3.1 specifications (YAML or JSON). It detects routes for popular frameworks (Gin, Echo, Chi, Fiber, Gorilla Mux, `net/http`), follows call graphs to final handlers, and infers request/response types from real code.
+**APISpec** analyzes your Go code and automatically generates OpenAPI 3.1 specifications (YAML or JSON). It detects routes for popular frameworks (Gin, Echo, Chi, Fiber, Gorilla Mux, httprouter, `net/http`), follows call graphs to final handlers, and infers request/response types from real code.
 
 Thank you for your interest in contributing to APISpec! Your contributions, feedback, and help are greatly appreciated.
 
