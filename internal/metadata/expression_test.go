@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"testing"
@@ -242,4 +243,74 @@ func TestExprToString(t *testing.T) {
 	// Test with nil
 	result = ExprToString(nil)
 	assert.Equal(t, "", result)
+}
+
+// TestHandleBinaryExpr_RecordsResultType pins issue #661: a binary
+// expression's CallArgument carries the result type go/types computed for it,
+// so a body written as `"bad path "+p` is a string the same way `"nope"` is.
+// The source is type-checked for real so each case asserts what go/types
+// records, not what a rule would infer: a constant sum converted by its use
+// takes the converted type, one that stays constant stays untyped, and a
+// comparison or arithmetic is its own type, never its operands'.
+func TestHandleBinaryExpr_RecordsResultType(t *testing.T) {
+	const src = `package p
+
+func sink(s string) {}
+func any1(v any)    {}
+
+const joined = "a" + "b"
+
+func f(p string, n int) {
+	sink("bad path " + p)
+	sink("a: " + (p + "b"))
+	sink("x" + "y")
+	any1(p == "/x")
+	any1(n * 2)
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{},
+		Defs:  map[*ast.Ident]types.Object{},
+		Uses:  map[*ast.Ident]types.Object{},
+	}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	meta := &Metadata{StringPool: NewStringPool()}
+
+	got := map[string]string{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if e, ok := n.(*ast.BinaryExpr); ok {
+			arg := ExprToCallArgument(e, info, "p", fset, meta)
+			assert.Equal(t, KindBinary, arg.GetKind())
+			assert.Equal(t, e.Op.String(), arg.GetValue(), "the operator stays the node's value")
+			got[types.ExprString(e)] = arg.GetType()
+		}
+		return true
+	})
+
+	assert.Equal(t, map[string]string{
+		`"a" + "b"`:         "untyped string", // a constant declaration keeps it untyped
+		`"bad path " + p`:   "string",
+		`"a: " + (p + "b")`: "string",
+		`p + "b"`:           "string",
+		`"x" + "y"`:         "string", // converted by the string parameter it is passed to
+		`p == "/x"`:         "bool",
+		`n * 2`:             "int",
+	}, got)
+}
+
+// TestHandleBinaryExpr_NoInfoNoType guards the nil-info path: without type
+// information there is no fact to record, and the node is otherwise intact.
+func TestHandleBinaryExpr_NoInfoNoType(t *testing.T) {
+	e := &ast.BinaryExpr{X: &ast.Ident{Name: "a"}, Op: token.ADD, Y: &ast.Ident{Name: "b"}}
+	arg := handleBinaryExpr(e, nil, "p", token.NewFileSet(), &Metadata{StringPool: NewStringPool()})
+	assert.Equal(t, KindBinary, arg.GetKind())
+	assert.Equal(t, "+", arg.GetValue())
+	assert.Empty(t, arg.GetType())
 }

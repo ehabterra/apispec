@@ -4211,6 +4211,13 @@ func joinPaths(a, b string) string {
 func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, typeNode TrackerNodeInterface) (string, []string) {
 	var bodyType string
 	var oneOfTypes []string
+	// A parenthesised value is the value: `("bad path "+r.URL.Path)` carries
+	// no type or rendering of its own, so every step below would see an empty
+	// argument and document the status with no content (issue #661). Only the
+	// argument's own parentheses go; a conversion keeps its shape.
+	for arg.GetKind() == metadata.KindParen && arg.X != nil {
+		arg = arg.X
+	}
 	if arg.GetKind() == metadata.KindTypeConversion && arg.Fun != nil {
 		bodyType = r.contextProvider.GetArgumentInfo(arg.Fun)
 	} else {
@@ -4219,8 +4226,7 @@ func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, 
 
 	// Check if this is a literal value - if so, determine appropriate type
 	if arg.GetKind() == metadata.KindLiteral {
-		// For literal values, determine the appropriate type based on the value
-		bodyType = determineLiteralType(bodyType)
+		bodyType = literalArgType(arg)
 	} else {
 		// For ident arguments referring to a `const` declaration, the
 		// context-provider rendering above returns the constant's
@@ -4240,6 +4246,15 @@ func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, 
 		// over the stringified call, which would otherwise produce
 		// an unresolvable name like "error.Error" or "pkg.Helper".
 		resolvedConcrete := false
+		if arg.GetKind() == metadata.KindBinary {
+			// A binary expression's result type is recorded the same way
+			// (metadata.handleBinaryExpr, issue #661): `"bad path "+r.URL.Path`
+			// is a string, `a == b` a bool. Its rendering is source text, which
+			// names no type at all.
+			if t := arg.GetType(); t != "" {
+				bodyType = t
+			}
+		}
 		if arg.GetKind() == metadata.KindCall {
 			if t := arg.GetType(); t != "" {
 				bodyType = t
@@ -4287,6 +4302,31 @@ func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, 
 	// (pkg.Envelope[pkg.Product]); fold them into the internal form so they
 	// key to the same clean component as a written Envelope[Product].
 	return normalizeGenericInstanceName(bodyType), oneOfTypes
+}
+
+// literalArgType is the Go type of a literal response body, read from its
+// source token. The token has to be read before any rendering: rendering strips
+// a string's quotes, after which `"123"` is indistinguishable from `123` and a
+// JSON string would be documented as an integer. A rune literal is an int32,
+// which JSON writes as a number. A numeric token is classified by Go's own
+// literal syntax (base 0): `0x10`, `0o17`, `0b1` and `1_000` are integers,
+// where decimal-only parsing would call the first a string and the last a
+// float.
+func literalArgType(arg *metadata.CallArgument) string {
+	raw := arg.GetValue()
+	switch {
+	case strings.HasPrefix(raw, "\""), strings.HasPrefix(raw, "`"):
+		return "string"
+	case strings.HasPrefix(raw, "'"):
+		return "int32"
+	}
+	if _, err := strconv.ParseInt(raw, 0, 64); err == nil {
+		return "int"
+	}
+	if _, err := strconv.ParseUint(raw, 0, 64); err == nil {
+		return "uint"
+	}
+	return determineLiteralType(raw)
 }
 
 // determineLiteralType determines the appropriate Go type for a literal value

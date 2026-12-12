@@ -152,13 +152,13 @@ string_pool:
   - "0"
   - binary
   - '>'
+  - bool
   - multipackage/utils/helper.go:10:20
   - "150"
   - <
   - '&&'
   - ValidateAge
   - multipackage/utils/helper.go:9:22
-  - bool
   - multipackage/utils/helper.go:9:27
   - multipackage/utils/helper.go:9:1
   - func(int) bool
@@ -2720,7 +2720,7 @@ packages:
                   generic_type_name: -1
             end_line: 7
           ValidateAge:
-            name: 157
+            name: 158
             pkg: 134
             signature:
               kind: 2
@@ -2732,11 +2732,11 @@ packages:
                 value: -1
                 args:
                   - kind: 7
-                    name: 159
+                    name: 153
                     value: -1
                     raw: -1
                     pkg: -1
-                    type: 159
+                    type: 153
                     position: 160
                     resolved_type: -1
                     generic_type_name: -1
@@ -2753,14 +2753,14 @@ packages:
                   raw: -1
                   pkg: -1
                   type: 55
-                  position: 158
+                  position: 159
                   resolved_type: -1
                   generic_type_name: -1
               raw: -1
               pkg: -1
               type: -1
               position: -1
-              resolved_type: 159
+              resolved_type: 153
               generic_type_name: -1
             signature_str: 162
             position: 161
@@ -2769,7 +2769,7 @@ packages:
             return_vars:
               - kind: 151
                 name: -1
-                value: 156
+                value: 157
                 x:
                   kind: 151
                   name: -1
@@ -2796,14 +2796,14 @@ packages:
                     generic_type_name: -1
                   raw: -1
                   pkg: -1
-                  type: -1
+                  type: 153
                   position: 149
                   resolved_type: -1
                   generic_type_name: -1
                 fun:
                   kind: 151
                   name: -1
-                  value: 155
+                  value: 156
                   x:
                     kind: 7
                     name: 75
@@ -2811,13 +2811,13 @@ packages:
                     raw: -1
                     pkg: 134
                     type: 55
-                    position: 153
+                    position: 154
                     resolved_type: -1
                     generic_type_name: -1
                   fun:
                     kind: 4
                     name: -1
-                    value: 154
+                    value: 155
                     raw: -1
                     pkg: -1
                     type: -1
@@ -2826,20 +2826,20 @@ packages:
                     generic_type_name: -1
                   raw: -1
                   pkg: -1
-                  type: -1
-                  position: 153
+                  type: 153
+                  position: 154
                   resolved_type: -1
                   generic_type_name: -1
                 raw: -1
                 pkg: -1
-                type: -1
+                type: 153
                 position: 149
                 resolved_type: -1
                 generic_type_name: -1
             returns:
               - - kind: 151
                   name: -1
-                  value: 156
+                  value: 157
                   x:
                     kind: 151
                     name: -1
@@ -2866,14 +2866,14 @@ packages:
                       generic_type_name: -1
                     raw: -1
                     pkg: -1
-                    type: -1
+                    type: 153
                     position: 149
                     resolved_type: -1
                     generic_type_name: -1
                   fun:
                     kind: 151
                     name: -1
-                    value: 155
+                    value: 156
                     x:
                       kind: 7
                       name: 75
@@ -2881,13 +2881,13 @@ packages:
                       raw: -1
                       pkg: 134
                       type: 55
-                      position: 153
+                      position: 154
                       resolved_type: -1
                       generic_type_name: -1
                     fun:
                       kind: 4
                       name: -1
-                      value: 154
+                      value: 155
                       raw: -1
                       pkg: -1
                       type: -1
@@ -2896,13 +2896,13 @@ packages:
                       generic_type_name: -1
                     raw: -1
                     pkg: -1
-                    type: -1
-                    position: 153
+                    type: 153
+                    position: 154
                     resolved_type: -1
                     generic_type_name: -1
                   raw: -1
                   pkg: -1
-                  type: -1
+                  type: 153
                   position: 149
                   resolved_type: -1
                   generic_type_name: -1

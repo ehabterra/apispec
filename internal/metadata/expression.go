@@ -320,6 +320,17 @@ func handleBinaryExpr(e *ast.BinaryExpr, info *types.Info, pkgName string, fset 
 	arg.Fun = y
 	arg.SetValue(op)
 	arg.SetPosition(meta.positionString(e.Pos(), fset))
+
+	// The result's type is a go/types fact like a call's return type, and body
+	// derivation needs it the same way: `"bad path "+r.URL.Path` is a string,
+	// `a == b` a bool, `n*2` an int (issue #661). A constant operand converted
+	// by its use carries the converted type; one left untyped renders as
+	// "untyped string" etc., which the spec layer already defaults.
+	if info != nil {
+		if rt := info.TypeOf(e); rt != nil {
+			arg.SetType(typeStringOf(meta, rt))
+		}
+	}
 	return arg
 }
 

@@ -64,13 +64,26 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 		}
 	}
 
+	// The message built with `+` is a string, so the status it rides on carries
+	// text/plain string (issue #661) — not the request, and not nothing.
+	wantTextBody := func(path string, op *spec.Operation, status string) {
+		t.Helper()
+		resp, ok := op.Responses[status]
+		if !ok {
+			t.Errorf("%s lost its %s; have %v", path, status, sortedStatusKeys(op))
+			return
+		}
+		mt, ok := resp.Content["text/plain; charset=utf-8"]
+		if !ok || mt.Schema == nil || mt.Schema.Type != "string" || len(resp.Content) != 1 {
+			t.Errorf("%s %s content = %v, want only text/plain string", path, status, resp.Content)
+		}
+	}
+
 	// The issue's shape, a method: 400 survives, the request does not appear,
 	// and the pass-through responder beside it keeps the caller's type.
 	normalized := opAt("/normalized")
 	noRequestBody("/normalized", normalized)
-	if _, ok := normalized.Responses["400"]; !ok {
-		t.Errorf("/normalized lost its 400; have %v", sortedStatusKeys(normalized))
-	}
+	wantTextBody("/normalized", normalized, "400")
 	if ref := schemaRefAt(normalized, "200"); !strings.HasSuffix(ref, "_Item") {
 		t.Errorf("/normalized 200 = %q, want the Item the caller hands send(w, v)", ref)
 	}
@@ -78,9 +91,7 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 	// The function-shaped helper: no receiver, the selector written inline.
 	rejected := opAt("/rejected")
 	noRequestBody("/rejected", rejected)
-	if _, ok := rejected.Responses["400"]; !ok {
-		t.Errorf("/rejected lost its 400; have %v", sortedStatusKeys(rejected))
-	}
+	wantTextBody("/rejected", rejected, "400")
 
 	// Value-preserving forwarding still maps: `out := v; Encode(&out)` is the
 	// caller's Widget, and a status parameter forwarded unchanged is still the
@@ -147,9 +158,7 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 	// derivation.
 	denied := opAt("/denied")
 	noRequestBody("/denied", denied)
-	if _, ok := denied.Responses["403"]; !ok {
-		t.Errorf("/denied lost the 403 deny(w, r, code) forwards; have %v", sortedStatusKeys(denied))
-	}
+	wantTextBody("/denied", denied, "403")
 	if ref := schemaRefAt(denied, "200"); !strings.HasSuffix(ref, "_Item") {
 		t.Errorf("/denied 200 = %q, want the Item the caller hands send(w, v)", ref)
 	}
