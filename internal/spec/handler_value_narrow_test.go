@@ -216,6 +216,37 @@ func TestComposeAlternativeResponseMembers(t *testing.T) {
 	if got := composeAlternativeResponse(jsonA, &ResponseInfo{StatusCode: 200, ContentType: "application/json", BodyType: "A", Schema: ref("A")}); len(got.Schema.AnyOf) != 0 || len(got.OneOfTypes) != 0 {
 		t.Errorf("equal bodies must not compose, got %+v", got)
 	}
+	// A bare scalar is a resolved body: its media type stays beside the
+	// other's. The generic object fallback still adds nothing.
+	jsonText := &ResponseInfo{StatusCode: 202, ContentType: "application/json", BodyType: "string", Schema: &Schema{Type: "string"}}
+	xmlText := &ResponseInfo{StatusCode: 202, ContentType: "application/xml", BodyType: "string", Schema: &Schema{Type: "string"}}
+	if got := composeAlternativeResponse(jsonText, xmlText); got.Schema.Type != "string" || got.Alternates["application/xml"] == nil {
+		t.Errorf("scalar: want JSON and XML strings, got %+v", got)
+	}
+	fallback := &ResponseInfo{StatusCode: 202, ContentType: "application/xml", BodyType: "interface{}", Schema: &Schema{Type: "object"}}
+	if got := composeAlternativeResponse(jsonText, fallback); got.Schema.Type != "string" || len(got.Alternates) != 0 {
+		t.Errorf("fallback: the object fallback must add nothing to a scalar, got %+v", got)
+	}
+}
+
+func TestAlternativeBodyResolved(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		r    *ResponseInfo
+		want bool
+	}{
+		{"nil", nil, false},
+		{"no schema", &ResponseInfo{}, false},
+		{"object fallback", &ResponseInfo{Schema: &Schema{Type: "object"}}, false},
+		{"string", &ResponseInfo{Schema: &Schema{Type: "string"}}, true},
+		{"binary", &ResponseInfo{Schema: &Schema{Type: "string", Format: "binary"}}, true},
+		{"integer", &ResponseInfo{Schema: &Schema{Type: "integer"}}, true},
+		{"ref", &ResponseInfo{Schema: &Schema{Ref: "#/components/schemas/A"}}, true},
+	} {
+		if got := alternativeBodyResolved(tc.r); got != tc.want {
+			t.Errorf("%s: alternativeBodyResolved = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 // Headers merge apart from the body: an equal body must not drop the other

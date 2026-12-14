@@ -435,16 +435,7 @@ func (e *Extractor) handlerAlternatives(routeNode TrackerNodeInterface, candidat
 		if !narrowableHandlerValue(arg.Meta, keys, arg, pkg, name) {
 			break
 		}
-		// Value-preserving only: a function that overwrites the parameter
-		// before registering it (`h = other{}`) serves what it wrote, which
-		// its own assignments settle — not what its caller passed.
-		value, edge := arg, routeNode.GetEdge()
-		if resolved, at := resolveValueThroughParams(arg, routeNode); resolved != nil && resolved != arg {
-			value = resolved
-			if at != nil && at.GetEdge() != nil {
-				edge = at.GetEdge()
-			}
-		}
+		value, edge := e.handlerValueThroughParams(arg, routeNode)
 		selected = handlerValueMethodKeys(arg.Meta, e.contextProvider, handlerMethods, edge, value)
 		break
 	}
@@ -480,6 +471,36 @@ func (e *Extractor) handlerAlternatives(routeNode TrackerNodeInterface, candidat
 		groups[i] = append(slices.Clone(shared), o...)
 	}
 	return groups
+}
+
+// handlerValueThroughParams follows a handler value up the parameters it was
+// bound through, as resolveValueThroughParams does, and returns it with the
+// call it is read at.
+//
+// Value-preserving only: a function that overwrites the parameter before
+// registering it (`h = other{}`) serves what it wrote, which its own
+// assignments settle — not what its caller passed. Nor does a function that
+// hands out the parameter's address (`replace(&h)`), registering it or
+// forwarding it: a write through the pointer is no assignment, so
+// overwritesParam cannot see it, and the caller's argument is then one value
+// the parameter may hold rather than the one it holds (addressedLocal). The
+// walk stops below it and the parameter keeps its fan-out.
+func (e *Extractor) handlerValueThroughParams(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, *metadata.CallGraphEdge) {
+	value, at := arg, node
+	for i := 0; i < paramHopLimit && value.GetKind() == metadata.KindIdent; i++ {
+		if addressedLocal(e.contextProvider, at.GetEdge(), value.GetName()) {
+			break
+		}
+		next, nextNode := paramViaParent(value, at, true)
+		if next == nil || nextNode == nil {
+			break
+		}
+		value, at = next, nextNode
+	}
+	if edge := at.GetEdge(); edge != nil {
+		return value, edge
+	}
+	return value, node.GetEdge()
 }
 
 // alternativeOf returns the handler method whose body a candidate was reached
@@ -536,7 +557,7 @@ func composeAlternativeResponses(acc, next map[string]*ResponseInfo) map[string]
 // two handlers answering anyOf[A,B] and anyOf[A,C] carry A, B and C, and an
 // XML body of one sits beside the JSON of the other rather than under it. A
 // side whose body is unresolved adds nothing to a resolved one, as in pairing
-// (preferResponseInfo).
+// (preferResponseInfo); a bare scalar is resolved (alternativeBodyResolved).
 //
 // Headers merge apart from the body: whichever handler serves sets its own,
 // so every header either sets is documented, and an example survives only
@@ -549,10 +570,15 @@ func composeAlternativeResponse(cur, next *ResponseInfo) *ResponseInfo {
 		return cur
 	}
 	var merged ResponseInfo
-	if responseIsConcrete(cur) && responseIsConcrete(next) {
+	switch curResolved, nextResolved := alternativeBodyResolved(cur), alternativeBodyResolved(next); {
+	case curResolved && nextResolved:
 		merged = *cur
 		mergeRepresentations(&merged, cur, next)
-	} else {
+	case curResolved:
+		merged = *cur
+	case nextResolved:
+		merged = *next
+	default:
 		merged = *preferResponseInfo(cur, next)
 	}
 	merged.Headers = nil
@@ -563,6 +589,27 @@ func composeAlternativeResponse(cur, next *ResponseInfo) *ResponseInfo {
 	}
 	merged.EntrySites = appendUniqueSites(appendUniqueSites(nil, cur.EntrySites), next.EntrySites)
 	return &merged
+}
+
+// alternativeBodyResolved reports whether a side's body names what it sends:
+// responseIsConcrete's resolved shapes, or a bare scalar (`type: string`, as a
+// text or opaque body or an encoded string documents). Only the generic
+// `object` fallback, or a schema-less side, is unresolved. responseIsConcrete
+// stays as it is — pairing within one handler leans on it — but between two
+// handlers a scalar is as much an answer as a named type: dropping it drops
+// that handler's media type.
+func alternativeBodyResolved(r *ResponseInfo) bool {
+	if responseIsConcrete(r) {
+		return true
+	}
+	if r == nil || r.Schema == nil {
+		return false
+	}
+	switch r.Schema.Type {
+	case "string", "integer", "number", "boolean":
+		return true
+	}
+	return false
 }
 
 // mergeRepresentations adds next's bodies, per media type, to merged — a copy

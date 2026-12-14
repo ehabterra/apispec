@@ -130,6 +130,26 @@ func (xmlDoc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = xml.NewEncoder(w).Encode(XMLDoc{ID: "1"})
 }
 
+// jsonText and xmlText answer 202 with a bare string, one as JSON and one as
+// XML: alternatives of the two keep both media types, scalar bodies being as
+// resolved as named ones.
+type jsonText struct{}
+
+// ServeHTTP answers a JSON string.
+func (jsonText) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode("accepted")
+}
+
+type xmlText struct{}
+
+// ServeHTTP answers an XML string.
+func (xmlText) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/xml")
+	w.WriteHeader(http.StatusAccepted)
+	_ = xml.NewEncoder(w).Encode("accepted")
+}
+
 // replaceHandler writes through the pointer it is handed: no assignment to the
 // caller's local records it.
 func replaceHandler(h *http.Handler) {
@@ -141,6 +161,20 @@ func replaceHandler(h *http.Handler) {
 func registerOverwrite(mux *http.ServeMux, pattern string, h http.Handler) {
 	h = other{}
 	mux.Handle(pattern, h)
+}
+
+// registerReplaced hands out its parameter's address before registering it:
+// what the caller passed is not what it registers.
+func registerReplaced(mux *http.ServeMux, pattern string, h http.Handler) {
+	replaceHandler(&h)
+	mux.Handle(pattern, h)
+}
+
+// registerVia does the same one function above the registration, then
+// forwards the parameter.
+func registerVia(mux *http.ServeMux, pattern string, h http.Handler) {
+	replaceHandler(&h)
+	registerIface(mux, pattern, h)
 }
 
 type server struct {
@@ -229,6 +263,11 @@ func main() {
 	mux.Handle("GET /mifaceptr", pointed)
 
 	registerOverwrite(mux, "GET /mifacewrite", health{})
+
+	// The helper hands out its parameter's address, directly or above a
+	// forwarding call: the caller's health is not pinned.
+	registerReplaced(mux, "GET /mifaceparamaddr", health{})
+	registerVia(mux, "GET /mifaceviaaddr", health{})
 
 	_ = http.ListenAndServe(":8080", mux)
 }

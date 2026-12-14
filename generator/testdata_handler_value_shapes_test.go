@@ -182,6 +182,10 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 		// The helper overwrites its parameter before registering it: other
 		// serves, not the health its caller passed.
 		{"/mifacewrite", []string{alt200}, []string{out200, shapesPong, both200, extra200, xml200}},
+		// A helper that hands out its parameter's address, registering it or
+		// forwarding it: the caller's binding no longer says what it holds.
+		{"/mifaceparamaddr", []string{out200, alt200}, nil},
+		{"/mifaceviaaddr", []string{out200, alt200}, nil},
 	} {
 		op := opFor(out.Paths[tc.path], "GET")
 		if op == nil {
@@ -230,6 +234,19 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 		}
 		if _, ok := resp.Headers["X-Extra"]; !ok {
 			t.Errorf("GET /miface2: 200 must document extra's X-Extra, got %v", keysOf(resp.Headers))
+		}
+	}
+	// jsonText and xmlText both answer 202 with a bare string: each media
+	// type stays, a scalar body being as resolved as a named one.
+	if op := opFor(out.Paths["/miface2"], "GET"); op != nil {
+		resp, ok := op.Responses["202"]
+		if !ok {
+			t.Errorf("GET /miface2: 202 missing; have %v", keysOf(op.Responses))
+		}
+		for _, ct := range []string{"application/json", "application/xml"} {
+			if media, ok := resp.Content[ct]; !ok || media.Schema == nil || media.Schema.Type != "string" {
+				t.Errorf("GET /miface2: 202 must document a string under %s, got %v", ct, resp.Content)
+			}
 		}
 	}
 	// health sets no header: a narrowed route documents none of the others'.
