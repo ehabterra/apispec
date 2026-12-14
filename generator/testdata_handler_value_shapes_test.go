@@ -249,6 +249,24 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 			}
 		}
 	}
+	// jsonLabels answers 203 with a map[string]string and jsonNote with a
+	// string, both as JSON: the typed map is a resolved body, so both stay.
+	if op := opFor(out.Paths["/miface2"], "GET"); op != nil {
+		var hasMap, hasString bool
+		if resp, ok := op.Responses["203"]; ok {
+			if media, ok := resp.Content["application/json"]; ok && media.Schema != nil {
+				for _, m := range append([]*intspec.Schema{media.Schema}, media.Schema.AnyOf...) {
+					hasMap = hasMap || (m.Type == "object" && m.AdditionalProperties != nil && m.AdditionalProperties.Type == "string")
+					hasString = hasString || m.Type == "string"
+				}
+			}
+			if !hasMap || !hasString {
+				t.Errorf("GET /miface2: 203 must document both the string-valued map and the string, got %v", resp.Content)
+			}
+		} else {
+			t.Errorf("GET /miface2: 203 missing; have %v", keysOf(op.Responses))
+		}
+	}
 	// health sets no header: a narrowed route documents none of the others'.
 	if op := opFor(out.Paths["/miface"], "GET"); op != nil {
 		if h := op.Responses["200"].Headers; len(h) > 0 {

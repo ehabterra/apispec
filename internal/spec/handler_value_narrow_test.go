@@ -227,6 +227,20 @@ func TestComposeAlternativeResponseMembers(t *testing.T) {
 	if got := composeAlternativeResponse(jsonText, fallback); got.Schema.Type != "string" || len(got.Alternates) != 0 {
 		t.Errorf("fallback: the object fallback must add nothing to a scalar, got %+v", got)
 	}
+	// A typed map beside a scalar under one media type: both stay, in either
+	// order.
+	jsonMap := &ResponseInfo{StatusCode: 202, ContentType: "application/json", BodyType: "map[string]string", Schema: &Schema{Type: "object", AdditionalProperties: &Schema{Type: "string"}}}
+	for _, pair := range [][2]*ResponseInfo{{jsonText, jsonMap}, {jsonMap, jsonText}} {
+		got := composeAlternativeResponse(pair[0], pair[1])
+		var hasMap, hasString bool
+		for _, m := range append([]*Schema{got.Schema}, got.Schema.AnyOf...) {
+			hasMap = hasMap || (m.Type == "object" && m.AdditionalProperties != nil)
+			hasString = hasString || m.Type == "string"
+		}
+		if !hasMap || !hasString {
+			t.Errorf("map: want the map and the string composed, got %+v", got.Schema)
+		}
+	}
 }
 
 func TestAlternativeBodyResolved(t *testing.T) {
@@ -242,6 +256,9 @@ func TestAlternativeBodyResolved(t *testing.T) {
 		{"binary", &ResponseInfo{Schema: &Schema{Type: "string", Format: "binary"}}, true},
 		{"integer", &ResponseInfo{Schema: &Schema{Type: "integer"}}, true},
 		{"ref", &ResponseInfo{Schema: &Schema{Ref: "#/components/schemas/A"}}, true},
+		{"typed map", &ResponseInfo{Schema: &Schema{Type: "object", AdditionalProperties: &Schema{Type: "string"}}}, true},
+		{"any map", &ResponseInfo{Schema: &Schema{Type: "object", AdditionalProperties: &Schema{}}}, true},
+		{"empty schema", &ResponseInfo{Schema: &Schema{}}, false},
 	} {
 		if got := alternativeBodyResolved(tc.r); got != tc.want {
 			t.Errorf("%s: alternativeBodyResolved = %v, want %v", tc.name, got, tc.want)

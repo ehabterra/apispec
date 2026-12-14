@@ -557,7 +557,8 @@ func composeAlternativeResponses(acc, next map[string]*ResponseInfo) map[string]
 // two handlers answering anyOf[A,B] and anyOf[A,C] carry A, B and C, and an
 // XML body of one sits beside the JSON of the other rather than under it. A
 // side whose body is unresolved adds nothing to a resolved one, as in pairing
-// (preferResponseInfo); a bare scalar is resolved (alternativeBodyResolved).
+// (preferResponseInfo); a bare scalar or a typed map is resolved
+// (alternativeBodyResolved).
 //
 // Headers merge apart from the body: whichever handler serves sets its own,
 // so every header either sets is documented, and an example survives only
@@ -592,24 +593,14 @@ func composeAlternativeResponse(cur, next *ResponseInfo) *ResponseInfo {
 }
 
 // alternativeBodyResolved reports whether a side's body names what it sends:
-// responseIsConcrete's resolved shapes, or a bare scalar (`type: string`, as a
-// text or opaque body or an encoded string documents). Only the generic
-// `object` fallback, or a schema-less side, is unresolved. responseIsConcrete
-// stays as it is — pairing within one handler leans on it — but between two
-// handlers a scalar is as much an answer as a named type: dropping it drops
-// that handler's media type.
+// anything but the generic `object` fallback (isGenericObjectResponse) or a
+// schema-less side — so a bare scalar (`type: string`, as a text or opaque body
+// or an encoded string documents) and a typed map (`additionalProperties`)
+// count beside a named type. responseIsConcrete stays as it is — pairing
+// within one handler leans on it — but between two handlers either is as much
+// an answer as a named type: dropping it drops that handler's body.
 func alternativeBodyResolved(r *ResponseInfo) bool {
-	if responseIsConcrete(r) {
-		return true
-	}
-	if r == nil || r.Schema == nil {
-		return false
-	}
-	switch r.Schema.Type {
-	case "string", "integer", "number", "boolean":
-		return true
-	}
-	return false
+	return r != nil && r.Schema != nil && !isGenericObjectResponse(r)
 }
 
 // mergeRepresentations adds next's bodies, per media type, to merged — a copy

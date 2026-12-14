@@ -150,6 +150,31 @@ func (xmlText) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = xml.NewEncoder(w).Encode("accepted")
 }
 
+// jsonLabels and jsonNote answer 203, one with a map of string labels and one
+// with a bare string: alternatives of the two keep both bodies, a typed map
+// being as resolved as a scalar.
+type jsonLabels struct{}
+
+// ServeHTTP answers a JSON map of labels.
+func (jsonLabels) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNonAuthoritativeInfo)
+	_ = json.NewEncoder(w).Encode(labelsOf(r))
+}
+
+// labelsOf builds the labels jsonLabels answers: a map no literal at the
+// encode site describes.
+func labelsOf(r *http.Request) map[string]string {
+	return map[string]string{"path": r.URL.Path}
+}
+
+type jsonNote struct{}
+
+// ServeHTTP answers a JSON string.
+func (jsonNote) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNonAuthoritativeInfo)
+	_ = json.NewEncoder(w).Encode("note")
+}
+
 // replaceHandler writes through the pointer it is handed: no assignment to the
 // caller's local records it.
 func replaceHandler(h *http.Handler) {
