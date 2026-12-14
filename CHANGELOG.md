@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.14] - 2026-12-14
+
+Responses now carry their headers, and more registration styles become
+routes. A header a handler sets (`Location`, `X-Total-Count`, `Retry-After`,
+`WWW-Authenticate`) is documented on the response it precedes. httprouter is a supported framework;
+gin `Handle`/`Any`, echo `Add`/`Any`/`Match`, gin `Match` and fiber `Add`/`All`
+registrations are documented; handler values passed as struct literals are
+followed into `ServeHTTP`; and Go `Deprecated:` doc comments mark operations,
+schemas and fields `deprecated: true`.
+
 ### Added
 
 - **Response headers are documented.** A header the handler sets —
@@ -35,6 +45,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the type's component schema, or the field's property deprecated; swaggo's
   `@Deprecated` marks the operation. The match is exact, so the word in prose
   marks nothing, and it holds under `excludeTypeComments` (#358).
+- **Verb-argument registrations.** gin `Handle(method, path, h)` and
+  `Any(path, h)`, echo `Add`/`Any` and fiber `Add`/`All` registered nothing.
+  They are now routes; `Any`/`All` take the default verb, so a handler that
+  dispatches on `r.Method` still splits per verb, and a verb OpenAPI cannot
+  hold (e.g. `PROPFIND`) is left out instead of becoming POST (#766).
+- **echo and gin `Match`.** `e.Match([]string{"GET", "POST"}, path, h)` is
+  documented as one operation per listed verb. A list held in a local
+  variable resolves; one that cannot be read (a package var, a reassigned
+  slice, a call result) is left undocumented rather than guessed (#772).
+
+### Fixed
+
+- **Handler values are followed into `ServeHTTP`.** A handler passed as a
+  composite literal (`mux.Handle("/x", health{})`, `&health{}`,
+  `pkg.Handler{}`) or as a value variable documented the route with no
+  parameters, bodies or responses. Its `ServeHTTP` is now traced, honouring
+  Go method sets: a value resolves only value-receiver methods (#783).
+- **A string body built with `+`** (`http.Error(w, "bad "+r.URL.Path, 400)`)
+  documented the response with no content. It is now `text/plain` with a
+  string schema (#661).
+- **A helper that overwrites its parameter** (`v = map{"data": v}; Encode(v)`)
+  no longer documents the caller's argument type as the body (#662).
+- **`path.Join` in a registration path.** A wrapper registering
+  `path.Join("/fixed", p)` dropped the route or documented `/{path}`. The
+  join now resolves argument by argument and is cleaned the Go way; an
+  argument that cannot be resolved leaves the call undocumented (#708, #720).
 
 ## [0.5.13] - 2026-12-11
 
@@ -2000,7 +2036,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.13...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.14...HEAD
+[0.5.14]: https://github.com/ehabterra/apispec/compare/v0.5.13...v0.5.14
 [0.5.13]: https://github.com/ehabterra/apispec/compare/v0.5.12...v0.5.13
 [0.5.12]: https://github.com/ehabterra/apispec/compare/v0.5.11...v0.5.12
 [0.5.11]: https://github.com/ehabterra/apispec/compare/v0.5.10...v0.5.11
