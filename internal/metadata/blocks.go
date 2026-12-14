@@ -54,6 +54,23 @@ type blockCollector struct {
 	fset   *token.FileSet
 	blocks []Block
 	groups int
+
+	// targets holds the regions an unwinding `break` or `continue` can leave,
+	// innermost last — see Block.Leaves. A function literal starts its own
+	// stack: no branch reaches out of one.
+	targets []branchTarget
+	// label is the label written on the statement being walked, consumed by
+	// the loop, switch or select it names.
+	label string
+}
+
+// branchTarget is one statement a branch can name: a loop, or the clause of a
+// switch or select being walked. region is the 1-based index of the region the
+// branch skips the rest of.
+type branchTarget struct {
+	label  string
+	loop   bool
+	region int
 }
 
 // add records one region and returns its 1-based index, for use as a parent.
@@ -69,7 +86,54 @@ func (c *blockCollector) add(kind BlockKind, start, end token.Pos, parent, group
 		Group:      group,
 		Terminates: terminates(body),
 	})
-	return len(c.blocks)
+	idx := len(c.blocks)
+	c.blocks[idx-1].Leaves = c.leaves(body, idx)
+	return idx
+}
+
+// leaves resolves the region a `break` or `continue` ending body skips the rest
+// of, as Go resolves its target: a label names its statement, an unlabeled
+// `continue` the innermost loop, an unlabeled `break` the innermost loop,
+// switch or select — so a break in a case inside a loop ends the case, not the
+// loop. Zero for any other ending, for a target that is the region itself, and
+// for a branch with no target in this declaration (code that does not compile).
+func (c *blockCollector) leaves(body []ast.Stmt, self int) int {
+	if len(body) == 0 {
+		return 0
+	}
+	last := body[len(body)-1]
+	for {
+		labeled, ok := last.(*ast.LabeledStmt)
+		if !ok {
+			break
+		}
+		last = labeled.Stmt
+	}
+	branch, ok := last.(*ast.BranchStmt)
+	if !ok || (branch.Tok != token.BREAK && branch.Tok != token.CONTINUE) {
+		return 0
+	}
+	for i := len(c.targets) - 1; i >= 0; i-- {
+		t := c.targets[i]
+		switch {
+		case branch.Label != nil && t.label != branch.Label.Name:
+			continue
+		case branch.Label == nil && branch.Tok == token.CONTINUE && !t.loop:
+			continue
+		case branch.Tok == token.CONTINUE && !t.loop, t.region == self:
+			return 0
+		}
+		return t.region
+	}
+	return 0
+}
+
+// loopBody records a loop's body as a region a branch can leave, and walks it.
+func (c *blockCollector) loopBody(body *ast.BlockStmt, parent int, label string) {
+	c.targets = append(c.targets, branchTarget{label: label, loop: true, region: len(c.blocks) + 1})
+	idx := c.add(BlockLoop, body.Lbrace, body.Rbrace, parent, 0, body.List)
+	c.stmts(body.List, idx)
+	c.targets = c.targets[:len(c.targets)-1]
 }
 
 // terminates reports whether a statement list ends in a way that stops control
@@ -142,6 +206,8 @@ func (c *blockCollector) stmts(list []ast.Stmt, parent int) {
 // open nothing are still scanned for function literals, whose bodies are
 // regions of their own.
 func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
+	label := c.label
+	c.label = ""
 	switch s := stmt.(type) {
 	case nil:
 		return
@@ -157,16 +223,16 @@ func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
 		c.scope(s.Init, s, parent)
 		c.stmt(s.Init, parent)
 		c.exprs(parent, s.Tag)
-		c.clauses(s.Body, parent)
+		c.clauses(s.Body, parent, label)
 
 	case *ast.TypeSwitchStmt:
 		c.scope(s.Init, s, parent)
 		c.stmt(s.Init, parent)
 		c.stmt(s.Assign, parent)
-		c.clauses(s.Body, parent)
+		c.clauses(s.Body, parent, label)
 
 	case *ast.SelectStmt:
-		c.clauses(s.Body, parent)
+		c.clauses(s.Body, parent, label)
 
 	case *ast.ForStmt:
 		c.scope(s.Init, s, parent)
@@ -180,15 +246,14 @@ func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
 			post := c.add(BlockLoop, s.Post.Pos(), s.Post.End(), parent, 0, nil)
 			c.stmt(s.Post, post)
 		}
-		idx := c.add(BlockLoop, s.Body.Lbrace, s.Body.Rbrace, parent, 0, s.Body.List)
-		c.stmts(s.Body.List, idx)
+		c.loopBody(s.Body, parent, label)
 
 	case *ast.RangeStmt:
 		c.exprs(parent, s.Key, s.Value, s.X)
-		idx := c.add(BlockLoop, s.Body.Lbrace, s.Body.Rbrace, parent, 0, s.Body.List)
-		c.stmts(s.Body.List, idx)
+		c.loopBody(s.Body, parent, label)
 
 	case *ast.LabeledStmt:
+		c.label = s.Label.Name
 		c.stmt(s.Stmt, parent)
 
 	default:
@@ -233,7 +298,7 @@ func (c *blockCollector) ifChain(stmt *ast.IfStmt, parent int) {
 // one group, the `default` included: it is as exclusive with the others as any
 // case, and the reason MethodBranch drops it (no verb to name it by) does not
 // apply to a plain control-flow fact.
-func (c *blockCollector) clauses(body *ast.BlockStmt, parent int) {
+func (c *blockCollector) clauses(body *ast.BlockStmt, parent int, label string) {
 	if body == nil {
 		return
 	}
@@ -248,8 +313,7 @@ func (c *blockCollector) clauses(body *ast.BlockStmt, parent int) {
 			c.exprs(parent, cl.List...)
 			// A clause has no braces: its region runs from the colon to the end
 			// of its last statement, so the case expressions stay outside it.
-			idx := c.add(kind, cl.Colon, cl.End(), parent, group, cl.Body)
-			c.stmts(cl.Body, idx)
+			c.clause(kind, cl.Colon, cl.End(), parent, group, label, nil, cl.Body)
 		case *ast.CommClause:
 			kind := BlockCase
 			if cl.Comm == nil {
@@ -258,11 +322,20 @@ func (c *blockCollector) clauses(body *ast.BlockStmt, parent int) {
 			// Unlike a case expression, a select's communication runs only
 			// when its arm is chosen — `case v = <-ch:` writes v on that arm
 			// alone — so the region starts at the `case` keyword.
-			idx := c.add(kind, cl.Case, cl.End(), parent, group, cl.Body)
-			c.stmt(cl.Comm, idx)
-			c.stmts(cl.Body, idx)
+			c.clause(kind, cl.Case, cl.End(), parent, group, label, cl.Comm, cl.Body)
 		}
 	}
+}
+
+// clause records one arm and walks it as the region a `break` of its
+// statement leaves: the break skips the rest of the arm and lands after the
+// statement, where the other arms' exclusivity already accounts for it.
+func (c *blockCollector) clause(kind BlockKind, start, end token.Pos, parent, group int, label string, comm ast.Stmt, body []ast.Stmt) {
+	c.targets = append(c.targets, branchTarget{label: label, region: len(c.blocks) + 1})
+	idx := c.add(kind, start, end, parent, group, body)
+	c.stmt(comm, idx)
+	c.stmts(body, idx)
+	c.targets = c.targets[:len(c.targets)-1]
 }
 
 // exprs descends into expressions for function literals only.
@@ -285,8 +358,11 @@ func (c *blockCollector) funcLits(node ast.Node, parent int) {
 		if !ok || lit.Body == nil {
 			return true
 		}
+		outer := c.targets
+		c.targets = nil
 		idx := c.add(BlockFuncLit, lit.Body.Lbrace, lit.Body.Rbrace, parent, 0, lit.Body.List)
 		c.stmts(lit.Body.List, idx)
+		c.targets = outer
 		return false // this literal's interior is walked by c.stmts, not here
 	})
 }

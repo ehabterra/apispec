@@ -710,3 +710,85 @@ func other()  {}
 		})
 	}
 }
+
+// TestBranchExitsSkipLater pins how a `break` or `continue` ending an arm
+// reads to the post-render queries: it skips what is left of the loop body or
+// case it leaves, so code there neither follows the arm nor runs on every path
+// past it — while code past that region still runs, a break in a case ending
+// the switch, not the loop around it.
+func TestBranchExitsSkipLater(t *testing.T) {
+	src := `package main
+
+func h(ok, bad bool) {
+	for i := 0; i < 1; i++ {
+		if bad {
+			render()
+			continue
+		}
+		set()
+	}
+	set()
+	for ok {
+		switch {
+		case bad:
+			if ok {
+				render()
+				break
+			}
+			set()
+		}
+		set()
+	}
+	for ok {
+		render()
+		if bad {
+			continue
+		}
+		set()
+	}
+}
+
+func render() {}
+func set()    {}
+`
+	idx := blockIndexOf(t, map[string]string{"h.go": src})
+	pos := func(line, col int) codePos { return codePos{file: "h.go", line: line, col: col} }
+
+	follows := []struct {
+		name           string
+		earlier, later codePos
+		want           bool
+	}{
+		{"continue skips the rest of the loop body", pos(6, 4), pos(9, 3), false},
+		{"continue lands before code after the loop", pos(6, 4), pos(11, 2), true},
+		{"a case's break skips the rest of the case", pos(16, 5), pos(19, 4), false},
+		{"a case's break lands after the switch, inside the loop", pos(16, 5), pos(21, 3), true},
+	}
+	for _, tc := range follows {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := idx.postFollows(tc.earlier, tc.later); got != tc.want {
+				t.Errorf("postFollows(%v, %v) = %v, want %v", tc.earlier, tc.later, got, tc.want)
+			}
+		})
+	}
+
+	exits := []struct {
+		name           string
+		earlier, later codePos
+		want           []int // start lines of the exits
+	}{
+		{"a continue arm between the two skips later", pos(24, 3), pos(28, 3), []int{25}},
+		{"a break arm landing before later is not an exit", pos(13, 3), pos(21, 3), nil},
+	}
+	for _, tc := range exits {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []int
+			for _, b := range idx.exitsBetween(tc.earlier, tc.later) {
+				got = append(got, b.StartLine)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("exitsBetween(%v, %v) starts = %v, want %v", tc.earlier, tc.later, got, tc.want)
+			}
+		})
+	}
+}

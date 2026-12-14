@@ -118,9 +118,17 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// The arm that renders returns, or a return sits between.
 			"GET /after-branch-returns": {"200": nil},
 			"GET /after-branch-exit":    {"200": nil},
-			// Change-detector (issue #806): `continue` leaves the 201 arm before
-			// the header, which is not sent with it; today it is documented.
-			"GET /after-loop-continue": {"201": {"X-After"}},
+			// A `continue` or `break` leaves the arm and skips what is left of
+			// the loop body or case it ends (issue #806)...
+			"GET /after-loop-continue":    {"201": nil},
+			"GET /after-case-break":       {"202": nil},
+			"GET /after-labeled-continue": {"201": nil},
+			"GET /after-loop-sometimes":   {"201": nil},
+			// ...but not what is past it: a break ends the switch, not the
+			// loop around it, and both land before code after the loop.
+			"GET /after-switch-break":      {"202": {"X-After"}},
+			"GET /after-loop-continue-out": {"201": {"X-After"}},
+			"GET /after-loop-break-out":    {"201": {"X-After"}},
 		}},
 		{"response_headers_httprouter", spec.DefaultHttprouterConfig(), shared},
 	}

@@ -1342,8 +1342,8 @@ type Block struct {
 	Parent int `yaml:"parent,omitempty"`
 
 	// Terminates records that control cannot fall out of this region into the
-	// statement after its conditional — the region ends in a `return`, a
-	// `panic`, or a branch statement.
+	// statement after its conditional — the region ends in a `return` or a
+	// `panic`. A branch statement does not count (see Leaves).
 	//
 	// It is what makes Go's dominant idiom legible. In
 	// `if bad { …; return }` followed by the success path, the two are
@@ -1355,6 +1355,21 @@ type Block struct {
 	// False whenever the answer is not syntactically certain, so a consumer
 	// never treats sequential statements as alternatives on a guess.
 	Terminates bool `yaml:"terminates,omitempty"`
+
+	// Leaves is the 1-BASED index (as Parent) of the enclosing region whose
+	// remaining code is skipped because this one ends in a `break` or
+	// `continue`: the loop body a `continue` restarts or a loop `break` ends,
+	// or the case a switch or select `break` ends — the clause, because the
+	// statement after the switch still runs. Zero when the region ends in
+	// anything else, and when it is that region itself, which leaves nothing
+	// behind it.
+	//
+	// Kept apart from Terminates on purpose: a branch lands inside the
+	// function, so code past the target region still runs after it, and
+	// counting it as an exit would make that code an alternative of the arm.
+	// `goto` and `fallthrough` record nothing — where a goto lands is not a
+	// region, and fallthrough continues into the next clause.
+	Leaves int `yaml:"leaves,omitempty"`
 
 	// Group ties together the arms of ONE conditional — every arm of an
 	// if/else-if/else chain, or every case of one switch or select — with a

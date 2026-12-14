@@ -91,6 +91,17 @@ type declSpan struct{ start, end int }
 type indexedBlock struct {
 	metadata.Block
 	declStart, declEnd int
+	// leaves is the region Block.Leaves names: the rest of it is skipped when
+	// control leaves this one. Nil when the block names none.
+	leaves *metadata.Block
+}
+
+// skips reports whether leaving the block by its `break` or `continue` skips
+// pos: pos lies after the block, inside the region the branch leaves. Code
+// past that region still runs — a break lands after it, and a continue's
+// loop goes on to exit normally.
+func (b indexedBlock) skips(pos codePos) bool {
+	return b.leaves != nil && blockContains(*b.leaves, pos) && afterBlock(b.Block, pos)
 }
 
 // inDecl reports whether a position lies within the block's declaration. An
@@ -114,7 +125,8 @@ func (b indexedBlock) inDecl(pos codePos) bool {
 // bucket: left alone, an arm of one handler would read as a sibling arm of a
 // conditional in the next, and two bodies that can both run would be paired as
 // alternatives. (Block.Parent is left as recorded — it indexes the
-// declaration's own slice, and no query here reads it.)
+// declaration's own slice, and no query here reads it. Block.Leaves indexes it
+// too, so the region it names is resolved here, while that slice is at hand.)
 func newBlockIndex(meta *metadata.Metadata) *blockIndex {
 	idx := &blockIndex{byFile: map[string][]indexedBlock{}, decls: map[string][]declSpan{}}
 	if meta == nil {
@@ -143,7 +155,11 @@ func newBlockIndex(meta *metadata.Metadata) *blockIndex {
 				top = max(top, b.Group)
 				b.Group += base
 			}
-			bucket = append(bucket, indexedBlock{Block: b, declStart: line, declEnd: endLine})
+			entry := indexedBlock{Block: b, declStart: line, declEnd: endLine}
+			if b.Leaves > 0 && b.Leaves <= len(blocks) {
+				entry.leaves = &blocks[b.Leaves-1]
+			}
+			bucket = append(bucket, entry)
 		}
 		idx.byFile[at] = bucket
 		groupBase[at] = base + top
@@ -372,8 +388,9 @@ func (idx *blockIndex) alwaysFollows(earlier, later codePos) bool {
 //
 // later sits in no region earlier's path can skip, and earlier sits in no
 // region that ends the function (a `return` on its own arm) or the literal it
-// is written in before later is reached. Early exits between the two are
-// exitsBetween's to answer. Missing facts answer true, as dominates does.
+// is written in before later is reached, or that leaves by a `break` or
+// `continue` skipping later. Early exits between the two are exitsBetween's to
+// answer. Missing facts answer true, as dominates does.
 func (idx *blockIndex) postFollows(earlier, later codePos) bool {
 	if idx == nil || !earlier.valid() || !later.valid() || earlier.file != later.file {
 		return true
@@ -389,7 +406,7 @@ func (idx *blockIndex) postFollows(earlier, later codePos) bool {
 		switch {
 		case inLater && !inEarlier:
 			return false
-		case inEarlier && !inLater && (b.Terminates || b.Kind == metadata.BlockFuncLit):
+		case inEarlier && !inLater && (b.Terminates || b.Kind == metadata.BlockFuncLit || b.skips(later)):
 			return false
 		}
 	}
@@ -397,10 +414,11 @@ func (idx *blockIndex) postFollows(earlier, later codePos) bool {
 }
 
 // exitsBetween returns the regions written between earlier and later, in the
-// function holding both, whose control leaves that function: the early-return
-// arms a path from earlier can take without ever reaching later. A region
-// holding either position is not one — it is a branch, which alwaysFollows
-// already answers, or it ends neither path. nil on missing facts.
+// function holding both, whose control leaves that function or skips later:
+// the early-return arms a path from earlier can take without ever reaching
+// later, and the arms a `break` or `continue` takes past it. A region holding
+// either position is not one — it is a branch, which alwaysFollows already
+// answers, or it ends neither path. nil on missing facts.
 func (idx *blockIndex) exitsBetween(earlier, later codePos) []metadata.Block {
 	if idx == nil || !earlier.valid() || !later.valid() || earlier.file != later.file {
 		return nil
@@ -408,7 +426,7 @@ func (idx *blockIndex) exitsBetween(earlier, later codePos) []metadata.Block {
 	blocks := idx.byFile[later.file]
 	var exits []metadata.Block
 	for _, b := range blocks {
-		if !b.Terminates || blockContains(b.Block, earlier) || blockContains(b.Block, later) {
+		if (!b.Terminates && !b.skips(later)) || blockContains(b.Block, earlier) || blockContains(b.Block, later) {
 			continue
 		}
 		start := codePos{line: b.StartLine, col: b.StartCol}
