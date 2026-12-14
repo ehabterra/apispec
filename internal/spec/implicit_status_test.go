@@ -47,16 +47,11 @@ func TestImplicitStatusIsDeclaredWhereItApplies(t *testing.T) {
 // TestImplicitStatusSurvivesBeingSecondary keeps issue #212's rule: which
 // framework the detector happens to meet first must not change the spec. The
 // implicit status is a property of HTTP, so a chi handler still writes 200 when
-// gin is primary — but the writer TYPE regexes must not travel with it, since
-// they gate which encodes count as responses and one framework's writer types
-// would drop the other's.
+// gin is primary. (The writer types travel too, now — see TestMergeResponseContext.)
 func TestImplicitStatusSurvivesBeingSecondary(t *testing.T) {
 	secondary := SecondaryView(DefaultChiConfig())
 	if got := secondary.Framework.ResponseContext.ImplicitStatus; got != http.StatusOK {
 		t.Errorf("SecondaryView dropped the implicit status: got %d, want %d", got, http.StatusOK)
-	}
-	if regexes := secondary.Framework.ResponseContext.WriterTypeRegexes; len(regexes) != 0 {
-		t.Errorf("SecondaryView carried writer type regexes %v; they gate another framework's encodes", regexes)
 	}
 
 	// A primary without one adopts the secondary's...

@@ -338,3 +338,147 @@ func TestValidateTagsMerge(t *testing.T) {
 		t.Errorf("merged validator keys = %v, want [binding] once", got)
 	}
 }
+
+// TestMergeResponseContext covers issue #803: with gorilla/mux primary and gin
+// secondary, gin's writer type and its c.Header write must reach the merged
+// config, or a gin handler's declared media type and response headers go
+// undocumented only because mux sorted first.
+func TestMergeResponseContext(t *testing.T) {
+	ginCtx := `^\*?(github\.com/gin-gonic/gin\.)?Context$`
+	ginWriter := `^\*?(github\.com/gin-gonic/gin\.)?ResponseWriter$`
+
+	t.Run("every shipped config gates on writer types", func(t *testing.T) {
+		// The union is safe only because no shipped side has the gate off; a
+		// config that ships with none would switch the merged gate off.
+		names := make([]string, 0, len(frameworkConfigs))
+		for name := range frameworkConfigs {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			rc := frameworkConfigs[name]().Framework.ResponseContext
+			if !slices.Contains(rc.WriterTypeRegexes, `^net/http\.ResponseWriter$`) {
+				t.Errorf("%s: writer types %v lack net/http.ResponseWriter", name, rc.WriterTypeRegexes)
+			}
+		}
+		if rc := HTTPSecondaryConfig().Framework.ResponseContext; len(rc.WriterTypeRegexes) == 0 {
+			t.Errorf("HTTPSecondaryConfig has the gate off; merging it would disable every primary's gate")
+		}
+	})
+
+	t.Run("SecondaryView keeps the scoped response context only", func(t *testing.T) {
+		src := DefaultMuxConfig()
+		src.Framework.ResponseContext.ContentTypeWrites = append(src.Framework.ResponseContext.ContentTypeWrites,
+			ContentTypeWrite{CallRegex: `^SetHeader$`, NameArgIndex: 0, ValueArgIndex: 1})
+		view := SecondaryView(src).Framework.ResponseContext
+		for _, w := range view.ContentTypeWrites {
+			if w.RecvTypeRegex == "" {
+				t.Errorf("unscoped content-type write %+v travelled", w)
+			}
+		}
+		if len(view.ContentTypeWrites) != 1 {
+			t.Errorf("content-type writes = %+v, want the stdlib Header().Set alone", view.ContentTypeWrites)
+		}
+		// json.Marshal is package-scoped; buf.WriteTo(w) is not, io.Copy is.
+		if len(view.BodyTransforms) != 2 {
+			t.Errorf("body transforms = %+v, want both encoding/json ones", view.BodyTransforms)
+		}
+		if len(view.BufferSinks) != 1 || view.BufferSinks[0].PkgRegex != `^io$` {
+			t.Errorf("buffer sinks = %+v, want io.Copy alone", view.BufferSinks)
+		}
+		if !slices.Equal(view.WriterTypeRegexes, src.Framework.ResponseContext.WriterTypeRegexes) {
+			t.Errorf("writer types = %v, want the source's %v", view.WriterTypeRegexes,
+				src.Framework.ResponseContext.WriterTypeRegexes)
+		}
+		// A copy, not an alias.
+		view.WriterTypeRegexes[0] = "mutated"
+		if src.Framework.ResponseContext.WriterTypeRegexes[0] == "mutated" {
+			t.Errorf("SecondaryView aliased the source's writer types")
+		}
+	})
+
+	t.Run("mux primary, gin secondary unions both sides, primary first", func(t *testing.T) {
+		merged := MergeFrameworkConfigs(DefaultMuxConfig(), SecondaryView(DefaultGinConfig()), HTTPSecondaryConfig())
+		rc := merged.Framework.ResponseContext
+		if want := []string{`^net/http\.ResponseWriter$`, ginWriter}; !slices.Equal(rc.WriterTypeRegexes, want) {
+			t.Errorf("writer types = %v, want %v", rc.WriterTypeRegexes, want)
+		}
+		if want := writerCompatibleTypes(); !slices.Equal(rc.WriterCompatibleTypeRegexes, want) {
+			t.Errorf("compatible types = %v, want %v deduplicated", rc.WriterCompatibleTypeRegexes, want)
+		}
+		want := frameworkContentTypeWrites(ginCtx, `^Header$`)
+		if !slices.Equal(rc.ContentTypeWrites, want) {
+			t.Errorf("content-type writes = %+v, want %+v", rc.ContentTypeWrites, want)
+		}
+		if len(rc.BodyTransforms) != 2 || len(rc.BufferSinks) != 2 {
+			t.Errorf("transforms %+v / sinks %+v: the primary's own must stand, deduplicated",
+				rc.BodyTransforms, rc.BufferSinks)
+		}
+
+		// The primary's content-type pattern must now admit gin's c.Header, and
+		// there is still exactly one such pattern.
+		var ct []ResponsePattern
+		for _, p := range merged.Framework.ResponsePatterns {
+			if p.ContentTypeFromHeaderWrite {
+				ct = append(ct, p)
+			}
+		}
+		if len(ct) != 1 {
+			t.Fatalf("content-type response patterns = %d, want 1", len(ct))
+		}
+		if got, want := ct[0].CallRegex, anyCallRegex(want); got != want {
+			t.Errorf("content-type pattern CallRegex = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("gin primary gains mux's serializer-level transforms and sinks", func(t *testing.T) {
+		merged := MergeFrameworkConfigs(DefaultGinConfig(), SecondaryView(DefaultMuxConfig()))
+		rc := merged.Framework.ResponseContext
+		if want := []string{`^net/http\.ResponseWriter$`, ginWriter}; !slices.Equal(rc.WriterTypeRegexes, want) {
+			t.Errorf("writer types = %v, want %v (nothing new from mux)", rc.WriterTypeRegexes, want)
+		}
+		if want := frameworkContentTypeWrites(ginCtx, `^Header$`); !slices.Equal(rc.ContentTypeWrites, want) {
+			t.Errorf("content-type writes = %+v, want gin's own %+v", rc.ContentTypeWrites, want)
+		}
+		if len(rc.BodyTransforms) != 2 || len(rc.BufferSinks) != 1 {
+			t.Errorf("transforms %+v / sinks %+v: want mux's scoped ones", rc.BodyTransforms, rc.BufferSinks)
+		}
+		// Nothing new to match, so the pattern is the one gin derived.
+		for _, p := range merged.Framework.ResponsePatterns {
+			if p.ContentTypeFromHeaderWrite && p.CallRegex != anyCallRegex(rc.ContentTypeWrites) {
+				t.Errorf("content-type pattern CallRegex = %q, want gin's own", p.CallRegex)
+			}
+		}
+	})
+
+	t.Run("an empty writer list on either side keeps the gate off", func(t *testing.T) {
+		gateless := func() *APISpecConfig {
+			return &APISpecConfig{Framework: FrameworkConfig{ResponseContext: ResponseContextConfig{
+				ContentTypeWrites: stdlibContentTypeWrites(),
+			}}}
+		}
+		if got := MergeFrameworkConfigs(gateless(), SecondaryView(DefaultGinConfig())).
+			Framework.ResponseContext.WriterTypeRegexes; len(got) != 0 {
+			t.Errorf("a secondary switched on a gateless primary's gate: %v", got)
+		}
+		if got := MergeFrameworkConfigs(DefaultMuxConfig(), gateless()).
+			Framework.ResponseContext.WriterTypeRegexes; len(got) != 0 {
+			t.Errorf("a gateless secondary's handlers were put behind the primary's gate: %v", got)
+		}
+	})
+
+	t.Run("a hand-written content-type pattern is left as it stands", func(t *testing.T) {
+		primary := DefaultMuxConfig()
+		for i := range primary.Framework.ResponsePatterns {
+			if primary.Framework.ResponsePatterns[i].ContentTypeFromHeaderWrite {
+				primary.Framework.ResponsePatterns[i].CallRegex = `^SetContentType$`
+			}
+		}
+		merged := MergeFrameworkConfigs(primary, SecondaryView(DefaultGinConfig()))
+		for _, p := range merged.Framework.ResponsePatterns {
+			if p.ContentTypeFromHeaderWrite && p.CallRegex != `^SetContentType$` {
+				t.Errorf("hand-written CallRegex rewritten to %q", p.CallRegex)
+			}
+		}
+	})
+}
