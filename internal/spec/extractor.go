@@ -1600,7 +1600,13 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	var respCandidates []responseCandidate
 	chain := make([]string, 0, 32)
 	e.extractRouteChildren(node, routeInfo, mountTags, routes, visitedEdges, &chain, &respCandidates)
-	e.pairAndFillResponses(routeInfo, respCandidates)
+	if groups := e.handlerAlternatives(node, respCandidates); len(groups) > 1 {
+		e.pairHandlerAlternatives(routeInfo, groups)
+	} else if len(groups) == 1 {
+		e.pairAndFillResponses(routeInfo, groups[0])
+	} else {
+		e.pairAndFillResponses(routeInfo, respCandidates)
+	}
 	e.addReturnedSentinels(routeInfo)
 
 	// Add map-key path params (mux.Vars) for placeholders the handler reads via

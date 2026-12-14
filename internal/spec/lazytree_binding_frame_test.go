@@ -160,6 +160,8 @@ type statusHandler struct{}
 
 func (s *statusHandler) ServeHTTP() {}
 
+type Handler interface{ ServeHTTP() }
+
 var global HandlerFunc
 
 func named() {}
@@ -187,6 +189,9 @@ func main() { reg(named); mount(&statusHandler{}) }
 		{"global", "main.HandlerFunc", false},
 		{"v", "*main.statusHandler", false},
 		{"h", "main.HandlerFunc", true},
+		// A local of interface type renders as the interface, which names no
+		// operation, although its implementer's ServeHTTP is a body (#793).
+		{"iface", "main.Handler", true},
 	} {
 		if got := handlerUnbound(ident(c.name, c.typ), methods); got != c.want {
 			t.Errorf("handlerUnbound(%s %s) = %v, want %v", c.name, c.typ, got, c.want)

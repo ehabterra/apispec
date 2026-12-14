@@ -1343,6 +1343,12 @@ func resolveHandlerArg(cp ContextProvider, arg *metadata.CallArgument, node Trac
 // framework's handler interface (`s := &statusHandler{}; mux.Handle("/s", s)`)
 // — that type's ServeHTTP is the body the route walks (handlerValueKeys), so
 // the type is the handler's name.
+//
+// A local of INTERFACE type is not that third case. It renders as the
+// interface (`net/http.Handler`), which every such route shares and which
+// names no operation, even where its assignment narrows the body to one
+// implementer (issue #793); the type it was declared with is the fact that
+// says so, not the rendered string.
 func handlerUnbound(arg *metadata.CallArgument, handlerMethods []string) bool {
 	if arg == nil || arg.Meta == nil || arg.GetKind() != metadata.KindIdent {
 		return false
@@ -1357,7 +1363,8 @@ func handlerUnbound(arg *metadata.CallArgument, handlerMethods []string) bool {
 		}
 	}
 	tpkg, tname, pointer := handlerValueTypeOf(arg)
-	return len(handlerMethodKeys(arg.Meta, handlerMethods, tpkg, tname, pointer)) == 0
+	return len(handlerMethodKeys(arg.Meta, handlerMethods, tpkg, tname, pointer)) == 0 ||
+		handlerInterfaceType(arg.Meta, tpkg, tname)
 }
 
 // closureAssignedTo returns the function literal a local variable holds at a
