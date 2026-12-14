@@ -47,8 +47,10 @@ schemas and fields `deprecated: true`.
   marks nothing, and it holds under `excludeTypeComments` (#358).
 - **Verb-argument registrations.** gin `Handle(method, path, h)` and
   `Any(path, h)`, echo `Add`/`Any` and fiber `Add`/`All` registered nothing.
-  They are now routes; `Any`/`All` take the default verb, so a handler that
-  dispatches on `r.Method` still splits per verb, and a verb OpenAPI cannot
+  They are now routes. `Any`/`All` never fix the verb: a handler that
+  dispatches on `r.Method` still splits per verb, a handler name carrying a
+  verb (`deleteWidget`) is inferred as before, and only then does the default
+  verb apply. A verb OpenAPI cannot
   hold (e.g. `PROPFIND`) is left out instead of becoming POST (#766).
 - **echo and gin `Match`.** `e.Match([]string{"GET", "POST"}, path, h)` is
   documented as one operation per listed verb. A list held in a local
@@ -69,8 +71,10 @@ schemas and fields `deprecated: true`.
   no longer documents the caller's argument type as the body (#662).
 - **`path.Join` in a registration path.** A wrapper registering
   `path.Join("/fixed", p)` dropped the route or documented `/{path}`. The
-  join now resolves argument by argument and is cleaned the Go way; an
-  argument that cannot be resolved leaves the call undocumented (#708, #720).
+  join now resolves argument by argument and is cleaned the Go way. An
+  argument that cannot be resolved turns the whole join into one `{path}`
+  placeholder rather than a partial path; such a route is dropped unless a
+  known prefix locates it, as in `/v1/{path}` (#708, #720).
 
 ## [0.5.13] - 2026-12-11
 
