@@ -2468,15 +2468,15 @@ func (n *LazyNode) convertedValueKeys() []string {
 //
 // Resolution is honest in both directions: a concrete type contributes a key
 // only for a handler method it actually declares, and an interface-typed value
-// fans out to its recorded implementers (the same ImplementedBy index the
-// method-call paths use) rather than guessing one. A value whose type declares
-// no configured handler method yields nothing.
+// is narrowed to the value assigned to it at the call, or else fans out to its
+// recorded implementers (the same ImplementedBy index the method-call paths
+// use) rather than guessing one (handlerValueMethodKeys). A value whose type
+// declares no configured handler method yields nothing.
 func (n *LazyNode) handlerValueKeys() []string {
 	if !n.isArgument || n.arg == nil || len(n.tree.handlerMethods) == 0 {
 		return nil
 	}
-	pkg, name, pointer := handlerValueTypeOf(n.arg)
-	return handlerMethodKeys(n.tree.meta, n.tree.handlerMethods, pkg, name, pointer)
+	return handlerValueMethodKeys(n.tree.meta, n.tree.contextProvider(), n.tree.handlerMethods, n.edge, n.arg)
 }
 
 // closureValueKey resolves an ident argument that holds a function literal to
