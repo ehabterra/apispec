@@ -134,11 +134,106 @@ func TestTestdata_HandlerValueShapes(t *testing.T) {
 		}
 	}
 
-	// An INTERFACE-typed value keeps the #204 behaviour: it fans out to the
-	// recorded implementers rather than being narrowed to the one assigned.
-	if op := opFor(out.Paths["/miface"], "GET"); op == nil || !responseRefsComponent(out, op.Responses, "200", shapesOut) {
-		t.Errorf("GET /miface: interface-typed value lost its implementers' bodies")
+	checkInterfaceHandlerValues(t, out)
+	t.Run("net/http config", func(t *testing.T) {
+		checkInterfaceHandlerValues(t, loadTestdataWithFixtureConfig(t, "handler_value_shapes", spec.DefaultHTTPConfig()))
+	})
+}
+
+// checkInterfaceHandlerValues pins issue #793: an INTERFACE-typed handler value
+// fanned out to every recorded http.Handler implementer, and the route
+// documented whichever implementer's body sorted first — under an operationId
+// that was the rendered interface type. The value is narrowed to the
+// implementer an assignment or a parameter binding pins; where nothing pins it,
+// every candidate's body is documented, never one of them alone.
+func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
+	t.Helper()
+	const (
+		out200 = "handler_value_shapes_Out"
+		alt200 = "handler_value_shapes_Alt"
+	)
+	for _, tc := range []struct {
+		path      string
+		want, not []string
+	}{
+		// `var iface http.Handler = health{}`: the one assignment reaching the
+		// call is health.
+		{"/miface", []string{out200}, []string{alt200, shapesPong}},
+		// Each invocation of registerIface binds its own implementer.
+		{"/mifaceparam", []string{out200}, []string{alt200, shapesPong}},
+		{"/mifaceparam2", []string{alt200}, []string{out200, shapesPong}},
+		// health on one branch, other on the other: neither alone.
+		{"/miface2", []string{out200, alt200}, nil},
+		// A call's interface result pins nothing.
+		{"/mifacepick", []string{out200, alt200}, nil},
+	} {
+		op := opFor(out.Paths[tc.path], "GET")
+		if op == nil {
+			t.Errorf("GET %s missing; have %v", tc.path, mapPathKeys(out.Paths))
+			continue
+		}
+		refs := responseRefTargets(out, op.Responses["200"])
+		for _, want := range tc.want {
+			if !hasSuffixIn(refs, want) {
+				t.Errorf("GET %s: 200 must document %s, got %v", tc.path, want, refs)
+			}
+		}
+		for _, not := range tc.not {
+			if hasSuffixIn(refs, not) {
+				t.Errorf("GET %s: 200 documents %s, which the handler value never holds; got %v", tc.path, not, refs)
+			}
+		}
 	}
+
+	// The interface-typed locals render as `net/http.Handler`, which names no
+	// operation: the id falls back to method and path.
+	for _, path := range []string{"/miface", "/miface2"} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			continue
+		}
+		if id := op.OperationID; strings.Contains(id, "net/http") || strings.Contains(id, "Handler") || strings.Contains(id, ".") {
+			t.Errorf("GET %s: operationId %q is the rendered interface type", path, id)
+		}
+	}
+}
+
+// responseRefTargets returns the defined components a response's content
+// references, directly or as anyOf/oneOf members.
+func responseRefTargets(out *spec.OpenAPISpec, resp intspec.Response) []string {
+	const prefix = "#/components/schemas/"
+	var refs []string
+	add := func(s *intspec.Schema) {
+		if s == nil || !strings.HasPrefix(s.Ref, prefix) || out.Components == nil {
+			return
+		}
+		target := strings.TrimPrefix(s.Ref, prefix)
+		if _, ok := out.Components.Schemas[target]; ok {
+			refs = append(refs, target)
+		}
+	}
+	for _, media := range resp.Content {
+		if media.Schema == nil {
+			continue
+		}
+		add(media.Schema)
+		for _, m := range media.Schema.AnyOf {
+			add(m)
+		}
+		for _, m := range media.Schema.OneOf {
+			add(m)
+		}
+	}
+	return refs
+}
+
+func hasSuffixIn(refs []string, suffix string) bool {
+	for _, r := range refs {
+		if strings.HasSuffix(r, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // responseRefsComponent reports whether the response at status has a content
