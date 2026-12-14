@@ -6,11 +6,14 @@
 //
 // Issue #793 adds INTERFACE-typed values (the /miface… routes): narrowed to
 // the implementer an assignment or binding pins, every implementer's body
-// otherwise — never the one that sorts first.
+// otherwise — never the one that sorts first. Where several may serve, their
+// responses compose member by member: every body, every media type, every
+// header (the both/extra/xmlDoc handlers).
 package main
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"net/http"
 	"os"
 
@@ -73,6 +76,75 @@ type other struct{}
 // ServeHTTP answers through a value receiver.
 func (other) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Alt{Alt: true})
+}
+
+// Both and Extra are the second bodies of two handlers that each already
+// compose two under an explicit 200, sharing Out: alternatives of the two are
+// Out, Both and Extra, whichever one's members are looked at first.
+type Both struct {
+	Both bool `json:"both"`
+}
+
+type Extra struct {
+	Extra bool `json:"extra"`
+}
+
+// XMLDoc is sent as XML only, beside every other handler's JSON.
+type XMLDoc struct {
+	ID string `xml:"id"`
+}
+
+type both struct{}
+
+// ServeHTTP answers Out or Both under one explicit 200.
+func (both) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Mode", "both")
+	w.WriteHeader(http.StatusOK)
+	if r.URL.Query().Get("full") != "" {
+		_ = json.NewEncoder(w).Encode(Out{OK: true})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(Both{Both: true})
+}
+
+type extra struct{}
+
+// ServeHTTP answers Out or Extra under one explicit 200, with a header of its
+// own and a different value for the one both also sets.
+func (extra) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Mode", "extra")
+	w.Header().Set("X-Extra", "1")
+	w.WriteHeader(http.StatusOK)
+	if r.URL.Query().Get("full") != "" {
+		_ = json.NewEncoder(w).Encode(Out{OK: true})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(Extra{Extra: true})
+}
+
+type xmlDoc struct{}
+
+// ServeHTTP answers XML.
+func (xmlDoc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/xml")
+	_ = xml.NewEncoder(w).Encode(XMLDoc{ID: "1"})
+}
+
+// replaceHandler writes through the pointer it is handed: no assignment to the
+// caller's local records it.
+func replaceHandler(h *http.Handler) {
+	*h = other{}
+}
+
+// registerOverwrite replaces the handler it was passed before registering
+// it: the route serves other, whatever the caller passed.
+func registerOverwrite(mux *http.ServeMux, pattern string, h http.Handler) {
+	h = other{}
+	mux.Handle(pattern, h)
+}
+
+type server struct {
+	h http.Handler
 }
 
 // registerIface receives the handler as an interface-typed parameter: each
@@ -138,6 +210,25 @@ func main() {
 	registerIface(mux, "GET /mifaceparam", health{})
 	registerIface(mux, "GET /mifaceparam2", other{})
 	registerIface(mux, "GET /mifacepick", pick())
+
+	// A call's result and a field, registered directly: no assignment pins
+	// either, so every implementer is an alternative.
+	mux.Handle("GET /mifacepickdirect", pick())
+	srv := server{h: pick()}
+	mux.Handle("GET /mifacefield", srv.h)
+
+	// Assigned health, but its address is handed out: what it holds at the
+	// registration is not what the assignment says.
+	var aliased http.Handler = health{}
+	replaceHandler(&aliased)
+	mux.Handle("GET /mifacealias", aliased)
+
+	var pointed http.Handler = health{}
+	pp := &pointed
+	*pp = other{}
+	mux.Handle("GET /mifaceptr", pointed)
+
+	registerOverwrite(mux, "GET /mifacewrite", health{})
 
 	_ = http.ListenAndServe(":8080", mux)
 }

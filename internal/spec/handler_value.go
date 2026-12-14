@@ -166,7 +166,9 @@ func handlerMethodKeys(meta *metadata.Metadata, handlerMethods []string, pkg, na
 // a branch, or a value no assignment in the function supplies (a parameter, a
 // field, a call's result), keeps the fan-out — every candidate, never one
 // picked by order (golden rule #7) — and the extractor composes the
-// candidates' bodies (handlerAlternatives).
+// candidates' bodies (handlerAlternatives). So does a local whose address the
+// function hands out (addressedLocal): a write through the pointer is no
+// assignment to the name, so the assignments no longer say what it holds.
 //
 // It reads nothing but the call and the argument, so it is safe in a plan,
 // which is shared by every path to the node. A parameter's binding is per
@@ -190,6 +192,9 @@ func handlerValueMethodKeys(meta *metadata.Metadata, cp ContextProvider, handler
 		// recorded: the assignment narrows nothing.
 		return keys
 	}
+	if addressedLocal(cp, edge, arg.GetName()) {
+		return keys
+	}
 	// A concrete value serves through its own methods only. One that declares
 	// no configured handler method (an embedded http.Handler supplies it) has
 	// no body to document, which is honest; the fan-out would not be.
@@ -200,7 +205,92 @@ func handlerValueMethodKeys(meta *metadata.Metadata, cp ContextProvider, handler
 // of interface type that fanned out to more than one candidate: the only shape
 // a value's assignment or binding can narrow.
 func narrowableHandlerValue(meta *metadata.Metadata, keys []string, arg *metadata.CallArgument, pkg, name string) bool {
-	return len(keys) > 1 && arg.GetKind() == metadata.KindIdent && handlerInterfaceType(meta, pkg, name)
+	return arg.GetKind() == metadata.KindIdent && ambiguousHandlerValue(meta, keys, pkg, name)
+}
+
+// ambiguousHandlerValue reports whether a handler value of type (pkg, name)
+// fanned out to more than one candidate because the type is an interface —
+// whatever expression supplies it. A call's result or a field names no
+// assignment that could narrow it, but its candidates are still alternatives.
+func ambiguousHandlerValue(meta *metadata.Metadata, keys []string, pkg, name string) bool {
+	return len(keys) > 1 && handlerInterfaceType(meta, pkg, name)
+}
+
+// addressedLocal reports whether the function a call is written in takes the
+// address of a local (`replace(&h)`, `p := &h`), in its own body or in a
+// closure it declares. The assignment map records writes to the NAME; a write
+// through the pointer (`*p = other{}`) is not one, so for an addressed local
+// the assignments that reach the call no longer pin its value.
+//
+// Read from the recorded call arguments and assignment values, the only places
+// an address can be handed out from. Keyed by name like the assignment map, so
+// a shadowing local of the same name in an inner block also counts: that
+// keeps a fan-out it did not need, never a narrowing that is wrong.
+func addressedLocal(cp ContextProvider, edge *metadata.CallGraphEdge, name string) bool {
+	impl, ok := cp.(*ContextProviderImpl)
+	if !ok || impl.meta == nil || edge == nil || name == "" {
+		return false
+	}
+	meta := impl.meta
+	scopes := []string{edge.Caller.BaseID()}
+	if edge.ParentFunction != nil {
+		scopes = append(scopes, edge.ParentFunction.ID())
+	}
+	for _, scope := range scopes {
+		for _, edges := range [][]*metadata.CallGraphEdge{meta.Callers[scope], meta.ParentFunctions[scope]} {
+			for _, e := range edges {
+				for _, a := range e.Args {
+					if takesAddressOf(a, name) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	for _, as := range callerAssignmentMap(impl, edge, name) {
+		for i := range as {
+			if takesAddressOf(&as[i].Value, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// takesAddressOf reports whether an expression contains `&name`, or `&name.f`
+// / `&name[i]`, which address part of the same variable.
+func takesAddressOf(arg *metadata.CallArgument, name string) bool {
+	if arg == nil {
+		return false
+	}
+	if arg.GetKind() == metadata.KindUnary && arg.GetValue() == "&" && rootIdentIs(arg.X, name) {
+		return true
+	}
+	if takesAddressOf(arg.X, name) || takesAddressOf(arg.Fun, name) {
+		return true
+	}
+	for _, a := range arg.Args {
+		if takesAddressOf(a, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// rootIdentIs reports whether an operand is the identifier name, or a field or
+// element selected from it.
+func rootIdentIs(arg *metadata.CallArgument, name string) bool {
+	for arg != nil {
+		switch arg.GetKind() {
+		case metadata.KindIdent:
+			return arg.GetName() == name
+		case metadata.KindSelector, metadata.KindIndex:
+			arg = arg.X
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // handlerInterfaceType reports whether (pkg, name) is an interface type, read
@@ -331,22 +421,30 @@ func (e *Extractor) handlerAlternatives(routeNode TrackerNodeInterface, candidat
 	)
 	for _, child := range routeNode.GetChildren() {
 		arg := child.GetArgument()
-		if arg == nil || child.GetEdge() != routeNode.GetEdge() {
+		// An argument node carries the route's call, or — for a call's result
+		// (`mux.Handle("/x", pick())`) — that nested call's own edge.
+		if arg == nil || (child.GetEdge() != routeNode.GetEdge() && (arg.Edge == nil || child.GetEdge() != arg.Edge)) {
 			continue
 		}
 		pkg, name, pointer := handlerValueTypeOf(arg)
 		keys := handlerMethodKeys(arg.Meta, handlerMethods, pkg, name, pointer)
-		if !narrowableHandlerValue(arg.Meta, keys, arg, pkg, name) {
+		if !ambiguousHandlerValue(arg.Meta, keys, pkg, name) {
 			continue
 		}
+		argNode, fanned, selected = child, keys, keys
+		if !narrowableHandlerValue(arg.Meta, keys, arg, pkg, name) {
+			break
+		}
+		// Value-preserving only: a function that overwrites the parameter
+		// before registering it (`h = other{}`) serves what it wrote, which
+		// its own assignments settle — not what its caller passed.
 		value, edge := arg, routeNode.GetEdge()
-		if resolved, at := resolveArgThroughParams(arg, routeNode); resolved != nil && resolved != arg {
+		if resolved, at := resolveValueThroughParams(arg, routeNode); resolved != nil && resolved != arg {
 			value = resolved
 			if at != nil && at.GetEdge() != nil {
 				edge = at.GetEdge()
 			}
 		}
-		argNode, fanned = child, keys
 		selected = handlerValueMethodKeys(arg.Meta, e.contextProvider, handlerMethods, edge, value)
 		break
 	}
@@ -425,20 +523,88 @@ func composeAlternativeResponses(acc, next map[string]*ResponseInfo) map[string]
 		acc = make(map[string]*ResponseInfo, len(next))
 	}
 	for _, slot := range slices.Sorted(maps.Keys(next)) {
-		resp := next[slot]
-		cur := acc[slot]
-		switch {
-		case cur == nil:
-			acc[slot] = resp
-		case alternativeBodies(cur, resp):
-			kept := mergeResponseAlternatives(cur, resp)
-			if kept != cur && kept != resp {
-				kept.EntrySites = appendUniqueSites(appendUniqueSites(nil, cur.EntrySites), resp.EntrySites)
-			}
-			acc[slot] = kept
-		default:
-			acc[slot] = preferResponseInfo(cur, resp)
-		}
+		acc[slot] = composeAlternativeResponse(acc[slot], next[slot])
 	}
 	return acc
+}
+
+// composeAlternativeResponse is what one status carries when either of two
+// handlers may serve it.
+//
+// Each side is a whole handler's pairing — already composed, possibly under
+// several media types — not one fragment, so the merge is member by member:
+// two handlers answering anyOf[A,B] and anyOf[A,C] carry A, B and C, and an
+// XML body of one sits beside the JSON of the other rather than under it. A
+// side whose body is unresolved adds nothing to a resolved one, as in pairing
+// (preferResponseInfo).
+//
+// Headers merge apart from the body: whichever handler serves sets its own,
+// so every header either sets is documented, and an example survives only
+// where both set the same value (addResponseHeader).
+func composeAlternativeResponse(cur, next *ResponseInfo) *ResponseInfo {
+	if cur == nil {
+		return next
+	}
+	if next == nil {
+		return cur
+	}
+	var merged ResponseInfo
+	if responseIsConcrete(cur) && responseIsConcrete(next) {
+		merged = *cur
+		mergeRepresentations(&merged, cur, next)
+	} else {
+		merged = *preferResponseInfo(cur, next)
+	}
+	merged.Headers = nil
+	for _, side := range []*ResponseInfo{cur, next} {
+		for _, key := range sortedKeys(side.Headers) {
+			addResponseHeader(&merged, key, side.Headers[key])
+		}
+	}
+	merged.EntrySites = appendUniqueSites(appendUniqueSites(nil, cur.EntrySites), next.EntrySites)
+	return &merged
+}
+
+// mergeRepresentations adds next's bodies, per media type, to merged — a copy
+// of cur, whose primary media type stays primary.
+func mergeRepresentations(merged, cur, next *ResponseInfo) {
+	reps := make(map[string]*Schema, len(cur.Alternates)+1)
+	reps[cur.ContentType] = cur.Schema
+	maps.Copy(reps, cur.Alternates)
+	add := func(ct string, s *Schema) {
+		members := []*Schema{s}
+		if isPureAnyOf(s) {
+			members = s.AnyOf
+		}
+		for _, m := range members {
+			addAlternateSchema(reps, ct, m)
+		}
+	}
+	add(next.ContentType, next.Schema)
+	for _, ct := range sortedKeys(next.Alternates) {
+		add(ct, next.Alternates[ct])
+	}
+	merged.Schema = reps[cur.ContentType]
+	delete(reps, cur.ContentType)
+	merged.Alternates = nil
+	if len(reps) > 0 {
+		merged.Alternates = reps
+	}
+	if isPureAnyOf(merged.Schema) || len(merged.Alternates) > 0 {
+		// Component collection reads OneOfTypes, never the member schemas, so
+		// every type either side resolves to is listed or its $ref dangles.
+		merged.OneOfTypes = appendUniqueStrings(appendUniqueStrings(nil, bodyTypesOf(cur)...), bodyTypesOf(next)...)
+	}
+}
+
+// bodyTypesOf lists the Go types a response's bodies resolve to: the composed
+// ones when it lists them, its own type otherwise.
+func bodyTypesOf(r *ResponseInfo) []string {
+	if len(r.OneOfTypes) > 0 {
+		return r.OneOfTypes
+	}
+	if r.BodyType != "" {
+		return []string{r.BodyType}
+	}
+	return nil
 }

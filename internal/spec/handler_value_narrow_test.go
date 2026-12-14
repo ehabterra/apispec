@@ -16,6 +16,7 @@ package spec
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -151,5 +152,141 @@ func TestComposeAlternativeResponses(t *testing.T) {
 	}
 	if c := acc["201"]; c == nil || c.BodyType != "C" {
 		t.Errorf("201: a status one alternative sends must be documented, got %+v", c)
+	}
+}
+
+// Each alternative is a whole handler's pairing, already composed: the merge
+// must be member by member and per media type, or a member one side shares
+// with the other hides the rest of that side.
+func TestComposeAlternativeResponseMembers(t *testing.T) {
+	ref := func(typ string) *Schema { return &Schema{Ref: "#/components/schemas/" + typ} }
+	composed := func(types ...string) *ResponseInfo {
+		r := &ResponseInfo{StatusCode: 200, ContentType: "application/json", BodyType: types[0], OneOfTypes: types, Schema: &Schema{}}
+		for _, typ := range types {
+			r.Schema.AnyOf = append(r.Schema.AnyOf, ref(typ))
+		}
+		return r
+	}
+	refsOf := func(s *Schema) []string {
+		var out []string
+		for _, m := range append([]*Schema{s}, s.AnyOf...) {
+			if m.Ref != "" {
+				out = append(out, strings.TrimPrefix(m.Ref, "#/components/schemas/"))
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name      string
+		cur, next *ResponseInfo
+	}{
+		{"same primary type", composed("A", "B"), composed("A", "C")},
+		{"overlapping member", composed("A", "B"), composed("B", "C")},
+	} {
+		got := composeAlternativeResponse(tc.cur, tc.next)
+		if refs := refsOf(got.Schema); !slices.Equal(refs, []string{"A", "B", "C"}) {
+			t.Errorf("%s: want anyOf [A B C], got %v", tc.name, refs)
+		}
+		if !slices.Equal(got.OneOfTypes, []string{"A", "B", "C"}) {
+			t.Errorf("%s: OneOfTypes = %v, want [A B C]", tc.name, got.OneOfTypes)
+		}
+	}
+
+	// JSON A from one handler, XML B from the other: B is an XML
+	// representation, not a JSON alternative.
+	jsonA := &ResponseInfo{StatusCode: 200, ContentType: "application/json", BodyType: "A", Schema: ref("A")}
+	xmlB := &ResponseInfo{StatusCode: 200, ContentType: "application/xml", BodyType: "B", Schema: ref("B")}
+	got := composeAlternativeResponse(jsonA, xmlB)
+	if got.Schema.Ref != "#/components/schemas/A" || len(got.Schema.AnyOf) != 0 {
+		t.Errorf("media: JSON must stay A alone, got %+v", got.Schema)
+	}
+	if x := got.Alternates["application/xml"]; x == nil || x.Ref != "#/components/schemas/B" {
+		t.Errorf("media: want XML B as an alternate, got %v", got.Alternates)
+	}
+	if !slices.Equal(got.OneOfTypes, []string{"A", "B"}) {
+		t.Errorf("media: OneOfTypes = %v, want [A B]", got.OneOfTypes)
+	}
+	// The same Go type under a second media type is still a second
+	// representation.
+	xmlA := &ResponseInfo{StatusCode: 200, ContentType: "application/xml", BodyType: "A", Schema: ref("A")}
+	if got := composeAlternativeResponse(jsonA, xmlA); got.Alternates["application/xml"] == nil {
+		t.Errorf("media: XML A dropped beside JSON A, got %+v", got)
+	}
+	// Equal bodies stay one body.
+	if got := composeAlternativeResponse(jsonA, &ResponseInfo{StatusCode: 200, ContentType: "application/json", BodyType: "A", Schema: ref("A")}); len(got.Schema.AnyOf) != 0 || len(got.OneOfTypes) != 0 {
+		t.Errorf("equal bodies must not compose, got %+v", got)
+	}
+}
+
+// Headers merge apart from the body: an equal body must not drop the other
+// handler's headers, and a value they disagree on is no one's example.
+func TestComposeAlternativeResponseHeaders(t *testing.T) {
+	write := func(name, example string, line int) ResponseHeaderWrite {
+		return ResponseHeaderWrite{Name: name, Example: example, origins: []headerSetAt{{top: codePos{file: "h.go", line: line}, example: example}}}
+	}
+	a := &ResponseInfo{StatusCode: 200, BodyType: "A", Schema: &Schema{Ref: "#/components/schemas/A"},
+		Headers: map[string]ResponseHeaderWrite{"X-Mode": write("X-Mode", "a", 1), "X-Same": write("X-Same", "s", 2)}}
+	b := &ResponseInfo{StatusCode: 200, BodyType: "A", Schema: &Schema{Ref: "#/components/schemas/A"},
+		Headers: map[string]ResponseHeaderWrite{"X-Mode": write("X-Mode", "b", 3), "X-Same": write("X-Same", "s", 4), "X-Only-B": write("X-Only-B", "1", 5)}}
+	got := composeAlternativeResponse(a, b)
+	if h, ok := got.Headers["X-Mode"]; !ok || h.Example != "" {
+		t.Errorf("X-Mode: want documented with no example, got %+v (ok=%v)", h, ok)
+	}
+	if h := got.Headers["X-Same"]; h.Example != "s" {
+		t.Errorf("X-Same: an agreed value keeps its example, got %q", h.Example)
+	}
+	if _, ok := got.Headers["X-Only-B"]; !ok {
+		t.Errorf("X-Only-B: a header only the second handler sets was dropped, got %v", got.Headers)
+	}
+	if len(a.Headers) != 2 || a.Headers["X-Mode"].Example != "a" {
+		t.Errorf("the first alternative's headers were mutated: %v", a.Headers)
+	}
+}
+
+func TestTakesAddressOf(t *testing.T) {
+	meta := &metadata.Metadata{StringPool: metadata.NewStringPool()}
+	ident := func(name string) *metadata.CallArgument {
+		a := metadata.NewCallArgument(meta)
+		a.SetKind(metadata.KindIdent)
+		a.SetName(name)
+		return a
+	}
+	addr := func(x *metadata.CallArgument) *metadata.CallArgument {
+		a := metadata.NewCallArgument(meta)
+		a.SetKind(metadata.KindUnary)
+		a.SetValue("&")
+		a.X = x
+		return a
+	}
+	sel := func(x *metadata.CallArgument) *metadata.CallArgument {
+		a := metadata.NewCallArgument(meta)
+		a.SetKind(metadata.KindSelector)
+		a.X = x
+		a.Sel = ident("f")
+		return a
+	}
+	call := func(args ...*metadata.CallArgument) *metadata.CallArgument {
+		a := metadata.NewCallArgument(meta)
+		a.SetKind(metadata.KindCall)
+		a.Fun = ident("wrap")
+		a.Args = args
+		return a
+	}
+	for _, tc := range []struct {
+		name string
+		arg  *metadata.CallArgument
+		want bool
+	}{
+		{"&h", addr(ident("h")), true},
+		{"&h.f", addr(sel(ident("h"))), true},
+		{"wrap(&h)", call(addr(ident("h"))), true},
+		{"h", ident("h"), false},
+		{"&other", addr(ident("other")), false},
+		{"&other.h", addr(sel(ident("other"))), false},
+		{"wrap(h)", call(ident("h")), false},
+	} {
+		if got := takesAddressOf(tc.arg, "h"); got != tc.want {
+			t.Errorf("%s: takesAddressOf = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
