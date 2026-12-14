@@ -418,7 +418,10 @@ func (idx *blockIndex) postFollows(earlier, later codePos) bool {
 // the early-return arms a path from earlier can take without ever reaching
 // later, and the arms a `break` or `continue` takes past it. A region holding
 // either position is not one — it is a branch, which alwaysFollows already
-// answers, or it ends neither path. nil on missing facts.
+// answers, or it ends neither path. Nor is a region exclusive with earlier: an
+// exit on the other arm of earlier's conditional — `if ok { render() } else {
+// continue }` — never runs after earlier, so it is no path from it. nil on
+// missing facts.
 func (idx *blockIndex) exitsBetween(earlier, later codePos) []metadata.Block {
 	if idx == nil || !earlier.valid() || !later.valid() || earlier.file != later.file {
 		return nil
@@ -429,9 +432,9 @@ func (idx *blockIndex) exitsBetween(earlier, later codePos) []metadata.Block {
 		if (!b.Terminates && !b.skips(later)) || blockContains(b.Block, earlier) || blockContains(b.Block, later) {
 			continue
 		}
-		start := codePos{line: b.StartLine, col: b.StartCol}
+		start := codePos{file: later.file, line: b.StartLine, col: b.StartCol}
 		if !start.beforeOrAt(earlier) && afterBlock(b.Block, later) && b.inDecl(earlier) && b.inDecl(later) &&
-			!literalEnds(blocks, b.Block, later) {
+			!literalEnds(blocks, b.Block, later) && !idx.exclusive(earlier, start) {
 			exits = append(exits, b.Block)
 		}
 	}

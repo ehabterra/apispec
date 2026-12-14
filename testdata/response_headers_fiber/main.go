@@ -218,6 +218,31 @@ func afterLoopSometimes(c *fiber.Ctx) error {
 	return nil
 }
 
+// afterElseContinue and afterElseReturn leave on the OTHER arm of the render's
+// conditional: that arm never runs after the render, so the header below is
+// set whenever the 201 is sent, and is documented.
+func afterElseContinue(c *fiber.Ctx) error {
+	for i := 0; i < 1; i++ {
+		if c.Query("ok") != "" {
+			_ = c.Status(fiber.StatusCreated).JSON(Item{})
+		} else {
+			continue
+		}
+		c.Set("X-After", "1")
+	}
+	return nil
+}
+
+func afterElseReturn(c *fiber.Ctx) error {
+	if c.Query("ok") != "" {
+		_ = c.Status(fiber.StatusCreated).JSON(Item{})
+	} else {
+		return nil
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
 func main() {
 	app := fiber.New()
 	app.Get("/items", list)
@@ -237,5 +262,7 @@ func main() {
 	app.Get("/after-loop-break-out", afterLoopBreakOut)
 	app.Get("/after-labeled-continue", afterLabeledContinue)
 	app.Get("/after-loop-sometimes", afterLoopSometimes)
+	app.Get("/after-else-continue", afterElseContinue)
+	app.Get("/after-else-return", afterElseReturn)
 	_ = app.Listen(":8080")
 }

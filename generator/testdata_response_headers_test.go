@@ -129,6 +129,9 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			"GET /after-switch-break":      {"202": {"X-After"}},
 			"GET /after-loop-continue-out": {"201": {"X-After"}},
 			"GET /after-loop-break-out":    {"201": {"X-After"}},
+			// An exit on the render's sibling arm never runs after it.
+			"GET /after-else-continue": {"201": {"X-After"}},
+			"GET /after-else-return":   {"201": {"X-After"}},
 		}},
 		{"response_headers_httprouter", spec.DefaultHttprouterConfig(), shared},
 	}

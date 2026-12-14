@@ -746,6 +746,26 @@ func h(ok, bad bool) {
 		}
 		set()
 	}
+	for ok {
+		if ok {
+			render()
+		} else {
+			continue
+		}
+		if bad {
+			continue
+		}
+		set()
+	}
+}
+
+func g(ok bool) {
+	if ok {
+		render()
+	} else {
+		return
+	}
+	set()
 }
 
 func render() {}
@@ -779,6 +799,8 @@ func set()    {}
 	}{
 		{"a continue arm between the two skips later", pos(24, 3), pos(28, 3), []int{25}},
 		{"a break arm landing before later is not an exit", pos(13, 3), pos(21, 3), nil},
+		{"a continue on the render's other arm never runs after it", pos(32, 4), pos(39, 3), []int{36}},
+		{"nor does a return on it", pos(45, 3), pos(49, 2), nil},
 	}
 	for _, tc := range exits {
 		t.Run(tc.name, func(t *testing.T) {
