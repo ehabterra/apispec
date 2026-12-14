@@ -107,6 +107,50 @@ func TestConstantValue(t *testing.T) {
 	}
 }
 
+// TestConstantValueRejectsReassignedVar: a package variable some function
+// overwrites holds its initializer only until then, so the initializer is not
+// the value — `var headerName = "X-Initial"` that main sets from the
+// environment names no header anyone can document (issue #363). One nothing
+// assigns, and a local that merely shares its name, leave it resolving.
+func TestConstantValueRejectsReassignedVar(t *testing.T) {
+	const pkg = "example.com/app"
+	m := &metadata.Metadata{StringPool: metadata.NewStringPool()}
+	sp := m.StringPool
+	variable := func(value string) *metadata.Variable {
+		return &metadata.Variable{Tok: sp.Get("var"), Value: sp.Get(value), ValueKind: sp.Get(metadata.KindLiteral)}
+	}
+	m.Packages = map[string]*metadata.Package{pkg: {Files: map[string]*metadata.File{
+		"main.go": {
+			Variables: map[string]*metadata.Variable{
+				"headerName": variable(`"X-Initial"`),
+				"stable":     variable(`"X-Stable"`),
+				"shadowed":   variable(`"X-Shadowed"`),
+			},
+			Functions: map[string]*metadata.Function{"main": {AssignmentMap: map[string][]metadata.Assignment{
+				"headerName": {{VariableName: sp.Get("headerName"), Target: &metadata.PackageVar{Pkg: sp.Get(pkg), Name: sp.Get("headerName")}}},
+				// A local of the same name: no Target.
+				"shadowed": {{VariableName: sp.Get("shadowed")}},
+			}}},
+		},
+	}}}
+	cp := NewContextProvider(m)
+	ident := func(name string) *metadata.CallArgument {
+		a := metadata.NewCallArgument(m)
+		a.SetKind(metadata.KindIdent)
+		a.SetName(name)
+		a.SetPkg(pkg)
+		return a
+	}
+	if got, ok := cp.ConstantValue(ident("headerName")); ok {
+		t.Errorf("reassigned var resolved to %q; its value is decided at runtime", got)
+	}
+	for name, want := range map[string]string{"stable": "X-Stable", "shadowed": "X-Shadowed"} {
+		if got, ok := cp.ConstantValue(ident(name)); !ok || got != want {
+			t.Errorf("%s = (%q, %v), want (%s, true)", name, got, ok, want)
+		}
+	}
+}
+
 // TestParamWireNameRejectsUnknown pins the extraction rule: a parameter whose
 // wire name is unknown is not emitted at all.
 func TestParamWireNameRejectsUnknown(t *testing.T) {

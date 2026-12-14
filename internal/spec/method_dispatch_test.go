@@ -133,6 +133,115 @@ func TestSplitRouteByMethodBranches_MultiMethodBranch(t *testing.T) {
 	}
 }
 
+// TestSplitRouteByMethodBranches_ScopesHeaders covers the headers of one
+// status slot both arms send (issue #363): a header set on GET's arm stays
+// GET's, one set ahead of the switch is both methods', and one whose writes
+// were reached outside the handler goes with every method. The shared
+// response is copied, not changed.
+func TestSplitRouteByMethodBranches_ScopesHeaders(t *testing.T) {
+	branches := []metadata.MethodBranch{
+		{Methods: []string{"GET"}, StartLine: 5, EndLine: 7},
+		{Methods: []string{"POST"}, StartLine: 8, EndLine: 9},
+		// The default arm: inside the dispatch, answering neither verb.
+		{StartLine: 10, EndLine: 11, Excludes: []string{"GET", "POST"}},
+	}
+	shared := &ResponseInfo{
+		StatusCode: 200, BodyType: "T",
+		EntrySites: []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 9}, {file: "h.go", line: 11}},
+		Headers: map[string]ResponseHeaderWrite{
+			"X-Default": {Name: "X-Default", origins: []headerSetAt{{top: codePos{file: "h.go", line: 11}}}},
+			"X-Get":     {Name: "X-Get", origins: []headerSetAt{{top: codePos{file: "h.go", line: 6}}}},
+			"X-Both":    {Name: "X-Both", origins: []headerSetAt{{top: codePos{file: "h.go", line: 3}}}},
+			"X-Mixed":   {Name: "X-Mixed", origins: []headerSetAt{{top: codePos{file: "h.go", line: 6}}, {top: codePos{file: "h.go", line: 3}}}},
+			"X-Helper":  {Name: "X-Helper", origins: []headerSetAt{{top: codePos{file: "other.go", line: 6}}}},
+		},
+	}
+	route := &RouteInfo{Function: "pkg.items", Response: map[string]*ResponseInfo{"200": shared}}
+	got := splitRouteByMethodBranches(route, branches, handlerScope{
+		file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 12},
+	})
+	if len(got) != 2 {
+		t.Fatalf("split into %d routes, want GET and POST only", len(got))
+	}
+	want := map[string][]string{
+		"GET":  {"X-Both", "X-Get", "X-Helper", "X-Mixed"},
+		"POST": {"X-Both", "X-Helper", "X-Mixed"},
+	}
+	for _, r := range got {
+		var names []string
+		for k := range r.Response["200"].Headers {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		if !equalStrs(names, want[r.Method]) {
+			t.Errorf("%s headers = %v, want %v", r.Method, names, want[r.Method])
+		}
+	}
+	if len(shared.Headers) != 5 {
+		t.Errorf("the shared response was changed: %v", shared.Headers)
+	}
+}
+
+// TestSplitRouteByMethodBranches_OpenArmsAndExamples covers the two things a
+// header's writes decide per method (issue #363): a write in a verb-less arm
+// counts for every verb that arm does not exclude, and an example is what the
+// writes kept for a method agree on — GET's `read` and POST's `write` are both
+// the example of their own operation, and disagree only within one.
+func TestSplitRouteByMethodBranches_OpenArmsAndExamples(t *testing.T) {
+	branches := []metadata.MethodBranch{
+		{Methods: []string{"GET"}, StartLine: 5, EndLine: 7},
+		{Methods: []string{"POST"}, StartLine: 8, EndLine: 9},
+		// `else if r.URL.Path == "/a"` after both verbs' arms: neither reaches it.
+		{StartLine: 10, EndLine: 11, Excludes: []string{"GET", "POST"}},
+		// A path test ahead of the verbs' arms: both reach it.
+		{StartLine: 12, EndLine: 13},
+		// One that only GET's arm above took first.
+		{StartLine: 14, EndLine: 15, Excludes: []string{"GET"}},
+	}
+	at := func(line int, ex string) headerSetAt {
+		return headerSetAt{top: codePos{file: "h.go", line: line}, example: ex}
+	}
+	shared := &ResponseInfo{
+		StatusCode: 200, BodyType: "T",
+		EntrySites: []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 9}},
+		Headers: map[string]ResponseHeaderWrite{
+			"X-Mode":    {Name: "X-Mode", origins: []headerSetAt{at(6, "read"), at(9, "write")}},
+			"X-Clash":   {Name: "X-Clash", origins: []headerSetAt{at(6, "a"), at(6, "b"), at(9, "c")}},
+			"X-Closed":  {Name: "X-Closed", origins: []headerSetAt{at(10, "1")}},
+			"X-Open":    {Name: "X-Open", origins: []headerSetAt{at(12, "1")}},
+			"X-NotGet":  {Name: "X-NotGet", origins: []headerSetAt{at(14, "1")}},
+			"X-Runtime": {Name: "X-Runtime", origins: []headerSetAt{at(6, ""), at(9, "x")}},
+		},
+	}
+	for k, h := range shared.Headers {
+		h.Example = originsExample(h.origins) // as addResponseHeader leaves it
+		shared.Headers[k] = h
+	}
+	route := &RouteInfo{Function: "pkg.items", Response: map[string]*ResponseInfo{"200": shared}}
+	got := splitRouteByMethodBranches(route, branches, handlerScope{
+		file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 16},
+	})
+	want := map[string]map[string]string{
+		"GET":  {"X-Mode": "read", "X-Clash": "", "X-Open": "1", "X-Runtime": ""},
+		"POST": {"X-Mode": "write", "X-Clash": "c", "X-Open": "1", "X-NotGet": "1", "X-Runtime": "x"},
+	}
+	for _, r := range got {
+		hs := r.Response["200"].Headers
+		if len(hs) != len(want[r.Method]) {
+			t.Errorf("%s headers = %v, want %v", r.Method, hs, want[r.Method])
+		}
+		for name, ex := range want[r.Method] {
+			h, ok := hs[name]
+			if !ok || h.Example != ex {
+				t.Errorf("%s %s = %+v (present %v), want example %q", r.Method, name, h, ok, ex)
+			}
+		}
+	}
+	if shared.Headers["X-Mode"].Example != "" || len(shared.Headers["X-Mode"].origins) != 2 {
+		t.Errorf("the shared response was changed: %+v", shared.Headers["X-Mode"])
+	}
+}
+
 // TestSplitMethodDispatchRoutes_SplitsDispatchHandler drives the full split
 // path via real (hand-built) metadata: a handler whose Function carries a
 // MethodDispatch is expanded into one route per method with scoped responses.

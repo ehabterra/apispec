@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Response headers are documented.** A header the handler sets —
+  `Location` on a 201, `X-Total-Count` and `Link` on a list, `Retry-After` on
+  a 429 — is emitted under `responses.<status>.headers`, on every framework,
+  through the calls Content-Type declarations are already read from
+  (`responseContext.contentTypeWrites`). It goes with each response the write
+  always precedes, including a helper the handler calls first, and never adds
+  a response of its own; a constant value is the example. A runtime header
+  name, `Content-Type`, a header on an outbound request and one set after the
+  status went out are left out (#363). A raw-string or escaped string literal
+  is now read as Go reads it, which also applies to media types and other
+  constants read off a call.
 - **julienschmidt/httprouter support.** A project routing with httprouter
   documented no paths at all. Its verb methods (`router.GET(path, h)`),
   `Handle(method, path, h)` and the `Handler`/`HandlerFunc` adapters are now

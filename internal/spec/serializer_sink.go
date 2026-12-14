@@ -251,25 +251,82 @@ func (r *ResponsePatternMatcherImpl) contentTypeHeaderWrite(edge *metadata.CallG
 	recv := r.contextProvider.GetString(edge.Callee.RecvType)
 
 	for _, w := range r.cfg.Framework.ResponseContext.ContentTypeWrites {
-		if !matchesCall(CredentialAccessor{
-			CallRegex:     w.CallRegex,
-			RecvTypeRegex: w.RecvTypeRegex,
-		}, name, pkg, recv) {
+		header, valueArg, ok := r.headerWriteArgs(edge, w, name, pkg, recv)
+		if !ok || !strings.EqualFold(header, contentTypeHeader) {
 			continue
 		}
-		if w.NameArgIndex < 0 || w.NameArgIndex >= len(edge.Args) ||
-			w.ValueArgIndex < 0 || w.ValueArgIndex >= len(edge.Args) {
-			continue
-		}
-		name, ok := r.contextProvider.ConstantValue(edge.Args[w.NameArgIndex])
-		if !ok || !strings.EqualFold(name, "Content-Type") {
-			continue
-		}
-		if value, ok := r.contextProvider.ConstantValue(edge.Args[w.ValueArgIndex]); ok && value != "" {
+		if value, ok := r.contextProvider.ConstantValue(valueArg); ok && value != "" {
 			return value, true
 		}
 	}
 	return "", false
+}
+
+// contentTypeHeader is the one header a header write DECLARES the media type
+// through. OpenAPI ignores a response header of that name, so it is never
+// documented as one (see responseHeaderWrite).
+const contentTypeHeader = "Content-Type"
+
+// headerWriteArgs reports whether the call is the configured header write w,
+// with the constant header NAME it sets and the argument holding its value.
+// A name decided at runtime is no header anything can document.
+func (r *ResponsePatternMatcherImpl) headerWriteArgs(edge *metadata.CallGraphEdge, w ContentTypeWrite, name, pkg, recv string) (string, *metadata.CallArgument, bool) {
+	if !matchesCall(CredentialAccessor{
+		CallRegex:     w.CallRegex,
+		RecvTypeRegex: w.RecvTypeRegex,
+	}, name, pkg, recv) {
+		return "", nil, false
+	}
+	if w.NameArgIndex < 0 || w.NameArgIndex >= len(edge.Args) ||
+		w.ValueArgIndex < 0 || w.ValueArgIndex >= len(edge.Args) {
+		return "", nil, false
+	}
+	header, ok := r.contextProvider.ConstantValue(edge.Args[w.NameArgIndex])
+	if !ok || header == "" {
+		return "", nil, false
+	}
+	return header, edge.Args[w.ValueArgIndex], true
+}
+
+// responseHeaderWrite reads the response header a configured header write sets
+// — `w.Header().Set("Location", …)`, gin's `c.Header(k, v)`, fiber's
+// `c.Set(k, v)` — through the same calls a Content-Type declaration is read
+// from (issue #363). One vocabulary rather than a second setter list: every
+// call that can declare the media type sets any other header just the same.
+//
+// ok is false for anything that is not a documentable response header: a call
+// no write names, a header name decided at runtime, Content-Type itself (a
+// media type, which OpenAPI ignores under `headers`), and a header map that
+// is provably not the response's — an outbound request's, or a map nothing
+// sends (HeaderWriteDetached, issue #543). Like a Content-Type declaration,
+// a write whose provenance is unknown counts as the response's.
+//
+// Provenance is the costly question, and it is left to pairing: a shared
+// responder's header arrives once per route it serves, and pairing asks only
+// of a write that would change some response (see ResponseHeaderWrite.detached).
+//
+// The value is read only as an example, and only when it is a constant.
+func (r *ResponsePatternMatcherImpl) responseHeaderWrite(node TrackerNodeInterface) (*ResponseInfo, bool) {
+	edge := node.GetEdge()
+	if edge == nil || r.destResolver == nil || !r.destResolver.Enabled() {
+		return nil, false
+	}
+	name := r.contextProvider.GetString(edge.Callee.Name)
+	pkg := r.contextProvider.GetString(edge.Callee.Pkg)
+	recv := r.contextProvider.GetString(edge.Callee.RecvType)
+	for _, w := range r.cfg.Framework.ResponseContext.ContentTypeWrites {
+		header, valueArg, ok := r.headerWriteArgs(edge, w, name, pkg, recv)
+		if !ok || strings.EqualFold(header, contentTypeHeader) {
+			continue
+		}
+		h := &ResponseHeaderWrite{Name: header}
+		h.detached = func() bool { return r.destResolver.HeaderWriteDetached(node) }
+		if value, ok := r.contextProvider.ConstantValue(valueArg); ok {
+			h.Example = value
+		}
+		return &ResponseInfo{StatusCode: -1, HeaderWrite: h}, true
+	}
+	return nil, false
 }
 
 // serializerCovers reports whether a declared media type is one the configured

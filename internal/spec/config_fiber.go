@@ -123,6 +123,14 @@ func DefaultFiberConfig() *APISpecConfig {
 	responsePatterns = append(responsePatterns, nonJSONEncodePatterns()...)
 	responsePatterns = append(responsePatterns, contentTypeResponsePattern(frameworkContentTypeWrites(`^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?Ctx$`, `^Set$`)))
 	responsePatterns = append(responsePatterns, jsonEncodePattern(".*json(iter)?\\.\\*?Encoder"))
+	// No call on the Ctx puts the headers on the wire: fasthttp buffers the
+	// whole response and sends it when the handler returns, so a header set
+	// between two renders, or after a status, still goes out (issue #363).
+	for i := range responsePatterns {
+		if responsePatterns[i].RecvTypeRegex == fiberCtxRecv {
+			responsePatterns[i].DefersHeaders = true
+		}
+	}
 
 	return &APISpecConfig{
 		Framework: FrameworkConfig{

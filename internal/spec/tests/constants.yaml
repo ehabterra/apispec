@@ -194,6 +194,7 @@ packages:
             type: 21
             value: 41
             value_kind: 2
+            computed_value: 42
             position: 40
             comments: -1
             group_index: 1

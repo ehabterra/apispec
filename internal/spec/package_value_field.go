@@ -123,7 +123,7 @@ func fieldOfInstanceAt(impl *ContextProviderImpl, file *metadata.File, pos, fiel
 		if value == "" {
 			return "", false
 		}
-		return unquoteLiteral(value), true
+		return literalValue(value), true
 	}
 	// The literal does not set this field, so it holds the zero value — which
 	// for the string a parameter name is means there is no name here. Reported

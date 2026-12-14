@@ -290,6 +290,10 @@ type ResponseContextConfig struct {
 	// header states it. One call every such handler makes beats a list that
 	// grows forever, and it carries the EXACT type — `application/pdf` rather
 	// than a per-writer `application/octet-stream` guess (issue #354).
+	//
+	// The same calls naming any OTHER header document it as a response header
+	// (issue #363): one vocabulary for every header a handler sets, so a house
+	// setter listed here documents its headers as well as its media type.
 	ContentTypeWrites []ContentTypeWrite `yaml:"contentTypeWrites,omitempty" json:"contentTypeWrites,omitempty"`
 
 	// ImplicitStatus is the status the framework sends when a handler writes a
@@ -344,7 +348,8 @@ type BufferSink struct {
 }
 
 // ContentTypeWrite describes one call that sets a response header, so the
-// Content-Type it names can be read off it.
+// Content-Type it names can be read off it — and any other header it names
+// documented as a response header (issue #363).
 type ContentTypeWrite struct {
 	// CallRegex matches the callee name, e.g. "^Set$".
 	CallRegex string `yaml:"callRegex,omitempty" json:"callRegex,omitempty"`
@@ -353,7 +358,8 @@ type ContentTypeWrite struct {
 	// NameArgIndex is the argument holding the header NAME, and ValueArgIndex
 	// the one holding its value. A call is a content-type declaration only
 	// when the name argument is literally Content-Type — a header write is not
-	// the signal, and the header it names is.
+	// the signal, and the header it names is. Any other constant name is a
+	// response header.
 	NameArgIndex  int `yaml:"nameArgIndex,omitempty" json:"nameArgIndex,omitempty"`
 	ValueArgIndex int `yaml:"valueArgIndex,omitempty" json:"valueArgIndex,omitempty"`
 }

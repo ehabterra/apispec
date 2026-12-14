@@ -96,17 +96,28 @@ func TestDeclaredValue(t *testing.T) {
 			want:     "X-Computed", ok: true,
 		},
 		{
-			// The LITERAL is preferred over the computed value, because a
-			// go/constant renders through String(), which truncates past 72
-			// characters — on gitea that shortened a 76-character route const
-			// and moved an endpoint to a path no client could call.
-			name: "a long literal is not truncated by the computed form",
+			// The computed value of a string constant is read through
+			// StringVal, never String(), which truncates past 72 characters —
+			// on gitea that shortened a 76-character route const and moved an
+			// endpoint to a path no client could call.
+			name: "a long constant is not truncated by the computed form",
 			variable: &metadata.Variable{
 				Value:         pool.Get(`"` + longRoute + `"`),
 				ValueKind:     pool.Get(metadata.KindLiteral),
 				ComputedValue: constant.MakeString(longRoute),
 			},
 			want: longRoute, ok: true,
+		},
+		{
+			// The rendered literal keeps its escapes as written, its outer
+			// quotes trimmed: the constant's value is what a client sees.
+			name: "an escaped constant reads its value, not its spelling",
+			variable: &metadata.Variable{
+				Value:         pool.Get(`</items>; rel=\"next\`),
+				ValueKind:     pool.Get(metadata.KindLiteral),
+				ComputedValue: constant.MakeString(`</items>; rel="next"`),
+			},
+			want: `</items>; rel="next"`, ok: true,
 		},
 		{
 			// And when only the computed form exists, it is read without

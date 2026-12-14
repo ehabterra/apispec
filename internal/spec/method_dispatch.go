@@ -15,6 +15,8 @@
 package spec
 
 import (
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,7 +36,7 @@ import (
 // the arm that says which verb reached it. A body with a site inside the handler
 // belongs to the arms containing such a site; one whose sites are all outside
 // the handler (a shared helper with no recoverable chain) is attached to every
-// method; one written inside the handler but in no arm (the `default:` case's
+// method; one written inside the handler but in no verb's arm (the `default:` case's
 // 405) is dropped. Two branches that return the *same* status with different
 // bodies are a known limitation — the earlier status-slot pairing keeps one, so
 // they don't split.
@@ -71,12 +73,11 @@ func splitMethodDispatchRoutes(routes []*RouteInfo) []*RouteInfo {
 // the arms say nothing about this verb, so removing bodies on their say-so
 // would be a guess (golden rule #7).
 func scopeRouteToDispatchArm(route *RouteInfo, branches []metadata.MethodBranch, scope handlerScope) *RouteInfo {
-	ranges, _ := dispatchRanges(branches)
-	rs, ok := ranges[route.Method]
-	if !ok {
+	ranges, _, open := dispatchRanges(branches)
+	if _, ok := ranges[route.Method]; !ok {
 		return route
 	}
-	return routeScopedToArm(route, route.Method, "", rs, scope)
+	return routeScopedToArm(route, route.Method, "", ranges, open, scope)
 }
 
 // handlerScope is where a route's handler is written: the file, and the range
@@ -167,7 +168,7 @@ func dispatchScopeOf(meta *metadata.Metadata, ds metadata.DispatchScope) ([]meta
 // splitRouteByMethodBranches builds one RouteInfo per HTTP method named across
 // the dispatch branches, with request/response scoped to that method.
 func splitRouteByMethodBranches(route *RouteInfo, branches []metadata.MethodBranch, scope handlerScope) []*RouteInfo {
-	ranges, order := dispatchRanges(branches)
+	ranges, order, open := dispatchRanges(branches)
 	if len(order) == 0 {
 		return []*RouteInfo{route}
 	}
@@ -177,23 +178,45 @@ func splitRouteByMethodBranches(route *RouteInfo, branches []metadata.MethodBran
 		// The method is the operationId suffix too: neither verb of a split is
 		// the primary one, and two operations differing only in method would
 		// otherwise collide.
-		result = append(result, routeScopedToArm(route, m, m, ranges[m], scope))
+		result = append(result, routeScopedToArm(route, m, m, ranges, open, scope))
 	}
 	return result
 }
+
+// verblessArms is the dispatchRanges key of the arms that name no verb. No
+// HTTP method is spelled "", so it cannot collide with one.
+const verblessArms = ""
 
 // lineRange is one dispatch arm's source range, lines only (see Block: a case
 // clause is compared against, where the column distinction does not arise).
 type lineRange struct{ start, end int }
 
+// verblessArm is a verb-less arm with the verbs that never reach it. The verbs
+// outside excludes can: a header written in it is not provably another
+// method's alone.
+type verblessArm struct {
+	lineRange
+	excludes []string
+}
+
 // dispatchRanges groups the arms by the HTTP method they name, keeping the
 // methods in source order so a split is deterministic (golden rule #1). One
 // method may have several arms, and one arm several methods
 // (`case http.MethodGet, http.MethodHead:`).
-func dispatchRanges(branches []metadata.MethodBranch) (map[string][]lineRange, []string) {
+//
+// The verb-less arms (`default:`, a trailing `else`) are grouped under
+// verblessArms and never appear in order: no operation is split for them, but
+// a line inside one is still inside the dispatch.
+func dispatchRanges(branches []metadata.MethodBranch) (map[string][]lineRange, []string, []verblessArm) {
 	ranges := map[string][]lineRange{}
 	var order []string
+	var open []verblessArm
 	for _, b := range branches {
+		if len(b.Methods) == 0 {
+			ranges[verblessArms] = append(ranges[verblessArms], lineRange{b.StartLine, b.EndLine})
+			open = append(open, verblessArm{lineRange{b.StartLine, b.EndLine}, b.Excludes})
+			continue
+		}
 		for _, m := range b.Methods {
 			if _, seen := ranges[m]; !seen {
 				order = append(order, m)
@@ -201,13 +224,14 @@ func dispatchRanges(branches []metadata.MethodBranch) (map[string][]lineRange, [
 			ranges[m] = append(ranges[m], lineRange{b.StartLine, b.EndLine})
 		}
 	}
-	return ranges, order
+	return ranges, order, open
 }
 
-// routeScopedToArm copies the route with only the request and responses that
-// belong to one verb's arms.
-func routeScopedToArm(route *RouteInfo, method, idSuffix string, rs []lineRange, scope handlerScope) *RouteInfo {
-	inArm := func(line int) bool {
+// routeScopedToArm copies the route with only the request, responses and
+// response headers that belong to one verb's arms. ranges holds every verb's
+// arms, method's among them.
+func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[string][]lineRange, open []verblessArm, scope handlerScope) *RouteInfo {
+	in := func(rs []lineRange, line int) bool {
 		for _, r := range rs {
 			if line >= r.start && line <= r.end {
 				return true
@@ -215,9 +239,32 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, rs []lineRange,
 		}
 		return false
 	}
+	inArm := func(line int) bool { return in(ranges[method], line) }
+	// inAnyArm is asked of a line outside method's arms, so whichever arm
+	// holds it, another verb's or a verb-less one, that arm is not this
+	// method's.
+	inAnyArm := func(line int) bool {
+		for _, rs := range ranges {
+			if in(rs, line) {
+				return true
+			}
+		}
+		return false
+	}
+	// inOpenArm reports whether a line is in a verb-less arm method can
+	// reach: an arm whose condition names no verb runs for the verbs no arm
+	// above it took, so a header written there may well be method's.
+	inOpenArm := func(line int) bool {
+		for _, a := range open {
+			if line >= a.start && line <= a.end && !slices.Contains(a.excludes, method) {
+				return true
+			}
+		}
+		return false
+	}
 	// belongsTo reports whether a body reached through these call sites belongs
 	// to method m. A site inside one of m's arms is decisive; a site inside the
-	// handler but in no arm (the `default:` case, or code before the switch)
+	// handler but in no verb's arm (the `default:` case, or code before the switch)
 	// belongs to no method; and a body with no site inside the handler at all —
 	// a shared helper whose chain was not recovered — is attached to every
 	// method rather than dropped, since it is genuinely part of this route.
@@ -245,10 +292,56 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, rs []lineRange,
 	nr.Response = map[string]*ResponseInfo{}
 	nr.Request = nil
 
-	for slot, resp := range route.Response {
-		if resp != nil && belongsTo(sitesOf(resp.EntrySites, resp.File, resp.Line)) {
-			nr.Response[slot] = resp
+	// headerBelongs reports whether a response header is sent for method.
+	// Unlike a body, a header set ahead of the switch — inside the handler, in
+	// no arm — goes out with every method's response, so only a header whose
+	// every write is on other arms (other verbs', or the `default:` one)
+	// leaves this method's copy — unless one is in a verb-less arm this method
+	// can reach (see inOpenArm). One response slot holds what several arms
+	// send (see belongsTo), and its headers are each arm's own.
+	headerBelongs := func(top codePos) bool {
+		if !scope.contains(top) {
+			return true
 		}
+		return inArm(top.line) || !inAnyArm(top.line) || inOpenArm(top.line)
+	}
+
+	for slot, resp := range route.Response {
+		if resp == nil || !belongsTo(sitesOf(resp.EntrySites, resp.File, resp.Line)) {
+			continue
+		}
+		// Each write is kept or dropped on its own, so a header written by
+		// several arms ends with only this method's values: its example is
+		// what these writes agree on, not what every method's did.
+		var scoped map[string]ResponseHeaderWrite
+		for key, h := range resp.Headers {
+			kept := h.origins[:0:0]
+			for _, o := range h.origins {
+				if headerBelongs(o.top) {
+					kept = append(kept, o)
+				}
+			}
+			if len(kept) == len(h.origins) {
+				continue
+			}
+			if scoped == nil {
+				scoped = maps.Clone(resp.Headers)
+			}
+			if len(kept) == 0 {
+				delete(scoped, key)
+				continue
+			}
+			h.origins = kept
+			h.Example = originsExample(kept)
+			scoped[key] = h
+		}
+		if scoped != nil {
+			// The response is shared with the other methods' copies.
+			cp := *resp
+			cp.Headers = scoped
+			resp = &cp
+		}
+		nr.Response[slot] = resp
 	}
 	if route.Request != nil &&
 		belongsTo(sitesOf(route.Request.EntrySites, route.Request.File, route.Request.Line)) {
