@@ -293,6 +293,10 @@ func MergeFrameworkConfigs(primary *APISpecConfig, secondaries ...*APISpecConfig
 	if primary == nil {
 		return nil
 	}
+	// Before the dedupe indexes are built: the rewrite can turn the primary's
+	// content-type pattern into one a secondary also carries, and the index
+	// must see the rewritten key or that copy is appended as a duplicate.
+	mergeResponseContext(primary, secondaries)
 	seenRoute := map[string]bool{}
 	for _, p := range primary.Framework.RoutePatterns {
 		seenRoute[routePatternKey(p)] = true
@@ -325,8 +329,6 @@ func MergeFrameworkConfigs(primary *APISpecConfig, secondaries ...*APISpecConfig
 	for _, e := range primary.Framework.ErrorSentinels {
 		seenSentinel[sentinelKey(e)] = true
 	}
-
-	mergeResponseContext(primary, secondaries)
 
 	for _, sec := range secondaries {
 		if sec == nil {

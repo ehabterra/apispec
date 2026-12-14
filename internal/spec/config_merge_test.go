@@ -431,6 +431,25 @@ func TestMergeResponseContext(t *testing.T) {
 		}
 	})
 
+	t.Run("a full secondary's identical content-type pattern is not appended", func(t *testing.T) {
+		// Unfiltered, gin's own content-type pattern travels; once the
+		// primary's is re-derived over the merged writes the two are the same
+		// pattern, and first-occurrence-wins must keep only the primary's.
+		merged := MergeFrameworkConfigs(DefaultMuxConfig(), DefaultGinConfig())
+		var ct []ResponsePattern
+		for _, p := range merged.Framework.ResponsePatterns {
+			if p.ContentTypeFromHeaderWrite {
+				ct = append(ct, p)
+			}
+		}
+		if len(ct) != 1 {
+			t.Fatalf("content-type response patterns = %+v, want exactly one", ct)
+		}
+		if got, want := ct[0].CallRegex, anyCallRegex(merged.Framework.ResponseContext.ContentTypeWrites); got != want {
+			t.Errorf("content-type pattern CallRegex = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("gin primary gains mux's serializer-level transforms and sinks", func(t *testing.T) {
 		merged := MergeFrameworkConfigs(DefaultGinConfig(), SecondaryView(DefaultMuxConfig()))
 		rc := merged.Framework.ResponseContext
