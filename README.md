@@ -178,7 +178,7 @@ git diff --exit-code openapi.yaml
 | Category | Fails when | What it costs the document |
 |---|---|---|
 | `security` | auth middleware matched no `securityMappings` entry | the endpoints behind it are documented as **public** |
-| `paths` | a registration's path is built at runtime, or nothing matched | the endpoint is **missing entirely** |
+| `paths` | no part of a registration's path could be read, or nothing matched | the endpoint is **missing entirely** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`) cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |

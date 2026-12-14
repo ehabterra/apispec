@@ -171,14 +171,19 @@ name their registration site on stderr and come back from
 catches what it cannot know. A useful set:
 
 1. **Run with `--strict`.** It exits `3` when auth middleware matched no
-   security mapping, a path was built at runtime, a schema came out empty, an
-   expansion budget cut the walk short, or a package failed to load. Gate on a
-   subset with `--strict=security,paths`. The spec is written either way, so the
-   job can still publish and diff it. From the library,
+   security mapping, no part of a path could be read, a schema came out empty,
+   an expansion budget cut the walk short, or a package failed to load. A path
+   that is only partly built at runtime (`/{dynamicBase}/dyn`) is documented
+   with its placeholder and does not trip `--strict`. Gate on a subset with
+   `--strict=security,paths`. The spec is written either way, so the job can
+   still publish and diff it. From the library,
    `Generator.UnresolvedPaths()` returns the unresolved paths themselves.
-2. **Count the routes.** Assert the number of paths in the generated spec against
-   a floor you ratchet upward. A route `--strict` never saw (registered in code
-   the walk does not reach) only shows up as a lower count.
+2. **Count the operations.** Assert the number of operations (method and path
+   pairs, not paths: a dropped `POST` on a path that keeps its `GET` leaves the
+   path count unchanged) against a floor you ratchet upward. A route `--strict`
+   never saw (registered in code the walk does not reach) only shows up as a
+   lower count. A count cannot see one route replaced by another; the diff
+   below does.
 3. **Diff the spec in CI.** Regenerate and `git diff --exit-code` the committed
    spec: output is deterministic, so any diff is a real change.
 4. **Read the Insight report** (`apispecui`, the ◷ tab) after a version bump. It
