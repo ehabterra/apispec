@@ -16,6 +16,7 @@ package spec
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -86,9 +87,18 @@ func HTTPSecondaryConfig() *APISpecConfig {
 			CredentialReads:  stdlibCredentialReads(),
 			// A handler reached through the stdlib surface writes to an
 			// http.ResponseWriter, so a body it writes without stating a status
-			// is sent as 200 (issue #369). Only the implicit status is layered;
-			// see SecondaryView on why the writer types are not.
-			ResponseContext: ResponseContextConfig{ImplicitStatus: http.StatusOK},
+			// is sent as 200 (issue #369), and it declares its media type and
+			// headers through that writer's http.Header (issue #803). The
+			// serializer-level transforms and sinks are left out: every
+			// framework config either carries them or deliberately does not,
+			// and layering them here would change how a single-framework
+			// project's own handlers are read.
+			ResponseContext: ResponseContextConfig{
+				WriterTypeRegexes:           frameworkWriterTypes(),
+				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
+				ContentTypeWrites:           stdlibContentTypeWrites(),
+				ImplicitStatus:              http.StatusOK,
+			},
 			RequestBodyPatterns: []RequestBodyPattern{
 				jsonDecodeRequestPattern(".*json(iter)?\\.\\*Decoder"),
 				jsonUnmarshalRequestPattern("json"),
@@ -164,6 +174,16 @@ func HTTPSecondaryConfig() *APISpecConfig {
 // eventual fix (tracked with cross-framework mount composition in issue
 // #138). The receiving config is untouched; a filtered copy is returned.
 //
+// The response context follows the same rule. Writer types are
+// fully-qualified type names, scoped like ExternalTypes below; a Content-Type
+// write needs its receiver constraint and a body transform or buffer sink its
+// package one, or it is dropped. The writer types travel even though they gate
+// which encodes count as responses: every framework's list starts from
+// frameworkWriterTypes, so the union is a superset of each side's gate and can
+// only keep an encode one side alone would have kept. A side whose list is
+// empty has the gate OFF, and the merge keeps it off (see
+// MergeFrameworkConfigs) — the empty list travels as itself (issue #803).
+//
 // ExternalTypes survive unfiltered: they are keyed by a fully-qualified type
 // name (`github.com/gin-gonic/gin.H`), which is a scope no weaker than a
 // receiver constraint — the entry can only ever claim its own framework's
@@ -176,14 +196,8 @@ func SecondaryView(cfg *APISpecConfig) *APISpecConfig {
 		return nil
 	}
 	out := &APISpecConfig{Framework: FrameworkConfig{
-		RequestContext: cfg.Framework.RequestContext,
-		// Only the implicit status travels from the response context: it
-		// describes what the SERVER sends when a handler states no status, so it
-		// is true of a secondary framework's handlers too. The writer-type
-		// regexes deliberately do not travel — they GATE which encodes count as
-		// responses, and one framework's writer types would drop the other's
-		// (issue #369, keeping #212's "secondary costs nothing" rule).
-		ResponseContext: ResponseContextConfig{ImplicitStatus: cfg.Framework.ResponseContext.ImplicitStatus},
+		RequestContext:  cfg.Framework.RequestContext,
+		ResponseContext: secondaryResponseContext(cfg.Framework.ResponseContext),
 	}}
 	// Copied rather than aliased so an append by a later caller cannot reach
 	// the source config's backing array.
@@ -228,6 +242,41 @@ func SecondaryView(cfg *APISpecConfig) *APISpecConfig {
 	return out
 }
 
+// secondaryResponseContext is SecondaryView's filter over a response context.
+// Copied rather than aliased, like the pattern lists.
+//
+// Without it a secondary framework lost its whole response side but the
+// implicit status: on a gin API next to a gorilla/mux router, with mux
+// primary, gin's c.Header writes and gin.ResponseWriter were absent from the
+// effective config, so a gin handler's declared media type and response
+// headers went undocumented (issue #803) — the very dependence on which
+// framework sorts first that issue #212 removed everywhere else.
+func secondaryResponseContext(rc ResponseContextConfig) ResponseContextConfig {
+	out := ResponseContextConfig{
+		WriterTypeRegexes:           append([]string(nil), rc.WriterTypeRegexes...),
+		WriterCompatibleTypeRegexes: append([]string(nil), rc.WriterCompatibleTypeRegexes...),
+		// It describes what the SERVER sends when a handler states no status,
+		// so it is true of a secondary framework's handlers too (issue #369).
+		ImplicitStatus: rc.ImplicitStatus,
+	}
+	for _, w := range rc.ContentTypeWrites {
+		if w.RecvTypeRegex != "" {
+			out.ContentTypeWrites = append(out.ContentTypeWrites, w)
+		}
+	}
+	for _, t := range rc.BodyTransforms {
+		if t.PkgRegex != "" {
+			out.BodyTransforms = append(out.BodyTransforms, t)
+		}
+	}
+	for _, b := range rc.BufferSinks {
+		if b.PkgRegex != "" {
+			out.BufferSinks = append(out.BufferSinks, b)
+		}
+	}
+	return out
+}
+
 // MergeFrameworkConfigs layers secondary framework configs under the primary:
 // pattern lists are appended in order with first-occurrence-wins dedupe (the
 // primary's variant of a pattern always beats a secondary's), and the request
@@ -235,7 +284,8 @@ func SecondaryView(cfg *APISpecConfig) *APISpecConfig {
 // merge the same way, keyed by type name (issue #212) — every other framework
 // preset carries only its own types, so the union is what "both frameworks are
 // present" means. Error sentinels are package-scoped and union likewise, as do
-// the validator tag keys. Info, Defaults, overrides and mappings stay the
+// the validator tag keys. The response context's lists union the same way
+// (see mergeResponseContext). Info, Defaults, overrides and mappings stay the
 // primary's alone. The primary is mutated and returned; a nil primary returns
 // nil (mirroring SecondaryView's guard, since both are exported through the
 // public spec package).
@@ -243,6 +293,10 @@ func MergeFrameworkConfigs(primary *APISpecConfig, secondaries ...*APISpecConfig
 	if primary == nil {
 		return nil
 	}
+	// Before the dedupe indexes are built: the rewrite can turn the primary's
+	// content-type pattern into one a secondary also carries, and the index
+	// must see the rewritten key or that copy is appended as a duplicate.
+	mergeResponseContext(primary, secondaries)
 	seenRoute := map[string]bool{}
 	for _, p := range primary.Framework.RoutePatterns {
 		seenRoute[routePatternKey(p)] = true
@@ -336,16 +390,104 @@ func MergeFrameworkConfigs(primary *APISpecConfig, secondaries ...*APISpecConfig
 			primary.Framework.RequestContext.TypeRegexes, sec.Framework.RequestContext.TypeRegexes...)
 		primary.Framework.RequestContext.BodyAccessors = appendUniqueStrings(
 			primary.Framework.RequestContext.BodyAccessors, sec.Framework.RequestContext.BodyAccessors...)
+	}
+	return primary
+}
+
+// mergeResponseContext unions the secondaries' response-context lists into the
+// primary's, primary first and each secondary in order, first occurrence wins.
+//
+// The writer types are the one list a union could hurt, because they GATE
+// which encodes count as responses: a config that lists none has the gate off,
+// and turning it on for that side's handlers could drop encodes it never meant
+// to judge. So an empty list on any side — the primary or a secondary — leaves
+// the merged gate off rather than letting the other side switch it on (golden
+// rule #7). No shipped framework config is in that state; the rule is for
+// project configs layered through the public merge.
+//
+// The content-type response pattern's CallRegex is derived from the
+// ContentTypeWrites (contentTypeResponsePattern), and the secondary's copy of
+// that pattern carries no receiver constraint, so SecondaryView drops it. The
+// primary's copy is therefore re-derived over the merged writes, or a
+// secondary's shorthand — gin's c.Header — would be configured and never
+// matched. A pattern whose CallRegex is not the derived one was written by
+// hand and is left as it stands.
+func mergeResponseContext(primary *APISpecConfig, secondaries []*APISpecConfig) {
+	rc := &primary.Framework.ResponseContext
+	derivedCallRegex := anyCallRegex(rc.ContentTypeWrites)
+	gateOff := len(rc.WriterTypeRegexes) == 0
+
+	seenCT := map[ContentTypeWrite]bool{}
+	for _, w := range rc.ContentTypeWrites {
+		seenCT[w] = true
+	}
+	seenTransform := map[BodyTransform]bool{}
+	for _, t := range rc.BodyTransforms {
+		seenTransform[t] = true
+	}
+	seenSink := map[BufferSink]bool{}
+	for _, b := range rc.BufferSinks {
+		seenSink[b] = true
+	}
+	ctAdded := false
+	for _, sec := range secondaries {
+		if sec == nil {
+			continue
+		}
+		src := sec.Framework.ResponseContext
+		if len(src.WriterTypeRegexes) == 0 {
+			gateOff = true
+		}
+		rc.WriterTypeRegexes = appendUniqueStrings(rc.WriterTypeRegexes, src.WriterTypeRegexes...)
+		rc.WriterCompatibleTypeRegexes = appendUniqueStrings(
+			rc.WriterCompatibleTypeRegexes, src.WriterCompatibleTypeRegexes...)
+		for _, w := range src.ContentTypeWrites {
+			if !seenCT[w] {
+				seenCT[w] = true
+				rc.ContentTypeWrites = append(rc.ContentTypeWrites, w)
+				ctAdded = true
+			}
+		}
+		for _, t := range src.BodyTransforms {
+			if !seenTransform[t] {
+				seenTransform[t] = true
+				rc.BodyTransforms = append(rc.BodyTransforms, t)
+			}
+		}
+		for _, b := range src.BufferSinks {
+			if !seenSink[b] {
+				seenSink[b] = true
+				rc.BufferSinks = append(rc.BufferSinks, b)
+			}
+		}
 		// The implicit status is a property of HTTP, not of the framework that
 		// happened to sort first: a chi handler writing a body without stating a
 		// status still sends 200 when gin is primary. Only the ABSENCE is filled
 		// — a primary that declares one keeps it (issue #369, under #212's rule
 		// that being secondary costs a framework nothing).
-		if primary.Framework.ResponseContext.ImplicitStatus == 0 {
-			primary.Framework.ResponseContext.ImplicitStatus = sec.Framework.ResponseContext.ImplicitStatus
+		if rc.ImplicitStatus == 0 {
+			rc.ImplicitStatus = src.ImplicitStatus
 		}
 	}
-	return primary
+	if gateOff {
+		rc.WriterTypeRegexes = nil
+	}
+	if !ctAdded {
+		return
+	}
+	merged := anyCallRegex(rc.ContentTypeWrites)
+	if merged == derivedCallRegex {
+		return
+	}
+	// Cloned before the element write: the primary owns its slice, but not
+	// necessarily the backing array it was built on.
+	patterns := slices.Clone(primary.Framework.ResponsePatterns)
+	for i := range patterns {
+		if patterns[i].ContentTypeFromHeaderWrite && patterns[i].CallRegex == derivedCallRegex {
+			patterns[i].CallRegex = merged
+		}
+	}
+	primary.Framework.ResponsePatterns = patterns
 }
 
 // routePatternKey identifies a route pattern by its matching surface — the
