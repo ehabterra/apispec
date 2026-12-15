@@ -32,9 +32,13 @@ const computedValueKey = "computed_value"
 
 // computedValueYAML is the on-disk shape of a constant.Value.
 type computedValueYAML struct {
-	Kind  string `yaml:"kind"`
-	Value string `yaml:"value"`
+	Kind string `yaml:"kind"`
+	// Value is a pointer so a missing or null payload is distinguishable from
+	// an explicit empty string, which is a real constant.
+	Value *string `yaml:"value"`
 }
+
+func strp(s string) *string { return &s }
 
 // encodeComputedValue returns the serialisable form of a computed value, or
 // nil when it has none that can be restored (complex constants, and plain
@@ -46,13 +50,13 @@ func encodeComputedValue(v any) *computedValueYAML {
 	}
 	switch cv.Kind() {
 	case constant.String:
-		return &computedValueYAML{Kind: "string", Value: constant.StringVal(cv)}
+		return &computedValueYAML{Kind: "string", Value: strp(constant.StringVal(cv))}
 	case constant.Bool:
-		return &computedValueYAML{Kind: "bool", Value: cv.ExactString()}
+		return &computedValueYAML{Kind: "bool", Value: strp(cv.ExactString())}
 	case constant.Int:
-		return &computedValueYAML{Kind: "int", Value: cv.ExactString()}
+		return &computedValueYAML{Kind: "int", Value: strp(cv.ExactString())}
 	case constant.Float:
-		return &computedValueYAML{Kind: "float", Value: cv.ExactString()}
+		return &computedValueYAML{Kind: "float", Value: strp(cv.ExactString())}
 	}
 	return nil
 }
@@ -60,25 +64,29 @@ func encodeComputedValue(v any) *computedValueYAML {
 // decodeComputedValue rebuilds a constant.Value, or returns nil when the text
 // does not restore one.
 func decodeComputedValue(c computedValueYAML) constant.Value {
+	if c.Value == nil {
+		return nil
+	}
+	val := *c.Value
 	switch c.Kind {
 	case "string":
-		return constant.MakeString(c.Value)
+		return constant.MakeString(val)
 	case "bool":
-		switch c.Value {
+		switch val {
 		case "true":
 			return constant.MakeBool(true)
 		case "false":
 			return constant.MakeBool(false)
 		}
 	case "int":
-		if i, ok := new(big.Int).SetString(c.Value, 10); ok {
+		if i, ok := new(big.Int).SetString(val, 10); ok {
 			return constant.Make(i)
 		}
 	case "float":
-		if r, ok := new(big.Rat).SetString(c.Value); ok {
+		if r, ok := new(big.Rat).SetString(val); ok {
 			return constant.ToFloat(constant.Make(r))
 		}
-		if f, _, err := big.ParseFloat(c.Value, 0, 512, big.ToNearestEven); err == nil && !f.IsInf() {
+		if f, _, err := big.ParseFloat(val, 0, 512, big.ToNearestEven); err == nil && !f.IsInf() {
 			return constant.ToFloat(constant.Make(f))
 		}
 	}

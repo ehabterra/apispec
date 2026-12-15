@@ -92,6 +92,8 @@ func TestComputedValueUnrestorableIsNil(t *testing.T) {
 		"computed_value: {kind: bool, value: maybe}",
 		"computed_value: {kind: float, value: zzz}",
 		"computed_value: {kind: weird, value: x}",
+		"computed_value: {kind: string}",
+		"computed_value: {kind: string, value: null}",
 		"computed_value: scalar",
 		"computed_value: [1, 2]",
 	} {
@@ -161,5 +163,16 @@ func TestComputedValueLegacyScalarsAliasesAndInf(t *testing.T) {
 	}
 	if got := cv(load(t, "v:\n  name: 1\n  computed_value: 1.5\n")); got != nil {
 		t.Errorf("legacy float scalar stays unresolved, got %v", got)
+	}
+}
+
+func TestComputedValueExplicitEmptyStringKept(t *testing.T) {
+	var v Variable
+	if err := yaml.Unmarshal([]byte(`computed_value: {kind: string, value: ""}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	cv, ok := v.ComputedValue.(constant.Value)
+	if !ok || cv.Kind() != constant.String || constant.StringVal(cv) != "" {
+		t.Errorf("loaded %#v, want empty string constant", v.ComputedValue)
 	}
 }
