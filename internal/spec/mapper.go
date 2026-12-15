@@ -17,6 +17,7 @@ package spec
 import (
 	"fmt"
 	"go/ast"
+	goconstant "go/constant"
 	godoc "go/doc"
 	"go/types"
 	"log"
@@ -3659,6 +3660,15 @@ func extractEnumValues(constants []EnumConstant) []interface{} {
 func extractConstantValue(val interface{}) interface{} {
 	if val == nil {
 		return nil
+	}
+
+	// A string constant's String() is a display form: it is quoted, keeps Go
+	// escape sequences, and is truncated with "..." past about 70 characters.
+	// Stripping quotes therefore leaves a truncated value with its leading
+	// quote and an escaped value with its backslashes, so take the exact text
+	// instead (issue #818). Other kinds keep the parsing below.
+	if cv, ok := val.(goconstant.Value); ok && cv.Kind() == goconstant.String {
+		return goconstant.StringVal(cv)
 	}
 
 	// Try to use the String() method if available to extract the value
