@@ -241,6 +241,9 @@ type Metadata struct {
 	// name — see PackageVarAssignedInInitializer. Not serialised, like
 	// addressedVars.
 	initializerWrites map[string]map[string]bool
+	// nonAssignWrites covers range-assignment and increment/decrement targets,
+	// which do not have an ast.AssignStmt or an AssignmentMap entry.
+	nonAssignWrites map[string]map[string]bool
 	// sortedTypeNames caches each FILE's type names in sorted order, with the
 	// type count they were sorted at — the same shape and the same reason as
 	// sortedFiles above, for the inner loop of astFileFromFn.
@@ -445,6 +448,13 @@ func (m *Metadata) PackageVarAddressed(pkgPath, name string) bool {
 // YAML does not record it, and answers false.
 func (m *Metadata) PackageVarAssignedInInitializer(pkgPath, name string) bool {
 	return m.initializerWrites[pkgPath][name]
+}
+
+// PackageVarWrittenWithoutAssign reports a range assignment or increment/decrement
+// of a package variable, identified by its type-checker object. Like Assignment.Target,
+// this fact is available for live analysis and is not serialized to YAML.
+func (m *Metadata) PackageVarWrittenWithoutAssign(pkgPath, name string) bool {
+	return m.nonAssignWrites[pkgPath][name]
 }
 
 // SortedFileNames returns a package's file names in sorted order.

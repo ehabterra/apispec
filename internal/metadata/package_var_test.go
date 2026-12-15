@@ -40,6 +40,17 @@ var Root = &Engine{}
 var API *Group
 
 func Setup() { API = Root.Group("/api") }
+var LoopKey string
+var LoopValue int
+var Counter int
+var Shadowed int
+var UntouchedMember int
+func MutateRange() { for LoopKey, LoopValue = range map[string]int{} {} }
+func MutateCounter() { Counter++; Counter-- }
+func ShadowedLoop() { for Shadowed := range []int{} { Shadowed++ } }
+type CounterHolder struct { UntouchedMember int }
+func (h *CounterHolder) Touch() { h.UntouchedMember++ }
+
 `
 
 const pkgVarLibB = `package lib
@@ -260,5 +271,23 @@ var Left, Right = 1, 2
 		if v.TupleInit != want {
 			t.Errorf("%s: TupleInit = %v, want %v", name, v.TupleInit, want)
 		}
+	}
+}
+
+func TestPackageVarRangeAndIncrementWrites(t *testing.T) {
+	meta := packageVarMeta(t)
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"LoopKey", true}, {"LoopValue", true}, {"Counter", true},
+		{"Shadowed", false}, {"UntouchedMember", false}, {"Root", false},
+	} {
+		if got := meta.PackageVarWrittenWithoutAssign("example.com/lib", tc.name); got != tc.want {
+			t.Errorf("%s written=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if (&Metadata{}).PackageVarWrittenWithoutAssign("example.com/lib", "Counter") {
+		t.Fatal("empty metadata reports a write")
 	}
 }

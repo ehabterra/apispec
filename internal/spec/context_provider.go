@@ -197,6 +197,7 @@ func (c *ContextProviderImpl) reassignedPackageVar(pkgKey, name string) bool {
 		}
 	}
 	return c.reassigned[pkgKey][name] ||
+		c.meta.PackageVarWrittenWithoutAssign(pkgKey, name) ||
 		c.meta.PackageVarAssignedInInitializer(pkgKey, name) ||
 		c.meta.PackageVarAddressed(pkgKey, name)
 }
