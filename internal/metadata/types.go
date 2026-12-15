@@ -1367,9 +1367,17 @@ type Block struct {
 	// Kept apart from Terminates on purpose: a branch lands inside the
 	// function, so code past the target region still runs after it, and
 	// counting it as an exit would make that code an alternative of the arm.
-	// `goto` and `fallthrough` record nothing — where a goto lands is not a
-	// region, and fallthrough continues into the next clause.
+	// `goto` and `fallthrough` record nothing here — where a goto lands is
+	// not a region, and fallthrough continues into the next clause (see
+	// FallsThrough).
 	Leaves int `yaml:"leaves,omitempty"`
+
+	// FallsThrough records that this switch case ends in `fallthrough`, so
+	// the next clause in the source runs after it. That clause shares this
+	// one's Group yet is no alternative of it: a chain of falling-through
+	// clauses runs as one path, and only clauses no chain connects are
+	// exclusive.
+	FallsThrough bool `yaml:"falls_through,omitempty"`
 
 	// Group ties together the arms of ONE conditional — every arm of an
 	// if/else-if/else chain, or every case of one switch or select — with a

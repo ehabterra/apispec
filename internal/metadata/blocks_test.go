@@ -394,6 +394,40 @@ func TestCollectBlocksLeaves(t *testing.T) {
 	}
 }
 
+// TestCollectBlocksFallsThrough records which switch cases run on into the
+// next clause, the fact that keeps a fallthrough chain from reading as
+// alternatives.
+func TestCollectBlocksFallsThrough(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want []bool // Block.FallsThrough per block, in source order
+	}{
+		{"a case ending in fallthrough",
+			"switch v() {\ncase 1:\n a()\n fallthrough\ncase 2:\n b()\n}", []bool{true, false}},
+		{"a chain into default",
+			"switch v() {\ncase 1:\n fallthrough\ncase 2:\n fallthrough\ndefault:\n}", []bool{true, true, false}},
+		{"a case ending otherwise",
+			"switch v() {\ncase 1:\n a()\ncase 2:\n break\n}", []bool{false, false}},
+		{"a fallthrough-ended case inside an arm is the case's, not the arm's",
+			"if x() {\n switch v() {\n case 1:\n  fallthrough\n case 2:\n }\n}", []bool{false, true, false}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks, _, _ := parseBody(t, tc.body)
+			if len(blocks) != len(tc.want) {
+				t.Fatalf("got %d blocks (%s), want %d", len(blocks), shape(blocks), len(tc.want))
+			}
+			for i, want := range tc.want {
+				if blocks[i].FallsThrough != want {
+					t.Errorf("block %d (%s): FallsThrough = %v, want %v", i, blocks[i].Kind, blocks[i].FallsThrough, want)
+				}
+			}
+		})
+	}
+}
+
 func TestCollectBlocksNilSafety(t *testing.T) {
 	if got := collectBlocks(nil, token.NewFileSet()); got != nil {
 		t.Errorf("nil body: want nil, got %v", got)

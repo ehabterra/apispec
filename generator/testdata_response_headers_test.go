@@ -132,6 +132,10 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// An exit on the render's sibling arm never runs after it.
 			"GET /after-else-continue": {"201": {"X-After"}},
 			"GET /after-else-return":   {"201": {"X-After"}},
+			// A case exit is an alternative of the render's case only when no
+			// `fallthrough` chain joins the two.
+			"GET /after-fallthrough-return": {"201": nil},
+			"GET /after-case-other-return":  {"201": {"X-After"}},
 		}},
 		{"response_headers_httprouter", spec.DefaultHttprouterConfig(), shared},
 	}

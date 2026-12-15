@@ -289,6 +289,7 @@ func (idx *blockIndex) declEntry(pos codePos) codePos {
 // write, of which exactly one is sent — apart from `A; …; B`, two bodies on the
 // same path where the second is a different response entirely. Both are
 // dominated by the write; only the first pair are alternatives (issue #391).
+// Switch cases a `fallthrough` joins are not: both run on one path.
 //
 // Conservative in the direction that preserves behaviour: unknown positions or
 // an unindexed file answer false, so nothing is treated as an alternative on
@@ -306,7 +307,10 @@ func (idx *blockIndex) exclusive(a, b codePos) bool {
 		for j, armB := range blocks {
 			// b is in a sibling arm of the same conditional. Groups are unique
 			// per file in the index, so a sibling is in the same declaration.
-			if i != j && armB.Group == armA.Group && blockContains(armB.Block, b) {
+			// Switch cases a `fallthrough` chain joins are one path, not
+			// alternatives.
+			if i != j && armB.Group == armA.Group && blockContains(armB.Block, b) &&
+				!fallsInto(blocks, armA.Block, armB.Block) {
 				return true
 			}
 		}
@@ -379,6 +383,33 @@ func (idx *blockIndex) alwaysFollows(earlier, later codePos) bool {
 		}
 	}
 	return true
+}
+
+// fallsInto reports whether a `fallthrough` chain joins two arms of one
+// switch: every clause from the earlier of the two up to the later ends in
+// `fallthrough`, so the later runs after the earlier. Clauses of a group are
+// disjoint and fall through in source order, so the clauses between are the
+// group's arms starting at or after the earlier one and before the later.
+func fallsInto(blocks []indexedBlock, x, y metadata.Block) bool {
+	first, second := x, y
+	if blockStartsBefore(y, x) {
+		first, second = y, x
+	}
+	if !first.FallsThrough {
+		return false
+	}
+	for _, arm := range blocks {
+		if arm.Group == first.Group && !blockStartsBefore(arm.Block, first) &&
+			blockStartsBefore(arm.Block, second) && !arm.FallsThrough {
+			return false
+		}
+	}
+	return true
+}
+
+// blockStartsBefore reports whether a starts before b does.
+func blockStartsBefore(a, b metadata.Block) bool {
+	return a.StartLine < b.StartLine || (a.StartLine == b.StartLine && a.StartCol < b.StartCol)
 }
 
 // postFollows reports whether later runs whenever earlier does, where earlier

@@ -243,6 +243,38 @@ func afterElseReturn(c *fiber.Ctx) error {
 	return nil
 }
 
+// afterFallthroughReturn falls from the 201's case into one that can return
+// before the header: the two clauses run as one path, so the header is not
+// always sent with the 201.
+func afterFallthroughReturn(c *fiber.Ctx) error {
+	switch c.Query("mode") {
+	case "a":
+		_ = c.Status(fiber.StatusCreated).JSON(Item{})
+		fallthrough
+	default:
+		if c.Query("bad") != "" {
+			return nil
+		}
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
+// afterCaseOtherReturn returns only from a case the 201's never runs into, so
+// the header is set whenever the 201 is sent.
+func afterCaseOtherReturn(c *fiber.Ctx) error {
+	switch c.Query("mode") {
+	case "a":
+		_ = c.Status(fiber.StatusCreated).JSON(Item{})
+	default:
+		if c.Query("bad") != "" {
+			return nil
+		}
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
 func main() {
 	app := fiber.New()
 	app.Get("/items", list)
@@ -264,5 +296,7 @@ func main() {
 	app.Get("/after-loop-sometimes", afterLoopSometimes)
 	app.Get("/after-else-continue", afterElseContinue)
 	app.Get("/after-else-return", afterElseReturn)
+	app.Get("/after-fallthrough-return", afterFallthroughReturn)
+	app.Get("/after-case-other-return", afterCaseOtherReturn)
 	_ = app.Listen(":8080")
 }

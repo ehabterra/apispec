@@ -88,7 +88,18 @@ func (c *blockCollector) add(kind BlockKind, start, end token.Pos, parent, group
 	})
 	idx := len(c.blocks)
 	c.blocks[idx-1].Leaves = c.leaves(body, idx)
+	c.blocks[idx-1].FallsThrough = fallsThrough(body)
 	return idx
+}
+
+// fallsThrough reports whether a statement list ends in `fallthrough`, which
+// Go allows only as the last statement of an expression switch's case.
+func fallsThrough(body []ast.Stmt) bool {
+	if len(body) == 0 {
+		return false
+	}
+	branch, ok := body[len(body)-1].(*ast.BranchStmt)
+	return ok && branch.Tok == token.FALLTHROUGH
 }
 
 // leaves resolves the region a `break` or `continue` ending body skips the rest

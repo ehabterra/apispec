@@ -236,6 +236,29 @@ func TestExclusive(t *testing.T) {
 		t.Error("a case that breaks must not make the code after the switch an alternative")
 	}
 
+	// Cases a `fallthrough` chain joins run as one path, in either order of
+	// asking; a case the chain does not reach stays an alternative.
+	c1 := meta.Block{Kind: meta.BlockCase, StartLine: 60, StartCol: 1, EndLine: 62, EndCol: 80, Group: 3, FallsThrough: true}
+	c2 := meta.Block{Kind: meta.BlockCase, StartLine: 63, StartCol: 1, EndLine: 65, EndCol: 80, Group: 3, FallsThrough: true}
+	c3 := meta.Block{Kind: meta.BlockCase, StartLine: 66, StartCol: 1, EndLine: 68, EndCol: 80, Group: 3}
+	c4 := meta.Block{Kind: meta.BlockDefault, StartLine: 69, StartCol: 1, EndLine: 71, EndCol: 80, Group: 3}
+	chain := indexOf(c1, c2, c3, c4)
+	for _, tc := range []struct {
+		name string
+		a, b codePos
+		want bool
+	}{
+		{"a case and the one it falls into", at(61, 3), at(64, 3), false},
+		{"asked the other way round", at(64, 3), at(61, 3), false},
+		{"two links down the chain", at(61, 3), at(67, 3), false},
+		{"past the end of the chain", at(61, 3), at(70, 3), true},
+		{"a case and an earlier one it never runs into", at(70, 3), at(67, 3), true},
+	} {
+		if got := chain.exclusive(tc.a, tc.b); got != tc.want {
+			t.Errorf("%s: exclusive(%v, %v) = %v, want %v", tc.name, tc.a, tc.b, got, tc.want)
+		}
+	}
+
 	// Missing facts answer false: nothing is an alternative on a guess.
 	if idx.exclusive(codePos{}, at(15, 3)) || idx.exclusive(at(11, 3), codePos{}) {
 		t.Error("unknown positions must not be reported as exclusive")
