@@ -2916,7 +2916,9 @@ packages:
             type: -1
             value: 175
             value_kind: 4
-            computed_value: {}
+            computed_value:
+              kind: string
+              value: uppercase
             position: 173
             comments: -1
             group_index: 1
@@ -2928,7 +2930,9 @@ packages:
             resolved_type: 168
             value: 134
             value_kind: 4
-            computed_value: 149
+            computed_value:
+              kind: int
+              value: "149"
             position: 170
             comments: -1
             group_index: 1
@@ -2940,7 +2944,9 @@ packages:
             resolved_type: 168
             value: 133
             value_kind: 4
-            computed_value: 1
+            computed_value:
+              kind: int
+              value: "1"
             position: 167
             comments: -1
             group_index: 1
