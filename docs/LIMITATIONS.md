@@ -171,10 +171,12 @@ name their registration site on stderr and come back from
 catches what it cannot know. A useful set:
 
 1. **Run with `--strict`.** It exits `3` when auth middleware matched no
-   security mapping, no part of a path could be read, a schema came out empty,
-   an expansion budget cut the walk short, or a package failed to load. A path
-   that is only partly built at runtime (`/{dynamicBase}/dyn`) is documented
-   with its placeholder and does not trip `--strict`. Gate on a subset with
+   security mapping, no part of a path could be read, a registration's verb
+   could not be read (`method + " /hello"` leaves a space in the path, so the
+   route is dropped), a schema came out empty, an expansion budget cut the walk
+   short, or a package failed to load. A path that is only partly built at
+   runtime (`/{dynamicBase}/dyn`) is documented with its placeholder and does
+   not trip `--strict`. Gate on a subset with
    `--strict=security,paths`. The spec is written either way, so the job can
    still publish and diff it. From the library,
    `Generator.UnresolvedPaths()` returns the unresolved paths themselves.
