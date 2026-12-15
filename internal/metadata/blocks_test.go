@@ -310,6 +310,11 @@ func TestCollectBlocksTerminates(t *testing.T) {
 		{"continue does not end a loop body", "for x() {\n continue\n}", []bool{false}},
 		{"return inside a case does", "switch v() {\ncase 1:\n return\ncase 2:\n b()\n}", []bool{true, false}},
 		{"empty arm", "if x() {\n}", []bool{false}},
+		// As in go/types, trailing empty statements do not hide the final one.
+		{"trailing empty statements after a return", "if x() {\n return; ;\n}", []bool{true}},
+		{"trailing empty statements after a panic", "if x() {\n panic(\"no\"); ;\n}", []bool{true}},
+		{"a labeled return", "if x() {\n goto L\n L: return\n}", []bool{true}},
+		{"an arm of only empty statements", "if x() {\n ; ;\n}", []bool{false}},
 	}
 
 	for _, tc := range cases {
@@ -322,6 +327,116 @@ func TestCollectBlocksTerminates(t *testing.T) {
 				if blocks[i].Terminates != want {
 					t.Errorf("block %d (%s): Terminates = %v, want %v",
 						i, blocks[i].Kind, blocks[i].Terminates, want)
+				}
+			}
+		})
+	}
+}
+
+// TestCollectBlocksLeaves pins where a `break` or `continue` ending a region
+// lands, resolved as Go resolves it: an unlabeled continue leaves the innermost
+// loop, an unlabeled break the innermost loop, switch or select — so a break in
+// a case inside a loop ends the case — and a label names its statement. A
+// branch whose target is the region itself skips nothing and records nothing,
+// and goto and fallthrough are never recorded.
+func TestCollectBlocksLeaves(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want []int // Block.Leaves per block, in source order
+	}{
+		{"continue in an arm leaves the loop body",
+			"for x() {\n if y() {\n continue\n }\n a()\n}", []int{0, 1}},
+		{"break in an arm leaves the loop body",
+			"for x() {\n if y() {\n break\n }\n a()\n}", []int{0, 1}},
+		{"a range loop is a loop",
+			"for range xs() {\n if y() {\n continue\n }\n}", []int{0, 1}},
+		{"break in a case inside a loop leaves the case, not the loop",
+			"for x() {\n switch v() {\n case 1:\n  if y() {\n   break\n  }\n  a()\n }\n b()\n}", []int{0, 0, 2}},
+		{"continue in a case leaves the loop",
+			"for x() {\n switch v() {\n case 1:\n  continue\n }\n b()\n}", []int{0, 1}},
+		{"break in a select clause leaves the clause",
+			"for {\n select {\n case <-ch:\n  if y() {\n   break\n  }\n  a()\n }\n}", []int{0, 0, 2}},
+		{"break in a type switch leaves the clause",
+			"for {\n switch v.(type) {\n case int:\n  if y() {\n   break\n  }\n  a()\n }\n}", []int{0, 0, 2}},
+		{"labeled continue leaves the outer loop",
+			"outer:\nfor x() {\n for y() {\n  if z() {\n   continue outer\n  }\n }\n a()\n}", []int{0, 0, 1}},
+		{"labeled break leaves the outer loop",
+			"outer:\nfor x() {\n for y() {\n  if z() {\n   break outer\n  }\n }\n a()\n}", []int{0, 0, 1}},
+		{"labeled break of a switch from a loop in its case",
+			"sw:\nswitch v() {\ncase 1:\n for x() {\n  if y() {\n   break sw\n  }\n }\n a()\n}", []int{0, 0, 1}},
+		{"a for loop's post region is not the body",
+			"for i := 0; i < 1; i++ {\n if y() {\n continue\n }\n a()\n}", []int{0, 0, 0, 3}},
+		{"a branch ending its own loop body records nothing",
+			"for x() {\n a()\n continue\n}", []int{0}},
+		{"a break ending its own case records nothing",
+			"switch v() {\ncase 1:\n a()\n break\n}", []int{0}},
+		{"goto records nothing",
+			"for x() {\n if y() {\n goto done\n }\n a()\n}\ndone:\n b()", []int{0, 0}},
+		{"fallthrough records nothing",
+			"for x() {\n switch v() {\n case 1:\n  fallthrough\n case 2:\n }\n}", []int{0, 0, 0}},
+		{"a literal's branches stay inside it",
+			"for x() {\n f := func() {\n  for {\n   if y() {\n    break\n   }\n  }\n }\n if z() {\n  continue\n }\n f()\n}", []int{0, 0, 0, 3, 1}},
+		{"trailing empty statements after a continue",
+			"for x() {\n if y() {\n continue; ;\n }\n a()\n}", []int{0, 1}},
+		{"trailing empty statements after a break",
+			"for x() {\n if y() {\n break; ;\n }\n a()\n}", []int{0, 1}},
+		{"a branch with no target records nothing",
+			"if x() {\n break\n}", []int{0}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks, _, _ := parseBody(t, tc.body)
+			if len(blocks) != len(tc.want) {
+				t.Fatalf("got %d blocks (%s), want %d", len(blocks), shape(blocks), len(tc.want))
+			}
+			for i, want := range tc.want {
+				if blocks[i].Leaves != want {
+					t.Errorf("block %d (%s): Leaves = %d, want %d", i, blocks[i].Kind, blocks[i].Leaves, want)
+				}
+				if blocks[i].Terminates {
+					t.Errorf("block %d (%s): a branch must not count as terminating", i, blocks[i].Kind)
+				}
+			}
+		})
+	}
+}
+
+// TestCollectBlocksFallsThrough records which switch cases run on into the
+// next clause, the fact that keeps a fallthrough chain from reading as
+// alternatives.
+func TestCollectBlocksFallsThrough(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want []bool // Block.FallsThrough per block, in source order
+	}{
+		{"a case ending in fallthrough",
+			"switch v() {\ncase 1:\n a()\n fallthrough\ncase 2:\n b()\n}", []bool{true, false}},
+		{"a chain into default",
+			"switch v() {\ncase 1:\n fallthrough\ncase 2:\n fallthrough\ndefault:\n}", []bool{true, true, false}},
+		{"a case ending otherwise",
+			"switch v() {\ncase 1:\n a()\ncase 2:\n break\n}", []bool{false, false}},
+		{"a fallthrough-ended case inside an arm is the case's, not the arm's",
+			"if x() {\n switch v() {\n case 1:\n  fallthrough\n case 2:\n }\n}", []bool{false, true, false}},
+		{"trailing empty statements after the fallthrough",
+			"switch v() {\ncase 1:\n fallthrough; ;\ncase 2:\n}", []bool{true, false}},
+		{"a labeled fallthrough",
+			"switch v() {\ncase 1:\n goto L\n L: M: fallthrough\ncase 2:\n}", []bool{true, false}},
+		{"an empty case body",
+			"switch v() {\ncase 1:\n ;\ncase 2:\n}", []bool{false, false}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks, _, _ := parseBody(t, tc.body)
+			if len(blocks) != len(tc.want) {
+				t.Fatalf("got %d blocks (%s), want %d", len(blocks), shape(blocks), len(tc.want))
+			}
+			for i, want := range tc.want {
+				if blocks[i].FallsThrough != want {
+					t.Errorf("block %d (%s): FallsThrough = %v, want %v", i, blocks[i].Kind, blocks[i].FallsThrough, want)
 				}
 			}
 		})

@@ -236,6 +236,29 @@ func TestExclusive(t *testing.T) {
 		t.Error("a case that breaks must not make the code after the switch an alternative")
 	}
 
+	// Cases a `fallthrough` chain joins run as one path, in either order of
+	// asking; a case the chain does not reach stays an alternative.
+	c1 := meta.Block{Kind: meta.BlockCase, StartLine: 60, StartCol: 1, EndLine: 62, EndCol: 80, Group: 3, FallsThrough: true}
+	c2 := meta.Block{Kind: meta.BlockCase, StartLine: 63, StartCol: 1, EndLine: 65, EndCol: 80, Group: 3, FallsThrough: true}
+	c3 := meta.Block{Kind: meta.BlockCase, StartLine: 66, StartCol: 1, EndLine: 68, EndCol: 80, Group: 3}
+	c4 := meta.Block{Kind: meta.BlockDefault, StartLine: 69, StartCol: 1, EndLine: 71, EndCol: 80, Group: 3}
+	chain := indexOf(c1, c2, c3, c4)
+	for _, tc := range []struct {
+		name string
+		a, b codePos
+		want bool
+	}{
+		{"a case and the one it falls into", at(61, 3), at(64, 3), false},
+		{"asked the other way round", at(64, 3), at(61, 3), false},
+		{"two links down the chain", at(61, 3), at(67, 3), false},
+		{"past the end of the chain", at(61, 3), at(70, 3), true},
+		{"a case and an earlier one it never runs into", at(70, 3), at(67, 3), true},
+	} {
+		if got := chain.exclusive(tc.a, tc.b); got != tc.want {
+			t.Errorf("%s: exclusive(%v, %v) = %v, want %v", tc.name, tc.a, tc.b, got, tc.want)
+		}
+	}
+
 	// Missing facts answer false: nothing is an alternative on a guess.
 	if idx.exclusive(codePos{}, at(15, 3)) || idx.exclusive(at(11, 3), codePos{}) {
 		t.Error("unknown positions must not be reported as exclusive")
@@ -708,5 +731,181 @@ func other()  {}
 				t.Errorf("exitsBetween(%v, %v) starts = %v, want %v", tc.earlier, tc.later, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestBranchExitsSkipLater pins how a `break` or `continue` ending an arm
+// reads to the post-render queries: it skips what is left of the loop body or
+// case it leaves, so code there neither follows the arm nor runs on every path
+// past it — while code past that region still runs, a break in a case ending
+// the switch, not the loop around it.
+func TestBranchExitsSkipLater(t *testing.T) {
+	src := `package main
+
+func h(ok, bad bool) {
+	for i := 0; i < 1; i++ {
+		if bad {
+			render()
+			continue
+		}
+		set()
+	}
+	set()
+	for ok {
+		switch {
+		case bad:
+			if ok {
+				render()
+				break
+			}
+			set()
+		}
+		set()
+	}
+	for ok {
+		render()
+		if bad {
+			continue
+		}
+		set()
+	}
+	for ok {
+		if ok {
+			render()
+		} else {
+			continue
+		}
+		if bad {
+			continue
+		}
+		set()
+	}
+}
+
+func g(ok bool) {
+	if ok {
+		render()
+	} else {
+		return
+	}
+	set()
+}
+
+func render() {}
+func set()    {}
+`
+	idx := blockIndexOf(t, map[string]string{"h.go": src})
+	pos := func(line, col int) codePos { return codePos{file: "h.go", line: line, col: col} }
+
+	follows := []struct {
+		name           string
+		earlier, later codePos
+		want           bool
+	}{
+		{"continue skips the rest of the loop body", pos(6, 4), pos(9, 3), false},
+		{"continue lands before code after the loop", pos(6, 4), pos(11, 2), true},
+		{"a case's break skips the rest of the case", pos(16, 5), pos(19, 4), false},
+		{"a case's break lands after the switch, inside the loop", pos(16, 5), pos(21, 3), true},
+	}
+	for _, tc := range follows {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := idx.postFollows(tc.earlier, tc.later); got != tc.want {
+				t.Errorf("postFollows(%v, %v) = %v, want %v", tc.earlier, tc.later, got, tc.want)
+			}
+		})
+	}
+
+	exits := []struct {
+		name           string
+		earlier, later codePos
+		want           []int // start lines of the exits
+	}{
+		{"a continue arm between the two skips later", pos(24, 3), pos(28, 3), []int{25}},
+		{"a break arm landing before later is not an exit", pos(13, 3), pos(21, 3), nil},
+		{"a continue on the render's other arm never runs after it", pos(32, 4), pos(39, 3), []int{36}},
+		{"nor does a return on it", pos(45, 3), pos(49, 2), nil},
+	}
+	for _, tc := range exits {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []int
+			for _, b := range idx.exitsBetween(tc.earlier, tc.later) {
+				got = append(got, b.StartLine)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("exitsBetween(%v, %v) starts = %v, want %v", tc.earlier, tc.later, got, tc.want)
+			}
+		})
+	}
+}
+
+// A `fallthrough` joins only the code that reaches the end of its case: a
+// region inside the case that breaks, continues past the switch or returns
+// skips the next clause, so what it runs stays an alternative of that clause.
+// The stray semicolons after the break and the return are deliberate: a
+// trailing empty statement must not hide how an arm ends.
+func TestExclusiveFallthroughFromInsideCase(t *testing.T) {
+	src := `package main
+
+func h(mode int, bad bool) {
+	for {
+		switch mode {
+		case 1:
+			if bad {
+				render()
+				break; ;
+			}
+			if !bad {
+				render()
+				continue
+			}
+			if bad {
+				render()
+				return; ;
+			}
+			for bad {
+				if bad {
+					render()
+					break
+				}
+			}
+			f := func() {
+				if bad {
+					render()
+					return
+				}
+			}
+			f()
+			render()
+			fallthrough
+		default:
+			set()
+		}
+	}
+}
+
+func render() {}
+func set()    {}
+`
+	idx := blockIndexOf(t, map[string]string{"h.go": src})
+	pos := func(line, col int) codePos { return codePos{file: "h.go", line: line, col: col} }
+	next := pos(35, 4)
+	for _, tc := range []struct {
+		name string
+		a    codePos
+		want bool
+	}{
+		{"an arm that breaks the switch", pos(8, 5), true},
+		{"an arm that continues the loop around the switch", pos(12, 5), true},
+		{"an arm that returns", pos(16, 5), true},
+		{"an arm that breaks a loop inside the case", pos(21, 6), false},
+		{"an arm that returns from a literal inside the case", pos(27, 6), false},
+		{"the end of the case", pos(32, 4), false},
+	} {
+		if got := idx.exclusive(tc.a, next); got != tc.want {
+			t.Errorf("%s: exclusive(case, next clause) = %v, want %v", tc.name, got, tc.want)
+		}
+		if got := idx.exclusive(next, tc.a); got != tc.want {
+			t.Errorf("%s: exclusive(next clause, case) = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

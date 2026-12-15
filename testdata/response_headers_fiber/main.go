@@ -123,9 +123,7 @@ func afterBranchExit(c *fiber.Ctx) error {
 }
 
 // afterLoopContinue leaves the 201's arm with `continue`, which skips the
-// header below it, so X-After is not sent with the 201. Change-detector: the
-// block facts do not treat `continue` as leaving the arm, so it is documented
-// today (issue #806).
+// header below it, so X-After is not sent with the 201.
 func afterLoopContinue(c *fiber.Ctx) error {
 	for i := 0; i < 1; i++ {
 		if c.Query("bad") != "" {
@@ -134,6 +132,166 @@ func afterLoopContinue(c *fiber.Ctx) error {
 		}
 		c.Set("X-After", "1")
 	}
+	return nil
+}
+
+// afterSwitchBreak leaves its 202 with a `break` that ends the switch, not the
+// loop: the header after the switch still runs, so it is documented.
+func afterSwitchBreak(c *fiber.Ctx) error {
+	for i := 0; i < 1; i++ {
+		switch c.Query("mode") {
+		case "a":
+			if c.Query("ok") != "" {
+				_ = c.Status(fiber.StatusAccepted).JSON(Item{})
+				break
+			}
+		}
+		c.Set("X-After", "1")
+	}
+	return nil
+}
+
+// afterCaseBreak breaks out of the switch from inside an arm, which skips the
+// rest of the case: X-Skipped is never set after the 202.
+func afterCaseBreak(c *fiber.Ctx) error {
+	switch c.Query("mode") {
+	case "a":
+		if c.Query("ok") != "" {
+			_ = c.Status(fiber.StatusAccepted).JSON(Item{})
+			break
+		}
+		c.Set("X-Skipped", "1")
+	}
+	return nil
+}
+
+// afterLoopContinueOut and afterLoopBreakOut leave the loop's arm, but the
+// header is past the loop, where both land: it is documented.
+func afterLoopContinueOut(c *fiber.Ctx) error {
+	for i := 0; i < 1; i++ {
+		if c.Query("bad") != "" {
+			_ = c.Status(fiber.StatusCreated).JSON(Item{})
+			continue
+		}
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
+func afterLoopBreakOut(c *fiber.Ctx) error {
+	for i := 0; i < 1; i++ {
+		if c.Query("bad") != "" {
+			_ = c.Status(fiber.StatusCreated).JSON(Item{})
+			break
+		}
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
+// afterLabeledContinue continues the OUTER loop from the inner one, skipping
+// the header written after the inner loop.
+func afterLabeledContinue(c *fiber.Ctx) error {
+outer:
+	for i := 0; i < 1; i++ {
+		for j := 0; j < 1; j++ {
+			if c.Query("bad") != "" {
+				_ = c.Status(fiber.StatusCreated).JSON(Item{})
+				continue outer
+			}
+		}
+		c.Set("X-Skipped", "1")
+	}
+	return nil
+}
+
+// afterLoopSometimes renders, then takes a `continue` past the header on one
+// path: like afterSometimes, the header is not on every path after the render.
+func afterLoopSometimes(c *fiber.Ctx) error {
+	for i := 0; i < 1; i++ {
+		_ = c.Status(fiber.StatusCreated).JSON(Item{})
+		if c.Query("skip") != "" {
+			continue
+		}
+		c.Set("X-Skipped", "1")
+	}
+	return nil
+}
+
+// afterElseContinue and afterElseReturn leave on the OTHER arm of the render's
+// conditional: that arm never runs after the render, so the header below is
+// set whenever the 201 is sent, and is documented.
+func afterElseContinue(c *fiber.Ctx) error {
+	for i := 0; i < 1; i++ {
+		if c.Query("ok") != "" {
+			_ = c.Status(fiber.StatusCreated).JSON(Item{})
+		} else {
+			continue
+		}
+		c.Set("X-After", "1")
+	}
+	return nil
+}
+
+func afterElseReturn(c *fiber.Ctx) error {
+	if c.Query("ok") != "" {
+		_ = c.Status(fiber.StatusCreated).JSON(Item{})
+	} else {
+		return nil
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
+// afterFallthroughReturn falls from the 201's case into one that can return
+// before the header: the two clauses run as one path, so the header is not
+// always sent with the 201.
+func afterFallthroughReturn(c *fiber.Ctx) error {
+	switch c.Query("mode") {
+	case "a":
+		_ = c.Status(fiber.StatusCreated).JSON(Item{})
+		fallthrough
+	default:
+		if c.Query("bad") != "" {
+			return nil
+		}
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
+// afterCaseOtherReturn returns only from a case the 201's never runs into, so
+// the header is set whenever the 201 is sent.
+func afterCaseOtherReturn(c *fiber.Ctx) error {
+	switch c.Query("mode") {
+	case "a":
+		_ = c.Status(fiber.StatusCreated).JSON(Item{})
+	default:
+		if c.Query("bad") != "" {
+			return nil
+		}
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
+// afterBreakBeforeFallthrough breaks out of the 201's case before its
+// `fallthrough`, so the 201 never runs into the clause that can return: the
+// header after the switch is set whenever the 201 is sent.
+func afterBreakBeforeFallthrough(c *fiber.Ctx) error {
+	switch c.Query("mode") {
+	case "a":
+		if c.Query("ok") != "" {
+			_ = c.Status(fiber.StatusCreated).JSON(Item{})
+			break
+		}
+		fallthrough
+	default:
+		if c.Query("bad") != "" {
+			return nil
+		}
+	}
+	c.Set("X-After", "1")
 	return nil
 }
 
@@ -150,5 +308,16 @@ func main() {
 	app.Get("/after-branch-returns", afterBranchReturns)
 	app.Get("/after-branch-exit", afterBranchExit)
 	app.Get("/after-loop-continue", afterLoopContinue)
+	app.Get("/after-switch-break", afterSwitchBreak)
+	app.Get("/after-case-break", afterCaseBreak)
+	app.Get("/after-loop-continue-out", afterLoopContinueOut)
+	app.Get("/after-loop-break-out", afterLoopBreakOut)
+	app.Get("/after-labeled-continue", afterLabeledContinue)
+	app.Get("/after-loop-sometimes", afterLoopSometimes)
+	app.Get("/after-else-continue", afterElseContinue)
+	app.Get("/after-else-return", afterElseReturn)
+	app.Get("/after-fallthrough-return", afterFallthroughReturn)
+	app.Get("/after-case-other-return", afterCaseOtherReturn)
+	app.Get("/after-break-before-fallthrough", afterBreakBeforeFallthrough)
 	_ = app.Listen(":8080")
 }
