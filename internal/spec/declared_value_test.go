@@ -16,9 +16,11 @@ package spec
 
 import (
 	"go/constant"
+	"strconv"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
+	"gopkg.in/yaml.v3"
 )
 
 // longRoute is past go/constant's 72-character truncation point.
@@ -146,4 +148,60 @@ func TestDeclaredValue(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A loaded metadata.yaml must read a computed constant exactly as the
+// in-process value does; a legacy `computed_value: {}` is unresolved, never
+// the text of an empty map (issue #802).
+func TestDeclaredValueAfterYAMLRoundTrip(t *testing.T) {
+	pool := metadata.NewStringPool()
+	cp := &ContextProviderImpl{meta: &metadata.Metadata{StringPool: pool}}
+	binary := pool.Get(metadata.KindBinary)
+
+	load := func(t *testing.T, v *metadata.Variable) *metadata.Variable {
+		t.Helper()
+		b, err := yaml.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back metadata.Variable
+		if err := yaml.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		return &back
+	}
+
+	for name, want := range map[string]string{
+		"escaped": `</items>; rel="next"`,
+		"long":    longRoute,
+	} {
+		t.Run(name, func(t *testing.T) {
+			back := load(t, &metadata.Variable{ValueKind: binary, ComputedValue: constant.MakeString(want)})
+			if got, ok := cp.declaredValue(back); got != want || !ok {
+				t.Errorf("declaredValue = (%q, %v), want (%q, true)", got, ok, want)
+			}
+		})
+	}
+
+	t.Run("legacy empty map is unresolved", func(t *testing.T) {
+		var legacy metadata.Variable
+		src := "value_kind: " + strconv.Itoa(binary) + "\ncomputed_value: {}\n"
+		if err := yaml.Unmarshal([]byte(src), &legacy); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := cp.declaredValue(&legacy); got != "" || ok {
+			t.Errorf("declaredValue = (%q, %v), want (\"\", false)", got, ok)
+		}
+	})
+
+	t.Run("legacy empty map still resolves from a literal", func(t *testing.T) {
+		var legacy metadata.Variable
+		src := "value: " + strconv.Itoa(pool.Get(`"X-Lit"`)) + "\nvalue_kind: " + strconv.Itoa(pool.Get(metadata.KindLiteral)) + "\ncomputed_value: {}\n"
+		if err := yaml.Unmarshal([]byte(src), &legacy); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := cp.declaredValue(&legacy); got != "X-Lit" || !ok {
+			t.Errorf("declaredValue = (%q, %v), want (\"X-Lit\", true)", got, ok)
+		}
+	})
 }
