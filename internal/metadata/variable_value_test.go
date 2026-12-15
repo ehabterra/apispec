@@ -165,3 +165,100 @@ func main() {
 		}
 	}
 }
+
+// TestPackageVarAssignedInInitializer covers the package variables a function
+// literal in a package-level initializer assigns (issue #801): directly, nested
+// in a composite initializer or in another literal, by an op-assignment, through
+// parentheses, as an assignment-form range clause's key or value, by an
+// increment, and in another package through its selector. A local declared in
+// the literal — by `:=`, `var`, a `:=` range clause, or as the literal's
+// parameter — shares only the name, and a write in a function body is
+// AssignmentMap's to record, not this.
+func TestPackageVarAssignedInInitializer(t *testing.T) {
+	fset := token.NewFileSet()
+	check := func(path, src string, imp types.Importer) (*ast.File, *types.Info, *types.Package) {
+		t.Helper()
+		file, err := parser.ParseFile(fset, path+".go", src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+		}
+		pkg, err := (&types.Config{Importer: imp}).Check(path, fset, []*ast.File{file}, info)
+		if err != nil {
+			t.Fatalf("typecheck %s: %v", path, err)
+		}
+		return file, info, pkg
+	}
+	_, _, q := check("example.com/q", `package q
+var Remote, Untouched string
+`, nil)
+	file, info, _ := check("example.com/p", `package p
+import "example.com/q"
+var direct, nested, deep, counter, paren, defined, declared, param, inFunc, never string
+var rangeKey, rangeValue, rangeDefined string
+var ticks int
+var setup = func() { direct = "x" }
+var hooks = []func(){ func() { nested = "x" } }
+var registry = map[string]struct{ run func() }{
+	"a": {run: func() { inner := func() { deep = "x" }; inner() }},
+}
+var bump = func() { counter += "x"; (paren) = "x" }
+var shadows = func(param string) {
+	defined := "x"
+	var declared string
+	declared = "x"
+	param = "x"
+	_, _ = defined, declared
+}
+var remote = func() { q.Remote = "x" }
+var loops = func() {
+	for rangeKey = range map[string]int{} {
+	}
+	for _, rangeValue = range []string{"x"} {
+	}
+	for _, rangeDefined := range []string{"x"} {
+		_ = rangeDefined
+	}
+	ticks++
+}
+func main() { inFunc = "x" }
+`, importerFunc(func(string) (*types.Package, error) { return q, nil }))
+
+	meta := &Metadata{StringPool: NewStringPool()}
+	recordInitializerWrites(file, info, meta)
+
+	for _, c := range []struct {
+		pkg, name string
+		want      bool
+	}{
+		{"example.com/p", "direct", true},
+		{"example.com/p", "nested", true},
+		{"example.com/p", "deep", true},
+		{"example.com/p", "counter", true},
+		{"example.com/p", "paren", true},
+		{"example.com/q", "Remote", true},
+		{"example.com/p", "rangeKey", true},
+		{"example.com/p", "rangeValue", true},
+		{"example.com/p", "ticks", true},
+		{"example.com/p", "rangeDefined", false},
+		{"example.com/p", "defined", false},
+		{"example.com/p", "declared", false},
+		{"example.com/p", "param", false},
+		{"example.com/p", "inFunc", false},
+		{"example.com/p", "never", false},
+		{"example.com/q", "Untouched", false},
+		{"example.com/p", "Remote", false},
+	} {
+		if got := meta.PackageVarAssignedInInitializer(c.pkg, c.name); got != c.want {
+			t.Errorf("%s.%s: assigned = %v, want %v", c.pkg, c.name, got, c.want)
+		}
+	}
+	if (&Metadata{}).PackageVarAssignedInInitializer("example.com/p", "direct") {
+		t.Error("metadata without the fact reports a write")
+	}
+}

@@ -464,6 +464,11 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			// is handed out just the same.
 			recordAddressedVars(file, info, metadata)
 
+			// A package-level function literal has no Function record, so the
+			// AssignmentMap that holds every other write to a package
+			// variable never sees its body (issue #801).
+			recordInitializerWrites(file, info, metadata)
+
 			// Process struct instances and assignments
 			processStructInstances(file, info, pkgName, fset, f, constMap, metadata)
 
@@ -2029,6 +2034,74 @@ func recordAddressedVars(file *ast.File, info *types.Info, metadata *Metadata) {
 		}
 		return true
 	})
+}
+
+// recordInitializerWrites notes, in Metadata.initializerWrites, every
+// package-level variable an assignment inside a package-level variable's
+// initializer writes. Only a function literal holds statements there, so this
+// is the body of `var setup = func() { name = … }` — and of a literal nested
+// anywhere in an initializer: a slice of hooks, a struct field, a literal
+// inside a literal.
+//
+// processAssignment records a write only under the function it is in, and
+// such a literal is in none: no Function or Method carries its AssignmentMap,
+// and recording a Function per literal would grow every real project's
+// metadata for a single bit per variable. The variable is identified by the
+// type checker's object, as Assignment.Target is, so a local declared in the
+// literal with the same name is not a write to it. A write is an assignment,
+// an assignment-form range clause (`for _, name = range …`) or an increment;
+// a `:=` range clause declares its own variables.
+func recordInitializerWrites(file *ast.File, info *types.Info, metadata *Metadata) {
+	if info == nil {
+		return
+	}
+	mark := func(pv *types.Var) {
+		if pv == nil {
+			return
+		}
+		path := pv.Pkg().Path()
+		if metadata.initializerWrites == nil {
+			metadata.initializerWrites = map[string]map[string]bool{}
+		}
+		if metadata.initializerWrites[path] == nil {
+			metadata.initializerWrites[path] = map[string]bool{}
+		}
+		metadata.initializerWrites[path][pv.Name()] = true
+	}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, value := range vs.Values {
+				ast.Inspect(value, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.AssignStmt:
+						for _, lhs := range n.Lhs {
+							mark(packageVarObject(lhs, info))
+						}
+					case *ast.RangeStmt:
+						if n.Tok == token.ASSIGN {
+							if n.Key != nil {
+								mark(packageVarObject(n.Key, info))
+							}
+							if n.Value != nil {
+								mark(packageVarObject(n.Value, info))
+							}
+						}
+					case *ast.IncDecStmt:
+						mark(packageVarObject(n.X, info))
+					}
+					return true
+				})
+			}
+		}
+	}
 }
 
 // shadowedParams returns the parameters of fn that a declaration in its body

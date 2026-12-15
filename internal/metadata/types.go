@@ -236,6 +236,11 @@ type Metadata struct {
 	// code takes, by package path then name — see PackageVarAddressed. Not
 	// serialised, like Assignment.Target, which it complements.
 	addressedVars map[string]map[string]bool
+	// initializerWrites records the package-level variables a function
+	// literal in a package-level initializer assigns, by package path then
+	// name — see PackageVarAssignedInInitializer. Not serialised, like
+	// addressedVars.
+	initializerWrites map[string]map[string]bool
 	// sortedTypeNames caches each FILE's type names in sorted order, with the
 	// type count they were sorted at — the same shape and the same reason as
 	// sortedFiles above, for the inner loop of astFileFromFn.
@@ -427,6 +432,19 @@ func (m *Metadata) calleeEdgesByNamePkg(name, pkg int) (edges []*CallGraphEdge, 
 // read back from YAML records neither, and answers false.
 func (m *Metadata) PackageVarAddressed(pkgPath, name string) bool {
 	return m.addressedVars[pkgPath][name]
+}
+
+// PackageVarAssignedInInitializer reports whether a function literal in a
+// package-level variable's initializer assigns package pkgPath's
+// package-level variable name: `var setup = func() { name = … }`, or a
+// literal nested deeper in an initializer.
+//
+// Such a literal belongs to no Function or Method, so no AssignmentMap holds
+// the write and no Assignment.Target shows it, yet calling the literal
+// replaces the variable's initializer just the same. Metadata read back from
+// YAML does not record it, and answers false.
+func (m *Metadata) PackageVarAssignedInInitializer(pkgPath, name string) bool {
+	return m.initializerWrites[pkgPath][name]
 }
 
 // SortedFileNames returns a package's file names in sorted order.
