@@ -152,9 +152,10 @@ func (c *ContextProviderImpl) constantInPackage(pkgKey string, arg *metadata.Cal
 }
 
 // reassignedPackageVar reports whether a function or method body assigns the
-// package-level variable name of package pkgKey, or whether any code takes its
-// address — `flag.StringVar(&name, …)` writes through it without an
-// assignment.
+// package-level variable name of package pkgKey, whether a function literal in
+// a package-level initializer does (`var setup = func() { name = … }`, which
+// has no AssignmentMap of its own), or whether any code takes its address —
+// `flag.StringVar(&name, …)` writes through it without an assignment.
 //
 // Its initializer is then only the value it STARTS with: `var header =
 // "X-Initial"` that main overwrites from the environment names whatever the
@@ -195,7 +196,9 @@ func (c *ContextProviderImpl) reassignedPackageVar(pkgKey, name string) bool {
 			}
 		}
 	}
-	return c.reassigned[pkgKey][name] || c.meta.PackageVarAddressed(pkgKey, name)
+	return c.reassigned[pkgKey][name] ||
+		c.meta.PackageVarAssignedInInitializer(pkgKey, name) ||
+		c.meta.PackageVarAddressed(pkgKey, name)
 }
 
 // selectorPackageKey derives the package a selector's base refers to, matching
