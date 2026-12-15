@@ -169,9 +169,11 @@ func main() {
 // TestPackageVarAssignedInInitializer covers the package variables a function
 // literal in a package-level initializer assigns (issue #801): directly, nested
 // in a composite initializer or in another literal, by an op-assignment, through
-// parentheses, and in another package through its selector. A local declared in
-// the literal — by `:=`, `var`, or as the literal's parameter — shares only the
-// name, and a write in a function body is AssignmentMap's to record, not this.
+// parentheses, as an assignment-form range clause's key or value, by an
+// increment, and in another package through its selector. A local declared in
+// the literal — by `:=`, `var`, a `:=` range clause, or as the literal's
+// parameter — shares only the name, and a write in a function body is
+// AssignmentMap's to record, not this.
 func TestPackageVarAssignedInInitializer(t *testing.T) {
 	fset := token.NewFileSet()
 	check := func(path, src string, imp types.Importer) (*ast.File, *types.Info, *types.Package) {
@@ -198,6 +200,8 @@ var Remote, Untouched string
 	file, info, _ := check("example.com/p", `package p
 import "example.com/q"
 var direct, nested, deep, counter, paren, defined, declared, param, inFunc, never string
+var rangeKey, rangeValue, rangeDefined string
+var ticks int
 var setup = func() { direct = "x" }
 var hooks = []func(){ func() { nested = "x" } }
 var registry = map[string]struct{ run func() }{
@@ -212,6 +216,16 @@ var shadows = func(param string) {
 	_, _ = defined, declared
 }
 var remote = func() { q.Remote = "x" }
+var loops = func() {
+	for rangeKey = range map[string]int{} {
+	}
+	for _, rangeValue = range []string{"x"} {
+	}
+	for _, rangeDefined := range []string{"x"} {
+		_ = rangeDefined
+	}
+	ticks++
+}
 func main() { inFunc = "x" }
 `, importerFunc(func(string) (*types.Package, error) { return q, nil }))
 
@@ -228,6 +242,10 @@ func main() { inFunc = "x" }
 		{"example.com/p", "counter", true},
 		{"example.com/p", "paren", true},
 		{"example.com/q", "Remote", true},
+		{"example.com/p", "rangeKey", true},
+		{"example.com/p", "rangeValue", true},
+		{"example.com/p", "ticks", true},
+		{"example.com/p", "rangeDefined", false},
 		{"example.com/p", "defined", false},
 		{"example.com/p", "declared", false},
 		{"example.com/p", "param", false},

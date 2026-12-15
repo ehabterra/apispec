@@ -2048,10 +2048,25 @@ func recordAddressedVars(file *ast.File, info *types.Info, metadata *Metadata) {
 // and recording a Function per literal would grow every real project's
 // metadata for a single bit per variable. The variable is identified by the
 // type checker's object, as Assignment.Target is, so a local declared in the
-// literal with the same name is not a write to it.
+// literal with the same name is not a write to it. A write is an assignment,
+// an assignment-form range clause (`for _, name = range …`) or an increment;
+// a `:=` range clause declares its own variables.
 func recordInitializerWrites(file *ast.File, info *types.Info, metadata *Metadata) {
 	if info == nil {
 		return
+	}
+	mark := func(pv *types.Var) {
+		if pv == nil {
+			return
+		}
+		path := pv.Pkg().Path()
+		if metadata.initializerWrites == nil {
+			metadata.initializerWrites = map[string]map[string]bool{}
+		}
+		if metadata.initializerWrites[path] == nil {
+			metadata.initializerWrites[path] = map[string]bool{}
+		}
+		metadata.initializerWrites[path][pv.Name()] = true
 	}
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
@@ -2065,23 +2080,22 @@ func recordInitializerWrites(file *ast.File, info *types.Info, metadata *Metadat
 			}
 			for _, value := range vs.Values {
 				ast.Inspect(value, func(n ast.Node) bool {
-					assign, ok := n.(*ast.AssignStmt)
-					if !ok {
-						return true
-					}
-					for _, lhs := range assign.Lhs {
-						pv := packageVarObject(lhs, info)
-						if pv == nil {
-							continue
+					switch n := n.(type) {
+					case *ast.AssignStmt:
+						for _, lhs := range n.Lhs {
+							mark(packageVarObject(lhs, info))
 						}
-						path := pv.Pkg().Path()
-						if metadata.initializerWrites == nil {
-							metadata.initializerWrites = map[string]map[string]bool{}
+					case *ast.RangeStmt:
+						if n.Tok == token.ASSIGN {
+							if n.Key != nil {
+								mark(packageVarObject(n.Key, info))
+							}
+							if n.Value != nil {
+								mark(packageVarObject(n.Value, info))
+							}
 						}
-						if metadata.initializerWrites[path] == nil {
-							metadata.initializerWrites[path] = map[string]bool{}
-						}
-						metadata.initializerWrites[path][pv.Name()] = true
+					case *ast.IncDecStmt:
+						mark(packageVarObject(n.X, info))
 					}
 					return true
 				})
