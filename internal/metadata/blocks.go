@@ -93,13 +93,26 @@ func (c *blockCollector) add(kind BlockKind, start, end token.Pos, parent, group
 }
 
 // fallsThrough reports whether a statement list ends in `fallthrough`, which
-// Go allows only as the last statement of an expression switch's case.
+// Go allows only as the last statement of an expression switch's case. As in
+// go/types, trailing empty statements do not count (`fallthrough; ;`), and the
+// statement may carry labels.
 func fallsThrough(body []ast.Stmt) bool {
-	if len(body) == 0 {
-		return false
+	for i := len(body) - 1; i >= 0; i-- {
+		if _, empty := body[i].(*ast.EmptyStmt); empty {
+			continue
+		}
+		last := body[i]
+		for {
+			labeled, ok := last.(*ast.LabeledStmt)
+			if !ok {
+				break
+			}
+			last = labeled.Stmt
+		}
+		branch, ok := last.(*ast.BranchStmt)
+		return ok && branch.Tok == token.FALLTHROUGH
 	}
-	branch, ok := body[len(body)-1].(*ast.BranchStmt)
-	return ok && branch.Tok == token.FALLTHROUGH
+	return false
 }
 
 // leaves resolves the region a `break` or `continue` ending body skips the rest

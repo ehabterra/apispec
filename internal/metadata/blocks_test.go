@@ -411,6 +411,12 @@ func TestCollectBlocksFallsThrough(t *testing.T) {
 			"switch v() {\ncase 1:\n a()\ncase 2:\n break\n}", []bool{false, false}},
 		{"a fallthrough-ended case inside an arm is the case's, not the arm's",
 			"if x() {\n switch v() {\n case 1:\n  fallthrough\n case 2:\n }\n}", []bool{false, true, false}},
+		{"trailing empty statements after the fallthrough",
+			"switch v() {\ncase 1:\n fallthrough; ;\ncase 2:\n}", []bool{true, false}},
+		{"a labeled fallthrough",
+			"switch v() {\ncase 1:\n goto L\n L: M: fallthrough\ncase 2:\n}", []bool{true, false}},
+		{"an empty case body",
+			"switch v() {\ncase 1:\n ;\ncase 2:\n}", []bool{false, false}},
 	}
 
 	for _, tc := range cases {
