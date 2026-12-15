@@ -310,6 +310,11 @@ func TestCollectBlocksTerminates(t *testing.T) {
 		{"continue does not end a loop body", "for x() {\n continue\n}", []bool{false}},
 		{"return inside a case does", "switch v() {\ncase 1:\n return\ncase 2:\n b()\n}", []bool{true, false}},
 		{"empty arm", "if x() {\n}", []bool{false}},
+		// As in go/types, trailing empty statements do not hide the final one.
+		{"trailing empty statements after a return", "if x() {\n return; ;\n}", []bool{true}},
+		{"trailing empty statements after a panic", "if x() {\n panic(\"no\"); ;\n}", []bool{true}},
+		{"a labeled return", "if x() {\n goto L\n L: return\n}", []bool{true}},
+		{"an arm of only empty statements", "if x() {\n ; ;\n}", []bool{false}},
 	}
 
 	for _, tc := range cases {
@@ -372,6 +377,10 @@ func TestCollectBlocksLeaves(t *testing.T) {
 			"for x() {\n switch v() {\n case 1:\n  fallthrough\n case 2:\n }\n}", []int{0, 0, 0}},
 		{"a literal's branches stay inside it",
 			"for x() {\n f := func() {\n  for {\n   if y() {\n    break\n   }\n  }\n }\n if z() {\n  continue\n }\n f()\n}", []int{0, 0, 0, 3, 1}},
+		{"trailing empty statements after a continue",
+			"for x() {\n if y() {\n continue; ;\n }\n a()\n}", []int{0, 1}},
+		{"trailing empty statements after a break",
+			"for x() {\n if y() {\n break; ;\n }\n a()\n}", []int{0, 1}},
 		{"a branch with no target records nothing",
 			"if x() {\n break\n}", []int{0}},
 	}

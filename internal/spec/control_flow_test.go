@@ -841,6 +841,8 @@ func set()    {}
 // A `fallthrough` joins only the code that reaches the end of its case: a
 // region inside the case that breaks, continues past the switch or returns
 // skips the next clause, so what it runs stays an alternative of that clause.
+// The stray semicolons after the break and the return are deliberate: a
+// trailing empty statement must not hide how an arm ends.
 func TestExclusiveFallthroughFromInsideCase(t *testing.T) {
 	src := `package main
 
@@ -850,7 +852,7 @@ func h(mode int, bad bool) {
 		case 1:
 			if bad {
 				render()
-				break
+				break; ;
 			}
 			if !bad {
 				render()
@@ -858,7 +860,7 @@ func h(mode int, bad bool) {
 			}
 			if bad {
 				render()
-				return
+				return; ;
 			}
 			for bad {
 				if bad {

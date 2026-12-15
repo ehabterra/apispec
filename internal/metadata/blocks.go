@@ -93,10 +93,18 @@ func (c *blockCollector) add(kind BlockKind, start, end token.Pos, parent, group
 }
 
 // fallsThrough reports whether a statement list ends in `fallthrough`, which
-// Go allows only as the last statement of an expression switch's case. As in
-// go/types, trailing empty statements do not count (`fallthrough; ;`), and the
-// statement may carry labels.
+// Go allows only as the last statement of an expression switch's case.
 func fallsThrough(body []ast.Stmt) bool {
+	branch, ok := finalStmt(body).(*ast.BranchStmt)
+	return ok && branch.Tok == token.FALLTHROUGH
+}
+
+// finalStmt returns the statement a list ends in, as go/types judges it:
+// trailing empty statements do not count (`return; ;`), and labels are looked
+// through (`L: break`). Nil for a list with no other statement. Terminates,
+// Leaves and FallsThrough all read it, so a stray semicolon cannot hide one of
+// the three facts while the others still see it.
+func finalStmt(body []ast.Stmt) ast.Stmt {
 	for i := len(body) - 1; i >= 0; i-- {
 		if _, empty := body[i].(*ast.EmptyStmt); empty {
 			continue
@@ -105,14 +113,12 @@ func fallsThrough(body []ast.Stmt) bool {
 		for {
 			labeled, ok := last.(*ast.LabeledStmt)
 			if !ok {
-				break
+				return last
 			}
 			last = labeled.Stmt
 		}
-		branch, ok := last.(*ast.BranchStmt)
-		return ok && branch.Tok == token.FALLTHROUGH
 	}
-	return false
+	return nil
 }
 
 // leaves resolves the region a `break` or `continue` ending body skips the rest
@@ -122,18 +128,7 @@ func fallsThrough(body []ast.Stmt) bool {
 // loop. Zero for any other ending, for a target that is the region itself, and
 // for a branch with no target in this declaration (code that does not compile).
 func (c *blockCollector) leaves(body []ast.Stmt, self int) int {
-	if len(body) == 0 {
-		return 0
-	}
-	last := body[len(body)-1]
-	for {
-		labeled, ok := last.(*ast.LabeledStmt)
-		if !ok {
-			break
-		}
-		last = labeled.Stmt
-	}
-	branch, ok := last.(*ast.BranchStmt)
+	branch, ok := finalStmt(body).(*ast.BranchStmt)
 	if !ok || (branch.Tok != token.BREAK && branch.Tok != token.CONTINUE) {
 		return 0
 	}
@@ -176,10 +171,7 @@ func (c *blockCollector) loopBody(body *ast.BlockStmt, parent int, label string)
 // statements into alternatives (golden rule #7), so the bar is syntactic
 // certainty.
 func terminates(body []ast.Stmt) bool {
-	if len(body) == 0 {
-		return false
-	}
-	switch last := body[len(body)-1].(type) {
+	switch last := finalStmt(body).(type) {
 	case *ast.ReturnStmt:
 		return true
 	case *ast.ExprStmt:
@@ -189,8 +181,6 @@ func terminates(body []ast.Stmt) bool {
 		}
 		ident, ok := call.Fun.(*ast.Ident)
 		return ok && ident.Name == "panic"
-	case *ast.LabeledStmt:
-		return terminates([]ast.Stmt{last.Stmt})
 	default:
 		return false
 	}
