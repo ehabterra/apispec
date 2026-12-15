@@ -78,7 +78,7 @@ func decodeComputedValue(c computedValueYAML) constant.Value {
 		if r, ok := new(big.Rat).SetString(c.Value); ok {
 			return constant.ToFloat(constant.Make(r))
 		}
-		if f, _, err := big.ParseFloat(c.Value, 0, 512, big.ToNearestEven); err == nil {
+		if f, _, err := big.ParseFloat(c.Value, 0, 512, big.ToNearestEven); err == nil && !f.IsInf() {
 			return constant.ToFloat(constant.Make(f))
 		}
 	}
@@ -122,21 +122,49 @@ func (v *Variable) UnmarshalYAML(node *yaml.Node) error {
 	if err := node.Decode(&p); err != nil {
 		return err
 	}
-	p.ComputedValue = nil
-	if node.Kind == yaml.MappingNode {
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			if node.Content[i].Value != computedValueKey {
-				continue
+	p.ComputedValue = restoreComputedValue(node)
+	*v = Variable(p)
+	return nil
+}
+
+// restoreComputedValue reads the computed_value field of a Variable node. The
+// field is decoded through a struct so YAML merge keys apply, and an alias is
+// followed to its anchor. Legacy metadata also wrote plain integer and bool
+// scalars (the types yaml could still reflect); those restore to constants.
+func restoreComputedValue(node *yaml.Node) constant.Value {
+	var f struct {
+		CV yaml.Node `yaml:"computed_value"`
+	}
+	if node.Decode(&f) != nil {
+		return nil
+	}
+	n := &f.CV
+	if n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	switch n.Kind {
+	case yaml.MappingNode:
+		var c computedValueYAML
+		if n.Decode(&c) == nil {
+			return decodeComputedValue(c)
+		}
+	case yaml.ScalarNode:
+		switch n.Tag {
+		case "!!int":
+			var i int64
+			if n.Decode(&i) == nil {
+				return constant.MakeInt64(i)
 			}
-			var c computedValueYAML
-			if node.Content[i+1].Kind == yaml.MappingNode && node.Content[i+1].Decode(&c) == nil {
-				if cv := decodeComputedValue(c); cv != nil {
-					p.ComputedValue = cv
-				}
+			var u uint64
+			if n.Decode(&u) == nil {
+				return constant.MakeUint64(u)
 			}
-			break
+		case "!!bool":
+			var b bool
+			if n.Decode(&b) == nil {
+				return constant.MakeBool(b)
+			}
 		}
 	}
-	*v = Variable(p)
 	return nil
 }

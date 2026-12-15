@@ -125,3 +125,41 @@ func TestComputedValueSerialisationDeterministic(t *testing.T) {
 		t.Errorf("unstable output:\n%s\n%s", a, b)
 	}
 }
+
+func TestComputedValueLegacyScalarsAliasesAndInf(t *testing.T) {
+	load := func(t *testing.T, doc string) Variable {
+		t.Helper()
+		var m map[string]Variable
+		if err := yaml.Unmarshal([]byte(doc), &m); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return m["v"]
+	}
+	cv := func(v Variable) constant.Value {
+		c, _ := v.ComputedValue.(constant.Value)
+		return c
+	}
+	if got := cv(load(t, "v:\n  name: 1\n  computed_value: 42\n")); got == nil || got.ExactString() != "42" {
+		t.Errorf("legacy int: got %v", got)
+	}
+	if got := cv(load(t, "v:\n  name: 1\n  computed_value: true\n")); got == nil || got.ExactString() != "true" {
+		t.Errorf("legacy bool: got %v", got)
+	}
+	alias := "x:\n  name: 1\n  computed_value: &a {kind: string, value: hi}\nv:\n  name: 1\n  computed_value: *a\n"
+	if got := cv(load(t, alias)); got == nil || constant.StringVal(got) != "hi" {
+		t.Errorf("alias: got %v", got)
+	}
+	merge := "x: &a\n  name: 1\n  computed_value: {kind: string, value: hi}\nv:\n  <<: *a\n"
+	if got := cv(load(t, merge)); got == nil || constant.StringVal(got) != "hi" {
+		t.Errorf("merge: got %v", got)
+	}
+	for _, inf := range []string{"Inf", "-Inf"} {
+		doc := "v:\n  name: 1\n  computed_value: {kind: float, value: " + inf + "}\n"
+		if got := cv(load(t, doc)); got != nil {
+			t.Errorf("%s must stay unresolved, got %v", inf, got)
+		}
+	}
+	if got := cv(load(t, "v:\n  name: 1\n  computed_value: 1.5\n")); got != nil {
+		t.Errorf("legacy float scalar stays unresolved, got %v", got)
+	}
+}
