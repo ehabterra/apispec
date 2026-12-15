@@ -308,9 +308,10 @@ func (idx *blockIndex) exclusive(a, b codePos) bool {
 			// b is in a sibling arm of the same conditional. Groups are unique
 			// per file in the index, so a sibling is in the same declaration.
 			// Switch cases a `fallthrough` chain joins are one path, not
-			// alternatives.
+			// alternatives — from where the earlier case runs on to its
+			// `fallthrough`.
 			if i != j && armB.Group == armA.Group && blockContains(armB.Block, b) &&
-				!fallsInto(blocks, armA.Block, armB.Block) {
+				!joinedByFallthrough(blocks, armA.Block, a, armB.Block, b) {
 				return true
 			}
 		}
@@ -401,6 +402,42 @@ func fallsInto(blocks []indexedBlock, x, y metadata.Block) bool {
 	for _, arm := range blocks {
 		if arm.Group == first.Group && !blockStartsBefore(arm.Block, first) &&
 			blockStartsBefore(arm.Block, second) && !arm.FallsThrough {
+			return false
+		}
+	}
+	return true
+}
+
+// joinedByFallthrough reports whether a `fallthrough` chain runs one position
+// into the other's case: the cases are joined (fallsInto), and the position in
+// the earlier case reaches that case's end, where the chain starts.
+func joinedByFallthrough(blocks []indexedBlock, x metadata.Block, posX codePos, y metadata.Block, posY codePos) bool {
+	if !fallsInto(blocks, x, y) {
+		return false
+	}
+	clause, pos := x, posX
+	if blockStartsBefore(y, x) {
+		clause, pos = y, posY
+	}
+	return reachesEnd(blocks, clause, pos)
+}
+
+// reachesEnd reports whether control at pos can run on to the end of the
+// clause holding it. It cannot when a region inside the clause holds pos and
+// returns, or ends in a `break` or `continue` that leaves the clause — the
+// clause itself, or a loop around the switch. A break that ends a loop nested
+// in the clause lands back inside it, and a return inside a function literal
+// ends only the literal, so neither stops it.
+func reachesEnd(blocks []indexedBlock, clause metadata.Block, pos codePos) bool {
+	clauseStart := codePos{line: clause.StartLine, col: clause.StartCol}
+	for _, b := range blocks {
+		if !blockContains(clause, codePos{line: b.StartLine, col: b.StartCol}) || !blockContains(b.Block, pos) {
+			continue
+		}
+		if b.leaves != nil && blockContains(*b.leaves, clauseStart) {
+			return false
+		}
+		if b.Terminates && !literalEnds(blocks, b.Block, clauseStart) {
 			return false
 		}
 	}

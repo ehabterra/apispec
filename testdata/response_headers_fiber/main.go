@@ -275,6 +275,26 @@ func afterCaseOtherReturn(c *fiber.Ctx) error {
 	return nil
 }
 
+// afterBreakBeforeFallthrough breaks out of the 201's case before its
+// `fallthrough`, so the 201 never runs into the clause that can return: the
+// header after the switch is set whenever the 201 is sent.
+func afterBreakBeforeFallthrough(c *fiber.Ctx) error {
+	switch c.Query("mode") {
+	case "a":
+		if c.Query("ok") != "" {
+			_ = c.Status(fiber.StatusCreated).JSON(Item{})
+			break
+		}
+		fallthrough
+	default:
+		if c.Query("bad") != "" {
+			return nil
+		}
+	}
+	c.Set("X-After", "1")
+	return nil
+}
+
 func main() {
 	app := fiber.New()
 	app.Get("/items", list)
@@ -298,5 +318,6 @@ func main() {
 	app.Get("/after-else-return", afterElseReturn)
 	app.Get("/after-fallthrough-return", afterFallthroughReturn)
 	app.Get("/after-case-other-return", afterCaseOtherReturn)
+	app.Get("/after-break-before-fallthrough", afterBreakBeforeFallthrough)
 	_ = app.Listen(":8080")
 }

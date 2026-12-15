@@ -837,3 +837,73 @@ func set()    {}
 		})
 	}
 }
+
+// A `fallthrough` joins only the code that reaches the end of its case: a
+// region inside the case that breaks, continues past the switch or returns
+// skips the next clause, so what it runs stays an alternative of that clause.
+func TestExclusiveFallthroughFromInsideCase(t *testing.T) {
+	src := `package main
+
+func h(mode int, bad bool) {
+	for {
+		switch mode {
+		case 1:
+			if bad {
+				render()
+				break
+			}
+			if !bad {
+				render()
+				continue
+			}
+			if bad {
+				render()
+				return
+			}
+			for bad {
+				if bad {
+					render()
+					break
+				}
+			}
+			f := func() {
+				if bad {
+					render()
+					return
+				}
+			}
+			f()
+			render()
+			fallthrough
+		default:
+			set()
+		}
+	}
+}
+
+func render() {}
+func set()    {}
+`
+	idx := blockIndexOf(t, map[string]string{"h.go": src})
+	pos := func(line, col int) codePos { return codePos{file: "h.go", line: line, col: col} }
+	next := pos(35, 4)
+	for _, tc := range []struct {
+		name string
+		a    codePos
+		want bool
+	}{
+		{"an arm that breaks the switch", pos(8, 5), true},
+		{"an arm that continues the loop around the switch", pos(12, 5), true},
+		{"an arm that returns", pos(16, 5), true},
+		{"an arm that breaks a loop inside the case", pos(21, 6), false},
+		{"an arm that returns from a literal inside the case", pos(27, 6), false},
+		{"the end of the case", pos(32, 4), false},
+	} {
+		if got := idx.exclusive(tc.a, next); got != tc.want {
+			t.Errorf("%s: exclusive(case, next clause) = %v, want %v", tc.name, got, tc.want)
+		}
+		if got := idx.exclusive(next, tc.a); got != tc.want {
+			t.Errorf("%s: exclusive(next clause, case) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

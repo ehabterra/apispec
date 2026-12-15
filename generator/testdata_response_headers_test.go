@@ -136,6 +136,8 @@ func TestTestdata_ResponseHeaders(t *testing.T) {
 			// `fallthrough` chain joins the two.
 			"GET /after-fallthrough-return": {"201": nil},
 			"GET /after-case-other-return":  {"201": {"X-After"}},
+			// A `break` before the `fallthrough` leaves the chain.
+			"GET /after-break-before-fallthrough": {"201": {"X-After"}},
 		}},
 		{"response_headers_httprouter", spec.DefaultHttprouterConfig(), shared},
 	}
