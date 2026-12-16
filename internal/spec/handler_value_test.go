@@ -366,3 +366,44 @@ func TestOneOfSchemaFor(t *testing.T) {
 		}
 	})
 }
+
+// A handler written as a composite literal renders as its package-qualified
+// type, which names no declaration; its summary comes from the recorded type
+// instead (issue #792). The rendered name is wrong on purpose here: only the
+// type may decide.
+func TestResolveHandlerDeclLiteral(t *testing.T) {
+	meta := aliasHandlerMeta()
+	types := meta.Packages["app"].Types
+	types["V"].Methods[0].Comments = meta.StringPool.Get("doc of V")
+	types["P"].Methods[0].Comments = meta.StringPool.Get("doc of P")
+	methods := []string{"ServeHTTP"}
+	for _, tc := range []struct {
+		name  string
+		lit   handlerValueRef
+		want  string
+		found bool
+	}{
+		{"value literal", handlerValueRef{pkg: "app", name: "V"}, "doc of V", true},
+		{"pointer literal", handlerValueRef{pkg: "app", name: "P", pointer: true}, "doc of P", true},
+		{"alias literal", handlerValueRef{pkg: "app", name: "A"}, "doc of V", true},
+		// A P value lacks the pointer-receiver method: no summary, not P's.
+		{"value of a pointer-receiver type", handlerValueRef{pkg: "app", name: "P"}, "", false},
+		{"interface is never chosen between", handlerValueRef{pkg: "app", name: "Local"}, "", false},
+		{"defined type has no methods", handlerValueRef{pkg: "app", name: "D"}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			route := &RouteInfo{Metadata: meta, Package: "app", Function: "*example.com/app.V", HandlerLiteral: tc.lit}
+			d := resolveHandlerDecl(route, methods...)
+			if (d != nil) != tc.found {
+				t.Fatalf("decl found = %v, want %v", d != nil, tc.found)
+			}
+			if got := handlerComments(route, methods...); got != tc.want {
+				t.Errorf("comments %q, want %q", got, tc.want)
+			}
+		})
+	}
+	route := &RouteInfo{Metadata: meta, Package: "app", Function: "*example.com/app.V", HandlerLiteral: handlerValueRef{pkg: "app", name: "V"}}
+	if d := resolveHandlerDecl(route); d != nil {
+		t.Error("no configured handler method must resolve nothing")
+	}
+}

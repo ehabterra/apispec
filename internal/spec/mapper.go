@@ -2797,6 +2797,12 @@ func resolveHandlerDecl(route *RouteInfo, handlerMethods ...string) *handlerDecl
 	if route == nil || route.Metadata == nil || route.Function == "" {
 		return nil
 	}
+	if route.HandlerLiteral.name != "" {
+		if m := handlerTypeMethodDecl(route.Metadata, handlerMethods, route.HandlerLiteral); m != nil {
+			return &handlerDeclInfo{comments: m.Comments, returns: m.Returns}
+		}
+		return nil
+	}
 	name := handlerDeclName(route)
 	// What remains is either "Method" / "Func" or "<recv>.Method", where <recv>
 	// is a type name or a field path.
@@ -2820,11 +2826,9 @@ func resolveHandlerDecl(route *RouteInfo, handlerMethods ...string) *handlerDecl
 // both of which receiverTypeName resolves to the declaring type.
 //
 // This mirrors LazyTree.handlerValueKeys so the summary and the expanded body
-// agree on which method serves the route. The one shape it does not reach yet is
-// a literal (`health{}`, `&phealth{}`): the body expands from the literal's
-// recorded type (issue #783), but its rendered name keeps the full package path
-// ("example.com/app.health"), which this name lookup does not resolve, so the
-// summary stays empty — absent, never wrong. A value whose type declares no
+// agree on which method serves the route. A literal (`health{}`, `&phealth{}`)
+// never gets here: its rendered name keeps the full package path, so
+// resolveHandlerDecl resolves it from the recorded type instead (issue #792). A value whose type declares no
 // configured handler method yields nil, never a same-named method picked from
 // elsewhere.
 func handlerValueDecl(route *RouteInfo, name string, handlerMethods ...string) *handlerDeclInfo {

@@ -170,18 +170,78 @@ type aliasHop struct {
 // pointer-receiver method, which a T value does not have. A method is declared
 // once per type, so at most one name can carry it.
 func declaredMethodKey(meta *metadata.Metadata, hops []aliasHop, method string, pointer bool) string {
-	for _, hop := range hops {
+	if hop, _ := declaredMethod(meta, hops, method, pointer); hop != nil {
+		return hop.pkg + "." + hop.name + "." + method
+	}
+	return ""
+}
+
+// declaredMethod is declaredMethodKey's lookup, returning the method itself
+// and the name that declares it.
+func declaredMethod(meta *metadata.Metadata, hops []aliasHop, method string, pointer bool) (*aliasHop, *metadata.Method) {
+	for h := range hops {
+		hop := &hops[h]
 		for i := range hop.typ.Methods {
 			if getStringFromPool(meta, hop.typ.Methods[i].Name) != method {
 				continue
 			}
 			if !pointer && isPointerRef(meta.TypeRefOf(hop.typ.Methods[i].Receiver)) {
-				return ""
+				return nil, nil
 			}
-			return hop.pkg + "." + hop.name + "." + method
+			return hop, &hop.typ.Methods[i]
 		}
 	}
-	return ""
+	return nil, nil
+}
+
+// handlerValueRef is the named type of a handler value written as a composite
+// literal (`health{}`, `&phealth{}`), taken from the argument's recorded
+// TypeRef. A literal renders as its package-qualified type, which names no
+// declaration, so the summary reads the fact the body expansion already uses
+// instead of the rendering (issue #792).
+type handlerValueRef struct {
+	pkg, name string
+	pointer   bool
+}
+
+// literalHandlerValue returns the type of a handler argument that is a
+// composite literal or the address of one, and false for every other shape
+// (variables resolve through their rendered name).
+func literalHandlerValue(arg *metadata.CallArgument) (handlerValueRef, bool) {
+	lit := arg
+	if lit != nil && lit.GetKind() == metadata.KindUnary && lit.GetValue() == "&" && lit.X != nil {
+		lit = lit.X
+	}
+	if lit == nil || lit.GetKind() != metadata.KindCompositeLit {
+		return handlerValueRef{}, false
+	}
+	pkg, name, pointer := handlerValueTypeOf(arg)
+	if name == "" {
+		return handlerValueRef{}, false
+	}
+	return handlerValueRef{pkg: pkg, name: name, pointer: pointer}, true
+}
+
+// handlerTypeMethodDecl resolves the declaration of the first configured
+// handler method the concrete type (pkg, name) has, following aliases as
+// handlerMethodKeys does. An interface or an undeclared type yields nil: a
+// summary cannot choose between implementers (golden rule #7).
+func handlerTypeMethodDecl(meta *metadata.Metadata, handlerMethods []string, v handlerValueRef) *metadata.Method {
+	if meta == nil || len(handlerMethods) == 0 {
+		return nil
+	}
+	var hops [maxAliasHops]aliasHop
+	pkg, name, pointer, typ, n, ok := unaliasType(meta, v.pkg, v.name, v.pointer, &hops)
+	if !ok || typ == nil || getStringFromPool(meta, typ.Kind) == "interface" {
+		return nil
+	}
+	hops[n] = aliasHop{pkg: pkg, name: name, typ: typ}
+	for _, hm := range handlerMethods {
+		if _, m := declaredMethod(meta, hops[:n+1], hm, pointer); m != nil {
+			return m
+		}
+	}
+	return nil
 }
 
 // handlerValueMethodKeys is handlerMethodKeys for a registration's handler

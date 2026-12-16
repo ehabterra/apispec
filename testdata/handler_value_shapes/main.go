@@ -103,6 +103,14 @@ func (serveOnly) Serve(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Decoy{Wrong: true})
 }
 
+// quiet declares ServeHTTP with no doc comment: its literal has nothing to
+// summarise (issue #792).
+type quiet struct{}
+
+func (quiet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Out{OK: true})
+}
+
 // Alt is the body of a second http.Handler, so a route whose interface value
 // may hold either health or other shows whether both bodies are documented.
 type Alt struct {
@@ -287,6 +295,13 @@ func main() {
 	mux.Handle("GET /maliasvar", a)
 	mux.Handle("GET /maliasptrlit", &phealthAlias{})
 	mux.Handle("GET /mserveonly", serveOnly{Handler: http.NotFoundHandler()})
+
+	// Issue #792: a literal's summary comes from its type's ServeHTTP doc
+	// comment; one with no doc comment, and a func literal, have none.
+	mux.Handle("GET /mquietlit", quiet{})
+	mux.HandleFunc("GET /mfunclit", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(Out{OK: true})
+	})
 
 	// A variable of the alias a method is declared through serves it. Reached
 	// through the target's name — a variable of recvTarget, or a literal,

@@ -163,6 +163,11 @@ type RouteInfo struct {
 	// make an operationId of it.
 	HandlerUnbound bool
 
+	// HandlerLiteral is the type of a handler written as a composite literal
+	// (`Handle("/x", health{})`), whose rendered Function names no declaration.
+	// Set only for that shape; the summary resolves the method from it.
+	HandlerLiteral handlerValueRef
+
 	// Node is the tracker-tree node where this route was matched (the route
 	// registration call). Its subtree is the interface-resolved handler flow;
 	// the insight view traverses it to build the resolution trace. Not part of
