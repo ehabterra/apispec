@@ -2831,9 +2831,14 @@ func handlerValueDecl(route *RouteInfo, name string, handlerMethods ...string) *
 	if len(handlerMethods) == 0 || name == "" {
 		return nil
 	}
-	recv := receiverTypeName(route.Metadata, route.Package, name)
+	// A true alias (`a := healthAlias{}`) declares no methods of its own: the
+	// type it stands for does, as handlerMethodKeys follows it (issue #794).
+	recvPkg, recv := route.Package, receiverTypeName(route.Metadata, route.Package, name)
+	if p, n, _, _, ok := unaliasType(route.Metadata, recvPkg, recv, false); ok {
+		recvPkg, recv = p, n
+	}
 	for _, hm := range handlerMethods {
-		if m := findMethodByName(route.Metadata, route.Package, recv, hm); m != nil {
+		if m := findMethodByName(route.Metadata, recvPkg, recv, hm); m != nil {
 			return &handlerDeclInfo{comments: m.Comments, returns: m.Returns}
 		}
 	}

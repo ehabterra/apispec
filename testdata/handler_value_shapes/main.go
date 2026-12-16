@@ -54,6 +54,27 @@ type healthAlias = health
 
 type phealthAlias = phealth
 
+// Issue #794: a VARIABLE of an alias type serves through the target's methods
+// just as a literal of it does. The alias may name another alias, a pointer
+// type, an interface, or a type of another package.
+type aliasChain = healthAlias
+
+type ptrAlias = *phealth
+
+type handlerAlias = http.Handler
+
+type pingAlias = handlers.Ping
+
+// defHealth is a DEFINED type over health, not an alias of it: it has health's
+// fields but none of its methods, and serves through its own ServeHTTP. Read
+// as an alias, it would document health's Out.
+type defHealth health
+
+// ServeHTTP answers through defHealth's own value receiver.
+func (defHealth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Alt{Alt: true})
+}
+
 // serveOnly is an http.Handler only through its embedded interface: it
 // declares Serve, not ServeHTTP, so nothing it declares serves the route and
 // Serve's body must not be documented for it.
@@ -249,6 +270,27 @@ func main() {
 	mux.Handle("GET /maliasvar", a)
 	mux.Handle("GET /maliasptrlit", &phealthAlias{})
 	mux.Handle("GET /mserveonly", serveOnly{Handler: http.NotFoundHandler()})
+
+	chain := aliasChain{}
+	mux.Handle("GET /maliaschain", chain)
+	var pa ptrAlias = &phealth{}
+	mux.Handle("GET /maliasptrvar", pa)
+	pingVar := pingAlias{}
+	mux.Handle("GET /maliaspkgvar", pingVar)
+	def := defHealth{}
+	mux.Handle("GET /mdefvar", def)
+
+	// An alias of http.Handler is the interface: pinned by its one
+	// assignment like /miface, every candidate when a branch picks.
+	var aliasIface handlerAlias = health{}
+	mux.Handle("GET /maliasiface", aliasIface)
+	var aliasIface2 handlerAlias
+	if os.Getenv("ALT") == "" {
+		aliasIface2 = health{}
+	} else {
+		aliasIface2 = other{}
+	}
+	mux.Handle("GET /maliasiface2", aliasIface2)
 
 	// An INTERFACE-typed value names no concrete type, but the one assignment
 	// that reaches the registration does: it serves health's ServeHTTP alone,
