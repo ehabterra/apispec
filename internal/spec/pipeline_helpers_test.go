@@ -15,6 +15,8 @@
 package spec
 
 import (
+	"go/constant"
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -39,6 +41,11 @@ func TestExtractConstantValue(t *testing.T) {
 		{"bool parses", stringerVal("true"), true},
 		{"plain word stays string", stringerVal("pending"), "pending"},
 		{"non-stringer passes through", 7, 7},
+		{"long string keeps full text", constant.MakeString(strings.Repeat("a", 90)), strings.Repeat("a", 90)},
+		{"escaped quote is unescaped", constant.MakeString(`say "hi"`), `say "hi"`},
+		{"escaped newline is unescaped", constant.MakeString("a\nb"), "a\nb"},
+		{"integer constant stays int64", constant.MakeInt64(42), int64(42)},
+		{"bool constant stays bool", constant.MakeBool(true), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
