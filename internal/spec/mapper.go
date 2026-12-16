@@ -428,9 +428,15 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		if where == "" {
 			where = "position unknown"
 		}
-		log.Printf("[routes] %s: %s, so handler %s is not documented "+
+		// A file-server registration (Static, ServeFiles) has no handler of
+		// its own to name, so the route is named by its method instead.
+		what := "handler " + r.Handler
+		if r.Handler == "" {
+			what = "the " + r.Method + " route"
+		}
+		log.Printf("[routes] %s: %s, so %s is not documented "+
 			"(it would have been emitted at %s)",
-			where, r.Reason, r.Handler, r.Path)
+			where, r.Reason, what, r.Path)
 	}
 
 	// Warn about auth middleware that was detected but matched no
@@ -1490,13 +1496,16 @@ func convertCatchAll(path string) (string, []string) {
 	}
 
 	head, tail := path[:star], path[star+1:]
-	name := tail // gin writes the name after the star: /files/*filepath
-	if !isPathParamName(name) {
-		name = ""
+	// gin writes the name after the star: /files/*filepath. A name the path
+	// already uses for another segment is not kept either: `/u/:filepath/*filepath`
+	// (or echo's Static("/u/:filepath/", dir), which RoutePattern.PathCatchAll
+	// names) would declare two path parameters `filepath`, which OpenAPI
+	// forbids, so the catch-all takes the next free name instead.
+	name := "wildcard"
+	if isPathParamName(tail) {
+		name = tail
 	}
-	if name == "" {
-		name = freeCatchAllName(path)
-	}
+	name = freeCatchAllName(head, name)
 
 	head = strings.TrimSuffix(head, "/")
 	return head + "/{" + name + "}", []string{name}
@@ -1525,17 +1534,18 @@ func isPathParamName(s string) bool {
 // wildcard — see freeCatchAllName.
 const catchAllToken = "*"
 
-// freeCatchAllName picks a name for an unnamed catch-all that no placeholder on
-// this path already uses, so `/files/{wildcard}` cannot collide with a real
-// `{wildcard}` the route declares itself.
-func freeCatchAllName(path string) string {
+// freeCatchAllName picks the catch-all's name, base or the first of base2,
+// base3, ... that no placeholder on the path before it already uses, so
+// `/files/{wildcard}` cannot collide with a real `{wildcard}` the route declares
+// itself.
+func freeCatchAllName(head, base string) string {
 	taken := map[string]bool{}
-	forEachPathParam(path, func(name, _ string) { taken[name] = true })
-	if !taken["wildcard"] {
-		return "wildcard"
+	forEachPathParam(head, func(name, _ string) { taken[name] = true })
+	if !taken[base] {
+		return base
 	}
 	for i := 2; ; i++ {
-		candidate := "wildcard" + strconv.Itoa(i)
+		candidate := base + strconv.Itoa(i)
 		if !taken[candidate] {
 			return candidate
 		}
