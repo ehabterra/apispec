@@ -984,6 +984,7 @@ func processLocalTypes(file *ast.File, info *types.Info, pkgName string, fset *t
 
 // processTypeKind determines the kind of type and processes it accordingly
 func processTypeKind(tspec *ast.TypeSpec, info *types.Info, pkgName string, fset *token.FileSet, t *Type, allTypes map[string]*Type, metadata *Metadata) {
+	t.AliasOf = aliasTargetOf(tspec, info, metadata)
 	switch ut := tspec.Type.(type) {
 	case *ast.StructType:
 		t.Kind = metadata.StringPool.Get("struct")
@@ -1010,6 +1011,39 @@ func processTypeKind(tspec *ast.TypeSpec, info *types.Info, pkgName string, fset
 		t.Kind = metadata.StringPool.Get("other")
 		t.Target = metadata.StringPool.Get(getTypeName(tspec.Type, info))
 		allTypes[tspec.Name.Name] = t
+	}
+}
+
+// aliasTargetOf returns the named type a true alias declaration (`type A =
+// B`) stands for, or nil for a defined type, for an alias of an unnamed or
+// predeclared type, and when no type information is available.
+//
+// The `=` is the only thing that tells the two forms apart, so it is read from
+// the declaration; the target comes from go/types, never from the rendered
+// RHS (golden rule #2). types.Unalias follows a chain of aliases to its end,
+// so the record names the type every link stands for.
+func aliasTargetOf(tspec *ast.TypeSpec, info *types.Info, metadata *Metadata) *AliasTarget {
+	if !tspec.Assign.IsValid() || info == nil {
+		return nil
+	}
+	obj, ok := info.Defs[tspec.Name].(*types.TypeName)
+	if !ok {
+		return nil
+	}
+	target := types.Unalias(obj.Type())
+	pointer := false
+	if ptr, ok := target.(*types.Pointer); ok {
+		pointer = true
+		target = types.Unalias(ptr.Elem())
+	}
+	named, ok := target.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return nil
+	}
+	return &AliasTarget{
+		Pkg:     metadata.StringPool.Get(named.Obj().Pkg().Path()),
+		Name:    metadata.StringPool.Get(named.Obj().Name()),
+		Pointer: pointer,
 	}
 }
 

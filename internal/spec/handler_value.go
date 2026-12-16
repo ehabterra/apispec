@@ -106,11 +106,22 @@ func oneOfSchemaFor(usedTypes map[string]*Schema, concretes []string, meta *meta
 // pointer-receiver ServeHTTP does not serve a T value (issue #783). An
 // implementer reached through an interface is passed as pointer: the recorded
 // Implements fact already decided which form satisfies the interface.
+//
+// A true alias (`type A = health`) is followed to the type it stands for, whose
+// methods it has; a defined type (`type A health`) is not, having none of them.
+// The two names denote one type, but metadata files a method under the name its
+// receiver spells, so `func (A) ServeHTTP` sits on A's record, not health's:
+// every alias walked is asked for the method too, under its own name, which is
+// the identity the method's body is recorded by.
 func handlerMethodKeys(meta *metadata.Metadata, handlerMethods []string, pkg, name string, pointer bool) []string {
 	if meta == nil || len(handlerMethods) == 0 || pkg == "" || name == "" {
 		return nil
 	}
-	typ := findType(meta, pkg, name)
+	var hops [maxAliasHops]aliasHop
+	pkg, name, pointer, typ, n, ok := unaliasType(meta, pkg, name, pointer, &hops)
+	if !ok {
+		return nil
+	}
 	if typ == nil {
 		// An interface declared outside the analyzed set (net/http.Handler) has
 		// no Type entry to carry ImplementedBy, so the relation is read from the
@@ -137,20 +148,40 @@ func handlerMethodKeys(meta *metadata.Metadata, handlerMethods []string, pkg, na
 		}
 		return out
 	}
+	hops[n] = aliasHop{pkg: pkg, name: name, typ: typ}
 	var out []string
 	for _, method := range handlerMethods {
-		for i := range typ.Methods {
-			if getStringFromPool(meta, typ.Methods[i].Name) != method {
-				continue
-			}
-			if !pointer && isPointerRef(meta.TypeRefOf(typ.Methods[i].Receiver)) {
-				break
-			}
-			out = append(out, pkg+"."+name+"."+method)
-			break
+		if key := declaredMethodKey(meta, hops[:n+1], method, pointer); key != "" {
+			out = append(out, key)
 		}
 	}
 	return out
+}
+
+// aliasHop is one name of an aliased type, with the Type record filed under it.
+type aliasHop struct {
+	pkg, name string
+	typ       *metadata.Type
+}
+
+// declaredMethodKey looks method up on each name of one type — the aliases
+// walked to reach it, then the type itself — and returns its base ID under the
+// name that declares it, or "" when none does or the declaration is a
+// pointer-receiver method, which a T value does not have. A method is declared
+// once per type, so at most one name can carry it.
+func declaredMethodKey(meta *metadata.Metadata, hops []aliasHop, method string, pointer bool) string {
+	for _, hop := range hops {
+		for i := range hop.typ.Methods {
+			if getStringFromPool(meta, hop.typ.Methods[i].Name) != method {
+				continue
+			}
+			if !pointer && isPointerRef(meta.TypeRefOf(hop.typ.Methods[i].Receiver)) {
+				return ""
+			}
+			return hop.pkg + "." + hop.name + "." + method
+		}
+	}
+	return ""
 }
 
 // handlerValueMethodKeys is handlerMethodKeys for a registration's handler
@@ -297,14 +328,61 @@ func rootIdentIs(arg *metadata.CallArgument, name string) bool {
 // from facts: the Type record's kind, or — for an interface declared outside
 // the analyzed set (net/http.Handler), which has no record — the Implements
 // facts recorded against it. Only an interface has implementers.
+//
+// An alias of an interface is the interface; an alias of a pointer type is not
+// one, whatever it points to.
 func handlerInterfaceType(meta *metadata.Metadata, pkg, name string) bool {
 	if meta == nil || pkg == "" || name == "" {
 		return false
 	}
-	if typ := findType(meta, pkg, name); typ != nil {
+	pkg, name, pointer, typ, _, ok := unaliasType(meta, pkg, name, false, nil)
+	if !ok || pointer {
+		return false
+	}
+	if typ != nil {
 		return getStringFromPool(meta, typ.Kind) == "interface"
 	}
 	return len(implementersOfExternal(meta, pkg+"."+name)) > 0
+}
+
+// maxAliasHops bounds unaliasType. Metadata records an alias's target with
+// the whole chain already followed, so one hop is the most a real record
+// needs; the bound only keeps a malformed or cyclic record from looping.
+const maxAliasHops = 8
+
+// unaliasType follows (pkg, name) through the true aliases recorded for it to
+// the type it denotes, returning that type's package, name and Type record
+// (nil when it is declared outside the analyzed set, like net/http.Handler).
+// pointer is the caller's: whether the value is a *T. An alias of a pointer
+// type makes the value a pointer, so it is or-ed in.
+//
+// ok is false when nothing sensible is denoted: a pointer to an alias of a
+// pointer type is a **T, which has no methods, and a chain longer than
+// maxAliasHops is not followed to a guess.
+//
+// When hops is non-nil, the aliases walked are recorded in it, n of them, so a
+// caller can find the methods declared through an alias receiver
+// (`func (A) ServeHTTP`), which metadata files under the alias's name.
+func unaliasType(meta *metadata.Metadata, pkg, name string, pointer bool, hops *[maxAliasHops]aliasHop) (string, string, bool, *metadata.Type, int, bool) {
+	for n := range maxAliasHops {
+		typ := findType(meta, pkg, name)
+		if typ == nil || typ.AliasOf == nil {
+			return pkg, name, pointer, typ, n, true
+		}
+		if pointer && typ.AliasOf.Pointer {
+			return "", "", false, nil, 0, false
+		}
+		if hops != nil {
+			hops[n] = aliasHop{pkg: pkg, name: name, typ: typ}
+		}
+		pkg = getStringFromPool(meta, typ.AliasOf.Pkg)
+		name = getStringFromPool(meta, typ.AliasOf.Name)
+		pointer = pointer || typ.AliasOf.Pointer
+		if pkg == "" || name == "" {
+			return "", "", false, nil, 0, false
+		}
+	}
+	return "", "", false, nil, 0, false
 }
 
 // handlerValueTypeOf returns the named type of an argument that is a handler

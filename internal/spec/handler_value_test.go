@@ -200,6 +200,135 @@ func TestHandlerMethodKeys(t *testing.T) {
 	}
 }
 
+// aliasHandlerMeta is TestHandlerMethodKeys's package with true aliases added
+// (issue #794): metadata records the type an alias stands for in AliasOf,
+// which a defined type over the same RHS lacks.
+func aliasHandlerMeta() *metadata.Metadata {
+	meta := &metadata.Metadata{StringPool: metadata.NewStringPool()}
+	pool := meta.StringPool
+	alias := func(name, pkg, target string, pointer bool) *metadata.Type {
+		return &metadata.Type{
+			Name:    pool.Get(name),
+			Kind:    pool.Get("alias"),
+			Target:  pool.Get(target),
+			AliasOf: &metadata.AliasTarget{Pkg: pool.Get(pkg), Name: pool.Get(target), Pointer: pointer},
+		}
+	}
+	v := &metadata.Type{
+		Name:       pool.Get("V"),
+		Implements: []int{pool.Get("net/http.Handler")},
+		Methods:    []metadata.Method{{Name: pool.Get("ServeHTTP"), Receiver: pool.Get("V")}},
+	}
+	p := &metadata.Type{
+		Name:       pool.Get("P"),
+		Implements: []int{pool.Get("net/http.Handler")},
+		Methods:    []metadata.Method{{Name: pool.Get("ServeHTTP"), Receiver: pool.Get("*P")}},
+	}
+	local := &metadata.Type{
+		Name:          pool.Get("Local"),
+		Kind:          pool.Get("interface"),
+		ImplementedBy: []int{pool.Get("app.V")},
+	}
+	// A defined type over V: same Kind and Target as an alias, no AliasOf, and
+	// none of V's methods.
+	defined := &metadata.Type{Name: pool.Get("D"), Kind: pool.Get("alias"), Target: pool.Get("V")}
+	types := map[string]*metadata.Type{
+		"V": v, "P": p, "Local": local, "D": defined,
+		"A":      alias("A", "app", "V", false),
+		"PA":     alias("PA", "app", "P", false),
+		"PtrA":   alias("PtrA", "app", "P", true),
+		"IA":     alias("IA", "net/http", "Handler", false),
+		"LA":     alias("LA", "app", "Local", false),
+		"Remote": alias("Remote", "other", "R", false),
+		// Metadata records a chain already followed to its end; a hand-built
+		// one, and a cycle go/types would reject, must still terminate.
+		"Chain":  alias("Chain", "app", "A", false),
+		"Cycle1": alias("Cycle1", "app", "Cycle2", false),
+		"Cycle2": alias("Cycle2", "app", "Cycle1", false),
+		// `type WA = W; func (WA) ServeHTTP` and `type XA = X; func (*XA)
+		// ServeHTTP`: metadata files a method declared through an alias
+		// receiver under the alias, not the target.
+		"W":      {Name: pool.Get("W")},
+		"WA":     alias("WA", "app", "W", false),
+		"WChain": alias("WChain", "app", "WA", false),
+		"X":      {Name: pool.Get("X")},
+		"XA":     alias("XA", "app", "X", false),
+	}
+	types["WA"].Methods = []metadata.Method{{Name: pool.Get("ServeHTTP"), Receiver: pool.Get("WA")}}
+	types["XA"].Methods = []metadata.Method{{Name: pool.Get("ServeHTTP"), Receiver: pool.Get("*XA")}}
+	r := &metadata.Type{
+		Name:    pool.Get("R"),
+		Methods: []metadata.Method{{Name: pool.Get("ServeHTTP"), Receiver: pool.Get("R")}},
+	}
+	otherTypes := map[string]*metadata.Type{"R": r}
+	meta.Packages = map[string]*metadata.Package{
+		"app":   {Types: types, Files: map[string]*metadata.File{"app.go": {Types: types}}},
+		"other": {Types: otherTypes, Files: map[string]*metadata.File{"other.go": {Types: otherTypes}}},
+	}
+	return meta
+}
+
+// TestHandlerMethodKeysFollowsAliases pins issue #794: a variable of a true
+// alias is a value of the type the alias stands for, with its method set; a
+// defined type over the same type has none of those methods and stays
+// unresolved (golden rule #7).
+func TestHandlerMethodKeysFollowsAliases(t *testing.T) {
+	meta := aliasHandlerMeta()
+	methods := []string{"ServeHTTP"}
+	for _, tc := range []struct {
+		name, tname string
+		pointer     bool
+		want        []string
+	}{
+		{"alias of a value-receiver type", "A", false, []string{"app.V.ServeHTTP"}},
+		{"pointer to an alias", "A", true, []string{"app.V.ServeHTTP"}},
+		// `type PA = P; v := PA{}`: a P value, whose method set lacks
+		// (*P).ServeHTTP (#783).
+		{"alias of a pointer-receiver type as a value", "PA", false, nil},
+		{"pointer to an alias of a pointer-receiver type", "PA", true, []string{"app.P.ServeHTTP"}},
+		// `type PtrA = *P`: a value of PtrA is a *P.
+		{"alias of a pointer type", "PtrA", false, []string{"app.P.ServeHTTP"}},
+		{"pointer to an alias of a pointer type", "PtrA", true, nil},
+		{"alias of an external interface fans out", "IA", false, []string{"app.P.ServeHTTP", "app.V.ServeHTTP"}},
+		{"alias of a local interface fans out", "LA", false, []string{"app.V.ServeHTTP"}},
+		{"alias of a type in another package", "Remote", false, []string{"other.R.ServeHTTP"}},
+		{"chain of aliases", "Chain", false, []string{"app.V.ServeHTTP"}},
+		{"alias cycle terminates", "Cycle1", false, nil},
+		{"defined type is not followed", "D", false, nil},
+		// A method declared through the alias receiver is keyed by the alias,
+		// the identity its body is recorded under.
+		{"method declared on the alias", "WA", false, []string{"app.WA.ServeHTTP"}},
+		{"method declared on an alias the chain walks", "WChain", false, []string{"app.WA.ServeHTTP"}},
+		{"pointer-receiver method declared on the alias, as a value", "XA", false, nil},
+		{"pointer-receiver method declared on the alias, as a pointer", "XA", true, []string{"app.XA.ServeHTTP"}},
+		// The target's own record lacks the method: a known metadata gap,
+		// pinned so it flips when the method is filed under the target.
+		{"target of an alias-declared method", "W", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := handlerMethodKeys(meta, methods, "app", tc.tname, tc.pointer)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestHandlerInterfaceTypeFollowsAliases: an alias of an interface is the
+// interface, so a value of it may hold any implementer; an alias of a pointer
+// type, or of a concrete type, is not one.
+func TestHandlerInterfaceTypeFollowsAliases(t *testing.T) {
+	meta := aliasHandlerMeta()
+	for name, want := range map[string]bool{
+		"IA": true, "LA": true, "Local": true,
+		"A": false, "PtrA": false, "D": false, "Cycle1": false,
+	} {
+		if got := handlerInterfaceType(meta, "app", name); got != want {
+			t.Errorf("handlerInterfaceType(app.%s) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 // TestOneOfSchemaFor covers the polymorphic schema builder (issue #201): it
 // emits `oneOf` only when there is genuine polymorphism to express, and each
 // member registers as a component so the refs resolve.

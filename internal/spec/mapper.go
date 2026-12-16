@@ -2831,10 +2831,21 @@ func handlerValueDecl(route *RouteInfo, name string, handlerMethods ...string) *
 	if len(handlerMethods) == 0 || name == "" {
 		return nil
 	}
-	recv := receiverTypeName(route.Metadata, route.Package, name)
+	// A true alias (`a := healthAlias{}`) usually declares no methods of its
+	// own: the type it stands for does, as handlerMethodKeys follows it (issue
+	// #794). Each name is asked in turn, because a method declared through an
+	// alias receiver (`func (healthAlias) ServeHTTP`) is filed under the alias.
+	var hops [maxAliasHops]aliasHop
+	hops[0] = aliasHop{pkg: route.Package, name: receiverTypeName(route.Metadata, route.Package, name)}
+	n := 0
+	if p, t, _, _, k, ok := unaliasType(route.Metadata, hops[0].pkg, hops[0].name, false, &hops); ok {
+		hops[k], n = aliasHop{pkg: p, name: t}, k
+	}
 	for _, hm := range handlerMethods {
-		if m := findMethodByName(route.Metadata, route.Package, recv, hm); m != nil {
-			return &handlerDeclInfo{comments: m.Comments, returns: m.Returns}
+		for _, hop := range hops[:n+1] {
+			if m := findMethodByName(route.Metadata, hop.pkg, hop.name, hm); m != nil {
+				return &handlerDeclInfo{comments: m.Comments, returns: m.Returns}
+			}
 		}
 	}
 	// The value may be interface-typed (a field declared `http.Handler`), whose

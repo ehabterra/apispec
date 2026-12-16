@@ -25,6 +25,7 @@ import (
 const (
 	shapesOut  = "handler_value_shapes_Out"
 	shapesPong = "handler_value_shapes_handlers_Pong"
+	shapesRecv = "handler_value_shapes_RecvBody"
 )
 
 // Every way a handler value is written, per registration path, with the body
@@ -39,6 +40,7 @@ var (
 		"/pkglit":      shapesPong, // handlers.Ping{}
 		"/pkgptrlit":   shapesPong, // &handlers.PPing{}
 		"/aliaslit":    shapesOut,  // healthAlias{} (type healthAlias = health)
+		"/aliasvar":    shapesOut,  // a := healthAlias{} (#794)
 		"/aliasptrlit": shapesOut,  // &phealthAlias{}
 	}
 	serveMuxValueShapes = map[string]string{
@@ -49,7 +51,16 @@ var (
 		"/mpkglit":      shapesPong,
 		"/mpkgptrlit":   shapesPong,
 		"/maliaslit":    shapesOut,
+		"/maliasvar":    shapesOut,
 		"/maliasptrlit": shapesOut,
+		// Variables of an alias of an alias, of a pointer type, and of a type
+		// in another package (#794).
+		"/maliaschain":  shapesOut,
+		"/maliasptrvar": shapesOut,
+		"/maliaspkgvar": shapesPong,
+		// A variable of an alias whose ServeHTTP is declared through the alias
+		// receiver (`func (recvAlias) ServeHTTP`), filed under the alias.
+		"/mrecvaliasvar": shapesRecv,
 	}
 )
 
@@ -118,19 +129,39 @@ func TestTestdata_HandlerValueShapes(t *testing.T) {
 
 	out := loadTestdataWithFixtureConfig(t, "handler_value_shapes", nil)
 
-	// Change-detector: a VARIABLE of an alias type (`a := healthAlias{}`) still
-	// documents `default` alone. Its type is recorded as the alias name, and the
-	// alias's Type record cannot say whether it is `type A = health` (which has
-	// health's methods) or `type A health` (which has none), so following it to
-	// health would be a guess. Flip this when metadata records that fact.
-	for _, path := range []string{"/aliasvar", "/maliasvar"} {
+	// A variable of an alias is summarised from the target's ServeHTTP, the
+	// method its body is walked from, as a variable of the target is (#794).
+	for path, want := range map[string]string{
+		"/mvar":          "ServeHTTP reports health through a value receiver.",
+		"/maliasvar":     "ServeHTTP reports health through a value receiver.",
+		"/maliaschain":   "ServeHTTP reports health through a value receiver.",
+		"/maliasptrvar":  "ServeHTTP reports health through a pointer receiver.",
+		"/maliaspkgvar":  "ServeHTTP answers a ping through a value receiver.",
+		"/mdefvar":       "ServeHTTP answers through defHealth's own value receiver.",
+		"/mrecvaliasvar": "ServeHTTP is declared through the alias receiver.",
+	} {
+		if op := opFor(out.Paths[path], "GET"); op == nil || op.Summary != want {
+			got := "<missing>"
+			if op != nil {
+				got = op.Summary
+			}
+			t.Errorf("GET %s: summary %q, want %q", path, got, want)
+		}
+	}
+
+	// Change-detector: a method declared through an alias receiver is filed
+	// under the alias alone, so reached through the target's name — a variable
+	// of the target, or a literal, whose recorded type is the target — the
+	// route finds no ServeHTTP. This flips when metadata files the method
+	// under the type it belongs to.
+	for _, path := range []string{"/mrecvtargetvar", "/mrecvaliaslit"} {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {
 			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
 			continue
 		}
-		if _, ok := op.Responses["200"]; ok {
-			t.Errorf("GET %s now documents a 200: alias-typed variables resolve, update this change-detector", path)
+		if responseRefsComponent(out, op.Responses, "200", shapesRecv) {
+			t.Errorf("GET %s now documents RecvBody: update this change-detector to the positive shapes", path)
 		}
 	}
 
@@ -186,6 +217,13 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 		// forwarding it: the caller's binding no longer says what it holds.
 		{"/mifaceparamaddr", []string{out200, alt200}, nil},
 		{"/mifaceviaaddr", []string{out200, alt200}, nil},
+		// An alias of http.Handler is the interface itself (#794): narrowed
+		// by its one assignment, every candidate when a branch picks.
+		{"/maliasiface", []string{out200}, notOut},
+		{"/maliasiface2", all, nil},
+		// A DEFINED type over health has none of health's methods: it serves
+		// through its own ServeHTTP, never health's.
+		{"/mdefvar", []string{alt200}, []string{out200, shapesPong, both200, extra200, xml200}},
 	} {
 		op := opFor(out.Paths[tc.path], "GET")
 		if op == nil {
