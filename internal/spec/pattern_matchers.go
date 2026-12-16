@@ -1224,6 +1224,7 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 			if r.pattern.PathCatchAll != "" {
 				path = appendCatchAll(path, r.pattern.PathCatchAll)
 			}
+			routeInfo.PathCatchAllAppended = r.pattern.PathCatchAll != ""
 			routeInfo.PathUnresolved = unresolved
 			// An empty path is kept as "" rather than normalised to "/": it
 			// means the prefix itself, and "/" would add a trailing slash the

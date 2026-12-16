@@ -148,6 +148,14 @@ type RouteInfo struct {
 	// (issue #428).
 	PathUnresolved bool
 
+	// PathCatchAllAppended marks a route whose last segment is the catch-all
+	// RoutePattern.PathCatchAll added, not one the program wrote. It reads as
+	// a template parameter like any other, so without the mark an unreadable
+	// prefix — `Static(assetPrefix(), dir)`, `/{assetPrefix}/{filepath}` —
+	// would look partly resolved and be documented at the root, where nothing
+	// about its location is known. undocumentablePath sets it aside.
+	PathCatchAllAppended bool
+
 	// HandlerUnbound marks a route whose handler argument followed every hop
 	// it could and still names a parameter or local rather than a function
 	// (see handlerUnbound). Function then renders that name's TYPE —
