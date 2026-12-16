@@ -159,6 +159,39 @@ func DefaultEchoConfig() *APISpecConfig {
 					HandlerArgIndex:   1,
 					RecvTypeRegex:     "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
 				},
+				{
+					// echo: Static(prefix, root) and StaticFS(prefix, fsys)
+					// serve a directory tree on GET at prefix + "*" (issue
+					// #799). echo's wildcard is unnamed — its handler reads
+					// c.Param("*"), and `*` is no OpenAPI parameter name — so
+					// it is documented as gin names it, `filepath`, keeping one
+					// name across routers for the same thing. `/static*` also
+					// matches `/staticx`; the template narrows it to the
+					// subtree, the same narrowing convertCatchAll makes for
+					// chi's `/files*`. The second argument is a directory or a
+					// file system, not a handler, so the operation is
+					// documented as file content with no invented schema.
+					// Scoped to the router: c.File on Context is a response.
+					CallRegex:       `^Static(FS)?$`,
+					Method:          http.MethodGet,
+					FileServer:      true,
+					PathFromArg:     true,
+					PathArgIndex:    0,
+					HandlerArgIndex: -1,
+					PathCatchAll:    "filepath",
+					RecvTypeRegex:   "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
+				},
+				{
+					// echo: File(path, file) and FileFS(path, file, fsys) serve
+					// one file at exactly path.
+					CallRegex:       `^File(FS)?$`,
+					Method:          http.MethodGet,
+					FileServer:      true,
+					PathFromArg:     true,
+					PathArgIndex:    0,
+					HandlerArgIndex: -1,
+					RecvTypeRegex:   "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
+				},
 			},
 			RequestContext: echoRequestContext,
 			ResponseContext: ResponseContextConfig{

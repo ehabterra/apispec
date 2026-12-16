@@ -172,6 +172,35 @@ func DefaultGinConfig() *APISpecConfig {
 					HandlerArgFromEnd: true,
 					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
 				},
+				{
+					// gin: Static(relativePath, root) and StaticFS(relativePath,
+					// fs) serve a directory tree on GET (and HEAD) at
+					// relativePath + "/*filepath" — the name gin's own handler
+					// reads (issue #799). The second argument is a directory
+					// or a file system, not a handler, so the operation is
+					// documented as file content with no invented schema.
+					// Scoped to the router: c.File on *Context is a response.
+					CallRegex:       `^Static(FS)?$`,
+					Method:          http.MethodGet,
+					FileServer:      true,
+					PathFromArg:     true,
+					PathArgIndex:    0,
+					HandlerArgIndex: -1,
+					PathCatchAll:    "filepath",
+					RecvTypeRegex:   "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+				},
+				{
+					// gin: StaticFile(relativePath, filepath) and
+					// StaticFileFS(relativePath, filepath, fs) serve one file
+					// at exactly relativePath.
+					CallRegex:       `^StaticFile(FS)?$`,
+					Method:          http.MethodGet,
+					FileServer:      true,
+					PathFromArg:     true,
+					PathArgIndex:    0,
+					HandlerArgIndex: -1,
+					RecvTypeRegex:   "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+				},
 			},
 			RequestContext: ginRequestContext,
 			ResponseContext: ResponseContextConfig{

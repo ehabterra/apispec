@@ -4652,6 +4652,16 @@ func joinPaths(a, b string) string {
 	return a + "/" + b
 }
 
+// appendCatchAll ends a registration path in the named catch-all segment
+// (RoutePattern.PathCatchAll), written the way gin writes one, `*name`, so
+// convertCatchAll turns it into the `{name}` template parameter a literal
+// catch-all becomes. The prefix's trailing slashes are dropped first: gin joins
+// `Static("/assets/", dir)` to `/assets/*filepath`, not `/assets//*filepath`,
+// and a root prefix ("" or "/") serves `/*name`.
+func appendCatchAll(path, name string) string {
+	return strings.TrimRight(path, "/") + "/*" + name
+}
+
 // resolveArgType turns a response-body argument into the Go type to map, and
 // reports the concrete types behind it when it is an interface with more than
 // one (the `oneOf` case, issue #201).

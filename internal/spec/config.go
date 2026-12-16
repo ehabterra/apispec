@@ -616,6 +616,18 @@ type RoutePattern struct {
 	// file responses just because it has no handler to read.
 	FileServer bool `yaml:"fileServer,omitempty" json:"fileServer,omitempty"`
 
+	// PathCatchAll names the catch-all parameter a registrar appends to the
+	// path it is given: gin's `Static("/assets", dir)` serves `/assets/*filepath`,
+	// echo's `Static("/static", dir)` serves `/static*`, yet the call names only
+	// the prefix. httprouter's ServeFiles needs none of this because its caller
+	// writes `/*filepath` into the literal.
+	//
+	// It is appended to the registration's own path, after that path resolves
+	// and before any group prefix is joined, so a mount composes exactly as for
+	// a literal catch-all. A trailing slash on the prefix is absorbed rather
+	// than doubled.
+	PathCatchAll string `yaml:"pathCatchAll,omitempty" json:"pathCatchAll,omitempty"`
+
 	PathFromArg    bool `yaml:"pathFromArg,omitempty" json:"pathFromArg,omitempty"`       // Extract path from argument
 	HandlerFromArg bool `yaml:"handlerFromArg,omitempty" json:"handlerFromArg,omitempty"` // Extract handler from argument
 
