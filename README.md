@@ -37,8 +37,7 @@ cd my-go-service && apispec -o openapi.yaml
 
 **Routers:** Gin · Echo · Chi · Fiber · Gorilla Mux · httprouter · `net/http` — including
 binaries that serve several of them, and projects that put their own router type
-in front of one. (httprouter is on `main` and ships in the next release; v0.5.13
-does not have it.)
+in front of one. (httprouter is supported from v0.5.14.)
 
 📖 **[apispec.ehabterra.com](https://apispec.ehabterra.com)** — installation, CLI
 reference, CI drift checking, and a per-framework walkthrough showing the spec
@@ -178,7 +177,7 @@ git diff --exit-code openapi.yaml
 | Category | Fails when | What it costs the document |
 |---|---|---|
 | `security` | auth middleware matched no `securityMappings` entry | the endpoints behind it are documented as **public** |
-| `paths` | a registration's path is built at runtime, or nothing matched | the endpoint is **missing entirely** |
+| `paths` | no part of a registration's path could be read, its verb could not be read (`method + " /hello"` leaves a space in the path), or nothing matched | the endpoint is **missing entirely** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`) cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
@@ -293,7 +292,7 @@ for a reason you cannot see.
 | **[Chi](https://apispec.ehabterra.com/chi-openapi-generator/)** | ✅ | ✅ | ✅ (incl. `render`) | ✅ | ✅ | ✅ |
 | **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Gorilla Mux](https://apispec.ehabterra.com/gorilla-mux-openapi-generator/)** | ✅ | ✅ | ✅ (`PathPrefix`, `Subrouter`) | ✅ | ✅ | ✅ |
-| **httprouter** (julienschmidt; on `main`, next release) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
+| **httprouter** (julienschmidt; from v0.5.14) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
 | **[`net/http`](https://apispec.ehabterra.com/net-http-openapi-generator/)** | ✅ (Go 1.22 method patterns) | ✅ (`{id}`, `r.PathValue`) | basic | ✅ | ✅ | ✅ |
 
 Beyond the matrix, and with no configuration: **your own router and context
