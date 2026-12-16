@@ -72,3 +72,28 @@ func TestConvertPathCatchAllNameCollision(t *testing.T) {
 		t.Errorf("catch-all names = %v, want to contain wildcard2", names)
 	}
 }
+
+// TestConvertPathCatchAllNamedCollision is the same rule for a catch-all that
+// names itself: `/u/:filepath/*filepath` (or the `filepath` RoutePattern.
+// PathCatchAll appends to echo's Static("/u/:filepath/", dir)) would declare
+// two path parameters `filepath`, which OpenAPI forbids. The catch-all yields,
+// not the segment before it; a name the path does not already use is kept as
+// written.
+func TestConvertPathCatchAllNamedCollision(t *testing.T) {
+	cases := []struct {
+		in, want, wantName string
+	}{
+		{"/u/:filepath/*filepath", "/u/{filepath}/{filepath2}", "filepath2"},
+		{"/u/:filepath/:filepath2/*filepath", "/u/{filepath}/{filepath2}/{filepath3}", "filepath3"},
+		{"/u/:id/*filepath", "/u/{id}/{filepath}", "filepath"},
+	}
+	for _, tc := range cases {
+		got, names := convertPathToOpenAPI(tc.in)
+		if got != tc.want {
+			t.Errorf("convertPathToOpenAPI(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if !slices.Equal(names, []string{tc.wantName}) {
+			t.Errorf("convertPathToOpenAPI(%q) catch-all names = %v, want [%s]", tc.in, names, tc.wantName)
+		}
+	}
+}

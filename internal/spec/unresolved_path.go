@@ -116,13 +116,28 @@ func undocumentablePath(route *RouteInfo) (string, bool) {
 		return "", false
 	}
 	final := route.OpenAPIPath()
-	if route.PathUnresolved && pathIsAllPlaceholders(final, route.DynamicParams) {
+	if route.PathUnresolved && pathIsAllPlaceholders(ownedPath(route, final), route.DynamicParams) {
 		return "no part of its path could be read", true
 	}
 	if strings.ContainsAny(final, " \t\n") {
 		return "the path is not a valid template (the registration's verb could not be read either)", true
 	}
 	return "", false
+}
+
+// ownedPath is final without the catch-all segment a RoutePattern.PathCatchAll
+// appended, which says nothing about where the route is mounted. That segment
+// is always the last one: the catch-all is appended to the route's own path and
+// a prefix is only ever joined before it. It is cut by position rather than by
+// name because convertCatchAll may have renamed it around a clash.
+func ownedPath(route *RouteInfo, final string) string {
+	if !route.PathCatchAllAppended {
+		return final
+	}
+	if i := strings.LastIndexByte(final, '/'); i >= 0 {
+		return final[:i]
+	}
+	return final
 }
 
 // routeRegistrationPosition renders "file:line" for the registration call, or

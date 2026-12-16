@@ -61,6 +61,11 @@ func echoSecurityPatterns() []SecurityPattern {
 		{CallRegex: `^Add$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 3, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		// Match takes its verb list first, so it lines up with Add.
 		{CallRegex: `^Match$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 3, MiddlewareVariadic: true, RecvTypeRegex: recv},
+		// The static-file registrations (issue #799): File(path, file, mw...)
+		// on Echo, FileFS(path, file, fsys, mw...) on Echo and Group. Group's
+		// File and both Static forms take no middleware.
+		{CallRegex: `^File$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, RecvTypeRegex: recv},
+		{CallRegex: `^FileFS$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 3, MiddlewareVariadic: true, RecvTypeRegex: recv},
 	}
 }
 

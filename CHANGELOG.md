@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **gin and echo static-file routes.** gin `Static`/`StaticFS`/`StaticFile`/
+  `StaticFileFS` and echo `Static`/`StaticFS`/`File`/`FileFS` registered
+  nothing. They are now `GET` operations with an opaque binary body and a 404,
+  under any group prefix. A directory form ends in a required `{filepath}`
+  path parameter for the file it serves (`Static("/assets", dir)` documents
+  `/assets/{filepath}`); a single-file form takes none, and echo's
+  route-local middleware on `File`/`FileFS` sets its security. A prefix read
+  only at runtime is reported rather than documented at the root. A route
+  pattern can now name the catch-all its registrar appends with
+  `pathCatchAll:` (#799).
+
 ## [0.5.14] - 2026-12-14
 
 Responses now carry their headers, and more registration styles become

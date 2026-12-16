@@ -148,6 +148,14 @@ type RouteInfo struct {
 	// (issue #428).
 	PathUnresolved bool
 
+	// PathCatchAllAppended marks a route whose last segment is the catch-all
+	// RoutePattern.PathCatchAll added, not one the program wrote. It reads as
+	// a template parameter like any other, so without the mark an unreadable
+	// prefix — `Static(assetPrefix(), dir)`, `/{assetPrefix}/{filepath}` —
+	// would look partly resolved and be documented at the root, where nothing
+	// about its location is known. undocumentablePath sets it aside.
+	PathCatchAllAppended bool
+
 	// HandlerUnbound marks a route whose handler argument followed every hop
 	// it could and still names a parameter or local rather than a function
 	// (see handlerUnbound). Function then renders that name's TYPE —
@@ -4650,6 +4658,16 @@ func joinPaths(a, b string) string {
 		return "/" + b
 	}
 	return a + "/" + b
+}
+
+// appendCatchAll ends a registration path in the named catch-all segment
+// (RoutePattern.PathCatchAll), written the way gin writes one, `*name`, so
+// convertCatchAll turns it into the `{name}` template parameter a literal
+// catch-all becomes. The prefix's trailing slashes are dropped first: gin joins
+// `Static("/assets/", dir)` to `/assets/*filepath`, not `/assets//*filepath`,
+// and a root prefix ("" or "/") serves `/*name`.
+func appendCatchAll(path, name string) string {
+	return strings.TrimRight(path, "/") + "/*" + name
 }
 
 // resolveArgType turns a response-body argument into the Go type to map, and

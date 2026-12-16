@@ -131,3 +131,74 @@ func TestFixedMethodPattern(t *testing.T) {
 		}
 	})
 }
+
+func staticEdge(m *metadata.Metadata, call, path string) *metadata.CallGraphEdge {
+	dir := metadata.NewCallArgument(m)
+	dir.SetKind(metadata.KindLiteral)
+	dir.SetValue(`"./assets"`)
+	return &metadata.CallGraphEdge{
+		Callee: metadata.Call{
+			Name: m.StringPool.Get(call),
+			Pkg:  m.StringPool.Get("github.com/gin-gonic/gin"),
+			Meta: m,
+		},
+		Position: m.StringPool.Get("main.go:10:2"),
+		Args:     []*metadata.CallArgument{verbArg(m, path), dir},
+	}
+}
+
+// TestPathCatchAllPattern pins RoutePattern.PathCatchAll at the matcher (issue
+// #799): a directory-serving registrar names only its prefix, and the pattern
+// supplies the catch-all segment the framework appends. A trailing slash on the
+// prefix is absorbed, a root prefix serves the catch-all alone, and a pattern
+// without the field leaves the path as written.
+func TestPathCatchAllPattern(t *testing.T) {
+	m := wireNameMeta()
+	cp := NewContextProvider(m)
+	var static, file RoutePattern
+	for _, p := range DefaultGinConfig().Framework.RoutePatterns {
+		switch p.CallRegex {
+		case `^Static(FS)?$`:
+			static = p
+		case `^StaticFile(FS)?$`:
+			file = p
+		}
+	}
+	if static.PathCatchAll == "" || file.Method == "" {
+		t.Fatal("gin has no Static/StaticFile patterns")
+	}
+
+	for _, tc := range []struct {
+		name, path, want string
+		pattern          RoutePattern
+	}{
+		{"prefix", "/assets", "/assets/*filepath", static},
+		{"trailing slash absorbed", "/assets/", "/assets/*filepath", static},
+		{"root prefix", "/", "/*filepath", static},
+		{"empty prefix", "", "/*filepath", static},
+		{"single file takes no catch-all", "/favicon.ico", "/favicon.ico", file},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			matcher := NewRoutePatternMatcher(tc.pattern, &APISpecConfig{}, cp)
+			route := NewRouteInfo()
+			node := &TrackerNode{key: "st", CallGraphEdge: staticEdge(m, "Static", tc.path)}
+			if !matcher.ExtractRoute(node, route) {
+				t.Fatal("want a route")
+			}
+			if route.Path != tc.want {
+				t.Errorf("path: want %q, got %q", tc.want, route.Path)
+			}
+			if route.PathEmpty {
+				t.Error("a catch-all path is never the bare prefix")
+			}
+			if route.Method != "GET" || !route.MethodExplicit || !route.FileServer || route.Handler != "" {
+				t.Errorf("want an explicit handlerless GET file server, got %+v", route)
+			}
+		})
+	}
+
+	// Under a group the catch-all composes after the mount prefix.
+	if got, _ := convertPathToOpenAPI(joinPaths("/v1", appendCatchAll("/assets/", "filepath"))); got != "/v1/assets/{filepath}" {
+		t.Errorf("grouped: want /v1/assets/{filepath}, got %q", got)
+	}
+}
