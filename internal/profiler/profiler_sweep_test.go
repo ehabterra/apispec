@@ -53,8 +53,8 @@ func TestStartProfileCreateErrors(t *testing.T) {
 
 // TestStopProfileCreateErrors reaches the os.Create failure branches of
 // stopMemProfile/stopBlockProfile/stopMutexProfile and Stop's combined-error
-// return. Stop runs these whenever their configured path is non-empty, so no
-// Start is required.
+// return. Stop runs these on a started profiler whenever their configured
+// path is non-empty; Start creates OutputDir but not the extra path segment.
 func TestStopProfileCreateErrors(t *testing.T) {
 	cfg := DefaultProfilerConfig()
 	cfg.OutputDir = t.TempDir()
@@ -62,7 +62,11 @@ func TestStopProfileCreateErrors(t *testing.T) {
 	cfg.BlockProfilePath = filepath.Join("nonexistent", "block.prof")
 	cfg.MutexProfilePath = filepath.Join("nonexistent", "mutex.prof")
 
-	if err := NewProfiler(cfg).Stop(); err == nil {
+	p := NewProfiler(cfg)
+	if err := p.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := p.Stop(); err == nil {
 		t.Fatal("expected Stop to report the profile-write failures")
 	}
 }
