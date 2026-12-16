@@ -1159,6 +1159,34 @@ type Type struct {
 	// `type Page[T any] struct{...}`. The spec layer zips these positionally
 	// with the concrete arguments of an instantiation (Page[User]).
 	TypeParams []string `yaml:"type_params,omitempty"`
+
+	// AliasOf is set only for a true alias (`type A = B`) of a named type: the
+	// type A stands for, as go/types resolves it.
+	//
+	// Kind and Target cannot say this. `type A = B` and the defined `type A B`
+	// both record Kind "alias" and Target "B", yet the alias has every method
+	// of B and the defined type none, so a consumer that followed Target to
+	// B's methods would be guessing (issue #794). Nil for every other
+	// declaration — a defined type, or an alias of an unnamed type such as
+	// `= []int` or `= any`, which carries no methods — so omitempty keeps it
+	// out of the goldens of the many types that are not aliases.
+	AliasOf *AliasTarget `yaml:"alias_of,omitempty"`
+}
+
+// AliasTarget is the named type a true alias stands for. Recorded from the
+// type checker rather than from the declaration's text, so a chain of aliases
+// is already followed to its end (`type C = A; type A = B` records B for C)
+// and a qualified target carries its package's import path, not the selector
+// written at the declaration.
+type AliasTarget struct {
+	// Pkg is the import path of the package declaring the target and Name its
+	// bare name, keyed the way Packages and Types are.
+	Pkg  int `yaml:"pkg"`
+	Name int `yaml:"name"`
+
+	// Pointer is set when the alias stands for *Name (`type P = *B`): a value
+	// of it is a pointer, with the pointer's method set.
+	Pointer bool `yaml:"pointer,omitempty"`
 }
 
 // Field represents a struct field

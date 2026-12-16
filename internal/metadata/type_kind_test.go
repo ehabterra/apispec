@@ -18,6 +18,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"testing"
 )
 
@@ -121,5 +122,114 @@ type (
 	// decide how the name resolves (golden rule #4).
 	if g := got["Nested"]; g.target != "[]Point" {
 		t.Errorf("Nested target = %q; it should be recorded as written, unqualified", g.target)
+	}
+}
+
+// TestProcessTypeKindRecordsAliasTarget pins issue #794: `type A = B` and the
+// defined `type A B` record the same Kind and Target, but only the alias has
+// B's methods, so the `=` has to be recorded as a fact of its own. The target
+// comes from the type checker: a chain is followed to its end and a pointer
+// target is flagged, never read off the rendered RHS.
+func TestProcessTypeKindRecordsAliasTarget(t *testing.T) {
+	const src = `package p
+
+type B struct{}
+
+type (
+	A       = B
+	Chain   = A
+	Ptr     = *B
+	PtrA    = *A
+	Defined B
+	DefA    A
+	Slice   = []B
+	Any     = any
+	Err     = error
+	Num     = int
+	Gen[T any] struct{ V T }
+	GenA    = Gen[int]
+)
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	info := &types.Info{Defs: map[*ast.Ident]types.Object{}}
+	if _, err := (&types.Config{}).Check("example.com/p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("type-check: %v", err)
+	}
+
+	type alias struct {
+		pkg, name string
+		pointer   bool
+	}
+	got := map[string]*alias{}
+	meta := &Metadata{StringPool: NewStringPool()}
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, s := range gd.Specs {
+			tspec, ok := s.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			typ := &Type{Name: meta.StringPool.Get(tspec.Name.Name)}
+			processTypeKind(tspec, info, "example.com/p", fset, typ, map[string]*Type{}, meta)
+			if typ.AliasOf != nil {
+				got[tspec.Name.Name] = &alias{
+					pkg:     meta.StringPool.GetString(typ.AliasOf.Pkg),
+					name:    meta.StringPool.GetString(typ.AliasOf.Name),
+					pointer: typ.AliasOf.Pointer,
+				}
+			} else {
+				got[tspec.Name.Name] = nil
+			}
+		}
+	}
+
+	b := &alias{"example.com/p", "B", false}
+	pb := &alias{"example.com/p", "B", true}
+	want := map[string]*alias{
+		"A":     b,
+		"Chain": b,
+		"Ptr":   pb,
+		"PtrA":  pb,
+		"GenA":  {"example.com/p", "Gen", false},
+		// Defined types are not aliases, whatever they are defined over.
+		"B": nil, "Defined": nil, "DefA": nil, "Gen": nil,
+		// Aliases of unnamed and predeclared types name no declaration whose
+		// methods they could carry.
+		"Slice": nil, "Any": nil, "Err": nil, "Num": nil,
+	}
+	for name, w := range want {
+		g, ok := got[name]
+		switch {
+		case !ok:
+			t.Errorf("%s: not processed", name)
+		case (g == nil) != (w == nil):
+			t.Errorf("%s: AliasOf = %+v, want %+v", name, g, w)
+		case g != nil && *g != *w:
+			t.Errorf("%s: AliasOf = %+v, want %+v", name, *g, *w)
+		}
+	}
+
+	// Without type information nothing is recorded rather than guessed from
+	// the syntax.
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, s := range gd.Specs {
+			tspec := s.(*ast.TypeSpec)
+			typ := &Type{}
+			processTypeKind(tspec, nil, "example.com/p", fset, typ, map[string]*Type{}, meta)
+			if typ.AliasOf != nil {
+				t.Errorf("%s: AliasOf recorded without type information", tspec.Name.Name)
+			}
+		}
 	}
 }
