@@ -125,6 +125,11 @@ right as far as they go, they just say less than your code knows.
   kept, so a `PUT` can carry the `GET`'s response. Verbs that answer with
   different statuses are told apart, and so are handlers registered one per
   verb (`mux.HandleFunc("PUT /x", h)`).
+- **Request bodies on more than one verb of an `r.Method` split.** When two or
+  more arms decode a request body, only the last one in source order keeps its
+  `requestBody`; the others are documented without one, also when each arm
+  calls its own function. One body-reading arm beside arms that read none is
+  documented correctly, and so are handlers registered one per verb.
 - Validator tags are read with `go-playground/validator` rule syntax, under
   `validate:` and the framework's own key (gin's `binding:`, or any key listed
   in `framework.validateTags`). Comparison validators (`gt`/`gte`/`lt`/`lte`)
@@ -168,8 +173,8 @@ right as far as they go, they just say less than your code knows.
 
 Unresolved paths are *reported*, not silently dropped: each names its
 registration site on stderr and comes back from `Generator.UnresolvedPaths()`.
-A body dropped because two branches share a status is not reported, and
-`--strict` does not catch it.
+The bodies dropped by the first two items are not reported, and `--strict`
+does not catch them.
 
 ## Guardrails worth having
 
