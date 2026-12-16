@@ -1259,6 +1259,7 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.HandlerUnbound = handlerUnbound(handlerArg, r.cfg.Framework.HandlerInterfaceMethods)
+		routeInfo.HandlerLiteral, _ = literalHandlerValue(handlerArg)
 
 		pkg := handlerArg.GetPkg()
 		if pkg == "" {

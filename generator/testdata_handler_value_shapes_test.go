@@ -149,6 +149,49 @@ func TestTestdata_HandlerValueShapes(t *testing.T) {
 		}
 	}
 
+	// A handler written as a composite literal is summarised from the type's
+	// ServeHTTP doc comment, as its variable twin is (#792). The negatives
+	// stay summary-less: a type with no handler method, an undocumented
+	// ServeHTTP, and a func literal.
+	const (
+		valueDoc   = "ServeHTTP reports health through a value receiver."
+		pointerDoc = "ServeHTTP reports health through a pointer receiver."
+		pingDoc    = "ServeHTTP answers a ping through a value receiver."
+	)
+	for path, want := range map[string]string{
+		"/mlit": valueDoc, "/mptrlit": pointerDoc, "/mpkglit": pingDoc,
+		"/mpkgptrlit": "ServeHTTP answers a ping through a pointer receiver.",
+		"/maliaslit":  valueDoc, "/maliasptrlit": pointerDoc,
+		"/mserveonly": "", "/mquietlit": "", "/mfunclit": "",
+	} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+			continue
+		}
+		if op.Summary != want {
+			t.Errorf("GET %s: summary %q, want %q", path, op.Summary, want)
+		}
+	}
+
+	// The httprouter twins, on the config that registers them.
+	rout := loadTestdataWithFixtureConfig(t, "handler_value_shapes", spec.DefaultHttprouterConfig())
+	for path, want := range map[string]string{
+		"/lit": valueDoc, "/var": valueDoc, "/ptrlit": pointerDoc, "/ptrvar": pointerDoc,
+		"/pkglit": pingDoc, "/pkgptrlit": "ServeHTTP answers a ping through a pointer receiver.",
+		"/aliaslit": valueDoc, "/aliasvar": valueDoc, "/aliasptrlit": pointerDoc,
+		"/serveonly": "",
+	} {
+		op := opFor(rout.Paths[path], "GET")
+		if op == nil {
+			t.Errorf("GET %s missing; have %v", path, mapPathKeys(rout.Paths))
+			continue
+		}
+		if op.Summary != want {
+			t.Errorf("GET %s: summary %q, want %q", path, op.Summary, want)
+		}
+	}
+
 	// Change-detector: a method declared through an alias receiver is filed
 	// under the alias alone, so reached through the target's name — a variable
 	// of the target, or a literal, whose recorded type is the target — the
