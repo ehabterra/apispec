@@ -20,6 +20,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pattern can now name the catch-all its registrar appends with
   `pathCatchAll:` (#799).
 
+### Fixed
+
+- **Response headers and media types in mixed-framework projects.** A module
+  that uses two frameworks (gin beside gorilla/mux, say) documented the
+  second one's routes without the headers their handlers set, and with a
+  default media type in place of the `Content-Type` they declared. Both
+  frameworks' declarations are now read (#803).
+- **Handlers held in an `http.Handler` variable.** A route registered with an
+  interface value documented the first implementer found in the module. One
+  provable assignment now narrows the route to that implementer; otherwise
+  the candidates' responses are documented together, as an `anyOf` where they
+  differ. The `operationId` comes from the method and path instead of the
+  interface type (#793).
+- **Handler values of an alias type** (`type A = B`) documented no parameters
+  or responses. The alias is now followed to the type whose `ServeHTTP` runs,
+  through alias chains and across packages (#794).
+- **Summaries for handlers passed as struct literals.** `mux.Handle("/x",
+  health{})` now takes its summary from the doc comment on `ServeHTTP`, as a
+  handler variable already did (#792).
+- **Headers set after a `break` or `continue`.** A header written after a loop
+  or switch was also documented on the response of a branch that had already
+  left it, and left off responses it does follow. Both are fixed (#806).
+- **A header named by a reassigned package variable.** When a function
+  literal at package level overwrote the variable, the header was documented
+  under the variable's initial value. A name known only at run time is now
+  left out (#801).
+
 ## [0.5.14] - 2026-12-14
 
 Responses now carry their headers, and more registration styles become

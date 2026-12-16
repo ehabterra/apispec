@@ -115,11 +115,16 @@ right as far as they go, they just say less than your code knows.
 
 ## What APISpec cannot see
 
-- **Two bodies under one status that never state that status.** Alternative
-  bodies on branches that *do* write their status compose into an `anyOf`; two
-  that merely fall back to the framework's implicit status keep the first one
-  and drop the rest. Within an `r.Method` split, an `anyOf` that two arms share
-  is documented on **both** operations rather than divided between them.
+- **Two bodies under one status, unless each branch writes that status
+  itself.** Branches that each call `w.WriteHeader(200)` before their body
+  compose into an `anyOf`. Branches that leave the status implicit, or send it
+  through one shared helper (`writeJSON(w, 200, v)`), keep a single body and
+  drop the rest, and the one kept does not follow source order. The same holds
+  inside an `r.Method` split: two verbs that answer with the same status are
+  documented with the same schema, either the `anyOf` or the one body that was
+  kept, so a `PUT` can carry the `GET`'s response. Verbs that answer with
+  different statuses are told apart, and so are handlers registered one per
+  verb (`mux.HandleFunc("PUT /x", h)`).
 - Validator tags are read with `go-playground/validator` rule syntax, under
   `validate:` and the framework's own key (gin's `binding:`, or any key listed
   in `framework.validateTags`). Comparison validators (`gt`/`gte`/`lt`/`lte`)
@@ -161,9 +166,10 @@ right as far as they go, they just say less than your code knows.
   command body is never reached from your code, so nothing it registers is
   documented.
 
-Everything in this list is *reported*, not silently dropped: unresolved paths
-name their registration site on stderr and come back from
-`Generator.UnresolvedPaths()`.
+Unresolved paths are *reported*, not silently dropped: each names its
+registration site on stderr and comes back from `Generator.UnresolvedPaths()`.
+A body dropped because two branches share a status is not reported, and
+`--strict` does not catch it.
 
 ## Guardrails worth having
 
