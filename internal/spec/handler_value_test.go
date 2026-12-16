@@ -245,7 +245,17 @@ func aliasHandlerMeta() *metadata.Metadata {
 		"Chain":  alias("Chain", "app", "A", false),
 		"Cycle1": alias("Cycle1", "app", "Cycle2", false),
 		"Cycle2": alias("Cycle2", "app", "Cycle1", false),
+		// `type WA = W; func (WA) ServeHTTP` and `type XA = X; func (*XA)
+		// ServeHTTP`: metadata files a method declared through an alias
+		// receiver under the alias, not the target.
+		"W":      {Name: pool.Get("W")},
+		"WA":     alias("WA", "app", "W", false),
+		"WChain": alias("WChain", "app", "WA", false),
+		"X":      {Name: pool.Get("X")},
+		"XA":     alias("XA", "app", "X", false),
 	}
+	types["WA"].Methods = []metadata.Method{{Name: pool.Get("ServeHTTP"), Receiver: pool.Get("WA")}}
+	types["XA"].Methods = []metadata.Method{{Name: pool.Get("ServeHTTP"), Receiver: pool.Get("*XA")}}
 	r := &metadata.Type{
 		Name:    pool.Get("R"),
 		Methods: []metadata.Method{{Name: pool.Get("ServeHTTP"), Receiver: pool.Get("R")}},
@@ -285,6 +295,15 @@ func TestHandlerMethodKeysFollowsAliases(t *testing.T) {
 		{"chain of aliases", "Chain", false, []string{"app.V.ServeHTTP"}},
 		{"alias cycle terminates", "Cycle1", false, nil},
 		{"defined type is not followed", "D", false, nil},
+		// A method declared through the alias receiver is keyed by the alias,
+		// the identity its body is recorded under.
+		{"method declared on the alias", "WA", false, []string{"app.WA.ServeHTTP"}},
+		{"method declared on an alias the chain walks", "WChain", false, []string{"app.WA.ServeHTTP"}},
+		{"pointer-receiver method declared on the alias, as a value", "XA", false, nil},
+		{"pointer-receiver method declared on the alias, as a pointer", "XA", true, []string{"app.XA.ServeHTTP"}},
+		// The target's own record lacks the method: a known metadata gap,
+		// pinned so it flips when the method is filed under the target.
+		{"target of an alias-declared method", "W", false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := handlerMethodKeys(meta, methods, "app", tc.tname, tc.pointer)

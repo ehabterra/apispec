@@ -25,6 +25,7 @@ import (
 const (
 	shapesOut  = "handler_value_shapes_Out"
 	shapesPong = "handler_value_shapes_handlers_Pong"
+	shapesRecv = "handler_value_shapes_RecvBody"
 )
 
 // Every way a handler value is written, per registration path, with the body
@@ -57,6 +58,9 @@ var (
 		"/maliaschain":  shapesOut,
 		"/maliasptrvar": shapesOut,
 		"/maliaspkgvar": shapesPong,
+		// A variable of an alias whose ServeHTTP is declared through the alias
+		// receiver (`func (recvAlias) ServeHTTP`), filed under the alias.
+		"/mrecvaliasvar": shapesRecv,
 	}
 )
 
@@ -128,12 +132,13 @@ func TestTestdata_HandlerValueShapes(t *testing.T) {
 	// A variable of an alias is summarised from the target's ServeHTTP, the
 	// method its body is walked from, as a variable of the target is (#794).
 	for path, want := range map[string]string{
-		"/mvar":         "ServeHTTP reports health through a value receiver.",
-		"/maliasvar":    "ServeHTTP reports health through a value receiver.",
-		"/maliaschain":  "ServeHTTP reports health through a value receiver.",
-		"/maliasptrvar": "ServeHTTP reports health through a pointer receiver.",
-		"/maliaspkgvar": "ServeHTTP answers a ping through a value receiver.",
-		"/mdefvar":      "ServeHTTP answers through defHealth's own value receiver.",
+		"/mvar":          "ServeHTTP reports health through a value receiver.",
+		"/maliasvar":     "ServeHTTP reports health through a value receiver.",
+		"/maliaschain":   "ServeHTTP reports health through a value receiver.",
+		"/maliasptrvar":  "ServeHTTP reports health through a pointer receiver.",
+		"/maliaspkgvar":  "ServeHTTP answers a ping through a value receiver.",
+		"/mdefvar":       "ServeHTTP answers through defHealth's own value receiver.",
+		"/mrecvaliasvar": "ServeHTTP is declared through the alias receiver.",
 	} {
 		if op := opFor(out.Paths[path], "GET"); op == nil || op.Summary != want {
 			got := "<missing>"
@@ -141,6 +146,22 @@ func TestTestdata_HandlerValueShapes(t *testing.T) {
 				got = op.Summary
 			}
 			t.Errorf("GET %s: summary %q, want %q", path, got, want)
+		}
+	}
+
+	// Change-detector: a method declared through an alias receiver is filed
+	// under the alias alone, so reached through the target's name — a variable
+	// of the target, or a literal, whose recorded type is the target — the
+	// route finds no ServeHTTP. This flips when metadata files the method
+	// under the type it belongs to.
+	for _, path := range []string{"/mrecvtargetvar", "/mrecvaliaslit"} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+			continue
+		}
+		if responseRefsComponent(out, op.Responses, "200", shapesRecv) {
+			t.Errorf("GET %s now documents RecvBody: update this change-detector to the positive shapes", path)
 		}
 	}
 

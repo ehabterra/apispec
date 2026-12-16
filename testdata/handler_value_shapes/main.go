@@ -75,6 +75,23 @@ func (defHealth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Alt{Alt: true})
 }
 
+// recvAlias declares its ServeHTTP through the alias receiver: the method is
+// recvTarget's too, but metadata files it under recvAlias, the name the
+// receiver spells.
+type recvTarget struct{}
+
+type recvAlias = recvTarget
+
+// RecvBody is the body recvAlias's ServeHTTP encodes.
+type RecvBody struct {
+	Recv bool `json:"recv"`
+}
+
+// ServeHTTP is declared through the alias receiver.
+func (recvAlias) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(RecvBody{Recv: true})
+}
+
 // serveOnly is an http.Handler only through its embedded interface: it
 // declares Serve, not ServeHTTP, so nothing it declares serves the route and
 // Serve's body must not be documented for it.
@@ -271,6 +288,14 @@ func main() {
 	mux.Handle("GET /maliasptrlit", &phealthAlias{})
 	mux.Handle("GET /mserveonly", serveOnly{Handler: http.NotFoundHandler()})
 
+	// A variable of the alias a method is declared through serves it. Reached
+	// through the target's name — a variable of recvTarget, or a literal,
+	// whose recorded type is the target — it is not found yet.
+	ra := recvAlias{}
+	mux.Handle("GET /mrecvaliasvar", ra)
+	rt := recvTarget{}
+	mux.Handle("GET /mrecvtargetvar", rt)
+	mux.Handle("GET /mrecvaliaslit", recvAlias{})
 	chain := aliasChain{}
 	mux.Handle("GET /maliaschain", chain)
 	var pa ptrAlias = &phealth{}

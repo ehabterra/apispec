@@ -109,11 +109,16 @@ func oneOfSchemaFor(usedTypes map[string]*Schema, concretes []string, meta *meta
 //
 // A true alias (`type A = health`) is followed to the type it stands for, whose
 // methods it has; a defined type (`type A health`) is not, having none of them.
+// The two names denote one type, but metadata files a method under the name its
+// receiver spells, so `func (A) ServeHTTP` sits on A's record, not health's:
+// every alias walked is asked for the method too, under its own name, which is
+// the identity the method's body is recorded by.
 func handlerMethodKeys(meta *metadata.Metadata, handlerMethods []string, pkg, name string, pointer bool) []string {
 	if meta == nil || len(handlerMethods) == 0 || pkg == "" || name == "" {
 		return nil
 	}
-	pkg, name, pointer, typ, ok := unaliasType(meta, pkg, name, pointer)
+	var hops [maxAliasHops]aliasHop
+	pkg, name, pointer, typ, n, ok := unaliasType(meta, pkg, name, pointer, &hops)
 	if !ok {
 		return nil
 	}
@@ -143,20 +148,40 @@ func handlerMethodKeys(meta *metadata.Metadata, handlerMethods []string, pkg, na
 		}
 		return out
 	}
+	hops[n] = aliasHop{pkg: pkg, name: name, typ: typ}
 	var out []string
 	for _, method := range handlerMethods {
-		for i := range typ.Methods {
-			if getStringFromPool(meta, typ.Methods[i].Name) != method {
-				continue
-			}
-			if !pointer && isPointerRef(meta.TypeRefOf(typ.Methods[i].Receiver)) {
-				break
-			}
-			out = append(out, pkg+"."+name+"."+method)
-			break
+		if key := declaredMethodKey(meta, hops[:n+1], method, pointer); key != "" {
+			out = append(out, key)
 		}
 	}
 	return out
+}
+
+// aliasHop is one name of an aliased type, with the Type record filed under it.
+type aliasHop struct {
+	pkg, name string
+	typ       *metadata.Type
+}
+
+// declaredMethodKey looks method up on each name of one type — the aliases
+// walked to reach it, then the type itself — and returns its base ID under the
+// name that declares it, or "" when none does or the declaration is a
+// pointer-receiver method, which a T value does not have. A method is declared
+// once per type, so at most one name can carry it.
+func declaredMethodKey(meta *metadata.Metadata, hops []aliasHop, method string, pointer bool) string {
+	for _, hop := range hops {
+		for i := range hop.typ.Methods {
+			if getStringFromPool(meta, hop.typ.Methods[i].Name) != method {
+				continue
+			}
+			if !pointer && isPointerRef(meta.TypeRefOf(hop.typ.Methods[i].Receiver)) {
+				return ""
+			}
+			return hop.pkg + "." + hop.name + "." + method
+		}
+	}
+	return ""
 }
 
 // handlerValueMethodKeys is handlerMethodKeys for a registration's handler
@@ -310,7 +335,7 @@ func handlerInterfaceType(meta *metadata.Metadata, pkg, name string) bool {
 	if meta == nil || pkg == "" || name == "" {
 		return false
 	}
-	pkg, name, pointer, typ, ok := unaliasType(meta, pkg, name, false)
+	pkg, name, pointer, typ, _, ok := unaliasType(meta, pkg, name, false, nil)
 	if !ok || pointer {
 		return false
 	}
@@ -334,23 +359,30 @@ const maxAliasHops = 8
 // ok is false when nothing sensible is denoted: a pointer to an alias of a
 // pointer type is a **T, which has no methods, and a chain longer than
 // maxAliasHops is not followed to a guess.
-func unaliasType(meta *metadata.Metadata, pkg, name string, pointer bool) (string, string, bool, *metadata.Type, bool) {
-	for range maxAliasHops {
+//
+// When hops is non-nil, the aliases walked are recorded in it, n of them, so a
+// caller can find the methods declared through an alias receiver
+// (`func (A) ServeHTTP`), which metadata files under the alias's name.
+func unaliasType(meta *metadata.Metadata, pkg, name string, pointer bool, hops *[maxAliasHops]aliasHop) (string, string, bool, *metadata.Type, int, bool) {
+	for n := range maxAliasHops {
 		typ := findType(meta, pkg, name)
 		if typ == nil || typ.AliasOf == nil {
-			return pkg, name, pointer, typ, true
+			return pkg, name, pointer, typ, n, true
 		}
 		if pointer && typ.AliasOf.Pointer {
-			return "", "", false, nil, false
+			return "", "", false, nil, 0, false
+		}
+		if hops != nil {
+			hops[n] = aliasHop{pkg: pkg, name: name, typ: typ}
 		}
 		pkg = getStringFromPool(meta, typ.AliasOf.Pkg)
 		name = getStringFromPool(meta, typ.AliasOf.Name)
 		pointer = pointer || typ.AliasOf.Pointer
 		if pkg == "" || name == "" {
-			return "", "", false, nil, false
+			return "", "", false, nil, 0, false
 		}
 	}
-	return "", "", false, nil, false
+	return "", "", false, nil, 0, false
 }
 
 // handlerValueTypeOf returns the named type of an argument that is a handler
