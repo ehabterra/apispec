@@ -3657,6 +3657,18 @@ func addResponseHeader(resp *ResponseInfo, key string, write ResponseHeaderWrite
 	resp.Headers[key] = have
 }
 
+// mergeHeaders gives resp every header the sides set, in place of its own: an
+// example survives only where the writes agree. Into a fresh map, since a
+// response's may be shared with the side it was copied from.
+func mergeHeaders(resp *ResponseInfo, sides ...*ResponseInfo) {
+	resp.Headers = nil
+	for _, side := range sides {
+		for _, key := range sortedKeys(side.Headers) {
+			addResponseHeader(resp, key, side.Headers[key])
+		}
+	}
+}
+
 // informationalStatus reports whether a status write is an interim 1xx
 // response. net/http sends one with the header map as it stands and leaves
 // the map open for the final response; 101 is the exception, since the

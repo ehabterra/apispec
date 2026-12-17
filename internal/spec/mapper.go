@@ -1288,8 +1288,10 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 
 	chosen := make(map[string]*ResponseInfo)
 	// What the status writes nothing could read send (issue #828): a response
-	// that exists whatever the bodies beside it resolved to.
+	// that exists whatever the bodies beside it resolved to. They are all the one
+	// "default", so it carries what each of them sets, body or none.
 	var unread *ResponseInfo
+	var undetermined []*ResponseInfo
 	for _, k := range keys {
 		resp := respInfo[k]
 		statusCode := k
@@ -1297,6 +1299,7 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 		// OpenAPI only accepts status codes 100-599, "default", or vendor extensions
 		if resp.StatusCode < 0 {
 			if resp.StatusUnresolved {
+				undetermined = append(undetermined, resp)
 				if otherMediaType(unread, resp) {
 					unread = addAlternateMediaType(unread, resp)
 				} else {
@@ -1327,12 +1330,19 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 	// there, and dropping it leaves the operation claiming it answers only with
 	// the others. It joins a default that stays, and is one where none does.
 	if unread != nil {
-		switch def := chosen["default"]; {
+		def := chosen["default"]
+		if def != nil {
+			undetermined = append(undetermined, def)
+		}
+		switch {
 		case def == nil || bodyless(def):
 			chosen["default"] = unread
 		case !bodyless(unread) && (unread.ContentType != def.ContentType || len(unread.Alternates) > 0):
 			chosen["default"] = addAlternateMediaType(def, unread)
 		}
+		merged := *chosen["default"]
+		mergeHeaders(&merged, undetermined...)
+		chosen["default"] = &merged
 	}
 
 	for statusCode, resp := range chosen {
