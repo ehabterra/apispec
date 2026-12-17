@@ -331,6 +331,12 @@ func TestSliceStores(t *testing.T) {
 		"OverRoom":    {`d := make([]int, 0, 4); e := append(d, x); d = append(d, y); _ = e`, map[string]string{"d": "x;", "e": "y;"}},
 		"OverExact":   {`d := make([]int, 2); e := append(d, x); d = append(d, y); _ = e`, map[string]string{}},
 		"OverClipped": {`d := a[:1:1]; d = append(d, x); e := a[:1:2]; e = append(e, y)`, map[string]string{"a": "y;", "d": "y;"}},
+		// Cut at an upper bound, it may go on to where an append put its elements.
+		"Past":        {`d := append(a, x); a[:cap(a)][0] = y; _ = d`, map[string]string{"a": "y;", "d": "y;"}},
+		"PastCopy":    {`d := append(a, x); copy(a[:cap(a)], b); _ = d`, map[string]string{"a": "of b;", "d": "of b;"}},
+		"PastVar":     {`d := append(a, x); e := a[:9:9]; f := e; f[8] = y; _ = d`, map[string]string{"a": "y;", "d": "y;", "e": "y;", "f": "y;"}},
+		"PastClipped": {`d := append(a[:1:1], x); a[:2][1] = y; _ = d`, map[string]string{"a": "y;"}},
+		"PastFrom":    {`d := append(a, x); a[1:][0] = y; _ = d`, map[string]string{"a": "y;"}},
 		"Parameter":   {`{ in := a; in[0] = x }; in[0] = y`, map[string]string{"a": "x;", "in": "shadow x;y;"}},
 	}
 	var src strings.Builder

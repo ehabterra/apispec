@@ -388,6 +388,39 @@ func (r *router) underneath(p string, h gin.HandlerFunc) {
 	r.e.POST(p, hs...)
 }
 
+// extended replaces the handler in the room hs and base share.
+func (r *router) extended(p string, h gin.HandlerFunc) {
+	base := make([]gin.HandlerFunc, 0, 1)
+	hs := append(base, h)
+	base[:1][0] = last
+	r.e.POST(p, hs...)
+}
+
+// pastEnd writes behind the end of ms, where hs may have put h.
+func (r *router) pastEnd(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	ms[:cap(ms)][cap(ms)-1] = last
+	r.e.POST(p, hs...)
+}
+
+// afterwards replaces the handler between two registrations.
+func (r *router) afterwards(p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	r.e.POST(p, hs...)
+	hs[0] = last
+	r.e.PUT(p, hs...)
+}
+
+// otherwise replaces the handler only where it is not registered.
+func (r *router) otherwise(p string, h gin.HandlerFunc, b bool) {
+	hs := []gin.HandlerFunc{h}
+	if b {
+		hs[0] = last
+	} else {
+		r.e.POST(p, hs...)
+	}
+}
+
 // pointedAt replaces the handler through its address.
 func (r *router) pointedAt(p string, h gin.HandlerFunc) {
 	end := h
@@ -587,6 +620,35 @@ func plainUnderneath(e *gin.Engine, p string, h gin.HandlerFunc) {
 	e.POST(p, hs...)
 }
 
+func plainExtended(e *gin.Engine, p string, h gin.HandlerFunc) {
+	base := make([]gin.HandlerFunc, 0, 1)
+	hs := append(base, h)
+	base[:1][0] = last
+	e.POST(p, hs...)
+}
+
+func plainPastEnd(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	ms[:cap(ms)][cap(ms)-1] = last
+	e.POST(p, hs...)
+}
+
+func plainAfterwards(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	e.POST(p, hs...)
+	hs[0] = last
+	e.PUT(p, hs...)
+}
+
+func plainOtherwise(e *gin.Engine, p string, h gin.HandlerFunc, b bool) {
+	hs := []gin.HandlerFunc{h}
+	if b {
+		hs[0] = last
+	} else {
+		e.POST(p, hs...)
+	}
+}
+
 func plainPointedAt(e *gin.Engine, p string, h gin.HandlerFunc) {
 	end := h
 	at := &end
@@ -733,6 +795,14 @@ func main() {
 	r.enclosed("/enclosed", create)
 	r.reversed("/reversed", create, auth)
 	r.prepended("/prepended", create, auth)
+	r.extended("/extended", create)
+	r.pastEnd("/past-end", create, auth)
+	r.afterwards("/afterwards", create)
+	r.otherwise("/otherwise", create, false)
+	plainExtended(e, "/plain/extended", create)
+	plainPastEnd(e, "/plain/past-end", create, auth)
+	plainAfterwards(e, "/plain/afterwards", create)
+	plainOtherwise(e, "/plain/otherwise", create, false)
 
 	hs := append([]gin.HandlerFunc{auth}, create)
 	e.POST("/main", hs...)

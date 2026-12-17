@@ -2380,8 +2380,11 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 // array. Appended to a part that stops short (`hs[:0]`, or a variable made from
 // one), elements are written over those hs still has, and any variable sharing
 // the array sees them. So it is where `make` left room behind the elements: two
-// appends to that variable write the same one. Only the variable the result is assigned to has no such
-// store: its value is the append.
+// appends to that variable write the same one. Only the variable the result is
+// assigned to has no such store: its value is the append.
+//
+// A store through a part with an upper bound (`hs[:n]`) can reach past the end
+// of hs as well, which is where `longer` has its elements if there was room.
 //
 // Which of the statements runs first is not considered.
 func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Object, pkgName string, fset *token.FileSet, metadata *Metadata) map[string][]Assignment {
@@ -2396,6 +2399,9 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		// over is set for an append to it, which is a store only where that
 		// writes over elements (overwrites).
 		over *sliceBase
+		// past: what is written to has an upper bound, which may lie past the
+		// end of the variable.
+		past bool
 		// to is the variable an append's result is assigned to.
 		to types.Object
 	}
@@ -2406,12 +2412,14 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 	}
 	var links []link
 	results := map[*ast.CallExpr]types.Object{}
-	// short holds the variables that may stop before their array does.
-	short := map[types.Object]bool{}
+	// short holds the variables that may stop before their array does, and
+	// bounded those made with an upper bound, which may go on past the end of
+	// the variable they were made from.
+	short, bounded := map[types.Object]bool{}, map[types.Object]bool{}
 
 	into := func(target, value ast.Expr, ranged bool) {
 		if base := backingSlice(target, info); base.obj != nil {
-			stores = append(stores, store{in: base.obj, at: target.Pos(), value: value, ranged: ranged})
+			stores = append(stores, store{in: base.obj, at: target.Pos(), value: value, ranged: ranged, past: base.bounded()})
 		}
 	}
 	element := func(target, value ast.Expr, ranged bool) {
@@ -2518,10 +2526,14 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 			if !short[l.to] && overwrites(l.from) {
 				short[l.to], again = true, true
 			}
+			if !bounded[l.to] && (l.from.bounded() || bounded[l.from.obj]) {
+				bounded[l.to], again = true, true
+			}
 		}
 	}
-	// reaches lists, for a variable, those a store in it may change as well.
-	reaches := map[types.Object][]types.Object{}
+	// reaches lists, for a variable, those a store in it may change as well, and
+	// reachesPast those only one past its end does.
+	reaches, reachesPast := map[types.Object][]types.Object{}, map[types.Object][]types.Object{}
 	for _, l := range links {
 		if l.to == l.from.obj {
 			continue
@@ -2529,6 +2541,8 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		reaches[l.to] = append(reaches[l.to], l.from.obj)
 		if !l.from.grown || overwrites(l.from) {
 			reaches[l.from.obj] = append(reaches[l.from.obj], l.to)
+		} else if !l.from.full {
+			reachesPast[l.from.obj] = append(reachesPast[l.from.obj], l.to)
 		}
 	}
 
@@ -2556,9 +2570,14 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 			index.SetValue("0")
 		}
 		changed := []types.Object{s.in}
+		past := s.over == nil && (s.past || bounded[s.in])
 		for i := 0; i < len(changed); i++ {
 			obj := changed[i]
-			for _, other := range reaches[obj] {
+			others := reaches[obj]
+			if past {
+				others = slices.Concat(others, reachesPast[obj])
+			}
+			for _, other := range others {
 				if !slices.Contains(changed, other) {
 					changed = append(changed, other)
 				}
@@ -2597,6 +2616,10 @@ type sliceBase struct {
 	// appends are the calls that grow it, each the base of the one before.
 	appends []*ast.CallExpr
 }
+
+// bounded reports whether the value is cut at an upper bound, below the end of
+// the variable or above it: `hs[:n]` may go on to the end of the array.
+func (b sliceBase) bounded() bool { return b.short || b.full }
 
 // backingSlice returns the variable an expression's value may share an array
 // with: the variable itself, a part of it, another type of it, or it with more

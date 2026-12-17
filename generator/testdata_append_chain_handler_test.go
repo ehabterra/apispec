@@ -68,6 +68,8 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /guarded", "POST /guarded/alone", "POST /either-way", "PUT /either-way",
 				"POST /plain/guarded", "POST /plain/guarded/alone", "POST /plain/either-way",
 				"POST /grown", // registered before the chain grew
+				// Replaced after it is registered, or where it is not.
+				"POST /afterwards", "POST /plain/afterwards", "POST /otherwise", "POST /plain/otherwise",
 				// The caller's chain does.
 				"POST /chain", "POST /chain-both", "PUT /chain-both",
 				"POST /onward", "PUT /onward", "POST /adapted", "POST /closed",
@@ -103,7 +105,8 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				// Changed by way of something else.
 				"POST /reused", "POST /plain/reused", "POST /underneath", "POST /plain/underneath",
 				"POST /pointed-at", "POST /plain/pointed-at", "POST /swapped", "POST /plain/swapped",
-				"POST /enclosed",
+				"POST /enclosed", "PUT /afterwards", "PUT /plain/afterwards",
+				"POST /extended", "POST /plain/extended", "POST /past-end", "POST /plain/past-end",
 				// The caller's, in another order.
 				"POST /reversed", "POST /prepended",
 				// Ends with the middleware passed on, or with create.
