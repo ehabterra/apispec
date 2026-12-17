@@ -1978,7 +1978,15 @@ func (t *LazyTree) boundSpecVariants(spec childSpec) []childSpec {
 		}
 	}
 	if handed {
-		for _, value := range t.handedValues(paramKey{fn: enclosing, name: name}) {
+		passed, own := t.passedInFront(spec, param)
+		if own != nil {
+			t.markRouteArg(own)
+			add(t.substituteWith(spec, own))
+		}
+		if passed == nil {
+			return out
+		}
+		for _, value := range t.handedValues(paramKey{fn: enclosing, name: passed.GetName()}) {
 			t.markRouteArg(value)
 			add(t.substituteWith(spec, value))
 		}

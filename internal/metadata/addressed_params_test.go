@@ -336,11 +336,22 @@ func TestSliceStores(t *testing.T) {
 		"PastCopy":    {`d := append(a, x); copy(a[:cap(a)], b); _ = d`, map[string]string{"a": "of b;", "d": "of b;"}},
 		"PastVar":     {`d := append(a, x); e := a[:9:9]; f := e; f[8] = y; _ = d`, map[string]string{"a": "y;", "d": "y;", "e": "y;", "f": "y;"}},
 		"PastClipped": {`d := append(a[:1:1], x); a[:2][1] = y; _ = d`, map[string]string{"a": "y;"}},
+		"PastExact":   {`e := a[:1:1]; d := append(e, x); e[0] = y; _ = d`, map[string]string{"a": "y;", "e": "y;"}},
+		"PastRoomy":   {`e := a[:1:1]; e = append(e, y); d := append(e, x); e[0] = y; _ = d`, map[string]string{"a": "y;", "d": "y;", "e": "y;"}},
+		"PastLiteral": {`_ = func(e []int) { e2 := e[:1:1]; d := append(e, x); e[:2][0] = y; _, _ = d, e2 }`, map[string]string{"d": "y;", "e": "y;", "e2": "y;"}},
+		"PastPair":    {`e := a[:1:1]; e, x = two(); d := append(e, x); e[0] = y; _ = d`, map[string]string{"a": "y;", "d": "y;", "e": "y;"}},
+		"PastPointer": {`e := a[:1:1]; p := &e; _ = p; d := append(e, x); e[0] = y; _ = d`, map[string]string{"a": "?;y;", "d": "?;y;", "e": "?;y;"}},
+		"PastParam":   {`a = a[:1:1]; d := append(a, x); a[0] = y; _ = d`, map[string]string{"a": "y;", "d": "y;"}},
 		"PastFrom":    {`d := append(a, x); a[1:][0] = y; _ = d`, map[string]string{"a": "y;"}},
-		"Parameter":   {`{ in := a; in[0] = x }; in[0] = y`, map[string]string{"a": "x;", "in": "shadow x;y;"}},
+		// clear leaves nil in every element.
+		"Clear":      {`clear(a)`, map[string]string{"a": "nil;"}},
+		"ClearView":  {`d := a[1:]; clear(d)`, map[string]string{"a": "nil;", "d": "nil;"}},
+		"ClearMap":   {`clear(map[int]int{}); clear := func([]int) {}; clear(a)`, map[string]string{}},
+		"OverCalled": {`_ = append(a[:f():f()], x); _ = append(b[:len(b):len(b)], x); _ = append(c[:int(x):int(x)], x)`, map[string]string{"a": "x;"}},
+		"Parameter":  {`{ in := a; in[0] = x }; in[0] = y`, map[string]string{"a": "x;", "in": "shadow x;y;"}},
 	}
 	var src strings.Builder
-	src.WriteString("package p\ntype list []int\n")
+	src.WriteString("package p\ntype list []int\nfunc f() int { return 0 }\nfunc two() (hs []int, n int) { return }\n")
 	for name, tc := range cases {
 		fmt.Fprintf(&src, "func F%s(a, b, c []int, x, y int, in ...int) { %s }\n", name, tc.body)
 		fmt.Fprintf(&src, "func (list) M%s(a, b, c []int, x, y int, in ...int) { %s }\n", name, tc.body)

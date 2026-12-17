@@ -2371,6 +2371,7 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 //	copy(hs[1:], all)           // Value is all, as above, Index is 1
 //	set(&hs)                    // Value is empty: anything
 //	_ = append(hs[:0], h)       // Value is h, written over hs[0]
+//	clear(hs)                   // Value is nil
 //
 // Two variables can share one array (`alias := hs`, `rest := hs[1:]`), and a
 // store through either is recorded for both, the other one's without an Index.
@@ -2396,6 +2397,7 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		at            token.Pos
 		value, index  ast.Expr
 		first, ranged bool
+		none          bool // stores nil, which no expression in the body says
 		// over is set for an append to it, which is a store only where that
 		// writes over elements (overwrites).
 		over *sliceBase
@@ -2416,6 +2418,17 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 	// bounded those made with an upper bound, which may go on past the end of
 	// the variable they were made from.
 	short, bounded := map[types.Object]bool{}, map[types.Object]bool{}
+	// clipped tells, of the variables the body sets, which are only ever set to a
+	// value without room behind it (`hs[:n:n]`): an append to one is always put
+	// in another array.
+	clipped := map[types.Object]bool{}
+	set := func(target ast.Expr, full bool) {
+		if id, ok := ast.Unparen(target).(*ast.Ident); ok {
+			obj := info.ObjectOf(id)
+			before, known := clipped[obj]
+			clipped[obj] = full && isLocalVar(obj) && (before || !known)
+		}
+	}
 
 	into := func(target, value ast.Expr, ranged bool) {
 		if base := backingSlice(target, info); base.obj != nil {
@@ -2440,11 +2453,12 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 			return
 		}
 		target = ast.Unparen(target)
+		open := true // to the end of the variable, as far as the source goes
 		if part, ok := target.(*ast.SliceExpr); ok {
-			target, stores[n].index = ast.Unparen(part.X), part.Low
+			target, stores[n].index, open = ast.Unparen(part.X), part.Low, part.High == nil
 		}
 		_, whole := target.(*ast.Ident)
-		if !whole {
+		if whole = whole && open; !whole {
 			stores[n].index = nil
 		}
 		stores[n].first = whole && stores[n].index == nil
@@ -2458,6 +2472,7 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		if to == nil || !isSlice(to.Type()) {
 			return
 		}
+		set(id, from.full && !from.grown)
 		if from.obj == nil {
 			short[to] = short[to] || from.short
 			return
@@ -2475,6 +2490,8 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 				if len(n.Rhs) == len(n.Lhs) {
 					value = n.Rhs[i]
 					share(lhs, value)
+				} else {
+					set(lhs, false)
 				}
 				element(lhs, value, false)
 			}
@@ -2483,21 +2500,33 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 				for i, name := range n.Names {
 					share(name, n.Values[i])
 				}
+			} else if len(n.Values) == 1 {
+				for _, name := range n.Names {
+					set(name, false)
+				}
 			}
 		case *ast.RangeStmt:
 			if n.Tok == token.ASSIGN {
 				element(n.Key, n.X, true)
 				element(n.Value, n.X, true)
 			}
+			set(n.Key, false)
+			set(n.Value, false)
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
 				into(n.X, nil, false)
 				element(n.X, nil, false)
+				set(n.X, false)
 			}
 		case *ast.CallExpr:
 			switch {
 			case isBuiltinCall(n, "copy", info) && len(n.Args) == 2:
 				copied(n.Args[0], n.Args[1])
+			case isBuiltinCall(n, "clear", info) && len(n.Args) == 1:
+				cleared := len(stores)
+				if into(n.Args[0], nil, false); len(stores) > cleared {
+					stores[cleared].none = true
+				}
 			case isBuiltinCall(n, "append", info) && len(n.Args) > 1:
 				base := backingSlice(n.Args[0], info)
 				if base.obj == nil {
@@ -2541,7 +2570,7 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		reaches[l.to] = append(reaches[l.to], l.from.obj)
 		if !l.from.grown || overwrites(l.from) {
 			reaches[l.from.obj] = append(reaches[l.from.obj], l.to)
-		} else if !l.from.full {
+		} else if !l.from.full && !clipped[l.from.obj] {
 			reachesPast[l.from.obj] = append(reachesPast[l.from.obj], l.to)
 		}
 	}
@@ -2559,6 +2588,11 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		}
 		if s.value != nil {
 			write.Value = *ExprToCallArgument(s.value, info, pkgName, fset, metadata)
+		}
+		if s.none {
+			write.Value.SetKind(KindIdent)
+			write.Value.SetName("nil")
+			write.Value.SetType("nil")
 		}
 		var index *CallArgument
 		switch {
@@ -2631,7 +2665,7 @@ func backingSlice(e ast.Expr, info *types.Info) (base sliceBase) {
 			e = x.X
 		case *ast.SliceExpr:
 			if x.High != nil && !base.full {
-				base.full = x.Max != nil && !base.short && types.ExprString(x.High) == types.ExprString(x.Max)
+				base.full = x.Max != nil && !base.short && types.ExprString(x.High) == types.ExprString(x.Max) && steady(x.High, info)
 				base.short = !base.full
 			}
 			e = x.X
@@ -2658,6 +2692,22 @@ func backingSlice(e ast.Expr, info *types.Info) (base sliceBase) {
 			return sliceBase{}
 		}
 	}
+}
+
+// steady reports whether an expression written twice in one statement has one
+// value: nothing in it is called but len, cap and conversions, or received.
+func steady(e ast.Expr, info *types.Info) bool {
+	out := true
+	ast.Inspect(e, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			out = out && (info.Types[n.Fun].IsType() || isBuiltinCall(n, "len", info) || isBuiltinCall(n, "cap", info))
+		case *ast.UnaryExpr:
+			out = out && n.Op != token.ARROW
+		}
+		return out
+	})
+	return out
 }
 
 // isBuiltinCall reports whether call is one of the predeclared function name,

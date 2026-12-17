@@ -163,6 +163,54 @@ func chainSiteOf(cp ContextProvider, node TrackerNodeInterface, frameOf func(Tra
 	return at, empty
 }
 
+// handedInFront returns what a call hands a function of the module for arg, the
+// handler in front of the chain it spreads (`r.post(p, h, ms...)`): arg itself,
+// unless the code ahead of the call put another value in it (sliceReader.held),
+// nil when that is not known. For any other call it is arg.
+func handedInFront(cp ContextProvider, call *metadata.CallGraphEdge, arg *metadata.CallArgument) *metadata.CallArgument {
+	if chain := spreadArgOf(call); chain == nil || chain == arg {
+		return arg
+	}
+	if _, _, ok := variadicParamOf(call); !ok {
+		return arg
+	}
+	return heldAt(cp, call, arg)
+}
+
+// handedElement follows elem, an element the function node's call is in writes
+// itself, to the argument it was handed for it, as far as a function on the way
+// put another value in its parameter first:
+//
+//	func (r *R) own(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+//		h = fixed
+//		r.post(p, h, ms...)   // post's h is fixed, and not what own was passed
+//	}
+//
+// The value is then returned with the node it is read at, and elem and node as
+// they are when nothing does, which leaves the hops to the caller. Nil when what
+// was handed on is not known (sliceReader.held).
+func handedElement(cp ContextProvider, elem *metadata.CallArgument, node TrackerNodeInterface, frameOf func(TrackerNodeInterface) TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+	cur, at := elem, node
+	for hops := 0; hops < paramHopLimit && namesParam(cur, at.GetEdge().Caller); hops++ {
+		frame := frameOf(at)
+		if frame == nil {
+			break
+		}
+		passed, ok := frame.GetEdge().ParamArgMap[cur.GetName()]
+		if !ok {
+			break
+		}
+		cur, at = heldAt(cp, frame.GetEdge(), &passed), frame
+		if cur == nil {
+			return nil, nil
+		}
+		if cur != &passed {
+			elem, node = cur, at
+		}
+	}
+	return elem, node
+}
+
 // isVariadicParam reports whether an argument is the bare name of the variadic
 // parameter of the function inv invokes. A local slice can share that name, and
 // the arguments of inv are its elements only when it was made from the
@@ -189,12 +237,15 @@ func appendedSlice(slice *metadata.CallArgument) *metadata.CallArgument {
 // ident carries no package exactly when it resolves to the universe scope
 // (metadata's handleIdent), so a local or package-level function that shadows
 // the name is not mistaken for it.
-func isBuiltinAppend(call *metadata.CallArgument) bool {
+func isBuiltinAppend(call *metadata.CallArgument) bool { return isBuiltinCall(call, "append") }
+
+// isBuiltinCall is isBuiltinAppend for any predeclared function.
+func isBuiltinCall(call *metadata.CallArgument, name string) bool {
 	if call == nil || call.GetKind() != metadata.KindCall {
 		return false
 	}
 	fun := call.Fun
-	return fun != nil && fun.GetKind() == metadata.KindIdent && fun.GetName() == "append" && fun.GetPkg() == ""
+	return fun != nil && fun.GetKind() == metadata.KindIdent && fun.GetName() == name && fun.GetPkg() == ""
 }
 
 // variadicParamOf returns the name of the variadic parameter of the function an

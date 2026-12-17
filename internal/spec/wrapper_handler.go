@@ -54,44 +54,48 @@ func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part r
 		return j, ok && p.isVariadic(w, j), ok
 	}
 	if !part.matcher.pattern.HandlerArgFromEnd || spreadArgOf(part.edge) != arg {
-		return named(arg)
+		return named(handedInFront(cp, part.edge, arg))
 	}
 	// The registrar can be a wrapper that takes a handler in front of the chain,
-	// and registers that one when the chain is empty (chainSiteOf).
+	// and registers that one when the chain is empty (chainSiteOf). head is what
+	// it is handed for it, nil when that is not known.
 	var head *metadata.CallArgument
-	if i > part.matcher.pattern.HandlerArgIndex {
-		head = part.edge.Args[i-1]
+	headed := i > part.matcher.pattern.HandlerArgIndex
+	if headed {
+		head = handedInFront(cp, part.edge, part.edge.Args[i-1])
 	}
-	// chained is the caller's last argument from the wrapper's parameter j on, or
-	// from the one in front of it, which first is when the caller passes none.
-	chained := func(j int, first *metadata.CallArgument) (int, bool, bool) {
-		if first == nil {
+	// chained is the caller's last argument from the wrapper's parameter j on, or,
+	// when something is in front of it, from first, which then has to be the
+	// parameter before and is what a caller passing none ends with.
+	chained := func(j int, led bool, first *metadata.CallArgument) (int, bool, bool) {
+		if !led {
 			return j, true, j >= 0
 		}
 		k, ok := p.indexOf(w, first)
 		return k, true, ok && k == j-1
 	}
-	end := sliceEndAt(cp, part.edge, head != nil)
+	end := sliceEndAt(cp, part.edge, headed)
 	switch {
 	case end == nil && arg.GetKind() == metadata.KindCall && !isBuiltinAppend(arg):
 		// A helper's result, written in the registration (`POST(p,
 		// r.wrapped(h)...)`), is read as any handler a call returns is.
 		return named(arg)
 	case end == nil:
-		if j, ok := p.convertedChain(cp, w, arg); ok {
-			return chained(j, head)
+		if j, ok := p.convertedChain(cp, w, part.edge); ok {
+			return chained(j, headed, head)
 		}
 		return 0, false, false
 	case end.skip > 0:
 		return 0, false, false
-	case end.empty() && head != nil:
+	case end.empty() && headed:
 		return named(head)
 	case end.param != "":
-		first := end.before.last()
+		j := slices.Index(p.paramsOf(w), end.param)
 		if end.before.empty() {
-			first = head
+			return chained(j, headed, head)
 		}
-		return chained(slices.Index(p.paramsOf(w), end.param), first)
+		first := end.before.last()
+		return chained(j, first != nil, first)
 	}
 	last := end.last()
 	if last == nil || (last.GetKind() == metadata.KindIdent && last.Param && p.isVariadic(w, slices.Index(p.paramsOf(w), last.GetName()))) {
@@ -114,18 +118,19 @@ func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part r
 // element it ends with (sliceEnd), but each is the caller's, converted, as
 // `GET(p, adapt(h))` is. Another parameter, or a function the method names
 // itself, could be the one it ends with, and then nothing is claimed (golden
-// rule #7). Nor is it when they need not be in the caller's order (chainElem):
-// the caller's last is then not the slice's.
-func (p *paramIndex) convertedChain(cp ContextProvider, w *wrapperMethod, slice *metadata.CallArgument) (int, bool) {
+// rule #7). Nor is it when they need not be in the caller's order (chainElem),
+// or go up to the caller's last (a loop that can stop early, a copy to a slice
+// that may be shorter): that is then not the slice's.
+func (p *paramIndex) convertedChain(cp ContextProvider, w *wrapperMethod, call *metadata.CallGraphEdge) (int, bool) {
 	chain := len(p.paramsOf(w)) - 1
 	if !p.isVariadic(w, chain) {
 		return 0, false
 	}
 	c := chainWalk{p: p, w: w, chain: p.paramsOf(w)[chain], seen: map[string]chainPart{}}
 	if impl, ok := cp.(*ContextProviderImpl); ok {
-		c.flow = impl.controlFlow()
+		c.flow, c.r = impl.controlFlow(), newSliceReader(impl, call)
 	}
-	part := c.read(slice, codePos{})
+	part := c.read(spreadArgOf(call), codePos{})
 	return chain, part.ok && part.chain && part.inOrder()
 }
 
@@ -183,6 +188,7 @@ type chainWalk struct {
 	w     *wrapperMethod
 	chain string
 	flow  *blockIndex
+	r     sliceReader
 	// seen holds the locals read so far.
 	seen map[string]chainPart
 }
@@ -371,7 +377,11 @@ func (c *chainWalk) written(ident *metadata.CallArgument) chainPart {
 	for _, w := range c.p.writesOf(c.w, name) {
 		if name != c.chain || w.Shadow != isChain {
 			written = true
-			value := c.read(&w.Value, assignmentPos(c.p.meta, &w))
+			pos := assignmentPos(c.p.meta, &w)
+			value := c.read(&w.Value, pos)
+			if value.chain && c.flow.stopsEarly(pos) {
+				value = chainPart{own: true} // some of the chain's, up to who knows which
+			}
 			if w.Range && value.chain && value.elem == nil {
 				// A call says nothing of the order it yields them in.
 				value.elem = &chainElem{index: indexName(w.Index), rising: w.Value.GetKind() != metadata.KindCall}
@@ -386,7 +396,7 @@ func (c *chainWalk) written(ident *metadata.CallArgument) chainPart {
 			case w.Value.GetKind() == "":
 				part = part.and(chainPart{own: true}) // written through its address
 			default:
-				part = part.and(c.stored(&w))
+				part = part.and(c.stored(name, &w))
 			}
 		}
 	}
@@ -395,19 +405,23 @@ func (c *chainWalk) written(ident *metadata.CallArgument) chainPart {
 	return part
 }
 
-// stored reads what a store puts in a slice. Only an element that goes where the
-// chain has it (`hs[i] = adapt(ms[i])`), or all of them copied from the first on,
-// are known to keep the order.
-func (c *chainWalk) stored(w *metadata.Assignment) chainPart {
-	part := c.read(&w.Value, assignmentPos(c.p.meta, w)).listed()
+// stored reads what a store puts in the slice a local names. Only an element that
+// goes where the chain has it (`hs[i] = adapt(ms[i])`), or all of them copied from
+// the first on, to a slice as long, are known to keep the order and the last.
+func (c *chainWalk) stored(name string, w *metadata.Assignment) chainPart {
+	pos := assignmentPos(c.p.meta, w)
+	part := c.read(&w.Value, pos).listed()
 	if !part.chain {
 		return part
+	}
+	if c.flow.stopsEarly(pos) {
+		return chainPart{own: true}
 	}
 	to := indexName(w.Index)
 	switch {
 	case to == "":
 	case w.Range:
-		if low, ok := lowerBound(&w.Value); to == "0" && part.elem == nil && (w.Value.GetKind() != metadata.KindSlice || (ok && low == 0)) {
+		if to == "0" && part.elem == nil && c.r.madeAsLong(name, &w.Value, readPoint{pos: pos}) {
 			return part
 		}
 	case part.elem != nil && part.elem.index == to:

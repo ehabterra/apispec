@@ -555,6 +555,14 @@ func (idx *blockIndex) loops(pos, outside codePos) bool {
 	})
 }
 
+// stopsEarly reports whether pos is in a loop that need not get to its last
+// turn (Block.StopsEarly).
+func (idx *blockIndex) stopsEarly(pos codePos) bool {
+	return idx != nil && pos.valid() && slices.ContainsFunc(idx.byFile[pos.file], func(b indexedBlock) bool {
+		return b.StopsEarly && blockContains(b.Block, pos)
+	})
+}
+
 // declaredAway reports whether a name declared at decl is not the one read at
 // reader: some region holds the declaration and not the reader.
 func (idx *blockIndex) declaredAway(decl, reader codePos) bool {

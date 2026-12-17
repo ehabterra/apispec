@@ -132,6 +132,11 @@ func passedName(arg *metadata.CallArgument) *metadata.CallArgument {
 // forwarded it. A local is bound by no invocation, whatever parameter shares
 // its name, unless it was made from that parameter (namesParam).
 func (n *LazyNode) handedSpec(spec childSpec, param *metadata.CallArgument) childSpec {
+	param, own := n.tree.passedInFront(spec, param)
+	if own != nil {
+		sub, _ := n.tree.substituteWith(spec, own)
+		return sub
+	}
 	if !namesParam(param, spec.argEdge.Caller) {
 		return spec
 	}
@@ -145,6 +150,17 @@ func (n *LazyNode) handedSpec(spec childSpec, param *metadata.CallArgument) chil
 		return spec
 	}
 	return sub
+}
+
+// passedInFront is handedInFront for param, the name spec passes to a
+// registration. A handler the function put in it itself is returned as own, else
+// the parameter whose value is passed, which is nil when it is not known.
+func (t *LazyTree) passedInFront(spec childSpec, param *metadata.CallArgument) (passed, own *metadata.CallArgument) {
+	held := handedInFront(t.contextProvider(), spec.argEdge, param)
+	if held == nil || held == param || held.Param {
+		return held, nil
+	}
+	return nil, handlerArgValue(held)
 }
 
 // invocationOf returns the nearest node above n that invokes fn, the function

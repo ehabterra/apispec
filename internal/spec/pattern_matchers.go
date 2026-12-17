@@ -1259,8 +1259,9 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
 		// A spread chain whose end is not known may have no name at all
 		// (`ms[:1]...`, `*hs...`). What it is made from is no handler, so the
-		// route says nothing of one, and is kept all the same (IsValid).
-		routeInfo.HandlerUnbound = (routeInfo.Handler == "" && spreadArgOf(edge) == edge.Args[hi]) ||
+		// route says nothing of one, and is kept all the same (IsValid). So is one
+		// whose handler the code in front of the call may have replaced.
+		routeInfo.HandlerUnbound = raw.GetKind() == "" || (routeInfo.Handler == "" && spreadArgOf(edge) == edge.Args[hi]) ||
 			handlerUnbound(handlerArg, r.cfg.Framework.HandlerInterfaceMethods)
 		routeInfo.HandlerLiteral, _ = literalHandlerValue(handlerArg)
 
@@ -3029,22 +3030,36 @@ func (r *RoutePatternMatcherImpl) handlerArgIndex(edge *metadata.CallGraphEdge) 
 // returned is then that frame, so the parameter and closure hops that follow
 // read the scope the element is written in (issue #612).
 //
-// Anything it cannot read stays as it was: the argument as written, at node.
+// The same goes for one written in front of a chain, where a function of the
+// module may have been handed another value in its place (handedInFront).
+//
+// Anything it cannot read stays as it was: the argument as written, at node. An
+// argument known to be overwritten, and not with what, is an empty one.
 func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge, hi int, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
 	arg := edge.Args[hi]
-	if !r.pattern.HandlerArgFromEnd || spreadArgOf(edge) != arg || node == nil {
+	if node == nil {
 		return arg, node
+	}
+	known := func(elem *metadata.CallArgument, at TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+		if elem == nil {
+			return metadata.NewCallArgument(edge.Callee.Meta), node
+		}
+		return elem, at
+	}
+	if !r.pattern.HandlerArgFromEnd || spreadArgOf(edge) != arg {
+		return known(handedInFront(r.contextProvider, edge, arg), node)
 	}
 	// A chain the function was itself passed as a slice is written further out.
 	// A wrapper's call can have its own handler in front of the slice, and
 	// registers that one when the slice is empty.
 	headed := hi > r.pattern.HandlerArgIndex
-	at, empty := chainSiteOf(r.contextProvider, node, func(site TrackerNodeInterface) TrackerNodeInterface {
+	frameOf := func(site TrackerNodeInterface) TrackerNodeInterface {
 		frame, _ := invocationFrameOf(site)
 		return frame
-	}, chainView{part: headed}, 0)
+	}
+	at, empty := chainSiteOf(r.contextProvider, node, frameOf, chainView{part: headed}, 0)
 	if empty && headed {
-		return edge.Args[hi-1], node
+		return known(handedInFront(r.contextProvider, edge, edge.Args[hi-1]), node)
 	}
 	elem, outer := lastSpreadElement(r.contextProvider, at.node.GetEdge(), at.inv, at.view)
 	switch {
@@ -3052,9 +3067,8 @@ func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge,
 		return arg, node
 	case outer:
 		return elem, at.frame
-	default:
-		return elem, at.node
 	}
+	return known(handedElement(r.contextProvider, elem, at.node, frameOf))
 }
 
 // invocationFrameOf returns the node that invoked the function node's call is

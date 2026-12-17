@@ -19,6 +19,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 	"testing"
 
@@ -284,6 +285,40 @@ func TestCollectBlocksHead(t *testing.T) {
 			}
 		case len(got) != 1 || got[0] != want:
 			t.Errorf("%q: heads %v, want only %v", src, got, want)
+		}
+	}
+}
+
+// TestCollectBlocksStopsEarly pins which loops need not get to their last turn,
+// by the line of the source each starts on.
+func TestCollectBlocksStopsEarly(t *testing.T) {
+	for src, want := range map[string][]int{
+		"for range 3 {\n body()\n}":                                           nil,
+		"for range 3 {\n break\n}":                                            {1},
+		"for range 3 {\n if ok() { break }\n body()\n}":                       {1},
+		"for range 3 {\n if ok() { continue }\n body()\n}":                    nil,
+		"for range 3 {\n if ok() { return }\n body()\n}":                      {1},
+		"for range 3 {\n if ok() { goto end }\n}\nend:\nbody()":               {1},
+		"for range 3 {\n func() { return }()\n}":                              nil,
+		"for range 3 {\n switch {\n case ok(): break\n }\n}":                  nil,
+		"for range 3 {\n switch {\n case ok(): fallthrough\n default:\n }\n}": nil,
+		"for range 3 {\n switch {\n case ok(): continue\n }\n}":               nil,
+		"a: for range 3 {\n switch {\n case ok(): break a\n }\n}":             {1},
+		"for range 3 {\n for range 3 {\n break\n }\n}":                        {2},
+		"a: for range 3 {\n for range 3 {\n continue a\n }\n}":                {2},
+		"a: for range 3 {\n for range 3 {\n break a\n }\n}":                   {1, 2},
+		"a: switch {\n case ok():\n for range 3 {\n break a\n }\n}":           {3},
+		"for range 3 {\n func() {\n for range 3 {\n return\n }\n }()\n}":      {3},
+	} {
+		blocks, _, _ := parseBody(t, src)
+		var got []int
+		for _, b := range blocks {
+			if b.StopsEarly {
+				got = append(got, b.StartLine-3) // parseBody writes three lines ahead
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q: the loops on lines %v stop early, want %v", src, got, want)
 		}
 	}
 }

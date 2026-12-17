@@ -271,6 +271,15 @@ func (r sliceReader) held(elem *metadata.CallArgument, at readPoint, depth int) 
 	return value
 }
 
+// heldAt is held for an argument of a call, where the call is made.
+func heldAt(cp ContextProvider, call *metadata.CallGraphEdge, arg *metadata.CallArgument) *metadata.CallArgument {
+	impl, ok := cp.(*ContextProviderImpl)
+	if !ok || call == nil || arg == nil {
+		return arg
+	}
+	return newSliceReader(impl, call).held(arg, callPoint(call), 0)
+}
+
 // heldBy is held for one write to the variable elem names.
 func (r sliceReader) heldBy(elem *metadata.CallArgument, w sliceWrite, isParam bool, depth int) *metadata.CallArgument {
 	before := readPoint{pos: w.pos, strict: true}
@@ -373,14 +382,17 @@ func (r sliceReader) resliced(slice *metadata.CallArgument, at readPoint, depth 
 	}
 	r.whole = false
 	end := r.end(slice.X, at, depth+1)
-	if end == nil || n == 0 {
+	if n == 0 {
 		return end
 	}
 	front, known := r.fixed(slice.X, at, depth+1)
-	if end.param == "" {
-		return end.keeping(max(front.n, len(end.elems)) - n)
-	}
 	switch {
+	case known && !front.open && n == front.n:
+		return &sliceEnd{} // all there is, whatever it holds
+	case end == nil:
+		return nil
+	case end.param == "":
+		return end.keeping(max(front.n, len(end.elems)) - n)
 	case !known && !end.before.empty():
 		return &sliceEnd{param: end.param, skip: end.skip + n}
 	case n < front.n:
@@ -680,6 +692,52 @@ func (r sliceReader) readAt(position int, arg *metadata.CallArgument) bool {
 		}
 	}
 	return false
+}
+
+// madeAsLong reports whether the slice a local names is, at a point, the one
+// `make` gave the length of src (`hs := make([]H, len(ms))`), so that copying src
+// to it copies all of src and leaves nothing behind it. src is a variable, all of
+// it, that nothing writes in between.
+func (r sliceReader) madeAsLong(name string, src *metadata.CallArgument, at readPoint) bool {
+	for depth := 0; depth < maxHandlerUnwraps && src != nil && src.GetKind() != metadata.KindIdent; depth++ {
+		switch src.GetKind() {
+		case metadata.KindParen:
+			src = src.X
+		case metadata.KindSlice:
+			if n, ok := lowerBound(src); !ok || n != 0 {
+				return false
+			}
+			src = src.X
+		case metadata.KindTypeConversion:
+			src, _ = conversionOperand(src)
+		default:
+			return false
+		}
+	}
+	made, from := r.lastGiven(name, at)
+	if src == nil || !isBuiltinCall(made, "make") || len(made.Args) < 2 {
+		return false
+	}
+	length := made.Args[1]
+	if length.GetKind() == metadata.KindIdent && length.Local {
+		length, _ = r.lastGiven(length.GetName(), from) // n := len(ms)
+	}
+	return isBuiltinCall(length, "len") && len(length.Args) == 1 && length.Args[0].GetKind() == metadata.KindIdent &&
+		sameVariable(length.Args[0], src) && r.unwrittenBetween(src.GetName(), length.Args[0], src)
+}
+
+// lastGiven returns the value a local was last given before a point, whatever
+// path led there, with the point it was given at. Nil when that is not known.
+func (r sliceReader) lastGiven(name string, at readPoint) (*metadata.CallArgument, readPoint) {
+	writes, ok := r.writesReaching(name, false, at)
+	if !ok || len(writes) == 0 || r.lastCertain(writes, at) != len(writes)-1 {
+		return nil, at
+	}
+	last := writes[len(writes)-1]
+	if last.Range || last.Tuple {
+		return nil, at
+	}
+	return &last.Value, readPoint{pos: last.pos, strict: true}
 }
 
 // argumentPos is where an argument is written.

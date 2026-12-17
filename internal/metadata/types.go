@@ -1522,6 +1522,13 @@ type Block struct {
 	// exclusive.
 	FallsThrough bool `yaml:"falls_through,omitempty"`
 
+	// StopsEarly records that a loop need not get to its last turn: a `break`
+	// of it, or anything in it that leaves it for a place further out — a
+	// `return`, a `goto`, a `break` or `continue` of a statement around it. A
+	// function literal's own do not count. Unlike Leaves, it is set wherever in
+	// the body the statement is written. Not serialized, like Head.
+	StopsEarly bool `yaml:"-"`
+
 	// Group ties together the arms of ONE conditional — every arm of an
 	// if/else-if/else chain, or every case of one switch or select — with a
 	// 1-based id unique within the declaration, and only within it: the next
@@ -1696,7 +1703,8 @@ type Assignment struct {
 	// like Shadow.
 	Range bool `yaml:"-"`
 	// Index says which element a write goes to or comes from: the index of a
-	// slice store, with a copy's being the first one it writes, and the key of
+	// slice store, with a copy's being the first one it writes, unless it writes
+	// to a part with an upper bound (`copy(hs[:1], …)`), and the key of
 	// the range clause for a variable that takes its value. Nil when there is
 	// none, or it is not known. Not serialized, like Shadow.
 	Index *CallArgument `yaml:"-"`

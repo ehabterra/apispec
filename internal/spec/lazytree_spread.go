@@ -80,19 +80,24 @@ func (n *LazyNode) spreadSpecs() []childSpec {
 // where a call lists its elements, and an element that is a parameter there is
 // followed to the function handed down for it, as handedSpec does.
 func (n *LazyNode) handedSpreadSpecs(chain childSpec) []childSpec {
-	at, _ := chainSiteOf(n.tree.contextProvider(), n, func(node TrackerNodeInterface) TrackerNodeInterface {
+	cp, frameOf := n.tree.contextProvider(), func(node TrackerNodeInterface) TrackerNodeInterface {
 		site := node.(*LazyNode)
 		if frame := site.invocationOf(site.edge.Caller.BaseID()); frame != nil {
 			return frame
 		}
 		return nil // the registration main makes itself
-	}, chainView{}, 0)
+	}
+	at, _ := chainSiteOf(cp, n, frameOf, chainView{}, 0)
 	frame, _ := at.frame.(*LazyNode)
 	var out []childSpec
 	for _, elem := range n.tree.spreadElementsFor(at.inv, at.node.GetEdge(), at.view).values {
 		value := elem.value
 		if elem.inCaller {
-			value = frame.handedValue(value)
+			passed, from := handedElement(cp, value, frame, frameOf)
+			if passed == nil {
+				continue
+			}
+			value = from.(*LazyNode).handedValue(passed)
 		}
 		if sub, ok := n.tree.substituteWith(chain, value); ok {
 			out = append(out, sub)
@@ -185,7 +190,10 @@ func (t *LazyTree) spreadElementValue(inv, call *metadata.CallGraphEdge, elem *m
 		return elem, false
 	}
 	if _, ok := inv.ParamArgMap[elem.GetName()]; ok && namesParam(elem, call.Caller) {
-		return t.internBoundArg(inv, elem.GetName()), true
+		// What the caller passes need not be what its own caller did
+		// (handedElement).
+		passed := t.internBoundArg(inv, elem.GetName())
+		return heldAt(cp, inv, passed), true
 	}
 	return elem, false
 }
