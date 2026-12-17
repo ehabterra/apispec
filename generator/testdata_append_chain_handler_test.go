@@ -76,6 +76,9 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /chain", "POST /chain-both", "PUT /chain-both",
 				"POST /onward", "PUT /onward", "POST /adapted", "POST /closed",
 				"POST /shifted/more", "POST /plain/shifted/more", "POST /every-verb",
+				// So does one passed on, on both paths or as another type.
+				"POST /guarded-on", "POST /plain/guarded-on", "POST /converted", "POST /plain/converted",
+				"POST /behind-on", // read as a conversion of the chain, which a method's is
 				// No middleware follows the handler.
 				"POST /first/alone", "POST /first-apart/alone", "POST /plain/first/alone",
 				"POST /shifted", "POST /plain/shifted", // the one passed is dropped
@@ -84,6 +87,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /through/alone", "POST /plain/through/alone",
 				"POST /led", "POST /plain/led",
 				"POST /emptied/alone", "POST /plain/emptied/alone",
+				"POST /emptied-after/alone", "POST /plain/emptied-after/alone",
 				// From another package.
 				"POST /kit/add", "POST /kit/add/alone", "POST /kit/add-both", "PUT /kit/add-both",
 				"POST /kit/plain", "POST /kit/plain/alone",
@@ -124,6 +128,10 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /plain/every-verb", // a plain function's conversion is not read
 				// Ends with the middleware passed on, or with create.
 				"POST /first/maybe", "POST /plain/first/maybe",
+				// Passed on with an end that is not known: not the first one passed.
+				"POST /closed-on", "POST /plain/closed-on", "POST /closed-on/first", "POST /plain/closed-on/first",
+				"POST /converted-on", "POST /plain/converted-on", "POST /plain/behind-on",
+				"POST /emptied-on", "POST /plain/emptied-on", "POST /emptied-after", "POST /plain/emptied-after",
 				// What makes the chain is not the handler.
 				"POST /factory", "POST /plain/factory", "POST /factory-cut", "POST /plain/factory-cut",
 				// Cut from what is not followed: the path must still be there.
@@ -147,6 +155,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 		// These calls list create, which is in the chain whether it ends it or not.
 		bodies["POST /first/maybe"] = "In>Item"
 		bodies["POST /refilled"] = "In>Item"
+		bodies["POST /emptied-after"] = "In>Item"
 		assertSummaries(t, out, bodies, summaries)
 	})
 

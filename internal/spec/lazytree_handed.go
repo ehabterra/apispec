@@ -131,6 +131,11 @@ func passedName(arg *metadata.CallArgument) *metadata.CallArgument {
 // of, wherever on the path that is, and followed through every call that
 // forwarded it. A local is bound by no invocation, whatever parameter shares
 // its name, unless it was made from that parameter (namesParam).
+//
+// Nor is a chain spread from the function's variadic parameter, which gets here
+// only when no element of it is known to expand (spreadSpecs): its binding is the
+// first handler passed, and the route is not documented with that one either
+// (spreadHandlerArg).
 func (n *LazyNode) handedSpec(spec childSpec, param *metadata.CallArgument) childSpec {
 	param, own := n.tree.passedInFront(spec, param)
 	if own != nil {
@@ -141,7 +146,7 @@ func (n *LazyNode) handedSpec(spec childSpec, param *metadata.CallArgument) chil
 		return spec
 	}
 	frame := n.invocationOf(spec.argEdge.Caller.BaseID())
-	if frame == nil {
+	if frame == nil || (spec.arg == spreadArgOf(spec.argEdge) && isVariadicParam(param, frame.edge)) {
 		return spec
 	}
 	value := frame.handedValue(n.tree.internBoundArg(frame.edge, param.GetName()))

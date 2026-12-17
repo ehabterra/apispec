@@ -612,6 +612,63 @@ func (r *router) factoryCut(p string) {
 	r.e.POST(p, (listing)()[:1]...)
 }
 
+// relay registers the chain it is passed. What that ends with is up to the
+// function that passes it on, and its first handler stands for none of them.
+func (r *router) relay(p string, hs ...gin.HandlerFunc) {
+	r.e.POST(p, hs...)
+}
+
+// converted is relay with the chain under another type.
+func (r *router) converted(p string, hs ...gin.HandlerFunc) {
+	r.e.POST(p, gin.HandlersChain(hs)...)
+}
+
+// guardedOn passes on a chain that ends with the caller's last either way.
+func (r *router) guardedOn(p string, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		ms = append([]gin.HandlerFunc{auth}, ms...)
+	}
+	r.relay(p, ms...)
+}
+
+// closedOn passes on a chain that one path ends with a handler of its own.
+func (r *router) closedOn(p string, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		ms = append(ms, last)
+	}
+	r.relay(p, ms...)
+}
+
+// convertedOn is closedOn by way of converted.
+func (r *router) convertedOn(p string, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		ms = append(ms, last)
+	}
+	r.converted(p, ms...)
+}
+
+// behindOn passes on what another function made of the chain.
+func (r *router) behindOn(p string, ms ...gin.HandlerFunc) {
+	ms = withAuth(ms)
+	r.relay(p, ms...)
+}
+
+// emptiedOn passes on a chain it has cleared.
+func (r *router) emptiedOn(p string, ms ...gin.HandlerFunc) {
+	clear(ms)
+	r.relay(p, ms...)
+}
+
+// emptiedAfter passes on a handler and, behind it, a chain it has cleared.
+func (r *router) emptiedAfter(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	clear(ms)
+	r.first(p, h, ms...)
+}
+
+func withAuth(hs []gin.HandlerFunc) []gin.HandlerFunc {
+	return append([]gin.HandlerFunc{auth}, hs...)
+}
+
 func plainSingle(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
 	hs := append(ms, h)
 	e.POST(p, hs...)
@@ -913,6 +970,50 @@ func plainFactoryCut(e *gin.Engine, p string) {
 	e.POST(p, (listing)()[:1]...)
 }
 
+func plainRelay(e *gin.Engine, p string, hs ...gin.HandlerFunc) {
+	e.POST(p, hs...)
+}
+
+func plainConverted(e *gin.Engine, p string, hs ...gin.HandlerFunc) {
+	e.POST(p, gin.HandlersChain(hs)...)
+}
+
+func plainGuardedOn(e *gin.Engine, p string, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		ms = append([]gin.HandlerFunc{auth}, ms...)
+	}
+	plainRelay(e, p, ms...)
+}
+
+func plainClosedOn(e *gin.Engine, p string, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		ms = append(ms, last)
+	}
+	plainRelay(e, p, ms...)
+}
+
+func plainConvertedOn(e *gin.Engine, p string, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		ms = append(ms, last)
+	}
+	plainConverted(e, p, ms...)
+}
+
+func plainBehindOn(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	ms = withAuth(ms)
+	plainRelay(e, p, ms...)
+}
+
+func plainEmptiedOn(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	clear(ms)
+	plainRelay(e, p, ms...)
+}
+
+func plainEmptiedAfter(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	clear(ms)
+	plainFirst(e, p, h, ms...)
+}
+
 func main() {
 	e := gin.New()
 	r := &router{e: e}
@@ -1079,6 +1180,24 @@ func main() {
 	plainMidway(e, "/plain/midway", auth, create)
 	plainAllBut(e, "/plain/all-but", auth, create)
 	plainEveryVerb(e, "/plain/every-verb", auth, create)
+	r.guardedOn("/guarded-on", true, auth, create)
+	r.closedOn("/closed-on", true, auth, create)
+	r.closedOn("/closed-on/first", true, create, auth)
+	r.convertedOn("/converted-on", true, auth, create)
+	r.behindOn("/behind-on", auth, create)
+	r.emptiedOn("/emptied-on", auth, create)
+	r.emptiedAfter("/emptied-after", create, auth)
+	r.emptiedAfter("/emptied-after/alone", create)
+	r.converted("/converted", auth, create)
+	plainGuardedOn(e, "/plain/guarded-on", true, auth, create)
+	plainClosedOn(e, "/plain/closed-on", true, auth, create)
+	plainClosedOn(e, "/plain/closed-on/first", true, create, auth)
+	plainConvertedOn(e, "/plain/converted-on", true, auth, create)
+	plainBehindOn(e, "/plain/behind-on", auth, create)
+	plainEmptiedOn(e, "/plain/emptied-on", auth, create)
+	plainEmptiedAfter(e, "/plain/emptied-after", create, auth)
+	plainEmptiedAfter(e, "/plain/emptied-after/alone", create)
+	plainConverted(e, "/plain/converted", auth, create)
 
 	hs := append([]gin.HandlerFunc{auth}, create)
 	e.POST("/main", hs...)
