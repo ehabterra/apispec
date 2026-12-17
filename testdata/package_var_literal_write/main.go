@@ -1,5 +1,6 @@
 // Package main names response headers by package variables that a
-// package-level function literal reassigns (issue #801).
+// package-level function literal reassigns (issue #801), or main writes
+// through a range assignment (issue #821).
 //
 // A literal assigned to a package variable has no function record of its own,
 // yet its body writes package state just as a function's does: a variable it
@@ -59,6 +60,9 @@ var registry = map[string]struct{ run func() }{
 }
 
 var steadyName = "X-Steady"
+var rangeKeyName = "X-Range-Key-Initial"
+var rangeValueName = "X-Range-Value-Initial"
+var rangeShadowName = "X-Range-Shadow-Initial"
 
 func mutable(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(headerName, "1")
@@ -85,7 +89,28 @@ func steady(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Item{})
 }
 
+func rangeKey(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(rangeKeyName, "1")
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+func rangeValue(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(rangeValueName, "1")
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+func rangeShadow(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(rangeShadowName, "1")
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
 func main() {
+	for rangeKeyName = range map[string]int{"X-Key": 1} {
+	}
+	for _, rangeValueName = range []string{"X-Value"} {
+	}
+	for rangeShadowName := range map[string]int{"X-Local": 1} {
+		_ = rangeShadowName
+	}
+
 	setup()
 	shadowSetup()
 	for _, hook := range hooks {
@@ -93,6 +118,9 @@ func main() {
 	}
 	registry["deep"].run()
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /range-key", rangeKey)
+	mux.HandleFunc("GET /range-value", rangeValue)
+	mux.HandleFunc("GET /range-shadow", rangeShadow)
 	mux.HandleFunc("GET /mutable", mutable)
 	mux.HandleFunc("GET /shadowed", shadowed)
 	mux.HandleFunc("GET /nested", nested)

@@ -15,6 +15,10 @@
 package spec
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -186,5 +190,46 @@ func TestParamWireNameRejectsUnknown(t *testing.T) {
 
 	if _, ok := p.paramWireName(nil, nil); ok {
 		t.Error("nil argument produced a name")
+	}
+}
+
+// TestConstantValueRejectsLoopWrites exercises live metadata through value resolution.
+func TestConstantValueRejectsLoopWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name, declaration, body string
+		known                   bool
+	}{
+		{"range key", `var value = "X-A"`, `for value = range map[string]int{} {}`, false},
+		{"range value", `var value = "X-A"`, `for _, value = range []string{} {}`, false},
+		{"increment", `var value = 7`, `value++`, false},
+		{"decrement", `var value = 7`, `value--`, false},
+		{"closure", `var value = 7`, `f := func(){value++}; f()`, false},
+		{"shadowed range", `var value = "X-A"`, `for value := range map[string]int{} { _ = value }`, true},
+		{"shadowed increment", `var value = "X-A"`, `value := 0; value++`, true},
+		{"unchanged", `var value = "X-A"`, ``, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "main.go", "package p\n"+tc.declaration+"\nfunc mutate(){"+tc.body+"}", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+			if _, err := (&types.Config{}).Check("example.com/p", fset, []*ast.File{file}, info); err != nil {
+				t.Fatal(err)
+			}
+			m := metadata.GenerateMetadata(map[string]map[string]*ast.File{"example.com/p": {"main.go": file}}, map[*ast.File]*types.Info{file: info}, map[string]string{"main.go": "example.com/p"}, fset)
+			arg := metadata.NewCallArgument(m)
+			arg.SetKind(metadata.KindIdent)
+			arg.SetName("value")
+			arg.SetPkg("example.com/p")
+			got, known := NewContextProvider(m).ConstantValue(arg)
+			if known != tc.known {
+				t.Errorf("ConstantValue=%q,%v; known want %v", got, known, tc.known)
+			}
+			if known && got != "X-A" {
+				t.Errorf("known value=%q", got)
+			}
+		})
 	}
 }

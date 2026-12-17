@@ -35,11 +35,14 @@ func TestTestdata_PackageVarLiteralWrite(t *testing.T) {
 	out := loadTestdata(t, "package_var_literal_write", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
 	for path, want := range map[string][]string{
-		"/mutable":  nil,
-		"/nested":   nil,
-		"/deep":     nil,
-		"/shadowed": {"X-Shadow-Initial"},
-		"/steady":   {"X-Steady"},
+		"/range-key":    nil,
+		"/range-value":  nil,
+		"/range-shadow": {"X-Range-Shadow-Initial"},
+		"/mutable":      nil,
+		"/nested":       nil,
+		"/deep":         nil,
+		"/shadowed":     {"X-Shadow-Initial"},
+		"/steady":       {"X-Steady"},
 	} {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {

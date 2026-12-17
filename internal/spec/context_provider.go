@@ -154,7 +154,8 @@ func (c *ContextProviderImpl) constantInPackage(pkgKey string, arg *metadata.Cal
 // reassignedPackageVar reports whether a function or method body assigns the
 // package-level variable name of package pkgKey, whether a function literal in
 // a package-level initializer does (`var setup = func() { name = … }`, which
-// has no AssignmentMap of its own), or whether any code takes its address —
+// has no AssignmentMap of its own), whether range assignment or ++/-- writes it,
+// or whether any code takes its address —
 // `flag.StringVar(&name, …)` writes through it without an assignment.
 //
 // Its initializer is then only the value it STARTS with: `var header =
@@ -197,6 +198,7 @@ func (c *ContextProviderImpl) reassignedPackageVar(pkgKey, name string) bool {
 		}
 	}
 	return c.reassigned[pkgKey][name] ||
+		c.meta.PackageVarWrittenWithoutAssign(pkgKey, name) ||
 		c.meta.PackageVarAssignedInInitializer(pkgKey, name) ||
 		c.meta.PackageVarAddressed(pkgKey, name)
 }

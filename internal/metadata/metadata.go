@@ -486,6 +486,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			// AssignmentMap that holds every other write to a package
 			// variable never sees its body (issue #801).
 			recordInitializerWrites(file, info, metadata)
+			recordNonAssignWrites(file, info, metadata)
 
 			// Process struct instances and assignments
 			processStructInstances(file, info, pkgName, fset, f, constMap, metadata)
@@ -2084,6 +2085,43 @@ func recordAddressedVars(file *ast.File, info *types.Info, metadata *Metadata) {
 			if takesAddress(info.Selections[n]) {
 				mark(n.X)
 			}
+		}
+		return true
+	})
+}
+
+// recordNonAssignWrites complements Assignment.Target for writes that have no
+// ast.AssignStmt. Object identity excludes fields and locally shadowed variables.
+func recordNonAssignWrites(file *ast.File, info *types.Info, metadata *Metadata) {
+	if info == nil {
+		return
+	}
+	mark := func(expr ast.Expr) {
+		if expr == nil {
+			return
+		}
+		pv := packageVarObject(expr, info)
+		if pv == nil {
+			return
+		}
+		pkg := pv.Pkg().Path()
+		if metadata.nonAssignWrites == nil {
+			metadata.nonAssignWrites = map[string]map[string]bool{}
+		}
+		if metadata.nonAssignWrites[pkg] == nil {
+			metadata.nonAssignWrites[pkg] = map[string]bool{}
+		}
+		metadata.nonAssignWrites[pkg][pv.Name()] = true
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.RangeStmt:
+			if n.Tok == token.ASSIGN {
+				mark(n.Key)
+				mark(n.Value)
+			}
+		case *ast.IncDecStmt:
+			mark(n.X)
 		}
 		return true
 	})
