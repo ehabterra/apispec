@@ -15,6 +15,8 @@
 package spec
 
 import (
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -351,6 +353,20 @@ func TestWriterDetached(t *testing.T) {
 		if got := r.WriterDetached(tc.node); got != tc.want {
 			t.Errorf("%s: detached = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+
+	// Each level names the one below many times over: shallow, and exponential
+	// to read part by part. Past the budget nothing is proven.
+	levels := map[string][]metadata.Assignment{"l0": {assigned(recorder())}}
+	for i := 1; i <= 7; i++ {
+		parts := slices.Repeat([]*metadata.CallArgument{hoIdent(meta, "l"+strconv.Itoa(i-1), "")}, 100)
+		levels["l"+strconv.Itoa(i)] = []metadata.Assignment{assigned(wrapper(parts...))}
+	}
+	if !r.WriterDetached(node("net/http", "ResponseWriter", hoIdent(meta, "l1", ""), levels)) {
+		t.Error("a hundred recorders in one wrapper are within the budget")
+	}
+	if r.WriterDetached(node("net/http", "ResponseWriter", hoIdent(meta, "l7", ""), levels)) {
+		t.Error("a writer past the budget was judged")
 	}
 
 	// The two configurations place a pointer differently: echo's writer is
