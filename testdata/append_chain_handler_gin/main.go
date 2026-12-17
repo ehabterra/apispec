@@ -1048,6 +1048,73 @@ func plainSlicedGuarded(e *gin.Engine, p string, hs []gin.HandlerFunc) {
 
 func plainSlicedOut(e *gin.Engine, p string, ms ...gin.HandlerFunc) { plainSliced(e, p, ms) }
 
+// slicedPatched replaces the end of a chain it is handed as a plain slice.
+func (r *router) slicedPatched(p string, hs []gin.HandlerFunc) {
+	hs[len(hs)-1] = last
+	r.e.POST(p, hs...)
+}
+
+func (r *router) slicedPatchedOut(p string, ms ...gin.HandlerFunc) { r.slicedPatched(p, ms) }
+
+// refilledOwn gives its variadic chain another slice through its address.
+func (r *router) refilledOwn(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	refill(&ms)
+	r.first(p, h, ms...)
+}
+
+// handedAny passes the chain as an interface to a function that stores in it.
+func (r *router) handedAny(p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{auth, h}
+	putLast(hs)
+	r.e.POST(p, hs...)
+}
+
+func putLast(v any) {
+	hs := v.([]gin.HandlerFunc)
+	hs[len(hs)-1] = last
+}
+
+// carried adds, in each turn, the element the turn before set.
+func (r *router) carried(p string, ms ...gin.HandlerFunc) {
+	var next gin.HandlerFunc = auth
+	var hs []gin.HandlerFunc
+	for _, m := range ms {
+		hs = append(hs, next)
+		next = m
+	}
+	r.e.POST(p, hs...)
+}
+
+func plainSlicedPatched(e *gin.Engine, p string, hs []gin.HandlerFunc) {
+	hs[len(hs)-1] = last
+	e.POST(p, hs...)
+}
+
+func plainSlicedPatchedOut(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	plainSlicedPatched(e, p, ms)
+}
+
+func plainRefilledOwn(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	refill(&ms)
+	plainFirst(e, p, h, ms...)
+}
+
+func plainHandedAny(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{auth, h}
+	putLast(hs)
+	e.POST(p, hs...)
+}
+
+func plainCarried(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	var next gin.HandlerFunc = auth
+	var hs []gin.HandlerFunc
+	for _, m := range ms {
+		hs = append(hs, next)
+		next = m
+	}
+	e.POST(p, hs...)
+}
+
 func plainHandled(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
 	plainHandleAs(e, http.MethodPost, p, ms)
 }
@@ -1307,6 +1374,15 @@ func main() {
 	plainSlicedListed(e, "/plain/sliced-listed", create)
 	plainSliced(e, "/plain/sliced-direct", []gin.HandlerFunc{guard, create})
 	plainSlicedMaybe(e, "/plain/sliced-maybe", true, guard, create)
+
+	r.slicedPatchedOut("/sliced-patched", auth, create)
+	r.refilledOwn("/refilled-own", create)
+	r.handedAny("/handed-any", create)
+	r.carried("/carried", auth, create)
+	plainSlicedPatchedOut(e, "/plain/sliced-patched", auth, create)
+	plainRefilledOwn(e, "/plain/refilled-own", create)
+	plainHandedAny(e, "/plain/handed-any", create)
+	plainCarried(e, "/plain/carried", auth, create)
 
 	hs := append([]gin.HandlerFunc{auth}, create)
 	e.POST("/main", hs...)

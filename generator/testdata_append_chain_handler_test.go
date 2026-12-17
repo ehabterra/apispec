@@ -142,6 +142,9 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /converted-on", "POST /plain/converted-on", "POST /plain/behind-on",
 				"POST /emptied-on", "POST /plain/emptied-on", "POST /emptied-after", "POST /plain/emptied-after",
 				"POST /sliced-maybe", "POST /plain/sliced-maybe",
+				// Stored in where the chain is passed on, or carried a turn late.
+				"POST /sliced-patched", "POST /plain/sliced-patched", "POST /refilled-own", "POST /plain/refilled-own",
+				"POST /handed-any", "POST /plain/handed-any", "POST /carried", "POST /plain/carried",
 				// What makes the chain is not the handler.
 				"POST /factory", "POST /plain/factory", "POST /factory-cut", "POST /plain/factory-cut",
 				// Cut from what is not followed: the path must still be there.
@@ -165,6 +168,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 		// These calls list create, which is in the chain whether it ends it or not.
 		bodies["POST /first/maybe"] = "In>Item"
 		bodies["POST /refilled"] = "In>Item"
+		bodies["POST /refilled-own"] = "In>Item"
 		bodies["POST /emptied-after"] = "In>Item"
 		ops := assertSummaries(t, out, bodies, summaries)
 
