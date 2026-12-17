@@ -126,7 +126,7 @@ framework:
 | `externalDocs` | object | OpenAPI `externalDocs` block. |
 | `typeMapping` | list | Map a Go type to a fixed OpenAPI schema. |
 | `externalTypes` | list | Give a package/external type a custom schema. |
-| `overrides` | list | Per-handler summary/description/response overrides. |
+| `overrides` | list | Per-handler summary and tags. |
 | `include` / `exclude` | object | Filter which files/packages/functions/types are analysed. |
 | `defaults` | object | Fallback content types and response status. |
 | `naming` | object | How operationIds and component names are spelled. |
@@ -235,27 +235,24 @@ externalTypes:
 
 ## `overrides`
 
-Manual, per-handler overrides applied by function name. Useful when static
-analysis can't recover a summary or the intended success response.
+Manual, per-handler overrides applied by function name. Today they set an
+operation's summary and tags; they cannot add, remove or retype a response.
 
 ```yaml
 overrides:
-  - functionName: GetUser
+  - functionName: github.com/your-org/service/internal/api.GetUser
     summary: Fetch a user by ID
-    description: Returns the user record for the given ID.
-    responseStatus: 200
-    responseType: models.User
     tags: [users]
 ```
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `functionName` | string | Handler function name to match. |
+| `functionName` | string | The handler's package-qualified name, as the default `full` operationId shows it for a function handler. A bare `GetUser` matches nothing. |
 | `summary` | string | Operation summary. |
-| `description` | string | Operation description. |
-| `responseStatus` | int | Force a success status code. |
-| `responseType` | string | Force the success response Go type. |
 | `tags` | list | Operation tags. |
+| `description` | string | Accepted, but not used. |
+| `responseStatus` | int | Accepted, but adds no response and changes none. |
+| `responseType` | string | Accepted, but does not change the documented bodies. |
 
 ## `include` / `exclude`
 
