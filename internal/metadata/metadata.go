@@ -2263,7 +2263,9 @@ func paramObjects(fn *ast.FuncDecl, info *types.Info) map[string]types.Object {
 // being it: the identifier on the left resolves to another object, declared by
 // this statement (`v := 0` in an inner block) or by an earlier one in a scope
 // the statement sits in. Only an identifier is judged; a field or element
-// store on the left is left as recorded.
+// store on the left is left as recorded. The guard of `switch v := x.(type)`
+// declares a variable per clause and has no object itself, which Defs records
+// as nil.
 func markShadowWrites(stmt *ast.AssignStmt, info *types.Info, params map[string]types.Object, assigns []Assignment, metadata *Metadata) {
 	if len(params) == 0 || len(assigns) == 0 {
 		return
@@ -2276,7 +2278,9 @@ func markShadowWrites(stmt *ast.AssignStmt, info *types.Info, params map[string]
 		}
 		for _, lhs := range stmt.Lhs {
 			if id, ok := ast.Unparen(lhs).(*ast.Ident); ok && id.Name == name {
-				if obj := info.ObjectOf(id); obj != nil && obj != param {
+				obj := info.ObjectOf(id)
+				_, declared := info.Defs[id]
+				if obj != param && (obj != nil || declared) {
 					assigns[i].Shadow = true
 				}
 				break

@@ -1308,11 +1308,19 @@ func resolveHandlerArg(cp ContextProvider, arg *metadata.CallArgument, node Trac
 		if lit := closureAt(cp, curNode, next); lit != nil {
 			next = lit
 		} else {
-			if resolved, resolvedNode := resolveArgThroughParams(next, curNode); resolved != nil {
-				next = resolved
-				if resolvedNode != nil {
-					curNode = resolvedNode
+			// A local not made from the parameter it shares a name with stays
+			// what it is, at this call and further up: `if h := pick(); h !=
+			// nil { Register(p, h) }` does not serve the caller's h. The
+			// tracker asks the same question (namesParam).
+			for hop := 0; hop < paramHopLimit; hop++ {
+				if next.Local && (curNode == nil || curNode.GetEdge() == nil || !namesParam(next, curNode.GetEdge().Caller)) {
+					break
 				}
+				resolved, resolvedNode := argViaParent(next, curNode)
+				if resolved == nil {
+					break
+				}
+				next, curNode = resolved, resolvedNode
 			}
 			next = handlerArgValue(next)
 			// A local holding a closure (`h := func(…){…}; r.GET("/x", h)`): the

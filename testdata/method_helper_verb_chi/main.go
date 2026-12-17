@@ -178,7 +178,10 @@ func (a *crossed) inside(m, p string, h http.HandlerFunc) {
 
 // adapted converts or wraps its parameter in the registration itself. A is the
 // one type of this package with a ServeHTTP, and none of these routes serves it.
-type adapted struct{ r chi.Router }
+type adapted struct {
+	r        chi.Router
+	fallback http.HandlerFunc
+}
 
 func (a *adapted) convert(p string, h http.HandlerFunc) {
 	a.r.Method("POST", p, http.HandlerFunc(h))
@@ -212,6 +215,51 @@ func (a *adapted) replaced(p string, h http.HandlerFunc) {
 	if h := handlers[os.Getenv("HANDLER")]; h != nil {
 		a.r.Method("POST", p, http.HandlerFunc(h))
 		a.r.Method("PUT", p, h)
+	}
+}
+
+// replacedOne does the same with a single route.
+func (a *adapted) replacedOne(p string, h http.HandlerFunc) {
+	if h := handlers[os.Getenv("HANDLER")]; h != nil {
+		a.r.Method("POST", p, h)
+	}
+}
+
+// replacedLate also wraps the parameter, which the variable does not hold.
+func (a *adapted) replacedLate(p string, h http.HandlerFunc) {
+	h = wrapped(h)
+	a.fallback = h
+	if h := handlers[os.Getenv("HANDLER")]; h != nil {
+		a.r.Method("POST", p, h)
+	}
+}
+
+// rewrapped and asserted register what they are handed, through a variable of
+// the parameter's name.
+func (a *adapted) rewrapped(p string, h http.HandlerFunc) {
+	if h := wrapped(h); h != nil {
+		a.r.Method("POST", p, h)
+	}
+}
+
+func (a *adapted) rewrappedTwice(p string, h http.HandlerFunc) {
+	if h := wrapped(h); h != nil {
+		a.r.Method("POST", p, http.HandlerFunc(h))
+		a.r.Method("PUT", p, h)
+	}
+}
+
+func (a *adapted) asserted(p string, h any) {
+	switch h := h.(type) {
+	case http.HandlerFunc:
+		a.r.Method("POST", p, h)
+	}
+}
+
+// plainAsserted does too, in a plain function.
+func plainAsserted(r chi.Router, p string, h any) {
+	if h, ok := h.(http.HandlerFunc); ok {
+		r.Post(p, h)
 	}
 }
 
@@ -370,6 +418,12 @@ func main() {
 	ad.twice("/adapted/twice/get", get)
 	ad.chosen("/adapted/chosen")
 	ad.replaced("/adapted/replaced", create)
+	ad.replacedOne("/adapted/replaced/one", create)
+	ad.replacedLate("/adapted/replaced/late", create)
+	ad.rewrapped("/adapted/rewrapped", create)
+	ad.rewrappedTwice("/adapted/rewrapped/twice", create)
+	ad.asserted("/adapted/asserted", http.HandlerFunc(create))
+	plainAsserted(r, "/plain/asserted", http.HandlerFunc(create))
 	r.Post("/direct/wrapped", wrapped(create))
 	r.Post("/direct/wrapped/get", wrapped(get))
 	r.Post("/direct/method", wrapped(a.create))

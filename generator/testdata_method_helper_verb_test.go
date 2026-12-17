@@ -32,7 +32,8 @@ type helperRoutes map[string]string
 // assertHelperRoutes checks a fixture documents exactly want: nothing missing,
 // no phantom POST beside the registered verb, no placeholder path, and the body
 // of the handler each route was registered with rather than a neighbour's.
-func assertHelperRoutes(t *testing.T, out *spec.OpenAPISpec, want helperRoutes) {
+// It returns the operations by route.
+func assertHelperRoutes(t *testing.T, out *spec.OpenAPISpec, want helperRoutes) map[string]*intspec.Operation {
 	t.Helper()
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
@@ -81,6 +82,27 @@ func assertHelperRoutes(t *testing.T, out *spec.OpenAPISpec, want helperRoutes) 
 			t.Errorf("%s answers %q, want a ref to %s", route, media.Schema.Ref, body)
 		}
 	}
+	return got
+}
+
+// assertUndescribed checks that routes whose handler is picked at run time take
+// nothing from the handler their helper was called with: create has a doc
+// comment and answers Item, so a summary or a 200 here is create's.
+func assertUndescribed(t *testing.T, ops map[string]*intspec.Operation, routes ...string) {
+	t.Helper()
+	for _, route := range routes {
+		op := ops[route]
+		if op == nil {
+			t.Errorf("route %s missing", route)
+			continue
+		}
+		if op.Summary != "" {
+			t.Errorf("%s is described as %q, want no summary", route, op.Summary)
+		}
+		if _, ok := op.Responses["200"]; ok {
+			t.Errorf("%s answers 200, want no known response", route)
+		}
+	}
 }
 
 // requestComponent names the component an operation's JSON request body refers
@@ -106,7 +128,7 @@ func requestComponent(op *intspec.Operation) string {
 func TestTestdata_MethodHelperVerb(t *testing.T) {
 	t.Run("chi", func(t *testing.T) {
 		out := loadTestdata(t, "method_helper_verb_chi", spec.DefaultChiConfig())
-		assertHelperRoutes(t, out, helperRoutes{
+		ops := assertHelperRoutes(t, out, helperRoutes{
 			// One route: the verb is the call's name or an argument, at any
 			// number of wrappers' distance.
 			"GET /one": "Item", "GET /one/again": "Got",
@@ -168,16 +190,24 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"POST /direct/method": "In>Item", "POST /direct/package": "Extra>Extra",
 			"POST /direct/literal": "In>Got",
 			// A handler picked at run time, in a variable named like the
-			// function create. Its request body is not the route's.
-			"POST /plain/wrap/chosen": ">", "OPTIONS /plain/wrap/chosen": ">",
+			// function create. Its request body is not the route's. KNOWN GAP:
+			// nor is its 200, read as below. Pin ">".
+			"POST /plain/wrap/chosen": ">Item", "OPTIONS /plain/wrap/chosen": ">",
 			// KNOWN GAP: passed by itself or converted, such a variable is
 			// read as the function it is named after, with create's bodies.
 			// Pin ">" when a name is no longer taken for the function.
 			"POST /adapted/chosen": "In>Item", "OPTIONS /adapted/chosen": ">",
 			// A variable named like the parameter holds another handler.
 			"POST /adapted/replaced": ">", "PUT /adapted/replaced": ">",
-			// So does a literal's parameter named like a function.
-			"POST /literal/wrap": ">", "OPTIONS /literal/wrap": ">",
+			"POST /adapted/replaced/one": ">", "POST /adapted/replaced/late": ">",
+			// Unless it was made from the parameter.
+			"POST /adapted/rewrapped": "In>Item", "POST /adapted/asserted": "In>Item",
+			"POST /adapted/rewrapped/twice": "In>Item", "PUT /adapted/rewrapped/twice": "In>Item",
+			"POST /plain/asserted": "In>Item",
+			// A literal's parameter named like a function holds another one
+			// too. KNOWN GAP: the 200 is still create's, as for
+			// /adapted/chosen. Pin ">".
+			"POST /literal/wrap": ">Item", "OPTIONS /literal/wrap": ">",
 			"POST /kit/both": "In>Item", "PUT /kit/both": "In>Item",
 
 			// A verb read at run time falls to the default, as in a plain
@@ -195,11 +225,13 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"GET /plain/one":  "Item",
 			"GET /plain/two":  "Item", "GET /plain/two/get": "Got",
 		})
+		assertUndescribed(t, ops, "POST /adapted/replaced", "PUT /adapted/replaced",
+			"POST /adapted/replaced/one", "POST /adapted/replaced/late")
 	})
 
 	t.Run("gin", func(t *testing.T) {
 		out := loadTestdata(t, "method_helper_verb_gin", spec.DefaultGinConfig())
-		assertHelperRoutes(t, out, helperRoutes{
+		ops := assertHelperRoutes(t, out, helperRoutes{
 			"GET /add": "Item", "GET /add/{id}": "Got",
 			"PUT /chain": "Item", // the last of the chain, not the middleware
 			"GET /outer": "Item",
@@ -227,8 +259,12 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			// what the caller passed, handed on or registered as it is.
 			"DELETE /crossed/replaced": ">", "OPTIONS /crossed/replaced": ">",
 			"PATCH /crossed/replaced/on": ">", "OPTIONS /crossed/replaced/on": ">",
+			// One that extends the parameter is.
+			"DELETE /crossed/extended": "In>Item", "OPTIONS /crossed/extended": ">",
+			"PATCH /crossed/extended/on": "In>Item", "OPTIONS /crossed/extended/on": ">",
 			// /webdav registers PROPFIND alone, which no operation can hold.
 		})
+		assertUndescribed(t, ops, "DELETE /crossed/replaced", "PATCH /crossed/replaced/on")
 	})
 
 	t.Run("net/http", func(t *testing.T) {

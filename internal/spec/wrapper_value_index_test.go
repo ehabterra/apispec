@@ -165,3 +165,56 @@ func (r *R) M(w W, v any, code int, req *Req, env any, dflt any, keep any) {
 		t.Error("an unknown method mapped a value role")
 	}
 }
+
+// indexOf follows a local to the parameter it was made from, and does not take
+// one for the parameter because it shares the name: a method registering
+// `h := pick()` was derived as forwarding its caller's handler (issue #850).
+func TestParamIndexIndexOfLocal(t *testing.T) {
+	meta := typedMeta(t, `package main
+
+type H func()
+
+func pick() H         { return nil }
+func wrap(h H) H      { return h }
+func reg(p string, h H) {}
+
+type R struct{ last, h H }
+
+func (r *R) Param(p string, h H)   { reg(p, h) }
+func (r *R) Own(p string, h H)     { if h := pick(); h != nil { reg(p, h) } }
+func (r *R) InCall(p string, h H)  { if h := pick(); h != nil { reg(p, wrap(h)) } }
+func (r *R) Late(p string, h H)    { h = wrap(h); r.last = h; if h := pick(); h != nil { reg(p, h) } }
+func (r *R) Wrapped(p string, h H) { if h := wrap(h); h != nil { reg(p, h) } }
+func (r *R) Same(p string, h H)    { { h := h; reg(p, h) } }
+func (r *R) Twice(p string, h H)   { { h := h; h = wrap(h); reg(p, h) } }
+func (r *R) Dropped(p string, h H) { { h := h; h = pick(); reg(p, h) } }
+func (r *R) Field(p string, h H)   { if h := r.h; h != nil { reg(p, h) } }
+func (r *R) Made(p string)         { h := pick(); reg(p, h) }
+func (r *R) Last(p string, h ...H) { if h := h[len(h)-1]; h != nil { reg(p, h) } }
+func (r *R) Typed(p string, h any) { switch h := h.(type) { case H: reg(p, h) } }
+func (r *R) Other(p string, h H)   { g := wrap(h); reg(p, g) }
+
+func main() {}
+`)
+	idx := newParamIndex(meta)
+	for name, want := range map[string]bool{
+		"Param": true, "Wrapped": true, "Last": true, "Typed": true, "Other": true,
+		"Same": true, "Twice": true,
+		"Own": false, "InCall": false, "Late": false, "Dropped": false, "Field": false, "Made": false,
+	} {
+		var arg *metadata.CallArgument
+		for i := range meta.CallGraph {
+			if e := &meta.CallGraph[i]; getString(meta, e.Caller.Name) == name && getString(meta, e.Callee.Name) == "reg" {
+				arg = e.Args[1]
+			}
+		}
+		if arg == nil {
+			t.Errorf("%s: no call to reg recorded", name)
+			continue
+		}
+		i, ok := idx.indexOf(&wrapperMethod{pkg: "main", recvType: "*R", name: name}, arg)
+		if ok != want || (ok && i != 1) {
+			t.Errorf("%s: indexOf = (%d, %v), want a match with h: %v", name, i, ok, want)
+		}
+	}
+}

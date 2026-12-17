@@ -149,26 +149,6 @@ func TestIdentsIn(t *testing.T) {
 	}
 }
 
-// TestMatchParam pins the parameter lookup, including the case that keeps an
-// ordinary registration helper from being read as a wrapper: a value the method
-// made up itself matches nothing.
-func TestMatchParam(t *testing.T) {
-	params := []string{"methods", "pattern", "h"}
-
-	if i, ok := matchParam(params, []string{"r", "getPattern", "pattern"}); !ok || i != 1 {
-		t.Errorf("matchParam = (%d, %v), want (1, true)", i, ok)
-	}
-	if _, ok := matchParam(params, []string{"strings", "TrimSpace", "literal"}); ok {
-		t.Error("a value the method built itself was read as a parameter")
-	}
-	if _, ok := matchParam(params, nil); ok {
-		t.Error("no names matched a parameter")
-	}
-	if _, ok := matchParam(nil, []string{"pattern"}); ok {
-		t.Error("a method with no parameters matched one")
-	}
-}
-
 // TestGroupWrappersMergesMethods pins the grouping: a router's verb methods share
 // one derived pattern rather than producing one line each, and the result is
 // ordered — derived patterns reach the config, and config order reaches the

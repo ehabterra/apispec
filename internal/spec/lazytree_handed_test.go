@@ -101,6 +101,44 @@ func (a *Router) PickedChain(p string, hs ...H) {
 	}
 }
 
+// Kept, KeptOn and KeptChain do the same with a value made from the parameter.
+func (a *Router) Kept(p string, h H) {
+	{
+		h := wrap(h)
+		a.api.Register(p, H(h))
+		a.api.Register(p, h)
+	}
+}
+func (a *Router) KeptOn(p string, h H) {
+	{
+		h := h
+		a.handle(p, h)
+	}
+}
+func (a *Router) KeptChain(p string, hs ...H) {
+	{
+		hs := append([]H{mw}, hs...)
+		a.api.Use(p, hs...)
+		a.chain(p, hs...)
+	}
+}
+
+// Ended ends its chain with a handler of its own.
+func (a *Router) Ended(p string, hs ...H) {
+	{
+		hs := append(hs, list)
+		a.api.Use(p, hs...)
+	}
+}
+
+// Listed lists a value of its own in a chain.
+func (a *Router) Listed(p string, h H) {
+	{
+		h := pick()
+		a.api.Use(p, append([]H{mw}, h)...)
+	}
+}
+
 // Wrapped hands down a value that is itself written around its parameter.
 func (a *Router) Wrapped(p string, h H) { a.handle(p, wrap(h)) }
 
@@ -225,6 +263,13 @@ func TestHandedDownHandlers(t *testing.T) {
 		{"a converted local", []string{`a.Shadowed("/a", create)`}, []string{"mw"}},
 		{"a local where it is registered", []string{`a.Picked("/a", create)`}, []string{"wrap"}},
 		{"a local slice", []string{`a.PickedChain("/a", create)`}, []string{""}},
+		{
+			"a local made from the parameter",
+			[]string{`a.Kept("/a", create)`, `a.KeptOn("/b", create)`, `a.KeptChain("/c", create)`},
+			[]string{"create", "create", "create"},
+		},
+		{"a chain ending in its own handler", []string{`a.Ended("/a", create)`}, []string{""}},
+		{"a local listed in a chain", []string{`a.Listed("/a", create)`}, []string{""}},
 		{"registered on a held value", []string{`a.Held("/a", create)`}, []string{"create"}},
 		{"wrapped on the way", []string{`a.Wrapped("/a", create)`}, []string{"create wrap"}},
 		{"a local of the forwarding method", []string{`a.Local("/a", create)`}, []string{""}},

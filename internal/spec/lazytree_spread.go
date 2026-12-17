@@ -173,7 +173,7 @@ func (t *LazyTree) spreadElementValue(inv, call *metadata.CallGraphEdge, elem *m
 	if lit := closureAssignedTo(cp, call, elem); lit != nil {
 		return lit, false
 	}
-	if _, ok := inv.ParamArgMap[elem.GetName()]; ok {
+	if _, ok := inv.ParamArgMap[elem.GetName()]; ok && namesParam(elem, call.Caller) {
 		return t.internBoundArg(inv, elem.GetName()), true
 	}
 	return elem, false

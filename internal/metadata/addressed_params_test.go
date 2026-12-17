@@ -153,6 +153,12 @@ func Fn(res string, ok bool) {
 	res = "e"
 	func() { res = "f" }()
 }
+func Guard(res any) {
+	switch res := res.(type) {
+	case string:
+		_ = res
+	}
+}
 type S struct{}
 func (S) M(res string) {
 	{
@@ -204,6 +210,11 @@ func (S) M(res string) {
 	check("Fn", shadows(md.FunctionInPackage("p", "Fn").AssignmentMap), map[string]bool{
 		`"a"`: true, `"b"`: true, `"c"`: true, `"d"`: true, "f()": false, `"e"`: false, `"f"`: false,
 	})
+	// The guard of a type switch declares its variable without an object.
+	guard := md.FunctionInPackage("p", "Guard").AssignmentMap["res"]
+	if len(guard) != 1 || !guard[0].Shadow {
+		t.Errorf("Guard: %d writes to res recorded, want one, a shadow", len(guard))
+	}
 	check("S.M", shadows(md.TypeInPackage("p", "S").Methods[0].AssignmentMap), map[string]bool{
 		`"g"`: true, `"h"`: false,
 	})

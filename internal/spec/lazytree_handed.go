@@ -130,9 +130,9 @@ func passedName(arg *metadata.CallArgument) *metadata.CallArgument {
 // route: param, the name it passes, is read in the invocation it is a parameter
 // of, wherever on the path that is, and followed through every call that
 // forwarded it. A local is bound by no invocation, whatever parameter shares
-// its name.
+// its name, unless it was made from that parameter (namesParam).
 func (n *LazyNode) handedSpec(spec childSpec, param *metadata.CallArgument) childSpec {
-	if !namesVariable(param) {
+	if !namesParam(param, spec.argEdge.Caller) {
 		return spec
 	}
 	frame := n.invocationOf(spec.argEdge.Caller.BaseID())
@@ -204,7 +204,7 @@ func (n *LazyNode) handedValue(value *metadata.CallArgument) *metadata.CallArgum
 // when value is a parameter of the function that call is written in, and nil
 // when it is anything else or the path does not show that invocation.
 func (n *LazyNode) binderOf(value *metadata.CallArgument) *LazyNode {
-	if !namesVariable(value) {
+	if !namesParam(value, n.edge.Caller) {
 		return nil
 	}
 	frame := n.invocationOf(n.edge.Caller.BaseID())
@@ -215,12 +215,6 @@ func (n *LazyNode) binderOf(value *metadata.CallArgument) *LazyNode {
 		return nil
 	}
 	return frame
-}
-
-// namesVariable reports whether value is an identifier that can be a
-// parameter: one that names no local of the function it is written in.
-func namesVariable(value *metadata.CallArgument) bool {
-	return value != nil && value.GetKind() == metadata.KindIdent && !value.Local && value.GetName() != ""
 }
 
 // expandable reports whether value is a function with a body, or a call that
@@ -268,7 +262,7 @@ func (t *LazyTree) returnsClosure(value *metadata.CallArgument) bool {
 // handedTo is handedValues for value, an argument of the call inv, read as a
 // parameter of the function inv is written in.
 func (t *LazyTree) handedTo(inv *metadata.CallGraphEdge, value *metadata.CallArgument) []*metadata.CallArgument {
-	if !namesVariable(value) {
+	if !namesParam(value, inv.Caller) {
 		return nil
 	}
 	return t.handedValues(paramKey{fn: inv.Caller.BaseID(), name: value.GetName()})
@@ -313,7 +307,7 @@ func (t *LazyTree) handedValues(p paramKey) []*metadata.CallArgument {
 			if t.expandable(value) {
 				add(value)
 			}
-			if !namesVariable(value) {
+			if !namesParam(value, inv.Caller) {
 				continue
 			}
 			if next := (paramKey{fn: inv.Caller.BaseID(), name: value.GetName()}); !seen[next] {

@@ -108,6 +108,20 @@ func (a *crossed) replacedOn(p string, hs ...gin.HandlerFunc) {
 	}
 }
 
+// extended and extendedOn put a middleware in front of what they are handed,
+// in such a variable.
+func (a *crossed) extended(p string, hs ...gin.HandlerFunc) {
+	if hs := append([]gin.HandlerFunc{logged}, hs...); len(hs) > 1 {
+		a.e.Handle("DELETE", p, hs...)
+		a.e.Handle("OPTIONS", p, cors)
+	}
+}
+func (a *crossed) extendedOn(p string, hs ...gin.HandlerFunc) {
+	if hs := append([]gin.HandlerFunc{logged}, hs...); len(hs) > 1 {
+		a.handle("PATCH", p, hs...)
+	}
+}
+
 var chains = map[string][]gin.HandlerFunc{}
 
 // plainTwo always resolved.
@@ -180,6 +194,8 @@ func main() {
 	c.PUT("/crossed/d", create)
 	c.replaced("/crossed/replaced", create)
 	c.replacedOn("/crossed/replaced/on", create)
+	c.extended("/crossed/extended", create)
+	c.extendedOn("/crossed/extended/on", create)
 
 	plainTwo(e, "/plain/two", item)
 	_ = e.Run(":8080")
