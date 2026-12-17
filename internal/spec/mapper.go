@@ -1330,7 +1330,7 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 		switch def := chosen["default"]; {
 		case def == nil || bodyless(def):
 			chosen["default"] = unread
-		case !bodyless(unread) && unread.ContentType != def.ContentType:
+		case !bodyless(unread) && (unread.ContentType != def.ContentType || len(unread.Alternates) > 0):
 			chosen["default"] = addAlternateMediaType(def, unread)
 		}
 	}
