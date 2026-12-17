@@ -2379,7 +2379,8 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 // the elements `longer` adds. That is so while hs is all there is to see of its
 // array. Appended to a part that stops short (`hs[:0]`, or a variable made from
 // one), elements are written over those hs still has, and any variable sharing
-// the array sees them. Only the variable the result is assigned to has no such
+// the array sees them. So it is where `make` left room behind the elements: two
+// appends to that variable write the same one. Only the variable the result is assigned to has no such
 // store: its value is the append.
 //
 // Which of the statements runs first is not considered.
@@ -2405,6 +2406,8 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 	}
 	var links []link
 	results := map[*ast.CallExpr]types.Object{}
+	// short holds the variables that may stop before their array does.
+	short := map[types.Object]bool{}
 
 	into := func(target, value ast.Expr, ranged bool) {
 		if base := backingSlice(target, info); base.obj != nil {
@@ -2444,7 +2447,11 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 			return
 		}
 		to, from := info.ObjectOf(id), backingSlice(value, info)
-		if to == nil || from.obj == nil || !isSlice(to.Type()) {
+		if to == nil || !isSlice(to.Type()) {
+			return
+		}
+		if from.obj == nil {
+			short[to] = short[to] || from.short
 			return
 		}
 		links = append(links, link{to: to, from: from})
@@ -2502,10 +2509,8 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		return nil
 	}
 
-	// short holds the variables that may stop before their array does, and
 	// overwrites reports whether an append to base writes over elements another
 	// variable has.
-	short := map[types.Object]bool{}
 	overwrites := func(base sliceBase) bool { return base.short || (!base.full && short[base.obj]) }
 	for again := true; again; {
 		again = false
@@ -2578,7 +2583,8 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 
 // sliceBase is the slice variable whose array an expression's value may share.
 type sliceBase struct {
-	// obj is the variable, nil when the expression names none.
+	// obj is the variable, nil when the expression names none. Of the rest only
+	// short is then set, for an array `make` gives room.
 	obj types.Object
 	// grown: the value has more appended to it.
 	grown bool
@@ -2614,6 +2620,8 @@ func backingSlice(e ast.Expr, info *types.Info) (base sliceBase) {
 					base.grown = true
 					base.appends = append(base.appends, x)
 				}
+			case len(x.Args) == 3 && isBuiltinCall(x, "make", info):
+				return sliceBase{short: !base.full}
 			default:
 				return sliceBase{}
 			}

@@ -528,7 +528,7 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 	}
 
 	flow, first := r.cp.controlFlow(), r.lastCertain(writes, at)
-	if !isParam && first >= 0 && r.storedSince(name, writes[first].pos) {
+	if !isParam && first >= 0 && r.storedBetween(name, writes[first].pos, at.pos) {
 		return nil
 	}
 	var ends []*sliceEnd
@@ -557,16 +557,20 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 	return end
 }
 
-// storedSince reports whether an element of a local can have been stored after
-// a write that gives the local all its elements. One stored before is in what
-// the write took them from, if anywhere, and is found reading that.
-func (r sliceReader) storedSince(name string, write codePos) bool {
+// storedBetween reports whether an element of a local can have been stored
+// after a write that gives the local all its elements, and before a read. One
+// stored ahead of the write is in what that took them from, if anywhere, and is
+// found reading that.
+func (r sliceReader) storedBetween(name string, write, read codePos) bool {
 	flow := r.cp.controlFlow()
+	// ordered: the first runs ahead of the second, and not after it as well.
+	ordered := func(a, b codePos) bool {
+		return a.beforeOrAt(b) && flow.sameLiteral(a, b) && !flow.runsAgain(a, b)
+	}
 	return slices.ContainsFunc(r.stored[name], func(a metadata.Assignment) bool {
 		s := assignmentPos(r.cp.meta, &a)
 		return a.Value.GetKind() == "" || // through its address, which outlives the write
-			!s.valid() || s.file != write.file || !s.beforeOrAt(write) ||
-			!flow.sameLiteral(s, write) || flow.runsAgain(s, write)
+			!s.valid() || s.file != write.file || (!ordered(s, write) && !ordered(read, s))
 	})
 }
 
