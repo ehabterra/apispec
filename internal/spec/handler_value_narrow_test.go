@@ -212,6 +212,16 @@ func pickNamedNil() Handler {
 	return nil
 }
 
+func nilTyped() { handle(pickTypedNil()) }
+
+func pickTypedNil() Handler {
+	type nil interface{ ServeHTTP() }
+	{
+		var nil nil = b{}
+		return nil
+	}
+}
+
 func otherArm(c bool) {
 	var h Handler = a{}
 	if c {
@@ -675,6 +685,7 @@ func TestHandlerValueMethodKeys(t *testing.T) {
 		{"loopPostReadsOwn", onlyA, true},
 		{"loopCondReads", either, true},
 		{"nilShadowed", onlyB, true},
+		{"nilTyped", onlyB, true}, // so is its type
 		{"closureWrite", either, true},
 		{"closureRead", either, true}, // the write below the literal runs first
 		{"closureWriteAbove", either, true},

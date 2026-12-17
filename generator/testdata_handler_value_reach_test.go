@@ -43,6 +43,7 @@ func checkHandlerValueReach(t *testing.T, out *spec.OpenAPISpec) {
 		"/chained":    {"Cat"}, // nor the rest of a variadic parameter's arguments
 		"/fallback":   {"Cat", "Dog"},
 		"/nil":        {"Dog"},
+		"/nil/typed":  {"Dog"},
 		"/own/held":   {"Cat"},
 		"/own/inline": {"Cat"},
 	} {

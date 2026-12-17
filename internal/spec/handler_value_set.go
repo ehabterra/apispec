@@ -160,8 +160,9 @@ func (s *handlerValueSet) add(value *metadata.CallArgument, idx int, frame *hand
 	if s.steps++; value == nil || s.steps > maxHandlerValueSteps {
 		return false
 	}
-	if value.GetKind() == metadata.KindIdent && value.GetName() == "nil" && value.GetType() == "nil" {
-		// The type tells it from a variable that took the name.
+	if value.GetKind() == metadata.KindIdent && value.GetName() == "nil" && value.GetType() == "nil" && value.GetPkg() == "" {
+		// The predeclared nil belongs to no package. A variable that took the
+		// name does, and so it is told apart even when its type is called nil.
 		return true
 	}
 	if value.GetKind() == metadata.KindCall {

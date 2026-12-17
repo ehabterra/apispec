@@ -62,6 +62,15 @@ func named() http.Handler {
 	return nil
 }
 
+// typed has a variable and its type both called nil.
+func typed() http.Handler {
+	type nil interface{ http.Handler }
+	{
+		var nil nil = dogs{}
+		return nil
+	}
+}
+
 // Server is the module's own handler interface.
 type Server interface {
 	ServeHTTP(w http.ResponseWriter, r *http.Request)
@@ -91,6 +100,8 @@ func main() {
 
 	shadowed := named()
 	mux.Handle("GET /nil", shadowed)
+	both := typed()
+	mux.Handle("GET /nil/typed", both)
 
 	held := logged(cats{})
 	mux.Handle("GET /own/held", held)
