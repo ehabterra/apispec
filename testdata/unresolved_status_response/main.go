@@ -95,6 +95,61 @@ func rawBeside502(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
+// rawBeside502Headed does so under a header of its own.
+func rawBeside502Headed(w http.ResponseWriter, r *http.Request) {
+	resp, err := fetch(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(ErrorResp{Message: err.Error()})
+		return
+	}
+	b, _ := io.ReadAll(resp.Body)
+	w.Header().Set("X-Proxied", "1")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(b)
+}
+
+// rawHelperBeside502 writes the bytes one call down from the status.
+func rawHelperBeside502(w http.ResponseWriter, r *http.Request) {
+	resp, err := fetch(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	b, _ := io.ReadAll(resp.Body)
+	w.WriteHeader(resp.StatusCode)
+	writeAll(w, b)
+}
+
+func writeAll(w http.ResponseWriter, b []byte) { _, _ = w.Write(b) }
+
+// sameBeside502 sends the failure's own type: the default would say nothing
+// the 502 does not.
+func sameBeside502(w http.ResponseWriter, r *http.Request) {
+	resp, err := fetch(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(ErrorResp{Message: err.Error()})
+		return
+	}
+	w.WriteHeader(resp.StatusCode)
+	_ = json.NewEncoder(w).Encode(ErrorResp{Message: resp.Status})
+}
+
+// rawRecorderBeside502 sends that status and those bytes to a recorder.
+func rawRecorderBeside502(w http.ResponseWriter, r *http.Request) {
+	resp, err := fetch(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	b, _ := io.ReadAll(resp.Body)
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	scratch.WriteHeader(resp.StatusCode)
+	_, _ = scratch.Write(b)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // typedInHelper writes the status here and the body one call down.
 func typedInHelper(w http.ResponseWriter, r *http.Request) {
 	resp, _ := fetch(r)
@@ -578,6 +633,10 @@ func main() {
 	mux.HandleFunc("GET /typed", typed)
 	mux.HandleFunc("GET /raw", raw)
 	mux.HandleFunc("GET /raw-beside-502", rawBeside502)
+	mux.HandleFunc("GET /raw-beside-502-headed", rawBeside502Headed)
+	mux.HandleFunc("GET /raw-helper-beside-502", rawHelperBeside502)
+	mux.HandleFunc("GET /same-beside-502", sameBeside502)
+	mux.HandleFunc("GET /raw-recorder-beside-502", rawRecorderBeside502)
 	mux.HandleFunc("GET /typed-in-helper", typedInHelper)
 	mux.HandleFunc("GET /const-status", constStatus)
 	mux.HandleFunc("GET /stream-only", streamOnly)

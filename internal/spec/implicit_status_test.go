@@ -396,3 +396,26 @@ func statusKeysOf(route *RouteInfo) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// A body of unknown schema is a fallback beside a status that is read, unless it
+// documents a status write that could not be read: the handler answers there.
+func TestBuildResponsesBodyUnderUnreadStatus(t *testing.T) {
+	failed := func() *ResponseInfo {
+		return &ResponseInfo{StatusCode: 502, ContentType: "application/json", BodyType: "E", Schema: &Schema{Ref: "#/components/schemas/E"}}
+	}
+	for _, tc := range []struct {
+		name   string
+		body   *ResponseInfo
+		wanted bool
+	}{
+		{"unknown, under an unread write", &ResponseInfo{Schema: &Schema{}, underUnread: true}, true},
+		{"unknown, under none", &ResponseInfo{Schema: &Schema{}}, false},
+		{"the 502's own, under an unread write", &ResponseInfo{BodyType: "E", Schema: failed().Schema, underUnread: true}, false},
+	} {
+		tc.body.StatusCode, tc.body.ContentType = -1, "application/json"
+		out := buildResponses(map[string]*ResponseInfo{"502": failed(), "-1": tc.body})
+		if _, got := out["default"]; got != tc.wanted || len(out["502"].Content) != 1 {
+			t.Errorf("%s: default documented = %v, want %v (%v)", tc.name, got, tc.wanted, out)
+		}
+	}
+}

@@ -109,14 +109,15 @@ right as far as they go, they just say less than your code knows.
   relays `w.WriteHeader(resp.StatusCode)` gets a `default` response described as
   "Status code could not be determined", beside the statuses that can be read.
   It has no content unless the handler declares the media type or writes a body
-  APISpec sees. A body that adds nothing to a status documented beside it still
-  drops the `default`: one whose schema is unknown, or the same as that
-  status's. So `b, _ := io.ReadAll(resp.Body)`, `w.WriteHeader(resp.StatusCode)`,
-  `w.Write(b)` beside a 502 documents the 502 alone. A status write in a helper
-  deeper than the handler's own responses adds nothing either: a handler that
-  writes its 502 itself and relays through `copyResponse(w, resp)` documents the
-  502 alone. Declare the Content-Type in the handler, or write both outcomes at
-  the same depth.
+  APISpec sees. A body the same as one documented under a readable status drops
+  the `default`: it adds nothing to that status. So does a body of unknown
+  schema when one call sends it with the status, as gin's
+  `c.JSON(resp.StatusCode, v)` with an untyped `v` does beside a 502; written
+  after the status (`c.Status(resp.StatusCode)`, then the bytes) it keeps the
+  `default`. A status write in a helper deeper than the handler's own responses
+  adds nothing either: a handler that writes its 502 itself and relays through
+  `copyResponse(w, resp)` documents the 502 alone. Declare the Content-Type in
+  the handler, or write both outcomes at the same depth.
 
 - **Methods OpenAPI has no slot for.** A path item holds only the standard
   verbs, so a single-call registration whose verb argument is known to be

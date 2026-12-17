@@ -46,12 +46,17 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		// A body documents the write: one default, its schema alone.
 		"GET /typed": {"default": "application/json=Item"},
 		"GET /raw":   {"default": "application/json="},
-		// Current behaviour, not the goal: beside a status that is read, a body of
-		// unknown schema is dropped with its default, and only the failure is
-		// left. Add the default here once that is fixed.
-		"GET /raw-beside-502":  {"502": "application/json=ErrorResp"},
-		"GET /typed-in-helper": {"default": "application/json=Item"},
-		"GET /typed-arm":       {"default": "application/json=Item"},
+		// Beside a status that is read too, though its schema is unknown: the
+		// handler answers there.
+		"GET /raw-beside-502":        {"502": "application/json=ErrorResp", "default": "application/json="},
+		"GET /raw-beside-502-headed": {"502": "application/json=ErrorResp", "default": "application/json="},
+		"GET /raw-helper-beside-502": {"502": "", "default": "application/json="},
+		// Unchanged: a body already documented under a status that is read.
+		"GET /same-beside-502": {"502": "application/json=ErrorResp"},
+		// Negative: neither the status nor the bytes are the response's.
+		"GET /raw-recorder-beside-502": {"204": "", "502": ""},
+		"GET /typed-in-helper":         {"default": "application/json=Item"},
+		"GET /typed-arm":               {"default": "application/json=Item"},
 		// The write one call down, alone, beside another helper's 502, and
 		// under a declaration made here.
 		"GET /helper":          {"default": ""},
@@ -129,6 +134,7 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 	// set different values.
 	for path, want := range map[string]map[string]any{
 		"/headed":                 {"X-Proxied": "1"},
+		"/raw-beside-502-headed":  {"X-Proxied": "1"},
 		"/headed-arms":            {"X-Proxied": "1", "X-Source": nil},
 		"/headed-bare-arm":        {"X-Proxied": "1"},
 		"/recorder-then-declared": {"X-Proxied": "1"},
@@ -156,12 +162,13 @@ func TestTestdata_UnresolvedStatusResponseGin(t *testing.T) {
 	noDanglingRefs(t, out)
 
 	checkUndetermined(t, out, map[string]map[string]string{
-		"GET /proxy":       {"502": "application/json=ErrorResp", "default": ""},
-		"GET /writer":      {"default": ""},
-		"GET /status-only": {"default": ""},
-		"GET /declared":    {"default": "text/csv=binary"},
-		"GET /helper":      {"default": ""},
-		"GET /typed":       {"default": "application/json=Item"},
+		"GET /proxy":          {"502": "application/json=ErrorResp", "default": ""},
+		"GET /writer":         {"default": ""},
+		"GET /raw-beside-502": {"502": "application/json=ErrorResp", "default": "application/json="},
+		"GET /status-only":    {"default": ""},
+		"GET /declared":       {"default": "text/csv=binary"},
+		"GET /helper":         {"default": ""},
+		"GET /typed":          {"default": "application/json=Item"},
 		// An application's context, and its own writer around gin's.
 		"GET /wrapped-literal": {"502": "application/json=ErrorResp", "default": ""},
 		"GET /wrapped-built":   {"default": ""},

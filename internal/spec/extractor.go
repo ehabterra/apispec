@@ -361,6 +361,12 @@ type ResponseInfo struct {
 	// it would claim an empty answer where one is always sent.
 	bodyUnread bool
 
+	// underUnread marks a body of undetermined status that documents an
+	// unresolved status write. The handler states a status there, so the mapper
+	// keeps the response beside the statuses it can read, even when the body's
+	// own schema says nothing.
+	underUnread bool
+
 	// detached reports whether the writer this is written to is provably not
 	// the response's (see WriterDetached); nil when nothing needs asking. Read
 	// off by pairing, which asks it of few writes and clears it on all: kept, it
@@ -3343,6 +3349,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 					// later one it always goes on to: gin's `c.Status(code)`,
 					// then `c.JSON(200, v)`, sends the 200.
 					replaced = f.resp.DefersHeaders && x != y && alwaysReaches(f.chain, x, y)
+				}
+				if documented {
+					// The slot's own response: storing can replace the fragment's.
+					if body := route.Response[strconv.Itoa(status)]; body != nil {
+						body.underUnread = true
+					}
 				}
 				if documented || replaced {
 					break

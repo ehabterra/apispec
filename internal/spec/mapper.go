@@ -1086,9 +1086,11 @@ func deduplicateParameters(params []Parameter) []Parameter {
 // uninformativeDefault reports whether the "could not determine status"
 // response `def` adds no response-body information beyond the resolved-status
 // responses already in `chosen`: either its body duplicates a resolved one, or
-// it is the bare generic `object` fallback.
-func uninformativeDefault(def *ResponseInfo, chosen map[string]*ResponseInfo) bool {
-	if isGenericObjectResponse(def) {
+// it is the bare generic `object` fallback. That fallback stands for a body
+// nothing traced, so it does not count under a status write that could not be
+// read (underUnread): the handler answers there, whatever it sends.
+func uninformativeDefault(def *ResponseInfo, chosen map[string]*ResponseInfo, underUnread bool) bool {
+	if !underUnread && isGenericObjectResponse(def) {
 		return true
 	}
 	for status, r := range chosen {
@@ -1292,6 +1294,8 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 	// "default", so it carries what each of them sets, body or none.
 	var unread *ResponseInfo
 	var undetermined []*ResponseInfo
+	// Whether one of those writes sends a body of undetermined status.
+	underUnread := false
 	for _, k := range keys {
 		resp := respInfo[k]
 		statusCode := k
@@ -1307,6 +1311,7 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 				}
 				continue
 			}
+			underUnread = underUnread || resp.underUnread
 			statusCode = "default"
 			chosen[statusCode] = preferResponseInfo(chosen[statusCode], resp)
 			continue
@@ -1322,8 +1327,9 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 	// bare generic `object` fallback (e.g. an `any` parameter that couldn't be
 	// traced through an indirection helper). Drop it in those cases; keep a
 	// default whose body is concrete and distinct — that's a real response
-	// whose status genuinely couldn't be resolved.
-	if def := chosen["default"]; def != nil && len(chosen) > 1 && uninformativeDefault(def, chosen) {
+	// whose status genuinely couldn't be resolved — and one of unknown schema
+	// sent under a status the handler does write.
+	if def := chosen["default"]; def != nil && len(chosen) > 1 && uninformativeDefault(def, chosen, underUnread) {
 		delete(chosen, "default")
 	}
 	// An unread status write is no such fallback: the handler states a status

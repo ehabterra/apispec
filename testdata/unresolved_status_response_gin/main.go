@@ -35,6 +35,18 @@ func writer(c *gin.Context) {
 	_, _ = io.Copy(c.Writer, resp.Body)
 }
 
+// rawBeside502 relays bytes read up front.
+func rawBeside502(c *gin.Context) {
+	resp, err := http.Get("http://upstream")
+	if err != nil {
+		c.JSON(http.StatusBadGateway, ErrorResp{})
+		return
+	}
+	b, _ := io.ReadAll(resp.Body)
+	c.Status(resp.StatusCode)
+	_, _ = c.Writer.Write(b)
+}
+
 func statusOnly(c *gin.Context) {
 	resp, _ := http.Get("http://upstream")
 	c.Status(resp.StatusCode)
@@ -144,6 +156,7 @@ func main() {
 	r := gin.New()
 	r.GET("/proxy", proxy)
 	r.GET("/writer", writer)
+	r.GET("/raw-beside-502", rawBeside502)
 	r.GET("/status-only", statusOnly)
 	r.GET("/declared", declared)
 	r.GET("/helper", helper)
