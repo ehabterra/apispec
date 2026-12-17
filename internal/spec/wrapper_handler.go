@@ -85,7 +85,7 @@ func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part r
 			return chained(j, headed, head)
 		}
 		return 0, false, false
-	case end.skip > 0:
+	case end.skip > 0 || end.cleared:
 		return 0, false, false
 	case end.empty() && headed:
 		return named(head)
@@ -119,14 +119,15 @@ func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part r
 // `GET(p, adapt(h))` is. Another parameter, or a function the method names
 // itself, could be the one it ends with, and then nothing is claimed (golden
 // rule #7). Nor is it when they need not be in the caller's order (chainElem),
-// or go up to the caller's last (a loop that can stop early, a copy to a slice
-// that may be shorter): that is then not the slice's.
+// or go up to the caller's last where they are registered (a loop that can stop
+// early, or leave an element out, or has the registration in it, a copy to a
+// slice that may be shorter): that is then not the slice's.
 func (p *paramIndex) convertedChain(cp ContextProvider, w *wrapperMethod, call *metadata.CallGraphEdge) (int, bool) {
 	chain := len(p.paramsOf(w)) - 1
 	if !p.isVariadic(w, chain) {
 		return 0, false
 	}
-	c := chainWalk{p: p, w: w, chain: p.paramsOf(w)[chain], seen: map[string]chainPart{}}
+	c := chainWalk{p: p, w: w, chain: p.paramsOf(w)[chain], at: callPoint(call).pos, seen: map[string]chainPart{}}
 	if impl, ok := cp.(*ContextProviderImpl); ok {
 		c.flow, c.r = impl.controlFlow(), newSliceReader(impl, call)
 	}
@@ -158,7 +159,14 @@ type chainElem struct {
 	index string
 	// rising: from one turn of a loop to the next, it is a later element.
 	rising bool
+	// from is where index is first given a value, or the variable a range
+	// clause puts the element in: ahead of the body of the loop that goes
+	// through the chain, in any other around it.
+	from codePos
 }
+
+// is reports whether both name the same element.
+func (e *chainElem) is(o *chainElem) bool { return e.index == o.index && e.rising == o.rising }
 
 // and is the part two values make up together.
 func (p chainPart) and(q chainPart) chainPart {
@@ -166,7 +174,7 @@ func (p chainPart) and(q chainPart) chainPart {
 	switch {
 	case p.elem == nil:
 		out.elem = q.elem
-	case q.elem != nil && *p.elem != *q.elem:
+	case q.elem != nil && !p.elem.is(q.elem):
 		out.elem = &chainElem{}
 	}
 	return out
@@ -187,8 +195,10 @@ type chainWalk struct {
 	p     *paramIndex
 	w     *wrapperMethod
 	chain string
-	flow  *blockIndex
-	r     sliceReader
+	// at is the registration the slice is read for.
+	at   codePos
+	flow *blockIndex
+	r    sliceReader
 	// seen holds the locals read so far.
 	seen map[string]chainPart
 }
@@ -249,6 +259,9 @@ func (c *chainWalk) element(index *metadata.CallArgument) *chainElem {
 	}
 	// The key of a range clause rises, and so does a counter that starts at 0.
 	writes := c.p.writesOf(c.w, elem.index)
+	if len(writes) > 0 {
+		elem.from = assignmentPos(c.p.meta, &writes[0])
+	}
 	elem.rising = len(writes) > 0 && !slices.ContainsFunc(writes, func(w metadata.Assignment) bool {
 		return !w.Range && (w.Value.GetKind() != metadata.KindLiteral || w.Value.GetValue() != "0")
 	})
@@ -289,7 +302,8 @@ func (c *chainWalk) literal(lit *metadata.CallArgument, pos codePos) chainPart {
 }
 
 // joined reads an append, which keeps the order of the chain as long as what one
-// turn of a loop adds goes last, and the turns take the elements in order.
+// turn of a loop adds goes last, and the turns take the elements in order, each
+// of them (entered).
 func (c *chainWalk) joined(call *metadata.CallArgument, pos codePos) chainPart {
 	all := chainPart{ok: true}
 	for i, arg := range call.Args {
@@ -297,9 +311,20 @@ func (c *chainWalk) joined(call *metadata.CallArgument, pos codePos) chainPart {
 		if (i > 0 && !part.inOrder()) || (i == 0 && call.Spread && part.elem != nil) {
 			return chainPart{own: true}
 		}
+		if i > 0 && part.chain && !c.entered(part.elem, pos) {
+			return chainPart{own: true}
+		}
 		all = all.and(part)
 	}
 	return all.listed()
+}
+
+// entered reports whether a statement at pos, which puts an element of the chain
+// in a slice, has done so for every element when the slice is registered: one
+// turn of the loop after the other, none left out, and all of them done. True
+// for all of the chain at once (a nil elem).
+func (c *chainWalk) entered(elem *chainElem, pos codePos) bool {
+	return elem == nil || (c.flow.everyTurn(pos, elem.from) && !c.flow.loopHolds(pos, c.at, elem.from))
 }
 
 // call reads a call: an append for all it joins, make for its length, and any
@@ -378,13 +403,19 @@ func (c *chainWalk) written(ident *metadata.CallArgument) chainPart {
 		if name != c.chain || w.Shadow != isChain {
 			written = true
 			pos := assignmentPos(c.p.meta, &w)
+			if c.late(pos) {
+				continue
+			}
 			value := c.read(&w.Value, pos)
 			if value.chain && c.flow.stopsEarly(pos) {
 				value = chainPart{own: true} // some of the chain's, up to who knows which
 			}
-			if w.Range && value.chain && value.elem == nil {
-				// A call says nothing of the order it yields them in.
-				value.elem = &chainElem{index: indexName(w.Index), rising: w.Value.GetKind() != metadata.KindCall}
+			if w.Range && value.chain {
+				if value.elem == nil {
+					// A call says nothing of the order it yields them in.
+					value.elem = &chainElem{index: indexName(w.Index), rising: w.Value.GetKind() != metadata.KindCall}
+				}
+				value.elem = &chainElem{index: value.elem.index, rising: value.elem.rising, from: pos}
 			}
 			part = part.and(value)
 		}
@@ -393,8 +424,11 @@ func (c *chainWalk) written(ident *metadata.CallArgument) chainPart {
 		for _, w := range m.SliceStores[name] {
 			switch {
 			case name == c.chain && w.Shadow == isChain:
-			case w.Value.GetKind() == "":
-				part = part.and(chainPart{own: true}) // written through its address
+			case throughAddress(&w):
+				part = part.and(chainPart{own: true})
+			case c.late(assignmentPos(c.p.meta, &w)) || !c.r.stores(&w):
+			case w.Handed != nil:
+				part = part.and(chainPart{own: true}) // what the function stores is not read
 			default:
 				part = part.and(c.stored(name, &w))
 			}
@@ -403,6 +437,12 @@ func (c *chainWalk) written(ident *metadata.CallArgument) chainPart {
 	part.ok = part.ok && written
 	c.seen[key] = part
 	return part
+}
+
+// late reports whether a write can only run once the chain is registered.
+func (c *chainWalk) late(pos codePos) bool {
+	return c.at.valid() && pos.valid() && pos.file == c.at.file && c.at.beforeOrAt(pos) &&
+		c.flow.sameLiteral(c.at, pos) && !c.flow.runsAgain(c.at, pos)
 }
 
 // stored reads what a store puts in the slice a local names. Only an element that
@@ -414,7 +454,7 @@ func (c *chainWalk) stored(name string, w *metadata.Assignment) chainPart {
 	if !part.chain {
 		return part
 	}
-	if c.flow.stopsEarly(pos) {
+	if c.flow.stopsEarly(pos) || !c.entered(part.elem, pos) {
 		return chainPart{own: true}
 	}
 	to := indexName(w.Index)

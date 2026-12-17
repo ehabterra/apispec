@@ -1387,8 +1387,9 @@ type Function struct {
 	// spec layer.
 	AddressedParams []string `yaml:"-"`
 	// AddressedLocals is AddressedParams for the variables the body declares,
-	// of those that can stand for a handler (see addressedLocals). Not
-	// serialized, like AddressedParams.
+	// of those that can stand for a handler or give a slice its length, and of
+	// the latter those `n++` changes too (see addressedLocals). Not serialized,
+	// like AddressedParams.
 	AddressedLocals []string `yaml:"-"`
 	// ShadowedParams names the parameters a declaration in the body shadows —
 	// `var res = …` in a branch, a range variable, a closure parameter. A
@@ -1407,8 +1408,9 @@ type Function struct {
 	ShadowDecls map[string][]Assignment `yaml:"-"`
 	// SliceStores holds, by name, what the body puts in a slice variable
 	// without assigning it: `hs[i] = h`, `copy(hs, …)`, a write through `&hs`,
-	// an append to a part of it (`append(hs[:0], h)`), or any of them through a
-	// variable that shares its array (see sliceStores). What was last assigned
+	// an append to a part of it (`append(hs[:0], h)`), a call it is passed to
+	// (Assignment.Handed), or any of them through a variable that shares its
+	// array (see sliceStores). What was last assigned
 	// to one listed here need not be all it holds. Not serialized, like
 	// AddressedParams.
 	SliceStores map[string][]Assignment `yaml:"-"`
@@ -1708,6 +1710,10 @@ type Assignment struct {
 	// the range clause for a variable that takes its value. Nil when there is
 	// none, or it is not known. Not serialized, like Shadow.
 	Index *CallArgument `yaml:"-"`
+	// Handed is set for a slice store that is only a possible one: the slice is
+	// an argument of a call (`change(hs)`), and the function called may store
+	// in it. Value is then empty. Not serialized, like Shadow.
+	Handed *HandedSlice `yaml:"-"`
 
 	// Target is the package-level variable the assignment writes, when it
 	// writes one: `API = engine.Group("/api")` inside a function. Nil for a
@@ -1715,6 +1721,22 @@ type Assignment struct {
 	// name — VariableName alone cannot tell the two apart. Not serialized: an
 	// in-memory fact for the spec layer, like CallGraphEdge.Receiver.
 	Target *PackageVar `yaml:"-"`
+}
+
+// ReceiverArg is the HandedSlice.Arg of a method's receiver.
+const ReceiverArg = -1
+
+// HandedSlice is a call that is passed a slice, which shares its array with the
+// parameter that takes it. Name, Pkg and RecvType are pooled and name the
+// function or method as a Call does. Name is NoString where the source does not
+// say which body runs: a function value, an interface's method.
+type HandedSlice struct {
+	Name, Pkg, RecvType int
+	// Arg is the parameter the slice is passed for, ReceiverArg where a method
+	// is called on it.
+	Arg int
+	// Spread: it is passed as a variadic parameter's elements (`reg(p, hs...)`).
+	Spread bool
 }
 
 // PackageVar identifies a variable declared at package scope by its declaring

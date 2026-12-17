@@ -48,7 +48,25 @@ func two() (H, H)           { return f, g }
 func try(h H) (H, error)    { return g, nil }
 func turned(hs []H) []H     { return hs }
 func post(p string, h H, hs ...H) {}
+func change(hs []H)         { hs[0] = g }
+func relay(n int, hs []H)   { change(hs) }
+func edit(hs ...H)          { hs[0] = g }
+func look(hs []H) int       { { hs := []H{f}; hs[0] = g }; return len(hs) }
+func show(v any)            {}
+func odd(hs []H, n int)     { if n > 0 { even(hs, n-1) } }
+func even(hs []H, n int)    { if n > 0 { odd(hs, n-1) } }
+func ping(hs []H, n int)    { if n > 0 { pong(hs, n-1) } }
+func pong(hs []H, n int)    { if n > 0 { ping(hs, n-1) }; hs[0] = g }
+func (c *chain) reset()     { *c = chain{f} }
+func (c chain) size() int   { return len(c) }
+func (c chain) swap()       { c[0] = g }
 
+type sink interface {
+	put(hs []H)
+	add(hs ...H)
+}
+
+var out sink
 var chains = map[string][]H{}
 
 type logger struct{}
@@ -66,6 +84,8 @@ type R struct {
 	own H
 	log *logger
 }
+
+func (r *R) change(hs []H) { hs[0] = g }
 
 `)
 	for name, body := range bodies {
@@ -94,7 +114,7 @@ func regIn(meta *metadata.Metadata, caller string) []*metadata.CallGraphEdge {
 }
 
 // showEnd renders a sliceEnd: "h", "ms" for the parameter's elements, "ms|h"
-// for those with h before them, "[]" for an empty slice, "?" for unknown.
+// for those with h before them, "ms!" where they are cleared, "[]" for an empty slice, "?" for unknown.
 func showEnd(e *sliceEnd) string {
 	switch {
 	case e == nil:
@@ -103,6 +123,9 @@ func showEnd(e *sliceEnd) string {
 		out := e.param
 		if e.skip > 0 {
 			out += fmt.Sprintf("[%d:]", e.skip)
+		}
+		if e.cleared {
+			out += "!"
 		}
 		return out + "|" + showEnd(e.before)
 	case len(e.elems) == 0:
@@ -269,7 +292,7 @@ func TestSliceEndAt(t *testing.T) {
 		"OverwriteNested": {`hs := []H{f, f}; _ = append(append(hs[:0], g), h); reg(p, hs...)`, "?"},
 		// The result itself holds what it was given, and so does one with an
 		// array of its own.
-		"Reset":         {`hs := []H{f}; hs = append(hs[:0], h); reg(p, hs...)`, "h"},
+		"ResetSelf":     {`hs := []H{f}; hs = append(hs[:0], h); reg(p, hs...)`, "h"},
 		"ResetOther":    {`hs := []H{f}; d := append(hs[:0], h); reg(p, d...)`, "h"},
 		"OverwriteCall": {`hs := []H{h}; _ = append(hs[:at():at()], g); reg(p, hs...)`, "?"},
 		"OverwriteChan": {`hs, c := []H{h}, make(chan int); _ = append(hs[:<-c:<-c], g); reg(p, hs...)`, "?"},
@@ -277,10 +300,50 @@ func TestSliceEndAt(t *testing.T) {
 		"ClearedAlias":  {`hs := []H{h}; a := hs[:1]; clear(a); reg(p, hs...)`, "?"},
 		"ClearedAfter":  {`hs := []H{h}; reg(p, hs...); clear(hs)`, "h"},
 		"ClearedBefore": {`hs := []H{f}; clear(hs); hs = append(hs, h); reg(p, hs...)`, "h"},
-		"ClearedOther":  {`clear := func([]H) {}; hs := []H{h}; clear(hs); reg(p, hs...)`, "h"},
-		"Clipped":       {`hs := []H{f}; d := append(hs[:1:1], h); _ = append(hs[:1:1], g); reg(p, d...)`, "h"},
-		"ClippedVar":    {`hs := []H{f}; a := hs[:1:1]; d := append(a, h); _ = append(a, g); reg(p, d...)`, "h"},
-		"ClippedUnder":  {`hs := []H{h}; _ = append(hs[:len(hs):len(hs)], g); reg(p, hs...)`, "h"},
+		"ClearedOther":  {`clear := func([]H) {}; hs := []H{h}; clear(hs); reg(p, hs...)`, "?"}, // as any function value
+		// The caller's are then gone, and what is in front of them is not.
+		"ClearedParam":       {`clear(ms); hs := append([]H{h}, ms...); reg(p, hs...)`, "ms!|h"},
+		"ClearedParamIf":     {`if b { clear(ms) }; reg(p, append([]H{f, h}, ms...)[1:]...)`, "ms!|h"},
+		"ClearedParamCut":    {`clear(ms); reg(p, append([]H{h}, ms[1:]...)...)`, "ms[1:]!|h"},
+		"ClearedParamView":   {`a := ms[:]; clear(a); reg(p, ms...)`, "ms!|[]"},
+		"ClearedParamEither": {`hs := ms; if b { clear(ms); hs = append([]H{}, ms...) }; reg(p, hs...)`, "?"},
+		"ClearedParamGrown":  {`ms = append(ms, h); clear(ms); reg(p, ms...)`, "?"},
+		"ClearedParamFirst":  {`clear(ms); ms = append(ms, h); reg(p, ms...)`, "h"},
+		"ClearedParamAfter":  {`hs := append([]H{h}, ms...); reg(p, hs...); clear(ms)`, "ms|h"},
+		"ClearedParamInner":  {`{ ms := []H{f}; clear(ms) }; reg(p, ms...)`, "ms|[]"},
+		// A function the slice is passed to may store in it.
+		"Handed":         {`hs := []H{h}; change(hs); reg(p, hs...)`, "?"},
+		"HandedOn":       {`hs := []H{h}; relay(1, hs); reg(p, hs...)`, "?"},
+		"HandedSpread":   {`hs := []H{h}; edit(hs...); reg(p, hs...)`, "?"},
+		"HandedMethod":   {`hs := []H{h}; r.change(hs); reg(p, hs...)`, "?"},
+		"HandedOf":       {`hs := chain{h}; hs.swap(); reg(p, hs...)`, "?"},
+		"HandedAlias":    {`hs := []H{h}; a := hs; change(a); reg(p, hs...)`, "?"},
+		"HandedPart":     {`hs := []H{f, h}; change(hs[1:]); reg(p, hs...)`, "?"},
+		"HandedRound":    {`hs := []H{h}; ping(hs, 2); reg(p, hs...)`, "?"},
+		"HandedRoundTo":  {`hs := []H{h}; pong(hs, 2); reg(p, hs...)`, "?"},
+		"HandedFunc":     {`hs := []H{h}; v := look; v(hs); reg(p, hs...)`, "?"},
+		"HandedIface":    {`hs := []H{h}; out.put(hs); reg(p, hs...)`, "?"},
+		"HandedRead":     {`hs := []H{h}; look(hs); reg(p, hs...)`, "h"},
+		"HandedReadOn":   {`hs := []H{h}; odd(hs, 2); reg(p, hs...)`, "h"},
+		"HandedReadAll":  {`hs := []H{h}; post(p, f, hs...); reg(p, hs...)`, "h"},
+		"HandedRegister": {`hs := []H{h}; out.add(hs...); reg(p, hs...)`, "h"},
+		"HandedAny":      {`hs := []H{h}; show(hs); reg(p, hs...)`, "h"},
+		"HandedAfter":    {`hs := []H{h}; reg(p, hs...); change(hs)`, "h"},
+		"HandedBefore":   {`hs := []H{f}; change(hs); hs = append(hs, h); reg(p, hs...)`, "h"},
+		"HandedOwn":      {`hs := []H{h}; change([]H{f}); reg(p, hs...)`, "h"},
+		// A method with a pointer receiver can give it another array.
+		"Reset":        {`hs := chain{h}; hs.reset(); reg(p, hs...)`, "?"},
+		"ResetNot":     {`hs := chain{h}; hs.size(); reg(p, hs...)`, "h"},
+		"ClippedReset": {`a := []H{f, f}; e := chain(a[:1:1]); e.reset(); d := append(e, h); e[:2][1] = g; reg(p, d...)`, "?"},
+		"ClippedStill": {`a := []H{f, f}; e := chain(a[:1:1]); e.size(); d := append(e, h); e[:2][1] = g; reg(p, d...)`, "h"},
+		// Nor is its length then known.
+		"ShortSet":     {`hs := []H{f}; set(&hs); reg(p, append([]H{h}, hs[1:]...)...)`, "?"},
+		"ShortReset":   {`hs := chain{f}; hs.reset(); reg(p, append([]H{h}, hs[1:]...)...)`, "?"},
+		"ShortElem":    {`hs := []H{f}; q := &hs[0]; *q = g; reg(p, append([]H{h}, hs[1:]...)...)`, "h"},
+		"ShortChanged": {`hs := []H{f}; change(hs); reg(p, append([]H{h}, hs[1:]...)...)`, "h"},
+		"Clipped":      {`hs := []H{f}; d := append(hs[:1:1], h); _ = append(hs[:1:1], g); reg(p, d...)`, "h"},
+		"ClippedVar":   {`hs := []H{f}; a := hs[:1:1]; d := append(a, h); _ = append(a, g); reg(p, d...)`, "h"},
+		"ClippedUnder": {`hs := []H{h}; _ = append(hs[:len(hs):len(hs)], g); reg(p, hs...)`, "h"},
 		// make leaves room, which both appends write to.
 		"Room":         {`a := make([]H, 0, 4); d := append(a, h); _ = append(a, g); reg(p, d...)`, "?"},
 		"RoomGrown":    {`a := append(make([]H, 0, 4), f); d := append(a, h); a = append(a, g); reg(p, d...)`, "?"},
@@ -380,7 +443,7 @@ func TestHandlerIndexOf(t *testing.T) {
 		"Copied":      {`hs := make([]H, len(ms)); copy(hs, ms); reg(p, hs...)`, 3, true},
 		"Indexed":     {`hs := make([]H, len(ms)); for i := range ms { hs[i] = func() { ms[i]() } }; reg(p, hs...)`, 3, true},
 		"Detour":      {`hs := make([]H, len(ms)); for i, m := range ms { next := wrap(m); hs[i] = func() { next() } }; reg(p, hs...)`, 3, true},
-		"Filtered":    {`hs := ms[:0]; for _, m := range ms { if m != nil { hs = append(hs, m) } }; reg(p, hs...)`, 3, true},
+		"AdaptedIf":   {`var hs []H; for _, m := range ms { next := m; if b { next = wrap(m) }; hs = append(hs, next) }; reg(p, hs...)`, 3, true},
 		"Classic":     {`hs := make([]H, len(ms)); for i := 0; i < len(ms); i++ { hs[i] = wrap(ms[i]) }; reg(p, hs...)`, 3, true},
 		"ClassicGrow": {`var hs []H; for i := 0; i < len(ms); i++ { hs = append(hs, wrap(ms[i])) }; reg(p, hs...)`, 3, true},
 		"IndexedGrow": {`var hs []H; for i := range ms { hs = append(hs, wrap(ms[i])) }; reg(p, hs...)`, 3, true},
@@ -412,7 +475,34 @@ func TestHandlerIndexOf(t *testing.T) {
 		"StoppedOuter":  {`var hs []H; all: for range 2 { for _, m := range ms { hs = append(hs, m); continue all } }; reg(p, hs...)`, none, false},
 		"StoppedGoto":   {`var hs []H; for _, m := range ms { hs = append(hs, m); goto end }; end: reg(p, hs...)`, none, false},
 		"StoppedReturn": {`var hs []H; for _, m := range ms { hs = append(hs, m); if b { reg(p, hs...); return } }`, none, false},
-		"Skipping":      {`var hs []H; for _, m := range ms { if m == nil { continue }; hs = append(hs, m) }; reg(p, hs...)`, 3, true},
+		// Some are left out, and the last can be one.
+		"Filtered":      {`hs := ms[:0]; for _, m := range ms { if m != nil { hs = append(hs, m) } }; reg(p, hs...)`, none, false},
+		"Skipped":       {`var hs []H; for _, m := range ms { if m == nil { continue }; hs = append(hs, m) }; reg(p, hs...)`, none, false},
+		"SkippedLast":   {`var hs []H; for i, m := range ms { if i == len(ms)-1 { continue }; hs = append(hs, m) }; reg(p, hs...)`, none, false},
+		"SkippedCase":   {`var hs []H; for i, m := range ms { switch i { case 0: hs = append(hs, m) } }; reg(p, hs...)`, none, false},
+		"SkippedStore":  {`hs := make([]H, len(ms)); for i, m := range ms { if b { hs[i] = m } }; reg(p, hs...)`, none, false},
+		"SkippedLabel":  {`var hs []H; all: for _, m := range ms { for range 2 { if b { continue all } }; hs = append(hs, m) }; reg(p, hs...)`, none, false},
+		"SkippedNested": {`var hs []H; for _, m := range ms { for range len(p) { hs = append(hs, m) } }; reg(p, hs...)`, none, false},
+		"SkippedLit":    {`var hs []H; for _, m := range ms { each(func() { hs = append(hs, m) }) }; reg(p, hs...)`, none, false},
+		"SkippingNot":   {`var hs []H; for _, m := range ms { hs = append(hs, m); if b { continue }; f() }; reg(p, hs...)`, 3, true},
+		"SkippingWalk":  {`var hs []H; for _, m := range ms { for range 2 { if b { continue }; f() }; hs = append(hs, m) }; reg(p, hs...)`, 3, true},
+		// Registered while the loop is at it, with those before.
+		"Within":       {`var hs []H; for i, m := range ms { if i == 1 { reg(p, hs...) }; hs = append(hs, m) }`, none, false},
+		"WithinAfter":  {`var hs []H; for _, m := range ms { hs = append(hs, m); reg(p, hs...) }`, none, false},
+		"WithinStore":  {`hs := make([]H, len(ms)); for i := range ms { hs[i] = wrap(ms[i]); reg(p, hs...) }`, none, false},
+		"WithinLit":    {`var hs []H; for _, m := range ms { hs = append(hs, m); each(func() { reg(p, hs...) }) }`, none, false},
+		"WithinOther":  {`for range 2 { var hs []H; for _, m := range ms { hs = append(hs, m) }; reg(p, hs...) }`, 3, true},
+		"WithinNext":   {`var hs []H; for _, m := range ms { hs = append(hs, m) }; for range 2 { reg(p, hs...) }`, 3, true},
+		"WithinSecond": {`gs := make([]H, len(ms)); copy(gs, ms); var hs []H; for _, g := range gs { hs = append(hs, g); reg(p, hs...) }`, none, false},
+		// Or before any of it is there, where nothing written later counts.
+		"Ahead":      {`hs := make([]H, len(ms)); reg(p, hs...); copy(hs, ms)`, none, false},
+		"AheadOwn":   {`var hs []H; for _, m := range ms { hs = append(hs, m) }; reg(p, hs...); hs = append(hs, f); _ = hs`, 3, true},
+		"AheadStore": {`hs := make([]H, len(ms)); copy(hs, ms); reg(p, hs...); hs[0] = f`, 3, true},
+		// What it is passed to may change it.
+		"Handed":        {`var hs []H; for _, m := range ms { hs = append(hs, m) }; change(hs); reg(p, hs...)`, none, false},
+		"HandedRead":    {`var hs []H; for _, m := range ms { hs = append(hs, m) }; look(hs); reg(p, hs...)`, 3, true},
+		"HandedAfter":   {`var hs []H; for _, m := range ms { hs = append(hs, m) }; reg(p, hs...); change(hs)`, 3, true},
+		"ClearedParam":  {`clear(ms); hs := append([]H{h}, ms...); reg(p, hs...)`, none, false},
 		"SkippingCase":  {`var hs []H; for _, m := range ms { switch { case b: break }; hs = append(hs, m) }; reg(p, hs...)`, 3, true},
 		"SkippingInner": {`var hs []H; for _, m := range ms { for range 2 { break }; hs = append(hs, m) }; reg(p, hs...)`, 3, true},
 		"SkippingLit":   {`var hs []H; for _, m := range ms { hs = append(hs, func() { if b { return }; m() }) }; reg(p, hs...)`, 3, true},
@@ -427,6 +517,10 @@ func TestHandlerIndexOf(t *testing.T) {
 		"CopiedVar":     {`var hs []H; hs = make([]H, len(ms)); copy(hs[:], ms[:]); reg(p, hs...)`, 3, true},
 		"CopiedLen":     {`n := len(ms); hs := make([]H, n); copy(hs, ms); reg(p, hs...)`, 3, true},
 		"CopiedLess":    {`n := len(ms); n -= 1; hs := make([]H, n); copy(hs, ms); reg(p, hs...)`, none, false},
+		"CopiedDec":     {`n := len(ms); n--; hs := make([]H, n); copy(hs, ms); reg(p, hs...)`, none, false},
+		"CopiedPtr":     {`n := len(ms); q := &n; *q = 1; hs := make([]H, n); copy(hs, ms); reg(p, hs...)`, none, false},
+		"CopiedEach":    {`n := len(ms); for n = range 2 { }; hs := make([]H, n); copy(hs, ms); reg(p, hs...)`, none, false},
+		"CopiedBeside":  {`n, k := len(ms), 0; k++; hs := make([]H, n); copy(hs, ms); reg(p, hs...)`, 3, true},
 		"CopiedLenIf":   {`n := len(ms); if b { n = 1 }; hs := make([]H, n); copy(hs, ms); reg(p, hs...)`, none, false},
 		"CopiedOn":      {`gs := make([]H, len(ms)); copy(gs, ms); hs := make(chain, len(gs)); copy(hs, gs); reg(p, hs...)`, 3, true},
 		// As long as the chain, and nothing of it inside.
@@ -497,6 +591,7 @@ func TestForwardedChain(t *testing.T) {
 		"Headed":  {`hs := append([]H{f}, ms...); reg(p, hs...)`, true},
 		"Trimmed": {`reg(p, append([]H{f}, ms[1:]...)...)`, false}, // f, for a chain of one
 		"Ended":   {`reg(p, append(ms, f)...)`, false},
+		"Cleared": {`clear(ms); reg(p, ms...)`, false},
 	}
 	bodies := map[string]string{}
 	for name, tc := range cases {
@@ -607,6 +702,7 @@ func pass(h H, ms ...H) { head(h, ms...) }
 func some(b bool, h H)  { var hs []H; if b { hs = []H{g} }; head(h, hs...) }
 func only(b bool)       { var hs []H; if b { hs = []H{g} }; bare(hs...) }
 func all(h H)           { head(h, pick()...) }
+func wipe(h H, ms ...H) { clear(ms); reg("", append([]H{h}, ms...)...) }
 
 `
 	cases := []struct{ call, want string }{
@@ -628,6 +724,9 @@ func all(h H)           { head(h, pick()...) }
 		{`only(true)`, "g"},
 		{`some(true, f)`, "?"},
 		{`all(f)`, "?"},
+		{`wipe(f)`, "h"},
+		{`wipe(f, g)`, "?"},
+		{`wipe(f, []H{g}...)`, "?"},
 	}
 	src := helpers
 	for i, tc := range cases {

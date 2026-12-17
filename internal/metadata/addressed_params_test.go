@@ -251,7 +251,7 @@ func (S) M() { c, d, e := []string{}, []string{}, [2]string{}; (c)[0], e[0] = ""
 	}
 
 	// The package's own copy is no builtin, so it changes nothing here.
-	checkStores(t, "Fn", fn.SliceStores, map[string]string{"a": "x;", "f": "?;"})
+	checkStores(t, "Fn", fn.SliceStores, map[string]string{"a": "x;to copy[1];", "b": "to copy[0];", "f": "?;", "g": "to copy[0];", "h": "to copy[0];", "in": "to copy[0];"})
 	// An array is no slice.
 	checkStores(t, "M", md.TypeInPackage("p", "S").Methods[0].SliceStores, map[string]string{"c": ";", "d": "?;"})
 	for name, want := range map[string]bool{"g": false, "h": true} {
@@ -267,7 +267,8 @@ func (S) M() { c, d, e := []string{}, []string{}, [2]string{}; (c)[0], e[0] = ""
 }
 
 // checkStores compares recorded slice stores, each value followed by ";", with
-// "?" for one that is not known, "of " before a slice it is an element of and
+// "?" for one that is not known, "to " before the function the slice is passed
+// to, with the number of the argument, "of " before a slice it is an element of and
 // "shadow " where the variable is not the parameter of its name.
 func checkStores(t *testing.T, scope string, stores map[string][]Assignment, want map[string]string) {
 	t.Helper()
@@ -277,6 +278,12 @@ func checkStores(t *testing.T, scope string, stores map[string][]Assignment, wan
 			value := CallArgToString(&w.Value)
 			if w.Value.GetKind() == "" {
 				value = "?"
+			}
+			if h := w.Handed; h != nil {
+				value = fmt.Sprintf("to %s[%d]", w.Value.Meta.StringPool.GetString(h.Name), h.Arg)
+				if h.Spread {
+					value += "..."
+				}
 			}
 			if w.Range {
 				value = "of " + value
@@ -344,14 +351,37 @@ func TestSliceStores(t *testing.T) {
 		"PastParam":   {`a = a[:1:1]; d := append(a, x); a[0] = y; _ = d`, map[string]string{"a": "y;", "d": "y;"}},
 		"PastFrom":    {`d := append(a, x); a[1:][0] = y; _ = d`, map[string]string{"a": "y;"}},
 		// clear leaves nil in every element.
-		"Clear":      {`clear(a)`, map[string]string{"a": "nil;"}},
-		"ClearView":  {`d := a[1:]; clear(d)`, map[string]string{"a": "nil;", "d": "nil;"}},
-		"ClearMap":   {`clear(map[int]int{}); clear := func([]int) {}; clear(a)`, map[string]string{}},
+		"Clear":     {`clear(a)`, map[string]string{"a": "nil;"}},
+		"ClearView": {`d := a[1:]; clear(d)`, map[string]string{"a": "nil;", "d": "nil;"}},
+		"ClearMap":  {`clear(map[int]int{}); clear := func([]int) {}; clear(a)`, map[string]string{"a": "to [0];"}},
+		// What a function stores in a slice it is passed is for its own record
+		// to say, and for nobody's where the call does not name it.
+		"Handed":       {`mix(a, b...); take(x, a[1:])`, map[string]string{"a": "to mix[0];to take[1];", "b": "to mix[1]...;"}},
+		"HandedAlias":  {`d := list(a); take(x, d)`, map[string]string{"a": "to take[1];", "d": "to take[1];"}},
+		"HandedMethod": {`d := list(a); list{}.Put(b); d.Len()`, map[string]string{"a": "to Len[-1];", "b": "to Put[0];", "d": "to Len[-1];"}},
+		"HandedType":   {`each(a); each[int](b)`, map[string]string{"a": "to each[0];", "b": "to each[0];"}},
+		"HandedFunc":   {`v := take; v(x, a); var s setter; s.Set(b); list.Put(nil, c)`, map[string]string{"a": "to [1];", "b": "to [0];", "c": "to [1];"}},
+		"HandedIn":     {`all(a, b); show(a); _ = list(a); _ = [][]int{a}`, map[string]string{}},
+		// A pointer method is called on the slice's address.
+		"Method":     {`d := list(a); d.Set(b)`, map[string]string{"a": "?;", "b": "to Set[0];", "d": "?;"}},
+		"MethodElem": {`d := []list{a}; d[0].Set(nil)`, map[string]string{"d": "?;"}},
+		"PastMethod": {`e := list(a[:1:1]); d := append(e, x); e.Set(nil); e[:2][1] = y; _ = d`, map[string]string{"a": "?;y;", "d": "?;y;", "e": "?;y;"}},
 		"OverCalled": {`_ = append(a[:f():f()], x); _ = append(b[:len(b):len(b)], x); _ = append(c[:int(x):int(x)], x)`, map[string]string{"a": "x;"}},
 		"Parameter":  {`{ in := a; in[0] = x }; in[0] = y`, map[string]string{"a": "x;", "in": "shadow x;y;"}},
 	}
 	var src strings.Builder
 	src.WriteString("package p\ntype list []int\nfunc f() int { return 0 }\nfunc two() (hs []int, n int) { return }\n")
+	src.WriteString(`
+func take(n int, hs []int)       {}
+func mix(a []int, b ...int)      {}
+func all(hs ...[]int)            {}
+func show(v any)                 {}
+func each[T any](hs []T)         {}
+func (l *list) Set(hs []int)     {}
+func (l list) Put(hs []int)      {}
+func (l list) Len() int          { return len(l) }
+type setter interface{ Set(hs []int) }
+`)
 	for name, tc := range cases {
 		fmt.Fprintf(&src, "func F%s(a, b, c []int, x, y int, in ...int) { %s }\n", name, tc.body)
 		fmt.Fprintf(&src, "func (list) M%s(a, b, c []int, x, y int, in ...int) { %s }\n", name, tc.body)
@@ -416,7 +446,8 @@ func Fn(i int, v string, in ...string) {
 }
 
 // TestAddressedLocals covers the local variables whose address a body takes,
-// of those a write through it can make stand for another handler.
+// of those a write through it can make stand for another handler, and the
+// lengths it changes by no assignment.
 func TestAddressedLocals(t *testing.T) {
 	src := `package p
 type F func()
@@ -435,13 +466,20 @@ func Fn(param F, ok bool) {
 	_, _, _, _, _, _, _ = q, r, &param, &n, &s, &p.f, d
 	z := &p
 	_ = z
+	// Numbers, of those a slice gets its length from.
+	i, j, k, l, m := 0, 0, 0, 0, 0
+	i++
+	for j = range 2 { }
+	_, l = &k, l + 1
+	m--
+	_, _, _, _ = make([]F, i), make([]F, (j)), make([]F, k, m), make([]F, l)
 }
 func (s S) M() { f := s.f; _ = &f }
 `
 	fset, file, info := typeCheckWithImplicits(t, src)
 	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
 		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
-	if got, want := md.FunctionInPackage("p", "Fn").AddressedLocals, []string{"a", "e", "b", "c", "p"}; !slices.Equal(got, want) {
+	if got, want := md.FunctionInPackage("p", "Fn").AddressedLocals, []string{"a", "e", "b", "c", "p", "i", "j", "k"}; !slices.Equal(got, want) {
 		t.Errorf("Fn takes the address of %v, want %v", got, want)
 	}
 	for _, m := range md.TypeInPackage("p", "S").Methods {

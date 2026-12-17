@@ -91,6 +91,9 @@ func spreadTail(cp ContextProvider, call, inv *metadata.CallGraphEdge, view chai
 			return nil, false, false
 		}
 		if from += end.skip; from < len(inv.Args) {
+			if end.cleared {
+				return nil, false, false
+			}
 			return inv.Args[from:], true, false
 		}
 	}
@@ -110,13 +113,13 @@ func spreadTail(cp ContextProvider, call, inv *metadata.CallGraphEdge, view chai
 //
 // False when call's slice ends with anything else (spreadTail reads it), when it
 // leaves some of the chain out (`hs[1:]...`), which may be all that is passed
-// on, or when inv lists its arguments.
+// on, or has cleared it, or when inv lists its arguments.
 func forwardedChain(cp ContextProvider, call, inv *metadata.CallGraphEdge, part bool) bool {
 	if spreadArgOf(inv) == nil {
 		return false
 	}
 	end := sliceEndAt(cp, call, part)
-	if end == nil || end.param == "" || end.skip > 0 {
+	if end == nil || end.param == "" || end.skip > 0 || end.cleared {
 		return false
 	}
 	name, _, ok := variadicParamOf(inv)

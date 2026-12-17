@@ -41,6 +41,9 @@ type sliceEnd struct {
 	// but for the first skip of them.
 	param string
 	skip  int
+	// cleared: whatever the caller passes for param, its elements are no longer
+	// in it (`clear(ms)`). What is in front of them still is.
+	cleared bool
 	// before is what the slice ends with when the caller passes none of those:
 	// `append([]H{h}, ms...)` then ends with h. Nil when that is not known.
 	before *sliceEnd
@@ -361,7 +364,7 @@ func (e *sliceEnd) onto(base func() *sliceEnd) *sliceEnd {
 	case e == nil:
 		return nil
 	case e.param != "":
-		return &sliceEnd{param: e.param, skip: e.skip, before: e.before.onto(base)}
+		return &sliceEnd{param: e.param, skip: e.skip, cleared: e.cleared, before: e.before.onto(base)}
 	case len(e.elems) == 0:
 		return base()
 	}
@@ -394,11 +397,11 @@ func (r sliceReader) resliced(slice *metadata.CallArgument, at readPoint, depth 
 	case end.param == "":
 		return end.keeping(max(front.n, len(end.elems)) - n)
 	case !known && !end.before.empty():
-		return &sliceEnd{param: end.param, skip: end.skip + n}
+		return &sliceEnd{param: end.param, skip: end.skip + n, cleared: end.cleared}
 	case n < front.n:
-		return &sliceEnd{param: end.param, skip: end.skip, before: end.before.keeping(front.n - n)}
+		return &sliceEnd{param: end.param, skip: end.skip, cleared: end.cleared, before: end.before.keeping(front.n - n)}
 	}
-	return &sliceEnd{param: end.param, skip: end.skip + n - front.n, before: &sliceEnd{}}
+	return &sliceEnd{param: end.param, skip: end.skip + n - front.n, cleared: end.cleared, before: &sliceEnd{}}
 }
 
 // lowerBound returns the n of `hs[n:]`, 0 for `hs[:]`. False for a slice with an
@@ -482,12 +485,13 @@ func (r sliceReader) fixed(slice *metadata.CallArgument, at readPoint, depth int
 
 // fixedVar is fixed for a variable: the one write that gives it its length, or
 // none, for the caller's chain. A write made from what the variable held is
-// counted once, so it must not run again before the variable is made anew.
+// counted once, so it must not run again before the variable is made anew. One
+// whose address is taken can be given another length through that.
 func (r sliceReader) fixedVar(ident *metadata.CallArgument, at readPoint, depth int) (fixedLen, bool) {
 	name := ident.GetName()
 	isParam := slices.Contains(r.params, name) && !ident.Local
 	writes, ok := r.writesReaching(name, isParam, at)
-	if !ok {
+	if !ok || slices.ContainsFunc(r.stored[name], func(a metadata.Assignment) bool { return throughAddress(&a) && a.Index == nil }) {
 		return fixedLen{}, false
 	}
 	flow := r.cp.controlFlow()
@@ -533,22 +537,32 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 	// A local's elements are the function's own, and what it stores in one is
 	// not followed. A parameter's are the caller's, and are read as such even
 	// when they are patched: wrapping each in place is as common as replacing
-	// one (`ms[len(ms)-1] = own`), and nothing here tells the two apart.
+	// one (`ms[len(ms)-1] = own`), and nothing here tells the two apart. Only
+	// clearing them all leaves none of the caller's.
 	writes, ok := r.writesReaching(name, isParam, at)
 	if !ok {
 		return nil
 	}
 
 	flow, first := r.cp.controlFlow(), r.lastCertain(writes, at)
-	if !isParam && first >= 0 && r.storedBetween(name, writes[first].pos, at.pos) {
-		return nil
+	var given codePos // the caller's, for a parameter
+	if first >= 0 {
+		given = writes[first].pos
+	}
+	var changed bool
+	if isParam {
+		changed = r.storedBetween(name, given, at.pos, func(a *metadata.Assignment) bool { return !a.Shadow && clears(a) })
+	} else {
+		changed = first >= 0 && r.storedBetween(name, given, at.pos, func(a *metadata.Assignment) bool { return r.stores(a) })
 	}
 	var ends []*sliceEnd
 	switch {
+	case first >= 0 && changed:
+		return nil
 	case first >= 0:
 		ends = append(ends, r.written(writes[first], depth))
 	case isParam && name == r.variadic:
-		ends = append(ends, &sliceEnd{param: name, before: &sliceEnd{}})
+		ends = append(ends, &sliceEnd{param: name, cleared: changed, before: &sliceEnd{}})
 	default:
 		return nil
 	}
@@ -569,12 +583,13 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 	return end
 }
 
-// storedBetween reports whether an element of a local can have been stored
-// after a write that gives the local all its elements, and before a read. One
-// stored ahead of the write is in what that took them from, if anywhere, and is
-// found reading that. One stored on a path that never gets to the read is in
-// nothing the read sees.
-func (r sliceReader) storedBetween(name string, write, read codePos) bool {
+// storedBetween reports whether one of the stores in a variable's elements that
+// counts can run after a write that gives the variable all of them, the zero
+// position for what the caller passes, and before a read. One stored ahead of
+// the write is in what that took them from, if anywhere, and is found reading
+// that. One stored on a path that never gets to the read is in nothing the read
+// sees.
+func (r sliceReader) storedBetween(name string, write, read codePos, counts func(*metadata.Assignment) bool) bool {
 	flow := r.cp.controlFlow()
 	// ordered: the first runs ahead of the second, and not after it as well.
 	ordered := func(a, b codePos) bool {
@@ -585,8 +600,78 @@ func (r sliceReader) storedBetween(name string, write, read codePos) bool {
 	}
 	return slices.ContainsFunc(r.stored[name], func(a metadata.Assignment) bool {
 		s := assignmentPos(r.cp.meta, &a)
-		return a.Value.GetKind() == "" || // through its address, which outlives the write
-			!s.valid() || s.file != write.file || (!ordered(s, write) && !ordered(read, s) && !apart(s, read))
+		switch {
+		case throughAddress(&a): // which outlives the write
+		case !s.valid() || s.file != read.file:
+		case write.valid() && ordered(s, write), ordered(read, s), apart(s, read):
+			return false
+		}
+		return counts(&a)
+	})
+}
+
+// throughAddress reports whether a slice store is one that can be made through
+// the address of the variable, or of an element (`&hs`, `&hs[0]`): at any time
+// from then on, and of anything.
+func throughAddress(store *metadata.Assignment) bool {
+	return store.Value.GetKind() == "" && store.Handed == nil
+}
+
+// clears reports whether a slice store leaves nothing in the slice's elements.
+func clears(store *metadata.Assignment) bool {
+	v := &store.Value
+	return store.Index == nil && v.GetKind() == metadata.KindIdent && v.GetName() == "nil" && !v.Local && !v.Param
+}
+
+// stores reports whether a slice store is one: the slice may only be passed to
+// a function (Assignment.Handed), which then has to store in it.
+func (r sliceReader) stores(store *metadata.Assignment) bool {
+	if store.Handed == nil {
+		return true
+	}
+	found, ok := r.cp.storesIn[*store.Handed]
+	if !ok {
+		found = r.storesIn(*store.Handed, map[metadata.HandedSlice]bool{})
+		if r.cp.storesIn == nil {
+			r.cp.storesIn = map[metadata.HandedSlice]bool{}
+		}
+		r.cp.storesIn[*store.Handed] = found
+	}
+	return found
+}
+
+// storesIn reports whether the function a slice is passed to stores in its
+// elements, itself or by passing it on. One without a declaration here may,
+// except in a slice spread into it: that is how a registrar of a dependency
+// takes its chain, and a helper registers one chain with two of them. asked
+// holds the functions this answer has been through: each is read once, and one
+// that stores ends the search.
+func (r sliceReader) storesIn(to metadata.HandedSlice, asked map[metadata.HandedSlice]bool) bool {
+	if asked[to] {
+		return false
+	}
+	asked[to] = true
+	var params []*metadata.CallArgument
+	var stored map[string][]metadata.Assignment
+	fn, m := frameDecl(metadata.Call{Meta: r.cp.meta, Name: to.Name, Pkg: to.Pkg, RecvType: to.RecvType})
+	switch {
+	case fn != nil:
+		params, stored = fn.Signature.Args, fn.SliceStores
+	case m != nil:
+		params, stored = m.Signature.Args, m.SliceStores
+	}
+	found, name := !to.Spread, ""
+	switch {
+	case m != nil && to.Arg == metadata.ReceiverArg:
+		name, found = m.RecvName, false
+	case to.Arg >= 0 && to.Arg < len(params):
+		name, found = params[to.Arg].GetName(), false
+	}
+	if name == "" {
+		return found
+	}
+	return slices.ContainsFunc(stored[name], func(a metadata.Assignment) bool {
+		return !a.Shadow && (a.Handed == nil || r.storesIn(*a.Handed, asked))
 	})
 }
 
@@ -594,10 +679,10 @@ func (r sliceReader) storedBetween(name string, write, read codePos) bool {
 // differ or either is unknown.
 func (r sliceReader) common(a, b *sliceEnd) *sliceEnd {
 	switch {
-	case a == nil || b == nil || a.param != b.param || a.skip != b.skip:
+	case a == nil || b == nil || a.param != b.param || a.skip != b.skip || a.cleared != b.cleared:
 		return nil
 	case a.param != "":
-		return &sliceEnd{param: a.param, skip: a.skip, before: r.common(a.before, b.before)}
+		return &sliceEnd{param: a.param, skip: a.skip, cleared: a.cleared, before: r.common(a.before, b.before)}
 	case a.empty() && b.empty():
 		return a
 	}
@@ -719,7 +804,7 @@ func (r sliceReader) madeAsLong(name string, src *metadata.CallArgument, at read
 		return false
 	}
 	length := made.Args[1]
-	if length.GetKind() == metadata.KindIdent && length.Local {
+	if length.GetKind() == metadata.KindIdent && length.Local && !slices.Contains(r.pointed, length.GetName()) {
 		length, _ = r.lastGiven(length.GetName(), from) // n := len(ms)
 	}
 	return isBuiltinCall(length, "len") && len(length.Args) == 1 && length.Args[0].GetKind() == metadata.KindIdent &&

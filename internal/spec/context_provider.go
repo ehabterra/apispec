@@ -50,6 +50,10 @@ type ContextProviderImpl struct {
 	// sliceEnds backs sliceEndAt: one answer per call that spreads a slice and
 	// way of reading it, whichever invocation and however many tree nodes ask.
 	sliceEnds map[sliceEndKey]*sliceEnd
+
+	// storesIn backs sliceReader.stores: whether a function stores in a
+	// slice it is passed.
+	storesIn map[metadata.HandedSlice]bool
 }
 
 // NewContextProvider creates a new context provider

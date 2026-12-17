@@ -2002,10 +2002,23 @@ func extractReturns(body *ast.BlockStmt, info *types.Info, pkgName string, fset 
 // on h. Only those that hold a function, an interface or a pointer are listed:
 // a write through the address then changes which handler the variable stands
 // for, where a struct stays of its type whatever is written to it.
+//
+// So is a number the body makes a slice's length of (`make([]H, n)`), for which
+// the list also has what else writes it and is no Assignment: `n++`, and a range
+// clause that assigns it.
 func addressedLocals(fn *ast.FuncDecl, info *types.Info) []string {
 	if fn.Body == nil || info == nil {
 		return nil
 	}
+	var lengths []types.Object
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && len(call.Args) > 1 && isBuiltinCall(call, "make", info) {
+			if id, ok := ast.Unparen(call.Args[1]).(*ast.Ident); ok {
+				lengths = append(lengths, info.Uses[id])
+			}
+		}
+		return true
+	})
 	var out []string
 	mark := func(e ast.Expr) {
 		id, ok := ast.Unparen(e).(*ast.Ident)
@@ -2019,10 +2032,23 @@ func addressedLocals(fn *ast.FuncDecl, info *types.Info) []string {
 		switch v.Type().Underlying().(type) {
 		case *types.Signature, *types.Interface, *types.Pointer:
 			out = append(out, id.Name)
+		case *types.Basic:
+			if slices.Contains(lengths, types.Object(v)) {
+				out = append(out, id.Name)
+			}
 		}
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.IncDecStmt:
+			if len(lengths) > 0 {
+				mark(n.X)
+			}
+		case *ast.RangeStmt:
+			if len(lengths) > 0 && n.Tok == token.ASSIGN {
+				mark(n.Key)
+				mark(n.Value)
+			}
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
 				mark(n.X)
@@ -2372,6 +2398,7 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 //	set(&hs)                    // Value is empty: anything
 //	_ = append(hs[:0], h)       // Value is h, written over hs[0]
 //	clear(hs)                   // Value is nil
+//	change(hs)                  // Handed is change: it may store in hs
 //
 // Two variables can share one array (`alias := hs`, `rest := hs[1:]`), and a
 // store through either is recorded for both, the other one's without an Index.
@@ -2398,6 +2425,7 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		value, index  ast.Expr
 		first, ranged bool
 		none          bool // stores nil, which no expression in the body says
+		handed        *HandedSlice
 		// over is set for an append to it, which is a store only where that
 		// writes over elements (overwrites).
 		over *sliceBase
@@ -2463,6 +2491,17 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		}
 		stores[n].first = whole && stores[n].index == nil
 	}
+	passed := func(slice, fun ast.Expr, at token.Pos, arg int, spread bool) {
+		n := len(stores)
+		if into(slice, nil, false); len(stores) > n {
+			stores[n].at, stores[n].handed = at, handedSlice(fun, arg, spread, info, metadata)
+		}
+	}
+	addressed := func(target ast.Expr) {
+		into(target, nil, false)
+		element(target, nil, false)
+		set(target, false)
+	}
 	share := func(target, value ast.Expr) {
 		id, ok := ast.Unparen(target).(*ast.Ident)
 		if !ok {
@@ -2514,9 +2553,13 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 			set(n.Value, false)
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
-				into(n.X, nil, false)
-				element(n.X, nil, false)
-				set(n.X, false)
+				addressed(n.X)
+			}
+		case *ast.SelectorExpr:
+			if sel := info.Selections[n]; takesAddress(sel) {
+				addressed(n.X) // hs.Reset() is (&hs).Reset()
+			} else if sel != nil && sel.Kind() == types.MethodVal {
+				passed(n.X, n, n.Pos(), ReceiverArg, false)
 			}
 		case *ast.CallExpr:
 			switch {
@@ -2537,6 +2580,10 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 						in: base.obj, at: n.Pos(), value: arg, over: &base, to: results[n],
 						ranged: n.Ellipsis.IsValid() && i == len(n.Args)-2,
 					})
+				}
+			default:
+				for _, i := range sliceArgs(n, info) {
+					passed(n.Args[i], n.Fun, n.Pos(), i, n.Ellipsis.IsValid() && i == len(n.Args)-1)
 				}
 			}
 		}
@@ -2585,6 +2632,7 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 			Position: metadata.positionIndex(s.at, fset),
 			Value:    *NewCallArgument(metadata),
 			Range:    s.ranged,
+			Handed:   s.handed,
 		}
 		if s.value != nil {
 			write.Value = *ExprToCallArgument(s.value, info, pkgName, fset, metadata)
@@ -2632,6 +2680,64 @@ func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		}
 	}
 	return out
+}
+
+// sliceArgs returns the arguments of a call that the function called takes as a
+// slice, and so can store in. One listed for a `...[]H` is not: like any slice
+// put in another, it is not followed. None for a conversion or a predeclared
+// function.
+func sliceArgs(call *ast.CallExpr, info *types.Info) []int {
+	fun := info.Types[call.Fun]
+	if fun.IsType() || fun.IsBuiltin() || fun.Type == nil {
+		return nil
+	}
+	sig, ok := fun.Type.Underlying().(*types.Signature)
+	if !ok {
+		return nil
+	}
+	var out []int
+	for i := range call.Args {
+		if i >= sig.Params().Len() || (sig.Variadic() && i == sig.Params().Len()-1 && !call.Ellipsis.IsValid()) {
+			break
+		}
+		if isSlice(sig.Params().At(i).Type()) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// handedSlice names the function that a call of fun passes a slice to.
+func handedSlice(fun ast.Expr, arg int, spread bool, info *types.Info, metadata *Metadata) *HandedSlice {
+	var name, pkg, recv string
+	var fn *types.Func
+	fun = ast.Unparen(fun)
+	switch x := fun.(type) {
+	case *ast.IndexExpr: // an instance of a generic function
+		fun = x.X
+	case *ast.IndexListExpr:
+		fun = x.X
+	}
+	switch x := fun.(type) {
+	case *ast.Ident:
+		fn, _ = info.Uses[x].(*types.Func)
+	case *ast.SelectorExpr:
+		// A method expression takes its receiver as the first argument.
+		if sel := info.Selections[x]; sel == nil || sel.Kind() == types.MethodVal {
+			fn, _ = info.Uses[x.Sel].(*types.Func)
+		}
+	}
+	if fn != nil && fn.Pkg() != nil {
+		if r := fn.Origin().Type().(*types.Signature).Recv(); r == nil {
+			name, pkg = fn.Name(), fn.Pkg().Path()
+		} else if !types.IsInterface(r.Type()) {
+			name, pkg, recv = fn.Name(), fn.Pkg().Path(), getReceiverTypeString(r.Type())
+		}
+	}
+	return &HandedSlice{
+		Name: metadata.StringPool.Get(name), Pkg: metadata.StringPool.Get(pkg), RecvType: metadata.StringPool.Get(recv),
+		Arg: arg, Spread: spread,
+	}
 }
 
 // sliceBase is the slice variable whose array an expression's value may share.
