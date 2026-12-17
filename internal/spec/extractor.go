@@ -361,9 +361,10 @@ type ResponseInfo struct {
 	// it would claim an empty answer where one is always sent.
 	bodyUnread bool
 
-	// detached reports whether the writer an unresolved status is written to is
-	// provably not the response's (see WriterDetached); nil when nothing needs
-	// asking. Asked only of a write that would be documented, and cleared there.
+	// detached reports whether the writer this is written to is provably not
+	// the response's (see WriterDetached); nil when nothing needs asking. Read
+	// off by pairing, which asks it of few writes and clears it on all: kept, it
+	// would keep the write's node alive.
 	detached func() bool
 }
 
@@ -2388,6 +2389,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		// as extracted: store merges other fragments' sites into a kept
 		// response's EntrySites.
 		sites []codePos
+		// detached is the response's own (see ResponseInfo.detached).
+		detached func() bool
 	}
 
 	saved := route.Response
@@ -2419,6 +2422,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			file, line, col = positionOfInstanceID(cand.at)
 		}
 		for _, resp := range resps {
+			var detached func() bool
+			if resp != nil {
+				detached, resp.detached = resp.detached, nil
+			}
 			// A stream write carries its body in Schema rather than as a Go
 			// BodyType, and takes its status from ImplicitStatus further down —
 			// so on both counts it looked like nothing resolved and was dropped
@@ -2446,7 +2453,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// to the right verb branch.
 			resp.File, resp.Line = file, line
 			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites})
+			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached})
 		}
 	}
 	route.Response = saved
@@ -3271,8 +3278,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		for _, u := range unreadWrites {
 			f, at := u.f, posOf(u.f)
-			detached := f.resp.detached
-			f.resp.detached = nil
 			if f.resp.bodyUnread {
 				continue
 			}
@@ -3292,11 +3297,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 			if slices.ContainsFunc(commitsOn[f.chain], func(c *fragment) bool {
 				x, y := framePositions(posOf(c), at)
-				return x != y && x.file == y.file && e.controlFlow().dominates(x, y)
+				return x != y && x.file == y.file && e.controlFlow().dominates(x, y) &&
+					(c.detached == nil || !c.detached()) // one sent to a recorder is no response
 			}) {
 				continue // a response already went out: the server ignores it
 			}
-			if detached != nil && detached() {
+			if f.detached != nil && f.detached() {
 				continue
 			}
 			// What runs after the write, in its own frame or in one it calls
@@ -5279,6 +5285,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		HeaderDeclaration:   r.pattern.ContentTypeFromHeaderWrite,
 		MediaTypeFromHeader: takesHeaderMediaType(&r.pattern),
 		DefersHeaders:       r.pattern.DefersHeaders,
+		detached:            func() bool { return r.destResolver.WriterDetached(node) },
 	}
 
 	edge := node.GetEdge()
@@ -5539,6 +5546,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 					Schema:              respInfo.Schema,
 					MediaTypeFromHeader: respInfo.MediaTypeFromHeader,
 					DefersHeaders:       respInfo.DefersHeaders,
+					detached:            respInfo.detached,
 				}
 			}
 			out := make([]*ResponseInfo, 0, len(expanded)+1)
@@ -5562,7 +5570,6 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		if r.pattern.StatusFromArg {
 			respInfo.StatusUnresolved = true
 			respInfo.bodyUnread = r.pattern.TypeFromArg || r.pattern.TypeFromResult
-			respInfo.detached = func() bool { return r.destResolver.WriterDetached(node) }
 			return []*ResponseInfo{respInfo}
 		}
 		return nil
