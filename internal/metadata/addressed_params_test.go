@@ -129,7 +129,8 @@ type S struct{ ok bool }
 
 // TestShadowDecls covers the writes to a local named like a parameter that are
 // no assignment statement: `var`, with a value and without, and both variables
-// of a range. One that writes the parameter itself, or another name, is none.
+// of a range. A declaration that writes another name is none; a range clause
+// that assigns the parameter itself is recorded, and is not marked Shadow.
 func TestShadowDecls(t *testing.T) {
 	src := `package p
 func f() (string, error) { return "", nil }
@@ -141,7 +142,7 @@ func Fn(res string, xs []string, ok bool) {
 	for res := range xs { _ = res }
 	for _, res = range xs { _ = res }
 	{ res := ""; for _, res = range xs { _ = res } }
-	for _, other := range xs { var n = other; _ = n }
+	for other := 0; other < len(xs); other++ { var n = other; _ = n }
 }
 type S struct{}
 func (S) M(res string) { { var res = "b"; _ = res } }
@@ -155,10 +156,10 @@ func (S) None(string) { var res = "c"; _ = res }
 		t.Helper()
 		var got []string
 		for _, w := range decls["res"] {
-			if !w.Shadow {
-				t.Errorf("%s: %+v is not marked Shadow", scope, w)
-			}
 			value := CallArgToString(&w.Value)
+			if !w.Shadow {
+				value = "param " + value
+			}
 			if w.Decl {
 				value = "new " + value
 			}
@@ -172,7 +173,7 @@ func (S) None(string) { var res = "c"; _ = res }
 		}
 	}
 	check("Fn", md.FunctionInPackage("p", "Fn").ShadowDecls,
-		"new a", "new ", "new func() (string, error)()", "new xs", "new xs", "xs")
+		"new a", "new ", "new func() (string, error)()", "new xs", "new xs", "param xs", "xs")
 	check("f", md.FunctionInPackage("p", "f").ShadowDecls)
 	methods := md.TypeInPackage("p", "S").Methods
 	for i := range methods {
@@ -181,6 +182,80 @@ func (S) None(string) { var res = "c"; _ = res }
 			check(name, methods[i].ShadowDecls, "new b")
 		case "None":
 			check(name, methods[i].ShadowDecls)
+		}
+	}
+}
+
+// TestSliceWrites covers what is recorded of a slice variable beside its
+// assignments, whatever its name: `var` declarations and range clauses, the
+// variable ranging over a parameter, and the changes made without assigning it.
+func TestSliceWrites(t *testing.T) {
+	src := `package p
+type list []string
+func Fn(in ...string) {
+	var a []string
+	var b list = in
+	for _, c := range [][]string{in} { _ = c }
+	for i, d := range in { _, _ = i, d }
+	for _, in = range [][]string{a} { }
+	for _, e := range a { var n int; _, _ = e, n }
+	a[0] = "x"
+	copy(b, a)
+	f := []string{}
+	set(&f)
+	g := in[1:]
+	h := in[:1]
+	_, _ = g, h
+}
+func set(p *[]string) {}
+func copy(a, b []string) {}
+type S struct{}
+func (S) M() { c, d, e := []string{}, []string{}, [2]string{}; (c)[0], e[0] = "", ""; _ = &d[0] }
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+	fn := md.FunctionInPackage("p", "Fn")
+
+	got := map[string]string{}
+	for name, writes := range fn.ShadowDecls {
+		for _, w := range writes {
+			if w.Shadow {
+				t.Errorf("%s: marked Shadow, and no parameter has its variable's name", name)
+			}
+			form := CallArgToString(&w.Value)
+			if w.Range {
+				form = "range " + form
+			}
+			got[name] += form + ";"
+		}
+	}
+	for name, want := range map[string]string{"a": ";", "b": "in;", "i": "range in;", "d": "range in;"} {
+		if got[name] != want {
+			t.Errorf("writes to %s = %q, want %q", name, got[name], want)
+		}
+	}
+	for _, name := range []string{"c", "in"} {
+		if w := fn.ShadowDecls[name]; len(w) != 1 || !w[0].Range {
+			t.Errorf("writes to %s = %+v, want one range clause", name, w)
+		}
+	}
+	for _, name := range []string{"e", "n"} {
+		if w, ok := fn.ShadowDecls[name]; ok {
+			t.Errorf("%s is no slice and ranges over no parameter, recorded %+v", name, w)
+		}
+	}
+
+	// The package's own copy is no builtin, so it changes nothing here.
+	if want := []string{"a", "f"}; !slices.Equal(fn.PatchedSlices, want) {
+		t.Errorf("PatchedSlices = %v, want %v", fn.PatchedSlices, want)
+	}
+	if m := md.TypeInPackage("p", "S").Methods[0]; !slices.Equal(m.PatchedSlices, []string{"c", "d"}) {
+		t.Errorf("method PatchedSlices = %v, want [c d]: an array is no slice", m.PatchedSlices)
+	}
+	for name, want := range map[string]bool{"g": false, "h": true} {
+		if got := fn.AssignmentMap[name][0].Value.Capped; got != want {
+			t.Errorf("%s: Capped = %v, want %v", name, got, want)
 		}
 	}
 }

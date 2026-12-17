@@ -159,7 +159,10 @@ func TestSpreadElementsMemoMatchesSpreadTail(t *testing.T) {
 	}
 	sawOuter, sawInner := false, false
 	for key, elems := range tree.spreadElems {
-		values, outer, _ := spreadTail(spreadArgOf(key.call), key.inv, 0)
+		values, outer := spreadTail(NewContextProvider(meta), key.call, key.inv)
+		if key.inv == nil {
+			continue // the prune's index alone asks without a frame
+		}
 		name := getString(meta, key.call.Callee.Name) + " in " + getString(meta, key.inv.Callee.Name)
 		if elems.outer != outer {
 			t.Errorf("%s: memoized outer=%v, spreadTail says %v", name, elems.outer, outer)

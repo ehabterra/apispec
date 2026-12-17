@@ -46,6 +46,10 @@ type ContextProviderImpl struct {
 	// reassigned backs reassignedPackageVar, built on first use: package path
 	// -> the package-level variables some function body assigns.
 	reassigned map[string]map[string]bool
+
+	// sliceEnds backs sliceEndAt: one answer per call that spreads a slice,
+	// whichever invocation and however many tree nodes ask.
+	sliceEnds map[*metadata.CallGraphEdge]*sliceEnd
 }
 
 // NewContextProvider creates a new context provider

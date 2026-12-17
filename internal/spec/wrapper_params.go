@@ -140,7 +140,10 @@ func (p *paramIndex) indexOf(w *wrapperMethod, arg *metadata.CallArgument) (int,
 			seen[name] = true
 			shadows := slices.Contains(params, name)
 			for _, assign := range p.writesOf(w, name) {
-				if shadows && !assign.Shadow {
+				// What a range variable is an element of is several values, so it
+				// is followed only to tell a local from the parameter it is named
+				// like.
+				if (shadows && !assign.Shadow) || (!shadows && assign.Range) {
 					continue
 				}
 				value := assign.Value

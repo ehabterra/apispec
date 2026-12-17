@@ -434,6 +434,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.ShadowedParams = shadowedParams(fn, info)
 				m.InterfaceVars = ifaceVars
 				m.ShadowDecls = shadowDecls(fn, info, params, pkgName, fset, metadata)
+				m.PatchedSlices = patchedSlices(fn, info)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
 			}
@@ -1606,6 +1607,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			ShadowedParams:  shadowedParams(fn, info),
 			InterfaceVars:   interfaceVars(fn, info, fset),
 			ShadowDecls:     shadowDecls(fn, info, params, pkgName, fset, metadata),
+			PatchedSlices:   patchedSlices(fn, info),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
@@ -2240,8 +2242,8 @@ func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
 	return out
 }
 
-// shadowDecls returns the writes fn's body makes to a local named like one of
-// its parameters by a statement that is no assignment, by that name:
+// shadowDecls returns the writes fn's body makes, by a statement that is no
+// assignment, to a local named like one of its parameters, by that name:
 //
 //	var h = wrap(h)           // Value is wrap(h)
 //	var h http.Handler        // Value is empty
@@ -2250,18 +2252,29 @@ func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
 // Such a local reads as the parameter unless everything written to it is known,
 // and AssignmentMap leaves these out: a method's holds no `var` declaration,
 // and neither kind holds a range variable.
+//
+// A slice variable is recorded whatever its name, since what a slice ends with
+// is read from all that was written to it. So is a variable that ranges over a
+// parameter, which holds what the caller passed (`for _, h := range hs`), and a
+// parameter a range clause assigns (`for _, h = range hs`).
 func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Object, pkgName string, fset *token.FileSet, metadata *Metadata) map[string][]Assignment {
-	if fn.Body == nil || len(params) == 0 {
+	if fn.Body == nil || info == nil {
 		return nil
 	}
 	var out map[string][]Assignment
-	add := func(target, value ast.Expr, decl bool) {
+	add := func(target, value ast.Expr, decl, ranged bool) {
 		id, ok := ast.Unparen(target).(*ast.Ident)
 		if !ok {
 			return
 		}
+		obj := info.ObjectOf(id)
+		if obj == nil || id.Name == "_" {
+			return
+		}
 		param, named := params[id.Name]
-		if obj := info.ObjectOf(id); !named || obj == nil || obj == param {
+		shadow := named && obj != param
+		overParam := ranged && (named || namesParameter(value, info, params))
+		if !shadow && !overParam && !isSlice(obj.Type()) {
 			return
 		}
 		write := Assignment{
@@ -2269,8 +2282,9 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 			Pkg:          metadata.StringPool.Get(pkgName),
 			Position:     metadata.positionIndex(id.Pos(), fset),
 			Value:        *NewCallArgument(metadata),
-			Shadow:       true,
+			Shadow:       shadow,
 			Decl:         decl,
+			Range:        ranged,
 		}
 		if value != nil {
 			write.Value = *ExprToCallArgument(value, info, pkgName, fset, metadata)
@@ -2286,20 +2300,82 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 			for i, name := range n.Names {
 				switch {
 				case len(n.Values) == len(n.Names):
-					add(name, n.Values[i], true)
+					add(name, n.Values[i], true, false)
 				case len(n.Values) == 1:
-					add(name, n.Values[0], true)
+					add(name, n.Values[0], true, false)
 				default:
-					add(name, nil, true)
+					add(name, nil, true, false)
 				}
 			}
 		case *ast.RangeStmt:
-			add(n.Key, n.X, n.Tok == token.DEFINE)
-			add(n.Value, n.X, n.Tok == token.DEFINE)
+			add(n.Key, n.X, n.Tok == token.DEFINE, true)
+			add(n.Value, n.X, n.Tok == token.DEFINE, true)
 		}
 		return true
 	})
 	return out
+}
+
+// patchedSlices returns the names of the slice variables fn's body changes
+// other than by assigning them (Function.PatchedSlices), in the order it first
+// does: an element is stored, `copy` fills it, or its address is taken.
+func patchedSlices(fn *ast.FuncDecl, info *types.Info) []string {
+	if fn.Body == nil || info == nil {
+		return nil
+	}
+	var out []string
+	mark := func(e ast.Expr) {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		if !ok || slices.Contains(out, id.Name) {
+			return
+		}
+		if obj := info.ObjectOf(id); obj != nil && isSlice(obj.Type()) {
+			out = append(out, id.Name)
+		}
+	}
+	element := func(e ast.Expr) {
+		if ix, ok := ast.Unparen(e).(*ast.IndexExpr); ok {
+			mark(ix.X)
+		}
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range n.Lhs {
+				element(lhs)
+			}
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				mark(n.X)
+				element(n.X)
+			}
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) == 2 && info.Uses[id] == types.Universe.Lookup("copy") {
+				mark(n.Args[0])
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// isSlice reports whether t is a slice, declared under a name or not.
+func isSlice(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	_, ok := t.Underlying().(*types.Slice)
+	return ok
+}
+
+// namesParameter reports whether e is the bare name of one of params.
+func namesParameter(e ast.Expr, info *types.Info, params map[string]types.Object) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj, named := params[id.Name]
+	return named && info.ObjectOf(id) == obj
 }
 
 // paramObjects maps each named parameter of fn to the variable go/types

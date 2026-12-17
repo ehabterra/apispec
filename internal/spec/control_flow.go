@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -525,6 +526,43 @@ func (idx *blockIndex) sharesRegion(a, b codePos) bool {
 	}
 	for _, block := range idx.byFile[a.file] {
 		if block.Kind != metadata.BlockScope && blockContains(block.Block, a) && blockContains(block.Block, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// runsAgain reports whether a loop or a function literal holds both positions:
+// either may then run before the other, whichever is written first.
+func (idx *blockIndex) runsAgain(a, b codePos) bool {
+	if idx == nil {
+		return false
+	}
+	for _, block := range idx.byFile[a.file] {
+		if (block.Kind == metadata.BlockLoop || block.Kind == metadata.BlockFuncLit) &&
+			blockContains(block.Block, a) && blockContains(block.Block, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// loops reports whether a loop body holds pos and not outside, which is the
+// zero position when any loop will do.
+func (idx *blockIndex) loops(pos, outside codePos) bool {
+	return idx != nil && pos.valid() && slices.ContainsFunc(idx.byFile[pos.file], func(b indexedBlock) bool {
+		return b.Kind == metadata.BlockLoop && blockContains(b.Block, pos) && !blockContains(b.Block, outside)
+	})
+}
+
+// declaredAway reports whether a name declared at decl is not the one read at
+// reader: some region holds the declaration and not the reader.
+func (idx *blockIndex) declaredAway(decl, reader codePos) bool {
+	if idx == nil {
+		return false
+	}
+	for _, block := range idx.byFile[decl.file] {
+		if blockContains(block.Block, decl) && !blockContains(block.Block, reader) {
 			return true
 		}
 	}

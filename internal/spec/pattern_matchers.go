@@ -3031,20 +3031,16 @@ func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge,
 	if !r.pattern.HandlerArgFromEnd || spreadArgOf(edge) != arg || node == nil {
 		return arg, node
 	}
-	// site is the node whose call writes slice, and frame the invocation of the
-	// function that call is in. A chain the function was itself passed as a
-	// slice is written one frame further out, where both move.
-	slice, site := arg, node
+	// site is the node whose call spreads the slice, and frame the invocation
+	// of the function that call is in. A chain the function was itself passed
+	// as a slice is written one frame further out, where both move.
+	site := node
 	frame, inv := invocationFrameOf(site)
-	for hops := 0; hops < paramHopLimit; hops++ {
-		next := forwardedChain(slice, inv)
-		if next == nil {
-			break
-		}
-		slice, site = next, frame
+	for hops := 0; hops < paramHopLimit && forwardedChain(r.contextProvider, site.GetEdge(), inv) != nil; hops++ {
+		site = frame
 		frame, inv = invocationFrameOf(site)
 	}
-	elem, outer := lastSpreadElement(slice, inv)
+	elem, outer := lastSpreadElement(r.contextProvider, site.GetEdge(), inv)
 	switch {
 	case elem == nil:
 		return arg, node

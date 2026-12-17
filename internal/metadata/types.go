@@ -1285,6 +1285,8 @@ type Method struct {
 	InterfaceVars *InterfaceVars `yaml:"-"`
 	// ShadowDecls: see Function.ShadowDecls.
 	ShadowDecls map[string][]Assignment `yaml:"-"`
+	// PatchedSlices: see Function.PatchedSlices.
+	PatchedSlices []string `yaml:"-"`
 }
 
 // InterfaceVars is what a body does to its interface-typed variables —
@@ -1386,12 +1388,17 @@ type Function struct {
 	// interface-typed variable, nil when it is. Not serialized, like
 	// AddressedParams.
 	InterfaceVars *InterfaceVars `yaml:"-"`
-	// ShadowDecls holds, by name, the `var` declarations and range variables
-	// that write a local named like a parameter (see shadowDecls). Every other
-	// write to such a local is an AssignmentMap entry marked Shadow, and a
+	// ShadowDecls holds, by name, the `var` declarations and range clauses
+	// that write a local named like a parameter or any slice variable (see
+	// shadowDecls). Every other write to one is an AssignmentMap entry, and a
 	// function's initialized `var` is in both. Not serialized, like
 	// AddressedParams.
 	ShadowDecls map[string][]Assignment `yaml:"-"`
+	// PatchedSlices names the slice variables the body changes without
+	// assigning them: `hs[i] = h`, `copy(hs, …)`, or a write through `&hs`.
+	// What was last assigned to one is then not all it holds. Not serialized,
+	// like AddressedParams.
+	PatchedSlices []string `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function
@@ -1671,6 +1678,10 @@ type Assignment struct {
 	// that name outside the block reads another variable — which a name-keyed
 	// AssignmentMap otherwise conflates. Not serialized, like Shadow.
 	Decl bool `yaml:"-"`
+	// Range marks a write a range clause makes: Value is what is ranged over,
+	// and the variable holds an element or an index of it. Not serialized,
+	// like Shadow.
+	Range bool `yaml:"-"`
 
 	// Target is the package-level variable the assignment writes, when it
 	// writes one: `API = engine.Group("/api")` inside a function. Nil for a
@@ -1744,6 +1755,12 @@ type CallArgument struct {
 	// declared function the parameter happens to share a name with, which is not
 	// what it holds. Beside Local for the same padding.
 	Param bool `yaml:"-"`
+
+	// Capped records, for a slice expression, that it has an upper bound:
+	// `hs[1:]` ends where hs does and `hs[:1]` need not, while Args lists the
+	// bounds written without saying which they are. Beside Param for the same
+	// padding.
+	Capped bool `yaml:"-"`
 
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 

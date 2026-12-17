@@ -443,6 +443,7 @@ func handleSliceExpr(e *ast.SliceExpr, info *types.Info, pkgName string, fset *t
 	arg := NewCallArgument(meta)
 	arg.SetKind(KindSlice)
 	arg.X = x
+	arg.Capped = e.High != nil
 	arg.Args = args
 	arg.SetPosition(meta.positionString(e.Pos(), fset))
 	return arg
