@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.15] - 2026-12-17
+
+gin and echo static-file routes are documented, and the response headers and
+handler values added in 0.5.14 now hold in more projects: ones that use two
+frameworks, handlers held in an `http.Handler` variable or an alias type, and
+headers set around a `break` or `continue`. String enum values keep their full
+text.
+
 ### Added
 
 - **gin and echo static-file routes.** gin `Static`/`StaticFS`/`StaticFile`/
@@ -19,6 +27,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only at runtime is reported rather than documented at the root. A route
   pattern can now name the catch-all its registrar appends with
   `pathCatchAll:` (#799).
+
+### Fixed
+
+- **Response headers and media types in mixed-framework projects.** A module
+  that uses two frameworks (gin beside gorilla/mux, say) documented the
+  second one's routes without the headers their handlers set, and with a
+  default media type in place of the `Content-Type` they declared. Both
+  frameworks' declarations are now read (#803).
+- **Handlers held in an `http.Handler` variable.** A route registered with an
+  interface value documented the first implementer found in the module. One
+  provable assignment now narrows the route to that implementer; otherwise
+  the candidates' responses are documented together, as an `anyOf` where they
+  differ. The `operationId` comes from the method and path instead of the
+  interface type (#793).
+- **Handler values of an alias type** (`type A = B`) documented no parameters
+  or responses. The alias is now followed to the type whose `ServeHTTP` runs,
+  through alias chains and across packages (#794).
+- **Summaries for handlers passed as struct literals.** `mux.Handle("/x",
+  health{})` now takes its summary from the doc comment on `ServeHTTP`, as a
+  handler variable already did (#792).
+- **Headers set after a `break` or `continue`.** A header written after a loop
+  or switch was also documented on the response of a branch that had already
+  left it, and left off responses it does follow. Both are fixed (#806).
+- **A header named by a reassigned package variable.** When a function
+  literal at package level overwrote the variable, the header was documented
+  under the variable's initial value. A name known only at run time is now
+  left out (#801).
+- **String enum values keep their exact text.** A constant longer than about
+  70 characters was cut short with `...`, and one holding a quote, a backslash
+  or a line break was documented with Go's escapes still in it (#818).
+- **Constants survive a saved metadata file.** String, float and large integer
+  constants written to metadata YAML loaded back empty. They now load with
+  their value; generated specs were not affected (#802).
 
 ## [0.5.14] - 2026-12-14
 
@@ -2053,7 +2094,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.14...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.15...HEAD
+[0.5.15]: https://github.com/ehabterra/apispec/compare/v0.5.14...v0.5.15
 [0.5.14]: https://github.com/ehabterra/apispec/compare/v0.5.13...v0.5.14
 [0.5.13]: https://github.com/ehabterra/apispec/compare/v0.5.12...v0.5.13
 [0.5.12]: https://github.com/ehabterra/apispec/compare/v0.5.11...v0.5.12
