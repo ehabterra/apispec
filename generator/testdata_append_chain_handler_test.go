@@ -1,0 +1,121 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//	http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"testing"
+
+	"github.com/ehabterra/apispec/spec"
+)
+
+// TestTestdata_AppendChainHandler covers issue #868: a helper that builds its
+// handler chain in a slice and spreads it into a registrar that takes the
+// handler last. The operation is the endpoint's, the last element's; a caller
+// that passes no middleware keeps its route, and a chain nothing shows the end
+// of claims no handler. The summary is what tells the endpoint from a
+// middleware: the request and response follow the whole chain.
+func TestTestdata_AppendChainHandler(t *testing.T) {
+	const (
+		create = "create makes an item."
+		auth   = "auth is the middleware."
+		last   = "last ends a chain in its caller's stead."
+		ping   = "Ping answers with no body."
+	)
+	assertSummaries := func(t *testing.T, out *spec.OpenAPISpec, bodies helperRoutes, summaries map[string][]string) {
+		t.Helper()
+		ops := assertHelperRoutes(t, out, bodies)
+		described := 0
+		for want, routes := range summaries {
+			if want == "" {
+				assertUndescribed(t, ops, routes...)
+			}
+			for _, route := range routes {
+				described++
+				if op := ops[route]; op != nil && op.Summary != want {
+					t.Errorf("%s is described as %q, want %q", route, op.Summary, want)
+				}
+			}
+		}
+		if described != len(bodies) {
+			t.Errorf("%d of %d routes have their summary pinned", described, len(bodies))
+		}
+	}
+
+	t.Run("gin", func(t *testing.T) {
+		out := loadTestdata(t, "append_chain_handler_gin", spec.DefaultGinConfig())
+		bodies := helperRoutes{}
+		summaries := map[string][]string{
+			create: {
+				// The caller's handler goes last, with middleware or without.
+				"POST /single", "POST /single/alone",
+				"POST /both", "PUT /both", "POST /both/alone", "PUT /both/alone",
+				"POST /inline", "POST /inline/alone", "POST /inline-both", "PUT /inline-both",
+				"POST /declared", "POST /behind-auth", "POST /literal", "POST /steps",
+				"POST /optional", "POST /self",
+				// Both paths write the chain out and end it with the same handler.
+				"POST /guarded", "POST /guarded/alone", "POST /either-way", "PUT /either-way",
+				"POST /plain/guarded", "POST /plain/guarded/alone", "POST /plain/either-way",
+				"POST /grown", // registered before the chain grew
+				// The caller's chain does.
+				"POST /chain", "POST /chain-both", "PUT /chain-both",
+				"POST /onward", "PUT /onward", "POST /adapted",
+				// No middleware follows the handler.
+				"POST /first/alone", "POST /first-apart/alone", "POST /plain/first/alone",
+				// From another package.
+				"POST /kit/add", "POST /kit/add/alone", "POST /kit/add-both", "PUT /kit/add-both",
+				"POST /kit/plain", "POST /kit/plain/alone",
+				// Plain functions, and main itself.
+				"POST /plain/single", "POST /plain/single/alone", "POST /plain/inline",
+				"POST /plain/literal", "POST /plain/steps", "POST /plain/chain", "POST /main",
+			},
+			// The middleware follows the handler, so it is what gin ends with.
+			// So is the helper's own, for a caller that passes nothing after it.
+			auth: {
+				"POST /first", "POST /first-apart", "POST /plain/first",
+				"POST /chain/alone", "POST /plain/chain/alone",
+			},
+			last: {"PUT /grown", "POST /over", "POST /plain/over"},
+			ping: {"POST /pinged"},
+			"": {
+				"POST /branch", "POST /plain/branch", "POST /replaced", "POST /mapped",
+				"POST /called", "POST /patched", "POST /shadowed", "POST /listed",
+				"POST /ordered", "POST /rewritten",
+			},
+		}
+		for _, route := range summaries[create] {
+			bodies[route] = "In>Item"
+		}
+		for _, route := range summaries[auth] {
+			bodies[route] = ""
+		}
+		for _, summary := range []string{last, ping, ""} {
+			for _, route := range summaries[summary] {
+				bodies[route] = ">" // nothing of create's
+			}
+		}
+		assertSummaries(t, out, bodies, summaries)
+	})
+
+	t.Run("fiber", func(t *testing.T) {
+		out := loadTestdata(t, "append_chain_handler_fiber", spec.DefaultFiberConfig())
+		assertSummaries(t, out, helperRoutes{
+			"POST /single": "In>Item", "POST /single/alone": "In>Item",
+			"POST /both": "In>Item", "PUT /both": "In>Item",
+			"POST /plain": "In>Item",
+		}, map[string][]string{create: {
+			"POST /single", "POST /single/alone", "POST /both", "PUT /both", "POST /plain",
+		}})
+	})
+}

@@ -1,0 +1,404 @@
+// Fixture: registration helpers that build the handler chain in a slice of
+// their own and spread it into the registrar (issue #868). gin's endpoint is
+// the chain's LAST element, whichever parameter the expression mentions first:
+//
+//	func (r *router) single(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+//		hs := append(ms, h)
+//		r.e.POST(p, hs...)
+//	}
+//
+// Methods and plain functions are read by different code, so every shape is
+// here as both.
+package main
+
+import (
+	"net/http"
+	"os"
+	"slices"
+
+	"github.com/gin-gonic/gin"
+
+	"append-chain-handler-gin/kit"
+)
+
+type In struct {
+	Name string `json:"name"`
+}
+
+type Item struct {
+	ID int `json:"id"`
+}
+
+// create makes an item.
+func create(c *gin.Context) {
+	var in In
+	_ = c.ShouldBindJSON(&in)
+	c.JSON(http.StatusOK, Item{})
+}
+
+// auth is the middleware.
+func auth(c *gin.Context) { c.Next() }
+
+// last ends a chain in its caller's stead.
+func last(c *gin.Context) { c.Status(http.StatusNoContent) }
+
+type router struct {
+	e  *gin.Engine
+	ms []gin.HandlerFunc
+}
+
+// The caller's handler goes last.
+
+func (r *router) single(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	r.e.POST(p, hs...)
+}
+
+func (r *router) both(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	r.e.POST(p, hs...)
+	r.e.PUT(p, hs...)
+}
+
+func (r *router) inline(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	r.e.POST(p, append(ms, h)...)
+}
+
+func (r *router) inlineBoth(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	r.e.POST(p, append(ms, h)...)
+	r.e.PUT(p, append(ms, h)...)
+}
+
+func (r *router) declared(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	var hs = append(ms, h)
+	r.e.POST(p, hs...)
+}
+
+func (r *router) behindAuth(p string, h gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{auth}, h)
+	r.e.POST(p, hs...)
+}
+
+func (r *router) literal(p string, h gin.HandlerFunc) {
+	hs := gin.HandlersChain{auth, h}
+	r.e.POST(p, hs...)
+}
+
+func (r *router) steps(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{auth}
+	hs = append(hs, ms...)
+	hs = append(hs, h)
+	r.e.POST(p, hs...)
+}
+
+// optional adds a middleware on one path only; both paths end with h.
+func (r *router) optional(p string, h gin.HandlerFunc, guarded bool) {
+	var hs []gin.HandlerFunc
+	if guarded {
+		hs = append(hs, auth)
+	}
+	hs = append(hs, h)
+	if os.Getenv("TRACE") != "" {
+		hs = append([]gin.HandlerFunc{auth}, hs...)
+	}
+	r.e.POST(p, hs...)
+}
+
+// guarded writes the whole chain again on one path; h still ends it.
+func (r *router) guarded(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	if len(ms) > 0 {
+		hs = append(ms, h)
+	}
+	r.e.POST(p, hs...)
+}
+
+// eitherWay leaves no path without a chain, though it declares an empty one.
+func (r *router) eitherWay(p string, h gin.HandlerFunc, b bool) {
+	var hs []gin.HandlerFunc
+	if b {
+		hs = []gin.HandlerFunc{auth, h}
+	} else {
+		hs = []gin.HandlerFunc{h}
+	}
+	r.e.POST(p, hs...)
+	r.e.PUT(p, hs...)
+}
+
+// pinged ends with another package's function on both paths.
+func (r *router) pinged(p string, b bool) {
+	hs := []gin.HandlerFunc{kit.Ping}
+	if b {
+		hs = []gin.HandlerFunc{auth, kit.Ping}
+	}
+	r.e.POST(p, hs...)
+}
+
+func (r *router) self(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	ms = append(ms, h)
+	r.e.POST(p, ms...)
+}
+
+// grown registers the chain before it goes on growing.
+func (r *router) grown(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	r.e.POST(p, hs...)
+	hs = append(hs, last)
+	r.e.PUT(p, hs...)
+}
+
+// The caller's chain goes last.
+
+func (r *router) chain(p string, ms ...gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{auth}, ms...)
+	r.e.POST(p, hs...)
+}
+
+func (r *router) chainBoth(p string, ms ...gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{auth}, ms...)
+	r.e.POST(p, hs...)
+	r.e.PUT(p, hs...)
+}
+
+// onward hands its chain to chainBoth as a slice, one frame further out.
+func (r *router) onward(p string, ms ...gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{auth}, ms...)
+	r.chainBoth(p, hs...)
+}
+
+// adapted converts the chain one handler at a time.
+func (r *router) adapted(p string, ms ...gin.HandlerFunc) {
+	hs := make([]gin.HandlerFunc, 0, len(ms))
+	for _, m := range ms {
+		hs = append(hs, logged(m))
+	}
+	r.e.POST(p, hs...)
+}
+
+func logged(h gin.HandlerFunc) gin.HandlerFunc { return func(c *gin.Context) { h(c) } }
+
+// Something else goes last, or nothing says what does.
+
+// over ends with a handler of its own.
+func (r *router) over(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	hs = append(hs, last)
+	r.e.POST(p, hs...)
+}
+
+// first ends with the caller's last middleware, and with h when there is none.
+func (r *router) first(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{h}, ms...)
+	r.e.POST(p, hs...)
+}
+
+// firstApart is first with the path between the two.
+func (r *router) firstApart(h gin.HandlerFunc, p string, ms ...gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{h}, ms...)
+	r.e.POST(p, hs...)
+}
+
+// branch ends with one handler or the other.
+func (r *router) branch(p string, h, g gin.HandlerFunc, b bool) {
+	hs := []gin.HandlerFunc{h}
+	if b {
+		hs = []gin.HandlerFunc{g}
+	}
+	r.e.POST(p, hs...)
+}
+
+// replaced registers another chain on one path.
+func (r *router) replaced(p string, ms ...gin.HandlerFunc) {
+	hs := ms
+	if len(hs) == 0 {
+		hs = []gin.HandlerFunc{auth}
+	}
+	r.e.POST(p, hs...)
+}
+
+var chains = map[string][]gin.HandlerFunc{}
+
+func (r *router) mapped(p string, h gin.HandlerFunc) {
+	chains[p] = append(chains[p], h)
+	hs := chains[p]
+	r.e.POST(p, hs...)
+}
+
+func (r *router) called(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := slices.Concat(ms, []gin.HandlerFunc{h})
+	r.e.POST(p, hs...)
+}
+
+func (r *router) patched(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	hs[len(hs)-1] = last
+	r.e.POST(p, hs...)
+}
+
+// ordered hands a chain with a handler of its own in it to a function.
+func (r *router) ordered(p string, ms ...gin.HandlerFunc) {
+	n := 3
+	gs := make([]gin.HandlerFunc, 4)
+	gs[0] = last
+	for i := range ms {
+		gs[i] = ms[i]
+	}
+	hs := trimmed(gs, n)
+	r.e.POST(p, hs...)
+}
+
+func trimmed(hs []gin.HandlerFunc, n int) []gin.HandlerFunc { return hs[:n] }
+
+// rewritten overwrites h between the two chains that name it.
+func (r *router) rewritten(p string, h gin.HandlerFunc, b bool) {
+	hs := []gin.HandlerFunc{h}
+	h = last
+	if b {
+		hs = []gin.HandlerFunc{auth, h}
+	}
+	r.e.POST(p, hs...)
+}
+
+// shadowed calls an append that is not the builtin.
+func (r *router) shadowed(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	append := func(hs []gin.HandlerFunc, h gin.HandlerFunc) []gin.HandlerFunc { return hs }
+	hs := append(ms, h)
+	r.e.POST(p, hs...)
+}
+
+// listed takes a slice, not a variadic chain: the argument is no handler.
+func (r *router) listed(p string, hs []gin.HandlerFunc) {
+	r.e.POST(p, hs...)
+}
+
+func plainSingle(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	e.POST(p, hs...)
+}
+
+func plainInline(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	e.POST(p, append(ms, h)...)
+}
+
+func plainLiteral(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{auth, h}
+	e.POST(p, hs...)
+}
+
+func plainSteps(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{auth}
+	hs = append(hs, ms...)
+	hs = append(hs, h)
+	e.POST(p, hs...)
+}
+
+func plainGuarded(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	if len(ms) > 0 {
+		hs = append(ms, h)
+	}
+	e.POST(p, hs...)
+}
+
+func plainEitherWay(e *gin.Engine, p string, h gin.HandlerFunc, b bool) {
+	var hs []gin.HandlerFunc
+	if b {
+		hs = []gin.HandlerFunc{auth, h}
+	} else {
+		hs = []gin.HandlerFunc{h}
+	}
+	e.POST(p, hs...)
+}
+
+func plainChain(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{auth}, ms...)
+	e.POST(p, hs...)
+}
+
+func plainFirst(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{h}, ms...)
+	e.POST(p, hs...)
+}
+
+func plainOver(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	hs = append(hs, last)
+	e.POST(p, hs...)
+}
+
+func plainBranch(e *gin.Engine, p string, h, g gin.HandlerFunc, b bool) {
+	hs := []gin.HandlerFunc{h}
+	if b {
+		hs = []gin.HandlerFunc{g}
+	}
+	e.POST(p, hs...)
+}
+
+func main() {
+	e := gin.New()
+	r := &router{e: e}
+	r.single("/single", create, auth)
+	r.single("/single/alone", create)
+	r.both("/both", create, auth)
+	r.both("/both/alone", create)
+	r.inline("/inline", create, auth)
+	r.inline("/inline/alone", create)
+	r.inlineBoth("/inline-both", create, auth)
+	r.declared("/declared", create, auth)
+	r.behindAuth("/behind-auth", create)
+	r.literal("/literal", create)
+	r.steps("/steps", create, auth)
+	r.optional("/optional", create, true)
+	r.guarded("/guarded", create, auth)
+	r.guarded("/guarded/alone", create)
+	r.eitherWay("/either-way", create, true)
+	r.pinged("/pinged", true)
+	r.self("/self", create, auth)
+	r.grown("/grown", create, auth)
+	r.chain("/chain", auth, create)
+	r.chain("/chain/alone")
+	r.chainBoth("/chain-both", auth, create)
+	r.onward("/onward", auth, create)
+	r.adapted("/adapted", auth, create)
+
+	r.over("/over", create, auth)
+	r.first("/first", create, auth)
+	r.first("/first/alone", create)
+	r.firstApart(create, "/first-apart", auth)
+	r.firstApart(create, "/first-apart/alone")
+	r.branch("/branch", create, auth, true)
+	r.replaced("/replaced", auth, create)
+	r.mapped("/mapped", create)
+	r.called("/called", create, auth)
+	r.patched("/patched", create, auth)
+	r.ordered("/ordered", auth, create)
+	r.rewritten("/rewritten", create, true)
+	r.shadowed("/shadowed", create, auth)
+	r.listed("/listed", []gin.HandlerFunc{auth, create})
+
+	k := &kit.Kit{E: e}
+	k.Add("/kit/add", create, auth)
+	k.Add("/kit/add/alone", create)
+	k.AddBoth("/kit/add-both", create, auth)
+	kit.Add(e, "/kit/plain", create, auth)
+	kit.Add(e, "/kit/plain/alone", create)
+
+	plainSingle(e, "/plain/single", create, auth)
+	plainSingle(e, "/plain/single/alone", create)
+	plainInline(e, "/plain/inline", create, auth)
+	plainLiteral(e, "/plain/literal", create)
+	plainSteps(e, "/plain/steps", create, auth)
+	plainGuarded(e, "/plain/guarded", create, auth)
+	plainGuarded(e, "/plain/guarded/alone", create)
+	plainEitherWay(e, "/plain/either-way", create, true)
+	plainChain(e, "/plain/chain", auth, create)
+	plainChain(e, "/plain/chain/alone")
+	plainFirst(e, "/plain/first", create, auth)
+	plainFirst(e, "/plain/first/alone", create)
+	plainOver(e, "/plain/over", create, auth)
+	plainBranch(e, "/plain/branch", create, auth, true)
+
+	hs := append([]gin.HandlerFunc{auth}, create)
+	e.POST("/main", hs...)
+	_ = e.Run(":8080")
+}
