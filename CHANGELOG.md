@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only its error branch. A status written from a value that cannot be read
   (`WriteHeader(resp.StatusCode)`, `c.Status(...)`) is now a `default`
   response, with the `Content-Type` declared ahead of it, on net/http, gin,
-  echo and fiber. A write to a recorder or buffer is not the handler's own response, but one
-  that sets a status the handler never wrote can still surface as that response
-  (#828).
+  echo and fiber. A write to a recorder or buffer is not the
+  handler's own response, but one that sets a status the handler never wrote
+  can still surface as that response (#828).
 - **Handlers held in an `http.Handler` value document only what it can hold.**
   A route registered with an interface value whose assignment could not be
   pinned documented every implementer in the module, including ones never

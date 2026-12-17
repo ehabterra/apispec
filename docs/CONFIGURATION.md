@@ -252,7 +252,7 @@ overrides:
 | `tags` | list | Operation tags. |
 | `description` | string | Accepted, but not used. |
 | `responseStatus` | int | Accepted, but adds no response and changes none. |
-| `responseType` | string | Sets the body type of every response of the matched handler. A response with no body, such as a redirect, then gets a `content` entry without a schema. |
+| `responseType` | string | Does not change a typed response's body. A response with no body, such as a redirect or a status-only write, gets a `content` entry without a schema. |
 
 ## `include` / `exclude`
 
