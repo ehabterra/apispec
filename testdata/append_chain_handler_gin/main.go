@@ -324,6 +324,43 @@ func (r *router) listed(p string, hs []gin.HandlerFunc) {
 	r.e.POST(p, hs...)
 }
 
+// A chain cut from something the reader cannot follow: which handler it ends
+// with is not known, and the path is documented all the same.
+
+func (r *router) array(p string, h gin.HandlerFunc) {
+	hs := [2]gin.HandlerFunc{auth, h}
+	r.e.POST(p, hs[:]...)
+}
+
+func (r *router) front(p string, ms ...gin.HandlerFunc) {
+	r.e.POST(p, ms[:1]...)
+}
+
+func (r *router) rest(p string, ms ...gin.HandlerFunc) {
+	r.e.POST(p, ms[1:]...)
+}
+
+func (r *router) passedArray(p string, hs [2]gin.HandlerFunc) {
+	r.e.POST(p, hs[:]...)
+}
+
+func (r *router) passedPointer(p string, hs *[2]gin.HandlerFunc) {
+	r.e.POST(p, hs[:]...)
+}
+
+func (r *router) passedSlice(p string, hs []gin.HandlerFunc) {
+	r.e.POST(p, hs[:]...)
+}
+
+func (r *router) grouped(p string, ms ...gin.HandlerFunc) {
+	r.e.POST(p, (ms[:1])...)
+}
+
+func (r *router) pointed(p string, ms ...gin.HandlerFunc) {
+	hs := &ms
+	r.e.POST(p, *hs...)
+}
+
 func plainSingle(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
 	hs := append(ms, h)
 	e.POST(p, hs...)
@@ -408,6 +445,40 @@ func plainBranch(e *gin.Engine, p string, h, g gin.HandlerFunc, b bool) {
 	e.POST(p, hs...)
 }
 
+func plainArray(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := [2]gin.HandlerFunc{auth, h}
+	e.POST(p, hs[:]...)
+}
+
+func plainFront(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	e.POST(p, ms[:1]...)
+}
+
+func plainRest(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	e.POST(p, ms[1:]...)
+}
+
+func plainPassedArray(e *gin.Engine, p string, hs [2]gin.HandlerFunc) {
+	e.POST(p, hs[:]...)
+}
+
+func plainPassedPointer(e *gin.Engine, p string, hs *[2]gin.HandlerFunc) {
+	e.POST(p, hs[:]...)
+}
+
+func plainPassedSlice(e *gin.Engine, p string, hs []gin.HandlerFunc) {
+	e.POST(p, hs[:]...)
+}
+
+func plainGrouped(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	e.POST(p, (ms[:1])...)
+}
+
+func plainPointed(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	hs := &ms
+	e.POST(p, *hs...)
+}
+
 func main() {
 	e := gin.New()
 	r := &router{e: e}
@@ -457,6 +528,14 @@ func main() {
 	r.closed("/closed", auth, create)
 	r.shadowed("/shadowed", create, auth)
 	r.listed("/listed", []gin.HandlerFunc{auth, create})
+	r.array("/array", create)
+	r.front("/front", create, auth)
+	r.rest("/rest", create)
+	r.passedArray("/passed-array", [2]gin.HandlerFunc{auth, create})
+	r.passedPointer("/passed-pointer", &[2]gin.HandlerFunc{auth, create})
+	r.passedSlice("/passed-slice", []gin.HandlerFunc{auth, create})
+	r.grouped("/grouped", create, auth)
+	r.pointed("/pointed", auth, create)
 
 	k := &kit.Kit{E: e}
 	k.Add("/kit/add", create, auth)
@@ -484,6 +563,14 @@ func main() {
 	plainShifted(e, "/plain/shifted/more", auth, auth, create)
 	plainHandedOn(e, "/plain/handed-on", create)
 	plainBranch(e, "/plain/branch", create, auth, true)
+	plainArray(e, "/plain/array", create)
+	plainFront(e, "/plain/front", create, auth)
+	plainRest(e, "/plain/rest", create)
+	plainPassedArray(e, "/plain/passed-array", [2]gin.HandlerFunc{auth, create})
+	plainPassedPointer(e, "/plain/passed-pointer", &[2]gin.HandlerFunc{auth, create})
+	plainPassedSlice(e, "/plain/passed-slice", []gin.HandlerFunc{auth, create})
+	plainGrouped(e, "/plain/grouped", create, auth)
+	plainPointed(e, "/plain/pointed", auth, create)
 
 	hs := append([]gin.HandlerFunc{auth}, create)
 	e.POST("/main", hs...)

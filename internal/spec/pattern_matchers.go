@@ -1255,9 +1255,16 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		// argument of a registration: rendering a path yields a Go symbol,
 		// rendering a handler yields a type.
 		handlerArg = resolveHandlerArg(r.contextProvider, handlerArg, handlerNode)
+		cut := false
+		if spreadArgOf(edge) == edge.Args[hi] {
+			chain := r.namedChain(handlerArg)
+			// What a whole chain is cut from is no handler, whatever its name.
+			cut = chain != handlerArg && raw == edge.Args[hi]
+			handlerArg = chain
+		}
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
-		routeInfo.HandlerUnbound = handlerUnbound(handlerArg, r.cfg.Framework.HandlerInterfaceMethods)
+		routeInfo.HandlerUnbound = cut || handlerUnbound(handlerArg, r.cfg.Framework.HandlerInterfaceMethods)
 		routeInfo.HandlerLiteral, _ = literalHandlerValue(handlerArg)
 
 		pkg := handlerArg.GetPkg()
@@ -3049,6 +3056,22 @@ func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge,
 	default:
 		return elem, site
 	}
+}
+
+// namedChain returns what stands for the handler of a spread chain in the route:
+// the argument itself, or, for one that renders as nothing, the value it is made
+// from — `ms` for `ms[:1]...`, `(ms[:1])...` and `(*a)[:]...`, as `ms...` stands
+// for itself. A route with no handler name is dropped (IsValid), and not knowing
+// which handler a chain ends with must not cost the path. It is asked after
+// resolveHandlerArg, whose parameter hop would name the caller's argument for a
+// chain that may not end with it.
+func (r *RoutePatternMatcherImpl) namedChain(arg *metadata.CallArgument) *metadata.CallArgument {
+	for cur := arg; cur != nil; cur = cur.X {
+		if r.contextProvider.GetArgumentInfo(cur) != "" {
+			return cur
+		}
+	}
+	return arg
 }
 
 // invocationFrameOf returns the node that invoked the function node's call is

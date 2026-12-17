@@ -317,6 +317,7 @@ func TestHandlerIndexOf(t *testing.T) {
 		"MixedField":  {`n := 3; gs := make(chain, 4); gs[0] = r.own; for i := range ms { gs[i] = ms[i] }; hs := build(gs, n); reg(p, hs...)`, none, false},
 		"MixedTail":   {`tail := []H{f}; hs := join(ms, tail); reg(p, hs...)`, none, false},
 		"MixedOne":    {`last := f; hs := build(ms, last); reg(p, hs...)`, none, false},
+		"MixedArg":    {`hs := build(ms, f); reg(p, hs...)`, none, false},
 		"MixedList":   {`tail := r.mws; hs := join(ms, tail); reg(p, hs...)`, none, false},
 		// An argument that is no handler is the adapter's own business.
 		"AdaptedWith": {`log := r.log; var hs []H; for _, m := range ms { hs = append(hs, with(log, m)) }; reg(p, hs...)`, 3, true},

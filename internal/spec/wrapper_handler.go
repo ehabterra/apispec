@@ -228,7 +228,7 @@ func (c *chainWalk) call(call *metadata.CallArgument, pos codePos) chainPart {
 		case part.plain:
 		case part.ok:
 			out.ok, out.chain = true, out.chain || part.chain
-		case a.GetKind() == metadata.KindCompositeLit, slices.ContainsFunc(namedIn(a, wrapperExprDepth), c.rival):
+		case a.GetKind() == metadata.KindCompositeLit, declaredFunc(a) != nil, slices.ContainsFunc(namedIn(a, wrapperExprDepth), c.rival):
 			return chainPart{own: true}
 		}
 	}

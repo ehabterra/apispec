@@ -95,6 +95,11 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /called", "POST /patched", "POST /shadowed", "POST /listed",
 				"POST /ordered", "POST /rewritten", "POST /capped", "POST /counted",
 				"POST /aliased", "POST /plain/aliased", "POST /handed-on", "POST /plain/handed-on",
+				// Cut from what is not followed: the path must still be there.
+				"POST /array", "POST /front", "POST /rest", "POST /passed-array",
+				"POST /passed-pointer", "POST /passed-slice", "POST /grouped", "POST /pointed",
+				"POST /plain/array", "POST /plain/front", "POST /plain/rest", "POST /plain/passed-array",
+				"POST /plain/passed-pointer", "POST /plain/passed-slice", "POST /plain/grouped", "POST /plain/pointed",
 			},
 		}
 		for _, route := range summaries[create] {
