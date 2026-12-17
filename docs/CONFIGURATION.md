@@ -126,7 +126,7 @@ framework:
 | `externalDocs` | object | OpenAPI `externalDocs` block. |
 | `typeMapping` | list | Map a Go type to a fixed OpenAPI schema. |
 | `externalTypes` | list | Give a package/external type a custom schema. |
-| `overrides` | list | Per-handler summary/description/response overrides. |
+| `overrides` | list | Per-handler summary and tags. |
 | `include` / `exclude` | object | Filter which files/packages/functions/types are analysed. |
 | `defaults` | object | Fallback content types and response status. |
 | `naming` | object | How operationIds and component names are spelled. |
@@ -235,32 +235,30 @@ externalTypes:
 
 ## `overrides`
 
-Manual, per-handler overrides applied by function name. Useful when static
-analysis can't recover a summary or the intended success response.
+Manual, per-handler overrides applied by function name. Today they set an
+operation's summary and tags; they cannot add, remove or retype a response.
 
 ```yaml
 overrides:
-  - functionName: GetUser
+  - functionName: github.com/your-org/service/internal/api.GetUser
     summary: Fetch a user by ID
-    description: Returns the user record for the given ID.
-    responseStatus: 200
-    responseType: models.User
     tags: [users]
 ```
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `functionName` | string | Handler function name to match. |
+| `functionName` | string | The handler's package-qualified name, as the default `full` operationId shows it for a function handler. A bare `GetUser` matches nothing. |
 | `summary` | string | Operation summary. |
-| `description` | string | Operation description. |
-| `responseStatus` | int | Force a success status code. |
-| `responseType` | string | Force the success response Go type. |
 | `tags` | list | Operation tags. |
+| `description` | string | Accepted, but not used. |
+| `responseStatus` | int | Accepted, but adds no response and changes none. |
+| `responseType` | string | Does not change a typed response's body. A response with no body, such as a redirect or a status-only write, gets a `content` entry without a schema. |
 
 ## `include` / `exclude`
 
 Gitignore-style filters that restrict what is analysed. `exclude` takes
-precedence over `include`; empty lists mean "match everything".
+precedence over `include`; empty lists mean "match everything". Filters in a
+config file and the `--include-*` / `--exclude-*` flags are combined.
 
 ```yaml
 include:
@@ -269,12 +267,13 @@ include:
 exclude:
   files:
     - "**/*_test.go"
-  functions:
-    - "^debug.*"
 ```
 
 Each of `include` and `exclude` accepts `files`, `packages`, `functions`, and
-`types` lists.
+`types` lists. Only `files` and `packages` change what is analysed today: the
+`functions` and `types` lists, and the matching flags, are read and then not
+used, so a route registered inside an excluded function is still documented
+([#863](https://github.com/ehabterra/apispec/issues/863)).
 
 ## `defaults`
 
@@ -351,13 +350,13 @@ would collide with the component for the type itself.
 
 ### Trying it on your project
 
-A `-c` config **replaces** the framework preset rather than merging with it, so
-write the effective config out first and edit that:
+A `-c` config is layered over the framework preset (see
+[How config is loaded and merged](#how-config-is-loaded-and-merged)), so a file
+that holds only the `naming:` block is enough. Every route is still found:
 
 ```bash
-apispec --dir . --output-config used-config.yaml   # what apispec composed
-# add a `naming:` block to used-config.yaml
-apispec --dir . -c used-config.yaml -o openapi.yaml
+printf 'naming:\n  schemaNames: short\n' > naming.yaml
+apispec --dir . -c naming.yaml -o openapi.yaml
 ```
 
 ## `schema`

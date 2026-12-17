@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Proxied responses.** A handler that copies an upstream response
+  (`w.WriteHeader(resp.StatusCode)` then `io.Copy(w, resp.Body)`) documented
+  only its error branch. A status written from a value that cannot be read
+  (`WriteHeader(resp.StatusCode)`, `c.Status(...)`) is now a `default`
+  response, with the `Content-Type` declared ahead of it, on net/http, gin,
+  echo and fiber. A write to a recorder or buffer is not the
+  handler's own response, but one that sets a status the handler never wrote
+  can still surface as that response (#828).
+- **Handlers held in an `http.Handler` value document only what it can hold.**
+  A route registered with an interface value whose assignment could not be
+  pinned documented every implementer in the module, including ones never
+  assigned to it. The values assigned to the variable now decide: one value,
+  the set of them, or a `default` response when the set cannot be read (an
+  address taken, a struct field) (#814).
+- **A method that registers routes keeps their verbs.** A method that
+  registered its path parameter with a fixed verb (`r.Get(p, h)`,
+  `Method("GET", p, h)`, `"GET "+p`) was documented as `POST`, and a method
+  registering several routes kept only one of them. Each registration now
+  keeps its own verb, path and handler (#850).
+- **gin and fiber helpers that register `append(ms, h)...`** documented the
+  last middleware as the handler, losing the handler's body, its `200` and
+  its summary. The handler is now read from the end of the chain. A chain
+  written differently on two paths, or built from a map or a call, names no
+  handler rather than a guessed one (#868).
+- **`include` / `exclude` in a config file.** File and package filters
+  written in a file passed with `-c` selected nothing; only the flags
+  filtered. They now apply, together with the flags, and a config file that
+  cannot be read fails before the packages load (#862). The `functions` and
+  `types` filters still have no effect, as flags or in a file (#863).
+- **Package variables written by `range` or `++`/`--`** inside a function
+  were still read from their initializer, so a header named by one could be
+  documented under a name the program replaces. They now count as
+  reassigned (#821).
+
 ## [0.5.15] - 2026-12-17
 
 gin and echo static-file routes are documented, and the response headers and

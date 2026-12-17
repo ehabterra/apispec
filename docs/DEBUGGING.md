@@ -51,9 +51,12 @@ apispec -d . -o openapi.yaml --output-config used-config.yaml
 - Do the `routePatterns` cover the call you use to register the route?
   Patterns match on the **method name and receiver type** — e.g. chi's
   `r.Get(...)` and `r.Method(...)` match different patterns. If your wiring
-  style has no pattern, that's case 3: you can extend `used-config.yaml` by
-  hand and re-run with `--config used-config.yaml` to confirm, then open an
-  issue with the wiring style.
+  style has no pattern, that's case 3: copy the closest built-in pattern from
+  `used-config.yaml` into a small file of your own, adapt it, and re-run with
+  `--config` that file to confirm, then open an issue with the wiring style.
+  Don't pass the whole dump back as your config: it freezes every built-in
+  pattern at this release (see
+  [CONFIGURATION.md](CONFIGURATION.md#how-config-is-loaded-and-merged)).
 
 ## Step 2 — is the registration in the metadata at all?
 
@@ -132,5 +135,5 @@ issues, and a Markdown export you can attach to a bug report as-is.
 5. A minimal `main.go` reproducing the wiring style — the fixtures in
    `testdata/` are good templates
 
-With those four artifacts the gap is usually diagnosable without access to
+With those five items the gap is usually diagnosable without access to
 your code base.

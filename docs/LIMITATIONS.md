@@ -71,12 +71,14 @@ right as far as they go, they just say less than your code knows.
   wrapping — a different class of analysis from call-graph inference, so treat
   it as the expected ceiling rather than a defect awaiting a fix. The practical
   consequence: a generated client's response union is wider than reality, never
-  narrower. Curate it with [`overrides`](CONFIGURATION.md#overrides) if you
-  publish the document as a contract.
+  narrower. [`overrides`](CONFIGURATION.md#overrides) cannot narrow it today:
+  they set an operation's summary and tags; `responseType` only adds a
+  schema-less `content` entry to bodyless responses, so it cannot drop a branch.
 - **Responses written by middleware are not attributed to the route.** An auth
   middleware's `401`, a rate limiter's `429` or a recovery handler's `500` are
   written outside the handler, so they do not appear on the operations they
-  protect. Add them with [`overrides`](CONFIGURATION.md#overrides) or a
+  protect. [`overrides`](CONFIGURATION.md#overrides) cannot add them (`responseStatus`
+  neither adds nor changes a response), so describe them as a
   document-level convention.
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
@@ -92,8 +94,7 @@ right as far as they go, they just say less than your code knows.
   `w.Header().Set("Content-Type", "application/pdf")` is read, including when
   the value is a constant, and documents the download. A value assembled at
   runtime (`mime.TypeByExtension(ext)`) is not, and the operation keeps the
-  default rather than guessing; set it with
-  [`overrides`](CONFIGURATION.md#overrides) or a per-pattern
+  default rather than guessing; set it with a per-pattern
   `defaultContentType`. A file sender (`c.File(path)`, `http.ServeFile`,
   fiber's `SendFile`) serves whatever the file is, so its body is documented
   as bytes under the range `*/*` rather than a named type. Which calls count as a declaration is configurable per
