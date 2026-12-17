@@ -490,6 +490,94 @@ func (r *router) cramped(p string, ms ...gin.HandlerFunc) {
 	r.e.POST(p, hs...)
 }
 
+// chain is a list of handlers with a method that changes it.
+type chain []gin.HandlerFunc
+
+func (c *chain) reset() { *c = append(make(chain, 0, 2), auth) }
+
+func refill(hs *[]gin.HandlerFunc) { *hs = []gin.HandlerFunc{auth, last} }
+
+// altered has kit put another handler in its chain.
+func (r *router) altered(p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	kit.Swap(hs)
+	r.e.POST(p, hs...)
+}
+
+// counting hands its chain to a function that only reads it.
+func (r *router) counting(p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	_ = kit.Count(hs)
+	r.e.POST(p, hs...)
+}
+
+// roomier appends to a slice whose method gave it room, which is then written.
+func (r *router) roomier(p string, h gin.HandlerFunc) {
+	all := []gin.HandlerFunc{auth, auth}
+	base := chain(all[:1:1])
+	base.reset()
+	hs := append(base, h)
+	base[:2][1] = last
+	r.e.POST(p, hs...)
+}
+
+// refilled cuts a slice it no longer knows the length of.
+func (r *router) refilled(p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{auth}
+	refill(&hs)
+	r.first(p, h, hs[1:]...)
+}
+
+// emptied clears the caller's middleware, which leaves nil behind h.
+func (r *router) emptied(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	clear(ms)
+	hs := append([]gin.HandlerFunc{h}, ms...)
+	r.e.POST(p, hs...)
+}
+
+// fewer copies all but the last of the caller's.
+func (r *router) fewer(p string, ms ...gin.HandlerFunc) {
+	n := len(ms)
+	n--
+	hs := make([]gin.HandlerFunc, n)
+	copy(hs, ms)
+	r.e.POST(p, hs...)
+}
+
+// midway registers what it has before it adds the last.
+func (r *router) midway(p string, ms ...gin.HandlerFunc) {
+	var hs []gin.HandlerFunc
+	for i, m := range ms {
+		if i == 1 {
+			r.e.POST(p, hs...)
+		}
+		hs = append(hs, m)
+	}
+}
+
+// allBut leaves the last one out.
+func (r *router) allBut(p string, ms ...gin.HandlerFunc) {
+	var hs []gin.HandlerFunc
+	for i, m := range ms {
+		if i == len(ms)-1 {
+			continue
+		}
+		hs = append(hs, m)
+	}
+	r.e.POST(p, hs...)
+}
+
+// everyVerb builds the whole chain again for each registration.
+func (r *router) everyVerb(p string, ms ...gin.HandlerFunc) {
+	for range 1 {
+		var hs []gin.HandlerFunc
+		for _, m := range ms {
+			hs = append(hs, m)
+		}
+		r.e.POST(p, hs...)
+	}
+}
+
 // instead passes on a handler of its own, with the caller's middleware after it.
 func (r *router) instead(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
 	h = last
@@ -714,6 +802,78 @@ func plainCramped(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
 	e.POST(p, hs...)
 }
 
+func plainAltered(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	kit.Swap(hs)
+	e.POST(p, hs...)
+}
+
+func plainCounting(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	_ = kit.Count(hs)
+	e.POST(p, hs...)
+}
+
+func plainRoomier(e *gin.Engine, p string, h gin.HandlerFunc) {
+	all := []gin.HandlerFunc{auth, auth}
+	base := chain(all[:1:1])
+	base.reset()
+	hs := append(base, h)
+	base[:2][1] = last
+	e.POST(p, hs...)
+}
+
+func plainRefilled(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{auth}
+	refill(&hs)
+	plainFirst(e, p, h, hs[1:]...)
+}
+
+func plainEmptied(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	clear(ms)
+	hs := append([]gin.HandlerFunc{h}, ms...)
+	e.POST(p, hs...)
+}
+
+func plainFewer(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	n := len(ms)
+	n--
+	hs := make([]gin.HandlerFunc, n)
+	copy(hs, ms)
+	e.POST(p, hs...)
+}
+
+func plainMidway(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	var hs []gin.HandlerFunc
+	for i, m := range ms {
+		if i == 1 {
+			e.POST(p, hs...)
+		}
+		hs = append(hs, m)
+	}
+}
+
+func plainAllBut(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	var hs []gin.HandlerFunc
+	for i, m := range ms {
+		if i == len(ms)-1 {
+			continue
+		}
+		hs = append(hs, m)
+	}
+	e.POST(p, hs...)
+}
+
+func plainEveryVerb(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	for range 1 {
+		var hs []gin.HandlerFunc
+		for _, m := range ms {
+			hs = append(hs, m)
+		}
+		e.POST(p, hs...)
+	}
+}
+
 func plainInstead(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
 	h = last
 	plainFirst(e, p, h, ms...)
@@ -899,6 +1059,26 @@ func main() {
 	plainPastEnd(e, "/plain/past-end", create, auth)
 	plainAfterwards(e, "/plain/afterwards", create)
 	plainOtherwise(e, "/plain/otherwise", create, false)
+	r.altered("/altered", create)
+	r.counting("/counting", create)
+	r.roomier("/roomier", create)
+	r.refilled("/refilled", create)
+	r.emptied("/emptied", create, auth)
+	r.emptied("/emptied/alone", create)
+	r.fewer("/fewer", auth, create, last)
+	r.midway("/midway", auth, create)
+	r.allBut("/all-but", auth, create)
+	r.everyVerb("/every-verb", auth, create)
+	plainAltered(e, "/plain/altered", create)
+	plainCounting(e, "/plain/counting", create)
+	plainRoomier(e, "/plain/roomier", create)
+	plainRefilled(e, "/plain/refilled", create)
+	plainEmptied(e, "/plain/emptied", create, auth)
+	plainEmptied(e, "/plain/emptied/alone", create)
+	plainFewer(e, "/plain/fewer", auth, create, last)
+	plainMidway(e, "/plain/midway", auth, create)
+	plainAllBut(e, "/plain/all-but", auth, create)
+	plainEveryVerb(e, "/plain/every-verb", auth, create)
 
 	hs := append([]gin.HandlerFunc{auth}, create)
 	e.POST("/main", hs...)

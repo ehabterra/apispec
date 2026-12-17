@@ -70,10 +70,12 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /grown", // registered before the chain grew
 				// Replaced after it is registered, or where it is not.
 				"POST /afterwards", "POST /plain/afterwards", "POST /otherwise", "POST /plain/otherwise",
+				// Passed to a function that only reads it.
+				"POST /counting", "POST /plain/counting",
 				// The caller's chain does.
 				"POST /chain", "POST /chain-both", "PUT /chain-both",
 				"POST /onward", "PUT /onward", "POST /adapted", "POST /closed",
-				"POST /shifted/more", "POST /plain/shifted/more",
+				"POST /shifted/more", "POST /plain/shifted/more", "POST /every-verb",
 				// No middleware follows the handler.
 				"POST /first/alone", "POST /first-apart/alone", "POST /plain/first/alone",
 				"POST /shifted", "POST /plain/shifted", // the one passed is dropped
@@ -81,6 +83,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /first/none", "POST /plain/first/none", "POST /first/cut", "POST /plain/first/cut",
 				"POST /through/alone", "POST /plain/through/alone",
 				"POST /led", "POST /plain/led",
+				"POST /emptied/alone", "POST /plain/emptied/alone",
 				// From another package.
 				"POST /kit/add", "POST /kit/add/alone", "POST /kit/add-both", "PUT /kit/add-both",
 				"POST /kit/plain", "POST /kit/plain/alone",
@@ -111,9 +114,14 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /enclosed", "PUT /afterwards", "PUT /plain/afterwards",
 				"POST /extended", "POST /plain/extended", "POST /past-end", "POST /plain/past-end",
 				"POST /cleared", "POST /plain/cleared", "POST /unsure", "POST /plain/unsure",
+				"POST /altered", "POST /plain/altered", "POST /roomier", "POST /plain/roomier",
+				"POST /refilled", "POST /plain/refilled", "POST /emptied", "POST /plain/emptied",
 				// The caller's, in another order, or not up to the last.
 				"POST /reversed", "POST /prepended",
 				"POST /first-only", "POST /plain/first-only", "POST /cramped", "POST /plain/cramped",
+				"POST /fewer", "POST /plain/fewer", "POST /midway", "POST /plain/midway",
+				"POST /all-but", "POST /plain/all-but",
+				"POST /plain/every-verb", // a plain function's conversion is not read
 				// Ends with the middleware passed on, or with create.
 				"POST /first/maybe", "POST /plain/first/maybe",
 				// What makes the chain is not the handler.
@@ -136,8 +144,9 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				bodies[route] = ">" // nothing of create's
 			}
 		}
-		// The call lists create, which is in the chain whether it ends it or not.
+		// These calls list create, which is in the chain whether it ends it or not.
 		bodies["POST /first/maybe"] = "In>Item"
+		bodies["POST /refilled"] = "In>Item"
 		assertSummaries(t, out, bodies, summaries)
 	})
 

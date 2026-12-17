@@ -6,6 +6,14 @@ import "github.com/gin-gonic/gin"
 // Ping answers with no body.
 func Ping(c *gin.Context) { c.Status(204) }
 
+// Swap puts auth in the place of the first handler.
+func Swap(hs []gin.HandlerFunc) { hs[0] = auth }
+
+// Count only looks at them.
+func Count(hs []gin.HandlerFunc) int { return len(hs) }
+
+func auth(c *gin.Context) { c.Next() }
+
 type Kit struct{ E *gin.Engine }
 
 // Add registers one route behind the caller's middleware.
