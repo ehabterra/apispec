@@ -1731,6 +1731,12 @@ type CallArgument struct {
 	// same padding.
 	Local bool `yaml:"-"`
 
+	// Param records, for an identifier, that it names a parameter or a
+	// receiver, a function literal's included. Name and Pkg are then those of a
+	// declared function the parameter happens to share a name with, which is not
+	// what it holds. Beside Local for the same padding.
+	Param bool `yaml:"-"`
+
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 
 	ReceiverType *CallArgument `yaml:"receiver_type,omitempty"` // The type of the receiver

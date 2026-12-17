@@ -63,8 +63,11 @@ func assertHelperRoutes(t *testing.T, out *spec.OpenAPISpec, want helperRoutes) 
 		if !pinned {
 			in, body = "", in
 		}
-		if got := requestComponent(op); pinned && got != in {
-			t.Errorf("%s reads request body %q, want %q", route, got, in)
+		switch {
+		case pinned && in == "" && op.RequestBody != nil:
+			t.Errorf("%s reads a request body (%q), want none", route, requestComponent(op))
+		case in != "" && requestComponent(op) != in:
+			t.Errorf("%s reads request body %q, want %q", route, requestComponent(op), in)
 		}
 		if body == "" {
 			continue
@@ -171,6 +174,10 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			// read as the function it is named after, with create's bodies.
 			// Pin ">" when a name is no longer taken for the function.
 			"POST /adapted/chosen": "In>Item", "OPTIONS /adapted/chosen": ">",
+			// A variable named like the parameter holds another handler.
+			"POST /adapted/replaced": ">", "PUT /adapted/replaced": ">",
+			// So does a literal's parameter named like a function.
+			"POST /literal/wrap": ">", "OPTIONS /literal/wrap": ">",
 			"POST /kit/both": "In>Item", "PUT /kit/both": "In>Item",
 
 			// A verb read at run time falls to the default, as in a plain
@@ -216,6 +223,10 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"GET /crossed/b": ">Item", "OPTIONS /crossed/b": ">",
 			"POST /crossed/c": "In>Item", "OPTIONS /crossed/c": ">",
 			"PUT /crossed/d": "In>Item", "OPTIONS /crossed/d": ">",
+			// A slice of its own, named like the variadic parameter, is not
+			// what the caller passed, handed on or registered as it is.
+			"DELETE /crossed/replaced": ">", "OPTIONS /crossed/replaced": ">",
+			"PATCH /crossed/replaced/on": ">", "OPTIONS /crossed/replaced/on": ">",
 			// /webdav registers PROPFIND alone, which no operation can hold.
 		})
 	})
@@ -233,6 +244,7 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"PATCH /whole/{rest}": "Item",
 			"GET /dispatch":       "", "PUT /dispatch": "",
 			"POST /named": "Item", "DELETE /delete": "Item",
+			// /trace serves TRACE alone, which no operation here holds.
 			"GET /crossed/a": ">Got", "OPTIONS /crossed/a": ">",
 			"POST /crossed/b": "In>Item", "OPTIONS /crossed/b": ">",
 			// Converted or wrapped on the way to the mux.

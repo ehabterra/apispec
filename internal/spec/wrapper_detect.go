@@ -355,9 +355,12 @@ func deriveWrapper(cp ContextProvider, params *paramIndex, w *wrapperMethod, cha
 		out.Pattern.MethodFromArg = true
 		out.Pattern.MethodArgIndex = verb.arg
 	case verbFixed:
-		// Stated through the name where the two agree, so a router's verb
-		// methods keep sharing one pattern (see groupWrappers).
-		if named && strings.ToUpper(w.name) == verb.verb {
+		// Stated through the name where that reads as the verb, so a router's
+		// verb methods keep sharing one pattern (see groupWrappers). The mapping
+		// a call's name is read by has no TRACE or CONNECT and answers its
+		// default, so such a verb is stated outright.
+		read, ok := chain[0].matcher.methodFromFunctionName(w.name, out.Pattern.MethodExtraction)
+		if named && ok && read == verb.verb {
 			out.Pattern.MethodFromCall = true
 		} else {
 			out.Pattern.Method = verb.verb

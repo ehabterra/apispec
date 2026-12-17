@@ -94,6 +94,22 @@ func (a *crossed) one(m, p string, h gin.HandlerFunc) {
 	a.e.Handle("OPTIONS", p, cors)
 }
 
+// replaced and replacedOn register a chain of their own, in a variable named
+// like their parameter.
+func (a *crossed) replaced(p string, hs ...gin.HandlerFunc) {
+	if hs := chains[os.Getenv("CHAIN")]; hs != nil {
+		a.e.Handle("DELETE", p, hs...)
+		a.e.Handle("OPTIONS", p, cors)
+	}
+}
+func (a *crossed) replacedOn(p string, hs ...gin.HandlerFunc) {
+	if hs := chains[os.Getenv("CHAIN")]; hs != nil {
+		a.handle("PATCH", p, hs...)
+	}
+}
+
+var chains = map[string][]gin.HandlerFunc{}
+
 // plainTwo always resolved.
 func plainTwo(e *gin.Engine, p string, h gin.HandlerFunc) {
 	e.GET(p, h)
@@ -162,6 +178,8 @@ func main() {
 	c.GET("/crossed/b", logged, item)
 	c.POST("/crossed/c", create)
 	c.PUT("/crossed/d", create)
+	c.replaced("/crossed/replaced", create)
+	c.replacedOn("/crossed/replaced/on", create)
 
 	plainTwo(e, "/plain/two", item)
 	_ = e.Run(":8080")

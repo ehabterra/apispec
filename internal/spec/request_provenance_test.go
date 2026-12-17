@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -204,6 +205,10 @@ func pick() func()             { return nil }
 
 func byParam(create func()) { register(wrapped(create)) }
 func renamed(h func())      { register(wrapped(h)) }
+func inLiteral() {
+	choose(func(create func()) { register(wrapped(create)) })
+}
+func choose(f func(func())) {}
 
 func main() {
 	a := &api{}
@@ -234,13 +239,17 @@ func main() {
 		t.Fatalf("main calls wrapped %d times, want 5", len(wraps))
 	}
 	passes := func(edge *metadata.CallGraphEdge) *provNode { return &provNode{edge: edge, arg: edge.Args[0]} }
-	var byParam, renamed *metadata.CallGraphEdge
+	var byParam, renamed, inLiteral *metadata.CallGraphEdge
 	for i := range meta.CallGraph {
 		switch edge := &meta.CallGraph[i]; getString(meta, edge.Caller.Name) + ">" + getString(meta, edge.Callee.Name) {
 		case "byParam>wrapped":
 			byParam = edge
 		case "renamed>wrapped":
 			renamed = edge
+		default:
+			if strings.HasPrefix(getString(meta, edge.Caller.Name), "FuncLit") && getString(meta, edge.Callee.Name) == "wrapped" {
+				inLiteral = edge
+			}
 		}
 	}
 	// What boundSpec makes of renamed's h: the caller's value, on the call in
@@ -263,6 +272,7 @@ func main() {
 		{"another function under a literal", passes(wraps[3]), "other", false},
 		{"a local named like a function", passes(wraps[4]), "function", false},
 		{"a parameter named like a function", passes(byParam), "function", false},
+		{"a literal's parameter named like a function", passes(inLiteral), "function", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := e.followsControlFlow(tc.parent, &provNode{edge: calls[tc.body]}, handlerArgDepth+2); got != tc.want {

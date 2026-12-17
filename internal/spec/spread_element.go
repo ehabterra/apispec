@@ -128,9 +128,10 @@ func forwardedChain(slice *metadata.CallArgument, inv *metadata.CallGraphEdge) *
 }
 
 // isVariadicParam reports whether an argument is the bare name of the variadic
-// parameter of the function inv invokes.
+// parameter of the function inv invokes. A local slice can share that name, and
+// the arguments of inv are not its elements.
 func isVariadicParam(arg *metadata.CallArgument, inv *metadata.CallGraphEdge) bool {
-	if arg == nil || arg.GetKind() != metadata.KindIdent {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || arg.Local {
 		return false
 	}
 	name, _, ok := variadicParamOf(inv)

@@ -65,6 +65,9 @@ func (s *srv) Get(p string, h http.HandlerFunc) { s.mux.HandleFunc("POST "+p, h)
 // Delete is named for the verb, and the pattern it registers names none.
 func (s *srv) Delete(p string, h http.HandlerFunc) { s.mux.HandleFunc(p, h) }
 
+// Trace is named for the verb it writes, one that no operation documents.
+func (s *srv) Trace(p string, h http.HandlerFunc) { s.mux.HandleFunc("TRACE "+p, h) }
+
 // crossed is a router whose verb methods share a helper that registers OPTIONS
 // beside the caller's verb, so the handler reaches the mux through two calls.
 type crossed struct{ mux *http.ServeMux }
@@ -176,6 +179,7 @@ func main() {
 	s.whole("/dispatch", dispatch)
 	s.Get("/named", item)
 	s.Delete("/delete", item)
+	s.Trace("/trace", item)
 
 	c := &crossed{mux: mux}
 	c.Get("/crossed/a", get)

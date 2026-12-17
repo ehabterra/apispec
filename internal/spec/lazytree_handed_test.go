@@ -83,6 +83,24 @@ func (a *Router) Shadowed(p string, h H) {
 	}
 }
 
+// Picked and PickedChain register a value of their own, in a variable named
+// like their parameter.
+func (a *Router) Picked(p string, h H) {
+	{
+		h := pick()
+		a.api.Register(p, H(h))
+		a.api.Register(p, h)
+		a.api.Register(p, wrap(h))
+	}
+}
+func (a *Router) PickedChain(p string, hs ...H) {
+	{
+		hs := []H{pick()}
+		a.api.Use(p, hs...)
+		a.chain(p, hs...)
+	}
+}
+
 // Wrapped hands down a value that is itself written around its parameter.
 func (a *Router) Wrapped(p string, h H) { a.handle(p, wrap(h)) }
 
@@ -205,6 +223,8 @@ func TestHandedDownHandlers(t *testing.T) {
 			[]string{"create wrap", "list wrap"},
 		},
 		{"a converted local", []string{`a.Shadowed("/a", create)`}, []string{"mw"}},
+		{"a local where it is registered", []string{`a.Picked("/a", create)`}, []string{"wrap"}},
+		{"a local slice", []string{`a.PickedChain("/a", create)`}, []string{""}},
 		{"registered on a held value", []string{`a.Held("/a", create)`}, []string{"create"}},
 		{"wrapped on the way", []string{`a.Wrapped("/a", create)`}, []string{"create wrap"}},
 		{"a local of the forwarding method", []string{`a.Local("/a", create)`}, []string{""}},

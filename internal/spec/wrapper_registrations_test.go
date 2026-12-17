@@ -233,6 +233,12 @@ func TestDerivedVerb(t *testing.T) {
 			want: RoutePattern{Method: "POST"}, complete: true,
 		},
 		{
+			// The mapping a call's name is read by has no TRACE.
+			name: "the method is named for a verb no name is read as", method: "Trace",
+			edge: func(w string) metadata.CallGraphEdge { return r.lib(w, "Pattern", r.plus(r.lit(`"TRACE "`), p), h) },
+			want: RoutePattern{Method: "TRACE"}, complete: true,
+		},
+		{
 			name: "only the method's name states one", method: "Get",
 			edge: func(w string) metadata.CallGraphEdge { return r.lib(w, "Any", p, h) },
 			want: RoutePattern{MethodFromCall: true}, complete: true,

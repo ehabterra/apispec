@@ -270,7 +270,8 @@ func Fn() {
 // TestCallArgumentLocal pins which identifiers name a local: one a function
 // body or a named result declares. A parameter — the declaration's, a
 // closure's or the receiver — and a package variable do not, so a binding by
-// parameter name is read only for an identifier that is not Local.
+// parameter name is read only for an identifier that is not Local. Param is the
+// other half: set for exactly the parameters and the receiver.
 func TestCallArgumentLocal(t *testing.T) {
 	src := `package p
 var pkgVar int
@@ -287,6 +288,7 @@ func Fn(v any) (out int) {
 	use("result", out)
 	use("package", pkgVar)
 	func(v any) { use("closure param", v) }(nil)
+	use("function", Fn)
 	return
 }
 type S struct{}
@@ -308,23 +310,25 @@ func (s S) M() { use("receiver", s) }
 	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
 		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
 
-	got := map[string]bool{}
+	type fact struct{ local, param bool }
+	got := map[string]fact{}
 	for i := range md.CallGraph {
 		e := &md.CallGraph[i]
 		if md.StringPool.GetString(e.Callee.Name) != "use" || len(e.Args) != 2 {
 			continue
 		}
-		got[strings.Trim(e.Args[0].GetValue(), `"`)] = e.Args[1].Local
+		got[strings.Trim(e.Args[0].GetValue(), `"`)] = fact{e.Args[1].Local, e.Args[1].Param}
 	}
-	want := map[string]bool{
-		"param": false, "shadow": true, "range": true, "result": true,
-		"package": false, "closure param": false, "receiver": false,
+	local, param := fact{local: true}, fact{param: true}
+	want := map[string]fact{
+		"param": param, "shadow": local, "range": local, "result": local,
+		"package": {}, "closure param": param, "receiver": param, "function": {},
 	}
 	for tag, w := range want {
 		if g, ok := got[tag]; !ok {
 			t.Errorf("no call use(%q, …) recorded; have %v", tag, got)
 		} else if g != w {
-			t.Errorf("use(%q, …): argument Local = %v, want %v", tag, g, w)
+			t.Errorf("use(%q, …): argument (Local, Param) = %v, want %v", tag, g, w)
 		}
 	}
 }

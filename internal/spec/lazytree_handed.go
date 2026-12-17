@@ -129,8 +129,12 @@ func passedName(arg *metadata.CallArgument) *metadata.CallArgument {
 // handedSpec is boundSpec for an argument of the registration that opens a
 // route: param, the name it passes, is read in the invocation it is a parameter
 // of, wherever on the path that is, and followed through every call that
-// forwarded it.
+// forwarded it. A local is bound by no invocation, whatever parameter shares
+// its name.
 func (n *LazyNode) handedSpec(spec childSpec, param *metadata.CallArgument) childSpec {
+	if !namesVariable(param) {
+		return spec
+	}
 	frame := n.invocationOf(spec.argEdge.Caller.BaseID())
 	if frame == nil {
 		return spec

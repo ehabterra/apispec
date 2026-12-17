@@ -206,6 +206,18 @@ func (a *adapted) chosen(p string) {
 	a.r.Method("OPTIONS", p, http.HandlerFunc(cors))
 }
 
+// replaced registers a handler of its own, in a variable named like its
+// parameter, converted and as it is.
+func (a *adapted) replaced(p string, h http.HandlerFunc) {
+	if h := handlers[os.Getenv("HANDLER")]; h != nil {
+		a.r.Method("POST", p, http.HandlerFunc(h))
+		a.r.Method("PUT", p, h)
+	}
+}
+
+// choose hands its callback a handler picked at run time.
+func choose(register func(h http.HandlerFunc)) { register(handlers[os.Getenv("HANDLER")]) }
+
 // plainWrap names its parameter like that function too.
 func plainWrap(r chi.Router, p string, create http.HandlerFunc) {
 	r.Post(p, wrapped(create))
@@ -357,6 +369,7 @@ func main() {
 	ad.twice("/adapted/twice", create)
 	ad.twice("/adapted/twice/get", get)
 	ad.chosen("/adapted/chosen")
+	ad.replaced("/adapted/replaced", create)
 	r.Post("/direct/wrapped", wrapped(create))
 	r.Post("/direct/wrapped/get", wrapped(get))
 	r.Post("/direct/method", wrapped(a.create))
@@ -370,6 +383,11 @@ func main() {
 	plainWrap(r, "/plain/wrap", create)
 	plainWrap(r, "/plain/wrap/get", get)
 	plainWrap(r, "/plain/wrap/chosen", handlers[os.Getenv("HANDLER")])
+	// The parameter named like create can be a literal's.
+	choose(func(create http.HandlerFunc) {
+		r.Post("/literal/wrap", wrapped(create))
+		r.Options("/literal/wrap", cors)
+	})
 	plainConvert(r, "/plain/convert", create)
 	plainConvert(r, "/plain/convert/get", get)
 	plainOne(r, "/plain/one", item)
