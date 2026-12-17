@@ -1271,6 +1271,57 @@ type Method struct {
 	AddressedParams []string `yaml:"-"`
 	// ShadowedParams: see Function.ShadowedParams.
 	ShadowedParams []string `yaml:"-"`
+	// InterfaceVars: see Function.InterfaceVars.
+	InterfaceVars *InterfaceVars `yaml:"-"`
+}
+
+// InterfaceVars is what a body does to its interface-typed variables —
+// parameters, results and locals, its closures' included — that AssignmentMap
+// does not show. AssignmentMap answers "what was written to this name"; a
+// reader asking for EVERY value a variable may hold also needs to know when
+// that list is not the whole answer, or is not about that variable alone.
+// Variables are told apart by the type checker's object, not by name, and only
+// interface-typed ones are judged: any other variable's type already says what
+// it holds.
+type InterfaceVars struct {
+	// Vars lists the variables there is something to say about. One that is
+	// missing has its name to itself, and AssignmentMap holds its every write.
+	Vars []InterfaceVar
+	// Jumps records that the body holds a `goto`. Source order and block
+	// nesting then no longer say which of its statements ran first, or at all.
+	Jumps bool
+	// RewrittenResults lists the results, by index, whose named variable a
+	// function literal assigns or whose address is taken. A deferred literal
+	// then replaces what a return statement hands back.
+	RewrittenResults []int
+	// Decls holds the writes `var` declarations make in a method's body, which
+	// Method.AssignmentMap leaves out (Function.AssignmentMap has them).
+	Decls map[string][]Assignment
+}
+
+// InterfaceVar is one interface-typed variable a body names.
+type InterfaceVar struct {
+	Name string
+	// Indirect records that something other than a recorded assignment can
+	// write it: its address is taken (`&h`, wherever it is written — a call's
+	// argument, a return, a composite literal, a channel send), or a range
+	// clause (`for _, h := range hs`) writes it.
+	Indirect bool
+	// Given records that it starts with a value no assignment in the body
+	// gives it and that is not the caller's argument either: a function
+	// literal's parameter, a type switch's clause variable, a package-level
+	// variable. It does not list a variable by itself.
+	Given bool
+	// At lists every identifier that names this variable, when the body uses
+	// the name for another one too (`func(h H) {…}` beside a parameter h). An
+	// assignment's Lhs or a read of the name belongs to the variable whose At
+	// holds its position. Nil when the name is this variable's alone.
+	At []SourcePoint
+}
+
+// SourcePoint is a place in the file a fact belongs to.
+type SourcePoint struct {
+	Line, Col int
 }
 
 // Function represents a function
@@ -1315,6 +1366,10 @@ type Function struct {
 	// return of `res` may then hand back the local, not what the caller
 	// passed. Not serialized, like AddressedParams.
 	ShadowedParams []string `yaml:"-"`
+	// InterfaceVars says where AssignmentMap is not the whole story of an
+	// interface-typed variable, nil when it is. Not serialized, like
+	// AddressedParams.
+	InterfaceVars *InterfaceVars `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function

@@ -244,144 +244,12 @@ func handlerTypeMethodDecl(meta *metadata.Metadata, handlerMethods []string, v h
 	return nil
 }
 
-// handlerValueMethodKeys is handlerMethodKeys for a registration's handler
-// argument, narrowed to the value a local holds at the call. edge is the call
-// the argument is passed to, in the function the local lives in.
-//
-// An interface-typed local (`var h http.Handler = health{}; mux.Handle("/x",
-// h)`) names no concrete type, so on its type alone it fans out to every
-// recorded implementer, and the route documented whichever implementer's body
-// sorted first (issue #793). The assignment that reaches the call is the fact
-// that settles it: localAt pins a value only when every assignment to the name
-// sits above the call, dominates it and is in scope there. A handler chosen on
-// a branch, or a value no assignment in the function supplies (a parameter, a
-// field, a call's result), keeps the fan-out — every candidate, never one
-// picked by order (golden rule #7) — and the extractor composes the
-// candidates' bodies (handlerAlternatives). So does a local whose address the
-// function hands out (addressedLocal): a write through the pointer is no
-// assignment to the name, so the assignments no longer say what it holds.
-//
-// It reads nothing but the call and the argument, so it is safe in a plan,
-// which is shared by every path to the node. A parameter's binding is per
-// path, so the extractor follows it before asking here.
-//
-// The lookup runs only for an identifier of interface type with more than one
-// candidate, so the per-argument cost of the common shapes is unchanged.
-func handlerValueMethodKeys(meta *metadata.Metadata, cp ContextProvider, handlerMethods []string, edge *metadata.CallGraphEdge, arg *metadata.CallArgument) []string {
-	pkg, name, pointer := handlerValueTypeOf(arg)
-	keys := handlerMethodKeys(meta, handlerMethods, pkg, name, pointer)
-	if !narrowableHandlerValue(meta, keys, arg, pkg, name) || edge == nil {
-		return keys
-	}
-	value, _ := localAt(cp, edge, arg.GetName(), callPoint(edge))
-	if value == nil {
-		return keys
-	}
-	vpkg, vname, vpointer := handlerValueTypeOf(value)
-	if vname == "" || handlerInterfaceType(meta, vpkg, vname) {
-		// Another interface value, a func, or a value whose type is not
-		// recorded: the assignment narrows nothing.
-		return keys
-	}
-	if addressedLocal(cp, edge, arg.GetName()) {
-		return keys
-	}
-	// A concrete value serves through its own methods only. One that declares
-	// no configured handler method (an embedded http.Handler supplies it) has
-	// no body to document, which is honest; the fan-out would not be.
-	return handlerMethodKeys(meta, handlerMethods, vpkg, vname, vpointer)
-}
-
-// narrowableHandlerValue reports whether a handler argument is an identifier
-// of interface type that fanned out to more than one candidate: the only shape
-// a value's assignment or binding can narrow.
-func narrowableHandlerValue(meta *metadata.Metadata, keys []string, arg *metadata.CallArgument, pkg, name string) bool {
-	return arg.GetKind() == metadata.KindIdent && ambiguousHandlerValue(meta, keys, pkg, name)
-}
-
 // ambiguousHandlerValue reports whether a handler value of type (pkg, name)
 // fanned out to more than one candidate because the type is an interface —
-// whatever expression supplies it. A call's result or a field names no
-// assignment that could narrow it, but its candidates are still alternatives.
+// whatever expression supplies it. Only then is there a set of values to
+// resolve (handlerValueMethodKeys).
 func ambiguousHandlerValue(meta *metadata.Metadata, keys []string, pkg, name string) bool {
 	return len(keys) > 1 && handlerInterfaceType(meta, pkg, name)
-}
-
-// addressedLocal reports whether the function a call is written in takes the
-// address of a local (`replace(&h)`, `p := &h`), in its own body or in a
-// closure it declares. The assignment map records writes to the NAME; a write
-// through the pointer (`*p = other{}`) is not one, so for an addressed local
-// the assignments that reach the call no longer pin its value.
-//
-// Read from the recorded call arguments and assignment values, the only places
-// an address can be handed out from. Keyed by name like the assignment map, so
-// a shadowing local of the same name in an inner block also counts: that
-// keeps a fan-out it did not need, never a narrowing that is wrong.
-func addressedLocal(cp ContextProvider, edge *metadata.CallGraphEdge, name string) bool {
-	impl, ok := cp.(*ContextProviderImpl)
-	if !ok || impl.meta == nil || edge == nil || name == "" {
-		return false
-	}
-	meta := impl.meta
-	scopes := []string{edge.Caller.BaseID()}
-	if edge.ParentFunction != nil {
-		scopes = append(scopes, edge.ParentFunction.ID())
-	}
-	for _, scope := range scopes {
-		for _, edges := range [][]*metadata.CallGraphEdge{meta.Callers[scope], meta.ParentFunctions[scope]} {
-			for _, e := range edges {
-				for _, a := range e.Args {
-					if takesAddressOf(a, name) {
-						return true
-					}
-				}
-			}
-		}
-	}
-	for _, as := range callerAssignmentMap(impl, edge, name) {
-		for i := range as {
-			if takesAddressOf(&as[i].Value, name) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// takesAddressOf reports whether an expression contains `&name`, or `&name.f`
-// / `&name[i]`, which address part of the same variable.
-func takesAddressOf(arg *metadata.CallArgument, name string) bool {
-	if arg == nil {
-		return false
-	}
-	if arg.GetKind() == metadata.KindUnary && arg.GetValue() == "&" && rootIdentIs(arg.X, name) {
-		return true
-	}
-	if takesAddressOf(arg.X, name) || takesAddressOf(arg.Fun, name) {
-		return true
-	}
-	for _, a := range arg.Args {
-		if takesAddressOf(a, name) {
-			return true
-		}
-	}
-	return false
-}
-
-// rootIdentIs reports whether an operand is the identifier name, or a field or
-// element selected from it.
-func rootIdentIs(arg *metadata.CallArgument, name string) bool {
-	for arg != nil {
-		switch arg.GetKind() {
-		case metadata.KindIdent:
-			return arg.GetName() == name
-		case metadata.KindSelector, metadata.KindIndex:
-			arg = arg.X
-		default:
-			return false
-		}
-	}
-	return false
 }
 
 // handlerInterfaceType reports whether (pkg, name) is an interface type, read
@@ -525,137 +393,183 @@ func implementersOfExternal(meta *metadata.Metadata, ifaceKey string) []string {
 	return meta.ImplementersOf(ifaceKey)
 }
 
-// handlerAlternatives partitions a route's response candidates by the handler
-// an interface-typed handler value may hold, or returns nil when the route has
-// no such value and its candidates pair as one handler.
+// handlerSelection is what the interface-typed handler values met on one
+// route's walk may hold, against what the tracker hung beneath them: the
+// handler argument itself, the handlers a wrapping call is given inside it
+// (`mux.Handle("/x", logging(h))`), and those the wrapper hands on in its own
+// body (`func (s server) guard(next http.Handler) http.Handler { return
+// logging(next) }`).
 //
-// The tracker fans such a value out to every implementer its plan cannot rule
-// out, and before this the candidates of all of them were paired as ONE
-// handler's: their bodies all claimed the implicit 200, which composes only
-// stated statuses, so one body — the lexically first type — won the slot and
-// was documented as if it were the handler's (issue #793). They are
-// alternatives instead: each implementer is paired on its own and the results
-// compose (pairHandlerAlternatives).
+// The plan beneath an argument is shared by every path to it, so it cannot
+// follow a parameter to what one invocation bound (`register(mux, "/a",
+// health{})`), and it keeps the fan-out to every implementer for a value whose
+// set is not known, since code only an implementer reaches may register routes
+// of its own. The walk has the path, so here each value is resolved on it, and
+// an implementer it cannot hold — every one, when the set is unbounded — is
+// walked past: its parameters and request body are no more the route's than
+// its responses are (issue #814).
+type handlerSelection struct {
+	route TrackerNodeInterface
+	// held is every implementer some interface-typed value may hold, sorted
+	// once the walk is done (alternatives).
+	held []string
+}
+
+// selectedValue is one handler value of a selection.
+type selectedValue struct {
+	// fanned is every handler method the value's type offers, selected the
+	// ones the value may hold. They differ only for an interface with several
+	// implementers; selected is then empty for an unbounded set.
+	fanned, selected []string
+	// registered reports that the value is written in the registration's own
+	// statement, so its body is the route's.
+	registered bool
+}
+
+// handlerFan is what a handler argument's type alone offers.
+type handlerFan struct {
+	keys      []string
+	ambiguous bool
+}
+
+// handlerFanOf returns the handler methods arg's type offers, memoized per
+// argument: the walk asks at every argument it enters.
+func (e *Extractor) handlerFanOf(arg *metadata.CallArgument) handlerFan {
+	if fan, ok := e.handlerFans[arg]; ok {
+		return fan
+	}
+	pkg, name, pointer := handlerValueTypeOf(arg)
+	fan := handlerFan{keys: handlerMethodKeys(arg.Meta, e.cfg.Framework.HandlerInterfaceMethods, pkg, name, pointer)}
+	fan.ambiguous = ambiguousHandlerValue(arg.Meta, fan.keys, pkg, name)
+	if e.handlerFans == nil {
+		e.handlerFans = map[*metadata.CallArgument]handlerFan{}
+	}
+	e.handlerFans[arg] = fan
+	return fan
+}
+
+// selectValue resolves the handler value an argument node passes, or returns
+// nil when the node passes none.
+func (e *Extractor) selectValue(sel *handlerSelection, node TrackerNodeInterface) *selectedValue {
+	arg := node.GetArgument()
+	if arg == nil || node.GetEdge() == nil || len(e.cfg.Framework.HandlerInterfaceMethods) == 0 {
+		return nil
+	}
+	fan := e.handlerFanOf(arg)
+	if len(fan.keys) == 0 {
+		return nil
+	}
+	statement := statementOf(node)
+	value := &selectedValue{fanned: fan.keys, selected: fan.keys, registered: statement == sel.route}
+	if fan.ambiguous {
+		value.selected, _ = handlerValueMethodKeys(arg.Meta, e.contextProvider, e.cfg.Framework.HandlerInterfaceMethods, node.GetEdge(), statement, arg)
+		sel.held = append(sel.held, value.selected...)
+	}
+	return value
+}
+
+// statementOf returns the node of the outermost call an argument is written
+// in: above it, the path leads out of the function the statement is in.
+func statementOf(node TrackerNodeInterface) TrackerNodeInterface {
+	frame := node.GetEdge().Caller.BaseID()
+	for node.GetArgument() != nil {
+		p := node.GetParent()
+		if p == nil || p.GetEdge() == nil || p.GetEdge().Caller.BaseID() != frame {
+			break
+		}
+		node = p
+	}
+	return node
+}
+
+// judge reports what is known about a node found under the value: that it
+// opens the body of a handler the registration was given, or of an implementer
+// the value rules out. Neither holds for any other node.
+func (v *selectedValue) judge(child TrackerNodeInterface) (opens, ruledOut bool) {
+	if v == nil {
+		return false, false
+	}
+	impl := bodyAmong(v.fanned, child)
+	if impl == "" {
+		return false, false
+	}
+	held := slices.Contains(v.selected, impl)
+	return held && v.registered, !held
+}
+
+// bodyAmong returns the handler method, of the given ones, whose body a node
+// directly under an argument is a call of — written in it, or in a closure it
+// declares — or "" for any other node there, such as the arguments of a
+// wrapping call.
+func bodyAmong(impls []string, node TrackerNodeInterface) string {
+	edge := node.GetEdge()
+	if edge == nil || node.GetArgument() != nil {
+		return ""
+	}
+	if caller := edge.Caller.BaseID(); slices.Contains(impls, caller) {
+		return caller
+	}
+	if edge.ParentFunction != nil {
+		if caller := edge.ParentFunction.BaseID(); slices.Contains(impls, caller) {
+			return caller
+		}
+	}
+	return ""
+}
+
+// alternatives partitions a route's response candidates by the handlers its
+// values may hold, or returns nil when there is at most one and the candidates
+// pair as one handler's.
 //
-// The plan is shared by every path to the argument, so it cannot follow a
-// parameter to what one invocation bound (`register(mux, "/a", health{})`).
-// The walk has the path, and here the value is followed the way the route's
-// identity follows it (resolveArgThroughParams from the route node), so the
-// body documented is the handler named: a candidate of an implementer the
-// binding rules out is dropped. Candidates outside the value's subtree belong
-// to every alternative.
+// Paired together, the bodies of several handlers all claimed the implicit
+// 200, which composes only stated statuses, so one body — the lexically first
+// type — won the slot and was documented as if it were the handler's (issue
+// #793). They are alternatives instead: each implementer is paired on its own
+// and the results compose (pairHandlerAlternatives). Candidates outside the
+// implementers' bodies, a wrapper's own included, belong to every alternative.
 //
 // Groups are ordered by handler key, so the composition is deterministic
 // (golden rule #1).
-func (e *Extractor) handlerAlternatives(routeNode TrackerNodeInterface, candidates []responseCandidate) [][]responseCandidate {
-	handlerMethods := e.cfg.Framework.HandlerInterfaceMethods
-	if routeNode == nil || len(handlerMethods) == 0 || len(candidates) == 0 {
+func (s *handlerSelection) alternatives(routeNode TrackerNodeInterface, candidates []responseCandidate) [][]responseCandidate {
+	slices.Sort(s.held)
+	s.held = slices.Compact(s.held)
+	if len(s.held) < 2 || len(candidates) == 0 {
 		return nil
 	}
-	var (
-		argNode  TrackerNodeInterface
-		fanned   []string
-		selected []string
-	)
-	for _, child := range routeNode.GetChildren() {
-		arg := child.GetArgument()
-		// An argument node carries the route's call, or — for a call's result
-		// (`mux.Handle("/x", pick())`) — that nested call's own edge.
-		if arg == nil || (child.GetEdge() != routeNode.GetEdge() && (arg.Edge == nil || child.GetEdge() != arg.Edge)) {
-			continue
-		}
-		pkg, name, pointer := handlerValueTypeOf(arg)
-		keys := handlerMethodKeys(arg.Meta, handlerMethods, pkg, name, pointer)
-		if !ambiguousHandlerValue(arg.Meta, keys, pkg, name) {
-			continue
-		}
-		argNode, fanned, selected = child, keys, keys
-		if !narrowableHandlerValue(arg.Meta, keys, arg, pkg, name) {
-			break
-		}
-		value, edge := e.handlerValueThroughParams(arg, routeNode)
-		selected = handlerValueMethodKeys(arg.Meta, e.contextProvider, handlerMethods, edge, value)
-		break
-	}
-	if argNode == nil {
-		return nil
-	}
-	selected = slices.Clone(selected)
-	slices.Sort(selected)
-	selected = slices.Compact(selected)
-
 	var shared []responseCandidate
-	own := make([][]responseCandidate, len(selected))
+	own := make([][]responseCandidate, len(s.held))
 	for _, cand := range candidates {
-		impl := alternativeOf(cand.node, argNode, routeNode)
-		if impl == "" || !slices.Contains(fanned, impl) {
-			shared = append(shared, cand)
-			continue
-		}
-		if i, ok := slices.BinarySearch(selected, impl); ok {
+		if i, ok := slices.BinarySearch(s.held, s.alternativeOf(cand.node, routeNode)); ok {
 			own[i] = append(own[i], cand)
+		} else {
+			shared = append(shared, cand)
 		}
-		// Otherwise the implementer is one the binding rules out.
 	}
-	if len(selected) < 2 {
-		group := shared
-		for _, o := range own {
-			group = append(group, o...)
-		}
-		return [][]responseCandidate{group}
-	}
-	groups := make([][]responseCandidate, len(selected))
+	groups := make([][]responseCandidate, len(s.held))
 	for i, o := range own {
 		groups[i] = append(slices.Clone(shared), o...)
 	}
 	return groups
 }
 
-// handlerValueThroughParams follows a handler value up the parameters it was
-// bound through, as resolveValueThroughParams does, and returns it with the
-// call it is read at.
-//
-// Value-preserving only: a function that overwrites the parameter before
-// registering it (`h = other{}`) serves what it wrote, which its own
-// assignments settle — not what its caller passed. Nor does a function that
-// hands out the parameter's address (`replace(&h)`), registering it or
-// forwarding it: a write through the pointer is no assignment, so
-// overwritesParam cannot see it, and the caller's argument is then one value
-// the parameter may hold rather than the one it holds (addressedLocal). The
-// walk stops below it and the parameter keeps its fan-out.
-func (e *Extractor) handlerValueThroughParams(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, *metadata.CallGraphEdge) {
-	value, at := arg, node
-	for i := 0; i < paramHopLimit && value.GetKind() == metadata.KindIdent; i++ {
-		if addressedLocal(e.contextProvider, at.GetEdge(), value.GetName()) {
-			break
-		}
-		next, nextNode := paramViaParent(value, at, true)
-		if next == nil || nextNode == nil {
-			break
-		}
-		value, at = next, nextNode
-	}
-	if edge := at.GetEdge(); edge != nil {
-		return value, edge
-	}
-	return value, node.GetEdge()
-}
-
-// alternativeOf returns the handler method whose body a candidate was reached
-// through below a handler value's argument node — the function the call
-// directly under that node is written in — or "" when the candidate is not
-// below it.
-func alternativeOf(node, argNode, routeNode TrackerNodeInterface) string {
+// alternativeOf returns the implementer whose body a candidate was reached
+// through, or "" when it is in none. The body may hang beneath any argument of
+// the registration, not only the value that resolved to it: `same(h)` lists
+// the handler h holds under its own argument first, and a statement reached
+// twice is one candidate, found where it was reached first. The outermost body
+// is the handler; one below it is something that handler calls.
+func (s *handlerSelection) alternativeOf(node, routeNode TrackerNodeInterface) string {
+	impl := ""
 	prev := node
 	for p := node.GetParent(); p != nil && prev != routeNode; prev, p = p, p.GetParent() {
-		if p == argNode {
-			if edge := prev.GetEdge(); edge != nil {
-				return edge.Caller.BaseID()
-			}
-			return ""
+		if p.GetArgument() == nil {
+			continue
+		}
+		if body := bodyAmong(s.held, prev); body != "" {
+			impl = body
 		}
 	}
-	return ""
+	return impl
 }
 
 // pairHandlerAlternatives pairs each alternative handler's candidates on its

@@ -376,10 +376,27 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				var assignmentsInFunc = make(map[string][]Assignment)
 				seenLiterals := map[*ast.CompositeLit]bool{}
 				params := paramObjects(fn, info)
+				ifaceVars := interfaceVars(fn, info, fset)
 
 				ast.Inspect(fn, func(nd ast.Node) bool {
 					addLiteralFieldStores(nd, seenLiterals, assignmentsInFunc, info, pkgName, fset, metadata)
 					switch expr := nd.(type) {
+					case *ast.DeclStmt:
+						for _, synth := range declAssigns(expr) {
+							if !declaresInterfaceVar(synth, info) {
+								continue
+							}
+							if ifaceVars == nil {
+								ifaceVars = &InterfaceVars{}
+							}
+							if ifaceVars.Decls == nil {
+								ifaceVars.Decls = map[string][]Assignment{}
+							}
+							for _, assign := range processAssignment(synth, file, info, pkgName, fset, fileToInfo, funcMap, metadata) {
+								varName := metadata.StringPool.GetString(assign.VariableName)
+								ifaceVars.Decls[varName] = append(ifaceVars.Decls[varName], assign)
+							}
+						}
 					case *ast.AssignStmt:
 						assignments := processAssignment(expr, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
 						markShadowWrites(expr, info, params, assignments, metadata)
@@ -415,6 +432,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				}
 				m.AddressedParams = addressedParams(fn, info)
 				m.ShadowedParams = shadowedParams(fn, info)
+				m.InterfaceVars = ifaceVars
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
 			}
@@ -1584,6 +1602,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			Blocks:          collectBlocks(fn.Body, fset),
 			AddressedParams: addressedParams(fn, info),
 			ShadowedParams:  shadowedParams(fn, info),
+			InterfaceVars:   interfaceVars(fn, info, fset),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
