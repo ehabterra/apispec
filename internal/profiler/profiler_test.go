@@ -16,6 +16,7 @@ package profiler
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -102,6 +103,7 @@ func TestNewProfiler(t *testing.T) {
 
 func TestProfilerStartWithNoProfiling(t *testing.T) {
 	config := DefaultProfilerConfig()
+	config.OutputDir = t.TempDir()
 	profiler := NewProfiler(config)
 
 	err := profiler.Start()
@@ -313,13 +315,75 @@ func TestProfilerStartWithNonExistentDirectory(t *testing.T) {
 	}
 }
 
+// TestProfilerStopWhenNotStarted keeps the default (relative) OutputDir on
+// purpose and runs from an empty working directory: before #723 the result
+// depended on whether another test had already created ./profiles, and a pass
+// wrote profiles into the source tree.
 func TestProfilerStopWhenNotStarted(t *testing.T) {
+	t.Chdir(t.TempDir())
+
 	config := DefaultProfilerConfig()
 	profiler := NewProfiler(config)
 
 	err := profiler.Stop()
 	if err != nil {
 		t.Errorf("Expected no error stopping profiler that was never started, got %v", err)
+	}
+	if _, err := os.Stat(config.OutputDir); !os.IsNotExist(err) {
+		t.Errorf("Expected Stop on a never-started profiler not to create %q, got stat error %v", config.OutputDir, err)
+	}
+}
+
+// TestProfilerStopWhenNotStartedWritesNothing: with every profile enabled and
+// the output directory present, a never-started profiler still writes no file.
+func TestProfilerStopWhenNotStartedWritesNothing(t *testing.T) {
+	config := DefaultProfilerConfig()
+	config.OutputDir = t.TempDir()
+	config.MemProfile = true
+	config.BlockProfile = true
+	config.MutexProfile = true
+
+	if err := NewProfiler(config).Stop(); err != nil {
+		t.Fatalf("Expected no error stopping profiler that was never started, got %v", err)
+	}
+	assertDirEmpty(t, config.OutputDir)
+}
+
+// TestProfilerSecondStopWritesNothing: the first Stop writes the profiles, a
+// second Stop must not write them again.
+func TestProfilerSecondStopWritesNothing(t *testing.T) {
+	config := DefaultProfilerConfig()
+	config.OutputDir = t.TempDir()
+	config.MemProfile = true
+
+	profiler := NewProfiler(config)
+	if err := profiler.Start(); err != nil {
+		t.Fatalf("Expected no error starting profiler, got %v", err)
+	}
+	if err := profiler.Stop(); err != nil {
+		t.Fatalf("Expected no error stopping profiler, got %v", err)
+	}
+	memPath := filepath.Join(config.OutputDir, config.MemProfilePath)
+	if err := os.Remove(memPath); err != nil {
+		t.Fatalf("Expected the first Stop to write %s: %v", memPath, err)
+	}
+
+	if err := profiler.Stop(); err != nil {
+		t.Errorf("Expected no error stopping profiler second time, got %v", err)
+	}
+	if _, err := os.Stat(memPath); !os.IsNotExist(err) {
+		t.Errorf("Expected the second Stop not to rewrite %s, got stat error %v", memPath, err)
+	}
+}
+
+func assertDirEmpty(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", dir, err)
+	}
+	for _, e := range entries {
+		t.Errorf("Unexpected file in %s: %s", dir, e.Name())
 	}
 }
 

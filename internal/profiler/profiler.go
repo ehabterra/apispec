@@ -89,6 +89,13 @@ type Profiler struct {
 	// Custom metrics
 	metrics *MetricsCollector
 
+	// started is set once Start has created the output directory and cleared
+	// by Stop. Stop writes the mem, block and mutex profiles only while it is
+	// set: a profiler that never started has no output directory and never
+	// raised the block or mutex rates, so anything it wrote would be empty,
+	// misleading, or a stray file next to the caller's working directory.
+	started bool
+
 	// Context for cancellation
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -115,6 +122,9 @@ func (p *Profiler) Start() error {
 			return fmt.Errorf("failed to create output directory: %w", err)
 		}
 	}
+	// Set before the individual profiles start, so a Stop after a Start that
+	// failed partway still closes whatever did start.
+	p.started = true
 
 	// Start CPU profiling
 	if p.config.CPUProfile {
@@ -160,10 +170,17 @@ func (p *Profiler) Start() error {
 	return nil
 }
 
-// Stop stops all profiling and writes results to files
+// Stop stops all profiling and writes results to files. Stop on a profiler
+// that was never started, or a second Stop, writes nothing and returns nil.
 func (p *Profiler) Stop() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	if !p.started {
+		p.cancel()
+		return nil
+	}
+	p.started = false
 
 	var errors []error
 
