@@ -252,7 +252,7 @@ overrides:
 | `tags` | list | Operation tags. |
 | `description` | string | Accepted, but not used. |
 | `responseStatus` | int | Accepted, but adds no response and changes none. |
-| `responseType` | string | Accepted, but does not change the documented bodies. |
+| `responseType` | string | Sets the body type of every response of the matched handler. A response with no body, such as a redirect, then gets a `content` entry without a schema. |
 
 ## `include` / `exclude`
 
@@ -355,8 +355,8 @@ A `-c` config is layered over the framework preset (see
 that holds only the `naming:` block is enough. Every route is still found:
 
 ```bash
-printf 'naming:\n  schemaNames: short\n' > apispec.yaml
-apispec --dir . -c apispec.yaml -o openapi.yaml
+printf 'naming:\n  schemaNames: short\n' > naming.yaml
+apispec --dir . -c naming.yaml -o openapi.yaml
 ```
 
 ## `schema`
