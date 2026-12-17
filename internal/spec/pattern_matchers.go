@@ -3034,9 +3034,10 @@ func (r *RoutePatternMatcherImpl) handlerArgIndex(edge *metadata.CallGraphEdge) 
 // module may have been handed another value in its place (handedInFront).
 //
 // Anything it cannot read stays as it was: the argument as written, at node. An
-// argument known to be overwritten, and not with what, is an empty one. So is the
-// function's own variadic parameter when the end of it is not known: its binding
-// is the first handler passed for it (ParamArgMap), a middleware as a rule.
+// argument known to be overwritten, and not with what, is an empty one. So is a
+// parameter of the function when the end of it is not known: its binding is the
+// first handler passed for it (ParamArgMap), at this hop or one further out, a
+// middleware as a rule.
 func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge, hi int, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
 	arg := edge.Args[hi]
 	if node == nil {
@@ -3066,7 +3067,7 @@ func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge,
 	elem, outer := lastSpreadElement(r.contextProvider, at.node.GetEdge(), at.inv, at.view)
 	switch {
 	case elem == nil:
-		if frame := frameOf(node); frame != nil && isVariadicParam(passedName(arg), frame.GetEdge()) {
+		if frame := frameOf(node); frame != nil && bindsParam(passedName(arg), frame.GetEdge()) {
 			return known(nil, node)
 		}
 		return arg, node
@@ -3074,6 +3075,16 @@ func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge,
 		return elem, at.frame
 	}
 	return known(handedElement(r.contextProvider, elem, at.node, frameOf))
+}
+
+// bindsParam reports whether arg names a parameter of the function inv invokes,
+// one inv binds a value to.
+func bindsParam(arg *metadata.CallArgument, inv *metadata.CallGraphEdge) bool {
+	if !namesParam(arg, inv.Callee) {
+		return false
+	}
+	_, ok := inv.ParamArgMap[arg.GetName()]
+	return ok
 }
 
 // invocationFrameOf returns the node that invoked the function node's call is

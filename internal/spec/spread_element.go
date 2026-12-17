@@ -72,6 +72,10 @@ type chainView struct {
 	// none: the slice the function was passed is known to be empty, as if its
 	// caller listed no argument.
 	none bool
+	// slice is the chain read, when it is not the one the call spreads: what
+	// the call passes on for a slice parameter that is not variadic
+	// (forwardedChain).
+	slice *metadata.CallArgument
 }
 
 // spreadTail returns the elements that the slice call spreads is known to END with
@@ -81,7 +85,7 @@ type chainView struct {
 // frame (forwardedChain). empty reports that the slice is known to hold nothing,
 // where no elements are otherwise not known.
 func spreadTail(cp ContextProvider, call, inv *metadata.CallGraphEdge, view chainView) (elems []*metadata.CallArgument, outer, empty bool) {
-	end := sliceEndAt(cp, call, view.part)
+	end := sliceEndAt(cp, call, view)
 	for ; end != nil && end.param != ""; end = end.before {
 		if view.none {
 			continue
@@ -103,27 +107,40 @@ func spreadTail(cp ContextProvider, call, inv *metadata.CallGraphEdge, view chai
 	return end.elems, false, end.empty()
 }
 
-// forwardedChain reports whether the slice inv spreads is the one to read for
-// the slice that call spreads — call being written in the function inv invokes —
-// because that ends with the function's variadic parameter: what inv passes on
-// is then one more frame's chain, written in inv's caller, and ends as call's
-// does.
+// forwardedChain returns the slice inv passes for the chain that call reads in
+// view — call being written in the function inv invokes — when that chain ends
+// with one of the function's parameters: what inv passes for it is then one more
+// frame's chain, written in inv's caller, and ends as call's does.
 //
-//	func (a *Router) POST(p string, hs ...gin.HandlerFunc) { a.handle("POST", p, hs...) }
+//	func (a *Router) POST(p string, hs ...gin.HandlerFunc) { a.handle("POST", p, hs) }
+//	func (a *Router) handle(m, p string, hs gin.HandlersChain) { a.e.Handle(m, p, hs...) }
 //
-// False when call's slice ends with anything else (spreadTail reads it), when it
+// The slice is nil for a variadic parameter, whose chain inv spreads as its own
+// (`a.relay(p, hs...)`). For one that is not variadic it is inv's argument (`hs`
+// in POST): without the hop, the parameter's binding is the first handler that
+// argument holds (ParamArgMap), a middleware as a rule.
+//
+// False when call's chain ends with anything else (spreadTail reads it), when it
 // leaves some of the chain out (`hs[1:]...`), which may be all that is passed
-// on, or has cleared it, or when inv lists its arguments.
-func forwardedChain(cp ContextProvider, call, inv *metadata.CallGraphEdge, part bool) bool {
-	if spreadArgOf(inv) == nil {
-		return false
+// on, or has cleared it, or when inv lists a variadic parameter's arguments.
+func forwardedChain(cp ContextProvider, call, inv *metadata.CallGraphEdge, view chainView) (*metadata.CallArgument, bool) {
+	end := sliceEndAt(cp, call, view)
+	if inv == nil || end == nil || end.param == "" || end.skip > 0 || end.cleared {
+		return nil, false
 	}
-	end := sliceEndAt(cp, call, part)
-	if end == nil || end.param == "" || end.skip > 0 || end.cleared {
-		return false
+	if name, _, ok := variadicParamOf(inv); ok && name == end.param {
+		return nil, spreadArgOf(inv) != nil
 	}
-	name, _, ok := variadicParamOf(inv)
-	return ok && name == end.param
+	sig := calleeSignature(inv)
+	if sig == nil {
+		return nil, false
+	}
+	for i, param := range sig.Args {
+		if param.GetName() == end.param && param.GetKind() != metadata.KindEllipsis && i < len(inv.Args) {
+			return inv.Args[i], true
+		}
+	}
+	return nil, false
 }
 
 // chainSite is the call whose spread slice ends a registration's chain on one
@@ -154,9 +171,9 @@ func chainSiteOf(cp ContextProvider, node TrackerNodeInterface, frameOf func(Tra
 		at.inv = at.frame.GetEdge()
 	}
 	call := node.GetEdge()
-	if hops < paramHopLimit && forwardedChain(cp, call, at.inv, view.part) {
-		end := sliceEndAt(cp, call, view.part)
-		passed, none := chainSiteOf(cp, at.frame, frameOf, chainView{part: view.part || !end.before.empty()}, hops+1)
+	if slice, ok := forwardedChain(cp, call, at.inv, view); ok && hops < paramHopLimit {
+		end := sliceEndAt(cp, call, view)
+		passed, none := chainSiteOf(cp, at.frame, frameOf, chainView{part: view.part || !end.before.empty(), slice: slice}, hops+1)
 		if !none {
 			return passed, false
 		}
@@ -257,8 +274,23 @@ func isBuiltinCall(call *metadata.CallArgument, name string) bool {
 // paramIndex.isVariadic). False for a callee with no in-module declaration —
 // a closure, a dependency's function — or one that is not variadic.
 func variadicParamOf(inv *metadata.CallGraphEdge) (string, int, bool) {
-	if inv == nil || inv.Callee.Meta == nil {
+	sig := calleeSignature(inv)
+	if sig == nil || len(sig.Args) == 0 {
 		return "", 0, false
+	}
+	last := len(sig.Args) - 1
+	param := sig.Args[last]
+	if param.GetKind() != metadata.KindEllipsis || param.GetName() == "" {
+		return "", 0, false
+	}
+	return param.GetName(), last, true
+}
+
+// calleeSignature returns the recorded signature of the function an edge
+// invokes, nil for a callee with no in-module declaration.
+func calleeSignature(inv *metadata.CallGraphEdge) *metadata.CallArgument {
+	if inv == nil || inv.Callee.Meta == nil {
+		return nil
 	}
 	meta := inv.Callee.Meta
 	pkg := getString(meta, inv.Callee.Pkg)
@@ -279,13 +311,5 @@ func variadicParamOf(inv *metadata.CallGraphEdge) (string, int, bool) {
 			}
 		}
 	}
-	if sig == nil || len(sig.Args) == 0 {
-		return "", 0, false
-	}
-	last := len(sig.Args) - 1
-	param := sig.Args[last]
-	if param.GetKind() != metadata.KindEllipsis || param.GetName() == "" {
-		return "", 0, false
-	}
-	return param.GetName(), last, true
+	return sig
 }

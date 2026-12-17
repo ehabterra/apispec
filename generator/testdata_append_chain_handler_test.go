@@ -15,8 +15,10 @@
 package generator
 
 import (
+	"slices"
 	"testing"
 
+	intspec "github.com/ehabterra/apispec/internal/spec"
 	"github.com/ehabterra/apispec/spec"
 )
 
@@ -33,7 +35,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 		last   = "last ends a chain in its caller's stead."
 		ping   = "Ping answers with no body."
 	)
-	assertSummaries := func(t *testing.T, out *spec.OpenAPISpec, bodies helperRoutes, summaries map[string][]string) {
+	assertSummaries := func(t *testing.T, out *spec.OpenAPISpec, bodies helperRoutes, summaries map[string][]string) map[string]*intspec.Operation {
 		t.Helper()
 		ops := assertHelperRoutes(t, out, bodies)
 		described := 0
@@ -51,6 +53,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 		if described != len(bodies) {
 			t.Errorf("%d of %d routes have their summary pinned", described, len(bodies))
 		}
+		return ops
 	}
 
 	t.Run("gin", func(t *testing.T) {
@@ -91,6 +94,12 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				// From another package.
 				"POST /kit/add", "POST /kit/add/alone", "POST /kit/add-both", "PUT /kit/add-both",
 				"POST /kit/plain", "POST /kit/plain/alone",
+				// Passed on as a plain slice, as gin's own handle takes it.
+				"POST /sliced", "POST /sliced-chain", "POST /handled", "POST /sliced-guarded",
+				"POST /sliced-appended", "POST /sliced-local", "POST /sliced-listed", "POST /sliced-direct",
+				"POST /plain/sliced", "POST /plain/handled", "POST /plain/sliced-guarded",
+				"POST /plain/sliced-appended", "POST /plain/sliced-local", "POST /plain/sliced-listed",
+				"POST /plain/sliced-direct", "POST /listed", "POST /passed-slice", "POST /plain/passed-slice",
 				// Plain functions, and main itself.
 				"POST /plain/single", "POST /plain/single/alone", "POST /plain/inline",
 				"POST /plain/literal", "POST /plain/steps", "POST /plain/chain", "POST /main",
@@ -109,7 +118,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 			ping: {"POST /pinged"},
 			"": {
 				"POST /branch", "POST /plain/branch", "POST /replaced", "POST /mapped",
-				"POST /called", "POST /patched", "POST /shadowed", "POST /listed",
+				"POST /called", "POST /patched", "POST /shadowed",
 				"POST /ordered", "POST /rewritten", "POST /capped", "POST /counted",
 				"POST /aliased", "POST /plain/aliased", "POST /handed-on", "POST /plain/handed-on",
 				// Changed by way of something else.
@@ -132,13 +141,14 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /closed-on", "POST /plain/closed-on", "POST /closed-on/first", "POST /plain/closed-on/first",
 				"POST /converted-on", "POST /plain/converted-on", "POST /plain/behind-on",
 				"POST /emptied-on", "POST /plain/emptied-on", "POST /emptied-after", "POST /plain/emptied-after",
+				"POST /sliced-maybe", "POST /plain/sliced-maybe",
 				// What makes the chain is not the handler.
 				"POST /factory", "POST /plain/factory", "POST /factory-cut", "POST /plain/factory-cut",
 				// Cut from what is not followed: the path must still be there.
 				"POST /array", "POST /front", "POST /rest", "POST /passed-array",
-				"POST /passed-pointer", "POST /passed-slice", "POST /grouped", "POST /pointed",
+				"POST /passed-pointer", "POST /grouped", "POST /pointed",
 				"POST /plain/array", "POST /plain/front", "POST /plain/rest", "POST /plain/passed-array",
-				"POST /plain/passed-pointer", "POST /plain/passed-slice", "POST /plain/grouped", "POST /plain/pointed",
+				"POST /plain/passed-pointer", "POST /plain/grouped", "POST /plain/pointed",
 			},
 		}
 		for _, route := range summaries[create] {
@@ -156,7 +166,22 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 		bodies["POST /first/maybe"] = "In>Item"
 		bodies["POST /refilled"] = "In>Item"
 		bodies["POST /emptied-after"] = "In>Item"
-		assertSummaries(t, out, bodies, summaries)
+		ops := assertSummaries(t, out, bodies, summaries)
+
+		// guard answers 401, and only as the handler is that all a route
+		// answers: one that lists it before create answers both, and one with
+		// no known handler neither.
+		for _, route := range slices.Concat(summaries[create], summaries[""]) {
+			op := ops[route]
+			if op == nil {
+				continue
+			}
+			_, turnedAway := op.Responses["401"]
+			_, created := op.Responses["200"]
+			if turnedAway && !created {
+				t.Errorf("%s answers guard's 401 without create's 200", route)
+			}
+		}
 	})
 
 	t.Run("fiber", func(t *testing.T) {

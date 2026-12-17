@@ -394,7 +394,7 @@ func TestSliceEndAt(t *testing.T) {
 				t.Errorf("%s: %d calls to reg, want 1", caller, len(calls))
 				continue
 			}
-			if got := showEnd(sliceEndAt(cp, calls[0], false)); got != tc.want {
+			if got := showEnd(sliceEndAt(cp, calls[0], chainView{})); got != tc.want {
 				t.Errorf("%s: ends with %s, want %s\n\t%s", caller, got, tc.want, tc.body)
 			}
 		}
@@ -611,7 +611,7 @@ func TestForwardedChain(t *testing.T) {
 			t.Errorf("%s: no call found", name)
 			continue
 		}
-		if got := forwardedChain(cp, regIn(meta, "F"+name)[0], inv, false); got != tc.want {
+		if _, got := forwardedChain(cp, regIn(meta, "F"+name)[0], inv, chainView{}); got != tc.want {
 			t.Errorf("%s: the chain is followed = %v, want %v\n\t%s", name, got, tc.want, tc.body)
 		}
 	}
@@ -704,6 +704,18 @@ func only(b bool)       { var hs []H; if b { hs = []H{g} }; bare(hs...) }
 func all(h H)           { head(h, pick()...) }
 func wipe(h H, ms ...H) { clear(ms); reg("", append([]H{h}, ms...)...) }
 
+func sl(hs []H)               { reg("", hs...) }
+func slHead(hs []H)           { reg("", append([]H{f}, hs...)...) }
+func slAddr(hs []H)           { p := &hs; _ = p; reg("", hs...) }
+func slOut(ms ...H)           { sl(ms) }
+func slOutHead(ms ...H)       { slHead(ms) }
+func slOwn(h H, ms ...H)      { sl(append(ms, h)) }
+func slLit(h H)               { sl([]H{g, h}) }
+func slMaybe(b bool, ms ...H) { if b { ms = append(ms, g) }; sl(ms) }
+func slOn(hs []H)             { sl(hs) }
+func slOnOut(ms ...H)         { slOn(ms) }
+func slCut(ms ...H)           { sl(ms[1:]) }
+
 `
 	cases := []struct{ call, want string }{
 		{`bare(f, g)`, "g"},
@@ -727,6 +739,20 @@ func wipe(h H, ms ...H) { clear(ms); reg("", append([]H{h}, ms...)...) }
 		{`wipe(f)`, "h"},
 		{`wipe(f, g)`, "?"},
 		{`wipe(f, []H{g}...)`, "?"},
+		// A chain passed as a plain slice is what the caller passes for it.
+		{`sl([]H{f, g})`, "g"},
+		{`sl([]H{})`, "[]"},
+		{`slAddr([]H{f})`, "?"},
+		{`slOut(f, g)`, "g"},
+		{`slOut()`, "[]"},
+		{`slOutHead(g)`, "g"},
+		{`slOutHead()`, "f"},
+		{`slOwn(f, g)`, "h"},
+		{`slLit(f)`, "h"},
+		{`slMaybe(true, f)`, "?"},
+		{`slOnOut(f, g)`, "g"},
+		{`slCut(f, g)`, "g"},
+		{`slCut(f)`, "[]"},
 	}
 	src := helpers
 	for i, tc := range cases {
@@ -741,7 +767,8 @@ func wipe(h H, ms ...H) { clear(ms); reg("", append([]H{h}, ms...)...) }
 			return at
 		}
 		for i := range meta.CallGraph {
-			if next := &meta.CallGraph[i]; next.Caller.BaseID() == e.Callee.BaseID() && spreadArgOf(next) != nil {
+			next := &meta.CallGraph[i]
+			if callee := getString(meta, next.Callee.Name); next.Caller.BaseID() == e.Callee.BaseID() && (spreadArgOf(next) != nil || strings.HasPrefix(callee, "sl")) {
 				return toReg(next, at)
 			}
 		}

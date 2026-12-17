@@ -144,6 +144,9 @@ func (t *LazyTree) spreadElementsFor(inv, call *metadata.CallGraphEdge, view cha
 			continue
 		}
 		elems.values = append(elems.values, spreadElement{value: value, inCaller: inCaller})
+		if view.slice != nil {
+			continue // another argument's elements: none stands for call's spread
+		}
 		if sub, ok := t.substituteWith(base, value); ok {
 			elems.specs = append(elems.specs, sub)
 		}
@@ -231,19 +234,26 @@ func (t *LazyTree) handedSpreadVariants(spec childSpec) []childSpec {
 			out = append(out, sub)
 		}
 	}
-	seen := map[*metadata.CallGraphEdge]bool{spec.argEdge: true}
-	queue := []*metadata.CallGraphEdge{spec.argEdge}
+	// A chain is read at a call, as the slice it spreads or the one it passes
+	// on for a parameter (chainView.slice).
+	type chainAt struct {
+		site  *metadata.CallGraphEdge
+		slice *metadata.CallArgument
+	}
+	seen := map[chainAt]bool{{site: spec.argEdge}: true}
+	queue := []chainAt{{site: spec.argEdge}}
 	for i := 0; i < len(queue); i++ {
-		site := queue[i]
-		for _, view := range []chainView{{}, {none: true}} {
+		site, slice := queue[i].site, queue[i].slice
+		for _, view := range []chainView{{slice: slice}, {none: true, slice: slice}} {
 			for _, elem := range t.spreadElementsFor(nil, site, view).values {
 				add(elem.value)
 			}
 		}
 		for _, inv := range t.meta.Callees[site.Caller.BaseID()] {
-			views := []chainView{{}}
-			if inv.Spread {
-				views = []chainView{{}, {none: true}}
+			next, forwards := forwardedChain(t.contextProvider(), site, inv, chainView{slice: slice})
+			views := []chainView{{slice: slice}}
+			if inv.Spread || forwards {
+				views = append(views, chainView{none: true, slice: slice})
 			}
 			for _, view := range views {
 				for _, elem := range t.spreadElementsFor(inv, site, view).values {
@@ -255,9 +265,9 @@ func (t *LazyTree) handedSpreadVariants(spec childSpec) []childSpec {
 					}
 				}
 			}
-			if !seen[inv] && forwardedChain(t.contextProvider(), site, inv, false) {
-				seen[inv] = true
-				queue = append(queue, inv)
+			if at := (chainAt{site: inv, slice: next}); forwards && !seen[at] {
+				seen[at] = true
+				queue = append(queue, at)
 			}
 		}
 	}

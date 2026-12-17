@@ -39,6 +39,15 @@ func create(c *gin.Context) {
 // auth is the middleware.
 func auth(c *gin.Context) { c.Next() }
 
+// guard turns a caller without a key away.
+func guard(c *gin.Context) {
+	if c.GetHeader("X-Key") == "" {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+	c.Next()
+}
+
 // last ends a chain in its caller's stead.
 func last(c *gin.Context) { c.Status(http.StatusNoContent) }
 
@@ -319,7 +328,8 @@ func (r *router) shadowed(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
 	r.e.POST(p, hs...)
 }
 
-// listed takes a slice, not a variadic chain: the argument is no handler.
+// listed takes a slice, not a variadic chain: what it ends with is what the
+// caller passes for it.
 func (r *router) listed(p string, hs []gin.HandlerFunc) {
 	r.e.POST(p, hs...)
 }
@@ -348,6 +358,7 @@ func (r *router) passedPointer(p string, hs *[2]gin.HandlerFunc) {
 	r.e.POST(p, hs[:]...)
 }
 
+// passedSlice cuts all of what its caller passes, which is followed.
 func (r *router) passedSlice(p string, hs []gin.HandlerFunc) {
 	r.e.POST(p, hs[:]...)
 }
@@ -651,6 +662,48 @@ func (r *router) convertedOn(p string, b bool, ms ...gin.HandlerFunc) {
 func (r *router) behindOn(p string, ms ...gin.HandlerFunc) {
 	ms = withAuth(ms)
 	r.relay(p, ms...)
+}
+
+// The chain passed as a plain slice, as gin's own RouterGroup.handle takes it:
+// what it ends with is what its caller passes for it.
+
+func (r *router) sliced(p string, hs []gin.HandlerFunc) { r.e.POST(p, hs...) }
+
+func (r *router) slicedChain(p string, hs gin.HandlersChain) { r.e.POST(p, hs...) }
+
+func (r *router) handleAs(m, p string, hs []gin.HandlerFunc) { r.e.Handle(m, p, hs...) }
+
+func (r *router) slicedGuarded(p string, hs []gin.HandlerFunc) {
+	r.e.POST(p, append([]gin.HandlerFunc{guard}, hs...)...)
+}
+
+func (r *router) slicedOut(p string, ms ...gin.HandlerFunc) { r.sliced(p, ms) }
+
+func (r *router) slicedChainOut(p string, ms ...gin.HandlerFunc) { r.slicedChain(p, ms) }
+
+func (r *router) handled(p string, ms ...gin.HandlerFunc) { r.handleAs(http.MethodPost, p, ms) }
+
+func (r *router) slicedGuardedOut(p string, ms ...gin.HandlerFunc) { r.slicedGuarded(p, ms) }
+
+func (r *router) slicedAppended(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	r.sliced(p, append(ms, h))
+}
+
+func (r *router) slicedLocal(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	r.sliced(p, hs)
+}
+
+func (r *router) slicedListed(p string, h gin.HandlerFunc) {
+	r.sliced(p, []gin.HandlerFunc{guard, h})
+}
+
+// slicedMaybe passes on a chain that one path ends with a handler of its own.
+func (r *router) slicedMaybe(p string, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		ms = append(ms, last)
+	}
+	r.sliced(p, ms)
 }
 
 // emptiedOn passes on a chain it has cleared.
@@ -985,6 +1038,44 @@ func plainGuardedOn(e *gin.Engine, p string, b bool, ms ...gin.HandlerFunc) {
 	plainRelay(e, p, ms...)
 }
 
+func plainSliced(e *gin.Engine, p string, hs []gin.HandlerFunc) { e.POST(p, hs...) }
+
+func plainHandleAs(e *gin.Engine, m, p string, hs []gin.HandlerFunc) { e.Handle(m, p, hs...) }
+
+func plainSlicedGuarded(e *gin.Engine, p string, hs []gin.HandlerFunc) {
+	e.POST(p, append([]gin.HandlerFunc{guard}, hs...)...)
+}
+
+func plainSlicedOut(e *gin.Engine, p string, ms ...gin.HandlerFunc) { plainSliced(e, p, ms) }
+
+func plainHandled(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	plainHandleAs(e, http.MethodPost, p, ms)
+}
+
+func plainSlicedGuardedOut(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	plainSlicedGuarded(e, p, ms)
+}
+
+func plainSlicedAppended(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	plainSliced(e, p, append(ms, h))
+}
+
+func plainSlicedLocal(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	hs := append(ms, h)
+	plainSliced(e, p, hs)
+}
+
+func plainSlicedListed(e *gin.Engine, p string, h gin.HandlerFunc) {
+	plainSliced(e, p, []gin.HandlerFunc{guard, h})
+}
+
+func plainSlicedMaybe(e *gin.Engine, p string, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		ms = append(ms, last)
+	}
+	plainSliced(e, p, ms)
+}
+
 func plainClosedOn(e *gin.Engine, p string, b bool, ms ...gin.HandlerFunc) {
 	if b {
 		ms = append(ms, last)
@@ -1198,6 +1289,24 @@ func main() {
 	plainEmptiedAfter(e, "/plain/emptied-after", create, auth)
 	plainEmptiedAfter(e, "/plain/emptied-after/alone", create)
 	plainConverted(e, "/plain/converted", auth, create)
+
+	r.slicedOut("/sliced", guard, create)
+	r.slicedChainOut("/sliced-chain", guard, create)
+	r.handled("/handled", guard, create)
+	r.slicedGuardedOut("/sliced-guarded", create)
+	r.slicedAppended("/sliced-appended", create, guard)
+	r.slicedLocal("/sliced-local", create, guard)
+	r.slicedListed("/sliced-listed", create)
+	r.sliced("/sliced-direct", []gin.HandlerFunc{guard, create})
+	r.slicedMaybe("/sliced-maybe", true, guard, create)
+	plainSlicedOut(e, "/plain/sliced", guard, create)
+	plainHandled(e, "/plain/handled", guard, create)
+	plainSlicedGuardedOut(e, "/plain/sliced-guarded", create)
+	plainSlicedAppended(e, "/plain/sliced-appended", create, guard)
+	plainSlicedLocal(e, "/plain/sliced-local", create, guard)
+	plainSlicedListed(e, "/plain/sliced-listed", create)
+	plainSliced(e, "/plain/sliced-direct", []gin.HandlerFunc{guard, create})
+	plainSlicedMaybe(e, "/plain/sliced-maybe", true, guard, create)
 
 	hs := append([]gin.HandlerFunc{auth}, create)
 	e.POST("/main", hs...)

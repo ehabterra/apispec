@@ -74,7 +74,7 @@ func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part r
 		k, ok := p.indexOf(w, first)
 		return k, true, ok && k == j-1
 	}
-	end := sliceEndAt(cp, part.edge, headed)
+	end := sliceEndAt(cp, part.edge, chainView{part: headed})
 	switch {
 	case end == nil && arg.GetKind() == metadata.KindCall && !isBuiltinAppend(arg):
 		// A helper's result, written in the registration (`POST(p,
@@ -91,6 +91,11 @@ func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part r
 		return named(head)
 	case end.param != "":
 		j := slices.Index(p.paramsOf(w), end.param)
+		if !p.isVariadic(w, j) {
+			// A slice the caller passes whole: its last argument is that
+			// slice, not the handler that ends it.
+			return 0, false, false
+		}
 		if end.before.empty() {
 			return chained(j, headed, head)
 		}

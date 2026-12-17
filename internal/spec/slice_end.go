@@ -29,16 +29,17 @@ import (
 // of a wrapper's parameters is the handler (paramIndex.handlerIndexOf), and
 // which value one invocation registers (spreadTail).
 //
-// Either the elements are written there, or they are those of the function's
-// own variadic parameter, and the caller has them. No element and no parameter
+// Either the elements are written there, or they are those of one of the
+// function's parameters, and the caller has them. No element and no parameter
 // is a slice known to be empty; a nil sliceEnd is one the code does not show:
 // a field, a map entry, the result of a call, a variable whose last write
 // depends on the path taken (golden rule #7).
 type sliceEnd struct {
 	// elems are the trailing elements, in order, when param is empty.
 	elems []*metadata.CallArgument
-	// param names the variadic parameter whose elements the slice ends with,
-	// but for the first skip of them.
+	// param names the parameter whose elements the slice ends with, but for
+	// the first skip of them: the caller's variadic arguments, or the slice it
+	// passes for one that is not variadic (forwardedChain).
 	param string
 	skip  int
 	// cleared: whatever the caller passes for param, its elements are no longer
@@ -60,22 +61,28 @@ func (e *sliceEnd) last() *metadata.CallArgument {
 // empty reports whether the slice is known to hold nothing.
 func (e *sliceEnd) empty() bool { return e != nil && e.param == "" && len(e.elems) == 0 }
 
-// sliceEndKey identifies one reading of a call's spread slice (sliceEndAt).
+// sliceEndKey identifies one reading of a call's chain (sliceEndAt).
 type sliceEndKey struct {
-	call *metadata.CallGraphEdge
-	part bool
+	call  *metadata.CallGraphEdge
+	slice *metadata.CallArgument
+	part  bool
 }
 
-// sliceEndAt returns what the slice that call spreads ends with, nil when call
-// spreads none or the code does not say. part reports that the slice is only
-// the end of a longer chain (chainView).
-func sliceEndAt(cp ContextProvider, call *metadata.CallGraphEdge, part bool) *sliceEnd {
+// sliceEndAt returns what the chain view reads at call ends with, the slice call
+// spreads unless view names another (chainView.slice), nil when there is none or
+// the code does not say. view.part reports that the slice is only the end of a
+// longer chain.
+func sliceEndAt(cp ContextProvider, call *metadata.CallGraphEdge, view chainView) *sliceEnd {
 	impl, ok := cp.(*ContextProviderImpl)
-	slice := spreadArgOf(call)
+	slice := view.slice
+	if slice == nil {
+		slice = spreadArgOf(call)
+	}
 	if !ok || slice == nil {
 		return nil
 	}
-	key := sliceEndKey{call: call, part: part}
+	part := view.part
+	key := sliceEndKey{call: call, slice: slice, part: part}
 	if end, ok := impl.sliceEnds[key]; ok {
 		return end
 	}
@@ -561,7 +568,7 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 		return nil
 	case first >= 0:
 		ends = append(ends, r.written(writes[first], depth))
-	case isParam && name == r.variadic:
+	case isParam && (name == r.variadic || r.passedAsIs(name)):
 		ends = append(ends, &sliceEnd{param: name, cleared: changed, before: &sliceEnd{}})
 	default:
 		return nil
@@ -581,6 +588,15 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 		end = r.common(end, other)
 	}
 	return end
+}
+
+// passedAsIs reports whether a parameter that is not variadic holds what the
+// caller passes for it wherever it is not written: its address is not taken,
+// and no other declaration shares its name. Such a slice is the caller's
+// argument, which gin's own `handle(httpMethod, relativePath string, handlers
+// HandlersChain)` takes a chain as.
+func (r sliceReader) passedAsIs(name string) bool {
+	return !slices.Contains(r.shadowed, name) && !slices.Contains(r.addressed, name)
 }
 
 // storedBetween reports whether one of the stores in a variable's elements that
