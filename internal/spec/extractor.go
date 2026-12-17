@@ -160,7 +160,8 @@ type RouteInfo struct {
 	// it could and still names a parameter or local rather than a function
 	// (see handlerUnbound). Function then renders that name's TYPE —
 	// `gin.HandlerFunc` — which identifies nothing, so the mapper does not
-	// make an operationId of it.
+	// make an operationId of it. Function is empty for a spread chain that has
+	// no such name either (`ms[:1]...`).
 	HandlerUnbound bool
 
 	// HandlerLiteral is the type of a handler written as a composite literal
@@ -192,7 +193,7 @@ func NewRouteInfo() *RouteInfo {
 
 // IsValid checks if the route info is valid
 func (r *RouteInfo) IsValid() bool {
-	return r.hasPath() && (r.Handler != "" || r.HandlerNone)
+	return r.hasPath() && (r.Handler != "" || r.HandlerNone || r.HandlerUnbound)
 }
 
 // hasPath reports whether a registration path has been extracted, counting an

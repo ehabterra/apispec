@@ -63,6 +63,7 @@ func main() {
 // binding, which is the middleware.
 func TestLastSpreadElement(t *testing.T) {
 	meta := typedMeta(t, spreadElementSrc)
+	cp := NewContextProvider(meta)
 	name := func(c metadata.Call) string { return meta.StringPool.GetString(c.Name) }
 
 	// The registration each wrapper method makes, by method name.
@@ -105,7 +106,7 @@ func TestLastSpreadElement(t *testing.T) {
 			t.Fatalf("invocation %d is %s, want %s", i, got, w.method)
 		}
 		call := reg[w.method]
-		elem, outer := lastSpreadElement(spreadArgOf(call), inv)
+		elem, outer := lastSpreadElement(cp, call, inv, chainView{})
 		got := ""
 		if elem != nil {
 			got = elem.GetName()
@@ -116,7 +117,7 @@ func TestLastSpreadElement(t *testing.T) {
 	}
 
 	// Without a frame, nothing about the variadic parameter is known.
-	if elem, _ := lastSpreadElement(spreadArgOf(reg["Get"]), nil); elem != nil {
+	if elem, _ := lastSpreadElement(cp, reg["Get"], nil, chainView{}); elem != nil {
 		t.Errorf("no frame: last element %q, want none", elem.GetName())
 	}
 }

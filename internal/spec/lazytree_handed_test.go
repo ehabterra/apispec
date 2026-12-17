@@ -268,7 +268,7 @@ func TestHandedDownHandlers(t *testing.T) {
 			[]string{`a.Kept("/a", create)`, `a.KeptOn("/b", create)`, `a.KeptChain("/c", create)`},
 			[]string{"create", "create", "create"},
 		},
-		{"a chain ending in its own handler", []string{`a.Ended("/a", create)`}, []string{""}},
+		{"a chain ending in its own handler", []string{`a.Ended("/a", create)`}, []string{"list"}},
 		{"a local listed in a chain", []string{`a.Listed("/a", create)`}, []string{""}},
 		{"registered on a held value", []string{`a.Held("/a", create)`}, []string{"create"}},
 		{"wrapped on the way", []string{`a.Wrapped("/a", create)`}, []string{"create wrap"}},

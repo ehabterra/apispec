@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -525,6 +526,84 @@ func (idx *blockIndex) sharesRegion(a, b codePos) bool {
 	}
 	for _, block := range idx.byFile[a.file] {
 		if block.Kind != metadata.BlockScope && blockContains(block.Block, a) && blockContains(block.Block, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// runsAgain reports whether a loop or a function literal holds both positions:
+// either may then run before the other, whichever is written first.
+func (idx *blockIndex) runsAgain(a, b codePos) bool {
+	if idx == nil {
+		return false
+	}
+	for _, block := range idx.byFile[a.file] {
+		if (block.Kind == metadata.BlockLoop || block.Kind == metadata.BlockFuncLit) &&
+			blockContains(block.Block, a) && blockContains(block.Block, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// loops reports whether a loop body holds pos and not outside, which is the
+// zero position when any loop will do.
+func (idx *blockIndex) loops(pos, outside codePos) bool {
+	return idx != nil && pos.valid() && slices.ContainsFunc(idx.byFile[pos.file], func(b indexedBlock) bool {
+		return b.Kind == metadata.BlockLoop && blockContains(b.Block, pos) && !blockContains(b.Block, outside)
+	})
+}
+
+// stopsEarly reports whether pos is in a loop that need not get to its last
+// turn (Block.StopsEarly).
+func (idx *blockIndex) stopsEarly(pos codePos) bool {
+	return idx != nil && pos.valid() && slices.ContainsFunc(idx.byFile[pos.file], func(b indexedBlock) bool {
+		return b.StopsEarly && blockContains(b.Block, pos)
+	})
+}
+
+// loopHolds reports whether one loop body holds both positions and not outside:
+// what a turn of it does at the one is then not all done at the other.
+func (idx *blockIndex) loopHolds(a, b, outside codePos) bool {
+	return idx != nil && slices.ContainsFunc(idx.byFile[a.file], func(l indexedBlock) bool {
+		return l.Kind == metadata.BlockLoop && blockContains(l.Block, a) && blockContains(l.Block, b) && !blockContains(l.Block, outside)
+	})
+}
+
+// everyTurn reports whether a statement at pos runs once in every turn of the
+// loop over what is declared at from, as far as that loop goes on: it is in no
+// branch, literal or further loop in it, and behind no `continue`. False where
+// no such loop holds pos.
+func (idx *blockIndex) everyTurn(pos, from codePos) bool {
+	if idx == nil || !pos.valid() || !from.valid() || pos.file != from.file {
+		return false
+	}
+	loops := 0
+	for _, b := range idx.byFile[pos.file] {
+		switch in := blockContains(b.Block, pos); {
+		case in && !blockContains(b.Block, from):
+			if b.Kind == metadata.BlockLoop {
+				loops++
+			}
+			if b.Group != 0 || b.Kind == metadata.BlockFuncLit {
+				return false
+			}
+		case !in && b.skips(pos) && !blockContains(*b.leaves, from):
+			return false
+		}
+	}
+	return loops == 1
+}
+
+// declaredAway reports whether a name declared at decl is not the one read at
+// reader: some region holds the declaration and not the reader.
+func (idx *blockIndex) declaredAway(decl, reader codePos) bool {
+	if idx == nil {
+		return false
+	}
+	for _, block := range idx.byFile[decl.file] {
+		if blockContains(block.Block, decl) && !blockContains(block.Block, reader) {
 			return true
 		}
 	}

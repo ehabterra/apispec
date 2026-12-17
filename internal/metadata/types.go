@@ -1279,12 +1279,21 @@ type Method struct {
 
 	// AddressedParams: see Function.AddressedParams.
 	AddressedParams []string `yaml:"-"`
+	// AddressedLocals: see Function.AddressedLocals.
+	AddressedLocals []string `yaml:"-"`
 	// ShadowedParams: see Function.ShadowedParams.
 	ShadowedParams []string `yaml:"-"`
 	// InterfaceVars: see Function.InterfaceVars.
 	InterfaceVars *InterfaceVars `yaml:"-"`
 	// ShadowDecls: see Function.ShadowDecls.
 	ShadowDecls map[string][]Assignment `yaml:"-"`
+	// SliceStores: see Function.SliceStores.
+	SliceStores map[string][]Assignment `yaml:"-"`
+	// LiteralVars lists, by the position of a function literal in the method's
+	// body, the variables of the method it reads, and the elements it reads of
+	// its slices (see literalVars, which says for which literals). Not
+	// serialized, like ShadowDecls.
+	LiteralVars map[string][]CallArgument `yaml:"-"`
 }
 
 // InterfaceVars is what a body does to its interface-typed variables —
@@ -1377,6 +1386,11 @@ type Function struct {
 	// passed. Not serialized, like Method.RecvName: an in-memory fact for the
 	// spec layer.
 	AddressedParams []string `yaml:"-"`
+	// AddressedLocals is AddressedParams for the variables the body declares,
+	// of those that can stand for a handler or give a slice its length, and of
+	// the latter those `n++` changes too (see addressedLocals). Not serialized,
+	// like AddressedParams.
+	AddressedLocals []string `yaml:"-"`
 	// ShadowedParams names the parameters a declaration in the body shadows —
 	// `var res = …` in a branch, a range variable, a closure parameter. A
 	// return of `res` may then hand back the local, not what the caller
@@ -1386,12 +1400,20 @@ type Function struct {
 	// interface-typed variable, nil when it is. Not serialized, like
 	// AddressedParams.
 	InterfaceVars *InterfaceVars `yaml:"-"`
-	// ShadowDecls holds, by name, the `var` declarations and range variables
-	// that write a local named like a parameter (see shadowDecls). Every other
-	// write to such a local is an AssignmentMap entry marked Shadow, and a
+	// ShadowDecls holds, by name, the `var` declarations and range clauses
+	// that write a local named like a parameter, or any variable that holds a
+	// slice or a function (see shadowDecls). Every other write to one is an AssignmentMap entry, and a
 	// function's initialized `var` is in both. Not serialized, like
 	// AddressedParams.
 	ShadowDecls map[string][]Assignment `yaml:"-"`
+	// SliceStores holds, by name, what the body puts in a slice variable
+	// without assigning it: `hs[i] = h`, `copy(hs, …)`, a write through `&hs`,
+	// an append to a part of it (`append(hs[:0], h)`), a call it is passed to
+	// (Assignment.Handed), or any of them through a variable that shares its
+	// array (see sliceStores). What was last assigned
+	// to one listed here need not be all it holds. Not serialized, like
+	// AddressedParams.
+	SliceStores map[string][]Assignment `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function
@@ -1501,6 +1523,13 @@ type Block struct {
 	// clauses runs as one path, and only clauses no chain connects are
 	// exclusive.
 	FallsThrough bool `yaml:"falls_through,omitempty"`
+
+	// StopsEarly records that a loop need not get to its last turn: a `break`
+	// of it, or anything in it that leaves it for a place further out — a
+	// `return`, a `goto`, a `break` or `continue` of a statement around it. A
+	// function literal's own do not count. Unlike Leaves, it is set wherever in
+	// the body the statement is written. Not serialized, like Head.
+	StopsEarly bool `yaml:"-"`
 
 	// Group ties together the arms of ONE conditional — every arm of an
 	// if/else-if/else chain, or every case of one switch or select — with a
@@ -1671,6 +1700,20 @@ type Assignment struct {
 	// that name outside the block reads another variable — which a name-keyed
 	// AssignmentMap otherwise conflates. Not serialized, like Shadow.
 	Decl bool `yaml:"-"`
+	// Range marks a write a range clause makes: Value is what is ranged over,
+	// and the variable holds an element or an index of it. Not serialized,
+	// like Shadow.
+	Range bool `yaml:"-"`
+	// Index says which element a write goes to or comes from: the index of a
+	// slice store, with a copy's being the first one it writes, unless it writes
+	// to a part with an upper bound (`copy(hs[:1], …)`), and the key of
+	// the range clause for a variable that takes its value. Nil when there is
+	// none, or it is not known. Not serialized, like Shadow.
+	Index *CallArgument `yaml:"-"`
+	// Handed is set for a slice store that is only a possible one: the slice is
+	// an argument of a call (`change(hs)`), and the function called may store
+	// in it. Value is then empty. Not serialized, like Shadow.
+	Handed *HandedSlice `yaml:"-"`
 
 	// Target is the package-level variable the assignment writes, when it
 	// writes one: `API = engine.Group("/api")` inside a function. Nil for a
@@ -1678,6 +1721,22 @@ type Assignment struct {
 	// name — VariableName alone cannot tell the two apart. Not serialized: an
 	// in-memory fact for the spec layer, like CallGraphEdge.Receiver.
 	Target *PackageVar `yaml:"-"`
+}
+
+// ReceiverArg is the HandedSlice.Arg of a method's receiver.
+const ReceiverArg = -1
+
+// HandedSlice is a call that is passed a slice, which shares its array with the
+// parameter that takes it. Name, Pkg and RecvType are pooled and name the
+// function or method as a Call does. Name is NoString where the source does not
+// say which body runs: a function value, an interface's method.
+type HandedSlice struct {
+	Name, Pkg, RecvType int
+	// Arg is the parameter the slice is passed for, ReceiverArg where a method
+	// is called on it.
+	Arg int
+	// Spread: it is passed as a variadic parameter's elements (`reg(p, hs...)`).
+	Spread bool
 }
 
 // PackageVar identifies a variable declared at package scope by its declaring
@@ -1744,6 +1803,17 @@ type CallArgument struct {
 	// declared function the parameter happens to share a name with, which is not
 	// what it holds. Beside Local for the same padding.
 	Param bool `yaml:"-"`
+
+	// Capped records, for a slice expression, that it has an upper bound:
+	// `hs[1:]` ends where hs does and `hs[:1]` need not, while Args lists the
+	// bounds written without saying which they are. Beside Param for the same
+	// padding.
+	Capped bool `yaml:"-"`
+
+	// OfArray records, for a slice expression, that its operand is an array or
+	// a pointer to one: the slice then ends with the array's last slot, whether
+	// anything was put there or not. Beside Capped for the same padding.
+	OfArray bool `yaml:"-"`
 
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 

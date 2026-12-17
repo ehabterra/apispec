@@ -147,6 +147,36 @@ func (c *blockCollector) leaves(body []ast.Stmt, self int) int {
 	return 0
 }
 
+// stops marks the loops a statement leaves before their last turn
+// (Block.StopsEarly): those inside the statement a `break` or `continue` names,
+// with that one itself for a `break`, and all of them for a `return` (nil) or a
+// `goto`, which may land anywhere.
+func (c *blockCollector) stops(branch *ast.BranchStmt) {
+	for i := len(c.targets) - 1; i >= 0; i-- {
+		t, named := c.targets[i], false
+		if branch != nil {
+			switch branch.Tok {
+			case token.FALLTHROUGH:
+				return
+			case token.BREAK, token.CONTINUE:
+				named = t.loop || branch.Tok == token.BREAK
+				if branch.Label != nil {
+					named = t.label == branch.Label.Name
+				}
+			}
+		}
+		if named && branch.Tok == token.CONTINUE {
+			return
+		}
+		if t.loop {
+			c.blocks[t.region-1].StopsEarly = true
+		}
+		if named {
+			return
+		}
+	}
+}
+
 // loopBody records a loop's body as a region a branch can leave, and walks it.
 // head is the first part of the statement that runs again with the body (see
 // Block.Head), nil when none does.
@@ -277,12 +307,19 @@ func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
 		c.exprs(parent, s.Key, s.Value, s.X)
 		c.loopBody(s.Body, nil, parent, label)
 
+	case *ast.BranchStmt:
+		c.stops(s)
+
+	case *ast.ReturnStmt:
+		c.stops(nil)
+		c.funcLits(s, parent)
+
 	case *ast.LabeledStmt:
 		c.label = s.Label.Name
 		c.stmt(s.Stmt, parent)
 
 	default:
-		// Anything else (an expression, an assignment, a return, a defer) opens
+		// Anything else (an expression, an assignment, a defer) opens
 		// no region of its own, but may carry a function literal that does.
 		c.funcLits(stmt, parent)
 	}
