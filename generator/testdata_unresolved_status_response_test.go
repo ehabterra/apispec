@@ -1,0 +1,234 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	intspec "github.com/ehabterra/apispec/internal/spec"
+	"github.com/ehabterra/apispec/spec"
+)
+
+// TestTestdata_UnresolvedStatusResponse pins a status write whose value cannot
+// be read (issue #828). A proxy's `WriteHeader(resp.StatusCode)`, `io.Copy(w,
+// resp.Body)` writes no body a pattern sees, so the write was forgotten: /proxy
+// documented its 502 alone, /bare "no response found", and /declared a 200 the
+// handler never states.
+func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
+	out := loadTestdata(t, "unresolved_status_response", spec.DefaultHTTPConfig())
+	noDanglingRefs(t, out)
+
+	checkUndetermined(t, out, map[string]map[string]string{
+		"GET /proxy":       {"502": "application/json=ErrorResp", "default": ""},
+		"GET /bare":        {"default": ""},
+		"GET /status-only": {"default": ""},
+		"GET /closure":     {"502": "", "default": ""},
+		"GET /headed":      {"default": ""},
+		// The declaration goes with the status written after it, and the one
+		// it overrides is sent under none.
+		"GET /declared":   {"default": "text/csv=binary"},
+		"GET /overridden": {"default": "text/csv=binary"},
+		// A body documents the write: one default, its schema alone.
+		"GET /typed": {"default": "application/json=Item"},
+		"GET /raw":   {"default": "application/json="},
+		// Current behaviour, not the goal: beside a status that is read, a body of
+		// unknown schema is dropped with its default, and only the failure is
+		// left. Add the default here once that is fixed.
+		"GET /raw-beside-502":  {"502": "application/json=ErrorResp"},
+		"GET /typed-in-helper": {"default": "application/json=Item"},
+		"GET /typed-arm":       {"default": "application/json=Item"},
+		// The write one call down, alone, beside another helper's 502, and
+		// under a declaration made here.
+		"GET /helper":          {"default": ""},
+		"GET /helper-both":     {"502": "application/json=ErrorResp", "default": ""},
+		"GET /declared-helper": {"default": "text/csv=binary"},
+		// Exclusive arms: one default, under each arm's media type.
+		"GET /arms":          {"default": ""},
+		"GET /declared-arms": {"default": "application/pdf=binary,text/csv=binary"},
+		"GET /const-arm":     {"204": "", "default": ""},
+		// A method split keeps the write on the verb that makes it.
+		"GET /by-method":  {"default": ""},
+		"POST /by-method": {"201": "application/json=Item"},
+
+		// Unchanged: a status that is read, and a stream with neither a status
+		// nor a media type, which nothing documents.
+		"GET /const-status": {"202": ""},
+		"GET /stream-only":  {"default": "application/json=object"},
+		// Negative: the declaration's arm returns before the write, so its 200
+		// is sent.
+		"GET /early-declared": {"200": "text/csv=binary", "default": ""},
+		// Negative: not the response's writer.
+		"GET /recorder":        {"200": "application/json=Item"},
+		"GET /recorder-helper": {"204": ""},
+		// A renderer writes the status only when its io.Writer is a response.
+		"GET /rendered": {"default": ""},
+		"GET /buffered": {"204": ""},
+		// A writer read off a field is not provably another's.
+		"GET /held":       {"default": ""},
+		"GET /held-local": {"default": ""},
+		"GET /counted":    {"200": "application/json=Item"},
+		// Nor is one wrapped, however the wrapper came by it.
+		"GET /held-wrapped":     {"default": ""},
+		"GET /held-built":       {"default": ""},
+		"GET /wrapped-later":    {"default": ""},
+		"GET /wrapped-var":      {"default": ""},
+		"GET /wrapped-captured": {"default": ""},
+		// Negative: a wrapped recorder is still no response.
+		"GET /recorder-wrapped": {"204": ""},
+		// How a responder was built says nothing of the writer it is handed.
+		"GET /responded": {"default": ""},
+		// Negative: the body already went out.
+		"GET /late": {"200": "application/json=Item"},
+		// Negative: deeper than the handler's own responses. The relay of
+		// /inline-fail-helper really is sent, and is the price of the rule: the
+		// same shape is every error path of a service whose handlers share a
+		// responder.
+		"GET /deeper":             {"200": "application/json=Item"},
+		"GET /inline-fail-helper": {"502": ""},
+		// A declaration the deeper write sends still leaves the 200.
+		"GET /inline-fail-declared": {"502": "", "default": "text/csv=binary"},
+	})
+
+	if h := out.Paths["/headed"].Get.Responses["default"].Headers; len(h) != 1 || h["X-Proxied"].Example != "1" {
+		t.Errorf("/headed: a header set ahead of the write goes with it, got %v", h)
+	}
+	if d := out.Paths["/proxy"].Get.Responses["default"].Description; d != "Status code could not be determined" {
+		t.Errorf("/proxy: default description = %q", d)
+	}
+}
+
+// TestTestdata_UnresolvedStatusResponseGin is the same on gin, whose c.Status
+// records the status and leaves the headers open.
+func TestTestdata_UnresolvedStatusResponseGin(t *testing.T) {
+	out := loadTestdata(t, "unresolved_status_response_gin", spec.DefaultGinConfig())
+	noDanglingRefs(t, out)
+
+	checkUndetermined(t, out, map[string]map[string]string{
+		"GET /proxy":       {"502": "application/json=ErrorResp", "default": ""},
+		"GET /writer":      {"default": ""},
+		"GET /status-only": {"default": ""},
+		"GET /declared":    {"default": "text/csv=binary"},
+		"GET /helper":      {"default": ""},
+		"GET /typed":       {"default": "application/json=Item"},
+		// An application's context, and its own writer around gin's.
+		"GET /wrapped-literal": {"502": "application/json=ErrorResp", "default": ""},
+		"GET /wrapped-built":   {"default": ""},
+		"GET /wrapped-passed":  {"default": ""},
+		"GET /writer-literal":  {"default": ""},
+		"GET /writer-built":    {"default": ""},
+		"GET /writer-passed":   {"default": ""},
+		// Negative: not the response's writer.
+		"GET /recorder": {"204": ""},
+		// Unchanged.
+		"GET /const-status": {"202": ""},
+		// Negative: the call that passes the unreadable status sends a body too,
+		// so it is no bare status.
+		"GET /spread": {"200": "application/json=Item"},
+		// Negative: the renderer after it replaces the recorded status.
+		"GET /replaced": {"200": "application/json=Item"},
+	})
+}
+
+// TestTestdata_UnresolvedStatusResponseEcho covers echo, where c.NoContent
+// commits the status at once and c.Response() is the writer.
+func TestTestdata_UnresolvedStatusResponseEcho(t *testing.T) {
+	out := loadTestdata(t, "unresolved_status_response_echo", spec.DefaultEchoConfig())
+	noDanglingRefs(t, out)
+
+	checkUndetermined(t, out, map[string]map[string]string{
+		"GET /proxy":    {"502": "application/json=ErrorResp", "default": ""},
+		"GET /declared": {"default": "text/csv=binary"},
+		// An application's context, and a writer wrapped around echo's.
+		"GET /wrapped-literal": {"502": "application/json=ErrorResp", "default": ""},
+		"GET /wrapped-built":   {"default": ""},
+		"GET /wrapped-passed":  {"default": ""},
+		"GET /writer-wrapped":  {"default": ""},
+		// Unchanged.
+		"GET /wrapped-const": {"202": ""},
+		// Negative: not the response's writer.
+		"GET /recorder": {"204": ""},
+	})
+}
+
+// TestTestdata_UnresolvedStatusResponseFiber covers fiber, whose c.Status heads
+// the body rendered in the same expression.
+func TestTestdata_UnresolvedStatusResponseFiber(t *testing.T) {
+	out := loadTestdata(t, "unresolved_status_response_fiber", spec.DefaultFiberConfig())
+	noDanglingRefs(t, out)
+
+	checkUndetermined(t, out, map[string]map[string]string{
+		"GET /proxy":    {"502": "application/json=ErrorResp", "default": ""},
+		"GET /declared": {"default": "text/csv=binary"},
+		// Unchanged: the body documents the write.
+		"GET /send-status": {"default": "text/plain; charset=utf-8=string"},
+		"GET /chained":     {"default": "application/json=Item"},
+		"GET /typed":       {"default": "application/json=Item"},
+	})
+}
+
+// checkUndetermined compares every operation's responses with want: status ->
+// its media types and what each schema names, "" for a response with no content.
+func checkUndetermined(t *testing.T, out *spec.OpenAPISpec, want map[string]map[string]string) {
+	t.Helper()
+	ops := map[string]*intspec.Operation{}
+	for path, item := range out.Paths {
+		if item.Get != nil {
+			ops["GET "+path] = item.Get
+		}
+		if item.Post != nil {
+			ops["POST "+path] = item.Post
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(ops)) {
+		if _, ok := want[name]; !ok {
+			t.Errorf("%s is documented and not expected", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		op := ops[name]
+		if op == nil {
+			t.Errorf("%s is not documented", name)
+			continue
+		}
+		got := map[string]string{}
+		for status, resp := range op.Responses {
+			var media []string
+			for _, ct := range slices.Sorted(maps.Keys(resp.Content)) {
+				media = append(media, ct+"="+schemaLabel(resp.Content[ct].Schema))
+			}
+			got[status] = strings.Join(media, ",")
+		}
+		if !maps.Equal(got, want[name]) {
+			t.Errorf("%s: responses = %v, want %v", name, got, want[name])
+		}
+	}
+}
+
+// schemaLabel names a schema: its component, else its format or type.
+func schemaLabel(s *intspec.Schema) string {
+	switch {
+	case s == nil:
+		return "nil"
+	case s.Ref != "":
+		ref := s.Ref[strings.LastIndexAny(s.Ref, "/.")+1:]
+		return ref[strings.LastIndex(ref, "_")+1:]
+	case s.Format != "":
+		return s.Format
+	}
+	return s.Type
+}
