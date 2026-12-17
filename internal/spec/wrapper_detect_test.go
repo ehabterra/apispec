@@ -69,6 +69,13 @@ func TestInnerVerbArgIndex(t *testing.T) {
 			pattern: RoutePattern{MethodFromHandler: true, HandlerFromArg: true, HandlerArgIndex: 1},
 			want:    -1,
 		},
+		{
+			// mux's `.Methods("GET")`: no handler to read a name from, so the
+			// argument is what the pattern reads.
+			name:    "a handler-name pattern without a handler",
+			pattern: RoutePattern{MethodFromHandler: true},
+			want:    0,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -935,7 +942,7 @@ func TestDeriveWrapperRejectsLiteralPath(t *testing.T) {
 			}
 			inner := inner
 			inner.MethodFromPath = tt.verbPath
-			got, _ := deriveWrapper(cp, idx, w, inner, edge)
+			got := deriveWrapper(cp, idx, w, []routePart{{newDerivedMatcher(cp, inner), edge}})
 			if got.Complete != tt.want {
 				t.Errorf("Complete = %v, want %v", got.Complete, tt.want)
 			}

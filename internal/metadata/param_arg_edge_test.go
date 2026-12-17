@@ -76,6 +76,58 @@ func main() {
 	}
 }
 
+// TestChainedCallArgCarriesEdge checks that a call passed to one link of a
+// chain is linked to its own edge wherever the link stands (issue #850). Every
+// link but the last is met twice, and the arguments read the second time were
+// linked in place of those the graph kept.
+func TestChainedCallArgCarriesEdge(t *testing.T) {
+	meta := metadataFor(t, `package p
+
+type Route struct{}
+
+func (r *Route) Handle(p string, h func()) *Route { return r }
+func (r *Route) Methods(m string) *Route          { return r }
+func (r *Route) Last(h func()) *Route             { return r }
+
+func wrap(h func()) func() { return h }
+func item()                {}
+
+func main() {
+	r := &Route{}
+	r.Handle("/a", wrap(item))
+	r.Handle("/b", wrap(item)).Methods("GET")
+	r.Handle("/c", wrap(item)).Methods("GET").Last(wrap(item))
+}
+`)
+	byPos := map[int]*CallGraphEdge{}
+	for i := range meta.CallGraph {
+		if e := &meta.CallGraph[i]; meta.StringPool.GetString(e.Callee.Name) == "wrap" {
+			byPos[e.Position] = e
+		}
+	}
+	if len(byPos) != 4 {
+		t.Fatalf("recorded %d calls of wrap, want 4", len(byPos))
+	}
+	checked := 0
+	for i := range meta.CallGraph {
+		e := &meta.CallGraph[i]
+		for _, arg := range e.Args {
+			if arg.GetKind() != KindCall {
+				continue
+			}
+			checked++
+			if arg.Edge == nil {
+				t.Errorf("%s: its call argument has no edge", e.Callee.ID())
+			} else if want := byPos[arg.Position]; want == nil || arg.Edge.Callee.ID() != want.Callee.ID() {
+				t.Errorf("%s: its call argument is linked to %s", e.Callee.ID(), arg.Edge.Callee.ID())
+			}
+		}
+	}
+	if checked != 4 {
+		t.Errorf("met %d call arguments, want 4", checked)
+	}
+}
+
 // TestParamArgOfMethodExpression checks that a method called as an expression
 // binds its parameters past the receiver it is given first, as the same call
 // on a value does.

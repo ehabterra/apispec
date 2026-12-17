@@ -54,6 +54,12 @@ type DetectedWrapper struct {
 	// registration produces a route with the wrong path rather than no route.
 	Complete bool
 
+	// verbUnread marks a registration whose verb is a value the analysis cannot
+	// know. It is never applied on its own — the registration's own walk says
+	// what a plain function's would — but beside another one of the same method
+	// it adds no operation either (see oneRegistration).
+	verbUnread bool
+
 	// bodyDeclined records that the response's body role was DECLINED: it
 	// resolved to the same parameter as its status (see normaliseResponseRoles),
 	// or it is a value the method builds from its parameters rather than one of
@@ -79,8 +85,14 @@ func (w DetectedWrapper) ResponseResolved() bool {
 	return p != nil && (p.TypeFromArg || (w.bodyDeclined && p.StatusFromArg))
 }
 
-// wrapperDetectRounds bounds the transitive search. Delegation chains are short
-// (`Get` -> `Methods` -> chi), and the bound keeps a cyclic graph from spinning.
+// placed reports whether a registration's path and handler were both read from
+// the method's parameters.
+func (w DetectedWrapper) placed() bool {
+	return w.Pattern.PathFromArg && w.Pattern.HandlerFromArg
+}
+
+// wrapperDetectRounds bounds a transitive search that derives in rounds.
+// Delegation chains are short, and the bound keeps a cyclic graph from spinning.
 const wrapperDetectRounds = 4
 
 // DetectRouterWrappers derives route patterns for a project's own router type.
@@ -113,21 +125,7 @@ func DetectRouterWrappers(meta *metadata.Metadata, cfg *APISpecConfig) []Detecte
 	cp := NewContextProvider(meta)
 	params := newParamIndex(meta)
 
-	// Seeds are the framework's own patterns; each round can derive wrappers of
-	// the wrappers found so far.
-	seeds := make([]RoutePattern, len(cfg.Framework.RoutePatterns))
-	copy(seeds, cfg.Framework.RoutePatterns)
-
-	found := map[string]DetectedWrapper{} // key: recvType + "." + method
-	for round := 0; round < wrapperDetectRounds; round++ {
-		derived := derivationRound(meta, cp, params, seeds, found)
-		if len(derived) == 0 {
-			break
-		}
-		seeds = derived
-	}
-
-	wrappers := groupWrappers(found)
+	wrappers := groupWrappers(detectRouteWrappers(meta, cp, params, cfg))
 	wrappers = append(wrappers, detectGroupMounts(meta, cp, params, wrappers)...)
 	wrappers = append(wrappers, detectForwardingMounts(meta, cp, params, cfg)...)
 	return append(wrappers, detectValueWrappers(meta, cp, params, cfg)...)
@@ -148,7 +146,10 @@ func DetectRouterWrappers(meta *metadata.Metadata, cfg *APISpecConfig) []Detecte
 func detectGroupMounts(meta *metadata.Metadata, cp ContextProvider, params *paramIndex, routers []DetectedWrapper) []DetectedWrapper {
 	types := map[string]bool{}
 	for _, w := range routers {
-		if w.Complete && w.Mount == nil {
+		// A method that registers its caller's route and more is not applied as
+		// a pattern, and its type is a router all the same: the routes it
+		// registers sit under the group's prefix like any other.
+		if w.Mount == nil && w.placed() {
 			types[w.RecvType] = true
 		}
 	}
@@ -262,45 +263,6 @@ func splitFQRecv(fq string) (pkg, recv string, ok bool) {
 	return fq[:i], fq[i+1:], true
 }
 
-// derivationRound matches every edge against the seed patterns and derives a
-// wrapper for each in-module method that forwards its parameters into one.
-// Returns the patterns derived this round, which seed the next.
-func derivationRound(meta *metadata.Metadata, cp ContextProvider, params *paramIndex, seeds []RoutePattern, found map[string]DetectedWrapper) []RoutePattern {
-	matchers := make([]*RoutePatternMatcherImpl, 0, len(seeds))
-	for _, p := range seeds {
-		matchers = append(matchers, NewRoutePatternMatcher(p, &APISpecConfig{}, cp))
-	}
-
-	var derived []RoutePattern
-	for i := range meta.CallGraph {
-		edge := &meta.CallGraph[i]
-		caller := wrapperMethodOf(meta, cp, edge)
-		if caller == nil {
-			continue
-		}
-		node := newEdgeNode(edge)
-		for j, matcher := range matchers {
-			if !matcher.MatchNode(node) {
-				continue
-			}
-			wrapper, ok := deriveWrapper(cp, params, caller, seeds[j], edge)
-			if !ok {
-				continue
-			}
-			key := wrapper.RecvType + "." + wrapper.Methods[0]
-			if _, seen := found[key]; seen {
-				continue
-			}
-			found[key] = wrapper
-			if wrapper.Complete {
-				derived = append(derived, wrapper.Pattern)
-			}
-			break // one pattern per edge: the first match is the framework's own
-		}
-	}
-	return derived
-}
-
 // wrapperMethod identifies the enclosing method of a registration call.
 type wrapperMethod struct {
 	pkg      string
@@ -318,54 +280,56 @@ func (w wrapperMethod) fqRecv() string { return w.pkg + "." + w.recvType }
 // registration inside a dependency's method is that dependency's business, and
 // the project cannot be documented by describing it.
 func wrapperMethodOf(meta *metadata.Metadata, cp ContextProvider, edge *metadata.CallGraphEdge) *wrapperMethod {
-	recv := cp.GetString(edge.Caller.RecvType)
+	return inModuleMethod(meta, cp, &edge.Caller)
+}
+
+// inModuleMethod names the function f is when it is a method of a type this
+// module declares, and nil otherwise.
+func inModuleMethod(meta *metadata.Metadata, cp ContextProvider, f *metadata.Call) *wrapperMethod {
+	recv := cp.GetString(f.RecvType)
 	if recv == "" {
 		return nil
 	}
-	pkg := cp.GetString(edge.Caller.Pkg)
+	pkg := cp.GetString(f.Pkg)
 	if pkg == "" || meta.CurrentModulePath == "" || !strings.HasPrefix(pkg, meta.CurrentModulePath) {
 		return nil
 	}
-	return &wrapperMethod{pkg: pkg, recvType: recv, name: cp.GetString(edge.Caller.Name)}
+	return &wrapperMethod{pkg: pkg, recvType: recv, name: cp.GetString(f.Name)}
 }
 
-// deriveWrapper reads the roles of one registration call and expresses them in
-// terms of the enclosing method's own parameters.
-func deriveWrapper(cp ContextProvider, params *paramIndex, w *wrapperMethod, inner RoutePattern, edge *metadata.CallGraphEdge) (DetectedWrapper, bool) {
+// deriveWrapper reads the roles of one registration and expresses them in terms
+// of the enclosing method's own parameters. chain is the calls it is written
+// in, head first; each contributes the roles its pattern names.
+func deriveWrapper(cp ContextProvider, params *paramIndex, w *wrapperMethod, chain []routePart) DetectedWrapper {
+	head := &chain[0].edge.Callee
 	out := DetectedWrapper{
 		RecvType: w.fqRecv(),
 		Methods:  []string{w.name},
-		Via:      cp.GetString(edge.Callee.Pkg) + "." + cp.GetString(edge.Callee.Name),
+		Via:      cp.GetString(head.Pkg) + "." + cp.GetString(head.Name),
 		Pattern: RoutePattern{
 			CallRegex:     "^" + regexp.QuoteMeta(w.name) + "$",
 			RecvTypeRegex: recvTypeRegexFor(w),
 		},
 	}
 
-	arg := func(idx int) *metadata.CallArgument {
-		if idx < 0 || idx >= len(edge.Args) {
-			return nil
+	var verb verbRole
+	verbInPath := false
+	for _, part := range chain {
+		inner, edge := part.matcher.pattern, part.edge
+		// A path that writes fixed text around the parameter cannot be forwarded: the
+		// derived pattern records only WHICH parameter feeds the path, so a call site
+		// would document its own argument alone (#630). The wrapper stays incomplete
+		// and its inner registration resolves the path instead.
+		if path := argAt(edge, inner.PathArgIndex); inner.PathFromArg && !addsLiteralText(params, w, path, inner.MethodFromPath) {
+			if i, ok := params.indexOf(w, path); ok {
+				out.Pattern.PathFromArg, out.Pattern.PathArgIndex = true, i
+			}
 		}
-		return edge.Args[idx]
-	}
-
-	pathOK, handlerOK := false, false
-	// A path that writes fixed text around the parameter cannot be forwarded: the
-	// derived pattern records only WHICH parameter feeds the path, so a call site
-	// would document its own argument alone (#630). The wrapper stays incomplete
-	// and its inner registration resolves the path instead.
-	if inner.PathFromArg && !addsLiteralText(params, w, arg(inner.PathArgIndex), inner.MethodFromPath) {
-		if i, ok := params.indexOf(w, arg(inner.PathArgIndex)); ok {
-			out.Pattern.PathFromArg, out.Pattern.PathArgIndex = true, i
-			pathOK = true
-		}
-	}
-	if inner.HandlerFromArg {
 		// Resolved against the call's real arity, so a wrapper that adds its own
 		// middleware — `r.engine.GET(path, r.auth, h)` — still forwards from the
 		// handler and not from the guard it inserted (#386).
-		if i, ok := inner.HandlerArgIndexFor(len(edge.Args)); ok {
-			if j, ok := params.indexOf(w, arg(i)); ok {
+		if i, ok := part.matcher.handlerArgIndex(edge); ok {
+			if j, ok := params.indexOf(w, edge.Args[i]); ok {
 				out.Pattern.HandlerFromArg, out.Pattern.HandlerArgIndex = true, j
 				// ...and when the wrapper forwards a VARIADIC chain, the derived
 				// pattern has to say so too. The inner call is written once,
@@ -374,29 +338,44 @@ func deriveWrapper(cp ContextProvider, params *paramIndex, w *wrapperMethod, inn
 				// 1, and a later `r.Get("/users", auth, endpoint)` then reads
 				// the middleware (issue #416).
 				out.Pattern.HandlerArgFromEnd = params.isVariadic(w, j)
-				handlerOK = true
 			}
 		}
+		if verb.kind == verbNone {
+			verb = verbOf(params, w, part)
+		}
+		verbInPath = verbInPath || inner.MethodFromPath
 	}
 
-	// The verb: forwarded as a parameter, or fixed because the wrapper method is
-	// named for it (Get/Post/…). A verb that is neither leaves the route on the
-	// default, which is what happens today.
-	if idx := innerVerbArgIndex(inner); idx >= 0 {
-		if i, ok := params.indexOf(w, arg(idx)); ok {
-			out.Pattern.MethodFromArg = true
-			out.Pattern.MethodArgIndex = i
+	// The registration decides the verb, whatever the method is called: a `Get`
+	// that registers POST serves POST. The name speaks only where the
+	// registration does not.
+	named := isHTTPMethod(strings.ToUpper(w.name))
+	switch verb.kind {
+	case verbParam:
+		out.Pattern.MethodFromArg = true
+		out.Pattern.MethodArgIndex = verb.arg
+	case verbFixed:
+		// Stated through the name where the two agree, so a router's verb
+		// methods keep sharing one pattern (see groupWrappers).
+		if named && strings.ToUpper(w.name) == verb.verb {
+			out.Pattern.MethodFromCall = true
+		} else {
+			out.Pattern.Method = verb.verb
 		}
-	}
-	if !out.Pattern.MethodFromArg && isHTTPMethod(strings.ToUpper(w.name)) {
-		out.Pattern.MethodFromCall = true
+	case verbNone, verbUnreadable:
+		out.Pattern.MethodFromCall = named
+		out.verbUnread = verb.kind == verbUnreadable && !named
+		// No verb in the method's own text leaves room for one in its
+		// caller's: `s.handle("GET /users", h)`.
+		out.Pattern.MethodFromPath = verb.kind == verbNone && verbInPath
 	}
 
 	// Path and handler are what a registration IS. Without both, applying the
 	// pattern would produce a route with a wrong path rather than no route, so it
-	// is reported and left unapplied.
-	out.Complete = pathOK && handlerOK
-	return out, true
+	// is reported and left unapplied. So is a verb that is known to exist and
+	// cannot be stated: the default would be claimed in its place (issue #850).
+	out.Complete = out.placed() && !out.verbUnread && verb.kind != verbUncarried
+	return out
 }
 
 // innerVerbArgIndex returns the argument index a pattern reads its verb from, or
@@ -407,7 +386,9 @@ func deriveWrapper(cp ContextProvider, params *paramIndex, w *wrapperMethod, inn
 // path. Treating that as the verb would derive a wrapper whose "verb" is its
 // path parameter.
 func innerVerbArgIndex(inner RoutePattern) int {
-	if inner.MethodFromCall || inner.MethodFromHandler || inner.MethodFromPath {
+	// MethodFromHandler reads the verb from a handler argument; on a pattern
+	// without one (mux's `Methods("GET")`) the index is what is read.
+	if inner.MethodFromCall || (inner.MethodFromHandler && inner.HandlerFromArg) || inner.MethodFromPath {
 		return -1
 	}
 	if inner.MethodFromArg {
@@ -500,8 +481,16 @@ func containsName(names []string, want string) bool {
 // groupWrappers merges methods whose derived roles are identical into one pattern
 // — a router's eight verb methods become one line rather than eight.
 func groupWrappers(found map[string]DetectedWrapper) []DetectedWrapper {
+	methods := make([]string, 0, len(found))
+	for key := range found {
+		methods = append(methods, key)
+	}
+	// Sorted: a group is described by the first of its methods.
+	sort.Strings(methods)
+
 	byRoles := map[string]DetectedWrapper{}
-	for _, w := range found {
+	for _, method := range methods {
+		w := found[method]
 		key := w.RecvType + "|" + rolesKey(w.Pattern) + "|" + boolKey(w.Complete)
 		existing, ok := byRoles[key]
 		if !ok {
@@ -533,12 +522,22 @@ func groupWrappers(found map[string]DetectedWrapper) []DetectedWrapper {
 	return out
 }
 
+// rolesKey identifies what a derived pattern forwards and the verb it states.
+// Everything that can differ between two methods of one type has to be in it:
+// methods that share a key share a pattern.
 func rolesKey(p RoutePattern) string {
+	return strings.Join([]string{
+		placeKey(p),
+		boolKey(p.MethodFromArg), itoa(p.MethodArgIndex),
+		boolKey(p.MethodFromCall), boolKey(p.MethodFromPath), p.Method,
+	}, ",")
+}
+
+// placeKey identifies the path and handler roles alone.
+func placeKey(p RoutePattern) string {
 	return strings.Join([]string{
 		boolKey(p.PathFromArg), itoa(p.PathArgIndex),
 		boolKey(p.HandlerFromArg), itoa(p.HandlerArgIndex),
-		boolKey(p.MethodFromArg), itoa(p.MethodArgIndex),
-		boolKey(p.MethodFromCall),
 	}, ",")
 }
 

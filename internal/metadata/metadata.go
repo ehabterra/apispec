@@ -2529,7 +2529,6 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		var argVars []*PackageVar
 		for i, arg := range call.Args {
 			args[i] = ExprToCallArgument(arg, info, pkgName, fset, metadata)
-			argMap[args[i].ID()] = args[i]
 			if pv := packageVarOf(arg, info, metadata); pv != nil {
 				if argVars == nil {
 					argVars = make([]*PackageVar, len(call.Args))
@@ -2592,6 +2591,16 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		calleeInstance := cgEdge.Callee.InstanceID()
 		if _, ok := calleeMap[calleeInstance]; ok {
 			return
+		}
+		// Registered only for the edge that is kept, since argMap is how its
+		// arguments are linked to the calls they are (arg.Edge). A call another
+		// is chained on is met twice, once for the chain and once by the walk,
+		// and the second meeting's arguments, of an edge dropped above, used to
+		// take the place of the first's: `m.Handle(p, wrap(h)).Methods("POST")`
+		// left `wrap(h)` with no edge, so nothing it wraps was reachable from
+		// the registration (issue #850).
+		for _, arg := range args {
+			argMap[arg.ID()] = arg
 		}
 
 		// Use funcMap to get callee function declaration

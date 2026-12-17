@@ -14,7 +14,11 @@
 
 package spec
 
-import "github.com/ehabterra/apispec/internal/metadata"
+import (
+	"slices"
+
+	"github.com/ehabterra/apispec/internal/metadata"
+)
 
 // handlerArgDepth is the depth at which a route's handler argument sits: the
 // registration node is depth 0, its argument children depth 1.
@@ -79,7 +83,10 @@ func (e *Extractor) followsControlFlow(parent, child TrackerNodeInterface, depth
 		case metadata.KindCall, metadata.KindTypeConversion:
 			return true
 		}
-		return false
+		// `wrapped(create)` puts no conversion around the function, so its body
+		// hangs under an ident here as a lateral writer would. The body of the
+		// function the argument itself names is what the call was given to run.
+		return e.opensPassedFunction(parent, child)
 	}
 	// Arguments belong to the frame that is already in scope.
 	if child.GetArgument() != nil {
@@ -139,6 +146,74 @@ func (e *Extractor) followsControlFlow(parent, child TrackerNodeInterface, depth
 	}
 
 	return false
+}
+
+// opensPassedFunction reports whether child is a call in the body of the very
+// function that parent, an argument node, names: a declared function, a method
+// value or a literal. Any other function beneath the argument is a writer of a
+// value, reached laterally.
+func (e *Extractor) opensPassedFunction(parent, child TrackerNodeInterface) bool {
+	meta, arg := e.metadata(), parent.GetArgument()
+	if meta == nil {
+		return false
+	}
+	fn := passedFunction(meta, arg)
+	if fn == "" || bodyAmong([]string{fn}, child) == "" {
+		return false
+	}
+	return arg.GetKind() != metadata.KindIdent || !namesParameter(meta, parent, arg)
+}
+
+// passedFunction returns the base ID of the function arg names, or "" when it
+// names none.
+func passedFunction(meta *metadata.Metadata, arg *metadata.CallArgument) string {
+	switch arg.GetKind() {
+	case metadata.KindFuncLit:
+		return metadata.StripToBase(arg.ID())
+	case metadata.KindIdent:
+		if !arg.Local && meta.FunctionInPackage(arg.GetPkg(), arg.GetName()) != nil {
+			return arg.GetPkg() + "." + arg.GetName()
+		}
+	case metadata.KindSelector:
+		if pkg, recv, name := selectedMethod(arg); name != "" {
+			return pkg + "." + recv + "." + name
+		}
+		if arg.Sel != nil && meta.FunctionInPackage(arg.Sel.GetPkg(), arg.Sel.GetName()) != nil {
+			return arg.Sel.GetPkg() + "." + arg.Sel.GetName()
+		}
+	}
+	return ""
+}
+
+// namesParameter reports whether ident, the argument node carries, is a
+// parameter of the function it is written in. A parameter nothing resolved can
+// share its name with a declared function, whose body then hangs beneath it.
+//
+// The function is the caller of the nearest call on the path that lists the
+// argument: node's own call, or one further out when the value was handed down
+// to it (LazyNode.boundSpec).
+func namesParameter(meta *metadata.Metadata, node TrackerNodeInterface, ident *metadata.CallArgument) bool {
+	id, name := ident.ID(), ident.GetName()
+	for at, steps := node, 0; at != nil && steps < enclosingFrameLimit; at, steps = at.GetParent(), steps+1 {
+		edge := at.GetEdge()
+		if edge == nil || !slices.ContainsFunc(edge.Args, func(arg *metadata.CallArgument) bool { return writesArg(arg, id) }) {
+			continue
+		}
+		declares := func(fn *metadata.Call) bool {
+			return fn != nil && slices.ContainsFunc(bodyOfCall(meta, fn).params, func(p *metadata.CallArgument) bool {
+				return p != nil && p.GetName() == name
+			})
+		}
+		return declares(&edge.Caller) || declares(edge.ParentFunction)
+	}
+	return false
+}
+
+// writesArg reports whether the argument identified by id is arg or is written
+// inside it.
+func writesArg(arg *metadata.CallArgument, id string) bool {
+	return arg != nil && (arg.ID() == id ||
+		slices.ContainsFunc(arg.Args, func(nested *metadata.CallArgument) bool { return writesArg(nested, id) }))
 }
 
 // metadata returns the metadata behind the context provider, or nil when the

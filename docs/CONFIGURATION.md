@@ -788,7 +788,7 @@ The framework's own patterns cannot see any of it: by the time the chi call happ
 
 | written as | derived as |
 |---|---|
-| `Get(pattern, h...)` → `Methods("GET", …)` → chi | a route pattern, verb from the method name |
+| `Get(pattern, h...)` → `Methods("GET", …)` → chi | a route pattern, verb from the registration it makes: the call's name, its verb argument, or the `"GET "` in front of the path. The method's own name counts only when the registration states none |
 | `Methods(verb, pattern, h...)` | a route pattern, verb from the argument (`GET,POST` registers both) |
 | `Group(prefix, func(){…})` | a mount pattern — the prefix applies to everything inside |
 | `Ctx.JSON(status, body)` | a response pattern, status and body merged from the two calls it makes |
@@ -802,6 +802,8 @@ What it deliberately does **not** do is guess:
 - a method that names its route with literals (`func (s *Server) routes() { r.Get("/users", h) }`) is a registration, not a way of registering, and derives nothing;
 - a plain function is skipped — there is no type to scope a pattern to;
 - a dependency's method is skipped — describing it would not document your project;
+- a method that registers more than one route (two paths, two verbs, a route beside a mount, a call to another function that registers) is not reduced to one of them: it is left unapplied, and each registration is documented where it is written;
+- a verb chosen at run time is not derived, so the route gets what a plain function making the same call would get;
 - a derivation that cannot resolve every role it needs is **reported but not applied**, because a pattern missing its path produces routes at the wrong path.
 
 Everything derived is listed with `--verbose` and lands in `--output-config`, so it can be reviewed, pinned into a config file, or corrected:
