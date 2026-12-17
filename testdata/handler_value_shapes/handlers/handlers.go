@@ -29,3 +29,25 @@ type PPing struct{}
 func (*PPing) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Pong{Pong: true})
 }
+
+// Pang is the body of Pinger's other alternative.
+type Pang struct {
+	Pang bool `json:"pang"`
+}
+
+// Panger is the second handler Pick returns.
+type Panger struct{}
+
+// ServeHTTP answers a pang.
+func (Panger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Pang{Pang: true})
+}
+
+// Pick returns one of this package's handlers: a constructor another package
+// registers the result of.
+func Pick(ping bool) http.Handler {
+	if ping {
+		return Ping{}
+	}
+	return &Panger{}
+}

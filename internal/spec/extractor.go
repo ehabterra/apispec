@@ -508,6 +508,8 @@ type Extractor struct {
 	// blocks indexes the recorded control-flow regions of every file, for the
 	// dominance question response pairing asks. Built once, on first use.
 	blocks *blockIndex
+	// handlerFans memoizes handlerFanOf per argument.
+	handlerFans map[*metadata.CallArgument]handlerFan
 	// extractedRouteIDs marks route identities whose subtree walk has
 	// already run in this extraction. Fragment extraction is pure, so a
 	// re-visit of the same (function, mount, path, method) through another
@@ -1632,11 +1634,10 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	visitedEdges := make(map[string]bool)
 	var respCandidates []responseCandidate
 	chain := make([]string, 0, 32)
-	e.extractRouteChildren(node, routeInfo, mountTags, routes, visitedEdges, &chain, &respCandidates)
-	if groups := e.handlerAlternatives(node, respCandidates); len(groups) > 1 {
+	handler := &handlerSelection{route: node}
+	e.extractRouteChildren(node, handler, routeInfo, mountTags, routes, visitedEdges, &chain, &respCandidates)
+	if groups := handler.alternatives(node, respCandidates); groups != nil {
 		e.pairHandlerAlternatives(routeInfo, groups)
-	} else if len(groups) == 1 {
-		e.pairAndFillResponses(routeInfo, groups[0])
 	} else {
 		e.pairAndFillResponses(routeInfo, respCandidates)
 	}
@@ -2151,8 +2152,8 @@ func chainSites(chain []string) []codePos {
 	return sites
 }
 
-func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate) {
-	e.extractRouteChildrenScoped(routeNode, route, mountTags, routes, visitedEdges, chain, respCandidates, true, true, 0)
+func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate) {
+	e.extractRouteChildrenScoped(routeNode, handler, route, mountTags, routes, visitedEdges, chain, respCandidates, true, true, 0)
 }
 
 // extractRouteChildrenScoped is extractRouteChildren with the permission to
@@ -2162,8 +2163,20 @@ func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, route *
 // fill the route replaces resolved values with that function's parameters.
 // Everything else about the walk (request, responses, parameters) continues
 // unchanged, because those DO live in the handler's body.
-func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate, mayComplete, bodyScope bool, depth int) {
-	for _, child := range routeNode.GetChildren() {
+//
+// handler gathers what the handler values on the walk may hold: the body of an
+// implementer they rule out is not walked at all.
+func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate, mayComplete, bodyScope bool, depth int) {
+	children := routeNode.GetChildren()
+	var value *selectedValue
+	if len(children) > 0 {
+		value = e.selectValue(handler, routeNode)
+	}
+	for _, child := range children {
+		opensHandler, ruledOut := value.judge(child)
+		if ruledOut {
+			continue
+		}
 		// Check for route patterns in children nodes — but only where a child can
 		// legitimately COMPLETE this route (see completesSameRegistration). A
 		// registration matched deeper, inside a function this route calls, is the
@@ -2187,7 +2200,9 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, r
 		// Only where the walk got here by executing the route. A body reached
 		// through a lateral relation link belongs to another route's handler,
 		// and taking it documents a confidently wrong schema (issue #269).
-		childBodyScope := bodyScope && e.followsControlFlow(routeNode, child, depth)
+		// The body of a handler the registration wraps (`logging(h)`) is the
+		// route's own, however deep in the statement the handler is written.
+		childBodyScope := bodyScope && (opensHandler || e.followsControlFlow(routeNode, child, depth))
 		read := readsAsStatement(routeNode, child)
 		if req := e.extractRequestFromNode(child, route); req != nil && childBodyScope && read {
 			// Record the call site so a method-dispatch handler can attribute
@@ -2238,7 +2253,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, r
 		if pushed {
 			*chain = append(*chain, child.GetEdge().Callee.ID())
 		}
-		e.extractRouteChildrenScoped(child, route, mountTags, routes, visitedEdges, chain, respCandidates, childMayComplete, childBodyScope, depth+1)
+		e.extractRouteChildrenScoped(child, handler, route, mountTags, routes, visitedEdges, chain, respCandidates, childMayComplete, childBodyScope, depth+1)
 		if pushed {
 			*chain = (*chain)[:len(*chain)-1]
 		}

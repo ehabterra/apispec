@@ -196,6 +196,22 @@ right as far as they go, they just say less than your code knows.
   A cross-package type used as a **type argument** also loses its package in the
   component name (`app_Page_Product`, where the same type returned directly is
   `app_inner_Product`).
+- **An `http.Handler` value read from somewhere the code's assignments do not
+  show**, when several types in the module implement the interface. A variable,
+  a helper's parameter and a function's result are followed, a handler wrapped
+  by middleware included, and the route documents every type they may hold. A
+  struct field (`mux.Handle("/x", s.handler)`), a slice element, a
+  package-level variable, or a variable whose address is taken is not: any of
+  the implementers might serve, so the route stays and no implementer's
+  parameters or responses are documented on it. A wrapper given one handler that
+  can be followed and one that cannot (`fallback(health{}, s.handler)`)
+  documents only the one that can.
+- **A call to `ServeHTTP` on an interface your module declares** (`type Server
+  interface { ServeHTTP(…) }`), made by a handler or by a middleware around it.
+  What the value holds is not looked up at that call, so the route also
+  documents the parameters of every type in the module that implements the
+  interface, and the statuses they write explicitly, with their bodies. The same
+  code over `http.Handler` is not affected.
 - Command libraries that dispatch through a **factory map** (`mitchellh/cli`,
   `hashicorp/cli`) or **reflection-invoked methods** (`alecthomas/kong`) — the
   command body is never reached from your code, so nothing it registers is

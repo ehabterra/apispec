@@ -148,9 +148,15 @@ func (c *blockCollector) leaves(body []ast.Stmt, self int) int {
 }
 
 // loopBody records a loop's body as a region a branch can leave, and walks it.
-func (c *blockCollector) loopBody(body *ast.BlockStmt, parent int, label string) {
+// head is the first part of the statement that runs again with the body (see
+// Block.Head), nil when none does.
+func (c *blockCollector) loopBody(body *ast.BlockStmt, head ast.Node, parent int, label string) {
 	c.targets = append(c.targets, branchTarget{label: label, loop: true, region: len(c.blocks) + 1})
 	idx := c.add(BlockLoop, body.Lbrace, body.Rbrace, parent, 0, body.List)
+	if head != nil {
+		p := c.fset.Position(head.Pos())
+		c.blocks[idx-1].Head = SourcePoint{Line: p.Line, Col: p.Column}
+	}
 	c.stmts(body.List, idx)
 	c.targets = c.targets[:len(c.targets)-1]
 }
@@ -256,15 +262,20 @@ func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
 		// pass of it, so it is a loop region of its own: inside the body's
 		// region it would read as running first, outside any region as
 		// running once, unconditionally.
+		var head ast.Node
 		if s.Post != nil {
 			post := c.add(BlockLoop, s.Post.Pos(), s.Post.End(), parent, 0, nil)
 			c.stmt(s.Post, post)
+			head = s.Post
 		}
-		c.loopBody(s.Body, parent, label)
+		if s.Cond != nil {
+			head = s.Cond
+		}
+		c.loopBody(s.Body, head, parent, label)
 
 	case *ast.RangeStmt:
 		c.exprs(parent, s.Key, s.Value, s.X)
-		c.loopBody(s.Body, parent, label)
+		c.loopBody(s.Body, nil, parent, label)
 
 	case *ast.LabeledStmt:
 		c.label = s.Label.Name

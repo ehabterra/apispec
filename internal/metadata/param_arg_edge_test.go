@@ -14,7 +14,10 @@
 
 package metadata
 
-import "testing"
+import (
+	"maps"
+	"testing"
+)
 
 // TestParamArgCarriesCallEdge checks that a call passed inline is linked to
 // its own edge in the callee's parameter map as it is in the argument list
@@ -70,5 +73,50 @@ func main() {
 		if a := reg.ParamArgMap[name]; a.Edge != nil {
 			t.Errorf("reg's argument for %s is linked to an edge; it holds no call", name)
 		}
+	}
+}
+
+// TestParamArgOfMethodExpression checks that a method called as an expression
+// binds its parameters past the receiver it is given first, as the same call
+// on a value does.
+func TestParamArgOfMethodExpression(t *testing.T) {
+	meta := metadataFor(t, `package p
+
+type box struct{}
+
+func (box) put(a string, rest ...string) {}
+
+func asValue() { box{}.put("one", "two", "three") }
+
+func asExpr() { box.put(box{}, "one", "two", "three") }
+
+func asPointerExpr() { (*box).put(&box{}, "one") }
+
+func bare() { box.put(box{}, "one") }
+`)
+	want := map[string]map[string]string{
+		"asValue":       {"a": `"one"`, "rest": `"two"`},
+		"asExpr":        {"a": `"one"`, "rest": `"two"`},
+		"asPointerExpr": {"a": `"one"`},
+		"bare":          {"a": `"one"`},
+	}
+	for i := range meta.CallGraph {
+		e := &meta.CallGraph[i]
+		caller := meta.StringPool.GetString(e.Caller.Name)
+		bindings, ok := want[caller]
+		if !ok || meta.StringPool.GetString(e.Callee.Name) != "put" {
+			continue
+		}
+		delete(want, caller)
+		got := map[string]string{}
+		for name, arg := range e.ParamArgMap {
+			got[name] = arg.GetValue()
+		}
+		if !maps.Equal(got, bindings) {
+			t.Errorf("%s binds %v, want %v", caller, got, bindings)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("no put call recorded in %v", want)
 	}
 }

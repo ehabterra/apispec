@@ -5,10 +5,13 @@
 // did; the rest documented `default` alone.
 //
 // Issue #793 adds INTERFACE-typed values (the /miface… routes): narrowed to
-// the implementer an assignment or binding pins, every implementer's body
-// otherwise — never the one that sorts first. Where several may serve, their
-// responses compose member by member: every body, every media type, every
-// header (the both/extra/xmlDoc handlers).
+// the implementer an assignment or binding pins, never the one that sorts
+// first. Where several may serve, their responses compose member by member:
+// every body, every media type, every header (the both/extra/xmlDoc handlers).
+//
+// Issue #814: such a route documents exactly the implementers its value may
+// hold, and none when that cannot be known. never implements http.Handler and
+// is assigned nowhere, so nothing of it may appear on any route.
 package main
 
 import (
@@ -221,6 +224,59 @@ func (jsonNote) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode("note")
 }
 
+// Never is never's body, NeverIn the one it decodes.
+type Never struct {
+	Never bool `json:"never"`
+}
+
+type NeverIn struct {
+	Never string `json:"never"`
+}
+
+// never is an http.Handler no value ever holds. It reads a query parameter, a
+// header and a request body, which must stay off the routes as its response
+// does.
+type never struct{}
+
+// ServeHTTP would serve never.
+func (never) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query().Get("neverq")
+	_ = r.Header.Get("X-Never")
+	var in NeverIn
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "never", http.StatusTeapot)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(Never{Never: true})
+}
+
+// asker and quietAsker differ in what they read: the route that may hold
+// either documents both queries, the one that holds neither none.
+type asker struct{}
+
+// ServeHTTP reads a query parameter.
+func (asker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query().Get("askq")
+	_ = json.NewEncoder(w).Encode(Out{OK: true})
+}
+
+// PostIn is the body poster decodes.
+type PostIn struct {
+	Name string `json:"name"`
+}
+
+type poster struct{}
+
+// ServeHTTP decodes a request body.
+func (poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var in PostIn
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(Out{OK: true})
+}
+
 // replaceHandler writes through the pointer it is handed: no assignment to the
 // caller's local records it.
 func replaceHandler(h *http.Handler) {
@@ -266,6 +322,194 @@ func pick() http.Handler {
 	}
 	return other{}
 }
+
+// pickLocal returns a local one of two branches assigns.
+func pickLocal() http.Handler {
+	var h http.Handler
+	if os.Getenv("ALT") == "" {
+		h = health{}
+	} else {
+		h = other{}
+	}
+	return h
+}
+
+// pickNamed returns through a named result a deferred closure replaces: the
+// return statement is not the last word.
+func pickNamed() (h http.Handler) {
+	defer func() { h = other{} }()
+	return health{}
+}
+
+// same returns what it is given.
+func same(h http.Handler) http.Handler {
+	return h
+}
+
+// logging wraps a handler in a func, as middleware does: what serves is the
+// func, which calls next.
+func logging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+	})
+}
+
+// guard is a wrapper with an answer, and a header it reads, of its own.
+func guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Auth") == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// guard hands its argument on to the function that wraps it.
+func (s server) guard(next http.Handler) http.Handler {
+	return guard(next)
+}
+
+// gate wraps a handler in a struct: an http.Handler with a body of its own.
+type gate struct{ next http.Handler }
+
+// ServeHTTP refuses, or passes the request on.
+func (g gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Gate") == "" {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	g.next.ServeHTTP(w, r)
+}
+
+func newGate(next http.Handler) http.Handler { return gate{next: next} }
+
+// registerGuarded wraps its parameter in place before registering it.
+func registerGuarded(mux *http.ServeMux, pattern string, h http.Handler) {
+	h = guard(h)
+	mux.Handle(pattern, h)
+}
+
+// withHandler passes h to f.
+func withHandler(h http.Handler, f func(http.Handler)) { f(h) }
+
+// registerShadowed gives closures a parameter named as the local around them:
+// each route serves what the closure is passed, never the local's health.
+func registerShadowed(mux *http.ServeMux) {
+	var h http.Handler = health{}
+	func(h http.Handler) { mux.Handle("GET /mifaceshadow", h) }(other{})
+	withHandler(other{}, func(h http.Handler) { mux.Handle("GET /mifaceshadowwith", h) })
+	mux.Handle("GET /mifaceshadowed", h)
+}
+
+// registerWrapped registers wrapped handlers, each held in a variable first
+// and beside the same call written in the registration: the two document the
+// same.
+func (s server) registerWrapped(mux *http.ServeMux) {
+	alt := os.Getenv("ALT") != ""
+
+	mux.Handle("GET /mguardhealth", guard(health{}))
+	mux.Handle("GET /mguardother", guard(other{}))
+	held := guard(other{})
+	mux.Handle("GET /mguardheld", held)
+	var again http.Handler = health{}
+	again = guard(again)
+	mux.Handle("GET /mguardagain", again)
+	registerGuarded(mux, "GET /mguardparam", health{})
+	registerGuarded(mux, "GET /mguardparam2", other{})
+	var maybe http.Handler = other{}
+	if alt {
+		maybe = guard(maybe)
+	}
+	mux.Handle("GET /mguardmaybe", maybe)
+	var repeated http.Handler = other{}
+	for range 2 {
+		repeated = guard(repeated)
+	}
+	mux.Handle("GET /mguardloop", repeated)
+
+	// The wrapper hands its parameter on.
+	mux.Handle("GET /mguardmethod", s.guard(other{}))
+	viaMethod := s.guard(other{})
+	mux.Handle("GET /mguardmethodheld", viaMethod)
+
+	mux.Handle("GET /mgate", newGate(other{}))
+	gated := newGate(other{})
+	mux.Handle("GET /mgateheld", gated)
+
+	// The wrapper is outside the module: what it is given serves.
+	mux.Handle("GET /mstrip", http.StripPrefix("/mstrip", other{}))
+	stripped := http.StripPrefix("/mstripheld", other{})
+	mux.Handle("GET /mstripheld", stripped)
+
+	var posted http.Handler = poster{}
+	posted = guard(posted)
+	mux.Handle("POST /mguardpost", posted)
+
+	// health, or a wrapped handler nothing is known of: guard's own answer is
+	// all that is certain.
+	var unsure http.Handler = health{}
+	if alt {
+		unsure = guard(s.h)
+	}
+	mux.Handle("GET /mguardunsure", unsure)
+}
+
+// registerDefault falls back to health when it is passed nothing: the route
+// serves the caller's handler or health.
+func registerDefault(mux *http.ServeMux, pattern string, h http.Handler) {
+	if h == nil {
+		h = health{}
+	}
+	mux.Handle(pattern, h)
+}
+
+// registerKept, registerHeld and registerSent register a local whose address
+// leaves the function some other way than as a call's argument.
+func registerKept(mux *http.ServeMux) *http.Handler {
+	var h http.Handler = health{}
+	mux.Handle("GET /mifaceretaddr", h)
+	return &h
+}
+
+type holder struct{ h *http.Handler }
+
+func registerHeld(mux *http.ServeMux, hs []holder) {
+	var h http.Handler = health{}
+	hs[0] = holder{h: &h}
+	mux.Handle("GET /mifacelitaddr", h)
+}
+
+func registerSent(mux *http.ServeMux, ch chan *http.Handler) {
+	var h http.Handler = health{}
+	ch <- &h
+	mux.Handle("GET /mifacechanaddr", h)
+}
+
+// routes registers from a method, whose var declarations metadata does not
+// file with its assignments: health is a value of h all the same.
+func (s server) routes(mux *http.ServeMux) {
+	var h http.Handler = health{}
+	if os.Getenv("ALT") != "" {
+		h = other{}
+	}
+	mux.Handle("GET /mifacemethodvar", h)
+	mux.Handle("GET /mifacemethodpick", s.pick())
+}
+
+// pick is a method callee.
+func (s server) pick() http.Handler {
+	if os.Getenv("ALT") == "" {
+		return health{}
+	}
+	return &phealth{}
+}
+
+// source hands out handlers through an interface.
+type source interface{ pick() http.Handler }
+
+// pkgHandler is a package-level value any function may replace.
+var pkgHandler http.Handler = health{}
 
 func main() {
 	router := httprouter.New()
@@ -352,8 +596,8 @@ func main() {
 	registerIface(mux, "GET /mifaceparam2", other{})
 	registerIface(mux, "GET /mifacepick", pick())
 
-	// A call's result and a field, registered directly: no assignment pins
-	// either, so every implementer is an alternative.
+	// A call's result is what the callee returns; what a field holds is not
+	// followed, so nothing is known to serve.
 	mux.Handle("GET /mifacepickdirect", pick())
 	srv := server{h: pick()}
 	mux.Handle("GET /mifacefield", srv.h)
@@ -375,6 +619,114 @@ func main() {
 	// forwarding call: the caller's health is not pinned.
 	registerReplaced(mux, "GET /mifaceparamaddr", health{})
 	registerVia(mux, "GET /mifaceviaaddr", health{})
+
+	// Every implementer the composition checks need, each really assigned.
+	var many http.Handler
+	switch os.Getenv("KIND") {
+	case "health":
+		many = health{}
+	case "other":
+		many = other{}
+	case "ping":
+		many = handlers.Ping{}
+	case "both":
+		many = both{}
+	case "extra":
+		many = extra{}
+	case "xml":
+		many = xmlDoc{}
+	case "jsontext":
+		many = jsonText{}
+	case "xmltext":
+		many = xmlText{}
+	case "labels":
+		many = jsonLabels{}
+	default:
+		many = jsonNote{}
+	}
+	mux.Handle("GET /mifacemany", many)
+
+	// Callees of every form: another package's, one returning a local, one
+	// returning its argument, one a deferred closure overrides, one reached
+	// through an interface, and a func value.
+	mux.Handle("GET /mifacecross", handlers.Pick(os.Getenv("ALT") == ""))
+	crossed := handlers.Pick(os.Getenv("ALT") == "")
+	mux.Handle("GET /mifacecrossvar", crossed)
+	mux.Handle("GET /mifacepicklocal", pickLocal())
+	mux.Handle("GET /mifacesame", same(iface2))
+	mux.Handle("GET /mifacepicknamed", pickNamed())
+	var src source = srv
+	mux.Handle("GET /mifacedispatch", src.pick())
+	pickFunc := func() http.Handler { return health{} }
+	mux.Handle("GET /mifacefunc", pickFunc())
+
+	// A closure writes the local: other may serve as well as health.
+	var closed http.Handler = health{}
+	swap := func() { closed = other{} }
+	swap()
+	mux.Handle("GET /mifaceclosure", closed)
+
+	// One local registered twice: each route serves what it held then.
+	var reused http.Handler = health{}
+	mux.Handle("GET /mifacereuse", reused)
+	reused = other{}
+	mux.Handle("GET /mifacereuse2", reused)
+
+	// Below the call, but the loop brings the write back.
+	var looped http.Handler = health{}
+	for _, p := range []string{"a", "b"} {
+		mux.Handle("GET /mifaceloop/"+p, looped)
+		looped = other{}
+	}
+
+	// A range variable: the elements are not followed.
+	for _, ranged := range []http.Handler{health{}, other{}} {
+		mux.Handle("GET /mifacerange", ranged)
+	}
+
+	// A conversion to the interface is the value it converts; a value copied
+	// from another local is what that one may hold.
+	converted := http.Handler(health{})
+	copied := iface2
+	if os.Getenv("COPY") != "" {
+		copied = converted
+	}
+	mux.Handle("GET /mifacecopy", copied)
+
+	// health or a func: one of the two bodies cannot be read.
+	var half http.Handler = health{}
+	if os.Getenv("ALT") != "" {
+		half = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+	}
+	mux.Handle("GET /mifacehalf", half)
+
+	// asker's query belongs to the routes that may hold it.
+	var asked http.Handler = other{}
+	if os.Getenv("ASK") != "" {
+		asked = asker{}
+	}
+	mux.Handle("GET /mifaceask", asked)
+
+	registerDefault(mux, "GET /mifacedefault", other{})
+	_ = registerKept(mux)
+	registerHeld(mux, make([]holder, 1))
+	registerSent(mux, make(chan *http.Handler, 1))
+	srv.routes(mux)
+	srv.registerWrapped(mux)
+	registerShadowed(mux)
+	mux.Handle("GET /mifacepkgvar", pkgHandler)
+	mux.Handle("GET /mifacewrapped", logging(iface2))
+	mux.Handle("GET /mifacewrappedlit", logging(health{}))
+
+	// The request body of a wrapped handler is the route's, whether the
+	// wrapper is given the value itself or a variable that may hold it.
+	var posting http.Handler = health{}
+	if os.Getenv("POST") != "" {
+		posting = poster{}
+	}
+	mux.Handle("POST /mpostlit", poster{})
+	mux.Handle("POST /mpostwrapped", logging(poster{}))
+	mux.Handle("POST /mpostwrappedvar", logging(posting))
 
 	_ = http.ListenAndServe(":8080", mux)
 }

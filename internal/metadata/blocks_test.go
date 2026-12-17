@@ -257,6 +257,37 @@ func TestCollectBlocksRunLaterParts(t *testing.T) {
 	}
 }
 
+// TestCollectBlocksHead pins where a loop repeats from: the condition, else the
+// post statement, and nothing for a loop that repeats its body alone.
+func TestCollectBlocksHead(t *testing.T) {
+	for src, want := range map[string]SourcePoint{
+		"for i := 0; i < 3; i++ {\n body()\n}":     {Line: 4, Col: 13},
+		"for i := 0; ; i++ {\n body()\n}":          {Line: 4, Col: 15},
+		"for ok() {\n body()\n}":                   {Line: 4, Col: 5},
+		"for {\n body()\n}":                        {},
+		"for range 3 {\n body()\n}":                {},
+		"for i := range list() {\n body(i)\n}":     {},
+		"if ok() {\n body()\n}":                    {},
+		"for i := 0; i < 3; func() { i++ }() {\n}": {Line: 4, Col: 13},
+	} {
+		blocks, _, _ := parseBody(t, src)
+		var got []SourcePoint
+		for _, b := range blocks {
+			if b.Head != (SourcePoint{}) {
+				got = append(got, b.Head)
+			}
+		}
+		switch {
+		case want == SourcePoint{}:
+			if len(got) != 0 {
+				t.Errorf("%q: heads %v, want none", src, got)
+			}
+		case len(got) != 1 || got[0] != want:
+			t.Errorf("%q: heads %v, want only %v", src, got, want)
+		}
+	}
+}
+
 // contains is the containment test a consumer of Block would write.
 func contains(b Block, pos token.Position) bool {
 	afterStart := pos.Line > b.StartLine || (pos.Line == b.StartLine && pos.Column >= b.StartCol)

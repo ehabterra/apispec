@@ -531,6 +531,50 @@ func (idx *blockIndex) sharesRegion(a, b codePos) bool {
 	return false
 }
 
+// sameLiteral reports whether two positions sit in the same innermost function
+// literal, or both in none: only then does source order say which runs first.
+func (idx *blockIndex) sameLiteral(a, b codePos) bool {
+	if idx == nil || a.file != b.file {
+		return false
+	}
+	for _, block := range idx.byFile[a.file] {
+		if block.Kind == metadata.BlockFuncLit && blockContains(block.Block, a) != blockContains(block.Block, b) {
+			return false
+		}
+	}
+	return true
+}
+
+// repeatedRegion returns the innermost region holding both positions whose
+// code can run again — a loop body, or a function literal, which may be called
+// more than once — so what the first run leaves at one is there when the next
+// reaches the other. A `for` statement's condition and post statement run again
+// with its body, so its region starts at the first of them (Block.Head). ok is
+// false when there is none.
+func (idx *blockIndex) repeatedRegion(a, b codePos) (region metadata.Block, ok bool) {
+	if idx == nil || a.file != b.file {
+		return metadata.Block{}, false
+	}
+	for _, block := range idx.byFile[a.file] {
+		if block.Kind != metadata.BlockLoop && block.Kind != metadata.BlockFuncLit {
+			continue
+		}
+		again := block.Block
+		if again.Head.Line > 0 {
+			again.StartLine, again.StartCol = again.Head.Line, again.Head.Col
+		}
+		if !blockContains(again, a) || !blockContains(again, b) {
+			continue
+		}
+		// Regions nest, so of two holding both positions the one that starts
+		// later is the inner one.
+		if !ok || blockStartsBefore(region, again) {
+			region, ok = again, true
+		}
+	}
+	return region, ok
+}
+
 // afterBlock reports whether a position lies beyond a block's end.
 func afterBlock(b metadata.Block, pos codePos) bool {
 	return pos.line > b.EndLine || (pos.line == b.EndLine && pos.col > b.EndCol)

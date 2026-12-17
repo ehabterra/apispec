@@ -39,6 +39,7 @@ func typedMeta(t *testing.T, src string) *metadata.Metadata {
 		Types:      map[ast.Expr]types.TypeAndValue{},
 		Defs:       map[*ast.Ident]types.Object{},
 		Uses:       map[*ast.Ident]types.Object{},
+		Implicits:  map[ast.Node]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
 	if _, err := (&types.Config{}).Check("main", fset, []*ast.File{file}, info); err != nil {

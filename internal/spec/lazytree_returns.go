@@ -1265,6 +1265,11 @@ type calleeBody struct {
 	// naked records a bare `return` of named results, which returns lists
 	// nothing for: returns is then only part of what the callee can return.
 	naked bool
+	// vars says where assigns is not the whole story of an interface-typed
+	// variable, nil when it is.
+	vars *metadata.InterfaceVars
+	// found reports that a declaration was recorded at all.
+	found bool
 }
 
 // calleeBody returns the recorded body facts of pe's callee, a method or a
@@ -1286,25 +1291,29 @@ func bodyOfCall(meta *metadata.Metadata, c *metadata.Call) calleeBody {
 	if meta == nil || c == nil {
 		return calleeBody{}
 	}
-	name := getString(meta, c.Name)
-	pkg := getString(meta, c.Pkg)
-	if name == "" {
+	return bodyOfNamed(meta, getString(meta, c.Pkg), getString(meta, c.RecvType), getString(meta, c.Name))
+}
+
+// bodyOfNamed is bodyOfCall for a callee known by name: a function, or with
+// recv a method of that type.
+func bodyOfNamed(meta *metadata.Metadata, pkg, recv, name string) calleeBody {
+	if meta == nil || name == "" {
 		return calleeBody{}
 	}
-	if recv := getString(meta, c.RecvType); recv != "" {
+	if recv != "" {
 		typ := typeByName(pkg, bareTypeName(recv), meta)
 		if typ == nil {
 			return calleeBody{}
 		}
 		for i := range typ.Methods {
 			if m := &typ.Methods[i]; getString(meta, m.Name) == name {
-				return calleeBody{returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn}
+				return calleeBody{returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn, vars: m.InterfaceVars, found: true}
 			}
 		}
 		return calleeBody{}
 	}
 	if fn := meta.FunctionInPackage(pkg, name); fn != nil {
-		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, shadowed: fn.ShadowedParams, naked: fn.NakedReturn}
+		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, shadowed: fn.ShadowedParams, naked: fn.NakedReturn, vars: fn.InterfaceVars, found: true}
 	}
 	return calleeBody{}
 }
