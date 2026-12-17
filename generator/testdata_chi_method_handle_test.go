@@ -70,6 +70,16 @@ func TestTestdata_ChiMethodHandle(t *testing.T) {
 		}
 	}
 
+	// /metrics is registered with an http.Handler field. What a field holds is
+	// not followed yet (#814), and two types could serve, so no implementer's
+	// body is documented, HealthHandler's least of all: main stores another.
+	// This flips to MetricsHandler's 200 once fields are followed.
+	if get := opFor(out.Paths["/metrics"], "GET"); get != nil {
+		if _, ok := get.Responses["200"]; ok || responseRefsType(get.Responses, "HealthStatus") {
+			t.Errorf("GET /metrics: no implementer is known to serve a handler field, got %v", get.Responses)
+		}
+	}
+
 	// #168 is framework-agnostic: it resolves off the handler declaration, not
 	// the router. A chi-registered method value on a DI field (deps.Health.ServeHTTP)
 	// sources its summary through the field's type, same as a net/http one.

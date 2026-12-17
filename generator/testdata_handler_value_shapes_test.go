@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -214,64 +215,103 @@ func TestTestdata_HandlerValueShapes(t *testing.T) {
 	})
 }
 
-// checkInterfaceHandlerValues pins issue #793: an INTERFACE-typed handler value
-// fanned out to every recorded http.Handler implementer, and the route
-// documented whichever implementer's body sorted first — under an operationId
-// that was the rendered interface type. The value is narrowed to the
-// implementer an assignment or a parameter binding pins; where nothing pins it,
-// every candidate's body is documented, never one of them alone.
+// checkInterfaceHandlerValues pins issues #793 and #814: an INTERFACE-typed
+// handler value fanned out to every recorded http.Handler implementer, the
+// ones the code never assigns to it included. The route documents exactly the
+// implementers the value may hold — one, or all of several, never one of
+// several — and no implementer at all when that set is not known.
 func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 	t.Helper()
 	const (
 		out200   = "handler_value_shapes_Out"
 		alt200   = "handler_value_shapes_Alt"
+		pang200  = "handler_value_shapes_handlers_Pang"
 		both200  = "handler_value_shapes_Both"
 		extra200 = "handler_value_shapes_Extra"
 		xml200   = "handler_value_shapes_XMLDoc"
 	)
-	// Every implementer's body: what a value nothing pins may serve.
-	all := []string{out200, alt200, shapesPong, both200, extra200, xml200}
-	notOut := []string{alt200, shapesPong, both200, extra200, xml200}
+	// A route no implementer is known to serve documents what any handler that
+	// cannot be read does: /mserveonly's is one, whatever its value.
+	unread := opFor(out.Paths["/mserveonly"], "GET")
+	if unread == nil {
+		t.Fatal("GET /mserveonly missing")
+	}
+	outOnly, altOnly, either := []string{out200}, []string{alt200}, []string{alt200, out200}
 	for _, tc := range []struct {
-		path      string
-		want, not []string
+		path string
+		want []string // every body of the 200, or nil: general
 	}{
-		// `var iface http.Handler = health{}`: the one assignment reaching the
-		// call is health.
-		{"/miface", []string{out200}, notOut},
-		// Each invocation of registerIface binds its own implementer.
-		{"/mifaceparam", []string{out200}, notOut},
-		{"/mifaceparam2", []string{alt200}, []string{out200, shapesPong, both200, extra200, xml200}},
-		// health on one branch, other on the other: neither alone.
-		{"/miface2", all, nil},
-		// A call's interface result pins nothing, passed on or registered
-		// directly; nor does a field.
-		{"/mifacepick", all, nil},
-		{"/mifacepickdirect", all, nil},
-		{"/mifacefield", all, nil},
-		// The address of the local is handed out, so the write through it is
-		// not an assignment: health must not be pinned.
-		{"/mifacealias", []string{out200, alt200}, nil},
-		{"/mifaceptr", []string{out200, alt200}, nil},
+		// One value: an assignment or a binding pins it.
+		{"/miface", outOnly},
+		{"/mifaceparam", outOnly},
+		{"/mifaceparam2", altOnly},
 		// The helper overwrites its parameter before registering it: other
 		// serves, not the health its caller passed.
-		{"/mifacewrite", []string{alt200}, []string{out200, shapesPong, both200, extra200, xml200}},
-		// A helper that hands out its parameter's address, registering it or
-		// forwarding it: the caller's binding no longer says what it holds.
-		{"/mifaceparamaddr", []string{out200, alt200}, nil},
-		{"/mifaceviaaddr", []string{out200, alt200}, nil},
-		// An alias of http.Handler is the interface itself (#794): narrowed
-		// by its one assignment, every candidate when a branch picks.
-		{"/maliasiface", []string{out200}, notOut},
-		{"/maliasiface2", all, nil},
+		{"/mifacewrite", altOnly},
+		// One local registered twice: each route has what it held then.
+		{"/mifacereuse", outOnly},
+		{"/mifacereuse2", altOnly},
+		// A closure's parameter of the same name leaves the local its own.
+		{"/mifaceshadowed", outOnly},
+		// Two types that send the same body.
+		{"/mifacemethodpick", outOnly},
+		{"/mifacewrappedlit", outOnly},
+		// An alias of http.Handler is the interface itself (#794).
+		{"/maliasiface", outOnly},
 		// A DEFINED type over health has none of health's methods: it serves
 		// through its own ServeHTTP, never health's.
-		{"/mdefvar", []string{alt200}, []string{out200, shapesPong, both200, extra200, xml200}},
+		{"/mdefvar", altOnly},
+
+		// A complete set: one implementer per branch, however it gets there.
+		{"/miface2", either},
+		{"/maliasiface2", either},
+		{"/mifacepick", either},
+		{"/mifacepickdirect", either},
+		{"/mifacepicklocal", either},
+		{"/mifacesame", either},
+		{"/mifacewrapped", either},
+		{"/mifaceclosure", either},
+		{"/mifacecopy", either},
+		{"/mifacedefault", either},
+		{"/mifacemethodvar", either},
+		{"/mifaceask", either},
+		{"/mifaceloop/{p}", either},
+		{"/mifacecross", []string{pang200, shapesPong}},
+		{"/mifacecrossvar", []string{pang200, shapesPong}},
+		{"/mifacemany", []string{alt200, both200, extra200, out200, xml200, shapesPong}},
+
+		// Unbounded: the address is handed out, to a call, in a literal, on a
+		// channel or by a return.
+		{"/mifacealias", nil},
+		{"/mifaceptr", nil},
+		{"/mifaceparamaddr", nil},
+		{"/mifaceviaaddr", nil},
+		{"/mifaceretaddr", nil},
+		{"/mifacelitaddr", nil},
+		{"/mifacechanaddr", nil},
+		// A field, an element, a package variable, a result a deferred closure
+		// replaces, a callee only an interface or a func value names, and a
+		// set one member of which is a func.
+		{"/mifacefield", nil},
+		{"/mifacerange", nil},
+		{"/mifacepkgvar", nil},
+		{"/mifacepicknamed", nil},
+		{"/mifacedispatch", nil},
+		{"/mifacefunc", nil},
+		{"/mifacehalf", nil},
+		// A closure's parameter, whatever the local it shadows holds.
+		{"/mifaceshadow", nil},
+		{"/mifaceshadowwith", nil},
 	} {
 		op := opFor(out.Paths[tc.path], "GET")
 		if op == nil {
 			t.Errorf("GET %s missing; have %v", tc.path, mapPathKeys(out.Paths))
 			continue
+		}
+		if tc.want == nil {
+			if !reflect.DeepEqual(op.Responses, unread.Responses) {
+				t.Errorf("GET %s: nothing is known to serve, want the responses of a handler that cannot be read, got %v", tc.path, op.Responses)
+			}
 		}
 		refs := responseRefTargets(out, op.Responses["200"])
 		for _, ref := range refs {
@@ -279,14 +319,54 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 				t.Errorf("GET %s: 200 references %s, which is not a defined component", tc.path, ref)
 			}
 		}
+		if len(refs) != len(tc.want) {
+			t.Errorf("GET %s: 200 documents %v, want exactly %v", tc.path, refs, tc.want)
+		}
 		for _, want := range tc.want {
 			if !hasSuffixIn(refs, want) {
 				t.Errorf("GET %s: 200 must document %s, got %v", tc.path, want, refs)
 			}
 		}
-		for _, not := range tc.not {
-			if hasSuffixIn(refs, not) {
-				t.Errorf("GET %s: 200 documents %s, which the handler value never holds; got %v", tc.path, not, refs)
+
+		// What an implementer READS belongs to the routes it serves, as its
+		// responses do: never's query, header and body to none, asker's and
+		// both's queries to the routes that may hold them.
+		if op.RequestBody != nil {
+			t.Errorf("GET %s: a request body no handler of this route decodes", tc.path)
+		}
+		params := map[string]bool{}
+		for _, p := range op.Parameters {
+			params[p.Name] = true
+		}
+		for name, path := range map[string]string{"neverq": "", "X-Never": "", "askq": "/mifaceask", "full": "/mifacemany"} {
+			if params[name] != (tc.path == path) {
+				t.Errorf("GET %s: parameter %s documented = %v, want %v", tc.path, name, params[name], tc.path == path)
+			}
+		}
+	}
+	// A wrapped handler's request body is the route's own (#814): it used to
+	// arrive with the fan-out, beside every other implementer's.
+	for _, path := range []string{"/mpostlit", "/mpostwrapped", "/mpostwrappedvar"} {
+		op := opFor(out.Paths[path], "POST")
+		if op == nil || op.RequestBody == nil {
+			t.Errorf("POST %s: want poster's request body, got %+v", path, op)
+			continue
+		}
+		if media := op.RequestBody.Content["application/json"]; media.Schema == nil || !strings.HasSuffix(media.Schema.Ref, "_PostIn") {
+			t.Errorf("POST %s: request body %+v, want PostIn", path, op.RequestBody.Content)
+		}
+		if !responseRefsComponent(out, op.Responses, "200", out200) {
+			t.Errorf("POST %s: want 200 -> Out, got %v", path, keysOf(op.Responses))
+		}
+	}
+
+	checkWrappedHandlerValues(t, out)
+
+	// never serves nothing, so nothing else is left of it either.
+	if out.Components != nil {
+		for name := range out.Components.Schemas {
+			if strings.HasSuffix(name, "_Never") || strings.HasSuffix(name, "_NeverIn") {
+				t.Errorf("component %s registered for a handler no value holds", name)
 			}
 		}
 	}
@@ -295,44 +375,44 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 	// each hold Out (checked above); XML stays under its own media type; every
 	// header either sets is documented, and X-Mode, which they set to
 	// different values, carries no one handler's example.
-	if op := opFor(out.Paths["/miface2"], "GET"); op != nil {
+	if op := opFor(out.Paths["/mifacemany"], "GET"); op != nil {
 		resp := op.Responses["200"]
 		if media, ok := resp.Content["application/xml"]; !ok || media.Schema == nil || !strings.HasSuffix(media.Schema.Ref, xml200) {
-			t.Errorf("GET /miface2: 200 must document %s under application/xml, got %v", xml200, resp.Content)
+			t.Errorf("GET /mifacemany: 200 must document %s under application/xml, got %v", xml200, resp.Content)
 		}
 		if media, ok := resp.Content["application/json"]; ok && media.Schema != nil {
 			for _, m := range append([]*intspec.Schema{media.Schema}, media.Schema.AnyOf...) {
 				if strings.HasSuffix(m.Ref, xml200) {
-					t.Errorf("GET /miface2: the XML body is documented as JSON")
+					t.Errorf("GET /mifacemany: the XML body is documented as JSON")
 				}
 			}
 		}
 		mode, ok := resp.Headers["X-Mode"]
 		if !ok {
-			t.Errorf("GET /miface2: 200 must document X-Mode, got %v", keysOf(resp.Headers))
+			t.Errorf("GET /mifacemany: 200 must document X-Mode, got %v", keysOf(resp.Headers))
 		} else if mode.Example != nil {
-			t.Errorf("GET /miface2: X-Mode example %v describes one handler of several", mode.Example)
+			t.Errorf("GET /mifacemany: X-Mode example %v describes one handler of several", mode.Example)
 		}
 		if _, ok := resp.Headers["X-Extra"]; !ok {
-			t.Errorf("GET /miface2: 200 must document extra's X-Extra, got %v", keysOf(resp.Headers))
+			t.Errorf("GET /mifacemany: 200 must document extra's X-Extra, got %v", keysOf(resp.Headers))
 		}
 	}
 	// jsonText and xmlText both answer 202 with a bare string: each media
 	// type stays, a scalar body being as resolved as a named one.
-	if op := opFor(out.Paths["/miface2"], "GET"); op != nil {
+	if op := opFor(out.Paths["/mifacemany"], "GET"); op != nil {
 		resp, ok := op.Responses["202"]
 		if !ok {
-			t.Errorf("GET /miface2: 202 missing; have %v", keysOf(op.Responses))
+			t.Errorf("GET /mifacemany: 202 missing; have %v", keysOf(op.Responses))
 		}
 		for _, ct := range []string{"application/json", "application/xml"} {
 			if media, ok := resp.Content[ct]; !ok || media.Schema == nil || media.Schema.Type != "string" {
-				t.Errorf("GET /miface2: 202 must document a string under %s, got %v", ct, resp.Content)
+				t.Errorf("GET /mifacemany: 202 must document a string under %s, got %v", ct, resp.Content)
 			}
 		}
 	}
 	// jsonLabels answers 203 with a map[string]string and jsonNote with a
 	// string, both as JSON: the typed map is a resolved body, so both stay.
-	if op := opFor(out.Paths["/miface2"], "GET"); op != nil {
+	if op := opFor(out.Paths["/mifacemany"], "GET"); op != nil {
 		var hasMap, hasString bool
 		if resp, ok := op.Responses["203"]; ok {
 			if media, ok := resp.Content["application/json"]; ok && media.Schema != nil {
@@ -342,10 +422,10 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 				}
 			}
 			if !hasMap || !hasString {
-				t.Errorf("GET /miface2: 203 must document both the string-valued map and the string, got %v", resp.Content)
+				t.Errorf("GET /mifacemany: 203 must document both the string-valued map and the string, got %v", resp.Content)
 			}
 		} else {
-			t.Errorf("GET /miface2: 203 missing; have %v", keysOf(op.Responses))
+			t.Errorf("GET /mifacemany: 203 missing; have %v", keysOf(op.Responses))
 		}
 	}
 	// health sets no header: a narrowed route documents none of the others'.
@@ -357,13 +437,92 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 
 	// The interface-typed locals render as `net/http.Handler`, which names no
 	// operation: the id falls back to method and path.
-	for _, path := range []string{"/miface", "/miface2"} {
+	for _, path := range []string{"/miface", "/miface2", "/mifacemany"} {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {
 			continue
 		}
 		if id := op.OperationID; strings.Contains(id, "net/http") || strings.Contains(id, "Handler") || strings.Contains(id, ".") {
 			t.Errorf("GET %s: operationId %q is the rendered interface type", path, id)
+		}
+	}
+}
+
+// checkWrappedHandlerValues pins that a wrapped handler held in a variable, or
+// wrapped where it is a parameter, documents what the wrapping call written in
+// the registration does: the body of the handler it was given, with the
+// wrapper's own responses and parameters, and no other implementer's.
+func checkWrappedHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
+	t.Helper()
+	const (
+		out200 = "handler_value_shapes_Out"
+		alt200 = "handler_value_shapes_Alt"
+	)
+	type shape struct {
+		method, path string
+		body         string // the one body of the 200, or "" for no 200
+		status       string // the wrapper's own answer, or "" for none
+		params       []string
+	}
+	auth, gate := []string{"X-Auth"}, []string{"X-Gate"}
+	for _, want := range []shape{
+		{"GET", "/mguardhealth", out200, "401", auth},
+		{"GET", "/mguardother", alt200, "401", auth},
+		{"GET", "/mguardheld", alt200, "401", auth},
+		{"GET", "/mguardagain", out200, "401", auth},
+		{"GET", "/mguardparam", out200, "401", auth},
+		{"GET", "/mguardparam2", alt200, "401", auth},
+		{"GET", "/mguardmaybe", alt200, "401", auth},
+		{"GET", "/mguardloop", alt200, "401", auth},
+		{"GET", "/mguardmethod", alt200, "401", auth},
+		{"GET", "/mguardmethodheld", alt200, "401", auth},
+		{"GET", "/mgate", alt200, "403", gate},
+		{"GET", "/mgateheld", alt200, "403", gate},
+		{"GET", "/mstrip", alt200, "", nil},
+		{"GET", "/mstripheld", alt200, "", nil},
+		{"POST", "/mguardpost", out200, "401", auth},
+		{"GET", "/mguardunsure", "", "401", auth},
+	} {
+		op := opFor(out.Paths[want.path], want.method)
+		if op == nil {
+			t.Errorf("%s %s missing; have %v", want.method, want.path, mapPathKeys(out.Paths))
+			continue
+		}
+		refs := responseRefTargets(out, op.Responses["200"])
+		switch {
+		case want.body == "" && len(refs) > 0:
+			t.Errorf("%s %s: 200 documents %v, want none: what serves is not known", want.method, want.path, refs)
+		case want.body != "" && (len(refs) != 1 || !strings.HasSuffix(refs[0], want.body)):
+			t.Errorf("%s %s: 200 documents %v, want exactly %s", want.method, want.path, refs, want.body)
+		}
+		statuses := map[string]bool{}
+		if want.body != "" {
+			statuses["200"] = true
+		}
+		if want.status != "" {
+			statuses[want.status] = true
+		}
+		if want.path == "/mguardpost" {
+			statuses["400"] = true // poster's
+		}
+		for status := range op.Responses {
+			if !statuses[status] {
+				t.Errorf("%s %s: documents %s, which neither the wrapper nor its handler sends", want.method, want.path, status)
+			}
+			delete(statuses, status)
+		}
+		for status := range statuses {
+			t.Errorf("%s %s: %s missing; have %v", want.method, want.path, status, keysOf(op.Responses))
+		}
+		var params []string
+		for _, p := range op.Parameters {
+			params = append(params, p.Name)
+		}
+		if !reflect.DeepEqual(params, want.params) {
+			t.Errorf("%s %s: parameters %v, want %v", want.method, want.path, params, want.params)
+		}
+		if got := op.RequestBody != nil; got != (want.path == "/mguardpost") {
+			t.Errorf("%s %s: request body documented = %v", want.method, want.path, got)
 		}
 	}
 }
