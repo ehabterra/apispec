@@ -260,7 +260,8 @@ overrides:
 ## `include` / `exclude`
 
 Gitignore-style filters that restrict what is analysed. `exclude` takes
-precedence over `include`; empty lists mean "match everything".
+precedence over `include`; empty lists mean "match everything". Filters in a
+config file and the `--include-*` / `--exclude-*` flags are combined.
 
 ```yaml
 include:
@@ -269,12 +270,13 @@ include:
 exclude:
   files:
     - "**/*_test.go"
-  functions:
-    - "^debug.*"
 ```
 
 Each of `include` and `exclude` accepts `files`, `packages`, `functions`, and
-`types` lists.
+`types` lists. Only `files` and `packages` change what is analysed today: the
+`functions` and `types` lists, and the matching flags, are read and then not
+used, so a route registered inside an excluded function is still documented
+([#863](https://github.com/ehabterra/apispec/issues/863)).
 
 ## `defaults`
 
@@ -351,13 +353,13 @@ would collide with the component for the type itself.
 
 ### Trying it on your project
 
-A `-c` config **replaces** the framework preset rather than merging with it, so
-write the effective config out first and edit that:
+A `-c` config is layered over the framework preset (see
+[How config is loaded and merged](#how-config-is-loaded-and-merged)), so a file
+that holds only the `naming:` block is enough. Every route is still found:
 
 ```bash
-apispec --dir . --output-config used-config.yaml   # what apispec composed
-# add a `naming:` block to used-config.yaml
-apispec --dir . -c used-config.yaml -o openapi.yaml
+printf 'naming:\n  schemaNames: short\n' > apispec.yaml
+apispec --dir . -c apispec.yaml -o openapi.yaml
 ```
 
 ## `schema`

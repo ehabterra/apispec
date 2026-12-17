@@ -66,12 +66,12 @@ overrides `--dir` (`apispec ./api -o spec.yaml`).
 | `--skip-cgo`                |           | Skip CGO packages                                      | `true`                          |
 | `--include-file`            |           | Include files matching pattern (repeatable)            | `""`                            |
 | `--include-package`         |           | Include packages matching pattern (repeatable)         | `""`                            |
-| `--include-function`        |           | Include functions matching pattern (repeatable)        | `""`                            |
-| `--include-type`            |           | Include types matching pattern (repeatable)            | `""`                            |
+| `--include-function`        |           | Include functions matching pattern (repeatable); no effect yet (#863) | `""`                            |
+| `--include-type`            |           | Include types matching pattern (repeatable); no effect yet (#863) | `""`                            |
 | `--exclude-file`            |           | Exclude files matching pattern (repeatable)            | `""`                            |
 | `--exclude-package`         |           | Exclude packages matching pattern (repeatable)         | `""`                            |
-| `--exclude-function`        |           | Exclude functions matching pattern (repeatable)        | `""`                            |
-| `--exclude-type`            |           | Exclude types matching pattern (repeatable)            | `""`                            |
+| `--exclude-function`        |           | Exclude functions matching pattern (repeatable); no effect yet (#863) | `""`                            |
+| `--exclude-type`            |           | Exclude types matching pattern (repeatable); no effect yet (#863) | `""`                            |
 | `--analyze-framework-dependencies` | `-afd` | Walk into framework packages during analysis     | `true`                          |
 | `--auto-include-framework-packages` | `-aifp` | Auto-include known framework packages          | `true`                          |
 | `--auto-exclude-tests`      | `-aet`    | Skip `*_test.go` files                                 | `true`                          |
