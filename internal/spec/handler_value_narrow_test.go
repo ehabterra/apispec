@@ -354,6 +354,16 @@ func (box) first(g, h Handler) Handler { return g }
 
 func (box) wrapFirst(g, h Handler) Handler { return embeds{same(g)} }
 
+func dropFirst(g Handler, rest ...Handler) Handler { return embeds{rest[0]} }
+
+func (box) dropFirst(g Handler, rest ...Handler) Handler { return embeds{rest[0]} }
+
+func (box) dropBlank(_ Handler, rest ...Handler) Handler { return embeds{rest[0]} }
+
+func (box) dropRest(g Handler, _ ...Handler) Handler { return embeds{same(g)} }
+
+func (box) dropBlanks(_ Handler, g Handler, _ ...Handler) Handler { return embeds{same(g)} }
+
 func wrapNamed(g, _ Handler) Handler { return embeds{same(g)} }
 
 func wrapHeld(h Handler) Handler { return wrapBox(box{h: h}) }
@@ -385,6 +395,12 @@ func wrapUnreadBlanks()                { h := wrapBlanks(never{}, a{}); handle(h
 func wrapUnreadResults()               { h := wrapSecond(two(a{}, b{})); handle(h) }
 func wrapUnreadExpr()                  { h := box.wrapSecond(box{}, a{}, b{}); handle(h) }
 func wrapUnreadExprFirst()             { h := box.wrapFirst(box{}, a{}, b{}); handle(h) }
+func dropFirstFunc()                   { h := dropFirst(never{}, a{}, b{}); handle(h) }
+func dropFirstMethod()                 { h := box{}.dropFirst(never{}, a{}, b{}); handle(h) }
+func dropFirstExpr()                   { h := box.dropFirst(box{}, never{}, a{}, b{}); handle(h) }
+func dropBlankExpr()                   { h := box.dropBlank(box{}, never{}, a{}, b{}); handle(h) }
+func dropRestExpr()                    { h := box.dropRest(box{}, a{}, b{}, never{}); handle(h) }
+func dropBlanksExpr()                  { h := box.dropBlanks(box{}, never{}, a{}, b{}, never{}); handle(h) }
 func givenExpr()                       { h := box.first(box{}, a{}, b{}); handle(h) }
 func wrapBlank()                       { h := wrapNamed(a{}, b{}); handle(h) }
 func wrapKnown() { h := wrapEither(b{}, pkgVar); handle(h) }
@@ -684,6 +700,14 @@ func TestHandlerValueMethodKeys(t *testing.T) {
 		{"wrapUnreadResults", either, true}, // which result is which is not told apart
 		{"wrapUnreadExpr", onlyB, true},     // the receiver comes first
 		{"wrapUnreadExprFirst", onlyA, true},
+		{"dropFirstFunc", either, true}, // the unread one is not the variadic one
+		{"dropFirstMethod", either, true},
+		{"dropFirstExpr", either, true},
+		{"dropBlankExpr", either, true},
+		{"dropRestExpr", onlyA, true},
+		// Two blanks share one binding, so only the argument bound is left out:
+		// too many, never too few.
+		{"dropBlanksExpr", []string{"main.a.ServeHTTP", "main.never.ServeHTTP"}, true},
 		{"wrapBlank", onlyA, true},
 		{"rewrap", onlyA, true},
 		{"wrapBranch", onlyB, true},

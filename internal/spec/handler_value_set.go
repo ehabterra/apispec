@@ -435,7 +435,21 @@ func unreadArgument(body calleeBody, call *metadata.CallArgument, i int) bool {
 	if body.vars == nil {
 		return false
 	}
-	last := len(body.params) - 1
+	// A variadic parameter is bound to the first of its arguments and takes the
+	// rest as well. It is told by its name, not by its place: the arguments of a
+	// method expression (`T.wrap(v, h)`) start with a receiver the parameters do
+	// not list. Several blank parameters share one binding, which may be any of
+	// theirs, so then only the argument bound is known to be unused.
+	variadic := ""
+	if n := len(body.params); n > 0 && body.params[n-1].GetKind() == metadata.KindEllipsis {
+		variadic = body.params[n-1].GetName()
+	}
+	blanks := 0
+	for _, name := range body.vars.Unread {
+		if name == "_" {
+			blanks++
+		}
+	}
 	for _, name := range body.vars.Unread {
 		bound, ok := call.ParamArgMap[name]
 		if !ok || bound.Position <= 0 || bound.GetKind() == metadata.KindCall && bound.GetType() == "" {
@@ -446,10 +460,8 @@ func unreadArgument(body calleeBody, call *metadata.CallArgument, i int) bool {
 		first := slices.IndexFunc(call.Args, func(arg *metadata.CallArgument) bool {
 			return arg != nil && arg.Position == bound.Position
 		})
-		// A variadic parameter is bound to the first of its arguments and takes
-		// the rest as well. Its place tells it from an earlier blank one, which
-		// is bound under the same name.
-		if first == i || first >= 0 && first < i && first >= last && body.params[last].GetKind() == metadata.KindEllipsis {
+		takesRest := name == variadic && (name != "_" || blanks == 1)
+		if first == i || takesRest && first >= 0 && first < i {
 			return true
 		}
 	}
