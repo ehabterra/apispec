@@ -194,6 +194,34 @@ func typedDeclaredArms(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// headedArms sends a typed body on one arm, and a header with a media type of
+// its own on the other.
+func headedArms(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("item") {
+		w.Header().Set("X-Source", "store")
+		w.WriteHeader(statusFor(r))
+		_ = json.NewEncoder(w).Encode(Item{})
+		return
+	}
+	resp, _ := fetch(r)
+	w.Header().Set("X-Proxied", "1")
+	w.Header().Set("X-Source", "upstream")
+	w.Header().Set("Content-Type", "text/csv")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+}
+
+// headedBareArm is headedArms with no media type on the second arm.
+func headedBareArm(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("item") {
+		w.WriteHeader(statusFor(r))
+		_ = json.NewEncoder(w).Encode(Item{})
+		return
+	}
+	w.Header().Set("X-Proxied", "1")
+	w.WriteHeader(statusFor(r))
+}
+
 func statusFor(r *http.Request) int { return len(r.URL.Path) }
 
 // constArm sends a constant status on one arm and an unreadable one after it.
@@ -363,6 +391,27 @@ func wrappedInside(w http.ResponseWriter, r *http.Request) {
 	relayStatus(sw, r)
 }
 
+// wrappedStored does so through a value the wrapper was stored into.
+func wrappedStored(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	h := holder{}
+	h.in = x
+	h.in.ResponseWriter = w
+	var dst http.ResponseWriter = x
+	dst.WriteHeader(statusFor(r))
+}
+
+// recorderStored stores a recorder there instead: still not the response.
+func recorderStored(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	h := holder{}
+	h.in = x
+	h.in.ResponseWriter = httptest.NewRecorder()
+	var dst http.ResponseWriter = x
+	dst.WriteHeader(statusFor(r))
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // wrappedReplaced overwrites the whole wrapper.
 func wrappedReplaced(w http.ResponseWriter, r *http.Request) {
 	sw := &statusWriter{}
@@ -397,6 +446,27 @@ func recorderWrittenFirst(w http.ResponseWriter, r *http.Request) {
 }
 
 // responder is built from nothing; the writer is handed to its method.
+// recorderThenDeclared sends the recorder a status ahead of its own headers,
+// which are still open.
+func recorderThenDeclared(w http.ResponseWriter, r *http.Request) {
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	scratch.WriteHeader(http.StatusAccepted)
+	w.Header().Set("Content-Type", "text/csv")
+	w.Header().Set("X-Proxied", "1")
+	w.WriteHeader(statusFor(r))
+}
+
+// sentThenDeclared sends the response that status instead: headers set after it
+// are never sent.
+func sentThenDeclared(w http.ResponseWriter, r *http.Request) {
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	w.WriteHeader(http.StatusAccepted)
+	scratch.WriteHeader(http.StatusAccepted)
+	w.Header().Set("Content-Type", "text/csv")
+	w.Header().Set("X-Proxied", "1")
+	w.WriteHeader(statusFor(r))
+}
+
 type responder struct{}
 
 func newResponder() *responder { return &responder{} }
@@ -517,6 +587,8 @@ func main() {
 	mux.HandleFunc("GET /arms", arms)
 	mux.HandleFunc("GET /declared-arms", declaredArms)
 	mux.HandleFunc("GET /typed-declared-arms", typedDeclaredArms)
+	mux.HandleFunc("GET /headed-arms", headedArms)
+	mux.HandleFunc("GET /headed-bare-arm", headedBareArm)
 	mux.HandleFunc("GET /const-arm", constArm)
 	mux.HandleFunc("GET /typed-arm", typedArm)
 	mux.HandleFunc("GET /early-declared", earlyDeclared)
@@ -533,11 +605,15 @@ func main() {
 	mux.HandleFunc("GET /wrapped-captured", wrappedCaptured)
 	mux.HandleFunc("GET /wrapped-alias", wrappedAlias)
 	mux.HandleFunc("GET /wrapped-inside", wrappedInside)
+	mux.HandleFunc("GET /wrapped-stored", wrappedStored)
 	mux.HandleFunc("GET /wrapped-replaced", wrappedReplaced)
 	mux.HandleFunc("GET /recorder-wrapped", recorderWrapped)
 	mux.HandleFunc("GET /recorder-alias", recorderAlias)
+	mux.HandleFunc("GET /recorder-stored", recorderStored)
 	mux.HandleFunc("GET /recorder-first", recorderFirst)
 	mux.HandleFunc("GET /recorder-written-first", recorderWrittenFirst)
+	mux.HandleFunc("GET /recorder-then-declared", recorderThenDeclared)
+	mux.HandleFunc("GET /sent-then-declared", sentThenDeclared)
 	mux.HandleFunc("GET /responded", responded)
 	mux.HandleFunc("GET /counted", counted)
 	mux.HandleFunc("GET /deeper", deeper)

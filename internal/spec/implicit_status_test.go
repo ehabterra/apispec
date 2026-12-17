@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -278,6 +279,29 @@ func TestPairAndFillResponsesUnreadStatus(t *testing.T) {
 		check(t, pair(nil, recorded(known(202)), h(unread())), "-1", "202")
 		check(t, pair(nil, recorded(item()), h(unread())), "-1", "200")
 	})
+	t.Run("nor does it close the response's headers", func(t *testing.T) {
+		recorded := func(r *ResponseInfo) frag {
+			r.detached = func() bool { return true }
+			return h(r)
+		}
+		header := func() frag {
+			return h(&ResponseInfo{HeaderWrite: &ResponseHeaderWrite{Name: "X-Proxied", Example: "1"}})
+		}
+		for _, tc := range []struct {
+			name   string
+			before []frag
+			sent   bool
+		}{
+			{"a recorder's status", []frag{recorded(known(202))}, true},
+			{"a recorder's unread status", []frag{recorded(unread())}, true},
+			{"the response's status, then a recorder's", []frag{h(known(202)), recorded(known(202))}, false},
+		} {
+			r := pair(nil, append(tc.before, h(csv()), header(), h(unread()))...).Response["-1"]
+			if sent := r != nil && r.ContentType == "text/csv" && r.Headers["X-Proxied"].Example == "1"; sent != tc.sent {
+				t.Errorf("after %s: headers sent = %v, want %v (%+v)", tc.name, sent, tc.sent, r)
+			}
+		}
+	})
 }
 
 // TestBuildResponsesUnreadStatus covers the one "default" several undetermined
@@ -319,6 +343,48 @@ func TestBuildResponsesUnreadStatus(t *testing.T) {
 				t.Errorf("default content = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// The one "default" carries the headers of every response folded into it, and an
+// example only where those that set the header agree.
+func TestBuildResponsesUnreadStatusHeaders(t *testing.T) {
+	with := func(r ResponseInfo, line int, headers ...string) *ResponseInfo {
+		for i := 0; i < len(headers); i += 2 {
+			addResponseHeader(&r, headers[i], ResponseHeaderWrite{Name: headers[i], Example: headers[i+1],
+				origins: []headerSetAt{{codePos{file: "h.go", line: line, col: 1}, headers[i+1]}}})
+		}
+		return &r
+	}
+	item := with(ResponseInfo{StatusCode: -1, ContentType: "application/json", BodyType: "Item",
+		Schema: &Schema{Ref: "#/components/schemas/Item"}}, 1, "X-Same", "a", "X-Differs", "a")
+	csv := with(ResponseInfo{StatusCode: -2, ContentType: "text/csv", StatusUnresolved: true, MediaTypeDeclared: true,
+		Schema: &Schema{Type: "string", Format: "binary"}}, 2, "X-Same", "a", "X-Differs", "b", "X-CSV", "1")
+	bare := with(ResponseInfo{StatusCode: -3, ContentType: "application/json", StatusUnresolved: true}, 3, "X-Bare", "1")
+
+	for _, tc := range []struct {
+		name string
+		in   []*ResponseInfo
+		want map[string]any // header -> its example
+	}{
+		{"typed beside declared", []*ResponseInfo{item, csv}, map[string]any{"X-Same": "a", "X-Differs": nil, "X-CSV": "1"}},
+		{"typed beside bodyless", []*ResponseInfo{item, bare}, map[string]any{"X-Same": "a", "X-Differs": "a", "X-Bare": "1"}},
+		{"declared beside bodyless", []*ResponseInfo{csv, bare}, map[string]any{"X-Same": "a", "X-Differs": "b", "X-CSV": "1", "X-Bare": "1"}},
+	} {
+		in := map[string]*ResponseInfo{}
+		for _, r := range tc.in {
+			in[strconv.Itoa(r.StatusCode)] = r
+		}
+		got := map[string]any{}
+		for name, h := range buildResponses(in)["default"].Headers {
+			got[name] = h.Example
+		}
+		if !maps.Equal(got, tc.want) {
+			t.Errorf("%s: headers = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if len(item.Headers) != 2 {
+		t.Errorf("the merge changed its input: %v", item.Headers)
 	}
 }
 

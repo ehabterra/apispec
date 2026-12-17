@@ -64,6 +64,9 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		// The media type two arms share keeps the typed body, and does not take
 		// the third arm's with it.
 		"GET /typed-declared-arms": {"default": "application/pdf=binary,text/csv=Item"},
+		// Nor is an arm's header lost with the arm it is folded into (below).
+		"GET /headed-arms":     {"default": "application/json=Item,text/csv=binary"},
+		"GET /headed-bare-arm": {"default": "application/json=Item"},
 		// A method split keeps the write on the verb that makes it.
 		"GET /by-method":  {"default": ""},
 		"POST /by-method": {"201": "application/json=Item"},
@@ -93,15 +96,21 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		"GET /wrapped-captured": {"default": ""},
 		"GET /wrapped-alias":    {"default": ""},
 		"GET /wrapped-inside":   {"default": ""},
+		"GET /wrapped-stored":   {"default": ""},
 		"GET /wrapped-replaced": {"default": ""},
 		// Negative: a wrapped recorder is still no response.
 		"GET /recorder-wrapped": {"204": ""},
 		"GET /recorder-alias":   {"204": ""},
+		"GET /recorder-stored":  {"204": ""},
 		// What a recorder was sent does not answer for the response. The 200 of
 		// the second is the recorder's: current behaviour, not the goal. Remove
 		// it here once a body written to a recorder is recognised.
 		"GET /recorder-first":         {"default": ""},
 		"GET /recorder-written-first": {"200": "text/plain; charset=utf-8=binary", "default": ""},
+		// Nor does it close the response's headers, as a status sent to the
+		// response does. The first 202 is the recorder's, as the 200 above is.
+		"GET /recorder-then-declared": {"202": "", "default": "text/csv=binary"},
+		"GET /sent-then-declared":     {"202": ""},
 		// How a responder was built says nothing of the writer it is handed.
 		"GET /responded": {"default": ""},
 		// Negative: the body already went out.
@@ -116,8 +125,24 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		"GET /inline-fail-declared": {"502": "", "default": "text/csv=binary"},
 	})
 
-	if h := out.Paths["/headed"].Get.Responses["default"].Headers; len(h) != 1 || h["X-Proxied"].Example != "1" {
-		t.Errorf("/headed: a header set ahead of the write goes with it, got %v", h)
+	// The headers of each default, and the example of each: none where two arms
+	// set different values.
+	for path, want := range map[string]map[string]any{
+		"/headed":                 {"X-Proxied": "1"},
+		"/headed-arms":            {"X-Proxied": "1", "X-Source": nil},
+		"/headed-bare-arm":        {"X-Proxied": "1"},
+		"/recorder-then-declared": {"X-Proxied": "1"},
+	} {
+		got := map[string]any{}
+		for name, h := range out.Paths[path].Get.Responses["default"].Headers {
+			got[name] = h.Example
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: default headers = %v, want %v", path, got, want)
+		}
+	}
+	if h := out.Paths["/sent-then-declared"].Get.Responses["202"].Headers; len(h) != 0 {
+		t.Errorf("/sent-then-declared: headers set after the status are never sent, got %v", h)
 	}
 	if d := out.Paths["/proxy"].Get.Responses["default"].Description; d != "Status code could not be determined" {
 		t.Errorf("/proxy: default description = %q", d)
