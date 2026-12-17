@@ -297,14 +297,17 @@ func (r *responseDestResolver) storesApart(name string, node TrackerNodeInterfac
 // the caller's own stores are. One whose body is not analyzed is taken to store
 // any writer it is given.
 //
-// Only a value of a type the project declares is followed. A library's own,
-// such as a recorder, has no field to give away, and one passed on from an
-// interface variable would have to be asserted back before a store reaches it.
+// An argument is followed only as a value of a concrete type the project
+// declares. A library's own, such as a recorder, has no field to give away, and
+// `io.Copy(w, rec.Body)` hands both over without storing either. A receiver can
+// be an interface too, whose method may be the one that stores:
+// `var y resetter = x`, then `y.Reset(w)`.
 func (r *responseDestResolver) handedApart(call *metadata.CallGraphEdge, leads map[string]bool, node TrackerNodeInterface, walk *apartWalk) bool {
 	handed := func(arg *metadata.CallArgument) bool {
 		return arg != nil && mentionsAny(arg, leads) && r.projectValue(arg)
 	}
-	if !handed(call.Receiver) && !slices.ContainsFunc(call.Args, handed) {
+	onLead := call.Receiver != nil && mentionsAny(call.Receiver, leads) && !r.libraryValue(call.Receiver)
+	if !onLead && !slices.ContainsFunc(call.Args, handed) {
 		return true
 	}
 	body := r.declaredBody(&call.Callee)
@@ -328,7 +331,7 @@ func (r *responseDestResolver) handedApart(call *metadata.CallGraphEdge, leads m
 		frame.bound[body.recv] = call.Receiver
 	}
 	for param, arg := range frame.bound {
-		if handed(arg) && !r.storesApart(param, frame, walk) {
+		if (handed(arg) || onLead && param == body.recv) && !r.storesApart(param, frame, walk) {
 			return false
 		}
 	}
@@ -370,18 +373,35 @@ func mentionsAny(arg *metadata.CallArgument, names map[string]bool) bool {
 // projectValue reports whether a value is of a concrete type the analyzed
 // project declares, or points to one.
 func (r *responseDestResolver) projectValue(arg *metadata.CallArgument) bool {
+	meta := r.metadata()
+	if meta == nil {
+		return false
+	}
+	pkg, name := namedTypeOf(arg)
+	t := findType(meta, pkg, name)
+	return t != nil && r.contextProvider.GetString(t.Kind) != "interface"
+}
+
+// namedTypeOf is the named type a value is of, or points to, "" when it has no
+// name. A type the value's own package declares is recorded bare (`statusWriter`,
+// and `Header` for an http.Request's field) where a pointer to it is qualified,
+// so a bare name is read as that package's. That takes in predeclared names
+// (`error`), which neither caller mistakes for a type declared there.
+func namedTypeOf(arg *metadata.CallArgument) (pkg, name string) {
 	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindParen) {
 		arg = arg.X
 	}
-	ref, meta := arg.TypeRef(), r.metadata()
+	ref := arg.TypeRef()
 	for ref != nil && ref.Kind == typemodel.KindPointer {
 		ref = ref.Elem
 	}
-	if meta == nil || !ref.IsNamed() || ref.Pkg == "" {
-		return false
+	if !ref.IsNamed() {
+		return "", ""
 	}
-	t := findType(meta, ref.Pkg, ref.Name)
-	return t != nil && r.contextProvider.GetString(t.Kind) != "interface"
+	if ref.Pkg == "" {
+		return arg.GetPkg(), ref.Name
+	}
+	return ref.Pkg, ref.Name
 }
 
 // writerTyped reports whether a value's static type is a configured response
@@ -391,16 +411,16 @@ func (r *responseDestResolver) writerTyped(arg *metadata.CallArgument) bool {
 	return matchAny(r.writerTypeREs, t) || matchAny(r.compatibleREs, t)
 }
 
-// libraryValue reports whether a value is of a concrete named type that is no
-// writer and that the analyzed project does not declare.
+// libraryValue reports whether a value is of a named type that is no writer and
+// that a package outside the analyzed project declares, or points to one.
 func (r *responseDestResolver) libraryValue(arg *metadata.CallArgument) bool {
-	ref, meta := arg.TypeRef(), r.metadata()
-	if meta == nil || !ref.IsNamed() || ref.Pkg == "" {
+	meta := r.metadata()
+	pkg, name := namedTypeOf(arg)
+	if meta == nil || pkg == "" || meta.Packages[pkg] != nil {
 		return false
 	}
-	owner := qualifyOwner(ref.Pkg, ref.Name)
-	return !matchAny(r.writerTypeREs, owner) && !matchAny(r.compatibleREs, owner) &&
-		findType(meta, ref.Pkg, ref.Name) == nil
+	owner := qualifyOwner(pkg, name)
+	return !matchAny(r.writerTypeREs, owner) && !matchAny(r.compatibleREs, owner)
 }
 
 // callOrigin is the origin of what a call is made on: the root of its chain,

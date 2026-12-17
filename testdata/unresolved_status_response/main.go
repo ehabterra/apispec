@@ -588,6 +588,87 @@ func recorderCounted(w http.ResponseWriter, r *http.Request) {
 	noContent(w)
 }
 
+// wrappedValue keeps the wrapper itself rather than a pointer to it.
+func wrappedValue(w http.ResponseWriter, r *http.Request) {
+	x := statusWriter{}
+	attach(&x, w)
+	relayStatus(&x, r)
+}
+
+func wrappedValueReset(w http.ResponseWriter, r *http.Request) {
+	x := statusWriter{}
+	x.Reset(w)
+	relayStatus(&x, r)
+}
+
+// taggedWriter holds the wrapper by value, embedded.
+type taggedWriter struct {
+	statusWriter
+	tag string
+}
+
+// wrappedEmbedded hands over the address of the embedded wrapper.
+func wrappedEmbedded(w http.ResponseWriter, r *http.Request) {
+	x := &taggedWriter{tag: r.URL.Path}
+	attach(&x.statusWriter, w)
+	relayStatus(x, r)
+}
+
+func wrappedEmbeddedReset(w http.ResponseWriter, r *http.Request) {
+	x := &taggedWriter{tag: r.URL.Path}
+	x.statusWriter.Reset(w)
+	relayStatus(x, r)
+}
+
+// recorderValue gives each of them a recorder: still not the response.
+func recorderValue(w http.ResponseWriter, r *http.Request) {
+	x := statusWriter{}
+	attach(&x, httptest.NewRecorder())
+	relayStatus(&x, r)
+	y := &taggedWriter{tag: r.URL.Path}
+	attach(&y.statusWriter, httptest.NewRecorder())
+	y.statusWriter.Reset(httptest.NewRecorder())
+	relayStatus(y, r)
+	noContent(w)
+}
+
+// resetter hides which type stores the writer.
+type resetter interface{ Reset(w http.ResponseWriter) }
+
+func point(x resetter, w http.ResponseWriter) { x.Reset(w) }
+
+// wrappedInterface has the store made through an interface's method.
+func wrappedInterface(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	point(x, w)
+	relayStatus(x, r)
+}
+
+func wrappedInterfaceVar(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	var y resetter = x
+	y.Reset(w)
+	relayStatus(x, r)
+}
+
+// recorderInterface has it store a recorder.
+func recorderInterface(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	point(x, httptest.NewRecorder())
+	relayStatus(x, r)
+	noContent(w)
+}
+
+// recorderReplayed sends on what a recorder was sent. Its methods are handed
+// the writer, and a library's value keeps none.
+func recorderReplayed(w http.ResponseWriter, r *http.Request) {
+	rec := httptest.NewRecorder()
+	relayStatus(rec, r)
+	w.WriteHeader(http.StatusAccepted)
+	_, _ = rec.Body.WriteTo(w)
+	_ = rec.Result().Header.Write(w)
+}
+
 func relayStatus(w http.ResponseWriter, r *http.Request) { w.WriteHeader(statusFor(r)) }
 
 // recorderFirst tries the answer on a recorder, then sends its own: what went
@@ -777,6 +858,15 @@ func main() {
 	mux.HandleFunc("GET /recorder-through", recorderThrough)
 	mux.HandleFunc("GET /wrapped-reset", wrappedReset)
 	mux.HandleFunc("GET /wrapped-unseen", wrappedUnseen)
+	mux.HandleFunc("GET /wrapped-value", wrappedValue)
+	mux.HandleFunc("GET /wrapped-value-reset", wrappedValueReset)
+	mux.HandleFunc("GET /wrapped-embedded", wrappedEmbedded)
+	mux.HandleFunc("GET /wrapped-embedded-reset", wrappedEmbeddedReset)
+	mux.HandleFunc("GET /recorder-value", recorderValue)
+	mux.HandleFunc("GET /wrapped-interface", wrappedInterface)
+	mux.HandleFunc("GET /wrapped-interface-var", wrappedInterfaceVar)
+	mux.HandleFunc("GET /recorder-interface", recorderInterface)
+	mux.HandleFunc("GET /recorder-replayed", recorderReplayed)
 	mux.HandleFunc("GET /recorder-attached", recorderAttached)
 	mux.HandleFunc("GET /recorder-counted", recorderCounted)
 	mux.HandleFunc("GET /recorder-wrapped", recorderWrapped)

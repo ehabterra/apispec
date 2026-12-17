@@ -109,13 +109,23 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		"GET /wrapped-through":       {"default": ""},
 		"GET /wrapped-reset":         {"default": ""},
 		"GET /wrapped-unseen":        {"default": ""},
+		// So can one given the wrapper by value, or an interface it satisfies.
+		"GET /wrapped-value":          {"default": ""},
+		"GET /wrapped-value-reset":    {"default": ""},
+		"GET /wrapped-embedded":       {"default": ""},
+		"GET /wrapped-embedded-reset": {"default": ""},
+		"GET /wrapped-interface":      {"default": ""},
+		"GET /wrapped-interface-var":  {"default": ""},
 		// Negative: a wrapped recorder is still no response.
-		"GET /recorder-through":  {"204": ""},
-		"GET /recorder-attached": {"204": ""},
-		"GET /recorder-counted":  {"204": ""},
-		"GET /recorder-wrapped":  {"204": ""},
-		"GET /recorder-alias":    {"204": ""},
-		"GET /recorder-stored":   {"204": ""},
+		"GET /recorder-value":     {"204": ""},
+		"GET /recorder-interface": {"204": ""},
+		"GET /recorder-replayed":  {"202": ""},
+		"GET /recorder-through":   {"204": ""},
+		"GET /recorder-attached":  {"204": ""},
+		"GET /recorder-counted":   {"204": ""},
+		"GET /recorder-wrapped":   {"204": ""},
+		"GET /recorder-alias":     {"204": ""},
+		"GET /recorder-stored":    {"204": ""},
 		// What a recorder was sent does not answer for the response. The 200 of
 		// the second is the recorder's: current behaviour, not the goal. Remove
 		// it here once a body written to a recorder is recognised.
