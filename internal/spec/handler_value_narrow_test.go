@@ -332,6 +332,28 @@ func wrapEither(g, h Handler) Handler {
 // wrapFirst is given a handler it has no use for.
 func wrapFirst(g, h Handler) Handler { return embeds{same(g)} }
 
+// wrapFirstOf is wrapFirst with any number of them.
+func wrapFirstOf(g Handler, rest ...Handler) Handler { return embeds{same(g)} }
+
+func wrapAnyOf(g Handler, rest ...Handler) Handler {
+	if g == nil {
+		return embeds{rest[0]}
+	}
+	return embeds{same(g)}
+}
+
+func wrapBlanks(_, g Handler, _ ...Handler) Handler { return embeds{same(g)} }
+
+func wrapSecond(g, h Handler) Handler { return embeds{same(h)} }
+
+func two(g, h Handler) (Handler, Handler) { return g, h }
+
+func (box) wrapSecond(g, h Handler) Handler { return embeds{same(h)} }
+
+func (box) first(g, h Handler) Handler { return g }
+
+func (box) wrapFirst(g, h Handler) Handler { return embeds{same(g)} }
+
 func wrapNamed(g, _ Handler) Handler { return embeds{same(g)} }
 
 func wrapHeld(h Handler) Handler { return wrapBox(box{h: h}) }
@@ -356,6 +378,14 @@ func wrapTwice()                       { h := wrap(wrap(b{})); handle(h) }
 func wrapBoth()                        { h := wrapEither(a{}, b{}); handle(h) }
 func wrapUnread()                      { h := wrapFirst(a{}, b{}); handle(h) }
 func wrapUnreadUnknown()               { h := wrapFirst(a{}, pkgVar); handle(h) }
+func wrapUnreadRest()                  { h := wrapFirstOf(a{}, b{}, never{}); handle(h) }
+func wrapUnreadSpread(hs []Handler)    { h := wrapFirstOf(a{}, hs...); handle(h) }
+func wrapRest()                        { h := wrapAnyOf(a{}, a{}, b{}); handle(h) }
+func wrapUnreadBlanks()                { h := wrapBlanks(never{}, a{}); handle(h) }
+func wrapUnreadResults()               { h := wrapSecond(two(a{}, b{})); handle(h) }
+func wrapUnreadExpr()                  { h := box.wrapSecond(box{}, a{}, b{}); handle(h) }
+func wrapUnreadExprFirst()             { h := box.wrapFirst(box{}, a{}, b{}); handle(h) }
+func givenExpr()                       { h := box.first(box{}, a{}, b{}); handle(h) }
 func wrapBlank()                       { h := wrapNamed(a{}, b{}); handle(h) }
 func wrapKnown() { h := wrapEither(b{}, pkgVar); handle(h) }
 func wrapUnknown() { h := wrap(pkgVar); handle(h) }
@@ -647,12 +677,20 @@ func TestHandlerValueMethodKeys(t *testing.T) {
 		{"wrapBoth", either, true},
 		{"wrapUnread", onlyA, true}, // its callee never names the other
 		{"wrapUnreadUnknown", onlyA, true},
+		{"wrapUnreadRest", onlyA, true}, // every argument of a variadic parameter
+		{"wrapUnreadSpread", onlyA, true},
+		{"wrapRest", either, true},
+		{"wrapUnreadBlanks", onlyA, true},   // the blank bound is not the variadic one
+		{"wrapUnreadResults", either, true}, // which result is which is not told apart
+		{"wrapUnreadExpr", onlyB, true},     // the receiver comes first
+		{"wrapUnreadExprFirst", onlyA, true},
 		{"wrapBlank", onlyA, true},
 		{"rewrap", onlyA, true},
 		{"wrapBranch", onlyB, true},
 		{"wrapLoop", onlyB, true},
 		{"wrapNone", nil, true},
 		{"givenFirst", onlyA, true},
+		{"givenExpr", onlyA, true},
 		{"givenUnused", onlyA, true},
 		// One handler of the two is not known: the other still serves.
 		{"wrapKnown", onlyB, false},

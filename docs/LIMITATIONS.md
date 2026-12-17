@@ -208,9 +208,9 @@ right as far as they go, they just say less than your code knows.
   documents only the one that can.
 - **A call to `ServeHTTP` on an interface your module declares** (`type Server
   interface { ServeHTTP(…) }`), made by a handler or by a middleware around it.
-  What the value holds is not looked up at that call, so the route documents the
-  statuses, bodies and parameters of every type in the module that implements
-  the interface. The same code over `http.Handler` is not affected.
+  What the value holds is not looked up at that call, so the route also
+  documents the parameters of every type in the module that implements the
+  interface, and the statuses they write explicitly, with their bodies. The same code over `http.Handler` is not affected.
 - Command libraries that dispatch through a **factory map** (`mitchellh/cli`,
   `hashicorp/cli`) or **reflection-invoked methods** (`alecthomas/kong`) — the
   command body is never reached from your code, so nothing it registers is

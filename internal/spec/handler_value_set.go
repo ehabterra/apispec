@@ -400,8 +400,8 @@ func (s *handlerValueSet) addCall(call *metadata.CallArgument, idx int, frame *h
 func (s *handlerValueSet) addWrapped(call *metadata.CallArgument, frame *handlerFrame, at readPoint) (wrapped, readable bool) {
 	readable = true
 	body, _ := s.calledBody(call, frame)
-	for _, arg := range call.Args {
-		if arg == nil || unreadArgument(body, call, arg) {
+	for i, arg := range call.Args {
+		if arg == nil || unreadArgument(body, call, i) {
 			continue
 		}
 		pkg, name, pointer := handlerValueTypeOf(arg)
@@ -429,13 +429,31 @@ func (s *handlerValueSet) addWrapped(call *metadata.CallArgument, frame *handler
 	return wrapped, readable || !wrapped
 }
 
-// unreadArgument reports whether a call binds an argument to a parameter its
-// callee never names.
-func unreadArgument(body calleeBody, call, arg *metadata.CallArgument) bool {
-	return body.vars != nil && arg.GetPosition() != "" && slices.ContainsFunc(body.vars.Unread, func(name string) bool {
+// unreadArgument reports whether a call binds its i-th argument to a parameter
+// the callee never names.
+func unreadArgument(body calleeBody, call *metadata.CallArgument, i int) bool {
+	if body.vars == nil {
+		return false
+	}
+	last := len(body.params) - 1
+	for _, name := range body.vars.Unread {
 		bound, ok := call.ParamArgMap[name]
-		return ok && bound.Position == arg.Position
-	})
+		if !ok || bound.Position <= 0 || bound.GetKind() == metadata.KindCall && bound.GetType() == "" {
+			// Nothing is passed for it, or a call with several results is,
+			// which stands for the parameters after it too.
+			continue
+		}
+		first := slices.IndexFunc(call.Args, func(arg *metadata.CallArgument) bool {
+			return arg != nil && arg.Position == bound.Position
+		})
+		// A variadic parameter is bound to the first of its arguments and takes
+		// the rest as well. Its place tells it from an earlier blank one, which
+		// is bound under the same name.
+		if first == i || first >= 0 && first < i && first >= last && body.params[last].GetKind() == metadata.KindEllipsis {
+			return true
+		}
+	}
+	return false
 }
 
 // convertsFunc reports whether an argument is a func converted to a named type

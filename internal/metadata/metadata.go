@@ -3108,6 +3108,12 @@ func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*Ca
 					}
 				}
 
+				// A method expression (`T.wrap(v, h)`) is given its receiver
+				// first, which is none of the parameters.
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && len(args) > 0 && info.Types[sel.X].IsType() {
+					args = args[1:]
+				}
+
 				// Handle regular parameters
 				tup := sig.Params()
 				for i := 0; i < tup.Len(); i++ {

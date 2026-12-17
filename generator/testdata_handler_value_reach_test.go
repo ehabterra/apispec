@@ -40,6 +40,7 @@ func checkHandlerValueReach(t *testing.T, out *spec.OpenAPISpec) {
 	for path, want := range map[string][]string{ // every body of the 200
 		"/post":       {"Cat", "Dog"}, // the body's write runs before the post statement
 		"/primary":    {"Cat"},
+		"/chained":    {"Cat"}, // nor the rest of a variadic parameter's arguments
 		"/fallback":   {"Cat", "Dog"},
 		"/nil":        {"Dog"},
 		"/own/held":   {"Cat"},

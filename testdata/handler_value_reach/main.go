@@ -46,6 +46,9 @@ type guarded struct{ http.Handler }
 // primary ignores its second handler.
 func primary(h, fallback http.Handler) http.Handler { return guarded{h} }
 
+// chained ignores every handler after its first.
+func chained(h http.Handler, rest ...http.Handler) http.Handler { return guarded{h} }
+
 // fallback may hold either.
 func fallback(h, other http.Handler) http.Handler {
 	if h == nil {
@@ -81,6 +84,8 @@ func main() {
 
 	first := primary(cats{}, dogs{})
 	mux.Handle("GET /primary", first)
+	chain := chained(cats{}, dogs{}, never{})
+	mux.Handle("GET /chained", chain)
 	either := fallback(cats{}, dogs{})
 	mux.Handle("GET /fallback", either)
 
