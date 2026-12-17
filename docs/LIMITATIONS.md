@@ -135,8 +135,11 @@ right as far as they go, they just say less than your code knows.
 - **A gorilla/mux handler registered straight on a prefix.**
   `r.PathPrefix("/files/").Handler(h)`, or the same chain ending in
   `HandlerFunc`, documents no operation, with or without `.Methods(...)`. A
-  `PathPrefix` that leads to a `Subrouter()`, or to a router mounted under it,
-  is followed, and so is a handler registered with `r.Path("/x")`.
+  chain that starts with `PathPrefix` and leads to a `Subrouter()` is
+  followed, and so are a router mounted under a prefix and a handler
+  registered with `r.Path("/x")`. When another call comes first, as in
+  `r.Host(h).PathPrefix("/v1").Subrouter()`, the subrouter's routes are
+  documented without the `/v1`.
 - **Static files outside gin, echo and httprouter.** fiber's `app.Static`
   documents no operation, and neither does an `http.FileServer` mounted with
   chi's `Mount`. One passed to chi's or `net/http`'s `Handle` is documented
@@ -185,8 +188,8 @@ right as far as they go, they just say less than your code knows.
 
 Unresolved paths are *reported*, not silently dropped: each names its
 registration site on stderr and comes back from `Generator.UnresolvedPaths()`.
-What the first four items drop is not reported, and `--strict` does not catch
-it.
+None of the gaps in the first four items is reported, and `--strict` does not
+catch them.
 
 ## Guardrails worth having
 
