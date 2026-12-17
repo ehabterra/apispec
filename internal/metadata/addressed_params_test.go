@@ -361,7 +361,11 @@ func TestSliceStores(t *testing.T) {
 		"HandedMethod": {`d := list(a); list{}.Put(b); d.Len()`, map[string]string{"a": "to Len[-1];", "b": "to Put[0];", "d": "to Len[-1];"}},
 		"HandedType":   {`each(a); each[int](b)`, map[string]string{"a": "to each[0];", "b": "to each[0];"}},
 		"HandedFunc":   {`v := take; v(x, a); var s setter; s.Set(b); list.Put(nil, c)`, map[string]string{"a": "to [1];", "b": "to [0];", "c": "to [1];"}},
-		"HandedIn":     {`all(a, b); show(a); _ = list(a); _ = [][]int{a}`, map[string]string{}},
+		"HandedIn":     {`all(a, b); _ = list(a); _ = [][]int{a}`, map[string]string{}},
+		// Taken as an interface, it can be asserted back and stored in.
+		"HandedAny":   {`show(a); show(x)`, map[string]string{"a": "to show[0];"}},
+		"Asserted":    {`var v any = a; v.([]int)[0] = x; w := v.([]int); w[1] = y`, map[string]string{"v": "x;y;", "w": "x;y;"}},
+		"AssertedNot": {`var v any = a; v.(map[int]int)[0] = x; _ = v.([]int)[0]`, map[string]string{}},
 		// A pointer method is called on the slice's address.
 		"Method":     {`d := list(a); d.Set(b)`, map[string]string{"a": "?;", "b": "to Set[0];", "d": "?;"}},
 		"MethodElem": {`d := []list{a}; d[0].Set(nil)`, map[string]string{"d": "?;"}},

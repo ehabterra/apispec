@@ -559,6 +559,12 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 	var changed bool
 	if isParam {
 		changed = r.storedBetween(name, given, at.pos, func(a *metadata.Assignment) bool { return !a.Shadow && clears(a) })
+		// That reading is for the variadic parameter, which the caller lists
+		// its chain in. A plain slice is followed only where nothing is stored
+		// in it: a helper that takes one is not known to wrap anything.
+		if name != r.variadic && r.storedBetween(name, given, at.pos, func(a *metadata.Assignment) bool { return !a.Shadow && r.stores(a) }) {
+			return nil
+		}
 	} else {
 		changed = first >= 0 && r.storedBetween(name, given, at.pos, func(a *metadata.Assignment) bool { return r.stores(a) })
 	}
@@ -568,6 +574,8 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 		return nil
 	case first >= 0:
 		ends = append(ends, r.written(writes[first], depth))
+	case isParam && name == r.variadic && r.headerSet(name):
+		return nil // `replace(&ms)`: any length, from anywhere
 	case isParam && (name == r.variadic || r.passedAsIs(name)):
 		ends = append(ends, &sliceEnd{param: name, cleared: changed, before: &sliceEnd{}})
 	default:
@@ -597,6 +605,15 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 // HandlersChain)` takes a chain as.
 func (r sliceReader) passedAsIs(name string) bool {
 	return !slices.Contains(r.shadowed, name) && !slices.Contains(r.addressed, name)
+}
+
+// headerSet reports whether a parameter can be given another slice through its
+// address (`&ms`, or a pointer method). One taken of an element (`&ms[0]`)
+// changes only what is in it.
+func (r sliceReader) headerSet(name string) bool {
+	return slices.ContainsFunc(r.stored[name], func(a metadata.Assignment) bool {
+		return !a.Shadow && throughAddress(&a) && a.Index == nil
+	})
 }
 
 // storedBetween reports whether one of the stores in a variable's elements that

@@ -316,7 +316,7 @@ func (c *chainWalk) joined(call *metadata.CallArgument, pos codePos) chainPart {
 		if (i > 0 && !part.inOrder()) || (i == 0 && call.Spread && part.elem != nil) {
 			return chainPart{own: true}
 		}
-		if i > 0 && part.chain && !c.entered(part.elem, pos) {
+		if i > 0 && part.chain && (!c.entered(part.elem, pos) || c.carried(arg, pos)) {
 			return chainPart{own: true}
 		}
 		all = all.and(part)
@@ -330,6 +330,21 @@ func (c *chainWalk) joined(call *metadata.CallArgument, pos codePos) chainPart {
 // for all of the chain at once (a nil elem).
 func (c *chainWalk) entered(elem *chainElem, pos codePos) bool {
 	return elem == nil || (c.flow.everyTurn(pos, elem.from) && !c.flow.loopHolds(pos, c.at, elem.from))
+}
+
+// carried reports whether a local that an appended value is made of is written
+// further down a loop that holds the append: what it adds in one turn was then
+// set in the one before (`hs = append(hs, prev); prev = m`), and the first turn
+// adds what the local held ahead of the loop. written reads every write of a
+// local alike, wherever it is used.
+func (c *chainWalk) carried(arg *metadata.CallArgument, pos codePos) bool {
+	return slices.ContainsFunc(namedIn(arg, wrapperExprDepth), func(ident *metadata.CallArgument) bool {
+		return ident.GetKind() == metadata.KindIdent && ident.Local &&
+			slices.ContainsFunc(c.p.writesOf(c.w, ident.GetName()), func(w metadata.Assignment) bool {
+				at := assignmentPos(c.p.meta, &w)
+				return at.valid() && at.file == pos.file && !at.beforeOrAt(pos) && c.flow.loopHolds(pos, at, codePos{})
+			})
+	})
 }
 
 // call reads a call: an append for all it joins, make for its length, and any

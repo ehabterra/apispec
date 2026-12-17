@@ -2700,7 +2700,10 @@ func sliceArgs(call *ast.CallExpr, info *types.Info) []int {
 		if i >= sig.Params().Len() || (sig.Variadic() && i == sig.Params().Len()-1 && !call.Ellipsis.IsValid()) {
 			break
 		}
-		if isSlice(sig.Params().At(i).Type()) {
+		// One taken as an interface can be asserted back to the slice it is
+		// (`v.([]H)[0] = h`), which backingSlice reads as a store in v.
+		param := sig.Params().At(i).Type()
+		if isSlice(param) || (types.IsInterface(param) && isSlice(info.TypeOf(call.Args[i]))) {
 			out = append(out, i)
 		}
 	}
@@ -2789,6 +2792,17 @@ func backingSlice(e ast.Expr, info *types.Info) (base sliceBase) {
 				return sliceBase{}
 			}
 			e = x.Args[0]
+		case *ast.TypeAssertExpr:
+			// What an interface holds, if it is the slice asserted, is the
+			// slice it was given: a store in the result is one in that.
+			id, ok := ast.Unparen(x.X).(*ast.Ident)
+			if !ok || !isSlice(info.TypeOf(x)) {
+				return sliceBase{}
+			}
+			if base.obj = info.ObjectOf(id); base.obj == nil || !types.IsInterface(base.obj.Type()) {
+				return sliceBase{}
+			}
+			return base
 		case *ast.Ident:
 			if base.obj = info.ObjectOf(x); base.obj == nil || !isSlice(base.obj.Type()) {
 				return sliceBase{}

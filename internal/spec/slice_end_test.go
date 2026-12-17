@@ -53,11 +53,13 @@ func relay(n int, hs []H)   { change(hs) }
 func edit(hs ...H)          { hs[0] = g }
 func look(hs []H) int       { { hs := []H{f}; hs[0] = g }; return len(hs) }
 func show(v any)            {}
+func changeAny(v any)       { v.([]H)[0] = g }
 func odd(hs []H, n int)     { if n > 0 { even(hs, n-1) } }
 func even(hs []H, n int)    { if n > 0 { odd(hs, n-1) } }
 func ping(hs []H, n int)    { if n > 0 { pong(hs, n-1) } }
 func pong(hs []H, n int)    { if n > 0 { ping(hs, n-1) }; hs[0] = g }
 func (c *chain) reset()     { *c = chain{f} }
+func (c *chain) grow()      { *c = make(chain, 1, 2) }
 func (c chain) size() int   { return len(c) }
 func (c chain) swap()       { c[0] = g }
 
@@ -328,14 +330,15 @@ func TestSliceEndAt(t *testing.T) {
 		"HandedReadAll":  {`hs := []H{h}; post(p, f, hs...); reg(p, hs...)`, "h"},
 		"HandedRegister": {`hs := []H{h}; out.add(hs...); reg(p, hs...)`, "h"},
 		"HandedAny":      {`hs := []H{h}; show(hs); reg(p, hs...)`, "h"},
+		"HandedAnySet":   {`hs := []H{h}; changeAny(hs); reg(p, hs...)`, "?"},
 		"HandedAfter":    {`hs := []H{h}; reg(p, hs...); change(hs)`, "h"},
 		"HandedBefore":   {`hs := []H{f}; change(hs); hs = append(hs, h); reg(p, hs...)`, "h"},
 		"HandedOwn":      {`hs := []H{h}; change([]H{f}); reg(p, hs...)`, "h"},
 		// A method with a pointer receiver can give it another array.
 		"Reset":        {`hs := chain{h}; hs.reset(); reg(p, hs...)`, "?"},
 		"ResetNot":     {`hs := chain{h}; hs.size(); reg(p, hs...)`, "h"},
-		"ClippedReset": {`a := []H{f, f}; e := chain(a[:1:1]); e.reset(); d := append(e, h); e[:2][1] = g; reg(p, d...)`, "?"},
-		"ClippedStill": {`a := []H{f, f}; e := chain(a[:1:1]); e.size(); d := append(e, h); e[:2][1] = g; reg(p, d...)`, "h"},
+		"ClippedReset": {`a := []H{f, f}; e := chain(a[:1:1]); e.grow(); d := append(e, h); if cap(e) > 1 { e[:2][1] = g }; reg(p, d...)`, "?"},
+		"ClippedStill": {`a := []H{f, f}; e := chain(a[:1:1]); e.size(); d := append(e, h); if cap(e) > 1 { e[:2][1] = g }; reg(p, d...)`, "h"},
 		// Nor is its length then known.
 		"ShortSet":     {`hs := []H{f}; set(&hs); reg(p, append([]H{h}, hs[1:]...)...)`, "?"},
 		"ShortReset":   {`hs := chain{f}; hs.reset(); reg(p, append([]H{h}, hs[1:]...)...)`, "?"},
@@ -377,6 +380,8 @@ func TestSliceEndAt(t *testing.T) {
 		"GotoElem":     {`if b { goto end }; h = f; end: reg(p, append(ms, h)...)`, "?"},
 		"GotoParam":    {`if b { goto end }; _ = f; end: reg(p, append(ms, h)...)`, "h"},
 		"Addressed":    {`hs := append(ms, h); set(&hs); reg(p, hs...)`, "?"},
+		"ParamSet":     {`set(&ms); reg(p, append([]H{h}, ms...)...)`, "?"},
+		"ParamSetElem": {`q := &ms[0]; *q = f; reg(p, append([]H{h}, ms...)...)`, "ms|h"},
 		"SetInLit":     {`hs := append(ms, h); each(func() { hs = []H{f} }); reg(p, hs...)`, "?"},
 		"SetAfterLit":  {`hs := append(ms, h); run := func() { reg(p, hs...) }; hs = []H{f}; run()`, "?"},
 		"NotBuiltin":   {`append := func(a []H, b H) []H { return a }; hs := append(ms, h); reg(p, hs...)`, "?"},
@@ -484,8 +489,14 @@ func TestHandlerIndexOf(t *testing.T) {
 		"SkippedLabel":  {`var hs []H; all: for _, m := range ms { for range 2 { if b { continue all } }; hs = append(hs, m) }; reg(p, hs...)`, none, false},
 		"SkippedNested": {`var hs []H; for _, m := range ms { for range len(p) { hs = append(hs, m) } }; reg(p, hs...)`, none, false},
 		"SkippedLit":    {`var hs []H; for _, m := range ms { each(func() { hs = append(hs, m) }) }; reg(p, hs...)`, none, false},
-		"SkippingNot":   {`var hs []H; for _, m := range ms { hs = append(hs, m); if b { continue }; f() }; reg(p, hs...)`, 3, true},
-		"SkippingWalk":  {`var hs []H; for _, m := range ms { for range 2 { if b { continue }; f() }; hs = append(hs, m) }; reg(p, hs...)`, 3, true},
+		// A turn adds what the turn before set: the caller's last is left out.
+		"Carried":     {`var next H; var hs []H; for _, m := range ms { hs = append(hs, next); next = m }; reg(p, hs...)`, none, false},
+		"CarriedWrap": {`var next H; var hs []H; for _, m := range ms { hs = append(hs, wrap(next)); next = m }; reg(p, hs...)`, none, false},
+		// Any later write in the turn counts so, even one the next turn never reads.
+		"CarriedLate":  {`var hs []H; for _, m := range ms { next := m; hs = append(hs, next); next = nil; _ = next }; reg(p, hs...)`, none, false},
+		"SetAhead":     {`var hs []H; for _, m := range ms { var next H; next = wrap(m); hs = append(hs, next) }; reg(p, hs...)`, 3, true},
+		"SkippingNot":  {`var hs []H; for _, m := range ms { hs = append(hs, m); if b { continue }; f() }; reg(p, hs...)`, 3, true},
+		"SkippingWalk": {`var hs []H; for _, m := range ms { for range 2 { if b { continue }; f() }; hs = append(hs, m) }; reg(p, hs...)`, 3, true},
 		// Registered while the loop is at it, with those before.
 		"Within":       {`var hs []H; for i, m := range ms { if i == 1 { reg(p, hs...) }; hs = append(hs, m) }`, none, false},
 		"WithinAfter":  {`var hs []H; for _, m := range ms { hs = append(hs, m); reg(p, hs...) }`, none, false},
@@ -715,6 +726,15 @@ func slMaybe(b bool, ms ...H) { if b { ms = append(ms, g) }; sl(ms) }
 func slOn(hs []H)             { sl(hs) }
 func slOnOut(ms ...H)         { slOn(ms) }
 func slCut(ms ...H)           { sl(ms[1:]) }
+func slSet(hs []H)            { hs[len(hs)-1] = g; reg("", hs...) }
+func slSetFirst(hs []H)       { hs[0] = g; reg("", hs...) }
+func slSetAfter(hs []H)       { reg("", hs...); hs[0] = g }
+func slChanged(hs []H)        { change(hs); reg("", hs...) }
+func slRead(hs []H)           { look(hs); reg("", hs...) }
+func change(hs []H)           { hs[0] = g }
+func look(hs []H)             { _ = hs[0] }
+func headSet(h H, ms ...H)    { set(&ms); reg("", append([]H{h}, ms...)...) }
+func set(hs *[]H)             { *hs = []H{g} }
 
 `
 	cases := []struct{ call, want string }{
@@ -753,6 +773,14 @@ func slCut(ms ...H)           { sl(ms[1:]) }
 		{`slOnOut(f, g)`, "g"},
 		{`slCut(f, g)`, "g"},
 		{`slCut(f)`, "[]"},
+		// Stored in, a plain slice is no longer known to be what was passed.
+		{`slSet([]H{f})`, "?"},
+		{`slSetFirst([]H{f, f})`, "?"},
+		{`slSetAfter([]H{f})`, "f"},
+		{`slChanged([]H{f})`, "?"},
+		{`slRead([]H{f})`, "f"},
+		// Nor is the variadic one once it can be given another slice.
+		{`headSet(f)`, "?"},
 	}
 	src := helpers
 	for i, tc := range cases {
