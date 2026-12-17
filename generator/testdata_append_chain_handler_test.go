@@ -78,7 +78,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /first/alone", "POST /first-apart/alone", "POST /plain/first/alone",
 				"POST /shifted", "POST /plain/shifted", // the one passed is dropped
 				// Nor does any where it is passed an empty slice.
-				"POST /first/none", "POST /plain/first/none",
+				"POST /first/none", "POST /plain/first/none", "POST /first/cut", "POST /plain/first/cut",
 				"POST /through/alone", "POST /plain/through/alone",
 				"POST /led", "POST /plain/led",
 				// From another package.
@@ -95,7 +95,10 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /chain/alone", "POST /plain/chain/alone",
 				"POST /through", "POST /plain/through", "POST /led/alone", "POST /plain/led/alone",
 			},
-			last: {"PUT /grown", "POST /over", "POST /plain/over", "POST /overwritten", "POST /plain/overwritten"},
+			last: {
+				"PUT /grown", "POST /over", "POST /plain/over", "POST /overwritten", "POST /plain/overwritten",
+				"POST /instead", "POST /plain/instead", "POST /behind", "POST /plain/behind",
+			},
 			ping: {"POST /pinged"},
 			"": {
 				"POST /branch", "POST /plain/branch", "POST /replaced", "POST /mapped",
@@ -107,8 +110,10 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /pointed-at", "POST /plain/pointed-at", "POST /swapped", "POST /plain/swapped",
 				"POST /enclosed", "PUT /afterwards", "PUT /plain/afterwards",
 				"POST /extended", "POST /plain/extended", "POST /past-end", "POST /plain/past-end",
-				// The caller's, in another order.
+				"POST /cleared", "POST /plain/cleared", "POST /unsure", "POST /plain/unsure",
+				// The caller's, in another order, or not up to the last.
 				"POST /reversed", "POST /prepended",
+				"POST /first-only", "POST /plain/first-only", "POST /cramped", "POST /plain/cramped",
 				// Ends with the middleware passed on, or with create.
 				"POST /first/maybe", "POST /plain/first/maybe",
 				// What makes the chain is not the handler.

@@ -466,6 +466,50 @@ func (r *router) prepended(p string, ms ...gin.HandlerFunc) {
 	r.e.POST(p, hs...)
 }
 
+// cleared takes the handler out of the chain again.
+func (r *router) cleared(p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	clear(hs)
+	r.e.POST(p, hs...)
+}
+
+// firstOnly leaves its loop before it gets to the caller's last.
+func (r *router) firstOnly(p string, ms ...gin.HandlerFunc) {
+	var hs []gin.HandlerFunc
+	for _, m := range ms {
+		hs = append(hs, m)
+		break
+	}
+	r.e.POST(p, hs...)
+}
+
+// cramped has room for the first of the caller's only.
+func (r *router) cramped(p string, ms ...gin.HandlerFunc) {
+	hs := make([]gin.HandlerFunc, 1)
+	copy(hs, ms)
+	r.e.POST(p, hs...)
+}
+
+// instead passes on a handler of its own, with the caller's middleware after it.
+func (r *router) instead(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	h = last
+	r.first(p, h, ms...)
+}
+
+// behind does too, where the caller's middleware goes in front of it.
+func (r *router) behind(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	h = last
+	r.single(p, h, ms...)
+}
+
+// unsure passes on a handler of its own on one path.
+func (r *router) unsure(p string, h gin.HandlerFunc, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		h = last
+	}
+	r.first(p, h, ms...)
+}
+
 // made makes a chain, and is no handler itself.
 func made() *[]gin.HandlerFunc { return &[]gin.HandlerFunc{auth} }
 
@@ -649,6 +693,44 @@ func plainOtherwise(e *gin.Engine, p string, h gin.HandlerFunc, b bool) {
 	}
 }
 
+func plainCleared(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	clear(hs)
+	e.POST(p, hs...)
+}
+
+func plainFirstOnly(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	var hs []gin.HandlerFunc
+	for _, m := range ms {
+		hs = append(hs, m)
+		break
+	}
+	e.POST(p, hs...)
+}
+
+func plainCramped(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	hs := make([]gin.HandlerFunc, 1)
+	copy(hs, ms)
+	e.POST(p, hs...)
+}
+
+func plainInstead(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	h = last
+	plainFirst(e, p, h, ms...)
+}
+
+func plainBehind(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	h = last
+	plainSingle(e, p, h, ms...)
+}
+
+func plainUnsure(e *gin.Engine, p string, h gin.HandlerFunc, b bool, ms ...gin.HandlerFunc) {
+	if b {
+		h = last
+	}
+	plainFirst(e, p, h, ms...)
+}
+
 func plainPointedAt(e *gin.Engine, p string, h gin.HandlerFunc) {
 	end := h
 	at := &end
@@ -799,6 +881,20 @@ func main() {
 	r.pastEnd("/past-end", create, auth)
 	r.afterwards("/afterwards", create)
 	r.otherwise("/otherwise", create, false)
+	r.cleared("/cleared", create)
+	r.firstOnly("/first-only", create, auth)
+	r.cramped("/cramped", create, auth)
+	r.instead("/instead", create)
+	r.behind("/behind", create)
+	r.unsure("/unsure", create, true)
+	r.first("/first/cut", create, []gin.HandlerFunc{auth}[1:]...)
+	plainCleared(e, "/plain/cleared", create)
+	plainFirstOnly(e, "/plain/first-only", create, auth)
+	plainCramped(e, "/plain/cramped", create, auth)
+	plainInstead(e, "/plain/instead", create)
+	plainBehind(e, "/plain/behind", create)
+	plainUnsure(e, "/plain/unsure", create, true)
+	plainFirst(e, "/plain/first/cut", create, []gin.HandlerFunc{auth}[1:]...)
 	plainExtended(e, "/plain/extended", create)
 	plainPastEnd(e, "/plain/past-end", create, auth)
 	plainAfterwards(e, "/plain/afterwards", create)
