@@ -118,24 +118,41 @@ func (p *paramIndex) indexOf(w *wrapperMethod, arg *metadata.CallArgument) (int,
 	// through the assignments that produced any local it mentions. A wrapper that
 	// unwraps a variadic handler takes two hops to reach the parameter:
 	// `handlerFunc = fn`, `fn = h[len(h)-1].(T)`.
-	names := identsIn(arg, wrapperExprDepth)
+	//
+	// A local sharing a parameter's name matches only when it was made from that
+	// parameter (madeFromParam). What else it was made from is followed as for
+	// any local, except a field or a function that shares a parameter's name.
+	idents := namedIn(arg, wrapperExprDepth)
 	seen := map[string]bool{}
-	for hop := 0; hop < wrapperAssignHops && len(names) > 0; hop++ {
-		if i, ok := matchParam(params, names); ok {
-			return i, true
+	for hop := 0; hop < wrapperAssignHops && len(idents) > 0; hop++ {
+		for _, ident := range idents {
+			i := slices.Index(params, ident.GetName())
+			if i >= 0 && (!ident.Local || madeFromParam(p.writesOf(w, ident.GetName()), ident.GetName())) {
+				return i, true
+			}
 		}
-		var next []string
-		for _, name := range names {
-			if name == "" || seen[name] {
+		var next []*metadata.CallArgument
+		for _, ident := range idents {
+			name := ident.GetName()
+			if seen[name] {
 				continue
 			}
 			seen[name] = true
-			for _, assign := range p.assignmentsOf(w, name) {
+			shadows := slices.Contains(params, name)
+			for _, assign := range p.writesOf(w, name) {
+				if shadows && !assign.Shadow {
+					continue
+				}
 				value := assign.Value
-				next = append(next, identsIn(&value, wrapperExprDepth)...)
+				for _, from := range namedIn(&value, wrapperExprDepth) {
+					if shadows && (from.GetName() == name || (slices.Contains(params, from.GetName()) && !from.Param && !from.Local)) {
+						continue
+					}
+					next = append(next, from)
+				}
 			}
 		}
-		names = next
+		idents = next
 	}
 	return 0, false
 }
@@ -315,6 +332,19 @@ func (p *paramIndex) assignmentsOf(w *wrapperMethod, name string) []metadata.Ass
 	return nil
 }
 
+// writesOf is assignmentsOf with the declarations it leaves out of a local that
+// shares a parameter's name (Function.ShadowDecls).
+func (p *paramIndex) writesOf(w *wrapperMethod, name string) []metadata.Assignment {
+	writes := p.assignmentsOf(w, name)
+	if m := p.methodOf(w); m != nil {
+		return slices.Concat(writes, m.ShadowDecls[name])
+	}
+	if fn := findFunctionByName(p.meta, w.pkg, w.name); fn != nil {
+		return slices.Concat(writes, fn.ShadowDecls[name])
+	}
+	return writes
+}
+
 // methodOf finds the declaration of the wrapper method.
 func (p *paramIndex) methodOf(w *wrapperMethod) *metadata.Method {
 	pkg, ok := p.meta.Packages[w.pkg]
@@ -340,37 +370,91 @@ func (p *paramIndex) methodOf(w *wrapperMethod) *metadata.Method {
 	return nil
 }
 
-// matchParam returns the position of the first name that is a parameter.
-func matchParam(params, names []string) (int, bool) {
-	for _, name := range names {
-		if name == "" {
+// madeFromParam reports whether a local that shares a parameter's name
+// (CallArgument.Local) holds what the caller passed for that parameter, given
+// the writes its function records under the name:
+//
+//	if h, ok := h.(http.HandlerFunc); ok { r.Post(p, h) }   // the caller's
+//	if h := wrap(h); h != nil { r.Post(p, h) }              // the caller's, wrapped
+//	if h := handlers[key]; h != nil { r.Post(p, h) }        // another handler
+//
+// Bindings are keyed by parameter name, so this is what tells the first two
+// from the third. Every write to the local has to be made from the parameter,
+// or from the local itself: one that is not leaves two candidates (golden rule
+// #7). A slice is made from what it ends with, where a chain has its handler:
+// `append(chain, hs...)` is, `append(hs, last)` is not. A write to the
+// parameter (not a Shadow) says nothing about the local. Writes are known by
+// name, so two locals of one name answer for each other. A local with no
+// recorded write is not known to hold the parameter, and answers false.
+func madeFromParam(writes []metadata.Assignment, name string) bool {
+	found := false
+	for i := range writes {
+		if !writes[i].Shadow {
 			continue
 		}
-		for i, param := range params {
-			if param == name {
-				return i, true
+		value := appendedSlice(&writes[i].Value)
+		if isBuiltinAppend(value) {
+			return false
+		}
+		made := false
+		for _, ident := range namedIn(value, wrapperExprDepth) {
+			if ident.GetName() == name {
+				made = made || ident.Param || ident.Local
+				found = found || ident.Param
 			}
 		}
+		if !made {
+			return false
+		}
 	}
-	return 0, false
+	return found
+}
+
+// namesParam reports whether value, written in frame, is an identifier the
+// binding of frame's parameter of that name answers for: the parameter, or a
+// local made from it (madeFromParam).
+func namesParam(value *metadata.CallArgument, frame metadata.Call) bool {
+	if value == nil || value.GetKind() != metadata.KindIdent || value.GetName() == "" {
+		return false
+	}
+	if !value.Local {
+		return true
+	}
+	var assigns, decls []metadata.Assignment
+	name := value.GetName()
+	if fn, m := frameDecl(frame); fn != nil {
+		assigns, decls = fn.AssignmentMap[name], fn.ShadowDecls[name]
+	} else if m != nil {
+		assigns, decls = m.AssignmentMap[name], m.ShadowDecls[name]
+	}
+	return madeFromParam(slices.Concat(assigns, decls), name)
 }
 
 // identsIn collects the identifier names an expression mentions, outermost
 // first — enough to see the parameter inside `r.getPattern(pattern)` or
 // `h[len(h)-1]` without interpreting either.
 func identsIn(arg *metadata.CallArgument, depth int) []string {
+	var out []string
+	for _, ident := range namedIn(arg, depth) {
+		out = append(out, ident.GetName())
+	}
+	return out
+}
+
+// namedIn is identsIn for a caller that needs the identifiers themselves.
+func namedIn(arg *metadata.CallArgument, depth int) []*metadata.CallArgument {
 	if arg == nil || depth <= 0 {
 		return nil
 	}
-	var out []string
-	if name := arg.GetName(); name != "" {
-		out = append(out, name)
+	var out []*metadata.CallArgument
+	if arg.GetName() != "" {
+		out = append(out, arg)
 	}
 	for _, child := range []*metadata.CallArgument{arg.X, arg.Sel, arg.Fun} {
-		out = append(out, identsIn(child, depth-1)...)
+		out = append(out, namedIn(child, depth-1)...)
 	}
 	for _, a := range arg.Args {
-		out = append(out, identsIn(a, depth-1)...)
+		out = append(out, namedIn(a, depth-1)...)
 	}
 	return out
 }

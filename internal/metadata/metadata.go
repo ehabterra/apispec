@@ -433,6 +433,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.AddressedParams = addressedParams(fn, info)
 				m.ShadowedParams = shadowedParams(fn, info)
 				m.InterfaceVars = ifaceVars
+				m.ShadowDecls = shadowDecls(fn, info, params, pkgName, fset, metadata)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
 			}
@@ -1604,6 +1605,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			AddressedParams: addressedParams(fn, info),
 			ShadowedParams:  shadowedParams(fn, info),
 			InterfaceVars:   interfaceVars(fn, info, fset),
+			ShadowDecls:     shadowDecls(fn, info, params, pkgName, fset, metadata),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
@@ -2238,6 +2240,68 @@ func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
 	return out
 }
 
+// shadowDecls returns the writes fn's body makes to a local named like one of
+// its parameters by a statement that is no assignment, by that name:
+//
+//	var h = wrap(h)           // Value is wrap(h)
+//	var h http.Handler        // Value is empty
+//	for _, h := range chain   // Value is chain, which h is an element of
+//
+// Such a local reads as the parameter unless everything written to it is known,
+// and AssignmentMap leaves these out: a method's holds no `var` declaration,
+// and neither kind holds a range variable.
+func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Object, pkgName string, fset *token.FileSet, metadata *Metadata) map[string][]Assignment {
+	if fn.Body == nil || len(params) == 0 {
+		return nil
+	}
+	var out map[string][]Assignment
+	add := func(target, value ast.Expr, decl bool) {
+		id, ok := ast.Unparen(target).(*ast.Ident)
+		if !ok {
+			return
+		}
+		param, named := params[id.Name]
+		if obj := info.ObjectOf(id); !named || obj == nil || obj == param {
+			return
+		}
+		write := Assignment{
+			VariableName: metadata.StringPool.Get(id.Name),
+			Pkg:          metadata.StringPool.Get(pkgName),
+			Position:     metadata.positionIndex(id.Pos(), fset),
+			Value:        *NewCallArgument(metadata),
+			Shadow:       true,
+			Decl:         decl,
+		}
+		if value != nil {
+			write.Value = *ExprToCallArgument(value, info, pkgName, fset, metadata)
+		}
+		if out == nil {
+			out = map[string][]Assignment{}
+		}
+		out[id.Name] = append(out[id.Name], write)
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ValueSpec:
+			for i, name := range n.Names {
+				switch {
+				case len(n.Values) == len(n.Names):
+					add(name, n.Values[i], true)
+				case len(n.Values) == 1:
+					add(name, n.Values[0], true)
+				default:
+					add(name, nil, true)
+				}
+			}
+		case *ast.RangeStmt:
+			add(n.Key, n.X, n.Tok == token.DEFINE)
+			add(n.Value, n.X, n.Tok == token.DEFINE)
+		}
+		return true
+	})
+	return out
+}
+
 // paramObjects maps each named parameter of fn to the variable go/types
 // declares for it, or returns nil when there is none to map.
 func paramObjects(fn *ast.FuncDecl, info *types.Info) map[string]types.Object {
@@ -2263,7 +2327,9 @@ func paramObjects(fn *ast.FuncDecl, info *types.Info) map[string]types.Object {
 // being it: the identifier on the left resolves to another object, declared by
 // this statement (`v := 0` in an inner block) or by an earlier one in a scope
 // the statement sits in. Only an identifier is judged; a field or element
-// store on the left is left as recorded.
+// store on the left is left as recorded. The guard of `switch v := x.(type)`
+// declares a variable per clause and has no object itself, which Defs records
+// as nil.
 func markShadowWrites(stmt *ast.AssignStmt, info *types.Info, params map[string]types.Object, assigns []Assignment, metadata *Metadata) {
 	if len(params) == 0 || len(assigns) == 0 {
 		return
@@ -2276,7 +2342,9 @@ func markShadowWrites(stmt *ast.AssignStmt, info *types.Info, params map[string]
 		}
 		for _, lhs := range stmt.Lhs {
 			if id, ok := ast.Unparen(lhs).(*ast.Ident); ok && id.Name == name {
-				if obj := info.ObjectOf(id); obj != nil && obj != param {
+				obj := info.ObjectOf(id)
+				_, declared := info.Defs[id]
+				if obj != param && (obj != nil || declared) {
 					assigns[i].Shadow = true
 				}
 				break
@@ -2529,7 +2597,6 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		var argVars []*PackageVar
 		for i, arg := range call.Args {
 			args[i] = ExprToCallArgument(arg, info, pkgName, fset, metadata)
-			argMap[args[i].ID()] = args[i]
 			if pv := packageVarOf(arg, info, metadata); pv != nil {
 				if argVars == nil {
 					argVars = make([]*PackageVar, len(call.Args))
@@ -2592,6 +2659,16 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		calleeInstance := cgEdge.Callee.InstanceID()
 		if _, ok := calleeMap[calleeInstance]; ok {
 			return
+		}
+		// Registered only for the edge that is kept, since argMap is how its
+		// arguments are linked to the calls they are (arg.Edge). A call another
+		// is chained on is met twice, once for the chain and once by the walk,
+		// and the second meeting's arguments, of an edge dropped above, used to
+		// take the place of the first's: `m.Handle(p, wrap(h)).Methods("POST")`
+		// left `wrap(h)` with no edge, so nothing it wraps was reachable from
+		// the registration (issue #850).
+		for _, arg := range args {
+			argMap[arg.ID()] = arg
 		}
 
 		// Use funcMap to get callee function declaration

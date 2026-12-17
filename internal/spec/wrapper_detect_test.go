@@ -69,6 +69,13 @@ func TestInnerVerbArgIndex(t *testing.T) {
 			pattern: RoutePattern{MethodFromHandler: true, HandlerFromArg: true, HandlerArgIndex: 1},
 			want:    -1,
 		},
+		{
+			// mux's `.Methods("GET")`: no handler to read a name from, so the
+			// argument is what the pattern reads.
+			name:    "a handler-name pattern without a handler",
+			pattern: RoutePattern{MethodFromHandler: true},
+			want:    0,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,23 +149,24 @@ func TestIdentsIn(t *testing.T) {
 	}
 }
 
-// TestMatchParam pins the parameter lookup, including the case that keeps an
-// ordinary registration helper from being read as a wrapper: a value the method
-// made up itself matches nothing.
-func TestMatchParam(t *testing.T) {
-	params := []string{"methods", "pattern", "h"}
+// TestGroupWrappersKeepsChainsApart: a method that takes one handler and one
+// that takes a chain in the same place read a longer call differently. Sharing
+// the first one's pattern documented `r.POST("/x", auth, create)` as auth.
+func TestGroupWrappersKeepsChainsApart(t *testing.T) {
+	single := RoutePattern{PathFromArg: true, HandlerFromArg: true, HandlerArgIndex: 1, MethodFromCall: true}
+	chain := single
+	chain.HandlerArgFromEnd = true
 
-	if i, ok := matchParam(params, []string{"r", "getPattern", "pattern"}); !ok || i != 1 {
-		t.Errorf("matchParam = (%d, %v), want (1, true)", i, ok)
+	found := map[string]DetectedWrapper{}
+	for name, p := range map[string]RoutePattern{"DELETE": single, "GET": single, "POST": chain, "PUT": chain} {
+		found["app.*Router."+name] = DetectedWrapper{RecvType: "app.*Router", Methods: []string{name}, Pattern: p, Complete: true}
 	}
-	if _, ok := matchParam(params, []string{"strings", "TrimSpace", "literal"}); ok {
-		t.Error("a value the method built itself was read as a parameter")
+	fromEnd := map[string]bool{}
+	for _, w := range groupWrappers(found) {
+		fromEnd[w.Pattern.CallRegex] = w.Pattern.HandlerArgFromEnd
 	}
-	if _, ok := matchParam(params, nil); ok {
-		t.Error("no names matched a parameter")
-	}
-	if _, ok := matchParam(nil, []string{"pattern"}); ok {
-		t.Error("a method with no parameters matched one")
+	if want := map[string]bool{"^(DELETE|GET)$": false, "^(POST|PUT)$": true}; !reflect.DeepEqual(fromEnd, want) {
+		t.Errorf("handler read from the end = %v, want %v", fromEnd, want)
 	}
 }
 
@@ -935,7 +943,7 @@ func TestDeriveWrapperRejectsLiteralPath(t *testing.T) {
 			}
 			inner := inner
 			inner.MethodFromPath = tt.verbPath
-			got, _ := deriveWrapper(cp, idx, w, inner, edge)
+			got := deriveWrapper(cp, idx, w, []routePart{{newDerivedMatcher(cp, inner), edge}})
 			if got.Complete != tt.want {
 				t.Errorf("Complete = %v, want %v", got.Complete, tt.want)
 			}

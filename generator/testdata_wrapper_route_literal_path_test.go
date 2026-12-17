@@ -39,10 +39,9 @@ func TestTestdata_WrapperRouteLiteralPath(t *testing.T) {
 		}
 	}
 	for _, control := range []string{"/plain", "/helper", "/ident"} {
-		// The wrapper methods are not named for a verb, so the route sits on the
-		// default; the point is that the control is documented at its own path.
-		if item, ok := out.Paths[control]; !ok || (item.Get == nil && item.Post == nil) {
-			t.Errorf("control %s missing; have %v", control, mapPathKeys(out.Paths))
+		// At its own path, under the verb the method registers (issue #850).
+		if item, ok := out.Paths[control]; !ok || item.Get == nil || item.Post != nil {
+			t.Errorf("control %s is not documented as GET alone; have %v", control, mapPathKeys(out.Paths))
 		}
 	}
 

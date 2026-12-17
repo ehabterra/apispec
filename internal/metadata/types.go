@@ -1283,6 +1283,8 @@ type Method struct {
 	ShadowedParams []string `yaml:"-"`
 	// InterfaceVars: see Function.InterfaceVars.
 	InterfaceVars *InterfaceVars `yaml:"-"`
+	// ShadowDecls: see Function.ShadowDecls.
+	ShadowDecls map[string][]Assignment `yaml:"-"`
 }
 
 // InterfaceVars is what a body does to its interface-typed variables —
@@ -1384,6 +1386,12 @@ type Function struct {
 	// interface-typed variable, nil when it is. Not serialized, like
 	// AddressedParams.
 	InterfaceVars *InterfaceVars `yaml:"-"`
+	// ShadowDecls holds, by name, the `var` declarations and range variables
+	// that write a local named like a parameter (see shadowDecls). Every other
+	// write to such a local is an AssignmentMap entry marked Shadow, and a
+	// function's initialized `var` is in both. Not serialized, like
+	// AddressedParams.
+	ShadowDecls map[string][]Assignment `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function
@@ -1730,6 +1738,12 @@ type CallArgument struct {
 	// that parameter is not what the identifier holds. Beside CodePoint for the
 	// same padding.
 	Local bool `yaml:"-"`
+
+	// Param records, for an identifier, that it names a parameter or a
+	// receiver, a function literal's included. Name and Pkg are then those of a
+	// declared function the parameter happens to share a name with, which is not
+	// what it holds. Beside Local for the same padding.
+	Param bool `yaml:"-"`
 
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 

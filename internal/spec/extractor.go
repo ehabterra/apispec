@@ -5939,6 +5939,19 @@ func writeReachesUse(meta *metadata.Metadata, a *metadata.Assignment, uses []cod
 // record (a closure, a receiver the type index does not key, such as a
 // generic instantiation) yields nil, which keeps the hop as it was.
 func frameAssignments(c metadata.Call) (map[string][]metadata.Assignment, []metadata.Block) {
+	fn, m := frameDecl(c)
+	switch {
+	case fn != nil:
+		return fn.AssignmentMap, fn.Blocks
+	case m != nil:
+		return m.AssignmentMap, m.Blocks
+	}
+	return nil, nil
+}
+
+// frameDecl returns the record of the function or of the method c names, by
+// the lookup frameAssignments describes, and nil for both when there is none.
+func frameDecl(c metadata.Call) (*metadata.Function, *metadata.Method) {
 	meta := c.Meta
 	if meta == nil {
 		return nil, nil
@@ -5949,10 +5962,7 @@ func frameAssignments(c metadata.Call) (map[string][]metadata.Assignment, []meta
 	}
 	recv := strings.TrimPrefix(getString(meta, c.RecvType), "*")
 	if recv == "" {
-		if fn := meta.FunctionInPackage(pkg, name); fn != nil {
-			return fn.AssignmentMap, fn.Blocks
-		}
-		return nil, nil
+		return meta.FunctionInPackage(pkg, name), nil
 	}
 	t := meta.TypeInPackage(pkg, recv)
 	if t == nil {
@@ -5961,7 +5971,7 @@ func frameAssignments(c metadata.Call) (map[string][]metadata.Assignment, []meta
 	for i := range t.Methods {
 		m := &t.Methods[i]
 		if getString(meta, m.Name) == name && strings.TrimPrefix(getString(meta, m.Receiver), "*") == recv {
-			return m.AssignmentMap, m.Blocks
+			return nil, m
 		}
 	}
 	return nil, nil

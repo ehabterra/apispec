@@ -15,28 +15,35 @@
 package spec
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
 
-// provNode is a tracker node with exactly the two things followsControlFlow
-// reads: the edge the node carries, and whether it is an argument node.
+// provNode is a tracker node with exactly what followsControlFlow reads: the
+// edge the node carries, whether it is an argument node, and what it hangs from.
 type provNode struct {
-	edge *metadata.CallGraphEdge
-	arg  *metadata.CallArgument
+	edge   *metadata.CallGraphEdge
+	arg    *metadata.CallArgument
+	parent *provNode
 }
 
-func (n *provNode) GetKey() string                                         { return "" }
-func (n *provNode) GetChildren() []TrackerNodeInterface                    { return nil }
-func (n *provNode) GetCallGraphEdge() *metadata.CallGraphEdge              { return n.edge }
-func (n *provNode) GetCallArgument() *metadata.CallArgument                { return n.arg }
-func (n *provNode) GetArgContext() string                                  { return "" }
-func (n *provNode) GetArgIndex() int                                       { return 0 }
-func (n *provNode) GetArgType() metadata.ArgumentType                      { return metadata.ArgTypeDirectCallee }
-func (n *provNode) GetArgument() *metadata.CallArgument                    { return n.arg }
-func (n *provNode) GetEdge() *metadata.CallGraphEdge                       { return n.edge }
-func (n *provNode) GetParent() TrackerNodeInterface                        { return nil }
+func (n *provNode) GetKey() string                            { return "" }
+func (n *provNode) GetChildren() []TrackerNodeInterface       { return nil }
+func (n *provNode) GetCallGraphEdge() *metadata.CallGraphEdge { return n.edge }
+func (n *provNode) GetCallArgument() *metadata.CallArgument   { return n.arg }
+func (n *provNode) GetArgContext() string                     { return "" }
+func (n *provNode) GetArgIndex() int                          { return 0 }
+func (n *provNode) GetArgType() metadata.ArgumentType         { return metadata.ArgTypeDirectCallee }
+func (n *provNode) GetArgument() *metadata.CallArgument       { return n.arg }
+func (n *provNode) GetEdge() *metadata.CallGraphEdge          { return n.edge }
+func (n *provNode) GetParent() TrackerNodeInterface {
+	if n.parent == nil {
+		return nil
+	}
+	return n.parent
+}
 func (n *provNode) GetTypeParamMap() map[string]string                     { return nil }
 func (n *provNode) GetRootAssignmentMap() map[string][]metadata.Assignment { return nil }
 
@@ -169,4 +176,108 @@ func TestFollowsControlFlow_ProvenanceGate(t *testing.T) {
 			t.Error("nil nodes must not be blocked")
 		}
 	})
+}
+
+// TestFollowsControlFlow_PassedFunction covers the one value below the handler
+// argument whose body is the route's own: the function a middleware is given
+// without a conversion, `wrapped(create)` (issue #850). Another function
+// beneath the same argument stays a lateral jump, and so does one that only
+// shares the name of a variable.
+func TestFollowsControlFlow_PassedFunction(t *testing.T) {
+	meta := typedMeta(t, `package main
+
+type api struct{}
+
+func (a *api) create() { method() }
+func create()          { function() }
+func inner()           { register(func() { closure() }) }
+func sibling()         { other() }
+
+func method()   {}
+func function() {}
+func closure()  {}
+func literal()  {}
+func other()    {}
+
+func wrapped(h func()) func()  { return h }
+func register(h func())        {}
+func pick() func()             { return nil }
+
+func byParam(create func()) { register(wrapped(create)) }
+func renamed(h func())      { register(wrapped(h)) }
+func inLiteral() {
+	choose(func(create func()) { register(wrapped(create)) })
+}
+func choose(f func(func())) {}
+
+func main() {
+	a := &api{}
+	wrapped(create)
+	wrapped(inner)
+	wrapped(a.create)
+	wrapped(func() { literal() })
+	{
+		create := pick()
+		wrapped(create)
+	}
+	byParam(pick())
+	renamed(create)
+}
+`)
+	e := provExtractor(meta)
+	calls := map[string]*metadata.CallGraphEdge{}
+	var wraps []*metadata.CallGraphEdge
+	for i := range meta.CallGraph {
+		edge := &meta.CallGraph[i]
+		name := getString(meta, edge.Callee.Name)
+		calls[name] = edge
+		if name == "wrapped" && getString(meta, edge.Caller.Name) == "main" {
+			wraps = append(wraps, edge)
+		}
+	}
+	if len(wraps) != 5 {
+		t.Fatalf("main calls wrapped %d times, want 5", len(wraps))
+	}
+	passes := func(edge *metadata.CallGraphEdge) *provNode { return &provNode{edge: edge, arg: edge.Args[0]} }
+	var byParam, renamed, inLiteral *metadata.CallGraphEdge
+	for i := range meta.CallGraph {
+		switch edge := &meta.CallGraph[i]; getString(meta, edge.Caller.Name) + ">" + getString(meta, edge.Callee.Name) {
+		case "byParam>wrapped":
+			byParam = edge
+		case "renamed>wrapped":
+			renamed = edge
+		default:
+			if strings.HasPrefix(getString(meta, edge.Caller.Name), "FuncLit") && getString(meta, edge.Callee.Name) == "wrapped" {
+				inLiteral = edge
+			}
+		}
+	}
+	// What boundSpec makes of renamed's h: the caller's value, on the call in
+	// renamed, below the call that passed it.
+	handed := &provNode{edge: renamed, arg: calls["renamed"].Args[0], parent: &provNode{edge: calls["renamed"]}}
+
+	for _, tc := range []struct {
+		name   string
+		parent *provNode
+		body   string
+		want   bool
+	}{
+		{"a function", passes(wraps[0]), "function", true},
+		{"a closure in the function", passes(wraps[1]), "closure", true},
+		{"a method value", passes(wraps[2]), "method", true},
+		{"a literal", passes(wraps[3]), "literal", true},
+		{"a function handed down to the call", handed, "function", true},
+		{"another function under the same argument", passes(wraps[0]), "other", false},
+		{"the function a method shares its name with", passes(wraps[2]), "function", false},
+		{"another function under a literal", passes(wraps[3]), "other", false},
+		{"a local named like a function", passes(wraps[4]), "function", false},
+		{"a parameter named like a function", passes(byParam), "function", false},
+		{"a literal's parameter named like a function", passes(inLiteral), "function", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := e.followsControlFlow(tc.parent, &provNode{edge: calls[tc.body]}, handlerArgDepth+2); got != tc.want {
+				t.Errorf("the body calling %s is the route's: %v, want %v", tc.body, got, tc.want)
+			}
+		})
+	}
 }

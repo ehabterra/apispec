@@ -16,6 +16,7 @@ package spec
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -171,14 +172,21 @@ func deriveForwardingMount(cp ContextProvider, params *paramIndex, w *wrapperMet
 // "/")`) is rejected too; leaving such a wrapper unapplied loses its prefix, the
 // behavior before the derivation existed, rather than inventing one.
 func addsLiteralText(params *paramIndex, w *wrapperMethod, arg *metadata.CallArgument, verbPrefixOK bool) bool {
+	return slices.ContainsFunc(pathExprs(params, w, arg), func(e *metadata.CallArgument) bool {
+		return hasStringLiteral(e, wrapperExprDepth, verbPrefixOK)
+	})
+}
+
+// pathExprs returns an expression and the values assigned to the locals it
+// mentions, through the same hops indexOf follows to reach a parameter.
+func pathExprs(params *paramIndex, w *wrapperMethod, arg *metadata.CallArgument) []*metadata.CallArgument {
+	var out []*metadata.CallArgument
 	exprs := []*metadata.CallArgument{arg}
 	seen := map[string]bool{}
 	for hop := 0; hop < wrapperAssignHops && len(exprs) > 0; hop++ {
+		out = append(out, exprs...)
 		var next []*metadata.CallArgument
 		for _, e := range exprs {
-			if hasStringLiteral(e, wrapperExprDepth, verbPrefixOK) {
-				return true
-			}
 			for _, name := range identsIn(e, wrapperExprDepth) {
 				if name == "" || seen[name] {
 					continue
@@ -192,7 +200,7 @@ func addsLiteralText(params *paramIndex, w *wrapperMethod, arg *metadata.CallArg
 		}
 		exprs = next
 	}
-	return false
+	return out
 }
 
 // isVerbPrefixLiteral reports whether a quoted literal is only an HTTP verb and
@@ -200,9 +208,14 @@ func addsLiteralText(params *paramIndex, w *wrapperMethod, arg *metadata.CallArg
 // that reads its verb from the path (MethodFromPath) that text is the verb
 // carrier, not path text, so it does not count as text the wrapper adds.
 func isVerbPrefixLiteral(quoted string) bool {
-	inner := quoted[1 : len(quoted)-1]
-	verb, rest, ok := strings.Cut(inner, " ")
-	return ok && rest == "" && isHTTPMethod(verb)
+	_, ok := verbPrefix(quoted[1 : len(quoted)-1])
+	return ok
+}
+
+// verbPrefix returns the verb of a text that is only an HTTP verb and a space.
+func verbPrefix(text string) (string, bool) {
+	verb, rest, ok := strings.Cut(text, " ")
+	return verb, ok && rest == "" && isHTTPMethod(verb)
 }
 
 // identityFormatRE matches a format that is a single string verb, such as the

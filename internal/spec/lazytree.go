@@ -337,6 +337,13 @@ type LazyTree struct {
 	// substituted child has ONE identity across the prune's index and the
 	// expansion (see internBoundArg).
 	boundArgs map[boundArgKey]*metadata.CallArgument
+	// handed memoizes handedValues per parameter; an empty entry is an answer.
+	handed map[paramKey][]*metadata.CallArgument
+	// routeArgs holds the arguments of route registrations and every value
+	// nested in one or handed down to one (see routeArg).
+	routeArgs map[*metadata.CallArgument]bool
+	// closureFactories memoizes returnsClosure by callee.
+	closureFactories map[string]bool
 
 	// spreadElems memoizes the children a spread chain is replaced by, per
 	// (invocation, call), and where they are written — see spreadElementsFor.
@@ -1699,8 +1706,17 @@ type planKey struct {
 // Narrow on purpose. The substitution only happens when the bound value has
 // calls of its own, which is the whole point (a body to expand) and keeps the
 // hot path from re-keying every forwarded string and int in the graph.
+//
+// An argument handed to the registration that opens a route is followed
+// further, through every call that forwarded it (handedSpec).
 func (n *LazyNode) boundSpec(spec childSpec) childSpec {
-	if spec.arg == nil || spec.argEdge == nil || n.parent == nil || spec.arg.GetKind() != metadata.KindIdent {
+	if spec.arg == nil || spec.argEdge == nil || n.parent == nil {
+		return spec
+	}
+	if param := passedName(spec.arg); param != nil && n.handsToRoute(spec) {
+		return n.handedSpec(spec, param)
+	}
+	if spec.arg.GetKind() != metadata.KindIdent {
 		return spec
 	}
 	inv := n.parent.edge
@@ -1729,7 +1745,7 @@ func (n *LazyNode) boundSpec(spec childSpec) childSpec {
 		return spec
 	}
 	sub, ok := n.tree.substituteBound(spec, inv, name)
-	if !ok || n.tree.closureBound(spec) {
+	if !ok || n.tree.closureBound(spec.argEdge, spec.arg) {
 		return spec
 	}
 	return sub
@@ -1748,15 +1764,15 @@ func (n *LazyNode) boundSpec(spec childSpec) childSpec {
 // site. The prune's index (boundSpecVariants) still lists the substitution: an
 // extra identity there is one the expansion never asks about, which costs
 // nothing, while a missing one is what drops a child.
-func (t *LazyTree) closureBound(spec childSpec) bool {
-	if v, ok := t.closureBoundArgs[spec.arg]; ok {
+func (t *LazyTree) closureBound(call *metadata.CallGraphEdge, arg *metadata.CallArgument) bool {
+	if v, ok := t.closureBoundArgs[arg]; ok {
 		return v
 	}
-	v := closureAssignedTo(t.contextProvider(), spec.argEdge, spec.arg) != nil
+	v := closureAssignedTo(t.contextProvider(), call, arg) != nil
 	if t.closureBoundArgs == nil {
 		t.closureBoundArgs = map[*metadata.CallArgument]bool{}
 	}
-	t.closureBoundArgs[spec.arg] = v
+	t.closureBoundArgs[arg] = v
 	return v
 }
 
@@ -1791,16 +1807,18 @@ func (t *LazyTree) substituteWith(spec childSpec, boundArg *metadata.CallArgumen
 	// the walk could not already see, and marking their identities reachable
 	// un-prunes subtrees the barren-subtree prune exists to drop, which cost
 	// +81% node materialisation for one extra response body (issue #466).
-	if !t.funcValued(spec.arg) && !t.funcValued(boundArg) {
+	//
+	// A call to a handler factory (`list()`) has a function's value too, but its
+	// type is a name this cannot look up; asked for a registration's argument.
+	factory := t.routeArg(spec.arg) && t.returnsClosure(boundArg)
+	if !factory && !t.funcValued(spec.arg) && !t.funcValued(boundArg) {
 		return spec, false
 	}
 	key := strings.TrimPrefix(boundArg.ID(), "*")
 	if key == "" || key == spec.key {
 		return spec, false
 	}
-	// Base key, as the plan's own callee lookup does: an argument ID carries a
-	// position suffix, and edgesFor is keyed by the position-stripped form.
-	if len(t.edgesFor(metadata.StripToBase(key))) == 0 {
+	if !t.hasBody(key, factory) {
 		return spec, false // nothing to expand: leave the argument as written
 	}
 	spec.arg = boundArg
@@ -1917,10 +1935,15 @@ func (t *LazyTree) boundSpecVariants(spec childSpec) []childSpec {
 	if spec.arg == spreadArgOf(spec.argEdge) {
 		out = t.spreadSpecVariants(spec)
 	}
-	if spec.arg.GetKind() != metadata.KindIdent {
+	handed := t.routeArg(spec.arg)
+	param := spec.arg
+	if handed {
+		param = passedName(param)
+	}
+	if param == nil || param.GetKind() != metadata.KindIdent {
 		return out
 	}
-	name := spec.arg.GetName()
+	name := param.GetName()
 	if name == "" {
 		return out
 	}
@@ -1936,20 +1959,29 @@ func (t *LazyTree) boundSpecVariants(spec childSpec) []childSpec {
 	// alone would drop a variant the expansion can build, which is precisely
 	// the miss this index exists to prevent.
 	seen := map[planKey]bool{}
-	for _, in := range t.meta.Callees[enclosing] {
-		if _, ok := in.ParamArgMap[name]; !ok {
-			continue
-		}
-		sub, ok := t.substituteBound(spec, in, name)
+	add := func(sub childSpec, ok bool) {
 		if !ok {
-			continue
+			return
 		}
 		id := specIdentity(sub)
 		if seen[id] {
-			continue
+			return
 		}
 		seen[id] = true
 		out = append(out, sub)
+	}
+	if param == spec.arg {
+		for _, in := range t.meta.Callees[enclosing] {
+			if _, ok := in.ParamArgMap[name]; ok {
+				add(t.substituteBound(spec, in, name))
+			}
+		}
+	}
+	if handed {
+		for _, value := range t.handedValues(paramKey{fn: enclosing, name: name}) {
+			t.markRouteArg(value)
+			add(t.substituteWith(spec, value))
+		}
 	}
 	return out
 }
@@ -2398,15 +2430,28 @@ func (n *LazyNode) methodBaseKeys() []string {
 	if arg.GetKind() == metadata.KindCall && arg.Fun != nil && arg.Fun.GetKind() == metadata.KindSelector {
 		arg = arg.Fun
 	}
+	pkg, recv, selName := selectedMethod(arg)
+	if selName == "" {
+		return nil
+	}
+	keys := []string{pkg + "." + recv + "." + selName}
+	// Interface receiver: fan out to every implementer's method, mirroring
+	// the eager build's ImplementedBy attachment.
+	keys = append(keys, n.tree.implementerKeys(pkg, recv, selName)...)
+	return keys
+}
+
+// selectedMethod returns the method a selector names on a value — its package,
+// its receiver type without the pointer, and its name — or an empty name when
+// arg is no such selector (`pkg.Func` has no receiver).
+func selectedMethod(arg *metadata.CallArgument) (pkg, recv, name string) {
 	if arg.GetKind() != metadata.KindSelector || arg.Sel == nil {
-		return nil
+		return "", "", ""
 	}
-	selName := arg.Sel.GetName()
-	pkg := arg.Sel.GetPkg()
-	if selName == "" || pkg == "" {
-		return nil
+	pkg, name = arg.Sel.GetPkg(), arg.Sel.GetName()
+	if name == "" || pkg == "" {
+		return "", "", ""
 	}
-	recv := ""
 	if arg.ReceiverType != nil {
 		recv = arg.ReceiverType.GetName()
 	} else if arg.X != nil && arg.X.Type != -1 {
@@ -2416,13 +2461,9 @@ func (n *LazyNode) methodBaseKeys() []string {
 	recv = strings.TrimPrefix(recv, pkg+".")
 	recv = strings.TrimPrefix(recv, "*")
 	if recv == "" {
-		return nil
+		return "", "", ""
 	}
-	keys := []string{pkg + "." + recv + "." + selName}
-	// Interface receiver: fan out to every implementer's method, mirroring
-	// the eager build's ImplementedBy attachment.
-	keys = append(keys, n.tree.implementerKeys(pkg, recv, selName)...)
-	return keys
+	return pkg, recv, name
 }
 
 // convertedValueKeys resolves a type-conversion argument to the base ID of what

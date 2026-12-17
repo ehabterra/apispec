@@ -944,8 +944,7 @@ func (r *RoutePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 // on its own (issue #694).
 func (r *RoutePatternMatcherImpl) IsVerbModifier(edge *metadata.CallGraphEdge, node TrackerNodeInterface) bool {
 	p := r.pattern
-	carriesVerb := p.Method != "" || p.MethodFromCall || p.MethodFromHandler || p.MethodFromArg || p.MethodFromPath
-	if !carriesVerb || p.PathFromArg || p.HandlerFromArg || !r.MatchEdge(edge) {
+	if !p.carriesVerb() || p.PathFromArg || p.HandlerFromArg || !r.MatchEdge(edge) {
 		return false
 	}
 	// A verb that does not resolve (`Methods(method)` with a helper parameter)
@@ -1309,11 +1308,19 @@ func resolveHandlerArg(cp ContextProvider, arg *metadata.CallArgument, node Trac
 		if lit := closureAt(cp, curNode, next); lit != nil {
 			next = lit
 		} else {
-			if resolved, resolvedNode := resolveArgThroughParams(next, curNode); resolved != nil {
-				next = resolved
-				if resolvedNode != nil {
-					curNode = resolvedNode
+			// A local not made from the parameter it shares a name with stays
+			// what it is, at this call and further up: `if h := pick(); h !=
+			// nil { Register(p, h) }` does not serve the caller's h. The
+			// tracker asks the same question (namesParam).
+			for hop := 0; hop < paramHopLimit; hop++ {
+				if next.Local && (curNode == nil || curNode.GetEdge() == nil || !namesParam(next, curNode.GetEdge().Caller)) {
+					break
 				}
+				resolved, resolvedNode := argViaParent(next, curNode)
+				if resolved == nil {
+					break
+				}
+				next, curNode = resolved, resolvedNode
 			}
 			next = handlerArgValue(next)
 			// A local holding a closure (`h := func(…){…}; r.GET("/x", h)`): the
@@ -3024,20 +3031,42 @@ func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge,
 	if !r.pattern.HandlerArgFromEnd || spreadArgOf(edge) != arg || node == nil {
 		return arg, node
 	}
-	frame := enclosingFrame(node, edge.Caller.BaseID(), false)
-	var inv *metadata.CallGraphEdge
-	if frame != nil {
-		inv = frame.GetEdge()
+	// site is the node whose call writes slice, and frame the invocation of the
+	// function that call is in. A chain the function was itself passed as a
+	// slice is written one frame further out, where both move.
+	slice, site := arg, node
+	frame, inv := invocationFrameOf(site)
+	for hops := 0; hops < paramHopLimit; hops++ {
+		next := forwardedChain(slice, inv)
+		if next == nil {
+			break
+		}
+		slice, site = next, frame
+		frame, inv = invocationFrameOf(site)
 	}
-	elem, outer := lastSpreadElement(arg, inv)
+	elem, outer := lastSpreadElement(slice, inv)
 	switch {
 	case elem == nil:
 		return arg, node
 	case outer:
 		return elem, frame
 	default:
-		return elem, node
+		return elem, site
 	}
+}
+
+// invocationFrameOf returns the node that invoked the function node's call is
+// written in, with that invocation, or nils when no ancestor is one.
+func invocationFrameOf(node TrackerNodeInterface) (TrackerNodeInterface, *metadata.CallGraphEdge) {
+	edge := node.GetEdge()
+	if edge == nil {
+		return nil, nil
+	}
+	frame := enclosingFrame(node, edge.Caller.BaseID(), false)
+	if frame == nil {
+		return nil, nil
+	}
+	return frame, frame.GetEdge()
 }
 
 func handlerArgValue(arg *metadata.CallArgument) *metadata.CallArgument {

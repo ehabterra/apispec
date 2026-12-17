@@ -14,7 +14,9 @@
 
 package spec
 
-import "github.com/ehabterra/apispec/internal/metadata"
+import (
+	"github.com/ehabterra/apispec/internal/metadata"
+)
 
 // handlerArgDepth is the depth at which a route's handler argument sits: the
 // registration node is depth 0, its argument children depth 1.
@@ -79,7 +81,10 @@ func (e *Extractor) followsControlFlow(parent, child TrackerNodeInterface, depth
 		case metadata.KindCall, metadata.KindTypeConversion:
 			return true
 		}
-		return false
+		// `wrapped(create)` puts no conversion around the function, so its body
+		// hangs under an ident here as a lateral writer would. The body of the
+		// function the argument itself names is what the call was given to run.
+		return e.opensPassedFunction(parent, child)
 	}
 	// Arguments belong to the frame that is already in scope.
 	if child.GetArgument() != nil {
@@ -139,6 +144,41 @@ func (e *Extractor) followsControlFlow(parent, child TrackerNodeInterface, depth
 	}
 
 	return false
+}
+
+// opensPassedFunction reports whether child is a call in the body of the very
+// function that parent, an argument node, names: a declared function, a method
+// value or a literal. Any other function beneath the argument is a writer of a
+// value, reached laterally.
+func (e *Extractor) opensPassedFunction(parent, child TrackerNodeInterface) bool {
+	meta, arg := e.metadata(), parent.GetArgument()
+	if meta == nil {
+		return false
+	}
+	fn := passedFunction(meta, arg)
+	return fn != "" && bodyAmong([]string{fn}, child) != ""
+}
+
+// passedFunction returns the base ID of the function arg names, or "" when it
+// names none. A local or a parameter can share its name with a declared
+// function, whose body then hangs beneath it, and names none.
+func passedFunction(meta *metadata.Metadata, arg *metadata.CallArgument) string {
+	switch arg.GetKind() {
+	case metadata.KindFuncLit:
+		return metadata.StripToBase(arg.ID())
+	case metadata.KindIdent:
+		if !arg.Local && !arg.Param && meta.FunctionInPackage(arg.GetPkg(), arg.GetName()) != nil {
+			return arg.GetPkg() + "." + arg.GetName()
+		}
+	case metadata.KindSelector:
+		if pkg, recv, name := selectedMethod(arg); name != "" {
+			return pkg + "." + recv + "." + name
+		}
+		if arg.Sel != nil && meta.FunctionInPackage(arg.Sel.GetPkg(), arg.Sel.GetName()) != nil {
+			return arg.Sel.GetPkg() + "." + arg.Sel.GetName()
+		}
+	}
+	return ""
 }
 
 // metadata returns the metadata behind the context provider, or nil when the

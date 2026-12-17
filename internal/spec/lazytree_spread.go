@@ -59,6 +59,9 @@ func (n *LazyNode) spreadSpecs() []childSpec {
 	if n.isArgument || n.parent == nil || spreadArgOf(n.edge) == nil {
 		return nil
 	}
+	if chain := (childSpec{arg: spreadArgOf(n.edge), argEdge: n.edge}); n.handsToRoute(chain) {
+		return n.handedSpreadSpecs(chain)
+	}
 	inv := n.parent.edge
 	if inv == nil || inv.Callee.BaseID() != n.edge.Caller.BaseID() {
 		return nil
@@ -70,15 +73,51 @@ func (n *LazyNode) spreadSpecs() []childSpec {
 	return elems.specs
 }
 
-// spreadElements is one spread chain's element children in one frame, and
-// whether they are written in the frame's caller (spreadTail's outer).
+// handedSpreadSpecs is spreadSpecs for the registration that opens a route: a
+// chain its function was passed as a slice (`a.handle(m, p, hs...)`) is read
+// where a call lists its elements, and an element that is a parameter there is
+// followed to the function handed down for it, as handedSpec does.
+func (n *LazyNode) handedSpreadSpecs(chain childSpec) []childSpec {
+	site, frame := n, n.invocationOf(n.edge.Caller.BaseID())
+	for hops := 0; hops < paramHopLimit && frame != nil && forwardedChain(spreadArgOf(site.edge), frame.edge) != nil; hops++ {
+		site, frame = frame, frame.invocationOf(frame.edge.Caller.BaseID())
+	}
+	if frame == nil {
+		return nil
+	}
+	var out []childSpec
+	for _, elem := range n.tree.spreadElementsFor(frame.edge, site.edge).values {
+		value := elem.value
+		if elem.inCaller {
+			value = frame.handedValue(value)
+		}
+		if sub, ok := n.tree.substituteWith(chain, value); ok {
+			out = append(out, sub)
+		}
+	}
+	return out
+}
+
+// spreadElements is one spread chain's elements in one frame.
 type spreadElements struct {
+	// specs are the element children, each element read in this frame alone.
 	specs []childSpec
+	// values are the elements themselves, for a chain read from further in.
+	values []spreadElement
+	// outer reports that they are written in the frame's caller (spreadTail).
 	outer bool
 }
 
-// spreadElementsFor builds, once per (invocation, call), the element children
-// of call's spread argument. Memoized so the expansion and the prune's index
+// spreadElement is one element's value. inCaller reports that it is written in
+// the frame's caller, where a parameter it names is bound by the invocation
+// before (handedValue).
+type spreadElement struct {
+	value    *metadata.CallArgument
+	inCaller bool
+}
+
+// spreadElementsFor resolves, once per (invocation, call), the elements of
+// call's spread argument. Memoized so the expansion and the prune's index
 // (spreadSpecVariants) hold the same pointers, and with them the same
 // identities — the agreement internBoundArg exists for.
 func (t *LazyTree) spreadElementsFor(inv, call *metadata.CallGraphEdge) spreadElements {
@@ -86,12 +125,16 @@ func (t *LazyTree) spreadElementsFor(inv, call *metadata.CallGraphEdge) spreadEl
 	if elems, ok := t.spreadElems[key]; ok {
 		return elems
 	}
-	slice := spreadArgOf(call)
-	values, outer, _ := spreadTail(slice, inv, 0)
-	base := childSpec{arg: slice, argEdge: call}
+	values, outer, _ := spreadTail(spreadArgOf(call), inv, 0)
+	base := childSpec{arg: spreadArgOf(call), argEdge: call}
 	elems := spreadElements{outer: outer}
 	for _, elem := range values {
-		if sub, ok := t.substituteWith(base, t.spreadElementValue(inv, call, elem, outer)); ok {
+		value, inCaller := t.spreadElementValue(inv, call, elem, outer)
+		if value == nil {
+			continue
+		}
+		elems.values = append(elems.values, spreadElement{value: value, inCaller: inCaller})
+		if sub, ok := t.substituteWith(base, value); ok {
 			elems.specs = append(elems.specs, sub)
 		}
 	}
@@ -110,28 +153,30 @@ func (t *LazyTree) spreadElementsFor(inv, call *metadata.CallGraphEdge) spreadEl
 //
 // A variadic parameter appended without a spread is the slice as one element,
 // and resolves to nothing: its recorded binding is only its first element.
-func (t *LazyTree) spreadElementValue(inv, call *metadata.CallGraphEdge, elem *metadata.CallArgument, outer bool) *metadata.CallArgument {
+//
+// inCaller reports that the value is written in inv's caller.
+func (t *LazyTree) spreadElementValue(inv, call *metadata.CallGraphEdge, elem *metadata.CallArgument, outer bool) (value *metadata.CallArgument, inCaller bool) {
 	cp := t.contextProvider()
 	if outer {
 		value := handlerArgValue(elem)
 		if lit := closureAssignedTo(cp, inv, value); lit != nil {
-			return lit
+			return lit, false
 		}
-		return value
+		return value, true
 	}
 	if elem.GetKind() != metadata.KindIdent {
-		return handlerArgValue(elem)
+		return handlerArgValue(elem), false
 	}
 	if isVariadicParam(elem, inv) {
-		return nil
+		return nil, false
 	}
 	if lit := closureAssignedTo(cp, call, elem); lit != nil {
-		return lit
+		return lit, false
 	}
-	if _, ok := inv.ParamArgMap[elem.GetName()]; ok {
-		return t.internBoundArg(inv, elem.GetName())
+	if _, ok := inv.ParamArgMap[elem.GetName()]; ok && namesParam(elem, call.Caller) {
+		return t.internBoundArg(inv, elem.GetName()), true
 	}
-	return elem
+	return elem, false
 }
 
 // spreadSpecVariants lists the element children a spread chain can take across
@@ -148,6 +193,42 @@ func (t *LazyTree) spreadSpecVariants(spec childSpec) []childSpec {
 	var out []childSpec
 	for _, in := range t.meta.Callees[enclosing] {
 		out = append(out, t.spreadElementsFor(in, spec.argEdge).specs...)
+	}
+	if t.routeArg(spec.arg) {
+		out = append(out, t.handedSpreadVariants(spec)...)
+	}
+	return out
+}
+
+// handedSpreadVariants enumerates handedSpreadSpecs: every element of every
+// chain passed on to the one spec's registration spreads, and every function
+// handed down for one.
+func (t *LazyTree) handedSpreadVariants(spec childSpec) []childSpec {
+	var out []childSpec
+	add := func(value *metadata.CallArgument) {
+		t.markRouteArg(value)
+		if sub, ok := t.substituteWith(spec, value); ok {
+			out = append(out, sub)
+		}
+	}
+	seen := map[*metadata.CallGraphEdge]bool{spec.argEdge: true}
+	queue := []*metadata.CallGraphEdge{spec.argEdge}
+	for i := 0; i < len(queue); i++ {
+		site := queue[i]
+		for _, inv := range t.meta.Callees[site.Caller.BaseID()] {
+			for _, elem := range t.spreadElementsFor(inv, site).values {
+				add(elem.value)
+				if elem.inCaller {
+					for _, value := range t.handedTo(inv, elem.value) {
+						add(value)
+					}
+				}
+			}
+			if !seen[inv] && forwardedChain(spreadArgOf(site), inv) != nil {
+				seen[inv] = true
+				queue = append(queue, inv)
+			}
+		}
 	}
 	return out
 }

@@ -49,4 +49,8 @@ func TestTestdata_HandlerThroughWrapper(t *testing.T) {
 	if strings.Contains(op.OperationID, "HandlerFunc") {
 		t.Errorf("operationId = %q — the handler was rendered as its type, not resolved", op.OperationID)
 	}
+	// The body is walked through the same two calls the name is resolved by.
+	if _, ok := op.Responses["201"]; !ok || len(op.Responses) != 1 {
+		t.Errorf("responses = %v, want createItem's 201 alone", op.Responses)
+	}
 }

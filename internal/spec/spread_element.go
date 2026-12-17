@@ -70,7 +70,7 @@ func lastSpreadElement(slice *metadata.CallArgument, inv *metadata.CallGraphEdge
 //     base's when xs is provably empty; `append(base, a, b)` ends with a, b;
 //   - the function's own variadic parameter: its elements are inv's variadic
 //     arguments, unless inv spreads a slice of its own, which is one more frame
-//     and is not followed.
+//     (forwardedChain).
 //
 // Everything else — a field, a local slice — is unknown and nil: which value
 // sits at the end is not something the code shows, and the parameter's
@@ -108,14 +108,43 @@ func spreadTail(slice *metadata.CallArgument, inv *metadata.CallGraphEdge, depth
 	return inv.Args[from:], true, false
 }
 
+// forwardedChain returns the slice inv spreads, when slice — written in the
+// function inv invokes — ends with that function's variadic parameter: what
+// inv passes on is then one more frame's chain, written in inv's caller, and
+// ends as slice does.
+//
+//	func (a *Router) POST(p string, hs ...gin.HandlerFunc) { a.handle("POST", p, hs...) }
+//
+// Nil when slice ends with anything else (spreadTail reads it) or inv lists its
+// arguments.
+func forwardedChain(slice *metadata.CallArgument, inv *metadata.CallGraphEdge) *metadata.CallArgument {
+	slice = appendedSlice(slice)
+	if inv == nil || !isVariadicParam(slice, inv) {
+		return nil
+	}
+	return spreadArgOf(inv)
+}
+
 // isVariadicParam reports whether an argument is the bare name of the variadic
-// parameter of the function inv invokes.
+// parameter of the function inv invokes. A local slice can share that name, and
+// the arguments of inv are its elements only when it was made from the
+// parameter (namesParam): `hs := append([]gin.HandlerFunc{auth}, hs...)`, not
+// `hs := chains[key]`.
 func isVariadicParam(arg *metadata.CallArgument, inv *metadata.CallGraphEdge) bool {
 	if arg == nil || arg.GetKind() != metadata.KindIdent {
 		return false
 	}
 	name, _, ok := variadicParamOf(inv)
-	return ok && arg.GetName() == name
+	return ok && arg.GetName() == name && namesParam(arg, inv.Callee)
+}
+
+// appendedSlice returns the slice an expression ends with: the last one spread
+// into an append, at any depth, or the expression itself.
+func appendedSlice(slice *metadata.CallArgument) *metadata.CallArgument {
+	for depth := 0; depth < maxHandlerUnwraps && isBuiltinAppend(slice) && slice.Spread && len(slice.Args) == 2; depth++ {
+		slice = slice.Args[1]
+	}
+	return slice
 }
 
 // isBuiltinAppend reports whether a call is the predeclared append. The callee
