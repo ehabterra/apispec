@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.15] - 2026-12-17
+
+gin and echo static-file routes are documented, and the response headers and
+handler values added in 0.5.14 now hold in more projects: ones that use two
+frameworks, handlers held in an `http.Handler` variable or an alias type, and
+headers set around a `break` or `continue`. String enum values keep their full
+text.
+
 ### Added
 
 - **gin and echo static-file routes.** gin `Static`/`StaticFS`/`StaticFile`/
@@ -46,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literal at package level overwrote the variable, the header was documented
   under the variable's initial value. A name known only at run time is now
   left out (#801).
+- **String enum values keep their exact text.** A constant longer than about
+  70 characters was cut short with `...`, and one holding a quote, a backslash
+  or a line break was documented with Go's escapes still in it (#818).
+- **Constants survive a saved metadata file.** String, float and large integer
+  constants written to metadata YAML loaded back empty. They now load with
+  their value; generated specs were not affected (#802).
 
 ## [0.5.14] - 2026-12-14
 
@@ -2080,7 +2094,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.14...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.15...HEAD
+[0.5.15]: https://github.com/ehabterra/apispec/compare/v0.5.14...v0.5.15
 [0.5.14]: https://github.com/ehabterra/apispec/compare/v0.5.13...v0.5.14
 [0.5.13]: https://github.com/ehabterra/apispec/compare/v0.5.12...v0.5.13
 [0.5.12]: https://github.com/ehabterra/apispec/compare/v0.5.11...v0.5.12

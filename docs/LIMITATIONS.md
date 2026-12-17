@@ -123,12 +123,14 @@ right as far as they go, they just say less than your code knows.
   inside an `r.Method` split: two verbs that answer with the same status are
   documented with the same schema, either the `anyOf` or the one body that was
   kept, so a `PUT` can carry the `GET`'s response. Verbs that answer with
-  different statuses are told apart, and so are handlers registered one per
-  verb (`mux.HandleFunc("PUT /x", h)`).
+  different statuses are told apart, and so are separate handler functions
+  registered one per verb (`mux.HandleFunc("PUT /x", putX)`). One handler
+  registered under several verbs still shares its schema across them.
 - **Request bodies on more than one verb of an `r.Method` split.** When two or
-  more arms decode a request body, only the last one in source order keeps its
-  `requestBody`; the others are documented without one, also when each arm
-  calls its own function. One body-reading arm beside arms that read none is
+  more arms decode a request body, only one verb keeps its `requestBody`: the
+  one with a resolved type over an `interface{}`, otherwise the last in source
+  order. The others are documented without one, also when each arm calls its
+  own function. One body-reading arm beside arms that read none is
   documented correctly, and so are handlers registered one per verb.
 - Validator tags are read with `go-playground/validator` rule syntax, under
   `validate:` and the framework's own key (gin's `binding:`, or any key listed
