@@ -36,7 +36,9 @@ func interfaceVars(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) *Int
 	type named struct {
 		InterfaceVar
 		iface bool
-		at    []token.Pos
+		// read reports that the body names it, beside its declaration.
+		read bool
+		at   []token.Pos
 	}
 	byVar := map[*types.Var]*named{}
 	var order []*named
@@ -72,7 +74,9 @@ func interfaceVars(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) *Int
 		switch n := n.(type) {
 		case *ast.Ident:
 			if v, ok := info.ObjectOf(n).(*types.Var); ok && !v.IsField() && n.Name != "_" {
-				if nv := varOf(v); nv.iface {
+				nv := varOf(v)
+				nv.read = nv.read || info.Uses[n] != nil
+				if nv.iface {
 					nv.at = append(nv.at, n.Pos())
 				}
 			}
@@ -130,7 +134,16 @@ func interfaceVars(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) *Int
 		}
 		out.Vars = append(out.Vars, n.InterfaceVar)
 	}
-	if len(out.Vars) == 0 && len(out.RewrittenResults) == 0 && !out.Jumps {
+	if fn.Type.Results != nil {
+		for _, field := range fn.Type.Params.List {
+			for _, name := range field.Names {
+				if v, ok := info.Defs[name].(*types.Var); ok && (name.Name == "_" || !byVar[v].read) {
+					out.Unread = append(out.Unread, name.Name)
+				}
+			}
+		}
+	}
+	if len(out.Vars) == 0 && len(out.RewrittenResults) == 0 && len(out.Unread) == 0 && !out.Jumps {
 		return nil
 	}
 	return &out

@@ -1297,6 +1297,10 @@ type InterfaceVars struct {
 	// Decls holds the writes `var` declarations make in a method's body, which
 	// Method.AssignmentMap leaves out (Function.AssignmentMap has them).
 	Decls map[string][]Assignment
+	// Unread lists the parameters, of any type, that the body of a function
+	// with results never names: what a caller passes for one cannot be part of
+	// what the function returns.
+	Unread []string
 }
 
 // InterfaceVar is one interface-typed variable a body names.
@@ -1492,6 +1496,13 @@ type Block struct {
 	// statement is INSIDE a region; only the group says two regions are
 	// mutually exclusive.
 	Group int `yaml:"group,omitempty"`
+
+	// Head is where a `for` statement's condition begins, or its post
+	// statement when it has no condition; zero on every other region. Both are
+	// written ahead of the body and run again after each pass of it, so the
+	// loop repeats from Head to the body's end, not over the body alone. Not
+	// serialized: an in-memory fact for the spec layer.
+	Head SourcePoint `yaml:"-"`
 }
 
 // BlockKind names what opened a Block. A string rather than a packed enum

@@ -160,7 +160,8 @@ func (s *handlerValueSet) add(value *metadata.CallArgument, idx int, frame *hand
 	if s.steps++; value == nil || s.steps > maxHandlerValueSteps {
 		return false
 	}
-	if value.GetKind() == metadata.KindIdent && value.GetName() == "nil" {
+	if value.GetKind() == metadata.KindIdent && value.GetName() == "nil" && value.GetType() == "nil" {
+		// The type tells it from a variable that took the name.
 		return true
 	}
 	if value.GetKind() == metadata.KindCall {
@@ -393,10 +394,14 @@ func (s *handlerValueSet) addCall(call *metadata.CallArgument, idx int, frame *h
 // among those of the calls written in them. wrapped reports whether there are
 // any; readable is false when a func converted to a handler stands beside
 // them, whose body is none of a handler method's and so not among the keys.
+//
+// An argument for a parameter the callee never names is none of them: whatever
+// the result holds, it is not that.
 func (s *handlerValueSet) addWrapped(call *metadata.CallArgument, frame *handlerFrame, at readPoint) (wrapped, readable bool) {
 	readable = true
+	body, _ := s.calledBody(call, frame)
 	for _, arg := range call.Args {
-		if arg == nil {
+		if arg == nil || unreadArgument(body, call, arg) {
 			continue
 		}
 		pkg, name, pointer := handlerValueTypeOf(arg)
@@ -422,6 +427,15 @@ func (s *handlerValueSet) addWrapped(call *metadata.CallArgument, frame *handler
 		}
 	}
 	return wrapped, readable || !wrapped
+}
+
+// unreadArgument reports whether a call binds an argument to a parameter its
+// callee never names.
+func unreadArgument(body calleeBody, call, arg *metadata.CallArgument) bool {
+	return body.vars != nil && arg.GetPosition() != "" && slices.ContainsFunc(body.vars.Unread, func(name string) bool {
+		bound, ok := call.ParamArgMap[name]
+		return ok && bound.Position == arg.Position
+	})
 }
 
 // convertsFunc reports whether an argument is a func converted to a named type

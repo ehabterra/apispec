@@ -36,7 +36,7 @@ func (b) ServeHTTP() {}
 
 type embeds struct{ Handler }
 
-func handle(h Handler) {}
+func handle(h Handler) bool { return h != nil }
 
 func one() {
 	var h Handler = a{}
@@ -180,6 +180,38 @@ func loopPost() {
 	}
 }
 
+func loopPostReads() {
+	var h Handler = a{}
+	for i := 0; i < 2; handle(h) {
+		h = b{}
+		i++
+	}
+}
+
+func loopPostReadsOwn() {
+	for i := 0; i < 2; i++ {
+		var h Handler = a{}
+		for j := 0; j < 2; handle(h) {
+			j++
+		}
+		h = never{}
+	}
+}
+
+func loopCondReads() {
+	var h Handler = a{}
+	for i := 0; i < 2 && handle(h); i++ {
+		h = b{}
+	}
+}
+
+func nilShadowed() { handle(pickNamedNil()) }
+
+func pickNamedNil() Handler {
+	var nil Handler = b{}
+	return nil
+}
+
 func otherArm(c bool) {
 	var h Handler = a{}
 	if c {
@@ -290,7 +322,17 @@ func noMethod() {
 // func does.
 func wrap(h Handler) Handler { return embeds{h} }
 
-func wrapEither(g, h Handler) Handler { return embeds{same(g)} }
+func wrapEither(g, h Handler) Handler {
+	if g == nil {
+		return embeds{h}
+	}
+	return embeds{same(g)}
+}
+
+// wrapFirst is given a handler it has no use for.
+func wrapFirst(g, h Handler) Handler { return embeds{same(g)} }
+
+func wrapNamed(g, _ Handler) Handler { return embeds{same(g)} }
 
 func wrapHeld(h Handler) Handler { return wrapBox(box{h: h}) }
 
@@ -312,6 +354,9 @@ func wrapParam(f func(Handler) Handler) { h := f(b{}); handle(h) }
 func wrapInside()                      { h := wrapHeld(b{}); handle(h) }
 func wrapTwice()                       { h := wrap(wrap(b{})); handle(h) }
 func wrapBoth()                        { h := wrapEither(a{}, b{}); handle(h) }
+func wrapUnread()                      { h := wrapFirst(a{}, b{}); handle(h) }
+func wrapUnreadUnknown()               { h := wrapFirst(a{}, pkgVar); handle(h) }
+func wrapBlank()                       { h := wrapNamed(a{}, b{}); handle(h) }
 func wrapKnown() { h := wrapEither(b{}, pkgVar); handle(h) }
 func wrapUnknown() { h := wrap(pkgVar); handle(h) }
 func wrapNone()                        { h := wrap(nil); handle(h) }
@@ -580,6 +625,10 @@ func TestHandlerValueMethodKeys(t *testing.T) {
 		{"overwritten", either, true},
 		{"belowInLoop", either, true},
 		{"loopPost", either, true},
+		{"loopPostReads", either, true}, // the body runs before the post statement
+		{"loopPostReadsOwn", onlyA, true},
+		{"loopCondReads", either, true},
+		{"nilShadowed", onlyB, true},
 		{"closureWrite", either, true},
 		{"closureRead", either, true}, // the write below the literal runs first
 		{"closureWriteAbove", either, true},
@@ -596,6 +645,9 @@ func TestHandlerValueMethodKeys(t *testing.T) {
 		{"wrapInside", onlyB, true},
 		{"wrapTwice", onlyB, true},
 		{"wrapBoth", either, true},
+		{"wrapUnread", onlyA, true}, // its callee never names the other
+		{"wrapUnreadUnknown", onlyA, true},
+		{"wrapBlank", onlyA, true},
 		{"rewrap", onlyA, true},
 		{"wrapBranch", onlyB, true},
 		{"wrapLoop", onlyB, true},

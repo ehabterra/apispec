@@ -206,6 +206,11 @@ right as far as they go, they just say less than your code knows.
   parameters or responses are documented on it. A wrapper given one handler that
   can be followed and one that cannot (`fallback(health{}, s.handler)`)
   documents only the one that can.
+- **A call to `ServeHTTP` on an interface your module declares** (`type Server
+  interface { ServeHTTP(…) }`), made by a handler or by a middleware around it.
+  What the value holds is not looked up at that call, so the route documents the
+  statuses, bodies and parameters of every type in the module that implements
+  the interface. The same code over `http.Handler` is not affected.
 - Command libraries that dispatch through a **factory map** (`mitchellh/cli`,
   `hashicorp/cli`) or **reflection-invoked methods** (`alecthomas/kong`) — the
   command body is never reached from your code, so nothing it registers is

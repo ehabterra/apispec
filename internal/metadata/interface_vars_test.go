@@ -50,7 +50,8 @@ func typeCheckWithImplicits(t *testing.T, src string) (*token.FileSet, *ast.File
 // TestInterfaceVars covers what an assignment list does not show about an
 // interface-typed variable: an address taken anywhere, a range clause that
 // writes it, another variable of the same name, and a result a closure
-// replaces. A variable of any other type says nothing.
+// replaces. A variable of any other type says nothing, but a parameter of any
+// type that the body never names is listed.
 func TestInterfaceVars(t *testing.T) {
 	src := `package p
 type H interface{ Serve() }
@@ -83,6 +84,10 @@ func LitResult() { var h H = c{}; h.Serve(); _ = func() (h H) { return h } }
 func RangeBeside(h H, hs []H) { for _, h := range hs { h.Serve() }; h.Serve() }
 func Package() { { pkg := H(c{}); use(pkg) }; use(pkg) }
 func Qualified(b struct{ h H }) { var h H = c{}; use(b.h, h) }
+func Unread(g H, n int, _ c) H { n = 1; return func(h H) H { return g }(nil) }
+func Dropped(g, h H, x c) H { return g }
+func NoResult(g H) {}
+func (c) MethodUnread(g H) (r H) { return r }
 func NoValue() { var h H = c{}; h.Serve(); { h.Serve(); var h H; use(h) } }
 `
 	fset, file, info := typeCheckWithImplicits(t, src)
@@ -118,7 +123,11 @@ func NoValue() { var h H = c{}; h.Serve(); { h.Serve(); var h H; use(h) } }
 		"Deferred":    {RewrittenResults: []int{1}},
 		"ResultAddr":  {Vars: own, RewrittenResults: []int{0}},
 		"Jump":        {Jumps: true},
-		"Block":       {Vars: []InterfaceVar{sharing("Block", h, 0), sharing("Block", h, 1, 2)}},
+		// A write names the parameter too, which is all the fact says.
+		"Unread":       {Unread: []string{"_"}},
+		"Dropped":      {Unread: []string{"h", "x"}},
+		"MethodUnread": {Unread: []string{"g"}},
+		"Block":        {Vars: []InterfaceVar{sharing("Block", h, 0), sharing("Block", h, 1, 2)}},
 		// The concrete h has writes under the name, and nothing to say.
 		"MixedTypes":   {Vars: []InterfaceVar{sharing("MixedTypes", h, 2, 3)}},
 		"ClosureParam": {Vars: []InterfaceVar{sharing("ClosureParam", h, 0, 2), sharing("ClosureParam", given, 1)}},
