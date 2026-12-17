@@ -103,8 +103,24 @@ func (r *responseDestResolver) WriterDetached(node TrackerNodeInterface) bool {
 	for p := node.GetParent(); p != nil && node.GetArgument() != nil && p.GetEdge() == node.GetEdge(); p = node.GetParent() {
 		node = p
 	}
-	visits := maxApartVisits
-	return r.builtApart(node.GetEdge().Receiver, node, &visits)
+	return r.builtApart(node.GetEdge().Receiver, node, &apartWalk{visits: maxApartVisits, stores: map[apartVar]bool{}})
+}
+
+// apartWalk is the state of one WriterDetached call.
+type apartWalk struct {
+	// visits is what is left of maxApartVisits; once spent, nothing more is
+	// proven and the value may hold the response.
+	visits int
+	// stores are the variables whose stores were taken up. Each is read once: a
+	// variable stored into another leads back to itself through it, and every
+	// answer is only conjoined with the rest, so the first reading settles it.
+	stores map[apartVar]bool
+}
+
+// apartVar is a variable in the frame a node belongs to.
+type apartVar struct {
+	frame TrackerNodeInterface
+	name  string
 }
 
 // madeOnWriter reports whether a call is a method of a type configured as a
@@ -126,10 +142,7 @@ func (r *responseDestResolver) madeOnWriter(call *metadata.CallGraphEdge) bool {
 // captured variable — may hold it, and so may whatever wraps it:
 // `&statusWriter{c.Writer}`, `newStatusWriter(c)`. That is not judged by type,
 // since any application type can carry the writer (golden rule #7).
-//
-// visits is what is left of maxApartVisits; once spent, nothing more is proven
-// and the value may hold the response.
-func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node TrackerNodeInterface, visits *int) bool {
+func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node TrackerNodeInterface, walk *apartWalk) bool {
 	addressed := false
 	for arg != nil {
 		switch arg.GetKind() {
@@ -149,7 +162,7 @@ func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node Track
 	if basicValue(arg) {
 		return true
 	}
-	if *visits--; *visits < 0 {
+	if walk.visits--; walk.visits < 0 {
 		return false
 	}
 	allApart := func(parts []*metadata.CallArgument) bool {
@@ -157,7 +170,7 @@ func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node Track
 			if part != nil && part.GetKind() == metadata.KindKeyValue {
 				part = part.Fun
 			}
-			return !r.builtApart(part, node, visits)
+			return !r.builtApart(part, node, walk)
 		})
 	}
 	edge := node.GetEdge()
@@ -166,10 +179,10 @@ func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node Track
 		return true
 	case metadata.KindIdent:
 		if rhs := latestAssignment(r.contextProvider, edge, arg.GetName()); rhs != nil {
-			return r.builtApart(rhs, node, visits) && r.storesApart(arg.GetName(), node, visits)
+			return r.builtApart(rhs, node, walk) && r.storesApart(arg.GetName(), node, walk)
 		}
 		if passed, at := resolveArgThroughParams(arg, node); passed != nil && passed != arg && at != nil {
-			return r.builtApart(passed, at, visits)
+			return r.builtApart(passed, at, walk)
 		}
 		// `var buf bytes.Buffer`, then `render(&buf, …)`: nothing is assigned to
 		// read an origin from, so the type answers. One the project declares
@@ -180,7 +193,7 @@ func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node Track
 	case metadata.KindCall:
 		fun := arg.Fun
 		if fun != nil && fun.GetKind() == metadata.KindSelector && fun.ReceiverType != nil {
-			return r.builtApart(fun.X, node, visits) && allApart(arg.Args)
+			return r.builtApart(fun.X, node, walk) && allApart(arg.Args)
 		}
 		// A local function can return what it captured, as no argument shows.
 		if fun != nil && fun.GetKind() == metadata.KindIdent &&
@@ -198,50 +211,50 @@ func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node Track
 // `x.inner.ResponseWriter = w` and `*x = statusWriter{w}`.
 //
 // A store through another variable counts when that one may lead to the same
-// value: `y := x`, then `y.ResponseWriter = w`. Any variable whose value
-// mentions name is taken to (`o := outer{x}`, `y := wrap(x)`): one too many
-// only leaves the writer unproven. The stores are only conjoined, so their
-// order does not matter.
-func (r *responseDestResolver) storesApart(name string, node TrackerNodeInterface, visits *int) bool {
+// value: `y := x`, then `y.ResponseWriter = w`. Any variable given a value that
+// mentions name is taken to, whether assigned it (`o := outer{x}`, `y :=
+// wrap(x)`) or stored it (`o.in = x`): one too many only leaves the writer
+// unproven. The stores are only conjoined, so their order does not matter.
+func (r *responseDestResolver) storesApart(name string, node TrackerNodeInterface, walk *apartWalk) bool {
 	impl, ok := r.contextProvider.(*ContextProviderImpl)
-	if !ok {
+	self := apartVar{node, name}
+	if !ok || walk.stores[self] {
 		return true
 	}
-	scope := callerAssignmentMap(impl, node.GetEdge(), name)
-	stores := map[string][]*metadata.CallArgument{}
-	for _, assigns := range scope {
+	walk.stores[self] = true
+	// Every assignment in scope, by the variable it goes into or through.
+	into := map[string][]*metadata.Assignment{}
+	stored := false
+	for _, assigns := range callerAssignmentMap(impl, node.GetEdge(), name) {
 		for i := range assigns {
-			into := &assigns[i].Lhs
-			if into.GetKind() == metadata.KindIdent {
-				continue
+			root := &assigns[i].Lhs
+			for root != nil && root.GetKind() != metadata.KindIdent {
+				root = root.X
 			}
-			for into != nil && into.GetKind() != metadata.KindIdent {
-				into = into.X
-			}
-			if into != nil {
-				stores[into.GetName()] = append(stores[into.GetName()], &assigns[i].Value)
+			if root != nil {
+				into[root.GetName()] = append(into[root.GetName()], &assigns[i])
+				stored = stored || root != &assigns[i].Lhs
 			}
 		}
 	}
-	if len(stores) == 0 {
+	if !stored {
 		return true
 	}
 	leads := map[string]bool{name: true}
-	mentions := func(a metadata.Assignment) bool {
-		return a.Lhs.GetKind() == metadata.KindIdent &&
-			slices.ContainsFunc(identsIn(&a.Value, wrapperExprDepth), func(id string) bool { return leads[id] })
+	mentions := func(a *metadata.Assignment) bool {
+		return slices.ContainsFunc(identsIn(&a.Value, wrapperExprDepth), func(id string) bool { return leads[id] })
 	}
 	for grown := true; grown; {
 		grown = false
-		for v, assigns := range scope {
+		for v, assigns := range into {
 			if !leads[v] && slices.ContainsFunc(assigns, mentions) {
 				leads[v], grown = true, true
 			}
 		}
 	}
 	for v := range leads {
-		for _, value := range stores[v] {
-			if !r.builtApart(value, node, visits) {
+		for _, a := range into[v] {
+			if a.Lhs.GetKind() != metadata.KindIdent && !r.builtApart(&a.Value, node, walk) {
 				return false
 			}
 		}
