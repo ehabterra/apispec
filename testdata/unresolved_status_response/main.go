@@ -445,7 +445,6 @@ func recorderWrittenFirst(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(statusFor(r))
 }
 
-// responder is built from nothing; the writer is handed to its method.
 // recorderThenDeclared sends the recorder a status ahead of its own headers,
 // which are still open.
 func recorderThenDeclared(w http.ResponseWriter, r *http.Request) {
@@ -467,6 +466,7 @@ func sentThenDeclared(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(statusFor(r))
 }
 
+// responder is built from nothing; the writer is handed to its method.
 type responder struct{}
 
 func newResponder() *responder { return &responder{} }
