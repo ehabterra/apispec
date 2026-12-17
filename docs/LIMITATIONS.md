@@ -132,6 +132,16 @@ right as far as they go, they just say less than your code knows.
   order. The others are documented without one, also when each arm calls its
   own function. One body-reading arm beside arms that read none is
   documented correctly, and so are handlers registered one per verb.
+- **A gorilla/mux handler registered straight on a prefix.**
+  `r.PathPrefix("/files/").Handler(h)`, or the same chain ending in
+  `HandlerFunc`, documents no operation, with or without `.Methods(...)`. A
+  `PathPrefix` that leads to a `Subrouter()`, or to a router mounted under it,
+  is followed, and so is a handler registered with `r.Path("/x")`.
+- **Static files outside gin, echo and httprouter.** fiber's `app.Static`
+  documents no operation, and neither does an `http.FileServer` mounted with
+  chi's `Mount`. One passed to chi's or `net/http`'s `Handle` is documented
+  with a placeholder response instead of a file download, and as a `POST` when
+  a `net/http` pattern names no verb.
 - Validator tags are read with `go-playground/validator` rule syntax, under
   `validate:` and the framework's own key (gin's `binding:`, or any key listed
   in `framework.validateTags`). Comparison validators (`gt`/`gte`/`lt`/`lte`)
@@ -175,8 +185,8 @@ right as far as they go, they just say less than your code knows.
 
 Unresolved paths are *reported*, not silently dropped: each names its
 registration site on stderr and comes back from `Generator.UnresolvedPaths()`.
-The bodies dropped by the first two items are not reported, and `--strict`
-does not catch them.
+What the first four items drop is not reported, and `--strict` does not catch
+it.
 
 ## Guardrails worth having
 
