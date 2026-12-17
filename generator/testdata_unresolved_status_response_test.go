@@ -55,8 +55,14 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		"GET /same-beside-502": {"502": "application/json=ErrorResp"},
 		// Negative: neither the status nor the bytes are the response's.
 		"GET /raw-recorder-beside-502": {"204": "", "502": ""},
-		"GET /typed-in-helper":         {"default": "application/json=Item"},
-		"GET /typed-arm":               {"default": "application/json=Item"},
+		// Nor does what a recorder was sent document the status the response was:
+		// that one went out with no body, unless one was written to it too.
+		"GET /status-beside-recorder":          {"502": "application/json=ErrorResp", "default": ""},
+		"GET /status-beside-recorder-helper":   {"502": "", "default": ""},
+		"GET /status-beside-recorder-declared": {"502": "", "default": "text/csv=binary"},
+		"GET /raw-beside-recorder":             {"502": "", "default": "application/json="},
+		"GET /typed-in-helper":                 {"default": "application/json=Item"},
+		"GET /typed-arm":                       {"default": "application/json=Item"},
 		// The write one call down, alone, beside another helper's 502, and
 		// under a declaration made here.
 		"GET /helper":          {"default": ""},
@@ -131,8 +137,11 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		// it here once a body written to a recorder is recognised.
 		"GET /recorder-first":         {"default": ""},
 		"GET /recorder-written-first": {"200": "text/plain; charset=utf-8=binary", "default": ""},
+		// Nor is it the handler's own response, which a write one call down is
+		// measured against.
+		"GET /recorder-then-helper": {"202": "", "default": ""},
 		// Nor does it close the response's headers, as a status sent to the
-		// response does. The first 202 is the recorder's, as the 200 above is.
+		// response does. The first 202 is the recorder's, as the two above are.
 		"GET /recorder-then-declared": {"202": "", "default": "text/csv=binary"},
 		"GET /sent-then-declared":     {"202": ""},
 		// How a responder was built says nothing of the writer it is handed.
@@ -154,6 +163,7 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 	for path, want := range map[string]map[string]any{
 		"/headed":                 {"X-Proxied": "1"},
 		"/raw-beside-502-headed":  {"X-Proxied": "1"},
+		"/status-beside-recorder": {"X-Proxied": "1"},
 		"/headed-arms":            {"X-Proxied": "1", "X-Source": nil},
 		"/headed-bare-arm":        {"X-Proxied": "1"},
 		"/recorder-then-declared": {"X-Proxied": "1"},
@@ -198,6 +208,9 @@ func TestTestdata_UnresolvedStatusResponseGin(t *testing.T) {
 		"GET /writer-used":     {"default": ""},
 		// Negative: not the response's writer.
 		"GET /recorder": {"204": ""},
+		// Nor does a status sent to one replace the context's. The 202 is the
+		// recorder's: current behaviour, as on net/http.
+		"GET /recorder-after": {"202": "", "default": ""},
 		// Unchanged.
 		"GET /const-status": {"202": ""},
 		// Negative: the call that passes the unreadable status sends a body too,

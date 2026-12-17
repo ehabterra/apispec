@@ -150,6 +150,63 @@ func rawRecorderBeside502(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// statusBesideRecorder answers with that status, and sends the bytes to a
+// recorder alone.
+func statusBesideRecorder(w http.ResponseWriter, r *http.Request) {
+	resp, err := fetch(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(ErrorResp{Message: err.Error()})
+		return
+	}
+	b, _ := io.ReadAll(resp.Body)
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	w.Header().Set("X-Proxied", "1")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = scratch.Write(b)
+}
+
+// statusBesideRecorderHelper does so through a helper that takes any writer.
+func statusBesideRecorderHelper(w http.ResponseWriter, r *http.Request) {
+	resp, err := fetch(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	b, _ := io.ReadAll(resp.Body)
+	w.WriteHeader(resp.StatusCode)
+	writeAll(httptest.NewRecorder(), b)
+}
+
+// statusBesideRecorderDeclared declares a media type, which goes with the
+// status.
+func statusBesideRecorderDeclared(w http.ResponseWriter, r *http.Request) {
+	resp, err := fetch(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	b, _ := io.ReadAll(resp.Body)
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	w.Header().Set("Content-Type", "text/csv")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = scratch.Write(b)
+}
+
+// rawBesideRecorder sends the bytes to a recorder first, then to the response.
+func rawBesideRecorder(w http.ResponseWriter, r *http.Request) {
+	resp, err := fetch(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	b, _ := io.ReadAll(resp.Body)
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	w.WriteHeader(resp.StatusCode)
+	_, _ = scratch.Write(b)
+	_, _ = w.Write(b)
+}
+
 // typedInHelper writes the status here and the body one call down.
 func typedInHelper(w http.ResponseWriter, r *http.Request) {
 	resp, _ := fetch(r)
@@ -686,6 +743,14 @@ func recorderWrittenFirst(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(statusFor(r))
 }
 
+// recorderThenHelper leaves its own answer to a helper: only the recorder is
+// written to here.
+func recorderThenHelper(w http.ResponseWriter, r *http.Request) {
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	scratch.WriteHeader(http.StatusAccepted)
+	relayStatus(w, r)
+}
+
 // recorderThenDeclared sends the recorder a status ahead of its own headers,
 // which are still open.
 func recorderThenDeclared(w http.ResponseWriter, r *http.Request) {
@@ -823,6 +888,10 @@ func main() {
 	mux.HandleFunc("GET /raw-helper-beside-502", rawHelperBeside502)
 	mux.HandleFunc("GET /same-beside-502", sameBeside502)
 	mux.HandleFunc("GET /raw-recorder-beside-502", rawRecorderBeside502)
+	mux.HandleFunc("GET /status-beside-recorder", statusBesideRecorder)
+	mux.HandleFunc("GET /status-beside-recorder-helper", statusBesideRecorderHelper)
+	mux.HandleFunc("GET /status-beside-recorder-declared", statusBesideRecorderDeclared)
+	mux.HandleFunc("GET /raw-beside-recorder", rawBesideRecorder)
 	mux.HandleFunc("GET /typed-in-helper", typedInHelper)
 	mux.HandleFunc("GET /const-status", constStatus)
 	mux.HandleFunc("GET /stream-only", streamOnly)
@@ -874,6 +943,7 @@ func main() {
 	mux.HandleFunc("GET /recorder-stored", recorderStored)
 	mux.HandleFunc("GET /recorder-first", recorderFirst)
 	mux.HandleFunc("GET /recorder-written-first", recorderWrittenFirst)
+	mux.HandleFunc("GET /recorder-then-helper", recorderThenHelper)
 	mux.HandleFunc("GET /recorder-then-declared", recorderThenDeclared)
 	mux.HandleFunc("GET /sent-then-declared", sentThenDeclared)
 	mux.HandleFunc("GET /responded", responded)

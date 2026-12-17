@@ -278,6 +278,12 @@ func TestPairAndFillResponsesUnreadStatus(t *testing.T) {
 		check(t, pair(nil, recorded(unread()), h(unread())), "-1")
 		check(t, pair(nil, recorded(known(202)), h(unread())), "-1", "202")
 		check(t, pair(nil, recorded(item()), h(unread())), "-1", "200")
+		// Nor sent after the write: a body documents it no more than a status
+		// replaces it.
+		check(t, pair(nil, h(unread()), recorded(item())), "-1", "-2")
+		deferred := unread()
+		deferred.DefersHeaders = true
+		check(t, pair(nil, h(deferred), recorded(known(202))), "-1", "202")
 	})
 	t.Run("nor does it close the response's headers", func(t *testing.T) {
 		recorded := func(r *ResponseInfo) frag {

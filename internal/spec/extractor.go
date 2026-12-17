@@ -3283,7 +3283,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			if _, stored := sentAs[g]; !stored || g.resp.HeaderDeclaration {
 				continue
 			}
-			if d := frameDepth(g.chain); ownDepth < 0 || d < ownDepth {
+			// One sent to a recorder is no response of the handler's.
+			if d := frameDepth(g.chain); (ownDepth < 0 || d < ownDepth) && !isDetached(g) {
 				ownDepth = d
 			}
 		}
@@ -3349,6 +3350,11 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 					// later one it always goes on to: gin's `c.Status(code)`,
 					// then `c.JSON(200, v)`, sends the 200.
 					replaced = f.resp.DefersHeaders && x != y && alwaysReaches(f.chain, x, y)
+				}
+				// What a recorder is sent neither documents nor replaces it. Asked
+				// last: it can walk the frames above.
+				if (documented || replaced) && isDetached(g) {
+					documented, replaced = false, false
 				}
 				if documented {
 					// The slot's own response: storing can replace the fragment's.

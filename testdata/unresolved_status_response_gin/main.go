@@ -161,6 +161,14 @@ func recorder(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// recorderAfter records the status on the context, then sends a recorder another:
+// that one does not replace it.
+func recorderAfter(c *gin.Context) {
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	c.Status(statusFor(c))
+	scratch.WriteHeader(http.StatusAccepted)
+}
+
 func main() {
 	r := gin.New()
 	r.GET("/proxy", proxy)
@@ -181,5 +189,6 @@ func main() {
 	r.GET("/writer-passed", writerPassed)
 	r.GET("/writer-used", writerUsed)
 	r.GET("/recorder", recorder)
+	r.GET("/recorder-after", recorderAfter)
 	_ = r.Run()
 }
