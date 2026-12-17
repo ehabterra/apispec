@@ -56,24 +56,42 @@ func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part r
 	if !part.matcher.pattern.HandlerArgFromEnd || spreadArgOf(part.edge) != arg {
 		return named(arg)
 	}
-	end := sliceEndAt(cp, part.edge)
+	// The registrar can be a wrapper that takes a handler in front of the chain,
+	// and registers that one when the chain is empty (chainSiteOf).
+	var head *metadata.CallArgument
+	if i > part.matcher.pattern.HandlerArgIndex {
+		head = part.edge.Args[i-1]
+	}
+	// chained is the caller's last argument from the wrapper's parameter j on, or
+	// from the one in front of it, which first is when the caller passes none.
+	chained := func(j int, first *metadata.CallArgument) (int, bool, bool) {
+		if first == nil {
+			return j, true, j >= 0
+		}
+		k, ok := p.indexOf(w, first)
+		return k, true, ok && k == j-1
+	}
+	end := sliceEndAt(cp, part.edge, head != nil)
 	switch {
 	case end == nil && arg.GetKind() == metadata.KindCall && !isBuiltinAppend(arg):
 		// A helper's result, written in the registration (`POST(p,
 		// r.wrapped(h)...)`), is read as any handler a call returns is.
 		return named(arg)
 	case end == nil:
-		j, ok := p.convertedChain(cp, w, arg)
-		return j, ok, ok
+		if j, ok := p.convertedChain(cp, w, arg); ok {
+			return chained(j, head)
+		}
+		return 0, false, false
 	case end.skip > 0:
 		return 0, false, false
+	case end.empty() && head != nil:
+		return named(head)
 	case end.param != "":
-		j := slices.Index(p.paramsOf(w), end.param)
-		if first := end.before.last(); first != nil {
-			k, ok := p.indexOf(w, first)
-			return k, true, ok && k == j-1
+		first := end.before.last()
+		if end.before.empty() {
+			first = head
 		}
-		return j, true, j >= 0
+		return chained(slices.Index(p.paramsOf(w), end.param), first)
 	}
 	last := end.last()
 	if last == nil || (last.GetKind() == metadata.KindIdent && last.Param && p.isVariadic(w, slices.Index(p.paramsOf(w), last.GetName()))) {
@@ -96,7 +114,8 @@ func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part r
 // element it ends with (sliceEnd), but each is the caller's, converted, as
 // `GET(p, adapt(h))` is. Another parameter, or a function the method names
 // itself, could be the one it ends with, and then nothing is claimed (golden
-// rule #7).
+// rule #7). Nor is it when they need not be in the caller's order (chainElem):
+// the caller's last is then not the slice's.
 func (p *paramIndex) convertedChain(cp ContextProvider, w *wrapperMethod, slice *metadata.CallArgument) (int, bool) {
 	chain := len(p.paramsOf(w)) - 1
 	if !p.isVariadic(w, chain) {
@@ -107,7 +126,7 @@ func (p *paramIndex) convertedChain(cp ContextProvider, w *wrapperMethod, slice 
 		c.flow = impl.controlFlow()
 	}
 	part := c.read(slice, codePos{})
-	return chain, part.ok && part.chain
+	return chain, part.ok && part.chain && part.inOrder()
 }
 
 // chainPart is what convertedChain finds one value to be made of.
@@ -123,12 +142,34 @@ type chainPart struct {
 	// plain: it is text or a number, which says nothing of a handler made from
 	// it: a slice as long as the chain need not hold any of the chain's.
 	plain bool
+	// elem is the element of the chain it is made from, nil for all of it.
+	elem *chainElem
+}
+
+// chainElem tells which element of the chain a value is made from.
+type chainElem struct {
+	// index is the variable, or the number, it is read at: i for `ms[i]` and
+	// for m in `for i, m := range ms`. Empty when that is neither.
+	index string
+	// rising: from one turn of a loop to the next, it is a later element.
+	rising bool
 }
 
 // and is the part two values make up together.
 func (p chainPart) and(q chainPart) chainPart {
-	return chainPart{ok: p.ok && q.ok, chain: p.chain || q.chain, own: p.own || q.own}
+	out := chainPart{ok: p.ok && q.ok, chain: p.chain || q.chain, own: p.own || q.own, elem: p.elem}
+	switch {
+	case p.elem == nil:
+		out.elem = q.elem
+	case q.elem != nil && *p.elem != *q.elem:
+		out.elem = &chainElem{}
+	}
+	return out
 }
+
+// inOrder reports whether one value after the other, as the turns of a loop
+// make them, has the elements in the caller's order.
+func (p chainPart) inOrder() bool { return p.elem == nil || p.elem.rising }
 
 // listed is p as the elements of a slice: whatever else is in it is one too.
 func (p chainPart) listed() chainPart {
@@ -168,8 +209,14 @@ func (c *chainWalk) read(arg *metadata.CallArgument, pos codePos) chainPart {
 			return chainPart{ok: empty, own: !empty}
 		}
 		return c.read(arg.X, pos)
-	case metadata.KindParen, metadata.KindIndex, metadata.KindTypeAssert:
+	case metadata.KindParen, metadata.KindTypeAssert:
 		return c.read(arg.X, pos)
+	case metadata.KindIndex:
+		part := c.read(arg.X, pos)
+		if part.chain && part.elem == nil {
+			part.elem = c.element(arg.Fun)
+		}
+		return part
 	case metadata.KindCompositeLit:
 		return c.each(arg.Args, pos).listed()
 	case metadata.KindTypeConversion:
@@ -188,19 +235,65 @@ func (c *chainWalk) each(args []*metadata.CallArgument, pos codePos) chainPart {
 	return all
 }
 
+// element returns the element of the chain an index names.
+func (c *chainWalk) element(index *metadata.CallArgument) *chainElem {
+	elem := &chainElem{index: indexName(index)}
+	if elem.index == "" || index.GetKind() != metadata.KindIdent {
+		return elem
+	}
+	// The key of a range clause rises, and so does a counter that starts at 0.
+	writes := c.p.writesOf(c.w, elem.index)
+	elem.rising = len(writes) > 0 && !slices.ContainsFunc(writes, func(w metadata.Assignment) bool {
+		return !w.Range && (w.Value.GetKind() != metadata.KindLiteral || w.Value.GetValue() != "0")
+	})
+	return elem
+}
+
+// indexName returns the variable or the number an index is, "" for anything
+// else, which two places can write alike and not mean the same.
+func indexName(index *metadata.CallArgument) string {
+	if index != nil {
+		switch index.GetKind() {
+		case metadata.KindIdent:
+			return index.GetName()
+		case metadata.KindLiteral:
+			return index.GetValue()
+		}
+	}
+	return ""
+}
+
 // literal reads a function literal: an adapter written out, one per turn of a
 // loop and around a handler of the chain. One written once, or around nothing of
 // the chain's, is a handler of the method's own.
 func (c *chainWalk) literal(lit *metadata.CallArgument, pos codePos) chainPart {
 	if m := c.p.methodOf(c.w); m != nil && c.flow.loops(pos, codePos{}) {
 		used := m.LiteralVars[lit.GetPosition()]
+		all := chainPart{ok: true}
 		for i := range used {
-			if part := c.variable(&used[i]); part.ok && part.chain {
-				return part
+			if part := c.read(&used[i], pos); part.ok && part.chain {
+				all = all.and(part)
 			}
+		}
+		if all.chain {
+			return all
 		}
 	}
 	return chainPart{own: true}
+}
+
+// joined reads an append, which keeps the order of the chain as long as what one
+// turn of a loop adds goes last, and the turns take the elements in order.
+func (c *chainWalk) joined(call *metadata.CallArgument, pos codePos) chainPart {
+	all := chainPart{ok: true}
+	for i, arg := range call.Args {
+		part := c.read(arg, pos)
+		if (i > 0 && !part.inOrder()) || (i == 0 && call.Spread && part.elem != nil) {
+			return chainPart{own: true}
+		}
+		all = all.and(part)
+	}
+	return all.listed()
 }
 
 // call reads a call: an append for all it joins, make for its length, and any
@@ -211,7 +304,7 @@ func (c *chainWalk) call(call *metadata.CallArgument, pos codePos) chainPart {
 	if fun := call.Fun; fun != nil && fun.GetKind() == metadata.KindIdent && fun.GetPkg() == "" {
 		switch fun.GetName() {
 		case "append":
-			return c.each(call.Args, pos).listed()
+			return c.joined(call, pos)
 		case "make":
 			if len(call.Args) < 2 {
 				return chainPart{}
@@ -227,7 +320,8 @@ func (c *chainWalk) call(call *metadata.CallArgument, pos codePos) chainPart {
 		switch {
 		case part.plain:
 		case part.ok:
-			out.ok, out.chain = true, out.chain || part.chain
+			out = out.and(part)
+			out.ok = true
 		case a.GetKind() == metadata.KindCompositeLit, declaredFunc(a) != nil, slices.ContainsFunc(namedIn(a, wrapperExprDepth), c.rival):
 			return chainPart{own: true}
 		}
@@ -277,7 +371,12 @@ func (c *chainWalk) written(ident *metadata.CallArgument) chainPart {
 	for _, w := range c.p.writesOf(c.w, name) {
 		if name != c.chain || w.Shadow != isChain {
 			written = true
-			part = part.and(c.read(&w.Value, assignmentPos(c.p.meta, &w)))
+			value := c.read(&w.Value, assignmentPos(c.p.meta, &w))
+			if w.Range && value.chain && value.elem == nil {
+				// A call says nothing of the order it yields them in.
+				value.elem = &chainElem{index: indexName(w.Index), rising: w.Value.GetKind() != metadata.KindCall}
+			}
+			part = part.and(value)
 		}
 	}
 	if m := c.p.methodOf(c.w); m != nil {
@@ -287,11 +386,33 @@ func (c *chainWalk) written(ident *metadata.CallArgument) chainPart {
 			case w.Value.GetKind() == "":
 				part = part.and(chainPart{own: true}) // written through its address
 			default:
-				part = part.and(c.read(&w.Value, assignmentPos(c.p.meta, &w)).listed())
+				part = part.and(c.stored(&w))
 			}
 		}
 	}
 	part.ok = part.ok && written
 	c.seen[key] = part
 	return part
+}
+
+// stored reads what a store puts in a slice. Only an element that goes where the
+// chain has it (`hs[i] = adapt(ms[i])`), or all of them copied from the first on,
+// are known to keep the order.
+func (c *chainWalk) stored(w *metadata.Assignment) chainPart {
+	part := c.read(&w.Value, assignmentPos(c.p.meta, w)).listed()
+	if !part.chain {
+		return part
+	}
+	to := indexName(w.Index)
+	switch {
+	case to == "":
+	case w.Range:
+		if low, ok := lowerBound(&w.Value); to == "0" && part.elem == nil && (w.Value.GetKind() != metadata.KindSlice || (ok && low == 0)) {
+			return part
+		}
+	case part.elem != nil && part.elem.index == to:
+		part.elem = nil // each in its place, it is the chain again
+		return part
+	}
+	return chainPart{own: true}
 }

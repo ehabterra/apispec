@@ -319,7 +319,17 @@ func TestSliceStores(t *testing.T) {
 		"Grown":        {`d := append(a, x); d[0] = y`, map[string]string{"a": "y;", "d": "y;"}},
 		"GrownBase":    {`d := append(a, x); a[0] = y; _ = d`, map[string]string{"a": "y;"}},
 		"Spread":       {`d := append([]int{}, a...); d[0] = x`, map[string]string{"d": "x;"}},
-		"Parameter":    {`{ in := a; in[0] = x }; in[0] = y`, map[string]string{"a": "x;", "in": "shadow x;y;"}},
+		// An append writes over what the base does not show and others do.
+		"Over":        {`_ = append(a[:0], x, y)`, map[string]string{"a": "x;y;"}},
+		"OverAll":     {`_ = append(a[:1], b...)`, map[string]string{"a": "of b;"}},
+		"OverTwice":   {`_ = append(append(a[:0], x), y)`, map[string]string{"a": "y;x;"}},
+		"OverVar":     {`d := a[:0]; e := list(d); e = append(e, x)`, map[string]string{"a": "x;", "d": "x;"}},
+		"OverReset":   {`a = append(a[:0], x)`, map[string]string{}},
+		"OverResult":  {`d := append(a[:0], x); _ = d`, map[string]string{"a": "x;"}},
+		"OverBase":    {`d := append(a[:0], x); a[0] = y; _ = d`, map[string]string{"a": "x;y;", "d": "y;"}},
+		"OverNothing": {`_ = append(a[:0]); _ = append(a[1:], x); _ = append(b[:1:1], y)`, map[string]string{}},
+		"OverClipped": {`d := a[:1:1]; d = append(d, x); e := a[:1:2]; e = append(e, y)`, map[string]string{"a": "y;", "d": "y;"}},
+		"Parameter":   {`{ in := a; in[0] = x }; in[0] = y`, map[string]string{"a": "x;", "in": "shadow x;y;"}},
 	}
 	var src strings.Builder
 	src.WriteString("package p\ntype list []int\n")
@@ -336,6 +346,89 @@ func TestSliceStores(t *testing.T) {
 	for _, m := range md.TypeInPackage("p", "list").Methods {
 		name := md.StringPool.GetString(m.Name)
 		checkStores(t, name, m.SliceStores, cases[strings.TrimPrefix(name, "M")].want)
+	}
+}
+
+// TestStoreIndex covers which element a store or a range value is recorded for:
+// none for one that goes through another variable, or a part of this one.
+func TestStoreIndex(t *testing.T) {
+	src := `package p
+func Fn(i int, v string, in ...string) {
+	a, b, c, d := []string{}, []string{}, []string{}, []string{}
+	a[i] = v
+	(a)[0] = v
+	a[1:][i] = v
+	copy(b, in)
+	copy(b[2:], in)
+	copy(b[1:][1:], in)
+	copy(b[:], in)
+	for _, c[0] = range in { }
+	e := d
+	e[i] = v
+	_ = append(d[:0], v)
+	for k, w := range in { _, _ = k, w }
+}
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+	fn := md.FunctionInPackage("p", "Fn")
+	indexes := func(writes []Assignment) string {
+		var out []string
+		for _, w := range writes {
+			if w.Index == nil {
+				out = append(out, "?")
+				continue
+			}
+			out = append(out, CallArgToString(w.Index))
+		}
+		return strings.Join(out, " ")
+	}
+	for name, want := range map[string]string{"a": "i 0 ?", "b": "0 2 ? 0", "c": "?", "d": "? ?", "e": "i ?"} {
+		if got := indexes(fn.SliceStores[name]); got != want {
+			t.Errorf("stores in %s go to %q, want %q", name, got, want)
+		}
+	}
+	for name, want := range map[string]string{"k": "?", "w": "k"} {
+		if got := indexes(fn.ShadowDecls[name]); got != want {
+			t.Errorf("%s ranges with the key %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestAddressedLocals covers the local variables whose address a body takes,
+// of those a write through it can make stand for another handler.
+func TestAddressedLocals(t *testing.T) {
+	src := `package p
+type F func()
+func (f *F) Set() {}
+type S struct{ f F }
+func (s *S) Set() {}
+func Fn(param F, ok bool) {
+	var a, b, c, d F
+	var e any
+	s, p := S{}, &S{}
+	n := 0
+	q, r := &a, &(e)
+	b.Set()
+	func() { _ = &c; _ = &c }()
+	s.Set(); p.Set()
+	_, _, _, _, _, _, _ = q, r, &param, &n, &s, &p.f, d
+	z := &p
+	_ = z
+}
+func (s S) M() { f := s.f; _ = &f }
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+	if got, want := md.FunctionInPackage("p", "Fn").AddressedLocals, []string{"a", "e", "b", "c", "p"}; !slices.Equal(got, want) {
+		t.Errorf("Fn takes the address of %v, want %v", got, want)
+	}
+	for _, m := range md.TypeInPackage("p", "S").Methods {
+		if name := md.StringPool.GetString(m.Name); name == "M" && !slices.Equal(m.AddressedLocals, []string{"f"}) {
+			t.Errorf("M takes the address of %v, want f", m.AddressedLocals)
+		}
 	}
 }
 
@@ -360,7 +453,7 @@ func (s S) None() { _ = func() { _ = s } }
 	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
 		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
 	want := map[string]string{
-		"Variadic": "6 a b s in;6 in a;",
+		"Variadic": "6 a b s []int[int];6 []int[int] a;",
 		"Plain":    "11 h a;",
 		"None":     "",
 	}
@@ -369,7 +462,7 @@ func (s S) None() { _ = func() { _ = s } }
 		for _, at := range slices.Sorted(maps.Keys(m.LiteralVars)) {
 			got += strings.Split(at, ":")[1]
 			for _, v := range m.LiteralVars[at] {
-				got += " " + v.GetName()
+				got += " " + CallArgToString(&v)
 			}
 			got += ";"
 		}

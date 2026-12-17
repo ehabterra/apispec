@@ -1279,6 +1279,8 @@ type Method struct {
 
 	// AddressedParams: see Function.AddressedParams.
 	AddressedParams []string `yaml:"-"`
+	// AddressedLocals: see Function.AddressedLocals.
+	AddressedLocals []string `yaml:"-"`
 	// ShadowedParams: see Function.ShadowedParams.
 	ShadowedParams []string `yaml:"-"`
 	// InterfaceVars: see Function.InterfaceVars.
@@ -1288,8 +1290,9 @@ type Method struct {
 	// SliceStores: see Function.SliceStores.
 	SliceStores map[string][]Assignment `yaml:"-"`
 	// LiteralVars lists, by the position of a function literal in the method's
-	// body, the variables of the method it reads (see literalVars, which says
-	// for which literals). Not serialized, like ShadowDecls.
+	// body, the variables of the method it reads, and the elements it reads of
+	// its slices (see literalVars, which says for which literals). Not
+	// serialized, like ShadowDecls.
 	LiteralVars map[string][]CallArgument `yaml:"-"`
 }
 
@@ -1383,6 +1386,10 @@ type Function struct {
 	// passed. Not serialized, like Method.RecvName: an in-memory fact for the
 	// spec layer.
 	AddressedParams []string `yaml:"-"`
+	// AddressedLocals is AddressedParams for the variables the body declares,
+	// of those that can stand for a handler (see addressedLocals). Not
+	// serialized, like AddressedParams.
+	AddressedLocals []string `yaml:"-"`
 	// ShadowedParams names the parameters a declaration in the body shadows —
 	// `var res = …` in a branch, a range variable, a closure parameter. A
 	// return of `res` may then hand back the local, not what the caller
@@ -1393,16 +1400,17 @@ type Function struct {
 	// AddressedParams.
 	InterfaceVars *InterfaceVars `yaml:"-"`
 	// ShadowDecls holds, by name, the `var` declarations and range clauses
-	// that write a local named like a parameter or any slice variable (see
-	// shadowDecls). Every other write to one is an AssignmentMap entry, and a
+	// that write a local named like a parameter, or any variable that holds a
+	// slice or a function (see shadowDecls). Every other write to one is an AssignmentMap entry, and a
 	// function's initialized `var` is in both. Not serialized, like
 	// AddressedParams.
 	ShadowDecls map[string][]Assignment `yaml:"-"`
 	// SliceStores holds, by name, what the body puts in a slice variable
 	// without assigning it: `hs[i] = h`, `copy(hs, …)`, a write through `&hs`,
-	// or any of them through a variable that shares its array (see
-	// sliceStores). What was last assigned to one listed here is then not all
-	// it holds. Not serialized, like AddressedParams.
+	// an append to a part of it (`append(hs[:0], h)`), or any of them through a
+	// variable that shares its array (see sliceStores). What was last assigned
+	// to one listed here need not be all it holds. Not serialized, like
+	// AddressedParams.
 	SliceStores map[string][]Assignment `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
@@ -1687,6 +1695,11 @@ type Assignment struct {
 	// and the variable holds an element or an index of it. Not serialized,
 	// like Shadow.
 	Range bool `yaml:"-"`
+	// Index says which element a write goes to or comes from: the index of a
+	// slice store, with a copy's being the first one it writes, and the key of
+	// the range clause for a variable that takes its value. Nil when there is
+	// none, or it is not known. Not serialized, like Shadow.
+	Index *CallArgument `yaml:"-"`
 
 	// Target is the package-level variable the assignment writes, when it
 	// writes one: `API = engine.Group("/api")` inside a function. Nil for a

@@ -44,6 +44,9 @@ func g()                    {}
 func nth(i int) H           { return f }
 func fill(n int) []H        { return nil }
 func two() (H, H)           { return f, g }
+func try(h H) (H, error)    { return g, nil }
+func turned(hs []H) []H     { return hs }
+func post(p string, h H, hs ...H) {}
 
 var chains = map[string][]H{}
 
@@ -133,8 +136,22 @@ func TestSliceEndAt(t *testing.T) {
 		"Later":       {`hs := append(ms, h); reg(p, hs...); hs = append(hs, f); _ = hs`, "h"},
 		"Reslice":     {`hs := ms[1:]; reg(p, hs...)`, "ms[1:]|[]"},
 		"ResliceOver": {`reg(p, append([]H{h}, ms[1:]...)...)`, "ms[1:]|h"},
-		"ResliceLed":  {`hs := append([]H{f}, ms...)[1:]; reg(p, hs...)`, "ms[1:]|?"},
 		"ResliceLit":  {`reg(p, []H{f, h}[1:]...)`, "h"},
+		// What is cut off comes out of what is in front of the parameter first.
+		"ResliceLed":   {`hs := append([]H{f}, ms...)[1:]; reg(p, hs...)`, "ms|[]"},
+		"ResliceLeft":  {`hs := append([]H{f, h}, ms...)[1:]; reg(p, hs...)`, "ms|h"},
+		"ResliceInto":  {`hs := append([]H{f}, ms...)[2:]; reg(p, hs...)`, "ms[1:]|[]"},
+		"ResliceNone":  {`hs := append([]H{h}, ms...)[0:]; reg(p, hs...)`, "ms|h"},
+		"ResliceSteps": {`hs := []H{f}; hs = append(hs, h); hs = append(hs, ms...); hs = hs[1:]; reg(p, hs...)`, "ms|h"},
+		"ResliceTwice": {`hs := append([]H{f, g, h}, ms...)[1:][1:]; reg(p, hs...)`, "ms|h"},
+		"ResliceCut":   {`hs := append([]H{f}, ms[1:]...)[1:]; reg(p, hs...)`, "ms[1:]|[]"},
+		"ResliceAdded": {`hs := append([]H{f}, h)[1:]; reg(p, hs...)`, "h"},
+		"ResliceOver2": {`hs := append(append([]H{f}, ms...), h)[1:]; reg(p, hs...)`, "h"},
+		// How much is in front is not known: more than the cut is the caller's.
+		"ResliceField": {`hs := append(r.mws, ms...)[1:]; reg(p, hs...)`, "ms[1:]|?"},
+		"ResliceIf":    {`hs := []H{f}; if b { hs = append(hs, g) }; hs = append(hs, ms...); hs = hs[1:]; reg(p, hs...)`, "ms[1:]|?"},
+		"ResliceLoop":  {`hs := []H{f}; for range 2 { hs = append(hs, g) }; hs = append(hs, ms...); hs = hs[1:]; reg(p, hs...)`, "ms[1:]|?"},
+		"ResliceShort": {`hs := append(ms, h)[1:]; reg(p, hs...)`, "?"}, // empty without any
 
 		// Paths that agree.
 		"Optional": {`hs := []H{}; if b { hs = append(hs, f) }; hs = append(hs, h); reg(p, hs...)`, "h"},
@@ -168,6 +185,7 @@ func TestSliceEndAt(t *testing.T) {
 		"ClobberedLate": {`hs := append(ms, h); h = f; reg(p, hs...)`, "h"},
 		"ClobberedLoop": {`for range 2 { reg(p, append(ms, h)...); h = f }`, "?"},
 		"ClobberedPair": {`h, _ = two(); hs := append(ms, h); reg(p, hs...)`, "?"},
+		"ClobberedTry":  {`h, _ = try(h); hs := append(ms, h); reg(p, hs...)`, "?"},
 		"ClobberedEach": {`for _, h = range ms { _ = h }; hs := append(ms, h); reg(p, hs...)`, "?"},
 		"ClobberedPtr":  {`q := &h; *q = f; hs := append(ms, h); reg(p, hs...)`, "?"},
 		"ClobberedIn":   {`h = f; hs := append(ms, wrap(h)); reg(p, hs...)`, "?"},
@@ -179,6 +197,15 @@ func TestSliceEndAt(t *testing.T) {
 		"HeldLast":      {`e := f; e = h; hs := append(ms, e); reg(p, hs...)`, "h"},
 		"HeldWrapped":   {`e := h; if b { e = wrap(e) }; hs := append(ms, e); reg(p, hs...)`, "h"},
 		"HeldEither":    {`e := h; if b { e = f }; hs := append(ms, e); reg(p, hs...)`, "?"},
+		"HeldPairOf":    {`e := h; e, _ = try(e); hs := append(ms, e); reg(p, hs...)`, "?"},
+		"HeldInner":     {`{ h, _ := try(h); hs := append(ms, h); reg(p, hs...) }`, "?"},
+		"HeldPtr":       {`e := f; q := &e; *q = h; hs := []H{e}; reg(p, hs...)`, "?"},
+		"HeldPtrOther":  {`e, o := h, f; q := &o; *q = g; hs := []H{e}; reg(p, hs...)`, "h"},
+		"HeldEach":      {`e := h; for _, e = range pick() { _ = e }; hs := append(ms, e); reg(p, hs...)`, "?"},
+		"HeldRange":     {`e := h; _ = e; for _, e := range pick() { hs := append(ms, e); reg(p, hs...) }`, "e"},
+		"HeldLitParam":  {`e := h; _ = e; eachOf(func(e H) { hs := append(ms, e); reg(p, hs...) })`, "e"},
+		"HeldVar":       {`e := f; { var e = h; hs := append(ms, e); reg(p, hs...) }; _ = e`, "h"},
+		"HeldVarNone":   {`e := f; { var e H; hs := append(ms, e); reg(p, hs...) }; _ = e`, "e"},
 		"HeldPair":      {`e, _ := two(); hs := append(ms, e); reg(p, hs...)`, "e"},
 
 		// Another variable of the same name.
@@ -227,15 +254,31 @@ func TestSliceEndAt(t *testing.T) {
 		"StoredAlias": {`hs := []H{h}; a := hs; a[0] = f; reg(p, hs...)`, "?"},
 		"StoredBase":  {`a := []H{h}; hs := a[:]; a[0] = f; reg(p, hs...)`, "?"},
 		"StoredUnder": {`for i := range ms { ms[i] = wrap(ms[i]) }; hs := append(ms, h); reg(p, hs...)`, "h"},
-		"Array":       {`a := [2]H{h}; a[1] = f; reg(p, a[:]...)`, "?"},
-		"ArrayPtr":    {`a := &[2]H{h}; hs := a[0:]; reg(p, hs...)`, "?"},
-		"Goto":        {`hs := []H{f}; if b { goto end }; hs = []H{h}; end: reg(p, hs...)`, "?"},
-		"GotoElem":    {`if b { goto end }; h = f; end: reg(p, append(ms, h)...)`, "?"},
-		"GotoParam":   {`if b { goto end }; _ = f; end: reg(p, append(ms, h)...)`, "h"},
-		"Addressed":   {`hs := append(ms, h); set(&hs); reg(p, hs...)`, "?"},
-		"SetInLit":    {`hs := append(ms, h); each(func() { hs = []H{f} }); reg(p, hs...)`, "?"},
-		"SetAfterLit": {`hs := append(ms, h); run := func() { reg(p, hs...) }; hs = []H{f}; run()`, "?"},
-		"NotBuiltin":  {`append := func(a []H, b H) []H { return a }; hs := append(ms, h); reg(p, hs...)`, "?"},
+		// An append to a part of a slice writes over the rest of it.
+		"Overwrite":       {`hs := []H{f}; _ = append(hs[:0], h); reg(p, hs...)`, "?"},
+		"OverwriteAll":    {`hs := []H{f}; _ = append(hs[:0], ms...); reg(p, hs...)`, "?"},
+		"OverwriteVar":    {`hs := []H{f}; a := hs[:0]; a = append(a, h); reg(p, hs...)`, "?"},
+		"OverwriteSelf":   {`hs := []H{f}; a := hs; hs = hs[:0]; hs = append(hs, h); reg(p, a...)`, "?"},
+		"OverwriteTwice":  {`hs := []H{f}; d := append(hs[:0], h); _ = append(hs[:0], g); reg(p, d...)`, "?"},
+		"OverwriteUnder":  {`hs := []H{f}; d := append(hs[:0], f); hs[0] = h; reg(p, d...)`, "?"},
+		"OverwriteNested": {`hs := []H{f, f}; _ = append(append(hs[:0], g), h); reg(p, hs...)`, "?"},
+		// The result itself holds what it was given, and so does one with an
+		// array of its own.
+		"Reset":        {`hs := []H{f}; hs = append(hs[:0], h); reg(p, hs...)`, "h"},
+		"ResetOther":   {`hs := []H{f}; d := append(hs[:0], h); reg(p, d...)`, "h"},
+		"Clipped":      {`hs := []H{f}; d := append(hs[:1:1], h); _ = append(hs[:1:1], g); reg(p, d...)`, "h"},
+		"ClippedVar":   {`hs := []H{f}; a := hs[:1:1]; d := append(a, h); _ = append(a, g); reg(p, d...)`, "h"},
+		"ClippedUnder": {`hs := []H{h}; _ = append(hs[:len(hs):len(hs)], g); reg(p, hs...)`, "h"},
+		"GrownTwice":   {`d := append(ms, h); _ = append(ms, g); reg(p, d...)`, "h"},
+		"Array":        {`a := [2]H{h}; a[1] = f; reg(p, a[:]...)`, "?"},
+		"ArrayPtr":     {`a := &[2]H{h}; hs := a[0:]; reg(p, hs...)`, "?"},
+		"Goto":         {`hs := []H{f}; if b { goto end }; hs = []H{h}; end: reg(p, hs...)`, "?"},
+		"GotoElem":     {`if b { goto end }; h = f; end: reg(p, append(ms, h)...)`, "?"},
+		"GotoParam":    {`if b { goto end }; _ = f; end: reg(p, append(ms, h)...)`, "h"},
+		"Addressed":    {`hs := append(ms, h); set(&hs); reg(p, hs...)`, "?"},
+		"SetInLit":     {`hs := append(ms, h); each(func() { hs = []H{f} }); reg(p, hs...)`, "?"},
+		"SetAfterLit":  {`hs := append(ms, h); run := func() { reg(p, hs...) }; hs = []H{f}; run()`, "?"},
+		"NotBuiltin":   {`append := func(a []H, b H) []H { return a }; hs := append(ms, h); reg(p, hs...)`, "?"},
 	}
 	bodies := map[string]string{}
 	for name, tc := range cases {
@@ -250,7 +293,7 @@ func TestSliceEndAt(t *testing.T) {
 				t.Errorf("%s: %d calls to reg, want 1", caller, len(calls))
 				continue
 			}
-			if got := showEnd(sliceEndAt(cp, calls[0])); got != tc.want {
+			if got := showEnd(sliceEndAt(cp, calls[0], false)); got != tc.want {
 				t.Errorf("%s: ends with %s, want %s\n\t%s", caller, got, tc.want, tc.body)
 			}
 		}
@@ -279,21 +322,50 @@ func TestHandlerIndexOf(t *testing.T) {
 		"Clobbered": {`h = f; hs := []H{h}; reg(p, hs...)`, none, false},
 		"Closed":    {`next := h; h = func() { next() }; hs := append(ms, h); reg(p, hs...)`, 2, false},
 		"Replaced":  {`h = func() { f() }; hs := append(ms, h); reg(p, hs...)`, none, false},
-		"Own":       {`hs := append(ms, f); reg(p, hs...)`, none, false},
-		"Empty":     {`hs := []H{}; reg(p, hs...)`, none, false},
-		"Branch":    {`hs := []H{h}; if b { hs = []H{f} }; reg(p, hs...)`, none, false},
-		"NoSpread":  {`reg(p, h)`, 2, false},
-		"InlineArg": {`reg(p, wrap(h))`, 2, false},
+		// The literal runs when h holds it, and next what it was last given.
+		"ClosedSelf":  {`h = func() { _ = h; f() }; hs := append(ms, h); reg(p, hs...)`, none, false},
+		"ClosedLater": {`next := h; h = func() { next() }; next = f; hs := append(ms, h); reg(p, hs...)`, none, false},
+		"ClosedPtr":   {`next := h; h = func() { next() }; q := &next; *q = f; hs := append(ms, h); reg(p, hs...)`, none, false},
+		"LedLeft":     {`hs := append([]H{f, h}, ms...)[1:]; reg(p, hs...)`, 2, true},
+		"LedCut":      {`hs := append([]H{h}, ms...)[1:]; reg(p, hs...)`, 3, true},
+		"Own":         {`hs := append(ms, f); reg(p, hs...)`, none, false},
+		"Empty":       {`hs := []H{}; reg(p, hs...)`, none, false},
+		"Branch":      {`hs := []H{h}; if b { hs = []H{f} }; reg(p, hs...)`, none, false},
+		"NoSpread":    {`reg(p, h)`, 2, false},
+		"InlineArg":   {`reg(p, wrap(h))`, 2, false},
 
 		// The chain, converted element by element.
-		"Adapted":  {`var hs []H; for _, m := range ms { hs = append(hs, wrap(m)) }; reg(p, hs...)`, 3, true},
-		"Stored":   {`hs := make([]H, len(ms)); for i, m := range ms { hs[i] = wrap(m) }; reg(p, hs...)`, 3, true},
-		"Literals": {`hs := make([]H, len(ms)); for i, m := range ms { hs[i] = func() { m() } }; reg(p, hs...)`, 3, true},
-		"InPlace":  {`for i := range ms { ms[i] = wrap(ms[i]) }; reg(p, ms...)`, 3, true},
-		"Copied":   {`hs := make([]H, len(ms)); copy(hs, ms); reg(p, hs...)`, 3, true},
-		"Indexed":  {`hs := make([]H, len(ms)); for i := range ms { hs[i] = func() { ms[i]() } }; reg(p, hs...)`, 3, true},
-		"Detour":   {`hs := make([]H, len(ms)); for i, m := range ms { next := wrap(m); hs[i] = func() { next() } }; reg(p, hs...)`, 3, true},
-		"Filtered": {`hs := ms[:0]; for _, m := range ms { if m != nil { hs = append(hs, m) } }; reg(p, hs...)`, 3, true},
+		"Adapted":     {`var hs []H; for _, m := range ms { hs = append(hs, wrap(m)) }; reg(p, hs...)`, 3, true},
+		"Stored":      {`hs := make([]H, len(ms)); for i, m := range ms { hs[i] = wrap(m) }; reg(p, hs...)`, 3, true},
+		"Literals":    {`hs := make([]H, len(ms)); for i, m := range ms { hs[i] = func() { m() } }; reg(p, hs...)`, 3, true},
+		"InPlace":     {`for i := range ms { ms[i] = wrap(ms[i]) }; reg(p, ms...)`, 3, true},
+		"Copied":      {`hs := make([]H, len(ms)); copy(hs, ms); reg(p, hs...)`, 3, true},
+		"Indexed":     {`hs := make([]H, len(ms)); for i := range ms { hs[i] = func() { ms[i]() } }; reg(p, hs...)`, 3, true},
+		"Detour":      {`hs := make([]H, len(ms)); for i, m := range ms { next := wrap(m); hs[i] = func() { next() } }; reg(p, hs...)`, 3, true},
+		"Filtered":    {`hs := ms[:0]; for _, m := range ms { if m != nil { hs = append(hs, m) } }; reg(p, hs...)`, 3, true},
+		"Classic":     {`hs := make([]H, len(ms)); for i := 0; i < len(ms); i++ { hs[i] = wrap(ms[i]) }; reg(p, hs...)`, 3, true},
+		"ClassicGrow": {`var hs []H; for i := 0; i < len(ms); i++ { hs = append(hs, wrap(ms[i])) }; reg(p, hs...)`, 3, true},
+		"IndexedGrow": {`var hs []H; for i := range ms { hs = append(hs, wrap(ms[i])) }; reg(p, hs...)`, 3, true},
+		"InCopy":      {`hs := make([]H, len(ms)); copy(hs, ms); for i := range hs { hs[i] = wrap(hs[i]) }; reg(p, hs...)`, 3, true},
+		"Pairs":       {`var hs []H; for _, m := range ms { hs = append(hs, []H{m, wrap(m)}...) }; reg(p, hs...)`, 3, true},
+		// All of the chain, and in another order than the caller's.
+		"Reversed":        {`hs := make([]H, len(ms)); for i := range ms { hs[len(ms)-1-i] = ms[i] }; reg(p, hs...)`, none, false},
+		"ReversedRead":    {`hs := make([]H, len(ms)); for i := range ms { hs[i] = ms[len(ms)-1-i] }; reg(p, hs...)`, none, false},
+		"ReversedValue":   {`hs := make([]H, len(ms)); for i, m := range ms { hs[len(ms)-1-i] = wrap(m) }; reg(p, hs...)`, none, false},
+		"ReversedVar":     {`hs := make([]H, len(ms)); for i, m := range ms { j := len(ms)-1-i; hs[j] = m }; reg(p, hs...)`, none, false},
+		"ReversedLit":     {`hs := make([]H, len(ms)); for i := range ms { hs[i] = func() { ms[len(ms)-1-i]() } }; reg(p, hs...)`, none, false},
+		"ReversedLitAt":   {`hs := make([]H, len(ms)); for i, m := range ms { hs[len(ms)-1-i] = func() { m() } }; reg(p, hs...)`, none, false},
+		"ReversedVia":     {`hs := make([]H, len(ms)); for i, m := range ms { next := wrap(m); hs[len(ms)-1-i] = next }; reg(p, hs...)`, none, false},
+		"ReversedPut":     {`var hs []H; for _, m := range ms { hs = append([]H{wrap(m)}, hs...) }; reg(p, hs...)`, none, false},
+		"ReversedGrow":    {`var hs []H; for i := range ms { hs = append(hs, ms[len(ms)-1-i]) }; reg(p, hs...)`, none, false},
+		"ReversedClassic": {`var hs []H; for i := len(ms) - 1; i >= 0; i-- { hs = append(hs, ms[i]) }; reg(p, hs...)`, none, false},
+		"Moved":           {`hs := make([]H, len(ms)); copy(hs[1:], ms); reg(p, hs...)`, none, false},
+		"MovedView":       {`hs := make([]H, len(ms)); tail := hs[1:]; for i, m := range ms { tail[i] = m }; reg(p, hs...)`, none, false},
+		"Picked":          {`var hs []H; if b { hs = append(hs, ms[0]) } else { hs = append(hs, ms[1]) }; reg(p, hs...)`, none, false},
+		"Unplaced":        {`hs := make([]H, len(ms)); for _, m := range ms { hs[0] = m }; reg(p, hs...)`, none, false},
+		"ReversedRange":   {`var hs []H; for _, m := range turned(ms) { hs = append(hs, m) }; reg(p, hs...)`, none, false},
+		"ReversedPick":    {`hs := make([]H, len(ms)); for i := range ms { m := ms[len(ms)-1-i]; hs[i] = wrap(m) }; reg(p, hs...)`, none, false},
+		"CopiedTail":      {`hs := make([]H, len(ms)); copy(hs, ms[1:]); reg(p, hs...)`, none, false},
 		// As long as the chain, and nothing of it inside.
 		"Sized":        {`hs := make([]H, len(ms)); for i := range ms { hs[i] = func() { f() } }; reg(p, hs...)`, none, false},
 		"SizedCount":   {`hs := make([]H, len(ms)); for i := range ms { hs[i] = func() { if i < len(ms) { f() } } }; reg(p, hs...)`, none, false},
@@ -381,8 +453,155 @@ func TestForwardedChain(t *testing.T) {
 			t.Errorf("%s: no call found", name)
 			continue
 		}
-		if got := forwardedChain(cp, regIn(meta, "F"+name)[0], inv) != nil; got != tc.want {
+		if got := forwardedChain(cp, regIn(meta, "F"+name)[0], inv, false); got != tc.want {
 			t.Errorf("%s: the chain is followed = %v, want %v\n\t%s", name, got, tc.want, tc.body)
+		}
+	}
+}
+
+// TestHandlerIndexOfHeaded covers a wrapper around a registrar that takes a
+// handler of its own in front of the chain (`post(p, h, ms...)`): that one is
+// registered when the chain is empty, and so is a parameter passed for it.
+func TestHandlerIndexOfHeaded(t *testing.T) {
+	const none = -1
+	cases := map[string]struct {
+		body    string
+		want    int
+		fromEnd bool
+	}{
+		"Forwarded": {`post(p, h, ms...)`, 2, true},
+		"Own":       {`post(p, f, ms...)`, none, false}, // f, without any
+		"Empty":     {`post(p, h, []H{}...)`, 2, false},
+		"Ended":     {`post(p, f, []H{h}...)`, 2, false},
+		"Maybe":     {`var hs []H; if b { hs = []H{h} }; post(p, f, hs...)`, none, false},
+		"Adapted":   {`var hs []H; for _, m := range ms { hs = append(hs, wrap(m)) }; post(p, h, hs...)`, 2, true},
+		"Listed":    {`post(p, f, h)`, 2, false},
+	}
+	bodies := map[string]string{}
+	for name, tc := range cases {
+		bodies[name] = tc.body
+	}
+	meta := sliceEndMeta(t, bodies)
+	cp := NewContextProvider(meta)
+	params := newParamIndex(meta)
+	matcher := newDerivedMatcher(cp, RoutePattern{HandlerFromArg: true, HandlerArgIndex: 1, HandlerArgFromEnd: true})
+	for name, tc := range cases {
+		w := &wrapperMethod{pkg: "main", recvType: "*R", name: "M" + name}
+		for i := range meta.CallGraph {
+			e := &meta.CallGraph[i]
+			if getString(meta, e.Caller.Name) != w.name || getString(meta, e.Callee.Name) != "post" {
+				continue
+			}
+			idx, fromEnd, ok := params.handlerIndexOf(cp, w, routePart{matcher: matcher, edge: e})
+			if !ok {
+				idx, fromEnd = none, false
+			}
+			if idx != tc.want || fromEnd != tc.fromEnd {
+				t.Errorf("%s: handler at %d (from the end: %v), want %d (%v)\n\t%s", name, idx, fromEnd, tc.want, tc.fromEnd, tc.body)
+			}
+			delete(cases, name)
+		}
+	}
+	for name := range cases {
+		t.Errorf("%s: no call to post found", name)
+	}
+}
+
+// pathFrame is a tracker node for chainSiteOf, which asks for its call alone.
+type pathFrame struct {
+	TrackerNodeInterface
+	edge *metadata.CallGraphEdge
+	up   *pathFrame
+}
+
+func (f *pathFrame) GetEdge() *metadata.CallGraphEdge { return f.edge }
+
+// TestChainSiteOf covers which function's elements end a chain that others pass
+// on as a slice: the outermost that has any, and what is in front of an empty
+// one is its caller's (issue #868).
+func TestChainSiteOf(t *testing.T) {
+	const helpers = `package main
+
+type H func()
+
+func reg(p string, hs ...H) {}
+func f()                    {}
+func g()                    {}
+func pick() []H             { return nil }
+
+func bare(ms ...H)      { reg("", ms...) }
+func head(h H, ms ...H) { reg("", append([]H{h}, ms...)...) }
+func tail(h H, ms ...H) { reg("", append(ms, h)...) }
+func pass(h H, ms ...H) { head(h, ms...) }
+func some(b bool, h H)  { var hs []H; if b { hs = []H{g} }; head(h, hs...) }
+func only(b bool)       { var hs []H; if b { hs = []H{g} }; bare(hs...) }
+func all(h H)           { head(h, pick()...) }
+
+`
+	cases := []struct{ call, want string }{
+		{`bare(f, g)`, "g"},
+		{`bare()`, "[]"},
+		{`bare([]H{}...)`, "[]"},
+		{`bare([]H{f}...)`, "f"},
+		{`head(f)`, "h"},
+		{`head(f, g)`, "g"},
+		{`head(f, []H{g}...)`, "g"},
+		{`head(f, []H{}...)`, "h"},
+		{`tail(f, []H{}...)`, "h"},
+		{`pass(f)`, "h"},
+		{`pass(f, g)`, "g"},
+		{`pass(f, []H{}...)`, "h"},
+		{`pass(f, []H{g}...)`, "g"},
+		// Empty on one path: the whole chain, and then there is no route, or
+		// the end of a longer one.
+		{`only(true)`, "g"},
+		{`some(true, f)`, "?"},
+		{`all(f)`, "?"},
+	}
+	src := helpers
+	for i, tc := range cases {
+		src += fmt.Sprintf("func call%d() { %s }\n", i, tc.call)
+	}
+	meta := typedMeta(t, src+"func main() {}\n")
+	cp := NewContextProvider(meta)
+	var toReg func(e *metadata.CallGraphEdge, up *pathFrame) *pathFrame
+	toReg = func(e *metadata.CallGraphEdge, up *pathFrame) *pathFrame {
+		at := &pathFrame{edge: e, up: up}
+		if getString(meta, e.Callee.Name) == "reg" {
+			return at
+		}
+		for i := range meta.CallGraph {
+			if next := &meta.CallGraph[i]; next.Caller.BaseID() == e.Callee.BaseID() && spreadArgOf(next) != nil {
+				return toReg(next, at)
+			}
+		}
+		return nil
+	}
+	for i, tc := range cases {
+		var reg *pathFrame
+		for j := range meta.CallGraph {
+			if e := &meta.CallGraph[j]; getString(meta, e.Caller.Name) == fmt.Sprintf("call%d", i) && getString(meta, e.Callee.Name) != "pick" {
+				reg = toReg(e, nil)
+			}
+		}
+		if reg == nil {
+			t.Errorf("%s: registers nothing", tc.call)
+			continue
+		}
+		at, empty := chainSiteOf(cp, reg, func(n TrackerNodeInterface) TrackerNodeInterface {
+			if up := n.(*pathFrame).up; up != nil {
+				return up
+			}
+			return nil
+		}, chainView{}, 0)
+		got := "?"
+		if elem, _ := lastSpreadElement(cp, at.node.GetEdge(), at.inv, at.view); elem != nil {
+			got = elem.GetName()
+		} else if empty {
+			got = "[]"
+		}
+		if got != tc.want {
+			t.Errorf("%s: ends with %s, want %s", tc.call, got, tc.want)
 		}
 	}
 }

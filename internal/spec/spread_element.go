@@ -47,12 +47,12 @@ func spreadArgOf(edge *metadata.CallGraphEdge) *metadata.CallArgument {
 // `GetNoMW(mw, list)` documented the middleware (issue #612).
 //
 // inv is the invocation of the function call is written in; it may be nil when
-// no frame is known. outer reports where the element is written: in inv's
+// no frame is known. view is how the chain is read there (chainSiteOf). outer reports where the element is written: in inv's
 // caller (an argument of inv itself) or in the function call is written in. A
 // variadic parameter appended WITHOUT a spread (`append(c.h, h)`) is the slice
 // h as one element, which no handler is, so it is nil too.
-func lastSpreadElement(cp ContextProvider, call, inv *metadata.CallGraphEdge) (elem *metadata.CallArgument, outer bool) {
-	elems, outer := spreadTail(cp, call, inv)
+func lastSpreadElement(cp ContextProvider, call, inv *metadata.CallGraphEdge, view chainView) (elem *metadata.CallArgument, outer bool) {
+	elems, outer, _ := spreadTail(cp, call, inv, view)
 	if len(elems) == 0 {
 		return nil, false
 	}
@@ -63,51 +63,104 @@ func lastSpreadElement(cp ContextProvider, call, inv *metadata.CallGraphEdge) (e
 	return last, outer
 }
 
+// chainView is how the chain one call spreads is read, given the calls it is
+// passed on through.
+type chainView struct {
+	// part: something is registered in front of it, so that a path leaving it
+	// empty has a say in what the chain ends with (sliceReader.variable).
+	part bool
+	// none: the slice the function was passed is known to be empty, as if its
+	// caller listed no argument.
+	none bool
+}
+
 // spreadTail returns the elements that the slice call spreads is known to END with
 // (sliceEnd), in order, and where they are written (see lastSpreadElement for
 // outer). The elements of the function's own variadic parameter are inv's
 // variadic arguments, unless inv spreads a slice of its own, which is one more
-// frame (forwardedChain).
-func spreadTail(cp ContextProvider, call, inv *metadata.CallGraphEdge) (elems []*metadata.CallArgument, outer bool) {
-	end := sliceEndAt(cp, call)
+// frame (forwardedChain). empty reports that the slice is known to hold nothing,
+// where no elements are otherwise not known.
+func spreadTail(cp ContextProvider, call, inv *metadata.CallGraphEdge, view chainView) (elems []*metadata.CallArgument, outer, empty bool) {
+	end := sliceEndAt(cp, call, view.part)
 	for ; end != nil && end.param != ""; end = end.before {
+		if view.none {
+			continue
+		}
 		name, from, ok := variadicParamOf(inv)
 		if !ok || name != end.param || inv.Spread {
-			return nil, false
+			return nil, false, false
 		}
 		if from += end.skip; from < len(inv.Args) {
-			return inv.Args[from:], true
+			return inv.Args[from:], true, false
 		}
 	}
 	if end == nil {
-		return nil, false
+		return nil, false, false
 	}
-	return end.elems, false
+	return end.elems, false, end.empty()
 }
 
-// forwardedChain returns the slice inv spreads, when the slice that call spreads —
-// call being written in the function inv invokes — ends with that function's
-// variadic parameter: what inv passes on is then one more frame's chain,
-// written in inv's caller, and ends as call's does.
+// forwardedChain reports whether the slice inv spreads is the one to read for
+// the slice that call spreads — call being written in the function inv invokes —
+// because that ends with the function's variadic parameter: what inv passes on
+// is then one more frame's chain, written in inv's caller, and ends as call's
+// does.
 //
 //	func (a *Router) POST(p string, hs ...gin.HandlerFunc) { a.handle("POST", p, hs...) }
 //
-// Nil when call's slice ends with anything else (spreadTail reads it), when it
+// False when call's slice ends with anything else (spreadTail reads it), when it
 // leaves some of the chain out (`hs[1:]...`), which may be all that is passed
 // on, or when inv lists its arguments.
-func forwardedChain(cp ContextProvider, call, inv *metadata.CallGraphEdge) *metadata.CallArgument {
-	chain := spreadArgOf(inv)
-	if chain == nil {
-		return nil
+func forwardedChain(cp ContextProvider, call, inv *metadata.CallGraphEdge, part bool) bool {
+	if spreadArgOf(inv) == nil {
+		return false
 	}
-	end := sliceEndAt(cp, call)
+	end := sliceEndAt(cp, call, part)
 	if end == nil || end.param == "" || end.skip > 0 {
-		return nil
+		return false
 	}
-	if name, _, ok := variadicParamOf(inv); !ok || name != end.param {
-		return nil
+	name, _, ok := variadicParamOf(inv)
+	return ok && name == end.param
+}
+
+// chainSite is the call whose spread slice ends a registration's chain on one
+// path, and how it is read there.
+type chainSite struct {
+	// node makes the call, and frame invoked the function it is in, nil when
+	// the path shows no invocation. inv is frame's.
+	node, frame TrackerNodeInterface
+	inv         *metadata.CallGraphEdge
+	view        chainView
+}
+
+// chainSiteOf finds where the chain node's call spreads is written, following
+// one that a function passes on as a slice (forwardedChain) to the frame
+// frameOf says invoked it. empty reports that the chain holds nothing.
+//
+// A chain passed on can be empty, and what is registered then is what each
+// function on the way put in front of it. So the last frame that has anything
+// is the one to read:
+//
+//	func post(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+//		r.POST(p, append([]gin.HandlerFunc{h}, ms...)...)
+//	}
+//	post("/x", create, []gin.HandlerFunc{}...)   // create
+func chainSiteOf(cp ContextProvider, node TrackerNodeInterface, frameOf func(TrackerNodeInterface) TrackerNodeInterface, view chainView, hops int) (at chainSite, empty bool) {
+	at = chainSite{node: node, view: view}
+	if at.frame = frameOf(node); at.frame != nil {
+		at.inv = at.frame.GetEdge()
 	}
-	return chain
+	call := node.GetEdge()
+	if hops < paramHopLimit && forwardedChain(cp, call, at.inv, view.part) {
+		end := sliceEndAt(cp, call, view.part)
+		passed, none := chainSiteOf(cp, at.frame, frameOf, chainView{part: view.part || !end.before.empty()}, hops+1)
+		if !none {
+			return passed, false
+		}
+		at.view.none = true
+	}
+	_, _, empty = spreadTail(cp, call, at.inv, at.view)
+	return at, empty
 }
 
 // isVariadicParam reports whether an argument is the bare name of the variadic

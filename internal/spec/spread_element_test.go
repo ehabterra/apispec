@@ -106,7 +106,7 @@ func TestLastSpreadElement(t *testing.T) {
 			t.Fatalf("invocation %d is %s, want %s", i, got, w.method)
 		}
 		call := reg[w.method]
-		elem, outer := lastSpreadElement(cp, call, inv)
+		elem, outer := lastSpreadElement(cp, call, inv, chainView{})
 		got := ""
 		if elem != nil {
 			got = elem.GetName()
@@ -117,7 +117,7 @@ func TestLastSpreadElement(t *testing.T) {
 	}
 
 	// Without a frame, nothing about the variadic parameter is known.
-	if elem, _ := lastSpreadElement(cp, reg["Get"], nil); elem != nil {
+	if elem, _ := lastSpreadElement(cp, reg["Get"], nil, chainView{}); elem != nil {
 		t.Errorf("no frame: last element %q, want none", elem.GetName())
 	}
 }

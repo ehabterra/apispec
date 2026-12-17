@@ -1255,16 +1255,13 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		// argument of a registration: rendering a path yields a Go symbol,
 		// rendering a handler yields a type.
 		handlerArg = resolveHandlerArg(r.contextProvider, handlerArg, handlerNode)
-		cut := false
-		if spreadArgOf(edge) == edge.Args[hi] {
-			chain := r.namedChain(handlerArg)
-			// What a whole chain is cut from is no handler, whatever its name.
-			cut = chain != handlerArg && raw == edge.Args[hi]
-			handlerArg = chain
-		}
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
-		routeInfo.HandlerUnbound = cut || handlerUnbound(handlerArg, r.cfg.Framework.HandlerInterfaceMethods)
+		// A spread chain whose end is not known may have no name at all
+		// (`ms[:1]...`, `*hs...`). What it is made from is no handler, so the
+		// route says nothing of one, and is kept all the same (IsValid).
+		routeInfo.HandlerUnbound = (routeInfo.Handler == "" && spreadArgOf(edge) == edge.Args[hi]) ||
+			handlerUnbound(handlerArg, r.cfg.Framework.HandlerInterfaceMethods)
 		routeInfo.HandlerLiteral, _ = literalHandlerValue(handlerArg)
 
 		pkg := handlerArg.GetPkg()
@@ -3038,40 +3035,26 @@ func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge,
 	if !r.pattern.HandlerArgFromEnd || spreadArgOf(edge) != arg || node == nil {
 		return arg, node
 	}
-	// site is the node whose call spreads the slice, and frame the invocation
-	// of the function that call is in. A chain the function was itself passed
-	// as a slice is written one frame further out, where both move.
-	site := node
-	frame, inv := invocationFrameOf(site)
-	for hops := 0; hops < paramHopLimit && forwardedChain(r.contextProvider, site.GetEdge(), inv) != nil; hops++ {
-		site = frame
-		frame, inv = invocationFrameOf(site)
+	// A chain the function was itself passed as a slice is written further out.
+	// A wrapper's call can have its own handler in front of the slice, and
+	// registers that one when the slice is empty.
+	headed := hi > r.pattern.HandlerArgIndex
+	at, empty := chainSiteOf(r.contextProvider, node, func(site TrackerNodeInterface) TrackerNodeInterface {
+		frame, _ := invocationFrameOf(site)
+		return frame
+	}, chainView{part: headed}, 0)
+	if empty && headed {
+		return edge.Args[hi-1], node
 	}
-	elem, outer := lastSpreadElement(r.contextProvider, site.GetEdge(), inv)
+	elem, outer := lastSpreadElement(r.contextProvider, at.node.GetEdge(), at.inv, at.view)
 	switch {
 	case elem == nil:
 		return arg, node
 	case outer:
-		return elem, frame
+		return elem, at.frame
 	default:
-		return elem, site
+		return elem, at.node
 	}
-}
-
-// namedChain returns what stands for the handler of a spread chain in the route:
-// the argument itself, or, for one that renders as nothing, the value it is made
-// from — `ms` for `ms[:1]...`, `(ms[:1])...` and `(*a)[:]...`, as `ms...` stands
-// for itself. A route with no handler name is dropped (IsValid), and not knowing
-// which handler a chain ends with must not cost the path. It is asked after
-// resolveHandlerArg, whose parameter hop would name the caller's argument for a
-// chain that may not end with it.
-func (r *RoutePatternMatcherImpl) namedChain(arg *metadata.CallArgument) *metadata.CallArgument {
-	for cur := arg; cur != nil; cur = cur.X {
-		if r.contextProvider.GetArgumentInfo(cur) != "" {
-			return cur
-		}
-	}
-	return arg
 }
 
 // invocationFrameOf returns the node that invoked the function node's call is

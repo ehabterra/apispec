@@ -159,7 +159,7 @@ func TestSpreadElementsMemoMatchesSpreadTail(t *testing.T) {
 	}
 	sawOuter, sawInner := false, false
 	for key, elems := range tree.spreadElems {
-		values, outer := spreadTail(NewContextProvider(meta), key.call, key.inv)
+		values, outer, _ := spreadTail(NewContextProvider(meta), key.call, key.inv, key.view)
 		if key.inv == nil {
 			continue // the prune's index alone asks without a frame
 		}
