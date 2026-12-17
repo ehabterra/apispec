@@ -361,6 +361,92 @@ func (r *router) pointed(p string, ms ...gin.HandlerFunc) {
 	r.e.POST(p, *hs...)
 }
 
+// through passes its middleware on as a slice, which is empty for a caller that
+// lists none.
+func (r *router) through(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	r.first(p, h, ms...)
+}
+
+// led cuts the first of its own handlers off; the caller's all stay.
+func (r *router) led(p string, ms ...gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{last, auth}, ms...)[1:]
+	r.e.POST(p, hs...)
+}
+
+// reused writes h over the handler hs has, and drops the result.
+func (r *router) reused(p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{auth}
+	_ = append(hs[:0], h)
+	r.e.POST(p, hs...)
+}
+
+// underneath replaces the handler of hs in the slice hs was made from.
+func (r *router) underneath(p string, h gin.HandlerFunc) {
+	all := []gin.HandlerFunc{auth}
+	hs := append(all[:0], h)
+	all[0] = last
+	r.e.POST(p, hs...)
+}
+
+// pointedAt replaces the handler through its address.
+func (r *router) pointedAt(p string, h gin.HandlerFunc) {
+	end := h
+	at := &end
+	*at = last
+	hs := []gin.HandlerFunc{auth, end}
+	r.e.POST(p, hs...)
+}
+
+// swapped takes what a call that can fail makes of h.
+func (r *router) swapped(p string, h gin.HandlerFunc) {
+	h, _ = swap(h)
+	hs := []gin.HandlerFunc{auth, h}
+	r.e.POST(p, hs...)
+}
+
+func swap(gin.HandlerFunc) (gin.HandlerFunc, error) { return last, nil }
+
+// enclosed puts a literal in h that only reads h, which by then is the literal.
+func (r *router) enclosed(p string, h gin.HandlerFunc) {
+	h = func(c *gin.Context) {
+		_ = h
+		last(c)
+	}
+	r.e.POST(p, append(r.ms, h)...)
+}
+
+// reversed registers the caller's handlers from the last to the first.
+func (r *router) reversed(p string, ms ...gin.HandlerFunc) {
+	hs := make([]gin.HandlerFunc, len(ms))
+	for i := range ms {
+		hs[len(ms)-1-i] = ms[i]
+	}
+	r.e.POST(p, hs...)
+}
+
+// prepended does too, one in front of the other.
+func (r *router) prepended(p string, ms ...gin.HandlerFunc) {
+	var hs []gin.HandlerFunc
+	for _, m := range ms {
+		hs = append([]gin.HandlerFunc{logged(m)}, hs...)
+	}
+	r.e.POST(p, hs...)
+}
+
+// made makes a chain, and is no handler itself.
+func made() *[]gin.HandlerFunc { return &[]gin.HandlerFunc{auth} }
+
+// listing makes one too.
+func listing() []gin.HandlerFunc { return []gin.HandlerFunc{auth, create} }
+
+func (r *router) factory(p string) {
+	r.e.POST(p, *made()...)
+}
+
+func (r *router) factoryCut(p string) {
+	r.e.POST(p, (listing)()[:1]...)
+}
+
 func plainSingle(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
 	hs := append(ms, h)
 	e.POST(p, hs...)
@@ -479,6 +565,50 @@ func plainPointed(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
 	e.POST(p, *hs...)
 }
 
+func plainThrough(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	plainFirst(e, p, h, ms...)
+}
+
+func plainLed(e *gin.Engine, p string, ms ...gin.HandlerFunc) {
+	hs := append([]gin.HandlerFunc{last, auth}, ms...)[1:]
+	e.POST(p, hs...)
+}
+
+func plainReused(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{auth}
+	_ = append(hs[:0], h)
+	e.POST(p, hs...)
+}
+
+func plainUnderneath(e *gin.Engine, p string, h gin.HandlerFunc) {
+	all := []gin.HandlerFunc{auth}
+	hs := append(all[:0], h)
+	all[0] = last
+	e.POST(p, hs...)
+}
+
+func plainPointedAt(e *gin.Engine, p string, h gin.HandlerFunc) {
+	end := h
+	at := &end
+	*at = last
+	hs := []gin.HandlerFunc{auth, end}
+	e.POST(p, hs...)
+}
+
+func plainSwapped(e *gin.Engine, p string, h gin.HandlerFunc) {
+	h, _ = swap(h)
+	hs := []gin.HandlerFunc{auth, h}
+	e.POST(p, hs...)
+}
+
+func plainFactory(e *gin.Engine, p string) {
+	e.POST(p, *made()...)
+}
+
+func plainFactoryCut(e *gin.Engine, p string) {
+	e.POST(p, (listing)()[:1]...)
+}
+
 func main() {
 	e := gin.New()
 	r := &router{e: e}
@@ -571,6 +701,38 @@ func main() {
 	plainPassedSlice(e, "/plain/passed-slice", []gin.HandlerFunc{auth, create})
 	plainGrouped(e, "/plain/grouped", create, auth)
 	plainPointed(e, "/plain/pointed", auth, create)
+
+	var more []gin.HandlerFunc
+	if os.Getenv("MORE") != "" {
+		more = []gin.HandlerFunc{auth}
+	}
+	r.first("/first/none", create, []gin.HandlerFunc{}...)
+	r.first("/first/maybe", create, more...)
+	r.through("/through", create, auth)
+	r.through("/through/alone", create)
+	r.led("/led", create)
+	r.led("/led/alone")
+	r.reused("/reused", create)
+	r.underneath("/underneath", create)
+	r.pointedAt("/pointed-at", create)
+	r.swapped("/swapped", create)
+	r.factory("/factory")
+	r.factoryCut("/factory-cut")
+	plainFirst(e, "/plain/first/none", create, []gin.HandlerFunc{}...)
+	plainFirst(e, "/plain/first/maybe", create, more...)
+	plainThrough(e, "/plain/through", create, auth)
+	plainThrough(e, "/plain/through/alone", create)
+	plainLed(e, "/plain/led", create)
+	plainLed(e, "/plain/led/alone")
+	plainReused(e, "/plain/reused", create)
+	plainUnderneath(e, "/plain/underneath", create)
+	plainPointedAt(e, "/plain/pointed-at", create)
+	plainSwapped(e, "/plain/swapped", create)
+	plainFactory(e, "/plain/factory")
+	plainFactoryCut(e, "/plain/factory-cut")
+	r.enclosed("/enclosed", create)
+	r.reversed("/reversed", create, auth)
+	r.prepended("/prepended", create, auth)
 
 	hs := append([]gin.HandlerFunc{auth}, create)
 	e.POST("/main", hs...)

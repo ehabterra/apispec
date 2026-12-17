@@ -38,11 +38,11 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 		ops := assertHelperRoutes(t, out, bodies)
 		described := 0
 		for want, routes := range summaries {
-			if want == "" {
-				assertUndescribed(t, ops, routes...)
-			}
 			for _, route := range routes {
 				described++
+				if want == "" && bodies[route] == ">" {
+					assertUndescribed(t, ops, route)
+				}
 				if op := ops[route]; op != nil && op.Summary != want {
 					t.Errorf("%s is described as %q, want %q", route, op.Summary, want)
 				}
@@ -75,6 +75,10 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				// No middleware follows the handler.
 				"POST /first/alone", "POST /first-apart/alone", "POST /plain/first/alone",
 				"POST /shifted", "POST /plain/shifted", // the one passed is dropped
+				// Nor does any where it is passed an empty slice.
+				"POST /first/none", "POST /plain/first/none",
+				"POST /through/alone", "POST /plain/through/alone",
+				"POST /led", "POST /plain/led",
 				// From another package.
 				"POST /kit/add", "POST /kit/add/alone", "POST /kit/add-both", "PUT /kit/add-both",
 				"POST /kit/plain", "POST /kit/plain/alone",
@@ -87,6 +91,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 			auth: {
 				"POST /first", "POST /first-apart", "POST /plain/first",
 				"POST /chain/alone", "POST /plain/chain/alone",
+				"POST /through", "POST /plain/through", "POST /led/alone", "POST /plain/led/alone",
 			},
 			last: {"PUT /grown", "POST /over", "POST /plain/over", "POST /overwritten", "POST /plain/overwritten"},
 			ping: {"POST /pinged"},
@@ -95,6 +100,16 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /called", "POST /patched", "POST /shadowed", "POST /listed",
 				"POST /ordered", "POST /rewritten", "POST /capped", "POST /counted",
 				"POST /aliased", "POST /plain/aliased", "POST /handed-on", "POST /plain/handed-on",
+				// Changed by way of something else.
+				"POST /reused", "POST /plain/reused", "POST /underneath", "POST /plain/underneath",
+				"POST /pointed-at", "POST /plain/pointed-at", "POST /swapped", "POST /plain/swapped",
+				"POST /enclosed",
+				// The caller's, in another order.
+				"POST /reversed", "POST /prepended",
+				// Ends with the middleware passed on, or with create.
+				"POST /first/maybe", "POST /plain/first/maybe",
+				// What makes the chain is not the handler.
+				"POST /factory", "POST /plain/factory", "POST /factory-cut", "POST /plain/factory-cut",
 				// Cut from what is not followed: the path must still be there.
 				"POST /array", "POST /front", "POST /rest", "POST /passed-array",
 				"POST /passed-pointer", "POST /passed-slice", "POST /grouped", "POST /pointed",
@@ -113,6 +128,8 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				bodies[route] = ">" // nothing of create's
 			}
 		}
+		// The call lists create, which is in the chain whether it ends it or not.
+		bodies["POST /first/maybe"] = "In>Item"
 		assertSummaries(t, out, bodies, summaries)
 	})
 
