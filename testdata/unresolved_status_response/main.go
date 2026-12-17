@@ -483,6 +483,111 @@ func recorderAlias(w http.ResponseWriter, r *http.Request) {
 	noContent(w)
 }
 
+// wrappedAttached has a helper give the wrapper its writer.
+func wrappedAttached(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	attach(x, w)
+	var dst http.ResponseWriter = x
+	dst.WriteHeader(statusFor(r))
+}
+
+func attach(x *statusWriter, w http.ResponseWriter) { x.ResponseWriter = w }
+
+// wrappedAttachedDeep does so two calls down, through a value holding it.
+func wrappedAttachedDeep(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	attachHeld(holder{in: x}, w)
+	relayStatus(x, r)
+}
+
+func attachHeld(h holder, to http.ResponseWriter) {
+	dst := to
+	attach(h.in, dst)
+}
+
+// wrappedThrough builds it in the call to a helper that stores the writer and
+// sends the status.
+func wrappedThrough(w http.ResponseWriter, r *http.Request) { relayThrough(&statusWriter{}, w, r) }
+
+func relayThrough(x *statusWriter, to http.ResponseWriter, r *http.Request) {
+	attach(x, to)
+	relayStatus(x, r)
+}
+
+// recorderThrough has it store a recorder.
+func recorderThrough(w http.ResponseWriter, r *http.Request) {
+	relayThrough(&statusWriter{}, httptest.NewRecorder(), r)
+	noContent(w)
+}
+
+// Reset points the wrapper at another writer.
+func (s *statusWriter) Reset(w http.ResponseWriter) { s.ResponseWriter = w }
+
+// wrappedReset has the wrapper's own method do it.
+func wrappedReset(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	x.Reset(w)
+	relayStatus(x, r)
+}
+
+// attacher is implemented nowhere in sight.
+type attacher interface {
+	attach(x *statusWriter, w http.ResponseWriter)
+}
+
+var attachments attacher
+
+// wrappedUnseen hands both to a function whose body is not there to read.
+func wrappedUnseen(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	attachments.attach(x, w)
+	relayStatus(x, r)
+}
+
+// recorderAttached hands the same helpers a recorder: still not the response,
+// though a helper that only reads the wrapper is handed both.
+func recorderAttached(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	attach(x, httptest.NewRecorder())
+	relayStatus(x, r)
+	y := &statusWriter{}
+	y.Reset(httptest.NewRecorder())
+	relayStatus(y, r)
+	copyHeaders(w, y)
+	z := &statusWriter{}
+	attachments.attach(z, httptest.NewRecorder())
+	relayStatus(z, r)
+	noContent(w)
+}
+
+func copyHeaders(dst http.ResponseWriter, src *statusWriter) {
+	for k, v := range src.Header() {
+		dst.Header()[k] = v
+	}
+}
+
+// countingWriter keeps what it is told was sent.
+type countingWriter struct {
+	http.ResponseWriter
+	code int
+	body []byte
+}
+
+func (c *countingWriter) note(code int, b []byte) {
+	c.code = code
+	c.body = append(c.body, b...)
+}
+
+// recorderCounted wraps a recorder in one: what it keeps is no writer.
+func recorderCounted(w http.ResponseWriter, r *http.Request) {
+	resp, _ := fetch(r)
+	b, _ := io.ReadAll(resp.Body)
+	x := &countingWriter{ResponseWriter: httptest.NewRecorder()}
+	x.note(resp.StatusCode, b)
+	relayStatus(x, r)
+	noContent(w)
+}
+
 func relayStatus(w http.ResponseWriter, r *http.Request) { w.WriteHeader(statusFor(r)) }
 
 // recorderFirst tries the answer on a recorder, then sends its own: what went
@@ -666,6 +771,14 @@ func main() {
 	mux.HandleFunc("GET /wrapped-inside", wrappedInside)
 	mux.HandleFunc("GET /wrapped-stored", wrappedStored)
 	mux.HandleFunc("GET /wrapped-replaced", wrappedReplaced)
+	mux.HandleFunc("GET /wrapped-attached", wrappedAttached)
+	mux.HandleFunc("GET /wrapped-attached-deep", wrappedAttachedDeep)
+	mux.HandleFunc("GET /wrapped-through", wrappedThrough)
+	mux.HandleFunc("GET /recorder-through", recorderThrough)
+	mux.HandleFunc("GET /wrapped-reset", wrappedReset)
+	mux.HandleFunc("GET /wrapped-unseen", wrappedUnseen)
+	mux.HandleFunc("GET /recorder-attached", recorderAttached)
+	mux.HandleFunc("GET /recorder-counted", recorderCounted)
 	mux.HandleFunc("GET /recorder-wrapped", recorderWrapped)
 	mux.HandleFunc("GET /recorder-alias", recorderAlias)
 	mux.HandleFunc("GET /recorder-stored", recorderStored)

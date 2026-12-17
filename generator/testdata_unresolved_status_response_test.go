@@ -103,10 +103,19 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		"GET /wrapped-inside":   {"default": ""},
 		"GET /wrapped-stored":   {"default": ""},
 		"GET /wrapped-replaced": {"default": ""},
+		// A helper, or a method of its own, can hand it over.
+		"GET /wrapped-attached":      {"default": ""},
+		"GET /wrapped-attached-deep": {"default": ""},
+		"GET /wrapped-through":       {"default": ""},
+		"GET /wrapped-reset":         {"default": ""},
+		"GET /wrapped-unseen":        {"default": ""},
 		// Negative: a wrapped recorder is still no response.
-		"GET /recorder-wrapped": {"204": ""},
-		"GET /recorder-alias":   {"204": ""},
-		"GET /recorder-stored":  {"204": ""},
+		"GET /recorder-through":  {"204": ""},
+		"GET /recorder-attached": {"204": ""},
+		"GET /recorder-counted":  {"204": ""},
+		"GET /recorder-wrapped":  {"204": ""},
+		"GET /recorder-alias":    {"204": ""},
+		"GET /recorder-stored":   {"204": ""},
 		// What a recorder was sent does not answer for the response. The 200 of
 		// the second is the recorder's: current behaviour, not the goal. Remove
 		// it here once a body written to a recorder is recognised.
@@ -176,6 +185,7 @@ func TestTestdata_UnresolvedStatusResponseGin(t *testing.T) {
 		"GET /writer-literal":  {"default": ""},
 		"GET /writer-built":    {"default": ""},
 		"GET /writer-passed":   {"default": ""},
+		"GET /writer-used":     {"default": ""},
 		// Negative: not the response's writer.
 		"GET /recorder": {"204": ""},
 		// Unchanged.

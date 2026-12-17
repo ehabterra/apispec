@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
 // headerOrigin is what a header map was shown to belong to.
@@ -123,6 +124,16 @@ type apartVar struct {
 	name  string
 }
 
+// calleeFrame evaluates a value in the body of a function that a call made in
+// caller's frame runs. The function may have no node of its own to read from:
+// one that only stores an argument makes no call.
+type calleeFrame struct {
+	callSiteFrame
+	caller TrackerNodeInterface
+	// bound is what each parameter was given, and the receiver among them.
+	bound map[string]*metadata.CallArgument
+}
+
 // madeOnWriter reports whether a call is a method of a type configured as a
 // response writer, or as one a response writer satisfies. The owner is rendered
 // without its pointer, which the two configurations place differently.
@@ -159,7 +170,7 @@ func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node Track
 	if arg == nil || node == nil || node.GetEdge() == nil {
 		return false
 	}
-	if basicValue(arg) {
+	if plainData(arg.TypeRef()) || basicValue(arg) {
 		return true
 	}
 	if walk.visits--; walk.visits < 0 {
@@ -181,8 +192,12 @@ func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node Track
 		if rhs := latestAssignment(r.contextProvider, edge, arg.GetName()); rhs != nil {
 			return r.builtApart(rhs, node, walk) && r.storesApart(arg.GetName(), node, walk)
 		}
-		if passed, at := resolveArgThroughParams(arg, node); passed != nil && passed != arg && at != nil {
-			return r.builtApart(passed, at, walk)
+		if frame, ok := node.(*calleeFrame); ok {
+			return r.builtApart(frame.bound[arg.GetName()], frame.caller, walk)
+		}
+		// One call at a time: a frame the value passes through can store into it.
+		if passed, at := argViaParent(arg, node); passed != nil && at != nil {
+			return r.builtApart(passed, at, walk) && (!r.projectValue(arg) || r.storesApart(arg.GetName(), node, walk))
 		}
 		// `var buf bytes.Buffer`, then `render(&buf, …)`: nothing is assigned to
 		// read an origin from, so the type answers. One the project declares
@@ -205,10 +220,20 @@ func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node Track
 	return false
 }
 
+// plainData reports whether a type is made of basic values alone (`[]byte`), and
+// so holds no writer whatever it was read from.
+func plainData(ref *typemodel.TypeRef) bool {
+	for ref != nil && ref.Elem != nil && (ref.Key == nil || plainData(ref.Key)) {
+		ref = ref.Elem
+	}
+	return ref.IsNamed() && ref.Pkg == "" && basicTypes[ref.Name]
+}
+
 // storesApart reports whether nothing the function stores into the variable
 // name can hold the response: `x := &statusWriter{}`, then
 // `x.ResponseWriter = w`, wraps it as the literal would, and so do
-// `x.inner.ResponseWriter = w` and `*x = statusWriter{w}`.
+// `x.inner.ResponseWriter = w` and `*x = statusWriter{w}`. A function it hands
+// the variable to can store there too (handedApart).
 //
 // A store through another variable counts when that one may lead to the same
 // value: `y := x`, then `y.ResponseWriter = w`. Any variable given a value that
@@ -218,14 +243,19 @@ func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node Track
 func (r *responseDestResolver) storesApart(name string, node TrackerNodeInterface, walk *apartWalk) bool {
 	impl, ok := r.contextProvider.(*ContextProviderImpl)
 	self := apartVar{node, name}
-	if !ok || walk.stores[self] {
+	if !ok || impl.meta == nil || walk.stores[self] {
 		return true
 	}
 	walk.stores[self] = true
+	// Not by name where the function is declared: a parameter that is only stored
+	// into is assigned nowhere. A literal's are its enclosing declaration's.
+	assignments := callerAssignmentMap(impl, node.GetEdge(), name)
+	if body := r.declaredBody(&node.GetEdge().Caller); body.found {
+		assignments = body.assigns
+	}
 	// Every assignment in scope, by the variable it goes into or through.
 	into := map[string][]*metadata.Assignment{}
-	stored := false
-	for _, assigns := range callerAssignmentMap(impl, node.GetEdge(), name) {
+	for _, assigns := range assignments {
 		for i := range assigns {
 			root := &assigns[i].Lhs
 			for root != nil && root.GetKind() != metadata.KindIdent {
@@ -233,17 +263,11 @@ func (r *responseDestResolver) storesApart(name string, node TrackerNodeInterfac
 			}
 			if root != nil {
 				into[root.GetName()] = append(into[root.GetName()], &assigns[i])
-				stored = stored || root != &assigns[i].Lhs
 			}
 		}
 	}
-	if !stored {
-		return true
-	}
 	leads := map[string]bool{name: true}
-	mentions := func(a *metadata.Assignment) bool {
-		return slices.ContainsFunc(identsIn(&a.Value, wrapperExprDepth), func(id string) bool { return leads[id] })
-	}
+	mentions := func(a *metadata.Assignment) bool { return mentionsAny(&a.Value, leads) }
 	for grown := true; grown; {
 		grown = false
 		for v, assigns := range into {
@@ -259,7 +283,112 @@ func (r *responseDestResolver) storesApart(name string, node TrackerNodeInterfac
 			}
 		}
 	}
+	for _, call := range impl.meta.Callers[node.GetEdge().Caller.BaseID()] {
+		if !r.handedApart(call, leads, node, walk) {
+			return false
+		}
+	}
 	return true
+}
+
+// handedApart reports whether a call, made in node's frame, leaves what the
+// variables in leads hold apart from the response. `attach(x, w)` may store w
+// into x, and so may `x.Reset(w)`: what the function stores there is judged as
+// the caller's own stores are. One whose body is not analyzed is taken to store
+// any writer it is given.
+//
+// Only a value of a type the project declares is followed. A library's own,
+// such as a recorder, has no field to give away, and one passed on from an
+// interface variable would have to be asserted back before a store reaches it.
+func (r *responseDestResolver) handedApart(call *metadata.CallGraphEdge, leads map[string]bool, node TrackerNodeInterface, walk *apartWalk) bool {
+	handed := func(arg *metadata.CallArgument) bool {
+		return arg != nil && mentionsAny(arg, leads) && r.projectValue(arg)
+	}
+	if !handed(call.Receiver) && !slices.ContainsFunc(call.Args, handed) {
+		return true
+	}
+	body := r.declaredBody(&call.Callee)
+	if !body.found {
+		return !slices.ContainsFunc(call.Args, func(arg *metadata.CallArgument) bool {
+			return arg != nil && !mentionsAny(arg, leads) && r.writerTyped(arg) && !r.builtApart(arg, node, walk)
+		})
+	}
+	if walk.visits--; walk.visits < 0 {
+		return false
+	}
+	frame := &calleeFrame{
+		callSiteFrame: callSiteFrame{edge: &metadata.CallGraphEdge{Caller: call.Callee}},
+		caller:        node,
+		bound:         map[string]*metadata.CallArgument{},
+	}
+	for param, arg := range call.ParamArgMap {
+		frame.bound[param] = &arg
+	}
+	if body.recv != "" && call.Receiver != nil {
+		frame.bound[body.recv] = call.Receiver
+	}
+	for param, arg := range frame.bound {
+		if handed(arg) && !r.storesApart(param, frame, walk) {
+			return false
+		}
+	}
+	return true
+}
+
+// storingBody is what storesApart reads of a function's declaration.
+type storingBody struct {
+	found   bool
+	recv    string // the receiver's name, "" for a function
+	assigns map[string][]metadata.Assignment
+}
+
+// declaredBody finds the declaration of a function or method among the analyzed
+// packages.
+func (r *responseDestResolver) declaredBody(fn *metadata.Call) storingBody {
+	meta := r.metadata()
+	if meta == nil {
+		return storingBody{}
+	}
+	pkg, name := r.contextProvider.GetString(fn.Pkg), r.contextProvider.GetString(fn.Name)
+	if recv := r.contextProvider.GetString(fn.RecvType); recv != "" {
+		if m := findMethodByName(meta, pkg, recv, name); m != nil {
+			return storingBody{found: true, recv: m.RecvName, assigns: m.AssignmentMap}
+		}
+		return storingBody{}
+	}
+	if f := meta.FunctionInPackage(pkg, name); f != nil {
+		return storingBody{found: true, assigns: f.AssignmentMap}
+	}
+	return storingBody{}
+}
+
+// mentionsAny reports whether an expression names one of the variables.
+func mentionsAny(arg *metadata.CallArgument, names map[string]bool) bool {
+	return slices.ContainsFunc(identsIn(arg, wrapperExprDepth), func(id string) bool { return names[id] })
+}
+
+// projectValue reports whether a value is of a concrete type the analyzed
+// project declares, or points to one.
+func (r *responseDestResolver) projectValue(arg *metadata.CallArgument) bool {
+	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindParen) {
+		arg = arg.X
+	}
+	ref, meta := arg.TypeRef(), r.metadata()
+	for ref != nil && ref.Kind == typemodel.KindPointer {
+		ref = ref.Elem
+	}
+	if meta == nil || !ref.IsNamed() || ref.Pkg == "" {
+		return false
+	}
+	t := findType(meta, ref.Pkg, ref.Name)
+	return t != nil && r.contextProvider.GetString(t.Kind) != "interface"
+}
+
+// writerTyped reports whether a value's static type is a configured response
+// writer, or one a response writer satisfies.
+func (r *responseDestResolver) writerTyped(arg *metadata.CallArgument) bool {
+	t := arg.GetType()
+	return matchAny(r.writerTypeREs, t) || matchAny(r.compatibleREs, t)
 }
 
 // libraryValue reports whether a value is of a concrete named type that is no

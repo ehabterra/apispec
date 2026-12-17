@@ -145,6 +145,15 @@ func writerBuilt(c *gin.Context) {
 
 func writerPassed(c *gin.Context) { send(&statusWriter{c.Writer}, statusFor(c)) }
 
+// use points the wrapper at the context's writer.
+func (s *statusWriter) use(c *gin.Context) { s.ResponseWriter = c.Writer }
+
+func writerUsed(c *gin.Context) {
+	w := &statusWriter{}
+	w.use(c)
+	send(w, statusFor(c))
+}
+
 // recorder writes to a recorder through the same helper: nothing is answered.
 func recorder(c *gin.Context) {
 	send(httptest.NewRecorder(), statusFor(c))
@@ -170,6 +179,7 @@ func main() {
 	r.GET("/writer-literal", writerLiteral)
 	r.GET("/writer-built", writerBuilt)
 	r.GET("/writer-passed", writerPassed)
+	r.GET("/writer-used", writerUsed)
 	r.GET("/recorder", recorder)
 	_ = r.Run()
 }
