@@ -720,12 +720,7 @@ func composeAlternativeResponse(cur, next *ResponseInfo) *ResponseInfo {
 	default:
 		merged = *preferResponseInfo(cur, next)
 	}
-	merged.Headers = nil
-	for _, side := range []*ResponseInfo{cur, next} {
-		for _, key := range sortedKeys(side.Headers) {
-			addResponseHeader(&merged, key, side.Headers[key])
-		}
-	}
+	mergeHeaders(&merged, cur, next)
 	merged.EntrySites = appendUniqueSites(appendUniqueSites(nil, cur.EntrySites), next.EntrySites)
 	return &merged
 }

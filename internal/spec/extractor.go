@@ -347,11 +347,31 @@ type ResponseInfo struct {
 	Headers map[string]ResponseHeaderWrite
 
 	// StatusUnresolved marks a status WRITE whose value could not be read
-	// (`w.WriteHeader(computeStatus())`). It documents nothing itself — no status,
-	// no body — and is never stored; it exists so pairing knows the handler does
-	// set a status on this chain, which stops a body written afterwards from
-	// claiming the framework's implicit status (issue #369).
+	// (`w.WriteHeader(computeStatus())`). Pairing knows by it that the handler
+	// does set a status on this chain, which stops a body written afterwards
+	// from claiming the framework's implicit status (issue #369). A body written
+	// under it documents the write; one nothing documents is stored as a
+	// response of undetermined status with no body (issue #828), and keeps this
+	// mark so the mapper does not mistake it for an unresolved body.
 	StatusUnresolved bool
+
+	// bodyUnread marks an unresolved status written by a call that also sends a
+	// body, which could not be read either: echo's `c.JSON(errorResponse(err))`
+	// passes both as one call's results. Documented as a response with no body
+	// it would claim an empty answer where one is always sent.
+	bodyUnread bool
+
+	// underUnread marks a body of undetermined status that documents an
+	// unresolved status write. The handler states a status there, so the mapper
+	// keeps the response beside the statuses it can read, even when the body's
+	// own schema says nothing.
+	underUnread bool
+
+	// detached reports whether the writer this is written to is provably not
+	// the response's (see WriterDetached); nil when nothing needs asking. Read
+	// off by pairing, which asks it of few writes and clears it on all: kept, it
+	// would keep the write's node alive.
+	detached func() bool
 }
 
 // ResponseHeaderWrite is one response header a handler sets.
@@ -2353,7 +2373,10 @@ func (e *Extractor) responseMatcherIndex(node TrackerNodeInterface) int16 {
 //     the next unknown-status body on the same chain adopts it — exactly
 //     how `c.Status(400)` is followed by its `c.JSON(err)` in the code;
 //  4. bodies that remain unpaired land in distinct negative slots (the
-//     mapper's "default" collapse), numbered in source order.
+//     mapper's "default" collapse), numbered in source order;
+//  5. a status write whose value could not be read, and that no such body
+//     documents, lands in a negative slot of its own: the handler answers
+//     there, though neither its status nor a body is known (issue #828).
 //
 // The model is independent of tree shape and traversal order: both tracker
 // trees see the same call sites and chains.
@@ -2372,6 +2395,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		// as extracted: store merges other fragments' sites into a kept
 		// response's EntrySites.
 		sites []codePos
+		// detached is the response's own (see ResponseInfo.detached).
+		detached func() bool
 	}
 
 	saved := route.Response
@@ -2403,6 +2428,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			file, line, col = positionOfInstanceID(cand.at)
 		}
 		for _, resp := range resps {
+			var detached func() bool
+			if resp != nil {
+				detached, resp.detached = resp.detached, nil
+			}
 			// A stream write carries its body in Schema rather than as a Go
 			// BodyType, and takes its status from ImplicitStatus further down —
 			// so on both counts it looked like nothing resolved and was dropped
@@ -2430,7 +2459,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// to the right verb branch.
 			resp.File, resp.Line = file, line
 			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites})
+			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached})
 		}
 	}
 	route.Response = saved
@@ -2599,12 +2628,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// after one is never sent, and reading it would hand the pending status to
 	// its default 200 (review of #577). Not a write that defers the headers —
 	// gin's `c.Status` — where the declaration after it is still sent (review
-	// of #652). Same file only: dominance answers permissively across files,
-	// and the fragments' file order is not execution order.
+	// of #652), and not one made on another writer, a recorder the handler
+	// tries its answer on (issue #828). Same file only: dominance answers
+	// permissively across files, and the fragments' file order is not execution
+	// order.
 	liveDecl := map[*fragment]bool{}
 	liveDecls := map[string][]*fragment{}
 	liveDeclAt := map[string][]codePos{}
-	committedAt := map[string]stmtPos{} // chain -> its last header-committing status write
+	committedAt := map[string][]*fragment{} // chain -> its header-committing status writes
+	isDetached := func(f *fragment) bool { return f.detached != nil && f.detached() }
 	// function -> the Content-Type declarations its frames make, from every
 	// copy of it the route reached (see frameFunc). Whether a function
 	// declares ahead of a statement is a fact of its code, and one copy can
@@ -2632,8 +2664,14 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			headerWrites = append(headerWrites, g)
 		case g.resp.HeaderDeclaration:
 			at := posOf(g)
-			if c, ok := committedAt[g.chain]; ok && c.at.file == at.at.file && e.controlFlow().dominates(framePositions(c, at)) {
-				continue // the headers are already on the wire
+			writes := committedAt[g.chain]
+			for len(writes) > 0 && isDetached(writes[len(writes)-1]) {
+				writes = writes[:len(writes)-1]
+			}
+			if len(writes) > 0 {
+				if c := posOf(writes[len(writes)-1]); c.at.file == at.at.file && e.controlFlow().dominates(framePositions(c, at)) {
+					continue // the headers are already on the wire
+				}
 			}
 			liveDecl[g] = true
 			fn := frameFunc(g.chain)
@@ -2648,7 +2686,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// write leaves them to the first body, and a 103 sends the header
 			// map as it stands and leaves it open for the final response.
 		case g.resp.StatusCode >= 100 && g.resp.StatusCode < 600 && g.resp.BodyType == "":
-			committedAt[g.chain] = posOf(g)
+			committedAt[g.chain] = append(committedAt[g.chain], g)
 			commits = append(commits, g)
 		case g.resp.StatusUnresolved && g.resp.BodyType == "":
 			// A status we could not read still put the headers on the wire:
@@ -2895,8 +2933,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 		}
 	}
-	// commitDeclarations sends a chain's Content-Type declarations with the
-	// status written after them. WriteHeader commits the headers, so a
+	// A chain's Content-Type declarations are sent with the status written
+	// after them. WriteHeader commits the headers, so a
 	// declaration that this write always follows describes whatever goes out
 	// under it — a template executed into the writer, a body no pattern sees —
 	// and not the default status it was parked at. Raw bytes used to be the only
@@ -2924,7 +2962,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// then goes with the status the call writes, as it does on every path that
 	// set nothing before it; read statement by statement, a declaration under
 	// a condition reaches no status at all.
-	commitDeclarations := func(f *fragment) {
+	//
+	// declarationSentWith finds that declaration, nil when none moves, and
+	// retires the ones it overrides; commitDeclaration moves it.
+	declarationSentWith := func(f *fragment) *fragment {
 		statusAt := posOf(f).at
 		decls := declared[f.chain]
 		for i := len(decls) - 1; i >= 0; i-- {
@@ -2936,14 +2977,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			retireOverridden(f.chain, decls, i)
 			if d.resp.DeclarationOnly || d.resp.StatusCode == f.resp.StatusCode || d.file != f.file ||
 				!alwaysReaches(f.chain, declAt, statusAt) {
-				return
+				return nil
 			}
-			cp := *d.resp
-			cp.StatusCode = f.resp.StatusCode
-			cp.EntrySites = f.resp.EntrySites
-			store(&cp, f.resp.StatusInFrame)
-			moved[d.resp] = true
-			return
+			return d
 		}
 		// Nothing on the chain declares ahead of the write: a declaration a
 		// caller set before calling in goes with it, under the same rule
@@ -2965,16 +3001,24 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			retireOverridden(d.chain, decls, slices.Index(decls, d))
 		}
 		if f.resp.DefersHeaders {
-			return
+			return nil
 		}
 		if d != nil && always &&
 			!d.resp.DeclarationOnly && d.resp.StatusCode != f.resp.StatusCode {
-			cp := *d.resp
-			cp.StatusCode = f.resp.StatusCode
-			cp.EntrySites = f.resp.EntrySites
-			store(&cp, f.resp.StatusInFrame)
-			moved[d.resp] = true
+			return d
 		}
+		return nil
+	}
+	commitDeclaration := func(f, d *fragment) {
+		if d == nil {
+			return
+		}
+		cp := *d.resp
+		cp.StatusCode = f.resp.StatusCode
+		cp.StatusUnresolved = f.resp.StatusUnresolved
+		cp.EntrySites = f.resp.EntrySites
+		store(&cp, f.resp.StatusInFrame)
+		moved[d.resp] = true
 	}
 	// chain -> its status writes in source order, resolved or not, for the
 	// bodies of the frames it calls into (see inheritedWrite). Built up front:
@@ -3067,6 +3111,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// helper body is weighed against it, however the two are laid out in the
 	// file; the unpaired pass then sees them in source order as before.
 	var unpairedAt, inheriting []int
+	// The status writes whose value could not be read, each with the
+	// declaration it sends.
+	type unreadWrite struct {
+		f, decl *fragment
+	}
+	var unreadWrites []unreadWrite
 	for i := range frags {
 		f := &frags[i]
 		status, body := f.resp.StatusCode, f.resp.BodyType
@@ -3111,7 +3161,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			pendingStatus[f.chain] = status
 			pendingAt[f.chain] = posOf(f)
 			pendingInFrame[f.chain] = f.resp.StatusInFrame
-			commitDeclarations(f)
+			commitDeclaration(f, declarationSentWith(f))
 			// A new status starts a fresh conversation: the bodies that claimed
 			// the PREVIOUS one are not claimants of this one, and leaving them
 			// here would make the next body prove itself exclusive with a
@@ -3120,11 +3170,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		case known:
 			storeBody(f, f.resp.StatusInFrame)
 		case f.resp.StatusUnresolved:
-			// A status write whose value did not resolve: nothing to store (no
-			// status, no body), but it disqualifies this chain's later bodies
-			// from the implicit status.
+			// A status write whose value did not resolve. It disqualifies this
+			// chain's later bodies from the implicit status. Whether one of them
+			// documents it is known only once every body is placed, so it is
+			// weighed after the walk (see unreadWrites).
 			statusUnresolved[f.chain] = true
 			localWrites[f.chain] = append(localWrites[f.chain], f)
+			unreadWrites = append(unreadWrites, unreadWrite{f, declarationSentWith(f)})
 		case hasBody:
 			if statusUnresolved[f.chain] {
 				f.resp.ImplicitStatus = 0
@@ -3175,6 +3227,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// while deeper unknown bodies are almost always outbound payloads (an
 	// Encode inside an HTTP client several calls down) that merely resemble
 	// responses.
+	unknown := 0
 	if len(unpaired) > 0 {
 		depths := e.handlerCallDepths(route)
 		depthOf := func(f *fragment) int {
@@ -3189,7 +3242,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				minDepth = d
 			}
 		}
-		unknown := 0
 		for _, f := range unpaired {
 			if depthOf(f) != minDepth {
 				continue
@@ -3206,6 +3258,133 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			unknown++
 			f.resp.StatusCode = -unknown
 			storeBody(f, false)
+		}
+	}
+
+	// The status writes whose value could not be read. The handler answers
+	// there, and a write nothing else documents used to be forgotten: a proxy —
+	// `WriteHeader(resp.StatusCode)`, `io.Copy(w, resp.Body)` — beside a 502
+	// branch read as an operation that can only fail (issue #828).
+	if len(unreadWrites) > 0 {
+		// The shallowest response the handler documents, in frames entered from
+		// it. A write deeper than it adds nothing: it is the inside of a
+		// responder already documented where the handler calls it, or an error
+		// path a whole service shares, and either would put an empty `default`
+		// on operations that document their statuses.
+		//
+		// Unpaired bodies follow the same idea against each other; a write is
+		// measured against every response, since what it would add is a claim
+		// beside them. Frames rather than call-graph distance: that is unknown
+		// for a handler registered through a wrapper, and reads every write as
+		// equally deep.
+		ownDepth := -1
+		for i := range frags {
+			g := &frags[i]
+			if _, stored := sentAs[g]; !stored || g.resp.HeaderDeclaration {
+				continue
+			}
+			// One sent to a recorder is no response of the handler's.
+			if d := frameDepth(g.chain); (ownDepth < 0 || d < ownDepth) && !isDetached(g) {
+				ownDepth = d
+			}
+		}
+		commitsOn := map[string][]*fragment{}
+		for _, c := range commits {
+			commitsOn[c.chain] = append(commitsOn[c.chain], c)
+		}
+		for _, u := range unreadWrites {
+			f, at := u.f, posOf(u.f)
+			if f.resp.bodyUnread {
+				continue
+			}
+			// A declaration this write sends goes with it at any depth: it adds
+			// no response, it takes one off the 200 the handler never sends.
+			if u.decl == nil && ownDepth >= 0 && frameDepth(f.chain) > ownDepth {
+				continue
+			}
+			// The same statement, reached on this frame along another path
+			// that did trace its status: a renderer behind an interface is
+			// walked once per way in, and one copy's caller can be out of
+			// sight. The status is known.
+			if slices.ContainsFunc(statusWrites[f.chain], func(g *fragment) bool {
+				return !g.resp.StatusUnresolved && posOf(g) == at
+			}) {
+				continue
+			}
+			if slices.ContainsFunc(commitsOn[f.chain], func(c *fragment) bool {
+				x, y := framePositions(posOf(c), at)
+				return x != y && x.file == y.file && e.controlFlow().dominates(x, y) &&
+					!isDetached(c) // one sent to a recorder is no response
+			}) {
+				continue // a response already went out: the server ignores it
+			}
+			if isDetached(f) {
+				continue
+			}
+			// What runs after the write, in its own frame or in one it calls
+			// into, may already document it.
+			documented, replaced := false, false
+			for i := range frags {
+				g := &frags[i]
+				status, stored := sentAs[g]
+				if !stored || g == f || g.resp.HeaderDeclaration || !isFrameOf(f.chain, g.chain) {
+					continue
+				}
+				x, y := framePositions(at, posOf(g))
+				if g.chain != f.chain {
+					// A pattern matched on a helper's own call sits where the
+					// frame below it was entered: that frame runs under it.
+					x, y = at.at, pointIn(g.chain, f.chain, posOf(g).at)
+				}
+				if x.file != y.file {
+					// Nothing orders the two: a middleware's response reaches
+					// the route through the router, not through this frame.
+					continue
+				}
+				if status < 0 {
+					// An undetermined body it can run into. Not another such
+					// write: each is stored here, and all are one `default`.
+					documented = !bodyless(g.resp) && x.beforeOrAt(y) && !e.controlFlow().exclusive(x, y)
+				} else {
+					// A write that only records the status is replaced by a
+					// later one it always goes on to: gin's `c.Status(code)`,
+					// then `c.JSON(200, v)`, sends the 200.
+					replaced = f.resp.DefersHeaders && x != y && alwaysReaches(f.chain, x, y)
+				}
+				// What a recorder is sent neither documents nor replaces it. Asked
+				// last: it can walk the frames above.
+				if (documented || replaced) && isDetached(g) {
+					documented, replaced = false, false
+				}
+				if documented {
+					// The slot's own response: storing can replace the fragment's.
+					if body := route.Response[strconv.Itoa(status)]; body != nil {
+						body.underUnread = true
+					}
+				}
+				if documented || replaced {
+					break
+				}
+			}
+			if replaced {
+				continue
+			}
+			if documented {
+				// The body is stored under its own media type. The declaration
+				// went out with it, and under no status of its own.
+				if u.decl != nil {
+					moved[u.decl.resp] = true
+				}
+				continue
+			}
+			unknown++
+			for route.Response[strconv.Itoa(-unknown)] != nil {
+				unknown++
+			}
+			f.resp.StatusCode = -unknown
+			store(f.resp, false)
+			sentAs[f] = f.resp.StatusCode
+			commitDeclaration(f, u.decl)
 		}
 	}
 
@@ -3396,20 +3575,25 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 	}
 	var liveCommits []point
-	seenCommit := map[int]bool{}
+	commitsAt := map[int][]*fragment{} // point id -> the copies of the write there
 	for _, c := range commits {
-		if p := pointOf(c); !seenCommit[p.id] {
-			seenCommit[p.id] = true
+		p := pointOf(c)
+		if len(commitsAt[p.id]) == 0 {
 			liveCommits = append(liveCommits, p)
 		}
+		commitsAt[p.id] = append(commitsAt[p.id], c)
 	}
 	// dead reports whether the header at h's point is set after a status
-	// went out, so it is never sent.
+	// went out, so it is never sent. One that went to another writer closes
+	// nothing. That is asked last, of a write that would make the header dead,
+	// and one copy that cannot tell is enough to take it for the response's.
 	deadAt := map[int]bool{}
 	dead := func(h point) bool {
 		d, ok := deadAt[h.id]
 		if !ok {
-			d = slices.ContainsFunc(liveCommits, func(c point) bool { return runsBefore(c, h) })
+			d = slices.ContainsFunc(liveCommits, func(c point) bool {
+				return runsBefore(c, h) && slices.ContainsFunc(commitsAt[c.id], func(f *fragment) bool { return !isDetached(f) })
+			})
 			deadAt[h.id] = d
 		}
 		return d
@@ -3505,6 +3689,18 @@ func addResponseHeader(resp *ResponseInfo, key string, write ResponseHeaderWrite
 	resp.Headers[key] = have
 }
 
+// mergeHeaders gives resp every header the sides set, in place of its own: an
+// example survives only where the writes agree. Into a fresh map, since a
+// response's may be shared with the side it was copied from.
+func mergeHeaders(resp *ResponseInfo, sides ...*ResponseInfo) {
+	resp.Headers = nil
+	for _, side := range sides {
+		for _, key := range sortedKeys(side.Headers) {
+			addResponseHeader(resp, key, side.Headers[key])
+		}
+	}
+}
+
 // informationalStatus reports whether a status write is an interim 1xx
 // response. net/http sends one with the header map as it stands and leaves
 // the map open for the final response; 101 is the exception, since the
@@ -3525,6 +3721,15 @@ func isFrameOf(frame, chain string) bool {
 	}
 	return len(chain) > len(frame) && strings.HasPrefix(chain, frame) &&
 		strings.HasPrefix(chain[len(frame):], chainSep)
+}
+
+// frameDepth returns how many calls deep a frame is, from the handler's own
+// frame at 0.
+func frameDepth(chain string) int {
+	if chain == "" {
+		return 0
+	}
+	return strings.Count(chain, chainSep) + 1
 }
 
 // commonFrame returns the innermost frame both chains were entered through.
@@ -4027,6 +4232,13 @@ func preferResponseInfo(cur, next *ResponseInfo) *ResponseInfo {
 		return next
 	}
 	if next == nil {
+		return cur
+	}
+	// An unread status write with no body says nothing a body does not.
+	if cur.StatusUnresolved && bodyless(cur) {
+		return next
+	}
+	if next.StatusUnresolved && bodyless(next) {
 		return cur
 	}
 	curConcrete, nextConcrete := responseIsConcrete(cur), responseIsConcrete(next)
@@ -5117,6 +5329,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		HeaderDeclaration:   r.pattern.ContentTypeFromHeaderWrite,
 		MediaTypeFromHeader: takesHeaderMediaType(&r.pattern),
 		DefersHeaders:       r.pattern.DefersHeaders,
+		detached:            func() bool { return r.destResolver.WriterDetached(node) },
 	}
 
 	edge := node.GetEdge()
@@ -5377,6 +5590,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 					Schema:              respInfo.Schema,
 					MediaTypeFromHeader: respInfo.MediaTypeFromHeader,
 					DefersHeaders:       respInfo.DefersHeaders,
+					detached:            respInfo.detached,
 				}
 			}
 			out := make([]*ResponseInfo, 0, len(expanded)+1)
@@ -5399,6 +5613,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		// later body does not take the implicit status (issue #369).
 		if r.pattern.StatusFromArg {
 			respInfo.StatusUnresolved = true
+			respInfo.bodyUnread = r.pattern.TypeFromArg || r.pattern.TypeFromResult
 			return []*ResponseInfo{respInfo}
 		}
 		return nil
