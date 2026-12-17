@@ -149,6 +149,27 @@ func TestIdentsIn(t *testing.T) {
 	}
 }
 
+// TestGroupWrappersKeepsChainsApart: a method that takes one handler and one
+// that takes a chain in the same place read a longer call differently. Sharing
+// the first one's pattern documented `r.POST("/x", auth, create)` as auth.
+func TestGroupWrappersKeepsChainsApart(t *testing.T) {
+	single := RoutePattern{PathFromArg: true, HandlerFromArg: true, HandlerArgIndex: 1, MethodFromCall: true}
+	chain := single
+	chain.HandlerArgFromEnd = true
+
+	found := map[string]DetectedWrapper{}
+	for name, p := range map[string]RoutePattern{"DELETE": single, "GET": single, "POST": chain, "PUT": chain} {
+		found["app.*Router."+name] = DetectedWrapper{RecvType: "app.*Router", Methods: []string{name}, Pattern: p, Complete: true}
+	}
+	fromEnd := map[string]bool{}
+	for _, w := range groupWrappers(found) {
+		fromEnd[w.Pattern.CallRegex] = w.Pattern.HandlerArgFromEnd
+	}
+	if want := map[string]bool{"^(DELETE|GET)$": false, "^(POST|PUT)$": true}; !reflect.DeepEqual(fromEnd, want) {
+		t.Errorf("handler read from the end = %v, want %v", fromEnd, want)
+	}
+}
+
 // TestGroupWrappersMergesMethods pins the grouping: a router's verb methods share
 // one derived pattern rather than producing one line each, and the result is
 // ordered — derived patterns reach the config, and config order reaches the

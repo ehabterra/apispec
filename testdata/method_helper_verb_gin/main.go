@@ -122,6 +122,23 @@ func (a *crossed) extendedOn(p string, hs ...gin.HandlerFunc) {
 	}
 }
 
+// mixed is a router whose verb methods take the path and the handler in the same
+// places, GET as a single handler and POST as a chain that ends in it.
+type mixed struct{ e *gin.Engine }
+
+func (a *mixed) GET(p string, h gin.HandlerFunc)      { a.e.GET(p, h) }
+func (a *mixed) POST(p string, hs ...gin.HandlerFunc) { a.e.POST(p, hs...) }
+
+// sealed and tail are such a pair under fixed verbs; tail drops the first of
+// the chain it is handed.
+func (a *mixed) sealed(p string, h gin.HandlerFunc) { a.e.PUT(p, h) }
+func (a *mixed) tail(p string, hs ...gin.HandlerFunc) {
+	{
+		hs := hs[1:]
+		a.e.PUT(p, hs...)
+	}
+}
+
 var chains = map[string][]gin.HandlerFunc{}
 
 // plainTwo always resolved.
@@ -142,9 +159,11 @@ type Item struct {
 	ID int `json:"id"`
 }
 
-func get(c *gin.Context)    { c.JSON(http.StatusOK, Got{}) }
-func item(c *gin.Context)   { c.JSON(http.StatusOK, Item{}) }
-func cors(c *gin.Context)   { c.Status(http.StatusNoContent) }
+func get(c *gin.Context)  { c.JSON(http.StatusOK, Got{}) }
+func item(c *gin.Context) { c.JSON(http.StatusOK, Item{}) }
+func cors(c *gin.Context) { c.Status(http.StatusNoContent) }
+
+// logged runs before a handler.
 func logged(c *gin.Context) { c.Next() }
 
 // create reads a request body as well.
@@ -196,6 +215,12 @@ func main() {
 	c.replacedOn("/crossed/replaced/on", create)
 	c.extended("/crossed/extended", create)
 	c.extendedOn("/crossed/extended/on", create)
+
+	m := &mixed{e: e}
+	m.GET("/mixed/one", create)
+	m.POST("/mixed/chain", logged, create)
+	m.sealed("/mixed/sealed", create)
+	m.tail("/mixed/tail", logged, create)
 
 	plainTwo(e, "/plain/two", item)
 	_ = e.Run(":8080")

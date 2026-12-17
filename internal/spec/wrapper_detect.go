@@ -536,11 +536,13 @@ func rolesKey(p RoutePattern) string {
 	}, ",")
 }
 
-// placeKey identifies the path and handler roles alone.
+// placeKey identifies the path and handler roles alone. A handler and a chain
+// that ends in one can start at the same argument, and only the flag tells which
+// argument of a longer call is the handler.
 func placeKey(p RoutePattern) string {
 	return strings.Join([]string{
 		boolKey(p.PathFromArg), itoa(p.PathArgIndex),
-		boolKey(p.HandlerFromArg), itoa(p.HandlerArgIndex),
+		boolKey(p.HandlerFromArg), itoa(p.HandlerArgIndex), boolKey(p.HandlerArgFromEnd),
 	}, ",")
 }
 

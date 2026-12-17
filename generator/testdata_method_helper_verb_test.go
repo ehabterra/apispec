@@ -262,9 +262,19 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			// One that extends the parameter is.
 			"DELETE /crossed/extended": "In>Item", "OPTIONS /crossed/extended": ">",
 			"PATCH /crossed/extended/on": "In>Item", "OPTIONS /crossed/extended/on": ">",
+			// One handler or a chain that ends in it, at the same argument.
+			"GET /mixed/one": "In>Item", "POST /mixed/chain": "In>Item",
+			"PUT /mixed/sealed": "In>Item", "PUT /mixed/tail": "In>Item",
 			// /webdav registers PROPFIND alone, which no operation can hold.
 		})
 		assertUndescribed(t, ops, "DELETE /crossed/replaced", "PATCH /crossed/replaced/on")
+		// The bodies follow the whole chain; the summary is the one handler's
+		// the route was read to have, and the middleware has one of its own.
+		for _, route := range []string{"GET /mixed/one", "POST /mixed/chain", "PUT /mixed/sealed", "PUT /mixed/tail"} {
+			if op := ops[route]; op != nil && op.Summary != "create reads a request body as well." {
+				t.Errorf("%s is described as %q, want create's comment", route, op.Summary)
+			}
+		}
 	})
 
 	t.Run("net/http", func(t *testing.T) {
