@@ -259,6 +259,59 @@ func (r *router) rewritten(p string, h gin.HandlerFunc, b bool) {
 	r.e.POST(p, hs...)
 }
 
+// overwritten puts its own handler in h before the chain takes it.
+func (r *router) overwritten(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	h = last
+	hs := append(ms, h)
+	r.e.POST(p, hs...)
+}
+
+// aliased replaces the handler through another name for the same slice.
+func (r *router) aliased(p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	tail := hs[len(hs)-1:]
+	tail[0] = last
+	r.e.POST(p, hs...)
+}
+
+// shifted drops the caller's first middleware: h ends the chain of a caller
+// that passes just one.
+func (r *router) shifted(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	r.e.POST(p, append([]gin.HandlerFunc{h}, ms[1:]...)...)
+}
+
+// handedOn passes a chain of one to a function that leaves the first out.
+func (r *router) handedOn(p string, h gin.HandlerFunc) {
+	r.shifted(p, last, []gin.HandlerFunc{h}...)
+}
+
+// capped registers only the first handler on one path.
+func (r *router) capped(p string, ms ...gin.HandlerFunc) {
+	hs := ms
+	if os.Getenv("FIRST") != "" {
+		hs = ms[:1]
+	}
+	r.e.POST(p, hs...)
+}
+
+// counted registers as many handlers as the caller passes, and none of them.
+func (r *router) counted(p string, ms ...gin.HandlerFunc) {
+	hs := make([]gin.HandlerFunc, len(ms))
+	for i := range ms {
+		hs[i] = func(c *gin.Context) { last(c) }
+	}
+	r.e.POST(p, hs...)
+}
+
+// closed wraps each of the caller's in a literal of its own.
+func (r *router) closed(p string, ms ...gin.HandlerFunc) {
+	hs := make([]gin.HandlerFunc, len(ms))
+	for i, m := range ms {
+		hs[i] = func(c *gin.Context) { m(c) }
+	}
+	r.e.POST(p, hs...)
+}
+
 // shadowed calls an append that is not the builtin.
 func (r *router) shadowed(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
 	append := func(hs []gin.HandlerFunc, h gin.HandlerFunc) []gin.HandlerFunc { return hs }
@@ -326,6 +379,27 @@ func plainOver(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc
 	e.POST(p, hs...)
 }
 
+func plainOverwritten(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	h = last
+	hs := append(ms, h)
+	e.POST(p, hs...)
+}
+
+func plainAliased(e *gin.Engine, p string, h gin.HandlerFunc) {
+	hs := []gin.HandlerFunc{h}
+	tail := hs[len(hs)-1:]
+	tail[0] = last
+	e.POST(p, hs...)
+}
+
+func plainShifted(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
+	e.POST(p, append([]gin.HandlerFunc{h}, ms[1:]...)...)
+}
+
+func plainHandedOn(e *gin.Engine, p string, h gin.HandlerFunc) {
+	plainShifted(e, p, last, []gin.HandlerFunc{h}...)
+}
+
 func plainBranch(e *gin.Engine, p string, h, g gin.HandlerFunc, b bool) {
 	hs := []gin.HandlerFunc{h}
 	if b {
@@ -373,6 +447,14 @@ func main() {
 	r.patched("/patched", create, auth)
 	r.ordered("/ordered", auth, create)
 	r.rewritten("/rewritten", create, true)
+	r.overwritten("/overwritten", create, auth)
+	r.aliased("/aliased", create)
+	r.shifted("/shifted", create, auth)
+	r.shifted("/shifted/more", auth, auth, create)
+	r.handedOn("/handed-on", create)
+	r.capped("/capped", create, auth)
+	r.counted("/counted", auth, create)
+	r.closed("/closed", auth, create)
 	r.shadowed("/shadowed", create, auth)
 	r.listed("/listed", []gin.HandlerFunc{auth, create})
 
@@ -396,6 +478,11 @@ func main() {
 	plainFirst(e, "/plain/first", create, auth)
 	plainFirst(e, "/plain/first/alone", create)
 	plainOver(e, "/plain/over", create, auth)
+	plainOverwritten(e, "/plain/overwritten", create, auth)
+	plainAliased(e, "/plain/aliased", create)
+	plainShifted(e, "/plain/shifted", create, auth)
+	plainShifted(e, "/plain/shifted/more", auth, auth, create)
+	plainHandedOn(e, "/plain/handed-on", create)
 	plainBranch(e, "/plain/branch", create, auth, true)
 
 	hs := append([]gin.HandlerFunc{auth}, create)

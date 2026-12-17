@@ -92,15 +92,16 @@ func spreadTail(cp ContextProvider, call, inv *metadata.CallGraphEdge) (elems []
 //
 //	func (a *Router) POST(p string, hs ...gin.HandlerFunc) { a.handle("POST", p, hs...) }
 //
-// Nil when call's slice ends with anything else (spreadTail reads it) or inv
-// lists its arguments.
+// Nil when call's slice ends with anything else (spreadTail reads it), when it
+// leaves some of the chain out (`hs[1:]...`), which may be all that is passed
+// on, or when inv lists its arguments.
 func forwardedChain(cp ContextProvider, call, inv *metadata.CallGraphEdge) *metadata.CallArgument {
 	chain := spreadArgOf(inv)
 	if chain == nil {
 		return nil
 	}
 	end := sliceEndAt(cp, call)
-	if end == nil || end.param == "" {
+	if end == nil || end.param == "" || end.skip > 0 {
 		return nil
 	}
 	if name, _, ok := variadicParamOf(inv); !ok || name != end.param {

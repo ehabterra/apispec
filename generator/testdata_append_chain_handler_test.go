@@ -70,9 +70,11 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /grown", // registered before the chain grew
 				// The caller's chain does.
 				"POST /chain", "POST /chain-both", "PUT /chain-both",
-				"POST /onward", "PUT /onward", "POST /adapted",
+				"POST /onward", "PUT /onward", "POST /adapted", "POST /closed",
+				"POST /shifted/more", "POST /plain/shifted/more",
 				// No middleware follows the handler.
 				"POST /first/alone", "POST /first-apart/alone", "POST /plain/first/alone",
+				"POST /shifted", "POST /plain/shifted", // the one passed is dropped
 				// From another package.
 				"POST /kit/add", "POST /kit/add/alone", "POST /kit/add-both", "PUT /kit/add-both",
 				"POST /kit/plain", "POST /kit/plain/alone",
@@ -86,12 +88,13 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 				"POST /first", "POST /first-apart", "POST /plain/first",
 				"POST /chain/alone", "POST /plain/chain/alone",
 			},
-			last: {"PUT /grown", "POST /over", "POST /plain/over"},
+			last: {"PUT /grown", "POST /over", "POST /plain/over", "POST /overwritten", "POST /plain/overwritten"},
 			ping: {"POST /pinged"},
 			"": {
 				"POST /branch", "POST /plain/branch", "POST /replaced", "POST /mapped",
 				"POST /called", "POST /patched", "POST /shadowed", "POST /listed",
-				"POST /ordered", "POST /rewritten",
+				"POST /ordered", "POST /rewritten", "POST /capped", "POST /counted",
+				"POST /aliased", "POST /plain/aliased", "POST /handed-on", "POST /plain/handed-on",
 			},
 		}
 		for _, route := range summaries[create] {

@@ -434,7 +434,8 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.ShadowedParams = shadowedParams(fn, info)
 				m.InterfaceVars = ifaceVars
 				m.ShadowDecls = shadowDecls(fn, info, params, pkgName, fset, metadata)
-				m.PatchedSlices = patchedSlices(fn, info)
+				m.SliceStores = sliceStores(fn, info, params, pkgName, fset, metadata)
+				m.LiteralVars = literalVars(fn, info, params, pkgName, fset, metadata)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
 			}
@@ -1607,7 +1608,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			ShadowedParams:  shadowedParams(fn, info),
 			InterfaceVars:   interfaceVars(fn, info, fset),
 			ShadowDecls:     shadowDecls(fn, info, params, pkgName, fset, metadata),
-			PatchedSlices:   patchedSlices(fn, info),
+			SliceStores:     sliceStores(fn, info, params, pkgName, fset, metadata),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
@@ -2316,42 +2317,210 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 	return out
 }
 
-// patchedSlices returns the names of the slice variables fn's body changes
-// other than by assigning them (Function.PatchedSlices), in the order it first
-// does: an element is stored, `copy` fills it, or its address is taken.
-func patchedSlices(fn *ast.FuncDecl, info *types.Info) []string {
+// sliceStores returns what fn's body puts in a slice variable's elements other
+// than by assigning the variable (Function.SliceStores), by the variable's name:
+//
+//	hs[0] = h                   // Value is h
+//	for _, hs[0] = range all    // Value is all, which the element is one of
+//	copy(hs, all)               // Value is all, as above
+//	set(&hs)                    // Value is empty: anything
+//
+// Two variables can share one array (`alias := hs`, `rest := hs[1:]`), and a
+// store through either is recorded for both. Appending shares it one way only:
+// what is stored in `longer` after `longer := append(hs, h)` may land in hs,
+// while a store in hs never reaches the elements `longer` adds. Which of the
+// statements runs first is not considered.
+func sliceStores(fn *ast.FuncDecl, info *types.Info, params map[string]types.Object, pkgName string, fset *token.FileSet, metadata *Metadata) map[string][]Assignment {
 	if fn.Body == nil || info == nil {
 		return nil
 	}
-	var out []string
-	mark := func(e ast.Expr) {
-		id, ok := ast.Unparen(e).(*ast.Ident)
-		if !ok || slices.Contains(out, id.Name) {
+	type store struct {
+		in    types.Object
+		write Assignment
+	}
+	var stores []store
+	// reaches lists, for a variable, those a store in it may change as well.
+	reaches := map[types.Object][]types.Object{}
+
+	into := func(target, value ast.Expr, ranged bool) {
+		obj, _ := backingSlice(target, info)
+		if obj == nil {
 			return
 		}
-		if obj := info.ObjectOf(id); obj != nil && isSlice(obj.Type()) {
-			out = append(out, id.Name)
+		write := Assignment{
+			Pkg:      metadata.StringPool.Get(pkgName),
+			Position: metadata.positionIndex(target.Pos(), fset),
+			Value:    *NewCallArgument(metadata),
+			Range:    ranged,
+		}
+		if value != nil {
+			write.Value = *ExprToCallArgument(value, info, pkgName, fset, metadata)
+		}
+		stores = append(stores, store{in: obj, write: write})
+	}
+	element := func(target, value ast.Expr, ranged bool) {
+		if ix, ok := ast.Unparen(target).(*ast.IndexExpr); ok {
+			into(ix.X, value, ranged)
 		}
 	}
-	element := func(e ast.Expr) {
-		if ix, ok := ast.Unparen(e).(*ast.IndexExpr); ok {
-			mark(ix.X)
+	share := func(target, value ast.Expr) {
+		id, ok := ast.Unparen(target).(*ast.Ident)
+		if !ok {
+			return
+		}
+		to := info.ObjectOf(id)
+		from, grown := backingSlice(value, info)
+		if to == nil || from == nil || to == from || !isSlice(to.Type()) {
+			return
+		}
+		reaches[to] = append(reaches[to], from)
+		if !grown {
+			reaches[from] = append(reaches[from], to)
 		}
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
-			for _, lhs := range n.Lhs {
-				element(lhs)
+			for i, lhs := range n.Lhs {
+				value := n.Rhs[0]
+				if len(n.Rhs) == len(n.Lhs) {
+					value = n.Rhs[i]
+					share(lhs, value)
+				}
+				element(lhs, value, false)
+			}
+		case *ast.ValueSpec:
+			if len(n.Values) == len(n.Names) {
+				for i, name := range n.Names {
+					share(name, n.Values[i])
+				}
+			}
+		case *ast.RangeStmt:
+			if n.Tok == token.ASSIGN {
+				element(n.Key, n.X, true)
+				element(n.Value, n.X, true)
 			}
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
-				mark(n.X)
-				element(n.X)
+				into(n.X, nil, false)
+				element(n.X, nil, false)
 			}
 		case *ast.CallExpr:
-			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && len(n.Args) == 2 && info.Uses[id] == types.Universe.Lookup("copy") {
-				mark(n.Args[0])
+			if isBuiltinCall(n, "copy", info) && len(n.Args) == 2 {
+				into(n.Args[0], n.Args[1], true)
+			}
+		}
+		return true
+	})
+
+	var out map[string][]Assignment
+	for _, s := range stores {
+		changed := []types.Object{s.in}
+		for i := 0; i < len(changed); i++ {
+			obj := changed[i]
+			for _, other := range reaches[obj] {
+				if !slices.Contains(changed, other) {
+					changed = append(changed, other)
+				}
+			}
+			write, name := s.write, obj.Name()
+			write.VariableName = metadata.StringPool.Get(name)
+			write.Shadow = params[name] != nil && params[name] != obj
+			if out == nil {
+				out = map[string][]Assignment{}
+			}
+			out[name] = append(out[name], write)
+		}
+	}
+	return out
+}
+
+// backingSlice returns the slice variable whose array an expression's value may
+// share, nil when it names none: the variable itself, a part of it, another type
+// of it, or it with more appended, which grown reports.
+func backingSlice(e ast.Expr, info *types.Info) (obj types.Object, grown bool) {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.SliceExpr:
+			e = x.X
+		case *ast.CallExpr:
+			switch {
+			case len(x.Args) == 1 && info.Types[x.Fun].IsType():
+			case len(x.Args) > 0 && isBuiltinCall(x, "append", info):
+				grown = grown || len(x.Args) > 1
+			default:
+				return nil, false
+			}
+			e = x.Args[0]
+		case *ast.Ident:
+			if obj := info.ObjectOf(x); obj != nil && isSlice(obj.Type()) {
+				return obj, grown
+			}
+			return nil, false
+		default:
+			return nil, false
+		}
+	}
+}
+
+// isBuiltinCall reports whether call is one of the predeclared function name,
+// and not of something declared under that name.
+func isBuiltinCall(call *ast.CallExpr, name string, info *types.Info) bool {
+	id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+	return ok && id.Name == name && info.Uses[id] == types.Universe.Lookup(name)
+}
+
+// literalVars returns, by the position of each function literal in fn's body,
+// the variables of fn the literal reads (Method.LiteralVars). Only the length of
+// one, `len(hs)`, says nothing of what it holds and does not count.
+//
+// It tells whether a literal wraps a handler of the caller's, so it is recorded
+// where one can take the handler's place: for every literal of a variadic fn,
+// which may be stored in a chain, and for one assigned to a parameter
+// (`h = func(c *gin.Context) { next(c) }`).
+func literalVars(fn *ast.FuncDecl, info *types.Info, params map[string]types.Object, pkgName string, fset *token.FileSet, metadata *Metadata) map[string][]CallArgument {
+	if fn.Body == nil || info == nil || len(params) == 0 {
+		return nil
+	}
+	_, variadic := fn.Type.Params.List[len(fn.Type.Params.List)-1].Type.(*ast.Ellipsis)
+	var out map[string][]CallArgument
+	read := func(lit *ast.FuncLit) {
+		at := metadata.positionString(lit.Pos(), fset)
+		seen := map[types.Object]bool{}
+		ast.Inspect(lit.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				return !isBuiltinCall(n, "len", info) && !isBuiltinCall(n, "cap", info)
+			case *ast.Ident:
+				v, ok := info.Uses[n].(*types.Var)
+				if !ok || seen[v] || v.Pos() < fn.Pos() || v.Pos() >= fn.End() || (v.Pos() >= lit.Pos() && v.Pos() < lit.End()) {
+					return true
+				}
+				seen[v] = true
+				if out == nil {
+					out = map[string][]CallArgument{}
+				}
+				out[at] = append(out[at], *ExprToCallArgument(n, info, pkgName, fset, metadata))
+			}
+			return true
+		})
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			if variadic {
+				read(n)
+			}
+		case *ast.AssignStmt:
+			if variadic || len(n.Lhs) != len(n.Rhs) {
+				return true
+			}
+			for i, lhs := range n.Lhs {
+				if lit, ok := ast.Unparen(n.Rhs[i]).(*ast.FuncLit); ok && namesParameter(lhs, info, params) {
+					read(lit)
+				}
 			}
 		}
 		return true
@@ -2365,6 +2534,19 @@ func isSlice(t types.Type) bool {
 		return false
 	}
 	_, ok := t.Underlying().(*types.Slice)
+	return ok
+}
+
+// isArray reports whether t is an array or a pointer to one, declared under a
+// name or not.
+func isArray(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if ptr, ok := t.Underlying().(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	_, ok := t.Underlying().(*types.Array)
 	return ok
 }
 

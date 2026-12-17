@@ -15,7 +15,6 @@
 package spec
 
 import (
-	"maps"
 	"slices"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -36,8 +35,9 @@ import (
 // `append([]H{h}, ms...)` ends with the caller's last middleware, or with h
 // when there is none. That is the last argument counted from h on, as long as h
 // is the parameter in front of ms. Otherwise no pattern can say it, nor when
-// the method supplies h itself: the method is then left to be walked, which
-// keeps the route of a caller that passes no ms.
+// the method supplies h itself or leaves some of ms out (`ms[1:]`): the method
+// is then left to be walked, which keeps the route of a caller that passes no
+// ms.
 func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part routePart) (idx int, fromEnd, ok bool) {
 	i, ok := part.matcher.handlerArgIndex(part.edge)
 	if !ok {
@@ -65,6 +65,8 @@ func (p *paramIndex) handlerIndexOf(cp ContextProvider, w *wrapperMethod, part r
 	case end == nil:
 		j, ok := p.convertedChain(cp, w, arg)
 		return j, ok, ok
+	case end.skip > 0:
+		return 0, false, false
 	case end.param != "":
 		j := slices.Index(p.paramsOf(w), end.param)
 		if first := end.before.last(); first != nil {
@@ -118,6 +120,9 @@ type chainPart struct {
 	// own: it holds a handler the caller did not pass in the chain, or a slice
 	// with anything else in it.
 	own bool
+	// plain: it is text or a number, which says nothing of a handler made from
+	// it: a slice as long as the chain need not hold any of the chain's.
+	plain bool
 }
 
 // and is the part two values make up together.
@@ -147,16 +152,23 @@ func (c *chainWalk) read(arg *metadata.CallArgument, pos codePos) chainPart {
 		return chainPart{ok: true}
 	}
 	switch arg.GetKind() {
-	case "", metadata.KindLiteral:
-		return chainPart{ok: true} // `var gs []H`, a length
+	case "":
+		return chainPart{ok: true} // `var gs []H`
+	case metadata.KindLiteral:
+		return chainPart{ok: true, plain: true}
 	case metadata.KindFuncLit:
-		// An adapter written out, one per turn of a loop. A literal written
-		// once is a handler of the method's own.
-		once := !c.flow.loops(pos, codePos{})
-		return chainPart{ok: !once, own: once}
+		return c.literal(arg, pos)
 	case metadata.KindIdent:
 		return c.variable(arg)
-	case metadata.KindParen, metadata.KindIndex, metadata.KindSlice, metadata.KindTypeAssert:
+	case metadata.KindSlice:
+		if arg.Capped || arg.OfArray {
+			// Not the end of what it is cut from, unless nothing is left of it:
+			// `gs := ms[:0]`.
+			empty := !arg.OfArray && len(arg.Args) == 1 && arg.Args[0].GetValue() == "0"
+			return chainPart{ok: empty, own: !empty}
+		}
+		return c.read(arg.X, pos)
+	case metadata.KindParen, metadata.KindIndex, metadata.KindTypeAssert:
 		return c.read(arg.X, pos)
 	case metadata.KindCompositeLit:
 		return c.each(arg.Args, pos).listed()
@@ -176,6 +188,21 @@ func (c *chainWalk) each(args []*metadata.CallArgument, pos codePos) chainPart {
 	return all
 }
 
+// literal reads a function literal: an adapter written out, one per turn of a
+// loop and around a handler of the chain. One written once, or around nothing of
+// the chain's, is a handler of the method's own.
+func (c *chainWalk) literal(lit *metadata.CallArgument, pos codePos) chainPart {
+	if m := c.p.methodOf(c.w); m != nil && c.flow.loops(pos, codePos{}) {
+		used := m.LiteralVars[lit.GetPosition()]
+		for i := range used {
+			if part := c.variable(&used[i]); part.ok && part.chain {
+				return part
+			}
+		}
+	}
+	return chainPart{own: true}
+}
+
 // call reads a call: an append for all it joins, make for its length, and any
 // other as a conversion of the one thing from the chain it is given. What else
 // it takes (`adapt(r.log, h)`) is its own business, unless that could be what
@@ -189,18 +216,18 @@ func (c *chainWalk) call(call *metadata.CallArgument, pos codePos) chainPart {
 			if len(call.Args) < 2 {
 				return chainPart{}
 			}
-			// `make([]H, len(hs))` is as long as the chain, which is all that
-			// ties a literal stored in each element to it.
-			return c.read(call.Args[1], pos)
+			return chainPart{ok: c.read(call.Args[1], pos).ok}
+		case "len", "cap":
+			return chainPart{ok: true, plain: true}
 		}
 	}
 	var out chainPart
 	for _, a := range call.Args {
 		part := c.read(a, pos)
 		switch {
+		case part.plain:
 		case part.ok:
-			out.ok = out.ok || a.GetKind() != metadata.KindLiteral
-			out.chain = out.chain || part.chain
+			out.ok, out.chain = true, out.chain || part.chain
 		case a.GetKind() == metadata.KindCompositeLit, slices.ContainsFunc(namedIn(a, wrapperExprDepth), c.rival):
 			return chainPart{own: true}
 		}
@@ -220,9 +247,19 @@ func (c *chainWalk) rival(ident *metadata.CallArgument) bool {
 		slices.Contains(c.p.paramsOf(c.w), ident.GetName())
 }
 
-// variable reads the chain itself, or a local, for everything the method writes
-// to it, its elements included.
+// variable reads an identifier. Text and numbers are read for whether they are
+// known, as the length of a slice.
 func (c *chainWalk) variable(ident *metadata.CallArgument) chainPart {
+	part := c.written(ident)
+	if metadata.IsPrimitiveType(ident.GetType()) {
+		return chainPart{ok: part.ok, plain: true}
+	}
+	return part
+}
+
+// written reads the chain itself, or a local, for everything the method writes
+// to it, its elements included.
+func (c *chainWalk) written(ident *metadata.CallArgument) chainPart {
 	name, isChain := ident.GetName(), ident.Param && ident.GetName() == c.chain
 	if !ident.Local && !isChain {
 		return chainPart{own: declaredFunc(ident) != nil || c.rival(ident)}
@@ -244,12 +281,13 @@ func (c *chainWalk) variable(ident *metadata.CallArgument) chainPart {
 		}
 	}
 	if m := c.p.methodOf(c.w); m != nil {
-		for _, target := range slices.Sorted(maps.Keys(m.AssignmentMap)) {
-			for _, w := range m.AssignmentMap[target] {
-				if at := w.Lhs.X; w.Lhs.GetKind() == metadata.KindIndex && at != nil && at.GetName() == name && at.Local == ident.Local {
-					written = true
-					part = part.and(c.read(&w.Value, assignmentPos(c.p.meta, &w)).listed())
-				}
+		for _, w := range m.SliceStores[name] {
+			switch {
+			case name == c.chain && w.Shadow == isChain:
+			case w.Value.GetKind() == "":
+				part = part.and(chainPart{own: true}) // written through its address
+			default:
+				part = part.and(c.read(&w.Value, assignmentPos(c.p.meta, &w)).listed())
 			}
 		}
 	}

@@ -1285,8 +1285,12 @@ type Method struct {
 	InterfaceVars *InterfaceVars `yaml:"-"`
 	// ShadowDecls: see Function.ShadowDecls.
 	ShadowDecls map[string][]Assignment `yaml:"-"`
-	// PatchedSlices: see Function.PatchedSlices.
-	PatchedSlices []string `yaml:"-"`
+	// SliceStores: see Function.SliceStores.
+	SliceStores map[string][]Assignment `yaml:"-"`
+	// LiteralVars lists, by the position of a function literal in the method's
+	// body, the variables of the method it reads (see literalVars, which says
+	// for which literals). Not serialized, like ShadowDecls.
+	LiteralVars map[string][]CallArgument `yaml:"-"`
 }
 
 // InterfaceVars is what a body does to its interface-typed variables —
@@ -1394,11 +1398,12 @@ type Function struct {
 	// function's initialized `var` is in both. Not serialized, like
 	// AddressedParams.
 	ShadowDecls map[string][]Assignment `yaml:"-"`
-	// PatchedSlices names the slice variables the body changes without
-	// assigning them: `hs[i] = h`, `copy(hs, …)`, or a write through `&hs`.
-	// What was last assigned to one is then not all it holds. Not serialized,
-	// like AddressedParams.
-	PatchedSlices []string `yaml:"-"`
+	// SliceStores holds, by name, what the body puts in a slice variable
+	// without assigning it: `hs[i] = h`, `copy(hs, …)`, a write through `&hs`,
+	// or any of them through a variable that shares its array (see
+	// sliceStores). What was last assigned to one listed here is then not all
+	// it holds. Not serialized, like AddressedParams.
+	SliceStores map[string][]Assignment `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function
@@ -1761,6 +1766,11 @@ type CallArgument struct {
 	// bounds written without saying which they are. Beside Param for the same
 	// padding.
 	Capped bool `yaml:"-"`
+
+	// OfArray records, for a slice expression, that its operand is an array or
+	// a pointer to one: the slice then ends with the array's last slot, whether
+	// anything was put there or not. Beside Capped for the same padding.
+	OfArray bool `yaml:"-"`
 
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 

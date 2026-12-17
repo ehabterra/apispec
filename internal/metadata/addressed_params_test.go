@@ -15,10 +15,12 @@
 package metadata
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -205,7 +207,9 @@ func Fn(in ...string) {
 	set(&f)
 	g := in[1:]
 	h := in[:1]
-	_, _ = g, h
+	var k [2]string
+	l, m := k[:], (&k)[1:]
+	_, _, _, _ = g, h, l, m
 }
 func set(p *[]string) {}
 func copy(a, b []string) {}
@@ -247,15 +251,130 @@ func (S) M() { c, d, e := []string{}, []string{}, [2]string{}; (c)[0], e[0] = ""
 	}
 
 	// The package's own copy is no builtin, so it changes nothing here.
-	if want := []string{"a", "f"}; !slices.Equal(fn.PatchedSlices, want) {
-		t.Errorf("PatchedSlices = %v, want %v", fn.PatchedSlices, want)
-	}
-	if m := md.TypeInPackage("p", "S").Methods[0]; !slices.Equal(m.PatchedSlices, []string{"c", "d"}) {
-		t.Errorf("method PatchedSlices = %v, want [c d]: an array is no slice", m.PatchedSlices)
-	}
+	checkStores(t, "Fn", fn.SliceStores, map[string]string{"a": "x;", "f": "?;"})
+	// An array is no slice.
+	checkStores(t, "M", md.TypeInPackage("p", "S").Methods[0].SliceStores, map[string]string{"c": ";", "d": "?;"})
 	for name, want := range map[string]bool{"g": false, "h": true} {
 		if got := fn.AssignmentMap[name][0].Value.Capped; got != want {
 			t.Errorf("%s: Capped = %v, want %v", name, got, want)
+		}
+	}
+	for name, want := range map[string]bool{"g": false, "l": true, "m": true} {
+		if got := fn.AssignmentMap[name][0].Value.OfArray; got != want {
+			t.Errorf("%s: OfArray = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// checkStores compares recorded slice stores, each value followed by ";", with
+// "?" for one that is not known, "of " before a slice it is an element of and
+// "shadow " where the variable is not the parameter of its name.
+func checkStores(t *testing.T, scope string, stores map[string][]Assignment, want map[string]string) {
+	t.Helper()
+	got := map[string]string{}
+	for name, writes := range stores {
+		for _, w := range writes {
+			value := CallArgToString(&w.Value)
+			if w.Value.GetKind() == "" {
+				value = "?"
+			}
+			if w.Range {
+				value = "of " + value
+			}
+			if w.Shadow {
+				value = "shadow " + value
+			}
+			got[name] += value + ";"
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("%s: stores = %q, want %q", scope, got, want)
+	}
+}
+
+// TestSliceStores covers what is recorded as put in a slice's elements: through
+// any expression that names the variable, by each statement that can, and
+// through another variable that shares its array.
+func TestSliceStores(t *testing.T) {
+	cases := map[string]struct {
+		body string
+		want map[string]string
+	}{
+		"Element":      {`a[0] = x`, map[string]string{"a": "x;"}},
+		"View":         {`a[:][0] = x; (a[1:])[0] = y`, map[string]string{"a": "x;y;"}},
+		"Converted":    {`list(a)[0] = x`, map[string]string{"a": "x;"}},
+		"Tuple":        {`a[0], b[0] = x, y`, map[string]string{"a": "x;", "b": "y;"}},
+		"Copy":         {`copy(a, b); copy(b[1:], in)`, map[string]string{"a": "of b;", "b": "of in;"}},
+		"Address":      {`p, q, r := &a, &b[0], &c[:][0]; _, _, _ = p, q, r`, map[string]string{"a": "?;", "b": "?;", "c": "?;"}},
+		"Range":        {`for _, a[0] = range in { }`, map[string]string{"a": "of in;"}},
+		"RangeDeclare": {`for _, v := range a { _ = v }`, map[string]string{}},
+		"Read":         {`x = a[0]; y = len(a[1:]); _ = append(a, x)`, map[string]string{}},
+
+		// The array is another variable's as well.
+		"Alias":        {`d := a; d[0] = x`, map[string]string{"a": "x;", "d": "x;"}},
+		"AliasBase":    {`d := a[1:]; a[0] = x; _ = d`, map[string]string{"a": "x;", "d": "x;"}},
+		"AliasVar":     {`var d = list(a); d[0] = x`, map[string]string{"a": "x;", "d": "x;"}},
+		"AliasOfAlias": {`d := a; e := d; e[0] = x`, map[string]string{"a": "x;", "d": "x;", "e": "x;"}},
+		"AliasTwice":   {`d, e := a, a; e[0] = x; _ = d`, map[string]string{"a": "x;", "d": "x;", "e": "x;"}},
+		"Grown":        {`d := append(a, x); d[0] = y`, map[string]string{"a": "y;", "d": "y;"}},
+		"GrownBase":    {`d := append(a, x); a[0] = y; _ = d`, map[string]string{"a": "y;"}},
+		"Spread":       {`d := append([]int{}, a...); d[0] = x`, map[string]string{"d": "x;"}},
+		"Parameter":    {`{ in := a; in[0] = x }; in[0] = y`, map[string]string{"a": "x;", "in": "shadow x;y;"}},
+	}
+	var src strings.Builder
+	src.WriteString("package p\ntype list []int\n")
+	for name, tc := range cases {
+		fmt.Fprintf(&src, "func F%s(a, b, c []int, x, y int, in ...int) { %s }\n", name, tc.body)
+		fmt.Fprintf(&src, "func (list) M%s(a, b, c []int, x, y int, in ...int) { %s }\n", name, tc.body)
+	}
+	fset, file, info := typeCheckWithImplicits(t, src.String())
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+	for name, tc := range cases {
+		checkStores(t, "F"+name, md.FunctionInPackage("p", "F"+name).SliceStores, tc.want)
+	}
+	for _, m := range md.TypeInPackage("p", "list").Methods {
+		name := md.StringPool.GetString(m.Name)
+		checkStores(t, name, m.SliceStores, cases[strings.TrimPrefix(name, "M")].want)
+	}
+}
+
+// TestLiteralVars covers which variables a method's function literals are
+// recorded to read, and for which literals.
+func TestLiteralVars(t *testing.T) {
+	src := `package p
+var g int
+type S struct{ n int }
+func (s S) Variadic(a int, in ...int) {
+	b := a
+	_ = func(c int) { d := c; _, _, _, _, _ = a, b, d, g, s.n; func() { _ = in[a] }() }
+	_ = func() { _, _ = len(in), cap(in) }
+}
+func (s S) Plain(a int, h func()) {
+	_ = func() { _ = a }
+	h = func() { h(); _ = a }
+}
+func (s S) None() { _ = func() { _ = s } }
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+	want := map[string]string{
+		"Variadic": "6 a b s in;6 in a;",
+		"Plain":    "11 h a;",
+		"None":     "",
+	}
+	for _, m := range md.TypeInPackage("p", "S").Methods {
+		name, got := md.StringPool.GetString(m.Name), ""
+		for _, at := range slices.Sorted(maps.Keys(m.LiteralVars)) {
+			got += strings.Split(at, ":")[1]
+			for _, v := range m.LiteralVars[at] {
+				got += " " + v.GetName()
+			}
+			got += ";"
+		}
+		if got != want[name] {
+			t.Errorf("%s: literals read %q, want %q", name, got, want[name])
 		}
 	}
 }

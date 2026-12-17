@@ -86,10 +86,16 @@ type sliceReader struct {
 	variadic string
 	assigns  map[string][]metadata.Assignment
 	decls    map[string][]metadata.Assignment
-	patched  []string
-	// unsure names the parameters whose writes do not tell what they hold:
-	// another declaration shares the name, or the address is taken.
-	unsure []string
+	// stored holds what is put in a slice's elements in place (SliceStores).
+	stored map[string][]metadata.Assignment
+	// literals holds what a method's function literals read (LiteralVars).
+	literals map[string][]metadata.CallArgument
+	// jumps reports a `goto`, after which source order no longer says which
+	// write ran last, or at all.
+	jumps bool
+	// shadowed and addressed name the parameters whose writes do not tell what
+	// they hold: another declaration shares the name, or the address is taken.
+	shadowed, addressed []string
 	// whole is set while the slice read is all the call is handed, not a part
 	// of a longer one. Empty, it registers nothing (variable).
 	whole bool
@@ -106,11 +112,14 @@ func newSliceReader(cp *ContextProviderImpl, call *metadata.CallGraphEdge) slice
 	var sig *metadata.CallArgument
 	switch {
 	case fn != nil:
-		sig, r.assigns, r.decls, r.patched = &fn.Signature, fn.AssignmentMap, fn.ShadowDecls, fn.PatchedSlices
-		r.unsure = slices.Concat(fn.ShadowedParams, fn.AddressedParams)
+		sig, r.assigns, r.decls, r.stored = &fn.Signature, fn.AssignmentMap, fn.ShadowDecls, fn.SliceStores
+		r.jumps = fn.InterfaceVars != nil && fn.InterfaceVars.Jumps
+		r.shadowed, r.addressed = fn.ShadowedParams, fn.AddressedParams
 	case m != nil:
-		sig, r.assigns, r.decls, r.patched = &m.Signature, m.AssignmentMap, m.ShadowDecls, m.PatchedSlices
-		r.unsure = slices.Concat(m.ShadowedParams, m.AddressedParams)
+		sig, r.assigns, r.decls, r.stored = &m.Signature, m.AssignmentMap, m.ShadowDecls, m.SliceStores
+		r.jumps = m.InterfaceVars != nil && m.InterfaceVars.Jumps
+		r.literals = m.LiteralVars
+		r.shadowed, r.addressed = m.ShadowedParams, m.AddressedParams
 	default:
 		return r
 	}
@@ -143,7 +152,7 @@ func (r sliceReader) end(slice *metadata.CallArgument, at readPoint, depth int) 
 		if !ok {
 			return nil
 		}
-		return &sliceEnd{elems: elems}
+		return r.listed(elems, at)
 	case metadata.KindSlice:
 		return r.resliced(slice, at, depth)
 	case metadata.KindIdent:
@@ -156,13 +165,128 @@ func (r sliceReader) end(slice *metadata.CallArgument, at readPoint, depth int) 
 		case len(args) == 1:
 			return r.end(args[0], at, depth+1)
 		case !slice.Spread:
-			return &sliceEnd{elems: args[1:]}
+			return r.listed(args[1:], at)
 		}
 		r.whole = false
 		base := func() *sliceEnd { return r.end(args[0], at, depth+1) }
 		return r.end(args[1], at, depth+1).onto(base)
 	}
 	return nil
+}
+
+// listed returns the end made of elements written out at a point. An element is
+// read there, so one whose value is not known (held) leaves those after it, and
+// nothing when it is the last.
+func (r sliceReader) listed(elems []*metadata.CallArgument, at readPoint) *sliceEnd {
+	held := make([]*metadata.CallArgument, len(elems))
+	for i := len(elems) - 1; i >= 0; i-- {
+		if held[i] = r.held(elems[i], at, 0); held[i] == nil {
+			if held = held[i+1:]; len(held) == 0 {
+				return nil
+			}
+			break
+		}
+	}
+	return &sliceEnd{elems: held}
+}
+
+// held returns the expression that tells what an element holds at a point. That
+// is the element itself, unless it names a variable the function writes first:
+//
+//	h = own
+//	hs := append(ms, h)   // ends with own, and not with what the caller passed
+//
+// A variable made from what it held (`h = wrap(h)`) still stands for that, as it
+// does where the registration takes the handler itself (paramViaParent). Nil
+// when the writes leave more than one value, when the address of a parameter is
+// taken, and for an expression over a parameter that no longer holds the
+// caller's.
+func (r sliceReader) held(elem *metadata.CallArgument, at readPoint, depth int) *metadata.CallArgument {
+	if depth >= maxHandlerUnwraps {
+		return nil
+	}
+	if elem.GetKind() != metadata.KindIdent {
+		for _, ident := range namedIn(elem, wrapperExprDepth) {
+			if ident.GetKind() == metadata.KindIdent && ident.Param && slices.Contains(r.params, ident.GetName()) &&
+				!metadata.IsPrimitiveType(ident.GetType()) && r.held(ident, at, depth+1) != ident {
+				return nil
+			}
+		}
+		return elem
+	}
+	name := elem.GetName()
+	isParam := slices.Contains(r.params, name) && !elem.Local
+	if !isParam && !elem.Local {
+		return elem
+	}
+	if isParam && slices.Contains(r.addressed, name) {
+		return nil
+	}
+	writes, ok := r.writesReaching(name, isParam, at)
+	if !ok {
+		return nil
+	}
+	first := r.lastCertain(writes, at)
+	if first >= 0 {
+		writes = writes[first:]
+	}
+	if len(writes) == 0 {
+		return elem
+	}
+	var value *metadata.CallArgument
+	if first < 0 {
+		value = elem // the caller's, on the path that writes nothing
+	}
+	for _, w := range writes {
+		v := r.heldBy(elem, w, isParam, depth)
+		if v == nil || (value != nil && v != value) {
+			return nil
+		}
+		value = v
+	}
+	return value
+}
+
+// heldBy is held for one write to the variable elem names.
+func (r sliceReader) heldBy(elem *metadata.CallArgument, w sliceWrite, isParam bool, depth int) *metadata.CallArgument {
+	before := readPoint{pos: w.pos, strict: true}
+	for _, ident := range namedIn(&w.Value, wrapperExprDepth) {
+		if ident.GetKind() == metadata.KindIdent && ident.GetName() == elem.GetName() && ident.Param == elem.Param && ident.Local == elem.Local {
+			if v := r.held(ident, before, depth+1); v != ident {
+				return v
+			}
+			return elem
+		}
+	}
+	if isParam && w.Value.GetKind() == metadata.KindFuncLit {
+		// `next := h; h = func(c *gin.Context) { next(c) }` is an adapter too.
+		used := r.literals[w.Value.GetPosition()]
+		for i := range used {
+			if v := r.held(&used[i], before, depth+1); v != nil && v.Param && v.GetName() == elem.GetName() {
+				return elem
+			}
+		}
+	}
+	if w.Range || w.Tuple || w.Value.GetKind() == "" {
+		// One of several values, which a local's name is left to stand for.
+		if isParam {
+			return nil
+		}
+		return elem
+	}
+	return r.held(&w.Value, before, depth+1)
+}
+
+// lastCertain returns the index of the last write that always runs before a
+// point, -1 when there is none.
+func (r sliceReader) lastCertain(writes []sliceWrite, at readPoint) int {
+	flow, last := r.cp.controlFlow(), -1
+	for i, w := range writes {
+		if flow.dominates(w.pos, at.pos) && flow.inScope(w.pos, at.pos) {
+			last = i
+		}
+	}
+	return last
 }
 
 // onto returns what base ends with once e is appended to it.
@@ -179,9 +303,10 @@ func (e *sliceEnd) onto(base func() *sliceEnd) *sliceEnd {
 }
 
 // resliced reads `hs[n:]`, which ends where hs does as long as it holds more
-// than n elements.
+// than n elements. An array's slice ends with its last slot, and what that holds
+// is not followed.
 func (r sliceReader) resliced(slice *metadata.CallArgument, at readPoint, depth int) *sliceEnd {
-	if slice.Capped {
+	if slice.Capped || slice.OfArray {
 		return nil
 	}
 	r.whole = false
@@ -198,7 +323,11 @@ func (r sliceReader) resliced(slice *metadata.CallArgument, at readPoint, depth 
 	case err != nil || n < 0:
 		return nil
 	case end.param != "":
-		return &sliceEnd{param: end.param, skip: end.skip + int(n)}
+		out := &sliceEnd{param: end.param, skip: end.skip + int(n)}
+		if end.before.empty() {
+			out.before = end.before // nothing but the parameter's: `ms[1:]` can be empty too
+		}
+		return out
 	case int(n) < len(end.elems):
 		return &sliceEnd{elems: end.elems[n:]}
 	}
@@ -227,7 +356,7 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 	// not followed. A parameter's are the caller's, and are read as such even
 	// when they are patched: wrapping each in place is as common as replacing
 	// one (`ms[len(ms)-1] = own`), and nothing here tells the two apart.
-	if !isParam && slices.Contains(r.patched, name) {
+	if !isParam && len(r.stored[name]) > 0 {
 		return nil
 	}
 	writes, ok := r.writesReaching(name, isParam, at)
@@ -235,13 +364,7 @@ func (r sliceReader) variable(ident *metadata.CallArgument, at readPoint, depth 
 		return nil
 	}
 
-	flow := r.cp.controlFlow()
-	first := -1
-	for i, w := range writes {
-		if flow.dominates(w.pos, at.pos) && flow.inScope(w.pos, at.pos) {
-			first = i
-		}
-	}
+	flow, first := r.cp.controlFlow(), r.lastCertain(writes, at)
 	var ends []*sliceEnd
 	switch {
 	case first >= 0:
@@ -306,7 +429,7 @@ func (r sliceReader) same(a, b *metadata.CallArgument) bool {
 	}
 	name := a.GetName()
 	return a.GetKind() == metadata.KindIdent && b.GetKind() == metadata.KindIdent && a.Param && b.Param && name == b.GetName() &&
-		slices.Contains(r.params, name) && !slices.Contains(r.unsure, name) && r.unwrittenBetween(name, a, b)
+		slices.Contains(r.params, name) && !slices.Contains(r.shadowed, name) && !slices.Contains(r.addressed, name) && r.unwrittenBetween(name, a, b)
 }
 
 // declaredFunc returns the package-level function an argument names, from its
@@ -341,7 +464,7 @@ func (r sliceReader) unwrittenBetween(param string, a, b *metadata.CallArgument)
 	for _, writes := range [][]metadata.Assignment{r.assigns[param], r.decls[param]} {
 		for i := range writes {
 			w := assignmentPos(r.cp.meta, &writes[i])
-			if !w.valid() || w.file != from.file {
+			if r.jumps || !w.valid() || w.file != from.file {
 				return false
 			}
 			for _, read := range []codePos{from, to} {
@@ -413,7 +536,7 @@ func (r sliceReader) writesReaching(name string, isParam bool, at readPoint) (ou
 			if shared && w.Shadow == isParam {
 				continue
 			}
-			if !w.pos.valid() || w.pos.file != at.pos.file {
+			if r.jumps || !w.pos.valid() || w.pos.file != at.pos.file {
 				return nil, false
 			}
 			if w.Decl && flow.declaredAway(w.pos, at.pos) {
