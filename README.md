@@ -42,7 +42,8 @@ in front of one. (httprouter is supported from v0.5.14.)
 📖 **[apispec.ehabterra.com](https://apispec.ehabterra.com)** — installation, CLI
 reference, CI drift checking, and a per-framework walkthrough showing the spec
 APISpec actually produces. Coming from an annotation-based tool? See
-[APISpec vs swaggo/swag](https://apispec.ehabterra.com/vs/swaggo/). What changed
+[APISpec vs swaggo/swag](https://apispec.ehabterra.com/vs/swaggo/), or the
+[comparison of Go OpenAPI tools](https://apispec.ehabterra.com/alternatives/). What changed
 in each release: **[CHANGELOG.md](CHANGELOG.md)**.
 
 Listed on [awesome-go](https://github.com/avelino/awesome-go#generators), under
@@ -123,7 +124,8 @@ than guessing one option. Where it stops:
   `ETag` and the like are documented on the responses they are sent with; a
   header whose name is computed at runtime is not.
 
-All known limits: **[docs/LIMITATIONS.md](docs/LIMITATIONS.md)**
+All known limits: **[docs/LIMITATIONS.md](docs/LIMITATIONS.md)**. The reasons
+behind them: [What static analysis can't see in your Go API](https://apispec.ehabterra.com/blog/what-static-analysis-cannot-see/).
 
 ## Quick start
 
@@ -173,6 +175,9 @@ regenerated:
 apispec -o openapi.yaml --strict
 git diff --exit-code openapi.yaml
 ```
+
+Why that diff is worth reviewing:
+[Your OpenAPI spec is a test, not a document](https://apispec.ehabterra.com/blog/your-openapi-spec-is-a-test/).
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
@@ -464,7 +469,8 @@ paths, params, bodies and responses → map Go types to OpenAPI schemas → seri
 deterministically → emit diagrams, the effective config and diagnostics.
 
 📖 Stage by stage, with the data each one produces:
-**[docs/PIPELINE.md](docs/PIPELINE.md)**
+**[docs/PIPELINE.md](docs/PIPELINE.md)**. One route followed from source to spec:
+[How a Go route becomes an OpenAPI operation](https://apispec.ehabterra.com/blog/how-a-go-route-becomes-an-operation/).
 
 ## Documentation
 
