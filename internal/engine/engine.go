@@ -490,7 +490,9 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 	// shouldIncludePackage / shouldIncludeFile actually read. Without this the
 	// config's Include/Exclude were silently ignored during analysis (only
 	// CLI-flag patterns took effect).
-	e.applyConfigFilters()
+	if err := e.applyConfigFilters(); err != nil {
+		return nil, err
+	}
 
 	// Validate input directory
 	targetPath, err := filepath.Abs(e.config.InputDir)
@@ -1076,10 +1078,21 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 // APISpecConfig (set via a config file or the UI) into the EngineConfig filter
 // fields that shouldIncludePackage / shouldIncludeFile read. It unions with any
 // CLI-provided patterns and de-duplicates, so it's safe to call more than once.
-func (e *Engine) applyConfigFilters() {
+//
+// A config named by ConfigFile is not loaded into an APISpecConfig until the
+// spec is generated, which is after the packages were selected, so its filters
+// are read from the file here (issue #862).
+func (e *Engine) applyConfigFilters() error {
 	c := e.config.APISpecConfig
 	if c == nil {
-		return
+		if e.config.ConfigFile == "" {
+			return nil
+		}
+		fileConfig, err := loadConfigFileFilters(e.config.ConfigFile)
+		if err != nil {
+			return fmt.Errorf("failed to load config: %w", err)
+		}
+		c = fileConfig
 	}
 	e.config.IncludePackages = unionStrings(e.config.IncludePackages, c.Include.Packages)
 	e.config.IncludeFiles = unionStrings(e.config.IncludeFiles, c.Include.Files)
@@ -1089,6 +1102,26 @@ func (e *Engine) applyConfigFilters() {
 	e.config.ExcludeFiles = unionStrings(e.config.ExcludeFiles, c.Exclude.Files)
 	e.config.ExcludeFunctions = unionStrings(e.config.ExcludeFunctions, c.Exclude.Functions)
 	e.config.ExcludeTypes = unionStrings(e.config.ExcludeTypes, c.Exclude.Types)
+	return nil
+}
+
+// loadConfigFileFilters reads only the include/exclude sections of a config
+// file. The file as a whole is loaded, layered over the framework configuration
+// and validated when the spec is generated; decoding just these two keys here
+// keeps that the one place its advisories are reported from.
+func loadConfigFileFilters(path string) (*spec.APISpecConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var filters struct {
+		Include intspec.IncludeExclude `yaml:"include"`
+		Exclude intspec.IncludeExclude `yaml:"exclude"`
+	}
+	if err := yaml.Unmarshal(data, &filters); err != nil {
+		return nil, err
+	}
+	return &spec.APISpecConfig{Include: filters.Include, Exclude: filters.Exclude}, nil
 }
 
 // unionStrings appends extras to base, skipping values already present, and

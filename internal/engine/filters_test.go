@@ -38,7 +38,9 @@ func TestApplyConfigFilters_HonorsAPISpecConfig(t *testing.T) {
 		}
 	}
 
-	e.applyConfigFilters()
+	if err := e.applyConfigFilters(); err != nil {
+		t.Fatalf("applyConfigFilters: %v", err)
+	}
 
 	if len(e.config.IncludePackages) != 1 || e.config.IncludePackages[0] != "example.com/app/keep" {
 		t.Fatalf("include not synced into EngineConfig: %v", e.config.IncludePackages)
@@ -58,7 +60,9 @@ func TestApplyConfigFilters_HonorsAPISpecConfig(t *testing.T) {
 	}
 
 	// Idempotent: a second call must not duplicate entries.
-	e.applyConfigFilters()
+	if err := e.applyConfigFilters(); err != nil {
+		t.Fatalf("applyConfigFilters: %v", err)
+	}
 	if len(e.config.IncludePackages) != 1 || len(e.config.ExcludePackages) != 1 {
 		t.Errorf("applyConfigFilters not idempotent: inc=%v exc=%v", e.config.IncludePackages, e.config.ExcludePackages)
 	}
