@@ -1287,12 +1287,23 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 	sort.Strings(keys)
 
 	chosen := make(map[string]*ResponseInfo)
+	// What the status writes nothing could read send (issue #828): a response
+	// that exists whatever the bodies beside it resolved to.
+	var unread *ResponseInfo
 	for _, k := range keys {
 		resp := respInfo[k]
 		statusCode := k
 		// if status less than 0, use "default" to indicate unknown/invalid status
 		// OpenAPI only accepts status codes 100-599, "default", or vendor extensions
 		if resp.StatusCode < 0 {
+			if resp.StatusUnresolved {
+				if otherMediaType(unread, resp) {
+					unread = addAlternateMediaType(unread, resp)
+				} else {
+					unread = preferResponseInfo(unread, resp)
+				}
+				continue
+			}
 			statusCode = "default"
 			chosen[statusCode] = preferResponseInfo(chosen[statusCode], resp)
 			continue
@@ -1311,6 +1322,17 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 	// whose status genuinely couldn't be resolved.
 	if def := chosen["default"]; def != nil && len(chosen) > 1 && uninformativeDefault(def, chosen) {
 		delete(chosen, "default")
+	}
+	// An unread status write is no such fallback: the handler states a status
+	// there, and dropping it leaves the operation claiming it answers only with
+	// the others. It joins a default that stays, and is one where none does.
+	if unread != nil {
+		switch def := chosen["default"]; {
+		case def == nil || bodyless(def):
+			chosen["default"] = unread
+		case !bodyless(unread) && unread.ContentType != def.ContentType:
+			chosen["default"] = addAlternateMediaType(def, unread)
+		}
 	}
 
 	for statusCode, resp := range chosen {

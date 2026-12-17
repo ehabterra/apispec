@@ -284,3 +284,79 @@ func TestDeclaredOverRawBytes(t *testing.T) {
 		t.Errorf("no declaration, got %+v", got)
 	}
 }
+
+// A status write is dropped only when it is made on a writer that was built in
+// sight from nothing the response can hide in (issue #828).
+func TestWriterDetached(t *testing.T) {
+	meta, r := headerOriginFixture()
+	const writer = "net/http.ResponseWriter"
+	assigned := func(v *metadata.CallArgument) metadata.Assignment { return metadata.Assignment{Value: *v} }
+	node := func(recvPkg, recvType string, on *metadata.CallArgument, vars map[string][]metadata.Assignment) TrackerNodeInterface {
+		return &fakeNode{edge: &metadata.CallGraphEdge{
+			Callee:        metadata.Call{Meta: meta, Pkg: meta.StringPool.Get(recvPkg), RecvType: meta.StringPool.Get(recvType)},
+			Receiver:      on,
+			AssignmentMap: vars,
+		}}
+	}
+	wrapper := func(parts ...*metadata.CallArgument) *metadata.CallArgument {
+		lit := metadata.NewCallArgument(meta)
+		lit.SetKind(metadata.KindCompositeLit)
+		lit.Args = parts
+		return lit
+	}
+	call := func(fun, typ string, args ...*metadata.CallArgument) *metadata.CallArgument {
+		c := metadata.NewCallArgument(meta)
+		c.SetKind(metadata.KindCall)
+		c.Fun, c.Args = hoIdent(meta, fun, ""), args
+		c.Fun.SetPkg("example.com/app")
+		c.SetType(typ)
+		return c
+	}
+	addr := func(x *metadata.CallArgument) *metadata.CallArgument {
+		u := metadata.NewCallArgument(meta)
+		u.SetKind(metadata.KindUnary)
+		u.X = x
+		return u
+	}
+	field := metadata.NewCallArgument(meta)
+	field.SetKind(metadata.KindSelector)
+	field.X, field.Sel = hoIdent(meta, "s", "*example.com/app.Session"), hoIdent(meta, "w", writer)
+	recorder := func() *metadata.CallArgument { return call("NewRecorder", "*net/http/httptest.ResponseRecorder") }
+	x := hoIdent(meta, "x", writer)
+
+	for _, tc := range []struct {
+		name string
+		node TrackerNodeInterface
+		want bool
+	}{
+		{"a recorder", node("net/http", "ResponseWriter", recorder(), nil), true},
+		{"a wrapped recorder", node("net/http", "ResponseWriter", wrapper(recorder()), nil), true},
+		{"a library value declared empty", node("net/http", "ResponseWriter", addr(hoIdent(meta, "buf", "bytes.Buffer")), nil), true},
+		{"a local holding a recorder", node("net/http", "ResponseWriter", x,
+			map[string][]metadata.Assignment{"x": {assigned(recorder())}}), true},
+		{"the writer", node("net/http", "ResponseWriter", x, nil), false},
+		{"a field", node("net/http", "ResponseWriter", field, nil), false},
+		{"a wrapped field", node("net/http", "ResponseWriter", wrapper(field), nil), false},
+		{"a constructor handed something opaque", node("net/http", "ResponseWriter",
+			call("newWriter", "*example.com/app.Writer", hoIdent(meta, "s", "*example.com/app.Session")), nil), false},
+		{"a constructor that returns a writer", node("net/http", "ResponseWriter", call("current", writer), nil), false},
+		{"a local function's result", node("net/http", "ResponseWriter", call("mk", "*example.com/app.Writer"),
+			map[string][]metadata.Assignment{"mk": {assigned(wrapper())}}), false},
+		{"a cycle", node("net/http", "ResponseWriter", x, map[string][]metadata.Assignment{"x": {assigned(wrapper(x))}}), false},
+		// Not a write to a writer, so how the receiver was built is no answer.
+		{"a context", node("github.com/gin-gonic/gin", "*Context", wrapper(), nil), false},
+		{"no receiver", node("net/http", "ResponseWriter", nil, nil), false},
+		{"no edge", &fakeNode{}, false},
+	} {
+		if got := r.WriterDetached(tc.node); got != tc.want {
+			t.Errorf("%s: detached = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// The two configurations place a pointer differently: echo's writer is
+	// `*…Response` there and `….*Response` on a call.
+	echo := newResponseDestResolver(DefaultEchoConfig(), NewContextProvider(meta))
+	if !echo.WriterDetached(node("github.com/labstack/echo/v4", "*Response", wrapper(recorder()), nil)) {
+		t.Error("a write on echo's own writer, built around a recorder, was kept")
+	}
+}

@@ -103,6 +103,20 @@ right as far as they go, they just say less than your code knows.
   `responseContext.writerTypeRegexes`; every supported framework declares
   those, but a **custom config that replaces the response context without them
   documents no streamed body at all**.
+  Bytes streamed under no declared media type (`io.Copy(w, resp.Body)` alone)
+  document no body: the operation keeps only the status written before them.
+- **A status decided at runtime is documented as `default`.** A proxy that
+  relays `w.WriteHeader(resp.StatusCode)` gets a `default` response described as
+  "Status code could not be determined", beside the statuses that can be read.
+  It has no content unless the handler declares the media type or writes a body
+  APISpec sees. A body that adds nothing to a status documented beside it still
+  drops the `default`: one whose schema is unknown, or the same as that
+  status's. So `b, _ := io.ReadAll(resp.Body)`, `w.WriteHeader(resp.StatusCode)`,
+  `w.Write(b)` beside a 502 documents the 502 alone. A status write in a helper
+  deeper than the handler's own responses adds nothing either: a handler that
+  writes its 502 itself and relays through `copyResponse(w, resp)` documents the
+  502 alone. Declare the Content-Type in the handler, or write both outcomes at
+  the same depth.
 
 - **Methods OpenAPI has no slot for.** A path item holds only the standard
   verbs, so a single-call registration whose verb argument is known to be

@@ -14,7 +14,12 @@
 
 package spec
 
-import "github.com/ehabterra/apispec/internal/metadata"
+import (
+	"slices"
+	"strings"
+
+	"github.com/ehabterra/apispec/internal/metadata"
+)
 
 // headerOrigin is what a header map was shown to belong to.
 type headerOrigin int
@@ -73,6 +78,138 @@ func (r *responseDestResolver) HeaderWriteDetached(node TrackerNodeInterface) bo
 		return false
 	}
 	return r.callOrigin(node.GetEdge(), node, 0) == headerOriginDetached
+}
+
+// WriterDetached reports whether the writer a status is written to is PROVABLY
+// not the response's (issue #828): a recorder handed to a helper that takes an
+// http.ResponseWriter, or a buffer handed to a renderer that writes a status only
+// when its io.Writer is one (`if resp, ok := w.(http.ResponseWriter); ok`).
+//
+// Asked only of a write made on a writer. A framework context's `c.Status(n)`
+// is made on the context, and a responder's `p.Respond(w, n)` on the responder:
+// how either value was built says nothing about where the response goes.
+func (r *responseDestResolver) WriterDetached(node TrackerNodeInterface) bool {
+	if r == nil || !r.Enabled() || node == nil || node.GetEdge() == nil || !r.madeOnWriter(node.GetEdge()) {
+		return false
+	}
+	// The write's own argument is a node too and carries the write's edge, but
+	// the frame's parameters are bound one node up, at the call itself.
+	for p := node.GetParent(); p != nil && node.GetArgument() != nil && p.GetEdge() == node.GetEdge(); p = node.GetParent() {
+		node = p
+	}
+	return r.builtApart(node.GetEdge().Receiver, node, 0)
+}
+
+// madeOnWriter reports whether a call is a method of a type configured as a
+// response writer, or as one a response writer satisfies. The owner is rendered
+// without its pointer, which the two configurations place differently.
+func (r *responseDestResolver) madeOnWriter(call *metadata.CallGraphEdge) bool {
+	isWriter := func(owner string) bool {
+		return matchAny(r.writerTypeREs, owner) || matchAny(r.compatibleREs, owner)
+	}
+	recv := strings.TrimPrefix(r.contextProvider.GetString(call.Callee.RecvType), "*")
+	return recv != "" && isWriter(qualifyOwner(r.contextProvider.GetString(call.Callee.Pkg), recv)) ||
+		slices.ContainsFunc(recvForms(r.contextProvider, &call.Callee), isWriter)
+}
+
+// builtApart reports whether a value, evaluated in node's frame, was built in
+// sight from nothing that can hold the response: a literal, or a constructor's
+// result, all of whose parts were too. Anything that came from elsewhere — a
+// field (`ctx.Resp`, gin's `c.Writer`), a parameter no caller in sight binds, a
+// captured variable — may hold it, and so may whatever wraps it:
+// `&statusWriter{c.Writer}`, `newStatusWriter(c)`. That is not judged by type,
+// since any application type can carry the writer (golden rule #7).
+func (r *responseDestResolver) builtApart(arg *metadata.CallArgument, node TrackerNodeInterface, hops int) bool {
+	addressed := false
+	for arg != nil {
+		switch arg.GetKind() {
+		case metadata.KindUnary:
+			addressed = true
+			arg = arg.X
+			continue
+		case metadata.KindStar, metadata.KindParen, metadata.KindTypeAssert:
+			arg = arg.X
+			continue
+		}
+		break
+	}
+	if arg == nil || node == nil || node.GetEdge() == nil || hops >= maxHeaderOriginHops {
+		return false
+	}
+	if basicValue(arg) {
+		return true
+	}
+	allApart := func(parts []*metadata.CallArgument) bool {
+		return !slices.ContainsFunc(parts, func(part *metadata.CallArgument) bool {
+			if part != nil && part.GetKind() == metadata.KindKeyValue {
+				part = part.Fun
+			}
+			return !r.builtApart(part, node, hops+1)
+		})
+	}
+	edge := node.GetEdge()
+	switch arg.GetKind() {
+	case metadata.KindLiteral:
+		return true
+	case metadata.KindIdent:
+		if rhs := latestAssignment(r.contextProvider, edge, arg.GetName()); rhs != nil {
+			return r.builtApart(rhs, node, hops+1) && r.fieldsApart(arg.GetName(), node, hops+1)
+		}
+		if passed, at := resolveArgThroughParams(arg, node); passed != nil && passed != arg && at != nil {
+			return r.builtApart(passed, at, hops+1)
+		}
+		// `var buf bytes.Buffer`, then `render(&buf, …)`: nothing is assigned to
+		// read an origin from, so the type answers. One the project declares
+		// may have been given the writer since.
+		return addressed && r.libraryValue(arg)
+	case metadata.KindCompositeLit:
+		return allApart(arg.Args)
+	case metadata.KindCall:
+		fun := arg.Fun
+		if fun != nil && fun.GetKind() == metadata.KindSelector && fun.ReceiverType != nil {
+			return r.builtApart(fun.X, node, hops+1) && allApart(arg.Args)
+		}
+		// A local function can return what it captured, as no argument shows.
+		if fun != nil && fun.GetKind() == metadata.KindIdent &&
+			latestAssignment(r.contextProvider, edge, fun.GetName()) != nil {
+			return false
+		}
+		return r.functionResultOrigin(arg) == headerOriginDetached && allApart(arg.Args)
+	}
+	return false
+}
+
+// fieldsApart reports whether nothing the function stores in a field of the
+// variable name can hold the response: `x := &statusWriter{}`, then
+// `x.ResponseWriter = w`, wraps it as the literal would. The stores are only
+// conjoined, so their order does not matter.
+func (r *responseDestResolver) fieldsApart(name string, node TrackerNodeInterface, hops int) bool {
+	impl, ok := r.contextProvider.(*ContextProviderImpl)
+	if !ok {
+		return true
+	}
+	for _, assigns := range callerAssignmentMap(impl, node.GetEdge(), name) {
+		for i := range assigns {
+			lhs := &assigns[i].Lhs
+			if lhs.GetKind() == metadata.KindSelector && lhs.X != nil && lhs.X.GetKind() == metadata.KindIdent &&
+				lhs.X.GetName() == name && !r.builtApart(&assigns[i].Value, node, hops) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// libraryValue reports whether a value is of a concrete named type that is no
+// writer and that the analyzed project does not declare.
+func (r *responseDestResolver) libraryValue(arg *metadata.CallArgument) bool {
+	ref, meta := arg.TypeRef(), r.metadata()
+	if meta == nil || !ref.IsNamed() || ref.Pkg == "" {
+		return false
+	}
+	owner := qualifyOwner(ref.Pkg, ref.Name)
+	return !matchAny(r.writerTypeREs, owner) && !matchAny(r.compatibleREs, owner) &&
+		findType(meta, ref.Pkg, ref.Name) == nil
 }
 
 // callOrigin is the origin of what a call is made on: the root of its chain,

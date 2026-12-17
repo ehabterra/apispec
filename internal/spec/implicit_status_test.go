@@ -16,7 +16,9 @@ package spec
 
 import (
 	"net/http"
+	"slices"
 	"sort"
+	"strconv"
 	"testing"
 )
 
@@ -162,6 +164,149 @@ func TestPairAndFillResponsesImplicitStatus(t *testing.T) {
 			t.Errorf("a framework declaring no implicit status leaves the body undetermined, got %v", statusKeysOf(route))
 		}
 	})
+}
+
+// TestPairAndFillResponsesUnreadStatus covers where a status write whose value
+// could not be read ends up when no body documents it (issue #828).
+func TestPairAndFillResponsesUnreadStatus(t *testing.T) {
+	// frag is one response call: its enclosing function and its frame chain.
+	type frag struct {
+		caller, chain string
+		resp          *ResponseInfo
+	}
+	pair := func(preset map[string]*ResponseInfo, frags ...frag) *RouteInfo {
+		meta := exSweepMeta()
+		stub := &stubResponseMatcher{byNode: map[TrackerNodeInterface][]*ResponseInfo{}}
+		var candidates []responseCandidate
+		for i, f := range frags {
+			edge := sweepEdge(meta, f.caller, "app", "write", "app", "", "h.go:"+strconv.Itoa(i+1)+":1")
+			node := &fakeNode{edge: edge}
+			stub.byNode[node] = []*ResponseInfo{f.resp}
+			candidates = append(candidates, responseCandidate{node: node, chain: f.chain})
+		}
+		if preset == nil {
+			preset = map[string]*ResponseInfo{}
+		}
+		route := &RouteInfo{Metadata: meta, Response: preset}
+		e := &Extractor{responseMatchers: []ResponsePatternMatcher{stub}, cfg: DefaultHTTPConfig()}
+		e.pairAndFillResponses(route, candidates)
+		return route
+	}
+	unread := func() *ResponseInfo {
+		return &ResponseInfo{StatusCode: -1, ContentType: "application/json", StatusUnresolved: true}
+	}
+	known := func(code int) *ResponseInfo {
+		return &ResponseInfo{StatusCode: code, ContentType: "application/json"}
+	}
+	item := func() *ResponseInfo {
+		return &ResponseInfo{StatusCode: -1, ContentType: "application/json", BodyType: "Item", ImplicitStatus: 200}
+	}
+	csv := func() *ResponseInfo {
+		return &ResponseInfo{StatusCode: 200, ContentType: "text/csv", MediaTypeDeclared: true,
+			HeaderDeclaration: true, Schema: &Schema{Type: "string", Format: "binary"}}
+	}
+	h := func(r *ResponseInfo) frag { return frag{"handler", "", r} }
+	check := func(t *testing.T, route *RouteInfo, want ...string) {
+		t.Helper()
+		if got := statusKeysOf(route); !slices.Equal(got, want) {
+			t.Errorf("slots = %v, want %v", got, want)
+		}
+	}
+
+	t.Run("alone it is a response with no body", func(t *testing.T) {
+		route := pair(nil, h(unread()))
+		check(t, route, "-1")
+		if r := route.Response["-1"]; r != nil && (!bodyless(r) || !r.StatusUnresolved) {
+			t.Errorf("want a bodyless unread status, got %+v", r)
+		}
+	})
+	t.Run("a body after it documents it", func(t *testing.T) {
+		route := pair(nil, h(unread()), h(item()))
+		check(t, route, "-1")
+		if r := route.Response["-1"]; r != nil && r.BodyType != "Item" {
+			t.Errorf("the body should hold the slot, got %+v", r)
+		}
+	})
+	t.Run("two writes take two slots", func(t *testing.T) {
+		check(t, pair(nil, frag{"helper", "app.a@h.go:8:1", unread()}, frag{"helper", "app.b@h.go:9:1", unread()}), "-1", "-2")
+	})
+	t.Run("a second write on one path is ignored", func(t *testing.T) {
+		check(t, pair(nil, h(unread()), h(unread())), "-1")
+	})
+	t.Run("a taken slot is not overwritten", func(t *testing.T) {
+		taken := &ResponseInfo{StatusCode: -1, BodyType: "Other"}
+		route := pair(map[string]*ResponseInfo{"-1": taken}, h(unread()))
+		check(t, route, "-1", "-2")
+		if route.Response["-1"] != taken {
+			t.Error("the preset slot was displaced")
+		}
+	})
+	t.Run("a declaration ahead of it goes with it", func(t *testing.T) {
+		route := pair(nil, h(csv()), h(unread()))
+		check(t, route, "-1")
+		if r := route.Response["-1"]; r != nil && (r.ContentType != "text/csv" || !r.StatusUnresolved) {
+			t.Errorf("want text/csv under the unread status, got %+v", r)
+		}
+	})
+	t.Run("after a committed status it is ignored", func(t *testing.T) {
+		check(t, pair(nil, h(known(202)), h(unread())), "202")
+	})
+	t.Run("after a recorded status it is not", func(t *testing.T) {
+		recorded := known(202)
+		recorded.DefersHeaders = true
+		check(t, pair(nil, h(recorded), h(unread())), "-1", "202")
+	})
+	t.Run("a recorded one is replaced by a later status", func(t *testing.T) {
+		recorded := unread()
+		recorded.DefersHeaders = true
+		check(t, pair(nil, h(recorded), h(known(200))), "200")
+	})
+	t.Run("deeper than the handler's own response it adds nothing", func(t *testing.T) {
+		check(t, pair(nil, h(known(502)), frag{"helper", "app.call@h.go:9:1", unread()}), "502")
+	})
+	t.Run("a detached writer sends nothing", func(t *testing.T) {
+		detached := unread()
+		detached.detached = func() bool { return true }
+		check(t, pair(nil, h(detached)))
+	})
+}
+
+// TestBuildResponsesUnreadStatus covers the one "default" several undetermined
+// responses share (issue #828).
+func TestBuildResponsesUnreadStatus(t *testing.T) {
+	unread := &ResponseInfo{StatusCode: -2, ContentType: "application/json", StatusUnresolved: true}
+	csv := &ResponseInfo{StatusCode: -3, ContentType: "text/csv", StatusUnresolved: true,
+		MediaTypeDeclared: true, Schema: &Schema{Type: "string", Format: "binary"}}
+	bad := &ResponseInfo{StatusCode: 502, ContentType: "application/json", BodyType: "E", Schema: &Schema{Ref: "#/components/schemas/E"}}
+	generic := &ResponseInfo{StatusCode: -1, ContentType: "application/json", BodyType: "any", Schema: &Schema{Type: "object"}}
+	text := &ResponseInfo{StatusCode: -1, ContentType: "application/json", BodyType: "string", Schema: &Schema{Type: "string"}}
+
+	for _, tc := range []struct {
+		name string
+		in   []*ResponseInfo
+		want []string // the default's media types; nil for no default
+	}{
+		{"kept beside a resolved status", []*ResponseInfo{bad, unread}, []string{}},
+		{"kept where an uninformative body is dropped", []*ResponseInfo{bad, generic, unread}, []string{}},
+		{"the uninformative body alone is still dropped", []*ResponseInfo{bad, generic}, nil},
+		{"a body wins over a bodyless write", []*ResponseInfo{bad, text, unread}, []string{"application/json"}},
+		{"a declared one joins the body", []*ResponseInfo{bad, text, csv}, []string{"application/json", "text/csv"}},
+		{"a declared one wins over a bodyless one", []*ResponseInfo{unread, csv}, []string{"text/csv"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := map[string]*ResponseInfo{}
+			for _, r := range tc.in {
+				in[strconv.Itoa(r.StatusCode)] = r
+			}
+			def, ok := buildResponses(in)["default"]
+			if ok != (tc.want != nil) {
+				t.Fatalf("default documented = %v, want %v", ok, tc.want != nil)
+			}
+			if got := sortedKeys(def.Content); !slices.Equal(got, tc.want) && len(got)+len(tc.want) > 0 {
+				t.Errorf("default content = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 func statusKeysOf(route *RouteInfo) []string {
