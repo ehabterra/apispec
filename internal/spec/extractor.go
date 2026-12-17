@@ -2622,12 +2622,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// after one is never sent, and reading it would hand the pending status to
 	// its default 200 (review of #577). Not a write that defers the headers —
 	// gin's `c.Status` — where the declaration after it is still sent (review
-	// of #652). Same file only: dominance answers permissively across files,
-	// and the fragments' file order is not execution order.
+	// of #652), and not one made on another writer, a recorder the handler
+	// tries its answer on (issue #828). Same file only: dominance answers
+	// permissively across files, and the fragments' file order is not execution
+	// order.
 	liveDecl := map[*fragment]bool{}
 	liveDecls := map[string][]*fragment{}
 	liveDeclAt := map[string][]codePos{}
-	committedAt := map[string]stmtPos{} // chain -> its last header-committing status write
+	committedAt := map[string][]*fragment{} // chain -> its header-committing status writes
+	isDetached := func(f *fragment) bool { return f.detached != nil && f.detached() }
 	// function -> the Content-Type declarations its frames make, from every
 	// copy of it the route reached (see frameFunc). Whether a function
 	// declares ahead of a statement is a fact of its code, and one copy can
@@ -2655,8 +2658,14 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			headerWrites = append(headerWrites, g)
 		case g.resp.HeaderDeclaration:
 			at := posOf(g)
-			if c, ok := committedAt[g.chain]; ok && c.at.file == at.at.file && e.controlFlow().dominates(framePositions(c, at)) {
-				continue // the headers are already on the wire
+			writes := committedAt[g.chain]
+			for len(writes) > 0 && isDetached(writes[len(writes)-1]) {
+				writes = writes[:len(writes)-1]
+			}
+			if len(writes) > 0 {
+				if c := posOf(writes[len(writes)-1]); c.at.file == at.at.file && e.controlFlow().dominates(framePositions(c, at)) {
+					continue // the headers are already on the wire
+				}
 			}
 			liveDecl[g] = true
 			fn := frameFunc(g.chain)
@@ -2671,7 +2680,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// write leaves them to the first body, and a 103 sends the header
 			// map as it stands and leaves it open for the final response.
 		case g.resp.StatusCode >= 100 && g.resp.StatusCode < 600 && g.resp.BodyType == "":
-			committedAt[g.chain] = posOf(g)
+			committedAt[g.chain] = append(committedAt[g.chain], g)
 			commits = append(commits, g)
 		case g.resp.StatusUnresolved && g.resp.BodyType == "":
 			// A status we could not read still put the headers on the wire:
@@ -3298,11 +3307,11 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			if slices.ContainsFunc(commitsOn[f.chain], func(c *fragment) bool {
 				x, y := framePositions(posOf(c), at)
 				return x != y && x.file == y.file && e.controlFlow().dominates(x, y) &&
-					(c.detached == nil || !c.detached()) // one sent to a recorder is no response
+					!isDetached(c) // one sent to a recorder is no response
 			}) {
 				continue // a response already went out: the server ignores it
 			}
-			if f.detached != nil && f.detached() {
+			if isDetached(f) {
 				continue
 			}
 			// What runs after the write, in its own frame or in one it calls
@@ -3548,20 +3557,25 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 	}
 	var liveCommits []point
-	seenCommit := map[int]bool{}
+	commitsAt := map[int][]*fragment{} // point id -> the copies of the write there
 	for _, c := range commits {
-		if p := pointOf(c); !seenCommit[p.id] {
-			seenCommit[p.id] = true
+		p := pointOf(c)
+		if len(commitsAt[p.id]) == 0 {
 			liveCommits = append(liveCommits, p)
 		}
+		commitsAt[p.id] = append(commitsAt[p.id], c)
 	}
 	// dead reports whether the header at h's point is set after a status
-	// went out, so it is never sent.
+	// went out, so it is never sent. One that went to another writer closes
+	// nothing. That is asked last, of a write that would make the header dead,
+	// and one copy that cannot tell is enough to take it for the response's.
 	deadAt := map[int]bool{}
 	dead := func(h point) bool {
 		d, ok := deadAt[h.id]
 		if !ok {
-			d = slices.ContainsFunc(liveCommits, func(c point) bool { return runsBefore(c, h) })
+			d = slices.ContainsFunc(liveCommits, func(c point) bool {
+				return runsBefore(c, h) && slices.ContainsFunc(commitsAt[c.id], func(f *fragment) bool { return !isDetached(f) })
+			})
 			deadAt[h.id] = d
 		}
 		return d
