@@ -48,7 +48,7 @@ in each release: **[CHANGELOG.md](CHANGELOG.md)**.
 Listed on [awesome-go](https://github.com/avelino/awesome-go#generators), under
 Generators, as `ehabterra/apispec`.
 
-![apispecui — generate an OpenAPI 3.1 spec from Go source, no annotations](docs/demo.gif)
+![A gin handler beside the OpenAPI 3.1 spec apispec generates from it: path, query parameter and response header, no annotations](docs/demo.gif)
 
 ▶︎ **[Full 2-minute walkthrough on YouTube](https://youtu.be/PEG8gDXeOGE)** —
 install → generate → explore → configure → insight.
