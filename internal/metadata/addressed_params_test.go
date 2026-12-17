@@ -127,6 +127,64 @@ type S struct{ ok bool }
 	}
 }
 
+// TestShadowDecls covers the writes to a local named like a parameter that are
+// no assignment statement: `var`, with a value and without, and both variables
+// of a range. One that writes the parameter itself, or another name, is none.
+func TestShadowDecls(t *testing.T) {
+	src := `package p
+func f() (string, error) { return "", nil }
+func Fn(res string, xs []string, ok bool) {
+	if ok { var res = "a"; _ = res }
+	{ var res string; _ = res }
+	{ var res, err = f(); _, _ = res, err }
+	for _, res := range xs { _ = res }
+	for res := range xs { _ = res }
+	for _, res = range xs { _ = res }
+	{ res := ""; for _, res = range xs { _ = res } }
+	for _, other := range xs { var n = other; _ = n }
+}
+type S struct{}
+func (S) M(res string) { { var res = "b"; _ = res } }
+func (S) None(string) { var res = "c"; _ = res }
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+
+	check := func(scope string, decls map[string][]Assignment, want ...string) {
+		t.Helper()
+		var got []string
+		for _, w := range decls["res"] {
+			if !w.Shadow {
+				t.Errorf("%s: %+v is not marked Shadow", scope, w)
+			}
+			value := CallArgToString(&w.Value)
+			if w.Decl {
+				value = "new " + value
+			}
+			got = append(got, value)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: ShadowDecls = %q, want %q", scope, got, want)
+		}
+		if len(want) == 0 && decls != nil || len(want) > 0 && len(decls) != 1 {
+			t.Errorf("%s: ShadowDecls names %d variables, want res alone", scope, len(decls))
+		}
+	}
+	check("Fn", md.FunctionInPackage("p", "Fn").ShadowDecls,
+		"new a", "new ", "new func() (string, error)()", "new xs", "new xs", "xs")
+	check("f", md.FunctionInPackage("p", "f").ShadowDecls)
+	methods := md.TypeInPackage("p", "S").Methods
+	for i := range methods {
+		switch name := md.StringPool.GetString(methods[i].Name); name {
+		case "M":
+			check(name, methods[i].ShadowDecls, "new b")
+		case "None":
+			check(name, methods[i].ShadowDecls)
+		}
+	}
+}
+
 // TestAssignmentShadow covers which recorded writes to a parameter's name
 // write another variable: an inner block's `:=` and the writes after it, a
 // branch's `var` and a closure's own parameter are shadows. A plain write, a

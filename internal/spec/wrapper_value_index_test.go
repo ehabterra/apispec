@@ -177,6 +177,9 @@ type H func()
 func pick() H         { return nil }
 func wrap(h H) H      { return h }
 func reg(p string, h H) {}
+func set(h *H)          {}
+
+var all []H
 
 type R struct{ last, h H }
 
@@ -193,14 +196,23 @@ func (r *R) Made(p string)         { h := pick(); reg(p, h) }
 func (r *R) Last(p string, h ...H) { if h := h[len(h)-1]; h != nil { reg(p, h) } }
 func (r *R) Typed(p string, h any) { switch h := h.(type) { case H: reg(p, h) } }
 func (r *R) Other(p string, h H)   { g := wrap(h); reg(p, g) }
+func (r *R) Var(p string, h H)     { { var h = wrap(h); reg(p, h) } }
+func (r *R) Each(p string, h ...H) { for _, h := range h { reg(p, h) } }
+
+// The local registered is declared beside one that does hold the parameter.
+func (r *R) VarOwn(p string, h H)   { { h := h; r.last = h }; { var h H = pick(); reg(p, h) } }
+func (r *R) VarEmpty(p string, h H) { { h := h; r.last = h }; { var h H; set(&h); reg(p, h) } }
+func (r *R) EachOwn(p string, h H)  { { h := h; r.last = h }; for _, h := range all { reg(p, h) } }
+func (r *R) EachSet(p string, h H)  { { h := h; for _, h = range all { reg(p, h) } } }
 
 func main() {}
 `)
 	idx := newParamIndex(meta)
 	for name, want := range map[string]bool{
 		"Param": true, "Wrapped": true, "Last": true, "Typed": true, "Other": true,
-		"Same": true, "Twice": true,
+		"Same": true, "Twice": true, "Var": true, "Each": true,
 		"Own": false, "InCall": false, "Late": false, "Dropped": false, "Field": false, "Made": false,
+		"VarOwn": false, "VarEmpty": false, "EachOwn": false, "EachSet": false,
 	} {
 		var arg *metadata.CallArgument
 		for i := range meta.CallGraph {

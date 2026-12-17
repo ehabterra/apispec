@@ -107,6 +107,21 @@ func (a *adapted) wrapOn(p string, h http.HandlerFunc) {
 	(&crossed{mux: a.mux}).handle("POST", p, wrapped(h))
 }
 
+// each registers what it is handed through a range variable of the parameter's
+// name.
+func (a *adapted) each(p string, h ...http.HandlerFunc) {
+	for _, h := range h {
+		a.mux.HandleFunc("POST "+p, h)
+	}
+}
+
+// plainEach is adapted.each as a function.
+func plainEach(mux *http.ServeMux, p string, h ...http.HandlerFunc) {
+	for _, h := range h {
+		mux.HandleFunc("POST "+p, h)
+	}
+}
+
 // plainTwo always resolved.
 func plainTwo(mux *http.ServeMux, p string, h http.HandlerFunc) {
 	mux.HandleFunc("GET "+p, h)
@@ -196,6 +211,8 @@ func main() {
 	ad.wrapFunc("/adapted/wrap-func/get", get)
 	ad.wrapOn("/adapted/wrap-on", create)
 	ad.wrapOn("/adapted/wrap-on/get", get)
+	ad.each("/adapted/each", create)
+	plainEach(mux, "/plain/each", create)
 	mux.HandleFunc("POST /direct/wrapped", wrapped(create))
 	mux.HandleFunc("POST /direct/wrapped/get", wrapped(get))
 

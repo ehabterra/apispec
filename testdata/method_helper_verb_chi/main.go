@@ -181,6 +181,7 @@ func (a *crossed) inside(m, p string, h http.HandlerFunc) {
 type adapted struct {
 	r        chi.Router
 	fallback http.HandlerFunc
+	value    http.Handler
 }
 
 func (a *adapted) convert(p string, h http.HandlerFunc) {
@@ -234,6 +235,41 @@ func (a *adapted) replacedLate(p string, h http.HandlerFunc) {
 	}
 }
 
+// replacedVar, replacedValue and replacedEach hold the parameter in one variable
+// of its name and register another, declared by var or by range.
+func (a *adapted) replacedVar(p string, h http.HandlerFunc) {
+	{
+		h := h
+		a.fallback = h
+	}
+	{
+		var h http.HandlerFunc = handlers[os.Getenv("HANDLER")]
+		a.r.Method("POST", p, http.HandlerFunc(h))
+		a.r.Method("PUT", p, h)
+	}
+}
+
+func (a *adapted) replacedValue(p string, h http.Handler) {
+	{
+		h := h
+		a.value = h
+	}
+	{
+		var h http.Handler = handlers[os.Getenv("HANDLER")]
+		a.r.Method("POST", p, h)
+	}
+}
+
+func (a *adapted) replacedEach(p string, h http.HandlerFunc) {
+	{
+		h := h
+		a.fallback = h
+	}
+	for _, h := range handlers {
+		a.r.Method("POST", p, h)
+	}
+}
+
 // rewrapped and asserted register what they are handed, through a variable of
 // the parameter's name.
 func (a *adapted) rewrapped(p string, h http.HandlerFunc) {
@@ -246,6 +282,21 @@ func (a *adapted) rewrappedTwice(p string, h http.HandlerFunc) {
 	if h := wrapped(h); h != nil {
 		a.r.Method("POST", p, http.HandlerFunc(h))
 		a.r.Method("PUT", p, h)
+	}
+}
+
+func (a *adapted) rewrappedVar(p string, h http.HandlerFunc) {
+	{
+		var h = wrapped(h)
+		a.r.Method("POST", p, http.HandlerFunc(h))
+		a.r.Method("PUT", p, h)
+	}
+}
+
+func (a *adapted) rewrappedValue(p string, h http.Handler) {
+	{
+		var h http.Handler = around(h)
+		a.r.Method("POST", p, h)
 	}
 }
 
@@ -420,7 +471,12 @@ func main() {
 	ad.replaced("/adapted/replaced", create)
 	ad.replacedOne("/adapted/replaced/one", create)
 	ad.replacedLate("/adapted/replaced/late", create)
+	ad.replacedVar("/adapted/replaced/var", create)
+	ad.replacedValue("/adapted/replaced/value", http.HandlerFunc(create))
+	ad.replacedEach("/adapted/replaced/each", create)
 	ad.rewrapped("/adapted/rewrapped", create)
+	ad.rewrappedVar("/adapted/rewrapped/var", create)
+	ad.rewrappedValue("/adapted/rewrapped/value", http.HandlerFunc(create))
 	ad.rewrappedTwice("/adapted/rewrapped/twice", create)
 	ad.asserted("/adapted/asserted", http.HandlerFunc(create))
 	plainAsserted(r, "/plain/asserted", http.HandlerFunc(create))

@@ -1283,6 +1283,8 @@ type Method struct {
 	ShadowedParams []string `yaml:"-"`
 	// InterfaceVars: see Function.InterfaceVars.
 	InterfaceVars *InterfaceVars `yaml:"-"`
+	// ShadowDecls: see Function.ShadowDecls.
+	ShadowDecls map[string][]Assignment `yaml:"-"`
 }
 
 // InterfaceVars is what a body does to its interface-typed variables —
@@ -1384,6 +1386,12 @@ type Function struct {
 	// interface-typed variable, nil when it is. Not serialized, like
 	// AddressedParams.
 	InterfaceVars *InterfaceVars `yaml:"-"`
+	// ShadowDecls holds, by name, the `var` declarations and range variables
+	// that write a local named like a parameter (see shadowDecls). Every other
+	// write to such a local is an AssignmentMap entry marked Shadow, and a
+	// function's initialized `var` is in both. Not serialized, like
+	// AddressedParams.
+	ShadowDecls map[string][]Assignment `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function

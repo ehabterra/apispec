@@ -433,6 +433,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.AddressedParams = addressedParams(fn, info)
 				m.ShadowedParams = shadowedParams(fn, info)
 				m.InterfaceVars = ifaceVars
+				m.ShadowDecls = shadowDecls(fn, info, params, pkgName, fset, metadata)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
 			}
@@ -1604,6 +1605,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			AddressedParams: addressedParams(fn, info),
 			ShadowedParams:  shadowedParams(fn, info),
 			InterfaceVars:   interfaceVars(fn, info, fset),
+			ShadowDecls:     shadowDecls(fn, info, params, pkgName, fset, metadata),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
@@ -2232,6 +2234,68 @@ func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
 					mark(id.Name)
 				}
 			}
+		}
+		return true
+	})
+	return out
+}
+
+// shadowDecls returns the writes fn's body makes to a local named like one of
+// its parameters by a statement that is no assignment, by that name:
+//
+//	var h = wrap(h)           // Value is wrap(h)
+//	var h http.Handler        // Value is empty
+//	for _, h := range chain   // Value is chain, which h is an element of
+//
+// Such a local reads as the parameter unless everything written to it is known,
+// and AssignmentMap leaves these out: a method's holds no `var` declaration,
+// and neither kind holds a range variable.
+func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Object, pkgName string, fset *token.FileSet, metadata *Metadata) map[string][]Assignment {
+	if fn.Body == nil || len(params) == 0 {
+		return nil
+	}
+	var out map[string][]Assignment
+	add := func(target, value ast.Expr, decl bool) {
+		id, ok := ast.Unparen(target).(*ast.Ident)
+		if !ok {
+			return
+		}
+		param, named := params[id.Name]
+		if obj := info.ObjectOf(id); !named || obj == nil || obj == param {
+			return
+		}
+		write := Assignment{
+			VariableName: metadata.StringPool.Get(id.Name),
+			Pkg:          metadata.StringPool.Get(pkgName),
+			Position:     metadata.positionIndex(id.Pos(), fset),
+			Value:        *NewCallArgument(metadata),
+			Shadow:       true,
+			Decl:         decl,
+		}
+		if value != nil {
+			write.Value = *ExprToCallArgument(value, info, pkgName, fset, metadata)
+		}
+		if out == nil {
+			out = map[string][]Assignment{}
+		}
+		out[id.Name] = append(out[id.Name], write)
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ValueSpec:
+			for i, name := range n.Names {
+				switch {
+				case len(n.Values) == len(n.Names):
+					add(name, n.Values[i], true)
+				case len(n.Values) == 1:
+					add(name, n.Values[0], true)
+				default:
+					add(name, nil, true)
+				}
+			}
+		case *ast.RangeStmt:
+			add(n.Key, n.X, n.Tok == token.DEFINE)
+			add(n.Value, n.X, n.Tok == token.DEFINE)
 		}
 		return true
 	})

@@ -200,10 +200,17 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			// A variable named like the parameter holds another handler.
 			"POST /adapted/replaced": ">", "PUT /adapted/replaced": ">",
 			"POST /adapted/replaced/one": ">", "POST /adapted/replaced/late": ">",
+			"POST /adapted/replaced/var": ">", "PUT /adapted/replaced/var": ">",
+			"POST /adapted/replaced/each": ">",
+			// KNOWN GAP: an http.Handler nothing can be read from answers as
+			// A, the one type with a ServeHTTP. Pin ">" when it does not.
+			"POST /adapted/replaced/value": ">Out",
 			// Unless it was made from the parameter.
 			"POST /adapted/rewrapped": "In>Item", "POST /adapted/asserted": "In>Item",
 			"POST /adapted/rewrapped/twice": "In>Item", "PUT /adapted/rewrapped/twice": "In>Item",
-			"POST /plain/asserted": "In>Item",
+			"POST /adapted/rewrapped/var": "In>Item", "PUT /adapted/rewrapped/var": "In>Item",
+			"POST /adapted/rewrapped/value": "In>Item",
+			"POST /plain/asserted":          "In>Item",
 			// A literal's parameter named like a function holds another one
 			// too. KNOWN GAP: the 200 is still create's, as for
 			// /adapted/chosen. Pin ">".
@@ -226,7 +233,9 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"GET /plain/two":  "Item", "GET /plain/two/get": "Got",
 		})
 		assertUndescribed(t, ops, "POST /adapted/replaced", "PUT /adapted/replaced",
-			"POST /adapted/replaced/one", "POST /adapted/replaced/late")
+			"POST /adapted/replaced/one", "POST /adapted/replaced/late",
+			"POST /adapted/replaced/var", "PUT /adapted/replaced/var",
+			"POST /adapted/replaced/each")
 	})
 
 	t.Run("gin", func(t *testing.T) {
@@ -304,6 +313,7 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"POST /adapted/wrap-func/get": ">Got", "OPTIONS /adapted/wrap-func/get": ">",
 			"POST /adapted/wrap-on": "In>Item", "OPTIONS /adapted/wrap-on": ">",
 			"POST /adapted/wrap-on/get": ">Got", "OPTIONS /adapted/wrap-on/get": ">",
+			"POST /adapted/each": "In>Item", "POST /plain/each": "In>Item",
 			"POST /direct/wrapped": "In>Item", "POST /direct/wrapped/get": ">Got",
 			"GET /plain/two": "Item", "GET /plain/two/get": "Got",
 		})
