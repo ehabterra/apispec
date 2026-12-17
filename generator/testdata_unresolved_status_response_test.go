@@ -61,6 +61,9 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		"GET /arms":          {"default": ""},
 		"GET /declared-arms": {"default": "application/pdf=binary,text/csv=binary"},
 		"GET /const-arm":     {"204": "", "default": ""},
+		// The media type two arms share keeps the typed body, and does not take
+		// the third arm's with it.
+		"GET /typed-declared-arms": {"default": "application/pdf=binary,text/csv=Item"},
 		// A method split keeps the write on the verb that makes it.
 		"GET /by-method":  {"default": ""},
 		"POST /by-method": {"201": "application/json=Item"},
@@ -88,8 +91,17 @@ func TestTestdata_UnresolvedStatusResponse(t *testing.T) {
 		"GET /wrapped-later":    {"default": ""},
 		"GET /wrapped-var":      {"default": ""},
 		"GET /wrapped-captured": {"default": ""},
+		"GET /wrapped-alias":    {"default": ""},
+		"GET /wrapped-inside":   {"default": ""},
+		"GET /wrapped-replaced": {"default": ""},
 		// Negative: a wrapped recorder is still no response.
 		"GET /recorder-wrapped": {"204": ""},
+		"GET /recorder-alias":   {"204": ""},
+		// What a recorder was sent does not answer for the response. The 200 of
+		// the second is the recorder's: current behaviour, not the goal. Remove
+		// it here once a body written to a recorder is recognised.
+		"GET /recorder-first":         {"default": ""},
+		"GET /recorder-written-first": {"200": "text/plain; charset=utf-8=binary", "default": ""},
 		// How a responder was built says nothing of the writer it is handed.
 		"GET /responded": {"default": ""},
 		// Negative: the body already went out.

@@ -269,6 +269,15 @@ func TestPairAndFillResponsesUnreadStatus(t *testing.T) {
 		detached.detached = func() bool { return true }
 		check(t, pair(nil, h(detached)))
 	})
+	t.Run("nor does it answer for the response", func(t *testing.T) {
+		recorded := func(r *ResponseInfo) frag {
+			r.detached = func() bool { return true }
+			return h(r)
+		}
+		check(t, pair(nil, recorded(unread()), h(unread())), "-1")
+		check(t, pair(nil, recorded(known(202)), h(unread())), "-1", "202")
+		check(t, pair(nil, recorded(item()), h(unread())), "-1", "200")
+	})
 }
 
 // TestBuildResponsesUnreadStatus covers the one "default" several undetermined
@@ -276,6 +285,9 @@ func TestPairAndFillResponsesUnreadStatus(t *testing.T) {
 func TestBuildResponsesUnreadStatus(t *testing.T) {
 	unread := &ResponseInfo{StatusCode: -2, ContentType: "application/json", StatusUnresolved: true}
 	csv := &ResponseInfo{StatusCode: -3, ContentType: "text/csv", StatusUnresolved: true,
+		MediaTypeDeclared: true, Schema: &Schema{Type: "string", Format: "binary"}}
+	table := &ResponseInfo{StatusCode: -1, ContentType: "text/csv", BodyType: "Row", Schema: &Schema{Ref: "#/components/schemas/Row"}}
+	pdf := &ResponseInfo{StatusCode: -4, ContentType: "application/pdf", StatusUnresolved: true,
 		MediaTypeDeclared: true, Schema: &Schema{Type: "string", Format: "binary"}}
 	bad := &ResponseInfo{StatusCode: 502, ContentType: "application/json", BodyType: "E", Schema: &Schema{Ref: "#/components/schemas/E"}}
 	generic := &ResponseInfo{StatusCode: -1, ContentType: "application/json", BodyType: "any", Schema: &Schema{Type: "object"}}
@@ -291,6 +303,7 @@ func TestBuildResponsesUnreadStatus(t *testing.T) {
 		{"the uninformative body alone is still dropped", []*ResponseInfo{bad, generic}, nil},
 		{"a body wins over a bodyless write", []*ResponseInfo{bad, text, unread}, []string{"application/json"}},
 		{"a declared one joins the body", []*ResponseInfo{bad, text, csv}, []string{"application/json", "text/csv"}},
+		{"one of the body's media type brings its others", []*ResponseInfo{bad, table, csv, pdf}, []string{"application/pdf", "text/csv"}},
 		{"a declared one wins over a bodyless one", []*ResponseInfo{unread, csv}, []string{"text/csv"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

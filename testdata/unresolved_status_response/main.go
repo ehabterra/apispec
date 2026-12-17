@@ -174,6 +174,26 @@ func declaredArms(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
+// typedDeclaredArms sends one media type typed on one arm and streamed on
+// another, and a second one on the last.
+func typedDeclaredArms(w http.ResponseWriter, r *http.Request) {
+	resp, _ := fetch(r)
+	switch r.URL.Query().Get("as") {
+	case "item":
+		w.Header().Set("Content-Type", "text/csv")
+		w.WriteHeader(resp.StatusCode)
+		_ = json.NewEncoder(w).Encode(Item{})
+	case "csv":
+		w.Header().Set("Content-Type", "text/csv")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	default:
+		w.Header().Set("Content-Type", "application/pdf")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
 func statusFor(r *http.Request) int { return len(r.URL.Path) }
 
 // constArm sends a constant status on one arm and an unreadable one after it.
@@ -324,6 +344,58 @@ func recorderWrapped(w http.ResponseWriter, r *http.Request) {
 	noContent(w)
 }
 
+// wrappedAlias gives the wrapper its writer through another variable.
+func wrappedAlias(w http.ResponseWriter, r *http.Request) {
+	sw := &statusWriter{}
+	alias := sw
+	alias.ResponseWriter = w
+	relayStatus(sw, r)
+}
+
+// holder leads to a wrapper through a field.
+type holder struct{ in *statusWriter }
+
+// wrappedInside does so through a value that holds the wrapper.
+func wrappedInside(w http.ResponseWriter, r *http.Request) {
+	sw := &statusWriter{}
+	h := holder{in: sw}
+	h.in.ResponseWriter = w
+	relayStatus(sw, r)
+}
+
+// wrappedReplaced overwrites the whole wrapper.
+func wrappedReplaced(w http.ResponseWriter, r *http.Request) {
+	sw := &statusWriter{}
+	*sw = statusWriter{w}
+	relayStatus(sw, r)
+}
+
+// recorderAlias stores a recorder through the other variable instead.
+func recorderAlias(w http.ResponseWriter, r *http.Request) {
+	sw := &statusWriter{}
+	alias := sw
+	alias.ResponseWriter = httptest.NewRecorder()
+	relayStatus(sw, r)
+	noContent(w)
+}
+
+func relayStatus(w http.ResponseWriter, r *http.Request) { w.WriteHeader(statusFor(r)) }
+
+// recorderFirst tries the answer on a recorder, then sends its own: what went
+// to the recorder did not answer the request.
+func recorderFirst(w http.ResponseWriter, r *http.Request) {
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	scratch.WriteHeader(statusFor(r))
+	w.WriteHeader(statusFor(r))
+}
+
+// recorderWrittenFirst sends the recorder a body.
+func recorderWrittenFirst(w http.ResponseWriter, r *http.Request) {
+	var scratch http.ResponseWriter = httptest.NewRecorder()
+	_, _ = scratch.Write([]byte("draft"))
+	w.WriteHeader(statusFor(r))
+}
+
 // responder is built from nothing; the writer is handed to its method.
 type responder struct{}
 
@@ -444,6 +516,7 @@ func main() {
 	mux.HandleFunc("GET /declared-helper", declaredHelper)
 	mux.HandleFunc("GET /arms", arms)
 	mux.HandleFunc("GET /declared-arms", declaredArms)
+	mux.HandleFunc("GET /typed-declared-arms", typedDeclaredArms)
 	mux.HandleFunc("GET /const-arm", constArm)
 	mux.HandleFunc("GET /typed-arm", typedArm)
 	mux.HandleFunc("GET /early-declared", earlyDeclared)
@@ -458,7 +531,13 @@ func main() {
 	mux.HandleFunc("GET /wrapped-later", wrappedLater)
 	mux.HandleFunc("GET /wrapped-var", wrappedVar)
 	mux.HandleFunc("GET /wrapped-captured", wrappedCaptured)
+	mux.HandleFunc("GET /wrapped-alias", wrappedAlias)
+	mux.HandleFunc("GET /wrapped-inside", wrappedInside)
+	mux.HandleFunc("GET /wrapped-replaced", wrappedReplaced)
 	mux.HandleFunc("GET /recorder-wrapped", recorderWrapped)
+	mux.HandleFunc("GET /recorder-alias", recorderAlias)
+	mux.HandleFunc("GET /recorder-first", recorderFirst)
+	mux.HandleFunc("GET /recorder-written-first", recorderWrittenFirst)
 	mux.HandleFunc("GET /responded", responded)
 	mux.HandleFunc("GET /counted", counted)
 	mux.HandleFunc("GET /deeper", deeper)
