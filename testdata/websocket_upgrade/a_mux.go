@@ -181,6 +181,34 @@ func muxWSDispatchEarly(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// muxWSExplicit is registered once per verb. GET upgrades in the r.Method
+// guard and returns; POST falls through to the create, so it is no
+// WebSocket even though no arm names it.
+func muxWSExplicit(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(Status{OK: true})
+}
+
+// muxWSExplicitElse is muxWSExplicit with the create in an else arm.
+func muxWSExplicitElse(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		serveWS(w, r)
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(Status{OK: true})
+	}
+}
+
 func muxRouter() *mux.Router {
 	m := mux.NewRouter()
 	m.HandleFunc("/mux/ws", muxWS).Methods(http.MethodGet)
@@ -198,5 +226,11 @@ func muxRouter() *mux.Router {
 	m.HandleFunc("/mux/ws/dispatch/helper", muxWSDispatchHelper)
 	m.HandleFunc("/mux/ws/dispatch/default", muxWSDispatchDefault)
 	m.HandleFunc("/mux/ws/dispatch/early", muxWSDispatchEarly)
+	// One handler per verb: each registration names its verb, so the
+	// handler's dispatch scopes rather than splits.
+	m.HandleFunc("/mux/ws/explicit", muxWSExplicit).Methods(http.MethodGet)
+	m.HandleFunc("/mux/ws/explicit", muxWSExplicit).Methods(http.MethodPost)
+	m.HandleFunc("/mux/ws/explicit/else", muxWSExplicitElse).Methods(http.MethodGet)
+	m.HandleFunc("/mux/ws/explicit/else", muxWSExplicitElse).Methods(http.MethodPost)
 	return m
 }

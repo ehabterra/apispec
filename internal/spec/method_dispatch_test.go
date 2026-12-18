@@ -234,6 +234,62 @@ func TestSplitRouteByMethodBranches_ScopesConnection(t *testing.T) {
 	}
 }
 
+// TestScopeRouteToDispatchArm_ConnectionWithoutNamedArm pins the upgrade of a
+// route whose explicit verb no arm names (issue #371): `if r.Method == GET {
+// upgrade; return }` registered for POST too. POST never enters the GET arm,
+// so an upgrade made only there is dropped, while bodies keep the no-arm
+// fallback and the shared route is left as it was.
+func TestScopeRouteToDispatchArm_ConnectionWithoutNamedArm(t *testing.T) {
+	scope := handlerScope{file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 12}}
+	at := func(file string, line int) codePos { return codePos{file: file, line: line} }
+	guard := []metadata.MethodBranch{{Methods: []string{"GET"}, StartLine: 2, EndLine: 6}}
+	guardElse := []metadata.MethodBranch{
+		{Methods: []string{"GET"}, StartLine: 2, EndLine: 4},
+		{StartLine: 5, EndLine: 8, Excludes: []string{"GET"}},
+	}
+	cases := []struct {
+		name     string
+		branches []metadata.MethodBranch
+		chains   [][]codePos
+		want     bool
+	}{
+		{"get guard", guard, [][]codePos{{at("h.go", 3)}}, false},
+		{"get guard through a helper", guard, [][]codePos{{at("h.go", 3), at("ws.go", 20)}}, false},
+		{"ahead of the guard", guard, [][]codePos{{at("h.go", 1)}}, true},
+		{"helper with no handler site", guard, [][]codePos{{at("ws.go", 20)}}, true},
+		{"get guard and after it", guard, [][]codePos{{at("h.go", 3)}, {at("h.go", 9)}}, true},
+		{"else arm post reaches", guardElse, [][]codePos{{at("h.go", 6)}}, true},
+		{"get arm with an else", guardElse, [][]codePos{{at("h.go", 3)}}, false},
+		{"no chains", guard, nil, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			created := resp(201, "h.go", 9)
+			route := &RouteInfo{
+				Function: "pkg.items", Method: "POST", MethodExplicit: true,
+				Connection: ConnectionWebSocket, ConnectionSites: c.chains,
+				Response: map[string]*ResponseInfo{"201": created},
+			}
+			got := scopeRouteToDispatchArm(route, c.branches, scope)
+			if (got.Connection == ConnectionWebSocket) != c.want {
+				t.Errorf("upgrades = %v, want %v", got.Connection == ConnectionWebSocket, c.want)
+			}
+			if got.Connection == "" && got.ConnectionSites != nil {
+				t.Errorf("dropped the upgrade but kept its sites %v", got.ConnectionSites)
+			}
+			if got.Response["201"] != created || got.Method != "POST" {
+				t.Errorf("bodies or method changed: %s %v", got.Method, got.Response)
+			}
+			if c.want && got != route {
+				t.Error("a kept route was copied")
+			}
+			if route.Connection != ConnectionWebSocket {
+				t.Error("the shared route lost its connection")
+			}
+		})
+	}
+}
+
 // TestSplitRouteByMethodBranches_OpenArmsAndExamples covers the two things a
 // header's writes decide per method (issue #363): a write in a verb-less arm
 // counts for every verb that arm does not exclude, and an example is what the

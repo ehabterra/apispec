@@ -117,6 +117,8 @@ func TestTestdata_WebSocketUpgrade(t *testing.T) {
 		{"/mux/ws/dispatch/helper", true, true, false},
 		{"/mux/ws/dispatch/default", false, false, false},
 		{"/mux/ws/dispatch/early", true, true, true},
+		{"/mux/ws/explicit", true, true, false},
+		{"/mux/ws/explicit/else", true, true, false},
 	}
 	for _, d := range dispatch {
 		item, ok := out.Paths[d.path]

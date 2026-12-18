@@ -72,12 +72,24 @@ func splitMethodDispatchRoutes(routes []*RouteInfo) []*RouteInfo {
 // registrations, or a switch that does not name it) nothing is scoped away:
 // the arms say nothing about this verb, so removing bodies on their say-so
 // would be a guess (golden rule #7).
+//
+// The upgrade is the exception. A request this verb sends never enters
+// another verb's arm, so an upgrade made only there is not this route's:
+// `if r.Method == http.MethodGet { upgrade; return }` registered for GET and
+// POST leaves the POST operation no WebSocket, though no arm names POST.
 func scopeRouteToDispatchArm(route *RouteInfo, branches []metadata.MethodBranch, scope handlerScope) *RouteInfo {
 	ranges, _, open := dispatchRanges(branches)
+	arms := armScope{method: route.Method, ranges: ranges, open: open, scope: scope}
 	if _, ok := ranges[route.Method]; !ok {
-		return route
+		if route.Connection == "" || arms.connectionBelongs(route.ConnectionSites) {
+			return route
+		}
+		nr := *route
+		nr.Connection = ""
+		nr.ConnectionSites = nil
+		return &nr
 	}
-	return routeScopedToArm(route, route.Method, "", ranges, open, scope)
+	return routeScopedToArm(route, arms, "")
 }
 
 // handlerScope is where a route's handler is written: the file, and the range
@@ -178,7 +190,7 @@ func splitRouteByMethodBranches(route *RouteInfo, branches []metadata.MethodBran
 		// The method is the operationId suffix too: neither verb of a split is
 		// the primary one, and two operations differing only in method would
 		// otherwise collide.
-		result = append(result, routeScopedToArm(route, m, m, ranges, open, scope))
+		result = append(result, routeScopedToArm(route, armScope{method: m, ranges: ranges, open: open, scope: scope}, m))
 	}
 	return result
 }
@@ -227,116 +239,131 @@ func dispatchRanges(branches []metadata.MethodBranch) (map[string][]lineRange, [
 	return ranges, order, open
 }
 
+// armScope answers, for one verb, where a call site in its handler sits
+// relative to the r.Method dispatch arms. ranges holds every verb's arms,
+// method's among them.
+type armScope struct {
+	method string
+	ranges map[string][]lineRange
+	open   []verblessArm
+	scope  handlerScope
+}
+
+func linesContain(rs []lineRange, line int) bool {
+	for _, r := range rs {
+		if line >= r.start && line <= r.end {
+			return true
+		}
+	}
+	return false
+}
+
+// inArm reports whether a line is in one of method's own arms.
+func (a armScope) inArm(line int) bool { return linesContain(a.ranges[a.method], line) }
+
+// inAnyArm is asked of a line outside method's arms, so whichever arm holds
+// it, another verb's or a verb-less one, that arm is not this method's.
+func (a armScope) inAnyArm(line int) bool {
+	for _, rs := range a.ranges {
+		if linesContain(rs, line) {
+			return true
+		}
+	}
+	return false
+}
+
+// inOpenArm reports whether a line is in a verb-less arm method can reach:
+// an arm whose condition names no verb runs for the verbs no arm above it
+// took, so a header written there may well be method's.
+func (a armScope) inOpenArm(line int) bool {
+	for _, o := range a.open {
+		if line >= o.start && line <= o.end && !slices.Contains(o.excludes, a.method) {
+			return true
+		}
+	}
+	return false
+}
+
+// belongsTo reports whether a body reached through these call sites belongs
+// to method. A site inside one of method's arms is decisive; a site inside the
+// handler but in no verb's arm (the `default:` case, or code before the switch)
+// belongs to no method; and a body with no site inside the handler at all —
+// a shared helper whose chain was not recovered — is attached to every
+// method rather than dropped, since it is genuinely part of this route.
+//
+// The test is over the whole set rather than the innermost site, because a
+// slot's sites can come from several fragments: one status reached from two
+// arms is a response both arms send (see the merge in pairAndFillResponses).
+func (a armScope) belongsTo(sites []codePos) bool {
+	insideHandler := false
+	for _, s := range sites {
+		if !a.scope.contains(s) {
+			continue
+		}
+		insideHandler = true
+		if a.inArm(s.line) {
+			return true
+		}
+	}
+	return !insideHandler
+}
+
+// chainBelongs reports whether one upgrade call's chain is made for method.
+// Like a header, an upgrade ahead of the switch — inside the handler, in no
+// arm — happens whatever the verb, and one in a shared helper with no site in
+// the handler is kept rather than dropped. Unlike a header, a chain is not
+// one handler statement but every site on the way to the call, so a site in
+// another verb's arm is decisive against method even when a deeper site (a
+// closure declared above the switch) lies in no arm.
+func (a armScope) chainBelongs(sites []codePos) bool {
+	insideHandler, inOther := false, false
+	for _, s := range sites {
+		if !a.scope.contains(s) {
+			continue
+		}
+		insideHandler = true
+		if a.inArm(s.line) || a.inOpenArm(s.line) {
+			return true
+		}
+		if a.inAnyArm(s.line) {
+			inOther = true
+		}
+	}
+	return !insideHandler || !inOther
+}
+
+// connectionBelongs reports whether the route's upgrade is made for method.
+// Each chain is judged on its own, and one that belongs is enough: method
+// upgrades if any of the handler's upgrades is its.
+func (a armScope) connectionBelongs(chains [][]codePos) bool {
+	return len(chains) == 0 || slices.ContainsFunc(chains, a.chainBelongs)
+}
+
+// headerBelongs reports whether a response header is sent for method.
+// Unlike a body, a header set ahead of the switch — inside the handler, in
+// no arm — goes out with every method's response, so only a header whose
+// every write is on other arms (other verbs', or the `default:` one) leaves
+// this method's copy — unless one is in a verb-less arm this method can reach
+// (see inOpenArm). One response slot holds what several arms send (see
+// belongsTo), and its headers are each arm's own.
+func (a armScope) headerBelongs(top codePos) bool {
+	if !a.scope.contains(top) {
+		return true
+	}
+	return a.inArm(top.line) || !a.inAnyArm(top.line) || a.inOpenArm(top.line)
+}
+
 // routeScopedToArm copies the route with only the request, responses,
-// response headers and connection upgrade that belong to one verb's arms.
-// ranges holds every verb's arms, method's among them.
-func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[string][]lineRange, open []verblessArm, scope handlerScope) *RouteInfo {
-	in := func(rs []lineRange, line int) bool {
-		for _, r := range rs {
-			if line >= r.start && line <= r.end {
-				return true
-			}
-		}
-		return false
-	}
-	inArm := func(line int) bool { return in(ranges[method], line) }
-	// inAnyArm is asked of a line outside method's arms, so whichever arm
-	// holds it, another verb's or a verb-less one, that arm is not this
-	// method's.
-	inAnyArm := func(line int) bool {
-		for _, rs := range ranges {
-			if in(rs, line) {
-				return true
-			}
-		}
-		return false
-	}
-	// inOpenArm reports whether a line is in a verb-less arm method can
-	// reach: an arm whose condition names no verb runs for the verbs no arm
-	// above it took, so a header written there may well be method's.
-	inOpenArm := func(line int) bool {
-		for _, a := range open {
-			if line >= a.start && line <= a.end && !slices.Contains(a.excludes, method) {
-				return true
-			}
-		}
-		return false
-	}
-	// belongsTo reports whether a body reached through these call sites belongs
-	// to method m. A site inside one of m's arms is decisive; a site inside the
-	// handler but in no verb's arm (the `default:` case, or code before the switch)
-	// belongs to no method; and a body with no site inside the handler at all —
-	// a shared helper whose chain was not recovered — is attached to every
-	// method rather than dropped, since it is genuinely part of this route.
-	//
-	// The test is over the whole set rather than the innermost site, because a
-	// slot's sites can come from several fragments: one status reached from two
-	// arms is a response both arms send (see the merge in pairAndFillResponses).
-	belongsTo := func(sites []codePos) bool {
-		insideHandler := false
-		for _, s := range sites {
-			if !scope.contains(s) {
-				continue
-			}
-			insideHandler = true
-			if inArm(s.line) {
-				return true
-			}
-		}
-		return !insideHandler
-	}
-
-	// connectionBelongs reports whether the route's upgrade is made for
-	// method. Like a header, an upgrade ahead of the switch — inside the
-	// handler, in no arm — happens whatever the verb, and one in a shared
-	// helper with no site in the handler is kept rather than dropped. Unlike
-	// a header, a chain is not one handler statement but every site on the
-	// way to the call, so a site in another verb's arm is decisive against
-	// method even when a deeper site (a closure declared above the switch)
-	// lies in no arm. Each chain is judged on its own, and one that belongs
-	// is enough: method upgrades if any of the handler's upgrades is its.
-	chainBelongs := func(sites []codePos) bool {
-		insideHandler, inOther := false, false
-		for _, s := range sites {
-			if !scope.contains(s) {
-				continue
-			}
-			insideHandler = true
-			if inArm(s.line) || inOpenArm(s.line) {
-				return true
-			}
-			if inAnyArm(s.line) {
-				inOther = true
-			}
-		}
-		return !insideHandler || !inOther
-	}
-	connectionBelongs := func(chains [][]codePos) bool {
-		return len(chains) == 0 || slices.ContainsFunc(chains, chainBelongs)
-	}
-
+// response headers and connection upgrade that belong to arms.method.
+func routeScopedToArm(route *RouteInfo, arms armScope, idSuffix string) *RouteInfo {
 	nr := *route // shallow copy; Method/Request/Response are per-arm below
-	nr.Method = method
+	nr.Method = arms.method
 	nr.OperationIDSuffix = idSuffix
 	nr.Response = map[string]*ResponseInfo{}
 	nr.Request = nil
 
-	// headerBelongs reports whether a response header is sent for method.
-	// Unlike a body, a header set ahead of the switch — inside the handler, in
-	// no arm — goes out with every method's response, so only a header whose
-	// every write is on other arms (other verbs', or the `default:` one)
-	// leaves this method's copy — unless one is in a verb-less arm this method
-	// can reach (see inOpenArm). One response slot holds what several arms
-	// send (see belongsTo), and its headers are each arm's own.
-	headerBelongs := func(top codePos) bool {
-		if !scope.contains(top) {
-			return true
-		}
-		return inArm(top.line) || !inAnyArm(top.line) || inOpenArm(top.line)
-	}
-
 	for slot, resp := range route.Response {
-		if resp == nil || !belongsTo(sitesOf(resp.EntrySites, resp.File, resp.Line)) {
+		if resp == nil || !arms.belongsTo(sitesOf(resp.EntrySites, resp.File, resp.Line)) {
 			continue
 		}
 		// Each write is kept or dropped on its own, so a header written by
@@ -346,7 +373,7 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[stri
 		for key, h := range resp.Headers {
 			kept := h.origins[:0:0]
 			for _, o := range h.origins {
-				if headerBelongs(o.top) {
+				if arms.headerBelongs(o.top) {
 					kept = append(kept, o)
 				}
 			}
@@ -373,10 +400,10 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[stri
 		nr.Response[slot] = resp
 	}
 	if route.Request != nil &&
-		belongsTo(sitesOf(route.Request.EntrySites, route.Request.File, route.Request.Line)) {
+		arms.belongsTo(sitesOf(route.Request.EntrySites, route.Request.File, route.Request.Line)) {
 		nr.Request = route.Request
 	}
-	if route.Connection != "" && !connectionBelongs(route.ConnectionSites) {
+	if route.Connection != "" && !arms.connectionBelongs(route.ConnectionSites) {
 		nr.Connection = ""
 		nr.ConnectionSites = nil
 	}
