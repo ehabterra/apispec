@@ -16,6 +16,7 @@ package generator
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -98,6 +99,55 @@ func TestTestdata_WebSocketUpgrade(t *testing.T) {
 		t.Errorf("/mux/ws/noverb: POST missing (method precedence changed? update this detector)")
 	} else if v := op.Extensions["x-websocket"]; v != true {
 		t.Errorf("POST /mux/ws/noverb: x-websocket = %v, want true", v)
+	}
+
+	// A handler that dispatches on r.Method upgrades in one arm only: the
+	// upgrade is that verb's, like its request and responses, and another
+	// verb's operation keeps its own responses and no x-websocket. The
+	// default arm is not POST's, since the arm above it takes POST.
+	dispatch := []struct {
+		path       string
+		wantGetWS  bool
+		wantGetOps bool
+	}{
+		{"/mux/ws/dispatch", true, true},
+		{"/mux/ws/dispatch/helper", true, true},
+		{"/mux/ws/dispatch/default", false, false},
+	}
+	for _, d := range dispatch {
+		item, ok := out.Paths[d.path]
+		if !ok {
+			t.Errorf("%s missing; have %v", d.path, mapPathKeys(out.Paths))
+			continue
+		}
+		post := opFor(item, "POST")
+		if post == nil {
+			t.Errorf("%s: POST missing", d.path)
+		} else {
+			if _, ok := post.Extensions["x-websocket"]; ok {
+				t.Errorf("POST %s is marked x-websocket; only another arm upgrades", d.path)
+			}
+			if _, ok := post.Responses["101"]; ok {
+				t.Errorf("POST %s documents 101; only another arm upgrades", d.path)
+			}
+			if _, ok := post.Responses["201"]; !ok {
+				t.Errorf("POST %s lost its 201: %v", d.path, slices.Sorted(maps.Keys(post.Responses)))
+			}
+		}
+		get := opFor(item, "GET")
+		if (get != nil) != d.wantGetOps {
+			t.Errorf("%s: GET present = %v, want %v", d.path, get != nil, d.wantGetOps)
+			continue
+		}
+		if get == nil {
+			continue
+		}
+		if v := get.Extensions["x-websocket"]; (v == true) != d.wantGetWS {
+			t.Errorf("GET %s: x-websocket = %v, want %v", d.path, v, d.wantGetWS)
+		}
+		if _, ok := get.Responses["101"]; ok != d.wantGetWS {
+			t.Errorf("GET %s: 101 present = %v, want %v", d.path, ok, d.wantGetWS)
+		}
 	}
 
 	// The extension is an operation key in both encodings, never a nested

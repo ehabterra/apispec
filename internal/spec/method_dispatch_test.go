@@ -182,6 +182,54 @@ func TestSplitRouteByMethodBranches_ScopesHeaders(t *testing.T) {
 	}
 }
 
+// TestSplitRouteByMethodBranches_ScopesConnection pins where a route's upgrade
+// goes when its handler dispatches on r.Method (issue #371): to the verb whose
+// arm makes it, to every verb when it is made ahead of the switch or in a
+// helper with no site in the handler, and to no verb from the default arm the
+// named verbs never reach. A site in another verb's arm decides against a
+// method even when a deeper site, in a closure declared above the switch,
+// lies in no arm.
+func TestSplitRouteByMethodBranches_ScopesConnection(t *testing.T) {
+	branches := []metadata.MethodBranch{
+		{Methods: []string{"GET"}, StartLine: 5, EndLine: 7},
+		{Methods: []string{"POST"}, StartLine: 8, EndLine: 9},
+		{StartLine: 10, EndLine: 11, Excludes: []string{"GET", "POST"}},
+	}
+	scope := handlerScope{file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 12}}
+	cases := []struct {
+		name  string
+		sites []codePos
+		want  []string
+	}{
+		{"get arm", []codePos{{file: "h.go", line: 6}}, []string{"GET"}},
+		{"get arm through a helper", []codePos{{file: "h.go", line: 6}, {file: "ws.go", line: 20}}, []string{"GET"}},
+		{"closure above the switch, called in get arm", []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 3}}, []string{"GET"}},
+		{"ahead of the switch", []codePos{{file: "h.go", line: 3}}, []string{"GET", "POST"}},
+		{"helper with no handler site", []codePos{{file: "ws.go", line: 20}}, []string{"GET", "POST"}},
+		{"default arm", []codePos{{file: "h.go", line: 11}}, nil},
+		{"both arms", []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 9}}, []string{"GET", "POST"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			route := &RouteInfo{Function: "pkg.items", Connection: ConnectionWebSocket, ConnectionSites: c.sites}
+			var got []string
+			for _, r := range splitRouteByMethodBranches(route, branches, scope) {
+				if r.Connection == ConnectionWebSocket {
+					got = append(got, r.Method)
+				} else if r.ConnectionSites != nil {
+					t.Errorf("%s dropped the upgrade but kept its sites %v", r.Method, r.ConnectionSites)
+				}
+			}
+			if !equalStrs(got, c.want) {
+				t.Errorf("upgrading verbs = %v, want %v", got, c.want)
+			}
+			if route.Connection != ConnectionWebSocket {
+				t.Error("the shared route lost its connection")
+			}
+		})
+	}
+}
+
 // TestSplitRouteByMethodBranches_OpenArmsAndExamples covers the two things a
 // header's writes decide per method (issue #363): a write in a verb-less arm
 // counts for every verb that arm does not exclude, and an example is what the

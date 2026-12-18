@@ -116,6 +116,49 @@ func notUpgrading(w http.ResponseWriter, _ *http.Request) {
 
 var _ = unusedUpgrade
 
+// muxWSDispatch serves both verbs from one handler: GET upgrades, POST
+// creates. The upgrade is the GET arm's, so only the GET operation is a
+// WebSocket.
+func muxWSDispatch(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	case http.MethodPost:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(Status{OK: true})
+	}
+}
+
+// muxWSDispatchHelper is muxWSDispatch with the upgrade one call deeper: the
+// arm holds the call into serveWS, not the Upgrade itself.
+func muxWSDispatchHelper(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		serveWS(w, r)
+	case http.MethodPost:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(Status{OK: true})
+	}
+}
+
+// muxWSDispatchDefault upgrades in the default arm, which POST never reaches.
+func muxWSDispatchDefault(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(Status{OK: true})
+	default:
+		serveWS(w, r)
+	}
+}
+
 func muxRouter() *mux.Router {
 	m := mux.NewRouter()
 	m.HandleFunc("/mux/ws", muxWS).Methods(http.MethodGet)
@@ -128,5 +171,9 @@ func muxRouter() *mux.Router {
 	// No verb: the stock gorilla example. A handshake is always GET (RFC
 	// 6455), but the upgrade fact does not take part in method precedence yet.
 	m.HandleFunc("/mux/ws/noverb", muxWS)
+	// No verb either, but r.Method dispatch splits these per arm.
+	m.HandleFunc("/mux/ws/dispatch", muxWSDispatch)
+	m.HandleFunc("/mux/ws/dispatch/helper", muxWSDispatchHelper)
+	m.HandleFunc("/mux/ws/dispatch/default", muxWSDispatchDefault)
 	return m
 }

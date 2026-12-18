@@ -119,6 +119,11 @@ type RouteInfo struct {
 	// for an ordinary route. A kind rather than a flag, since a handler that
 	// streams server-sent events is the same kind of fact.
 	Connection ConnectionKind
+	// ConnectionSites are the call sites the walk passed through to reach the
+	// upgrade calls, each call's own site included, so that a handler
+	// dispatching on r.Method gives the upgrade only to the verbs whose arms
+	// make it (see routeScopedToArm). Distinct positions, in walk order.
+	ConnectionSites []codePos
 
 	// FIELD ORDER: the bools live together at the end so they share one padding
 	// word rather than each rounding the struct up on its own.
@@ -2253,9 +2258,18 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		// An upgrade is a fact about the route, like its request body, and it
 		// takes the same gate: a call reached only through a lateral relation
 		// is another handler's, and a helper the handler never calls is not on
-		// this walk at all.
-		if route.Connection == "" && read && childBodyScope {
-			route.Connection = e.upgradeKind(child)
+		// this walk at all. Every upgrade's sites are kept, not only the
+		// first's: two arms of one r.Method switch may each upgrade.
+		if read && childBodyScope {
+			if kind := e.upgradeKind(child); kind != "" {
+				if route.Connection == "" {
+					route.Connection = kind
+				}
+				f, l, c := calleePosition(child)
+				route.ConnectionSites = appendUniqueSites(
+					appendUniqueSites(route.ConnectionSites, chainSites(*chain)),
+					[]codePos{{file: f, line: l, col: c}})
+			}
 		}
 
 		// Recursive extraction. The chain grows only through CALL nodes —

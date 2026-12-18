@@ -227,9 +227,9 @@ func dispatchRanges(branches []metadata.MethodBranch) (map[string][]lineRange, [
 	return ranges, order, open
 }
 
-// routeScopedToArm copies the route with only the request, responses and
-// response headers that belong to one verb's arms. ranges holds every verb's
-// arms, method's among them.
+// routeScopedToArm copies the route with only the request, responses,
+// response headers and connection upgrade that belong to one verb's arms.
+// ranges holds every verb's arms, method's among them.
 func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[string][]lineRange, open []verblessArm, scope handlerScope) *RouteInfo {
 	in := func(rs []lineRange, line int) bool {
 		for _, r := range rs {
@@ -284,6 +284,31 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[stri
 			}
 		}
 		return !insideHandler
+	}
+
+	// connectionBelongs reports whether the route's upgrade is made for
+	// method. Like a header, an upgrade ahead of the switch — inside the
+	// handler, in no arm — happens whatever the verb, and one in a shared
+	// helper with no site in the handler is kept rather than dropped. Unlike
+	// a header, the sites are one chain per upgrade call, not one handler
+	// statement, so a site in another verb's arm is decisive against method
+	// even when a deeper site (a closure declared above the switch) lies in
+	// no arm.
+	connectionBelongs := func(sites []codePos) bool {
+		insideHandler, inOther := false, false
+		for _, s := range sites {
+			if !scope.contains(s) {
+				continue
+			}
+			insideHandler = true
+			if inArm(s.line) || inOpenArm(s.line) {
+				return true
+			}
+			if inAnyArm(s.line) {
+				inOther = true
+			}
+		}
+		return !insideHandler || !inOther
 	}
 
 	nr := *route // shallow copy; Method/Request/Response are per-arm below
@@ -346,6 +371,10 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[stri
 	if route.Request != nil &&
 		belongsTo(sitesOf(route.Request.EntrySites, route.Request.File, route.Request.Line)) {
 		nr.Request = route.Request
+	}
+	if route.Connection != "" && !connectionBelongs(route.ConnectionSites) {
+		nr.Connection = ""
+		nr.ConnectionSites = nil
 	}
 	return &nr
 }
