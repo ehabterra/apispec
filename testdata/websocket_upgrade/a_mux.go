@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	coderws "github.com/coder/websocket"
+	"github.com/gorilla/mux"
+	"github.com/gorilla/websocket"
+)
+
+// This file sorts first on purpose: detection makes the first framework it
+// sees the primary one, so gorilla/mux leads and gin merges in as a secondary.
+
+var upgrader = websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024}
+
+// muxWS upgrades straight in the handler: the endpoint answers 101 and then
+// speaks WebSocket, so it has no HTTP response body to document.
+func muxWS(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	for {
+		mt, msg, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		_ = conn.WriteMessage(mt, msg)
+	}
+}
+
+// muxWSGuarded refuses a request before upgrading it: the 400 is a real HTTP
+// response the endpoint sends, beside the 101.
+func muxWSGuarded(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("token") == "" {
+		http.Error(w, "missing token", http.StatusBadRequest)
+		return
+	}
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	_ = conn.Close()
+}
+
+// serveWS is the helper the handler delegates the upgrade to.
+func serveWS(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	_ = conn.Close()
+}
+
+// muxWSHelper upgrades one call deeper, through serveWS.
+func muxWSHelper(w http.ResponseWriter, r *http.Request) {
+	serveWS(w, r)
+}
+
+// coderWS accepts the connection with github.com/coder/websocket, a package
+// function rather than a method.
+func coderWS(w http.ResponseWriter, r *http.Request) {
+	c, err := coderws.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer c.CloseNow()
+	_ = c.Write(context.Background(), coderws.MessageText, []byte("hi"))
+}
+
+// Status is the plain JSON body of the ordinary routes.
+type Status struct {
+	OK bool `json:"ok"`
+}
+
+// mentionsUpgrader holds an Upgrader but never upgrades: the type alone says
+// nothing about what the endpoint does.
+func mentionsUpgrader(w http.ResponseWriter, _ *http.Request) {
+	u := websocket.Upgrader{}
+	_ = u.ReadBufferSize
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(Status{OK: true})
+}
+
+// protocolSwitch is a house type with a method that happens to be named
+// Upgrade. It is not a WebSocket upgrader.
+type protocolSwitch struct{ version int }
+
+func (p *protocolSwitch) Upgrade(w http.ResponseWriter, r *http.Request, _ http.Header) error {
+	p.version++
+	return nil
+}
+
+// houseUpgrade calls the unrelated Upgrade and answers with JSON.
+func houseUpgrade(w http.ResponseWriter, r *http.Request) {
+	p := &protocolSwitch{}
+	_ = p.Upgrade(w, r, nil)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(Status{OK: true})
+}
+
+// unusedUpgrade upgrades, but nothing calls it from a route.
+func unusedUpgrade(w http.ResponseWriter, r *http.Request) {
+	conn, _ := upgrader.Upgrade(w, r, nil)
+	_ = conn
+}
+
+// notUpgrading sits beside unusedUpgrade and never invokes it.
+func notUpgrading(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(Status{OK: true})
+}
+
+var _ = unusedUpgrade
+
+func muxRouter() *mux.Router {
+	m := mux.NewRouter()
+	m.HandleFunc("/mux/ws", muxWS).Methods(http.MethodGet)
+	m.HandleFunc("/mux/ws/guarded", muxWSGuarded).Methods(http.MethodGet)
+	m.HandleFunc("/mux/ws/helper", muxWSHelper).Methods(http.MethodGet)
+	m.HandleFunc("/coder/ws", coderWS).Methods(http.MethodGet)
+	m.HandleFunc("/mux/mentions", mentionsUpgrader).Methods(http.MethodGet)
+	m.HandleFunc("/mux/house", houseUpgrade).Methods(http.MethodGet)
+	m.HandleFunc("/mux/plain", notUpgrading).Methods(http.MethodGet)
+	// No verb: the stock gorilla example. A handshake is always GET (RFC
+	// 6455), but the upgrade fact does not take part in method precedence yet.
+	m.HandleFunc("/mux/ws/noverb", muxWS)
+	return m
+}

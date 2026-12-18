@@ -625,4 +625,20 @@ func TestTestdata_AnotherChiRouter(t *testing.T) {
 		t.Fatal("expected at least one path")
 	}
 	noUnresolvedPlaceholders(t, out)
+
+	// A chi method handler that upgrades with gorilla/websocket after an
+	// IsWebSocketUpgrade guard: the 101 joins the 400/500 it renders, and the
+	// operation is marked (issue #371).
+	op := opFor(out.Paths["/ws/websocket/"], "GET")
+	if op == nil {
+		t.Fatalf("GET /ws/websocket/ missing; have %v", mapPathKeys(out.Paths))
+	}
+	for _, status := range []string{"101", "400", "500"} {
+		if _, ok := op.Responses[status]; !ok {
+			t.Errorf("GET /ws/websocket/ lacks %s; have %v", status, op.Responses)
+		}
+	}
+	if op.Extensions["x-websocket"] != true {
+		t.Errorf("GET /ws/websocket/ x-websocket = %v, want true", op.Extensions["x-websocket"])
+	}
 }
