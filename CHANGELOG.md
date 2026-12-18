@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in a helper the handler calls counts; an `Upgrader` that is only declared does
   not. A gofiber handler built into a variable before it is registered is not
   found yet. `framework.upgradePatterns` adds a house upgrader (#371).
+  A handler registered with no verb, like the stock gorilla example
+  `m.HandleFunc("/ws", h)` or `http.HandleFunc("/ws", h)`, is documented as
+  `GET`, the handshake's verb, rather than the `POST` default or a verb read
+  off its name. An explicit verb and a `switch r.Method` arm keep theirs, and a
+  handler registered both with and without a verb keeps both operations (#896).
 - **Server-Sent Events endpoints.** gin's `c.SSEvent`, directly, inside a
   `c.Stream` closure or in a helper the handler calls, was documented with a
   placeholder JSON body. It now documents `200 text/event-stream` (or the
@@ -57,15 +62,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its summary. The handler is now read from the end of the chain. A chain
   written differently on two paths, or built from a map or a call, names no
   handler rather than a guessed one (#868).
+- **A body that goes out as the implicit `200` and a `200` stated on another
+  branch are both documented.** A handler that wrote `WriteHeader(http.StatusOK)`
+  on one branch and encoded a body without `WriteHeader` on another kept only
+  one of the two bodies; the `200` now carries both as an `anyOf`, in either
+  branch order. A status written from a value that cannot be read, such as
+  `WriteHeader(res.Status)` on a branch that returns, no longer takes the
+  implicit `200` away from the handler's other bodies: it stays the `default`
+  response of its own branch. Two bodies that only defaulted to `200` still do
+  not compose; that is #369 (#829).
 - **`include` / `exclude` in a config file.** File and package filters
   written in a file passed with `-c` selected nothing; only the flags
   filtered. They now apply, together with the flags, and a config file that
-  cannot be read fails before the packages load (#862). The `functions` and
+  cannot be read fails before the packages load (#862, thanks @rohan4naik in
+  #865). The `functions` and
   `types` filters still have no effect, as flags or in a file (#863).
 - **Package variables written by `range` or `++`/`--`** inside a function
   were still read from their initializer, so a header named by one could be
   documented under a name the program replaces. They now count as
-  reassigned (#821).
+  reassigned (#821, thanks @abhinavrastogi2627 in #822).
 
 ## [0.5.15] - 2026-12-17
 

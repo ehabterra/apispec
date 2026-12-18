@@ -217,7 +217,7 @@ func GetUser(c *gin.Context) {
 r.GET("/users/:id", GetUser)
 ```
 
-APISpec v0.5.13 produces (run with the `naming` flags from the next section;
+APISpec v0.5.15 produces (run with the `naming` flags from the next section;
 `openapi` and `info` omitted):
 
 ```yaml
@@ -261,8 +261,11 @@ components:
 The summary comes from the doc comment, the `id` parameter from `c.Param("id")`,
 and both status codes and their schemas from the two `c.JSON` calls — the
 handler was reached by following `r.GET`'s handler argument, not by matching a
-comment. `gin.H` is a map, so `H` is an open object. (By default operation ids
-and schema names are fully-qualified Go symbols; see the next section.)
+comment. `gin.H` is a map, so `H` is an open object. A parameter's type comes
+from the accessor that reads it, not from a later `strconv` conversion, so `id`
+is documented as `string` even though the handler parses it as an integer. (By
+default operation ids and schema names are fully-qualified Go symbols; see the
+next section.)
 
 ### Make the names readable
 
