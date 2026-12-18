@@ -703,7 +703,9 @@ Rules:
 
 Every framework ships with entries for gorilla/websocket, coder/websocket,
 nhooyr.io/websocket and gofiber's websocket middleware. Add one for a house
-upgrader. The messages exchanged over the socket are not documented.
+upgrader. An empty list, `upgradePatterns: []`, turns detection off, and the
+UI keeps it empty through Save and Load. The messages exchanged over the socket
+are not documented.
 
 Two limits:
 

@@ -15,7 +15,16 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/insight"
@@ -156,6 +165,102 @@ func TestBuildAPISpecConfigUpgradePatternsNilVsEmpty(t *testing.T) {
 	}
 	if n := len(empty.Framework.UpgradePatterns); n != 0 {
 		t.Errorf("explicit empty upgradePatterns kept %d seed entries, want 0", n)
+	}
+}
+
+// TestUpgradePatternsEmptySurvivesSaveAndLoad follows an emptied upgrade list
+// through every hop it takes outside one request: Save config renders it to
+// YAML, Load config and Parse hand it back to the editor as JSON, and the
+// editor posts it to the next Generate. Each hop must keep an explicit empty
+// list apart from an omitted one, or upgrade detection the user switched off
+// comes back with the framework's seed after one save and reload.
+func TestUpgradePatternsEmptySurvivesSaveAndLoad(t *testing.T) {
+	dir := t.TempDir()
+	s := &UIServer{inputDir: dir}
+	savePath := filepath.Join(dir, "apispec.yaml")
+
+	// The editor's request, as the browser sends it.
+	body := `{"framework":"chi","frameworkConfig":{"upgradePatterns":[]},"savePath":` + strconv.Quote(savePath) + `}`
+	rec := httptest.NewRecorder()
+	s.handleSaveConfig(rec, httptest.NewRequest(http.MethodPost, "/api/save-config", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save-config: %d %s", rec.Code, rec.Body.String())
+	}
+	saved, err := os.ReadFile(savePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), "upgradePatterns: []") {
+		t.Fatalf("saved config lost the empty upgrade list:\n%s", saved)
+	}
+	loaded, err := spec.LoadAPISpecConfigOnto(savePath, spec.DefaultConfigForFramework("chi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(loaded.Framework.UpgradePatterns); n != 0 {
+		t.Errorf("CLI load of the saved config has %d upgrade patterns, want 0", n)
+	}
+
+	// Load config and Parse answer with JSON the editor keeps as its state
+	// and sends back as frameworkConfig.
+	editorState := func(t *testing.T, yamlDoc string) *spec.FrameworkConfig {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "c.yaml")
+		if err := os.WriteFile(path, []byte(yamlDoc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		s.handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path), nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("load-config: %d %s", rec.Code, rec.Body.String())
+		}
+		var loaded struct {
+			Config struct {
+				Framework json.RawMessage `json:"framework"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &loaded); err != nil {
+			t.Fatal(err)
+		}
+
+		parseBody, _ := json.Marshal(map[string]string{"yaml": yamlDoc})
+		rec = httptest.NewRecorder()
+		s.handleParseConfig(rec, httptest.NewRequest(http.MethodPost, "/api/parse-config", bytes.NewReader(parseBody)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("parse-config: %d %s", rec.Code, rec.Body.String())
+		}
+		var parsed struct {
+			Framework json.RawMessage `json:"framework"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		if string(parsed.Framework) != string(loaded.Config.Framework) {
+			t.Errorf("parse-config framework %s differs from load-config %s", parsed.Framework, loaded.Config.Framework)
+		}
+		fc := &spec.FrameworkConfig{}
+		if err := json.Unmarshal(loaded.Config.Framework, fc); err != nil {
+			t.Fatal(err)
+		}
+		return fc
+	}
+	generated := func(t *testing.T, fc *spec.FrameworkConfig) int {
+		t.Helper()
+		cfg, _, err := buildAPISpecConfig(&GenerateRequest{Framework: "chi", FrameworkConfig: fc}, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(cfg.Framework.UpgradePatterns)
+	}
+
+	if n := generated(t, editorState(t, string(saved))); n != 0 {
+		t.Errorf("reloading the saved config brought back %d upgrade patterns, want 0", n)
+	}
+	if n := generated(t, editorState(t, "framework:\n  upgradePatterns: []\n")); n != 0 {
+		t.Errorf("a hand-written empty upgrade list reached Generate with %d patterns, want 0", n)
+	}
+	if n := generated(t, editorState(t, "framework:\n  validateTags: [binding]\n")); n == 0 {
+		t.Error("a config that never names upgradePatterns lost the framework's seed")
 	}
 }
 

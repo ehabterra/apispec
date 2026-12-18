@@ -153,7 +153,9 @@ type FrameworkConfig struct {
 	// the handler sends is no longer an HTTP response, so no response pattern
 	// can describe the endpoint (issue #371). Every framework shares one seed
 	// (frameworkUpgradePatterns), since the libraries are router-agnostic.
-	UpgradePatterns []UpgradePattern `yaml:"upgradePatterns,omitempty" json:"upgradePatterns,omitempty"`
+	// An empty list is kept apart from an absent one in both encodings (see
+	// UpgradePatternList).
+	UpgradePatterns UpgradePatternList `yaml:"upgradePatterns,omitempty" json:"upgradePatterns,omitzero"`
 
 	// ReplaceDefaults names the lists in this block that REPLACE the detected
 	// framework's built-in list instead of being added to it — `responsePatterns`,
@@ -203,6 +205,18 @@ type ConnectionKind string
 // ConnectionWebSocket marks a route whose handler upgrades the connection to
 // the WebSocket protocol.
 const ConnectionWebSocket ConnectionKind = "websocket"
+
+// UpgradePatternList is FrameworkConfig.UpgradePatterns. A nil list and an
+// empty one mean different things there: nil leaves the framework's seed in
+// place, while an empty list switches upgrade detection off. omitempty drops
+// both from YAML and JSON alike, so a config saved or handed to the editor
+// with detection off came back with the seed on the next load. IsZero is what
+// yaml.v3's omitempty and encoding/json's omitzero consult, so only nil is
+// left out and an empty list is written as [].
+type UpgradePatternList []UpgradePattern
+
+// IsZero reports whether the list is absent rather than empty.
+func (l UpgradePatternList) IsZero() bool { return l == nil }
 
 // UpgradePattern matches a call that switches the route's connection to
 // another protocol.

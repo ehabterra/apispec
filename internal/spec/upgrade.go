@@ -33,8 +33,8 @@ import (
 // theirs over as c.Writer / c.Request), so they are not tied to any router and
 // one list serves all of them. Each entry is scoped by package or receiver, so
 // it survives SecondaryView and merges as itself.
-func frameworkUpgradePatterns() []UpgradePattern {
-	return []UpgradePattern{
+func frameworkUpgradePatterns() UpgradePatternList {
+	return UpgradePatternList{
 		// gorilla/websocket: upgrader.Upgrade(w, r, header).
 		{CallRegex: `^Upgrade$`, RecvTypeRegex: `^github\.com/gorilla/websocket\.\*?Upgrader$`},
 		// github.com/coder/websocket, and nhooyr.io/websocket before its move:
