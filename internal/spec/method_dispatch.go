@@ -358,6 +358,7 @@ func (a armScope) headerBelongs(top codePos) bool {
 func routeScopedToArm(route *RouteInfo, arms armScope, idSuffix string) *RouteInfo {
 	nr := *route // shallow copy; Method/Request/Response are per-arm below
 	nr.Method = arms.method
+	nr.MethodGuessed = false
 	nr.OperationIDSuffix = idSuffix
 	nr.Response = map[string]*ResponseInfo{}
 	nr.Request = nil

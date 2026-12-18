@@ -144,3 +144,23 @@ func connectionExtensions(kind ConnectionKind) map[string]interface{} {
 	}
 	return nil
 }
+
+// applyUpgradeMethod makes a WebSocket upgrade a source in the method chain
+// (golden rule #8): a handshake is always GET (RFC 6455), so a route that
+// upgrades and whose verb is only a guess — the POST default, or a verb read off
+// the handler's name — is a GET.
+//
+// It runs after dispatch splitting because a split arm's verb is the switch's
+// and must stay (the arm is not MethodGuessed, and neither is an explicit
+// registration, which the router sends that verb only). Only a WebSocket
+// forces a verb; any other connection kind leaves the chain alone. Routes are
+// updated in place, in slice order, so no map order reaches the output.
+func applyUpgradeMethod(routes []*RouteInfo) []*RouteInfo {
+	for _, route := range routes {
+		if route.Connection == ConnectionWebSocket && route.MethodGuessed && !route.MethodExplicit {
+			route.Method = "GET"
+			route.MethodGuessed = false
+		}
+	}
+	return routes
+}

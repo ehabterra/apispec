@@ -117,7 +117,9 @@ make metrics-view         # interactive metrics viewer (scripts/view_metrics.sh)
    (`"GET /users"`, `MethodFromPath` → sets `MethodExplicit`) →
    verb-carrying call (`.Methods("GET")`, `router.GET`) →
    `switch r.Method` dispatch splitting (`splitMethodDispatchRoutes`,
-   fires **only** on non-explicit routes) → handler-name inference
+   fires **only** on non-explicit routes) → WebSocket upgrade ⇒ GET
+   (`applyUpgradeMethod`, after splitting; only on routes whose verb is
+   `MethodGuessed`, so a split arm's or explicit verb stays) → handler-name inference
    (opt-in per config via `MethodExtraction`; matches whole camelCase
    words via `splitNameWords` — "get" must never match inside "widget") →
    the `ExtractRoute` POST default. `MethodExplicit` suppresses dispatch

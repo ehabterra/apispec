@@ -89,16 +89,50 @@ func TestTestdata_WebSocketUpgrade(t *testing.T) {
 		}
 	}
 
-	// Change-detector: an upgrading handler registered without a verb still
-	// falls to the POST default, though a WebSocket handshake is always GET.
-	// The upgrade is documented; only the method is wrong. When the upgrade
-	// fact joins method precedence this flips to GET.
-	if item, ok := out.Paths["/mux/ws/noverb"]; !ok {
-		t.Errorf("/mux/ws/noverb missing; have %v", mapPathKeys(out.Paths))
-	} else if op := opFor(item, "POST"); op == nil {
-		t.Errorf("/mux/ws/noverb: POST missing (method precedence changed? update this detector)")
-	} else if v := op.Extensions["x-websocket"]; v != true {
-		t.Errorf("POST /mux/ws/noverb: x-websocket = %v, want true", v)
+	// A verb-less upgrading handler is GET: the handshake is always GET (RFC
+	// 6455), and the upgrade outranks the POST default and a name-inferred
+	// verb. Explicit verbs, and verb-less handlers that never upgrade, are
+	// untouched.
+	for _, path := range []string{"/mux/ws/noverb", "/std/ws", "/api/v1/any/ws"} {
+		item, ok := out.Paths[path]
+		if !ok {
+			t.Errorf("%s missing; have %v", path, mapPathKeys(out.Paths))
+			continue
+		}
+		if opFor(item, "POST") != nil {
+			t.Errorf("%s documents a POST; a WebSocket handshake is GET", path)
+		}
+		op := opFor(item, "GET")
+		if op == nil {
+			t.Errorf("%s: GET missing", path)
+			continue
+		}
+		if v := op.Extensions["x-websocket"]; v != true {
+			t.Errorf("GET %s: x-websocket = %v, want true", path, v)
+		}
+		if _, ok := op.Responses["101"]; !ok {
+			t.Errorf("GET %s: 101 missing", path)
+		}
+	}
+	for path, want := range map[string]string{"/mux/ws/post": "POST", "/mux/plain/noverb": "POST", "/api/v1/any/item": "POST"} {
+		item, ok := out.Paths[path]
+		if !ok {
+			t.Errorf("%s missing; have %v", path, mapPathKeys(out.Paths))
+			continue
+		}
+		op := opFor(item, want)
+		if op == nil {
+			t.Errorf("%s: %s missing", path, want)
+			continue
+		}
+		if opFor(item, "GET") != nil {
+			t.Errorf("%s gained a GET", path)
+		}
+		if want == "POST" && path != "/mux/ws/post" {
+			if _, ok := op.Extensions["x-websocket"]; ok {
+				t.Errorf("%s %s marked x-websocket; it never upgrades", want, path)
+			}
+		}
 	}
 
 	// A handler that dispatches on r.Method upgrades in one arm only: the

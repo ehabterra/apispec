@@ -1072,6 +1072,7 @@ func (r *RoutePatternMatcherImpl) ExtractRoute(node TrackerNodeInterface, routeI
 	}
 	if routeInfo.Method == "" {
 		routeInfo.Method = http.MethodPost // Default method
+		routeInfo.MethodGuessed = true
 	}
 	if routeInfo.Response == nil {
 		routeInfo.Response = make(map[string]*ResponseInfo)
@@ -1156,6 +1157,7 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		handlerName := r.contextProvider.GetArgumentInfo(handlerArg)
 		if handlerName != "" {
 			routeInfo.Method, _ = r.methodFromFunctionName(handlerName, r.pattern.MethodExtraction)
+			routeInfo.MethodGuessed = true
 			found = true
 		}
 	} else if methods := r.verbsAt(edge, node); len(methods) > 0 {
