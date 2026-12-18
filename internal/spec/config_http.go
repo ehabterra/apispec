@@ -176,6 +176,7 @@ func DefaultHTTPConfig() *APISpecConfig {
 			SecurityPatterns: httpSecurityPatterns(),
 			RequestContext:   netHTTPRequestContext,
 			CredentialReads:  stdlibCredentialReads(),
+			UpgradePatterns:  frameworkUpgradePatterns(),
 			ResponseContext:  netHTTPResponseContext,
 			MountPatterns: []MountPattern{
 				{

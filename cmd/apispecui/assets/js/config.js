@@ -581,6 +581,10 @@ export function ConfigMode() {
             <${PatternList} items=${fc.errorSentinels} fields=${PATTERN_FIELDS.errorSentinels} onChange=${(a) => setFC("errorSentinels", a)} />
           <//>
 
+          <${Section} title="Connection upgrades" help="Calls that take the connection over for another protocol: gorilla/websocket's Upgrader.Upgrade, coder/websocket's Accept. A route whose handler (or a helper it calls) makes one documents 101 Switching Protocols and x-websocket: true instead of an invented JSON body; any other status the handler writes, such as a 400 before upgrading, stays. Each entry needs a package or receiver scope, or it claims nothing." hint=${`${(fc.upgradePatterns || []).length}`}>
+            <${PatternList} items=${fc.upgradePatterns} fields=${PATTERN_FIELDS.upgradePatterns} onChange=${(a) => setFC("upgradePatterns", a)} />
+          <//>
+
           <${Section} title="Parameters" help="How path/query/header/cookie/form parameter reads are recognised. The 'Parameter location' sets where it appears in the spec. Examples (Gin): c.Param('id') → location path · c.Query('q') → location query · c.GetHeader('X-Token') → location header. The parameter name is read from the named-argument index." hint=${`${(fc.paramPatterns || []).length}`}>
             <${PatternList} items=${fc.paramPatterns} fields=${PATTERN_FIELDS.paramPatterns} onChange=${(a) => setFC("paramPatterns", a)} />
           <//>
@@ -744,6 +748,12 @@ const PATTERN_FIELDS = {
     ["deref", "Dereference pointer", "bool", "With Body from value: strip the leading * from the value's type."],
     ["bodyType", "Body type", "text", "A fixed body type instead, e.g. string for fiber, which writes the error message as text."],
     ["contentType", "Content-type", "text", "Media type of that body. Empty uses the default response content type."],
+  ],
+  upgradePatterns: [
+    ["callRegex", "Call regex", "text", "Regex matching the upgrading call's name, e.g. ^Upgrade$ or ^Accept$. Required."],
+    ["pkgRegex", "Package regex", "text", "Regex matching the callee's package, which scopes a package function: ^github\\.com/coder/websocket$ for websocket.Accept."],
+    ["recvTypeRegex", "Receiver type regex", "text", "Regex matching the method's receiver type, e.g. ^github\\.com/gorilla/websocket\\.\\*?Upgrader$. Set this or the package regex: an unscoped entry would claim every Upgrade method in the module, so it claims nothing."],
+    ["kind", "Connection kind", "select:websocket", "What the connection becomes. websocket is the only kind documented today; an entry naming another is ignored."],
   ],
   entrypointPatterns: [
     ["fieldRegex", "Field regex", "text", "Regex matching the struct FIELD the entrypoint function is assigned to. e.g. ^(Action|Run|RunE|Exec)$ — cobra's Run/RunE, urfave/cli's Action, ffcli's Exec."],

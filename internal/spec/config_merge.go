@@ -85,6 +85,7 @@ func HTTPSecondaryConfig() *APISpecConfig {
 			SecurityPatterns: httpSecurityPatterns(),
 			RequestContext:   netHTTPRequestContext,
 			CredentialReads:  stdlibCredentialReads(),
+			UpgradePatterns:  frameworkUpgradePatterns(),
 			// A handler reached through the stdlib surface writes to an
 			// http.ResponseWriter, so a body it writes without stating a status
 			// is sent as 200 (issue #369), and it declares its media type and
@@ -239,6 +240,14 @@ func SecondaryView(cfg *APISpecConfig) *APISpecConfig {
 			out.Framework.SecurityPatterns = append(out.Framework.SecurityPatterns, p)
 		}
 	}
+	// An upgrade pattern scoped by package is as safe as one scoped by
+	// receiver: a package function claims only its own package's calls. An
+	// unscoped one matches nothing anyway (matchUpgrade).
+	for _, p := range cfg.Framework.UpgradePatterns {
+		if p.PkgRegex != "" || p.RecvTypeRegex != "" {
+			out.Framework.UpgradePatterns = append(out.Framework.UpgradePatterns, p)
+		}
+	}
 	return out
 }
 
@@ -284,11 +293,11 @@ func secondaryResponseContext(rc ResponseContextConfig) ResponseContextConfig {
 // merge the same way, keyed by type name (issue #212) — every other framework
 // preset carries only its own types, so the union is what "both frameworks are
 // present" means. Error sentinels are package-scoped and union likewise, as do
-// the validator tag keys. The response context's lists union the same way
-// (see mergeResponseContext). Info, Defaults, overrides and mappings stay the
-// primary's alone. The primary is mutated and returned; a nil primary returns
-// nil (mirroring SecondaryView's guard, since both are exported through the
-// public spec package).
+// the validator tag keys and the upgrade patterns. The response context's
+// lists union the same way (see mergeResponseContext). Info, Defaults,
+// overrides and mappings stay the primary's alone. The primary is mutated and
+// returned; a nil primary returns nil (mirroring SecondaryView's guard, since
+// both are exported through the public spec package).
 func MergeFrameworkConfigs(primary *APISpecConfig, secondaries ...*APISpecConfig) *APISpecConfig {
 	if primary == nil {
 		return nil
@@ -328,6 +337,10 @@ func MergeFrameworkConfigs(primary *APISpecConfig, secondaries ...*APISpecConfig
 	seenSentinel := map[string]bool{}
 	for _, e := range primary.Framework.ErrorSentinels {
 		seenSentinel[sentinelKey(e)] = true
+	}
+	seenUpgrade := map[UpgradePattern]bool{}
+	for _, p := range primary.Framework.UpgradePatterns {
+		seenUpgrade[p] = true
 	}
 
 	for _, sec := range secondaries {
@@ -382,6 +395,14 @@ func MergeFrameworkConfigs(primary *APISpecConfig, secondaries ...*APISpecConfig
 			if k := sentinelKey(e); !seenSentinel[k] {
 				seenSentinel[k] = true
 				primary.Framework.ErrorSentinels = append(primary.Framework.ErrorSentinels, e)
+			}
+		}
+		// Every shipped config carries the same seed, so this is mostly a
+		// dedupe; it is what keeps a project's own entry on a secondary's side.
+		for _, p := range sec.Framework.UpgradePatterns {
+			if !seenUpgrade[p] {
+				seenUpgrade[p] = true
+				primary.Framework.UpgradePatterns = append(primary.Framework.UpgradePatterns, p)
 			}
 		}
 		primary.Framework.ValidateTags = appendUniqueStrings(

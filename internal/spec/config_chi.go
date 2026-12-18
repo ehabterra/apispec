@@ -95,6 +95,7 @@ func DefaultChiConfig() *APISpecConfig {
 			},
 			RequestContext:  netHTTPRequestContext,
 			CredentialReads: stdlibCredentialReads(),
+			UpgradePatterns: frameworkUpgradePatterns(),
 			ResponseContext: netHTTPResponseContext,
 			RequestBodyPatterns: []RequestBodyPattern{
 				{

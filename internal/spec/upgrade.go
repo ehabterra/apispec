@@ -1,0 +1,146 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package spec
+
+import (
+	"github.com/ehabterra/apispec/internal/metadata"
+)
+
+// Connection upgrades (issue #371).
+//
+// A handler that upgrades its connection answers the HTTP request with 101
+// Switching Protocols and then speaks another protocol on the socket. There is
+// no HTTP response body to find, so such a route used to come out as the
+// mapper's no-response placeholder: a `default` response with an invented JSON
+// object, and nothing saying the endpoint is a WebSocket. The upgrade call is
+// the fact that says it, so it is recorded on the route, and the mapper turns
+// it into the 101 the endpoint really sends.
+
+// frameworkUpgradePatterns is the upgrade seed every framework config carries.
+// The WebSocket libraries take a net/http writer and request (gin and echo hand
+// theirs over as c.Writer / c.Request), so they are not tied to any router and
+// one list serves all of them. Each entry is scoped by package or receiver, so
+// it survives SecondaryView and merges as itself.
+func frameworkUpgradePatterns() UpgradePatternList {
+	return UpgradePatternList{
+		// gorilla/websocket: upgrader.Upgrade(w, r, header).
+		{CallRegex: `^Upgrade$`, RecvTypeRegex: `^github\.com/gorilla/websocket\.\*?Upgrader$`},
+		// github.com/coder/websocket, and nhooyr.io/websocket before its move:
+		// websocket.Accept(w, r, opts) is a package function.
+		{CallRegex: `^Accept$`, PkgRegex: `^github\.com/coder/websocket$`},
+		{CallRegex: `^Accept$`, PkgRegex: `^nhooyr\.io/websocket$`},
+		// gofiber's websocket middleware: websocket.New(func(*websocket.Conn))
+		// is the route's handler, and it upgrades before calling the function.
+		// IsWebSocketUpgrade is deliberately absent: it only asks whether the
+		// request wants an upgrade, and the middleware that asks may still
+		// answer with an ordinary response.
+		{CallRegex: `^New$`, PkgRegex: `^github\.com/gofiber/(contrib/websocket|websocket/v\d+)$`},
+	}
+}
+
+// kind is the connection the pattern documents, or "" when it names one the
+// mapper does not know how to describe.
+func (p UpgradePattern) kind() ConnectionKind {
+	switch p.Kind {
+	case "", ConnectionWebSocket:
+		return ConnectionWebSocket
+	}
+	return ""
+}
+
+// matchUpgrade returns the index of the first upgrade pattern the call
+// matches, or -1.
+func matchUpgrade(cp ContextProvider, call *metadata.Call, patterns []UpgradePattern) int {
+	if cp == nil || call == nil {
+		return -1
+	}
+	name := cp.GetString(call.Name)
+	if name == "" {
+		return -1
+	}
+	for i, p := range patterns {
+		if p.CallRegex == "" || (p.PkgRegex == "" && p.RecvTypeRegex == "") || p.kind() == "" {
+			continue
+		}
+		if re, err := cachedRegex(p.CallRegex); err != nil || !re.MatchString(name) {
+			continue
+		}
+		if p.PkgRegex != "" {
+			if re, err := cachedRegex(p.PkgRegex); err != nil || !re.MatchString(cp.GetString(call.Pkg)) {
+				continue
+			}
+		}
+		if p.RecvTypeRegex != "" && !matchesRecvType(cp, call, "", p.RecvTypeRegex) {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+
+// upgradeKind reports the connection the node's call switches its route to,
+// or "" when it is not an upgrade. Memoized per edge, like the response and
+// parameter matchers: the route walk asks for every node it visits, and a
+// node's answer depends only on its call.
+func (e *Extractor) upgradeKind(node TrackerNodeInterface) ConnectionKind {
+	if e.cfg == nil || len(e.cfg.Framework.UpgradePatterns) == 0 || node == nil {
+		return ""
+	}
+	edge := node.GetEdge()
+	if edge == nil {
+		return ""
+	}
+	patterns := e.cfg.Framework.UpgradePatterns
+	idx, ok := e.upgradeByEdge[edge]
+	if !ok {
+		idx = int16(matchUpgrade(e.contextProvider, &edge.Callee, patterns))
+		if e.upgradeByEdge == nil {
+			e.upgradeByEdge = map[*metadata.CallGraphEdge]int16{}
+		}
+		e.upgradeByEdge[edge] = idx
+	}
+	if idx < 0 {
+		return ""
+	}
+	return patterns[idx].kind()
+}
+
+// upgradeResponses is the response map of a route whose connection is
+// upgraded: the 101 the upgrade sends, beside whatever HTTP responses the
+// handler writes on its other paths (a 400 before the upgrade). The
+// no-response placeholder is never among them: an upgrade is a response, and
+// the placeholder's JSON object would describe a body the endpoint never sends
+// (golden rule #7).
+func upgradeResponses(respInfo map[string]*ResponseInfo) map[string]Response {
+	responses := map[string]Response{}
+	if len(respInfo) > 0 {
+		responses = buildResponses(respInfo)
+	}
+	if _, ok := responses["101"]; !ok {
+		responses["101"] = Response{Description: "Switching Protocols"}
+	}
+	return responses
+}
+
+// connectionExtensions are the operation extensions that mark a connection
+// kind, so a reader of the document can tell the endpoint apart from an
+// ordinary GET.
+func connectionExtensions(kind ConnectionKind) map[string]interface{} {
+	switch kind {
+	case ConnectionWebSocket:
+		return map[string]interface{}{"x-websocket": true}
+	}
+	return nil
+}

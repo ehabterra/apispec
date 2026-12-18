@@ -207,6 +207,7 @@ func DefaultEchoConfig() *APISpecConfig {
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
 			},
 			CredentialReads: frameworkCredentialReads(`^github\.com/labstack/echo(/v\d+)?\.Context$`),
+			UpgradePatterns: frameworkUpgradePatterns(),
 			// `return echo.ErrForbidden`: the HTTPErrorHandler writes the
 			// status the sentinel carries and serializes the *HTTPError
 			// (`{"message": …}`), exactly as for NewHTTPError (issue #556).

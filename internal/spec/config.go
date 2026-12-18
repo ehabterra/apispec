@@ -147,6 +147,16 @@ type FrameworkConfig struct {
 	// ResponsePattern can see it.
 	ErrorSentinels []ErrorSentinel `yaml:"errorSentinels,omitempty" json:"errorSentinels,omitempty"`
 
+	// UpgradePatterns name the calls that take a request's connection over for
+	// another protocol: gorilla/websocket's Upgrader.Upgrade, coder/websocket's
+	// Accept. After one, the exchange ends in 101 Switching Protocols and what
+	// the handler sends is no longer an HTTP response, so no response pattern
+	// can describe the endpoint (issue #371). Every framework shares one seed
+	// (frameworkUpgradePatterns), since the libraries are router-agnostic.
+	// An empty list is kept apart from an absent one in both encodings (see
+	// UpgradePatternList).
+	UpgradePatterns UpgradePatternList `yaml:"upgradePatterns,omitempty" json:"upgradePatterns,omitzero"`
+
 	// ReplaceDefaults names the lists in this block that REPLACE the detected
 	// framework's built-in list instead of being added to it — `responsePatterns`,
 	// or a nested one as `responseContext.writerTypeRegexes`. Read from a config
@@ -185,6 +195,51 @@ type ErrorSentinel struct {
 	// ContentType is the media type the error handler writes; empty means the
 	// configured default response content type.
 	ContentType string `yaml:"contentType,omitempty" json:"contentType,omitempty"`
+}
+
+// ConnectionKind names what a route's connection becomes once its handler has
+// run, when that is not an ordinary HTTP response. The zero value is an
+// ordinary route.
+type ConnectionKind string
+
+// ConnectionWebSocket marks a route whose handler upgrades the connection to
+// the WebSocket protocol.
+const ConnectionWebSocket ConnectionKind = "websocket"
+
+// UpgradePatternList is FrameworkConfig.UpgradePatterns. A nil list and an
+// empty one mean different things there: nil leaves the framework's seed in
+// place, while an empty list switches upgrade detection off. omitempty drops
+// both from YAML and JSON alike, so a config saved or handed to the editor
+// with detection off came back with the seed on the next load. IsZero is what
+// yaml.v3's omitempty and encoding/json's omitzero consult, so only nil is
+// left out and an empty list is written as [].
+type UpgradePatternList []UpgradePattern
+
+// IsZero reports whether the list is absent rather than empty.
+func (l UpgradePatternList) IsZero() bool { return l == nil }
+
+// UpgradePattern matches a call that switches the route's connection to
+// another protocol.
+//
+// It is matched on the route's own control flow, like a request body: the
+// handler or a helper it calls must make the call. Holding an Upgrader, or
+// declaring a helper that upgrades and never calling it, marks nothing.
+type UpgradePattern struct {
+	// CallRegex matches the callee's name, e.g. `^Upgrade$`. Required.
+	CallRegex string `yaml:"callRegex" json:"callRegex,omitempty"`
+	// PkgRegex matches the callee's package, which is how a package function
+	// such as coder/websocket's Accept is scoped.
+	PkgRegex string `yaml:"pkgRegex,omitempty" json:"pkgRegex,omitempty"`
+	// RecvTypeRegex matches the method's receiver, in either the recorded or
+	// the written-against form (see recvForms), e.g.
+	// `^github\.com/gorilla/websocket\.\*?Upgrader$`. One of PkgRegex and
+	// RecvTypeRegex is required: an unscoped entry would claim every Upgrade
+	// method in the module, so it claims nothing.
+	RecvTypeRegex string `yaml:"recvTypeRegex,omitempty" json:"recvTypeRegex,omitempty"`
+	// Kind is the connection the call produces. Empty means websocket, the
+	// only kind an upgrade documents today; an entry naming another kind is
+	// ignored rather than documented as something it is not.
+	Kind ConnectionKind `yaml:"kind,omitempty" json:"kind,omitempty"`
 }
 
 // EntrypointPattern declares that a function stored into a named struct field is

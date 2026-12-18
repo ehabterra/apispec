@@ -179,6 +179,7 @@ func DefaultFiberConfig() *APISpecConfig {
 			},
 			RequestContext:  fiberRequestContext,
 			CredentialReads: frameworkCredentialReads(`^github\.com/gofiber/fiber(/v\d+)?\.\*?Ctx$`),
+			UpgradePatterns: frameworkUpgradePatterns(),
 			// `return fiber.ErrNotFound`: the default ErrorHandler writes the
 			// status the *fiber.Error carries and sends its message — the status
 			// text — as plain text (issue #556).

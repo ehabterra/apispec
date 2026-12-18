@@ -182,6 +182,114 @@ func TestSplitRouteByMethodBranches_ScopesHeaders(t *testing.T) {
 	}
 }
 
+// TestSplitRouteByMethodBranches_ScopesConnection pins where a route's upgrade
+// goes when its handler dispatches on r.Method (issue #371): to the verb whose
+// arm makes it, to every verb when it is made ahead of the switch or in a
+// helper with no site in the handler, and to no verb from the default arm the
+// named verbs never reach. A site in another verb's arm decides against a
+// method even when a deeper site, in a closure declared above the switch,
+// lies in no arm. Each upgrade's chain is judged on its own, so one made ahead
+// of the switch still reaches POST when the GET arm makes another.
+func TestSplitRouteByMethodBranches_ScopesConnection(t *testing.T) {
+	branches := []metadata.MethodBranch{
+		{Methods: []string{"GET"}, StartLine: 5, EndLine: 7},
+		{Methods: []string{"POST"}, StartLine: 8, EndLine: 9},
+		{StartLine: 10, EndLine: 11, Excludes: []string{"GET", "POST"}},
+	}
+	scope := handlerScope{file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 12}}
+	at := func(file string, line int) codePos { return codePos{file: file, line: line} }
+	cases := []struct {
+		name   string
+		chains [][]codePos
+		want   []string
+	}{
+		{"get arm", [][]codePos{{at("h.go", 6)}}, []string{"GET"}},
+		{"get arm through a helper", [][]codePos{{at("h.go", 6), at("ws.go", 20)}}, []string{"GET"}},
+		{"closure above the switch, called in get arm", [][]codePos{{at("h.go", 6), at("h.go", 3)}}, []string{"GET"}},
+		{"ahead of the switch", [][]codePos{{at("h.go", 3)}}, []string{"GET", "POST"}},
+		{"helper with no handler site", [][]codePos{{at("ws.go", 20)}}, []string{"GET", "POST"}},
+		{"default arm", [][]codePos{{at("h.go", 11)}}, nil},
+		{"each arm", [][]codePos{{at("h.go", 6)}, {at("h.go", 9)}}, []string{"GET", "POST"}},
+		{"ahead of the switch and in get arm", [][]codePos{{at("h.go", 3), at("ws.go", 20)}, {at("h.go", 6)}}, []string{"GET", "POST"}},
+		{"get arm and default arm", [][]codePos{{at("h.go", 6)}, {at("h.go", 11)}}, []string{"GET"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			route := &RouteInfo{Function: "pkg.items", Connection: ConnectionWebSocket, ConnectionSites: c.chains}
+			var got []string
+			for _, r := range splitRouteByMethodBranches(route, branches, scope) {
+				if r.Connection == ConnectionWebSocket {
+					got = append(got, r.Method)
+				} else if r.ConnectionSites != nil {
+					t.Errorf("%s dropped the upgrade but kept its sites %v", r.Method, r.ConnectionSites)
+				}
+			}
+			if !equalStrs(got, c.want) {
+				t.Errorf("upgrading verbs = %v, want %v", got, c.want)
+			}
+			if route.Connection != ConnectionWebSocket {
+				t.Error("the shared route lost its connection")
+			}
+		})
+	}
+}
+
+// TestScopeRouteToDispatchArm_ConnectionWithoutNamedArm pins the upgrade of a
+// route whose explicit verb no arm names (issue #371): `if r.Method == GET {
+// upgrade; return }` registered for POST too. POST never enters the GET arm,
+// so an upgrade made only there is dropped, while bodies keep the no-arm
+// fallback and the shared route is left as it was.
+func TestScopeRouteToDispatchArm_ConnectionWithoutNamedArm(t *testing.T) {
+	scope := handlerScope{file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 12}}
+	at := func(file string, line int) codePos { return codePos{file: file, line: line} }
+	guard := []metadata.MethodBranch{{Methods: []string{"GET"}, StartLine: 2, EndLine: 6}}
+	guardElse := []metadata.MethodBranch{
+		{Methods: []string{"GET"}, StartLine: 2, EndLine: 4},
+		{StartLine: 5, EndLine: 8, Excludes: []string{"GET"}},
+	}
+	cases := []struct {
+		name     string
+		branches []metadata.MethodBranch
+		chains   [][]codePos
+		want     bool
+	}{
+		{"get guard", guard, [][]codePos{{at("h.go", 3)}}, false},
+		{"get guard through a helper", guard, [][]codePos{{at("h.go", 3), at("ws.go", 20)}}, false},
+		{"ahead of the guard", guard, [][]codePos{{at("h.go", 1)}}, true},
+		{"helper with no handler site", guard, [][]codePos{{at("ws.go", 20)}}, true},
+		{"get guard and after it", guard, [][]codePos{{at("h.go", 3)}, {at("h.go", 9)}}, true},
+		{"else arm post reaches", guardElse, [][]codePos{{at("h.go", 6)}}, true},
+		{"get arm with an else", guardElse, [][]codePos{{at("h.go", 3)}}, false},
+		{"no chains", guard, nil, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			created := resp(201, "h.go", 9)
+			route := &RouteInfo{
+				Function: "pkg.items", Method: "POST", MethodExplicit: true,
+				Connection: ConnectionWebSocket, ConnectionSites: c.chains,
+				Response: map[string]*ResponseInfo{"201": created},
+			}
+			got := scopeRouteToDispatchArm(route, c.branches, scope)
+			if (got.Connection == ConnectionWebSocket) != c.want {
+				t.Errorf("upgrades = %v, want %v", got.Connection == ConnectionWebSocket, c.want)
+			}
+			if got.Connection == "" && got.ConnectionSites != nil {
+				t.Errorf("dropped the upgrade but kept its sites %v", got.ConnectionSites)
+			}
+			if got.Response["201"] != created || got.Method != "POST" {
+				t.Errorf("bodies or method changed: %s %v", got.Method, got.Response)
+			}
+			if c.want && got != route {
+				t.Error("a kept route was copied")
+			}
+			if route.Connection != ConnectionWebSocket {
+				t.Error("the shared route lost its connection")
+			}
+		})
+	}
+}
+
 // TestSplitRouteByMethodBranches_OpenArmsAndExamples covers the two things a
 // header's writes decide per method (issue #363): a write in a verb-less arm
 // counts for every verb that arm does not exclude, and an example is what the
