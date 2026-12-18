@@ -2641,7 +2641,21 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// than keeping whichever the walk saw last.
 			route.Response[slot] = mergeResponseAlternatives(existing, resp)
 		default:
-			route.Response[slot] = preferResponseInfo(existing, resp)
+			kept := preferResponseInfo(existing, resp)
+			route.Response[slot] = kept
+			// Two renderings of one body state the slot for each other. Bodies
+			// that differ are not alternatives here only because one of them
+			// is unresolved, and the preference may drop the stated one for
+			// it: a generic stated map outranked by a resolved implicit
+			// struct is no evidence for the next implicit body (review of
+			// #829).
+			if existing.BodyType != resp.BodyType && !sameRenderedBody(existing.Schema, resp.Schema) {
+				if kept == existing {
+					statedAfter = wasStated
+				} else {
+					statedAfter = statesSlot
+				}
+			}
 		}
 		stated[slot] = statedAfter
 		// Whichever fragment the slot kept, the arms that produced BOTH are

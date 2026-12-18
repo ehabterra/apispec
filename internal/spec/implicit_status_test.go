@@ -499,6 +499,20 @@ func TestPairAndFillResponsesStatedComposesWithImplicit(t *testing.T) {
 					Schema: &Schema{Type: "object"}, ImplicitStatus: 200}},
 				implicit("Page")},
 			nil},
+		// The same, when the preference drops the stated body: a generic
+		// stated body loses the slot to a resolved implicit one, which is no
+		// evidence for the next implicit body (review of #829).
+		{"an outranked stated body does not make implicit bodies compose",
+			[]frag{{"", &ResponseInfo{StatusCode: 200, ContentType: "application/json", BodyType: "map[string]any",
+				Schema: &Schema{Type: "object"}, StatusInFrame: true}},
+				implicit("Item"), implicit("Page")},
+			nil},
+		// Two renderings of one body: the stated one's evidence holds for the
+		// one the preference kept.
+		{"a stated body kept as an equivalent one still composes",
+			[]frag{stated("Item"), {"", &ResponseInfo{StatusCode: -1, ContentType: "application/json", BodyType: "Alias",
+				Schema: schema("Item"), ImplicitStatus: 200}}, implicit("Page")},
+			[]string{"Alias", "Page"}},
 		// #369: defaulting to one status is no evidence the status carries both.
 		{"two implicit bodies do not compose", []frag{implicit("APIError"), implicit("Item")}, nil},
 		// A bare write sends no body, so it states nothing about the bodies
