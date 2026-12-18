@@ -45,8 +45,9 @@ func upload(c echo.Context) error {
 	// not "HeaderTenant".
 	_ = c.Request().Header.Get(HeaderTenant)
 
-	// NOT knowable: the constant belongs to echo, which is never analysed, so
-	// its value is unavailable. No parameter can be documented for it.
+	// Knowable although echo is never analysed: go/types evaluates the
+	// constant, so the header is its value "X-Request-Id", never the Go
+	// expression (issue #374).
 	_ = c.Request().Header.Get(echo.HeaderXRequestID)
 
 	// Knowable: a plain literal.

@@ -17,9 +17,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in a helper the handler calls counts; an `Upgrader` that is only declared does
   not. A gofiber handler built into a variable before it is registered is not
   found yet. `framework.upgradePatterns` adds a house upgrader (#371).
+- **Server-Sent Events endpoints.** gin's `c.SSEvent`, directly, inside a
+  `c.Stream` closure or in a helper the handler calls, was documented with a
+  placeholder JSON body. It now documents `200 text/event-stream` (or the
+  status a `c.Status` sets ahead of it). On every framework, an event stream is
+  documented as text (`type: string`) rather than binary, including a handler
+  that declares `Content-Type: text/event-stream` and writes the frames itself.
+  A flush loop with no `Content-Type` is not read as an event stream (#374).
 
 ### Fixed
 
+- **A header named through another module's constant is read.** A constant
+  declared in a dependency, such as `echo.HeaderContentType` or
+  `echo.HeaderXRequestID`, now resolves to its value. Before, an echo handler
+  that declared its media type with `Header().Set(echo.HeaderContentType, ...)`
+  declared nothing, and a header parameter read through such a constant was
+  left out (#374).
 - **Proxied responses.** A handler that copies an upstream response
   (`w.WriteHeader(resp.StatusCode)` then `io.Copy(w, resp.Body)`) documented
   only its error branch. A status written from a value that cannot be read

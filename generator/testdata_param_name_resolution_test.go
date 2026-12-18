@@ -57,9 +57,12 @@ func TestTestdata_ParamNameResolution(t *testing.T) {
 		t.Errorf("scope: in=%q, want query; have %v", got, byName)
 	}
 
-	// The constant from echo cannot be resolved (that package is never
-	// analysed), so NO parameter may be emitted for it — not one named after the
-	// Go expression.
+	// The constant from echo is declared in a package that is never
+	// analysed, so only its go/types value names it: the header is
+	// "X-Request-Id", and never one named after the Go expression (issue #374).
+	if got := byName["X-Request-Id"]; got != "header" {
+		t.Errorf("X-Request-Id: in=%q, want header — an external constant resolves to its evaluated value; have %v", got, byName)
+	}
 	for name := range byName {
 		if strings.Contains(name, "HeaderXRequestID") || strings.Contains(name, "echo.") {
 			t.Errorf("parameter %q documents a Go expression, not a wire name", name)
@@ -68,8 +71,8 @@ func TestTestdata_ParamNameResolution(t *testing.T) {
 			t.Errorf("parameter named %q documents a TYPE, not a wire name", name)
 		}
 	}
-	if len(byName) != 2 {
-		t.Errorf("expected exactly X-Tenant and scope, have %v", byName)
+	if len(byName) != 3 {
+		t.Errorf("expected exactly X-Tenant, X-Request-Id and scope, have %v", byName)
 	}
 
 	// The file part's name arrives through a wrapper parameter

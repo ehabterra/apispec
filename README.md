@@ -305,7 +305,8 @@ Beyond the matrix, and with no configuration: **your own router and context
 types** (`func (r *Router) Get(...)`, `ctx.JSON/Bind/Query`), **mixed
 multi-framework binaries**, **CLI-dispatched servers** (cobra, urfave/cli),
 `switch r.Method` dispatch, framework error sentinels a handler returns
-(`return echo.ErrForbidden` documents a 403), generics, embedded and inline
+(`return echo.ErrForbidden` documents a 403), Server-Sent Events streams
+(`text/event-stream`, gin's `c.SSEvent`), generics, embedded and inline
 structs, enums from constants, and `go-playground/validator` constraints.
 
 📖 The full list, with worked examples: **[docs/CAPABILITIES.md](docs/CAPABILITIES.md)**

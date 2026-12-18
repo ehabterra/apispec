@@ -55,6 +55,9 @@ const (
 	// fiber's JSONP names the older text/javascript (MIMETextJavaScriptCharsetUTF8).
 	contentTypeJSONPText = "text/javascript; charset=utf-8"
 	contentTypeTOML      = "application/toml"
+	// gin's SSEvent renders an sse.Event, whose WriteContentType sets this
+	// header unconditionally (issue #374).
+	contentTypeEventStream = "text/event-stream"
 
 	// contentTypeAny is a media type range, not a media type: what a file
 	// sender writes depends on the file, which is a runtime value (issue #578).

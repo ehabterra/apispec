@@ -1388,13 +1388,13 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 		// One entry per representation this status can carry. Usually exactly
 		// one; a content-negotiating handler contributes the rest (issue #470).
 		content := map[string]MediaType{
-			resp.ContentType: {Schema: resp.Schema},
+			resp.ContentType: {Schema: mediaTypeSchema(resp.ContentType, resp.Schema)},
 		}
 		for _, ct := range sortedKeys(resp.Alternates) {
 			if _, taken := content[ct]; taken {
 				continue // the primary pair wins its own media type
 			}
-			content[ct] = MediaType{Schema: resp.Alternates[ct]}
+			content[ct] = MediaType{Schema: mediaTypeSchema(ct, resp.Alternates[ct])}
 		}
 
 		responses[statusCode] = Response{
@@ -1405,6 +1405,24 @@ func buildResponses(respInfo map[string]*ResponseInfo) map[string]Response {
 	}
 
 	return responses
+}
+
+// mediaTypeSchema is the schema a body takes under the media type it is
+// documented with, where the media type says more than the writer did.
+//
+// An event stream is TEXT: text/event-stream is UTF-8 by definition (WHATWG
+// HTML, Server-sent events), a sequence of `field: value` lines. A handler
+// that declares it and writes the frames itself is documented, like any
+// declared stream, as opaque bytes — `format: binary` — and a generated client
+// reading that buffers a body that never ends. Decided here, on the media
+// type, rather than per framework or per writer: every shape that produces an
+// event stream ends at this boundary (issue #374). The shared schema is not
+// mutated.
+func mediaTypeSchema(contentType string, s *Schema) *Schema {
+	if sameMediaType(contentType, contentTypeEventStream) && isBinarySchema(s) {
+		return &Schema{Type: "string"}
+	}
+	return s
 }
 
 // responseHeaders documents the headers a response is sent with (issue #363).
