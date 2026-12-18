@@ -227,6 +227,13 @@ func muxRouter() *mux.Router {
 	// handler that never upgrades keeps the POST default.
 	m.HandleFunc("/mux/ws/post", muxWS).Methods(http.MethodPost)
 	m.HandleFunc("/mux/plain/noverb", notUpgrading)
+	// One handler registered both verb-less and with an explicit POST, in
+	// either order: both start as POST and must not merge before the upgrade
+	// verb settles (the guess becomes GET, the explicit POST stays).
+	m.HandleFunc("/mux/ws/both", muxWS)
+	m.HandleFunc("/mux/ws/both", muxWS).Methods(http.MethodPost)
+	m.HandleFunc("/mux/ws/both/rev", muxWS).Methods(http.MethodPost)
+	m.HandleFunc("/mux/ws/both/rev", muxWS)
 	// No verb either, but r.Method dispatch splits these per arm.
 	m.HandleFunc("/mux/ws/dispatch", muxWSDispatch)
 	m.HandleFunc("/mux/ws/dispatch/helper", muxWSDispatchHelper)

@@ -114,6 +114,12 @@ func TestTestdata_WebSocketUpgrade(t *testing.T) {
 			t.Errorf("GET %s: 101 missing", path)
 		}
 	}
+	for _, path := range []string{"/mux/ws/both", "/mux/ws/both/rev"} {
+		item := out.Paths[path]
+		if opFor(item, "GET") == nil || opFor(item, "POST") == nil {
+			t.Errorf("%s: want both GET (guessed upgrade) and POST (explicit), got GET=%v POST=%v", path, opFor(item, "GET") != nil, opFor(item, "POST") != nil)
+		}
+	}
 	for path, want := range map[string]string{"/mux/ws/post": "POST", "/mux/plain/noverb": "POST", "/api/v1/any/item": "POST"} {
 		item, ok := out.Paths[path]
 		if !ok {

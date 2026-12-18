@@ -646,7 +646,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	routes = splitMethodDispatchRoutes(routes)
 
 	// Between dispatch splitting and the guesses (golden rule #8).
-	routes = applyUpgradeMethod(routes)
+	routes = mergeSettledDuplicates(applyUpgradeMethod(routes))
 
 	// Diagnose map-key path-variable reads whose key matches no path placeholder.
 	// Done over the finalised route set so method/path are settled (handleRouteNode
@@ -1687,7 +1687,8 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 			if (*routes)[i].Function == routeInfo.Function &&
 				(*routes)[i].MountPath == routeInfo.MountPath &&
 				(*routes)[i].Path == routeInfo.Path &&
-				(*routes)[i].Method == routeInfo.Method {
+				(*routes)[i].Method == routeInfo.Method &&
+				sameUpgradeProvenance((*routes)[i], routeInfo) {
 				mergeRouteExtraction((*routes)[i], routeInfo)
 				found = true
 				break
