@@ -80,6 +80,12 @@ right as far as they go, they just say less than your code knows.
   protect. [`overrides`](CONFIGURATION.md#overrides) cannot add them (`responseStatus`
   neither adds nor changes a response), so describe them as a
   document-level convention.
+- **A runtime skip on auth middleware is not read.** A `Skipper` predicate,
+  such as echo-jwt's `Config.Skipper`, is a function the middleware calls on
+  each request, and APISpec does not evaluate it, so the routes it skips are
+  documented with the same security as the rest of the group. To show a
+  route as public, put it behind a middleware mapped with `public: true` in
+  [`securityMappings`](CONFIGURATION.md#security-security-securityschemes-securitymappings).
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
