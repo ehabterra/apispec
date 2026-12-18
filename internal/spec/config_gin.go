@@ -101,6 +101,27 @@ func DefaultGinConfig() *APISpecConfig {
 		statusOnlyCall{call: `^Redirect$`, statusArg: 0},
 		statusOnlyCall{call: `^Status$`, statusArg: 0, defersHeaders: true},
 	)...)
+	// c.SSEvent(name, message) sends one Server-Sent Event: it renders an
+	// sse.Event, which sets Content-Type: text/event-stream itself, with
+	// status -1 — no status of its own, so a c.Status ahead of it is the one
+	// the stream goes out under, and 200 otherwise (issue #374). The body is
+	// event frames, text no argument types: the message is one event's data,
+	// not the response document.
+	//
+	// c.Stream is deliberately not a pattern: it only loops a step closure and
+	// flushes, and sets no media type. The events its closure sends are the
+	// SSEvent calls the walk reaches inside it; a closure that writes other
+	// bytes is not an event stream.
+	responsePatterns = append(responsePatterns, ResponsePattern{
+		CallRegex:          `^SSEvent$`,
+		RecvTypeRegex:      ginContextRecv,
+		StatusArgIndex:     -1,
+		TypeArgIndex:       -1,
+		TextBody:           true,
+		DefaultContentType: contentTypeEventStream,
+		SetsContentType:    true,
+		ImplicitStatus:     http.StatusOK,
+	})
 	responsePatterns = append(responsePatterns, fileSenderPatterns(ginContextRecv, false,
 		`^File$`, `^FileAttachment$`, `^FileFromFS$`,
 	)...)

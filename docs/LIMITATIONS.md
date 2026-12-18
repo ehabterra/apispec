@@ -106,6 +106,14 @@ right as far as they go, they just say less than your code knows.
   documents no streamed body at all**.
   Bytes streamed under no declared media type (`io.Copy(w, resp.Body)` alone)
   document no body: the operation keeps only the status written before them.
+- **A Server-Sent Events stream is documented as text, not as its events.**
+  `text/event-stream` is documented with `type: string`; the type of the data
+  each event carries (`c.SSEvent("tick", ev)`'s `ev`) is not a schema anywhere.
+  A stream is only an event stream when the media type is declared, or sent by
+  gin's `c.SSEvent`: a flush loop with no `Content-Type` is not guessed to be
+  one. gin's `c.Stream` with writes other than `c.SSEvent`, and fiber's
+  `SetBodyStreamWriter` with no `Content-Type`, are not recognised as writing
+  a body and keep the no-response placeholder.
 - **A status decided at runtime is documented as `default`.** A proxy that
   relays `w.WriteHeader(resp.StatusCode)` gets a `default` response described as
   "Status code could not be determined", beside the statuses that can be read.

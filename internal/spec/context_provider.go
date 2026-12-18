@@ -93,6 +93,18 @@ func (c *ContextProviderImpl) ConstantValue(arg *metadata.CallArgument) (string,
 	switch arg.GetKind() {
 	case metadata.KindLiteral:
 		return literalValue(arg.GetValue()), true
+	}
+	// An identifier or selector carries a value only when go/types evaluated
+	// it as a string constant (metadata's setConstStringValue). That is the
+	// one way to read a constant declared OUTSIDE the analysed packages —
+	// `echo.HeaderContentType` names "Content-Type", but echo's files are
+	// never loaded, so the lookup below cannot see its declaration and an
+	// echo handler declaring its media type through it declared nothing
+	// (issue #374).
+	if k := arg.GetKind(); (k == metadata.KindIdent || k == metadata.KindSelector) && arg.GetValue() != "" {
+		return literalValue(arg.GetValue()), true
+	}
+	switch arg.GetKind() {
 	case metadata.KindSelector:
 		if arg.X == nil || arg.Sel == nil {
 			return "", false
