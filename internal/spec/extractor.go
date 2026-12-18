@@ -119,11 +119,13 @@ type RouteInfo struct {
 	// for an ordinary route. A kind rather than a flag, since a handler that
 	// streams server-sent events is the same kind of fact.
 	Connection ConnectionKind
-	// ConnectionSites are the call sites the walk passed through to reach the
-	// upgrade calls, each call's own site included, so that a handler
-	// dispatching on r.Method gives the upgrade only to the verbs whose arms
-	// make it (see routeScopedToArm). Distinct positions, in walk order.
-	ConnectionSites []codePos
+	// ConnectionSites hold one chain per upgrade call: the call sites the
+	// walk passed through to reach it, the call's own site last. A handler
+	// dispatching on r.Method gives the upgrade only to the verbs one of
+	// these chains reaches (see routeScopedToArm). Chains stay apart because
+	// each is judged whole: merged, a GET arm's upgrade would deny POST one
+	// it makes ahead of the switch. Distinct chains, in walk order.
+	ConnectionSites [][]codePos
 
 	// FIELD ORDER: the bools live together at the end so they share one padding
 	// word rather than each rounding the struct up on its own.
@@ -2266,9 +2268,10 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 					route.Connection = kind
 				}
 				f, l, c := calleePosition(child)
-				route.ConnectionSites = appendUniqueSites(
-					appendUniqueSites(route.ConnectionSites, chainSites(*chain)),
-					[]codePos{{file: f, line: l, col: c}})
+				sites := append(chainSites(*chain), codePos{file: f, line: l, col: c})
+				if !slices.ContainsFunc(route.ConnectionSites, func(s []codePos) bool { return slices.Equal(s, sites) }) {
+					route.ConnectionSites = append(route.ConnectionSites, sites)
+				}
 			}
 		}
 

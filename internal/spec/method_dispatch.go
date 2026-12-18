@@ -290,11 +290,12 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[stri
 	// method. Like a header, an upgrade ahead of the switch — inside the
 	// handler, in no arm — happens whatever the verb, and one in a shared
 	// helper with no site in the handler is kept rather than dropped. Unlike
-	// a header, the sites are one chain per upgrade call, not one handler
-	// statement, so a site in another verb's arm is decisive against method
-	// even when a deeper site (a closure declared above the switch) lies in
-	// no arm.
-	connectionBelongs := func(sites []codePos) bool {
+	// a header, a chain is not one handler statement but every site on the
+	// way to the call, so a site in another verb's arm is decisive against
+	// method even when a deeper site (a closure declared above the switch)
+	// lies in no arm. Each chain is judged on its own, and one that belongs
+	// is enough: method upgrades if any of the handler's upgrades is its.
+	chainBelongs := func(sites []codePos) bool {
 		insideHandler, inOther := false, false
 		for _, s := range sites {
 			if !scope.contains(s) {
@@ -309,6 +310,9 @@ func routeScopedToArm(route *RouteInfo, method, idSuffix string, ranges map[stri
 			}
 		}
 		return !insideHandler || !inOther
+	}
+	connectionBelongs := func(chains [][]codePos) bool {
+		return len(chains) == 0 || slices.ContainsFunc(chains, chainBelongs)
 	}
 
 	nr := *route // shallow copy; Method/Request/Response are per-arm below

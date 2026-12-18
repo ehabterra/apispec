@@ -188,7 +188,8 @@ func TestSplitRouteByMethodBranches_ScopesHeaders(t *testing.T) {
 // helper with no site in the handler, and to no verb from the default arm the
 // named verbs never reach. A site in another verb's arm decides against a
 // method even when a deeper site, in a closure declared above the switch,
-// lies in no arm.
+// lies in no arm. Each upgrade's chain is judged on its own, so one made ahead
+// of the switch still reaches POST when the GET arm makes another.
 func TestSplitRouteByMethodBranches_ScopesConnection(t *testing.T) {
 	branches := []metadata.MethodBranch{
 		{Methods: []string{"GET"}, StartLine: 5, EndLine: 7},
@@ -196,22 +197,25 @@ func TestSplitRouteByMethodBranches_ScopesConnection(t *testing.T) {
 		{StartLine: 10, EndLine: 11, Excludes: []string{"GET", "POST"}},
 	}
 	scope := handlerScope{file: "h.go", start: codePos{file: "h.go", line: 1, col: 1}, end: codePos{file: "h.go", line: 12}}
+	at := func(file string, line int) codePos { return codePos{file: file, line: line} }
 	cases := []struct {
-		name  string
-		sites []codePos
-		want  []string
+		name   string
+		chains [][]codePos
+		want   []string
 	}{
-		{"get arm", []codePos{{file: "h.go", line: 6}}, []string{"GET"}},
-		{"get arm through a helper", []codePos{{file: "h.go", line: 6}, {file: "ws.go", line: 20}}, []string{"GET"}},
-		{"closure above the switch, called in get arm", []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 3}}, []string{"GET"}},
-		{"ahead of the switch", []codePos{{file: "h.go", line: 3}}, []string{"GET", "POST"}},
-		{"helper with no handler site", []codePos{{file: "ws.go", line: 20}}, []string{"GET", "POST"}},
-		{"default arm", []codePos{{file: "h.go", line: 11}}, nil},
-		{"both arms", []codePos{{file: "h.go", line: 6}, {file: "h.go", line: 9}}, []string{"GET", "POST"}},
+		{"get arm", [][]codePos{{at("h.go", 6)}}, []string{"GET"}},
+		{"get arm through a helper", [][]codePos{{at("h.go", 6), at("ws.go", 20)}}, []string{"GET"}},
+		{"closure above the switch, called in get arm", [][]codePos{{at("h.go", 6), at("h.go", 3)}}, []string{"GET"}},
+		{"ahead of the switch", [][]codePos{{at("h.go", 3)}}, []string{"GET", "POST"}},
+		{"helper with no handler site", [][]codePos{{at("ws.go", 20)}}, []string{"GET", "POST"}},
+		{"default arm", [][]codePos{{at("h.go", 11)}}, nil},
+		{"each arm", [][]codePos{{at("h.go", 6)}, {at("h.go", 9)}}, []string{"GET", "POST"}},
+		{"ahead of the switch and in get arm", [][]codePos{{at("h.go", 3), at("ws.go", 20)}, {at("h.go", 6)}}, []string{"GET", "POST"}},
+		{"get arm and default arm", [][]codePos{{at("h.go", 6)}, {at("h.go", 11)}}, []string{"GET"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			route := &RouteInfo{Function: "pkg.items", Connection: ConnectionWebSocket, ConnectionSites: c.sites}
+			route := &RouteInfo{Function: "pkg.items", Connection: ConnectionWebSocket, ConnectionSites: c.chains}
 			var got []string
 			for _, r := range splitRouteByMethodBranches(route, branches, scope) {
 				if r.Connection == ConnectionWebSocket {

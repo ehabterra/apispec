@@ -104,15 +104,19 @@ func TestTestdata_WebSocketUpgrade(t *testing.T) {
 	// A handler that dispatches on r.Method upgrades in one arm only: the
 	// upgrade is that verb's, like its request and responses, and another
 	// verb's operation keeps its own responses and no x-websocket. The
-	// default arm is not POST's, since the arm above it takes POST.
+	// default arm is not POST's, since the arm above it takes POST. An
+	// upgrade ahead of the switch is every verb's, even when the GET arm
+	// makes another of its own.
 	dispatch := []struct {
 		path       string
 		wantGetWS  bool
 		wantGetOps bool
+		wantPostWS bool
 	}{
-		{"/mux/ws/dispatch", true, true},
-		{"/mux/ws/dispatch/helper", true, true},
-		{"/mux/ws/dispatch/default", false, false},
+		{"/mux/ws/dispatch", true, true, false},
+		{"/mux/ws/dispatch/helper", true, true, false},
+		{"/mux/ws/dispatch/default", false, false, false},
+		{"/mux/ws/dispatch/early", true, true, true},
 	}
 	for _, d := range dispatch {
 		item, ok := out.Paths[d.path]
@@ -124,11 +128,11 @@ func TestTestdata_WebSocketUpgrade(t *testing.T) {
 		if post == nil {
 			t.Errorf("%s: POST missing", d.path)
 		} else {
-			if _, ok := post.Extensions["x-websocket"]; ok {
-				t.Errorf("POST %s is marked x-websocket; only another arm upgrades", d.path)
+			if v := post.Extensions["x-websocket"]; (v == true) != d.wantPostWS {
+				t.Errorf("POST %s: x-websocket = %v, want %v", d.path, v, d.wantPostWS)
 			}
-			if _, ok := post.Responses["101"]; ok {
-				t.Errorf("POST %s documents 101; only another arm upgrades", d.path)
+			if _, ok := post.Responses["101"]; ok != d.wantPostWS {
+				t.Errorf("POST %s: 101 present = %v, want %v", d.path, ok, d.wantPostWS)
 			}
 			if _, ok := post.Responses["201"]; !ok {
 				t.Errorf("POST %s lost its 201: %v", d.path, slices.Sorted(maps.Keys(post.Responses)))

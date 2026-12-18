@@ -159,6 +159,28 @@ func muxWSDispatchDefault(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// muxWSDispatchEarly upgrades in two places: ahead of the switch, for any
+// verb that asks for it, and again in the GET arm. POST can still reach the
+// first, so it upgrades too.
+func muxWSDispatchEarly(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("stream") == "1" {
+		serveWS(w, r)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	case http.MethodPost:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(Status{OK: true})
+	}
+}
+
 func muxRouter() *mux.Router {
 	m := mux.NewRouter()
 	m.HandleFunc("/mux/ws", muxWS).Methods(http.MethodGet)
@@ -175,5 +197,6 @@ func muxRouter() *mux.Router {
 	m.HandleFunc("/mux/ws/dispatch", muxWSDispatch)
 	m.HandleFunc("/mux/ws/dispatch/helper", muxWSDispatchHelper)
 	m.HandleFunc("/mux/ws/dispatch/default", muxWSDispatchDefault)
+	m.HandleFunc("/mux/ws/dispatch/early", muxWSDispatchEarly)
 	return m
 }
