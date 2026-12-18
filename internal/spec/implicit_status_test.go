@@ -425,3 +425,108 @@ func TestBuildResponsesBodyUnderUnreadStatus(t *testing.T) {
 		}
 	}
 }
+
+// TestPairAndFillResponsesStatedComposesWithImplicit covers the store gate
+// issue #829 changed: a 200 the handler stated composes with a body that
+// defaulted to 200, in either fragment order, while two bodies that only
+// defaulted to it still do not.
+func TestPairAndFillResponsesStatedComposesWithImplicit(t *testing.T) {
+	type frag struct {
+		chain string
+		resp  *ResponseInfo
+	}
+	pair := func(frags ...frag) *RouteInfo {
+		meta := exSweepMeta()
+		stub := &stubResponseMatcher{byNode: map[TrackerNodeInterface][]*ResponseInfo{}}
+		var candidates []responseCandidate
+		for i, f := range frags {
+			node := &fakeNode{edge: sweepEdge(meta, "handler", "app", "write", "app", "", "h.go:"+strconv.Itoa(i+1)+":1")}
+			stub.byNode[node] = []*ResponseInfo{f.resp}
+			candidates = append(candidates, responseCandidate{node: node, chain: f.chain})
+		}
+		route := &RouteInfo{Metadata: meta, Response: map[string]*ResponseInfo{}}
+		e := &Extractor{responseMatchers: []ResponsePatternMatcher{stub}, cfg: DefaultHTTPConfig()}
+		e.pairAndFillResponses(route, candidates)
+		return route
+	}
+	schema := func(name string) *Schema { return &Schema{Ref: "#/components/schemas/" + name} }
+	implicit := func(name string) frag {
+		return frag{"", &ResponseInfo{StatusCode: -1, ContentType: "application/json", BodyType: name,
+			Schema: schema(name), ImplicitStatus: 200}}
+	}
+	stated := func(name string) frag {
+		return frag{"", &ResponseInfo{StatusCode: 200, ContentType: "application/json", BodyType: name,
+			Schema: schema(name), StatusInFrame: true}}
+	}
+	members := func(t *testing.T, route *RouteInfo) []string {
+		t.Helper()
+		if got := statusKeysOf(route); !slices.Equal(got, []string{"200"}) {
+			t.Fatalf("slots = %v, want [200]", got)
+		}
+		r := route.Response["200"]
+		if len(r.OneOfTypes) == 0 {
+			return []string{r.BodyType}
+		}
+		got := slices.Clone(r.OneOfTypes)
+		sort.Strings(got)
+		return got
+	}
+
+	for _, tc := range []struct {
+		name  string
+		frags []frag
+		want  []string // nil: one body, whichever the slot kept
+	}{
+		{"stated then implicit", []frag{stated("APIError"), implicit("Item")}, []string{"APIError", "Item"}},
+		{"implicit then stated", []frag{implicit("Item"), stated("APIError")}, []string{"APIError", "Item"}},
+		{"a third implicit body joins a stated slot",
+			[]frag{stated("APIError"), implicit("Item"), implicit("Page")}, []string{"APIError", "Item", "Page"}},
+		// The stated body walked after two implicit ones: it is evidence for
+		// both, so the result must not depend on which of the pair the slot
+		// would keep. Holds because implicit bodies are stored after the walk
+		// (review of #829).
+		{"a stated body after two implicit ones composes all three",
+			[]frag{implicit("Item"), implicit("Page"), stated("APIError")}, []string{"APIError", "Item", "Page"}},
+		{"a stated body between two implicit ones composes all three",
+			[]frag{implicit("Item"), stated("APIError"), implicit("Page")}, []string{"APIError", "Item", "Page"}},
+		// A body with no Go type claims a stated 200, then an implicit typed
+		// body displaces it as the more informative: the slot no longer
+		// holds a stated body, so it states nothing for the next one.
+		{"a dropped stated body does not make implicit bodies compose",
+			[]frag{implicit("Item"),
+				{"c", &ResponseInfo{StatusCode: 200, ContentType: "application/json", StatusInFrame: true}},
+				{"c", &ResponseInfo{StatusCode: -1, ContentType: "application/json",
+					Schema: &Schema{Type: "object"}, ImplicitStatus: 200}},
+				implicit("Page")},
+			nil},
+		// The same, when the preference drops the stated body: a generic
+		// stated body loses the slot to a resolved implicit one, which is no
+		// evidence for the next implicit body (review of #829).
+		{"an outranked stated body does not make implicit bodies compose",
+			[]frag{{"", &ResponseInfo{StatusCode: 200, ContentType: "application/json", BodyType: "map[string]any",
+				Schema: &Schema{Type: "object"}, StatusInFrame: true}},
+				implicit("Item"), implicit("Page")},
+			nil},
+		// Two renderings of one body: the stated one's evidence holds for the
+		// one the preference kept.
+		{"a stated body kept as an equivalent one still composes",
+			[]frag{stated("Item"), {"", &ResponseInfo{StatusCode: -1, ContentType: "application/json", BodyType: "Alias",
+				Schema: schema("Item"), ImplicitStatus: 200}}, implicit("Page")},
+			[]string{"Alias", "Page"}},
+		// #369: defaulting to one status is no evidence the status carries both.
+		{"two implicit bodies do not compose", []frag{implicit("APIError"), implicit("Item")}, nil},
+		// A bare write sends no body, so it states nothing about the bodies
+		// that defaulted to its status. On its own chain it claims neither.
+		{"a bare stated write does not make implicit bodies compose",
+			[]frag{{"app.x@h.go:9:1", &ResponseInfo{StatusCode: 200, ContentType: "application/json", StatusInFrame: true}},
+				implicit("APIError"), implicit("Item")},
+			nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := members(t, pair(tc.frags...))
+			if tc.want == nil && len(got) != 1 || tc.want != nil && !slices.Equal(got, tc.want) {
+				t.Errorf("200 carries %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

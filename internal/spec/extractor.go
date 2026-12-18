@@ -2550,11 +2550,23 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		return a.col < b.col
 	})
 
-	// A slot whose status the handler STATED — written explicitly, or claimed
-	// from a write that dominates the body. Only those compose: two bodies that
-	// merely defaulted to the framework's implicit status are not evidence that
-	// one status carries both, and alternating them advertises an error type on
-	// a success response.
+	// A slot holding a body whose status the handler STATED — written
+	// explicitly, or claimed from a write that dominates the body. A body
+	// composes with the slot only when it or the slot is stated: two bodies
+	// that merely defaulted to the framework's implicit status are not evidence
+	// that one status carries both, and alternating them advertises an error
+	// type on a success response. A stated 200 is that evidence, so a body that
+	// defaulted to 200 on another branch goes out beside it (issue #829).
+	//
+	// Order-independent because the implicit status is taken only after the
+	// walk, by the bodies nothing claimed: every stated body is stored before
+	// any implicit one, so a stated slot composes with each of them, however
+	// the branches are laid out. Were that to change, two implicit bodies
+	// stored first would keep only one survivor for the stated body to
+	// compose with.
+	//
+	// A bare status write does not state the slot: it sends no body, so it says
+	// nothing about the bodies that defaulted to its status elsewhere.
 	stated := map[string]bool{}
 	// slot -> how many fragments were stored there, so a header declaration
 	// that moved to its body's status can tell whether its own default-status
@@ -2568,7 +2580,11 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		existing := route.Response[slot]
 		storedAt[slot]++
 		wasStated := stated[slot]
-		stated[slot] = wasStated || statusStated
+		// Whether the slot holds a stated body once resp is stored: the one it
+		// had or resp, unless the switch drops whichever of them was stated
+		// for a more informative body that was not (review of #829).
+		statesSlot := statusStated && !bodyless(resp) && !resp.DeclarationOnly
+		statedAfter := wasStated || statesSlot
 		switch {
 		case existing == nil:
 			route.Response[slot] = resp
@@ -2615,16 +2631,33 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			route.Response[slot] = addAlternateMediaType(existing, resp)
 		case existing.BodyType == "" && resp.BodyType != "":
 			route.Response[slot] = resp
+			statedAfter = statesSlot
 		case existing.BodyType != "" && resp.BodyType == "":
 			// keep the informative one
-		case statusStated && wasStated && alternativeBodies(existing, resp):
+			statedAfter = wasStated
+		case (statusStated || wasStated) && alternativeBodies(existing, resp):
 			// One status, two genuinely different bodies: the endpoint really
 			// can send either, so the response alternates between them rather
 			// than keeping whichever the walk saw last.
 			route.Response[slot] = mergeResponseAlternatives(existing, resp)
 		default:
-			route.Response[slot] = preferResponseInfo(existing, resp)
+			kept := preferResponseInfo(existing, resp)
+			route.Response[slot] = kept
+			// Two renderings of one body state the slot for each other. Bodies
+			// that differ are not alternatives here only because one of them
+			// is unresolved, and the preference may drop the stated one for
+			// it: a generic stated map outranked by a resolved implicit
+			// struct is no evidence for the next implicit body (review of
+			// #829).
+			if existing.BodyType != resp.BodyType && !sameRenderedBody(existing.Schema, resp.Schema) {
+				if kept == existing {
+					statedAfter = wasStated
+				} else {
+					statedAfter = statesSlot
+				}
+			}
 		}
+		stated[slot] = statedAfter
 		// Whichever fragment the slot kept, the arms that produced BOTH are
 		// still facts about it: two branches reaching one status is a response
 		// both of them send, and dropping the loser's sites would attribute it
@@ -2660,12 +2693,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// the walk cannot tell invocations of a shared responder apart, so such a
 	// status is claimed once as before.
 	pendingInFrame := map[string]bool{}
-	// chain -> a status write on it did NOT resolve. The handler states a
-	// status; we just could not read it. A body written after that is emphatically
-	// NOT the framework's implicit status — the server sends whatever that call
-	// set — so such a body keeps its undetermined status rather than claiming 200
-	// (issue #369, golden rule #7).
-	statusUnresolved := map[string]bool{}
 	// chain -> its Content-Type header writes, in source order. The write
 	// carries the header pattern's default status, but sends none: when the raw
 	// bytes it describes go out under a status written after it
@@ -3166,6 +3193,27 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		return false
 	}
+	// unreadWriteReaches reports whether a status write on the body's own
+	// chain whose value did not resolve can run before it. The handler states
+	// a status there; we just could not read it. A body written after that is
+	// emphatically NOT the framework's implicit status — the server sends
+	// whatever that call set — so such a body keeps its undetermined status
+	// rather than claiming 200 (issue #369, golden rule #7).
+	//
+	// Only a write that can run before the body: one on the arm of an early
+	// return says nothing about the bodies past it. Read for the whole chain,
+	// a cached branch's `WriteHeader(res.Status)` took the implicit 200 from
+	// every other body of the handler, and the operation lost its success
+	// response (issue #829).
+	unreadWriteReaches := func(f *fragment) bool {
+		bodyAt := posOf(f)
+		for _, w := range localWrites[f.chain] {
+			if w.resp.StatusUnresolved && !e.controlFlow().exclusive(framePositions(posOf(w), bodyAt)) {
+				return true
+			}
+		}
+		return false
+	}
 	// Unpaired and inheriting bodies by index into frags: inheritance runs
 	// after the walk, so every claim of a write's own frame is in before any
 	// helper body is weighed against it, however the two are laid out in the
@@ -3230,15 +3278,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		case known:
 			storeBody(f, f.resp.StatusInFrame)
 		case f.resp.StatusUnresolved:
-			// A status write whose value did not resolve. It disqualifies this
-			// chain's later bodies from the implicit status. Whether one of them
-			// documents it is known only once every body is placed, so it is
-			// weighed after the walk (see unreadWrites).
-			statusUnresolved[f.chain] = true
+			// A status write whose value did not resolve. It disqualifies the
+			// bodies it can run before from the implicit status (see
+			// unreadWriteReaches). Whether one of them documents it is known
+			// only once every body is placed, so it is weighed after the walk
+			// (see unreadWrites).
 			localWrites[f.chain] = append(localWrites[f.chain], f)
 			unreadWrites = append(unreadWrites, unreadWrite{f, declarationSentWith(f)})
 		case hasBody:
-			if statusUnresolved[f.chain] {
+			if unreadWriteReaches(f) {
 				f.resp.ImplicitStatus = 0
 			}
 			bodyAt := posOf(f)
