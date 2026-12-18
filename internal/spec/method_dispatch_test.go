@@ -771,3 +771,21 @@ func TestDispatchScopeOfEmptyBranches(t *testing.T) {
 		t.Errorf("an armless scope must answer as no dispatch, got %v / %+v", branches, scope)
 	}
 }
+
+func TestApplyUpgradeMethod(t *testing.T) {
+	routes := []*RouteInfo{
+		{Path: "/default", Method: "POST", MethodGuessed: true, Connection: ConnectionWebSocket},
+		{Path: "/named", Method: "PUT", MethodGuessed: true, Connection: ConnectionWebSocket},
+		{Path: "/explicit", Method: "POST", MethodExplicit: true, Connection: ConnectionWebSocket},
+		{Path: "/arm", Method: "POST", Connection: ConnectionWebSocket},
+		{Path: "/plain", Method: "POST", MethodGuessed: true},
+		{Path: "/sse", Method: "POST", MethodGuessed: true, Connection: ConnectionKind("sse")},
+	}
+	applyUpgradeMethod(routes)
+	want := []string{"GET", "GET", "POST", "POST", "POST", "POST"}
+	for i, r := range routes {
+		if r.Method != want[i] {
+			t.Errorf("%s: method = %s, want %s", r.Path, r.Method, want[i])
+		}
+	}
+}

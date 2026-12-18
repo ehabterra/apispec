@@ -143,6 +143,13 @@ type RouteInfo struct {
 	// r.Method-dispatch splitting — a router that registers a concrete verb
 	// won't dispatch the other verbs to the handler.
 	MethodExplicit bool
+	// MethodGuessed is true when Method is a stand-in no source named: the
+	// ExtractRoute POST default, or a verb read off the handler's name. It is
+	// what lets a WebSocket upgrade (always GET, RFC 6455) outrank those two
+	// links of the method chain without touching a verb the registration or an
+	// r.Method switch actually carried. Cleared on every split arm, whose verb
+	// is the switch's.
+	MethodGuessed bool
 
 	// DynamicParams names path placeholders synthesized from unresolvable
 	// call expressions (issue #34). The mapper uses these to emit one
@@ -637,6 +644,9 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	// Split handlers that dispatch on r.Method (switch/if) into one route per
 	// HTTP method, before the per-route diagnostics below run on the settled set.
 	routes = splitMethodDispatchRoutes(routes)
+
+	// Between dispatch splitting and the guesses (golden rule #8).
+	routes = mergeSettledDuplicates(applyUpgradeMethod(routes))
 
 	// Diagnose map-key path-variable reads whose key matches no path placeholder.
 	// Done over the finalised route set so method/path are settled (handleRouteNode
@@ -1677,7 +1687,8 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 			if (*routes)[i].Function == routeInfo.Function &&
 				(*routes)[i].MountPath == routeInfo.MountPath &&
 				(*routes)[i].Path == routeInfo.Path &&
-				(*routes)[i].Method == routeInfo.Method {
+				(*routes)[i].Method == routeInfo.Method &&
+				sameUpgradeProvenance((*routes)[i], routeInfo) {
 				mergeRouteExtraction((*routes)[i], routeInfo)
 				found = true
 				break

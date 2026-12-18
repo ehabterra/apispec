@@ -219,8 +219,21 @@ func muxRouter() *mux.Router {
 	m.HandleFunc("/mux/house", houseUpgrade).Methods(http.MethodGet)
 	m.HandleFunc("/mux/plain", notUpgrading).Methods(http.MethodGet)
 	// No verb: the stock gorilla example. A handshake is always GET (RFC
-	// 6455), but the upgrade fact does not take part in method precedence yet.
+	// 6455), so the upgrade outranks the POST default.
 	m.HandleFunc("/mux/ws/noverb", muxWS)
+	// The same through net/http's default mux.
+	http.HandleFunc("/std/ws", muxWS)
+	// Explicit POST stays POST even on an upgrading handler, and a verb-less
+	// handler that never upgrades keeps the POST default.
+	m.HandleFunc("/mux/ws/post", muxWS).Methods(http.MethodPost)
+	m.HandleFunc("/mux/plain/noverb", notUpgrading)
+	// One handler registered both verb-less and with an explicit POST, in
+	// either order: both start as POST and must not merge before the upgrade
+	// verb settles (the guess becomes GET, the explicit POST stays).
+	m.HandleFunc("/mux/ws/both", muxWS)
+	m.HandleFunc("/mux/ws/both", muxWS).Methods(http.MethodPost)
+	m.HandleFunc("/mux/ws/both/rev", muxWS).Methods(http.MethodPost)
+	m.HandleFunc("/mux/ws/both/rev", muxWS)
 	// No verb either, but r.Method dispatch splits these per arm.
 	m.HandleFunc("/mux/ws/dispatch", muxWSDispatch)
 	m.HandleFunc("/mux/ws/dispatch/helper", muxWSDispatchHelper)

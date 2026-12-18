@@ -144,3 +144,59 @@ func connectionExtensions(kind ConnectionKind) map[string]interface{} {
 	}
 	return nil
 }
+
+// applyUpgradeMethod makes a WebSocket upgrade a source in the method chain
+// (golden rule #8): a handshake is always GET (RFC 6455), so a route that
+// upgrades and whose verb is only a guess — the POST default, or a verb read off
+// the handler's name — is a GET.
+//
+// It runs after dispatch splitting because a split arm's verb is the switch's
+// and must stay (the arm is not MethodGuessed, and neither is an explicit
+// registration, which the router sends that verb only). Only a WebSocket
+// forces a verb; any other connection kind leaves the chain alone. Routes are
+// updated in place, in slice order, so no map order reaches the output.
+func applyUpgradeMethod(routes []*RouteInfo) []*RouteInfo {
+	for _, route := range routes {
+		if route.Connection == ConnectionWebSocket && route.MethodGuessed && !route.MethodExplicit {
+			route.Method = "GET"
+			route.MethodGuessed = false
+		}
+	}
+	return routes
+}
+
+// sameUpgradeProvenance keeps two registrations of one WebSocket handler apart
+// while their verbs are still provisional: `HandleFunc("/ws", h)` (a guessed
+// POST, soon GET) and `HandleFunc("POST /ws", h)` (an explicit POST) share
+// Method until applyUpgradeMethod settles it, and merging them early would keep
+// only the first one's flags and lose the other route. Anything that is not a
+// WebSocket merges exactly as before.
+func sameUpgradeProvenance(a, b *RouteInfo) bool {
+	if a.Connection != ConnectionWebSocket && b.Connection != ConnectionWebSocket {
+		return true
+	}
+	return a.MethodExplicit == b.MethodExplicit && a.MethodGuessed == b.MethodGuessed
+}
+
+// mergeSettledDuplicates folds routes that, once the upgrade verb is settled,
+// share an identity (handler, mount, path, method) — the guessed registration
+// that became GET and an explicit GET registration of the same handler. Only
+// WebSocket routes are touched, so no other route set can change.
+func mergeSettledDuplicates(routes []*RouteInfo) []*RouteInfo {
+	out := routes[:0:0]
+	for _, r := range routes {
+		var kept *RouteInfo
+		for _, o := range out {
+			if r.Connection == ConnectionWebSocket && o.Connection == ConnectionWebSocket && o.Function == r.Function && o.MountPath == r.MountPath && o.Path == r.Path && o.Method == r.Method {
+				kept = o
+				break
+			}
+		}
+		if kept == nil {
+			out = append(out, r)
+			continue
+		}
+		mergeRouteExtraction(kept, r)
+	}
+	return out
+}
