@@ -114,6 +114,12 @@ type RouteInfo struct {
 	//   non-empty    -> the operation is protected by these requirements.
 	Security []SecurityRequirement
 
+	// Connection is what the handler turns the connection into when that is
+	// not an ordinary HTTP response — a WebSocket upgrade (issue #371). Empty
+	// for an ordinary route. A kind rather than a flag, since a handler that
+	// streams server-sent events is the same kind of fact.
+	Connection ConnectionKind
+
 	// FIELD ORDER: the bools live together at the end so they share one padding
 	// word rather than each rounding the struct up on its own.
 
@@ -527,6 +533,8 @@ type Extractor struct {
 	respMatcherByEdge  map[*metadata.CallGraphEdge]int16
 	reqMatcherByEdge   map[*metadata.CallGraphEdge]int16
 	paramMatcherByEdge map[*metadata.CallGraphEdge]int16
+	// upgradeByEdge is the same memo for the upgrade patterns (upgradeKind).
+	upgradeByEdge map[*metadata.CallGraphEdge]int16
 	// Route matching keeps ALL matching indexes (not just the first):
 	// executeRoutePattern arbitrates between them by priority and extraction
 	// success. Multi-framework config merging multiplied the route-matcher
@@ -2240,6 +2248,14 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		// Extract parameters
 		if read {
 			route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(child, route))
+		}
+
+		// An upgrade is a fact about the route, like its request body, and it
+		// takes the same gate: a call reached only through a lateral relation
+		// is another handler's, and a helper the handler never calls is not on
+		// this walk at all.
+		if route.Connection == "" && read && childBodyScope {
+			route.Connection = e.upgradeKind(child)
 		}
 
 		// Recursive extraction. The chain grows only through CALL nodes —

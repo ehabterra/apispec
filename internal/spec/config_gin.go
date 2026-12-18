@@ -217,6 +217,7 @@ func DefaultGinConfig() *APISpecConfig {
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
 			},
 			CredentialReads: frameworkCredentialReads(`^github\.com/gin-gonic/gin\.\*?Context$`),
+			UpgradePatterns: frameworkUpgradePatterns(),
 			RequestBodyPatterns: []RequestBodyPattern{
 				{
 					CallRegex:     `^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm|ShouldBind)$`,

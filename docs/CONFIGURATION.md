@@ -514,6 +514,7 @@ Sub-keys of `framework`:
 | `mountPatterns` | Sub-router mounting (path-prefix composition). |
 | `securityPatterns` | Where/how auth middleware is applied (scope). |
 | `entrypointPatterns` | Struct fields holding a function a library calls back (a CLI `Action`/`RunE`), so routes registered there are reachable. Presets apply from your imports. |
+| `upgradePatterns` | Calls that switch the connection to another protocol (gorilla/websocket `Upgrader.Upgrade`, coder/websocket and nhooyr.io/websocket `Accept`, gofiber's `websocket.New`). See [Connection upgrades](#connection-upgrades). |
 | `handlerInterfaceMethods` | Method names that make a type a handler (`ServeHTTP`), so a route registered with a handler *value* is followed into it. |
 | `validateTags` | Struct-tag keys the framework validates with, read with `go-playground/validator` rule syntax beside `validate`. Their rules set `required` and constraints on request bodies and struct-bound parameters. The gin preset sets `binding`; add a key if your project validates under another one. |
 | `requestContext` | Which receivers/accessors mark a "request body" source. Its `typeRegexes` are also what a param pattern with `requireRequestOrigin` checks against: a query key is read off the request only when its `url.Values` traces to a value of one of these types, so `u.Query().Get(k)` on a URL parsed from configuration is not a parameter. |
@@ -670,6 +671,50 @@ Rules:
 
 echo and fiber ship with these entries. Other supported frameworks have no
 returned-sentinel convention.
+
+### Connection upgrades
+
+A handler that upgrades its connection to a WebSocket answers with
+`101 Switching Protocols` and then speaks WebSocket, so it has no HTTP response
+body to find. `upgradePatterns` names the calls that do the upgrade. When the
+handler, or a helper it calls, makes one, the operation documents a bodyless
+`101` and carries `x-websocket: true`:
+
+```yaml
+framework:
+  upgradePatterns:
+    - callRegex: ^Upgrade$
+      recvTypeRegex: ^github\.com/gorilla/websocket\.\*?Upgrader$
+    - callRegex: ^Accept$
+      pkgRegex: ^github\.com/coder/websocket$
+```
+
+Rules:
+
+- **Other responses stay.** A status the handler writes on another path, such
+  as a `400` before it upgrades, is documented beside the `101`.
+- **Calls only.** Holding a `websocket.Upgrader`, or declaring an upgrading
+  helper the handler never calls, marks nothing.
+- **Scoped matching.** Each entry needs `pkgRegex` or `recvTypeRegex`. An
+  unscoped entry would claim every `Upgrade` method in your module, so it
+  claims nothing.
+- **`kind`** is `websocket`, the default and the only kind documented today. An
+  entry naming another kind is ignored.
+
+Every framework ships with entries for gorilla/websocket, coder/websocket,
+nhooyr.io/websocket and gofiber's websocket middleware. Add one for a house
+upgrader. The messages exchanged over the socket are not documented.
+
+Two limits:
+
+- **gofiber's `websocket.New` is found in the registration only.**
+  `app.Get("/ws", websocket.New(fn))` is a WebSocket. A handler built into a
+  variable first (`h := websocket.New(fn)` then `app.Get("/ws", h)`) is not
+  found, and the route keeps the placeholder response.
+- **The method still comes from the registration.** A handshake is always
+  `GET`, but an upgrading handler registered without a verb
+  (`http.HandleFunc("/ws", serveWs)`) is documented under the `POST` default,
+  with `x-websocket: true`.
 
 ---
 

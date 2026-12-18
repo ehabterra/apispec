@@ -97,6 +97,21 @@ type Operation struct {
 	// plain slice with omitempty cannot tell "inherit" from "explicitly public".
 	Security     *[]SecurityRequirement `yaml:"security,omitempty" json:"security,omitempty"`
 	ExternalDocs *ExternalDocumentation `yaml:"externalDocs,omitempty" json:"externalDocs,omitempty"`
+	// Extensions are the operation's `x-` keys, such as `x-websocket` on an
+	// endpoint that upgrades its connection (issue #371). Written as sibling
+	// keys in both encodings; see MarshalJSON.
+	Extensions map[string]interface{} `yaml:",inline" json:"-"`
+}
+
+// MarshalJSON writes Extensions as sibling keys of the operation's own fields,
+// for the reason Parameter.MarshalJSON gives.
+func (o Operation) MarshalJSON() ([]byte, error) {
+	type fields Operation
+	base, err := json.Marshal(fields(o))
+	if err != nil {
+		return nil, err
+	}
+	return appendExtensions(base, o.Extensions)
 }
 
 // Parameter represents an OpenAPI parameter
@@ -130,19 +145,28 @@ func (p Parameter) MarshalJSON() ([]byte, error) {
 	// declared fields without recursing back into MarshalJSON.
 	type fields Parameter
 	base, err := json.Marshal(fields(p))
-	if err != nil || len(p.Extensions) == 0 {
-		return base, err
+	if err != nil {
+		return nil, err
+	}
+	return appendExtensions(base, p.Extensions)
+}
+
+// appendExtensions splices extension keys into a marshalled JSON object, as
+// the YAML encoder's `,inline` does.
+func appendExtensions(base []byte, ext map[string]interface{}) ([]byte, error) {
+	if len(ext) == 0 {
+		return base, nil
 	}
 	// Map keys are written sorted, so the output stays deterministic.
-	ext, err := json.Marshal(p.Extensions)
+	extJSON, err := json.Marshal(ext)
 	if err != nil {
 		return nil, err
 	}
 	if len(base) == 2 { // "{}"
-		return ext, nil
+		return extJSON, nil
 	}
 	out := append(base[:len(base)-1:len(base)-1], ',')
-	return append(out, ext[1:]...), nil
+	return append(out, extJSON[1:]...), nil
 }
 
 // RequestBody represents an OpenAPI request body

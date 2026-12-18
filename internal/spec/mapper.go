@@ -757,6 +757,10 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		if route.FileServer && len(route.Response) == 0 {
 			operation.Responses = fileServerResponses()
 		}
+		if route.Connection == ConnectionWebSocket {
+			operation.Responses = upgradeResponses(route.Response)
+		}
+		operation.Extensions = connectionExtensions(route.Connection)
 
 		// Per-operation security resolved from detected auth middleware.
 		// route.Security: nil => inherit the document-level security (field

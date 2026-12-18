@@ -68,6 +68,7 @@ func TestConfigEditorCoversEveryField(t *testing.T) {
 		spec.SecurityPattern{},
 		spec.EntrypointPattern{},
 		spec.ErrorSentinel{},
+		spec.UpgradePattern{},
 		spec.RequestContextConfig{},
 		spec.ResponseContextConfig{},
 	}

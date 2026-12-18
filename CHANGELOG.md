@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **WebSocket endpoints.** A handler that upgrades its connection, with
+  gorilla/websocket, coder/websocket, nhooyr.io/websocket or gofiber's
+  websocket middleware, was documented as an ordinary `GET` with a placeholder
+  JSON body. It now documents `101 Switching Protocols` and
+  `x-websocket: true`, beside any status it writes before upgrading. An upgrade
+  in a helper the handler calls counts; an `Upgrader` that is only declared does
+  not. A gofiber handler built into a variable before it is registered is not
+  found yet. `framework.upgradePatterns` adds a house upgrader (#371).
+
 ### Fixed
 
 - **Proxied responses.** A handler that copies an upstream response
