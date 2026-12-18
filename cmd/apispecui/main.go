@@ -1734,6 +1734,11 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 		if fc.HandlerInterfaceMethods != nil {
 			cfg.Framework.HandlerInterfaceMethods = fc.HandlerInterfaceMethods
 		}
+		// A nil list means the editor sent nothing and the framework's seed
+		// stays; an empty one is a deliberate "no upgrades" and replaces it.
+		if fc.UpgradePatterns != nil {
+			cfg.Framework.UpgradePatterns = fc.UpgradePatterns
+		}
 		// Request-context describes how to detect the request body source
 		// for generic decoders (json.Decode / Unmarshal / render.DecodeJSON).
 		// Only override defaults when the UI submitted something.

@@ -78,6 +78,7 @@ func TestBuildAPISpecConfigKeepsEverySection(t *testing.T) {
 			SecurityPatterns:        []spec.SecurityPattern{{CallRegex: "^Use$", Scope: spec.SecurityScopeRouter}},
 			EntrypointPatterns:      []spec.EntrypointPattern{{FieldRegex: "^Action$", RecvType: "example.com/cli.Command"}},
 			HandlerInterfaceMethods: []string{"ServeHTTP"},
+			UpgradePatterns:         []spec.UpgradePattern{{CallRegex: "^Hijack$", PkgRegex: `^example\.com/ws$`}},
 			RequestContext:          spec.RequestContextConfig{TypeRegexes: []string{`^net/http\.\*Request$`}},
 			ResponseContext:         spec.ResponseContextConfig{WriterTypeRegexes: []string{`^net/http\.ResponseWriter$`}},
 		},
@@ -101,6 +102,7 @@ func TestBuildAPISpecConfigKeepsEverySection(t *testing.T) {
 		{"securityPatterns", len(fc.SecurityPatterns)},
 		{"entrypointPatterns", len(fc.EntrypointPatterns)},
 		{"handlerInterfaceMethods", len(fc.HandlerInterfaceMethods)},
+		{"upgradePatterns", len(fc.UpgradePatterns)},
 		{"requestContext.typeRegexes", len(fc.RequestContext.TypeRegexes)},
 		{"responseContext.writerTypeRegexes", len(fc.ResponseContext.WriterTypeRegexes)},
 	}
@@ -130,6 +132,30 @@ func TestBuildAPISpecConfigKeepsEverySection(t *testing.T) {
 	// count.
 	if len(fc.EntrypointPatterns) == 1 && fc.EntrypointPatterns[0].FieldRegex != "^Action$" {
 		t.Errorf("entrypoint fieldRegex = %q, want ^Action$", fc.EntrypointPatterns[0].FieldRegex)
+	}
+	if len(fc.UpgradePatterns) == 1 && fc.UpgradePatterns[0].CallRegex != "^Hijack$" {
+		t.Errorf("upgrade callRegex = %q, want ^Hijack$", fc.UpgradePatterns[0].CallRegex)
+	}
+}
+
+// TestBuildAPISpecConfigUpgradePatternsNilVsEmpty pins the two meanings an
+// upgrade list can carry from the editor: omitted keeps the framework's seed,
+// an explicit empty list switches upgrade detection off.
+func TestBuildAPISpecConfigUpgradePatternsNilVsEmpty(t *testing.T) {
+	omitted, _, err := buildAPISpecConfig(&GenerateRequest{Framework: "chi", FrameworkConfig: &spec.FrameworkConfig{}}, t.TempDir())
+	if err != nil {
+		t.Fatalf("buildAPISpecConfig: %v", err)
+	}
+	if len(omitted.Framework.UpgradePatterns) == 0 {
+		t.Error("omitted upgradePatterns dropped the framework's seed")
+	}
+
+	empty, _, err := buildAPISpecConfig(&GenerateRequest{Framework: "chi", FrameworkConfig: &spec.FrameworkConfig{UpgradePatterns: []spec.UpgradePattern{}}}, t.TempDir())
+	if err != nil {
+		t.Fatalf("buildAPISpecConfig: %v", err)
+	}
+	if n := len(empty.Framework.UpgradePatterns); n != 0 {
+		t.Errorf("explicit empty upgradePatterns kept %d seed entries, want 0", n)
 	}
 }
 
