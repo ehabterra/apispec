@@ -66,7 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branch are both documented.** A handler that wrote `WriteHeader(http.StatusOK)`
   on one branch and encoded a body without `WriteHeader` on another kept only
   one of the two bodies; the `200` now carries both as an `anyOf`, in either
-  branch order. A status written from a value that cannot be read, such as
+  branch order. A generic `map[string]any` body filled at run time has no
+  known keys and does not join the `anyOf`: the typed body beside it is
+  documented instead. A status written from a value that cannot be read, such as
   `WriteHeader(res.Status)` on a branch that returns, no longer takes the
   implicit `200` away from the handler's other bodies: it stays the `default`
   response of its own branch. Two bodies that only defaulted to `200` still do

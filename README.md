@@ -261,9 +261,10 @@ components:
 The summary comes from the doc comment, the `id` parameter from `c.Param("id")`,
 and both status codes and their schemas from the two `c.JSON` calls — the
 handler was reached by following `r.GET`'s handler argument, not by matching a
-comment. `gin.H` is a map, so `H` is an open object. A parameter's type comes
-from the accessor that reads it, not from a later `strconv` conversion, so `id`
-is documented as `string` even though the handler parses it as an integer. (By
+comment. `gin.H` is a map, so `H` is an open object. `c.Param` returns a
+string and the route puts no constraint on `:id`, so `id` is documented as
+`string` even though the handler parses it as an integer: a later `strconv`
+conversion does not change a parameter's type. (By
 default operation ids and schema names are fully-qualified Go symbols; see the
 next section.)
 

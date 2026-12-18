@@ -292,7 +292,7 @@ r.Group(func(r chi.Router) {
 r.With(authMiddleware).Get("/admin", admin) // per-route chain → protected
 ```
 
-Common JWT/auth libraries are recognised with **zero config** via an import detector (echo-jwt, appleboy/gin-jwt, gofiber/contrib/jwt, golang-jwt validation calls, and more). A route is documented as public (`security: []`) when it sits behind a middleware you map with `public: true` in `securityMappings` (see below). Nothing is public by default, and a runtime `Skipper` predicate on an auth middleware (echo-jwt's `Config.Skipper`, for one) is not evaluated: the routes it skips are still documented as protected.
+Common JWT/auth libraries are recognised with **zero config** via an import detector (echo-jwt, appleboy/gin-jwt, gofiber/contrib/jwt, golang-jwt validation calls, and more). A route is documented as public (`security: []`) when it sits behind a middleware you map with `public: true` in `securityMappings` (see below). No middleware is marked public by default, but an operation where no auth was found (no mapped middleware, no document-level `security`) carries no `security`, which the document reads as public. A runtime `Skipper` predicate on an auth middleware (echo-jwt's `Config.Skipper`, for one) is not evaluated: the routes it skips keep the security of the routes around them.
 
 When a custom middleware can't be mapped to a scheme automatically, `apispec` **warns and lists** the unresolved middleware; `apispecui` surfaces the same list with a picker to assign a scheme interactively. To map one yourself:
 
