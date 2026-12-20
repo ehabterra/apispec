@@ -48,6 +48,8 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 		// fasthttp does not sniff: JSON-looking bytes still go out as text.
 		{name: "fiber", fixture: "streamed_body_fiber", path: "/undeclared", status: "200",
 			media: "text/plain; charset=utf-8", cfg: intspec.DefaultFiberConfig()},
+		{name: "fiber WriteString", fixture: "streamed_body_fiber", path: "/undeclared-string", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultFiberConfig()},
 		// A helper's bytes are not a constant here: undetermined.
 		{name: "non-constant", fixture: "write_sink_marshal", path: "/rawhelper-write", status: "200",
 			media: "application/json", cfg: intspec.DefaultHTTPConfig(), unknown: true},
@@ -75,6 +77,26 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 			}
 		})
 	}
+
+	// io.WriteString is a package function, not a method on the writer.
+	// Until it is detected, the operation gets the fallback response (#904).
+	t.Run("net/http io.WriteString", func(t *testing.T) {
+		out := loadTestdata(t, "write_sink_marshal", intspec.DefaultHTTPConfig())
+		op := opFor(out.Paths["/write-string"], "GET")
+		if op == nil {
+			t.Fatalf("GET /write-string missing; have %v", mapPathKeys(out.Paths))
+		}
+		if got := statusKeys(op); len(got) != 1 || got[0] != "default" {
+			t.Fatalf("GET /write-string statuses = %v, want only default", got)
+		}
+		if got := contentTypesOf(op, "default"); len(got) != 1 || got[0] != "application/json" {
+			t.Fatalf("GET /write-string default content = %v, want only application/json", got)
+		}
+		schema := op.Responses["default"].Content["application/json"].Schema
+		if schema == nil || schema.Type != "object" || schema.Format != "" || schema.Ref != "" {
+			t.Errorf("GET /write-string schema = %+v, want the fallback object schema", schema)
+		}
+	})
 }
 
 // TestTestdata_DeclaredJSONKeepsRawMessageSchema pins that bytes written under

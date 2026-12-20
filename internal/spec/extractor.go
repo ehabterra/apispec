@@ -3916,6 +3916,7 @@ func rawDocumentSchema(raw *ResponseInfo) *Schema {
 	if s == nil || s.Ref != "" {
 		return &Schema{}
 	}
+	// DeepEqual matches only a bare string so metadata such as a description survives.
 	if s.Type == "string" && (s.Format == "byte" || reflect.DeepEqual(s, &Schema{Type: "string"})) {
 		return &Schema{}
 	}
