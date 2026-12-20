@@ -465,6 +465,11 @@ actually touches.
 📖 The reasoning behind each limit, measured trade-offs and profiling:
 **[docs/PERFORMANCE.md](docs/PERFORMANCE.md)**
 
+What the profiling actually turned up, written up as three posts:
+[Four ways I misread a Go profile](https://apispec.ehabterra.com/blog/four-ways-to-misread-a-go-profile/),
+[97.6% of the work was for nothing](https://apispec.ehabterra.com/blog/most-of-the-work-was-for-nothing/), and
+[784 million string comparisons, and why fixing them made it slower](https://apispec.ehabterra.com/blog/the-optimization-that-made-it-slower/).
+
 ## How it works
 
 Ten stages, each consuming the previous one's output: locate the module → load
