@@ -4692,6 +4692,11 @@ func jsonStringOptionQuotes(fieldType, pkgName string, meta *metadata.Metadata) 
 	if ref == nil || ref.Kind != typemodel.KindNamed {
 		return false
 	}
+	// checkMarshaler applies to the declared type (and any true alias chain
+	// leading to it). Stepping from a defined type to its target (type Count ID)
+	// only inspects the underlying kind: a defined type does not inherit methods
+	// from its target.
+	checkMarshaler := true
 	for depth := 0; depth < 16; depth++ {
 		if ref.Pkg == "" && isJSONQuotableKind(ref.Name) {
 			return true
@@ -4703,7 +4708,7 @@ func jsonStringOptionQuotes(fieldType, pkgName string, meta *metadata.Metadata) 
 		if typ == nil {
 			return externalTypeQuoted(ref, meta)
 		}
-		if declaresJSONMarshaler(meta, typ, viaPointer) {
+		if checkMarshaler && declaresJSONMarshaler(meta, typ, viaPointer) {
 			return false
 		}
 		if alias := typ.AliasOf; alias != nil {
@@ -4724,8 +4729,17 @@ func jsonStringOptionQuotes(fieldType, pkgName string, meta *metadata.Metadata) 
 		}
 		switch getStringFromPool(meta, typ.Kind) {
 		case "alias":
-			// A defined type over a builtin (type ID int64).
-			return isJSONQuotableKind(getStringFromPool(meta, typ.Target))
+			// A defined type over a builtin (type ID int64) or another type
+			// in the same package (type Count ID).
+			target := getStringFromPool(meta, typ.Target)
+			if isJSONQuotableKind(target) {
+				return true
+			}
+			if target == "" {
+				return false
+			}
+			checkMarshaler = false
+			ref = &typemodel.TypeRef{Kind: typemodel.KindNamed, Pkg: getStringFromPool(meta, typ.Pkg), Name: target}
 		case "other":
 			// Underlying slice, map, array, pointer or channel: not quoted.
 			// A true alias of an unnamed pointer lands here too when it has
@@ -4760,16 +4774,13 @@ func externalTypeQuoted(ref *typemodel.TypeRef, meta *metadata.Metadata) bool {
 }
 
 // declaresJSONMarshaler reports whether typ has a MarshalJSON or MarshalText
-// method with the marshaler signature. Pointer-receiver methods count only
-// when includePointerReceiver is set.
+// method. Pointer-receiver methods count only when includePointerReceiver is
+// set.
 func declaresJSONMarshaler(meta *metadata.Metadata, typ *metadata.Type, includePointerReceiver bool) bool {
 	for i := range typ.Methods {
 		switch getStringFromPool(meta, typ.Methods[i].Name) {
 		case "MarshalJSON", "MarshalText":
 		default:
-			continue
-		}
-		if getStringFromPool(meta, typ.Methods[i].SignatureStr) != "func() []byte, error" {
 			continue
 		}
 		if !includePointerReceiver && strings.HasPrefix(getStringFromPool(meta, typ.Methods[i].Receiver), "*") {
