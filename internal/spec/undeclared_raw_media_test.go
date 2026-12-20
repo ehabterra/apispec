@@ -81,8 +81,11 @@ func TestUndeclaredRawMediaType(t *testing.T) {
 		"\tw.Write([]byte(s))\n"+
 		"\tw.Write([]byte(\"a\" + s))\n"+
 		"\tw.WriteString(\"<!DOCTYPE html><p>x\")\n"+
+		"\tw.WriteString((\"<!DOCTYPE html><p>x\"))\n"+
+		"\tw.WriteString(((\"<!DOCTYPE html><p>x\")))\n"+
 		"\tw.WriteString(greeting)\n"+
 		"\tw.WriteString(s)\n"+
+		"\tw.WriteString((s))\n"+
 		"}\n")
 	sniffed := []string{
 		"text/plain; charset=utf-8",
@@ -95,8 +98,11 @@ func TestUndeclaredRawMediaType(t *testing.T) {
 		"", // a converted string variable
 		"", // not a constant expression
 		"text/html; charset=utf-8",
+		"text/html; charset=utf-8",
+		"text/html; charset=utf-8",
 		"text/plain; charset=utf-8",
 		"", // a string variable
+		"", // a parenthesized string variable
 	}
 	if len(args) != len(sniffed) {
 		t.Fatalf("found %d writes, want %d", len(args), len(sniffed))

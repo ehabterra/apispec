@@ -91,7 +91,7 @@ func flushOnly(c *gin.Context) {
 
 // WriteString sends the same bytes as Write, with no event-stream header.
 func flushString(c *gin.Context) {
-	_, _ = c.Writer.WriteString("tick\n")
+	_, _ = c.Writer.WriteString(("tick\n"))
 	c.Writer.Flush()
 }
 

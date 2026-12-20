@@ -360,6 +360,9 @@ func constantBytes(arg *metadata.CallArgument) ([]byte, bool) {
 	if arg.GetKind() == metadata.KindTypeConversion && len(arg.Args) == 1 {
 		arg = arg.Args[0]
 	}
+	for arg.GetKind() == metadata.KindParen && arg.X != nil {
+		arg = arg.X
+	}
 	lit := ""
 	switch arg.GetKind() {
 	case metadata.KindLiteral, metadata.KindIdent, metadata.KindSelector:
