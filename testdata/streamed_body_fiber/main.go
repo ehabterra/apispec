@@ -73,6 +73,11 @@ func undeclared(c *fiber.Ctx) error {
 	return c.Send([]byte(`{"ok":true}`))
 }
 
+func undeclaredWriteString(c *fiber.Ctx) error {
+	_, err := c.WriteString("tick\n")
+	return err
+}
+
 func main() {
 	app := fiber.New()
 	app.Get("/export.csv", csvExport)
@@ -82,5 +87,6 @@ func main() {
 	app.Get("/raw-header.yaml", rawHeaderYAML)
 	app.Get("/raw-created.yaml", rawCreatedYAML)
 	app.Get("/undeclared", undeclared)
+	app.Get("/undeclared-string", undeclaredWriteString)
 	_ = app.Listen(":8080")
 }

@@ -89,6 +89,12 @@ func flushOnly(c *gin.Context) {
 	c.Writer.Flush()
 }
 
+// WriteString sends the same bytes as Write, with no event-stream header.
+func flushString(c *gin.Context) {
+	_, _ = c.Writer.WriteString(("tick\n"))
+	c.Writer.Flush()
+}
+
 func items(c *gin.Context) {
 	c.JSON(http.StatusOK, []Item{{ID: 1, Name: "a"}})
 }
@@ -103,6 +109,11 @@ func main() {
 	r.GET("/notgin", notGin)
 	r.GET("/uncalled", uncalledHelper)
 	r.GET("/flush", flushOnly)
+	r.GET("/ws", flushString)
+	r.GET("/dyn", func(c *gin.Context) {
+		s := c.Query("q")
+		_, _ = c.Writer.WriteString(s)
+	})
 	r.GET("/items", items)
 	_ = r.Run(":8080")
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 )
 
@@ -34,6 +35,10 @@ func marshalWriteHandler(w http.ResponseWriter, r *http.Request) {
 func rawWriteHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("pong"))
+}
+
+func writeStringHandler(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.WriteString(w, "tick\n")
 }
 
 // Envelope is the real response body of GET /helper-write, produced by a helper
@@ -104,6 +109,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /marshal-write", marshalWriteHandler)
 	mux.HandleFunc("GET /raw-write", rawWriteHandler)
+	mux.HandleFunc("GET /write-string", writeStringHandler)
 	mux.HandleFunc("GET /helper-write", helperWriteHandler)
 	mux.HandleFunc("GET /multiparam-write", multiparamWriteHandler)
 	mux.HandleFunc("GET /rawhelper-write", rawHelperWriteHandler)

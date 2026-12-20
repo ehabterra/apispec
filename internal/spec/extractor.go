@@ -3907,15 +3907,20 @@ func documentUndeclaredRawBytes(resp *ResponseInfo) {
 
 // rawDocumentSchema is the schema of raw bytes documented as a document of the
 // default media type: the bytes' own schema when their type says something —
-// json.RawMessage is "arbitrary JSON" — and the empty schema when all it says
-// is the byte slice's base64 rendering (issue #596). A $ref is not kept: the
-// response carrying it no longer names the type, so nothing would register the
-// component it points at.
+// json.RawMessage is "arbitrary JSON" — and the empty schema for a bare string
+// or byte slice. Either can hold a whole document (issues #596 and #904).
+// A $ref is not kept: the response carrying it no longer names the type, so
+// nothing would register the component it points at.
 func rawDocumentSchema(raw *ResponseInfo) *Schema {
-	if s := raw.Schema; s != nil && s.Ref == "" && (s.Type != "string" || s.Format != "byte") {
-		return s
+	s := raw.Schema
+	if s == nil || s.Ref != "" {
+		return &Schema{}
 	}
-	return &Schema{}
+	// DeepEqual matches only a bare string so metadata such as a description survives.
+	if s.Type == "string" && (s.Format == "byte" || reflect.DeepEqual(s, &Schema{Type: "string"})) {
+		return &Schema{}
+	}
+	return s
 }
 
 // appendUniqueSites appends the sites not already present, so a slot's site set

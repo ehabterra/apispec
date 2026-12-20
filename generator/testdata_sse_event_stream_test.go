@@ -58,6 +58,7 @@ func TestTestdata_SSEEventStream(t *testing.T) {
 			},
 			other: map[string]want{
 				"/flush":    {"200", "text/plain; charset=utf-8"},
+				"/ws":       {"200", "text/plain; charset=utf-8"},
 				"/notgin":   {"200", "application/json"},
 				"/uncalled": {"200", "application/json"},
 				"/items":    {"200", "application/json"},
