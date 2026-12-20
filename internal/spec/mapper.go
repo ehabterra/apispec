@@ -4220,13 +4220,12 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		return &Schema{Type: "boolean"}, schemas
 	case "time.Time":
 		return &Schema{Type: "string", Format: "date-time"}, schemas
-	case "interface{}", "struct{}", "any", "error":
-		// `error` is an interface like the others, and is mapped like them
-		// rather than left unmapped: metadata calls it primitive, so the
-		// $ref branch below is skipped for it, and what came back was a NIL
-		// schema. A nil stored as a property serializes as `properties: {Err:
-		// null}` — not valid OpenAPI, and enough to crash a reader that
-		// dereferences it (issue #395).
+	case "interface{}", "any":
+		// Without a concrete type, an empty interface admits every JSON
+		// value, including scalars and arrays inside a map (#913).
+		return &Schema{}, schemas
+	case "struct{}", "error":
+		// Keep error mapped explicitly so it never becomes a null property (#395).
 		return &Schema{Type: "object"}, schemas
 	case "nil":
 		// A handler that answers with a literal nil — `ctx.Status(500).JSON(nil)`

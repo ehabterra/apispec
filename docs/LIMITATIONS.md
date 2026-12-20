@@ -204,7 +204,7 @@ right as far as they go, they just say less than your code knows.
   (`/repo/{owner}/{name}/info/lfs/{path}` — a catch-all seen through a wrapper)
   are all real endpoints, documented approximately.
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
-  value as `APIResponse[any]{Data: data}` documents `data` as an open object
+  value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
   A plain `any`/`interface{}` **parameter** is not affected: that resolves, and
   keeps resolving when one helper serves several routes with different types.

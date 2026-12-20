@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -166,7 +167,7 @@ func TestUnresolvedTypeParamTypeMapsInline(t *testing.T) {
 	if schema.Ref != "" {
 		t.Errorf("the fallback type mapped to a $ref (%q); it must be inline", schema.Ref)
 	}
-	if schema.Type != "object" {
-		t.Errorf("the fallback schema is %+v, want an inline object", schema)
+	if !reflect.DeepEqual(schema, &Schema{}) {
+		t.Errorf("the fallback schema is %+v, want the empty schema", schema)
 	}
 }

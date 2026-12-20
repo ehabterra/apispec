@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/ehabterra/apispec/spec"
@@ -37,8 +38,7 @@ func TestTestdata_InterfaceFieldSchema(t *testing.T) {
 	if failure == nil {
 		t.Fatal("PushFailure component missing")
 	}
-	// An error is an interface, so it is documented like `any` — the mapping
-	// the same switch already gives interface{} and any.
+	// The error mapping stays an object when empty interfaces widen (#913).
 	errProp, ok := failure.Properties["err"]
 	if !ok {
 		t.Fatalf("err property missing; have %v", propertyNames(failure))
@@ -47,7 +47,7 @@ func TestTestdata_InterfaceFieldSchema(t *testing.T) {
 		t.Fatal("err property is null — the defect this fixture is for")
 	}
 	if errProp.Type != "object" {
-		t.Errorf("err property = %+v, want an object like any/interface{}", errProp)
+		t.Errorf("err property = %+v, want an object", errProp)
 	}
 	// The ordinary fields beside it are unaffected.
 	if s := failure.Properties["message"]; s == nil || s.Type != "string" {
@@ -92,5 +92,36 @@ func TestTestdata_InterfaceFieldSchema(t *testing.T) {
 		t.Error("by_name.additionalProperties is null — the map form of the same defect")
 	} else if byName.AdditionalProperties.Type != "" || byName.AdditionalProperties.Ref != "" {
 		t.Errorf("by_name.additionalProperties = %+v, want the empty schema", byName.AdditionalProperties)
+	}
+
+	// An unresolved empty interface can hold any JSON value (#913).
+	box := componentByName(out, "Box")
+	if box == nil {
+		t.Fatal("Box component missing")
+	}
+	assertEmptySchema(t, "Box.value", box.Properties["value"])
+	assertEmptySchema(t, "Box.other", box.Properties["other"])
+	assertAnyMap(t, "Box.meta", box.Properties["meta"])
+	assertAnyMap(t, "Box.attrs", box.Properties["attrs"])
+	assertAnyMap(t, "GET /stats", firstResponseSchemaAtStatus(t, out, "/stats", "200"))
+}
+
+func assertAnyMap(t *testing.T, name string, s *spec.Schema) {
+	t.Helper()
+	if s == nil || s.Type != "object" {
+		t.Errorf("%s = %+v, want an object", name, s)
+		return
+	}
+	assertEmptySchema(t, name+".additionalProperties", s.AdditionalProperties)
+}
+
+func assertEmptySchema(t *testing.T, name string, s *spec.Schema) {
+	t.Helper()
+	got, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "{}" {
+		t.Errorf("%s = %s, want {}", name, got)
 	}
 }

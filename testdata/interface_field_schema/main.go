@@ -8,9 +8,8 @@
 // is an invalid document: ReDoc dereferences every property and dies with
 // "Cannot read properties of null (reading '$ref')".
 //
-// `error` is an interface, so it is documented like `any`. The complex fields
-// have no honest mapping at all — encoding/json refuses to marshal them — so
-// they get the empty schema rather than an invented type.
+// `error` keeps its object schema. The complex fields get the empty schema
+// because encoding/json refuses to marshal them.
 package main
 
 import (
@@ -39,6 +38,23 @@ type Sample struct {
 	Optional *complex64            `json:"optional"`
 }
 
+// Box holds arbitrary JSON values, including scalars and arrays (#913).
+type Box struct {
+	Value any                    `json:"value"`
+	Meta  map[string]any         `json:"meta"`
+	Other interface{}            `json:"other"`
+	Attrs map[string]interface{} `json:"attrs"`
+}
+
+func box(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Box{})
+}
+
+func stats(w http.ResponseWriter, r *http.Request) {
+	out := map[string]any{"count": 2, "names": []string{"a", "b"}}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
 func failure(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(PushFailure{Message: "rejected"})
 }
@@ -51,5 +67,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /failure", failure)
 	mux.HandleFunc("GET /sample", sample)
+	mux.HandleFunc("GET /box", box)
+	mux.HandleFunc("GET /stats", stats)
 	http.ListenAndServe(":8080", mux)
 }
