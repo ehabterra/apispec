@@ -40,6 +40,9 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 			media: "text/plain; charset=utf-8", cfg: intspec.DefaultMuxConfig()},
 		{name: "gin", fixture: "status_local_var_gin", path: "/status", status: "202",
 			media: "text/plain; charset=utf-8", cfg: intspec.DefaultGinConfig()},
+		// A runtime string can hold a whole document of unknown shape.
+		{name: "gin WriteString", fixture: "sse_event_stream_gin", path: "/dyn", status: "200",
+			media: "application/json", cfg: intspec.DefaultGinConfig(), unknown: true},
 		{name: "echo", fixture: "streamed_body_echo", path: "/undeclared", status: "200",
 			media: "text/html; charset=utf-8", cfg: intspec.DefaultEchoConfig()},
 		// fasthttp does not sniff: JSON-looking bytes still go out as text.

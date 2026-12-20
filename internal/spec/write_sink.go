@@ -354,20 +354,19 @@ func (r *ResponsePatternMatcherImpl) undeclaredRawMediaType(arg *metadata.CallAr
 	return http.DetectContentType(b)
 }
 
-// constantBytes returns the bytes of a raw write's argument when they are a
-// compile-time constant: `[]byte("OK")`, a raw string, or a named constant.
+// constantBytes reads a string literal or named constant passed directly to
+// WriteString or converted to []byte for Write.
 func constantBytes(arg *metadata.CallArgument) ([]byte, bool) {
-	if arg == nil || arg.GetKind() != metadata.KindTypeConversion || len(arg.Args) != 1 {
-		return nil, false
+	if arg.GetKind() == metadata.KindTypeConversion && len(arg.Args) == 1 {
+		arg = arg.Args[0]
 	}
-	inner := arg.Args[0]
 	lit := ""
-	switch inner.GetKind() {
+	switch arg.GetKind() {
 	case metadata.KindLiteral, metadata.KindIdent, metadata.KindSelector:
 		// A literal is its own source text; a named constant, here or in
 		// another package, carries its declaration's literal; a variable
 		// carries none.
-		lit = inner.GetValue()
+		lit = arg.GetValue()
 	}
 	if lit == "" {
 		return nil, false

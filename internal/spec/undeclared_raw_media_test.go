@@ -20,12 +20,13 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"reflect"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
 
-// writeArgs returns the metadata argument of every `w.Write(...)` in src, in
+// writeArgs returns the metadata argument of each Write or WriteString in src, in
 // source order, built the way the metadata layer builds call arguments.
 func writeArgs(t *testing.T, src string) []*metadata.CallArgument {
 	t.Helper()
@@ -50,7 +51,7 @@ func writeArgs(t *testing.T, src string) []*metadata.CallArgument {
 		if !ok {
 			return true
 		}
-		if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Write" {
+		if s, ok := c.Fun.(*ast.SelectorExpr); ok && (s.Sel.Name == "Write" || s.Sel.Name == "WriteString") {
 			out = append(out, metadata.ExprToCallArgument(c.Args[0], info, "p", fset, meta))
 		}
 		return true
@@ -68,6 +69,7 @@ func TestUndeclaredRawMediaType(t *testing.T) {
 		"const greeting = \"hi\\n\"\n"+
 		"type W struct{}\n"+
 		"func (W) Write(b []byte) (int, error) { return 0, nil }\n"+
+		"func (W) WriteString(s string) (int, error) { return 0, nil }\n"+
 		"func h(w W, b []byte, s string) {\n"+
 		"\tw.Write([]byte(\"OK\"))\n"+
 		"\tw.Write([]byte(`<!DOCTYPE html><p>x`))\n"+
@@ -78,6 +80,9 @@ func TestUndeclaredRawMediaType(t *testing.T) {
 		"\tw.Write(b)\n"+
 		"\tw.Write([]byte(s))\n"+
 		"\tw.Write([]byte(\"a\" + s))\n"+
+		"\tw.WriteString(\"<!DOCTYPE html><p>x\")\n"+
+		"\tw.WriteString(greeting)\n"+
+		"\tw.WriteString(s)\n"+
 		"}\n")
 	sniffed := []string{
 		"text/plain; charset=utf-8",
@@ -89,6 +94,9 @@ func TestUndeclaredRawMediaType(t *testing.T) {
 		"", // a []byte variable
 		"", // a converted string variable
 		"", // not a constant expression
+		"text/html; charset=utf-8",
+		"text/plain; charset=utf-8",
+		"", // a string variable
 	}
 	if len(args) != len(sniffed) {
 		t.Fatalf("found %d writes, want %d", len(args), len(sniffed))
@@ -149,25 +157,29 @@ func TestDocumentUndeclaredRawBytes(t *testing.T) {
 
 // TestRawDocumentSchema pins that bytes documented as a default-media-type
 // document keep a schema their type states (json.RawMessage's "arbitrary
-// JSON"), and drop only the byte slice's base64 rendering and a $ref nothing
-// would register (issue #596).
+// JSON"), and drop the Go value's JSON rendering and a $ref nothing would
+// register (issues #596 and #904).
 func TestRawDocumentSchema(t *testing.T) {
 	rawMessage := &Schema{Description: "Arbitrary JSON, copied verbatim (encoding/json.RawMessage)."}
+	constrained := &Schema{Type: "string", Pattern: "^[a-z]+$"}
+	formatted := &Schema{Type: "string", Format: "uuid"}
 	cases := []struct {
 		name   string
 		schema *Schema
 		want   *Schema
 	}{
 		{"json.RawMessage keeps its schema", rawMessage, rawMessage},
+		{"a constrained string keeps its schema", constrained, constrained},
+		{"a formatted string keeps its schema", formatted, formatted},
 		{"a byte slice's base64 rendering is dropped", &Schema{Type: "string", Format: "byte"}, &Schema{}},
+		{"a raw string's JSON rendering is dropped", &Schema{Type: "string"}, &Schema{}},
 		{"a $ref is dropped", &Schema{Ref: "#/components/schemas/Doc"}, &Schema{}},
 		{"no schema", nil, &Schema{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := rawDocumentSchema(&ResponseInfo{Schema: tc.schema})
-			if got == nil || got.Type != tc.want.Type || got.Format != tc.want.Format ||
-				got.Ref != tc.want.Ref || got.Description != tc.want.Description {
+			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("rawDocumentSchema = %+v, want %+v", got, tc.want)
 			}
 		})
