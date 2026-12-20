@@ -186,11 +186,6 @@ func TestDominatesColumnsSeparateAOneLineArm(t *testing.T) {
 	}
 }
 
-// TestNewBlockIndexFromMetadata builds the index the way a run does — from
-// generated metadata — and asks it the guard-clause question. It covers the
-// step the hand-built indexes above skip: bucketing each function's blocks
-// under the FILE its position names, which is what lets a position be resolved
-// without knowing which declaration (or which function literal) it sits in.
 // TestExclusive covers the question that decides whether one status write can
 // be carried by two bodies: can both of them run?
 func TestExclusive(t *testing.T) {
@@ -269,6 +264,11 @@ func TestExclusive(t *testing.T) {
 	}
 }
 
+// TestNewBlockIndexFromMetadata builds the index the way a run does — from
+// generated metadata — and asks it the guard-clause question. It covers the
+// step the hand-built indexes above skip: bucketing each function's blocks
+// under the FILE its position names, which is what lets a position be resolved
+// without knowing which declaration (or which function literal) it sits in.
 func TestNewBlockIndexFromMetadata(t *testing.T) {
 	src := `package main
 
