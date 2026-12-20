@@ -17,6 +17,7 @@ package generator
 import (
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/spec"
@@ -149,5 +150,31 @@ func TestTestdata_RendererContentTypesGin(t *testing.T) {
 		if len(got) != 1 || got[0] != tc.want {
 			t.Errorf("GET %s 200 content = %v, want [%s]", tc.path, got, tc.want)
 		}
+	}
+
+	// When JSON is the alternate representation, an any body still admits
+	// values outside Item, whichever body the walk encounters first (#913).
+	plain := opFor(pathItem(t, out, "/plain"), "GET")
+	if plain == nil {
+		t.Fatal("GET /plain missing")
+	}
+	for _, status := range []string{"201", "202"} {
+		content := plain.Responses[status].Content
+		if text := content["text/plain; charset=utf-8"].Schema; text == nil || text.Type != "string" {
+			t.Errorf("GET /plain %s lost its text body", status)
+		}
+		body := content["application/json"].Schema
+		if body == nil || len(body.AnyOf) != 2 {
+			t.Errorf("GET /plain %s JSON = %+v, want anyOf with Item and {}", status, body)
+			continue
+		}
+		item, payload := body.AnyOf[0], body.AnyOf[1]
+		if item != nil && item.Ref == "" {
+			item, payload = payload, item
+		}
+		if item == nil || !strings.HasSuffix(item.Ref, "_Item") {
+			t.Errorf("GET /plain %s JSON lost the Item reference", status)
+		}
+		assertEmptySchema(t, "GET /plain "+status+" JSON payload", payload)
 	}
 }

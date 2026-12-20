@@ -7510,18 +7510,13 @@ func addAlternateMediaType(cur, next *ResponseInfo) *ResponseInfo {
 // mergeResponseAlternatives uses it — these are what the status MAY carry, not
 // a claim that they are mutually exclusive.
 func addAlternateSchema(into map[string]*Schema, ct string, add *Schema) {
+	// Only nil means no schema. An explicit {} is a real alternative:
+	// an any payload can be a value the other bodies exclude (#913).
 	if add == nil {
 		return
 	}
 	existing, ok := into[ct]
 	if !ok || existing == nil {
-		into[ct] = add
-		return
-	}
-	if isEmptySchema(add) {
-		return // an anyOf member that constrains nothing says less than the rest
-	}
-	if isEmptySchema(existing) {
 		into[ct] = add
 		return
 	}
