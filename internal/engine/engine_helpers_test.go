@@ -219,6 +219,10 @@ func TestWrapperSummary(t *testing.T) {
 		{RecvType: "app.*Ctx", Methods: []string{"Bind"}, Via: "json.Decode", Complete: true, Request: &spec.RequestBodyPattern{}},
 		{RecvType: "app.*Ctx", Methods: []string{"Query"}, Via: "url.Get", Complete: true, Param: &spec.ParamPattern{}},
 		{RecvType: "app.*Combo", Methods: []string{"Get"}, Via: "app.Get", Complete: false},
+		// One method can both decode a request and write a response; the line names
+		// every role it carries, not only the first one found (#663).
+		{RecvType: "app.*Ctx", Methods: []string{"bindOrReject"}, Via: "encoding/json.Decode", Complete: true, Response: &spec.ResponsePattern{}, Request: &spec.RequestBodyPattern{}},
+		{RecvType: "app.*Ctx", Methods: []string{"reply"}, Via: "encoding/json.Encode", Complete: true, Response: &spec.ResponsePattern{}, Param: &spec.ParamPattern{}},
 	})
 
 	for _, want := range []string{
@@ -228,6 +232,8 @@ func TestWrapperSummary(t *testing.T) {
 		"app.*Ctx [Bind] request via json.Decode (applied)",
 		"app.*Ctx [Query] param via url.Get (applied)",
 		"app.*Combo [Get] route via app.Get (incomplete, not applied)",
+		"app.*Ctx [bindOrReject] response+request via encoding/json.Decode (applied)",
+		"app.*Ctx [reply] response+param via encoding/json.Encode (applied)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("summary is missing %q:\n%s", want, got)

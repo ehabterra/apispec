@@ -1950,6 +1950,11 @@ func addPatternOnce[T any](patterns *[]T, add T, identity func(T) (string, strin
 }
 
 // wrapperSummary renders what was derived, for the run's log line.
+//
+// A method's roles are not mutually exclusive (see DetectedWrapper), so every
+// role that is set is named, joined with "+" in the order response, request,
+// param. Naming only the first one found misreported, for example, a method
+// that decodes a request and writes a response as "response" (#663).
 func wrapperSummary(wrappers []intspec.DetectedWrapper) string {
 	var parts []string
 	for _, w := range wrappers {
@@ -1958,15 +1963,22 @@ func wrapperSummary(wrappers []intspec.DetectedWrapper) string {
 			state = "incomplete, not applied"
 		}
 		kind := "route"
-		switch {
-		case w.Mount != nil:
+		if w.Mount != nil {
 			kind = "mount"
-		case w.Response != nil:
-			kind = "response"
-		case w.Request != nil:
-			kind = "request"
-		case w.Param != nil:
-			kind = "param"
+		} else {
+			var roles []string
+			if w.Response != nil {
+				roles = append(roles, "response")
+			}
+			if w.Request != nil {
+				roles = append(roles, "request")
+			}
+			if w.Param != nil {
+				roles = append(roles, "param")
+			}
+			if len(roles) > 0 {
+				kind = strings.Join(roles, "+")
+			}
 		}
 		parts = append(parts, fmt.Sprintf("%s %v %s via %s (%s)", w.RecvType, w.Methods, kind, w.Via, state))
 	}
