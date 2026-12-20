@@ -46,6 +46,10 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 		{name: "echo", fixture: "streamed_body_echo", path: "/undeclared", status: "200",
 			media: "text/html; charset=utf-8", cfg: intspec.DefaultEchoConfig()},
 		// fmt.Fprint* sends bytes to its first argument (issue #901).
+		{name: "gin Fprintf", fixture: "streamed_body_gin", path: "/greeting", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultGinConfig()},
+		{name: "helper Fprint", fixture: "response_writer_provenance", path: "/out", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
 		{name: "Fprintf", fixture: "response_writer_provenance", path: "/greeting", status: "200",
 			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
 		{name: "Fprint", fixture: "response_writer_provenance", path: "/page", status: "200",
@@ -120,20 +124,36 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 
 func TestTestdata_PrintToLocalWriter(t *testing.T) {
 	out := loadTestdata(t, "response_writer_provenance", intspec.DefaultHTTPConfig())
-	op := opFor(out.Paths["/local"], "GET")
-	if op == nil {
-		t.Fatal("GET /local missing")
+	for _, path := range []string{"/local", "/log", "/scratch"} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			t.Fatalf("GET %s missing", path)
+		}
+		if resp, ok := op.Responses["202"]; !ok || len(op.Responses) != 1 || len(resp.Content) != 0 {
+			t.Errorf("GET %s responses = %+v, want only a bodyless 202", path, op.Responses)
+		}
 	}
-	if resp, ok := op.Responses["202"]; !ok || len(op.Responses) != 1 || len(resp.Content) != 0 {
-		t.Errorf("GET /local responses = %+v, want only a bodyless 202", op.Responses)
+}
+
+func TestTestdata_PrintedStatusOverride(t *testing.T) {
+	out := loadTestdata(t, "streamed_body_fiber", intspec.DefaultFiberConfig())
+	op := opFor(out.Paths["/overridden"], "GET")
+	if op == nil {
+		t.Fatal("GET /overridden missing")
+	}
+	if got := contentTypesOf(op, "201"); len(op.Responses) != 1 || len(got) != 1 || got[0] != "text/plain; charset=utf-8" {
+		t.Errorf("GET /overridden responses = %+v, want only 201 with plain text", op.Responses)
 	}
 }
 
 func TestTestdata_PrintedChunks(t *testing.T) {
 	out := loadTestdata(t, "response_writer_provenance", intspec.DefaultHTTPConfig())
 	for _, tc := range []struct{ path, media string }{
+		{"/buffered", "text/csv"},
 		{"/chunks", "text/html; charset=utf-8"},
+		{"/draft", "text/csv"},
 		{"/prefix", "text/plain; charset=utf-8"},
+		{"/published", "text/plain; charset=utf-8"},
 	} {
 		op := opFor(out.Paths[tc.path], "GET")
 		if op == nil {

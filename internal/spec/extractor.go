@@ -329,7 +329,8 @@ type ResponseInfo struct {
 	// (see documentUndeclaredRawBytes).
 	RawMediaType string
 	// printed distinguishes a print through a writer from its own Write.
-	printed bool
+	printed    bool
+	printFlush *metadata.CallGraphEdge
 
 	// DeclarationOnly marks a Content-Type declaration for a media type a
 	// serializer can produce (application/xml, application/yaml, text/plain).
@@ -2386,9 +2387,19 @@ func (e *Extractor) completesSameRegistration(parent, child TrackerNodeInterface
 	return parentEdge.Caller.BaseID() == childEdge.Caller.BaseID()
 }
 
-// matchesResponsePattern reports whether any response matcher accepts the node.
+// A shared helper may print to the response in one route and a buffer in
+// another. Check parameter bindings outside the per-edge memo, before paying
+// for the candidate's call chain.
 func (e *Extractor) matchesResponsePattern(node TrackerNodeInterface) bool {
-	return e.responseMatcherIndex(node) >= 0
+	idx := e.responseMatcherIndex(node)
+	if idx < 0 {
+		return false
+	}
+	if m, ok := e.responseMatchers[idx].(*ResponsePatternMatcherImpl); ok && m.requiresPrintWriter() && node.GetEdge().Args[0].Param {
+		writer, _ := m.destResolver.printWriter(node)
+		return writer != nil
+	}
+	return true
 }
 
 // responseMatcherIndex returns the first response matcher accepting the
@@ -2521,9 +2532,24 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// Carry the call-site position, and the frames it was reached
 			// through, so a method-dispatch handler can attribute this response
 			// to the right verb branch.
-			resp.File, resp.Line = file, line
+			f := fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached}
+			if flush := resp.printFlush; flush != nil {
+				resp.printFlush = nil
+				f.inner = callPoint(flush).pos
+				if outer := flush.Caller.BaseID(); outer != caller {
+					// A helper can print into a buffer its caller flushes.
+					f.caller = outer
+					for f.chain != "" && frameFunc(f.chain) != outer {
+						f.chain = f.chain[:max(0, strings.LastIndex(f.chain, chainSep))]
+					}
+				}
+				if cand.at == "" || f.caller != caller {
+					f.file, f.line, f.col = f.inner.file, f.inner.line, f.inner.col
+				}
+			}
+			resp.File, resp.Line = f.file, f.line
 			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached})
+			frags = append(frags, f)
 		}
 	}
 	route.Response = saved
@@ -2733,30 +2759,50 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// Only the first sends the status and determines the media type,
 	// unless the writer buffers its headers until the handler returns.
 	starts := map[string]*fragment{}
+	deferred := map[string][]*fragment{}
 	kept := frags[:0]
 	for i := range frags {
 		f := &frags[i]
 		raw := f.resp.RawBytes && !f.resp.MediaTypeDeclared && f.resp.ImplicitStatus > 0
+		status := f.resp.DefersHeaders && f.resp.StatusCode >= 100 && !f.resp.HeaderDeclaration && f.resp.HeaderWrite == nil
 		if start := starts[f.chain]; start != nil && start.caller == f.caller &&
 			(f.resp.printed || start.resp.printed) && !isDetached(start) {
 			first, here := framePositions(posOf(start), posOf(f))
 			flow := e.controlFlow()
+			if first == here && raw && start.resp.printed && f.resp.printed {
+				continue // several prints share a single flush
+			}
 			sameFrame := first != here && flow.sameDecl(first, here)
-			f.sharesStatus = raw && sameFrame
+			f.sharesStatus = sameFrame && (raw || start.resp.DefersHeaders && f.resp.DefersHeaders)
 			if sameFrame && flow.dominates(first, here) {
 				if raw || (!start.resp.DefersHeaders && (bodyless(f.resp) || f.resp.HeaderDeclaration)) {
 					continue
 				}
-				if start.resp.DefersHeaders && flow.alwaysFollows(first, here) {
-					if f.resp.DefersHeaders && bodyless(f.resp) && f.resp.StatusCode >= 100 {
+				if start.resp.DefersHeaders && flow.alwaysFollows(first, here) && len(flow.exitsBetween(first, here)) == 0 {
+					if status {
 						start.resp.ImplicitStatus = f.resp.StatusCode
+						// An explicit status set before the print would otherwise
+						// win over its implicit status during pairing.
+						for _, prev := range deferred[f.chain] {
+							x, y := framePositions(posOf(prev), posOf(f))
+							if prev.caller == f.caller && flow.alwaysFollows(x, y) && len(flow.exitsBetween(x, y)) == 0 && !isDetached(prev) {
+								prev.resp.StatusCode = -1
+							}
+						}
+						delete(deferred, f.chain)
 					} else if f.resp.HeaderDeclaration {
-						f.resp.StatusCode = start.resp.ImplicitStatus
+						start.resp.ContentType = f.resp.ContentType
+						start.resp.MediaTypeDeclared = true
+						start.resp.Schema = f.resp.Schema
+						continue
 					}
 				}
 			}
 		}
 		kept = append(kept, *f)
+		if status && bodyless(f.resp) {
+			deferred[f.chain] = append(deferred[f.chain], &kept[len(kept)-1])
+		}
 		if raw {
 			starts[f.chain] = &kept[len(kept)-1]
 		}
@@ -2819,7 +2865,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// `WriteHeader(statusFor(r))` sends them as surely as
 			// `WriteHeader(202)`, and a header set after it is never sent.
 			commits = append(commits, g)
-		case g.resp.BodyType != "" && !g.resp.DeclarationOnly:
+		case g.resp.printed || g.resp.BodyType != "" && !g.resp.DeclarationOnly:
 			// A body write commits them too, under whatever status it goes out
 			// with: after `w.Write(first)` a header set ahead of a second
 			// Write is never sent, though that Write is a response it
@@ -3023,6 +3069,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		d, always := declarationOf(f)
 		if d == nil {
+			// A moved declaration can still be parked in the default slot.
+			// It cannot describe a print on an earlier return path.
+			if slot := strconv.Itoa(f.resp.StatusCode); f.resp.printed && moved[route.Response[slot]] {
+				if active, _ := inEffect(f); active == nil {
+					delete(route.Response, slot)
+				}
+			}
 			store(f.resp, statusStated)
 			return
 		}
@@ -5263,6 +5316,10 @@ func (r *ResponsePatternMatcherImpl) destination(node TrackerNodeInterface) (*me
 	return resolved, dstEdge
 }
 
+func (r *ResponsePatternMatcherImpl) requiresPrintWriter() bool {
+	return r.pattern.RequireResponseDestination && r.pattern.PrintBody != ""
+}
+
 // MatchNode checks if a node matches the response pattern
 func (r *ResponsePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	if node == nil || node.GetEdge() == nil {
@@ -5298,6 +5355,17 @@ func (r *ResponsePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 		return false
 	}
 
+	// Most prints go to local buffers or logs. Only a parameter needs the
+	// call-site chain to decide where the bytes go.
+	if r.requiresPrintWriter() {
+		if len(edge.Args) == 0 || edge.Args[0] == nil {
+			return false
+		}
+		if !edge.Args[0].Param {
+			writer, _ := r.destResolver.printWriterAt(edge.Args[0], edge)
+			return writer != nil
+		}
+	}
 	return true
 }
 
@@ -5394,8 +5462,9 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// concrete value at THIS route's call site and drop the encode only when
 	// that value provably does not trace to the response writer.
 	var writer *metadata.CallArgument
-	if r.pattern.RequireResponseDestination && r.pattern.PrintBody != "" {
-		writer = r.destResolver.printWriter(node)
+	var flush *metadata.CallGraphEdge
+	if r.requiresPrintWriter() {
+		writer, flush = r.destResolver.printWriter(node)
 		if writer == nil {
 			return nil
 		}
@@ -5694,6 +5763,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		}
 		respInfo.RawBytes = true
 		respInfo.printed = true
+		respInfo.printFlush = flush
 		respInfo.RawMediaType, respInfo.DefersHeaders = r.printMediaType(writer, body, known)
 		respInfo.Schema = &Schema{}
 	}

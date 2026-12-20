@@ -11,6 +11,7 @@ package main
 
 import (
 	"encoding/csv"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -105,6 +106,9 @@ func rawYAMLBranch(c *gin.Context) {
 
 func main() {
 	r := gin.Default()
+	r.GET("/greeting", func(c *gin.Context) {
+		fmt.Fprintf(c.Writer, "hello %d", 1)
+	})
 	r.GET("/export.csv", csvExport)
 	r.GET("/file.pdf", download)
 	r.GET("/internal", internalOnly)

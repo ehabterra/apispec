@@ -114,22 +114,68 @@ func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *meta
 
 // printWriter requires positive evidence. A print to an unresolved
 // io.Writer could just as well be a log as a response.
-func (r *responseDestResolver) printWriter(node TrackerNodeInterface) *metadata.CallArgument {
-	if !r.Enabled() || len(node.GetEdge().Args) == 0 {
-		return nil
+func (r *responseDestResolver) printWriter(node TrackerNodeInterface) (*metadata.CallArgument, *metadata.CallGraphEdge) {
+	if len(node.GetEdge().Args) == 0 {
+		return nil, nil
 	}
 	arg, at := resolveArgThroughParams(node.GetEdge().Args[0], node)
-	edge := at.GetEdge()
-	if r.reachesWriter(arg, edge, make(map[string]bool, 4)) || r.bufferReachesWriter(arg, edge, make(map[string]bool, 4)) {
-		return arg
+	return r.printWriterAt(arg, at.GetEdge())
+}
+
+func (r *responseDestResolver) printWriterAt(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) (*metadata.CallArgument, *metadata.CallGraphEdge) {
+	if !r.Enabled() {
+		return nil, nil
 	}
+	writer, buffer := r.printDestination(arg, edge)
+	if writer != nil {
+		return writer, nil
+	}
+	// WriteTo drains a buffer. The first flush after the print decides
+	// where its bytes went, even if it wrote to a different destination.
+	after := callPoint(edge).pos
+	if !after.valid() {
+		return nil, nil
+	}
+	var flush *metadata.CallGraphEdge
+	var dst *metadata.CallArgument
+	r.visitBufferSinks(buffer, edge, func(call *metadata.CallGraphEdge, w *metadata.CallArgument) bool {
+		pos := callPoint(call).pos
+		if pos.file == after.file && after.beforeOrAt(pos) && (flush == nil || pos.beforeOrAt(callPoint(flush).pos)) {
+			flush, dst = call, w
+		}
+		return false
+	})
+	if flush == nil {
+		return nil, nil
+	}
+	writer, _ = r.printDestination(dst, flush)
+	return writer, flush
+}
+
+// printDestination returns a proven writer or the last named buffer on
+// the alias chain, so a print to dst = &buf can meet buf.WriteTo(w).
+func (r *responseDestResolver) printDestination(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) (writer, buffer *metadata.CallArgument) {
 	// A framework context can expose its writer as c.Writer or c.Response().
 	// The same type on a local struct can be a recorder.
 	point := callPoint(edge)
 	for range maxHeaderOriginHops {
+		if bufferVarName(arg) != "" {
+			buffer = arg
+		}
+		if arg.GetKind() == metadata.KindIdent {
+			if writes := pathVarAssignments(r.contextProvider, edge, arg.GetName()); len(writes) > 0 {
+				next, at := r.printAlias(arg, writes, point)
+				if next == nil || next == arg {
+					return next, nil
+				}
+				arg, point = next, at
+				continue
+			}
+		}
+		if r.reachesWriter(arg, edge, make(map[string]bool, 4)) {
+			return arg, nil
+		}
 		switch arg.GetKind() {
-		case metadata.KindIdent:
-			arg, point = localAt(r.contextProvider, edge, arg.GetName(), point)
 		case metadata.KindParen:
 			arg = arg.X
 		case metadata.KindCall, metadata.KindSelector:
@@ -138,26 +184,54 @@ func (r *responseDestResolver) printWriter(node TrackerNodeInterface) *metadata.
 				selector = arg.Fun
 			}
 			if selector.GetKind() != metadata.KindSelector || !r.writerTyped(arg) {
-				return nil
+				return nil, buffer
 			}
 			owner := r.declaredType(selector.X, edge)
 			if matchAny(r.requestTypeREs, owner) && matchAny(r.writerTypeREs, arg.GetType()) {
 				// A context that is itself a writer supplies the media rule
 				// even through c.Response().BodyWriter().
 				if matchAny(r.writerTypeREs, owner) {
-					return selector.X
+					return selector.X, nil
 				}
-				return arg
+				return arg, nil
 			}
 			if !matchAny(r.writerTypeREs, owner) {
-				return nil
+				return nil, buffer
 			}
 			arg = selector.X
 		default:
-			return nil
+			return nil, buffer
 		}
 	}
-	return nil
+	return nil, nil
+}
+
+// Sibling inline handlers share a name-keyed assignment map. Only the
+// handler printing to dst can establish that its own dst is the response.
+func (r *responseDestResolver) printAlias(arg *metadata.CallArgument, writes []metadata.Assignment, at readPoint) (*metadata.CallArgument, readPoint) {
+	c, ok := r.contextProvider.(*ContextProviderImpl)
+	if !ok {
+		return nil, readPoint{}
+	}
+	var value *metadata.CallArgument
+	var latest codePos
+	for i := range writes {
+		a := &writes[i]
+		if pos := assignmentPos(c.meta, a); pos.valid() && !c.controlFlow().sameLiteral(pos, at.pos) {
+			continue
+		}
+		pos, ok := c.writeReaches(a, at)
+		if !ok {
+			return nil, readPoint{}
+		}
+		if value == nil || latest.beforeOrAt(pos) {
+			value, latest = &a.Value, pos
+		}
+	}
+	if value == nil && arg.Param && matchAny(r.writerTypeREs, arg.GetType()) {
+		return arg, at
+	}
+	return value, readPoint{pos: latest, strict: true}
 }
 
 // AnyArgReachesWriter reports whether any of the call's arguments traces to the

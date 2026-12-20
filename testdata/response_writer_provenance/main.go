@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 )
 
 // User is the real response body; Secret must never reach the response.
@@ -124,6 +125,14 @@ func printChunks(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("hello"))
 }
 
+func printBuffered(w http.ResponseWriter, r *http.Request) {
+	var buf bytes.Buffer
+	fmt.Fprint(&buf, "ok")
+	w.Header().Set("Content-Type", "text/csv")
+	w.WriteHeader(http.StatusCreated)
+	buf.WriteTo(w)
+}
+
 func printWithPrefix(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusCreated)
 	if r.Host != "" {
@@ -148,6 +157,10 @@ func printLocal(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
+func writeTo(out io.Writer) {
+	fmt.Fprint(out, "ready")
+}
+
 func printRuntime(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, " %s", r.URL.Query().Get("body"))
 }
@@ -157,10 +170,36 @@ func main() {
 	mux.HandleFunc("GET /greeting", printGreeting)
 	mux.HandleFunc("GET /page", printPage)
 	mux.HandleFunc("GET /chunks", printChunks)
+	mux.HandleFunc("GET /buffered", printBuffered)
 	mux.HandleFunc("GET /prefix", printWithPrefix)
 	mux.HandleFunc("GET /line", printLine)
 	mux.HandleFunc("GET /local", printLocal)
+	mux.HandleFunc("GET /log", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(os.Stderr, "accepted")
+		w.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("GET /out", func(w http.ResponseWriter, r *http.Request) {
+		writeTo(w)
+	})
+	mux.HandleFunc("GET /scratch", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		writeTo(&buf)
+		w.WriteHeader(http.StatusAccepted)
+	})
 	mux.HandleFunc("GET /runtime", printRuntime)
+	mux.HandleFunc("GET /draft", func(w http.ResponseWriter, r *http.Request) {
+		var preview bytes.Buffer
+		var dst io.Writer = &preview
+		fmt.Fprint(dst, "<html>draft")
+		w.Header().Set("Content-Type", "text/csv")
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte("title,preview\ndraft," + preview.String()))
+	})
+	mux.HandleFunc("GET /published", func(w http.ResponseWriter, r *http.Request) {
+		var dst io.Writer = w
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(dst, "ready")
+	})
 	mux.HandleFunc("GET /direct", getDirect)
 	mux.HandleFunc("GET /helper", getViaHelper)
 	mux.HandleFunc("GET /assign", getViaAssign)

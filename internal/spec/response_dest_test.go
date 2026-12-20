@@ -263,3 +263,26 @@ func TestResponsePatternMatcher_Destination(t *testing.T) {
 		t.Errorf("destination should resolve to the factory's first arg, got %v", got)
 	}
 }
+
+func TestPrintCandidateDestination(t *testing.T) {
+	meta := newTestMeta()
+	cfg := DefaultHTTPConfig()
+	m := NewResponsePatternMatcher(ResponsePattern{PrintBody: "Fprint", RequireResponseDestination: true}, cfg, NewContextProvider(meta))
+	buf := mkIdent(meta, "buf", "*bytes.Buffer")
+	if m.MatchNode(&fakeNode{edge: &metadata.CallGraphEdge{Args: []*metadata.CallArgument{buf}}}) {
+		t.Error("a local buffer must be rejected by the per-edge match")
+	}
+
+	// The print edge is shared, but each caller binds out to a different writer.
+	out := mkIdent(meta, "out", "io.Writer")
+	out.Param = true
+	w := mkIdent(meta, "w", "net/http.ResponseWriter")
+	buffered := nodeWithCallerArg(meta, "out", buf)
+	direct := nodeWithCallerArg(meta, "out", w)
+	edge := buffered.GetEdge()
+	edge.Args = []*metadata.CallArgument{out}
+	e := &Extractor{responseMatchers: []ResponsePatternMatcher{m}}
+	if e.matchesResponsePattern(buffered) || !e.matchesResponsePattern(&fakeNode{edge: edge, parent: direct.GetParent()}) {
+		t.Error("only the call that passes the response writer should be a candidate")
+	}
+}

@@ -74,6 +74,14 @@ func printPage(c *fiber.Ctx) error {
 	return err
 }
 
+func printOverridden(c *fiber.Ctx) error {
+	var dst io.Writer = c
+	c.Status(fiber.StatusAccepted)
+	_, err := fmt.Fprint(dst, "<html>hi")
+	c.Status(fiber.StatusCreated)
+	return err
+}
+
 func printToWriter(c *fiber.Ctx) error {
 	_, err := fmt.Fprint(c.Response().BodyWriter(), "<html>hi")
 	return err
@@ -95,6 +103,7 @@ func main() {
 	app.Get("/export.csv", csvExport)
 	app.Get("/file.pdf", download)
 	app.Get("/page", printPage)
+	app.Get("/overridden", printOverridden)
 	app.Get("/writer", printToWriter)
 	app.Get("/internal", internalOnly)
 	app.Get("/raw.pdf", rawPDF)
