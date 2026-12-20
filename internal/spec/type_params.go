@@ -113,8 +113,7 @@ func substituteCore(ref, bound *typemodel.TypeRef) string {
 }
 
 // unresolvedTypeParamType is what an unresolved type parameter becomes: the
-// honest general type, which the mapper renders INLINE as `type: object` with
-// no $ref.
+// general type, which the mapper renders inline as `{}` with no $ref.
 //
 // A shared bogus $ref is strictly worse than an inline unknown, because it does
 // not merely fail to describe the body — it asserts that two operations return

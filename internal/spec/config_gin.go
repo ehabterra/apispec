@@ -384,7 +384,8 @@ func DefaultGinConfig() *APISpecConfig {
 			{
 				Name: "github.com/gin-gonic/gin.H",
 				OpenAPIType: &Schema{
-					Type: "object",
+					Type:                 "object",
+					AdditionalProperties: &Schema{},
 				},
 			},
 		},

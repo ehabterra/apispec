@@ -144,11 +144,10 @@ func (s *SchemaMapperImpl) MapGoTypeToOpenAPISchema(goType string) *Schema {
 		return &Schema{Type: "array", Items: &Schema{Type: "string"}}
 	case "[]int":
 		return &Schema{Type: "array", Items: &Schema{Type: "integer"}}
-	case "interface{}", "any", "struct{}", "nil", "error":
-		// For standalone interface{}, allow any type
-		return &Schema{
-			Type: "object",
-		}
+	case "interface{}", "any":
+		return &Schema{}
+	case "struct{}", "nil", "error":
+		return &Schema{Type: "object"}
 	default:
 		if goType != "" {
 			// For custom types, create a reference

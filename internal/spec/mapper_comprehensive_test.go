@@ -977,9 +977,10 @@ func testMapGoTypeToOpenAPISchema_PrimitiveTypes(t *testing.T) {
 		{"[]string", "array"},
 		{"[]time.Time", "array"},
 		{"[]int", "array"},
-		{"interface{}", "object"},
+		{"interface{}", ""},
 		{"struct{}", "object"},
-		{"any", "object"},
+		{"any", ""},
+		{"error", "object"},
 	}
 
 	for _, tt := range primitiveTests {
