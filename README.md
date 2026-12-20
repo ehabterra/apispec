@@ -119,8 +119,9 @@ than guessing one option. Where it stops:
   flag) is documented as always present.
 - **Routes built from a runtime table** (`for _, r := range routes`) are
   reported on stderr and left out, not documented at a guessed path.
-- **A payload erased in a generic envelope** (`APIResponse[any]{Data: data}`)
-  is documented as an open object.
+- **A payload erased inside a generic envelope** — a helper that re-wraps the
+  value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
+  ([#163](https://github.com/ehabterra/apispec/issues/163)).
 - **Response headers need a constant name.** `Location`, `X-Total-Count`,
   `ETag` and the like are documented on the responses they are sent with; a
   header whose name is computed at runtime is not.
@@ -249,6 +250,7 @@ components:
   schemas:
     H:
       type: object
+      additionalProperties: {}
     User:
       type: object
       properties:
