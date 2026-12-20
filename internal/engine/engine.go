@@ -1952,9 +1952,10 @@ func addPatternOnce[T any](patterns *[]T, add T, identity func(T) (string, strin
 // wrapperSummary renders what was derived, for the run's log line.
 //
 // A method's roles are not mutually exclusive (see DetectedWrapper), so every
-// role that is set is named, joined with "+" in the order response, request,
-// param. Naming only the first one found misreported, for example, a method
-// that decodes a request and writes a response as "response" (#663).
+// role that is applied is named, joined with "+" in the order response, request,
+// param. A response role that resolved nothing is not applied, so it is not
+// named either. Naming only the first one found misreported, for example, a
+// method that decodes a request and writes a response as "response" (#663).
 func wrapperSummary(wrappers []intspec.DetectedWrapper) string {
 	var parts []string
 	for _, w := range wrappers {
@@ -1967,7 +1968,9 @@ func wrapperSummary(wrappers []intspec.DetectedWrapper) string {
 			kind = "mount"
 		} else {
 			var roles []string
-			if w.Response != nil {
+			// Name the response role only when it resolved something, as
+			// applyDetectedWrappers applies it only then.
+			if w.ResponseResolved() {
 				roles = append(roles, "response")
 			}
 			if w.Request != nil {
