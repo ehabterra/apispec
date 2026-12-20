@@ -412,12 +412,12 @@ func TestSchemaMapper_BasicTypes(t *testing.T) {
 		{
 			name:     "interface{}",
 			goType:   "interface{}",
-			expected: &Schema{Type: "object"},
+			expected: &Schema{},
 		},
 		{
 			name:     "any",
 			goType:   "any",
-			expected: &Schema{Type: "object"},
+			expected: &Schema{},
 		},
 		{
 			name:     "struct{}",

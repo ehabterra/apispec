@@ -235,6 +235,23 @@ func TestAlternateCompositionEdges(t *testing.T) {
 	}
 }
 
+// A missing schema contributes nothing. An explicit {} admits arbitrary
+// values, and like any other alternative it should occur only once.
+func TestAlternateSchemaUnconstrained(t *testing.T) {
+	const ct = "application/json"
+	item := &Schema{Ref: "#/item"}
+	into := map[string]*Schema{ct: item}
+	addAlternateSchema(into, ct, nil)
+	if into[ct] != item {
+		t.Fatal("a missing schema changed the alternate")
+	}
+	addAlternateSchema(into, ct, &Schema{})
+	addAlternateSchema(into, ct, &Schema{})
+	if got := into[ct].AnyOf; len(got) != 2 || got[0] != item || !isEmptySchema(got[1]) {
+		t.Errorf("got %+v, want one item and one empty schema", got)
+	}
+}
+
 // The same body arriving again under an alternate media type that already holds
 // a composition is a repeat, not a new member. It was wrapped instead —
 // `anyOf: [anyOf: [string, Err], Err]` — once per repeat, because the stored

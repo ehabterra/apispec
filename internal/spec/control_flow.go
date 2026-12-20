@@ -205,7 +205,7 @@ func sortedFunctionNames(file *metadata.File) []string {
 	return names
 }
 
-// contains reports whether a block's range covers the position. Columns are
+// blockContains reports whether a block's range covers the position. Columns are
 // compared, not just lines: a one-line `if` shares every line with the code
 // around it, which is the case this exists to get right.
 func blockContains(b metadata.Block, pos codePos) bool {

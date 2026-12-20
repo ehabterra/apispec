@@ -119,8 +119,9 @@ than guessing one option. Where it stops:
   flag) is documented as always present.
 - **Routes built from a runtime table** (`for _, r := range routes`) are
   reported on stderr and left out, not documented at a guessed path.
-- **A payload erased in a generic envelope** (`APIResponse[any]{Data: data}`)
-  is documented as an open object.
+- **A payload erased inside a generic envelope** — a helper that re-wraps the
+  value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
+  ([#163](https://github.com/ehabterra/apispec/issues/163)).
 - **Response headers need a constant name.** `Location`, `X-Total-Count`,
   `ETag` and the like are documented on the responses they are sent with; a
   header whose name is computed at runtime is not.
@@ -249,6 +250,7 @@ components:
   schemas:
     H:
       type: object
+      additionalProperties: {}
     User:
       type: object
       properties:
@@ -464,6 +466,11 @@ actually touches.
 
 📖 The reasoning behind each limit, measured trade-offs and profiling:
 **[docs/PERFORMANCE.md](docs/PERFORMANCE.md)**
+
+What the profiling actually turned up, written up as three posts:
+[Four ways I misread a Go profile](https://apispec.ehabterra.com/blog/four-ways-to-misread-a-go-profile/),
+[97.6% of the work was for nothing](https://apispec.ehabterra.com/blog/most-of-the-work-was-for-nothing/), and
+[784 million string comparisons, and why fixing them made it slower](https://apispec.ehabterra.com/blog/the-optimization-that-made-it-slower/).
 
 ## How it works
 

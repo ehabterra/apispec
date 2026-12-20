@@ -39,7 +39,7 @@ func DefaultGinConfig() *APISpecConfig {
 	// gin's own writer, `c.Writer` (issue #576). Its WriteHeader only records
 	// the status; WriteHeaderNow, on the first write, sends the headers.
 	responsePatterns = append(responsePatterns, responseWriterPatterns(
-		`^github\.com/gin-gonic/gin\.\*?ResponseWriter$`, `^WriteHeader$`, `^Write$`, true, sniffedMedia)...)
+		`^github\.com/gin-gonic/gin\.\*?ResponseWriter$`, `^WriteHeader$`, `^(Write|WriteString)$`, true, sniffedMedia)...)
 	// gin's raw-bytes renderers state their own media type; ahead of the
 	// catch-all, which would read `Data`'s media-type argument as its body.
 	responsePatterns = append(responsePatterns, rawBodyRendererPatterns(ginContextRecv,
@@ -384,7 +384,8 @@ func DefaultGinConfig() *APISpecConfig {
 			{
 				Name: "github.com/gin-gonic/gin.H",
 				OpenAPIType: &Schema{
-					Type: "object",
+					Type:                 "object",
+					AdditionalProperties: &Schema{},
 				},
 			},
 		},

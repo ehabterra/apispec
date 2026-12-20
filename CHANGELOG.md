@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.16] - 2026-12-21
+
+WebSocket and Server-Sent Events endpoints are documented as what they are, a
+`101` upgrade and a `text/event-stream` stream, instead of a placeholder JSON
+operation. A proxied response is documented, not only its error branch, and
+methods and helpers that register routes keep their verbs and handlers.
+
 ### Added
 
 - **WebSocket endpoints.** A handler that upgrades its connection, with
@@ -2171,7 +2178,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.15...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.16...HEAD
+[0.5.16]: https://github.com/ehabterra/apispec/compare/v0.5.15...v0.5.16
 [0.5.15]: https://github.com/ehabterra/apispec/compare/v0.5.14...v0.5.15
 [0.5.14]: https://github.com/ehabterra/apispec/compare/v0.5.13...v0.5.14
 [0.5.13]: https://github.com/ehabterra/apispec/compare/v0.5.12...v0.5.13

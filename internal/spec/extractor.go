@@ -2009,7 +2009,6 @@ func (e *Extractor) findTargetNode(assignment *metadata.CallArgument) TrackerNod
 	return nil
 }
 
-// extractRouteChildren extracts request, response, and params from children nodes
 // responseCandidate is a node that matched a response pattern during the
 // route walk, together with the chain of enclosing call-site instance IDs
 // (the "frames" entered from the route down to the statement). The chain is
@@ -2181,6 +2180,7 @@ func chainSites(chain []string) []codePos {
 	return sites
 }
 
+// extractRouteChildren extracts request, response, and params from children nodes
 func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate) {
 	e.extractRouteChildrenScoped(routeNode, handler, route, mountTags, routes, visitedEdges, chain, respCandidates, true, true, 0)
 }
@@ -3946,15 +3946,20 @@ func documentUndeclaredRawBytes(resp *ResponseInfo) {
 
 // rawDocumentSchema is the schema of raw bytes documented as a document of the
 // default media type: the bytes' own schema when their type says something —
-// json.RawMessage is "arbitrary JSON" — and the empty schema when all it says
-// is the byte slice's base64 rendering (issue #596). A $ref is not kept: the
-// response carrying it no longer names the type, so nothing would register the
-// component it points at.
+// json.RawMessage is "arbitrary JSON" — and the empty schema for a bare string
+// or byte slice. Either can hold a whole document (issues #596 and #904).
+// A $ref is not kept: the response carrying it no longer names the type, so
+// nothing would register the component it points at.
 func rawDocumentSchema(raw *ResponseInfo) *Schema {
-	if s := raw.Schema; s != nil && s.Ref == "" && (s.Type != "string" || s.Format != "byte") {
-		return s
+	s := raw.Schema
+	if s == nil || s.Ref != "" {
+		return &Schema{}
 	}
-	return &Schema{}
+	// DeepEqual matches only a bare string so metadata such as a description survives.
+	if s.Type == "string" && (s.Format == "byte" || reflect.DeepEqual(s, &Schema{Type: "string"})) {
+		return &Schema{}
+	}
+	return s
 }
 
 // appendUniqueSites appends the sites not already present, so a slot's site set
@@ -4253,31 +4258,6 @@ func declaredOverRawBytes(a, b *ResponseInfo) *ResponseInfo {
 	return nil
 }
 
-// preferResponseInfo deterministically picks between two responses competing
-// for the same status slot — used for the "default" collapse, where several
-// unresolved-status bodies land together. A concrete schema (named-type $ref,
-// object with properties, allOf, or array) beats a generic {type: object};
-// beyond that a stable BodyType comparison keeps runs in agreement regardless
-// of visitation order.
-//
-// There is deliberately NO error-vs-success preference. It used to be decided by
-// looking for the letters "error" in the type name, which is wrong in both
-// directions: it misses the error DTOs that do not spell it (RFC 7807
-// ProblemDetails, Failure, Fault, Rejection) and claims ordinary domain types
-// that do (ErrorBudgetReport, ErrorRateReport — and, as a substring, MirrorConfig
-// and TerrorAlert). Losing here means being dropped from the spec entirely, so
-// that guess silently replaced a handler's real response with another (issue
-// #287, golden rule #9).
-//
-// Nothing honest was available to replace it with. Every competitor at this point
-// has an unresolved status by construction — the mapper collapses onto "default"
-// only when StatusCode < 0 — so the status a body was written with, which is the
-// fact that would actually answer the question, is precisely what is missing.
-// Measured before removing it: this line is reached 10,347 times across three
-// large real projects and the two competitors have the SAME BodyType every single
-// time, so the name test decided nothing on any measured code. It was a trap
-// waiting for the first project whose handler writes two differently-named
-// bodies, not a working heuristic.
 // exclusiveWithClaimants reports whether a body may claim a status that earlier
 // bodies already claimed: only when it cannot run alongside any of them.
 //
@@ -4374,6 +4354,31 @@ func alternativesOf(r *ResponseInfo) ([]*Schema, []string) {
 	return []*Schema{r.Schema}, []string{r.BodyType}
 }
 
+// preferResponseInfo deterministically picks between two responses competing
+// for the same status slot — used for the "default" collapse, where several
+// unresolved-status bodies land together. A concrete schema (named-type $ref,
+// object with properties, allOf, or array) beats a generic {type: object};
+// beyond that a stable BodyType comparison keeps runs in agreement regardless
+// of visitation order.
+//
+// There is deliberately NO error-vs-success preference. It used to be decided by
+// looking for the letters "error" in the type name, which is wrong in both
+// directions: it misses the error DTOs that do not spell it (RFC 7807
+// ProblemDetails, Failure, Fault, Rejection) and claims ordinary domain types
+// that do (ErrorBudgetReport, ErrorRateReport — and, as a substring, MirrorConfig
+// and TerrorAlert). Losing here means being dropped from the spec entirely, so
+// that guess silently replaced a handler's real response with another (issue
+// #287, golden rule #9).
+//
+// Nothing honest was available to replace it with. Every competitor at this point
+// has an unresolved status by construction — the mapper collapses onto "default"
+// only when StatusCode < 0 — so the status a body was written with, which is the
+// fact that would actually answer the question, is precisely what is missing.
+// Measured before removing it: this line is reached 10,347 times across three
+// large real projects and the two competitors have the SAME BodyType every single
+// time, so the name test decided nothing on any measured code. It was a trap
+// waiting for the first project whose handler writes two differently-named
+// bodies, not a working heuristic.
 func preferResponseInfo(cur, next *ResponseInfo) *ResponseInfo {
 	if cur == nil {
 		return next
@@ -7566,18 +7571,13 @@ func addAlternateMediaType(cur, next *ResponseInfo) *ResponseInfo {
 // mergeResponseAlternatives uses it — these are what the status MAY carry, not
 // a claim that they are mutually exclusive.
 func addAlternateSchema(into map[string]*Schema, ct string, add *Schema) {
+	// Only nil means no schema. An explicit {} is a real alternative:
+	// an any payload can be a value the other bodies exclude (#913).
 	if add == nil {
 		return
 	}
 	existing, ok := into[ct]
 	if !ok || existing == nil {
-		into[ct] = add
-		return
-	}
-	if isEmptySchema(add) {
-		return // an anyOf member that constrains nothing says less than the rest
-	}
-	if isEmptySchema(existing) {
 		into[ct] = add
 		return
 	}

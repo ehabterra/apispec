@@ -95,8 +95,8 @@ func TestTestdata_SecondaryFrameworkParams(t *testing.T) {
 	}
 	if schema := out.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]; schema == nil {
 		t.Errorf("gin.H component %q not defined (#212)", ref)
-	} else if schema.Type != "object" {
-		t.Errorf("gin.H component type = %q, want object (#212)", schema.Type)
+	} else {
+		assertAnyMap(t, "gin.H", schema)
 	}
 
 	// gin's Param, on the second operation.

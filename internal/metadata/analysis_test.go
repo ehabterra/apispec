@@ -148,80 +148,35 @@ func main() {
 }
 
 func TestTraceVariableOrigin_MethodEdgeCases(t *testing.T) {
-	// Create a minimal metadata structure
+	pool := NewStringPool()
+	method := Method{
+		Name:       pool.Get("GetName"),
+		ReturnVars: []CallArgument{{}},
+	}
 	meta := &Metadata{
-		StringPool: NewStringPool(),
-		Packages:   make(map[string]*Package),
-	}
-
-	// Test method not found scenario
-	pkg := &Package{
-		Files: make(map[string]*File),
-	}
-	file := &File{
-		Types: make(map[string]*Type),
-	}
-	pkg.Files["test.go"] = file
-	meta.Packages["main"] = pkg
-
-	// Test with non-existent method
-	assign := Assignment{
-		CalleeFunc: "NonExistentMethod",
-		// CalleePkg:   "main",
-		ReturnIndex: 0,
-	}
-
-	// Simulate the method lookup logic
-	var calleeMethod *Method
-	for _, t := range file.Types {
-		for _, method := range t.Methods {
-			if meta.StringPool.GetString(method.Name) == assign.CalleeFunc {
-				calleeMethod = &method
-				break
-			}
-		}
-	}
-
-	if calleeMethod != nil {
-		t.Error("Expected method not to be found")
-	}
-
-	// Test return index out of bounds
-	userType := &Type{
-		Methods: []Method{
-			{
-				Name: meta.StringPool.Get("GetName"),
-				ReturnVars: []CallArgument{
-					*NewCallArgument(meta),
-				},
-			},
+		StringPool: pool,
+		Packages: map[string]*Package{
+			"app": {Files: map[string]*File{
+				"caller.go": {Functions: map[string]*Function{"caller": {
+					AssignmentMap: map[string][]Assignment{"name": {{
+						CalleePkg: "app", CalleeFunc: "GetName", ReturnIndex: 5,
+					}}},
+				}}},
+				"user.go": {Types: map[string]*Type{"User": {Methods: []Method{method}}}},
+			}},
 		},
 	}
 
-	// Set up the return variable properly
-	userType.Methods[0].ReturnVars[0].SetKind(KindIdent)
-	userType.Methods[0].ReturnVars[0].SetName("u.Name")
-
-	file.Types["User"] = userType
-
-	assign.ReturnIndex = 5 // Out of bounds
-	calleeMethod = nil
-
-	for _, t := range file.Types {
-		for _, method := range t.Methods {
-			if meta.StringPool.GetString(method.Name) == assign.CalleeFunc {
-				calleeMethod = &method
-				break
-			}
-		}
+	if got := meta.methodInPackage("app", "NonExistentMethod"); got != nil {
+		t.Fatal("lookup unexpectedly returned a missing method")
+	}
+	if got := meta.methodInPackage("app", "GetName"); got == nil || len(got.ReturnVars) != 1 {
+		t.Fatal("fixture must resolve GetName to a method with one result")
 	}
 
-	if calleeMethod != nil {
-		retIdx := assign.ReturnIndex
-		if retIdx >= len(calleeMethod.ReturnVars) {
-			// This should not panic and should handle the out-of-bounds case gracefully
-			t.Log("Successfully handled out-of-bounds return index")
-		}
+	name, pkg, _, fn := TraceVariableOrigin("name", "caller", "app", meta)
+	if name != "name" || pkg != "app" || fn != "caller" {
+		t.Fatalf("out-of-range method result resolved to (%q, %q, %q), want caller assignment", name, pkg, fn)
 	}
 }
 

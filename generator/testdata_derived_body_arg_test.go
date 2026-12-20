@@ -168,7 +168,7 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 	// (issue #662). The derived sendWrapped pattern declines (the unit cases in
 	// TestParamIndexValueIndexOf pin that), and so does the walk from Encode's
 	// v to the caller's argument; v is then resolved in the method's own scope.
-	// A general object is the honest answer there, a Receipt is not.
+	// Its declared type is any, so the schema stays unconstrained (#913).
 	jsonSchemaAt := func(path string, op *spec.Operation, status string) *spec.Schema {
 		t.Helper()
 		resp, ok := op.Responses[status]
@@ -181,13 +181,6 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 		}
 		return mt.Schema
 	}
-	wantObject := func(what string, sc *spec.Schema, notType string) {
-		t.Helper()
-		if sc.Ref != "" || sc.Type != "object" {
-			t.Errorf("%s = {$ref: %q, type: %q}, want an object — not the caller's %s handed to a "+
-				"parameter the method overwrites", what, sc.Ref, sc.Type, notType)
-		}
-	}
 	noComponent := func(suffix, why string) {
 		t.Helper()
 		for name := range out.Components.Schemas {
@@ -196,7 +189,7 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 			}
 		}
 	}
-	wantObject("/receipts 200", jsonSchemaAt("/receipts", opAt("/receipts"), "200"), "Receipt")
+	assertEmptySchema(t, "/receipts 200", jsonSchemaAt("/receipts", opAt("/receipts"), "200"))
 	noComponent("_Receipt", "the caller's bare value was read as the body of a helper that wraps it")
 
 	// The same hole on the request side: `dst = &Envelope{Data: dst};
@@ -208,7 +201,7 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 	if mt, ok := shipments.RequestBody.Content["application/json"]; !ok || mt.Schema == nil {
 		t.Errorf("POST /shipments request has no JSON schema: %v", shipments.RequestBody.Content)
 	} else {
-		wantObject("POST /shipments request", mt.Schema, "Shipment")
+		assertEmptySchema(t, "POST /shipments request", mt.Schema)
 	}
 	noComponent("_Shipment", "the caller's bare value was read as the request body of a decoder "+
 		"that reassigns its destination")
@@ -218,7 +211,7 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 	// and the default alone is no better: the parameter's own general type is
 	// what is left.
 	defaulted := jsonSchemaAt("/defaulted", opAt("/defaulted"), "200")
-	wantObject("/defaulted 200", defaulted, "Ticket")
+	assertEmptySchema(t, "/defaulted 200", defaulted)
 	if defaulted.Items != nil {
 		t.Errorf("/defaulted 200 documents the default's array as if certain: %+v", defaulted)
 	}
@@ -241,21 +234,23 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 				"before encoding", path, ref, want[1:])
 		}
 	}
-	wantObject("/tokens 200", jsonSchemaAt("/tokens", opAt("/tokens"), "200"), "Token")
+	assertEmptySchema(t, "/tokens 200", jsonSchemaAt("/tokens", opAt("/tokens"), "200"))
 	noComponent("_Token", "a write the loop carries back to the call was read as unreachable")
 
 	// The other way round: the Encode reads the shadow, `v := map{"data": v}`,
 	// so the caller's binding of the parameter v says nothing about it. The
 	// body is the map, never the caller's bare Beta.
 	betas := jsonSchemaAt("/betas", opAt("/betas"), "200")
-	wantObject("/betas 200", betas, "Beta")
+	if betas.Ref != "" || betas.Type != "object" {
+		t.Errorf("/betas 200 = %+v, want the local map", betas)
+	}
 	noComponent("_Beta", "the caller's argument was bound to a local that only shares the parameter's name")
 
 	// A detour through a local counts only for what reaches it. `out` set from
 	// a shadow of v (`{ v := map{"data": v}; out = v }; v = out`) hands on the
 	// map, not the caller's Pass; a write to `out` below the Encode never
 	// reaches `v = out`, so the caller's Stamp is still the body.
-	wantObject("/passes 200", jsonSchemaAt("/passes", opAt("/passes"), "200"), "Pass")
+	assertEmptySchema(t, "/passes 200", jsonSchemaAt("/passes", opAt("/passes"), "200"))
 	noComponent("_Pass", "a local set from a shadow of the parameter was read as the parameter")
 	if ref := schemaRefAt(opAt("/stamps"), "200"); !strings.HasSuffix(ref, "_Stamp") {
 		t.Errorf("/stamps 200 = %q, want the Stamp a later write to the alias does not change", ref)
@@ -299,9 +294,9 @@ func TestTestdata_DerivedBodyArg(t *testing.T) {
 	if ref := schemaRefAt(opAt("/tags"), "200"); !strings.HasSuffix(ref, "_Tag") {
 		t.Errorf("/tags 200 = %q, want the Tag a sibling block's same-named local does not change", ref)
 	}
-	wantObject("/seals 200", jsonSchemaAt("/seals", opAt("/seals"), "200"), "Seal")
+	assertEmptySchema(t, "/seals 200", jsonSchemaAt("/seals", opAt("/seals"), "200"))
 	noComponent("_Seal", "an alias rewritten in a block was read as the parameter")
-	wantObject("/chips 200", jsonSchemaAt("/chips", opAt("/chips"), "200"), "Chip")
+	assertEmptySchema(t, "/chips 200", jsonSchemaAt("/chips", opAt("/chips"), "200"))
 	noComponent("_Chip", "a block's own local was read as the outer alias")
 
 	// Only the callee's assignments decide: the caller's own `v := Voucher{}`
