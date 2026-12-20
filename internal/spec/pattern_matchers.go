@@ -1896,8 +1896,6 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 	// Extract router argument if available
 	if m.pattern.RouterArgIndex >= 0 && len(edge.Args) > m.pattern.RouterArgIndex {
 		mountInfo.RouterArg = edge.Args[m.pattern.RouterArgIndex]
-		// Trace router origin
-		m.traceRouterOrigin(mountInfo.RouterArg, node)
 
 		// Find assignment function
 		mountInfo.Assignment = m.findAssignmentFunction(mountInfo.RouterArg)
@@ -2349,43 +2347,6 @@ func (b *BasePatternMatcher) traceVariable(varName, funcName, pkgName string) (o
 	}
 	originVar, originPkg, originType, originFunc = metadata.TraceVariableOrigin(varName, funcName, pkgName, ctxImpl.meta)
 	return originVar, originPkg, originType, originFunc
-}
-
-func (b *BasePatternMatcher) traceRouterOrigin(routerArg *metadata.CallArgument, node TrackerNodeInterface) {
-	// Trace router origin based on argument kind
-	edge := node.GetEdge()
-	switch routerArg.GetKind() {
-	case metadata.KindIdent:
-		b.traceVariable(
-			routerArg.GetName(),
-			b.contextProvider.GetString(edge.Caller.Name),
-			b.contextProvider.GetString(edge.Caller.Pkg),
-		)
-	case metadata.KindUnary, metadata.KindStar:
-		if routerArg.X != nil {
-			b.traceVariable(
-				routerArg.X.GetName(),
-				b.contextProvider.GetString(edge.Caller.Name),
-				b.contextProvider.GetString(edge.Caller.Pkg),
-			)
-		}
-	case metadata.KindSelector:
-		if routerArg.X != nil {
-			b.traceVariable(
-				routerArg.X.GetName(),
-				b.contextProvider.GetString(edge.Caller.Name),
-				b.contextProvider.GetString(edge.Caller.Pkg),
-			)
-		}
-	case metadata.KindCall:
-		if routerArg.Fun != nil {
-			b.traceVariable(
-				routerArg.Fun.GetName(),
-				b.contextProvider.GetString(edge.Caller.Name),
-				b.contextProvider.GetString(edge.Caller.Pkg),
-			)
-		}
-	}
 }
 
 func (b *BasePatternMatcher) findAssignmentFunction(arg *metadata.CallArgument) *metadata.CallArgument {
