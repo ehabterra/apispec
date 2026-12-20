@@ -328,6 +328,8 @@ type ResponseInfo struct {
 	// fixed default. Empty when it depends on bytes the analysis cannot see
 	// (see documentUndeclaredRawBytes).
 	RawMediaType string
+	// printed distinguishes a print through a writer from its own Write.
+	printed bool
 
 	// DeclarationOnly marks a Content-Type declaration for a media type a
 	// serializer can produce (application/xml, application/yaml, text/plain).
@@ -2457,6 +2459,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites []codePos
 		// detached is the response's own (see ResponseInfo.detached).
 		detached func() bool
+		// Chunks can share an explicit status even when the first is optional.
+		sharesStatus bool
 	}
 
 	saved := route.Response
@@ -2724,6 +2728,41 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	liveDeclAt := map[string][]codePos{}
 	committedAt := map[string][]*fragment{} // chain -> its header-committing status writes
 	isDetached := func(f *fragment) bool { return f.detached != nil && f.detached() }
+
+	// A print and a direct Write can be chunks of the same response.
+	// Only the first sends the status and determines the media type,
+	// unless the writer buffers its headers until the handler returns.
+	starts := map[string]*fragment{}
+	kept := frags[:0]
+	for i := range frags {
+		f := &frags[i]
+		raw := f.resp.RawBytes && !f.resp.MediaTypeDeclared && f.resp.ImplicitStatus > 0
+		if start := starts[f.chain]; start != nil && start.caller == f.caller &&
+			(f.resp.printed || start.resp.printed) && !isDetached(start) {
+			first, here := framePositions(posOf(start), posOf(f))
+			flow := e.controlFlow()
+			sameFrame := first != here && flow.sameDecl(first, here)
+			f.sharesStatus = raw && sameFrame
+			if sameFrame && flow.dominates(first, here) {
+				if raw || (!start.resp.DefersHeaders && (bodyless(f.resp) || f.resp.HeaderDeclaration)) {
+					continue
+				}
+				if start.resp.DefersHeaders && flow.alwaysFollows(first, here) {
+					if f.resp.DefersHeaders && bodyless(f.resp) && f.resp.StatusCode >= 100 {
+						start.resp.ImplicitStatus = f.resp.StatusCode
+					} else if f.resp.HeaderDeclaration {
+						f.resp.StatusCode = start.resp.ImplicitStatus
+					}
+				}
+			}
+		}
+		kept = append(kept, *f)
+		if raw {
+			starts[f.chain] = &kept[len(kept)-1]
+		}
+	}
+	frags = kept
+
 	// function -> the Content-Type declarations its frames make, from every
 	// copy of it the route reached (see frameFunc). Whether a function
 	// declares ahead of a statement is a fact of its code, and one copy can
@@ -3291,7 +3330,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 			bodyAt := posOf(f)
 			claimable := len(claimedAt[f.chain]) == 0 ||
-				(pendingInFrame[f.chain] && e.exclusiveWithClaimants(claimedAt[f.chain], bodyAt))
+				(pendingInFrame[f.chain] && (f.sharesStatus || e.exclusiveWithClaimants(claimedAt[f.chain], bodyAt)))
 			if pending[f.chain] && claimable && e.controlFlow().dominates(framePositions(pendingAt[f.chain], bodyAt)) {
 				// The status is NOT consumed by the body that claims it: a
 				// write that dominates two bodies is carried by both, and
@@ -5349,7 +5388,13 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// buffer in another. Resolve the destination through the call graph to its
 	// concrete value at THIS route's call site and drop the encode only when
 	// that value provably does not trace to the response writer.
-	if r.pattern.RequireResponseDestination && r.destResolver != nil && r.destResolver.Enabled() {
+	var writer *metadata.CallArgument
+	if r.pattern.RequireResponseDestination && r.pattern.PrintBody != "" {
+		writer = r.destResolver.printWriter(node)
+		if writer == nil {
+			return nil
+		}
+	} else if r.pattern.RequireResponseDestination && r.destResolver != nil && r.destResolver.Enabled() {
 		if r.pattern.DestFromAnyArg {
 			// A catch-all matches helpers with no agreed signature, so there is no
 			// destination position to name; what anchors it is that a helper writing
@@ -5635,6 +5680,17 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		}
 		respInfo.BodyType = preprocessingBodyType(bodyType)
 		respInfo.Schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
+	}
+
+	if r.pattern.PrintBody != "" {
+		body, known := r.printedBody(node)
+		if known && body == "" {
+			return nil
+		}
+		respInfo.RawBytes = true
+		respInfo.printed = true
+		respInfo.RawMediaType, respInfo.DefersHeaders = r.printMediaType(writer, body, known)
+		respInfo.Schema = &Schema{}
 	}
 
 	// A call that streams bytes has no body TYPE and no status of its own, so

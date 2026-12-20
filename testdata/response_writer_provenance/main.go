@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -109,8 +110,57 @@ func leakRecorder(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
+func printGreeting(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintf(w, "hello %d", 1)
+}
+
+func printPage(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprint(w, "<!DOCTYPE html><p>hi</p>")
+}
+
+func printChunks(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusCreated)
+	fmt.Fprint(w, "<!DOCTYPE html>")
+	w.Write([]byte("hello"))
+}
+
+func printWithPrefix(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusCreated)
+	if r.Host != "" {
+		w.Write([]byte("created: "))
+	}
+	fmt.Fprintln(w, "ok")
+}
+
+func printLine(w http.ResponseWriter, r *http.Request) {
+	const msg = "ok"
+	fmt.Fprintln(w, msg)
+}
+
+// The writer is a value being printed, not the destination.
+func printLocal(w http.ResponseWriter, r *http.Request) {
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "writer: %T", w)
+	local := struct{ dst http.ResponseWriter }{httptest.NewRecorder()}
+	fmt.Fprint(local.dst, "recorded")
+	log := struct{ dst io.Writer }{&buf}
+	fmt.Fprint(log.dst, "entry")
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func printRuntime(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintf(w, " %s", r.URL.Query().Get("body"))
+}
+
 func main() {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /greeting", printGreeting)
+	mux.HandleFunc("GET /page", printPage)
+	mux.HandleFunc("GET /chunks", printChunks)
+	mux.HandleFunc("GET /prefix", printWithPrefix)
+	mux.HandleFunc("GET /line", printLine)
+	mux.HandleFunc("GET /local", printLocal)
+	mux.HandleFunc("GET /runtime", printRuntime)
 	mux.HandleFunc("GET /direct", getDirect)
 	mux.HandleFunc("GET /helper", getViaHelper)
 	mux.HandleFunc("GET /assign", getViaAssign)

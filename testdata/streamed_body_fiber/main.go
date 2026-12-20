@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/csv"
+	"fmt"
 	"io"
 	"os"
 
@@ -67,6 +68,17 @@ func rawCreatedYAML(c *fiber.Ctx) error {
 	return err
 }
 
+func printPage(c *fiber.Ctx) error {
+	_, err := fmt.Fprint(c, "<!DOCTYPE html><p>hi</p>")
+	c.Status(fiber.StatusCreated)
+	return err
+}
+
+func printToWriter(c *fiber.Ctx) error {
+	_, err := fmt.Fprint(c.Response().BodyWriter(), "<html>hi")
+	return err
+}
+
 // No declaration: fasthttp does not sniff, so even JSON-looking bytes go out
 // as text/plain (issue #596).
 func undeclared(c *fiber.Ctx) error {
@@ -77,6 +89,8 @@ func main() {
 	app := fiber.New()
 	app.Get("/export.csv", csvExport)
 	app.Get("/file.pdf", download)
+	app.Get("/page", printPage)
+	app.Get("/writer", printToWriter)
 	app.Get("/internal", internalOnly)
 	app.Get("/raw.pdf", rawPDF)
 	app.Get("/raw-header.yaml", rawHeaderYAML)

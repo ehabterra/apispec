@@ -112,6 +112,54 @@ func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *meta
 	return true // resolved to something with no provenance to w — drop
 }
 
+// printWriter requires positive evidence. A print to an unresolved
+// io.Writer could just as well be a log as a response.
+func (r *responseDestResolver) printWriter(node TrackerNodeInterface) *metadata.CallArgument {
+	if !r.Enabled() || len(node.GetEdge().Args) == 0 {
+		return nil
+	}
+	arg, at := resolveArgThroughParams(node.GetEdge().Args[0], node)
+	edge := at.GetEdge()
+	if r.reachesWriter(arg, edge, make(map[string]bool, 4)) || r.bufferReachesWriter(arg, edge, make(map[string]bool, 4)) {
+		return arg
+	}
+	// A framework context can expose its writer as c.Writer or c.Response().
+	// The same type on a local struct can be a recorder.
+	point := callPoint(edge)
+	for range maxHeaderOriginHops {
+		switch arg.GetKind() {
+		case metadata.KindIdent:
+			arg, point = localAt(r.contextProvider, edge, arg.GetName(), point)
+		case metadata.KindParen:
+			arg = arg.X
+		case metadata.KindCall, metadata.KindSelector:
+			selector := arg
+			if arg.GetKind() == metadata.KindCall {
+				selector = arg.Fun
+			}
+			if selector.GetKind() != metadata.KindSelector || !r.writerTyped(arg) {
+				return nil
+			}
+			owner := r.declaredType(selector.X, edge)
+			if matchAny(r.requestTypeREs, owner) && matchAny(r.writerTypeREs, arg.GetType()) {
+				// A context that is itself a writer supplies the media rule
+				// even through c.Response().BodyWriter().
+				if matchAny(r.writerTypeREs, owner) {
+					return selector.X
+				}
+				return arg
+			}
+			if !matchAny(r.writerTypeREs, owner) {
+				return nil
+			}
+			arg = selector.X
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
 // AnyArgReachesWriter reports whether any of the call's arguments traces to the
 // handler's response writer — the gate for a catch-all pattern that matches
 // helpers with no agreed signature (issue #302).
