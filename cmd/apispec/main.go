@@ -169,7 +169,8 @@ func printVersion() {
 	fmt.Printf("Commit: %s\n", Commit)
 	fmt.Printf("Build date: %s\n", BuildDate)
 	fmt.Printf("Go version: %s\n", GoVersion)
-	fmt.Println(engine.CopyrightNotice)
+	// The copyright notice is already printed at the start of main; printing
+	// it here too would duplicate it for --version.
 	fmt.Println(engine.LicenseNotice)
 }
 
