@@ -82,6 +82,13 @@ methods and helpers that register routes keep their verbs and handlers.
 
 ### Fixed
 
+- **A type read through a package-level variable is one component, named by its
+  package.** A body such as `Encode(models.Default)` was typed with the
+  variable's own package trimmed (`Article`), so it became a bare-named
+  component beside the package-qualified one `Encode(models.Article{})`
+  produced, and could render as an unresolved placeholder. A package-level
+  variable now takes its static type, qualified by its package, as a struct
+  field does (#935).
 - **A header named through another module's constant is read.** A constant
   declared in a dependency, such as `echo.HeaderContentType` or
   `echo.HeaderXRequestID`, now resolves to its value. Before, an echo handler

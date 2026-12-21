@@ -264,19 +264,21 @@ func handleSelector(e *ast.SelectorExpr, info *types.Info, pkgName string, fset 
 
 // selectorTypeString is the type recorded for a selector expression.
 //
-// A struct field takes go/types' type of the whole selector expression: it is
-// package-qualified and, on an instantiated generic, carries the type argument
-// rather than the parameter. The field's object type with its own package
-// trimmed named `res.Body` bare `Article` while a composite literal of the
-// same type is `pkg.Article`, so the mapper keyed a second component on the
+// A struct field or a package-level variable takes go/types' type of the whole
+// selector expression: it is package-qualified and, on an instantiated
+// generic, carries the type argument rather than the parameter. The field's
+// object type with its own package trimmed named `res.Body` bare `Article`
+// while a composite literal of the same type is `pkg.Article`, so the mapper keyed a second component on the
 // bare name — and another package's `Article` read through its own struct
 // landed on that same bare key (issue #906). Other selectors (methods,
-// package-level vars and constants) keep the trimmed object type: for a method
-// the trim is a no-op, and a constant resolves by its value. A package-level
-// var still loses its package here, so it names a bare type like the field did
-// before; that is a known gap, tracked as a follow-up issue.
+// constants) keep the trimmed object type: for a method the trim is a no-op,
+// and a constant resolves by its value. A package-level var (`models.Default`)
+// loses its package the same way a field did, so it takes the qualified type
+// too (issue #935), unless it is an interface: `io.Discard` stays the bare
+// `Writer`, since the qualified `io.Writer` is a writer-compatible type the
+// response-destination gate would take for the response.
 func selectorTypeString(e *ast.SelectorExpr, obj types.Object, info *types.Info, pkg string, meta *Metadata) string {
-	if v, ok := obj.(*types.Var); ok && v.IsField() {
+	if v, ok := obj.(*types.Var); ok && (v.IsField() || !types.IsInterface(v.Type())) {
 		if tv, ok := info.Types[e]; ok && tv.Type != nil {
 			return typeStringOf(meta, tv.Type)
 		}
