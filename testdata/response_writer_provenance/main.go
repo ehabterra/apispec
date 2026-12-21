@@ -171,6 +171,27 @@ func main() {
 	mux.HandleFunc("GET /page", printPage)
 	mux.HandleFunc("GET /chunks", printChunks)
 	mux.HandleFunc("GET /buffered", printBuffered)
+	mux.HandleFunc("GET /page-parts", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "<ht")
+		fmt.Fprint(&buf, "ml>")
+		buf.WriteTo(w)
+	})
+	mux.HandleFunc("GET /maybe", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "ok")
+		if r.URL.Query().Has("discard") {
+			buf.WriteTo(io.Discard)
+			return
+		}
+		buf.WriteTo(w)
+	})
+	mux.HandleFunc("GET /reassign", func(w http.ResponseWriter, r *http.Request) {
+		var dst io.Writer = w
+		fmt.Fprint(dst, "ok")
+		dst = io.Discard
+		fmt.Fprint(dst, "<html>")
+	})
 	mux.HandleFunc("GET /prefix", printWithPrefix)
 	mux.HandleFunc("GET /line", printLine)
 	mux.HandleFunc("GET /local", printLocal)

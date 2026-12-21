@@ -330,7 +330,7 @@ type ResponseInfo struct {
 	RawMediaType string
 	// printed distinguishes a print through a writer from its own Write.
 	printed    bool
-	printFlush *metadata.CallGraphEdge
+	printFlush *bufferedPrint
 
 	// DeclarationOnly marks a Content-Type declaration for a media type a
 	// serializer can produce (application/xml, application/yaml, text/plain).
@@ -2472,6 +2472,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		detached func() bool
 		// Chunks can share an explicit status even when the first is optional.
 		sharesStatus bool
+		buffered     *bufferedPrint
 	}
 
 	saved := route.Response
@@ -2533,8 +2534,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// through, so a method-dispatch handler can attribute this response
 			// to the right verb branch.
 			f := fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached}
-			if flush := resp.printFlush; flush != nil {
-				resp.printFlush = nil
+			if resp.printFlush != nil {
+				f.buffered, resp.printFlush = resp.printFlush, nil
+				flush := f.buffered.flush
 				f.inner = callPoint(flush).pos
 				if outer := flush.Caller.BaseID(); outer != caller {
 					// A helper can print into a buffer its caller flushes.
@@ -2571,6 +2573,14 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			return frags[i].col < frags[j].col
 		}
 		a, b := frags[i].inner, frags[j].inner
+		if a == b {
+			// A shared flush sends the prints in their original order.
+			x, y := frags[i].buffered, frags[j].buffered
+			if x == nil || y == nil {
+				return x == nil && y != nil
+			}
+			a, b = x.at, y.at
+		}
 		if a.file != b.file {
 			return a.file < b.file
 		}
@@ -2770,7 +2780,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			first, here := framePositions(posOf(start), posOf(f))
 			flow := e.controlFlow()
 			if first == here && raw && start.resp.printed && f.resp.printed {
-				continue // several prints share a single flush
+				if b := start.buffered; b != nil && f.buffered != nil && len(b.prefix) > 0 && len(b.prefix) < sniffBytes {
+					start.resp.RawMediaType = b.appendPrint(f.buffered, flow, e.metadata())
+				}
+				continue
 			}
 			sameFrame := first != here && flow.sameDecl(first, here)
 			f.sharesStatus = sameFrame && (raw || start.resp.DefersHeaders && f.resp.DefersHeaders)
@@ -5462,7 +5475,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// concrete value at THIS route's call site and drop the encode only when
 	// that value provably does not trace to the response writer.
 	var writer *metadata.CallArgument
-	var flush *metadata.CallGraphEdge
+	var flush *bufferedPrint
 	if r.requiresPrintWriter() {
 		writer, flush = r.destResolver.printWriter(node)
 		if writer == nil {
@@ -5764,7 +5777,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		respInfo.RawBytes = true
 		respInfo.printed = true
 		respInfo.printFlush = flush
-		respInfo.RawMediaType, respInfo.DefersHeaders = r.printMediaType(writer, body, known)
+		respInfo.RawMediaType, respInfo.DefersHeaders = r.printMediaType(writer, body, known, flush)
 		respInfo.Schema = &Schema{}
 	}
 

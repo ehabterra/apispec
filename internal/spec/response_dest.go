@@ -114,7 +114,7 @@ func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *meta
 
 // printWriter requires positive evidence. A print to an unresolved
 // io.Writer could just as well be a log as a response.
-func (r *responseDestResolver) printWriter(node TrackerNodeInterface) (*metadata.CallArgument, *metadata.CallGraphEdge) {
+func (r *responseDestResolver) printWriter(node TrackerNodeInterface) (*metadata.CallArgument, *bufferedPrint) {
 	if len(node.GetEdge().Args) == 0 {
 		return nil, nil
 	}
@@ -122,7 +122,7 @@ func (r *responseDestResolver) printWriter(node TrackerNodeInterface) (*metadata
 	return r.printWriterAt(arg, at.GetEdge())
 }
 
-func (r *responseDestResolver) printWriterAt(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) (*metadata.CallArgument, *metadata.CallGraphEdge) {
+func (r *responseDestResolver) printWriterAt(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) (*metadata.CallArgument, *bufferedPrint) {
 	if !r.Enabled() {
 		return nil, nil
 	}
@@ -130,26 +130,47 @@ func (r *responseDestResolver) printWriterAt(arg *metadata.CallArgument, edge *m
 	if writer != nil {
 		return writer, nil
 	}
-	// WriteTo drains a buffer. The first flush after the print decides
-	// where its bytes went, even if it wrote to a different destination.
+	// A discard on one arm need not drain the buffer on the path to w.
 	after := callPoint(edge).pos
-	if !after.valid() {
+	c, ok := r.contextProvider.(*ContextProviderImpl)
+	if buffer == nil || !after.valid() || !ok {
 		return nil, nil
 	}
+	flow := c.controlFlow()
 	var flush *metadata.CallGraphEdge
-	var dst *metadata.CallArgument
+	var drains []codePos
 	r.visitBufferSinks(buffer, edge, func(call *metadata.CallGraphEdge, w *metadata.CallArgument) bool {
 		pos := callPoint(call).pos
-		if pos.file == after.file && after.beforeOrAt(pos) && (flush == nil || pos.beforeOrAt(callPoint(flush).pos)) {
-			flush, dst = call, w
+		if !pos.valid() || !after.beforeOrAt(pos) || !flow.sameLiteral(after, pos) || flow.exclusive(after, pos) {
+			return false
+		}
+		if dst, _ := r.printDestination(w, call); dst == nil {
+			drains = append(drains, pos)
+		} else if flush == nil || pos.beforeOrAt(callPoint(flush).pos) {
+			flush, writer = call, dst
 		}
 		return false
 	})
 	if flush == nil {
 		return nil, nil
 	}
-	writer, _ = r.printDestination(dst, flush)
-	return writer, flush
+	at := callPoint(flush).pos
+	var previous codePos
+	for _, drain := range drains {
+		if !drain.beforeOrAt(at) {
+			continue
+		}
+		// A guaranteed drain, or competing drains in alternative arms,
+		// leaves no proven path from this print to the response.
+		if flow.dominates(drain, at) || flow.postFollows(after, drain) {
+			return nil, nil
+		}
+		if flow.exclusive(previous, drain) && flow.exclusive(drain, previous) {
+			return nil, nil
+		}
+		previous = drain
+	}
+	return writer, &bufferedPrint{flush: flush, at: after, buffer: bufferVarName(buffer)}
 }
 
 // printDestination returns a proven writer or the last named buffer on
@@ -215,13 +236,18 @@ func (r *responseDestResolver) printAlias(arg *metadata.CallArgument, writes []m
 	}
 	var value *metadata.CallArgument
 	var latest codePos
+	flow := c.controlFlow()
 	for i := range writes {
 		a := &writes[i]
-		if pos := assignmentPos(c.meta, a); pos.valid() && !c.controlFlow().sameLiteral(pos, at.pos) {
+		pos := assignmentPos(c.meta, a)
+		if pos.valid() && !flow.sameLiteral(pos, at.pos) {
 			continue
 		}
-		pos, ok := c.writeReaches(a, at)
-		if !ok {
+		// A later store can reach the print on the next trip around a loop.
+		if pos.valid() && !pos.beforeOrAt(at.pos) && !flow.loopHolds(pos, at.pos, codePos{}) {
+			continue
+		}
+		if _, ok := c.writeReaches(a, at); !ok {
 			return nil, readPoint{}
 		}
 		if value == nil || latest.beforeOrAt(pos) {
