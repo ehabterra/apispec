@@ -44,9 +44,13 @@ func TestTestdata_ImplicitStatusCompose(t *testing.T) {
 	// an anyOf of exactly those members.
 	want := map[string]map[string][]string{
 		// The unread write decides only its own branch's body. The other two
-		// are implicit 200s that, like /implicit's, do not compose.
-		"/cached-first": {"200": {"Article"}, "default": {"Article"}},
-		"/cached-last":  {"200": {"Article"}, "default": {"Article"}},
+		// are implicit 200s that, like /implicit's, do not compose. The unread
+		// branch sends `res.Body`, the same Article the 200 documents, so its
+		// default repeats a readable body and is dropped; it survived only
+		// while the field selector named the type bare, a second component
+		// (issue #906).
+		"/cached-first": {"200": {"Article"}},
+		"/cached-last":  {"200": {"Article"}},
 		"/implicit":     {"200": {"Article"}},
 		"/stated-first": {"200": {"Article", "ErrorResp"}},
 		"/stated-last":  {"200": {"Article", "ErrorResp"}},

@@ -69,6 +69,16 @@ methods and helpers that register routes keep their verbs and handlers.
   name, and a `goType` key that only matched a call's result through its bare
   name now needs the package-qualified type, as it already did for composite
   literals.
+- **A type read through a struct field is one component, named by its
+  package.** A body such as `Encode(res.Body)` was typed with the field's own
+  package trimmed (`Article`), so it became a bare-named component beside the
+  package-qualified one `Encode(Article{})` produced. Another package's
+  `Article`, read through that package's own struct, landed on the same bare
+  name and was documented with the wrong fields. A field selector now takes its
+  static type, qualified by its package and, on a generic struct, instantiated
+  (#906). As with #908, component names change where they were bare. A
+  `default` response that repeated a known status's body is no longer emitted
+  where the duplicate component used to keep it alive.
 - **A header named through another module's constant is read.** A constant
   declared in a dependency, such as `echo.HeaderContentType` or
   `echo.HeaderXRequestID`, now resolves to its value. Before, an echo handler
