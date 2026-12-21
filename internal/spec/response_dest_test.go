@@ -202,22 +202,35 @@ func TestResponseDestResolver_ConstructorWrapper(t *testing.T) {
 	}
 }
 
-// TestResponseDestResolver_SelectorWriterInterfaceIsSink: a package-level
-// variable selected from another package keeps its declared type (io.Discard
-// is io.Writer, issue #935), but the writer-compatible interface exemption is
-// for unresolved identifiers and calls that may be the handler's writer. A
-// selector with no writer provenance is a sink even when its type is io.Writer.
-func TestResponseDestResolver_SelectorWriterInterfaceIsSink(t *testing.T) {
+// A package-level io.Discard must not be mistaken for an ordinary
+// io.Writer interface, but a selected field can still carry a response writer.
+func TestResponseDestResolver_DiscardWriter(t *testing.T) {
 	meta := newTestMeta()
 	r := newRespDestResolver(meta)
 
-	discard := mkSelector(meta, mkIdent(meta, "io", ""), mkIdent(meta, "Discard", ""))
+	pkg := mkIdent(meta, "stream", "")
+	pkg.SetPkg("io")
+	name := mkIdent(meta, "Discard", "io.Writer")
+	name.SetPkg("io")
+	discard := mkSelector(meta, pkg, name)
 	discard.SetType("io.Writer")
-	if !r.ShouldDrop(discard, &metadata.CallGraphEdge{}) {
-		t.Error("io.Discard (selector declared io.Writer) must drop as a sink")
+	alias := mkIdent(meta, "dst", "io.Writer")
+	field := mkSelector(meta, mkIdent(meta, "box", "app.WriterBox"), mkIdent(meta, "Discard", "io.Writer"))
+	field.SetType("io.Writer")
+	edge := &metadata.CallGraphEdge{AssignmentMap: map[string][]metadata.Assignment{
+		"dst": {{Value: *discard}},
+	}}
+	for _, arg := range []*metadata.CallArgument{discard, alias} {
+		edge.Args = []*metadata.CallArgument{arg}
+		if !r.ShouldDrop(arg, edge) || r.AnyArgReachesWriter(edge) {
+			t.Error("io.Discard and its local aliases must not count as reaching the response writer")
+		}
 	}
-	if r.ShouldDrop(mkIdent(meta, "dst", "io.Writer"), &metadata.CallGraphEdge{}) {
-		t.Error("an io.Writer ident parameter must stay permissive")
+	for _, arg := range []*metadata.CallArgument{mkIdent(meta, "param", "io.Writer"), field} {
+		edge.Args = []*metadata.CallArgument{arg}
+		if r.ShouldDrop(arg, edge) || !r.AnyArgReachesWriter(edge) {
+			t.Error("io.Writer parameter and field must stay possible response writers")
+		}
 	}
 }
 

@@ -91,9 +91,7 @@ func (r *responseDestResolver) Enabled() bool {
 // hash, a log. A destination that reaches the writer (directly, through a
 // parameter, an assignment, or struct construction), stays a writer-compatible
 // interface (io.Writer), or cannot be resolved to a type is kept ("honest over
-// wrong"). The writer-compatible interface exemption covers identifiers and
-// calls, whose value may be the handler's writer; a selector with no writer
-// provenance (io.Discard) is a sink even when its declared type is io.Writer.
+// wrong"), unless it names a known sink such as io.Discard.
 func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
 	if !r.Enabled() {
 		return false
@@ -107,25 +105,45 @@ func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *meta
 	if r.bufferReachesWriter(arg, edge, make(map[string]bool, 4)) {
 		return false
 	}
-	t := r.leafType(arg, edge, make(map[string]bool, 4))
-	if t == "" || (matchAny(r.compatibleREs, t) && !selectorLeaf(arg)) {
-		return false // unresolved, or a writer-compatible interface — keep
-	}
-	return true // resolved to something with no provenance to w — drop
+	return !r.possibleWriter(arg, edge)
 }
 
-// selectorLeaf reports whether the destination expression is a selector
-// (`x.Field`, `pkg.Var`), after stripping address-of/deref/parens. A selector's
-// type is the selected object's declared type: `io.Discard` is an io.Writer,
-// which would match the writer-compatible interfaces even though the value
-// has no provenance to the response writer. The exemption is for unresolved
-// interface values that might be the writer (an io.Writer helper parameter),
-// not for a declared sink, so a selector does not get it.
-func selectorLeaf(arg *metadata.CallArgument) bool {
-	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
-		arg = arg.X
+// possibleWriter is the fallback after a destination has not been traced to
+// the response writer. A compatible interface can still be the real writer,
+// including one read through a struct field. io.Discard is a known sink even
+// though its declared type is io.Writer.
+func (r *responseDestResolver) possibleWriter(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
+	t := r.leafType(arg, edge, make(map[string]bool, 4))
+	if t != "" && !matchAny(r.compatibleREs, t) {
+		return false
 	}
-	return arg != nil && arg.GetKind() == metadata.KindSelector
+	return !r.isDiscardWriter(arg, edge)
+}
+
+// isDiscardWriter follows local aliases to the standard-library variable.
+// Match the package path, not the spelling used by the caller: a local struct
+// field named Discard or a variable from another package is not io.Discard.
+func (r *responseDestResolver) isDiscardWriter(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
+	seen := make(map[string]bool, 4)
+	for arg != nil {
+		switch arg.GetKind() {
+		case metadata.KindUnary, metadata.KindStar, metadata.KindParen:
+			arg = arg.X
+		case metadata.KindIdent:
+			name := arg.GetName()
+			if seen[name] {
+				return false
+			}
+			seen[name] = true
+			arg = latestAssignment(r.contextProvider, edge, name)
+		case metadata.KindSelector:
+			return arg.X != nil && arg.X.GetKind() == metadata.KindIdent && arg.X.GetPkg() == "io" &&
+				arg.X.GetType() == "" && arg.Sel != nil && arg.Sel.GetPkg() == "io" && arg.Sel.GetName() == "Discard"
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // AnyArgReachesWriter reports whether any of the call's arguments traces to the
@@ -146,7 +164,7 @@ func (r *responseDestResolver) AnyArgReachesWriter(edge *metadata.CallGraphEdge)
 		if r.reachesWriter(arg, edge, make(map[string]bool, 4)) {
 			return true
 		}
-		if t := r.leafType(arg, edge, make(map[string]bool, 4)); t == "" || (matchAny(r.compatibleREs, t) && !selectorLeaf(arg)) {
+		if r.possibleWriter(arg, edge) {
 			return true // unresolved, or writer-compatible — cannot rule it out
 		}
 	}
