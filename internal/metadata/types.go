@@ -2885,10 +2885,7 @@ func (m *Metadata) processFunctionCallReturnType(arg *CallArgument) {
 	for fileName, file := range m.SortedFiles(pkgName) {
 		// Check functions
 		if fn, exists := file.Functions[funcName]; exists {
-			if fn.Signature.ResolvedType != -1 {
-				arg.SetResolvedType(fn.Signature.GetResolvedType())
-				arg.Fun.SetResolvedType(fn.Signature.GetResolvedType())
-			}
+			setCallResultType(arg, fn.Signature.ResolvedType)
 			return
 		}
 
@@ -2897,15 +2894,35 @@ func (m *Metadata) processFunctionCallReturnType(arg *CallArgument) {
 		for _, typ := range m.SortedTypes(pkgName, fileName) {
 			for _, method := range typ.Methods {
 				if m.StringPool.GetString(method.Name) == funcName {
-					if method.Signature.ResolvedType != -1 {
-						arg.SetResolvedType(method.Signature.GetResolvedType())
-						arg.Fun.SetResolvedType(method.Signature.GetResolvedType())
-					}
+					setCallResultType(arg, method.Signature.ResolvedType)
 					return
 				}
 			}
 		}
 	}
+}
+
+// setCallResultType records the result type of a call whose callee was found
+// in the metadata, on the call and on its Fun.
+//
+// The call's own static type wins when it was recorded: it is go/types' type
+// of the call expression, so it is package-qualified and instantiated. The
+// signature's resolved type is the result as WRITTEN in the declaration —
+// `*listResponse`, with no package, or `T` for a generic — which made the
+// mapper key a second, bare-named component for a type a composite literal
+// names with its package, and could point a body at a same-named type in
+// another package (issue #908). The signature only answers when the call has
+// no static type: a tuple result, which handleCall skips on purpose.
+func setCallResultType(arg *CallArgument, signatureResolved int) {
+	resolved := signatureResolved
+	if arg.GetType() != "" {
+		resolved = arg.Type
+	}
+	if resolved == -1 {
+		return
+	}
+	arg.ResolvedType = resolved
+	arg.Fun.ResolvedType = resolved
 }
 
 // RegisterInterfaceResolution registers a mapping from an interface type to its concrete implementation
