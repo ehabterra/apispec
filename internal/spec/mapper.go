@@ -2362,8 +2362,18 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 		declaredFieldType := fieldType
 
 		// Check if fieldType is an alias/enum and resolve to underlying type
-		// But don't resolve array or map types as we need the original type for enum detection
-		if !strings.HasPrefix(fieldType, "[]") && !strings.Contains(fieldType, "map[") {
+		// But don't resolve array or map types as we need the original type for enum detection.
+		// A user typeMapping for the declared named type wins over its underlying
+		// kind: resolving first would turn `money.Cents` into `int64` and the
+		// mapping would never be consulted (issue #930).
+		// Use the same qualified, pointer-stripped key as the field mapper.
+		// An override it cannot select must not suppress the fallback.
+		hasTypeMapping := false
+		if cfg != nil && len(cfg.TypeMapping) != 0 {
+			mappingKey := strings.TrimPrefix(qualifyFieldType(fieldType, pkgName), "*")
+			hasTypeMapping = lookupConfigSchema(cfg, mappingKey) != nil
+		}
+		if !strings.HasPrefix(fieldType, "[]") && !strings.Contains(fieldType, "map[") && !hasTypeMapping {
 			if resolvedType := resolveUnderlyingType(fieldType, meta); resolvedType != "" {
 				fieldType = resolvedType
 			}
@@ -2433,8 +2443,12 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			}
 		}
 
-		// Apply validation constraints to the schema
+		// A configured inline schema can be reused by several fields. Copy it
+		// before applying any constraints that belong to this field alone.
 		if validationConstraints != nil {
+			if hasTypeMapping {
+				fieldSchema = cloneSchema(fieldSchema)
+			}
 			applyValidationConstraints(fieldSchema, validationConstraints)
 
 			// Add to required fields if marked as required
@@ -2458,9 +2472,9 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			schema.Required = append(schema.Required, fieldName)
 		}
 
-		// Detect and apply enum values from constants if no enum was specified in tags
-		// Only apply enum detection for custom types (not built-in types)
-		if fieldSchema != nil && len(fieldSchema.Enum) == 0 {
+		// Infer enum values only for unmapped types. Go constants can have a
+		// different type from the wire schema selected by the mapping.
+		if !hasTypeMapping && fieldSchema != nil && len(fieldSchema.Enum) == 0 {
 			// Use the original field type before resolution for enum detection
 			originalFieldType := getStringFromPool(meta, field.Type)
 
@@ -3521,13 +3535,17 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		schema.Format = constraints.Format
 	}
 
-	// Apply enum constraint
+	// An enum on the field does not belong to a shared item or value schema.
 	if len(constraints.Enum) > 0 {
 		switch schema.Type {
 		case "array":
-			schema.Items.Enum = constraints.Enum
+			if schema.Items != nil {
+				schema.Items = cloneSchema(schema.Items)
+				schema.Items.Enum = constraints.Enum
+			}
 		case "object":
 			if schema.AdditionalProperties != nil {
+				schema.AdditionalProperties = cloneSchema(schema.AdditionalProperties)
 				schema.AdditionalProperties.Enum = constraints.Enum
 			}
 		default:
@@ -3875,6 +3893,23 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	// them from the cycle/recursion guards below so every occurrence inlines.
 	inlineExternal := isInlineExternalType(derivedGoType, cfg, meta)
 
+	// Check user typeMapping first, matched by both the full import path and
+	// the short pkg-qualified name so a config entry for "uuid.UUID" matches a
+	// field typed "github.com/google/uuid.UUID". Primitive-shaped mappings are
+	// inlined at every use site and have no component, so they must NOT be
+	// marked used — otherwise a second occurrence hits the usedTypes guard and
+	// emits a $ref to a component generateSchemas never produces.
+	// Checked before the cycle guards: a config mapping is a leaf, not a
+	// recursive type, and a mapped named type that appears on two fields must
+	// map both times instead of returning a self-$ref on the second (issue #930).
+	if template := lookupConfigSchema(cfg, goType); template != nil {
+		s := copyConfiguredSchema(template)
+		if !isInlineShapedSchema(s) {
+			markUsedType(usedTypes, goType, s)
+		}
+		return s, schemas
+	}
+
 	// Check for cycles using both the original type and the derived type
 	if (visitedTypes[goType+mapGoTypeToOpenAPISchemaKey] || visitedTypes[derivedGoType+mapGoTypeToOpenAPISchemaKey]) && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
 		return addRefSchemaForType(goType), schemas
@@ -3884,19 +3919,6 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	// Add recursion guard - if we're already processing this type, return a reference
 	if schema, exists := usedTypes[derivedGoType]; exists && schema != nil && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
 		return addRefSchemaForType(derivedGoType), schemas
-	}
-
-	// Check user typeMapping first, matched by both the full import path and
-	// the short pkg-qualified name so a config entry for "uuid.UUID" matches a
-	// field typed "github.com/google/uuid.UUID". Primitive-shaped mappings are
-	// inlined at every use site and have no component, so they must NOT be
-	// marked used — otherwise a second occurrence hits the usedTypes guard and
-	// emits a $ref to a component generateSchemas never produces.
-	if s := lookupConfigSchema(cfg, goType); s != nil {
-		if !isInlineShapedSchema(s) {
-			markUsedType(usedTypes, goType, s)
-		}
-		return s, schemas
 	}
 
 	// Check external types (emitted as named components by generateSchemas).

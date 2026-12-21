@@ -15,6 +15,8 @@
 package spec
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -257,4 +259,47 @@ func cloneSchema(s *Schema) *Schema {
 	}
 	c := *s
 	return &c
+}
+
+// copyConfiguredSchema gives a generated document its own schema nodes. The
+// naming pass rewrites nested references and discriminator mappings in place,
+// and the configuration may be reused to generate another document.
+func copyConfiguredSchema(root *Schema) *Schema {
+	seen := make(map[*Schema]*Schema)
+	var copyNode func(*Schema) *Schema
+	copyNode = func(s *Schema) *Schema {
+		if s == nil {
+			return nil
+		}
+		if previous := seen[s]; previous != nil {
+			return previous
+		}
+		out := cloneSchema(s)
+		seen[s] = out
+		out.Items = copyNode(s.Items)
+		out.AdditionalProperties = copyNode(s.AdditionalProperties)
+		out.Not = copyNode(s.Not)
+		out.Properties = maps.Clone(s.Properties)
+		for name, field := range s.Properties {
+			out.Properties[name] = copyNode(field)
+		}
+		copyMembers := func(list []*Schema) []*Schema {
+			copyList := slices.Clone(list)
+			for i, member := range list {
+				copyList[i] = copyNode(member)
+			}
+			return copyList
+		}
+		out.AllOf = copyMembers(s.AllOf)
+		out.OneOf = copyMembers(s.OneOf)
+		out.AnyOf = copyMembers(s.AnyOf)
+		if s.Discriminator != nil {
+			out.Discriminator = &Discriminator{
+				PropertyName: s.Discriminator.PropertyName,
+				Mapping:      maps.Clone(s.Discriminator.Mapping),
+			}
+		}
+		return out
+	}
+	return copyNode(root)
 }
