@@ -5375,7 +5375,7 @@ func (r *ResponsePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 			return false
 		}
 		if !edge.Args[0].Param {
-			writer, _ := r.destResolver.printWriterAt(edge.Args[0], edge)
+			writer, _ := r.destResolver.printWriterAt(edge, nil)
 			return writer != nil
 		}
 	}
@@ -5973,8 +5973,18 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 // bindings are keyed by parameter name, and `{ v := map[string]any{"data": v};
 // Encode(v) }` encodes the map, not the caller's argument for the parameter v.
 func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
-	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (value && arg.Local) {
+	resolved, at, _ := boundParam(arg, node, value)
+	if at == nil {
 		return nil, nil
+	}
+	return new(resolved), at
+}
+
+// boundParam also returns the key in the final caller's ParamArgMap.
+// A forwarding helper can rename the parameter on the way there.
+func boundParam(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (metadata.CallArgument, TrackerNodeInterface, string) {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (value && arg.Local) {
+		return metadata.CallArgument{}, nil, ""
 	}
 	// Fast path: the immediate parent is normally the call into the enclosing
 	// function — but not when it was made FROM that function. A node re-homed
@@ -5991,13 +6001,13 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !madeFromSameFrame(pe, node.GetEdge()) &&
 				!enteredAbove(parent, node.GetEdge()) {
 				if e := node.GetEdge(); value && e != nil && overwritesParam(e.Caller, arg.GetName(), callPoint(e).pos) {
-					return nil, nil
+					return metadata.CallArgument{}, nil, ""
 				}
 				if !framesOther(parent, node.GetEdge()) {
-					return &callerArg, parent
+					return callerArg, parent, arg.GetName()
 				}
-				if fwd, ok := forwardedInto(pe, node.GetEdge(), arg.GetName(), value); ok {
-					return fwd, parent
+				if fwd, slot := forwardedInto(pe, node.GetEdge(), arg.GetName(), value); slot != "" {
+					return fwd, parent, slot
 				}
 			}
 		}
@@ -6010,24 +6020,24 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 	// function and read its ParamArgMap. Mirrors concreteFromParamBinding.
 	edge := node.GetEdge()
 	if edge == nil {
-		return nil, nil
+		return metadata.CallArgument{}, nil, ""
 	}
 	enclosing := edge.Caller.BaseID()
 	if enclosing == "" {
-		return nil, nil
+		return metadata.CallArgument{}, nil, ""
 	}
 	p := enclosingFrame(node, enclosing, false)
 	if p == nil {
-		return nil, nil
+		return metadata.CallArgument{}, nil, ""
 	}
 	pe := p.GetEdge()
 	if pe.ParamArgMap == nil {
-		return nil, nil
+		return metadata.CallArgument{}, nil, ""
 	}
 	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(edge.Caller, arg.GetName(), callPoint(edge).pos)) {
-		return &callerArg, p
+		return callerArg, p, arg.GetName()
 	}
-	return nil, nil
+	return metadata.CallArgument{}, nil, ""
 }
 
 // overwritesParam reports whether the function frame may hold something other
@@ -6288,10 +6298,10 @@ func framesOther(parent TrackerNodeInterface, edge *metadata.CallGraphEdge) bool
 // forwards on (overwritesParam): edge's function its `name`, nor the function
 // pe enters its `via`, and the value forwarded must be that parameter, not a
 // local sharing its name (CallArgument.Local).
-func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*metadata.CallArgument, bool) {
+func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (metadata.CallArgument, string) {
 	meta := edge.Caller.Meta
 	if meta == nil {
-		return nil, false
+		return metadata.CallArgument{}, ""
 	}
 	from := pe.Callee.BaseID()
 	var via string
@@ -6302,22 +6312,22 @@ func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*
 		}
 		a, ok := c.ParamArgMap[name]
 		if !ok || a.GetKind() != metadata.KindIdent || (value && a.Local) {
-			return nil, false
+			return metadata.CallArgument{}, ""
 		}
 		if via != "" && via != a.GetName() {
-			return nil, false
+			return metadata.CallArgument{}, ""
 		}
 		via = a.GetName()
 		forwards = append(forwards, callPoint(c).pos)
 	}
 	if via == "" || (value && overwritesParam(edge.Caller, name, callPoint(edge).pos)) {
-		return nil, false
+		return metadata.CallArgument{}, ""
 	}
 	callerArg, ok := pe.ParamArgMap[via]
 	if !ok || (value && overwritesParam(pe.Callee, via, forwards...)) {
-		return nil, false
+		return metadata.CallArgument{}, ""
 	}
-	return &callerArg, true
+	return callerArg, via
 }
 
 // enteredAbove reports whether the frame edge is written in was entered by an
@@ -6450,24 +6460,28 @@ func resolveValueThroughParams(arg *metadata.CallArgument, node TrackerNodeInter
 }
 
 func followParams(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
-	cur := node
-	for i := 0; i < paramHopLimit; i++ {
-		next, nextNode := paramViaParent(arg, cur, value)
-		if next == nil {
-			break
-		}
-		arg = next
-		// Advance to the node where the argument actually resolved, not blindly
-		// cur.GetParent(): on the re-homed fallback path argViaParent resolves at
-		// an ancestor several levels up, and cur.GetParent() would desync the
-		// scope from the resolved argument (CodeRabbit review on PR #183). On the
-		// fast path nextNode == cur.GetParent(), so this is unchanged there.
+	param, at, _ := followBinding(arg, node, value)
+	if at == nil {
+		return arg, node
+	}
+	return new(param), at
+}
+
+func followBinding(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (metadata.CallArgument, TrackerNodeInterface, string) {
+	var slot string
+	var at TrackerNodeInterface
+	var param metadata.CallArgument
+	for range paramHopLimit {
+		next, nextNode, name := boundParam(arg, node, value)
 		if nextNode == nil {
 			break
 		}
-		cur = nextNode
+		// Advance to the resolved ancestor. A re-homed producer can skip
+		// one or more parents in the tracker tree.
+		param, at, slot = next, nextNode, name
+		arg, node = &param, at
 	}
-	return arg, cur
+	return param, at, slot
 }
 
 // statusFromConstructorField resolves a status argument shaped like `x.Field`

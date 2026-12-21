@@ -286,3 +286,38 @@ func TestPrintCandidateDestination(t *testing.T) {
 		t.Error("only the call that passes the response writer should be a candidate")
 	}
 }
+
+func TestPrintWriterCallBindings(t *testing.T) {
+	meta := newTestMeta()
+	r := newResponseDestResolver(DefaultHTTPConfig(), NewContextProvider(meta))
+	w := mkIdent(meta, "w", "net/http.ResponseWriter")
+	buf := mkIdent(meta, "buf", "*bytes.Buffer")
+	first := nodeWithCallerArg(meta, "out", w)
+	parent := first.GetParent()
+	parent.GetEdge().Args = []*metadata.CallArgument{w}
+	parent.GetEdge().ParamArgMap[""] = *buf
+	first.GetEdge().Args = []*metadata.CallArgument{mkIdent(meta, "out", "io.Writer")}
+	second := nodeWithCallerArg(meta, "", buf)
+	second.GetEdge().Args = []*metadata.CallArgument{mkIdent(meta, "", "io.Writer")}
+	unnamed := &fakeNode{edge: second.GetEdge(), parent: parent}
+
+	// Both prints resolve on the same caller edge, without source positions.
+	for range 2 {
+		if got, _ := r.printWriter(first); got == nil {
+			t.Fatal("out should reach the response writer")
+		}
+		if got, _ := r.printWriter(unnamed); got != nil {
+			t.Fatal("unnamed parameter should stay local")
+		}
+		if got, _ := r.printWriter(parent); got == nil {
+			t.Fatal("direct writer should be independent of the unnamed parameter")
+		}
+	}
+
+	cfg := DefaultHTTPConfig()
+	cfg.Framework.ResponseContext.WriterTypeRegexes = []string{"^custom$"}
+	other := newResponseDestResolver(cfg, NewContextProvider(meta))
+	if got, _ := other.printWriter(first); got != nil {
+		t.Fatal("writer decision reused across resolvers")
+	}
+}

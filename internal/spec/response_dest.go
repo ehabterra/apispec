@@ -16,6 +16,7 @@ package spec
 
 import (
 	"regexp"
+	"sync"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
@@ -42,6 +43,21 @@ type responseDestResolver struct {
 	// HeaderWriteDetached to place a header map (issue #543).
 	requestTypeREs []*regexp.Regexp
 	headerRecvREs  []*regexp.Regexp
+
+	printMu      sync.Mutex
+	printTargets map[printKey]printTarget
+}
+
+type printKey struct {
+	edge   *metadata.CallGraphEdge
+	slot   string
+	direct bool
+}
+
+type printTarget struct {
+	writer *metadata.CallArgument
+	flush  *metadata.CallGraphEdge
+	buffer string
 }
 
 // newResponseDestResolver compiles the configured regexes once. Enabled()
@@ -115,26 +131,59 @@ func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *meta
 // printWriter requires positive evidence. A print to an unresolved
 // io.Writer could just as well be a log as a response.
 func (r *responseDestResolver) printWriter(node TrackerNodeInterface) (*metadata.CallArgument, *bufferedPrint) {
-	if len(node.GetEdge().Args) == 0 {
-		return nil, nil
-	}
-	arg, at := resolveArgThroughParams(node.GetEdge().Args[0], node)
-	return r.printWriterAt(arg, at.GetEdge())
+	return r.printWriterAt(node.GetEdge(), node)
 }
 
-func (r *responseDestResolver) printWriterAt(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) (*metadata.CallArgument, *bufferedPrint) {
-	if !r.Enabled() {
+// Resolve only on a cache miss. Taking the address of a map element's
+// copy on every visit would allocate even when the verdict is cached.
+func (k printKey) argument() *metadata.CallArgument {
+	if k.direct {
+		return k.edge.Args[0]
+	}
+	arg := k.edge.ParamArgMap[k.slot]
+	return &arg
+}
+
+// MatchNode checks direct operands without a chain. A parameter needs the
+// invoking chain before its final caller and argument slot are known.
+func (r *responseDestResolver) printWriterAt(edge *metadata.CallGraphEdge, node TrackerNodeInterface) (*metadata.CallArgument, *bufferedPrint) {
+	if len(edge.Args) == 0 || !r.Enabled() {
 		return nil, nil
 	}
+	r.printMu.Lock()
+	defer r.printMu.Unlock()
+
+	key := printKey{edge: edge, direct: true}
+	if node != nil {
+		if _, at, slot := followBinding(edge.Args[0], node, false); at != nil {
+			key = printKey{edge: at.GetEdge(), slot: slot}
+		}
+	}
+	target, ok := r.printTargets[key]
+	if !ok {
+		target = r.resolvePrintTarget(key.argument(), key.edge)
+		if r.printTargets == nil {
+			r.printTargets = make(map[printKey]printTarget)
+		}
+		r.printTargets[key] = target
+	}
+	if target.flush == nil {
+		return target.writer, nil
+	}
+	// A shared decision must not share a response's prefix or cursor.
+	return target.writer, &bufferedPrint{flush: target.flush, at: callPoint(key.edge).pos, buffer: target.buffer}
+}
+
+func (r *responseDestResolver) resolvePrintTarget(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) printTarget {
 	writer, buffer := r.printDestination(arg, edge)
 	if writer != nil {
-		return writer, nil
+		return printTarget{writer: writer}
 	}
 	// A discard on one arm need not drain the buffer on the path to w.
 	after := callPoint(edge).pos
 	c, ok := r.contextProvider.(*ContextProviderImpl)
 	if buffer == nil || !after.valid() || !ok {
-		return nil, nil
+		return printTarget{}
 	}
 	flow := c.controlFlow()
 	var flush *metadata.CallGraphEdge
@@ -152,7 +201,7 @@ func (r *responseDestResolver) printWriterAt(arg *metadata.CallArgument, edge *m
 		return false
 	})
 	if flush == nil {
-		return nil, nil
+		return printTarget{}
 	}
 	at := callPoint(flush).pos
 	var previous codePos
@@ -163,14 +212,14 @@ func (r *responseDestResolver) printWriterAt(arg *metadata.CallArgument, edge *m
 		// A guaranteed drain, or competing drains in alternative arms,
 		// leaves no proven path from this print to the response.
 		if flow.dominates(drain, at) || flow.postFollows(after, drain) {
-			return nil, nil
+			return printTarget{}
 		}
 		if flow.exclusive(previous, drain) && flow.exclusive(drain, previous) {
-			return nil, nil
+			return printTarget{}
 		}
 		previous = drain
 	}
-	return writer, &bufferedPrint{flush: flush, at: after, buffer: bufferVarName(buffer)}
+	return printTarget{writer: writer, flush: flush, buffer: bufferVarName(buffer)}
 }
 
 // printDestination returns a proven writer or the last named buffer on
