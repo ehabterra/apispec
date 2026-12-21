@@ -2362,8 +2362,13 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 		declaredFieldType := fieldType
 
 		// Check if fieldType is an alias/enum and resolve to underlying type
-		// But don't resolve array or map types as we need the original type for enum detection
-		if !strings.HasPrefix(fieldType, "[]") && !strings.Contains(fieldType, "map[") {
+		// But don't resolve array or map types as we need the original type for enum detection.
+		// A user typeMapping for the declared named type wins over its underlying
+		// kind: resolving first would turn `money.Cents` into `int64` and the
+		// mapping would never be consulted (issue #930).
+		if !strings.HasPrefix(fieldType, "[]") && !strings.Contains(fieldType, "map[") &&
+			lookupConfigSchema(cfg, fieldType) == nil &&
+			lookupConfigSchema(cfg, qualifyFieldType(fieldType, pkgName)) == nil {
 			if resolvedType := resolveUnderlyingType(fieldType, meta); resolvedType != "" {
 				fieldType = resolvedType
 			}
@@ -3875,6 +3880,22 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	// them from the cycle/recursion guards below so every occurrence inlines.
 	inlineExternal := isInlineExternalType(derivedGoType, cfg, meta)
 
+	// Check user typeMapping first, matched by both the full import path and
+	// the short pkg-qualified name so a config entry for "uuid.UUID" matches a
+	// field typed "github.com/google/uuid.UUID". Primitive-shaped mappings are
+	// inlined at every use site and have no component, so they must NOT be
+	// marked used — otherwise a second occurrence hits the usedTypes guard and
+	// emits a $ref to a component generateSchemas never produces.
+	// Checked before the cycle guards: a config mapping is a leaf, not a
+	// recursive type, and a mapped named type that appears on two fields must
+	// map both times instead of returning a self-$ref on the second (issue #930).
+	if s := lookupConfigSchema(cfg, goType); s != nil {
+		if !isInlineShapedSchema(s) {
+			markUsedType(usedTypes, goType, s)
+		}
+		return s, schemas
+	}
+
 	// Check for cycles using both the original type and the derived type
 	if (visitedTypes[goType+mapGoTypeToOpenAPISchemaKey] || visitedTypes[derivedGoType+mapGoTypeToOpenAPISchemaKey]) && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
 		return addRefSchemaForType(goType), schemas
@@ -3884,19 +3905,6 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	// Add recursion guard - if we're already processing this type, return a reference
 	if schema, exists := usedTypes[derivedGoType]; exists && schema != nil && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
 		return addRefSchemaForType(derivedGoType), schemas
-	}
-
-	// Check user typeMapping first, matched by both the full import path and
-	// the short pkg-qualified name so a config entry for "uuid.UUID" matches a
-	// field typed "github.com/google/uuid.UUID". Primitive-shaped mappings are
-	// inlined at every use site and have no component, so they must NOT be
-	// marked used — otherwise a second occurrence hits the usedTypes guard and
-	// emits a $ref to a component generateSchemas never produces.
-	if s := lookupConfigSchema(cfg, goType); s != nil {
-		if !isInlineShapedSchema(s) {
-			markUsedType(usedTypes, goType, s)
-		}
-		return s, schemas
 	}
 
 	// Check external types (emitted as named components by generateSchemas).

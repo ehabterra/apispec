@@ -1,0 +1,100 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"testing"
+
+	intspec "github.com/ehabterra/apispec/internal/spec"
+	"github.com/ehabterra/apispec/spec"
+)
+
+// A typeMapping for a named type with a basic underlying kind (money.Cents)
+// applies to a struct field of that type, and to every field that uses it.
+// The field's type used to be flattened to its underlying kind (int64) before
+// the mapping was consulted, so the config entry had no effect (issue #930).
+func TestTestdata_TypeMappingNamedField(t *testing.T) {
+	order := func(t *testing.T, out *spec.OpenAPISpec) *spec.Schema {
+		t.Helper()
+		if out.Components == nil {
+			t.Fatal("no components")
+		}
+		s := out.Components.Schemas["example_com_tm_Order"]
+		if s == nil {
+			t.Fatalf("Order component missing: %v", mapSchemaKeys(out.Components.Schemas))
+		}
+		return s
+	}
+
+	t.Run("full import path mapping", func(t *testing.T) {
+		cfg := spec.DefaultHTTPConfig()
+		cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{
+			GoType:      "example.com/tm/money.Cents",
+			OpenAPIType: &spec.Schema{Type: "string"},
+		})
+		out := loadTestdataWithFixtureConfig(t, "typemapping_named_field", cfg)
+		noDanglingRefs(t, out)
+
+		o := order(t, out)
+		for _, prop := range []string{"price", "local"} {
+			p := o.Properties[prop]
+			if p == nil {
+				t.Errorf("Order.%s missing", prop)
+				continue
+			}
+			if p.Ref != "" || p.Type != "string" {
+				t.Errorf("Order.%s = {ref:%q type:%q}, want the mapped inline string", prop, p.Ref, p.Type)
+			}
+		}
+		// Negative: an unmapped named numeric type still documents as its
+		// underlying kind.
+		if p := o.Properties["plain"]; p == nil || p.Type != "integer" || p.Format != "uint64" {
+			t.Errorf("Order.plain = %+v, want integer/uint64", p)
+		}
+		// The mapped type is inline, so no component is named after it.
+		for name := range out.Components.Schemas {
+			if name != "example_com_tm_Order" {
+				t.Errorf("unexpected component %q", name)
+			}
+		}
+	})
+
+	t.Run("short pkg-qualified mapping", func(t *testing.T) {
+		cfg := spec.DefaultHTTPConfig()
+		cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{
+			GoType:      "money.Cents",
+			OpenAPIType: &spec.Schema{Type: "string"},
+		})
+		out := loadTestdataWithFixtureConfig(t, "typemapping_named_field", cfg)
+		noDanglingRefs(t, out)
+
+		o := order(t, out)
+		if p := o.Properties["price"]; p == nil || p.Ref != "" || p.Type != "string" {
+			t.Errorf("Order.price = %+v, want the mapped inline string", p)
+		}
+	})
+
+	t.Run("no mapping falls back to the underlying kind", func(t *testing.T) {
+		out := loadTestdataWithFixtureConfig(t, "typemapping_named_field", spec.DefaultHTTPConfig())
+		noDanglingRefs(t, out)
+
+		o := order(t, out)
+		for _, prop := range []string{"price", "local"} {
+			if p := o.Properties[prop]; p == nil || p.Type != "integer" || p.Format != "int64" {
+				t.Errorf("Order.%s = %+v, want integer/int64", prop, p)
+			}
+		}
+	})
+}
