@@ -236,6 +236,26 @@ If you're unsure about any step, feel free to ask questions or create a draft PR
 
 **Note**: PRs don't need to be perfect. If you're stuck or unsure about something, feel free to open a draft PR and ask for help. Collaboration and feedback help us all improve!
 
+## Using AI Tools
+
+You are welcome to use AI assistants, code generators or any other tools while
+working on apispec. Whatever tools you use, **you are responsible for what you
+submit**, exactly as if you had written every line yourself:
+
+- **Understand your change.** You should be able to explain why each part of
+  the diff is there and answer review questions about it in your own words.
+- **Verify it yourself.** Run the tests, lint and the fixture comparison
+  above, and check any claim in the PR (a benchmark, a drift count, "this
+  fixes #N") against what you actually ran. Don't paste output you haven't
+  checked.
+- **Keep the scope honest.** Remove unrelated edits, generated files and
+  leftover experiments before you open the PR.
+- **Own the follow-up.** Review comments are addressed to you, not to the
+  tool; please read and answer them yourself.
+
+Mentioning that you used a tool is up to you. It doesn't change how a PR is
+reviewed: every PR is held to the same standard.
+
 ## Questions?
 
 If you have questions, need help, or want to discuss something:
