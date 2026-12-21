@@ -149,18 +149,22 @@ Every number names its width, so a client generator does not default an
 
 | Go kind | Schema |
 |---|---|
-| `int`, `int64`, `uint`, `uint32`, `uint64` | `integer`, `format: int64` |
+| `int`, `int64`, `uint32` | `integer`, `format: int64` |
+| `uint`, `uint64` | `integer`, `format: uint64` |
 | `int8`, `int16`, `int32`, `rune`, `uint8`, `uint16`, `byte` | `integer`, `format: int32` |
 | `float64` | `number`, `format: double` |
 | `float32` | `number`, `format: float` |
 
-`int` and `uint` are 64-bit on every realistic server target, and `uint32` does
-not fit in `int32`. The same schema appears for a field, a pointer, a slice
+`int` and `uint` are 64-bit on every realistic server target. `uint` and
+`uint64` reach 2^64-1, past `int64`, so they carry the registered `uint64`
+format instead of a signed one; `uint32` does not fit in `int32` but does fit
+in `int64`. The same schema appears for a field, a pointer, a slice
 element, a map value, a top-level body and a named type (`type UserID int64`).
 `[]byte` stays `string`, `format: byte`, as `encoding/json` encodes it. A
 `typeMapping` entry for the kind wins over this table, and a route constraint
-such as fiber's `:id<int>` never adds a format and drops one only when it
-changes the parameter's type (a Go-typed `int64` param keeps `format: int64`).
+such as fiber's `:id<int>` never adds a numeric format and drops one only when
+it changes the parameter's type (a Go-typed `int64` param keeps
+`format: int64`). `:id<uuid>` still states `format: uuid`.
 
 </details>
 

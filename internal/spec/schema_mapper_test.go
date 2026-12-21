@@ -164,7 +164,7 @@ func TestSchemaMapper_MapTypes(t *testing.T) {
 			goType: "map[string]uint",
 			expected: &Schema{
 				Type:                 "object",
-				AdditionalProperties: &Schema{Type: "integer", Format: "int64", Minimum: 0},
+				AdditionalProperties: &Schema{Type: "integer", Format: "uint64", Minimum: 0},
 			},
 		},
 		{
@@ -259,7 +259,7 @@ func TestSchemaMapper_SliceTypes(t *testing.T) {
 			goType: "[]uint",
 			expected: &Schema{
 				Type:  "array",
-				Items: &Schema{Type: "integer", Format: "int64", Minimum: 0},
+				Items: &Schema{Type: "integer", Format: "uint64", Minimum: 0},
 			},
 		},
 		{
@@ -352,7 +352,7 @@ func TestSchemaMapper_BasicTypes(t *testing.T) {
 		{
 			name:     "uint",
 			goType:   "uint",
-			expected: &Schema{Type: "integer", Format: "int64", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "uint64", Minimum: 0},
 		},
 		{
 			name:     "uint8",
@@ -372,7 +372,7 @@ func TestSchemaMapper_BasicTypes(t *testing.T) {
 		{
 			name:     "uint64",
 			goType:   "uint64",
-			expected: &Schema{Type: "integer", Format: "int64", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "uint64", Minimum: 0},
 		},
 		{
 			name:     "byte",
@@ -692,12 +692,12 @@ func TestBasicNumberSchema(t *testing.T) {
 		{"int32", "integer", "int32"},
 		{"rune", "integer", "int32"},
 		{"int64", "integer", "int64"},
-		{"uint", "integer", "int64"},
+		{"uint", "integer", "uint64"},
 		{"uint8", "integer", "int32"},
 		{"byte", "integer", "int32"},
 		{"uint16", "integer", "int32"},
 		{"uint32", "integer", "int64"},
-		{"uint64", "integer", "int64"},
+		{"uint64", "integer", "uint64"},
 		{"float32", "number", "float"},
 		{"float64", "number", "double"},
 	}
@@ -744,5 +744,36 @@ func TestApplyPathConstraintDropsStaleFormat(t *testing.T) {
 	applyPathConstraint(fromString, "/items/:id<int>")
 	if fromString.Schema.Type != "integer" || fromString.Schema.Format != "" {
 		t.Errorf("fromString = {type:%q format:%q}, want an unformatted integer", fromString.Schema.Type, fromString.Schema.Format)
+	}
+}
+
+// TestApplyPathConstraintLeavesSharedSchema guards that a constraint refines the
+// parameter's own schema, not the one it was mapped from: a typeMapping entry
+// hands the same *Schema to every use of the type, so retyping it in place
+// rewrote that type for every other route and field.
+func TestApplyPathConstraintLeavesSharedSchema(t *testing.T) {
+	cfg := &APISpecConfig{TypeMapping: []TypeMapping{{
+		GoType:      "int64",
+		OpenAPIType: &Schema{Type: "integer", Format: "int64"},
+	}}}
+	shared := lookupConfigSchema(cfg, "int64")
+	if shared == nil {
+		t.Fatal("typeMapping lookup returned nil")
+	}
+
+	param := &Parameter{Name: "id", Schema: shared}
+	applyPathConstraint(param, "/items/:id<alpha>")
+	if param.Schema.Type != "string" || param.Schema.Format != "" || param.Schema.Pattern == "" {
+		t.Errorf("param = %+v, want the alpha string schema", param.Schema)
+	}
+	if again := lookupConfigSchema(cfg, "int64"); again.Type != "integer" || again.Format != "int64" || again.Pattern != "" {
+		t.Errorf("typeMapping schema mutated to %+v, want integer/int64 untouched", again)
+	}
+
+	// A constraint with nothing to state leaves the shared pointer in place.
+	plain := &Parameter{Name: "id", Schema: shared}
+	applyPathConstraint(plain, "/items/:id")
+	if plain.Schema != shared {
+		t.Error("an unconstrained parameter lost its mapped schema")
 	}
 }

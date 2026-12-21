@@ -50,11 +50,11 @@ func TestTestdata_NumericFormats(t *testing.T) {
 		"int32":   {"integer", "int32"},
 		"int64":   {"integer", "int64"},
 		"rune":    {"integer", "int32"},
-		"uint":    {"integer", "int64"},
+		"uint":    {"integer", "uint64"}, // past int64's range
 		"uint8":   {"integer", "int32"},
 		"uint16":  {"integer", "int32"},
 		"uint32":  {"integer", "int64"}, // does not fit in int32
-		"uint64":  {"integer", "int64"},
+		"uint64":  {"integer", "uint64"},
 		"byte":    {"integer", "int32"},
 		"float32": {"number", "float"},
 		"float64": {"number", "double"},

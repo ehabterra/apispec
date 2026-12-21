@@ -39,15 +39,20 @@ func NewSchemaMapper(cfg *APISpecConfig) *SchemaMapperImpl {
 // The format names the width a client generator must use (issue #915): without
 // it, openapi-generator's Java and Kotlin targets pick a 32-bit int and an int64
 // ID above 2^31 overflows. int and uint are 64-bit on every realistic server
-// target, and uint32 does not fit in int32, so all three are int64. Unsigned
-// kinds also state their lower bound.
+// target, so int is int64. uint and uint64 reach 2^64-1, past int64, so they
+// carry the registry's `uint64` rather than a signed format that would let a
+// generator reject or wrap the top half of the range (golden rule #7); uint32
+// does not fit in int32 but every value fits in int64, so the signed format is
+// exact for it. Unsigned kinds also state their lower bound.
 func basicNumberSchema(name string) *Schema {
 	switch name {
 	case "int", "int64":
 		return &Schema{Type: "integer", Format: "int64"}
 	case "int8", "int16", "int32", "rune":
 		return &Schema{Type: "integer", Format: "int32"}
-	case "uint", "uint32", "uint64":
+	case "uint", "uint64":
+		return &Schema{Type: "integer", Format: "uint64", Minimum: 0}
+	case "uint32":
 		return &Schema{Type: "integer", Format: "int64", Minimum: 0}
 	case "uint8", "uint16", "byte":
 		return &Schema{Type: "integer", Format: "int32", Minimum: 0}
