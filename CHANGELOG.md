@@ -24,6 +24,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameter's own copy of its schema, so retyping a param mapped through
   `typeMapping` no longer rewrites that mapping for every other use (#915).
 
+### Fixed
+
+- **A type a constructor returns is one component, named by its package.** A
+  call's result was typed as written in the callee's signature (`*listResponse`),
+  so the same Go type became a bare-named component beside the
+  package-qualified one a composite literal produced, and another package's own
+  `listResponse` collided on the bare name. The result now takes the call's
+  static type, qualified by its package (#908). Component names in a generated
+  spec change where they were bare, so a client generated from the spec sees the
+  new names. `typeMapping` and `externalTypes` still match Go type names, but a
+  hand-written `$ref` inside a mapping's `openapiType` that points at a
+  generated component by its old bare name must be updated to the qualified
+  name, and a `goType` key that only matched a call's result through its bare
+  name now needs the package-qualified type, as it already did for composite
+  literals.
+- **A type read through a struct field is one component, named by its
+  package.** A body such as `Encode(res.Body)` was typed with the field's own
+  package trimmed (`Article`), so it became a bare-named component beside the
+  package-qualified one `Encode(Article{})` produced. Another package's
+  `Article`, read through that package's own struct, landed on the same bare
+  name and was documented with the wrong fields. A field selector now takes its
+  static type, qualified by its package and, on a generic struct, instantiated
+  (#906). As with #908, component names change where they were bare. A
+  `default` response that repeated a known status's body is no longer emitted
+  where the duplicate component used to keep it alive.
+
 ## [0.5.16] - 2026-12-21
 
 WebSocket and Server-Sent Events endpoints are documented as what they are, a
@@ -56,29 +82,6 @@ methods and helpers that register routes keep their verbs and handlers.
 
 ### Fixed
 
-- **A type a constructor returns is one component, named by its package.** A
-  call's result was typed as written in the callee's signature (`*listResponse`),
-  so the same Go type became a bare-named component beside the
-  package-qualified one a composite literal produced, and another package's own
-  `listResponse` collided on the bare name. The result now takes the call's
-  static type, qualified by its package (#908). Component names in a generated
-  spec change where they were bare, so a client generated from the spec sees the
-  new names. `typeMapping` and `externalTypes` still match Go type names, but a
-  hand-written `$ref` inside a mapping's `openapiType` that points at a
-  generated component by its old bare name must be updated to the qualified
-  name, and a `goType` key that only matched a call's result through its bare
-  name now needs the package-qualified type, as it already did for composite
-  literals.
-- **A type read through a struct field is one component, named by its
-  package.** A body such as `Encode(res.Body)` was typed with the field's own
-  package trimmed (`Article`), so it became a bare-named component beside the
-  package-qualified one `Encode(Article{})` produced. Another package's
-  `Article`, read through that package's own struct, landed on the same bare
-  name and was documented with the wrong fields. A field selector now takes its
-  static type, qualified by its package and, on a generic struct, instantiated
-  (#906). As with #908, component names change where they were bare. A
-  `default` response that repeated a known status's body is no longer emitted
-  where the duplicate component used to keep it alive.
 - **A header named through another module's constant is read.** A constant
   declared in a dependency, such as `echo.HeaderContentType` or
   `echo.HeaderXRequestID`, now resolves to its value. Before, an echo handler
