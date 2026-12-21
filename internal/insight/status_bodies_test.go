@@ -89,6 +89,9 @@ func TestStatusBodies(t *testing.T) {
 // between "apispec could not read this type" and "the type has no fields to
 // read" — the two render alike and mean opposite things.
 func TestBodyResolution(t *testing.T) {
+	orNull := func(s *spec.Schema) *spec.Schema {
+		return &spec.Schema{AnyOf: []*spec.Schema{s, {Type: "null"}}}
+	}
 	comps := map[string]*spec.Schema{
 		"Order":       {Type: "object", Properties: map[string]*spec.Schema{"id": {Type: "string"}}},
 		"Empty":       {Type: "object"}, // an empty struct is a real, documented shape
@@ -121,6 +124,14 @@ func TestBodyResolution(t *testing.T) {
 		{"nothing at all", &spec.Schema{}, bodyUnresolved},
 		{"list of what?", &spec.Schema{Type: "array"}, bodyUnresolved},
 		{"list of an unknown component", &spec.Schema{Type: "array", Items: ref("Missing")}, bodyUnresolved},
+
+		// A body that may be null (nullableWhenNil) is as resolved as what it
+		// is when not null: admitting null says nothing about the payload.
+		{"nullable map", orNull(&spec.Schema{Type: "object", AdditionalProperties: &spec.Schema{}}), bodyFreeForm},
+		{"nullable bare object", orNull(&spec.Schema{Type: "object"}), bodyUnresolved},
+		{"nullable list of a named type", orNull(&spec.Schema{Type: "array", Items: ref("Order")}), bodySchema},
+		{"nullable dangling ref", orNull(ref("Missing")), bodyUnresolved},
+		{"two bodies or null", &spec.Schema{AnyOf: []*spec.Schema{ref("Order"), ref("Empty"), {Type: "null"}}}, bodySchema},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

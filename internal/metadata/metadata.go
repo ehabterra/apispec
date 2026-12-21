@@ -436,7 +436,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.InterfaceVars = ifaceVars
 				m.ShadowDecls = shadowDecls(fn, info, params, pkgName, fset, metadata)
 				m.SliceStores = sliceStores(fn, info, params, pkgName, fset, metadata)
-				m.UnsetDecls = unsetDecls(fn, info)
+				m.LocalDecls = localDecls(fn, info)
 				m.LiteralVars = literalVars(fn, info, params, pkgName, fset, metadata)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
@@ -1612,7 +1612,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			InterfaceVars:   interfaceVars(fn, info, fset),
 			ShadowDecls:     shadowDecls(fn, info, params, pkgName, fset, metadata),
 			SliceStores:     sliceStores(fn, info, params, pkgName, fset, metadata),
-			UnsetDecls:      unsetDecls(fn, info),
+			LocalDecls:      localDecls(fn, info),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
@@ -2391,66 +2391,123 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 	return out
 }
 
-// unsetDecls returns the local `var` declarations in fn's body, its closures'
-// included, that give the variable no value, by name (Function.UnsetDecls):
+// localDecls returns what the declarations of local variables in fn's body,
+// its closures' included, say about each name (Function.LocalDecls):
 //
-//	var items []Item          // recorded
-//	var m map[string]Item     // recorded
-//	var items = []Item{}      // not: an AssignmentMap entry
+//	var items []Item          // Unset
+//	var items []Item = nil    // Unset
+//	var items = []Item{}      // a declaration; the value is an assignment
+//	items := fetch()          // a declaration
+//	for _, items := range xs  // a declaration
+//	json.Decode(&items)       // Addressed
 //
-// The variable holds its type's zero value until something is written to it.
-// What is written by assignment AssignmentMap shows; what is written through
-// its address it cannot, so each declaration says whether the body takes it.
-func unsetDecls(fn *ast.FuncDecl, info *types.Info) map[string][]UnsetDecl {
+// Every declaration form counts towards Decls, because the record keyed by
+// name cannot tell two variables of one name apart, and a reader of it must
+// know when there are two. Unset and Addressed are kept only for a nilable
+// variable, the only kind whose zero value is written as null, and a name is
+// listed only when one of the three says something: one declaration of a
+// variable that starts with a value and keeps its address is the common case,
+// and AssignmentMap already says all there is about it.
+func localDecls(fn *ast.FuncDecl, info *types.Info) map[string]LocalDecl {
 	if fn.Body == nil || info == nil {
 		return nil
 	}
-	type decl struct {
-		name *ast.Ident
-		obj  types.Object
+	type entry struct {
+		decls            int
+		unset, addressed bool
 	}
-	var decls []decl
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		if vs, ok := n.(*ast.ValueSpec); ok && len(vs.Values) == 0 {
-			for _, name := range vs.Names {
-				if obj := info.Defs[name]; obj != nil && name.Name != "_" {
-					decls = append(decls, decl{name, obj})
-				}
-			}
-		}
-		return true
-	})
-	if len(decls) == 0 {
-		return nil
-	}
-	addressed := map[types.Object]bool{}
+	byName := map[string]*entry{}
+	of := map[types.Object]*entry{}
+	unsetName := map[*ast.Ident]bool{}
 	mark := func(e ast.Expr) {
 		if id, ok := ast.Unparen(e).(*ast.Ident); ok {
-			if obj := info.Uses[id]; obj != nil {
-				addressed[obj] = true
+			if en := of[info.Uses[id]]; en != nil {
+				en.addressed = true
 			}
 		}
 	}
-	// Only the variable itself: `&items[0]` or `&p.f` writes through an
-	// element or the pointee, which leaves what the variable holds alone.
+	var addrOf []ast.Expr
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.ValueSpec:
+			// Visited before its names, so they are known unset when reached.
+			for i, name := range n.Names {
+				if len(n.Values) == 0 || (len(n.Values) == len(n.Names) && isPredeclaredNil(n.Values[i], info)) {
+					unsetName[name] = true
+				}
+			}
+		case *ast.Ident:
+			obj, ok := info.Defs[n]
+			if !ok || n.Name == "_" {
+				return true
+			}
+			// A type switch's `v := x.(type)` defines no object of its own
+			// (each clause has one), but it declares the name all the same.
+			v, isVar := obj.(*types.Var)
+			if obj != nil && (!isVar || v.IsField()) {
+				return true
+			}
+			en := byName[n.Name]
+			if en == nil {
+				en = &entry{}
+				byName[n.Name] = en
+			}
+			en.decls++
+			if isVar && nilable(v.Type()) {
+				of[obj] = en
+				if unsetName[n] {
+					en.unset = true
+				}
+			}
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
-				mark(n.X)
+				addrOf = append(addrOf, n.X)
 			}
 		case *ast.SelectorExpr:
+			// Only the variable itself: `&items[0]` or `&p.f` writes through
+			// an element or the pointee, which leaves what it holds alone.
 			if takesAddress(info.Selections[n]) {
-				mark(n.X)
+				addrOf = append(addrOf, n.X)
 			}
 		}
 		return true
 	})
-	out := make(map[string][]UnsetDecl, len(decls))
-	for _, d := range decls {
-		out[d.name.Name] = append(out[d.name.Name], UnsetDecl{Addressed: addressed[d.obj]})
+	// After the walk: a closure may take the address of a variable it reads
+	// before the walk reaches the declaration's object in source order.
+	for _, e := range addrOf {
+		mark(e)
+	}
+	var out map[string]LocalDecl
+	for name, en := range byName {
+		if en.decls < 2 && !en.unset && !en.addressed {
+			continue
+		}
+		if out == nil {
+			out = map[string]LocalDecl{}
+		}
+		out[name] = LocalDecl{Decls: en.decls, Unset: en.unset, Addressed: en.addressed}
 	}
 	return out
+}
+
+// isPredeclaredNil reports whether e is the predeclared nil, not a variable
+// that took its name.
+func isPredeclaredNil(e ast.Expr, info *types.Info) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	_, isNil := info.Uses[id].(*types.Nil)
+	return isNil
+}
+
+// nilable reports whether a type's zero value is nil.
+func nilable(t types.Type) bool {
+	switch t.Underlying().(type) {
+	case *types.Pointer, *types.Slice, *types.Map, *types.Interface, *types.Chan, *types.Signature:
+		return true
+	}
+	return false
 }
 
 // sliceStores returns what fn's body puts in a slice variable's elements other

@@ -33,6 +33,10 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 	if r.cfg == nil || !r.cfg.Schema.NullableWhenNil || schema == nil || node == nil {
 		return schema
 	}
+	// `Encode((items))` writes the same variable as `Encode(items)`.
+	for arg != nil && arg.GetKind() == metadata.KindParen && arg.X != nil {
+		arg = arg.X
+	}
 	if arg == nil || arg.GetKind() != metadata.KindIdent || !arg.Local {
 		return schema
 	}
@@ -48,97 +52,85 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 		return schema
 	}
 	name := arg.GetName()
-	assigns, unset := declWritesOf(impl, node.GetEdge(), name)
-	if !mayHoldNil(assigns, unset, name) {
+	assigns, decl := declWritesOf(impl, node.GetEdge(), name)
+	if !mayHoldNil(assigns, decl, name) {
 		return schema
 	}
 	return admitNull(schema)
 }
 
 // declWritesOf returns what the declaration whose body holds a call site
-// writes to the local `name`: its assignments, in source order, and its
-// value-less declarations of the name.
+// writes to the local `name`: its assignments, in source order, and what its
+// declarations of the name say (Function.LocalDecls).
 //
 // The scopes are callerAssignmentMap's — the calling function, the calling
 // method, then for a closure the function or method it is declared in — and
-// the first that writes the name in either way answers. callerAssignmentMap
-// itself cannot be used: it keys on an assignment, and `var items []Item`
-// followed by nothing but the encode assigns nothing.
-func declWritesOf(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name string) ([]metadata.Assignment, []metadata.UnsetDecl) {
+// the first that writes the name in either way answers. A site with a
+// receiver is a method, so a same-named function never answers for it.
+// callerAssignmentMap itself cannot be used: it keys on an assignment, and
+// `var items []Item` followed by nothing but the encode assigns nothing.
+func declWritesOf(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name string) ([]metadata.Assignment, metadata.LocalDecl) {
 	if edge == nil || name == "" {
-		return nil, nil
+		return nil, metadata.LocalDecl{}
 	}
 	meta := impl.meta
-	pick := func(fn *metadata.Function, m *metadata.Method) ([]metadata.Assignment, []metadata.UnsetDecl, bool) {
-		var assigns map[string][]metadata.Assignment
-		var unset map[string][]metadata.UnsetDecl
-		switch {
-		case fn != nil:
-			assigns, unset = fn.AssignmentMap, fn.UnsetDecls
-		case m != nil:
-			assigns, unset = m.AssignmentMap, m.UnsetDecls
-		default:
-			return nil, nil, false
+	pick := func(assigns map[string][]metadata.Assignment, decls map[string]metadata.LocalDecl) ([]metadata.Assignment, metadata.LocalDecl, bool) {
+		d, declared := decls[name]
+		if len(assigns[name]) == 0 && !declared {
+			return nil, metadata.LocalDecl{}, false
 		}
-		if len(assigns[name]) == 0 && len(unset[name]) == 0 {
-			return nil, nil, false
-		}
-		return assigns[name], unset[name], true
+		return assigns[name], d, true
 	}
 	for _, site := range []*metadata.Call{&edge.Caller, edge.ParentFunction} {
 		if site == nil {
 			continue
 		}
 		pkg, fname := impl.GetString(site.Pkg), impl.GetString(site.Name)
-		if a, u, ok := pick(findFunctionByName(meta, pkg, fname), nil); ok {
-			return a, u
-		}
 		if recv := impl.GetString(site.RecvType); recv != "" {
-			if a, u, ok := pick(nil, findMethodByName(meta, pkg, recv, fname)); ok {
-				return a, u
+			if m := findMethodByName(meta, pkg, recv, fname); m != nil {
+				if a, d, ok := pick(m.AssignmentMap, m.LocalDecls); ok {
+					return a, d
+				}
+			}
+			continue
+		}
+		if fn := findFunctionByName(meta, pkg, fname); fn != nil {
+			if a, d, ok := pick(fn.AssignmentMap, fn.LocalDecls); ok {
+				return a, d
 			}
 		}
 	}
-	return nil, nil
+	return nil, metadata.LocalDecl{}
 }
 
 // mayHoldNil reports whether a local can still hold nil after the writes a
-// declaration makes to it, read in source order: a value-less declaration or
-// an assignment of nil leaves it nil, an append to itself keeps whatever it
-// held (a loop that runs no times appends nothing, and appending nothing to a
-// nil slice returns nil), and any other value — a literal, make, new, a call
-// result — settles it as not known to be nil.
+// declaration makes to it, read in source order: a declaration that gives it
+// no value (or nil) or an assignment of nil leaves it nil, an append to itself
+// keeps whatever it held (a loop that runs no times appends nothing, and
+// appending nothing to a nil slice returns nil), and any other value — a
+// literal, make, new, a call result — settles it as not known to be nil.
 //
 // Reading the last write and not every path through the body is the honest
 // limit of a name-keyed record: `if q { items = nil }` is the last write and
 // widens, `var items []Item; if q { items = fetch() }` ends on a call and does
 // not, though it could be nil. The miss keeps today's schema; nothing here
 // claims null for a value it cannot see. Writes are not cut at the response
-// call either: `items = make(…); Encode(items); items = nil` widens, since
-// the record holds no position to cut them at — looser, never another shape.
+// call either: `items = make(…); Encode(items); items = nil` widens. A source
+// position is not an execution order — a loop runs the later write before the
+// next encode, and a closure's encode runs after the writes that follow its
+// literal — so a cut there would trade this looser answer for a wrong one.
 //
 // Two declarations of one name are two variables the record cannot tell
-// apart, so any second declaration answers nothing: two value-less `var
-// items` (route closures in one setup function, whose writes all land in
-// that function's record), or one beside a declaring assignment (`items :=
-// …` elsewhere in the body). Neither does a declaration whose address the
-// body takes: what is written through `&items` is no assignment.
-func mayHoldNil(assigns []metadata.Assignment, unset []metadata.UnsetDecl, name string) bool {
-	for _, u := range unset {
-		if u.Addressed {
-			return false
-		}
-	}
-	decls := len(unset)
-	for i := range assigns {
-		if assigns[i].Decl {
-			decls++
-		}
-	}
-	if decls > 1 {
+// apart, so a second declaration of any form answers nothing: two route
+// closures in one setup function, whose writes all land in that function's
+// record, or a range variable shadowing the outer one. Neither does a
+// variable whose address the body takes: what is written through `&items`
+// is no assignment.
+func mayHoldNil(assigns []metadata.Assignment, decl metadata.LocalDecl, name string) bool {
+	if decl.Decls > 1 || decl.Addressed {
 		return false
 	}
-	nilNow := len(unset) > 0
+	nilNow := decl.Unset
 	for i := range assigns {
 		a := &assigns[i]
 		switch {

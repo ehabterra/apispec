@@ -68,7 +68,73 @@ func (handlers) list(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(items)
 }
 
+// Parenthesised, the argument is the same variable.
+func listParen(w http.ResponseWriter, r *http.Request) {
+	var items []Item
+	_ = json.NewEncoder(w).Encode((items))
+}
+
+// Initialised to nil in a method, whose metadata keeps no record of a var
+// initialiser.
+func (handlers) listNilInit(w http.ResponseWriter, r *http.Request) {
+	var items []Item = nil
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+// A function and a method share a name; each body is judged by its own writes.
+func show(w http.ResponseWriter, r *http.Request) {
+	var items []Item
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+// Two writes of one type under one status: the empty arm sends [] and the
+// other null, so the status admits null.
+func mergeSameType(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("empty") != "" {
+		found := []Item{}
+		_ = json.NewEncoder(w).Encode(found)
+		return
+	}
+	var none []Item
+	_ = json.NewEncoder(w).Encode(none)
+}
+
 // --- not widened ---
+
+func (handlers) show(w http.ResponseWriter, r *http.Request) {
+	items := []Item{}
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+// The range variable shadows the nil one; what is written is the element.
+func listRangeShadow(w http.ResponseWriter, r *http.Request) {
+	var items []Item
+	_ = items
+	for _, items := range [][]Item{{}} {
+		_ = json.NewEncoder(w).Encode(items)
+	}
+}
+
+// Initialised to nil, then filled through its address.
+func listNilInitAddressed(w http.ResponseWriter, r *http.Request) {
+	var items []Item = nil
+	p := &items
+	*p = fetch()
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+// Two route closures in one method each declare items, one with a value. The
+// record cannot tell the declarations apart, so neither is widened.
+func (handlers) register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /method-closure-fetched", func(w http.ResponseWriter, r *http.Request) {
+		var items = fetch()
+		_ = json.NewEncoder(w).Encode(items)
+	})
+	mux.HandleFunc("GET /method-closure-nil", func(w http.ResponseWriter, r *http.Request) {
+		var items []Item
+		_ = json.NewEncoder(w).Encode(items)
+	})
+}
 
 // Overwritten by a call result: of unknown nil-ness.
 func listReassigned(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +200,14 @@ func main() {
 	mux.HandleFunc("GET /list-method", handlers{}.list)
 	mux.HandleFunc("GET /list-reassigned", listReassigned)
 	mux.HandleFunc("GET /list-addressed", listAddressed)
+	mux.HandleFunc("GET /list-paren", listParen)
+	mux.HandleFunc("GET /list-nil-init", handlers{}.listNilInit)
+	mux.HandleFunc("GET /show-func", show)
+	mux.HandleFunc("GET /show-method", handlers{}.show)
+	mux.HandleFunc("GET /merge-same-type", mergeSameType)
+	mux.HandleFunc("GET /list-range-shadow", listRangeShadow)
+	mux.HandleFunc("GET /list-nil-init-addressed", listNilInitAddressed)
+	handlers{}.register(mux)
 	mux.HandleFunc("GET /list-closure", func(w http.ResponseWriter, r *http.Request) {
 		var items []Item
 		_ = json.NewEncoder(w).Encode(items)
