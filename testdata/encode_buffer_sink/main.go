@@ -111,6 +111,22 @@ func viaFunc(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// discardFlush encodes into a buffer but sends its bytes to the discard sink.
+func discardFlush(w http.ResponseWriter, r *http.Request) {
+	var buf bytes.Buffer
+	if err := xml.NewEncoder(&buf).Encode(Internal{}); err != nil {
+		return
+	}
+	_, _ = buf.WriteTo(io.Discard)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// fieldWriter encodes into the real writer through an interface-typed field.
+func fieldWriter(w http.ResponseWriter, r *http.Request) {
+	dst := struct{ Writer io.Writer }{Writer: w}
+	_ = xml.NewEncoder(dst.Writer).Encode(Sitemap{})
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /sitemap", writeToSink)
@@ -119,5 +135,7 @@ func main() {
 	mux.HandleFunc("GET /var-encoder", varEncoder)
 	mux.HandleFunc("GET /via-helper", viaHelper)
 	mux.HandleFunc("GET /via-func", viaFunc)
+	mux.HandleFunc("GET /discard-flush", discardFlush)
+	mux.HandleFunc("GET /field-writer", fieldWriter)
 	_ = http.ListenAndServe(":8080", mux)
 }
