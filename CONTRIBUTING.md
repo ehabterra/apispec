@@ -96,13 +96,16 @@ that someone else has already opened.
   count. A plain mention such as `see #123` does not claim anything.
 - **Closing releases it.** If the pull request is closed without being merged,
   the bot removes the assignment and notes on the issue that it is free again.
-  If you can't finish, just say so on the issue and it will be released.
+  If you can't finish, just say so on the issue and it will be released. A
+  maintainer can also release a claim by unassigning you; the bot won't put the
+  assignment back, so ask on the issue if you want it again.
 - **Stale claims.** If an assigned issue has had no activity for about two
   weeks, a maintainer may check in and, without a reply, release it for
   someone else.
 - **Already assigned?** If you open a pull request for an issue someone else
   holds, the bot says so on your pull request and a maintainer will look at how
-  the two pieces of work fit together. Occasionally two pull requests for the
+  the two pieces of work fit together. If two pull requests claim the same issue
+  at the same moment, the earlier claim stands and the bot withdraws the other. Occasionally two pull requests for the
   same issue both arrive; the maintainers then merge the one that fits the
   codebase best and explain why on the other.
 

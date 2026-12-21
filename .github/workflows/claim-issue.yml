@@ -9,13 +9,18 @@ name: Claim linked issue
 # pull_request_target gives the job a token that can edit issues on pull
 # requests from forks. That is safe here only because the job never checks out
 # or runs the pull request's code: it reads the PR body and calls the API.
+#
+# A claim is recorded as a comment the workflow itself writes on the issue,
+# naming the pull request. Only the workflow's own comments count, a claim is
+# released by a matching release comment or by a maintainer unassigning the
+# author, and the earliest live claim wins if two pull requests race.
 on:
   pull_request_target:
     types: [opened, reopened, edited, ready_for_review, closed]
 
 permissions:
   issues: write
-  pull-requests: write
+  pull-requests: read
 
 concurrency:
   group: claim-issue-${{ github.event.pull_request.number }}
@@ -29,100 +34,155 @@ jobs:
       - uses: actions/github-script@v7
         with:
           script: |
-            const pr = context.payload.pull_request;
-            const action = context.payload.action;
-            const author = pr.user.login;
             const { owner, repo } = context.repo;
+            const BOT = 'github-actions[bot]';
+            // Re-read the pull request: an event can be stale (a run for an edit
+            // may replace a pending run for the close), so act on current state.
+            const { data: pr } = await github.rest.pulls.get({
+              owner, repo, pull_number: context.payload.pull_request.number,
+            });
+            const author = pr.user.login;
+            const closedUnmerged = pr.state === 'closed' && !pr.merged;
+
+            const claimTag = (p, assigned) => `<!-- claim-issue:${p}:${assigned ? 'assigned' : 'comment'} -->`;
+            const releaseTag = (p) => `<!-- claim-release:${p} -->`;
+            const noteTag = (n) => `<!-- claim-note:${n} -->`;
+            const ledgerTag = '<!-- claim-ledger -->';
+
+            async function botComments(number) {
+              const all = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: number, per_page: 100,
+              });
+              return all.filter(c => c.user && c.user.login === BOT);
+            }
+
+            // Claims recorded on an issue, oldest first, with whether each is
+            // still live: its PR is open, no release was written for it, and an
+            // assigned claim's author is still assigned (a maintainer unassigning
+            // them releases it).
+            async function claimsOn(issue) {
+              const comments = await botComments(issue.number);
+              const released = new Set();
+              for (const c of comments) {
+                const m = /<!-- claim-release:(\d+) -->/.exec(c.body || '');
+                if (m) released.add(Number(m[1]));
+              }
+              const assignees = (issue.assignees || []).map(a => a.login);
+              const out = [];
+              for (const c of comments) {
+                const m = /<!-- claim-issue:(\d+):(assigned|comment) -->/.exec(c.body || '');
+                if (!m) continue;
+                const p = Number(m[1]);
+                let o;
+                try {
+                  ({ data: o } = await github.rest.pulls.get({ owner, repo, pull_number: p }));
+                } catch (e) {
+                  continue; // not a pull request (deleted, or an issue number)
+                }
+                const assigned = m[2] === 'assigned';
+                const live = o.state === 'open' && !released.has(p) &&
+                  (!assigned || assignees.includes(o.user.login));
+                out.push({ pr: p, author: o.user.login, assigned, live, released: released.has(p) });
+              }
+              return out;
+            }
+
+            // Issues this PR has claimed, kept in a ledger comment on the PR so a
+            // claim is still released after the link is edited out of the body.
+            async function ledger() {
+              const c = (await botComments(pr.number)).find(x => (x.body || '').includes(ledgerTag));
+              const m = c && /<!-- claimed:([\d,]*) -->/.exec(c.body);
+              return { comment: c, issues: m && m[1] ? m[1].split(',').map(Number) : [] };
+            }
+            async function recordInLedger(n) {
+              const l = await ledger();
+              if (l.issues.includes(n)) return;
+              const issues = [...l.issues, n].sort((a, b) => a - b);
+              const body = `${ledgerTag}<!-- claimed:${issues.join(',')} -->This pull request claims ${issues.map(i => `#${i}`).join(', ')}. Closing it without merging releases the claim.`;
+              if (l.comment) await github.rest.issues.updateComment({ owner, repo, comment_id: l.comment.id, body });
+              else await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+            }
+
+            async function getIssue(n) {
+              try {
+                const { data } = await github.rest.issues.get({ owner, repo, issue_number: n });
+                return data.pull_request ? null : data;
+              } catch (e) {
+                return null;
+              }
+            }
 
             // Closing keywords GitHub recognises, same-repository refs only.
             const re = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b/gi;
             const linked = [...new Set([...(pr.body || '').matchAll(re)].map(m => Number(m[1])))];
-            if (linked.length === 0) {
-              core.info('No linked issues.');
-              return;
-            }
 
-            const marker = (n) => `<!-- claim-issue:${n} -->`;
-
-            async function markers(number) {
-              const comments = await github.paginate(github.rest.issues.listComments, {
-                owner, repo, issue_number: number, per_page: 100,
-              });
-              return comments
-                .map(c => /<!-- claim-issue:(\d+) -->/.exec(c.body || ''))
-                .filter(Boolean)
-                .map(m => Number(m[1]));
-            }
-            const hasMarker = async (number, n) => (await markers(number)).includes(n);
-
-            // A claim recorded only as a comment (the author could not be
-            // assigned) still counts while its pull request is open.
-            async function openCommentClaim(n) {
-              for (const other of await markers(n)) {
-                if (other === pr.number) continue;
-                const { data: o } = await github.rest.pulls.get({ owner, repo, pull_number: other });
-                if (o.state === 'open') return other;
-              }
-              return null;
-            }
-
-            for (const n of linked) {
-              let issue;
-              try {
-                ({ data: issue } = await github.rest.issues.get({ owner, repo, issue_number: n }));
-              } catch (e) {
-                core.info(`#${n}: not found (${e.status}).`);
-                continue;
-              }
-              if (issue.pull_request) continue; // a PR number, not an issue
-              const assignees = (issue.assignees || []).map(a => a.login);
-
-              if (action === 'closed') {
-                // A merged PR closes its issue through the keyword; only an
-                // unmerged close releases the claim.
-                if (pr.merged || issue.state !== 'open') continue;
-                const assigned = assignees.includes(author);
-                if (!assigned && !(await hasMarker(n, pr.number))) continue;
-                if (!assigned && assignees.length > 0) continue; // someone else holds it now
-                if (assigned) {
+            if (closedUnmerged) {
+              // Release every claim this PR owns, linked now or recorded earlier.
+              const owned = [...new Set([...linked, ...(await ledger()).issues])];
+              for (const n of owned) {
+                const issue = await getIssue(n);
+                if (!issue) continue;
+                const mine = (await claimsOn(issue)).find(c => c.pr === pr.number && !c.released);
+                if (!mine) continue; // this PR never claimed it, or already released
+                const assignees = (issue.assignees || []).map(a => a.login);
+                if (mine.assigned && assignees.includes(author)) {
                   await github.rest.issues.removeAssignees({ owner, repo, issue_number: n, assignees: [author] });
                 }
+                const free = issue.state === 'open' ? ', so this issue is free to pick up again' : '';
                 await github.rest.issues.createComment({
                   owner, repo, issue_number: n,
-                  body: `#${pr.number} was closed without being merged, so this issue is free to pick up again.`,
+                  body: `${releaseTag(pr.number)}#${pr.number} was closed without being merged${free}.`,
                 });
-                core.info(`#${n}: released ${author}.`);
-                continue;
+                core.info(`#${n}: released claim of #${pr.number}.`);
               }
+              return;
+            }
+            if (pr.state !== 'open') return; // merged: the keyword closes the issue
 
-              if (issue.state !== 'open' || pr.state !== 'open') continue;
+            for (const n of linked) {
+              const issue = await getIssue(n);
+              if (!issue || issue.state !== 'open') continue;
+              const claims = await claimsOn(issue);
+              const mine = claims.find(c => c.pr === pr.number);
+              if (mine) continue; // claimed before, live or released: never revive
+              const assignees = (issue.assignees || []).map(a => a.login);
+              const otherLive = claims.find(c => c.live);
 
-              if (assignees.includes(author)) continue;
-              const heldBy = assignees.length > 0 ? 'someone else' : null;
-              const otherPR = heldBy ? null : await openCommentClaim(n);
-              if (heldBy || otherPR) {
-                // Someone else already holds the issue: tell the PR author once.
-                if (await hasMarker(pr.number, n)) continue;
-                const who = heldBy ? 'is already assigned to someone else' : `is already being worked on in #${otherPR}`;
+              if ((assignees.length > 0 && !assignees.includes(author)) || otherLive) {
+                // Someone else holds it: tell this PR's author once.
+                const notes = await botComments(pr.number);
+                if (notes.some(c => (c.body || '').includes(noteTag(n)))) continue;
+                const who = otherLive ? `is already being worked on in #${otherLive.pr}` : 'is already assigned to someone else';
                 await github.rest.issues.createComment({
                   owner, repo, issue_number: pr.number,
-                  body: `${marker(n)}Thanks for the pull request! #${n} ${who}, so a maintainer will look at how the two pieces of work fit together. See [Claiming an issue](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#claiming-an-issue).`,
+                  body: `${noteTag(n)}Thanks for the pull request! #${n} ${who}, so a maintainer will look at how the two pieces of work fit together. See [Claiming an issue](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#claiming-an-issue).`,
                 });
                 continue;
               }
+              if (assignees.includes(author)) continue; // already theirs (e.g. assigned by a maintainer)
 
               const { data: updated } = await github.rest.issues.addAssignees({
                 owner, repo, issue_number: n, assignees: [author],
               });
               const took = (updated.assignees || []).some(a => a.login === author);
-              core.info(`#${n}: assign ${author} -> ${took ? 'assigned' : 'not assignable'}.`);
-
               // GitHub only assigns people with access to the repository or who
-              // have commented on the issue, so a first-time contributor may not
-              // be assignable. The comment records the claim either way.
-              if (await hasMarker(n, pr.number)) continue;
+              // have commented on the issue; otherwise the comment is the claim.
               await github.rest.issues.createComment({
                 owner, repo, issue_number: n,
-                body: `${marker(pr.number)}This issue is being worked on in #${pr.number}${took ? '' : ` by @${author}`}. Please check with them there before starting on it.`,
+                body: `${claimTag(pr.number, took)}This issue is being worked on in #${pr.number}${took ? '' : ` by @${author}`}. Please check with them there before starting on it.`,
               });
+              await recordInLedger(n);
+
+              // Two PRs can claim at the same moment. The earliest live claim
+              // wins; a later one steps back and says so.
+              const after = await claimsOn((await github.rest.issues.get({ owner, repo, issue_number: n })).data);
+              const first = after.find(c => c.live || c.pr === pr.number);
+              if (first && first.pr !== pr.number) {
+                if (took) await github.rest.issues.removeAssignees({ owner, repo, issue_number: n, assignees: [author] });
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: n,
+                  body: `${releaseTag(pr.number)}#${first.pr} claimed this first, so #${pr.number}'s claim is withdrawn.`,
+                });
+              }
+              core.info(`#${n}: claimed for #${pr.number} (${took ? 'assigned' : 'comment'}).`);
             }
