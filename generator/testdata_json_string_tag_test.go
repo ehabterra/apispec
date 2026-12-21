@@ -28,7 +28,25 @@ import (
 func TestTestdata_JSONStringTag(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "json_string_tag", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 	noNullSchemas(t, out)
+
+	// Every route must be present: Big is also reached through Outer and
+	// POST /decode, so the component checks alone would not notice a missing
+	// GET /big.
+	for _, route := range []struct {
+		method, path string
+		op           *intspec.Operation
+	}{
+		{"GET", "/big", out.Paths["/big"].Get},
+		{"GET", "/outer", out.Paths["/outer"].Get},
+		{"GET", "/anon", out.Paths["/anon"].Get},
+		{"POST", "/decode", out.Paths["/decode"].Post},
+	} {
+		if route.op == nil {
+			t.Errorf("%s %s missing", route.method, route.path)
+		}
+	}
 
 	for _, name := range []string{"Big", "Outer"} {
 		s := componentByName(out, name)
@@ -86,6 +104,9 @@ func TestTestdata_JSONStringTag(t *testing.T) {
 	dec := out.Paths["/decode"].Post
 	if dec == nil || dec.RequestBody == nil {
 		t.Fatal("POST /decode: request body missing")
+	}
+	if len(dec.RequestBody.Content) == 0 {
+		t.Fatal("POST /decode: request body has no content")
 	}
 	for _, media := range dec.RequestBody.Content {
 		if media.Schema == nil || !strings.HasSuffix(media.Schema.Ref, "_Big") {
