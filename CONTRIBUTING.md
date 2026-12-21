@@ -70,11 +70,41 @@ the code it started with, and a browser refresh will not pick up a new build.
 Before writing a feature or fixing an issue, please:
 
 1. **Check existing issues** on GitHub to see if your idea or bug is already being discussed
-2. **Add comments** to relevant issues if you want to contribute or have questions
-3. **Create a new issue** to discuss your proposal if it doesn't exist yet - I'd love to hear your ideas!
-4. **Wait for feedback** before starting implementation (if possible) to avoid duplicate work
+2. **Check the issue is free**: an issue with an assignee, or with an open pull request linked to it, is already taken (see [Claiming an issue](#claiming-an-issue))
+3. **Comment on the issue** to say you'd like to work on it, or to ask questions
+4. **Create a new issue** to discuss your proposal if it doesn't exist yet - I'd love to hear your ideas!
+5. **Wait for feedback** before starting implementation (if possible) to avoid duplicate work
 
 This helps us work together effectively and ensures contributions align with the project's direction.
+
+### Claiming an issue
+
+One person works on an issue at a time, so nobody spends an evening on a fix
+that someone else has already opened.
+
+- **Unassigned issues are free to pick up.** If an issue has an assignee, or a
+  comment saying it is being worked on in an open pull request, it is taken.
+  Please don't open a competing pull request for it; ask on the issue instead.
+- **Say you're taking it.** Comment on the issue ("I'd like to work on this")
+  and a maintainer will assign it to you.
+- **Opening a pull request claims it too.** Link the issue with a closing
+  keyword in the pull request description, such as `Fixes #123`. A bot assigns
+  the issue to the author of the first open pull request that links it. If
+  GitHub won't let it assign you (it only assigns people who have commented on
+  the issue or have access to the repository), it leaves a comment on the issue
+  recording your claim instead, which counts the same. Draft pull requests
+  count. A plain mention such as `see #123` does not claim anything.
+- **Closing releases it.** If the pull request is closed without being merged,
+  the bot removes the assignment and notes on the issue that it is free again.
+  If you can't finish, just say so on the issue and it will be released.
+- **Stale claims.** If an assigned issue has had no activity for about two
+  weeks, a maintainer may check in and, without a reply, release it for
+  someone else.
+- **Already assigned?** If you open a pull request for an issue someone else
+  holds, the bot says so on your pull request and a maintainer will look at how
+  the two pieces of work fit together. Occasionally two pull requests for the
+  same issue both arrive; the maintainers then merge the one that fits the
+  codebase best and explain why on the other.
 
 ## Making Changes
 
@@ -232,7 +262,7 @@ If you're unsure about any step, feel free to ask questions or create a draft PR
 4. Check `git status` is clean — no generated specs, configs or binaries left behind
 5. Update documentation if needed
 6. Create a Pull Request with a clear description
-7. Reference any related issues
+7. Link the issue it fixes with a closing keyword (`Fixes #123`), which also claims it — see [Claiming an issue](#claiming-an-issue)
 
 **Note**: PRs don't need to be perfect. If you're stuck or unsure about something, feel free to open a draft PR and ask for help. Collaboration and feedback help us all improve!
 

@@ -1,0 +1,128 @@
+name: Claim linked issue
+
+# Assigns an issue to the author of the first open pull request that links it
+# with a closing keyword ("Fixes #123"), so everyone can see the issue is taken
+# and nobody starts a duplicate. When that pull request is closed without being
+# merged, the assignment is released again. An issue that already has an
+# assignee is never reassigned.
+#
+# pull_request_target gives the job a token that can edit issues on pull
+# requests from forks. That is safe here only because the job never checks out
+# or runs the pull request's code: it reads the PR body and calls the API.
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review, closed]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: claim-issue-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  claim:
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const action = context.payload.action;
+            const author = pr.user.login;
+            const { owner, repo } = context.repo;
+
+            // Closing keywords GitHub recognises, same-repository refs only.
+            const re = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b/gi;
+            const linked = [...new Set([...(pr.body || '').matchAll(re)].map(m => Number(m[1])))];
+            if (linked.length === 0) {
+              core.info('No linked issues.');
+              return;
+            }
+
+            const marker = (n) => `<!-- claim-issue:${n} -->`;
+
+            async function markers(number) {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: number, per_page: 100,
+              });
+              return comments
+                .map(c => /<!-- claim-issue:(\d+) -->/.exec(c.body || ''))
+                .filter(Boolean)
+                .map(m => Number(m[1]));
+            }
+            const hasMarker = async (number, n) => (await markers(number)).includes(n);
+
+            // A claim recorded only as a comment (the author could not be
+            // assigned) still counts while its pull request is open.
+            async function openCommentClaim(n) {
+              for (const other of await markers(n)) {
+                if (other === pr.number) continue;
+                const { data: o } = await github.rest.pulls.get({ owner, repo, pull_number: other });
+                if (o.state === 'open') return other;
+              }
+              return null;
+            }
+
+            for (const n of linked) {
+              let issue;
+              try {
+                ({ data: issue } = await github.rest.issues.get({ owner, repo, issue_number: n }));
+              } catch (e) {
+                core.info(`#${n}: not found (${e.status}).`);
+                continue;
+              }
+              if (issue.pull_request) continue; // a PR number, not an issue
+              const assignees = (issue.assignees || []).map(a => a.login);
+
+              if (action === 'closed') {
+                // A merged PR closes its issue through the keyword; only an
+                // unmerged close releases the claim.
+                if (pr.merged || issue.state !== 'open') continue;
+                const assigned = assignees.includes(author);
+                if (!assigned && !(await hasMarker(n, pr.number))) continue;
+                if (!assigned && assignees.length > 0) continue; // someone else holds it now
+                if (assigned) {
+                  await github.rest.issues.removeAssignees({ owner, repo, issue_number: n, assignees: [author] });
+                }
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: n,
+                  body: `#${pr.number} was closed without being merged, so this issue is free to pick up again.`,
+                });
+                core.info(`#${n}: released ${author}.`);
+                continue;
+              }
+
+              if (issue.state !== 'open' || pr.state !== 'open') continue;
+
+              if (assignees.includes(author)) continue;
+              const heldBy = assignees.length > 0 ? 'someone else' : null;
+              const otherPR = heldBy ? null : await openCommentClaim(n);
+              if (heldBy || otherPR) {
+                // Someone else already holds the issue: tell the PR author once.
+                if (await hasMarker(pr.number, n)) continue;
+                const who = heldBy ? 'is already assigned to someone else' : `is already being worked on in #${otherPR}`;
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: pr.number,
+                  body: `${marker(n)}Thanks for the pull request! #${n} ${who}, so a maintainer will look at how the two pieces of work fit together. See [Claiming an issue](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#claiming-an-issue).`,
+                });
+                continue;
+              }
+
+              const { data: updated } = await github.rest.issues.addAssignees({
+                owner, repo, issue_number: n, assignees: [author],
+              });
+              const took = (updated.assignees || []).some(a => a.login === author);
+              core.info(`#${n}: assign ${author} -> ${took ? 'assigned' : 'not assignable'}.`);
+
+              // GitHub only assigns people with access to the repository or who
+              // have commented on the issue, so a first-time contributor may not
+              // be assignable. The comment records the claim either way.
+              if (await hasMarker(n, pr.number)) continue;
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: n,
+                body: `${marker(pr.number)}This issue is being worked on in #${pr.number}${took ? '' : ` by @${author}`}. Please check with them there before starting on it.`,
+              });
+            }
