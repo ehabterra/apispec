@@ -91,7 +91,7 @@ func (r *responseDestResolver) Enabled() bool {
 // hash, a log. A destination that reaches the writer (directly, through a
 // parameter, an assignment, or struct construction), stays a writer-compatible
 // interface (io.Writer), or cannot be resolved to a type is kept ("honest over
-// wrong").
+// wrong"), unless it names a known sink such as io.Discard.
 func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
 	if !r.Enabled() {
 		return false
@@ -105,11 +105,45 @@ func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *meta
 	if r.bufferReachesWriter(arg, edge, make(map[string]bool, 4)) {
 		return false
 	}
+	return !r.possibleWriter(arg, edge)
+}
+
+// possibleWriter is the fallback after a destination has not been traced to
+// the response writer. A compatible interface can still be the real writer,
+// including one read through a struct field. io.Discard is a known sink even
+// though its declared type is io.Writer.
+func (r *responseDestResolver) possibleWriter(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
 	t := r.leafType(arg, edge, make(map[string]bool, 4))
-	if t == "" || matchAny(r.compatibleREs, t) {
-		return false // unresolved, or a writer-compatible interface — keep
+	if t != "" && !matchAny(r.compatibleREs, t) {
+		return false
 	}
-	return true // resolved to something with no provenance to w — drop
+	return !r.isDiscardWriter(arg, edge)
+}
+
+// isDiscardWriter follows local aliases to the standard-library variable.
+// Match the package path, not the spelling used by the caller: a local struct
+// field named Discard or a variable from another package is not io.Discard.
+func (r *responseDestResolver) isDiscardWriter(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
+	seen := make(map[string]bool, 4)
+	for arg != nil {
+		switch arg.GetKind() {
+		case metadata.KindUnary, metadata.KindStar, metadata.KindParen:
+			arg = arg.X
+		case metadata.KindIdent:
+			name := arg.GetName()
+			if seen[name] {
+				return false
+			}
+			seen[name] = true
+			arg = latestAssignment(r.contextProvider, edge, name)
+		case metadata.KindSelector:
+			return arg.X != nil && arg.X.GetKind() == metadata.KindIdent && arg.X.GetPkg() == "io" &&
+				arg.X.GetType() == "" && arg.Sel != nil && arg.Sel.GetPkg() == "io" && arg.Sel.GetName() == "Discard"
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // AnyArgReachesWriter reports whether any of the call's arguments traces to the
@@ -130,7 +164,7 @@ func (r *responseDestResolver) AnyArgReachesWriter(edge *metadata.CallGraphEdge)
 		if r.reachesWriter(arg, edge, make(map[string]bool, 4)) {
 			return true
 		}
-		if t := r.leafType(arg, edge, make(map[string]bool, 4)); t == "" || matchAny(r.compatibleREs, t) {
+		if r.possibleWriter(arg, edge) {
 			return true // unresolved, or writer-compatible — cannot rule it out
 		}
 	}

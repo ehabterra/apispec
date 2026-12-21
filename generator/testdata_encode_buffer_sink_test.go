@@ -64,18 +64,19 @@ func TestTestdata_EncodeBufferSink(t *testing.T) {
 		// only the file's function table, where methods are not recorded
 		// (issue #645).
 		"/via-helper",
+		"/field-writer", // interface-typed field holding the response writer
 	} {
 		if !xmlBody(t, path) {
-			t.Errorf("%s: no application/xml response — the buffer this encode wrote into "+
-				"is flushed to the response writer, so its body is the response", path)
+			t.Errorf("%s: no application/xml response for an encode into the response writer", path)
 		}
 	}
 
 	// The buffer is never written anywhere. Documenting it would claim a body
 	// the endpoint does not send, which is the half that makes the gate worth
 	// having.
-	if xmlBody(t, "/discarded") {
-		t.Error("/discarded: an application/xml response was documented, but that buffer " +
-			"never reaches a writer — it is encoded and dropped")
+	for _, path := range []string{"/discarded", "/discard-flush"} {
+		if xmlBody(t, path) {
+			t.Errorf("%s: an application/xml response was documented, but that buffer never reaches the response writer", path)
+		}
 	}
 }

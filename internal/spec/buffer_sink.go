@@ -134,7 +134,7 @@ func (r *responseDestResolver) bufferReachesWriter(arg *metadata.CallArgument, e
 			if r.reachesWriter(w, sibling, visited) {
 				return true
 			}
-			if t := r.leafType(w, sibling, make(map[string]bool, 4)); t == "" || matchAny(r.compatibleREs, t) {
+			if r.possibleWriter(w, sibling) {
 				return true
 			}
 		}
