@@ -91,7 +91,9 @@ func (r *responseDestResolver) Enabled() bool {
 // hash, a log. A destination that reaches the writer (directly, through a
 // parameter, an assignment, or struct construction), stays a writer-compatible
 // interface (io.Writer), or cannot be resolved to a type is kept ("honest over
-// wrong").
+// wrong"). The writer-compatible interface exemption covers identifiers and
+// calls, whose value may be the handler's writer; a selector with no writer
+// provenance (io.Discard) is a sink even when its declared type is io.Writer.
 func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
 	if !r.Enabled() {
 		return false
@@ -106,10 +108,24 @@ func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *meta
 		return false
 	}
 	t := r.leafType(arg, edge, make(map[string]bool, 4))
-	if t == "" || matchAny(r.compatibleREs, t) {
+	if t == "" || (matchAny(r.compatibleREs, t) && !selectorLeaf(arg)) {
 		return false // unresolved, or a writer-compatible interface — keep
 	}
 	return true // resolved to something with no provenance to w — drop
+}
+
+// selectorLeaf reports whether the destination expression is a selector
+// (`x.Field`, `pkg.Var`), after stripping address-of/deref/parens. A selector's
+// type is the selected object's declared type: `io.Discard` is an io.Writer,
+// which would match the writer-compatible interfaces even though the value
+// has no provenance to the response writer. The exemption is for unresolved
+// interface values that might be the writer (an io.Writer helper parameter),
+// not for a declared sink, so a selector does not get it.
+func selectorLeaf(arg *metadata.CallArgument) bool {
+	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
+		arg = arg.X
+	}
+	return arg != nil && arg.GetKind() == metadata.KindSelector
 }
 
 // AnyArgReachesWriter reports whether any of the call's arguments traces to the
@@ -130,7 +146,7 @@ func (r *responseDestResolver) AnyArgReachesWriter(edge *metadata.CallGraphEdge)
 		if r.reachesWriter(arg, edge, make(map[string]bool, 4)) {
 			return true
 		}
-		if t := r.leafType(arg, edge, make(map[string]bool, 4)); t == "" || matchAny(r.compatibleREs, t) {
+		if t := r.leafType(arg, edge, make(map[string]bool, 4)); t == "" || (matchAny(r.compatibleREs, t) && !selectorLeaf(arg)) {
 			return true // unresolved, or writer-compatible — cannot rule it out
 		}
 	}

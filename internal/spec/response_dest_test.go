@@ -202,6 +202,25 @@ func TestResponseDestResolver_ConstructorWrapper(t *testing.T) {
 	}
 }
 
+// TestResponseDestResolver_SelectorWriterInterfaceIsSink: a package-level
+// variable selected from another package keeps its declared type (io.Discard
+// is io.Writer, issue #935), but the writer-compatible interface exemption is
+// for unresolved identifiers and calls that may be the handler's writer. A
+// selector with no writer provenance is a sink even when its type is io.Writer.
+func TestResponseDestResolver_SelectorWriterInterfaceIsSink(t *testing.T) {
+	meta := newTestMeta()
+	r := newRespDestResolver(meta)
+
+	discard := mkSelector(meta, mkIdent(meta, "io", ""), mkIdent(meta, "Discard", ""))
+	discard.SetType("io.Writer")
+	if !r.ShouldDrop(discard, &metadata.CallGraphEdge{}) {
+		t.Error("io.Discard (selector declared io.Writer) must drop as a sink")
+	}
+	if r.ShouldDrop(mkIdent(meta, "dst", "io.Writer"), &metadata.CallGraphEdge{}) {
+		t.Error("an io.Writer ident parameter must stay permissive")
+	}
+}
+
 // TestResponseDestResolver_CyclicAssignment: a := b; b := a terminates.
 func TestResponseDestResolver_CyclicAssignment(t *testing.T) {
 	meta := newTestMeta()
