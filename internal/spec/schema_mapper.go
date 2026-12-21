@@ -31,6 +31,34 @@ func NewSchemaMapper(cfg *APISpecConfig) *SchemaMapperImpl {
 	}
 }
 
+// basicNumberSchema returns a fresh schema for a Go numeric basic type, or nil
+// when name is not one. It is the single table every mapping site consults, so
+// a field, a slice element, a map value and a top-level body of the same kind
+// get the identical schema.
+//
+// The format names the width a client generator must use (issue #915): without
+// it, openapi-generator's Java and Kotlin targets pick a 32-bit int and an int64
+// ID above 2^31 overflows. int and uint are 64-bit on every realistic server
+// target, and uint32 does not fit in int32, so all three are int64. Unsigned
+// kinds also state their lower bound.
+func basicNumberSchema(name string) *Schema {
+	switch name {
+	case "int", "int64":
+		return &Schema{Type: "integer", Format: "int64"}
+	case "int8", "int16", "int32", "rune":
+		return &Schema{Type: "integer", Format: "int32"}
+	case "uint", "uint32", "uint64":
+		return &Schema{Type: "integer", Format: "int64", Minimum: 0}
+	case "uint8", "uint16", "byte":
+		return &Schema{Type: "integer", Format: "int32", Minimum: 0}
+	case "float64":
+		return &Schema{Type: "number", Format: "double"}
+	case "float32":
+		return &Schema{Type: "number", Format: "float"}
+	}
+	return nil
+}
+
 // MapGoTypeToOpenAPISchema maps Go types to OpenAPI schemas
 func (s *SchemaMapperImpl) MapGoTypeToOpenAPISchema(goType string) *Schema {
 	// Check type mappings first
@@ -67,28 +95,14 @@ func (s *SchemaMapperImpl) MapGoTypeToOpenAPISchema(goType string) *Schema {
 						Type:                 "object",
 						AdditionalProperties: &Schema{}, // Empty schema allows any type
 					}
-				case "int", "int8", "int16", "int32", "int64":
-					return &Schema{
-						Type:                 "object",
-						AdditionalProperties: &Schema{Type: "integer"},
-					}
-				case "uint", "uint8", "uint16", "uint32", "uint64", "byte":
-					return &Schema{
-						Type:                 "object",
-						AdditionalProperties: &Schema{Type: "integer", Minimum: 0},
-					}
-				case "float32", "float64":
-					return &Schema{
-						Type:                 "object",
-						AdditionalProperties: &Schema{Type: "number"},
-					}
 				case "bool":
 					return &Schema{
 						Type:                 "object",
 						AdditionalProperties: &Schema{Type: "boolean"},
 					}
 				default:
-					// For custom types, recursively map the value type
+					// Numbers and custom types alike: the recursion reaches the
+					// same basic-kind table a field would.
 					return &Schema{
 						Type:                 "object",
 						AdditionalProperties: s.MapGoTypeToOpenAPISchema(valueType),
@@ -107,15 +121,16 @@ func (s *SchemaMapperImpl) MapGoTypeToOpenAPISchema(goType string) *Schema {
 		switch elemType {
 		case "string":
 			return &Schema{Type: "array", Items: &Schema{Type: "string"}}
-		case "int", "int8", "int16", "int32", "int64":
-			return &Schema{Type: "array", Items: &Schema{Type: "integer"}}
-		case "uint", "uint8", "uint16", "uint32", "uint64", "byte":
-			return &Schema{Type: "array", Items: &Schema{Type: "integer", Minimum: 0}}
-		case "float32", "float64":
-			return &Schema{Type: "array", Items: &Schema{Type: "number"}}
+		case "byte", "uint8":
+			// encoding/json writes a byte slice as a base64 string, not as an
+			// array of numbers.
+			return &Schema{Type: "string", Format: "byte"}
 		case "bool":
 			return &Schema{Type: "array", Items: &Schema{Type: "boolean"}}
 		default:
+			if n := basicNumberSchema(elemType); n != nil {
+				return &Schema{Type: "array", Items: n}
+			}
 			// For custom types, create a reference
 			return &Schema{
 				Type: "array",
@@ -130,25 +145,16 @@ func (s *SchemaMapperImpl) MapGoTypeToOpenAPISchema(goType string) *Schema {
 	switch goType {
 	case "string":
 		return &Schema{Type: "string"}
-	case "int", "int8", "int16", "int32", "int64":
-		return &Schema{Type: "integer"}
-	case "uint", "uint8", "uint16", "uint32", "uint64", "byte":
-		return &Schema{Type: "integer", Minimum: 0}
-	case "float32", "float64":
-		return &Schema{Type: "number"}
 	case "bool":
 		return &Schema{Type: "boolean"}
-	case "[]byte":
-		return &Schema{Type: "string", Format: "byte"}
-	case "[]string":
-		return &Schema{Type: "array", Items: &Schema{Type: "string"}}
-	case "[]int":
-		return &Schema{Type: "array", Items: &Schema{Type: "integer"}}
 	case "interface{}", "any":
 		return &Schema{}
 	case "struct{}", "nil", "error":
 		return &Schema{Type: "object"}
 	default:
+		if n := basicNumberSchema(goType); n != nil {
+			return n
+		}
 		if goType != "" {
 			// For custom types, create a reference
 			return addRefSchemaForType(goType)

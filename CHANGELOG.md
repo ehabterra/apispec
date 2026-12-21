@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Numeric formats.** Every Go integer and float was documented as a bare
+  `type: integer` or `type: number`, so client generators such as
+  openapi-generator's Java and Kotlin targets picked a 32-bit int and an
+  `int64` ID above 2^31 overflowed. Numbers now carry their width: `int`,
+  `int64`, `uint`, `uint32` and `uint64` are `format: int64`; the smaller
+  integers, `rune` and `byte` are `format: int32`; `float64` is `double` and
+  `float32` is `float`. The format is the same for a field, a slice element, a
+  map value, a named type and a top-level body. `[]byte` stays a base64
+  string, a `typeMapping` entry still wins, and a route constraint such as
+  `:id<int>` never adds a format and drops one only when it changes the
+  parameter's type (a Go-typed `int64` param keeps `format: int64`) (#915).
+
 ## [0.5.16] - 2026-12-21
 
 WebSocket and Server-Sent Events endpoints are documented as what they are, a

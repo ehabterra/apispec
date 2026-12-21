@@ -105,7 +105,7 @@ func TestSchemaMapper_PointerTypes(t *testing.T) {
 		{
 			name:     "pointer to int",
 			goType:   "*int",
-			expected: &Schema{Type: "integer"},
+			expected: &Schema{Type: "integer", Format: "int64"},
 		},
 		{
 			name:     "pointer to bool",
@@ -156,7 +156,7 @@ func TestSchemaMapper_MapTypes(t *testing.T) {
 			goType: "map[string]int",
 			expected: &Schema{
 				Type:                 "object",
-				AdditionalProperties: &Schema{Type: "integer"},
+				AdditionalProperties: &Schema{Type: "integer", Format: "int64"},
 			},
 		},
 		{
@@ -164,7 +164,7 @@ func TestSchemaMapper_MapTypes(t *testing.T) {
 			goType: "map[string]uint",
 			expected: &Schema{
 				Type:                 "object",
-				AdditionalProperties: &Schema{Type: "integer", Minimum: 0},
+				AdditionalProperties: &Schema{Type: "integer", Format: "int64", Minimum: 0},
 			},
 		},
 		{
@@ -172,7 +172,7 @@ func TestSchemaMapper_MapTypes(t *testing.T) {
 			goType: "map[string]float64",
 			expected: &Schema{
 				Type:                 "object",
-				AdditionalProperties: &Schema{Type: "number"},
+				AdditionalProperties: &Schema{Type: "number", Format: "double"},
 			},
 		},
 		{
@@ -251,7 +251,7 @@ func TestSchemaMapper_SliceTypes(t *testing.T) {
 			goType: "[]int",
 			expected: &Schema{
 				Type:  "array",
-				Items: &Schema{Type: "integer"},
+				Items: &Schema{Type: "integer", Format: "int64"},
 			},
 		},
 		{
@@ -259,7 +259,7 @@ func TestSchemaMapper_SliceTypes(t *testing.T) {
 			goType: "[]uint",
 			expected: &Schema{
 				Type:  "array",
-				Items: &Schema{Type: "integer", Minimum: 0},
+				Items: &Schema{Type: "integer", Format: "int64", Minimum: 0},
 			},
 		},
 		{
@@ -267,7 +267,7 @@ func TestSchemaMapper_SliceTypes(t *testing.T) {
 			goType: "[]float64",
 			expected: &Schema{
 				Type:  "array",
-				Items: &Schema{Type: "number"},
+				Items: &Schema{Type: "number", Format: "double"},
 			},
 		},
 		{
@@ -327,67 +327,67 @@ func TestSchemaMapper_BasicTypes(t *testing.T) {
 		{
 			name:     "int",
 			goType:   "int",
-			expected: &Schema{Type: "integer"},
+			expected: &Schema{Type: "integer", Format: "int64"},
 		},
 		{
 			name:     "int8",
 			goType:   "int8",
-			expected: &Schema{Type: "integer"},
+			expected: &Schema{Type: "integer", Format: "int32"},
 		},
 		{
 			name:     "int16",
 			goType:   "int16",
-			expected: &Schema{Type: "integer"},
+			expected: &Schema{Type: "integer", Format: "int32"},
 		},
 		{
 			name:     "int32",
 			goType:   "int32",
-			expected: &Schema{Type: "integer"},
+			expected: &Schema{Type: "integer", Format: "int32"},
 		},
 		{
 			name:     "int64",
 			goType:   "int64",
-			expected: &Schema{Type: "integer"},
+			expected: &Schema{Type: "integer", Format: "int64"},
 		},
 		{
 			name:     "uint",
 			goType:   "uint",
-			expected: &Schema{Type: "integer", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int64", Minimum: 0},
 		},
 		{
 			name:     "uint8",
 			goType:   "uint8",
-			expected: &Schema{Type: "integer", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int32", Minimum: 0},
 		},
 		{
 			name:     "uint16",
 			goType:   "uint16",
-			expected: &Schema{Type: "integer", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int32", Minimum: 0},
 		},
 		{
 			name:     "uint32",
 			goType:   "uint32",
-			expected: &Schema{Type: "integer", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int64", Minimum: 0},
 		},
 		{
 			name:     "uint64",
 			goType:   "uint64",
-			expected: &Schema{Type: "integer", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int64", Minimum: 0},
 		},
 		{
 			name:     "byte",
 			goType:   "byte",
-			expected: &Schema{Type: "integer", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int32", Minimum: 0},
 		},
 		{
 			name:     "float32",
 			goType:   "float32",
-			expected: &Schema{Type: "number"},
+			expected: &Schema{Type: "number", Format: "float"},
 		},
 		{
 			name:     "float64",
 			goType:   "float64",
-			expected: &Schema{Type: "number"},
+			expected: &Schema{Type: "number", Format: "double"},
 		},
 		{
 			name:     "bool",
@@ -397,7 +397,7 @@ func TestSchemaMapper_BasicTypes(t *testing.T) {
 		{
 			name:     "[]byte",
 			goType:   "[]byte",
-			expected: &Schema{Type: "array", Items: &Schema{Type: "integer", Minimum: 0}},
+			expected: &Schema{Type: "string", Format: "byte"},
 		},
 		{
 			name:     "[]string",
@@ -407,7 +407,7 @@ func TestSchemaMapper_BasicTypes(t *testing.T) {
 		{
 			name:     "[]int",
 			goType:   "[]int",
-			expected: &Schema{Type: "array", Items: &Schema{Type: "integer"}},
+			expected: &Schema{Type: "array", Items: &Schema{Type: "integer", Format: "int64"}},
 		},
 		{
 			name:     "interface{}",
@@ -677,4 +677,72 @@ func schemasEqual(a, b *Schema) bool {
 	}
 
 	return true
+}
+
+// TestBasicNumberSchema pins the one table every mapping site shares (issue
+// #915): each kind's type, width format and unsigned lower bound, a fresh value
+// per call, and nil for anything that is not a numeric basic type.
+func TestBasicNumberSchema(t *testing.T) {
+	cases := []struct {
+		name, typ, format string
+	}{
+		{"int", "integer", "int64"},
+		{"int8", "integer", "int32"},
+		{"int16", "integer", "int32"},
+		{"int32", "integer", "int32"},
+		{"rune", "integer", "int32"},
+		{"int64", "integer", "int64"},
+		{"uint", "integer", "int64"},
+		{"uint8", "integer", "int32"},
+		{"byte", "integer", "int32"},
+		{"uint16", "integer", "int32"},
+		{"uint32", "integer", "int64"},
+		{"uint64", "integer", "int64"},
+		{"float32", "number", "float"},
+		{"float64", "number", "double"},
+	}
+	for _, c := range cases {
+		s := basicNumberSchema(c.name)
+		if s == nil {
+			t.Errorf("%s: nil schema", c.name)
+			continue
+		}
+		if s.Type != c.typ || s.Format != c.format {
+			t.Errorf("%s = {type:%q format:%q}, want {type:%q format:%q}", c.name, s.Type, s.Format, c.typ, c.format)
+		}
+		if s.Minimum != 0 {
+			t.Errorf("%s: minimum = %v, want 0", c.name, s.Minimum)
+		}
+	}
+	if first, second := basicNumberSchema("int64"), basicNumberSchema("int64"); first == second {
+		t.Error("basicNumberSchema returned a shared schema; callers mutate what they get")
+	}
+	for _, name := range []string{"", "string", "bool", "[]byte", "[]int", "*int", "complex128", "uintptr", "main.ID", "time.Duration"} {
+		if s := basicNumberSchema(name); s != nil {
+			t.Errorf("%q: got %+v, want nil", name, s)
+		}
+	}
+}
+
+// TestApplyPathConstraintDropsStaleFormat guards that a constraint retyping a
+// parameter does not keep the format of the type it replaced (issue #915),
+// while one that keeps the type keeps the format.
+func TestApplyPathConstraintDropsStaleFormat(t *testing.T) {
+	retyped := &Parameter{Name: "id", Schema: &Schema{Type: "integer", Format: "int64"}}
+	applyPathConstraint(retyped, "/items/:id<alpha>")
+	if retyped.Schema.Type != "string" || retyped.Schema.Format != "" {
+		t.Errorf("retyped = {type:%q format:%q}, want a plain string", retyped.Schema.Type, retyped.Schema.Format)
+	}
+
+	kept := &Parameter{Name: "id", Schema: &Schema{Type: "integer", Format: "int64"}}
+	applyPathConstraint(kept, "/items/:id<int>")
+	if kept.Schema.Type != "integer" || kept.Schema.Format != "int64" {
+		t.Errorf("kept = {type:%q format:%q}, want integer/int64", kept.Schema.Type, kept.Schema.Format)
+	}
+
+	fromString := &Parameter{Name: "id", Schema: &Schema{Type: "string"}}
+	applyPathConstraint(fromString, "/items/:id<int>")
+	if fromString.Schema.Type != "integer" || fromString.Schema.Format != "" {
+		t.Errorf("fromString = {type:%q format:%q}, want an unformatted integer", fromString.Schema.Type, fromString.Schema.Format)
+	}
 }

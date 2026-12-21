@@ -4216,14 +4216,12 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	switch goType {
 	case "string":
 		return &Schema{Type: "string"}, schemas
-	case "int", "int8", "int16", "int32", "int64", "rune":
+	case "int", "int8", "int16", "int32", "int64", "rune",
+		"uint", "uint8", "uint16", "uint32", "uint64", "byte",
+		"float32", "float64":
 		// rune is an alias for int32, so the mapping is exact. Without it the
 		// name fell through to the default and produced no schema at all.
-		return &Schema{Type: "integer"}, schemas
-	case "uint", "uint8", "uint16", "uint32", "uint64", "byte":
-		return &Schema{Type: "integer", Minimum: 0}, schemas
-	case "float32", "float64":
-		return &Schema{Type: "number"}, schemas
+		return basicNumberSchema(goType), schemas
 	case "bool":
 		return &Schema{Type: "boolean"}, schemas
 	case "time.Time":

@@ -7332,6 +7332,12 @@ func applyPathConstraint(param *Parameter, rawPath string) {
 	}
 	from := c.schema
 	if from.Type != "" {
+		// A format belongs to the type it was mapped with: an accessor typed
+		// int64 carries `format: int64`, which a constraint retyping the value
+		// to string must not keep (issue #915).
+		if from.Type != param.Schema.Type {
+			param.Schema.Format = ""
+		}
 		param.Schema.Type = from.Type
 	}
 	if from.Format != "" {
