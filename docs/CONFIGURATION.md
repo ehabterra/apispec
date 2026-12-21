@@ -751,6 +751,7 @@ components:
           description: ID is the unique identifier of the item.
         price:
           type: number
+          format: double
           description: trailing comments are collected too
 ```
 
