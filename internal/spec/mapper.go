@@ -2357,6 +2357,9 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 		} else if genericType, ok := genericTypes[fieldType]; ok {
 			fieldType = genericType
 		}
+		// The declared type, before aliases are resolved, is what decides
+		// whether a json ",string" option quotes the field.
+		declaredFieldType := fieldType
 
 		// Check if fieldType is an alias/enum and resolve to underlying type
 		// But don't resolve array or map types as we need the original type for enum detection
@@ -2477,6 +2480,11 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 
 				}
 			}
+		}
+
+		if !selfMarshaling && jsonTagHasStringOption(getStringFromPool(meta, field.Tag)) &&
+			jsonStringOptionQuotes(declaredFieldType, pkgName, meta) {
+			fieldSchema = stringEncodedSchema(fieldSchema)
 		}
 
 		prop := schemaOrAny(fieldSchema)
@@ -4391,7 +4399,11 @@ func schemaFromAnonStructLiteral(usedTypes map[string]*Schema, goType string, me
 		if schema.Properties == nil {
 			schema.Properties = map[string]*Schema{}
 		}
-		schema.Properties[propName] = schemaOrAny(fieldSchema)
+		prop := schemaOrAny(fieldSchema)
+		if jsonTagHasStringOption(tag) && jsonStringOptionQuotes(fieldType, "", meta) {
+			prop = stringEncodedSchema(prop)
+		}
+		schema.Properties[propName] = prop
 	}
 	return schema, schemas
 }
@@ -4632,6 +4644,162 @@ func requiredFromTags(cfg *APISpecConfig, ef effectiveField, tag string) bool {
 		return false
 	}
 	return !jsonTagOmitsEmpty(tag)
+}
+
+// jsonTagHasStringOption reports whether a json struct tag carries the
+// "string" option.
+func jsonTagHasStringOption(tag string) bool {
+	return slices.Contains(jsonTagOptions(tag), "string")
+}
+
+// stringEncodedSchema returns the schema of a field that encoding/json writes
+// as a quoted string because of the json ",string" option. A fresh schema
+// keeps the field's own description and deprecation but drops the numeric
+// type, format and bounds, which describe the unquoted value. A field that is
+// already a plain string stays as it is, enum included.
+func stringEncodedSchema(s *Schema) *Schema {
+	if s != nil && s.Type == "string" && s.Ref == "" {
+		return s
+	}
+	out := &Schema{Type: "string"}
+	if s != nil {
+		out.Description, out.Deprecated = s.Description, s.Deprecated
+	}
+	return out
+}
+
+// jsonStringOptionQuotes reports whether encoding/json applies the json
+// ",string" option to a field of type fieldType declared in pkgName.
+//
+// encoding/json follows at most one unnamed pointer, so *T qualifies but **T
+// does not, and then quotes only string, integer, float and boolean kinds.
+// Named types and aliases are judged by their underlying kind, except a named
+// pointer type (type P *int), whose kind is pointer. A type that marshals
+// itself through MarshalJSON or MarshalText ignores the option. On a value
+// field only a value-receiver method is guaranteed to run, since the field is
+// not addressable when the struct is encoded by value; through a pointer
+// field a pointer-receiver method runs too.
+func jsonStringOptionQuotes(fieldType, pkgName string, meta *metadata.Metadata) bool {
+	ref := typemodel.Parse(fieldType)
+	if ref == nil {
+		return false
+	}
+	viaPointer := ref.Kind == typemodel.KindPointer
+	if viaPointer {
+		ref = ref.Elem
+	}
+	if ref == nil || ref.Kind != typemodel.KindNamed {
+		return false
+	}
+	// checkMarshaler applies to the declared type (and any true alias chain
+	// leading to it). Stepping from a defined type to its target (type Count ID)
+	// only inspects the underlying kind: a defined type does not inherit methods
+	// from its target.
+	checkMarshaler := true
+	for depth := 0; depth < 16; depth++ {
+		if ref.Pkg == "" && isJSONQuotableKind(ref.Name) {
+			return true
+		}
+		typ := typeByName(ref.Pkg, ref.Name, meta)
+		if typ == nil && ref.Pkg == "" {
+			typ = typeByName(pkgName, ref.Name, meta)
+		}
+		if typ == nil {
+			return externalTypeQuoted(ref, meta)
+		}
+		if checkMarshaler && declaresJSONMarshaler(meta, typ, viaPointer) {
+			return false
+		}
+		if alias := typ.AliasOf; alias != nil {
+			// A true alias is the target type itself, so an alias of an
+			// unnamed pointer (*int) follows that pointer like the field
+			// would. An alias of a named pointer type is named, and is not
+			// followed.
+			if alias.Pointer {
+				// The alias is itself a pointer, so a field that is already
+				// a pointer to it is two levels deep and is not quoted.
+				if viaPointer {
+					return false
+				}
+				viaPointer = true
+			}
+			ref = &typemodel.TypeRef{Kind: typemodel.KindNamed, Pkg: getStringFromPool(meta, alias.Pkg), Name: getStringFromPool(meta, alias.Name)}
+			continue
+		}
+		switch getStringFromPool(meta, typ.Kind) {
+		case "alias":
+			// A defined type over a builtin (type ID int64) or another type
+			// in the same package (type Count ID).
+			target := getStringFromPool(meta, typ.Target)
+			if isJSONQuotableKind(target) {
+				return true
+			}
+			if target == "" {
+				return false
+			}
+			checkMarshaler = false
+			ref = &typemodel.TypeRef{Kind: typemodel.KindNamed, Pkg: getStringFromPool(meta, typ.Pkg), Name: target}
+		case "other":
+			// Underlying slice, map, array, pointer or channel: not quoted.
+			// A true alias of an unnamed pointer lands here too when it has
+			// no named target to record, and stays unquoted (golden rule #7).
+			return false
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// externalTypeQuoted applies the ",string" rule to a type declared outside
+// the analysed module, using the marshaler and underlying-type facts metadata
+// records for it.
+func externalTypeQuoted(ref *typemodel.TypeRef, meta *metadata.Metadata) bool {
+	if meta == nil {
+		return false
+	}
+	name := ref.Name
+	if ref.Pkg != "" {
+		name = ref.Pkg + "." + ref.Name
+	}
+	fact, ok := meta.ExternalTypes[name]
+	if !ok {
+		fact, ok = meta.ExternalTypes[shortTypeName(name)]
+	}
+	if !ok || fact.Marshaler != metadata.MarshalerNone {
+		return false
+	}
+	return isJSONQuotableKind(fact.Underlying)
+}
+
+// declaresJSONMarshaler reports whether typ has a MarshalJSON or MarshalText
+// method. Pointer-receiver methods count only when includePointerReceiver is
+// set.
+func declaresJSONMarshaler(meta *metadata.Metadata, typ *metadata.Type, includePointerReceiver bool) bool {
+	for i := range typ.Methods {
+		switch getStringFromPool(meta, typ.Methods[i].Name) {
+		case "MarshalJSON", "MarshalText":
+		default:
+			continue
+		}
+		if !includePointerReceiver && strings.HasPrefix(getStringFromPool(meta, typ.Methods[i].Receiver), "*") {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func isJSONQuotableKind(name string) bool {
+	switch name {
+	case "string", "bool",
+		"int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+		"byte", "rune",
+		"float32", "float64":
+		return true
+	}
+	return false
 }
 
 // jsonTagOmitsEmpty reports whether a json struct tag carries an option that
