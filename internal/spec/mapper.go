@@ -2366,9 +2366,13 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 		// A user typeMapping for the declared named type wins over its underlying
 		// kind: resolving first would turn `money.Cents` into `int64` and the
 		// mapping would never be consulted (issue #930).
-		hasTypeMapping := cfg != nil && len(cfg.TypeMapping) > 0 &&
-			(lookupConfigSchema(cfg, fieldType) != nil ||
-				lookupConfigSchema(cfg, qualifyFieldType(fieldType, pkgName)) != nil)
+		// Use the same qualified, pointer-stripped key as the field mapper.
+		// An override it cannot select must not suppress the fallback.
+		hasTypeMapping := false
+		if cfg != nil && len(cfg.TypeMapping) != 0 {
+			mappingKey := strings.TrimPrefix(qualifyFieldType(fieldType, pkgName), "*")
+			hasTypeMapping = lookupConfigSchema(cfg, mappingKey) != nil
+		}
 		if !strings.HasPrefix(fieldType, "[]") && !strings.Contains(fieldType, "map[") && !hasTypeMapping {
 			if resolvedType := resolveUnderlyingType(fieldType, meta); resolvedType != "" {
 				fieldType = resolvedType
