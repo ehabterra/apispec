@@ -51,7 +51,7 @@ func TestTestdata_TypeMappingNamedField(t *testing.T) {
 		noDanglingRefs(t, out)
 
 		o := order(t, out)
-		for _, prop := range []string{"price", "local"} {
+		for _, prop := range []string{"price", "local", "ptr"} {
 			p := o.Properties[prop]
 			if p == nil {
 				t.Errorf("Order.%s missing", prop)
@@ -67,7 +67,7 @@ func TestTestdata_TypeMappingNamedField(t *testing.T) {
 		if p := o.Properties["local"]; p != nil && p.MinLength != 0 {
 			t.Errorf("Order.local minLength = %d, want no constraint from another field", p.MinLength)
 		}
-		for _, prop := range []string{"price", "local"} {
+		for _, prop := range []string{"price", "local", "ptr"} {
 			if p := o.Properties[prop]; p != nil && len(p.Enum) != 0 {
 				t.Errorf("Order.%s = string with enum %v, want no inferred numeric enum", prop, p.Enum)
 			}
@@ -120,6 +120,34 @@ func TestTestdata_TypeMappingNamedField(t *testing.T) {
 		}
 		if p := o.Properties["local"]; p == nil || p.Items == nil || len(p.Items.Enum) != 0 {
 			t.Errorf("Order.local = %+v, want no item enum from another field", p)
+		}
+	})
+
+	t.Run("pointer-only mapping preserves the field fallback", func(t *testing.T) {
+		cfg := spec.DefaultHTTPConfig()
+		cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{
+			GoType:      "*example.com/tm/money.Cents",
+			OpenAPIType: &spec.Schema{Type: "string"},
+		})
+		out := loadTestdataWithFixtureConfig(t, "typemapping_named_field", cfg)
+		noDanglingRefs(t, out)
+
+		p := order(t, out).Properties["ptr"]
+		if p == nil || p.Ref != "" || p.Type != "integer" || p.Format != "int64" || len(p.Enum) != 2 {
+			t.Errorf("Order.ptr = %+v, want the prior inline int64 with numeric enum values", p)
+		}
+	})
+
+	t.Run("value mapping wins for a pointer field when both keys are configured", func(t *testing.T) {
+		cfg := spec.DefaultHTTPConfig()
+		cfg.TypeMapping = append(cfg.TypeMapping,
+			intspec.TypeMapping{GoType: "*example.com/tm/money.Cents", OpenAPIType: &spec.Schema{Type: "boolean"}},
+			intspec.TypeMapping{GoType: "example.com/tm/money.Cents", OpenAPIType: &spec.Schema{Type: "string"}},
+		)
+		out := loadTestdataWithFixtureConfig(t, "typemapping_named_field", cfg)
+		p := order(t, out).Properties["ptr"]
+		if p == nil || p.Ref != "" || p.Type != "string" || len(p.Enum) != 0 {
+			t.Errorf("Order.ptr = %+v, want the selected string mapping without Go enum values", p)
 		}
 	})
 
