@@ -1,4 +1,4 @@
-name: Claim linked issue
+name: probe-b-noconc
 
 # Assigns an issue to the author of the first open pull request that links it
 # with a closing keyword ("Fixes #123"), so everyone can see the issue is taken
@@ -15,16 +15,12 @@ name: Claim linked issue
 # released by a matching release comment or by a maintainer unassigning the
 # author, and the earliest live claim wins if two pull requests race.
 on:
-  pull_request_target:
-    types: [opened, reopened, edited, ready_for_review, closed]
+  push:
+    branches: [tmp/claim-wf-probe]
 
 permissions:
   issues: write
   pull-requests: read
-
-concurrency:
-  group: claim-issue-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
 
 jobs:
   claim:
