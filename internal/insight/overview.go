@@ -719,6 +719,12 @@ func bodyResolution(sc *spec.Schema, comps map[string]*spec.Schema) string {
 	if sc == nil {
 		return bodyUnresolved
 	}
+	// `anyOf: [body, {type: null}]` is a body that may be null
+	// (nullableWhenNil): the union adds null, not a description of the
+	// payload, so it is as resolved as the body itself.
+	if len(sc.AnyOf) == 2 && sc.AnyOf[1] != nil && sc.AnyOf[1].Type == "null" {
+		return bodyResolution(sc.AnyOf[0], comps)
+	}
 	if name := strings.TrimPrefix(sc.Ref, refPrefix); name != "" && name != sc.Ref {
 		target, ok := comps[name]
 		if !ok || strings.Contains(target.Description, placeholderMarker) {

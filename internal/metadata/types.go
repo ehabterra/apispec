@@ -1289,6 +1289,8 @@ type Method struct {
 	ShadowDecls map[string][]Assignment `yaml:"-"`
 	// SliceStores: see Function.SliceStores.
 	SliceStores map[string][]Assignment `yaml:"-"`
+	// LocalDecls: see Function.LocalDecls.
+	LocalDecls map[string]LocalDecl `yaml:"-"`
 	// LiteralVars lists, by the position of a function literal in the method's
 	// body, the variables of the method it reads, and the elements it reads of
 	// its slices (see literalVars, which says for which literals). Not
@@ -1414,6 +1416,13 @@ type Function struct {
 	// to one listed here need not be all it holds. Not serialized, like
 	// AddressedParams.
 	SliceStores map[string][]Assignment `yaml:"-"`
+	// LocalDecls holds, by name, what the body's declarations of local
+	// variables say that AssignmentMap cannot: how many variables share the
+	// name, whether one starts at its zero value (`var items []Item`, which
+	// assigns nothing), and whether the body takes its address, when anything
+	// may be written through it. See localDecls for which names are listed.
+	// Not serialized, like AddressedParams.
+	LocalDecls map[string]LocalDecl `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function
@@ -1665,6 +1674,25 @@ type StructInstance struct {
 	// `func() string()` as though it were the field's contents, and a header
 	// name read from that field is one no client can send (issue #455).
 	FieldKinds map[int]int `yaml:"field_kinds,omitempty"`
+}
+
+// LocalDecl is what a body's declarations of one local name say
+// (Function.LocalDecls).
+type LocalDecl struct {
+	// Decls counts the declarations of the name: `var`, `:=`, a range
+	// variable, a closure parameter, a type switch's symbol. Two or more are
+	// two variables a name-keyed record cannot tell apart.
+	Decls int
+	// Unset reports that a declaration of a nilable variable gives it no
+	// value, or the predeclared nil, so it holds nil until something is
+	// written to it. Method bodies record no `var` initialiser in
+	// AssignmentMap, so `= nil` is told here for both.
+	Unset bool
+	// Addressed reports that the body takes the address of a nilable
+	// variable of this name — `&v`, or a pointer method called on v — so a
+	// write through that address, which is no assignment, may change what it
+	// holds. Told apart by the type checker's object.
+	Addressed bool
 }
 
 // Assignment represents a variable assignment

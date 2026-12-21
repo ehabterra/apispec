@@ -4340,7 +4340,44 @@ func alternativesOf(r *ResponseInfo) ([]*Schema, []string) {
 // time, so the name test decided nothing on any measured code. It was a trap
 // waiting for the first project whose handler writes two differently-named
 // bodies, not a working heuristic.
+//
+// Two fragments of one Go type differ in one way the pick must not lose: one
+// may be written from a variable that can be nil (nullableBody) and the other
+// not, and the status then sends either. The one kept admits null if either
+// did.
 func preferResponseInfo(cur, next *ResponseInfo) *ResponseInfo {
+	kept := pickResponseInfo(cur, next)
+	if cur == nil || next == nil || cur.BodyType != next.BodyType || kept.Schema == nil {
+		return kept
+	}
+	dropped := next
+	if kept == next {
+		dropped = cur
+	}
+	if !schemaAdmitsNull(dropped.Schema) || schemaAdmitsNull(kept.Schema) {
+		return kept
+	}
+	widened := *kept
+	widened.Schema = admitNull(kept.Schema)
+	return &widened
+}
+
+// schemaAdmitsNull reports whether a top-level schema is a union with null,
+// as admitNull builds one.
+func schemaAdmitsNull(s *Schema) bool {
+	if s == nil {
+		return false
+	}
+	for _, alt := range s.AnyOf {
+		if alt != nil && alt.Type == "null" {
+			return true
+		}
+	}
+	return false
+}
+
+// pickResponseInfo is preferResponseInfo's choice of one fragment.
+func pickResponseInfo(cur, next *ResponseInfo) *ResponseInfo {
 	if cur == nil {
 		return next
 	}
@@ -5626,7 +5663,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			schema = specialiseWrapperSchema(schema, overrides, bodyType, route.UsedTypes, route.Metadata, r.cfg)
 		}
 
-		respInfo.Schema = schema
+		respInfo.Schema = r.nullableBody(schema, arg, typeNode)
 	}
 
 	// The body is the value the call RETURNS, which the framework's error

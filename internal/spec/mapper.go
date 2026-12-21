@@ -4901,6 +4901,13 @@ func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag string) *S
 	if jsonTagOmitsEmpty(tag) {
 		return prop
 	}
+	return admitNull(prop)
+}
+
+// admitNull wraps a schema in `anyOf: [schema, {type: null}]` — the union step
+// shared by a field (nullableWhenNil) and a response body (nullableBody), so a
+// generated client sees one shape for both.
+func admitNull(prop *Schema) *Schema {
 	// Already a union admitting null: leave it rather than nesting one inside
 	// another.
 	for _, alt := range prop.AnyOf {
@@ -4927,7 +4934,12 @@ func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag string) *S
 // is invisible to a prefix: `[]T` is nilable and `[2]T` is not, and both start
 // with '['.
 func encodesAsNullWhenUnset(fieldType string) bool {
-	ref := typemodel.Parse(strings.TrimSpace(fieldType))
+	return refEncodesAsNullWhenUnset(typemodel.Parse(strings.TrimSpace(fieldType)))
+}
+
+// refEncodesAsNullWhenUnset is encodesAsNullWhenUnset for a type already
+// parsed, such as a value's memoized CallArgument.TypeRef.
+func refEncodesAsNullWhenUnset(ref *typemodel.TypeRef) bool {
 	if ref == nil {
 		return false
 	}

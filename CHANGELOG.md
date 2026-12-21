@@ -58,6 +58,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#906). As with #908, component names change where they were bare. A
   `default` response that repeated a known status's body is no longer emitted
   where the duplicate component used to keep it alive.
+- **`nullableWhenNil` reaches a top-level response body.** With the option on,
+  `var items []Item` written straight to the response was documented as
+  `type: array` while the server sends `null`. A body whose variable can still
+  be nil where it is written (declared with no value, assigned `nil`, or only
+  appended to since) is now `anyOf: [<schema>, {type: "null"}]`, on every
+  framework. A literal, `make`, `new`, a body filled through its address and one
+  of unknown origin stay plain. Off by default, so nothing moves unless it is
+  set (#914).
 
 ## [0.5.16] - 2026-12-21
 
