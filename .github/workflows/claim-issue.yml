@@ -192,8 +192,15 @@ jobs:
 
               // Two PRs can claim at the same moment. The earliest live claim
               // wins; a later one steps back and says so.
-              const after = await claimsOn((await github.rest.issues.get({ owner, repo, issue_number: n })).data);
+              const now = (await github.rest.issues.get({ owner, repo, issue_number: n })).data;
+              const after = await claimsOn(now);
               const first = after.find(c => c.live || c.pr === pr.number);
+              // If this claim won but the assignment vanished meanwhile (another
+              // PR by the same author released it), put it back.
+              if (took && first && first.pr === pr.number &&
+                  !(now.assignees || []).some(a => a.login === author)) {
+                await github.rest.issues.addAssignees({ owner, repo, issue_number: n, assignees: [author] });
+              }
               if (first && first.pr !== pr.number) {
                 // The winner may be another PR by the same author, which needs
                 // the shared assignment kept.
