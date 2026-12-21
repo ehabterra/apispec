@@ -3,3 +3,8 @@
 package money
 
 type Cents int64
+
+const (
+	Zero Cents = 0
+	One  Cents = 1
+)
