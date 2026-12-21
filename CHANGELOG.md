@@ -56,6 +56,17 @@ methods and helpers that register routes keep their verbs and handlers.
 
 ### Fixed
 
+- **A type a constructor returns is one component, named by its package.** A
+  call's result was typed as written in the callee's signature (`*listResponse`),
+  so the same Go type became a bare-named component beside the
+  package-qualified one a composite literal produced, and another package's own
+  `listResponse` collided on the bare name. The result now takes the call's
+  static type, qualified by its package (#908). Component names in a generated
+  spec change where they were bare, so a client generated from the spec sees the
+  new names. `typeMapping` and `externalTypes` still match Go type names, but a
+  hand-written `$ref` inside a mapping's `openapiType` that points at a
+  generated component by its old bare name must be updated to the qualified
+  name.
 - **A header named through another module's constant is read.** A constant
   declared in a dependency, such as `echo.HeaderContentType` or
   `echo.HeaderXRequestID`, now resolves to its value. Before, an echo handler

@@ -50,6 +50,26 @@ func TestTestdata_ConstructorResultQualified(t *testing.T) {
 		// package-qualified.
 		"/shape": "#/components/schemas/example_com_naming_circle",
 	}
+	// Every route documented here is a GET: assert it, so a path that lost its
+	// GET (or only kept another verb) fails instead of being read through a
+	// helper that takes whichever operation it finds.
+	mustGet := func(path string) {
+		t.Helper()
+		item, ok := out.Paths[path]
+		if !ok {
+			t.Errorf("path %q missing", path)
+			return
+		}
+		if item.Get == nil {
+			t.Errorf("%s: no GET operation", path)
+		}
+	}
+	for path := range refs {
+		mustGet(path)
+	}
+	for _, path := range []string{"/list", "/names", "/bag", "/now", "/other/stamp"} {
+		mustGet(path)
+	}
 	for path, want := range refs {
 		s := firstResponseSchemaAtStatus(t, out, path, "200")
 		if s == nil || s.Ref != want {
