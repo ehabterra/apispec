@@ -77,6 +77,7 @@ jobs:
                 try {
                   ({ data: o } = await github.rest.pulls.get({ owner, repo, pull_number: p }));
                 } catch (e) {
+                  if (e.status !== 404) throw e; // never let an API error hide a claim
                   continue; // not a pull request (deleted, or an issue number)
                 }
                 const assigned = m[2] === 'assigned';
@@ -108,34 +109,50 @@ jobs:
                 const { data } = await github.rest.issues.get({ owner, repo, issue_number: n });
                 return data.pull_request ? null : data;
               } catch (e) {
+                if (e.status !== 404) throw e;
                 return null;
               }
+            }
+
+            // Release this PR's claim on issue n, if it holds one.
+            async function release(n, why) {
+              const issue = await getIssue(n);
+              if (!issue) return;
+              const mine = (await claimsOn(issue)).find(c => c.pr === pr.number && !c.released);
+              if (!mine) return; // this PR never claimed it, or already released
+              const assignees = (issue.assignees || []).map(a => a.login);
+              // Keep the assignment if another live claim by the same author needs it.
+              const sameAuthorLive = (await claimsOn(issue)).some(c => c.pr !== pr.number && c.live && c.author === author);
+              if (mine.assigned && assignees.includes(author) && !sameAuthorLive) {
+                const { data: after } = await github.rest.issues.removeAssignees({ owner, repo, issue_number: n, assignees: [author] });
+                if ((after.assignees || []).some(a => a.login === author)) {
+                  core.warning(`#${n}: GitHub did not remove ${author}.`);
+                }
+              }
+              const free = issue.state === 'open' ? ', so this issue is free to pick up again' : '';
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: n,
+                body: `${releaseTag(pr.number)}#${pr.number} ${why}${free}.`,
+              });
+              core.info(`#${n}: released claim of #${pr.number}.`);
             }
 
             // Closing keywords GitHub recognises, same-repository refs only.
             const re = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b/gi;
             const linked = [...new Set([...(pr.body || '').matchAll(re)].map(m => Number(m[1])))];
 
+            const recorded = (await ledger()).issues;
             if (closedUnmerged) {
               // Release every claim this PR owns, linked now or recorded earlier.
-              const owned = [...new Set([...linked, ...(await ledger()).issues])];
-              for (const n of owned) {
-                const issue = await getIssue(n);
-                if (!issue) continue;
-                const mine = (await claimsOn(issue)).find(c => c.pr === pr.number && !c.released);
-                if (!mine) continue; // this PR never claimed it, or already released
-                const assignees = (issue.assignees || []).map(a => a.login);
-                if (mine.assigned && assignees.includes(author)) {
-                  await github.rest.issues.removeAssignees({ owner, repo, issue_number: n, assignees: [author] });
-                }
-                const free = issue.state === 'open' ? ', so this issue is free to pick up again' : '';
-                await github.rest.issues.createComment({
-                  owner, repo, issue_number: n,
-                  body: `${releaseTag(pr.number)}#${pr.number} was closed without being merged${free}.`,
-                });
-                core.info(`#${n}: released claim of #${pr.number}.`);
+              for (const n of new Set([...linked, ...recorded])) {
+                await release(n, 'was closed without being merged');
               }
               return;
+            }
+            // An issue the PR claimed but no longer links: release it, whether
+            // the PR is still open or was merged (a merge then doesn't close it).
+            for (const n of recorded.filter(n => !linked.includes(n))) {
+              await release(n, 'no longer links this issue');
             }
             if (pr.state !== 'open') return; // merged: the keyword closes the issue
 
@@ -178,7 +195,11 @@ jobs:
               const after = await claimsOn((await github.rest.issues.get({ owner, repo, issue_number: n })).data);
               const first = after.find(c => c.live || c.pr === pr.number);
               if (first && first.pr !== pr.number) {
-                if (took) await github.rest.issues.removeAssignees({ owner, repo, issue_number: n, assignees: [author] });
+                // The winner may be another PR by the same author, which needs
+                // the shared assignment kept.
+                if (took && first.author !== author) {
+                  await github.rest.issues.removeAssignees({ owner, repo, issue_number: n, assignees: [author] });
+                }
                 await github.rest.issues.createComment({
                   owner, repo, issue_number: n,
                   body: `${releaseTag(pr.number)}#${first.pr} claimed this first, so #${pr.number}'s claim is withdrawn.`,
