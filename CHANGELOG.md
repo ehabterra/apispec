@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameter's own copy of its schema, so retyping a param mapped through
   `typeMapping` no longer rewrites that mapping for every other use (#915).
 
+### Changed
+
+- **An unresolved `any` or `interface{}` is an empty schema (`{}`), not
+  `type: object`.** The object constraint rejected valid scalar and array values
+  that such a field can hold. Maps stay objects, and `error`, `struct{}` and a
+  literal `nil` are unchanged. A spec that documented these as objects now
+  accepts any value there (#913, thanks @kiqicc in #918).
+
 ### Fixed
 
 - **The default operationId no longer repeats the import path.** A handler
@@ -69,6 +77,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on the declared type, configured schemas are copied per use, and a mapped type
   used on a second field no longer leaves a `$ref` to a component that was never
   generated (#930, thanks @Gamttae in #938).
+- **A field tagged `json:",string"` is documented as a string.**
+  `encoding/json` sends an integer, float, boolean or string field with the
+  `string` option as a quoted string, looking through one pointer, but the field
+  kept its numeric or boolean schema. It is now `type: string` (#912, thanks
+  @tonycoder-hub in #916).
+- **A raw body written with `WriteString` is documented.** Gin's
+  `c.Writer.WriteString(...)` and Fiber's `c.WriteString(...)` send raw bytes,
+  but the operation showed the default JSON placeholder. Both are now read like
+  the other raw writes, with the media type taken from a constant string where
+  there is one (#904, thanks @kiqicc in #917).
 - **`apispec --version` prints the copyright line once** (#910, thanks
   @jay23606 in #927).
 - **`nullableWhenNil` reaches a top-level response body.** With the option on,
