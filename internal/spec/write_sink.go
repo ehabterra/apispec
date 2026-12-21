@@ -370,7 +370,9 @@ type bufferedPrint struct {
 // A shared flush sends one prefix. Separate paths or an intervening use
 // of the buffer leave us without a constant sequence of bytes.
 func (p *bufferedPrint) appendPrint(next *bufferedPrint, flow *blockIndex, meta *metadata.Metadata) string {
-	if len(next.prefix) == 0 || !flow.alwaysFollows(p.at, next.at) || flow.loops(p.at, callPoint(p.flush).pos) {
+	// A full prefix needs no more bytes, but a drain can still remove it.
+	flush := callPoint(p.flush).pos
+	if len(p.prefix) < sniffBytes && (len(next.prefix) == 0 || !flow.alwaysFollows(p.at, next.at) || flow.loops(p.at, flush)) {
 		p.prefix = nil
 		return ""
 	}
@@ -385,7 +387,7 @@ func (p *bufferedPrint) appendPrint(next *bufferedPrint, flow *blockIndex, meta 
 		usesBuffer := call.CalleeVarName == p.buffer || slices.ContainsFunc(call.Args, func(arg *metadata.CallArgument) bool {
 			return bufferVarName(arg) == p.buffer
 		})
-		if usesBuffer && !flow.exclusive(pos, next.at) {
+		if usesBuffer && !flow.exclusive(pos, flush) {
 			p.prefix = nil
 			return ""
 		}

@@ -44,8 +44,9 @@ type responseDestResolver struct {
 	requestTypeREs []*regexp.Regexp
 	headerRecvREs  []*regexp.Regexp
 
-	printMu      sync.Mutex
-	printTargets map[printKey]printTarget
+	printMu       sync.Mutex
+	printTargets  map[printKey]printTarget
+	printReplaced map[printKey]bool
 }
 
 type printKey struct {
@@ -155,13 +156,13 @@ func (r *responseDestResolver) printWriterAt(edge *metadata.CallGraphEdge, node 
 
 	key := printKey{edge: edge, direct: true}
 	if node != nil {
-		if _, at, slot := followBinding(edge.Args[0], node, false); at != nil {
+		if _, at, slot := followBinding(edge.Args[0], node, bindingRule{value: true, print: r}); at != nil {
 			key = printKey{edge: at.GetEdge(), slot: slot}
 		}
 	}
 	target, ok := r.printTargets[key]
 	if !ok {
-		target = r.resolvePrintTarget(key.argument(), key.edge)
+		target = r.resolvePrintTarget(key.argument(), key.edge, "")
 		if r.printTargets == nil {
 			r.printTargets = make(map[printKey]printTarget)
 		}
@@ -174,8 +175,35 @@ func (r *responseDestResolver) printWriterAt(edge *metadata.CallGraphEdge, node 
 	return target.writer, &bufferedPrint{flush: target.flush, at: callPoint(key.edge).pos, buffer: target.buffer}
 }
 
-func (r *responseDestResolver) resolvePrintTarget(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) printTarget {
-	writer, buffer := r.printDestination(arg, edge)
+// A helper can still write to its caller on one path. Whether the
+// parameter can reach this use is independent of who called the helper.
+func (r *responseDestResolver) writerReplaced(edge *metadata.CallGraphEdge, name string) bool {
+	key := printKey{edge: edge, slot: name}
+	if replaced, ok := r.printReplaced[key]; ok {
+		return replaced
+	}
+	am, blocks := frameAssignments(edge.Caller)
+	replaced := len(am[name]) != 0 && !incomingValueReaches(edge.Caller.Meta, am, blocks, name, callPoint(edge).pos)
+	// A helper can redirect dst to a buffer, then flush it to a copy
+	// saved before the redirect. Only the caller can identify that copy.
+	if replaced {
+		for _, arg := range edge.Args {
+			if arg.GetKind() == metadata.KindIdent && arg.GetName() == name {
+				t := r.resolvePrintTarget(arg, edge, name)
+				replaced = t.flush == nil || !t.writer.Param || t.writer.GetName() != name
+				break
+			}
+		}
+	}
+	if r.printReplaced == nil {
+		r.printReplaced = make(map[printKey]bool)
+	}
+	r.printReplaced[key] = replaced
+	return replaced
+}
+
+func (r *responseDestResolver) resolvePrintTarget(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, incoming string) printTarget {
+	writer, buffer := r.printDestination(arg, edge, "")
 	if writer != nil {
 		return printTarget{writer: writer}
 	}
@@ -193,7 +221,7 @@ func (r *responseDestResolver) resolvePrintTarget(arg *metadata.CallArgument, ed
 		if !pos.valid() || !after.beforeOrAt(pos) || !flow.sameLiteral(after, pos) || flow.exclusive(after, pos) {
 			return false
 		}
-		if dst, _ := r.printDestination(w, call); dst == nil {
+		if dst, _ := r.printDestination(w, call, incoming); dst == nil {
 			drains = append(drains, pos)
 		} else if flush == nil || pos.beforeOrAt(callPoint(flush).pos) {
 			flush, writer = call, dst
@@ -214,7 +242,10 @@ func (r *responseDestResolver) resolvePrintTarget(arg *metadata.CallArgument, ed
 		if flow.dominates(drain, at) || flow.postFollows(after, drain) {
 			return printTarget{}
 		}
-		if flow.exclusive(previous, drain) && flow.exclusive(drain, previous) {
+		// A send in a third arm bypasses both drains. One returning
+		// arm alone doesn't prove that a shared send still has bytes.
+		if flow.exclusive(previous, drain) && flow.exclusive(drain, previous) &&
+			(!flow.exclusive(previous, at) || !flow.exclusive(drain, at)) {
 			return printTarget{}
 		}
 		previous = drain
@@ -224,7 +255,7 @@ func (r *responseDestResolver) resolvePrintTarget(arg *metadata.CallArgument, ed
 
 // printDestination returns a proven writer or the last named buffer on
 // the alias chain, so a print to dst = &buf can meet buf.WriteTo(w).
-func (r *responseDestResolver) printDestination(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) (writer, buffer *metadata.CallArgument) {
+func (r *responseDestResolver) printDestination(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, incoming string) (writer, buffer *metadata.CallArgument) {
 	// A framework context can expose its writer as c.Writer or c.Response().
 	// The same type on a local struct can be a recorder.
 	point := callPoint(edge)
@@ -234,7 +265,7 @@ func (r *responseDestResolver) printDestination(arg *metadata.CallArgument, edge
 		}
 		if arg.GetKind() == metadata.KindIdent {
 			if writes := pathVarAssignments(r.contextProvider, edge, arg.GetName()); len(writes) > 0 {
-				next, at := r.printAlias(arg, writes, point)
+				next, at := r.printAlias(arg, writes, point, incoming)
 				if next == nil || next == arg {
 					return next, nil
 				}
@@ -278,7 +309,7 @@ func (r *responseDestResolver) printDestination(arg *metadata.CallArgument, edge
 
 // Sibling inline handlers share a name-keyed assignment map. Only the
 // handler printing to dst can establish that its own dst is the response.
-func (r *responseDestResolver) printAlias(arg *metadata.CallArgument, writes []metadata.Assignment, at readPoint) (*metadata.CallArgument, readPoint) {
+func (r *responseDestResolver) printAlias(arg *metadata.CallArgument, writes []metadata.Assignment, at readPoint, incoming string) (*metadata.CallArgument, readPoint) {
 	c, ok := r.contextProvider.(*ContextProviderImpl)
 	if !ok {
 		return nil, readPoint{}
@@ -303,7 +334,7 @@ func (r *responseDestResolver) printAlias(arg *metadata.CallArgument, writes []m
 			value, latest = &a.Value, pos
 		}
 	}
-	if value == nil && arg.Param && matchAny(r.writerTypeREs, arg.GetType()) {
+	if value == nil && arg.Param && ((incoming != "" && arg.GetName() == incoming) || matchAny(r.writerTypeREs, arg.GetType())) {
 		return arg, at
 	}
 	return value, readPoint{pos: latest, strict: true}

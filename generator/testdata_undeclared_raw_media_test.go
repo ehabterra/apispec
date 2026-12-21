@@ -58,6 +58,14 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 			media: "text/html; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
 		{name: "optional drain", fixture: "response_writer_provenance", path: "/partial", status: "200",
 			media: "application/json", cfg: intspec.DefaultHTTPConfig(), unknown: true},
+		{name: "flush in method arm", fixture: "response_writer_provenance", path: "/by-method", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "drain after full prefix", fixture: "response_writer_provenance", path: "/full-prefix", status: "200",
+			media: "application/json", cfg: intspec.DefaultHTTPConfig(), unknown: true},
+		{name: "flush to saved writer", fixture: "response_writer_provenance", path: "/saved", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "flush in default arm", fixture: "response_writer_provenance", path: "/send", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
 		{name: "conditional discard", fixture: "response_writer_provenance", path: "/maybe", status: "200",
 			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
 		{name: "later assignment", fixture: "response_writer_provenance", path: "/reassign", status: "200",
@@ -132,7 +140,7 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 
 func TestTestdata_PrintToLocalWriter(t *testing.T) {
 	out := loadTestdata(t, "response_writer_provenance", intspec.DefaultHTTPConfig())
-	for _, path := range []string{"/local", "/log", "/scratch"} {
+	for _, path := range []string{"/local", "/log", "/scratch", "/redirected", "/consumed"} {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {
 			t.Fatalf("GET %s missing", path)

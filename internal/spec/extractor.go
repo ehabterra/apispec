@@ -2538,6 +2538,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				f.buffered, resp.printFlush = resp.printFlush, nil
 				flush := f.buffered.flush
 				f.inner = callPoint(flush).pos
+				f.sites = appendUniqueSites(slices.Clip(f.sites), []codePos{f.inner})
 				if outer := flush.Caller.BaseID(); outer != caller {
 					// A helper can print into a buffer its caller flushes.
 					f.caller = outer
@@ -2550,7 +2551,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				}
 			}
 			resp.File, resp.Line = f.file, f.line
-			resp.EntrySites = sites
+			resp.EntrySites = f.sites
 			frags = append(frags, f)
 		}
 	}
@@ -2780,7 +2781,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			first, here := framePositions(posOf(start), posOf(f))
 			flow := e.controlFlow()
 			if first == here && raw && start.resp.printed && f.resp.printed {
-				if b := start.buffered; b != nil && f.buffered != nil && len(b.prefix) > 0 && len(b.prefix) < sniffBytes {
+				if b := start.buffered; b != nil && f.buffered != nil && len(b.prefix) > 0 {
 					start.resp.RawMediaType = b.appendPrint(f.buffered, flow, e.metadata())
 				}
 				continue
@@ -5973,17 +5974,31 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 // bindings are keyed by parameter name, and `{ v := map[string]any{"data": v};
 // Encode(v) }` encodes the map, not the caller's argument for the parameter v.
 func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
-	resolved, at, _ := boundParam(arg, node, value)
+	resolved, at, _ := boundParam(arg, node, bindingRule{value: value})
 	if at == nil {
 		return nil, nil
 	}
 	return new(resolved), at
 }
 
+// A body value must be the incoming argument on every path. A print
+// can still write a response when only one path keeps the writer.
+type bindingRule struct {
+	value bool
+	print *responseDestResolver
+}
+
+func (b bindingRule) replaced(edge *metadata.CallGraphEdge, name string) bool {
+	if b.print != nil {
+		return b.print.writerReplaced(edge, name)
+	}
+	return b.value && overwritesParam(edge.Caller, name, callPoint(edge).pos)
+}
+
 // boundParam also returns the key in the final caller's ParamArgMap.
 // A forwarding helper can rename the parameter on the way there.
-func boundParam(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (metadata.CallArgument, TrackerNodeInterface, string) {
-	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (value && arg.Local) {
+func boundParam(arg *metadata.CallArgument, node TrackerNodeInterface, rule bindingRule) (metadata.CallArgument, TrackerNodeInterface, string) {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (rule.value && arg.Local) {
 		return metadata.CallArgument{}, nil, ""
 	}
 	// Fast path: the immediate parent is normally the call into the enclosing
@@ -6000,13 +6015,13 @@ func boundParam(arg *metadata.CallArgument, node TrackerNodeInterface, value boo
 		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil {
 			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !madeFromSameFrame(pe, node.GetEdge()) &&
 				!enteredAbove(parent, node.GetEdge()) {
-				if e := node.GetEdge(); value && e != nil && overwritesParam(e.Caller, arg.GetName(), callPoint(e).pos) {
+				if e := node.GetEdge(); e != nil && rule.replaced(e, arg.GetName()) {
 					return metadata.CallArgument{}, nil, ""
 				}
 				if !framesOther(parent, node.GetEdge()) {
 					return callerArg, parent, arg.GetName()
 				}
-				if fwd, slot := forwardedInto(pe, node.GetEdge(), arg.GetName(), value); slot != "" {
+				if fwd, slot := forwardedInto(pe, node.GetEdge(), arg.GetName(), rule); slot != "" {
 					return fwd, parent, slot
 				}
 			}
@@ -6034,7 +6049,7 @@ func boundParam(arg *metadata.CallArgument, node TrackerNodeInterface, value boo
 	if pe.ParamArgMap == nil {
 		return metadata.CallArgument{}, nil, ""
 	}
-	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(edge.Caller, arg.GetName(), callPoint(edge).pos)) {
+	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !rule.replaced(edge, arg.GetName()) {
 		return callerArg, p, arg.GetName()
 	}
 	return metadata.CallArgument{}, nil, ""
@@ -6298,7 +6313,7 @@ func framesOther(parent TrackerNodeInterface, edge *metadata.CallGraphEdge) bool
 // forwards on (overwritesParam): edge's function its `name`, nor the function
 // pe enters its `via`, and the value forwarded must be that parameter, not a
 // local sharing its name (CallArgument.Local).
-func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (metadata.CallArgument, string) {
+func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, rule bindingRule) (metadata.CallArgument, string) {
 	meta := edge.Caller.Meta
 	if meta == nil {
 		return metadata.CallArgument{}, ""
@@ -6311,20 +6326,26 @@ func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (m
 			continue
 		}
 		a, ok := c.ParamArgMap[name]
-		if !ok || a.GetKind() != metadata.KindIdent || (value && a.Local) {
+		if !ok || a.GetKind() != metadata.KindIdent || (rule.value && a.Local) {
 			return metadata.CallArgument{}, ""
 		}
 		if via != "" && via != a.GetName() {
 			return metadata.CallArgument{}, ""
 		}
 		via = a.GetName()
-		forwards = append(forwards, callPoint(c).pos)
+		if rule.print != nil {
+			if rule.print.writerReplaced(c, via) {
+				return metadata.CallArgument{}, ""
+			}
+		} else {
+			forwards = append(forwards, callPoint(c).pos)
+		}
 	}
-	if via == "" || (value && overwritesParam(edge.Caller, name, callPoint(edge).pos)) {
+	if via == "" || rule.replaced(edge, name) {
 		return metadata.CallArgument{}, ""
 	}
 	callerArg, ok := pe.ParamArgMap[via]
-	if !ok || (value && overwritesParam(pe.Callee, via, forwards...)) {
+	if !ok || (rule.value && rule.print == nil && overwritesParam(pe.Callee, via, forwards...)) {
 		return metadata.CallArgument{}, ""
 	}
 	return callerArg, via
@@ -6460,19 +6481,19 @@ func resolveValueThroughParams(arg *metadata.CallArgument, node TrackerNodeInter
 }
 
 func followParams(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
-	param, at, _ := followBinding(arg, node, value)
+	param, at, _ := followBinding(arg, node, bindingRule{value: value})
 	if at == nil {
 		return arg, node
 	}
 	return new(param), at
 }
 
-func followBinding(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (metadata.CallArgument, TrackerNodeInterface, string) {
+func followBinding(arg *metadata.CallArgument, node TrackerNodeInterface, rule bindingRule) (metadata.CallArgument, TrackerNodeInterface, string) {
 	var slot string
 	var at TrackerNodeInterface
 	var param metadata.CallArgument
 	for range paramHopLimit {
-		next, nextNode, name := boundParam(arg, node, value)
+		next, nextNode, name := boundParam(arg, node, rule)
 		if nextNode == nil {
 			break
 		}
@@ -7125,8 +7146,11 @@ func incomingReaches(meta *metadata.Metadata, fn *metadata.Function, name string
 	if !isParam {
 		return false
 	}
-	am := fn.AssignmentMap
-	lookup := aliasWrites(meta, am, fn.Blocks)
+	return incomingValueReaches(meta, fn.AssignmentMap, fn.Blocks, name, use)
+}
+
+func incomingValueReaches(meta *metadata.Metadata, am map[string][]metadata.Assignment, blocks []metadata.Block, name string, use codePos) bool {
+	lookup := aliasWrites(meta, am, blocks)
 	assigns := am[name]
 	// last is the latest write that replaces the incoming value on every path
 	// to the use; restores are the writes that hand it back and can reach it.
@@ -7140,12 +7164,12 @@ func incomingReaches(meta *metadata.Metadata, fn *metadata.Function, name string
 		at := assignmentPos(meta, &assigns[i])
 		value := assigns[i].Value
 		if _, identity := paramIdentity(lookup, []string{name}, &value, &assigns[i], wrapperAssignHops-1, map[string]bool{name: true}); identity {
-			if writeReachesUse(meta, &assigns[i], []codePos{use}, fn.Blocks) {
+			if writeReachesUse(meta, &assigns[i], []codePos{use}, blocks) {
 				restores = append(restores, at)
 			}
 			continue
 		}
-		if writeDominates(at, use, fn.Blocks) {
+		if writeDominates(at, use, blocks) {
 			if !at.valid() {
 				return false
 			}

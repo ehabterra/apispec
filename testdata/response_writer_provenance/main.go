@@ -165,6 +165,19 @@ func printRuntime(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, " %s", r.URL.Query().Get("body"))
 }
 
+func printToDiscard(dst io.Writer) {
+	dst = io.Discard
+	fmt.Fprint(dst, "ok")
+}
+
+func printToSaved(dst io.Writer) {
+	saved := dst
+	var buf bytes.Buffer
+	dst = &buf
+	fmt.Fprint(dst, "ok")
+	buf.WriteTo(saved)
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /greeting", printGreeting)
@@ -184,6 +197,58 @@ func main() {
 			io.Copy(io.Discard, &buf)
 		}
 		fmt.Fprint(&buf, "ml>")
+		buf.WriteTo(w)
+	})
+	mux.HandleFunc("/by-method", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "ok")
+		switch r.Method {
+		case http.MethodGet:
+			buf.WriteTo(w)
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	mux.HandleFunc("GET /full-prefix", func(w http.ResponseWriter, r *http.Request) {
+		const block = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, block, block, block, block, block, block, block, block)
+		if r.URL.Query().Has("discard") {
+			buf.WriteTo(io.Discard)
+		}
+		fmt.Fprint(&buf, "<html>")
+		buf.WriteTo(w)
+	})
+	mux.HandleFunc("GET /redirected", func(w http.ResponseWriter, r *http.Request) {
+		printToDiscard(w)
+		w.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("GET /saved", func(w http.ResponseWriter, r *http.Request) {
+		printToSaved(w)
+	})
+	mux.HandleFunc("GET /send", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "ok")
+		switch r.URL.Query().Get("mode") {
+		case "drop":
+			buf.WriteTo(io.Discard)
+		case "skip":
+			io.Copy(io.Discard, &buf)
+		default:
+			buf.WriteTo(w)
+		}
+	})
+	mux.HandleFunc("GET /consumed", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "draft")
+		w.WriteHeader(http.StatusAccepted)
+		switch r.URL.Query().Get("mode") {
+		case "skip":
+			buf.WriteTo(io.Discard)
+			return
+		default:
+			io.Copy(io.Discard, &buf)
+		}
 		buf.WriteTo(w)
 	})
 	mux.HandleFunc("GET /maybe", func(w http.ResponseWriter, r *http.Request) {
