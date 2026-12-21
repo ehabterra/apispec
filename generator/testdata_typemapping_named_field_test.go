@@ -137,3 +137,31 @@ func TestTestdata_TypeMappingNamedField(t *testing.T) {
 		}
 	})
 }
+
+// A short-named document must not rewrite a nested reference in the caller's
+// mapping. A later generation with full names still needs the original target.
+func TestTestdata_TypeMappingSchemaNamesDoNotModifyConfig(t *testing.T) {
+	const fullName = "example_com_tm_Order"
+	const refPrefix = "#/components/schemas/"
+	cfg := spec.DefaultHTTPConfig()
+	cfg.Naming.SchemaNames = intspec.NamingShort
+	mapped := &spec.Schema{Type: "array", Items: &spec.Schema{Ref: refPrefix + fullName}}
+	cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{GoType: "money.Cents", OpenAPIType: mapped})
+
+	check := func(out *spec.OpenAPISpec, name string) {
+		t.Helper()
+		if out.Components == nil || out.Components.Schemas[name] == nil {
+			t.Fatalf("missing %q component", name)
+		}
+		p := out.Components.Schemas[name].Properties["local"]
+		if p == nil || p.Items == nil || p.Items.Ref != refPrefix+name {
+			t.Errorf("%s.local = %+v, want array items referencing %s", name, p, name)
+		}
+	}
+	check(loadTestdataWithFixtureConfig(t, "typemapping_named_field", cfg), "Order")
+	if mapped.Items.Ref != refPrefix+fullName {
+		t.Errorf("configured reference mutated to %q", mapped.Items.Ref)
+	}
+	cfg.Naming.SchemaNames = intspec.NamingFull
+	check(loadTestdataWithFixtureConfig(t, "typemapping_named_field", cfg), fullName)
+}
