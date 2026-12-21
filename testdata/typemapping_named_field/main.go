@@ -15,9 +15,10 @@ import (
 type Count uint
 
 type Order struct {
-	Price money.Cents `json:"price"`
-	Local money.Cents `json:"local"`
-	Plain Count       `json:"plain"`
+	Price  money.Cents `json:"price" validate:"min=5"`
+	Local  money.Cents `json:"local"`
+	Choice money.Cents `json:"choice" validate:"oneof=0 1"`
+	Plain  Count       `json:"plain"`
 }
 
 func create(w http.ResponseWriter, r *http.Request) {
