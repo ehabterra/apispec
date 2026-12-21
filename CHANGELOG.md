@@ -26,6 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The default operationId no longer repeats the import path.** A handler
+  selected through a package whose declared name differs from its directory
+  (`package uipkg` in `ui/`, a `go-foo` directory) got
+  `example.com/m/ui.example.com/m/ui/uipkg.Fn`; it is now
+  `example.com/m/ui.Fn`. The qualifier is recognised by the package's recorded
+  name rather than by guessing it from the last path segment. (#909) An
+  `overrides` entry is matched on that same name, so an entry written against
+  the old doubled form must be updated to the new one. A package under a
+  major-version directory (`.../v2`) whose name differs is not covered yet.
 - **A type a constructor returns is one component, named by its package.** A
   call's result was typed as written in the callee's signature (`*listResponse`),
   so the same Go type became a bare-named component beside the

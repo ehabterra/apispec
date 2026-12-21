@@ -386,3 +386,60 @@ func TestBuiltinPassThrough(t *testing.T) {
 		t.Error("nil ref must not pass through")
 	}
 }
+
+// A selector through a package qualifier renders as `<import path>.<Sym>` even
+// when the package's declared name is not its directory name (#909). The
+// qualifier used to render as `path/name` unless the path ended in the name.
+func TestContextProvider_PackageQualifierRendersImportPath(t *testing.T) {
+	pool := metadata.NewStringPool()
+	meta := &metadata.Metadata{
+		StringPool: pool,
+		Packages: map[string]*metadata.Package{
+			"example.com/opid/ui":   {Name: pool.Get("uipkg")},
+			"example.com/opid/same": {Name: pool.Get("same")},
+		},
+	}
+	provider := NewContextProvider(meta)
+
+	sel := func(pkgPath, pkgName, sym string) *metadata.CallArgument {
+		x := metadata.NewCallArgument(meta)
+		x.SetKind(metadata.KindIdent)
+		x.SetName(pkgName)
+		x.SetPkg(pkgPath)
+		s := metadata.NewCallArgument(meta)
+		s.SetKind(metadata.KindIdent)
+		s.SetName(sym)
+		arg := metadata.NewCallArgument(meta)
+		arg.SetKind(metadata.KindSelector)
+		arg.X, arg.Sel = x, s
+		return arg
+	}
+
+	for _, tc := range []struct{ path, name, want string }{
+		{"example.com/opid/ui", "uipkg", "example.com/opid/ui.Fn"},
+		{"example.com/opid/same", "same", "example.com/opid/same.Fn"},
+		// Unrecorded package (stdlib/dependency): the path-suffix fallback holds.
+		{"net/http", "http", "net/http.Fn"},
+	} {
+		if got := provider.GetArgumentInfo(sel(tc.path, tc.name, "Fn")); got != tc.want {
+			t.Errorf("%s.Fn rendered %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// For a recorded package the declared name alone decides: an untyped ident
+// that merely matches the tail of the import path is not a qualifier.
+func TestContextProvider_RecordedPackageIgnoresSuffixGuess(t *testing.T) {
+	pool := metadata.NewStringPool()
+	meta := &metadata.Metadata{
+		StringPool: pool,
+		Packages:   map[string]*metadata.Package{"example.com/shop": {Name: pool.Get("shop")}},
+	}
+	arg := metadata.NewCallArgument(meta)
+	arg.SetKind(metadata.KindIdent)
+	arg.SetName("op")
+	arg.SetPkg("example.com/shop")
+	if got := NewContextProvider(meta).GetArgumentInfo(arg); got != "example.com/shop/op" {
+		t.Errorf("recorded package, ident op rendered %q, want example.com/shop/op", got)
+	}
+}

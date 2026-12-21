@@ -363,7 +363,18 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 
 		var argName string
 
-		if arg.GetType() == "" && strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName()) {
+		// A package qualifier renders as its import path. Guessing the
+		// package's name from its directory is wrong whenever they differ
+		// (`package uipkg` in `ui/`, a `go-foo` directory): the
+		// qualifier then rendered as `path/name`, and every symbol selected
+		// from it carried the import path twice (#909). For a package metadata
+		// records, its declared name is the fact and alone decides. The
+		// path-suffix guess survives only for packages outside the loaded set
+		// (stdlib, dependencies), whose names metadata does not record.
+		declared := c.meta.PackageDeclaredName(arg.GetPkg())
+		isQualifier := declared == arg.GetName() ||
+			(declared == "" && strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName()))
+		if arg.GetType() == "" && isQualifier {
 			argName = DefaultPackageName(arg.GetPkg())
 		} else if arg.GetType() != "" {
 			argName = DefaultPackageName(arg.GetPkg()) + "." + arg.GetName()
