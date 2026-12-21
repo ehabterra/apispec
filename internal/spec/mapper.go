@@ -3898,7 +3898,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	// Checked before the cycle guards: a config mapping is a leaf, not a
 	// recursive type, and a mapped named type that appears on two fields must
 	// map both times instead of returning a self-$ref on the second (issue #930).
-	if s := lookupConfigSchema(cfg, goType); s != nil {
+	if template := lookupConfigSchema(cfg, goType); template != nil {
+		s := copyConfiguredSchema(template)
 		if !isInlineShapedSchema(s) {
 			markUsedType(usedTypes, goType, s)
 		}
