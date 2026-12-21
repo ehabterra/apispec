@@ -66,7 +66,9 @@ methods and helpers that register routes keep their verbs and handlers.
   new names. `typeMapping` and `externalTypes` still match Go type names, but a
   hand-written `$ref` inside a mapping's `openapiType` that points at a
   generated component by its old bare name must be updated to the qualified
-  name.
+  name, and a `goType` key that only matched a call's result through its bare
+  name now needs the package-qualified type, as it already did for composite
+  literals.
 - **A header named through another module's constant is read.** A constant
   declared in a dependency, such as `echo.HeaderContentType` or
   `echo.HeaderXRequestID`, now resolves to its value. Before, an echo handler

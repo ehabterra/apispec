@@ -79,6 +79,11 @@ func TestTestdata_ConstructorResultQualified(t *testing.T) {
 			}
 			t.Errorf("%s: response schema %s, want $ref %s", path, got, want)
 		}
+		// noDanglingRefs walks component schemas only, so check that the
+		// response's own target exists too.
+		if name := strings.TrimPrefix(want, "#/components/schemas/"); out.Components == nil || out.Components.Schemas[name] == nil {
+			t.Errorf("%s: $ref target %q has no component", path, name)
+		}
 	}
 
 	if s := firstResponseSchemaAtStatus(t, out, "/held", "200"); s != nil && (s.Ref == "" || strings.Contains(s.Ref, "_T")) {
