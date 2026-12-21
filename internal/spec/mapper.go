@@ -2366,9 +2366,10 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 		// A user typeMapping for the declared named type wins over its underlying
 		// kind: resolving first would turn `money.Cents` into `int64` and the
 		// mapping would never be consulted (issue #930).
-		if !strings.HasPrefix(fieldType, "[]") && !strings.Contains(fieldType, "map[") &&
-			lookupConfigSchema(cfg, fieldType) == nil &&
-			lookupConfigSchema(cfg, qualifyFieldType(fieldType, pkgName)) == nil {
+		hasTypeMapping := cfg != nil && len(cfg.TypeMapping) > 0 &&
+			(lookupConfigSchema(cfg, fieldType) != nil ||
+				lookupConfigSchema(cfg, qualifyFieldType(fieldType, pkgName)) != nil)
+		if !strings.HasPrefix(fieldType, "[]") && !strings.Contains(fieldType, "map[") && !hasTypeMapping {
 			if resolvedType := resolveUnderlyingType(fieldType, meta); resolvedType != "" {
 				fieldType = resolvedType
 			}
@@ -2438,8 +2439,12 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			}
 		}
 
-		// Apply validation constraints to the schema
+		// A configured inline schema can be reused by several fields. Copy it
+		// before applying any constraints that belong to this field alone.
 		if validationConstraints != nil {
+			if hasTypeMapping {
+				fieldSchema = cloneSchema(fieldSchema)
+			}
 			applyValidationConstraints(fieldSchema, validationConstraints)
 
 			// Add to required fields if marked as required
@@ -2463,9 +2468,9 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			schema.Required = append(schema.Required, fieldName)
 		}
 
-		// Detect and apply enum values from constants if no enum was specified in tags
-		// Only apply enum detection for custom types (not built-in types)
-		if fieldSchema != nil && len(fieldSchema.Enum) == 0 {
+		// Infer enum values only for unmapped types. Go constants can have a
+		// different type from the wire schema selected by the mapping.
+		if !hasTypeMapping && fieldSchema != nil && len(fieldSchema.Enum) == 0 {
 			// Use the original field type before resolution for enum detection
 			originalFieldType := getStringFromPool(meta, field.Type)
 
@@ -3526,13 +3531,17 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		schema.Format = constraints.Format
 	}
 
-	// Apply enum constraint
+	// An enum on the field does not belong to a shared item or value schema.
 	if len(constraints.Enum) > 0 {
 		switch schema.Type {
 		case "array":
-			schema.Items.Enum = constraints.Enum
+			if schema.Items != nil {
+				schema.Items = cloneSchema(schema.Items)
+				schema.Items.Enum = constraints.Enum
+			}
 		case "object":
 			if schema.AdditionalProperties != nil {
+				schema.AdditionalProperties = cloneSchema(schema.AdditionalProperties)
 				schema.AdditionalProperties.Enum = constraints.Enum
 			}
 		default:
