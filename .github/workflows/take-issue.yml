@@ -1,0 +1,80 @@
+name: Take an issue
+
+# A contributor comments `/take` on an issue to claim it, or `/release` to give
+# it back. Commenting is what makes a first-time contributor assignable: GitHub
+# only assigns people with repository access or who have commented on the
+# issue. An issue that already has an assignee, or an open pull request's claim
+# (see claim-issue.yml), is never taken over.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  pull-requests: read
+
+jobs:
+  take:
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const who = context.payload.comment.user.login;
+            const cmd = (context.payload.comment.body || '').trim().toLowerCase();
+            if (cmd !== '/take' && cmd !== '/release') return;
+
+            const reply = (body) => github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body });
+            const assignees = (issue.assignees || []).map(a => a.login);
+
+            if (cmd === '/release') {
+              if (!assignees.includes(who)) return;
+              await github.rest.issues.removeAssignees({ owner, repo, issue_number: issue.number, assignees: [who] });
+              await reply(`@${who} released this issue; it is free to pick up again.`);
+              return;
+            }
+
+            if (issue.state !== 'open') {
+              await reply(`@${who} this issue is closed, so there is nothing to take.`);
+              return;
+            }
+            if (assignees.includes(who)) return;
+            if (assignees.length > 0) {
+              await reply(`Thanks @${who}! This issue is already assigned, so please pick another one or ask here first. See [Claiming an issue](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#claiming-an-issue).`);
+              return;
+            }
+
+            // A live claim from an open pull request (written by claim-issue.yml)
+            // also holds the issue.
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: issue.number, per_page: 100,
+            });
+            const bot = comments.filter(c => c.user && c.user.login === 'github-actions[bot]');
+            const released = new Set(bot.map(c => /<!-- claim-release:(\d+) -->/.exec(c.body || '')).filter(Boolean).map(m => m[1]));
+            for (const c of bot) {
+              const m = /<!-- claim-issue:(\d+):(?:assigned|comment) -->/.exec(c.body || '');
+              if (!m || released.has(m[1])) continue;
+              try {
+                const { data: p } = await github.rest.pulls.get({ owner, repo, pull_number: Number(m[1]) });
+                if (p.state === 'open') {
+                  await reply(`Thanks @${who}! This issue is already being worked on in #${p.number}, so please pick another one or ask there.`);
+                  return;
+                }
+              } catch (e) {
+                if (e.status !== 404) throw e;
+              }
+            }
+
+            const { data: updated } = await github.rest.issues.addAssignees({
+              owner, repo, issue_number: issue.number, assignees: [who],
+            });
+            if ((updated.assignees || []).some(a => a.login === who)) {
+              await reply(`@${who} this issue is yours. Comment \`/release\` if you can't continue.`);
+            } else {
+              core.warning(`GitHub did not assign ${who}.`);
+            }
