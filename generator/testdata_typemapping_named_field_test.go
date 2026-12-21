@@ -28,6 +28,9 @@ import (
 func TestTestdata_TypeMappingNamedField(t *testing.T) {
 	order := func(t *testing.T, out *spec.OpenAPISpec) *spec.Schema {
 		t.Helper()
+		if path, ok := out.Paths["/orders"]; !ok || path.Post == nil {
+			t.Fatal("POST /orders missing")
+		}
 		if out.Components == nil {
 			t.Fatal("no components")
 		}
@@ -58,6 +61,17 @@ func TestTestdata_TypeMappingNamedField(t *testing.T) {
 				t.Errorf("Order.%s = {ref:%q type:%q}, want the mapped inline string", prop, p.Ref, p.Type)
 			}
 		}
+		if p := o.Properties["price"]; p != nil && p.MinLength != 5 {
+			t.Errorf("Order.price minLength = %d, want 5 from its validation tag", p.MinLength)
+		}
+		if p := o.Properties["local"]; p != nil && p.MinLength != 0 {
+			t.Errorf("Order.local minLength = %d, want no constraint from another field", p.MinLength)
+		}
+		for _, prop := range []string{"price", "local"} {
+			if p := o.Properties[prop]; p != nil && len(p.Enum) != 0 {
+				t.Errorf("Order.%s = string with enum %v, want no inferred numeric enum", prop, p.Enum)
+			}
+		}
 		// Negative: an unmapped named numeric type still documents as its
 		// underlying kind.
 		if p := o.Properties["plain"]; p == nil || p.Type != "integer" || p.Format != "uint64" {
@@ -75,7 +89,7 @@ func TestTestdata_TypeMappingNamedField(t *testing.T) {
 		cfg := spec.DefaultHTTPConfig()
 		cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{
 			GoType:      "money.Cents",
-			OpenAPIType: &spec.Schema{Type: "string"},
+			OpenAPIType: &spec.Schema{Type: "string", Enum: []any{"zero", "one"}},
 		})
 		out := loadTestdataWithFixtureConfig(t, "typemapping_named_field", cfg)
 		noDanglingRefs(t, out)
@@ -83,6 +97,29 @@ func TestTestdata_TypeMappingNamedField(t *testing.T) {
 		o := order(t, out)
 		if p := o.Properties["price"]; p == nil || p.Ref != "" || p.Type != "string" {
 			t.Errorf("Order.price = %+v, want the mapped inline string", p)
+		} else if len(p.Enum) != 2 || p.Enum[0] != "zero" || p.Enum[1] != "one" {
+			t.Errorf("Order.price enum = %v, want explicit mapped values [zero one]", p.Enum)
+		}
+	})
+
+	t.Run("array mapping keeps item validation local", func(t *testing.T) {
+		cfg := spec.DefaultHTTPConfig()
+		cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{
+			GoType: "money.Cents",
+			OpenAPIType: &spec.Schema{
+				Type:  "array",
+				Items: &spec.Schema{Type: "string"},
+			},
+		})
+		out := loadTestdataWithFixtureConfig(t, "typemapping_named_field", cfg)
+		noDanglingRefs(t, out)
+
+		o := order(t, out)
+		if p := o.Properties["choice"]; p == nil || p.Items == nil || len(p.Items.Enum) != 2 {
+			t.Errorf("Order.choice = %+v, want the two explicitly validated item values", p)
+		}
+		if p := o.Properties["local"]; p == nil || p.Items == nil || len(p.Items.Enum) != 0 {
+			t.Errorf("Order.local = %+v, want no item enum from another field", p)
 		}
 	})
 
@@ -94,6 +131,8 @@ func TestTestdata_TypeMappingNamedField(t *testing.T) {
 		for _, prop := range []string{"price", "local"} {
 			if p := o.Properties[prop]; p == nil || p.Type != "integer" || p.Format != "int64" {
 				t.Errorf("Order.%s = %+v, want integer/int64", prop, p)
+			} else if len(p.Enum) != 2 {
+				t.Errorf("Order.%s enum = %v, want the two inferred numeric constants", prop, p.Enum)
 			}
 		}
 	})
