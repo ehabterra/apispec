@@ -58,6 +58,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#906). As with #908, component names change where they were bare. A
   `default` response that repeated a known status's body is no longer emitted
   where the duplicate component used to keep it alive.
+- **A body read through a package-level variable keeps its package.** A
+  selector such as `models.Default` was typed by the variable's bare type name,
+  so the same Go type became a bare-named component beside the qualified one,
+  and two packages' `Article` types collided. Every package-level variable is
+  now typed by its qualified static type (#935, thanks @Gamttae in #937).
+- **`typeMapping` applies to a field whose named type has a basic underlying
+  kind.** A mapping for `money.Amount` (a named `int64`) was skipped because the
+  field was flattened to its underlying kind first. The mapping is now checked
+  on the declared type, configured schemas are copied per use, and a mapped type
+  used on a second field no longer leaves a `$ref` to a component that was never
+  generated (#930, thanks @Gamttae in #938).
+- **`apispec --version` prints the copyright line once** (#910, thanks
+  @jay23606 in #927).
 - **`nullableWhenNil` reaches a top-level response body.** With the option on,
   `var items []Item` written straight to the response was documented as
   `type: array` while the server sends `null`. A body whose variable can still
