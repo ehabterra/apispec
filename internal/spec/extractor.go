@@ -5626,7 +5626,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			schema = specialiseWrapperSchema(schema, overrides, bodyType, route.UsedTypes, route.Metadata, r.cfg)
 		}
 
-		respInfo.Schema = schema
+		respInfo.Schema = r.nullableBody(schema, arg, typeNode)
 	}
 
 	// The body is the value the call RETURNS, which the framework's error

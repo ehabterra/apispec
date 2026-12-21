@@ -1289,6 +1289,8 @@ type Method struct {
 	ShadowDecls map[string][]Assignment `yaml:"-"`
 	// SliceStores: see Function.SliceStores.
 	SliceStores map[string][]Assignment `yaml:"-"`
+	// UnsetDecls: see Function.UnsetDecls.
+	UnsetDecls map[string][]UnsetDecl `yaml:"-"`
 	// LiteralVars lists, by the position of a function literal in the method's
 	// body, the variables of the method it reads, and the elements it reads of
 	// its slices (see literalVars, which says for which literals). Not
@@ -1414,6 +1416,13 @@ type Function struct {
 	// to one listed here need not be all it holds. Not serialized, like
 	// AddressedParams.
 	SliceStores map[string][]Assignment `yaml:"-"`
+	// UnsetDecls holds, by name, the local `var` declarations that give the
+	// variable no value (`var items []Item`), which AssignmentMap leaves out
+	// because they assign nothing. Such a variable starts at its type's zero
+	// value, and every later write to it is an AssignmentMap entry — unless
+	// the body takes its address (UnsetDecl.Addressed), when anything may be
+	// written through it. See unsetDecls. Not serialized, like AddressedParams.
+	UnsetDecls map[string][]UnsetDecl `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function
@@ -1665,6 +1674,17 @@ type StructInstance struct {
 	// `func() string()` as though it were the field's contents, and a header
 	// name read from that field is one no client can send (issue #455).
 	FieldKinds map[int]int `yaml:"field_kinds,omitempty"`
+}
+
+// UnsetDecl is a local `var` declaration that gives the variable no value
+// (Function.UnsetDecls).
+type UnsetDecl struct {
+	// Addressed reports that the body takes the address of the variable this
+	// declares — `&v`, or a pointer method called on v — so a write through
+	// that address, which is no assignment, may change what it holds. Told
+	// apart by the type checker's object, so a same-named variable elsewhere
+	// in the body does not count.
+	Addressed bool
 }
 
 // Assignment represents a variable assignment

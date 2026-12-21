@@ -383,6 +383,15 @@ schema:
   and sometimes *null*, and `required` without `nullable` claims more than the
   server guarantees.
 
+  A **response body** that is itself a nilable value is widened too, but only
+  when the handler's own variable can still be nil where it is written: it was
+  declared with no value (`var items []Item`), assigned `nil`, or only appended
+  to since (a loop that runs no times leaves it nil). A body built with a
+  literal (`[]Item{}`, `&Item{}`), `make` or `new`, one whose address is taken
+  (`Decode(&items)`), and one whose origin is not visible — a call result, a
+  parameter, a package variable — keeps its plain schema. A struct body is not
+  widened; its fields follow the rule above.
+
 A type that declares `MarshalJSON` is skipped by both: its declared fields are
 not what reaches the wire.
 

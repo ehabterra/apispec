@@ -436,6 +436,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.InterfaceVars = ifaceVars
 				m.ShadowDecls = shadowDecls(fn, info, params, pkgName, fset, metadata)
 				m.SliceStores = sliceStores(fn, info, params, pkgName, fset, metadata)
+				m.UnsetDecls = unsetDecls(fn, info)
 				m.LiteralVars = literalVars(fn, info, params, pkgName, fset, metadata)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
@@ -1611,6 +1612,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			InterfaceVars:   interfaceVars(fn, info, fset),
 			ShadowDecls:     shadowDecls(fn, info, params, pkgName, fset, metadata),
 			SliceStores:     sliceStores(fn, info, params, pkgName, fset, metadata),
+			UnsetDecls:      unsetDecls(fn, info),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
@@ -2386,6 +2388,68 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		}
 		return true
 	})
+	return out
+}
+
+// unsetDecls returns the local `var` declarations in fn's body, its closures'
+// included, that give the variable no value, by name (Function.UnsetDecls):
+//
+//	var items []Item          // recorded
+//	var m map[string]Item     // recorded
+//	var items = []Item{}      // not: an AssignmentMap entry
+//
+// The variable holds its type's zero value until something is written to it.
+// What is written by assignment AssignmentMap shows; what is written through
+// its address it cannot, so each declaration says whether the body takes it.
+func unsetDecls(fn *ast.FuncDecl, info *types.Info) map[string][]UnsetDecl {
+	if fn.Body == nil || info == nil {
+		return nil
+	}
+	type decl struct {
+		name *ast.Ident
+		obj  types.Object
+	}
+	var decls []decl
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if vs, ok := n.(*ast.ValueSpec); ok && len(vs.Values) == 0 {
+			for _, name := range vs.Names {
+				if obj := info.Defs[name]; obj != nil && name.Name != "_" {
+					decls = append(decls, decl{name, obj})
+				}
+			}
+		}
+		return true
+	})
+	if len(decls) == 0 {
+		return nil
+	}
+	addressed := map[types.Object]bool{}
+	mark := func(e ast.Expr) {
+		if id, ok := ast.Unparen(e).(*ast.Ident); ok {
+			if obj := info.Uses[id]; obj != nil {
+				addressed[obj] = true
+			}
+		}
+	}
+	// Only the variable itself: `&items[0]` or `&p.f` writes through an
+	// element or the pointee, which leaves what the variable holds alone.
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				mark(n.X)
+			}
+		case *ast.SelectorExpr:
+			if takesAddress(info.Selections[n]) {
+				mark(n.X)
+			}
+		}
+		return true
+	})
+	out := make(map[string][]UnsetDecl, len(decls))
+	for _, d := range decls {
+		out[d.name.Name] = append(out[d.name.Name], UnsetDecl{Addressed: addressed[d.obj]})
+	}
 	return out
 }
 
