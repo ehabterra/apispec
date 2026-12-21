@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -381,7 +382,10 @@ func (p *bufferedPrint) appendPrint(next *bufferedPrint, flow *blockIndex, meta 
 		if pos.beforeOrAt(p.at) || next.at.beforeOrAt(pos) {
 			continue
 		}
-		if call.CalleeVarName == p.buffer || len(call.Args) > 0 && bufferVarName(call.Args[0]) == p.buffer {
+		usesBuffer := call.CalleeVarName == p.buffer || slices.ContainsFunc(call.Args, func(arg *metadata.CallArgument) bool {
+			return bufferVarName(arg) == p.buffer
+		})
+		if usesBuffer && !flow.exclusive(pos, next.at) {
 			p.prefix = nil
 			return ""
 		}

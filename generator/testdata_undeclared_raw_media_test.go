@@ -56,6 +56,8 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 			media: "text/html; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
 		{name: "shared flush", fixture: "response_writer_provenance", path: "/page-parts", status: "200",
 			media: "text/html; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "optional drain", fixture: "response_writer_provenance", path: "/partial", status: "200",
+			media: "application/json", cfg: intspec.DefaultHTTPConfig(), unknown: true},
 		{name: "conditional discard", fixture: "response_writer_provenance", path: "/maybe", status: "200",
 			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
 		{name: "later assignment", fixture: "response_writer_provenance", path: "/reassign", status: "200",

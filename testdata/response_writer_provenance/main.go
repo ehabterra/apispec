@@ -177,6 +177,15 @@ func main() {
 		fmt.Fprint(&buf, "ml>")
 		buf.WriteTo(w)
 	})
+	mux.HandleFunc("GET /partial", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "<ht")
+		if r.URL.Query().Has("discard") {
+			io.Copy(io.Discard, &buf)
+		}
+		fmt.Fprint(&buf, "ml>")
+		buf.WriteTo(w)
+	})
 	mux.HandleFunc("GET /maybe", func(w http.ResponseWriter, r *http.Request) {
 		var buf bytes.Buffer
 		fmt.Fprint(&buf, "ok")
