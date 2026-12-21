@@ -328,6 +328,9 @@ type ResponseInfo struct {
 	// fixed default. Empty when it depends on bytes the analysis cannot see
 	// (see documentUndeclaredRawBytes).
 	RawMediaType string
+	// printed distinguishes a print through a writer from its own Write.
+	printed    bool
+	printFlush *bufferedPrint
 
 	// DeclarationOnly marks a Content-Type declaration for a media type a
 	// serializer can produce (application/xml, application/yaml, text/plain).
@@ -2384,9 +2387,19 @@ func (e *Extractor) completesSameRegistration(parent, child TrackerNodeInterface
 	return parentEdge.Caller.BaseID() == childEdge.Caller.BaseID()
 }
 
-// matchesResponsePattern reports whether any response matcher accepts the node.
+// A shared helper may print to the response in one route and a buffer in
+// another. Check parameter bindings outside the per-edge memo, before paying
+// for the candidate's call chain.
 func (e *Extractor) matchesResponsePattern(node TrackerNodeInterface) bool {
-	return e.responseMatcherIndex(node) >= 0
+	idx := e.responseMatcherIndex(node)
+	if idx < 0 {
+		return false
+	}
+	if m, ok := e.responseMatchers[idx].(*ResponsePatternMatcherImpl); ok && m.requiresPrintWriter() && node.GetEdge().Args[0].Param {
+		writer, _ := m.destResolver.printWriter(node)
+		return writer != nil
+	}
+	return true
 }
 
 // responseMatcherIndex returns the first response matcher accepting the
@@ -2457,6 +2470,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites []codePos
 		// detached is the response's own (see ResponseInfo.detached).
 		detached func() bool
+		// Chunks can share an explicit status even when the first is optional.
+		sharesStatus bool
+		buffered     *bufferedPrint
 	}
 
 	saved := route.Response
@@ -2517,9 +2533,26 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// Carry the call-site position, and the frames it was reached
 			// through, so a method-dispatch handler can attribute this response
 			// to the right verb branch.
-			resp.File, resp.Line = file, line
-			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached})
+			f := fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached}
+			if resp.printFlush != nil {
+				f.buffered, resp.printFlush = resp.printFlush, nil
+				flush := f.buffered.flush
+				f.inner = callPoint(flush).pos
+				f.sites = appendUniqueSites(slices.Clip(f.sites), []codePos{f.inner})
+				if outer := flush.Caller.BaseID(); outer != caller {
+					// A helper can print into a buffer its caller flushes.
+					f.caller = outer
+					for f.chain != "" && frameFunc(f.chain) != outer {
+						f.chain = f.chain[:max(0, strings.LastIndex(f.chain, chainSep))]
+					}
+				}
+				if cand.at == "" || f.caller != caller {
+					f.file, f.line, f.col = f.inner.file, f.inner.line, f.inner.col
+				}
+			}
+			resp.File, resp.Line = f.file, f.line
+			resp.EntrySites = f.sites
+			frags = append(frags, f)
 		}
 	}
 	route.Response = saved
@@ -2541,6 +2574,14 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			return frags[i].col < frags[j].col
 		}
 		a, b := frags[i].inner, frags[j].inner
+		if a == b {
+			// A shared flush sends the prints in their original order.
+			x, y := frags[i].buffered, frags[j].buffered
+			if x == nil || y == nil {
+				return x == nil && y != nil
+			}
+			a, b = x.at, y.at
+		}
 		if a.file != b.file {
 			return a.file < b.file
 		}
@@ -2724,6 +2765,64 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	liveDeclAt := map[string][]codePos{}
 	committedAt := map[string][]*fragment{} // chain -> its header-committing status writes
 	isDetached := func(f *fragment) bool { return f.detached != nil && f.detached() }
+
+	// A print and a direct Write can be chunks of the same response.
+	// Only the first sends the status and determines the media type,
+	// unless the writer buffers its headers until the handler returns.
+	starts := map[string]*fragment{}
+	deferred := map[string][]*fragment{}
+	kept := frags[:0]
+	for i := range frags {
+		f := &frags[i]
+		raw := f.resp.RawBytes && !f.resp.MediaTypeDeclared && f.resp.ImplicitStatus > 0
+		status := f.resp.DefersHeaders && f.resp.StatusCode >= 100 && !f.resp.HeaderDeclaration && f.resp.HeaderWrite == nil
+		if start := starts[f.chain]; start != nil && start.caller == f.caller &&
+			(f.resp.printed || start.resp.printed) && !isDetached(start) {
+			first, here := framePositions(posOf(start), posOf(f))
+			flow := e.controlFlow()
+			if first == here && raw && start.resp.printed && f.resp.printed {
+				if b := start.buffered; b != nil && f.buffered != nil && len(b.prefix) > 0 {
+					start.resp.RawMediaType = b.appendPrint(f.buffered, flow, e.metadata())
+				}
+				continue
+			}
+			sameFrame := first != here && flow.sameDecl(first, here)
+			f.sharesStatus = sameFrame && (raw || start.resp.DefersHeaders && f.resp.DefersHeaders)
+			if sameFrame && flow.dominates(first, here) {
+				if raw || (!start.resp.DefersHeaders && (bodyless(f.resp) || f.resp.HeaderDeclaration)) {
+					continue
+				}
+				if start.resp.DefersHeaders && flow.alwaysFollows(first, here) && len(flow.exitsBetween(first, here)) == 0 {
+					if status {
+						start.resp.ImplicitStatus = f.resp.StatusCode
+						// An explicit status set before the print would otherwise
+						// win over its implicit status during pairing.
+						for _, prev := range deferred[f.chain] {
+							x, y := framePositions(posOf(prev), posOf(f))
+							if prev.caller == f.caller && flow.alwaysFollows(x, y) && len(flow.exitsBetween(x, y)) == 0 && !isDetached(prev) {
+								prev.resp.StatusCode = -1
+							}
+						}
+						delete(deferred, f.chain)
+					} else if f.resp.HeaderDeclaration {
+						start.resp.ContentType = f.resp.ContentType
+						start.resp.MediaTypeDeclared = true
+						start.resp.Schema = f.resp.Schema
+						continue
+					}
+				}
+			}
+		}
+		kept = append(kept, *f)
+		if status && bodyless(f.resp) {
+			deferred[f.chain] = append(deferred[f.chain], &kept[len(kept)-1])
+		}
+		if raw {
+			starts[f.chain] = &kept[len(kept)-1]
+		}
+	}
+	frags = kept
+
 	// function -> the Content-Type declarations its frames make, from every
 	// copy of it the route reached (see frameFunc). Whether a function
 	// declares ahead of a statement is a fact of its code, and one copy can
@@ -2780,7 +2879,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// `WriteHeader(statusFor(r))` sends them as surely as
 			// `WriteHeader(202)`, and a header set after it is never sent.
 			commits = append(commits, g)
-		case g.resp.BodyType != "" && !g.resp.DeclarationOnly:
+		case g.resp.printed || g.resp.BodyType != "" && !g.resp.DeclarationOnly:
 			// A body write commits them too, under whatever status it goes out
 			// with: after `w.Write(first)` a header set ahead of a second
 			// Write is never sent, though that Write is a response it
@@ -2984,6 +3083,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		d, always := declarationOf(f)
 		if d == nil {
+			// A moved declaration can still be parked in the default slot.
+			// It cannot describe a print on an earlier return path.
+			if slot := strconv.Itoa(f.resp.StatusCode); f.resp.printed && moved[route.Response[slot]] {
+				if active, _ := inEffect(f); active == nil {
+					delete(route.Response, slot)
+				}
+			}
 			store(f.resp, statusStated)
 			return
 		}
@@ -3291,7 +3397,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 			bodyAt := posOf(f)
 			claimable := len(claimedAt[f.chain]) == 0 ||
-				(pendingInFrame[f.chain] && e.exclusiveWithClaimants(claimedAt[f.chain], bodyAt))
+				(pendingInFrame[f.chain] && (f.sharesStatus || e.exclusiveWithClaimants(claimedAt[f.chain], bodyAt)))
 			if pending[f.chain] && claimable && e.controlFlow().dominates(framePositions(pendingAt[f.chain], bodyAt)) {
 				// The status is NOT consumed by the body that claims it: a
 				// write that dominates two bodies is carried by both, and
@@ -5224,6 +5330,10 @@ func (r *ResponsePatternMatcherImpl) destination(node TrackerNodeInterface) (*me
 	return resolved, dstEdge
 }
 
+func (r *ResponsePatternMatcherImpl) requiresPrintWriter() bool {
+	return r.pattern.RequireResponseDestination && r.pattern.PrintBody != ""
+}
+
 // MatchNode checks if a node matches the response pattern
 func (r *ResponsePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	if node == nil || node.GetEdge() == nil {
@@ -5259,6 +5369,17 @@ func (r *ResponsePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 		return false
 	}
 
+	// Most prints go to local buffers or logs. Only a parameter needs the
+	// call-site chain to decide where the bytes go.
+	if r.requiresPrintWriter() {
+		if len(edge.Args) == 0 || edge.Args[0] == nil {
+			return false
+		}
+		if !edge.Args[0].Param {
+			writer, _ := r.destResolver.printWriterAt(edge, nil)
+			return writer != nil
+		}
+	}
 	return true
 }
 
@@ -5354,7 +5475,14 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// buffer in another. Resolve the destination through the call graph to its
 	// concrete value at THIS route's call site and drop the encode only when
 	// that value provably does not trace to the response writer.
-	if r.pattern.RequireResponseDestination && r.destResolver != nil && r.destResolver.Enabled() {
+	var writer *metadata.CallArgument
+	var flush *bufferedPrint
+	if r.requiresPrintWriter() {
+		writer, flush = r.destResolver.printWriter(node)
+		if writer == nil {
+			return nil
+		}
+	} else if r.pattern.RequireResponseDestination && r.destResolver != nil && r.destResolver.Enabled() {
 		if r.pattern.DestFromAnyArg {
 			// A catch-all matches helpers with no agreed signature, so there is no
 			// destination position to name; what anchors it is that a helper writing
@@ -5642,6 +5770,18 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		respInfo.Schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
 	}
 
+	if r.pattern.PrintBody != "" {
+		body, known := r.printedBody(node)
+		if known && body == "" {
+			return nil
+		}
+		respInfo.RawBytes = true
+		respInfo.printed = true
+		respInfo.printFlush = flush
+		respInfo.RawMediaType, respInfo.DefersHeaders = r.printMediaType(writer, body, known, flush)
+		respInfo.Schema = &Schema{}
+	}
+
 	// A call that streams bytes has no body TYPE and no status of its own, so
 	// it reaches the guard below looking like nothing to document. It is not:
 	// the operation returns a body, and its schema says bytes rather than
@@ -5834,8 +5974,32 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 // bindings are keyed by parameter name, and `{ v := map[string]any{"data": v};
 // Encode(v) }` encodes the map, not the caller's argument for the parameter v.
 func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
-	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (value && arg.Local) {
+	resolved, at, _ := boundParam(arg, node, bindingRule{value: value})
+	if at == nil {
 		return nil, nil
+	}
+	return new(resolved), at
+}
+
+// A body value must be the incoming argument on every path. A print
+// can still write a response when only one path keeps the writer.
+type bindingRule struct {
+	value bool
+	print *responseDestResolver
+}
+
+func (b bindingRule) replaced(edge *metadata.CallGraphEdge, name string) bool {
+	if b.print != nil {
+		return b.print.writerReplaced(edge, name)
+	}
+	return b.value && overwritesParam(edge.Caller, name, callPoint(edge).pos)
+}
+
+// boundParam also returns the key in the final caller's ParamArgMap.
+// A forwarding helper can rename the parameter on the way there.
+func boundParam(arg *metadata.CallArgument, node TrackerNodeInterface, rule bindingRule) (metadata.CallArgument, TrackerNodeInterface, string) {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (rule.value && arg.Local) {
+		return metadata.CallArgument{}, nil, ""
 	}
 	// Fast path: the immediate parent is normally the call into the enclosing
 	// function — but not when it was made FROM that function. A node re-homed
@@ -5851,14 +6015,14 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil {
 			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !madeFromSameFrame(pe, node.GetEdge()) &&
 				!enteredAbove(parent, node.GetEdge()) {
-				if e := node.GetEdge(); value && e != nil && overwritesParam(e.Caller, arg.GetName(), callPoint(e).pos) {
-					return nil, nil
+				if e := node.GetEdge(); e != nil && rule.replaced(e, arg.GetName()) {
+					return metadata.CallArgument{}, nil, ""
 				}
 				if !framesOther(parent, node.GetEdge()) {
-					return &callerArg, parent
+					return callerArg, parent, arg.GetName()
 				}
-				if fwd, ok := forwardedInto(pe, node.GetEdge(), arg.GetName(), value); ok {
-					return fwd, parent
+				if fwd, slot := forwardedInto(pe, node.GetEdge(), arg.GetName(), rule); slot != "" {
+					return fwd, parent, slot
 				}
 			}
 		}
@@ -5871,24 +6035,24 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 	// function and read its ParamArgMap. Mirrors concreteFromParamBinding.
 	edge := node.GetEdge()
 	if edge == nil {
-		return nil, nil
+		return metadata.CallArgument{}, nil, ""
 	}
 	enclosing := edge.Caller.BaseID()
 	if enclosing == "" {
-		return nil, nil
+		return metadata.CallArgument{}, nil, ""
 	}
 	p := enclosingFrame(node, enclosing, false)
 	if p == nil {
-		return nil, nil
+		return metadata.CallArgument{}, nil, ""
 	}
 	pe := p.GetEdge()
 	if pe.ParamArgMap == nil {
-		return nil, nil
+		return metadata.CallArgument{}, nil, ""
 	}
-	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(edge.Caller, arg.GetName(), callPoint(edge).pos)) {
-		return &callerArg, p
+	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !rule.replaced(edge, arg.GetName()) {
+		return callerArg, p, arg.GetName()
 	}
-	return nil, nil
+	return metadata.CallArgument{}, nil, ""
 }
 
 // overwritesParam reports whether the function frame may hold something other
@@ -6149,10 +6313,10 @@ func framesOther(parent TrackerNodeInterface, edge *metadata.CallGraphEdge) bool
 // forwards on (overwritesParam): edge's function its `name`, nor the function
 // pe enters its `via`, and the value forwarded must be that parameter, not a
 // local sharing its name (CallArgument.Local).
-func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*metadata.CallArgument, bool) {
+func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, rule bindingRule) (metadata.CallArgument, string) {
 	meta := edge.Caller.Meta
 	if meta == nil {
-		return nil, false
+		return metadata.CallArgument{}, ""
 	}
 	from := pe.Callee.BaseID()
 	var via string
@@ -6162,23 +6326,29 @@ func forwardedInto(pe, edge *metadata.CallGraphEdge, name string, value bool) (*
 			continue
 		}
 		a, ok := c.ParamArgMap[name]
-		if !ok || a.GetKind() != metadata.KindIdent || (value && a.Local) {
-			return nil, false
+		if !ok || a.GetKind() != metadata.KindIdent || (rule.value && a.Local) {
+			return metadata.CallArgument{}, ""
 		}
 		if via != "" && via != a.GetName() {
-			return nil, false
+			return metadata.CallArgument{}, ""
 		}
 		via = a.GetName()
-		forwards = append(forwards, callPoint(c).pos)
+		if rule.print != nil {
+			if rule.print.writerReplaced(c, via) {
+				return metadata.CallArgument{}, ""
+			}
+		} else {
+			forwards = append(forwards, callPoint(c).pos)
+		}
 	}
-	if via == "" || (value && overwritesParam(edge.Caller, name, callPoint(edge).pos)) {
-		return nil, false
+	if via == "" || rule.replaced(edge, name) {
+		return metadata.CallArgument{}, ""
 	}
 	callerArg, ok := pe.ParamArgMap[via]
-	if !ok || (value && overwritesParam(pe.Callee, via, forwards...)) {
-		return nil, false
+	if !ok || (rule.value && rule.print == nil && overwritesParam(pe.Callee, via, forwards...)) {
+		return metadata.CallArgument{}, ""
 	}
-	return &callerArg, true
+	return callerArg, via
 }
 
 // enteredAbove reports whether the frame edge is written in was entered by an
@@ -6311,24 +6481,28 @@ func resolveValueThroughParams(arg *metadata.CallArgument, node TrackerNodeInter
 }
 
 func followParams(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
-	cur := node
-	for i := 0; i < paramHopLimit; i++ {
-		next, nextNode := paramViaParent(arg, cur, value)
-		if next == nil {
-			break
-		}
-		arg = next
-		// Advance to the node where the argument actually resolved, not blindly
-		// cur.GetParent(): on the re-homed fallback path argViaParent resolves at
-		// an ancestor several levels up, and cur.GetParent() would desync the
-		// scope from the resolved argument (CodeRabbit review on PR #183). On the
-		// fast path nextNode == cur.GetParent(), so this is unchanged there.
+	param, at, _ := followBinding(arg, node, bindingRule{value: value})
+	if at == nil {
+		return arg, node
+	}
+	return new(param), at
+}
+
+func followBinding(arg *metadata.CallArgument, node TrackerNodeInterface, rule bindingRule) (metadata.CallArgument, TrackerNodeInterface, string) {
+	var slot string
+	var at TrackerNodeInterface
+	var param metadata.CallArgument
+	for range paramHopLimit {
+		next, nextNode, name := boundParam(arg, node, rule)
 		if nextNode == nil {
 			break
 		}
-		cur = nextNode
+		// Advance to the resolved ancestor. A re-homed producer can skip
+		// one or more parents in the tracker tree.
+		param, at, slot = next, nextNode, name
+		arg, node = &param, at
 	}
-	return arg, cur
+	return param, at, slot
 }
 
 // statusFromConstructorField resolves a status argument shaped like `x.Field`
@@ -6972,8 +7146,11 @@ func incomingReaches(meta *metadata.Metadata, fn *metadata.Function, name string
 	if !isParam {
 		return false
 	}
-	am := fn.AssignmentMap
-	lookup := aliasWrites(meta, am, fn.Blocks)
+	return incomingValueReaches(meta, fn.AssignmentMap, fn.Blocks, name, use)
+}
+
+func incomingValueReaches(meta *metadata.Metadata, am map[string][]metadata.Assignment, blocks []metadata.Block, name string, use codePos) bool {
+	lookup := aliasWrites(meta, am, blocks)
 	assigns := am[name]
 	// last is the latest write that replaces the incoming value on every path
 	// to the use; restores are the writes that hand it back and can reach it.
@@ -6987,12 +7164,12 @@ func incomingReaches(meta *metadata.Metadata, fn *metadata.Function, name string
 		at := assignmentPos(meta, &assigns[i])
 		value := assigns[i].Value
 		if _, identity := paramIdentity(lookup, []string{name}, &value, &assigns[i], wrapperAssignHops-1, map[string]bool{name: true}); identity {
-			if writeReachesUse(meta, &assigns[i], []codePos{use}, fn.Blocks) {
+			if writeReachesUse(meta, &assigns[i], []codePos{use}, blocks) {
 				restores = append(restores, at)
 			}
 			continue
 		}
-		if writeDominates(at, use, fn.Blocks) {
+		if writeDominates(at, use, blocks) {
 			if !at.valid() {
 				return false
 			}

@@ -236,3 +236,37 @@ func TestUnwrapHelperReturn_Guards(t *testing.T) {
 		t.Error("nil Fun should return nil")
 	}
 }
+
+func TestPrintedBody(t *testing.T) {
+	meta := newTestMeta()
+	one := litArg(meta, metadata.KindLiteral, "1", "int")
+	negative := litArg(meta, metadata.KindUnary, "-", "int")
+	negative.X = one
+	for _, tc := range []struct {
+		name, format string
+		arg          *metadata.CallArgument
+		want         string
+	}{
+		{"width", "%5d", one, ""},
+		{"hex", "%x", one, ""},
+		{"index", "%[1]s", litArg(meta, metadata.KindLiteral, `"ok"`, "string"), ""},
+		{"named string", "%s", litArg(meta, metadata.KindIdent, `"ok"`, "p.Label"), ""},
+		{"rune", "%d", litArg(meta, metadata.KindLiteral, "'x'", "rune"), ""},
+		{"negative", "%d", negative, "-1"},
+		{"space", "", one, "1 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := writeSinkMatcher(meta)
+			r.pattern.PrintBody = "Fprint"
+			first := one
+			if tc.format != "" {
+				r.pattern.PrintBody = "Fprintf"
+				first = litArg(meta, metadata.KindLiteral, `"`+tc.format+`"`, "string")
+			}
+			edge := &metadata.CallGraphEdge{Args: []*metadata.CallArgument{nil, first, tc.arg}}
+			if got, ok := r.printedBody(&fakeNode{edge: edge}); got != tc.want || ok != (tc.want != "") {
+				t.Errorf("printedBody = (%q, %v), want %q known only for constant output", got, ok, tc.want)
+			}
+		})
+	}
+}

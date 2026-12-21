@@ -12,9 +12,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 )
 
 // User is the real response body; Secret must never reach the response.
@@ -109,8 +111,190 @@ func leakRecorder(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
+func printGreeting(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintf(w, "hello %d", 1)
+}
+
+func printPage(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprint(w, "<!DOCTYPE html><p>hi</p>")
+}
+
+func printChunks(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusCreated)
+	fmt.Fprint(w, "<!DOCTYPE html>")
+	w.Write([]byte("hello"))
+}
+
+func printBuffered(w http.ResponseWriter, r *http.Request) {
+	var buf bytes.Buffer
+	fmt.Fprint(&buf, "ok")
+	w.Header().Set("Content-Type", "text/csv")
+	w.WriteHeader(http.StatusCreated)
+	buf.WriteTo(w)
+}
+
+func printWithPrefix(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusCreated)
+	if r.Host != "" {
+		w.Write([]byte("created: "))
+	}
+	fmt.Fprintln(w, "ok")
+}
+
+func printLine(w http.ResponseWriter, r *http.Request) {
+	const msg = "ok"
+	fmt.Fprintln(w, msg)
+}
+
+// The writer is a value being printed, not the destination.
+func printLocal(w http.ResponseWriter, r *http.Request) {
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "writer: %T", w)
+	local := struct{ dst http.ResponseWriter }{httptest.NewRecorder()}
+	fmt.Fprint(local.dst, "recorded")
+	log := struct{ dst io.Writer }{&buf}
+	fmt.Fprint(log.dst, "entry")
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func writeTo(out io.Writer) {
+	fmt.Fprint(out, "ready")
+}
+
+func printRuntime(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintf(w, " %s", r.URL.Query().Get("body"))
+}
+
+func printToDiscard(dst io.Writer) {
+	dst = io.Discard
+	fmt.Fprint(dst, "ok")
+}
+
+func printToSaved(dst io.Writer) {
+	saved := dst
+	var buf bytes.Buffer
+	dst = &buf
+	fmt.Fprint(dst, "ok")
+	buf.WriteTo(saved)
+}
+
 func main() {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /greeting", printGreeting)
+	mux.HandleFunc("GET /page", printPage)
+	mux.HandleFunc("GET /chunks", printChunks)
+	mux.HandleFunc("GET /buffered", printBuffered)
+	mux.HandleFunc("GET /page-parts", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "<ht")
+		fmt.Fprint(&buf, "ml>")
+		buf.WriteTo(w)
+	})
+	mux.HandleFunc("GET /partial", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "<ht")
+		if r.URL.Query().Has("discard") {
+			io.Copy(io.Discard, &buf)
+		}
+		fmt.Fprint(&buf, "ml>")
+		buf.WriteTo(w)
+	})
+	mux.HandleFunc("/by-method", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "ok")
+		switch r.Method {
+		case http.MethodGet:
+			buf.WriteTo(w)
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	mux.HandleFunc("GET /full-prefix", func(w http.ResponseWriter, r *http.Request) {
+		const block = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, block, block, block, block, block, block, block, block)
+		if r.URL.Query().Has("discard") {
+			buf.WriteTo(io.Discard)
+		}
+		fmt.Fprint(&buf, "<html>")
+		buf.WriteTo(w)
+	})
+	mux.HandleFunc("GET /redirected", func(w http.ResponseWriter, r *http.Request) {
+		printToDiscard(w)
+		w.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("GET /saved", func(w http.ResponseWriter, r *http.Request) {
+		printToSaved(w)
+	})
+	mux.HandleFunc("GET /send", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "ok")
+		switch r.URL.Query().Get("mode") {
+		case "drop":
+			buf.WriteTo(io.Discard)
+		case "skip":
+			io.Copy(io.Discard, &buf)
+		default:
+			buf.WriteTo(w)
+		}
+	})
+	mux.HandleFunc("GET /consumed", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "draft")
+		w.WriteHeader(http.StatusAccepted)
+		switch r.URL.Query().Get("mode") {
+		case "skip":
+			buf.WriteTo(io.Discard)
+			return
+		default:
+			io.Copy(io.Discard, &buf)
+		}
+		buf.WriteTo(w)
+	})
+	mux.HandleFunc("GET /maybe", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		fmt.Fprint(&buf, "ok")
+		if r.URL.Query().Has("discard") {
+			buf.WriteTo(io.Discard)
+			return
+		}
+		buf.WriteTo(w)
+	})
+	mux.HandleFunc("GET /reassign", func(w http.ResponseWriter, r *http.Request) {
+		var dst io.Writer = w
+		fmt.Fprint(dst, "ok")
+		dst = io.Discard
+		fmt.Fprint(dst, "<html>")
+	})
+	mux.HandleFunc("GET /prefix", printWithPrefix)
+	mux.HandleFunc("GET /line", printLine)
+	mux.HandleFunc("GET /local", printLocal)
+	mux.HandleFunc("GET /log", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(os.Stderr, "accepted")
+		w.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("GET /out", func(w http.ResponseWriter, r *http.Request) {
+		writeTo(w)
+	})
+	mux.HandleFunc("GET /scratch", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		writeTo(&buf)
+		w.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("GET /runtime", printRuntime)
+	mux.HandleFunc("GET /draft", func(w http.ResponseWriter, r *http.Request) {
+		var preview bytes.Buffer
+		var dst io.Writer = &preview
+		fmt.Fprint(dst, "<html>draft")
+		w.Header().Set("Content-Type", "text/csv")
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte("title,preview\ndraft," + preview.String()))
+	})
+	mux.HandleFunc("GET /published", func(w http.ResponseWriter, r *http.Request) {
+		var dst io.Writer = w
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(dst, "ready")
+	})
 	mux.HandleFunc("GET /direct", getDirect)
 	mux.HandleFunc("GET /helper", getViaHelper)
 	mux.HandleFunc("GET /assign", getViaAssign)

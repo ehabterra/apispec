@@ -91,6 +91,33 @@ func compileBufferSinks(sinks []BufferSink) []bufferSinkMatcher {
 // dominance would drop the `if err != nil { return }` shape that every one of
 // these handlers is written in.
 func (r *responseDestResolver) bufferReachesWriter(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, visited map[string]bool) bool {
+	// The writer side is judged by the SAME rule the gate applies to a
+	// destination one level out: provenance to the response writer, or
+	// a type that could still be it.
+	//
+	// The second half is what makes gitea's sitemap work. Its flush is
+	// `buf.WriteTo(w)` inside a method whose writer is an `io.Writer`
+	// PARAMETER, and an encode written straight into such a parameter is
+	// already kept — a buffer flushed into one is the same claim, made
+	// one hop later, and refusing it here would be the gate disagreeing
+	// with itself.
+	//
+	// It stays honest because a resolved NON-writer still fails:
+	// `buf.WriteTo(otherBuf)` is a *bytes.Buffer and `buf.WriteTo(f)` an
+	// *os.File, neither compatible. That is precisely the yaml shape
+	// #471 measured — every yaml encode reached from a route on that
+	// project wrote to a buffer or a file, and none of them to the wire.
+	return r.visitBufferSinks(arg, edge, func(sibling *metadata.CallGraphEdge, w *metadata.CallArgument) bool {
+		if r.reachesWriter(w, sibling, visited) {
+			return true
+		}
+		t := r.leafType(w, sibling, make(map[string]bool, 4))
+		return t == "" || matchAny(r.compatibleREs, t)
+	})
+}
+
+// visitBufferSinks visits configured flushes in this frame until a match.
+func (r *responseDestResolver) visitBufferSinks(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, match func(*metadata.CallGraphEdge, *metadata.CallArgument) bool) bool {
 	if len(r.bufferSinks) == 0 || arg == nil || edge == nil {
 		return false
 	}
@@ -114,27 +141,7 @@ func (r *responseDestResolver) bufferReachesWriter(arg *metadata.CallArgument, e
 			if sink.writerArg < 0 || sink.writerArg >= len(sibling.Args) {
 				continue
 			}
-			// The writer side is judged by the SAME rule the gate applies to a
-			// destination one level out: provenance to the response writer, or
-			// a type that could still be it.
-			//
-			// The second half is what makes gitea's sitemap work. Its flush is
-			// `buf.WriteTo(w)` inside a method whose writer is an `io.Writer`
-			// PARAMETER, and an encode written straight into such a parameter is
-			// already kept — a buffer flushed into one is the same claim, made
-			// one hop later, and refusing it here would be the gate disagreeing
-			// with itself.
-			//
-			// It stays honest because a resolved NON-writer still fails:
-			// `buf.WriteTo(otherBuf)` is a *bytes.Buffer and `buf.WriteTo(f)` an
-			// *os.File, neither compatible. That is precisely the yaml shape
-			// #471 measured — every yaml encode reached from a route on that
-			// project wrote to a buffer or a file, and none of them to the wire.
-			w := sibling.Args[sink.writerArg]
-			if r.reachesWriter(w, sibling, visited) {
-				return true
-			}
-			if t := r.leafType(w, sibling, make(map[string]bool, 4)); t == "" || matchAny(r.compatibleREs, t) {
+			if match(sibling, sibling.Args[sink.writerArg]) {
 				return true
 			}
 		}

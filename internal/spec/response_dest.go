@@ -16,6 +16,7 @@ package spec
 
 import (
 	"regexp"
+	"sync"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
@@ -42,6 +43,22 @@ type responseDestResolver struct {
 	// HeaderWriteDetached to place a header map (issue #543).
 	requestTypeREs []*regexp.Regexp
 	headerRecvREs  []*regexp.Regexp
+
+	printMu       sync.Mutex
+	printTargets  map[printKey]printTarget
+	printReplaced map[printKey]bool
+}
+
+type printKey struct {
+	edge   *metadata.CallGraphEdge
+	slot   string
+	direct bool
+}
+
+type printTarget struct {
+	writer *metadata.CallArgument
+	flush  *metadata.CallGraphEdge
+	buffer string
 }
 
 // newResponseDestResolver compiles the configured regexes once. Enabled()
@@ -110,6 +127,217 @@ func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *meta
 		return false // unresolved, or a writer-compatible interface — keep
 	}
 	return true // resolved to something with no provenance to w — drop
+}
+
+// printWriter requires positive evidence. A print to an unresolved
+// io.Writer could just as well be a log as a response.
+func (r *responseDestResolver) printWriter(node TrackerNodeInterface) (*metadata.CallArgument, *bufferedPrint) {
+	return r.printWriterAt(node.GetEdge(), node)
+}
+
+// Resolve only on a cache miss. Taking the address of a map element's
+// copy on every visit would allocate even when the verdict is cached.
+func (k printKey) argument() *metadata.CallArgument {
+	if k.direct {
+		return k.edge.Args[0]
+	}
+	arg := k.edge.ParamArgMap[k.slot]
+	return &arg
+}
+
+// MatchNode checks direct operands without a chain. A parameter needs the
+// invoking chain before its final caller and argument slot are known.
+func (r *responseDestResolver) printWriterAt(edge *metadata.CallGraphEdge, node TrackerNodeInterface) (*metadata.CallArgument, *bufferedPrint) {
+	if len(edge.Args) == 0 || !r.Enabled() {
+		return nil, nil
+	}
+	r.printMu.Lock()
+	defer r.printMu.Unlock()
+
+	key := printKey{edge: edge, direct: true}
+	if node != nil {
+		if _, at, slot := followBinding(edge.Args[0], node, bindingRule{value: true, print: r}); at != nil {
+			key = printKey{edge: at.GetEdge(), slot: slot}
+		}
+	}
+	target, ok := r.printTargets[key]
+	if !ok {
+		target = r.resolvePrintTarget(key.argument(), key.edge, "")
+		if r.printTargets == nil {
+			r.printTargets = make(map[printKey]printTarget)
+		}
+		r.printTargets[key] = target
+	}
+	if target.flush == nil {
+		return target.writer, nil
+	}
+	// A shared decision must not share a response's prefix or cursor.
+	return target.writer, &bufferedPrint{flush: target.flush, at: callPoint(key.edge).pos, buffer: target.buffer}
+}
+
+// A helper can still write to its caller on one path. Whether the
+// parameter can reach this use is independent of who called the helper.
+func (r *responseDestResolver) writerReplaced(edge *metadata.CallGraphEdge, name string) bool {
+	key := printKey{edge: edge, slot: name}
+	if replaced, ok := r.printReplaced[key]; ok {
+		return replaced
+	}
+	am, blocks := frameAssignments(edge.Caller)
+	replaced := len(am[name]) != 0 && !incomingValueReaches(edge.Caller.Meta, am, blocks, name, callPoint(edge).pos)
+	// A helper can redirect dst to a buffer, then flush it to a copy
+	// saved before the redirect. Only the caller can identify that copy.
+	if replaced {
+		for _, arg := range edge.Args {
+			if arg.GetKind() == metadata.KindIdent && arg.GetName() == name {
+				t := r.resolvePrintTarget(arg, edge, name)
+				replaced = t.flush == nil || !t.writer.Param || t.writer.GetName() != name
+				break
+			}
+		}
+	}
+	if r.printReplaced == nil {
+		r.printReplaced = make(map[printKey]bool)
+	}
+	r.printReplaced[key] = replaced
+	return replaced
+}
+
+func (r *responseDestResolver) resolvePrintTarget(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, incoming string) printTarget {
+	writer, buffer := r.printDestination(arg, edge, "")
+	if writer != nil {
+		return printTarget{writer: writer}
+	}
+	// A discard on one arm need not drain the buffer on the path to w.
+	after := callPoint(edge).pos
+	c, ok := r.contextProvider.(*ContextProviderImpl)
+	if buffer == nil || !after.valid() || !ok {
+		return printTarget{}
+	}
+	flow := c.controlFlow()
+	var flush *metadata.CallGraphEdge
+	var drains []codePos
+	r.visitBufferSinks(buffer, edge, func(call *metadata.CallGraphEdge, w *metadata.CallArgument) bool {
+		pos := callPoint(call).pos
+		if !pos.valid() || !after.beforeOrAt(pos) || !flow.sameLiteral(after, pos) || flow.exclusive(after, pos) {
+			return false
+		}
+		if dst, _ := r.printDestination(w, call, incoming); dst == nil {
+			drains = append(drains, pos)
+		} else if flush == nil || pos.beforeOrAt(callPoint(flush).pos) {
+			flush, writer = call, dst
+		}
+		return false
+	})
+	if flush == nil {
+		return printTarget{}
+	}
+	at := callPoint(flush).pos
+	var previous codePos
+	for _, drain := range drains {
+		if !drain.beforeOrAt(at) {
+			continue
+		}
+		// A guaranteed drain, or competing drains in alternative arms,
+		// leaves no proven path from this print to the response.
+		if flow.dominates(drain, at) || flow.postFollows(after, drain) {
+			return printTarget{}
+		}
+		// A send in a third arm bypasses both drains. One returning
+		// arm alone doesn't prove that a shared send still has bytes.
+		if flow.exclusive(previous, drain) && flow.exclusive(drain, previous) &&
+			(!flow.exclusive(previous, at) || !flow.exclusive(drain, at)) {
+			return printTarget{}
+		}
+		previous = drain
+	}
+	return printTarget{writer: writer, flush: flush, buffer: bufferVarName(buffer)}
+}
+
+// printDestination returns a proven writer or the last named buffer on
+// the alias chain, so a print to dst = &buf can meet buf.WriteTo(w).
+func (r *responseDestResolver) printDestination(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, incoming string) (writer, buffer *metadata.CallArgument) {
+	// A framework context can expose its writer as c.Writer or c.Response().
+	// The same type on a local struct can be a recorder.
+	point := callPoint(edge)
+	for range maxHeaderOriginHops {
+		if bufferVarName(arg) != "" {
+			buffer = arg
+		}
+		if arg.GetKind() == metadata.KindIdent {
+			if writes := pathVarAssignments(r.contextProvider, edge, arg.GetName()); len(writes) > 0 {
+				next, at := r.printAlias(arg, writes, point, incoming)
+				if next == nil || next == arg {
+					return next, nil
+				}
+				arg, point = next, at
+				continue
+			}
+		}
+		if r.reachesWriter(arg, edge, make(map[string]bool, 4)) {
+			return arg, nil
+		}
+		switch arg.GetKind() {
+		case metadata.KindParen:
+			arg = arg.X
+		case metadata.KindCall, metadata.KindSelector:
+			selector := arg
+			if arg.GetKind() == metadata.KindCall {
+				selector = arg.Fun
+			}
+			if selector.GetKind() != metadata.KindSelector || !r.writerTyped(arg) {
+				return nil, buffer
+			}
+			owner := r.declaredType(selector.X, edge)
+			if matchAny(r.requestTypeREs, owner) && matchAny(r.writerTypeREs, arg.GetType()) {
+				// A context that is itself a writer supplies the media rule
+				// even through c.Response().BodyWriter().
+				if matchAny(r.writerTypeREs, owner) {
+					return selector.X, nil
+				}
+				return arg, nil
+			}
+			if !matchAny(r.writerTypeREs, owner) {
+				return nil, buffer
+			}
+			arg = selector.X
+		default:
+			return nil, buffer
+		}
+	}
+	return nil, nil
+}
+
+// Sibling inline handlers share a name-keyed assignment map. Only the
+// handler printing to dst can establish that its own dst is the response.
+func (r *responseDestResolver) printAlias(arg *metadata.CallArgument, writes []metadata.Assignment, at readPoint, incoming string) (*metadata.CallArgument, readPoint) {
+	c, ok := r.contextProvider.(*ContextProviderImpl)
+	if !ok {
+		return nil, readPoint{}
+	}
+	var value *metadata.CallArgument
+	var latest codePos
+	flow := c.controlFlow()
+	for i := range writes {
+		a := &writes[i]
+		pos := assignmentPos(c.meta, a)
+		if pos.valid() && !flow.sameLiteral(pos, at.pos) {
+			continue
+		}
+		// A later store can reach the print on the next trip around a loop.
+		if pos.valid() && !pos.beforeOrAt(at.pos) && !flow.loopHolds(pos, at.pos, codePos{}) {
+			continue
+		}
+		if _, ok := c.writeReaches(a, at); !ok {
+			return nil, readPoint{}
+		}
+		if value == nil || latest.beforeOrAt(pos) {
+			value, latest = &a.Value, pos
+		}
+	}
+	if value == nil && arg.Param && ((incoming != "" && arg.GetName() == incoming) || matchAny(r.writerTypeREs, arg.GetType())) {
+		return arg, at
+	}
+	return value, readPoint{pos: latest, strict: true}
 }
 
 // AnyArgReachesWriter reports whether any of the call's arguments traces to the

@@ -45,6 +45,45 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 			media: "application/json", cfg: intspec.DefaultGinConfig(), unknown: true},
 		{name: "echo", fixture: "streamed_body_echo", path: "/undeclared", status: "200",
 			media: "text/html; charset=utf-8", cfg: intspec.DefaultEchoConfig()},
+		// fmt.Fprint* sends bytes to its first argument (issue #901).
+		{name: "gin Fprintf", fixture: "streamed_body_gin", path: "/greeting", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultGinConfig()},
+		{name: "helper Fprint", fixture: "response_writer_provenance", path: "/out", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "Fprintf", fixture: "response_writer_provenance", path: "/greeting", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "Fprint", fixture: "response_writer_provenance", path: "/page", status: "200",
+			media: "text/html; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "shared flush", fixture: "response_writer_provenance", path: "/page-parts", status: "200",
+			media: "text/html; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "optional drain", fixture: "response_writer_provenance", path: "/partial", status: "200",
+			media: "application/json", cfg: intspec.DefaultHTTPConfig(), unknown: true},
+		{name: "flush in method arm", fixture: "response_writer_provenance", path: "/by-method", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "drain after full prefix", fixture: "response_writer_provenance", path: "/full-prefix", status: "200",
+			media: "application/json", cfg: intspec.DefaultHTTPConfig(), unknown: true},
+		{name: "flush to saved writer", fixture: "response_writer_provenance", path: "/saved", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "flush in default arm", fixture: "response_writer_provenance", path: "/send", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "conditional discard", fixture: "response_writer_provenance", path: "/maybe", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "later assignment", fixture: "response_writer_provenance", path: "/reassign", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "Fprintln", fixture: "response_writer_provenance", path: "/line", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultHTTPConfig()},
+		{name: "runtime Fprintf", fixture: "response_writer_provenance", path: "/runtime", status: "200",
+			media: "application/json", cfg: intspec.DefaultHTTPConfig(), unknown: true},
+		{name: "chi Fprintf", fixture: "streamed_body", path: "/plain", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultChiConfig()},
+		{name: "echo Fprintf after WriteHeader", fixture: "streamed_body_echo", path: "/greeting", status: "201",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultEchoConfig()},
+		{name: "echo response writer", fixture: "streamed_body_echo", path: "/writer", status: "200",
+			media: "text/html; charset=utf-8", cfg: intspec.DefaultEchoConfig()},
+		{name: "fiber Fprint before Status", fixture: "streamed_body_fiber", path: "/page", status: "201",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultFiberConfig()},
+		{name: "fiber body writer", fixture: "streamed_body_fiber", path: "/writer", status: "200",
+			media: "text/plain; charset=utf-8", cfg: intspec.DefaultFiberConfig()},
 		// fasthttp does not sniff: JSON-looking bytes still go out as text.
 		{name: "fiber", fixture: "streamed_body_fiber", path: "/undeclared", status: "200",
 			media: "text/plain; charset=utf-8", cfg: intspec.DefaultFiberConfig()},
@@ -97,6 +136,49 @@ func TestTestdata_UndeclaredRawWriteMedia(t *testing.T) {
 			t.Errorf("GET /write-string schema = %+v, want the fallback object schema", schema)
 		}
 	})
+}
+
+func TestTestdata_PrintToLocalWriter(t *testing.T) {
+	out := loadTestdata(t, "response_writer_provenance", intspec.DefaultHTTPConfig())
+	for _, path := range []string{"/local", "/log", "/scratch", "/redirected", "/consumed"} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			t.Fatalf("GET %s missing", path)
+		}
+		if resp, ok := op.Responses["202"]; !ok || len(op.Responses) != 1 || len(resp.Content) != 0 {
+			t.Errorf("GET %s responses = %+v, want only a bodyless 202", path, op.Responses)
+		}
+	}
+}
+
+func TestTestdata_PrintedStatusOverride(t *testing.T) {
+	out := loadTestdata(t, "streamed_body_fiber", intspec.DefaultFiberConfig())
+	op := opFor(out.Paths["/overridden"], "GET")
+	if op == nil {
+		t.Fatal("GET /overridden missing")
+	}
+	if got := contentTypesOf(op, "201"); len(op.Responses) != 1 || len(got) != 1 || got[0] != "text/plain; charset=utf-8" {
+		t.Errorf("GET /overridden responses = %+v, want only 201 with plain text", op.Responses)
+	}
+}
+
+func TestTestdata_PrintedChunks(t *testing.T) {
+	out := loadTestdata(t, "response_writer_provenance", intspec.DefaultHTTPConfig())
+	for _, tc := range []struct{ path, media string }{
+		{"/buffered", "text/csv"},
+		{"/chunks", "text/html; charset=utf-8"},
+		{"/draft", "text/csv"},
+		{"/prefix", "text/plain; charset=utf-8"},
+		{"/published", "text/plain; charset=utf-8"},
+	} {
+		op := opFor(out.Paths[tc.path], "GET")
+		if op == nil {
+			t.Fatalf("GET %s missing", tc.path)
+		}
+		if got := contentTypesOf(op, "201"); len(op.Responses) != 1 || len(got) != 1 || got[0] != tc.media {
+			t.Errorf("GET %s responses = %+v, want only 201 with %s", tc.path, op.Responses, tc.media)
+		}
+	}
 }
 
 // TestTestdata_DeclaredJSONKeepsRawMessageSchema pins that bytes written under

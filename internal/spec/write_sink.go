@@ -15,7 +15,10 @@
 package spec
 
 import (
+	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -352,6 +355,138 @@ func (r *ResponsePatternMatcherImpl) undeclaredRawMediaType(arg *metadata.CallAr
 	// application/octet-stream — but the signatures that name a specific type
 	// (HTML, PDF, an image) are all prefixes, which the first write decides.
 	return http.DetectContentType(b)
+}
+
+// http.DetectContentType reads at most the first 512 bytes of one write.
+const sniffBytes = 512
+
+type bufferedPrint struct {
+	flush  *metadata.CallGraphEdge
+	at     codePos
+	buffer string
+	prefix []byte
+}
+
+// A shared flush sends one prefix. Separate paths or an intervening use
+// of the buffer leave us without a constant sequence of bytes.
+func (p *bufferedPrint) appendPrint(next *bufferedPrint, flow *blockIndex, meta *metadata.Metadata) string {
+	// A full prefix needs no more bytes, but a drain can still remove it.
+	flush := callPoint(p.flush).pos
+	if len(p.prefix) < sniffBytes && (len(next.prefix) == 0 || !flow.alwaysFollows(p.at, next.at) || flow.loops(p.at, flush)) {
+		p.prefix = nil
+		return ""
+	}
+	for _, call := range meta.Callers[p.flush.Caller.BaseID()] {
+		if call == nil {
+			continue
+		}
+		pos := callPoint(call).pos
+		if pos.beforeOrAt(p.at) || next.at.beforeOrAt(pos) {
+			continue
+		}
+		usesBuffer := call.CalleeVarName == p.buffer || slices.ContainsFunc(call.Args, func(arg *metadata.CallArgument) bool {
+			return bufferVarName(arg) == p.buffer
+		})
+		if usesBuffer && !flow.exclusive(pos, flush) {
+			p.prefix = nil
+			return ""
+		}
+	}
+	p.prefix = append(p.prefix, next.prefix[:min(len(next.prefix), sniffBytes-len(p.prefix))]...)
+	p.at = next.at
+	return http.DetectContentType(p.prefix)
+}
+
+// A print goes through the destination's Write. A server with a fixed
+// default (fasthttp) uses it even when the output looks like HTML.
+func (r *ResponsePatternMatcherImpl) printMediaType(writer *metadata.CallArgument, body string, known bool, flush *bufferedPrint) (mediaType string, defersHeaders bool) {
+	if r.pattern.UndeclaredContentType != "" {
+		return r.pattern.UndeclaredContentType, r.pattern.DefersHeaders
+	}
+	pkg, name, pointer := handlerValueTypeOf(writer)
+	if pointer {
+		name = "*" + name
+	}
+	for i := range r.cfg.Framework.ResponsePatterns {
+		p := &r.cfg.Framework.ResponsePatterns[i]
+		if p.RawBody && p.UndeclaredContentType != "" && p.RecvTypeRegex != "" && r.matchPattern(p.CallRegex, "Write") &&
+			r.matchPattern(p.RecvTypeRegex, qualifyOwner(pkg, name)) {
+			return p.UndeclaredContentType, p.DefersHeaders
+		}
+	}
+	if known && r.pattern.SniffContentType {
+		prefix := []byte(body[:min(len(body), sniffBytes)])
+		if flush != nil {
+			flush.prefix = prefix
+		}
+		return http.DetectContentType(prefix), r.pattern.DefersHeaders
+	}
+	return "", r.pattern.DefersHeaders
+}
+
+// Keep formatting bounded by the input. Widths, precisions and argument
+// indexes could expand a small format string into a large response.
+var simplePrintFormat = regexp.MustCompile(`^([^%]|%[%sdv])*$`)
+
+// printedBody recovers only constant output. Sniffing a format string itself
+// would document fmt.Fprintf(w, "%s", page) as text even for an HTML page.
+func (r *ResponsePatternMatcherImpl) printedBody(node TrackerNodeInterface) (string, bool) {
+	args := node.GetEdge().Args
+	if len(args) == 0 {
+		return "", false
+	}
+	values := make([]any, 0, len(args)-1)
+	for _, arg := range args[1:] {
+		arg, _ = resolveValueThroughParams(arg, node)
+		value, ok := printOperand(arg)
+		if !ok {
+			return "", false
+		}
+		values = append(values, value)
+	}
+	switch r.pattern.PrintBody {
+	case "Fprint":
+		return fmt.Sprint(values...), true
+	case "Fprintln":
+		return fmt.Sprintln(values...), true
+	case "Fprintf":
+		if len(values) == 0 {
+			return "", false
+		}
+		if format, ok := values[0].(string); ok && simplePrintFormat.MatchString(format) {
+			return fmt.Sprintf(format, values[1:]...), true
+		}
+	}
+	return "", false
+}
+
+// Named types can implement fmt.Stringer. Only use ordinary strings and
+// integer literals, keeping "123" distinct from 123.
+func printOperand(arg *metadata.CallArgument) (any, bool) {
+	for arg.GetKind() == metadata.KindParen {
+		arg = arg.X
+	}
+	switch arg.GetKind() {
+	case metadata.KindLiteral:
+		if n, err := strconv.ParseInt(arg.GetValue(), 0, 64); err == nil {
+			return n, true
+		}
+	case metadata.KindUnary:
+		if arg.X.GetKind() != metadata.KindLiteral {
+			return nil, false
+		}
+		n, err := strconv.ParseInt(arg.GetValue()+arg.X.GetValue(), 0, 64)
+		return n, err == nil
+	case metadata.KindIdent, metadata.KindSelector:
+		if arg.GetType() != "untyped string" && arg.GetType() != "string" {
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	raw := arg.GetValue()
+	s, err := strconv.Unquote(raw)
+	return s, err == nil && raw[0] != '\''
 }
 
 // constantBytes reads a string literal or named constant passed directly to

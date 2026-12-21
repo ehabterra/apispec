@@ -843,6 +843,11 @@ type ResponsePattern struct {
 	// NewEncoder's first argument x. Mirrors RequestBodyPattern.BodyFromReceiver.
 	DestFromReceiver bool `yaml:"destFromReceiver,omitempty" json:"destFromReceiver,omitempty"`
 
+	// PrintBody names the fmt operation (Fprint, Fprintf or Fprintln) that
+	// produces the bytes. Only argument zero is the destination. A writer
+	// passed later is a value being printed (issue #901).
+	PrintBody string `yaml:"printBody,omitempty" json:"printBody,omitempty"`
+
 	// ContentTypeFromHeaderWrite marks the pattern whose matching and media
 	// type both come from ResponseContext.ContentTypeWrites, because neither
 	// can be expressed as a regex over the callee: the call is recognised by
@@ -1741,6 +1746,7 @@ func (p *RoutePattern) MatchFunctionName(functionName string) bool {
 // helper response patterns. Identical across every framework default.
 func netHTTPResponsePatterns() []ResponsePattern {
 	return append(responseWriterPatterns(`^net/http\.ResponseWriter$`, `^WriteHeader$`, `^Write$`, false, sniffedMedia),
+		printPattern("Fprint"), printPattern("Fprintf"), printPattern("Fprintln"),
 		ResponsePattern{
 			CallRegex:          `^Error$`,
 			StatusArgIndex:     2,
@@ -1766,6 +1772,18 @@ func netHTTPResponsePatterns() []ResponsePattern {
 			RecvTypeRegex:  `^net/http$`,
 		},
 	)
+}
+
+func printPattern(call string) ResponsePattern {
+	return ResponsePattern{
+		CallRegex:                  "^" + call + "$",
+		RecvTypeRegex:              `^fmt$`,
+		RequireResponseDestination: true,
+		PrintBody:                  call,
+		TypeArgIndex:               -1,
+		SniffContentType:           true,
+		ImplicitStatus:             http.StatusOK,
+	}
 }
 
 // responseWriterPatterns are a response writer's own two calls: the one that

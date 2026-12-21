@@ -9,6 +9,7 @@ package main
 
 import (
 	"encoding/csv"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -81,8 +82,21 @@ func undeclared(c echo.Context) error {
 	return err
 }
 
+func greeting(c echo.Context) error {
+	c.Response().WriteHeader(http.StatusCreated)
+	_, err := fmt.Fprintf(c.Response(), "hello %d", 1)
+	return err
+}
+
+func printToWriter(c echo.Context) error {
+	_, err := fmt.Fprint(c.Response().Writer, "<html>hi")
+	return err
+}
+
 func main() {
 	e := echo.New()
+	e.GET("/greeting", greeting)
+	e.GET("/writer", printToWriter)
 	e.GET("/export.csv", csvExport)
 	e.GET("/file.pdf", download)
 	e.GET("/internal", internalOnly)

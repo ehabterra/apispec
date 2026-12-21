@@ -565,12 +565,13 @@ anchored, so a default run never reports this.
 
 ### Raw bytes and their media type
 
-A byte slice names no media type, so a call that writes one verbatim needs to be
-told where the media type comes from. Two pattern fields say so:
+A byte slice names no media type. These pattern fields describe how a call
+produces the response bytes and where their media type comes from.
 
 | field | use when |
 |---|---|
 | `rawBody` | the call writes its argument's bytes as-is (`w.Write(b)`). On a status where the handler also declares a `Content-Type` header, the declaration describes the bytes — `200 application/pdf`, binary — instead of the JSON default rendering them as a base64 string. That holds for a media type a serializer could produce too (`application/yaml` for an embedded `openapi.yaml`): a declaration of one is kept only beside raw bytes, so a real serializer's typed body still documents itself. Bytes traced back through `bodyTransforms` (`json.Marshal`) are not raw: they document the marshalled type. |
+| `printBody` | `Fprint`, `Fprintf` or `Fprintln` writes formatted bytes. With `requireResponseDestination`, the first argument must trace to the response writer. For example, `fmt.Fprintf(w, "hello %d", 1)` sends `text/plain; charset=utf-8` on net/http. Sniffing uses known strings and integer literals with simple `%s`, `%d`, `%v` and `%%` formats. If the bytes are unknown, the usual undeclared media rule applies. Use a CLI and editor that both support `printBody`. Older versions ignore this setting, and saving the file in an older editor removes it. |
 | `sniffContentType` / `undeclaredContentType` | for a `rawBody` writer, what the server sends when the handler declares no `Content-Type`. `sniffContentType: true` is net/http's rule (and gin's and echo's, which write through it): a constant argument such as `w.Write([]byte("OK"))` or `c.Writer.WriteString("OK")` is sniffed exactly as the server will, here `text/plain; charset=utf-8`. `undeclaredContentType` is a server's fixed default whatever the bytes are, as fasthttp's `text/plain; charset=utf-8` for fiber. Bytes neither rule can place (a variable the server would sniff) stay under the default media type with an unknown schema, never the byte slice's base64 rendering. |
 | `contentTypeFromArg` + `contentTypeArgIndex` | the call states its media type in an argument, as gin's `c.Data(code, contentType, data)` and echo's `c.Blob(code, contentType, b)` do. The argument's constant value is the response's media type, and the raw bytes are documented as binary under it, including `application/yaml`, `application/xml` and `text/plain`, since the call writes the bytes itself. Only under the default `application/json` do they stay typed. |
 
