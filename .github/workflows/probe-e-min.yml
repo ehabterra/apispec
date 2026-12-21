@@ -1,0 +1,9 @@
+name: probe-e-min
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review, closed]
+jobs:
+  hello:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hello

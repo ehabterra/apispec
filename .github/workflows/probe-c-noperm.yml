@@ -15,11 +15,11 @@ name: probe-c-noperm
 # released by a matching release comment or by a maintainer unassigning the
 # author, and the earliest live claim wins if two pull requests race.
 on:
-  push:
-    branches: [tmp/claim-wf-probe]
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review, closed]
 
 concurrency:
-  group: claim-issue-${{ github.event.pull_request.number }}
+  group: c-claim-issue-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
 jobs:
