@@ -19,8 +19,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/ehabterra/apispec/internal/engine"
 )
 
 // main() already prints the copyright notice before dispatching --version,
@@ -30,17 +28,23 @@ func TestPrintVersionDoesNotRepeatCopyright(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = r.Close() }()
 	orig := os.Stdout
 	os.Stdout = w
+	t.Cleanup(func() { os.Stdout = orig })
 	printVersion()
 	os.Stdout = orig
-	w.Close()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	out, err := io.ReadAll(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(out), engine.CopyrightNotice); n != 0 {
-		t.Errorf("printVersion printed the copyright notice %d time(s); want 0 (main prints it once)", n)
+	// Match the label rather than the exact notice, so a reprinted line with
+	// a different year or wording is still caught.
+	if n := strings.Count(string(out), "Copyright"); n != 0 {
+		t.Errorf("printVersion printed a copyright line %d time(s); want 0 (main prints it once)", n)
 	}
 }
