@@ -23,9 +23,11 @@ on:
     - cron: '*/15 * * * *'
   workflow_dispatch:
 
+# pull-requests: write is needed only to comment on pull requests (the claim
+# ledger and the "already held" note); the issues API refuses that otherwise.
 permissions:
   issues: write
-  pull-requests: read
+  pull-requests: write
 
 concurrency:
   group: claim-issue
@@ -191,7 +193,13 @@ jobs:
               if (!issue || issue.state !== 'open') continue;
               const claims = await claimsOn(issue);
               const mine = claims.find(c => c.pr === pr.number);
-              if (mine) continue; // claimed before, live or released: never revive
+              if (mine) {
+                // Claimed before, live or released: never revive. A live claim
+                // whose ledger entry is missing (an earlier run failed after
+                // writing the claim) gets it now.
+                if (!mine.released) await recordInLedger(n);
+                continue;
+              }
               const assignees = (issue.assignees || []).map(a => a.login);
               const otherLive = claims.find(c => c.live);
 
