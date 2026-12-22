@@ -5018,24 +5018,30 @@ func declaredTypeEncodesAsNull(meta *metadata.Metadata, typ *metadata.Type, dept
 		if underlyingEncodesAsNull(target) {
 			return true
 		}
-		if strings.Contains(target, ".") {
-			return namedTypeEncodesAsNull(meta, typemodel.Parse(target), depth+1)
-		}
-		if t := typeByName(getStringFromPool(meta, typ.Pkg), target, meta); t != nil {
-			return declaredTypeEncodesAsNull(meta, t, depth+1)
-		}
-		return false
+		return namedTargetEncodesAsNull(meta, typ, target, depth)
 	case "other":
 		target := getStringFromPool(meta, typ.Target)
 		if underlyingEncodesAsNull(target) {
 			return true
 		}
-		// A defined type over a named type from another package.
-		if ref := typemodel.Parse(strings.TrimSpace(target)); ref != nil &&
-			ref.Kind == typemodel.KindNamed && ref.Name != "" {
-			return namedTypeEncodesAsNull(meta, ref, depth+1)
-		}
+		return namedTargetEncodesAsNull(meta, typ, target, depth)
+	}
+	return false
+}
+
+// namedTargetEncodesAsNull follows a declaration's Target text — a bare name in
+// the declaring package, or a qualified name from another one — to the named
+// type it stands for.
+func namedTargetEncodesAsNull(meta *metadata.Metadata, typ *metadata.Type, target string, depth int) bool {
+	ref := typemodel.Parse(strings.TrimSpace(target))
+	if ref == nil || ref.Kind != typemodel.KindNamed || ref.Name == "" {
 		return false
+	}
+	if ref.Pkg != "" {
+		return namedTypeEncodesAsNull(meta, ref, depth+1)
+	}
+	if t := typeByName(getStringFromPool(meta, typ.Pkg), ref.Name, meta); t != nil {
+		return declaredTypeEncodesAsNull(meta, t, depth+1)
 	}
 	return false
 }
