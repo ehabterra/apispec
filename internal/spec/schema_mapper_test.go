@@ -696,15 +696,8 @@ func boundFloat(p *float64) float64 {
 	return *p
 }
 
-// sameBoundInt and sameBoundFloat compare two optional bounds: unset equals
-// only unset, set equals set with the same value.
-func sameBoundInt(a, b *int) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
-}
-
+// sameBoundFloat compares two optional bounds: unset equals only unset, set
+// equals set with the same value.
 func sameBoundFloat(a, b *float64) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil

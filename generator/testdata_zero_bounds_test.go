@@ -30,6 +30,11 @@ func TestTestdata_ZeroBounds(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "zero_bounds", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
 
+	// The route whose body carries the struct is part of the document.
+	if post := opFor(pathItem(t, out, "/bounds"), "POST"); post == nil {
+		t.Fatalf("POST /bounds missing; have %v", mapPathKeys(out.Paths))
+	}
+
 	zb := schemaBySuffix(out.Components.Schemas, "_ZeroBounds")
 	if zb == nil {
 		t.Fatalf("ZeroBounds component missing; have %v", mapSchemaKeys(out.Components.Schemas))
