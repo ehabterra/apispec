@@ -97,6 +97,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   framework. A literal, `make`, `new`, a body filled through its address and one
   of unknown origin stay plain. Off by default, so nothing moves unless it is
   set (#914).
+- **The verbose wrapper log line names the roles a wrapper really fills.** It
+  showed only the first role found, which could be one that was never applied;
+  it now lists every applied role, and an incomplete wrapper still names what
+  it has (#663, thanks @namanraii in #919).
 
 ## [0.5.16] - 2026-12-21
 
