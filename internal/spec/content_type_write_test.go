@@ -254,3 +254,23 @@ func TestValueOnlyContentTypeWrites(t *testing.T) {
 		})
 	}
 }
+
+// A text helper adopting a declaration swaps its string schema for an open
+// one only under JSON syntax, never because the type equals the configured
+// default (review of #958).
+func TestIsJSONMediaType(t *testing.T) {
+	for ct, want := range map[string]bool{
+		"application/json":                true,
+		"application/json; charset=utf-8": true,
+		"Application/Problem+JSON":        true,
+		"application/vnd.api+json":        true,
+		"text/plain":                      false,
+		"text/plain; charset=utf-8":       false,
+		"application/x-ndjson":            false,
+		"":                                false,
+	} {
+		if got := isJSONMediaType(ct); got != want {
+			t.Errorf("isJSONMediaType(%q) = %v, want %v", ct, got, want)
+		}
+	}
+}

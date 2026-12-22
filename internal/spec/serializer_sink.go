@@ -424,3 +424,11 @@ func baseMediaType(ct string) string {
 func sameMediaType(a, b string) bool {
 	return baseMediaType(a) != "" && baseMediaType(a) == baseMediaType(b)
 }
+
+// isJSONMediaType reports whether a Content-Type names a JSON document:
+// application/json or a structured-syntax `+json` type (RFC 6839) such as
+// application/problem+json.
+func isJSONMediaType(ct string) bool {
+	b := baseMediaType(ct)
+	return b == contentTypeJSON || strings.HasSuffix(b, "+json")
+}

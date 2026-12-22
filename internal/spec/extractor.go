@@ -2994,9 +2994,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				// Sent under a media type nothing here can name: the status is
 				// real and the body's shape under it is not claimed.
 				cp.BodyType, cp.Schema = "", nil
-			case cp.DefaultIfUnset && sameMediaType(cp.ContentType, e.cfg.Defaults.ResponseContentType):
+			case cp.DefaultIfUnset && isJSONMediaType(cp.ContentType):
 				// A text helper writing a JSON document: the string's Go type
-				// is not the document's shape (see rawDocumentSchema).
+				// is not the document's shape (see rawDocumentSchema). Keyed on
+				// the declared type's syntax, not on the configured default: a
+				// text/plain default must not turn a declared text/plain string
+				// into an open schema.
 				cp.Schema = rawDocumentSchema(f.resp)
 			}
 			store(&cp, statusStated)

@@ -44,7 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `c.Type(ext)` are now read as Content-Type declarations too; `c.Type` reads
   its extension through a fixed table, and an extension the table lacks or one
   decided at runtime documents the response without a media type rather than a
-  guessed one (#956).
+  guessed one. A Content-Type header set from a runtime value with `Set` or
+  gin's `c.Header` is not read yet, so `text/plain` is still documented there
+  (#956).
 - **The default operationId no longer repeats the import path.** A handler
   selected through a package whose declared name differs from its directory
   (`package uipkg` in `ui/`, a `go-foo` directory) got
