@@ -5871,6 +5871,7 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 // bindings are keyed by parameter name, and `{ v := map[string]any{"data": v};
 // Encode(v) }` encodes the map, not the caller's argument for the parameter v.
 func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
+	arg = metadata.UnwrapParens(arg)
 	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (value && arg.Local) {
 		return nil, nil
 	}

@@ -127,6 +127,10 @@ func getString(meta *metadata.Metadata, index int) string {
 
 // classifyArgument determines the type of an argument for enhanced processing
 func classifyArgument(arg *metadata.CallArgument) ArgumentType {
+	arg = metadata.UnwrapParens(arg)
+	if arg == nil {
+		return ArgTypeComplex
+	}
 	switch arg.GetKind() {
 	case metadata.KindCall, metadata.KindFuncLit:
 		return ArgTypeFunctionCall

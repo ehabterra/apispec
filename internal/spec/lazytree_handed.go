@@ -111,13 +111,18 @@ func (n *LazyNode) handsToRoute(spec childSpec) bool {
 }
 
 // passedName returns the identifier arg passes: arg itself, or the one a
-// conversion in it converts (`http.HandlerFunc(h)`), or nil when it passes
+// conversion in it converts (`http.HandlerFunc(h)`), through any parentheses
+// around either (`(h)`, `(http.HandlerFunc((h)))`), or nil when it passes
 // something else. A registration's argument is bound by either form: the
 // conversion names a type, so left alone it expanded the key of the name `h`,
 // and a middleware wrapped around it fell to whatever type implements its
 // interface parameter.
 func passedName(arg *metadata.CallArgument) *metadata.CallArgument {
-	if arg.GetKind() == metadata.KindTypeConversion {
+	for i := 0; i < maxHandlerUnwraps && arg != nil; i++ {
+		arg = metadata.UnwrapParens(arg)
+		if arg == nil || arg.GetKind() != metadata.KindTypeConversion {
+			break
+		}
 		arg = convertedHandler(arg)
 	}
 	if arg == nil || arg.GetKind() != metadata.KindIdent {

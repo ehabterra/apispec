@@ -80,6 +80,7 @@ func (r MiddlewareRef) empty() bool {
 //
 // It returns ok=false when the argument is nil or yields no usable identity.
 func middlewareRefFromArg(arg *metadata.CallArgument) (MiddlewareRef, bool) {
+	arg = metadata.UnwrapParens(arg)
 	if arg == nil {
 		return MiddlewareRef{}, false
 	}
@@ -150,6 +151,7 @@ func middlewareRefFromArg(arg *metadata.CallArgument) (MiddlewareRef, bool) {
 // the assignment yields no call identity (e.g. a plain package-level function
 // value, which is left as-is so it can still match a mapping by name).
 func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallArgument, meta *metadata.Metadata) (MiddlewareRef, bool) {
+	arg = metadata.UnwrapParens(arg)
 	if edge == nil || arg == nil || arg.GetKind() != metadata.KindIdent {
 		return MiddlewareRef{}, false
 	}
@@ -169,9 +171,10 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 		}, true
 	}
 	// Otherwise try to read the identity off the RHS expression (selector/call).
-	switch assign.Value.GetKind() {
+	value := metadata.UnwrapParens(&assign.Value)
+	switch value.GetKind() {
 	case metadata.KindCall, metadata.KindSelector:
-		if ref, ok := middlewareRefFromArg(&assign.Value); ok {
+		if ref, ok := middlewareRefFromArg(value); ok {
 			return ref, true
 		}
 	}

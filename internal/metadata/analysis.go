@@ -629,6 +629,11 @@ func traceVariableOriginHelper(
 
 			// See if this parameter is mapped
 			if arg, ok := edge.ParamArgMap[varName]; ok {
+				// A parenthesised argument is the value inside it: rendering
+				// the parentheses kept them, so `(create)` looked like a
+				// signature and the trace read part of its type as the
+				// variable name (issue #884).
+				arg = *UnwrapParens(&arg)
 				paramName := CallArgToString(&arg)
 
 				spaceIndex := strings.LastIndex(paramName, " ")

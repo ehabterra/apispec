@@ -28,7 +28,27 @@ const (
 	valueFuncLit = "func()"
 
 	defaultSep = "."
+
+	// maxParenNesting bounds the walk through enclosing parentheses on an
+	// argument: real code is not nested deeper, and the bound keeps a
+	// hand-built cyclic argument tree from spinning (issue #884).
+	maxParenNesting = 8
 )
+
+// UnwrapParens returns arg with any enclosing parentheses removed: Go records
+// `(x)` as KindParen around the value x, and the parentheses change nothing
+// about the value (issue #884). The walk is bounded so a hand-built cyclic
+// argument tree cannot spin, and a parenthesis with no operand is returned as
+// it is.
+func UnwrapParens(arg *CallArgument) *CallArgument {
+	for depth := 0; arg != nil && depth < maxParenNesting && arg.GetKind() == KindParen; depth++ {
+		if arg.X == nil {
+			return arg
+		}
+		arg = arg.X
+	}
+	return arg
+}
 
 // ExprToCallArgument returns a structured CallArgument for an expression.
 func ExprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *token.FileSet, meta *Metadata) *CallArgument {

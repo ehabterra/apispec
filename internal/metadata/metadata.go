@@ -3270,6 +3270,18 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				arg.Edge = edge
 			}
 		}
+		// A parenthesised call argument — `(wrap(h))` — is the call inside it:
+		// link the inner call the same way, so the tracker can expand what it
+		// wraps as it does for the bare call (issue #884).
+		for _, arg := range argMap {
+			inner := UnwrapParens(arg)
+			if inner == nil || inner == arg || inner.Edge != nil || inner.GetKind() != KindCall {
+				continue
+			}
+			if linked, ok := calleeMap[inner.ID()]; ok {
+				inner.Edge = linked
+			}
+		}
 		// A parameter's argument is a copy of the call's own, taken before the
 		// calls it holds were linked above: link it the same way, or a call
 		// passed inline (`reg(dirAt(gt, "/c"))`) has no edge wherever it is
@@ -3523,12 +3535,17 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
 			receiver = methodReceiver(sel, info, pkgName, fset, metadata)
 			cgEdge.ReceiverVar = packageVarOf(sel.X, info, metadata)
-			if ident, ok := sel.X.(*ast.Ident); ok && ident.Obj != nil {
+			// Parentheses around the receiver — `(g).GET(…)`,
+			// `(e.Group("/v1")).GET(…)` — name the same call on the same
+			// variable or chain as the bare form, so the group prefix and the
+			// variable grouping apply to it (issue #884).
+			recvExpr := ast.Unparen(sel.X)
+			if ident, ok := recvExpr.(*ast.Ident); ok && ident.Obj != nil {
 				// Simple method call on a variable (e.g., "app.Method()")
 				calleeVarName = ident.Name
 				chainRoot = ident.Name
 				chainDepth = 0
-			} else if chainCall, ok := sel.X.(*ast.CallExpr); ok {
+			} else if chainCall, ok := recvExpr.(*ast.CallExpr); ok {
 				// Chained method call (e.g., "app.Group().Use()")
 				// Find the parent call in our current callees
 				processCallExpression(chainCall, file, pkgs, pkgName, parentAssign, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
@@ -3538,7 +3555,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 
 				// Fallback: try to extract root variable from the chain
 				if chainRoot == "" {
-					if rootVar := extractRootVariable(sel.X); rootVar != "" {
+					if rootVar := extractRootVariable(recvExpr); rootVar != "" {
 						calleeVarName = rootVar
 						chainRoot = rootVar
 						chainDepth = 1

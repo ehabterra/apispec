@@ -237,6 +237,7 @@ func handedElement(cp ContextProvider, elem *metadata.CallArgument, node Tracker
 // parameter (namesParam): `hs := append([]gin.HandlerFunc{auth}, hs...)`, not
 // `hs := chains[key]`.
 func isVariadicParam(arg *metadata.CallArgument, inv *metadata.CallGraphEdge) bool {
+	arg = metadata.UnwrapParens(arg)
 	if arg == nil || arg.GetKind() != metadata.KindIdent {
 		return false
 	}

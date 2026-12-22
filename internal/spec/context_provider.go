@@ -447,6 +447,15 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 	case metadata.KindInterfaceType:
 		// interface{}
 		return "interface{}"
+	case metadata.KindParen:
+		// A parenthesised expression is the value inside it (issue #884).
+		// Rendering used to fall through to "", so a handler or path written
+		// in parentheses resolved to nothing. Unwrapped first, so a cyclic or
+		// deeply nested hand-built parenthesis cannot recurse without bound.
+		if inner := metadata.UnwrapParens(arg); inner != nil && inner.GetKind() != metadata.KindParen {
+			return c.callArgToString(inner, sep)
+		}
+		return ""
 	case metadata.KindRaw:
 		// Raw string value
 		return arg.GetRaw()
