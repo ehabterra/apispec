@@ -85,6 +85,9 @@ func nullableTestMeta() *metadata.Metadata {
 		typ("Handler", "interface", ""),
 		typ("Reaction", "struct", ""),
 		typ("Custom", "other", "[]Reaction", "MarshalJSON"),
+		typ("TextSlice", "other", "[]string", "MarshalText"),
+		typ("DerivedFromCustom", "alias", "Custom"),
+		typ("DerivedExternalMarshal", "other", "example.com/ext-->ExternalMarshaler"),
 		typ("CrossPkg", "other", "ext-->ExternalSlice"),
 		typ("CrossInt", "other", "ext-->ExternalInt"),
 		typ("CrossJSON", "other", "ext-->ExternalJSON"),
@@ -104,6 +107,14 @@ func nullableTestMeta() *metadata.Metadata {
 	}
 	pkg := &metadata.Package{Files: map[string]*metadata.File{"models.go": file}, Name: pool.Get("models")}
 	m.Packages["example.com/mod/models"] = pkg
+
+	// A second package declaring a type literally named `string` — an
+	// unqualified `string` in a type expression is still the builtin.
+	evil := &metadata.Type{Name: pool.Get("string"), Pkg: pool.Get("example.com/mod/evil"), Kind: pool.Get("other"), Target: pool.Get("[]byte")}
+	m.Packages["example.com/mod/evil"] = &metadata.Package{
+		Files: map[string]*metadata.File{"evil.go": {Types: map[string]*metadata.Type{"string": evil}}},
+		Name:  pool.Get("evil"),
+	}
 	return m
 }
 
@@ -123,6 +134,9 @@ func TestRefEncodesAsNullWhenUnset_NamedTypes(t *testing.T) {
 		{"string", false, "a string is never null"},
 		{"any", true, "an empty interface holds nil"},
 		{"interface{}", true, "an empty interface holds nil"},
+		{"complex64", false, "a predeclared basic is never null"},
+		{"uintptr", false, "a predeclared basic is never null"},
+		{"Reactions", true, "an unqualified name unique to the module resolves"},
 
 		// Named containers and interfaces admit null; structs and basics do not.
 		{"models-->Reactions", true, "named slice"},
@@ -142,9 +156,14 @@ func TestRefEncodesAsNullWhenUnset_NamedTypes(t *testing.T) {
 		{"models-->UnknownAlias", false, "defined type over an unknown name"},
 		{"models-->Weird", false, "a declaration with no kind says nothing"},
 
-		// A type with its own MarshalJSON decides its encoding.
+		// A type with its own JSON encoding (MarshalJSON or MarshalText)
+		// decides its encoding.
 		{"models-->Custom", false, "MarshalJSON slice"},
+		{"models-->TextSlice", false, "MarshalText slice"},
 		{"models-->AliasExternalMarshal", false, "alias of a self-marshaling external type"},
+		// A defined type does not inherit the methods of its target.
+		{"models-->DerivedFromCustom", true, "defined type over a MarshalJSON slice"},
+		{"models-->DerivedExternalMarshal", true, "defined type over a self-marshaling external type"},
 
 		// Aliases resolved through go/types.
 		{"models-->AliasToSlice", true, "true alias of a named slice"},
@@ -154,7 +173,7 @@ func TestRefEncodesAsNullWhenUnset_NamedTypes(t *testing.T) {
 		// Types from outside the module read the recorded external facts.
 		{"models-->CrossPkg", true, "external slice fact"},
 		{"models-->CrossInt", false, "external int fact"},
-		{"models-->CrossJSON", false, "MarshalJSON fact excludes it"},
+		{"models-->CrossJSON", true, "defined type over an external MarshalJSON type: methods not inherited"},
 		{"models-->CrossChan", true, "external chan fact"},
 		{"models-->CrossMissing", false, "no fact: left alone"},
 		{"models-->NoSuchType", false, "unknown named type: left alone"},
@@ -197,6 +216,9 @@ func TestRefEncodesAsNullWhenUnset_Guards(t *testing.T) {
 	if declaredTypeEncodesAsNull(meta, &metadata.Type{}, 9) {
 		t.Error("declaredTypeEncodesAsNull at depth > 8 must be false")
 	}
+	if typeControlsEncoding(nil, nil) || typeControlsEncoding(meta, nil) {
+		t.Error("typeControlsEncoding with no declaration must be false")
+	}
 }
 
 func TestUnderlyingEncodesAsNull(t *testing.T) {
@@ -230,18 +252,26 @@ func TestUnderlyingEncodesAsNull(t *testing.T) {
 
 func TestExternalNamedEncodesAsNull(t *testing.T) {
 	meta := nullableTestMeta()
-	if externalNamedEncodesAsNull(nil, &typemodel.TypeRef{Name: "X"}) {
+	if externalNamedEncodesAsNull(nil, &typemodel.TypeRef{Name: "X"}, true) {
 		t.Error("no metadata: must be false")
 	}
-	if externalNamedEncodesAsNull(meta, nil) {
+	if externalNamedEncodesAsNull(meta, nil, true) {
 		t.Error("nil ref: must be false")
 	}
 	// Short-name fallback: a full import path whose fact was recorded under the
 	// short pkg.Type key.
-	if !externalNamedEncodesAsNull(meta, &typemodel.TypeRef{Pkg: "example.com/other/pkg", Name: "Slice"}) {
+	if !externalNamedEncodesAsNull(meta, &typemodel.TypeRef{Pkg: "example.com/other/pkg", Name: "Slice"}, true) {
 		t.Error("short type name fact should resolve")
 	}
-	if externalNamedEncodesAsNull(meta, &typemodel.TypeRef{Pkg: "example.com/other/pkg", Name: "Missing"}) {
+	if externalNamedEncodesAsNull(meta, &typemodel.TypeRef{Pkg: "example.com/other/pkg", Name: "Missing"}, true) {
 		t.Error("missing fact must be false")
+	}
+	// A self-marshaling external type is excluded only when it is the value's
+	// own type, not when a defined type merely took it as its target.
+	if externalNamedEncodesAsNull(meta, &typemodel.TypeRef{Pkg: "example.com/ext", Name: "ExternalMarshaler"}, true) {
+		t.Error("a Marshaler fact excludes the type itself")
+	}
+	if !externalNamedEncodesAsNull(meta, &typemodel.TypeRef{Pkg: "example.com/ext", Name: "ExternalMarshaler"}, false) {
+		t.Error("a defined type over that target inherits no methods")
 	}
 }

@@ -28,6 +28,7 @@ import (
 func TestTestdata_NullableNamedNil(t *testing.T) {
 	out := loadTestdata(t, "nullable_named_nil", nullableBodyConfig(intspec.DefaultHTTPConfig(), true))
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	t.Run("response bodies", func(t *testing.T) {
 		// The unnamed control: []string encodes nil as null.
