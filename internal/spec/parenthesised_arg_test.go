@@ -339,6 +339,7 @@ func both(e Engine, p string, h H)        { e.POST(p, ((H)((h)))) }
 func parenPath(e Engine, p string, h H)   { e.POST((p), h) }
 func parenBoth(e Engine, p string, h H)   { e.POST((p), (h)) }
 func callParen(e Engine, p string, h H)   { e.POST(p, h) }
+func reg(e Engine, p string, h H)         { e.POST(p, (wrap(h))) }
 
 func (a *API) Register(e Engine, p string, h H) { e.POST(p, (h)) }
 
@@ -353,6 +354,7 @@ func main() {
 	parenPath(e, "/paren-path", create)
 	parenBoth(e, "/paren-both", (create))
 	callParen(e, ("/call-paren"), (create))
+	reg(e, "/paren-wrap-param", create)
 
 	a := &API{}
 	a.Register(e, "/method", create)
@@ -428,6 +430,10 @@ func TestParenthesisedArgumentsDocumented(t *testing.T) {
 		{"paren-both", "POST", "create", "201"},
 		{"call-paren", "POST", "create", "201"},
 		{"paren-wrap", "POST", "create", "201"},
+		// A wrapper around a parameter names the wrapper, as the unparenthesised
+		// `wrap(h)` does; the handler handed down is create, and its 201 is
+		// reached only when the parenthesised call's argument is marked.
+		{"paren-wrap-param", "POST", "wrap", "201"},
 		{"method", "POST", "create", "201"},
 		{"direct-paren", "POST", "create", "201"},
 		{"direct-path", "POST", "create", "201"},

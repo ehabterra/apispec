@@ -72,7 +72,8 @@ func (t *LazyTree) routeArg(arg *metadata.CallArgument) bool {
 
 // markRouteArg marks arg and the values nested in it as routeArg's. A nested
 // call is walked by its edge's arguments, which need not be the expression's
-// own pointers.
+// own pointers; a parenthesised argument — `(wrap(h))` — is the value inside
+// the parentheses, whose call edge carries the handler.
 //
 // A value handed down is marked while the prune's index is built, and is always
 // marked before its own arguments are listed. Beneath a registration it is the
@@ -85,6 +86,9 @@ func (t *LazyTree) markRouteArg(arg *metadata.CallArgument) {
 		return
 	}
 	t.routeArgs[arg] = true
+	if arg.GetKind() == metadata.KindParen {
+		t.markRouteArg(arg.X)
+	}
 	for _, nested := range arg.Args {
 		t.markRouteArg(nested)
 	}
