@@ -420,6 +420,48 @@ type ContentTypeWrite struct {
 	// response header.
 	NameArgIndex  int `yaml:"nameArgIndex,omitempty" json:"nameArgIndex,omitempty"`
 	ValueArgIndex int `yaml:"valueArgIndex,omitempty" json:"valueArgIndex,omitempty"`
+	// ValueOnly marks a setter that always names Content-Type, so there is no
+	// name argument (NameArgIndex is ignored) and the value is argument
+	// ValueArgIndex: fasthttp's `ctx.SetContentType(v)`. Such a call is never a
+	// response header, whatever its value, and a value the analysis cannot read
+	// is still a declaration — one whose media type is unknown.
+	ValueOnly bool `yaml:"valueOnly,omitempty" json:"valueOnly,omitempty"`
+	// ExtensionValue marks a ValueOnly setter whose argument is a file
+	// extension, not a media type: fiber's `c.Type("json")`. It is read through
+	// a fixed table (contentTypeByExtension), never the host's mime database,
+	// so the same source documents the same spec on every machine. An extension
+	// the table lacks, or one decided at runtime, declares an unknown media type
+	// rather than a guessed one (golden rule #7).
+	ExtensionValue bool `yaml:"extensionValue,omitempty" json:"extensionValue,omitempty"`
+}
+
+// contentTypeByExtension is what a ContentTypeWrite with ExtensionValue reads
+// an extension through. It is a fixed table of the common extensions, with the
+// values fiber's own table gives them, and never the host's mime database: the
+// same source has to document the same spec on every machine, and the host's
+// answer differs by OS. An extension absent here is unknown, not guessed.
+var contentTypeByExtension = map[string]string{
+	"html": "text/html",
+	"htm":  "text/html",
+	"css":  "text/css",
+	"js":   "text/javascript",
+	"txt":  "text/plain",
+	"csv":  "text/csv",
+	"xml":  "application/xml",
+	"json": "application/json",
+	"pdf":  "application/pdf",
+	"png":  "image/png",
+	"jpg":  "image/jpeg",
+	"jpeg": "image/jpeg",
+	"gif":  "image/gif",
+	"svg":  "image/svg+xml",
+}
+
+// mediaTypeOfExtension reads a file extension, with or without its dot, through
+// contentTypeByExtension.
+func mediaTypeOfExtension(ext string) (string, bool) {
+	mt, ok := contentTypeByExtension[strings.ToLower(strings.TrimPrefix(ext, "."))]
+	return mt, ok
 }
 
 // RequestContextConfig describes the types and accessors that identify an
@@ -891,6 +933,22 @@ type ResponsePattern struct {
 	// declaration of the type tentative — and a declaration beside a body
 	// it does not describe is dropped.
 	DeclaredContentType string `yaml:"declaredContentType,omitempty" json:"declaredContentType,omitempty"`
+
+	// DefaultContentTypeIfUnset makes DefaultContentType a fallback rather than
+	// a statement: the call sets that media type only when the response has no
+	// Content-Type yet, so a handler's own declaration ahead of it is what the
+	// body goes out under. fiber's `c.SendString` writes the body alone and
+	// leaves fasthttp's text/plain default to apply; gin's and echo's
+	// `c.String` write theirs through a `writeContentType` that sets the header
+	// only when it is empty. A call that overwrites the header (chi's
+	// `render.PlainText`, fiber's `c.JSON`) is not this — it stays a fixed
+	// DefaultContentType or SetsContentType.
+	//
+	// A body that carries no schema of its own (text) adopts a declaration
+	// whatever media type it names, including the ones a serializer produces
+	// (see ResponseInfo.DeclarationOnly): the text is not described by anything
+	// else beside it.
+	DefaultContentTypeIfUnset bool `yaml:"defaultContentTypeIfUnset,omitempty" json:"defaultContentTypeIfUnset,omitempty"`
 
 	// SerializedBodyOnly marks a derived responder whose body parameter is
 	// forwarded into a RawBody write: the method writes whatever bytes its
@@ -1982,15 +2040,21 @@ func anyCallRegex(writes []ContentTypeWrite) string {
 // rule #7). File senders and redirects do not share the catch-all's
 // `(status, body)` shape at all and have their own constructors
 // (fileSenderPatterns, statusOnlyPatterns).
+//
+// ifUnset marks a renderer that sets its media type only when the handler has
+// declared none (see ResponsePattern.DefaultContentTypeIfUnset). Only String
+// is one here: it is the text helper, with no schema to describe the body
+// itself. The structured renderers are left as they were.
 var rendererMediaTypes = []struct {
 	call      string
 	mediaType string
+	ifUnset   bool
 }{
-	{"XML", contentTypeXML},
-	{"YAML", contentTypeYAML},
-	{"String", contentTypeText},
-	{"HTML", contentTypeHTML},
-	{"ProtoBuf", contentTypeProtobuf},
+	{"XML", contentTypeXML, false},
+	{"YAML", contentTypeYAML, false},
+	{"String", contentTypeText, true},
+	{"HTML", contentTypeHTML, false},
+	{"ProtoBuf", contentTypeProtobuf, false},
 }
 
 // rawBodyRendererPatterns are a framework's calls that write BYTES under a
@@ -2161,6 +2225,7 @@ func rendererResponsePatterns(base ResponsePattern) []ResponsePattern {
 		p := base
 		p.CallRegex = `^(?i)` + r.call + `$`
 		p.DefaultContentType = r.mediaType
+		p.DefaultContentTypeIfUnset = r.ifUnset
 		out = append(out, p)
 	}
 	p := base
