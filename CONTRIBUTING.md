@@ -86,7 +86,9 @@ that someone else has already opened.
   comment saying it is being worked on in an open pull request, it is taken.
   Please don't open a competing pull request for it; ask on the issue instead.
 - **Say you're taking it.** Comment `/take` on the issue and a bot assigns it
-  to you. Comment `/release` to give it back if you can't continue.
+  to you. Comment `/release` to give it back if you can't continue. A `/take`
+  claim lasts until you release it or a maintainer does; closing one of your
+  pull requests doesn't release it.
 - **Opening a pull request claims it too.** Link the issue with a closing
   keyword in the pull request description, such as `Fixes #123`. A bot assigns
   the issue to the author of the first open pull request that links it. If
