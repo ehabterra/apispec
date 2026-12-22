@@ -226,6 +226,9 @@ func TestWrapperSummary(t *testing.T) {
 		// A response role that resolved nothing is not applied, so a complete entry
 		// that also decodes a request is named by its request role alone (#663).
 		{RecvType: "app.*Ctx", Methods: []string{"decodeOrReject"}, Via: "encoding/json.Decode", Complete: true, Response: &spec.ResponsePattern{}, Request: &spec.RequestBodyPattern{}},
+		// A response-only wrapper that resolved nothing is incomplete and applies
+		// nothing, so its line still names the response role it has.
+		{RecvType: "app.*Ctx", Methods: []string{"writeUnknown"}, Via: "http.Write", Complete: false, Response: &spec.ResponsePattern{}},
 	})
 
 	for _, want := range []string{
@@ -238,6 +241,7 @@ func TestWrapperSummary(t *testing.T) {
 		"app.*Ctx [bindOrReject] response+request via encoding/json.Decode (applied)",
 		"app.*Ctx [reply] response+param via encoding/json.Encode (applied)",
 		"app.*Ctx [decodeOrReject] request via encoding/json.Decode (applied)",
+		"app.*Ctx [writeUnknown] response via http.Write (incomplete, not applied)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("summary is missing %q:\n%s", want, got)
