@@ -70,6 +70,12 @@ jobs:
               const assignees = (issue.assignees || []).map(a => a.login);
               const out = [];
               for (const c of comments) {
+                // A /take claim (take-issue.yml) is live while its taker is assigned.
+                const t = /<!-- take:([^ ]+) -->/.exec(c.body || '');
+                if (t) {
+                  out.push({ pr: null, author: t[1], assigned: true, live: assignees.includes(t[1]), released: false });
+                  continue;
+                }
                 const m = /<!-- claim-issue:(\d+):(assigned|comment) -->/.exec(c.body || '');
                 if (!m) continue;
                 const p = Number(m[1]);
@@ -169,7 +175,7 @@ jobs:
                 // Someone else holds it: tell this PR's author once.
                 const notes = await botComments(pr.number);
                 if (notes.some(c => (c.body || '').includes(noteTag(n)))) continue;
-                const who = otherLive ? `is already being worked on in #${otherLive.pr}` : 'is already assigned to someone else';
+                const who = otherLive && otherLive.pr ? `is already being worked on in #${otherLive.pr}` : 'is already assigned to someone else';
                 await github.rest.issues.createComment({
                   owner, repo, issue_number: pr.number,
                   body: `${noteTag(n)}Thanks for the pull request! #${n} ${who}, so a maintainer will look at how the two pieces of work fit together. See [Claiming an issue](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#claiming-an-issue).`,
@@ -209,7 +215,7 @@ jobs:
                 }
                 await github.rest.issues.createComment({
                   owner, repo, issue_number: n,
-                  body: `${releaseTag(pr.number)}#${first.pr} claimed this first, so #${pr.number}'s claim is withdrawn.`,
+                  body: `${releaseTag(pr.number)}${first.pr ? `#${first.pr}` : `@${first.author}`} claimed this first, so #${pr.number}'s claim is withdrawn.`,
                 });
               }
               core.info(`#${n}: claimed for #${pr.number} (${took ? 'assigned' : 'comment'}).`);

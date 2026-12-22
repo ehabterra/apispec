@@ -71,7 +71,7 @@ Before writing a feature or fixing an issue, please:
 
 1. **Check existing issues** on GitHub to see if your idea or bug is already being discussed
 2. **Check the issue is free**: an issue with an assignee, or with an open pull request linked to it, is already taken (see [Claiming an issue](#claiming-an-issue))
-3. **Comment on the issue** to say you'd like to work on it, or to ask questions
+3. **Comment `/take` on the issue** to claim it, or comment to ask questions first
 4. **Create a new issue** to discuss your proposal if it doesn't exist yet - I'd love to hear your ideas!
 5. **Wait for feedback** before starting implementation (if possible) to avoid duplicate work
 
@@ -85,8 +85,10 @@ that someone else has already opened.
 - **Unassigned issues are free to pick up.** If an issue has an assignee, or a
   comment saying it is being worked on in an open pull request, it is taken.
   Please don't open a competing pull request for it; ask on the issue instead.
-- **Say you're taking it.** Comment on the issue ("I'd like to work on this")
-  and a maintainer will assign it to you.
+- **Say you're taking it.** Comment `/take` on the issue and a bot assigns it
+  to you. Comment `/release` to give it back if you can't continue. A `/take`
+  claim lasts until you release it or a maintainer does; closing one of your
+  pull requests doesn't release it.
 - **Opening a pull request claims it too.** Link the issue with a closing
   keyword in the pull request description, such as `Fixes #123`. A bot assigns
   the issue to the author of the first open pull request that links it. If
@@ -96,7 +98,7 @@ that someone else has already opened.
   count. A plain mention such as `see #123` does not claim anything.
 - **Closing releases it.** If the pull request is closed without being merged,
   the bot removes the assignment and notes on the issue that it is free again.
-  If you can't finish, just say so on the issue and it will be released. A
+  If you can't finish, comment `/release` on the issue (or just say so). A
   maintainer can also release a claim by unassigning you; the bot won't put the
   assignment back, so ask on the issue if you want it again.
 - **Stale claims.** If an assigned issue has had no activity for about two
