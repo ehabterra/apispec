@@ -219,11 +219,11 @@ type Schema struct {
 	Properties           map[string]*Schema     `yaml:"properties,omitempty" json:"properties,omitempty"`
 	AdditionalProperties *Schema                `yaml:"additionalProperties,omitempty" json:"additionalProperties,omitempty"`
 	Required             []string               `yaml:"required,omitempty" json:"required,omitempty"`
-	MinLength            int                    `yaml:"minLength,omitempty" json:"minLength,omitempty"`
-	MaxLength            int                    `yaml:"maxLength,omitempty" json:"maxLength,omitempty"`
+	MinLength            *int                   `yaml:"minLength,omitempty" json:"minLength,omitempty"`
+	MaxLength            *int                   `yaml:"maxLength,omitempty" json:"maxLength,omitempty"`
 	Pattern              string                 `yaml:"pattern,omitempty" json:"pattern,omitempty"`
-	Minimum              float64                `yaml:"minimum,omitempty" json:"minimum,omitempty"`
-	Maximum              float64                `yaml:"maximum,omitempty" json:"maximum,omitempty"`
+	Minimum              *float64               `yaml:"minimum,omitempty" json:"minimum,omitempty"`
+	Maximum              *float64               `yaml:"maximum,omitempty" json:"maximum,omitempty"`
 	ExclusiveMinimum     bool                   `yaml:"exclusiveMinimum,omitempty" json:"exclusiveMinimum,omitempty"`
 	ExclusiveMaximum     bool                   `yaml:"exclusiveMaximum,omitempty" json:"exclusiveMaximum,omitempty"`
 	MultipleOf           float64                `yaml:"multipleOf,omitempty" json:"multipleOf,omitempty"`
@@ -237,6 +237,13 @@ type Schema struct {
 	XML                  *XML                   `yaml:"xml,omitempty" json:"xml,omitempty"`
 	ExternalDocs         *ExternalDocumentation `yaml:"externalDocs,omitempty" json:"externalDocs,omitempty"`
 }
+
+// Bounds are pointers so a zero bound is distinguishable from an unset one:
+// `minimum: 0` (every unsigned kind, `validate:"min=0"`) is a real constraint,
+// while an unset bound must stay out of the document. The helpers below keep
+// every site that writes a bound from sharing one variable.
+func intBound(v int) *int           { return &v }
+func floatBound(v float64) *float64 { return &v }
 
 // Discriminator represents an OpenAPI discriminator
 type Discriminator struct {

@@ -639,16 +639,16 @@ func TestApplyValidationConstraints_Branches(t *testing.T) {
 	t.Run("string length bounds", func(t *testing.T) {
 		s := &Schema{Type: "string"}
 		applyValidationConstraints(s, &ValidationConstraints{MinLength: &minLen, MaxLength: &maxLen})
-		if s.MinLength != 2 || s.MaxLength != 8 {
-			t.Errorf("got min/max length %d/%d, want 2/8", s.MinLength, s.MaxLength)
+		if boundInt(s.MinLength) != 2 || boundInt(s.MaxLength) != 8 {
+			t.Errorf("got min/max length %d/%d, want 2/8", boundInt(s.MinLength), boundInt(s.MaxLength))
 		}
 	})
 
 	t.Run("integer length bounds become min/max", func(t *testing.T) {
 		s := &Schema{Type: "integer"}
 		applyValidationConstraints(s, &ValidationConstraints{MinLength: &minLen, MaxLength: &maxLen})
-		if s.Minimum != 2 || s.Maximum != 8 {
-			t.Errorf("got minimum/maximum %v/%v, want 2/8", s.Minimum, s.Maximum)
+		if boundFloat(s.Minimum) != 2 || boundFloat(s.Maximum) != 8 {
+			t.Errorf("got minimum/maximum %v/%v, want 2/8", boundFloat(s.Minimum), boundFloat(s.Maximum))
 		}
 	})
 }

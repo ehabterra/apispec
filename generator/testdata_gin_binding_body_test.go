@@ -52,22 +52,22 @@ func TestTestdata_GinBindingBody(t *testing.T) {
 		}
 		return p
 	}
-	if p := prop("name"); p.MinLength != 3 {
-		t.Errorf("name minLength = %d, want 3 from `binding:\"min=3\"`", p.MinLength)
+	if p := prop("name"); boundInt(p.MinLength) != 3 {
+		t.Errorf("name minLength = %d, want 3 from `binding:\"min=3\"`", boundInt(p.MinLength))
 	}
 	if p := prop("email"); p.Format != "email" {
 		t.Errorf("email format = %q, want email from `validate:`", p.Format)
 	}
-	if p := prop("code"); p.MaxLength != 8 {
-		t.Errorf("code maxLength = %d, want 8 from `validate:` beside `binding:`", p.MaxLength)
+	if p := prop("code"); boundInt(p.MaxLength) != 8 {
+		t.Errorf("code maxLength = %d, want 8 from `validate:` beside `binding:`", boundInt(p.MaxLength))
 	}
-	if p := prop("quantity"); p.Minimum != 1 || p.Maximum != 100 {
-		t.Errorf("quantity range = [%v, %v], want [1, 100]", p.Minimum, p.Maximum)
+	if p := prop("quantity"); boundFloat(p.Minimum) != 1 || boundFloat(p.Maximum) != 100 {
+		t.Errorf("quantity range = [%v, %v], want [1, 100]", boundFloat(p.Minimum), boundFloat(p.Maximum))
 	}
-	if p := prop("tags"); p.MaxItems != 5 || p.Items == nil || p.Items.MinLength != 2 {
+	if p := prop("tags"); p.MaxItems != 5 || p.Items == nil || boundInt(p.Items.MinLength) != 2 {
 		t.Errorf("tags = maxItems %d, items %+v; want maxItems 5 and items minLength 2", p.MaxItems, p.Items)
 	}
-	if p := prop("labels"); p.Items == nil || p.Items.MaxLength != 10 {
+	if p := prop("labels"); p.Items == nil || boundInt(p.Items.MaxLength) != 10 {
 		t.Errorf("labels items = %+v, want maxLength 10 from validate's dive", p.Items)
 	}
 
@@ -79,7 +79,7 @@ func TestTestdata_GinBindingBody(t *testing.T) {
 	if !slices.Equal(addr.Required, []string{"city"}) {
 		t.Errorf("Address required = %v, want [city]", addr.Required)
 	}
-	if zip := addr.Properties["zip"]; zip == nil || zip.MinLength != 5 || zip.MaxLength != 5 {
+	if zip := addr.Properties["zip"]; zip == nil || boundInt(zip.MinLength) != 5 || boundInt(zip.MaxLength) != 5 {
 		t.Errorf("zip = %+v, want length 5 from `binding:\"len=5\"`", zip)
 	}
 }

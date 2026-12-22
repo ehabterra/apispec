@@ -124,9 +124,9 @@ func TestTestdata_FiberConstraints(t *testing.T) {
 			t.Errorf("%s: schema = {type:%q format:%q}, want {type:%q format:%q}",
 				path, p.Schema.Type, p.Schema.Format, w.typ, w.format)
 		}
-		if p.Schema.Minimum != w.min || p.Schema.Maximum != w.max {
+		if boundFloat(p.Schema.Minimum) != w.min || boundFloat(p.Schema.Maximum) != w.max {
 			t.Errorf("%s: bounds = [%v,%v], want [%v,%v]",
-				path, p.Schema.Minimum, p.Schema.Maximum, w.min, w.max)
+				path, boundFloat(p.Schema.Minimum), boundFloat(p.Schema.Maximum), w.min, w.max)
 		}
 	}
 

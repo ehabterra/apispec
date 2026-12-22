@@ -230,13 +230,13 @@ func applyConstraintArgs(schema *Schema, rule constraintRule, args []string) {
 			}
 			switch field {
 			case "minLength":
-				schema.MinLength = int(n)
+				schema.MinLength = intBound(int(n))
 			case "maxLength":
-				schema.MaxLength = int(n)
+				schema.MaxLength = intBound(int(n))
 			case "minimum":
-				schema.Minimum = n
+				schema.Minimum = floatBound(n)
 			case "maximum":
-				schema.Maximum = n
+				schema.Maximum = floatBound(n)
 			}
 		}
 	}
