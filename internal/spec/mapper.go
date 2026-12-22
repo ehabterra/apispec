@@ -2508,7 +2508,7 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 		prop = withDeprecated(prop, deprecatedDoc(meta, field.Comments))
 		if !selfMarshaling {
 			prop = nullableWhenNil(cfg, prop, getStringFromPool(meta, field.Type),
-				getStringFromPool(meta, field.Tag))
+				getStringFromPool(meta, field.Tag), meta)
 		}
 		schema.Properties[fieldName] = prop
 	}
@@ -4891,11 +4891,11 @@ func typeMarshalsItself(meta *metadata.Metadata, typ *metadata.Type) bool {
 // single string, and because a `$ref` may carry no sibling keywords — so the
 // union is the only form available there, and using one shape for both saves a
 // generated client from handling two.
-func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag string) *Schema {
+func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag string, meta *metadata.Metadata) *Schema {
 	if cfg == nil || !cfg.Schema.NullableWhenNil || prop == nil {
 		return prop
 	}
-	if !encodesAsNullWhenUnset(fieldType) {
+	if !encodesAsNullWhenUnset(meta, fieldType) {
 		return prop
 	}
 	if jsonTagOmitsEmpty(tag) {
@@ -4933,13 +4933,19 @@ func admitNull(prop *Schema) *Schema {
 // Parsed rather than prefix-matched, because the one distinction that matters
 // is invisible to a prefix: `[]T` is nilable and `[2]T` is not, and both start
 // with '['.
-func encodesAsNullWhenUnset(fieldType string) bool {
-	return refEncodesAsNullWhenUnset(typemodel.Parse(strings.TrimSpace(fieldType)))
+func encodesAsNullWhenUnset(meta *metadata.Metadata, fieldType string) bool {
+	return refEncodesAsNullWhenUnset(meta, typemodel.Parse(strings.TrimSpace(fieldType)), 0)
 }
 
 // refEncodesAsNullWhenUnset is encodesAsNullWhenUnset for a type already
 // parsed, such as a value's memoized CallArgument.TypeRef.
-func refEncodesAsNullWhenUnset(ref *typemodel.TypeRef) bool {
+//
+// A named type is resolved against its declaration: `type Reactions
+// []Reaction` marshals a nil value to `null` exactly as `[]Reaction` does, so
+// the answer is the declaration's underlying kind, not the rendered type name
+// (issue #948). A named type with its own MarshalJSON stays out, because its
+// encoding is its own.
+func refEncodesAsNullWhenUnset(meta *metadata.Metadata, ref *typemodel.TypeRef, depth int) bool {
 	if ref == nil {
 		return false
 	}
@@ -4947,12 +4953,127 @@ func refEncodesAsNullWhenUnset(ref *typemodel.TypeRef) bool {
 	case typemodel.KindPointer, typemodel.KindSlice, typemodel.KindMap:
 		return true
 	case typemodel.KindNamed:
-		// An interface holds nil until something is put in it. A named type
-		// whose underlying type is nilable is NOT included: resolving that
-		// needs the declaration, and an alias for a slice is rare next to the
-		// cost of being wrong about a struct (golden rule #7).
-		name := ref.Name
-		return name == "any" || name == "interface{}" || name == "interface {}"
+		return namedTypeEncodesAsNull(meta, ref, depth)
 	}
 	return false
+}
+
+// namedTypeEncodesAsNull answers the null question for a named type: `any` and
+// the empty interface qualify directly, and every other name is looked up in
+// metadata (or, for a type outside the analysed module, in the external-type
+// facts) to read its declaration.
+func namedTypeEncodesAsNull(meta *metadata.Metadata, ref *typemodel.TypeRef, depth int) bool {
+	if ref == nil {
+		return false
+	}
+	name := ref.Name
+	if ref.Pkg == "" && (name == "any" || name == "interface{}" || name == "interface {}") {
+		return true
+	}
+	if meta == nil || depth > 8 {
+		return false
+	}
+	typ := typeByName(ref.Pkg, ref.Name, meta)
+	if typ == nil {
+		return externalNamedEncodesAsNull(meta, ref)
+	}
+	return declaredTypeEncodesAsNull(meta, typ, depth)
+}
+
+// declaredTypeEncodesAsNull reads a type declaration's underlying kind: a
+// struct cannot be nil, an interface can, and a defined or aliased type either
+// has a nilable underlying type itself or stands for one that does.
+func declaredTypeEncodesAsNull(meta *metadata.Metadata, typ *metadata.Type, depth int) bool {
+	if meta == nil || typ == nil || depth > 8 {
+		return false
+	}
+	// A type with its own MarshalJSON decides what reaches the wire.
+	if typeMarshalsItself(meta, typ) {
+		return false
+	}
+	switch getStringFromPool(meta, typ.Kind) {
+	case "interface":
+		return true
+	case "struct":
+		return false
+	case "alias":
+		// A true alias (`type A = B`) stands for the named type go/types
+		// resolves it to; any other alias is a defined type over an ident —
+		// a builtin such as `int`, or another type of the same package.
+		if alias := typ.AliasOf; alias != nil {
+			if alias.Pointer {
+				return true
+			}
+			target := &typemodel.TypeRef{
+				Kind: typemodel.KindNamed,
+				Pkg:  getStringFromPool(meta, alias.Pkg),
+				Name: getStringFromPool(meta, alias.Name),
+			}
+			if t := typeByName(target.Pkg, target.Name, meta); t != nil {
+				return declaredTypeEncodesAsNull(meta, t, depth+1)
+			}
+			return externalNamedEncodesAsNull(meta, target)
+		}
+		target := getStringFromPool(meta, typ.Target)
+		if underlyingEncodesAsNull(target) {
+			return true
+		}
+		if strings.Contains(target, ".") {
+			return namedTypeEncodesAsNull(meta, typemodel.Parse(target), depth+1)
+		}
+		if t := typeByName(getStringFromPool(meta, typ.Pkg), target, meta); t != nil {
+			return declaredTypeEncodesAsNull(meta, t, depth+1)
+		}
+		return false
+	case "other":
+		target := getStringFromPool(meta, typ.Target)
+		if underlyingEncodesAsNull(target) {
+			return true
+		}
+		// A defined type over a named type from another package.
+		if ref := typemodel.Parse(strings.TrimSpace(target)); ref != nil &&
+			ref.Kind == typemodel.KindNamed && ref.Name != "" {
+			return namedTypeEncodesAsNull(meta, ref, depth+1)
+		}
+		return false
+	}
+	return false
+}
+
+// underlyingEncodesAsNull reports whether a declaration's underlying type text
+// (metadata.Type.Target: "[]Reaction", "map[string]int", "*Point", "chan int",
+// "func(int) error") is one encoding/json writes as null when nil.
+func underlyingEncodesAsNull(text string) bool {
+	t := strings.TrimSpace(text)
+	switch {
+	case strings.HasPrefix(t, "[]"), strings.HasPrefix(t, "map["), strings.HasPrefix(t, "*"):
+		return true
+	case t == "chan" || strings.HasPrefix(t, "chan ") || strings.HasPrefix(t, "chan<-") ||
+		strings.HasPrefix(t, "<-chan"):
+		return true
+	case strings.HasPrefix(t, "func("), t == "func", strings.HasPrefix(t, "interface{"), t == "any":
+		return true
+	}
+	return false
+}
+
+// externalNamedEncodesAsNull applies the declaration rule to a named type
+// declared outside the analysed module, using the marshaler and underlying
+// facts metadata records for it.
+func externalNamedEncodesAsNull(meta *metadata.Metadata, ref *typemodel.TypeRef) bool {
+	if meta == nil || ref == nil {
+		return false
+	}
+	name := ref.Name
+	if ref.Pkg != "" {
+		name = ref.Pkg + "." + ref.Name
+	}
+	fact, ok := meta.ExternalTypes[name]
+	if !ok {
+		fact, ok = meta.ExternalTypes[shortTypeName(name)]
+	}
+	if !ok || fact.Marshaler != metadata.MarshalerNone {
+		return false
+	}
+	return underlyingEncodesAsNull(fact.Underlying)
 }

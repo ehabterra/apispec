@@ -43,8 +43,9 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 	// The variable's declared type, not the body type resolved from it: that
 	// one is dereferenced for an encoder that writes through a pointer and
 	// narrowed from an interface to what is assigned, and a nil `*Item` or a
-	// nil `any` is written as null all the same.
-	if !refEncodesAsNullWhenUnset(arg.TypeRef()) {
+	// nil `any` is written as null all the same. A named type is resolved
+	// against its declaration (issue #948).
+	if !refEncodesAsNullWhenUnset(arg.Meta, arg.TypeRef(), 0) {
 		return schema
 	}
 	impl, ok := r.contextProvider.(*ContextProviderImpl)

@@ -29,7 +29,7 @@ func TestNullableIfPointer(t *testing.T) {
 
 	for _, kind := range []string{"*string", "[]string", "map[string]int", "any", "interface{}"} {
 		t.Run("widens "+kind, func(t *testing.T) {
-			got := nullableWhenNil(on, str(), kind, `json:"p"`)
+			got := nullableWhenNil(on, str(), kind, `json:"p"`, nil)
 			if len(got.AnyOf) != 2 || got.AnyOf[1].Type != "null" {
 				t.Errorf("%s: got %+v, want a union admitting null — its zero value encodes as null",
 					kind, got)
@@ -38,7 +38,7 @@ func TestNullableIfPointer(t *testing.T) {
 	}
 
 	t.Run("keeps the non-null branch", func(t *testing.T) {
-		got := nullableWhenNil(on, str(), "*string", `json:"p"`)
+		got := nullableWhenNil(on, str(), "*string", `json:"p"`, nil)
 		if len(got.AnyOf) != 2 || got.AnyOf[1].Type != "null" {
 			t.Fatalf("got %+v, want a union admitting null", got)
 		}
@@ -62,7 +62,7 @@ func TestNullableIfPointer(t *testing.T) {
 		{"pointer with omitzero", "*string", `json:"p,omitzero"`, on, "absent when zero, never null"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := nullableWhenNil(tc.cfg, str(), tc.fieldType, tc.tag)
+			got := nullableWhenNil(tc.cfg, str(), tc.fieldType, tc.tag, nil)
 			if len(got.AnyOf) != 0 {
 				t.Errorf("got %+v, want it left alone — %s", got, tc.why)
 			}
@@ -72,21 +72,21 @@ func TestNullableIfPointer(t *testing.T) {
 	t.Run("a schema that already admits null", func(t *testing.T) {
 		// Wrapping twice would nest a union inside a union and say nothing new.
 		already := &Schema{AnyOf: []*Schema{{Type: "string"}, {Type: "null"}}}
-		got := nullableWhenNil(on, already, "*string", `json:"p"`)
+		got := nullableWhenNil(on, already, "*string", `json:"p"`, nil)
 		if len(got.AnyOf) != 2 {
 			t.Errorf("got %+v, want the existing union untouched", got)
 		}
 	})
 
 	t.Run("a nil schema", func(t *testing.T) {
-		if got := nullableWhenNil(on, nil, "*string", `json:"p"`); got != nil {
+		if got := nullableWhenNil(on, nil, "*string", `json:"p"`, nil); got != nil {
 			t.Errorf("got %+v, want nil", got)
 		}
 	})
 
 	t.Run("the description moves to the field", func(t *testing.T) {
 		// A reader looks at the property for it, not inside a branch.
-		got := nullableWhenNil(on, &Schema{Type: "string", Description: "why"}, "*string", `json:"p"`)
+		got := nullableWhenNil(on, &Schema{Type: "string", Description: "why"}, "*string", `json:"p"`, nil)
 		if got.Description != "why" {
 			t.Errorf("field description = %q, want it kept", got.Description)
 		}

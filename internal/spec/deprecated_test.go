@@ -74,7 +74,7 @@ func TestNullableWhenNilKeepsDeprecatedOnField(t *testing.T) {
 	cfg := &APISpecConfig{}
 	cfg.Schema.NullableWhenNil = true
 	prop := &Schema{Ref: "#/components/schemas/T", Description: "d", Deprecated: true}
-	got := nullableWhenNil(cfg, prop, "*T", `json:"t"`)
+	got := nullableWhenNil(cfg, prop, "*T", `json:"t"`, nil)
 	if !got.Deprecated || got.Description != "d" || len(got.AnyOf) != 2 {
 		t.Fatalf("nullableWhenNil = %+v, want the flag and description on the union", got)
 	}
