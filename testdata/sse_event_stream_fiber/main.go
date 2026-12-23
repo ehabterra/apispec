@@ -86,6 +86,17 @@ func setEmptyStream(c *fiber.Ctx) error {
 	return nil
 }
 
+// A header set after the stream is still sent: fasthttp holds the headers
+// until the handler returns, the stream is written then.
+func headerAfterStream(c *fiber.Ctx) error {
+	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
+		fmt.Fprint(w, "x\n")
+		_ = w.Flush()
+	})
+	c.Set("X-Mode", "stream")
+	return nil
+}
+
 func items(c *fiber.Ctx) error {
 	return c.JSON([]Item{{ID: 1, Name: "a"}})
 }
@@ -100,5 +111,6 @@ func main() {
 	app.Get("/typed", typeExtStream)
 	app.Get("/png", typePNGStream)
 	app.Get("/empty", setEmptyStream)
+	app.Get("/header-after", headerAfterStream)
 	_ = app.Listen(":8080")
 }

@@ -97,6 +97,9 @@ func DefaultFiberConfig() *APISpecConfig {
 			TextBody:                  true,
 			DefaultContentType:        contentTypeText,
 			DefaultContentTypeIfUnset: true,
+			// The stream is written before the handler returns, so a header
+			// set after it (c.Set("X-Mode", ...)) still goes out.
+			DefersHeaders: true,
 		},
 	)
 	// Fiber's renderers take no status: the value is the only argument that

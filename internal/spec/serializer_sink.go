@@ -256,11 +256,6 @@ func (r *ResponsePatternMatcherImpl) contentTypeHeaderWrite(edge *metadata.CallG
 			continue
 		}
 		value, ok := r.contextProvider.ConstantValue(valueArg)
-		if ok && value == "" && w.ValueOnly && len(edge.Args) == 1 {
-			// An empty value clears the header, and the server then sends its
-			// text/plain default (fasthttp's SetContentType("") or c.Type("")).
-			return contentTypeText, true
-		}
 		if !ok || value == "" {
 			continue
 		}
@@ -302,6 +297,11 @@ func (r *ResponsePatternMatcherImpl) unknownContentTypeWrite(edge *metadata.Call
 			continue
 		}
 		value, ok := r.contextProvider.ConstantValue(valueArg)
+		if ok && value == "" && len(edge.Args) == 1 {
+			// An empty value clears the header, which leaves nothing declared:
+			// the body's own configured default applies.
+			return false
+		}
 		if ok && value != "" && w.ExtensionValue {
 			_, ok = mediaTypeOfExtension(value)
 		}

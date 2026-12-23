@@ -240,6 +240,9 @@ func TestValueOnlyContentTypeWrites(t *testing.T) {
 		{"a leading dot and case do not matter", call("Type", fiberPkg, "Ctx", lit(".CSV")), "text/csv", false},
 		{"an extension the table lacks is unknown", call("Type", fiberPkg, "Ctx", lit("zzz")), "", true},
 		{"a runtime extension is unknown", call("Type", fiberPkg, "Ctx", runtimeVal), "", true},
+		{"an empty SetContentType clears the header and declares nothing", call("SetContentType", fasthttpPkg, "RequestCtx", lit("")), "", false},
+		{"an empty Type clears the header and declares nothing", call("Type", fiberPkg, "Ctx", lit("")), "", false},
+		{"an empty Type with a charset is unknown, not absent", call("Type", fiberPkg, "Ctx", lit(""), lit("utf-8")), "", true},
 		{"a Type that is not fiber's", call("Type", "example.com/other", "Thing", lit("json")), "", false},
 	}
 	for _, tc := range cases {
