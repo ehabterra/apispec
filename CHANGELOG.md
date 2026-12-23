@@ -33,16 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Options written after the directory are no longer ignored.** `apispec . -o
-  out.yaml` exited 0 and wrote no file, because everything after the first
-  non-option word was dropped without a message. A CI check written as
-  `apispec . --strict` ran with the `--strict` ignored, so it never gated
-  anything, and a pipeline that has passed on it may now fail with exit 3.
-  Options are accepted before and after the directory, `--` still ends them, and a leftover argument (a second
-  directory) is an error that names it. `apispecui` and `apidiag`, which take
-  the directory as `--dir`, now warn when they are given a stray argument,
-  and say that it and everything after it is ignored, instead of dropping it
-  silently. (#1012)
-
+  out.yaml` wrote no file and still exited 0. A CI check written as
+  `apispec . --strict` ran without `--strict`, so it never failed; it may now
+  fail with exit 3. Options work before and after the directory, and a second
+  directory is an error. `apispecui` and `apidiag`, which take the directory as
+  `--dir`, now warn about a stray argument instead of ignoring it silently
+  (#1012).
 - **A Content-Type set from a runtime value no longer documents `text/plain`.**
   `c.Header("Content-Type", c.Query("type"))` followed by `c.String` or a raw
   write now gives the status with no media type. This applies only when the
