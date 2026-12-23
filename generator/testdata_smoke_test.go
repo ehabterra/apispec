@@ -567,6 +567,22 @@ func TestTestdata_HelperResponseBody(t *testing.T) {
 	t.Run("b", func(t *testing.T) { expectArrayOfItem(t, "/b") })
 	t.Run("c", func(t *testing.T) { expectArrayOfItem(t, "/c") })
 
+	for path, wantID := range map[string]string{
+		"/a": "testdata/helper_response_body.handlerA.list",
+		"/b": "testdata/helper_response_body.handlerB.list",
+		"/c": "testdata/helper_response_body.handlerC.list",
+	} {
+		item := out.Paths[path]
+		op := firstOperation(&item)
+		if op == nil || op.OperationID != wantID {
+			got := ""
+			if op != nil {
+				got = op.OperationID
+			}
+			t.Errorf("%s operationId = %q, want %q", path, got, wantID)
+		}
+	}
+
 	if componentByName(out, "Item") == nil {
 		t.Errorf("Item component missing; have %v", mapSchemaKeys(out.Components.Schemas))
 	}

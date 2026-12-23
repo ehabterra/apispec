@@ -3324,11 +3324,16 @@ func getTypeWithGenerics(expr ast.Expr, info *types.Info) types.Type {
 	return nil
 }
 
-// processCallExpression processes a function call expression
-func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]map[string]*ast.File, pkgName string, parentAssign *ast.AssignStmt, fileToInfo map[*ast.File]*types.Info, funcMap map[string]*ast.FuncDecl, fset *token.FileSet, metadata *Metadata, info *types.Info, calleeMap map[string]*CallGraphEdge, argMap map[string]*CallArgument) {
+// processCallExpression processes a function call expression and returns the
+// edge recorded for it: the edge already in calleeMap when the call was met
+// before, or nil when the call records none (a type conversion, or a callee
+// that could not be named). A chained call's ChainParent is read from this
+// result, never from the end of CallGraph: the receiver may record no edge at
+// all (`(Router(r)).GET(…)`) or have recorded one earlier.
+func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]map[string]*ast.File, pkgName string, parentAssign *ast.AssignStmt, fileToInfo map[*ast.File]*types.Info, funcMap map[string]*ast.FuncDecl, fset *token.FileSet, metadata *Metadata, info *types.Info, calleeMap map[string]*CallGraphEdge, argMap map[string]*CallArgument) *CallGraphEdge {
 	// Skip type conversions as they are not function calls
 	if isTypeConversion(call, info) {
-		return
+		return nil
 	}
 
 	callerFunc, callerParts, callerSignatureStr := getEnclosingFunctionName(file, call.Pos(), info, fset, metadata)
@@ -3431,8 +3436,8 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 
 		// Use instance ID for calleeMap indexing to avoid conflicts
 		calleeInstance := cgEdge.Callee.InstanceID()
-		if _, ok := calleeMap[calleeInstance]; ok {
-			return
+		if existing, ok := calleeMap[calleeInstance]; ok {
+			return existing
 		}
 		// Registered only for the edge that is kept, since argMap is how its
 		// arguments are linked to the calls they are (arg.Edge). A call another
@@ -3523,22 +3528,30 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
 			receiver = methodReceiver(sel, info, pkgName, fset, metadata)
 			cgEdge.ReceiverVar = packageVarOf(sel.X, info, metadata)
-			if ident, ok := sel.X.(*ast.Ident); ok && ident.Obj != nil {
+			// Parentheses around the receiver — `(g).GET(…)`,
+			// `(e.Group("/v1")).GET(…)` — name the same call on the same
+			// variable or chain as the bare form, so the group prefix and the
+			// variable grouping apply to it (issue #884).
+			recvExpr := ast.Unparen(sel.X)
+			if ident, ok := recvExpr.(*ast.Ident); ok && ident.Obj != nil {
 				// Simple method call on a variable (e.g., "app.Method()")
 				calleeVarName = ident.Name
 				chainRoot = ident.Name
 				chainDepth = 0
-			} else if chainCall, ok := sel.X.(*ast.CallExpr); ok {
+			} else if chainCall, ok := recvExpr.(*ast.CallExpr); ok {
 				// Chained method call (e.g., "app.Group().Use()")
-				// Find the parent call in our current callees
-				processCallExpression(chainCall, file, pkgs, pkgName, parentAssign, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
-				chainParent = &metadata.CallGraph[len(metadata.CallGraph)-1]
-				chainRoot = chainParent.CalleeVarName
-				chainDepth = chainParent.ChainDepth + 1
+				// Find the parent call in our current callees. A receiver that
+				// is a conversion — `(Router(r)).GET(…)` — records no edge, so
+				// the chain has no parent to link to.
+				chainParent = processCallExpression(chainCall, file, pkgs, pkgName, parentAssign, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
+				if chainParent != nil {
+					chainRoot = chainParent.CalleeVarName
+					chainDepth = chainParent.ChainDepth + 1
+				}
 
 				// Fallback: try to extract root variable from the chain
 				if chainRoot == "" {
-					if rootVar := extractRootVariable(sel.X); rootVar != "" {
+					if rootVar := extractRootVariable(recvExpr); rootVar != "" {
 						calleeVarName = rootVar
 						chainRoot = rootVar
 						chainDepth = 1
@@ -3568,7 +3581,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		calleeMap[calleeInstance] = cgEdge
 
 		metadata.CallGraph = append(metadata.CallGraph, *cgEdge)
+		return cgEdge
 	}
+	return nil
 }
 
 // literalFieldStore is one keyed element of a struct literal, recorded as the

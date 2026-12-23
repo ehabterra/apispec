@@ -60,7 +60,9 @@ func ExprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *t
 	case *ast.IndexListExpr:
 		return handleIndexListExpr(e, info, pkgName, fset, meta)
 	case *ast.ParenExpr:
-		return handleParenExpr(e, info, pkgName, fset, meta)
+		// Parentheses change nothing about the value, so record the value
+		// inside them directly (issue #884).
+		return ExprToCallArgument(e.X, info, pkgName, fset, meta)
 	case *ast.StarExpr:
 		return handleStarExpr(e, info, pkgName, fset, meta)
 	case *ast.ArrayType:
@@ -404,17 +406,6 @@ func handleIndexListExpr(e *ast.IndexListExpr, info *types.Info, pkgName string,
 	return arg
 }
 
-// handleParenExpr processes parenthesized expressions with StringPool integration
-func handleParenExpr(e *ast.ParenExpr, info *types.Info, pkgName string, fset *token.FileSet, meta *Metadata) *CallArgument {
-	x := ExprToCallArgument(e.X, info, pkgName, fset, meta)
-
-	arg := NewCallArgument(meta)
-	arg.SetKind(KindParen)
-	arg.X = x
-	arg.SetPosition(meta.positionString(e.Pos(), fset))
-	return arg
-}
-
 // handleStarExpr processes star expressions with StringPool integration
 func handleStarExpr(e *ast.StarExpr, info *types.Info, pkgName string, fset *token.FileSet, meta *Metadata) *CallArgument {
 	x := ExprToCallArgument(e.X, info, pkgName, fset, meta)
@@ -738,27 +729,41 @@ func callArgToString(arg *CallArgument, parent *CallArgument) string {
 		return arg.Sel.GetName()
 	case KindCall:
 		if arg.Fun != nil {
-			return fmt.Sprintf("%s(%s)", callArgToString(arg.Fun, arg), strings.Join(callArgToStringArgs(arg.Args, arg), ", "))
+			return fmt.Sprintf("%s(%s)", wrapPostfixBase(arg.Fun, arg), strings.Join(callArgToStringArgs(arg.Args, arg), ", "))
 		}
 		return "call()"
 	case KindUnary:
 		if arg.X != nil {
-			return fmt.Sprintf("%s%s", arg.GetValue(), callArgToString(arg.X, arg))
+			op := arg.GetValue()
+			inner := callArgToString(arg.X, arg)
+			if unaryOperandNeedsParens(op, arg.X) {
+				inner = "(" + inner + ")"
+			}
+			return fmt.Sprintf("%s%s", op, inner)
 		}
 		return arg.GetValue()
 	case KindBinary:
 		if arg.X != nil && arg.Fun != nil {
-			return fmt.Sprintf("%s %s %s", callArgToString(arg.X, arg), arg.GetValue(), callArgToString(arg.Fun, arg))
+			op := arg.GetValue()
+			left := callArgToString(arg.X, arg)
+			right := callArgToString(arg.Fun, arg)
+			if binaryOperandNeedsParens(op, arg.X, false) {
+				left = "(" + left + ")"
+			}
+			if binaryOperandNeedsParens(op, arg.Fun, true) {
+				right = "(" + right + ")"
+			}
+			return fmt.Sprintf("%s %s %s", left, op, right)
 		}
 		return arg.GetValue()
 	case KindIndex:
 		if arg.X != nil && arg.Fun != nil {
-			return fmt.Sprintf("%s[%s]", callArgToString(arg.X, arg), callArgToString(arg.Fun, arg))
+			return fmt.Sprintf("%s[%s]", wrapPostfixBase(arg.X, arg), callArgToString(arg.Fun, arg))
 		}
 		return "index"
 	case KindIndexList:
 		if arg.X != nil {
-			return fmt.Sprintf("%s[%s]", callArgToString(arg.X, arg), strings.Join(callArgToStringArgs(arg.Args, arg), ", "))
+			return fmt.Sprintf("%s[%s]", wrapPostfixBase(arg.X, arg), strings.Join(callArgToStringArgs(arg.Args, arg), ", "))
 		}
 		return "index_list"
 	case KindParen:
@@ -778,7 +783,7 @@ func callArgToString(arg *CallArgument, parent *CallArgument) string {
 		return fmt.Sprintf("[%s]", arg.GetValue())
 	case KindSlice:
 		if arg.X != nil && len(arg.Args) >= 2 {
-			return fmt.Sprintf("%s[%s:%s]", callArgToString(arg.X, arg), callArgToString(arg.Args[0], arg), callArgToString(arg.Args[1], arg))
+			return fmt.Sprintf("%s[%s:%s]", wrapPostfixBase(arg.X, arg), callArgToString(arg.Args[0], arg), callArgToString(arg.Args[1], arg))
 		}
 		return "slice"
 	case KindCompositeLit:
@@ -793,7 +798,7 @@ func callArgToString(arg *CallArgument, parent *CallArgument) string {
 		return "key: value"
 	case KindTypeAssert:
 		if arg.X != nil && arg.Fun != nil {
-			return fmt.Sprintf("%s.(%s)", callArgToString(arg.X, arg), callArgToString(arg.Fun, arg))
+			return fmt.Sprintf("%s.(%s)", wrapPostfixBase(arg.X, arg), callArgToString(arg.Fun, arg))
 		}
 		return "type_assert"
 	case KindFuncLit:
@@ -850,4 +855,76 @@ func callArgToStringArgs(args []*CallArgument, parent *CallArgument) []string {
 		result[i] = callArgToString(args[i], parent)
 	}
 	return result
+}
+
+// binaryOpPrecedence returns Go's binary operator precedence (1..5), or 0 for
+// unknown operators. Used when rendering normalized expressions so dropping
+// *ast.ParenExpr in ExprToCallArgument preserves grouping in CallArgToString.
+func binaryOpPrecedence(op string) int {
+	switch op {
+	case "||":
+		return 1
+	case "&&":
+		return 2
+	case "==", "!=", "<", "<=", ">", ">=":
+		return 3
+	case "+", "-", "|", "^":
+		return 4
+	case "*", "/", "%", "<<", ">>", "&", "&^":
+		return 5
+	default:
+		return 0
+	}
+}
+
+// binaryOperandNeedsParens reports whether a binary child needs parentheses to
+// preserve precedence and Go's left-associativity when rendered inside parentOp.
+func binaryOperandNeedsParens(parentOp string, child *CallArgument, isRight bool) bool {
+	if child == nil || child.GetKind() != KindBinary {
+		return false
+	}
+	pp := binaryOpPrecedence(parentOp)
+	cp := binaryOpPrecedence(child.GetValue())
+	if pp == 0 || cp == 0 {
+		return false
+	}
+	if isRight {
+		return cp <= pp
+	}
+	return cp < pp
+}
+
+// unaryOperandNeedsParens reports whether a unary child needs parentheses when
+// rendered under op (a binary sub-expression, or a repeated +/- that would fuse
+// into ++/--).
+func unaryOperandNeedsParens(op string, child *CallArgument) bool {
+	if child == nil {
+		return false
+	}
+	if child.GetKind() == KindBinary {
+		return true
+	}
+	return child.GetKind() == KindUnary && (op == "+" || op == "-") && child.GetValue() == op
+}
+
+// postfixOperandNeedsParens reports whether a postfix base (index, slice, call,
+// or type assertion) needs parentheses when rendered after dropping *ast.ParenExpr.
+func postfixOperandNeedsParens(child *CallArgument) bool {
+	if child == nil {
+		return false
+	}
+	switch child.GetKind() {
+	case KindBinary, KindUnary, KindStar:
+		return true
+	default:
+		return false
+	}
+}
+
+func wrapPostfixBase(child, parent *CallArgument) string {
+	s := callArgToString(child, parent)
+	if postfixOperandNeedsParens(child) {
+		return "(" + s + ")"
+	}
+	return s
 }
