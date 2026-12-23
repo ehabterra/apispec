@@ -120,6 +120,7 @@ apispec-windows-*
 # a `go build` inside these fixtures drops its binary beside main.go
 testdata/concat_path/concatpath
 testdata/external_type_refs/external_type_refs
+testdata/registry_name_clash/registry_name_clash
 testdata/foreign_type_qualification/foreign_type_qualification
 testdata/array_untyped_schemas/array_untyped_schemas
 testdata/named_underlying_types/named_underlying_types

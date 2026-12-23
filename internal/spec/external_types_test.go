@@ -34,8 +34,19 @@ func TestResolveExternalType_Registry(t *testing.T) {
 		wantFormat string
 	}{
 		{"uuid full path", "github.com/google/uuid.UUID", "string", "uuid"},
-		{"uuid short", "uuid.UUID", "string", "uuid"},
+		{"uuid gofrs", "github.com/gofrs/uuid.UUID", "string", "uuid"},
+		{"uuid gofrs v3", "github.com/gofrs/uuid/v3.UUID", "string", "uuid"},
+		{"uuid gofrs v5", "github.com/gofrs/uuid/v5.UUID", "string", "uuid"},
+		{"uuid satori", "github.com/satori/go.uuid.UUID", "string", "uuid"},
+		{"uuid pborman", "github.com/pborman/uuid.UUID", "string", "uuid"},
+		{"uuid twinj", "github.com/twinj/uuid.UUID", "string", "uuid"},
+		{"uuid myesui", "github.com/myesui/uuid.UUID", "string", "uuid"},
+		{"uuid standard library", "uuid.UUID", "string", "uuid"},
 		{"decimal", "github.com/shopspring/decimal.Decimal", "string", "decimal"},
+		{"decimal govalues", "github.com/govalues/decimal.Decimal", "string", "decimal"},
+		{"decimal greatcloak", "github.com/greatcloak/decimal.Decimal", "string", "decimal"},
+		{"raw JSON", "encoding/json.RawMessage", "", ""},
+		{"raw JSON segmentio", "github.com/segmentio/encoding/json.RawMessage", "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,6 +58,19 @@ func TestResolveExternalType_Registry(t *testing.T) {
 				t.Fatalf("got {%s,%s}, want {%s,%s}", s.Type, s.Format, tc.wantType, tc.wantFormat)
 			}
 		})
+	}
+}
+
+// The registry names packages by import path: a type of any other package that
+// shares the short name is not the well-known one (#983).
+func TestResolveExternalType_RegistryIgnoresShortName(t *testing.T) {
+	for _, name := range []string{
+		"example.org/other/uuid.UUID", "example.org/other/decimal.Decimal",
+		"example.org/other/json.RawMessage", "decimal.Decimal", "json.RawMessage",
+	} {
+		if s, _, ok := resolveExternalType(name, nil, nil, map[string]*Schema{}, map[string]bool{}); ok {
+			t.Errorf("%s resolved from the registry to %+v", name, s)
+		}
 	}
 }
 
