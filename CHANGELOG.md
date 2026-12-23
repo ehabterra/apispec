@@ -62,6 +62,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what was learned about one could describe the other, so a response of `a`'s
   type was documented with `b`'s schema. Such facts are now looked up by import
   path only (#976, thanks @ezherulutas in #981).
+- **An encode into a variable that holds `io.Discard` is no response.** With
+  `var sink io.Writer = io.Discard`, `json.NewEncoder(sink).Encode(v)` was
+  documented as the response body, because only `io.Discard` itself was known.
+  A package-level variable is now followed to what it is initialised with, also
+  in another package, unless something may store another writer in it.
+  `ioutil.Discard`, `os.Stdout` and `os.Stderr` count too, and the list can be
+  changed with `responseContext.sinkVarRegexes` in the config (#943).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,

@@ -226,6 +226,7 @@ func DefaultFiberConfig() *APISpecConfig {
 					`^\*?(github\.com/valyala/fasthttp\.)?Response$`,
 				),
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
+				SinkVarRegexes:              sinkVars(),
 			},
 			RequestBodyPatterns: []RequestBodyPattern{
 				{
