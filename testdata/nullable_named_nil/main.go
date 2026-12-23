@@ -65,6 +65,17 @@ func getPost(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Post{})
 }
 
+type Page[T any] struct {
+	Data T `json:"data"`
+}
+
+// The type parameter Page.T shadows this nilable package declaration.
+type T []int
+
+func getPage(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Page[Reaction]{})
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /tags", listTags)
@@ -73,5 +84,6 @@ func main() {
 	mux.HandleFunc("GET /count", listCount)
 	mux.HandleFunc("GET /custom", listCustom)
 	mux.HandleFunc("GET /post", getPost)
+	mux.HandleFunc("GET /page", getPage)
 	_ = http.ListenAndServe(":8080", mux)
 }
