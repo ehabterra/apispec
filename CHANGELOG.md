@@ -37,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   write now gives the status with no media type. This applies only when the
   route has no other Content-Type declaration and the value is not a parameter
   of the declared function or method setting it; overriding an earlier
-  declaration is documented as before (#967).
+  declaration is documented as before (#967, thanks
+  @AbdAlrahmanAlQaroot in #1004).
 - **A middleware variable used inside a nested function is read.** Routes in
   chi's `Route` and `Group` callbacks, fiber's `Route` and other function
   literals were documented as open when their middleware came from a variable of
@@ -48,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   media type only when the handler has declared none, but were documented under
   their own type, alone or beside the declared one. A declaration ahead of the
   call is now the body's media type, and a structured body keeps its schema
-  (#968).
+  (#968, thanks @AbdAlrahmanAlQaroot in #1000).
 - **Two dependencies sharing a package and type name are no longer mixed up.**
   With `example.org/a/v1.Items` and `example.net/b/v1.Items` in one project,
   what was learned about one could describe the other, so a response of `a`'s
@@ -84,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pborman/uuid`, `twinj/uuid`, `myesui/uuid`, `gofrs/uuid/v3`,
   `govalues/decimal`, `greatcloak/decimal` and `segmentio/encoding/json`. For a
   fork or another library, add a `typeMapping` entry; those still match by short
-  name (#983).
+  name (#983, thanks @ezherulutas in #1002).
 - **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
   a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
   `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and
