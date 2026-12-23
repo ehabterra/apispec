@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A middleware variable used inside a nested function is read.** Routes in
+  chi's `Route` and `Group` callbacks, fiber's `Route` and other function
+  literals were documented as open when their middleware came from a variable of
+  the enclosing function. If the variable is changed after the nested function,
+  which middleware it holds is not known, and it is reported (#984).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,

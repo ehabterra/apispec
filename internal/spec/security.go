@@ -207,8 +207,36 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 		return MiddlewareRef{}, false
 	}
 	name := arg.GetName()
-	body := callerBodyOf(edge, meta)
-	writes := withMethodDecls(lookupAssignments(edge, name, meta), body, name, meta)
+	// A call in a function literal is filed under the declaration around it, at
+	// any depth, so its variable is read from there.
+	body := enclosingBody(meta, edge)
+	// A parameter of the literal itself is not a variable of the declaration
+	// around it, even when the two are spelled alike. With no parameter of that
+	// name outside, there is nothing to read.
+	if arg.Param && !slices.ContainsFunc(body.params, func(p *metadata.CallArgument) bool {
+		return p != nil && p.GetName() == name
+	}) {
+		return MiddlewareRef{}, false
+	}
+	writes := lookupAssignments(edge, name, meta)
+	if len(writes) == 0 {
+		writes = body.assigns[name]
+	}
+	writes = withMethodDecls(writes, body, name, meta)
+	// With a parameter of that name outside, the facts cannot say which one a
+	// read in the literal names: a write settles the declaration's, and the
+	// literal's own may hold anything its caller passed. The variable is
+	// undecided; what can be read of its writes stays, so one that may guard
+	// still reaches the report.
+	if arg.Param && !bodyOfCall(meta, &edge.Caller).found && slices.Contains(body.shadowed, name) {
+		alts := &MiddlewareAlternatives{Undecided: true}
+		for i := range writes {
+			if ref, ok := middlewareWriteRef(&writes[i], arg); ok {
+				alts.Refs = append(alts.Refs, ref)
+			}
+		}
+		return MiddlewareRef{FunctionName: name, Pkg: arg.GetPkg(), Position: arg.GetPosition(), Alts: alts}, true
+	}
 	if len(writes) == 0 {
 		// A parameter nothing writes to is passed in: its own name and package
 		// keep every mapping that applied to it, but it is not the package
@@ -415,18 +443,6 @@ func (s *handlerValueSet) writesAt(writes []metadata.Assignment, at readPoint, i
 	known := settled || (ident.Local && !isParam)
 	decided = len(reaching) > 0 && known && ordered && !addressed
 	return reaching, decided, true
-}
-
-// callerBodyOf returns the recorded body facts of the function a call is made
-// in, the zero value when they are not found.
-func callerBodyOf(edge *metadata.CallGraphEdge, meta *metadata.Metadata) calleeBody {
-	if meta == nil {
-		return calleeBody{}
-	}
-	name := meta.StringPool.GetString(edge.Caller.Name)
-	pkg := meta.StringPool.GetString(edge.Caller.Pkg)
-	recv := strings.TrimPrefix(meta.StringPool.GetString(edge.Caller.RecvType), "*")
-	return bodyOfNamed(meta, pkg, recv, name)
 }
 
 // lookupAssignments finds the assignment records for a variable name in the

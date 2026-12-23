@@ -158,6 +158,63 @@ func TestSecurityOfNormalized(t *testing.T) {
 	}
 }
 
+// closureEdge is a registration inside a function literal, whose own record
+// does not exist: the declaration around it is its ParentFunction, with the
+// given parameter names and writes to `mw`.
+func closureEdge(params []string, writes ...metadata.Assignment) (*metadata.CallGraphEdge, *metadata.Metadata) {
+	edge, meta := reassignedEdge(writes...)
+	sp := meta.StringPool
+	fn := meta.Packages["app"].Files["main.go"].Functions["setup"]
+	for _, name := range params {
+		fn.Signature.Args = append(fn.Signature.Args, mkIdent(meta, name, ""))
+	}
+	edge.ParentFunction = &metadata.Call{Meta: meta, Name: sp.Get("setup"), Pkg: sp.Get("app"), RecvType: -1}
+	edge.Caller = metadata.Call{Meta: meta, Name: sp.Get("FuncLit:main.go:9:2"), Pkg: sp.Get("app"), RecvType: -1}
+	return edge, meta
+}
+
+// A variable read in a function literal is the one of the declaration around
+// it, whose record holds the literal's writes too.
+func TestResolveMiddlewareIdentRef_Closure(t *testing.T) {
+	edge, meta := closureEdge(nil, calleeWrite("jwtAuth"))
+	ref, ok := resolveMiddlewareIdentRef(edge, mkIdent(meta, "mw", ""), meta, nil)
+	if !ok || ref.FunctionName != "jwtAuth" {
+		t.Fatalf("closure read = %+v ok=%v, want the enclosing variable's write", ref, ok)
+	}
+}
+
+// A parameter of the literal itself is not a variable of the declaration around
+// it: not found, as before. When the declaration has a parameter of that name
+// too and shadows it, the facts cannot say which one the read names, so the
+// variable is undecided whatever the write above says, with the write kept as a
+// candidate; without the shadowing the write settles the parameter.
+func TestResolveMiddlewareIdentRef_ClosureParameter(t *testing.T) {
+	edge, meta := closureEdge(nil, calleeWrite("jwtAuth"))
+	param := mkIdent(meta, "mw", "")
+	param.Param = true
+	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); ok {
+		t.Errorf("the literal's own parameter resolved to %+v", ref)
+	}
+
+	// One write: decided, if the parameter is not shadowed.
+	edge, meta = closureEdge([]string{"mw"}, calleeWrite("jwtAuth"))
+	param = mkIdent(meta, "mw", "")
+	param.Param = true
+	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); !ok || ref.Alts != nil || ref.FunctionName != "jwtAuth" {
+		t.Errorf("an unshadowed parameter = %+v ok=%v, want the write", ref, ok)
+	}
+
+	// The same, shadowed by a literal's parameter: undecided, write kept.
+	edge, meta = closureEdge([]string{"mw"}, calleeWrite("jwtAuth"))
+	meta.Packages["app"].Files["main.go"].Functions["setup"].ShadowedParams = []string{"mw"}
+	param = mkIdent(meta, "mw", "")
+	param.Param = true
+	ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil)
+	if !ok || ref.Alts == nil || !ref.Alts.Undecided || len(ref.Alts.Refs) != 1 || ref.Alts.Refs[0].FunctionName != "jwtAuth" {
+		t.Errorf("a shadowed parameter = %+v ok=%v, want undecided with jwtAuth as a candidate", ref, ok)
+	}
+}
+
 // Two requirements that differ only in the order of their scopes are one
 // alternative, and scopes that hold the separator of a joined key stay distinct
 // whichever order they are listed in.

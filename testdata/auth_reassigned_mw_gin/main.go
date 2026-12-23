@@ -244,6 +244,30 @@ func nonAuthBranch(r *gin.Engine, cfg Config) {
 	r.GET("/neg", mw, h)
 }
 
+// A route registered inside a function literal reads the variable of the
+// function around it.
+func inClosure(r *gin.Engine) {
+	mw := jwtAuth()
+	func() { r.GET("/closure-jwt", mw, h) }()
+	open := rateLimit()
+	func() { r.GET("/closure-open", open, h) }()
+}
+
+// The literal's own parameter holds what its caller passes, not the
+// declaration's parameter it is spelled like: undecided, and reported.
+func sameParam(r *gin.Engine, mw gin.HandlerFunc) {
+	mw = jwtAuth()
+	func(mw gin.HandlerFunc) { r.GET("/both-open", mw, h) }(rateLimit())
+	r.GET("/both-outer-jwt", mw, h)
+	func() { r.GET("/both-closure-jwt", mw, h) }()
+}
+
+// Nothing shadows the parameter, so the write settles it in the closure too.
+func plainParam(r *gin.Engine, mw gin.HandlerFunc) {
+	mw = jwtAuth()
+	func() { r.GET("/param-set-jwt", mw, h) }()
+}
+
 func main() {
 	r := gin.New()
 	cfg := Config{}
@@ -263,6 +287,9 @@ func main() {
 	addressTaken(r)
 	nonAuthBranch(r, cfg)
 	crossPackage(r, cfg)
+	inClosure(r)
+	sameParam(r, rateLimit())
+	plainParam(r, rateLimit())
 	packageVarBranch(r, cfg)
 	packageVarSet(r)
 	paramAddressed(r, rateLimit())
