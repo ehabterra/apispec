@@ -1,0 +1,291 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ehabterra/apispec/spec"
+)
+
+// reassignedCase is one route and the security it must be documented with.
+type reassignedCase struct {
+	path   string
+	method string
+	// bearer: the route is guarded. Otherwise it has no security of its own.
+	bearer bool
+}
+
+// checkReassigned asserts the security of every route, in both directions: a
+// guarded route that reads as open and an open route that reads as guarded
+// are the same bug.
+func checkReassigned(t *testing.T, out *spec.OpenAPISpec, cases []reassignedCase) {
+	t.Helper()
+	noDanglingRefs(t, out)
+	for _, tc := range cases {
+		item, ok := out.Paths[tc.path]
+		if !ok {
+			t.Errorf("%s %s missing; have %v", tc.method, tc.path, mapPathKeys(out.Paths))
+			continue
+		}
+		op := opFor(item, tc.method)
+		if op == nil {
+			t.Errorf("%s %s: no such operation", tc.method, tc.path)
+			continue
+		}
+		switch {
+		case tc.bearer && !hasSecurityScheme(op.Security, "bearerAuth"):
+			t.Errorf("%s %s: want bearerAuth, got security=%v", tc.method, tc.path, op.Security)
+		case !tc.bearer && op.Security != nil:
+			t.Errorf("%s %s: want no security, got %v", tc.method, tc.path, *op.Security)
+		}
+	}
+}
+
+// generateReassigned runs a fixture and returns its spec with the names of the
+// middleware reported as auth that could not be mapped, and those reported
+// quietly (verbose) because nothing shows them to be auth.
+func generateReassigned(t *testing.T, name string, cfg *spec.APISpecConfig) (*spec.OpenAPISpec, []string, []string) {
+	t.Helper()
+	g := NewGenerator(cfg)
+	out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", name))
+	if err != nil || out == nil || out.Paths == nil {
+		t.Fatalf("GenerateFromDirectory(%s): %v", name, err)
+	}
+	var names, quiet []string
+	for _, r := range g.engine.GetUnresolvedSecurity() {
+		names = append(names, r.String())
+	}
+	for _, r := range g.engine.GetUnclassifiedMiddleware() {
+		quiet = append(quiet, r.String())
+	}
+	return out, names, quiet
+}
+
+// TestTestdata_AuthReassignedMiddlewareGin locks in issue #977: a middleware
+// variable was read at its LAST write in the function, so `mw := jwtAuth();
+// r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)` documented /a as
+// open, and the reverse order documented an open route as guarded.
+//
+// A route is read at its own registration. Where the value cannot be settled
+// (a branch with no else, a loop, an incoming parameter, an address handed
+// out) the route gets no security of its own and the variable is reported, since
+// choosing one value is a guess and `[{bearerAuth}, {}]` claims login is
+// optional.
+func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
+	out, unresolved, quiet := generateReassigned(t, "auth_reassigned_mw_gin", spec.DefaultGinConfig())
+
+	checkReassigned(t, out, []reassignedCase{
+		// Decided: both directions, in a function and in a method.
+		{"/protected", "GET", true},
+		{"/open", "GET", false},
+		{"/open2", "GET", false},
+		{"/late-protected", "GET", true},
+		{"/m/protected", "GET", true},
+		{"/m/open", "GET", false},
+		// The same variable at Use and at Group.
+		{"/use1/x", "GET", true},
+		{"/use2/x", "GET", false},
+		{"/grp1/x", "GET", true},
+		{"/grp2/x", "GET", false},
+		// An early return: /after never sees the write inside the branch.
+		{"/in", "GET", true},
+		{"/after", "GET", false},
+		// An inner declaration is another variable.
+		{"/outer", "GET", true},
+		{"/inner", "GET", false},
+		// `var mw T` written on one branch only: nil cannot serve.
+		{"/declared", "GET", true},
+		// Two values, one security.
+		{"/same", "GET", true},
+		// A plain function is a value (a gain over reading nothing).
+		{"/plain", "GET", true},
+		// Undecided: no security of its own.
+		{"/u/if", "GET", false},
+		{"/u/else", "GET", false},
+		{"/u/loop", "GET", false},
+		{"/u/param", "GET", false},
+		{"/u/addr", "GET", false},
+		// An incoming value is unknown: a package variable, a parameter, and a
+		// parameter whose address is handed out. They are not "started nil".
+		{"/u/global", "GET", false},
+		{"/u/paramaddr", "GET", false},
+		{"/u/paramread", "GET", false},
+		{"/paramread-after", "GET", true},
+		{"/global-set", "GET", true},
+		// A goto: source order says nothing about what ran first.
+		{"/u/goto", "GET", false},
+		// A copy of a variable the facts cannot read.
+		{"/u/copy", "GET", false},
+		{"/u/cross", "GET", false},
+		// Two non-auth middleware: nothing to document.
+		{"/neg", "GET", false},
+	})
+
+	// An undecided variable that may hold auth is reported, so the missing
+	// security is not silent: exactly these, once each (if, else, loop, param,
+	// address, package variable, parameter address, goto, cross-package).
+	if len(unresolved) != 9 {
+		t.Errorf("want 9 undecided variables reported as auth, got %d: %v", len(unresolved), unresolved)
+	}
+	for _, r := range unresolved {
+		if strings.Contains(r, "otherLimit") || strings.Contains(r, "rateLimit") {
+			t.Errorf("non-auth middleware reported as auth: %v", unresolved)
+		}
+	}
+	// One that holds nothing readable as auth is still listed, quietly: a copy
+	// and a parameter's incoming value may be a guard.
+	for _, name := range []string{".m2", ".mw"} {
+		found := false
+		for _, r := range quiet {
+			found = found || strings.HasSuffix(r, name)
+		}
+		if !found {
+			t.Errorf("undecided variable %q missing from the unclassified list: %v", name, quiet)
+		}
+	}
+}
+
+// TestTestdata_AuthReassignedMiddlewareFrameworks is #977 for the other
+// frameworks, each in the styles it registers middleware in. The undecided
+// variable must also be reported, or the missing security is silent.
+func TestTestdata_AuthReassignedMiddlewareFrameworks(t *testing.T) {
+	cases := []struct {
+		name  string
+		cfg   func() *spec.APISpecConfig
+		cases []reassignedCase
+	}{
+		{"auth_reassigned_mw_chi", spec.DefaultChiConfig, []reassignedCase{
+			{"/protected", "GET", true},
+			{"/open", "GET", false},
+			{"/open2", "GET", false},
+			{"/late-protected", "GET", true},
+			{"/undecided", "GET", false},
+		}},
+		{"auth_reassigned_mw_echo", spec.DefaultEchoConfig, []reassignedCase{
+			{"/protected", "GET", true},
+			{"/open", "GET", false},
+			{"/grp1/x", "GET", true},
+			{"/grp2/x", "GET", false},
+			{"/use1/x", "GET", true},
+			{"/use2/x", "GET", false},
+			{"/undecided", "GET", false},
+		}},
+		{"auth_reassigned_mw_fiber", spec.DefaultFiberConfig, []reassignedCase{
+			{"/protected", "GET", true},
+			{"/open", "GET", false},
+			{"/grp1/x", "GET", true},
+			{"/grp2/x", "GET", false},
+			{"/use1/x", "GET", true},
+			{"/use2/x", "GET", false},
+			{"/undecided", "GET", false},
+		}},
+		{"auth_reassigned_mw_mux", spec.DefaultMuxConfig, []reassignedCase{
+			{"/use1/x", "GET", true},
+			{"/use2/x", "GET", false},
+			{"/undecided/x", "GET", false},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, unresolved, _ := generateReassigned(t, tc.name, tc.cfg())
+			checkReassigned(t, out, tc.cases)
+			if len(unresolved) != 1 || !strings.HasSuffix(unresolved[0], ".mw3") && !strings.HasSuffix(unresolved[0], ".bm") && !strings.HasSuffix(unresolved[0], ".um") {
+				t.Errorf("want the undecided variable reported once, got %v", unresolved)
+			}
+		})
+	}
+}
+
+// A mapping the user writes for the variable itself decides it: the report's
+// advice has to work, and an undecided variable is no exception (#977).
+func TestTestdata_AuthReassignedMiddlewareMapping(t *testing.T) {
+	cfg := spec.DefaultGinConfig()
+	cfg.SecurityMappings = append(cfg.SecurityMappings, spec.SecurityMapping{
+		FunctionNameRegex: `^mw$`,
+		Schemes:           []spec.SecurityRequirement{{"bearerAuth": {}}},
+	})
+	out, unresolved, _ := generateReassigned(t, "auth_reassigned_mw_gin", cfg)
+	checkReassigned(t, out, []reassignedCase{
+		{"/u/else", "GET", true},
+		{"/u/loop", "GET", true},
+		// Decided variables are not the user's concern: a value they read wins.
+		{"/open", "GET", false},
+		{"/protected", "GET", true},
+	})
+	for _, r := range unresolved {
+		if strings.HasSuffix(r, ".mw") {
+			t.Errorf("mapped variable still reported: %v", unresolved)
+		}
+	}
+}
+
+// A mapping that names only a package or receiver says nothing about which
+// middleware an undecided variable holds. It must neither settle the variable
+// nor silence its report, and a `public` one must never yield `security: []`
+// for a route that may need a login. Only a mapping naming a function counts,
+// and the package-only rule beside it does not join in.
+func TestTestdata_AuthReassignedMiddlewarePackageMapping(t *testing.T) {
+	pkg := `^auth-reassigned-mw-gin$`
+	bearer := []spec.SecurityRequirement{{"bearerAuth": {}}}
+
+	for _, tc := range []struct {
+		name     string
+		mappings []spec.SecurityMapping
+		// settled: the variable is decided by the `^mw$` rule.
+		settled bool
+	}{
+		{"package-only bearer", []spec.SecurityMapping{{PkgRegex: pkg, Schemes: bearer}}, false},
+		{"package-only public", []spec.SecurityMapping{{PkgRegex: pkg, Public: true}}, false},
+		{"name beside package-only public", []spec.SecurityMapping{
+			{PkgRegex: pkg, Public: true},
+			{FunctionNameRegex: `^mw$`, Schemes: bearer},
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := spec.DefaultGinConfig()
+			cfg.SecurityMappings = append(cfg.SecurityMappings, tc.mappings...)
+			out, unresolved, _ := generateReassigned(t, "auth_reassigned_mw_gin", cfg)
+			for _, path := range []string{"/u/cross"} {
+				op := opFor(out.Paths[path], "GET")
+				if op == nil {
+					t.Fatalf("GET %s missing", path)
+				}
+				switch {
+				case tc.settled && !hasSecurityScheme(op.Security, "bearerAuth"):
+					t.Errorf("GET %s: want bearerAuth from the ^mw$ rule, got %v", path, op.Security)
+				case tc.settled && op.Security != nil && len(*op.Security) != 1:
+					t.Errorf("GET %s: the package-only rule joined in: %v", path, *op.Security)
+				case !tc.settled && op.Security != nil:
+					t.Errorf("GET %s: a package-only mapping decided an undecided variable: %v", path, *op.Security)
+				}
+			}
+			reported := 0
+			for _, r := range unresolved {
+				if strings.HasSuffix(r, ".mw") {
+					reported++
+				}
+			}
+			if tc.settled && reported != 0 {
+				t.Errorf("settled variable still reported: %v", unresolved)
+			}
+			if !tc.settled && reported == 0 {
+				t.Errorf("undecided variable no longer reported: %v", unresolved)
+			}
+		})
+	}
+}

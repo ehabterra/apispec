@@ -133,7 +133,7 @@ func TestCovspecLookupAssignmentsFunction(t *testing.T) {
 	}
 	arg := mkIdent(meta, "mw", "")
 
-	ref, ok := resolveMiddlewareIdentRef(edge, arg, meta)
+	ref, ok := resolveMiddlewareIdentRef(edge, arg, meta, nil)
 	if !ok {
 		t.Fatal("expected middleware ref to resolve")
 	}
@@ -180,7 +180,7 @@ func TestCovspecLookupAssignmentsMethod(t *testing.T) {
 	}
 	arg := mkIdent(meta, "mw", "")
 
-	ref, ok := resolveMiddlewareIdentRef(edge, arg, meta)
+	ref, ok := resolveMiddlewareIdentRef(edge, arg, meta, nil)
 	if !ok {
 		t.Fatal("expected method-scoped middleware ref to resolve")
 	}
@@ -195,7 +195,7 @@ func TestCovspecResolveMiddlewareIdentRefGuards(t *testing.T) {
 
 	// Non-ident arg.
 	sel := mkSelector(meta, mkIdent(meta, "a", ""), mkIdent(meta, "b", ""))
-	if _, ok := resolveMiddlewareIdentRef(&metadata.CallGraphEdge{Caller: metadata.Call{Name: -1, Pkg: -1, RecvType: -1}}, sel, meta); ok {
+	if _, ok := resolveMiddlewareIdentRef(&metadata.CallGraphEdge{Caller: metadata.Call{Name: -1, Pkg: -1, RecvType: -1}}, sel, meta, nil); ok {
 		t.Fatal("non-ident arg must not resolve")
 	}
 
@@ -203,12 +203,12 @@ func TestCovspecResolveMiddlewareIdentRefGuards(t *testing.T) {
 	edge := &metadata.CallGraphEdge{
 		Caller: metadata.Call{Meta: meta, Name: meta.StringPool.Get("f"), Pkg: meta.StringPool.Get("app"), RecvType: -1},
 	}
-	if _, ok := resolveMiddlewareIdentRef(edge, mkIdent(meta, "x", ""), meta); ok {
+	if _, ok := resolveMiddlewareIdentRef(edge, mkIdent(meta, "x", ""), meta, nil); ok {
 		t.Fatal("missing assignment must not resolve")
 	}
 
 	// nil edge/arg.
-	if _, ok := resolveMiddlewareIdentRef(nil, nil, meta); ok {
+	if _, ok := resolveMiddlewareIdentRef(nil, nil, meta, nil); ok {
 		t.Fatal("nil inputs must not resolve")
 	}
 

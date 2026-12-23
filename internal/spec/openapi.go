@@ -230,8 +230,8 @@ type Schema struct {
 	MinItems             *int                   `yaml:"minItems,omitempty" json:"minItems,omitempty"`
 	MaxItems             *int                   `yaml:"maxItems,omitempty" json:"maxItems,omitempty"`
 	UniqueItems          bool                   `yaml:"uniqueItems,omitempty" json:"uniqueItems,omitempty"`
-	MinProperties        int                    `yaml:"minProperties,omitempty" json:"minProperties,omitempty"`
-	MaxProperties        int                    `yaml:"maxProperties,omitempty" json:"maxProperties,omitempty"`
+	MinProperties        *int                   `yaml:"minProperties,omitempty" json:"minProperties,omitempty"`
+	MaxProperties        *int                   `yaml:"maxProperties,omitempty" json:"maxProperties,omitempty"`
 	Enum                 []interface{}          `yaml:"enum,omitempty" json:"enum,omitempty"`
 	Discriminator        *Discriminator         `yaml:"discriminator,omitempty" json:"discriminator,omitempty"`
 	XML                  *XML                   `yaml:"xml,omitempty" json:"xml,omitempty"`

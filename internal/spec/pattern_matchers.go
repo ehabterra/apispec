@@ -2088,14 +2088,16 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 		}
 	}
 	var meta *metadata.Metadata
+	var flow *blockIndex
 	if ctxImpl, ok := s.contextProvider.(*ContextProviderImpl); ok {
 		meta = ctxImpl.meta
+		flow = ctxImpl.controlFlow()
 	}
 	for i := start; i < end && i < len(edge.Args); i++ {
 		arg := edge.Args[i]
 		// A middleware passed as a local variable (mw := pkg.New(...)) resolves to
 		// the underlying constructor so look-through / mappings can match it.
-		if ref, ok := resolveMiddlewareIdentRef(edge, arg, meta); ok {
+		if ref, ok := resolveMiddlewareIdentRef(edge, arg, meta, flow); ok {
 			refs = append(refs, ref)
 			continue
 		}

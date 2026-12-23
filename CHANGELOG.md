@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Components for inline values of a versioned package are named by the full
+  package path.** `Encode(lib.T{})` or `lib.Num(1)` with `lib` in a `/v2`
+  module named the component `..._lib_T`, apart from the same type reached
+  through a variable, `..._lib_v2_T`, so one type could appear twice. Both now
+  give `..._lib_v2_T`. Expect renamed components wherever such a value is
+  written in place, including your own packages (`app/api/v2.Own` goes from
+  `app_api_Own` to `app_api_v2_Own`) and `fiber.Map` in a v2 module
+  (`github_com_gofiber_fiber_Map` is now `github_com_gofiber_fiber_v2_Map`).
+  `typeMapping` and `externalTypes` entries written without the version keep
+  working, and `gofrs/uuid/v5` keeps its `uuid` format (#982).
 - **A limit of zero is written to the spec.** `validate:"min=0"` and the implied
   lower bound of an unsigned type were dropped, because zero read as "not set".
   Every unsigned number now carries `minimum: 0`, so expect those lines when you
@@ -17,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MinLength` and `MaxLength` are `*int`, with nil meaning no limit (#929,
   thanks @Gamttae in #959). The same goes for lists: `max=0` gives `maxItems: 0`,
   `min=0` gives `minItems: 0`, and `MinItems` and `MaxItems` are `*int` (#969,
-  thanks @web-expert93 in #971).
+  thanks @web-expert93 in #971). `MinProperties` and `MaxProperties` are `*int`
+  too (#973).
 
 ### Fixed
 
@@ -26,7 +37,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what was learned about one could describe the other, so a response of `a`'s
   type was documented with `b`'s schema. Such facts are now looked up by import
   path only (#976).
-
+- **A reassigned middleware variable documents the security it holds at each
+  route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
+  documented `/a` as open and, in the other order, an open route as guarded,
+  because every use read the variable's last write. A route now reads it where
+  it is registered, in per-route, `Use`, `Group` and chi `With` registrations.
+  Where a branch, a loop, a parameter or an address handed out leaves it
+  unknown, the operation gets no security of its own and the variable is
+  reported with the unmapped auth middleware (a `securityMappings` entry for its
+  name decides it). Expect `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to
+  lose its `bearerAuth` and appear in that report (#977).
+- **Parentheses no longer hide a route.** `r.GET(("/a"), (h))`,
+  `(g).GET(...)` and `register((e.Group("/v1")))` lost the route, its handler or
+  its group prefix. An expression in parentheses is now read as the expression
+  itself. Handlers written as `(&T{}).list` get the same operationId as through a
+  variable, `pkg.T.list`, so expect those ids to change (#884, thanks
+  @nianshou555qiansui in #961).
+- **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
+  a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
+  `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and
+  `maxProperties` (#973, thanks @web-expert93 in #975).
+- **A `validate` limit on a field of a named slice or map type is documented.**
+  With `type Names []string`, `validate:"max=5"` on a `Names` field was dropped.
+  It now gives `allOf: [$ref]` with `maxItems: 5` beside it, so the shared
+  `Names` component keeps no limit of its own (#974, thanks
+  @web-expert93 in #985).
+- **`validate` rules after `dive` are documented on map values.** `dive,max=5` on
+  a `map[string]string` gives its `additionalProperties` a `maxLength: 5`, as it
+  does a list's `items`. Rules between `keys` and `endkeys` belong to the keys
+  and are left out (#979, thanks @web-expert93 in #986).
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as
@@ -278,7 +317,8 @@ text.
   left out (#801).
 - **String enum values keep their exact text.** A constant longer than about
   70 characters was cut short with `...`, and one holding a quote, a backslash
-  or a line break was documented with Go's escapes still in it (#818).
+  or a line break was documented with Go's escapes still in it (#818, thanks
+  @ZYZ666-RGB in #819).
 - **Constants survive a saved metadata file.** String, float and large integer
   constants written to metadata YAML loaded back empty. They now load with
   their value; generated specs were not affected (#802).
@@ -453,7 +493,7 @@ costs about the same CPU as 0.5.11 and runs faster, with more routes found.
   traced the origin to the callee's `r`, which no call produced, so the route
   lost the prefix its caller mounted it under. A returned local that only ever
   holds a composite literal now behaves like `return &Router{}`: the caller's
-  own variable is the origin (#712).
+  own variable is the origin (#712, thanks @redwing509 in #715).
 - **gin request bodies document their `binding:` rules.** gin validates with
   the `binding` struct-tag key, but body schemas read only `validate:`, so a
   body declared the gin way (`binding:"required,min=3"`) listed no required
@@ -2294,7 +2334,8 @@ surface goes from **12 paths to 640**.
 ### Fixed
 
 - Lazy tracker no longer drops receiver-registered routes when middleware
-  reassigns an `r`-named variable. ([#146](https://github.com/ehabterra/apispec/issues/146))
+  reassigns an `r`-named variable. ([#146](https://github.com/ehabterra/apispec/issues/146),
+  thanks @JSap0914 in [#147](https://github.com/ehabterra/apispec/pull/147))
 - Request bodies decoded through a `dec := json.NewDecoder(r.Body); dec.Decode(&dst)`
   wrapper now resolve to a `$ref`. ([#153](https://github.com/ehabterra/apispec/issues/153))
 - Status codes threaded through helper chains, constructor fields, and

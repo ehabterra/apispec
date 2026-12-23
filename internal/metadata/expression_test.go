@@ -104,22 +104,82 @@ func TestHandleIndexListExpr(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-func TestHandleParenExpr(t *testing.T) {
+// TestExprToCallArgument_DropsParens pins issue #884: parentheses record the
+// value inside them, never a KindParen wrapper, so every consumer sees the
+// same argument the bare form produces.
+func TestExprToCallArgument_DropsParens(t *testing.T) {
 	fset := token.NewFileSet()
 	info := &types.Info{}
-	meta := &Metadata{}
+	meta := &Metadata{StringPool: NewStringPool()}
 
-	// Create a parenthesized expression: (x + y)
-	parenExpr := &ast.ParenExpr{
-		X: &ast.BinaryExpr{
-			X:  &ast.Ident{Name: "x"},
-			Op: token.ADD,
-			Y:  &ast.Ident{Name: "y"},
-		},
+	lit := &ast.BasicLit{Kind: token.STRING, Value: `"/items"`}
+	paren := &ast.ParenExpr{X: lit}
+	result := ExprToCallArgument(paren, info, "", fset, meta)
+	assert.Equal(t, KindLiteral, result.GetKind())
+	assert.Equal(t, `"/items"`, result.GetValue())
+
+	// Nested parentheses unwrap to the same inner value.
+	nested := &ast.ParenExpr{X: &ast.ParenExpr{X: &ast.ParenExpr{X: lit}}}
+	result = ExprToCallArgument(nested, info, "", fset, meta)
+	assert.Equal(t, KindLiteral, result.GetKind())
+	assert.Equal(t, `"/items"`, result.GetValue())
+
+	ident := ExprToCallArgument(&ast.ParenExpr{X: &ast.Ident{Name: "h"}}, info, "", fset, meta)
+	assert.Equal(t, KindIdent, ident.GetKind())
+	assert.Equal(t, "h", ident.GetName())
+}
+
+// TestCallArgToString_PreservesGrouping ensures that dropping *ast.ParenExpr in
+// ExprToCallArgument still renders grouped binary and unary expressions with
+// their original precedence and associativity.
+func TestCallArgToString_PreservesGrouping(t *testing.T) {
+	fset := token.NewFileSet()
+	info := &types.Info{}
+	meta := &Metadata{StringPool: NewStringPool()}
+
+	intLit := func(v string) *ast.BasicLit { return &ast.BasicLit{Kind: token.INT, Value: v} }
+	bin := func(x ast.Expr, op token.Token, y ast.Expr) *ast.BinaryExpr {
+		return &ast.BinaryExpr{X: x, Op: op, Y: y}
+	}
+	paren := func(x ast.Expr) *ast.ParenExpr { return &ast.ParenExpr{X: x} }
+	unary := func(op token.Token, x ast.Expr) *ast.UnaryExpr { return &ast.UnaryExpr{Op: op, X: x} }
+
+	for _, tc := range []struct {
+		name string
+		expr ast.Expr
+		want string
+	}{
+		{"left lower precedence", bin(paren(bin(intLit("1"), token.ADD, intLit("2"))), token.MUL, intLit("3")), "(1 + 2) * 3"},
+		{"right lower precedence", bin(intLit("3"), token.MUL, paren(bin(intLit("1"), token.ADD, intLit("2")))), "3 * (1 + 2)"},
+		{"right equal precedence", bin(intLit("1"), token.SUB, paren(bin(intLit("2"), token.SUB, intLit("3")))), "1 - (2 - 3)"},
+		{"left associative flat", bin(bin(intLit("1"), token.SUB, intLit("2")), token.SUB, intLit("3")), "1 - 2 - 3"},
+		{"higher precedence right", bin(intLit("1"), token.ADD, bin(intLit("2"), token.MUL, intLit("3"))), "1 + 2 * 3"},
+		{"unary over binary", unary(token.SUB, paren(bin(intLit("1"), token.ADD, intLit("2")))), "-(1 + 2)"},
+		{"logical not over and", unary(token.NOT, paren(bin(&ast.Ident{Name: "a"}, token.LAND, &ast.Ident{Name: "b"}))), "!(a && b)"},
+		{"logical or under and", bin(paren(bin(&ast.Ident{Name: "a"}, token.LOR, &ast.Ident{Name: "b"})), token.LAND, &ast.Ident{Name: "c"}), "(a || b) && c"},
+		{"comparison under and", bin(bin(&ast.Ident{Name: "a"}, token.EQL, &ast.Ident{Name: "b"}), token.LAND, &ast.Ident{Name: "c"}), "a == b && c"},
+		{"double unary minus", unary(token.SUB, paren(unary(token.SUB, &ast.Ident{Name: "x"}))), "-(-x)"},
+		{"distinct nested unary", unary(token.NOT, unary(token.SUB, &ast.Ident{Name: "x"})), "!-x"},
+		{"binary index base", &ast.IndexExpr{X: paren(bin(&ast.BasicLit{Kind: token.STRING, Value: `"ab"`}, token.ADD, &ast.BasicLit{Kind: token.STRING, Value: `"cd"`})), Index: intLit("0")}, "(ab + cd)[0]"},
+		{"star slice base", &ast.SliceExpr{X: paren(&ast.StarExpr{X: &ast.Ident{Name: "p"}}), Low: intLit("1"), High: intLit("3")}, "(*p)[1:3]"},
+		{"star call base", &ast.CallExpr{Fun: paren(&ast.StarExpr{X: &ast.Ident{Name: "f"}})}, "(*f)()"},
+		{"star type assert base", &ast.TypeAssertExpr{X: paren(&ast.StarExpr{X: &ast.Ident{Name: "v"}}), Type: &ast.Ident{Name: "string"}}, "(*v).(string)"},
+		{"star index list base", &ast.IndexListExpr{X: paren(&ast.StarExpr{X: &ast.Ident{Name: "g"}}), Indices: []ast.Expr{&ast.Ident{Name: "int"}, &ast.Ident{Name: "string"}}}, "(*g)[int, string]"},
+		{"unary index base", &ast.IndexExpr{X: paren(unary(token.AND, &ast.Ident{Name: "s"})), Index: intLit("0")}, "(&s)[0]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			arg := ExprToCallArgument(tc.expr, info, "", fset, meta)
+			assert.Equal(t, tc.want, CallArgToString(arg))
+		})
 	}
 
-	result := handleParenExpr(parenExpr, info, "", fset, meta)
-	assert.NotNil(t, result)
+	assert.False(t, binaryOperandNeedsParens("+", nil, false))
+	assert.False(t, unaryOperandNeedsParens("-", nil))
+	assert.False(t, postfixOperandNeedsParens(nil))
+	unknownBin := NewCallArgument(meta)
+	unknownBin.SetKind(KindBinary)
+	unknownBin.SetValue("?")
+	assert.False(t, binaryOperandNeedsParens("+", unknownBin, true))
 }
 
 func TestHandleSliceExpr(t *testing.T) {
