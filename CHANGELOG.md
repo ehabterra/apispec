@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A limit of zero is written to the spec.** `validate:"min=0"` and the implied
+  lower bound of an unsigned type were dropped, because zero read as "not set".
+  Every unsigned number now carries `minimum: 0`, so expect those lines when you
+  regenerate, and a string with `min=0` gains `minLength: 0`. For code using the
+  Go package: `Minimum` and `Maximum` on `spec.Schema` are now `*float64`, and
+  `MinLength` and `MaxLength` are `*int`, with nil meaning no limit (#929,
+  thanks @Gamttae in #959).
+
+### Fixed
+
+- **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
+  fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
+  only when the handler has declared no Content-Type yet, but were documented as
+  `text/plain` after `application/json` and as both `text/csv` and `text/plain`
+  after `text/csv`. A declaration ahead of the helper is now the body's media
+  type, and `text/plain` is documented only when nothing was declared. fasthttp's
+  `SetContentType` (on the request context and the response header) and fiber's
+  `c.Type(ext)` are now read as Content-Type declarations too; `c.Type` reads
+  its extension through a fixed table, and an extension the table lacks or one
+  decided at runtime documents the response without a media type rather than a
+  guessed one. A Content-Type header set from a runtime value with `Set` or
+  gin's `c.Header` is not read yet, so `text/plain` is still documented there
+  (#956).
+
 ## [0.5.17] - 2026-12-23
 
 Numbers carry their width: Go integers and floats are documented with their

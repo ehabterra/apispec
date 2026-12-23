@@ -199,3 +199,78 @@ func TestSerializerCoversRefusesStructuredTypes(t *testing.T) {
 		})
 	}
 }
+
+// TestValueOnlyContentTypeWrites pins the setters that name Content-Type by
+// themselves (issue #956): fasthttp's SetContentType(v), and fiber's Type(ext),
+// whose argument is a file extension read through a fixed table.
+func TestValueOnlyContentTypeWrites(t *testing.T) {
+	meta := newTestMeta()
+	sp := meta.StringPool
+	cfg := DefaultFiberConfig()
+	m := NewResponsePatternMatcher(contentTypeResponsePattern(fiberContentTypeWrites()), cfg, NewContextProvider(meta))
+
+	lit := func(v string) *metadata.CallArgument {
+		a := metadata.NewCallArgument(meta)
+		a.SetKind(metadata.KindLiteral)
+		a.SetValue(`"` + v + `"`)
+		return a
+	}
+	runtimeVal := metadata.NewCallArgument(meta)
+	runtimeVal.SetKind(metadata.KindIdent)
+	runtimeVal.SetName("ext")
+	call := func(name, pkg, recv string, args ...*metadata.CallArgument) *metadata.CallGraphEdge {
+		return &metadata.CallGraphEdge{
+			Callee: metadata.Call{Meta: meta, Name: sp.Get(name), Pkg: sp.Get(pkg), RecvType: sp.Get(recv)},
+			Args:   args,
+		}
+	}
+	const fiberPkg, fasthttpPkg = "github.com/gofiber/fiber/v2", "github.com/valyala/fasthttp"
+
+	cases := []struct {
+		name        string
+		edge        *metadata.CallGraphEdge
+		want        string
+		wantUnknown bool
+	}{
+		{"SetContentType on the request context", call("SetContentType", fasthttpPkg, "RequestCtx", lit("text/csv")), "text/csv", false},
+		{"SetContentType on the response header", call("SetContentType", fasthttpPkg, "ResponseHeader", lit("application/json")), "application/json", false},
+		{"SetContentType on the request header is not the response's", call("SetContentType", fasthttpPkg, "RequestHeader", lit("text/csv")), "", false},
+		{"a runtime media type is unknown, not absent", call("SetContentType", fasthttpPkg, "RequestCtx", runtimeVal), "", true},
+		{"Type reads the extension through the table", call("Type", fiberPkg, "Ctx", lit("json")), "application/json", false},
+		{"a leading dot and case do not matter", call("Type", fiberPkg, "Ctx", lit(".CSV")), "text/csv", false},
+		{"an extension the table lacks is unknown", call("Type", fiberPkg, "Ctx", lit("zzz")), "", true},
+		{"a runtime extension is unknown", call("Type", fiberPkg, "Ctx", runtimeVal), "", true},
+		{"a Type that is not fiber's", call("Type", "example.com/other", "Thing", lit("json")), "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := m.contentTypeHeaderWrite(tc.edge)
+			if got != tc.want || ok != (tc.want != "") {
+				t.Errorf("contentTypeHeaderWrite = (%q, %v), want (%q, %v)", got, ok, tc.want, tc.want != "")
+			}
+			if unknown := m.unknownContentTypeWrite(tc.edge); unknown != tc.wantUnknown {
+				t.Errorf("unknownContentTypeWrite = %v, want %v", unknown, tc.wantUnknown)
+			}
+		})
+	}
+}
+
+// A text helper adopting a declaration swaps its string schema for an open
+// one only under JSON syntax, never because the type equals the configured
+// default (review of #958).
+func TestIsJSONMediaType(t *testing.T) {
+	for ct, want := range map[string]bool{
+		"application/json":                true,
+		"application/json; charset=utf-8": true,
+		"Application/Problem+JSON":        true,
+		"application/vnd.api+json":        true,
+		"text/plain":                      false,
+		"text/plain; charset=utf-8":       false,
+		"application/x-ndjson":            false,
+		"":                                false,
+	} {
+		if got := isJSONMediaType(ct); got != want {
+			t.Errorf("isJSONMediaType(%q) = %v, want %v", ct, got, want)
+		}
+	}
+}

@@ -66,11 +66,11 @@ func TestPathParamConstraints(t *testing.T) {
 				t.Errorf("schema = {type:%q format:%q pattern:%q}, want {type:%q format:%q pattern:%q}",
 					s.Type, s.Format, s.Pattern, tc.typ, tc.format, tc.pattern)
 			}
-			if s.MinLength != tc.minLen || s.MaxLength != tc.maxLen {
-				t.Errorf("length bounds = [%d,%d], want [%d,%d]", s.MinLength, s.MaxLength, tc.minLen, tc.maxLen)
+			if boundInt(s.MinLength) != tc.minLen || boundInt(s.MaxLength) != tc.maxLen {
+				t.Errorf("length bounds = [%d,%d], want [%d,%d]", boundInt(s.MinLength), boundInt(s.MaxLength), tc.minLen, tc.maxLen)
 			}
-			if s.Minimum != tc.min || s.Maximum != tc.max {
-				t.Errorf("value bounds = [%v,%v], want [%v,%v]", s.Minimum, s.Maximum, tc.min, tc.max)
+			if boundFloat(s.Minimum) != tc.min || boundFloat(s.Maximum) != tc.max {
+				t.Errorf("value bounds = [%v,%v], want [%v,%v]", boundFloat(s.Minimum), boundFloat(s.Maximum), tc.min, tc.max)
 			}
 			if got.described != tc.described {
 				t.Errorf("described = %v, want %v", got.described, tc.described)

@@ -1113,8 +1113,8 @@ func testMapGoTypeToOpenAPISchema_ArrayTypes(t *testing.T) {
 			}
 
 			if tt.expectedMaxLength != nil {
-				if schema.MaxLength != *tt.expectedMaxLength {
-					t.Errorf("Expected maxLength %d, got %d for %s", *tt.expectedMaxLength, schema.MaxLength, tt.goType)
+				if boundInt(schema.MaxLength) != *tt.expectedMaxLength {
+					t.Errorf("Expected maxLength %d, got %d for %s", *tt.expectedMaxLength, boundInt(schema.MaxLength), tt.goType)
 				}
 			}
 

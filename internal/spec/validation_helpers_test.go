@@ -112,14 +112,14 @@ func TestApplyValidationConstraints_ByType(t *testing.T) {
 
 	str := &Schema{Type: "string"}
 	applyValidationConstraints(str, &ValidationConstraints{Min: f(3), Max: f(50)})
-	if str.MinLength != 3 || str.MaxLength != 50 {
-		t.Errorf("string: got minLength=%d maxLength=%d, want 3/50", str.MinLength, str.MaxLength)
+	if boundInt(str.MinLength) != 3 || boundInt(str.MaxLength) != 50 {
+		t.Errorf("string: got minLength=%d maxLength=%d, want 3/50", boundInt(str.MinLength), boundInt(str.MaxLength))
 	}
 
 	num := &Schema{Type: "integer"}
 	applyValidationConstraints(num, &ValidationConstraints{Min: f(18), Max: f(120)})
-	if num.Minimum != 18 || num.Maximum != 120 {
-		t.Errorf("integer: got minimum=%v maximum=%v, want 18/120", num.Minimum, num.Maximum)
+	if boundFloat(num.Minimum) != 18 || boundFloat(num.Maximum) != 120 {
+		t.Errorf("integer: got minimum=%v maximum=%v, want 18/120", boundFloat(num.Minimum), boundFloat(num.Maximum))
 	}
 
 	arr := &Schema{Type: "array", Items: &Schema{Type: "integer"}}
@@ -130,8 +130,8 @@ func TestApplyValidationConstraints_ByType(t *testing.T) {
 	if arr.MinItems != 1 || arr.MaxItems != 10 {
 		t.Errorf("array: got minItems=%d maxItems=%d, want 1/10", arr.MinItems, arr.MaxItems)
 	}
-	if arr.Items.Minimum != 5 || arr.Items.Maximum != 100 {
-		t.Errorf("array items: got minimum=%v maximum=%v, want 5/100", arr.Items.Minimum, arr.Items.Maximum)
+	if boundFloat(arr.Items.Minimum) != 5 || boundFloat(arr.Items.Maximum) != 100 {
+		t.Errorf("array items: got minimum=%v maximum=%v, want 5/100", boundFloat(arr.Items.Minimum), boundFloat(arr.Items.Maximum))
 	}
 }
 
