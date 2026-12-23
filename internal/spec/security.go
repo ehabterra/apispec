@@ -244,9 +244,11 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 	// read in the literal names: a write settles the declaration's, and the
 	// literal's own may hold anything its caller passed. The variable is
 	// undecided; what can be read of its writes stays, so one that may guard
-	// still reaches the report. Where nothing writes the name there is nothing to
+	// still reaches the report. ShadowedParams skips a method's receiver, and
+	// nothing recorded says whether a literal shadows it, so a read of the
+	// receiver in a literal is always in doubt. Where nothing writes the name there is nothing to
 	// settle, and the parameter below keeps its mappings.
-	if arg.Param && len(writes) > 0 && !bodyOfCall(meta, &edge.Caller).found && slices.Contains(body.shadowed, name) {
+	if arg.Param && len(writes) > 0 && !bodyOfCall(meta, &edge.Caller).found && (slices.Contains(body.shadowed, name) || name == body.recv) {
 		alts := &MiddlewareAlternatives{Undecided: true}
 		for i := range writes {
 			if ref, ok := middlewareWriteRef(&writes[i], arg); ok {

@@ -60,9 +60,12 @@ func TestTestdata_AuthMiddlewareClosuresChi(t *testing.T) {
 		{"/declparam-set-jwt/x", "GET", true},
 		// The receiver written above, read in the method and in a closure.
 		{"/recv-jwt", "GET", true},
-		{"/recv-closure-jwt", "GET", true},
+		// A closure of the method reads the receiver, or a parameter named like
+		// it that holds what the caller passed: undecided, and reported.
+		{"/recv-closure-jwt", "GET", false},
+		{"/recv-litparam-open", "GET", false},
 	})
 	checkReported(t, "auth_middleware_closures_chi", unresolved, map[string]string{
-		"/b1": "mw", "/br": "mw", "/inw-after-unknown": "mw",
+		"/b1": "mw", "/br": "mw", "/inw-after-unknown": "mw", "/recv-closure-jwt": "mw", "/recv-litparam-open": "mw",
 	})
 }
