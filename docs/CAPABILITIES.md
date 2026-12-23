@@ -210,7 +210,7 @@ type Config struct {
 | `numeric`            | `pattern: "^[0-9]+$"`                 |
 | `containsany=chars`  | `pattern: ".*[chars].*"`              |
 | `e164`               | `pattern: "^\\+[1-9]\\d{1,14}$"`      |
-| `dive`               | rules after it apply to the **elements** (`items.*`) |
+| `dive`               | rules after it apply to the **elements** (`items.*`, or `additionalProperties.*` on a map) |
 
 Struct-level (cross-field) rules on a blank marker field (`` _ struct{} `validate:"gtefield=Min"` ``) surface as a schema `description` note.
 

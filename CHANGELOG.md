@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With `type Names []string`, `validate:"max=5"` on a `Names` field was dropped.
   It now gives `allOf: [$ref]` with `maxItems: 5` beside it, so the shared
   `Names` component keeps no limit of its own (#974).
+- **`validate` rules after `dive` are documented on map values.** `dive,max=5` on
+  a `map[string]string` gives its `additionalProperties` a `maxLength: 5`, as it
+  does a list's `items`. Rules between `keys` and `endkeys` belong to the keys
+  and are left out (#979).
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as

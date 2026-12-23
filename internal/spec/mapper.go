@@ -3193,6 +3193,26 @@ func splitOnDive(validateTag string) (before, after string, found bool) {
 	return validateTag, "", false
 }
 
+// dropKeyRules removes what stands between `keys` and `endkeys` after a map's
+// `dive`: those rules constrain the map's keys, not its values (issue #979).
+func dropKeyRules(rules string) string {
+	var kept []string
+	inKeys := false
+	for _, rule := range strings.Split(rules, ",") {
+		switch strings.TrimSpace(rule) {
+		case "keys":
+			inKeys = true
+		case "endkeys":
+			inKeys = false
+		default:
+			if !inKeys {
+				kept = append(kept, rule)
+			}
+		}
+	}
+	return strings.Join(kept, ",")
+}
+
 // extractValidationConstraints extracts validation constraints from struct
 // tags: the standard `validate` key plus any key the framework validates with
 // (gin's `binding`, FrameworkConfig.ValidateTags).
@@ -3214,7 +3234,7 @@ func extractValidationConstraints(tag string, keys ...string) *ValidationConstra
 		// the loop below.
 		if before, after, found := splitOnDive(validateTag); found {
 			validateTag = before
-			if trimmed := strings.Trim(after, ", "); trimmed != "" {
+			if trimmed := strings.Trim(dropKeyRules(after), ", "); trimmed != "" {
 				constraints.Dive = extractValidationConstraints(`validate:"` + trimmed + `"`)
 			}
 		}
@@ -3525,10 +3545,15 @@ func limitReference(ref, target *Schema, constraints *ValidationConstraints) *Sc
 		MinProperties: scratch.MinProperties,
 		MaxProperties: scratch.MaxProperties,
 	}
-	// Rules after `dive` land on a copy of the items, kept when they say more
-	// than the component already does.
-	if constraints.Dive != nil && !reflect.DeepEqual(scratch.Items, target.Items) {
-		limited.Items = scratch.Items
+	// Rules after `dive` land on a copy of the items or values, kept when they
+	// say more than the component already does.
+	if constraints.Dive != nil {
+		if !reflect.DeepEqual(scratch.Items, target.Items) {
+			limited.Items = scratch.Items
+		}
+		if !reflect.DeepEqual(scratch.AdditionalProperties, target.AdditionalProperties) {
+			limited.AdditionalProperties = scratch.AdditionalProperties
+		}
 	}
 	if reflect.DeepEqual(limited, &Schema{}) {
 		return ref
@@ -3609,6 +3634,11 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		}
 		if maxCount != nil {
 			schema.MaxProperties = maxCount
+		}
+		// Rules after `dive` constrain each value, on a copy as for a list's items.
+		if constraints.Dive != nil {
+			schema.AdditionalProperties = cloneSchema(schema.AdditionalProperties)
+			applyValidationConstraints(schema.AdditionalProperties, constraints.Dive)
 		}
 	}
 
