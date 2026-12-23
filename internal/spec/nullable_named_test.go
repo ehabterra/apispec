@@ -217,6 +217,11 @@ func TestRefEncodesAsNullWhenUnset_NamedTypes(t *testing.T) {
 	if refEncodesAsNullWhenUnset(meta, typemodel.Parse("Reactions"), "", 0) {
 		t.Error("a bare name without a declaring package must not resolve globally")
 	}
+	// A same-package declaration that shadows a predeclared name is the field's
+	// real type, so it is resolved before the builtin name is left alone.
+	if !refEncodesAsNullWhenUnset(meta, typemodel.Parse("string"), "example.com/mod/evil", 0) {
+		t.Error("a same-package declaration named string should admit null")
+	}
 
 	// A full import path qualifies a name too.
 	if got := refEncodesAsNullWhenUnset(meta, typemodel.Parse("example.com/mod/models-->Reactions"), "example.com/mod/models", 0); !got {

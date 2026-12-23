@@ -4963,17 +4963,15 @@ func namedTypeEncodesAsNullWith(meta *metadata.Metadata, ref *typemodel.TypeRef,
 		return false
 	}
 	name := ref.Name
-	if ref.Pkg == "" {
-		// An unqualified basic name is the builtin, never a same-named
-		// declaration elsewhere in the module.
-		if isPredeclaredNonNilable(name) {
-			return false
-		}
-	}
 	if meta == nil || depth > 8 {
 		return false
 	}
 	if ref.Pkg == "" {
+		// An unqualified name is resolved only in the package that used it.
+		// A same-package declaration that shadows a predeclared name (such as
+		// `type string []byte`) is the field's real type; a builtin like
+		// `string` has no declaration here and is never matched against a
+		// same-named type elsewhere in the module.
 		if typ := meta.TypeInPackage(pkgName, name); typ != nil {
 			return declaredTypeEncodesAsNull(meta, typ, depth, ownEncoding)
 		}
@@ -5034,19 +5032,6 @@ func declaredTypeEncodesAsNull(meta *metadata.Metadata, typ *metadata.Type, dept
 		// A defined type does not inherit the target's methods.
 		return ref != nil && ref.Kind == typemodel.KindNamed && ref.Name != "" &&
 			namedTypeEncodesAsNullWith(meta, ref, getStringFromPool(meta, typ.Pkg), depth+1, false)
-	}
-	return false
-}
-
-// isPredeclaredNonNilable names the predeclared basic types whose zero value is
-// never JSON null.
-func isPredeclaredNonNilable(name string) bool {
-	if isJSONQuotableKind(name) {
-		return true
-	}
-	switch name {
-	case "complex64", "complex128", "uintptr":
-		return true
 	}
 	return false
 }
