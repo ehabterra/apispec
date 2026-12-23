@@ -1939,6 +1939,58 @@ func collectUsedTypesFromRoutes(routes []*RouteInfo) map[string]*Schema {
 	return usedTypes
 }
 
+// encodesAsObjectKey reports whether encoding/json writes a map with this key
+// type as an object: the key is a string or an integer, is named after one, or
+// implements encoding.TextMarshaler (issue #978). It refuses every other map.
+func encodesAsObjectKey(keyType string, cfg *APISpecConfig, meta *metadata.Metadata) bool {
+	seen := map[string]bool{}
+	for !seen[keyType] {
+		seen[keyType] = true
+		switch keyType {
+		case "string", "int", "int8", "int16", "int32", "int64", "rune",
+			"uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "byte":
+			return true
+		}
+
+		target := ""
+		for _, typ := range findTypesInMetadata(meta, keyType) {
+			if typ == nil {
+				continue
+			}
+			if declaresTextMarshaler(meta, typ) {
+				return true
+			}
+			if getStringFromPool(meta, typ.Kind) == "alias" {
+				target = getStringFromPool(meta, typ.Target)
+			}
+		}
+		if target != "" {
+			keyType = target
+			continue
+		}
+
+		// A type from outside the module: a string is one that marshals to text
+		// (uuid.UUID) or is named after a string. The low-confidence string is a
+		// json.Marshaler, which a key does not use.
+		schema, _, ok := resolveExternalType(keyType, cfg, meta, map[string]*Schema{}, map[string]bool{})
+		return ok && schema != nil && schema.Description != lowConfidenceExternalNote &&
+			(schema.Type == "string" || schema.Type == "integer")
+	}
+	return false
+}
+
+// declaresTextMarshaler reports whether typ's values have a MarshalText
+// method. A pointer receiver does not count: a map key is not addressable.
+func declaresTextMarshaler(meta *metadata.Metadata, typ *metadata.Type) bool {
+	for i := range typ.Methods {
+		if getStringFromPool(meta, typ.Methods[i].Name) == "MarshalText" &&
+			!strings.HasPrefix(getStringFromPool(meta, typ.Methods[i].Receiver), "*") {
+			return true
+		}
+	}
+	return false
+}
+
 // findTypesInMetadata finds a type in metadata
 func findTypesInMetadata(meta *metadata.Metadata, typeName string) map[string]*metadata.Type {
 	metaTypes := map[string]*metadata.Type{}
@@ -4205,7 +4257,11 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 				valueType = goType[:startIdx] + "." + valueType
 			}
 
-			if keyType == "string" {
+			if startIdx > 0 && !metadata.IsPrimitiveType(keyType) && !strings.Contains(keyType, ".") {
+				keyType = goType[:startIdx] + "." + keyType
+			}
+
+			if encodesAsObjectKey(keyType, cfg, meta) {
 				var resolvedType string
 				if resolvedType = resolveUnderlyingType(valueType, meta); resolvedType == "" {
 					resolvedType = valueType
@@ -4250,7 +4306,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 
 				return schema, schemas
 			}
-			// Non-string keys are not supported in OpenAPI, fallback to generic object
+			// encoding/json refuses any other key, so nothing says what the
+			// object would hold.
 			schema = &Schema{Type: "object"}
 
 			return schema, schemas
