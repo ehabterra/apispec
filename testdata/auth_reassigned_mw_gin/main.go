@@ -244,6 +244,74 @@ func nonAuthBranch(r *gin.Engine, cfg Config) {
 	r.GET("/neg", mw, h)
 }
 
+// A route registered inside a function literal reads the variable of the
+// function around it.
+func inClosure(r *gin.Engine) {
+	mw := jwtAuth()
+	func() { r.GET("/closure-jwt", mw, h) }()
+	open := rateLimit()
+	func() { r.GET("/closure-open", open, h) }()
+}
+
+// The literal's own parameter holds what its caller passes, not the
+// declaration's parameter it is spelled like: undecided, and reported.
+func sameParam(r *gin.Engine, mw gin.HandlerFunc) {
+	mw = jwtAuth()
+	func(mw gin.HandlerFunc) { r.GET("/both-open", mw, h) }(rateLimit())
+	r.GET("/both-outer-jwt", mw, h)
+	func() { r.GET("/both-closure-jwt", mw, h) }()
+}
+
+// Nothing shadows the parameter, so the write settles it in the closure too.
+func plainParam(r *gin.Engine, mw gin.HandlerFunc) {
+	mw = jwtAuth()
+	func() { r.GET("/param-set-jwt", mw, h) }()
+}
+
+// A literal's parameter named like a package function holds what its caller
+// passes; the function's body says nothing about it.
+func litParamNamed(r *gin.Engine) {
+	func(jwtAuth gin.HandlerFunc) { r.GET("/lit-param-named", jwtAuth, h) }(rateLimit())
+}
+
+// The literal's parameter shadows a parameter nothing writes: there is no write
+// to settle, so both reads keep what a mapping on the package gives them.
+func shadowedUnwritten(r *gin.Engine, mw gin.HandlerFunc) {
+	func(mw gin.HandlerFunc) { r.GET("/shadowed-unwritten", mw, h) }(rateLimit())
+	r.GET("/outer-unwritten", mw, h)
+}
+
+// The literal's own `mw` is known, and the outer one written after the literal
+// is another variable: neither reaches the other's read.
+func innerKnown(r *gin.Engine) {
+	mw := rateLimit()
+	func() {
+		mw := jwtAuth()
+		r.GET("/inner-known", mw, h)
+	}()
+	mw = rateLimit()
+	r.GET("/outer-after", mw, h)
+}
+
+// mwx reads a credential; a variable spelled like it holds a literal that does
+// not, and must not take its security.
+func mwx(c *gin.Context) {
+	_, _ = jwt.Parse(c.GetHeader("Authorization"), func(t *jwt.Token) (interface{}, error) { return nil, nil })
+}
+
+func literals(r *gin.Engine, flag bool) {
+	mwx := func(c *gin.Context) { c.Next() }
+	if flag {
+		mwx = func(c *gin.Context) { c.Next() }
+	}
+	r.GET("/lit-open", mwx, h)
+}
+
+func literalOne(r *gin.Engine) {
+	mwx := func(c *gin.Context) { c.Next() }
+	r.GET("/lit-one-open", mwx, h)
+}
+
 func main() {
 	r := gin.New()
 	cfg := Config{}
@@ -263,6 +331,14 @@ func main() {
 	addressTaken(r)
 	nonAuthBranch(r, cfg)
 	crossPackage(r, cfg)
+	inClosure(r)
+	innerKnown(r)
+	literals(r, true)
+	literalOne(r)
+	litParamNamed(r)
+	shadowedUnwritten(r, rateLimit())
+	sameParam(r, rateLimit())
+	plainParam(r, rateLimit())
 	packageVarBranch(r, cfg)
 	packageVarSet(r)
 	paramAddressed(r, rateLimit())

@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A middleware variable used inside a nested function is read.** Routes in
+  chi's `Route` and `Group` callbacks, fiber's `Route` and other function
+  literals were documented as open when their middleware came from a variable of
+  the enclosing function. If the variable is changed after the nested function,
+  which middleware it holds is not known, and it is reported (#984).
 - **gin and echo renderers honour a declared Content-Type.** `c.XML`, `c.YAML`,
   `c.HTML` and `c.ProtoBuf` in gin, and `c.XML` and `c.HTML` in echo, set their
   media type only when the handler has declared none, but were documented under

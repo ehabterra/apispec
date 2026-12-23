@@ -165,6 +165,23 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 		// A copy of a variable the facts cannot read.
 		{"/u/copy", "GET", false},
 		{"/u/cross", "GET", false},
+		// Inside a function literal.
+		{"/closure-jwt", "GET", true},
+		{"/closure-open", "GET", false},
+		// A literal's own parameter named like a package function, one named
+		// like an unwritten function parameter, and the declaration's parameter
+		// they shadow: open, since no mapping covers any of them.
+		{"/lit-param-named", "GET", false},
+		{"/shadowed-unwritten", "GET", false},
+		{"/outer-unwritten", "GET", false},
+		{"/inner-known", "GET", true},
+		{"/outer-after", "GET", false},
+		{"/lit-open", "GET", false},
+		{"/lit-one-open", "GET", false},
+		{"/both-open", "GET", false},
+		{"/both-closure-jwt", "GET", false},
+		{"/both-outer-jwt", "GET", true},
+		{"/param-set-jwt", "GET", true},
 		// Two non-auth middleware: nothing to document.
 		{"/neg", "GET", false},
 	})
@@ -177,6 +194,7 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 	wantReported := map[string]string{
 		"/u/if": "mw", "/u/else": "mw", "/u/loop": "mw", "/u/param": "mw", "/u/addr": "mw",
 		"/u/global": "gmw", "/u/paramaddr": "mw", "/u/goto": "mw", "/u/cross": "mw",
+		"/both-open": "mw", "/both-closure-jwt": "mw",
 	}
 	checkReported(t, "auth_reassigned_mw_gin", unresolvedRefs, wantReported)
 	// One that holds nothing readable as auth is still listed, quietly: a copy
@@ -216,6 +234,8 @@ func TestTestdata_AuthReassignedMiddlewareFrameworks(t *testing.T) {
 			{"/use1/x", "GET", true},
 			{"/use2/x", "GET", false},
 			{"/undecided", "GET", false},
+			{"/closure-jwt", "GET", true},
+			{"/closure-open", "GET", false},
 		}},
 		{"auth_reassigned_mw_fiber", spec.DefaultFiberConfig, []reassignedCase{
 			{"/protected", "GET", true},
@@ -225,6 +245,8 @@ func TestTestdata_AuthReassignedMiddlewareFrameworks(t *testing.T) {
 			{"/use1/x", "GET", true},
 			{"/use2/x", "GET", false},
 			{"/undecided", "GET", false},
+			{"/closure-jwt", "GET", true},
+			{"/closure-open", "GET", false},
 		}},
 		{"auth_reassigned_mw_mux", spec.DefaultMuxConfig, []reassignedCase{
 			{"/use1/x", "GET", true},
@@ -236,6 +258,24 @@ func TestTestdata_AuthReassignedMiddlewareFrameworks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			out, unresolved, _ := generateReassigned(t, tc.name, tc.cfg())
 			checkReassigned(t, out, tc.cases)
+			if tc.name == "auth_reassigned_mw_fiber" {
+				// A Route callback's routes lose the Route's prefix today, so the
+				// route is found by its own segment; only its security is asserted.
+				var extra []reassignedCase
+				for suffix, bearer := range map[string]bool{"/route-jwt": true, "/route-open": false} {
+					var found []string
+					for path := range out.Paths {
+						if strings.HasSuffix(path, suffix) {
+							found = append(found, path)
+							extra = append(extra, reassignedCase{path, "GET", bearer})
+						}
+					}
+					if len(found) != 1 {
+						t.Fatalf("want exactly one route ending in %s, got %v", suffix, found)
+					}
+				}
+				checkReassigned(t, out, extra)
+			}
 			if len(unresolved) != 1 || !strings.HasSuffix(unresolved[0], ".mw3") && !strings.HasSuffix(unresolved[0], ".bm") && !strings.HasSuffix(unresolved[0], ".um") {
 				t.Errorf("want the undecided variable reported once, got %v", unresolved)
 			}
@@ -356,5 +396,21 @@ func checkReported(t *testing.T, fixture string, got []intspec.MiddlewareRef, wa
 	sort.Strings(gotSites)
 	if strings.Join(wantSites, ",") != strings.Join(gotSites, ",") {
 		t.Errorf("reported variables\n got  %v\n want %v", gotSites, wantSites)
+	}
+}
+
+// A parameter nothing writes keeps the mappings it had, a closure's own
+// parameter and one that shadows it included: a mapping on the package gives
+// all three the package's security.
+func TestTestdata_AuthReassignedMiddlewareUnwrittenParams(t *testing.T) {
+	cfg := spec.DefaultGinConfig()
+	cfg.SecurityMappings = append(cfg.SecurityMappings, spec.SecurityMapping{
+		PkgRegex: `^auth-reassigned-mw-gin$`, Schemes: []spec.SecurityRequirement{{"bearerAuth": {}}},
+	})
+	out, _, _ := generateReassignedRefs(t, "auth_reassigned_mw_gin", cfg)
+	for _, path := range []string{"/lit-param-named", "/shadowed-unwritten", "/outer-unwritten"} {
+		if op := opFor(out.Paths[path], "GET"); op == nil || !onlyBearer(op.Security) {
+			t.Errorf("GET %s: want the package mapping's bearerAuth, got %v", path, op)
+		}
 	}
 }
