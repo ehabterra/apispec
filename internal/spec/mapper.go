@@ -541,6 +541,14 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		spec.Components.SecuritySchemes = schemes
 	}
 
+	// A HEAD response loses its body (RFC 9110 §9.3.2): drop schemas left unused.
+	for _, r := range routes {
+		if strings.EqualFold(r.Method, "HEAD") {
+			dropUnusedComponents(spec)
+			break
+		}
+	}
+
 	// Rename before the consistency check, not after: if a rename ever missed a
 	// $ref site, the repair below reports it instead of the spec shipping a
 	// dangling reference (issue #298).
@@ -770,6 +778,13 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		if route.Connection == ConnectionWebSocket {
 			operation.Responses = upgradeResponses(route.Response)
 		}
+		// A HEAD response has no body (RFC 9110 §9.3.2): keep statuses and headers.
+		if strings.EqualFold(route.Method, "HEAD") {
+			for status, resp := range operation.Responses {
+				resp.Content = nil
+				operation.Responses[status] = resp
+			}
+		}
 		operation.Extensions = connectionExtensions(route.Connection)
 
 		// Per-operation security resolved from detected auth middleware.
@@ -788,6 +803,39 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 	}
 
 	return paths
+}
+
+// dropUnusedComponents removes component schemas nothing references: a HEAD
+// response body is stripped (RFC 9110 §9.3.2), so its schemas stay behind.
+func dropUnusedComponents(spec *OpenAPISpec) {
+	if spec == nil || spec.Components == nil {
+		return
+	}
+	comps := spec.Components
+	used := map[string]bool{}
+	paths := *spec
+	paths.Components = nil // visit the paths only
+	forEachSchemaRef(&paths, func(name string) { used[name] = true })
+	for changed := true; changed; {
+		changed = false
+		for name := range used {
+			s := comps.Schemas[name]
+			if s == nil {
+				continue
+			}
+			one := &OpenAPISpec{Components: &Components{Schemas: map[string]*Schema{"s": s}}}
+			forEachSchemaRef(one, func(ref string) {
+				if !used[ref] {
+					used[ref], changed = true, true
+				}
+			})
+		}
+	}
+	for name := range comps.Schemas {
+		if !used[name] {
+			delete(comps.Schemas, name)
+		}
+	}
 }
 
 // unboundPathParams returns the recorded mismatches plus every `in: path`

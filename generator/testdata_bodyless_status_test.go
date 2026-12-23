@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/spec"
@@ -62,6 +63,33 @@ func TestTestdata_BodylessStatus(t *testing.T) {
 		if hasContent != tc.wantContent {
 			t.Errorf("%s %s status %s: content present=%v, want %v (content=%v)",
 				tc.method, tc.path, tc.status, hasContent, tc.wantContent, resp.Content)
+		}
+	}
+}
+
+// TestTestdata_HeadResponseBody covers issue #1017: a HEAD response has no
+// body (RFC 9110 §9.3.2) on net/http and chi alike, keeps its headers, the GET
+// it shares a handler with keeps its body, and a HEAD-only type leaves no
+// component behind.
+func TestTestdata_HeadResponseBody(t *testing.T) {
+	out := loadTestdataWithFixtureConfig(t, "head_response_body", nil)
+	noDanglingRefs(t, out)
+	for _, p := range []string{"/bin/{id}", "/items/{id}"} {
+		head, get := opFor(out.Paths[p], "HEAD"), opFor(out.Paths[p], "GET")
+		if head == nil || get == nil || len(head.Responses["200"].Content) != 0 ||
+			len(head.Responses["200"].Headers) == 0 || len(get.Responses["200"].Content) == 0 {
+			t.Errorf("%s: HEAD keeps headers and no content; GET keeps content", p)
+		}
+	}
+	for _, p := range []string{"/only", "/head-only"} {
+		head := opFor(out.Paths[p], "HEAD")
+		if head == nil || head.Responses["200"].Description == "" || len(head.Responses["200"].Content) != 0 {
+			t.Fatalf("HEAD %s: 200 must exist and have no content", p)
+		}
+	}
+	for name := range out.Components.Schemas {
+		if strings.HasSuffix(name, "HeadOnly") {
+			t.Errorf("HEAD-only type left in components: %s", name)
 		}
 	}
 }
