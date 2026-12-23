@@ -171,7 +171,9 @@ func TestTakesHeaderMediaType(t *testing.T) {
 		{"fiber c.JSON", find(DefaultFiberConfig(), "JSON", "github.com/gofiber/fiber/v2.*Ctx"), false},
 		{"chi render.JSON", find(DefaultChiConfig(), "JSON", "github.com/go-chi/render"), false},
 		{"xml encoder", find(DefaultHTTPConfig(), "Encode", "encoding/xml.*Encoder"), false},
-		{"gin c.XML", find(DefaultGinConfig(), "XML", "github.com/gin-gonic/gin.*Context"), false},
+		{"gin c.XML", find(DefaultGinConfig(), "XML", "github.com/gin-gonic/gin.*Context"), true},
+		{"echo c.HTML", find(DefaultEchoConfig(), "HTML", "github.com/labstack/echo/v4.Context"), true},
+		{"net/http XML helper", find(DefaultHTTPConfig(), "XML", "example.com/render"), false},
 		{"derived responder declaring its type", &ResponsePattern{TypeFromArg: true, DeclaredContentType: "application/problem+json"}, false},
 	}
 	for _, tc := range cases {

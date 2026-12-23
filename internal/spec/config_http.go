@@ -116,7 +116,7 @@ func stdlibHandlerResponsePatterns() []ResponsePattern {
 		// because the helpers this exists for do not share a signature.
 		RequireResponseDestination: true,
 		DestFromAnyArg:             true,
-	})...)
+	}, false)...)
 	// http.ServeFile and its kin serve a file under 200 (issue #578).
 	responsePatterns = append(responsePatterns, fileSenderPatterns(`^net/http$`, true,
 		`^ServeFile$`, `^ServeFileFS$`, `^ServeContent$`,

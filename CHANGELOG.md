@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **gin and echo renderers honour a declared Content-Type.** `c.XML`, `c.YAML`,
+  `c.HTML` and `c.ProtoBuf` in gin, and `c.XML` and `c.HTML` in echo, set their
+  media type only when the handler has declared none, but were documented under
+  their own type, alone or beside the declared one. A declaration ahead of the
+  call is now the body's media type, and a structured body keeps its schema
+  (#968).
 - **Two dependencies sharing a package and type name are no longer mixed up.**
   With `example.org/a/v1.Items` and `example.net/b/v1.Items` in one project,
   what was learned about one could describe the other, so a response of `a`'s

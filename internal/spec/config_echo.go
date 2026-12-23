@@ -69,7 +69,7 @@ func DefaultEchoConfig() *APISpecConfig {
 		typedRendererCall{call: `^XMLPretty$`, typeArg: 1, mediaType: contentTypeXML},
 		typedRendererCall{call: `^Render$`, text: true, mediaType: contentTypeHTML},
 	)...)
-	responsePatterns = append(responsePatterns, rendererResponsePatterns(echoRenderer)...)
+	responsePatterns = append(responsePatterns, rendererResponsePatterns(echoRenderer, true)...)
 	responsePatterns = append(responsePatterns, statusOnlyPatterns(echoContextRecv,
 		statusOnlyCall{call: `^Redirect$`, statusArg: 0},
 	)...)
