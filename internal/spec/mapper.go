@@ -448,15 +448,21 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	if unresolved := extractor.UnresolvedSecurity(); len(unresolved) > 0 && len(cfg.SecurityMappings) > 0 {
 		names := make([]string, len(unresolved))
 		for i, r := range unresolved {
-			names[i] = r.String()
+			names[i] = r.Label()
+		}
+		advice := ""
+		for _, r := range unresolved {
+			if r.Alts != nil {
+				advice = VariableMiddlewareAdvice
+				break
+			}
 		}
 		// Says the CONSEQUENCE, not just the condition: the operations these
 		// guard are documented as public, which is the reason to act on it.
 		log.Printf("[security] %d middleware look like authentication (they read a credential, "+
-			"or refuse with 401) but map to no security scheme (or are a variable that holds "+
-			"different middleware on different paths), so the operations they "+
-			"guard are documented as PUBLIC (add securityMappings to resolve): %s",
-			len(unresolved), strings.Join(names, ", "))
+			"or refuse with 401) but map to no security scheme, so the operations they "+
+			"guard are documented as PUBLIC (add securityMappings to resolve): %s.%s",
+			len(unresolved), strings.Join(names, ", "), advice)
 	}
 
 	// Warn about handlers that read a path variable by a key with no matching

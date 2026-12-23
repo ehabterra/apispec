@@ -23,17 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
-  documented `/a` as open, and the reverse order documented an open route as
-  guarded: every use read the variable's last write in the function. A route now
-  reads the variable where it is registered, for per-route middleware, `Use`,
-  `Group` and chi `With` on every framework. A plain middleware function held in
-  a variable (`mw := jwtFunc`) is also read now. When a variable holds different
-  middleware depending on a branch, a loop, a parameter or an address handed
-  out, nothing says which one the route has, so the operation gets no security
-  of its own (it inherits any document-level security) and the variable is
-  listed with the unmapped auth middleware, which `--strict` counts. Expect a
-  route behind `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to lose the
-  `bearerAuth` it was given by accident (#977).
+  documented `/a` as open and, in the other order, an open route as guarded,
+  because every use read the variable's last write. A route now reads it where
+  it is registered, in per-route, `Use`, `Group` and chi `With` registrations.
+  Where a branch, a loop, a parameter or an address handed out leaves it
+  unknown, the operation gets no security of its own and the variable is
+  reported with the unmapped auth middleware (a `securityMappings` entry for its
+  name decides it). Expect `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to
+  lose its `bearerAuth` and appear in that report (#977).
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as

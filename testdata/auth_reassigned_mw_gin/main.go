@@ -170,6 +170,60 @@ func addressTaken(r *gin.Engine) {
 	r.GET("/u/addr", mw, h)
 }
 
+// gmw is declared outside the function: what it held before the branch is not
+// known here.
+var gmw = rateLimit()
+
+// gset is written unconditionally before its read, which settles it.
+var gset gin.HandlerFunc
+
+func packageVarBranch(r *gin.Engine, cfg Config) {
+	if cfg.Auth {
+		gmw = jwtAuth()
+	}
+	r.GET("/u/global", gmw, h)
+}
+
+func packageVarSet(r *gin.Engine) {
+	gset = jwtAuth()
+	r.GET("/global-set", gset, h)
+}
+
+func paramAddressed(r *gin.Engine, mw gin.HandlerFunc) {
+	mw = jwtAuth()
+	set(&mw)
+	r.GET("/u/paramaddr", mw, h)
+}
+
+// The first read sees the incoming value, the second the write.
+func paramReadFirst(r *gin.Engine, mw gin.HandlerFunc) {
+	r.GET("/u/paramread", mw, h)
+	mw = jwtAuth()
+	r.GET("/paramread-after", mw, h)
+}
+
+func jumps(r *gin.Engine) {
+	i := 0
+	mw := rateLimit()
+again:
+	r.GET("/u/goto", mw, h)
+	mw = jwtAuth()
+	i++
+	if i < 2 {
+		goto again
+	}
+}
+
+// m2 may hold a copy of a middleware the facts cannot read.
+func copied(r *gin.Engine, cfg Config) {
+	a := jwtAuth()
+	m2 := a
+	if cfg.Auth {
+		m2 = rateLimit()
+	}
+	r.GET("/u/copy", m2, h)
+}
+
 func nonAuthBranch(r *gin.Engine, cfg Config) {
 	mw := rateLimit()
 	if cfg.Auth {
@@ -196,5 +250,11 @@ func main() {
 	reassignedParam(r, rateLimit(), cfg)
 	addressTaken(r)
 	nonAuthBranch(r, cfg)
+	packageVarBranch(r, cfg)
+	packageVarSet(r)
+	paramAddressed(r, rateLimit())
+	paramReadFirst(r, jwtAuth())
+	jumps(r)
+	copied(r, cfg)
 	_ = r.Run(":8080")
 }

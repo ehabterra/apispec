@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -83,14 +84,47 @@ func TestMiddlewareWriteRef_Values(t *testing.T) {
 	}
 }
 
-// Writes at known places: an unplaced read point cannot decide, and a body that
-// jumps or takes the variable's address never does.
+// placedWrite is a write of a callee at a line of a.go.
+func placedWrite(meta *metadata.Metadata, fn string, line int) metadata.Assignment {
+	w := calleeWrite(fn)
+	w.Position = meta.StringPool.Get("a.go:" + strconv.Itoa(line) + ":2")
+	return w
+}
+
+// writesAt decides nothing it cannot: an unplaced read, an address handed out,
+// a body that jumps, and an incoming value (a parameter's, a package
+// variable's) that no write settles. With no block index the writes cannot be
+// told apart by branch, so only the pinned case decides: a goto or an address
+// must keep it from doing so. The branch rules are covered by the gin fixture.
 func TestWritesAt_Undecided(t *testing.T) {
 	meta := newTestMeta()
-	writes := []metadata.Assignment{calleeWrite("a"), calleeWrite("b")}
+	writes := []metadata.Assignment{placedWrite(meta, "a", 3), placedWrite(meta, "b", 5)}
 	set := &handlerValueSet{meta: meta}
+	at := readPoint{pos: codePos{file: "a.go", line: 9, col: 2}}
+	local := mkIdent(meta, "mw", "")
+	local.Local = true
+	param := mkIdent(meta, "mw", "")
+	withParam := calleeBody{params: []*metadata.CallArgument{param}}
 
-	if _, decided, placed := set.writesAt(writes, readPoint{}, "mw", calleeBody{}); decided || placed {
-		t.Errorf("unplaced read: decided=%v placed=%v", decided, placed)
+	cases := []struct {
+		name        string
+		at          readPoint
+		ident       *metadata.CallArgument
+		body        calleeBody
+		wantDecided bool
+		wantPlaced  bool
+	}{
+		{"unplaced read", readPoint{}, local, calleeBody{}, false, false},
+		{"both writes certainly run", at, local, calleeBody{}, true, true},
+		{"goto", at, local, calleeBody{vars: &metadata.InterfaceVars{Jumps: true}}, false, false},
+		{"local address taken", at, local, calleeBody{locals: map[string]metadata.LocalDecl{"mw": {Addressed: true}}}, false, false},
+		{"parameter address taken", at, param, calleeBody{params: withParam.params, addressed: []string{"mw"}}, false, false},
+		{"package variable, nothing settles it", readPoint{pos: codePos{file: "a.go", line: 4, col: 2}}, mkIdent(meta, "mw", ""), calleeBody{}, false, false},
+	}
+	for _, tc := range cases {
+		_, decided, placed := set.writesAt(writes, tc.at, tc.ident, tc.body)
+		if decided != tc.wantDecided || placed != tc.wantPlaced {
+			t.Errorf("%s: decided=%v placed=%v, want %v %v", tc.name, decided, placed, tc.wantDecided, tc.wantPlaced)
+		}
 	}
 }

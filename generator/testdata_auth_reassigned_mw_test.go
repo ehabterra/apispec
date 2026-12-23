@@ -57,19 +57,23 @@ func checkReassigned(t *testing.T, out *spec.OpenAPISpec, cases []reassignedCase
 }
 
 // generateReassigned runs a fixture and returns its spec with the names of the
-// middleware reported as auth that could not be mapped.
-func generateReassigned(t *testing.T, name string, cfg *spec.APISpecConfig) (*spec.OpenAPISpec, []string) {
+// middleware reported as auth that could not be mapped, and those reported
+// quietly (verbose) because nothing shows them to be auth.
+func generateReassigned(t *testing.T, name string, cfg *spec.APISpecConfig) (*spec.OpenAPISpec, []string, []string) {
 	t.Helper()
 	g := NewGenerator(cfg)
 	out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", name))
 	if err != nil || out == nil || out.Paths == nil {
 		t.Fatalf("GenerateFromDirectory(%s): %v", name, err)
 	}
-	var names []string
+	var names, quiet []string
 	for _, r := range g.engine.GetUnresolvedSecurity() {
 		names = append(names, r.String())
 	}
-	return out, names
+	for _, r := range g.engine.GetUnclassifiedMiddleware() {
+		quiet = append(quiet, r.String())
+	}
+	return out, names, quiet
 }
 
 // TestTestdata_AuthReassignedMiddlewareGin locks in issue #977: a middleware
@@ -83,7 +87,7 @@ func generateReassigned(t *testing.T, name string, cfg *spec.APISpecConfig) (*sp
 // choosing one value is a guess and `[{bearerAuth}, {}]` claims login is
 // optional.
 func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
-	out, unresolved := generateReassigned(t, "auth_reassigned_mw_gin", spec.DefaultGinConfig())
+	out, unresolved, quiet := generateReassigned(t, "auth_reassigned_mw_gin", spec.DefaultGinConfig())
 
 	checkReassigned(t, out, []reassignedCase{
 		// Decided: both directions, in a function and in a method.
@@ -116,19 +120,41 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 		{"/u/loop", "GET", false},
 		{"/u/param", "GET", false},
 		{"/u/addr", "GET", false},
+		// An incoming value is unknown: a package variable, a parameter, and a
+		// parameter whose address is handed out. They are not "started nil".
+		{"/u/global", "GET", false},
+		{"/u/paramaddr", "GET", false},
+		{"/u/paramread", "GET", false},
+		{"/paramread-after", "GET", true},
+		{"/global-set", "GET", true},
+		// A goto: source order says nothing about what ran first.
+		{"/u/goto", "GET", false},
+		// A copy of a variable the facts cannot read.
+		{"/u/copy", "GET", false},
 		// Two non-auth middleware: nothing to document.
 		{"/neg", "GET", false},
 	})
 
 	// An undecided variable that may hold auth is reported, so the missing
-	// security is not silent. `mw` is the variable's name in every case.
-	got := strings.Join(unresolved, ",")
-	if n := strings.Count(got, ".mw"); n < 5 {
-		t.Errorf("want the 5 undecided variables reported (if, else, loop, param, address), got %d in %v", n, unresolved)
+	// security is not silent: exactly these, once each (if, else, loop, param,
+	// address, package variable, parameter address, goto).
+	if len(unresolved) != 8 {
+		t.Errorf("want 8 undecided variables reported as auth, got %d: %v", len(unresolved), unresolved)
 	}
 	for _, r := range unresolved {
 		if strings.Contains(r, "otherLimit") || strings.Contains(r, "rateLimit") {
 			t.Errorf("non-auth middleware reported as auth: %v", unresolved)
+		}
+	}
+	// One that holds nothing readable as auth is still listed, quietly: a copy
+	// and a parameter's incoming value may be a guard.
+	for _, name := range []string{".m2", ".mw"} {
+		found := false
+		for _, r := range quiet {
+			found = found || strings.HasSuffix(r, name)
+		}
+		if !found {
+			t.Errorf("undecided variable %q missing from the unclassified list: %v", name, quiet)
 		}
 	}
 }
@@ -175,11 +201,34 @@ func TestTestdata_AuthReassignedMiddlewareFrameworks(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out, unresolved := generateReassigned(t, tc.name, tc.cfg())
+			out, unresolved, _ := generateReassigned(t, tc.name, tc.cfg())
 			checkReassigned(t, out, tc.cases)
 			if len(unresolved) != 1 || !strings.HasSuffix(unresolved[0], ".mw3") && !strings.HasSuffix(unresolved[0], ".bm") && !strings.HasSuffix(unresolved[0], ".um") {
 				t.Errorf("want the undecided variable reported once, got %v", unresolved)
 			}
 		})
+	}
+}
+
+// A mapping the user writes for the variable itself decides it: the report's
+// advice has to work, and an undecided variable is no exception (#977).
+func TestTestdata_AuthReassignedMiddlewareMapping(t *testing.T) {
+	cfg := spec.DefaultGinConfig()
+	cfg.SecurityMappings = append(cfg.SecurityMappings, spec.SecurityMapping{
+		FunctionNameRegex: `^mw$`,
+		Schemes:           []spec.SecurityRequirement{{"bearerAuth": {}}},
+	})
+	out, unresolved, _ := generateReassigned(t, "auth_reassigned_mw_gin", cfg)
+	checkReassigned(t, out, []reassignedCase{
+		{"/u/else", "GET", true},
+		{"/u/loop", "GET", true},
+		// Decided variables are not the user's concern: a value they read wins.
+		{"/open", "GET", false},
+		{"/protected", "GET", true},
+	})
+	for _, r := range unresolved {
+		if strings.HasSuffix(r, ".mw") {
+			t.Errorf("mapped variable still reported: %v", unresolved)
+		}
 	}
 }

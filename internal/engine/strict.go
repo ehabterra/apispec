@@ -184,9 +184,9 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 	// this finding, not an exempt one: every guarded endpoint is public in the
 	// document.
 	add(StrictSecurity, len(e.unresolvedSecurity),
-		"%d auth middleware matched no security scheme (or is a variable that holds different middleware on different paths), so the operations behind %s are documented as public: %s",
+		"%d auth middleware matched no security scheme, so the operations behind %s are documented as public: %s.%s",
 		len(e.unresolvedSecurity), plural(len(e.unresolvedSecurity), "it", "them"),
-		namedMiddleware(e.unresolvedSecurity))
+		namedMiddleware(e.unresolvedSecurity), variableAdvice(e.unresolvedSecurity))
 
 	// Two shapes of "the endpoint is missing entirely", reported apart because
 	// the remedies are different and a run can only be in one of them: nothing
@@ -259,7 +259,7 @@ func namedMiddleware(refs []intspec.MiddlewareRef) string {
 	const maxNamed = 10
 	names := make([]string, 0, len(refs))
 	for _, ref := range refs {
-		names = append(names, ref.String())
+		names = append(names, ref.Label())
 	}
 	sort.Strings(names)
 	if len(names) > maxNamed {
@@ -267,6 +267,16 @@ func namedMiddleware(refs []intspec.MiddlewareRef) string {
 			fmt.Sprintf(", and %d more", len(names)-maxNamed)
 	}
 	return strings.Join(names, ", ")
+}
+
+// variableAdvice is the extra sentence when a listed middleware is a variable.
+func variableAdvice(refs []intspec.MiddlewareRef) string {
+	for _, ref := range refs {
+		if ref.Alts != nil {
+			return intspec.VariableMiddlewareAdvice
+		}
+	}
+	return ""
 }
 
 func plural(n int, one, many string) string {

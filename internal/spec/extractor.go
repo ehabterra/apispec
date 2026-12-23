@@ -1167,6 +1167,11 @@ func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
 		case !r.Alts.Undecided && e.alternativesAgree(r.Alts.Refs):
 			out = append(out, r.Alts.Refs...)
 		default:
+			// A mapping the user wrote for the variable itself is their answer.
+			if plain := (MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position}); anyMappingMatches(plain, e.cfg.SecurityMappings) {
+				out = append(out, plain)
+				continue
+			}
 			e.recordUndecided(r)
 		}
 	}
@@ -1200,17 +1205,17 @@ func (e *Extractor) alternativesAgree(refs []MiddlewareRef) bool {
 	return true
 }
 
-// recordUndecided reports a variable left undecided when any value it may hold
-// maps to a scheme or looks like authentication.
+// recordUndecided reports a variable left undecided. One that may hold anything
+// that maps to a scheme or looks like authentication goes with the unresolved
+// auth middleware. Any other goes to the unclassified list, so it is never in
+// no report: a value nobody could read (a copy, a parameter's incoming value)
+// may be a guard, and on main such a variable was in that list too.
 func (e *Extractor) recordUndecided(r MiddlewareRef) {
 	meta := e.tree.GetMetadata()
 	guards := slices.ContainsFunc(r.Alts.Refs, func(alt MiddlewareRef) bool {
 		sec := e.securityOfRef(alt)
 		return len(sec.reqs) > 0 || sec.public || e.signalsAuth(alt, meta)
 	})
-	if !guards {
-		return
-	}
 	if e.securityUnresolvedSet == nil {
 		e.securityUnresolvedSet = make(map[string]struct{})
 	}
@@ -1219,7 +1224,11 @@ func (e *Extractor) recordUndecided(r MiddlewareRef) {
 		return
 	}
 	e.securityUnresolvedSet[key] = struct{}{}
-	e.securityUnresolved = append(e.securityUnresolved, r)
+	if guards {
+		e.securityUnresolved = append(e.securityUnresolved, r)
+		return
+	}
+	e.securityUnclassified = append(e.securityUnclassified, r)
 }
 
 // recordUnresolved adds unmatched middleware to the diagnostics list, deduped

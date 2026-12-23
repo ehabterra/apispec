@@ -86,6 +86,21 @@ func (r MiddlewareRef) String() string {
 	return b.String()
 }
 
+// VariableMiddlewareAdvice is the sentence a report adds when a listed middleware
+// is a variable holding different middleware where it is used: there is no one
+// scheme to map, and a mapping on its name decides it.
+const VariableMiddlewareAdvice = " A variable listed holds different middleware where it is used; a securityMappings entry for its name decides it."
+
+// Label is String for a report to a person. A variable that holds several
+// middleware is told by where it is read, since the name alone repeats for every
+// function that calls its variable `mw`.
+func (r MiddlewareRef) Label() string {
+	if r.Alts != nil && r.Position != "" {
+		return r.String() + " (variable at " + r.Position + ")"
+	}
+	return r.String()
+}
+
 // empty reports whether no identity could be resolved.
 func (r MiddlewareRef) empty() bool {
 	return r.FunctionName == "" && r.Pkg == "" && r.RecvType == ""
@@ -202,7 +217,7 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 		writes = kept
 	}
 	set := &handlerValueSet{meta: meta, flow: flow}
-	chosen, decided, placed := set.writesAt(writes, at, name, callerBodyOf(edge, meta))
+	chosen, decided, placed := set.writesAt(writes, at, arg, callerBodyOf(edge, meta))
 	if !placed && len(writes) == 1 {
 		return middlewareWriteRef(&writes[0], arg)
 	}
@@ -252,11 +267,12 @@ func middlewareWriteRef(assign *metadata.Assignment, arg *metadata.CallArgument)
 }
 
 // writesAt returns the writes of a variable that may be its value where it is
-// read. decided is false when they are not all of it: the variable is
-// addressed, the body jumps with no order to read, or a parameter's incoming
-// value may be the one read. placed is false when the facts cannot place a
-// write or the read at all.
-func (s *handlerValueSet) writesAt(writes []metadata.Assignment, at readPoint, name string, body calleeBody) (out []*metadata.Assignment, decided, placed bool) {
+// read. decided is false when they are not all of it: the variable's address
+// is taken, the body jumps with no order to read, or a value it held before any
+// write may be the one read: a parameter's incoming value, or a package
+// variable's, which this function did not declare and cannot see the start of.
+// placed is false when the facts cannot place a write or the read at all.
+func (s *handlerValueSet) writesAt(writes []metadata.Assignment, at readPoint, ident *metadata.CallArgument, body calleeBody) (out []*metadata.Assignment, decided, placed bool) {
 	every := func() []*metadata.Assignment {
 		all := make([]*metadata.Assignment, len(writes))
 		for i := range writes {
@@ -267,8 +283,12 @@ func (s *handlerValueSet) writesAt(writes []metadata.Assignment, at readPoint, n
 	if !at.pos.valid() {
 		return every(), false, false
 	}
+	name := ident.GetName()
+	// A write through an address is no assignment. A parameter's address is in
+	// the body's addressed list, a local's in its declaration.
+	addressed := body.locals[name].Addressed || slices.Contains(body.addressed, name)
 	ordered := body.vars == nil || !body.vars.Jumps
-	if ordered && !body.locals[name].Addressed {
+	if ordered && !addressed {
 		if w := s.pinned(writes, at); w != nil {
 			return []*metadata.Assignment{w}, true, true
 		}
@@ -280,11 +300,12 @@ func (s *handlerValueSet) writesAt(writes []metadata.Assignment, at readPoint, n
 	isParam := slices.ContainsFunc(body.params, func(p *metadata.CallArgument) bool {
 		return p != nil && p.GetName() == name
 	})
-	// A write that certainly runs replaces the incoming value; without one a
-	// parameter may still hold what its caller passed, which is not here. A
-	// local written on one branch only starts out nil, which serves nothing.
-	// Past a goto nothing settles, and an address handed out may write it.
-	decided = len(reaching) > 0 && (settled || !isParam) && ordered && !body.locals[name].Addressed
+	// A write that certainly runs replaces whatever the variable held before.
+	// Without one, only a local the body declares starts out nil, which serves
+	// nothing; a parameter or a package variable may hold a value written
+	// elsewhere. Past a goto nothing settles.
+	known := settled || (ident.Local && !isParam)
+	decided = len(reaching) > 0 && known && ordered && !addressed
 	return reaching, decided, true
 }
 
