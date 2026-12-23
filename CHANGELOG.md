@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **gin and echo renderers honour a declared Content-Type.** `c.XML`, `c.YAML`,
+  `c.HTML` and `c.ProtoBuf` in gin, and `c.XML` and `c.HTML` in echo, set their
+  media type only when the handler has declared none, but were documented under
+  their own type, alone or beside the declared one. A declaration ahead of the
+  call is now the body's media type, and a structured body keeps its schema
+  (#968).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,
