@@ -42,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported with the unmapped auth middleware (a `securityMappings` entry for its
   name decides it). Expect `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to
   lose its `bearerAuth` and appear in that report (#977).
+- **Parentheses no longer hide a route.** `r.GET(("/a"), (h))`,
+  `(g).GET(...)` and `register((e.Group("/v1")))` lost the route, its handler or
+  its group prefix. An expression in parentheses is now read as the expression
+  itself. Handlers written as `(&T{}).list` get the same operationId as through a
+  variable, `pkg.T.list`, so expect those ids to change (#884, thanks
+  @nianshou555qiansui in #961).
 - **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
   a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
   `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and

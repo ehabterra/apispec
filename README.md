@@ -534,6 +534,7 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AGamttae"><img src="https://github.com/Gamttae.png?size=96" width="48" height="48" alt="@Gamttae" title="@Gamttae"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Anamanraii"><img src="https://github.com/namanraii.png?size=96" width="48" height="48" alt="@namanraii" title="@namanraii"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aweb-expert93"><img src="https://github.com/web-expert93.png?size=96" width="48" height="48" alt="@web-expert93" title="@web-expert93"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Anianshou555qiansui"><img src="https://github.com/nianshou555qiansui.png?size=96" width="48" height="48" alt="@nianshou555qiansui" title="@nianshou555qiansui"></a>
 </p>
 <!-- markdownlint-enable MD033 -->
 
