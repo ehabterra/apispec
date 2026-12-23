@@ -192,8 +192,8 @@ func TestResolveMiddlewareIdentRef_ClosureParameter(t *testing.T) {
 	edge, meta := closureEdge(nil, calleeWrite("jwtAuth"))
 	param := mkIdent(meta, "mw", "")
 	param.Param = true
-	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); ok {
-		t.Errorf("the literal's own parameter resolved to %+v", ref)
+	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); !ok || !ref.Param || ref.Alts != nil || ref.FunctionName != "mw" {
+		t.Errorf("the literal's own parameter = %+v ok=%v, want its own ref, marked Param", ref, ok)
 	}
 
 	// One write: decided, if the parameter is not shadowed.
@@ -202,6 +202,16 @@ func TestResolveMiddlewareIdentRef_ClosureParameter(t *testing.T) {
 	param.Param = true
 	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); !ok || ref.Alts != nil || ref.FunctionName != "jwtAuth" {
 		t.Errorf("an unshadowed parameter = %+v ok=%v, want the write", ref, ok)
+	}
+
+	// Shadowed, but nothing writes the name: nothing to settle, the parameter
+	// keeps its own ref and so its mappings.
+	edge, meta = closureEdge([]string{"mw"})
+	meta.Packages["app"].Files["main.go"].Functions["setup"].ShadowedParams = []string{"mw"}
+	param = mkIdent(meta, "mw", "")
+	param.Param = true
+	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); !ok || !ref.Param || ref.Alts != nil {
+		t.Errorf("a shadowed, unwritten parameter = %+v ok=%v, want its own ref, marked Param", ref, ok)
 	}
 
 	// The same, shadowed by a literal's parameter: undecided, write kept.

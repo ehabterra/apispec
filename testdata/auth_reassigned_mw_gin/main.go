@@ -268,6 +268,19 @@ func plainParam(r *gin.Engine, mw gin.HandlerFunc) {
 	func() { r.GET("/param-set-jwt", mw, h) }()
 }
 
+// A literal's parameter named like a package function holds what its caller
+// passes; the function's body says nothing about it.
+func litParamNamed(r *gin.Engine) {
+	func(jwtAuth gin.HandlerFunc) { r.GET("/lit-param-named", jwtAuth, h) }(rateLimit())
+}
+
+// The literal's parameter shadows a parameter nothing writes: there is no write
+// to settle, so both reads keep what a mapping on the package gives them.
+func shadowedUnwritten(r *gin.Engine, mw gin.HandlerFunc) {
+	func(mw gin.HandlerFunc) { r.GET("/shadowed-unwritten", mw, h) }(rateLimit())
+	r.GET("/outer-unwritten", mw, h)
+}
+
 func main() {
 	r := gin.New()
 	cfg := Config{}
@@ -288,6 +301,8 @@ func main() {
 	nonAuthBranch(r, cfg)
 	crossPackage(r, cfg)
 	inClosure(r)
+	litParamNamed(r)
+	shadowedUnwritten(r, rateLimit())
 	sameParam(r, rateLimit())
 	plainParam(r, rateLimit())
 	packageVarBranch(r, cfg)

@@ -212,11 +212,13 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 	body := enclosingBody(meta, edge)
 	// A parameter of the literal itself is not a variable of the declaration
 	// around it, even when the two are spelled alike. With no parameter of that
-	// name outside, there is nothing to read.
+	// name outside, there is nothing to read: it is its own, passed in, so it
+	// keeps its name and package for a mapping and is not the package function it
+	// may be spelled like.
 	if arg.Param && !slices.ContainsFunc(body.params, func(p *metadata.CallArgument) bool {
 		return p != nil && p.GetName() == name
 	}) {
-		return MiddlewareRef{}, false
+		return MiddlewareRef{FunctionName: name, Pkg: arg.GetPkg(), Position: arg.GetPosition(), Param: true}, true
 	}
 	writes := lookupAssignments(edge, name, meta)
 	if len(writes) == 0 {
@@ -227,8 +229,9 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 	// read in the literal names: a write settles the declaration's, and the
 	// literal's own may hold anything its caller passed. The variable is
 	// undecided; what can be read of its writes stays, so one that may guard
-	// still reaches the report.
-	if arg.Param && !bodyOfCall(meta, &edge.Caller).found && slices.Contains(body.shadowed, name) {
+	// still reaches the report. Where nothing writes the name there is nothing to
+	// settle, and the parameter below keeps its mappings.
+	if arg.Param && len(writes) > 0 && !bodyOfCall(meta, &edge.Caller).found && slices.Contains(body.shadowed, name) {
 		alts := &MiddlewareAlternatives{Undecided: true}
 		for i := range writes {
 			if ref, ok := middlewareWriteRef(&writes[i], arg); ok {

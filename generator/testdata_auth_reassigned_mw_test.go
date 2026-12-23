@@ -382,3 +382,19 @@ func checkReported(t *testing.T, fixture string, got []intspec.MiddlewareRef, wa
 		t.Errorf("reported variables\n got  %v\n want %v", gotSites, wantSites)
 	}
 }
+
+// A parameter nothing writes keeps the mappings it had, a closure's own
+// parameter and one that shadows it included: a mapping on the package gives
+// all three the package's security.
+func TestTestdata_AuthReassignedMiddlewareUnwrittenParams(t *testing.T) {
+	cfg := spec.DefaultGinConfig()
+	cfg.SecurityMappings = append(cfg.SecurityMappings, spec.SecurityMapping{
+		PkgRegex: `^auth-reassigned-mw-gin$`, Schemes: []spec.SecurityRequirement{{"bearerAuth": {}}},
+	})
+	out, _, _ := generateReassignedRefs(t, "auth_reassigned_mw_gin", cfg)
+	for _, path := range []string{"/lit-param-named", "/shadowed-unwritten", "/outer-unwritten"} {
+		if op := opFor(out.Paths[path], "GET"); op == nil || !onlyBearer(op.Security) {
+			t.Errorf("GET %s: want the package mapping's bearerAuth, got %v", path, op)
+		}
+	}
+}
