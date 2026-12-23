@@ -66,6 +66,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself. Handlers written as `(&T{}).list` get the same operationId as through a
   variable, `pkg.T.list`, so expect those ids to change (#884, thanks
   @nianshou555qiansui in #961).
+- **Only the listed packages count as well-known types.** Any type called
+  `uuid.UUID`, `decimal.Decimal` or `json.RawMessage` was documented as the
+  well-known one, whichever module it came from. The built-in list now matches
+  the full import path, and names more of the libraries it covers:
+  `pborman/uuid`, `twinj/uuid`, `myesui/uuid`, `gofrs/uuid/v3`,
+  `govalues/decimal`, `greatcloak/decimal` and `segmentio/encoding/json`. For a
+  fork or another library, add a `typeMapping` entry; those still match by short
+  name (#983).
 - **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
   a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
   `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and
