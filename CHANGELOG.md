@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
+  stdout, but the copyright line and the elapsed time were printed there too,
+  and so were the messages of `--verbose` and the profiling flags. They now go
+  to stderr, with or without `-o` (#1013).
 - **Options written after the directory are no longer ignored.** `apispec . -o
   out.yaml` wrote no file and still exited 0. A CI check written as
   `apispec . --strict` ran without `--strict`, so it never failed; it may now

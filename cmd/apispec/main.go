@@ -574,9 +574,9 @@ func generatePerformanceAnalysis(prof *profiler.Profiler, config *CLIConfig) err
 
 	// Log basic report info
 	if config.Verbose {
-		fmt.Printf("Performance Analysis: %d issues found\n", report.TotalIssues)
+		fmt.Fprintf(os.Stderr, "Performance Analysis: %d issues found\n", report.TotalIssues)
 		if report.TotalIssues > 0 {
-			fmt.Printf("Issues by severity: %+v\n", report.Summary)
+			fmt.Fprintf(os.Stderr, "Issues by severity: %+v\n", report.Summary)
 		}
 	}
 
@@ -675,7 +675,7 @@ func writeOutput(openAPISpec interface{}, config *CLIConfig, genEngine *engine.E
 func main() {
 	start := time.Now()
 	// Print copyright and license info at the very start
-	fmt.Println(engine.CopyrightNotice)
+	fmt.Fprintln(os.Stderr, engine.CopyrightNotice)
 
 	// Parse command line arguments
 	config, err := parseFlags(os.Args[1:])
@@ -741,7 +741,7 @@ func main() {
 		}
 	}
 
-	fmt.Printf("Time elapsed: %s\n", time.Since(start))
+	fmt.Fprintf(os.Stderr, "Time elapsed: %s\n", time.Since(start))
 
 	// Last, after the document has been written: --strict decides an exit code,
 	// never a document. The spec a strict run produces is byte-identical to the

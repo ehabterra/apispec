@@ -53,21 +53,21 @@ func NewVerboseLogger(verbose bool) *VerboseLogger {
 // Printf prints formatted output only if verbose is enabled
 func (vl *VerboseLogger) Printf(format string, args ...interface{}) {
 	if vl.verbose {
-		fmt.Printf(format, args...)
+		fmt.Fprintf(os.Stderr, format, args...)
 	}
 }
 
 // Println prints output only if verbose is enabled
 func (vl *VerboseLogger) Println(args ...interface{}) {
 	if vl.verbose {
-		fmt.Println(args...)
+		fmt.Fprintln(os.Stderr, args...)
 	}
 }
 
 // Print prints output only if verbose is enabled
 func (vl *VerboseLogger) Print(args ...interface{}) {
 	if vl.verbose {
-		fmt.Print(args...)
+		fmt.Fprint(os.Stderr, args...)
 	}
 }
 
