@@ -33,7 +33,7 @@
 - `internal/spec/extractor.go:515` — speculative middleware (`auth(h)`) using an **unknown auth library is silently ignored** — no warning, no diagnostic. Contradicts the unresolved-security diagnostics philosophy used elsewhere; should at least emit a diagnostic.
 - `internal/metadata/metadata.go:1598` — `assignment.ReturnIndex = 0` hardcoded: multi-return assignments always bind the first return value. Wrong tracing for `h, err := factory()` style code paths. **Verified 2026-07-16: not observable in output** — `u, err := build()` and even the adversarial error-first `err, u := build2()` both resolve the response to the concrete `User`, so response resolution uses the assigned variable's actual type, not a naive index-0 binding. No issue filed; the hardcode may still matter for provenance depth (`§4.1` in `INSIGHT_ROADMAP.md`) but produces no wrong spec today.
 - `internal/spec/tracker.go:1213` — functional-options parameter tracing uses a self-described "confusing, may not handle all cases" reverse-link workaround (relates to closed issue #38).
-- Non-string map keys silently fall back to bare `object` (`schema_mapper.go:84`, `mapper.go:2030`) — fine as behavior, but could warrant a diagnostic.
+- Map keys that `encoding/json` cannot write silently fall back to bare `object` (`schema_mapper.go:84`, `mapper.go`) — fine as behavior, but could warrant a diagnostic.
 - Many bare `object` fallbacks in `mapper.go` when a type can't be resolved — the insight report catches some of these; consider making "unresolved → object" count a first-class quality metric.
 
 ## 2. Declared feature gaps (README §Partial/Not-yet + docs)
