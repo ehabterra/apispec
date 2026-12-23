@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.17] - 2026-12-23
+
+Numbers carry their width: Go integers and floats are documented with their
+sized format (`int64`, `int32`, `double`, `float`), so generated clients no
+longer overflow on large IDs. Types read through a constructor, a struct field
+or a package-level variable are one component named by their package, and
+default operationIds no longer repeat the import path. Component names and
+operationIds can change on regeneration; see Changed and Fixed.
+
 ### Added
 
 - **Numeric formats.** Every Go integer and float was documented as a bare
@@ -110,6 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   framework. A literal, `make`, `new`, a body filled through its address and one
   of unknown origin stay plain. Off by default, so nothing moves unless it is
   set (#914).
+- **The verbose wrapper log line names the roles a wrapper really fills.** It
+  showed only the first role found, which could be one that was never applied;
+  it now lists every applied role, and an incomplete wrapper still names what
+  it has (#663, thanks @namanraii in #919).
 
 ## [0.5.16] - 2026-12-21
 
@@ -2282,7 +2295,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.16...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.17...HEAD
+[0.5.17]: https://github.com/ehabterra/apispec/compare/v0.5.16...v0.5.17
 [0.5.16]: https://github.com/ehabterra/apispec/compare/v0.5.15...v0.5.16
 [0.5.15]: https://github.com/ehabterra/apispec/compare/v0.5.14...v0.5.15
 [0.5.14]: https://github.com/ehabterra/apispec/compare/v0.5.13...v0.5.14
