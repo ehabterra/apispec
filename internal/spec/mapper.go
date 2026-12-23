@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	goconstant "go/constant"
@@ -1826,11 +1827,8 @@ func generateSchemas(usedTypes map[string]*Schema, cfg *APISpecConfig, component
 
 		// Check external types
 		if cfg != nil {
-			for _, externalType := range cfg.ExternalTypes {
-				if externalType.Name == strings.ReplaceAll(typeName, TypeSep, ".") {
-					components.Schemas[schemaComponentNameReplacer.Replace(typeName)] = externalType.OpenAPIType
-					continue
-				}
+			if externalType := lookupExternalType(cfg, strings.ReplaceAll(typeName, TypeSep, ".")); externalType != nil {
+				components.Schemas[schemaComponentNameReplacer.Replace(typeName)] = externalType.OpenAPIType
 			}
 		}
 
@@ -2097,11 +2095,9 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 
 	// Check external types
 	if cfg != nil {
-		for _, externalType := range cfg.ExternalTypes {
-			if externalType.Name == strings.ReplaceAll(derivedKey, TypeSep, ".") {
-				markUsedType(usedTypes, derivedKey, externalType.OpenAPIType)
-				return externalType.OpenAPIType, schemas
-			}
+		if externalType := lookupExternalType(cfg, strings.ReplaceAll(derivedKey, TypeSep, ".")); externalType != nil {
+			markUsedType(usedTypes, derivedKey, externalType.OpenAPIType)
+			return externalType.OpenAPIType, schemas
 		}
 	}
 
@@ -2457,6 +2453,10 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 				fieldSchema = cloneSchema(fieldSchema)
 			}
 			applyValidationConstraints(fieldSchema, validationConstraints)
+			if fieldSchema != nil && fieldSchema.Ref != "" {
+				named := strings.TrimPrefix(fieldType, "*")
+				fieldSchema = limitReference(fieldSchema, cmp.Or(schemas[named], usedTypes[named]), validationConstraints)
+			}
 
 			// Add to required fields if marked as required
 			if validationConstraints.Required {
@@ -3127,6 +3127,10 @@ type ValidationConstraints struct {
 	MaxLength *int
 	Min       *float64
 	Max       *float64
+	// Gte and Lte hold the `gte`/`lte` rules, which count the elements of a
+	// slice or map as `min`/`max` do. Only those containers read them.
+	Gte *int
+	Lte *int
 	// Dive holds the constraints that follow a `dive` token in a validator tag;
 	// they apply to the ELEMENTS of a slice/map rather than the container
 	// (issue #165). Nil when the tag has no `dive`.
@@ -3191,6 +3195,26 @@ func splitOnDive(validateTag string) (before, after string, found bool) {
 	return validateTag, "", false
 }
 
+// dropKeyRules removes what stands between `keys` and `endkeys` after a map's
+// `dive`: those rules constrain the map's keys, not its values (issue #979).
+func dropKeyRules(rules string) string {
+	var kept []string
+	inKeys := false
+	for _, rule := range strings.Split(rules, ",") {
+		switch strings.TrimSpace(rule) {
+		case "keys":
+			inKeys = true
+		case "endkeys":
+			inKeys = false
+		default:
+			if !inKeys {
+				kept = append(kept, rule)
+			}
+		}
+	}
+	return strings.Join(kept, ",")
+}
+
 // extractValidationConstraints extracts validation constraints from struct
 // tags: the standard `validate` key plus any key the framework validates with
 // (gin's `binding`, FrameworkConfig.ValidateTags).
@@ -3212,7 +3236,7 @@ func extractValidationConstraints(tag string, keys ...string) *ValidationConstra
 		// the loop below.
 		if before, after, found := splitOnDive(validateTag); found {
 			validateTag = before
-			if trimmed := strings.Trim(after, ", "); trimmed != "" {
+			if trimmed := strings.Trim(dropKeyRules(after), ", "); trimmed != "" {
 				constraints.Dive = extractValidationConstraints(`validate:"` + trimmed + `"`)
 			}
 		}
@@ -3237,6 +3261,14 @@ func extractValidationConstraints(tag string, keys ...string) *ValidationConstra
 				if val, err := strconv.Atoi(strings.TrimPrefix(rule, "max=")); err == nil {
 					// For numeric validation, use Max instead of MaxLength
 					constraints.Max = &[]float64{float64(val)}[0]
+				}
+			} else if strings.HasPrefix(rule, "gte=") {
+				if val, err := strconv.Atoi(strings.TrimPrefix(rule, "gte=")); err == nil {
+					constraints.Gte = &val
+				}
+			} else if strings.HasPrefix(rule, "lte=") {
+				if val, err := strconv.Atoi(strings.TrimPrefix(rule, "lte=")); err == nil {
+					constraints.Lte = &val
 				}
 			} else if strings.HasPrefix(rule, "len=") {
 				// Length validation for strings, arrays, slices
@@ -3458,6 +3490,7 @@ func extractValidationConstraints(tag string, keys ...string) *ValidationConstra
 	// the format from the schema.
 	if constraints.MinLength == nil && constraints.MaxLength == nil &&
 		constraints.Min == nil && constraints.Max == nil &&
+		constraints.Gte == nil && constraints.Lte == nil &&
 		constraints.Pattern == "" && constraints.Format == "" &&
 		!constraints.Required && len(constraints.Enum) == 0 &&
 		constraints.Dive == nil {
@@ -3465,6 +3498,70 @@ func extractValidationConstraints(tag string, keys ...string) *ValidationConstra
 	}
 
 	return constraints
+}
+
+// elementCounts is how many elements the rules allow a slice or map to hold,
+// nil for no limit. Explicit length rules win over `min`/`max`, which win over
+// `gte`/`lte`. A count is never negative, and a keyword that says so makes the
+// schema invalid, so a negative limit is none.
+func (c *ValidationConstraints) elementCounts() (minCount, maxCount *int) {
+	switch {
+	case c.MinLength != nil:
+		minCount = intBound(*c.MinLength)
+	case c.Min != nil:
+		minCount = intBound(int(*c.Min))
+	case c.Gte != nil:
+		minCount = intBound(*c.Gte)
+	}
+	switch {
+	case c.MaxLength != nil:
+		maxCount = intBound(*c.MaxLength)
+	case c.Max != nil:
+		maxCount = intBound(int(*c.Max))
+	case c.Lte != nil:
+		maxCount = intBound(*c.Lte)
+	}
+	if minCount != nil && *minCount < 0 {
+		minCount = nil
+	}
+	if maxCount != nil && *maxCount < 0 {
+		maxCount = nil
+	}
+	return minCount, maxCount
+}
+
+// limitReference puts a field's own element limits beside a $ref to a named
+// slice, array or map (issue #974). The component is shared with every other
+// field of the type, so the limits wrap the reference instead:
+// `allOf: [$ref]` with `maxItems` next to it. It returns ref itself when the
+// rules set no such limit, or when target, the component, is something else.
+func limitReference(ref, target *Schema, constraints *ValidationConstraints) *Schema {
+	if target == nil {
+		return ref
+	}
+	scratch := &Schema{Type: target.Type, Items: target.Items, AdditionalProperties: target.AdditionalProperties}
+	applyValidationConstraints(scratch, constraints)
+	limited := &Schema{
+		MinItems:      scratch.MinItems,
+		MaxItems:      scratch.MaxItems,
+		MinProperties: scratch.MinProperties,
+		MaxProperties: scratch.MaxProperties,
+	}
+	// Rules after `dive` land on a copy of the items or values, kept when they
+	// say more than the component already does.
+	if constraints.Dive != nil {
+		if !reflect.DeepEqual(scratch.Items, target.Items) {
+			limited.Items = scratch.Items
+		}
+		if !reflect.DeepEqual(scratch.AdditionalProperties, target.AdditionalProperties) {
+			limited.AdditionalProperties = scratch.AdditionalProperties
+		}
+	}
+	if reflect.DeepEqual(limited, &Schema{}) {
+		return ref
+	}
+	limited.AllOf = []*Schema{ref}
+	return limited
 }
 
 // applyValidationConstraints applies validation constraints to an OpenAPI schema
@@ -3507,19 +3604,18 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		}
 	}
 
+	minCount, maxCount := constraints.elementCounts()
+
 	// Apply item-count constraints (for array types). `min`/`max` (and
-	// len/minlen/maxlen) on a slice constrain the number of ELEMENTS — map them
-	// to minItems/maxItems (issue #167). Explicit length rules win.
+	// len/minlen/maxlen, gte/lte) on a slice constrain the number of ELEMENTS —
+	// map them to minItems/maxItems (issues #167, #973).
+	// The size of a `[2]string` is already there, and it wins.
 	if schema.Type == "array" {
-		if constraints.MinLength != nil {
-			schema.MinItems = intBound(*constraints.MinLength)
-		} else if constraints.Min != nil {
-			schema.MinItems = intBound(int(*constraints.Min))
+		if minCount != nil && schema.MinItems == nil {
+			schema.MinItems = minCount
 		}
-		if constraints.MaxLength != nil {
-			schema.MaxItems = intBound(*constraints.MaxLength)
-		} else if constraints.Max != nil {
-			schema.MaxItems = intBound(int(*constraints.Max))
+		if maxCount != nil && schema.MaxItems == nil {
+			schema.MaxItems = maxCount
 		}
 		// Post-`dive` constraints apply to each element (issue #165). Clone the
 		// item schema before mutating it: even though promoted element types
@@ -3529,6 +3625,22 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		if constraints.Dive != nil && schema.Items != nil {
 			schema.Items = cloneSchema(schema.Items)
 			applyValidationConstraints(schema.Items, constraints.Dive)
+		}
+	}
+
+	// The same rules on a map constrain the number of entries (issue #973). An
+	// inline struct is an object too, without additionalProperties.
+	if schema.Type == "object" && schema.AdditionalProperties != nil {
+		if minCount != nil {
+			schema.MinProperties = minCount
+		}
+		if maxCount != nil {
+			schema.MaxProperties = maxCount
+		}
+		// Rules after `dive` constrain each value, on a copy as for a list's items.
+		if constraints.Dive != nil {
+			schema.AdditionalProperties = cloneSchema(schema.AdditionalProperties)
+			applyValidationConstraints(schema.AdditionalProperties, constraints.Dive)
 		}
 	}
 
@@ -3930,10 +4042,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 
 	// Check external types (emitted as named components by generateSchemas).
 	if cfg != nil {
-		for _, externalType := range cfg.ExternalTypes {
-			if externalType.Name == goType {
-				schemas[goType] = externalType.OpenAPIType
-			}
+		if externalType := lookupExternalType(cfg, goType); externalType != nil {
+			schemas[goType] = externalType.OpenAPIType
 		}
 	}
 
