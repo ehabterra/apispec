@@ -206,11 +206,8 @@ func resolveExternalType(goType string, cfg *APISpecConfig, meta *metadata.Metad
 
 	// 2. Structural rule driven by metadata facts.
 	if meta != nil {
-		fact, ok := meta.ExternalTypes[goType]
-		if !ok {
-			fact, ok = meta.ExternalTypes[shortTypeName(goType)]
-		}
-		if ok {
+		// Exact name only: a short name may belong to another package.
+		if fact, ok := meta.ExternalTypes[goType]; ok {
 			switch fact.Marshaler {
 			case metadata.MarshalerText:
 				// encoding/json always emits a string for TextMarshaler: exact.

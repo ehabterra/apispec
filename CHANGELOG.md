@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two dependencies sharing a package and type name are no longer mixed up.**
+  With `example.org/a/v1.Items` and `example.net/b/v1.Items` in one project,
+  what was learned about one could describe the other, so a response of `a`'s
+  type was documented with `b`'s schema. Such facts are now looked up by import
+  path only (#976).
+
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as

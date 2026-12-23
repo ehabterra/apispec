@@ -322,11 +322,11 @@ type Metadata struct {
 	LitDispatch map[string]DispatchScope `yaml:"lit_dispatch,omitempty"`
 
 	// ExternalTypes records facts about external (third-party) named types
-	// referenced anywhere in the analyzed code, keyed by every name form
-	// under which the type may later be looked up (full import path and
-	// short pkg-qualified). The spec layer owns the *policy* (what schema an
-	// external type maps to); metadata only reports the *facts* it can see
-	// via go/types so the spec layer doesn't need to re-run type analysis.
+	// referenced anywhere in the analyzed code, keyed by full import path
+	// (never by short pkg.Type, which two packages can share). The spec
+	// layer owns the *policy* (what schema an external type maps to); metadata
+	// only reports the *facts* it can see via go/types so the spec layer
+	// doesn't need to re-run type analysis.
 	ExternalTypes map[string]ExternalTypeFact `yaml:"external_types,omitempty"`
 }
 

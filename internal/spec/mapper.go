@@ -4783,9 +4783,6 @@ func externalTypeQuoted(ref *typemodel.TypeRef, meta *metadata.Metadata) bool {
 		name = ref.Pkg + "." + ref.Name
 	}
 	fact, ok := meta.ExternalTypes[name]
-	if !ok {
-		fact, ok = meta.ExternalTypes[shortTypeName(name)]
-	}
 	if !ok || fact.Marshaler != metadata.MarshalerNone {
 		return false
 	}
