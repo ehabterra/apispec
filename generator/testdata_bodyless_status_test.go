@@ -72,6 +72,7 @@ func TestTestdata_BodylessStatus(t *testing.T) {
 func TestTestdata_HeadResponseBody(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "head_response_body", nil)
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 	for _, p := range []string{"/bin/{id}", "/items/{id}"} {
 		head, get := opFor(out.Paths[p], "HEAD"), opFor(out.Paths[p], "GET")
 		if head == nil || get == nil || len(head.Responses["200"].Headers) == 0 || len(get.Responses["200"].Content) == 0 {
