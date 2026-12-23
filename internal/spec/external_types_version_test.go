@@ -75,6 +75,20 @@ func TestLookupExternalType_Fiber(t *testing.T) {
 	}
 }
 
+// A user's entry for echo's Map, written without the version, still applies to
+// the /v4 type, and an exact entry for it wins.
+func TestLookupExternalType_Echo(t *testing.T) {
+	bare, exact := &Schema{Description: "bare"}, &Schema{Description: "exact"}
+	cfg := &APISpecConfig{ExternalTypes: []ExternalType{{Name: "github.com/labstack/echo.Map", OpenAPIType: bare}}}
+	if e := lookupExternalType(cfg, "github.com/labstack/echo/v4.Map"); e == nil || e.OpenAPIType != bare {
+		t.Errorf("an echo.Map entry must apply to /v4: %+v", e)
+	}
+	cfg.ExternalTypes = append(cfg.ExternalTypes, ExternalType{Name: "github.com/labstack/echo/v4.Map", OpenAPIType: exact})
+	if e := lookupExternalType(cfg, "github.com/labstack/echo/v4.Map"); e == nil || e.OpenAPIType != exact {
+		t.Errorf("the exact entry must win: %+v", e)
+	}
+}
+
 func TestShortNameMatchesBare_Versioned(t *testing.T) {
 	for _, tc := range []struct {
 		entry, goType string
