@@ -177,8 +177,9 @@ right as far as they go, they just say less than your code knows.
   a `net/http` pattern names no verb.
 - Validator tags are read with `go-playground/validator` rule syntax, under
   `validate:` and the framework's own key (gin's `binding:`, or any key listed
-  in `framework.validateTags`). Comparison validators (`gt`/`gte`/`lt`/`lte`)
-  are not yet mapped.
+  in `framework.validateTags`). Of the comparison validators, `gte`/`lte` are
+  mapped on lists and maps only; `gt`/`lt`, and `gte`/`lte` on numbers and
+  strings, are not yet mapped.
 - **A `gorilla/schema` decoder with a renamed tag.** Struct decoding is read
   under gorilla/schema's default `schema` tag; a project that calls
   `SetAliasTag` needs its own pattern with that tag.
