@@ -224,12 +224,12 @@ func answersFailure(body *ast.BlockStmt, errObj types.Object, info *types.Info, 
 	}
 	if onlyError && len(last.Results) == 1 {
 		result := ast.Unparen(last.Results[0])
-		// `return err`, `return ErrBadID`, `return fmt.Errorf(…)`: an error,
-		// whatever it is. Another variable may hold nil. A response helper
+		// `return err`, `return ErrBadID`, `return &APIError{…}`,
+		// `return fmt.Errorf(…)`: an error, whatever it is. Another variable may hold nil. A response helper
 		// (`return c.JSON(status, …)`) returns an error type too, so a call has
 		// to be a function of no receiver, or name the status below.
 		if call, isCall := result.(*ast.CallExpr); !isCall {
-			if isUseOf(result, errObj, info) || isPackageVar(result, info) {
+			if isUseOf(result, errObj, info) || isPackageVar(result, info) || isComposite(result) {
 				return true
 			}
 		} else if fn := calledFunc(call, info); fn != nil && fn.Signature().Recv() == nil && namesError(fn) {
@@ -267,6 +267,16 @@ func leavesEarly(stmts []ast.Stmt) bool {
 		})
 	}
 	return leaves
+}
+
+// isComposite reports whether an expression is `T{…}` or `&T{…}`, never nil as
+// an error.
+func isComposite(expr ast.Expr) bool {
+	if unary, ok := expr.(*ast.UnaryExpr); ok && unary.Op == token.AND {
+		expr = ast.Unparen(unary.X)
+	}
+	_, ok := expr.(*ast.CompositeLit)
+	return ok
 }
 
 // isPackageVar reports whether an expression is a package's variable, which is
