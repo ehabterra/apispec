@@ -67,8 +67,8 @@ func TestTestdata_NamedUnderlyingTypes(t *testing.T) {
 		if point.Type != "array" || point.Items == nil || point.Items.Type != "integer" {
 			t.Fatalf("Point = %+v, want an array of integer ([2]int64)", point)
 		}
-		if point.MinItems != 2 || point.MaxItems != 2 {
-			t.Errorf("Point bounds = (%d, %d), want (2, 2)", point.MinItems, point.MaxItems)
+		if boundInt(point.MinItems) != 2 || boundInt(point.MaxItems) != 2 {
+			t.Errorf("Point bounds = (%d, %d), want (2, 2)", boundInt(point.MinItems), boundInt(point.MaxItems))
 		}
 	})
 

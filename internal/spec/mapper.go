@@ -3505,14 +3505,14 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 	// to minItems/maxItems (issue #167). Explicit length rules win.
 	if schema.Type == "array" {
 		if constraints.MinLength != nil {
-			schema.MinItems = *constraints.MinLength
+			schema.MinItems = intBound(*constraints.MinLength)
 		} else if constraints.Min != nil {
-			schema.MinItems = int(*constraints.Min)
+			schema.MinItems = intBound(int(*constraints.Min))
 		}
 		if constraints.MaxLength != nil {
-			schema.MaxItems = *constraints.MaxLength
+			schema.MaxItems = intBound(*constraints.MaxLength)
 		} else if constraints.Max != nil {
-			schema.MaxItems = int(*constraints.Max)
+			schema.MaxItems = intBound(int(*constraints.Max))
 		}
 		// Post-`dive` constraints apply to each element (issue #165). Clone the
 		// item schema before mutating it: even though promoted element types
@@ -3998,8 +3998,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 				Items: items,
 			}
 			if size := parseArraySize(arraySize); size != nil {
-				schema.MaxItems = *size
-				schema.MinItems = *size // Fixed size array
+				schema.MaxItems = intBound(*size)
+				schema.MinItems = intBound(*size) // Fixed size array
 			}
 			return schema, schemas
 		}
@@ -4020,8 +4020,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 				Items: addRefSchemaForType(resolvedType),
 			}
 			if size := parseArraySize(arraySize); size != nil {
-				schema.MaxItems = *size
-				schema.MinItems = *size // Fixed size array
+				schema.MaxItems = intBound(*size)
+				schema.MinItems = intBound(*size) // Fixed size array
 			}
 			return schema, schemas
 		}
@@ -4063,8 +4063,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 			Items: items,
 		}
 		if size := parseArraySize(arraySize); size != nil {
-			schema.MaxItems = *size
-			schema.MinItems = *size // Fixed size array
+			schema.MaxItems = intBound(*size)
+			schema.MinItems = intBound(*size) // Fixed size array
 		}
 		return schema, schemas
 	}

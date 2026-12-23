@@ -25,7 +25,8 @@ import (
 // TestTestdata_ZeroBounds guards issue #929: a bound of 0 is a real constraint.
 // `validate:"min=0,max=0"` emits `minimum: 0` / `maximum: 0` (and the length
 // forms on a string), an unsigned field carries `minimum: 0`, and a field with
-// no declared bound emits none of the bound keywords.
+// no declared bound emits none of the bound keywords. The item counts of a list
+// follow the same rule (issue #969).
 func TestTestdata_ZeroBounds(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "zero_bounds", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
@@ -66,6 +67,42 @@ func TestTestdata_ZeroBounds(t *testing.T) {
 		if p.Minimum != nil || p.Maximum != nil || p.MinLength != nil || p.MaxLength != nil {
 			t.Errorf("%s carries a bound it never declared: %+v", name, p)
 		}
+	}
+
+	// Item counts of a list or a fixed-size array: nil means not declared.
+	for _, tc := range []struct {
+		name     string
+		min, max *int
+	}{
+		{"retired", nil, new(int)},
+		{"exact", new(int), new(int)},
+		{"each", new(int), nil},
+		{"nothing", new(int), new(int)},
+		{"list", nil, nil},
+	} {
+		p := prop(tc.name)
+		got, err := json.Marshal(map[string]*int{"min": p.MinItems, "max": p.MaxItems})
+		if err != nil {
+			t.Fatalf("marshal %s bounds: %v", tc.name, err)
+		}
+		want, err := json.Marshal(map[string]*int{"min": tc.min, "max": tc.max})
+		if err != nil {
+			t.Fatalf("marshal wanted %s bounds: %v", tc.name, err)
+		}
+		if string(got) != string(want) {
+			t.Errorf("%s item bounds = %s, want %s", tc.name, got, want)
+		}
+	}
+	// Rules after `dive` limit the element, not the list.
+	if items := prop("each").Items; items == nil || items.MaxLength == nil || *items.MaxLength != 0 {
+		t.Errorf("each items = %+v, want maxLength 0", items)
+	}
+	retiredJSON, err := json.Marshal(prop("retired"))
+	if err != nil {
+		t.Fatalf("marshal retired: %v", err)
+	}
+	if !strings.Contains(string(retiredJSON), `"maxItems":0`) || strings.Contains(string(retiredJSON), "minItems") {
+		t.Errorf("retired JSON %s, want maxItems 0 and no minItems", retiredJSON)
 	}
 
 	// The zero bounds reach the serialized document, and the undeclared ones

@@ -684,8 +684,8 @@ func TestMapGoTypeToOpenAPISchema_FixedArrays(t *testing.T) {
 		if schema == nil || schema.Type != "array" || schema.Items == nil || schema.Items.Ref == "" {
 			t.Fatalf("expected array of $ref, got %+v", schema)
 		}
-		if schema.MaxItems != 2 || schema.MinItems != 2 {
-			t.Errorf("expected fixed size 2, got max=%d min=%d", schema.MaxItems, schema.MinItems)
+		if boundInt(schema.MaxItems) != 2 || boundInt(schema.MinItems) != 2 {
+			t.Errorf("expected fixed size 2, got max=%d min=%d", boundInt(schema.MaxItems), boundInt(schema.MinItems))
 		}
 	})
 
@@ -705,8 +705,8 @@ func TestMapGoTypeToOpenAPISchema_FixedArrays(t *testing.T) {
 		if schema == nil || schema.Type != "array" || schema.Items == nil {
 			t.Fatalf("expected array schema, got %+v", schema)
 		}
-		if schema.MaxItems != 3 || schema.MinItems != 3 {
-			t.Errorf("expected fixed size 3, got max=%d min=%d", schema.MaxItems, schema.MinItems)
+		if boundInt(schema.MaxItems) != 3 || boundInt(schema.MinItems) != 3 {
+			t.Errorf("expected fixed size 3, got max=%d min=%d", boundInt(schema.MaxItems), boundInt(schema.MinItems))
 		}
 		if schemas["main.Other"] == nil {
 			t.Errorf("expected component for main.Other, got %v", schemaKeys(schemas))

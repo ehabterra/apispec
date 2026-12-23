@@ -227,8 +227,8 @@ type Schema struct {
 	ExclusiveMinimum     bool                   `yaml:"exclusiveMinimum,omitempty" json:"exclusiveMinimum,omitempty"`
 	ExclusiveMaximum     bool                   `yaml:"exclusiveMaximum,omitempty" json:"exclusiveMaximum,omitempty"`
 	MultipleOf           float64                `yaml:"multipleOf,omitempty" json:"multipleOf,omitempty"`
-	MinItems             int                    `yaml:"minItems,omitempty" json:"minItems,omitempty"`
-	MaxItems             int                    `yaml:"maxItems,omitempty" json:"maxItems,omitempty"`
+	MinItems             *int                   `yaml:"minItems,omitempty" json:"minItems,omitempty"`
+	MaxItems             *int                   `yaml:"maxItems,omitempty" json:"maxItems,omitempty"`
 	UniqueItems          bool                   `yaml:"uniqueItems,omitempty" json:"uniqueItems,omitempty"`
 	MinProperties        int                    `yaml:"minProperties,omitempty" json:"minProperties,omitempty"`
 	MaxProperties        int                    `yaml:"maxProperties,omitempty" json:"maxProperties,omitempty"`

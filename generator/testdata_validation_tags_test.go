@@ -90,8 +90,8 @@ func TestTestdata_ValidationTags(t *testing.T) {
 	switch {
 	case scores == nil:
 		t.Error("scores property missing")
-	case scores.MinItems != 1 || scores.MaxItems != 10:
-		t.Errorf("scores: got minItems=%d maxItems=%d, want 1/10 (#165 container)", scores.MinItems, scores.MaxItems)
+	case boundInt(scores.MinItems) != 1 || boundInt(scores.MaxItems) != 10:
+		t.Errorf("scores: got minItems=%d maxItems=%d, want 1/10 (#165 container)", boundInt(scores.MinItems), boundInt(scores.MaxItems))
 	case scores.Items == nil:
 		t.Error("scores.items missing")
 	case boundFloat(scores.Items.Minimum) != 5 || boundFloat(scores.Items.Maximum) != 100:
