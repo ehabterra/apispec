@@ -46,6 +46,12 @@ func TestTestdata_RegistryNameClash(t *testing.T) {
 			t.Errorf("Clash.%s = %+v, want a reference to %s", field, sch, want)
 		}
 	}
+	// Another module's struct has no fields here, but it is an object.
+	for _, name := range []string{clashUUID, "example_org_other_decimal_Decimal", "example_org_other_json_RawMessage"} {
+		if sch := out.Components.Schemas[name]; sch == nil || sch.Type != "object" || sch.Format != "" {
+			t.Errorf("%s = %+v, want an object", name, sch)
+		}
+	}
 	if own := out.Components.Schemas[clashOwnUUID]; own == nil || own.Properties["node"] == nil {
 		t.Errorf("%s = %+v, want its own field", clashOwnUUID, own)
 	}
