@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A limit of zero is written to the spec.** `validate:"min=0"` and the implied
+  lower bound of an unsigned type were dropped, because zero read as "not set".
+  Every unsigned number now carries `minimum: 0`, so expect those lines when you
+  regenerate, and a string with `min=0` gains `minLength: 0`. For code using the
+  Go package: `Minimum` and `Maximum` on `spec.Schema` are now `*float64`, and
+  `MinLength` and `MaxLength` are `*int`, with nil meaning no limit (#929,
+  thanks @Gamttae in #959).
+
 ### Fixed
 
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
