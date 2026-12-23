@@ -10,8 +10,9 @@ name: Claim linked issue
 # pull_request_target on public repositories by default, and keeping that
 # default is safer than loosening it. Each run reconciles every open pull
 # request and those closed in the last few days from their current state, so
-# a claim lands within one schedule interval. Nothing here checks out or runs
-# pull request code.
+# a claim lands on the next run. GitHub delays and drops frequent scheduled
+# runs: in practice they have been hours apart, not 15 minutes. /take is
+# immediate. Nothing here checks out or runs pull request code.
 #
 # A claim is recorded as a comment the workflow itself writes on the issue,
 # naming the pull request. Only the workflow's own comments count, a claim is
