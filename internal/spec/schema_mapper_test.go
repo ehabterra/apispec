@@ -164,7 +164,7 @@ func TestSchemaMapper_MapTypes(t *testing.T) {
 			goType: "map[string]uint",
 			expected: &Schema{
 				Type:                 "object",
-				AdditionalProperties: &Schema{Type: "integer", Format: "uint64", Minimum: 0},
+				AdditionalProperties: &Schema{Type: "integer", Format: "uint64", Minimum: floatBound(0)},
 			},
 		},
 		{
@@ -259,7 +259,7 @@ func TestSchemaMapper_SliceTypes(t *testing.T) {
 			goType: "[]uint",
 			expected: &Schema{
 				Type:  "array",
-				Items: &Schema{Type: "integer", Format: "uint64", Minimum: 0},
+				Items: &Schema{Type: "integer", Format: "uint64", Minimum: floatBound(0)},
 			},
 		},
 		{
@@ -352,32 +352,32 @@ func TestSchemaMapper_BasicTypes(t *testing.T) {
 		{
 			name:     "uint",
 			goType:   "uint",
-			expected: &Schema{Type: "integer", Format: "uint64", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "uint64", Minimum: floatBound(0)},
 		},
 		{
 			name:     "uint8",
 			goType:   "uint8",
-			expected: &Schema{Type: "integer", Format: "int32", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int32", Minimum: floatBound(0)},
 		},
 		{
 			name:     "uint16",
 			goType:   "uint16",
-			expected: &Schema{Type: "integer", Format: "int32", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int32", Minimum: floatBound(0)},
 		},
 		{
 			name:     "uint32",
 			goType:   "uint32",
-			expected: &Schema{Type: "integer", Format: "int64", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int64", Minimum: floatBound(0)},
 		},
 		{
 			name:     "uint64",
 			goType:   "uint64",
-			expected: &Schema{Type: "integer", Format: "uint64", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "uint64", Minimum: floatBound(0)},
 		},
 		{
 			name:     "byte",
 			goType:   "byte",
-			expected: &Schema{Type: "integer", Format: "int32", Minimum: 0},
+			expected: &Schema{Type: "integer", Format: "int32", Minimum: floatBound(0)},
 		},
 		{
 			name:     "float32",
@@ -657,10 +657,10 @@ func schemasEqual(a, b *Schema) bool {
 	if a.Ref != b.Ref {
 		return false
 	}
-	if a.Minimum != b.Minimum {
+	if !sameBoundFloat(a.Minimum, b.Minimum) {
 		return false
 	}
-	if a.Maximum != b.Maximum {
+	if !sameBoundFloat(a.Maximum, b.Maximum) {
 		return false
 	}
 	if a.Items != nil && b.Items != nil {
@@ -677,6 +677,32 @@ func schemasEqual(a, b *Schema) bool {
 	}
 
 	return true
+}
+
+// boundInt and boundFloat read an optional schema bound as its number, with a
+// nil bound read as 0 (unset), for tests that only compare values. A test that
+// cares whether a bound is PRESENT checks the pointer itself.
+func boundInt(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func boundFloat(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// sameBoundFloat compares two optional bounds: unset equals only unset, set
+// equals set with the same value.
+func sameBoundFloat(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // TestBasicNumberSchema pins the one table every mapping site shares (issue
@@ -701,6 +727,10 @@ func TestBasicNumberSchema(t *testing.T) {
 		{"float32", "number", "float"},
 		{"float64", "number", "double"},
 	}
+	unsigned := map[string]bool{
+		"uint": true, "uint8": true, "byte": true, "uint16": true,
+		"uint32": true, "uint64": true,
+	}
 	for _, c := range cases {
 		s := basicNumberSchema(c.name)
 		if s == nil {
@@ -710,8 +740,15 @@ func TestBasicNumberSchema(t *testing.T) {
 		if s.Type != c.typ || s.Format != c.format {
 			t.Errorf("%s = {type:%q format:%q}, want {type:%q format:%q}", c.name, s.Type, s.Format, c.typ, c.format)
 		}
-		if s.Minimum != 0 {
-			t.Errorf("%s: minimum = %v, want 0", c.name, s.Minimum)
+		// Only the unsigned kinds carry the lower bound 0; every other kind
+		// leaves minimum unset (nil), which is what keeps it out of the
+		// document.
+		if unsigned[c.name] {
+			if s.Minimum == nil || *s.Minimum != 0 {
+				t.Errorf("%s: minimum = %v, want a set 0", c.name, s.Minimum)
+			}
+		} else if s.Minimum != nil {
+			t.Errorf("%s: minimum = %v, want unset", c.name, *s.Minimum)
 		}
 	}
 	if first, second := basicNumberSchema("int64"), basicNumberSchema("int64"); first == second {

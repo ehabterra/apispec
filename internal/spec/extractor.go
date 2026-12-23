@@ -7438,17 +7438,17 @@ func applyPathConstraint(param *Parameter, rawPath string) {
 	if from.Pattern != "" {
 		param.Schema.Pattern = from.Pattern
 	}
-	if from.MinLength != 0 {
-		param.Schema.MinLength = from.MinLength
+	if from.MinLength != nil {
+		param.Schema.MinLength = intBound(*from.MinLength)
 	}
-	if from.MaxLength != 0 {
-		param.Schema.MaxLength = from.MaxLength
+	if from.MaxLength != nil {
+		param.Schema.MaxLength = intBound(*from.MaxLength)
 	}
-	if from.Minimum != 0 {
-		param.Schema.Minimum = from.Minimum
+	if from.Minimum != nil {
+		param.Schema.Minimum = floatBound(*from.Minimum)
 	}
-	if from.Maximum != 0 {
-		param.Schema.Maximum = from.Maximum
+	if from.Maximum != nil {
+		param.Schema.Maximum = floatBound(*from.Maximum)
 	}
 }
 

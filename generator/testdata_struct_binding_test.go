@@ -111,7 +111,7 @@ func TestTestdata_StructBindingGin(t *testing.T) {
 		// struct-typed Filter field.
 	})
 	if page := findParam(out.Paths["/items"].Get, "page"); page == nil || page.Schema == nil ||
-		page.Schema.Minimum != 1 {
+		boundFloat(page.Schema.Minimum) != 1 {
 		t.Errorf("page lost its `binding:\"min=1\"` constraint: %+v", page)
 	}
 

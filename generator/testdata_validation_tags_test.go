@@ -72,15 +72,15 @@ func TestTestdata_ValidationTags(t *testing.T) {
 	// #167 part 2: string min/max → minLength/maxLength.
 	if name := req.Properties["name"]; name == nil {
 		t.Error("name property missing")
-	} else if name.MinLength != 3 || name.MaxLength != 50 {
-		t.Errorf("name: got minLength=%d maxLength=%d, want 3/50 (#167 string min/max)", name.MinLength, name.MaxLength)
+	} else if boundInt(name.MinLength) != 3 || boundInt(name.MaxLength) != 50 {
+		t.Errorf("name: got minLength=%d maxLength=%d, want 3/50 (#167 string min/max)", boundInt(name.MinLength), boundInt(name.MaxLength))
 	}
 
 	// Numeric min/max → minimum/maximum (regression guard).
 	if age := req.Properties["age"]; age == nil {
 		t.Error("age property missing")
-	} else if age.Minimum != 18 || age.Maximum != 120 {
-		t.Errorf("age: got minimum=%v maximum=%v, want 18/120", age.Minimum, age.Maximum)
+	} else if boundFloat(age.Minimum) != 18 || boundFloat(age.Maximum) != 120 {
+		t.Errorf("age: got minimum=%v maximum=%v, want 18/120", boundFloat(age.Minimum), boundFloat(age.Maximum))
 	}
 
 	// #165: on `validate:"min=1,max=10,dive,min=5,max=100"`, the pre-dive rules
@@ -94,8 +94,8 @@ func TestTestdata_ValidationTags(t *testing.T) {
 		t.Errorf("scores: got minItems=%d maxItems=%d, want 1/10 (#165 container)", scores.MinItems, scores.MaxItems)
 	case scores.Items == nil:
 		t.Error("scores.items missing")
-	case scores.Items.Minimum != 5 || scores.Items.Maximum != 100:
-		t.Errorf("scores.items: got minimum=%v maximum=%v, want 5/100 (#165 post-dive elements)", scores.Items.Minimum, scores.Items.Maximum)
+	case boundFloat(scores.Items.Minimum) != 5 || boundFloat(scores.Items.Maximum) != 100:
+		t.Errorf("scores.items: got minimum=%v maximum=%v, want 5/100 (#165 post-dive elements)", boundFloat(scores.Items.Minimum), boundFloat(scores.Items.Maximum))
 	}
 
 	// #166: a struct-level constraint on a blank marker field surfaces as a note

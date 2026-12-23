@@ -51,11 +51,11 @@ func basicNumberSchema(name string) *Schema {
 	case "int8", "int16", "int32", "rune":
 		return &Schema{Type: "integer", Format: "int32"}
 	case "uint", "uint64":
-		return &Schema{Type: "integer", Format: "uint64", Minimum: 0}
+		return &Schema{Type: "integer", Format: "uint64", Minimum: floatBound(0)}
 	case "uint32":
-		return &Schema{Type: "integer", Format: "int64", Minimum: 0}
+		return &Schema{Type: "integer", Format: "int64", Minimum: floatBound(0)}
 	case "uint8", "uint16", "byte":
-		return &Schema{Type: "integer", Format: "int32", Minimum: 0}
+		return &Schema{Type: "integer", Format: "int32", Minimum: floatBound(0)}
 	case "float64":
 		return &Schema{Type: "number", Format: "double"}
 	case "float32":

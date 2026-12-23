@@ -3472,31 +3472,31 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 	// #167). Explicit len/minlen/maxlen (MinLength/MaxLength) take precedence.
 	if schema.Type == "string" {
 		if constraints.MinLength != nil {
-			schema.MinLength = *constraints.MinLength
+			schema.MinLength = intBound(*constraints.MinLength)
 		} else if constraints.Min != nil {
-			schema.MinLength = int(*constraints.Min)
+			schema.MinLength = intBound(int(*constraints.Min))
 		}
 		if constraints.MaxLength != nil {
-			schema.MaxLength = *constraints.MaxLength
+			schema.MaxLength = intBound(*constraints.MaxLength)
 		} else if constraints.Max != nil {
-			schema.MaxLength = int(*constraints.Max)
+			schema.MaxLength = intBound(int(*constraints.Max))
 		}
 	}
 
 	// Apply numeric constraints (for integer and number types)
 	if schema.Type == "integer" || schema.Type == "number" {
 		if constraints.Min != nil {
-			schema.Minimum = *constraints.Min
+			schema.Minimum = floatBound(*constraints.Min)
 		}
 		if constraints.Max != nil {
-			schema.Maximum = *constraints.Max
+			schema.Maximum = floatBound(*constraints.Max)
 		}
 		// Also check min/max from validate tags for numeric types
 		if constraints.MinLength != nil && schema.Type == "integer" {
-			schema.Minimum = float64(*constraints.MinLength)
+			schema.Minimum = floatBound(float64(*constraints.MinLength))
 		}
 		if constraints.MaxLength != nil && schema.Type == "integer" {
-			schema.Maximum = float64(*constraints.MaxLength)
+			schema.Maximum = floatBound(float64(*constraints.MaxLength))
 		}
 	}
 
@@ -3983,7 +3983,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 				Format: "byte",
 			}
 			if size := parseArraySize(arraySize); size != nil {
-				schema.MaxLength = *size
+				schema.MaxLength = intBound(*size)
 			}
 			return schema, schemas
 		}

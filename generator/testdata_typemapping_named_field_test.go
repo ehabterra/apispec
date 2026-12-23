@@ -61,11 +61,11 @@ func TestTestdata_TypeMappingNamedField(t *testing.T) {
 				t.Errorf("Order.%s = {ref:%q type:%q}, want the mapped inline string", prop, p.Ref, p.Type)
 			}
 		}
-		if p := o.Properties["price"]; p != nil && p.MinLength != 5 {
-			t.Errorf("Order.price minLength = %d, want 5 from its validation tag", p.MinLength)
+		if p := o.Properties["price"]; p != nil && boundInt(p.MinLength) != 5 {
+			t.Errorf("Order.price minLength = %d, want 5 from its validation tag", boundInt(p.MinLength))
 		}
-		if p := o.Properties["local"]; p != nil && p.MinLength != 0 {
-			t.Errorf("Order.local minLength = %d, want no constraint from another field", p.MinLength)
+		if p := o.Properties["local"]; p != nil && p.MinLength != nil {
+			t.Errorf("Order.local minLength = %d, want no constraint from another field", *p.MinLength)
 		}
 		for _, prop := range []string{"price", "local", "ptr"} {
 			if p := o.Properties[prop]; p != nil && len(p.Enum) != 0 {
