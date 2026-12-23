@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Go package: `Minimum` and `Maximum` on `spec.Schema` are now `*float64`, and
   `MinLength` and `MaxLength` are `*int`, with nil meaning no limit (#929,
   thanks @Gamttae in #959). The same goes for lists: `max=0` gives `maxItems: 0`,
-  `min=0` gives `minItems: 0`, and `MinItems` and `MaxItems` are `*int` (#969).
+  `min=0` gives `minItems: 0`, and `MinItems` and `MaxItems` are `*int` (#969,
+  thanks @web-expert93 in #971).
 
 ### Fixed
 
