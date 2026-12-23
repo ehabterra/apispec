@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -536,6 +536,7 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aweb-expert93"><img src="https://github.com/web-expert93.png?size=96" width="48" height="48" alt="@web-expert93" title="@web-expert93"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Anianshou555qiansui"><img src="https://github.com/nianshou555qiansui.png?size=96" width="48" height="48" alt="@nianshou555qiansui" title="@nianshou555qiansui"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aezherulutas"><img src="https://github.com/ezherulutas.png?size=96" width="48" height="48" alt="@ezherulutas" title="@ezherulutas"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAbdAlrahmanAlQaroot"><img src="https://github.com/AbdAlrahmanAlQaroot.png?size=96" width="48" height="48" alt="@AbdAlrahmanAlQaroot" title="@AbdAlrahmanAlQaroot"></a>
 </p>
 <!-- markdownlint-enable MD033 -->
 
