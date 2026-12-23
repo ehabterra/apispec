@@ -174,6 +174,10 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 		{"/lit-param-named", "GET", false},
 		{"/shadowed-unwritten", "GET", false},
 		{"/outer-unwritten", "GET", false},
+		{"/inner-known", "GET", true},
+		{"/outer-after", "GET", false},
+		{"/lit-open", "GET", false},
+		{"/lit-one-open", "GET", false},
 		{"/both-open", "GET", false},
 		{"/both-closure-jwt", "GET", false},
 		{"/both-outer-jwt", "GET", true},
@@ -259,14 +263,16 @@ func TestTestdata_AuthReassignedMiddlewareFrameworks(t *testing.T) {
 				// route is found by its own segment; only its security is asserted.
 				var extra []reassignedCase
 				for suffix, bearer := range map[string]bool{"/route-jwt": true, "/route-open": false} {
+					var found []string
 					for path := range out.Paths {
 						if strings.HasSuffix(path, suffix) {
+							found = append(found, path)
 							extra = append(extra, reassignedCase{path, "GET", bearer})
 						}
 					}
-				}
-				if len(extra) != 2 {
-					t.Fatalf("want the two Route callback routes, got %v", extra)
+					if len(found) != 1 {
+						t.Fatalf("want exactly one route ending in %s, got %v", suffix, found)
+					}
 				}
 				checkReassigned(t, out, extra)
 			}

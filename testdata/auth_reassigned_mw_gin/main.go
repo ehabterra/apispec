@@ -281,6 +281,37 @@ func shadowedUnwritten(r *gin.Engine, mw gin.HandlerFunc) {
 	r.GET("/outer-unwritten", mw, h)
 }
 
+// The literal's own `mw` is known, and the outer one written after the literal
+// is another variable: neither reaches the other's read.
+func innerKnown(r *gin.Engine) {
+	mw := rateLimit()
+	func() {
+		mw := jwtAuth()
+		r.GET("/inner-known", mw, h)
+	}()
+	mw = rateLimit()
+	r.GET("/outer-after", mw, h)
+}
+
+// mwx reads a credential; a variable spelled like it holds a literal that does
+// not, and must not take its security.
+func mwx(c *gin.Context) {
+	_, _ = jwt.Parse(c.GetHeader("Authorization"), func(t *jwt.Token) (interface{}, error) { return nil, nil })
+}
+
+func literals(r *gin.Engine, flag bool) {
+	mwx := func(c *gin.Context) { c.Next() }
+	if flag {
+		mwx = func(c *gin.Context) { c.Next() }
+	}
+	r.GET("/lit-open", mwx, h)
+}
+
+func literalOne(r *gin.Engine) {
+	mwx := func(c *gin.Context) { c.Next() }
+	r.GET("/lit-one-open", mwx, h)
+}
+
 func main() {
 	r := gin.New()
 	cfg := Config{}
@@ -301,6 +332,9 @@ func main() {
 	nonAuthBranch(r, cfg)
 	crossPackage(r, cfg)
 	inClosure(r)
+	innerKnown(r)
+	literals(r, true)
+	literalOne(r)
 	litParamNamed(r)
 	shadowedUnwritten(r, rateLimit())
 	sameParam(r, rateLimit())

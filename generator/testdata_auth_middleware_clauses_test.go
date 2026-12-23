@@ -107,8 +107,19 @@ func TestTestdata_AuthMiddlewareClausesPackageMapping(t *testing.T) {
 func TestTestdata_AuthMiddlewareRangeListStrict(t *testing.T) {
 	strict := func(fixture string) (int, []string) {
 		g := NewGenerator(spec.DefaultGinConfig())
-		if _, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", fixture)); err != nil {
+		out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", fixture))
+		if err != nil || out == nil {
 			t.Fatal(err)
+		}
+		// The routes must be there, or "nothing reported" proves nothing.
+		noDanglingRefs(t, out)
+		noUnresolvedPlaceholders(t, out)
+		if fixture == "auth_middleware_rangelist_gin" {
+			for _, path := range []string{"/written", "/held"} {
+				if opFor(out.Paths[path], "GET") == nil {
+					t.Fatalf("GET %s missing from %s", path, fixture)
+				}
+			}
 		}
 		var names []string
 		for _, r := range g.engine.GetUnresolvedSecurity() {

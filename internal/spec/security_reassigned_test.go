@@ -192,7 +192,7 @@ func TestResolveMiddlewareIdentRef_ClosureParameter(t *testing.T) {
 	edge, meta := closureEdge(nil, calleeWrite("jwtAuth"))
 	param := mkIdent(meta, "mw", "")
 	param.Param = true
-	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); !ok || !ref.Param || ref.Alts != nil || ref.FunctionName != "mw" {
+	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); !ok || !ref.Opaque || ref.Alts != nil || ref.FunctionName != "mw" {
 		t.Errorf("the literal's own parameter = %+v ok=%v, want its own ref, marked Param", ref, ok)
 	}
 
@@ -210,7 +210,7 @@ func TestResolveMiddlewareIdentRef_ClosureParameter(t *testing.T) {
 	meta.Packages["app"].Files["main.go"].Functions["setup"].ShadowedParams = []string{"mw"}
 	param = mkIdent(meta, "mw", "")
 	param.Param = true
-	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); !ok || !ref.Param || ref.Alts != nil {
+	if ref, ok := resolveMiddlewareIdentRef(edge, param, meta, nil); !ok || !ref.Opaque || ref.Alts != nil {
 		t.Errorf("a shadowed, unwritten parameter = %+v ok=%v, want its own ref, marked Param", ref, ok)
 	}
 

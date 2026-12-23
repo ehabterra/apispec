@@ -58,6 +58,9 @@ func TestTestdata_AuthMiddlewareClosuresChi(t *testing.T) {
 		{"/dp/unknown", "GET", false},
 		// The declaration's own parameter, set above the callback.
 		{"/declparam-set-jwt/x", "GET", true},
+		// The receiver written above, read in the method and in a closure.
+		{"/recv-jwt", "GET", true},
+		{"/recv-closure-jwt", "GET", true},
 	})
 	checkReported(t, "auth_middleware_closures_chi", unresolved, map[string]string{
 		"/b1": "mw", "/br": "mw", "/inw-after-unknown": "mw",

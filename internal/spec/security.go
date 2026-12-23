@@ -56,10 +56,12 @@ type MiddlewareRef struct {
 	// A pointer for the reason ConfigCall is one, and not part of the identity.
 	Alts *MiddlewareAlternatives `json:"-"`
 
-	// Param marks the identity of a parameter nothing in the function writes:
-	// the name and package a mapping may match, with no function behind it to
-	// look through or read auth signals from.
-	Param bool `json:"-"`
+	// Opaque marks an identity with no function behind it: a parameter nothing
+	// in the function writes, or a func literal held in a variable. The name and
+	// package stay for a mapping to match, but there is no body of that name to
+	// look through or read auth signals from, whatever package function it is
+	// spelled like.
+	Opaque bool `json:"-"`
 }
 
 // MiddlewareAlternatives are the middleware a variable may hold where it is
@@ -216,7 +218,7 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 		if !arg.Param {
 			return MiddlewareRef{}, false
 		}
-		return MiddlewareRef{FunctionName: name, Pkg: arg.GetPkg(), Position: arg.GetPosition(), Param: true}, true
+		return MiddlewareRef{FunctionName: name, Pkg: arg.GetPkg(), Position: arg.GetPosition(), Opaque: true}, true
 	}
 	// A call in a function literal is filed under the declaration around it, at
 	// any depth, so its variable is read from there.
@@ -226,7 +228,9 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 	// name outside, there is nothing to read: it is its own, passed in, so it
 	// keeps its name and package for a mapping and is not the package function it
 	// may be spelled like.
-	if arg.Param && !slices.ContainsFunc(body.params, func(p *metadata.CallArgument) bool {
+	// The enclosing method's receiver is the declaration's variable, not a
+	// literal's: its writes are read like a parameter's.
+	if arg.Param && name != body.recv && !slices.ContainsFunc(body.params, func(p *metadata.CallArgument) bool {
 		return p != nil && p.GetName() == name
 	}) {
 		return unwrittenParam()
@@ -344,6 +348,24 @@ func writesOfVariableAt(writes []metadata.Assignment, at readPoint, flow *blockI
 			decls = append(decls, pos)
 		}
 	}
+	// The declaration the read names: the latest one above it that is in scope
+	// there. Every other variable of the name, an outer one included, is
+	// another, whose writes cannot reach this read.
+	var readOwner codePos
+	for _, d := range decls {
+		if d.beforeOrAt(at.pos) && d != at.pos && !flow.declaredAway(d, at.pos) && (!readOwner.valid() || readOwner.beforeOrAt(d)) {
+			readOwner = d
+		}
+	}
+	// Only a declaration that gives the variable a value shuts the others out: a
+	// `var mw T` or a range clause gives none, and the outer values stay as
+	// candidates so one that may guard is still reported.
+	valued := false
+	for i := range writes {
+		if readOwner.valid() && writes[i].Decl && !writes[i].Range && writes[i].Value.GetKind() != "" && assignmentPos(meta, &writes[i]) == readOwner {
+			valued = true
+		}
+	}
 	kept := make([]metadata.Assignment, 0, len(writes))
 	for i := range writes {
 		pos := assignmentPos(meta, &writes[i])
@@ -352,7 +374,7 @@ func writesOfVariableAt(writes []metadata.Assignment, at readPoint, flow *blockI
 			continue
 		}
 		if writes[i].Decl {
-			if flow.declaredAway(pos, at.pos) {
+			if flow.declaredAway(pos, at.pos) || (valued && pos != readOwner) {
 				continue
 			}
 			kept = append(kept, writes[i])
@@ -365,6 +387,9 @@ func writesOfVariableAt(writes []metadata.Assignment, at readPoint, flow *blockI
 			}
 		}
 		if owner.valid() && flow.declaredAway(owner, at.pos) {
+			continue
+		}
+		if valued && owner != readOwner {
 			continue
 		}
 		kept = append(kept, writes[i])
@@ -390,7 +415,7 @@ func middlewareWriteRef(assign *metadata.Assignment, arg *metadata.CallArgument)
 	// written in this package. It stands as the variable, so a mapping on the
 	// package, or on the variable's name, applies to it.
 	if assign.Value.GetKind() == metadata.KindFuncLit {
-		return MiddlewareRef{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: arg.GetPosition()}, true
+		return MiddlewareRef{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: arg.GetPosition(), Opaque: true}, true
 	}
 	// Otherwise try to read the identity off the RHS expression (selector/call).
 	// A plain function (`mw = plain`) is a value too, unless it is a local that
@@ -543,7 +568,7 @@ func anyMappingMatches(ref MiddlewareRef, mappings []SecurityMapping) bool {
 // to look up the function's body edges in Metadata.Callers ("pkg.name" or
 // "pkg.RecvType.name"). Returns "" when the identity is incomplete.
 func middlewareBaseID(ref MiddlewareRef) string {
-	if ref.Param || ref.Pkg == "" || ref.FunctionName == "" {
+	if ref.Opaque || ref.Pkg == "" || ref.FunctionName == "" {
 		return ""
 	}
 	if ref.RecvType != "" {

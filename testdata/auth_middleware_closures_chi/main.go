@@ -98,9 +98,20 @@ func shadowParam(r chi.Router, mw func(http.Handler) http.Handler) {
 	r.Route("/declparam-set-jwt", func(r chi.Router) { r.Use(mw); r.Get("/x", h) })
 }
 
+// A method receiver of a function type is the declaration's variable: written
+// before use, it holds that value in the method and in a closure of it.
+type MW func(http.Handler) http.Handler
+
+func (mw MW) routes(r chi.Router) {
+	mw = jwtAuth()
+	r.With(mw).Get("/recv-jwt", h)
+	func() { r.With(mw).Get("/recv-closure-jwt", h) }()
+}
+
 func main() {
 	r := chi.NewRouter()
 	basic(r)
+	MW(rate()).routes(r)
 	S{}.method(r)
 	aboveOnly(r)
 	below(r)
