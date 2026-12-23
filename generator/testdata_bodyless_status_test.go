@@ -68,20 +68,17 @@ func TestTestdata_BodylessStatus(t *testing.T) {
 }
 
 // TestTestdata_HeadResponseBody covers issue #1017: a HEAD response has no
-// body (RFC 9110 §9.3.2) on net/http and chi alike, keeps its headers, the GET
-// it shares a handler with keeps its body, and a HEAD-only type leaves no
-// component behind.
+// body (RFC 9110 §9.3.2) and keeps its headers and statuses.
 func TestTestdata_HeadResponseBody(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "head_response_body", nil)
 	noDanglingRefs(t, out)
 	for _, p := range []string{"/bin/{id}", "/items/{id}"} {
 		head, get := opFor(out.Paths[p], "HEAD"), opFor(out.Paths[p], "GET")
-		if head == nil || get == nil || len(head.Responses["200"].Content) != 0 ||
-			len(head.Responses["200"].Headers) == 0 || len(get.Responses["200"].Content) == 0 {
-			t.Errorf("%s: HEAD keeps headers and no content; GET keeps content", p)
+		if head == nil || get == nil || len(head.Responses["200"].Headers) == 0 || len(get.Responses["200"].Content) == 0 {
+			t.Errorf("%s: HEAD keeps headers; GET keeps content", p)
 		}
 	}
-	for _, p := range []string{"/only", "/head-only"} {
+	for _, p := range []string{"/bin/{id}", "/items/{id}", "/only", "/head-only"} {
 		head := opFor(out.Paths[p], "HEAD")
 		if head == nil || head.Responses["200"].Description == "" || len(head.Responses["200"].Content) != 0 {
 			t.Fatalf("HEAD %s: 200 must exist and have no content", p)

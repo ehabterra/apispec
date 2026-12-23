@@ -542,11 +542,8 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	}
 
 	// A HEAD response loses its body (RFC 9110 §9.3.2): drop schemas left unused.
-	for _, r := range routes {
-		if strings.EqualFold(r.Method, "HEAD") {
-			dropUnusedComponents(spec)
-			break
-		}
+	if slices.ContainsFunc(routes, func(r *RouteInfo) bool { return strings.EqualFold(r.Method, "HEAD") }) {
+		dropUnusedComponents(spec)
 	}
 
 	// Rename before the consistency check, not after: if a rename ever missed a
@@ -811,24 +808,22 @@ func dropUnusedComponents(spec *OpenAPISpec) {
 	if spec == nil || spec.Components == nil {
 		return
 	}
-	comps := spec.Components
-	used := map[string]bool{}
-	paths := *spec
-	paths.Components = nil // visit the paths only
-	forEachSchemaRef(&paths, func(name string) { used[name] = true })
-	for changed := true; changed; {
-		changed = false
-		for name := range used {
-			s := comps.Schemas[name]
-			if s == nil {
-				continue
+	comps, used := spec.Components, map[string]bool{}
+	mark := func(s *OpenAPISpec) {
+		mapSchemaRefs(s, func(ref string) string {
+			if name := strings.TrimPrefix(ref, refComponentsSchemasPrefix); comps.Schemas[name] != nil {
+				used[name] = true
 			}
-			one := &OpenAPISpec{Components: &Components{Schemas: map[string]*Schema{"s": s}}}
-			forEachSchemaRef(one, func(ref string) {
-				if !used[ref] {
-					used[ref], changed = true, true
-				}
-			})
+			return ref
+		})
+	}
+	mark(&OpenAPISpec{Paths: spec.Paths})
+	for prev := -1; prev != len(used); {
+		prev = len(used)
+		for name := range used {
+			if s := comps.Schemas[name]; s != nil {
+				mark(&OpenAPISpec{Components: &Components{Schemas: map[string]*Schema{"s": s}}})
+			}
 		}
 	}
 	for name := range comps.Schemas {

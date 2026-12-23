@@ -2724,3 +2724,15 @@ func TestCanAddRefSchemaForType_AnonymousStruct(t *testing.T) {
 		}
 	}
 }
+
+// TestDropUnusedComponentsKeepsDiscriminatorTarget: a bare discriminator
+// mapping value naming a component is a reference the cleanup must keep.
+func TestDropUnusedComponentsKeepsDiscriminatorTarget(t *testing.T) {
+	spec := specWithSchemas(map[string]*Schema{"Dog": {}, "Unused": {}})
+	disc := &Schema{Discriminator: &Discriminator{PropertyName: "k", Mapping: map[string]string{"d": "Dog"}}}
+	spec.Paths["/p"] = PathItem{Get: &Operation{Responses: map[string]Response{"200": {Content: map[string]MediaType{"application/json": {Schema: disc}}}}}}
+	dropUnusedComponents(spec)
+	if spec.Components.Schemas["Dog"] == nil || spec.Components.Schemas["Unused"] != nil {
+		t.Errorf("schemas = %v, want Dog kept and Unused dropped", spec.Components.Schemas)
+	}
+}
