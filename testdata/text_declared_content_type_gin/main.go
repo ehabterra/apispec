@@ -21,10 +21,6 @@ func main() {
 		c.Writer.Header().Set("Content-Type", "text/csv")
 		c.String(200, "a,b")
 	})
-	// A header write whose value is only known at runtime is read as no
-	// declaration today, so the fallback is still claimed. Kept as a
-	// change-detector: when a runtime Content-Type write counts as an unknown
-	// declaration, this route stops documenting text/plain.
 	r.GET("/runtime", func(c *gin.Context) {
 		c.Header("Content-Type", c.Query("type"))
 		c.String(200, "x")

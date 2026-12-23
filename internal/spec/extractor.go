@@ -362,11 +362,13 @@ type ResponseInfo struct {
 	DefaultIfUnset bool
 
 	// UnknownMediaType marks a Content-Type declaration whose media type the
-	// analysis cannot read: `c.Type(ext)` with a runtime or unlisted extension
-	// (ContentTypeWrite.ExtensionValue). It is always DeclarationOnly. A body
+	// analysis cannot read: a Content-Type value decided at runtime, or `c.Type(ext)`
+	// with an unlisted extension (ContentTypeWrite.ExtensionValue). It is always
+	// DeclarationOnly. A body
 	// that adopts it goes out under a media type nothing here can name, so it
 	// is documented without `content` rather than under a guess.
 	UnknownMediaType bool
+	runtimeByName    bool
 
 	// DefersHeaders marks a status write that leaves the headers open (see
 	// ResponsePattern.DefersHeaders): a Content-Type declared after it still
@@ -2628,6 +2630,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 	}
 	route.Response = saved
+	if slices.ContainsFunc(frags, func(f fragment) bool { return f.resp.HeaderDeclaration && !f.resp.runtimeByName }) {
+		frags = slices.DeleteFunc(frags, func(f fragment) bool { return f.resp.runtimeByName })
+	}
 	// The slots pairing did not fill: only those can turn out to hold nothing
 	// but moved declarations (see the cleanup after pairing).
 	preset := make(map[string]bool, len(saved))
@@ -5457,9 +5462,10 @@ func takesHeaderMediaType(p *ResponsePattern) bool {
 
 // headerDeclaration reads the media type a Content-Type header write declares
 // on the response. ok is false when the call is not one: a header write that
-// names another header, a value decided at runtime, or a header that is not
-// the response's. tentative marks a media type a serializer can produce.
-func (r *ResponsePatternMatcherImpl) headerDeclaration(node TrackerNodeInterface) (declared string, tentative, ok bool) {
+// names another header, or a header that is not the response's. tentative marks
+// a media type a serializer can produce, or one not readable from the source,
+// for which declared is empty.
+func (r *ResponsePatternMatcherImpl) headerDeclaration(node TrackerNodeInterface) (declared string, tentative, byName, ok bool) {
 	// No writer provenance configured means RequireResponseDestination
 	// could not run, and a header write is a shape that genuinely
 	// occurs on an OUTBOUND request — the same confusion issues #513 and
@@ -5468,24 +5474,23 @@ func (r *ResponsePatternMatcherImpl) headerDeclaration(node TrackerNodeInterface
 	// streamed body until it does, rather than documenting one that might
 	// be a client call (golden rule #7).
 	if r.destResolver == nil || !r.destResolver.Enabled() {
-		return "", false, false
+		return "", false, false, false
 	}
 	declared, ok = r.contentTypeHeaderWrite(node.GetEdge())
 	unknown := false
 	if !ok {
-		if !r.unknownContentTypeWrite(node.GetEdge()) {
-			return "", false, false
+		if unknown, byName = r.unknownContentTypeWrite(node.GetEdge()); !unknown {
+			return "", false, false, false
 		}
 		// A declaration whose media type is not readable: tentative, so it
 		// documents nothing on its own, and a body that adopts it says no media
 		// type either (see ResponseInfo.UnknownMediaType).
-		unknown = true
 	}
 	// A header set on an outbound request, or on a map nothing sends, is
 	// not this operation's response — and the generic destination gate cannot
 	// place a header write at all (issue #543).
 	if r.destResolver.HeaderWriteDetached(node) {
-		return "", false, false
+		return "", false, false, false
 	}
 	// A media type a serializer already describes is not necessarily a
 	// stream. If a serializer wrote the body, that pattern documents it
@@ -5503,7 +5508,7 @@ func (r *ResponsePatternMatcherImpl) headerDeclaration(node TrackerNodeInterface
 	// longer fall back to it — the server sniffs them (issue #596) — so a
 	// declared `application/json` is what stops `w.Write([]byte("{…}"))`
 	// being documented as the text/plain it would otherwise be sent as.
-	return declared, unknown || r.serializerCovers(declared), true
+	return declared, unknown || r.serializerCovers(declared), byName, true
 }
 
 // ExtractResponse extracts response information from a matched node.
@@ -5567,6 +5572,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	}
 	tentative := false
 	unknownMedia := false
+	runtimeByName := false
 	// A pattern whose media type comes from a header write reads it off the
 	// call, and is ONLY that call: `w.Header().Set("X-Request-Id", …)` matches
 	// the same coarse CallRegex and declares nothing about the body, so a call
@@ -5577,7 +5583,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// a fragment of its own, which pairing attaches to the responses the write
 	// is sent with and never stores: setting a header sends no status.
 	if r.pattern.ContentTypeFromHeaderWrite {
-		declared, isTentative, ok := r.headerDeclaration(node)
+		declared, isTentative, byName, ok := r.headerDeclaration(node)
 		if !ok {
 			if h, ok := r.responseHeaderWrite(node); ok {
 				return []*ResponseInfo{h}
@@ -5587,6 +5593,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		tentative = isTentative
 		contentType = declared
 		unknownMedia = declared == ""
+		runtimeByName = byName
 	}
 	if r.pattern.DeclaredContentType != "" {
 		contentType = r.pattern.DeclaredContentType
@@ -5616,6 +5623,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		MediaTypeFromHeader: takesHeaderMediaType(&r.pattern),
 		DefaultIfUnset:      r.pattern.DefaultContentTypeIfUnset,
 		UnknownMediaType:    unknownMedia,
+		runtimeByName:       runtimeByName,
 		DefersHeaders:       r.pattern.DefersHeaders,
 		detached:            func() bool { return r.destResolver.WriterDetached(node) },
 	}

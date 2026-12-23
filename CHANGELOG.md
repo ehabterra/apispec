@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A Content-Type set from a runtime value no longer documents `text/plain`.**
+  `c.Header("Content-Type", c.Query("type"))` followed by `c.String` or a raw
+  write now gives the status with no media type. This applies only when the
+  route has no other Content-Type declaration and the value is not a parameter
+  of the declared function or method setting it; overriding an earlier
+  declaration is documented as before (#967).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,
