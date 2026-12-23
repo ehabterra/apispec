@@ -1185,9 +1185,9 @@ func isMarshalerSignature(sig *types.Signature) bool {
 // recordExternalTypeFacts walks t and records an ExternalTypeFact for every
 // external (third-party) named type it contains — directly or nested inside
 // pointers, slices, arrays, maps and channels. It never mutates the type:
-// resolution policy lives entirely in the spec layer. Facts are keyed by both
-// the full import path (github.com/google/uuid.UUID) and the short
-// pkg-qualified name (uuid.UUID) so either lookup form resolves later.
+// resolution policy lives entirely in the spec layer. Facts are keyed by the
+// full import path only (github.com/google/uuid.UUID): a short pkg.Type name
+// is shared by every package of that name, so it cannot say whose fact it is.
 func recordExternalTypeFacts(t types.Type, meta *Metadata) {
 	recordExternalTypeFactsVisited(t, meta, make(map[*types.TypeName]struct{}))
 }
@@ -1216,8 +1216,7 @@ func recordExternalTypeFactsVisited(t types.Type, meta *Metadata, visited map[*t
 			Marshaler:  marshalerKind(tt),
 			Underlying: tt.Underlying().String(),
 		}
-		meta.ExternalTypes[obj.Pkg().Path()+"."+obj.Name()] = fact // full import path
-		meta.ExternalTypes[obj.Pkg().Name()+"."+obj.Name()] = fact // short pkg.Type
+		meta.ExternalTypes[obj.Pkg().Path()+"."+obj.Name()] = fact
 		// Recurse the underlying so e.g. external `type Foo []Bar` also records
 		// Bar when it too is external.
 		recordExternalTypeFactsVisited(tt.Underlying(), meta, visited)
