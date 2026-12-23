@@ -244,6 +244,10 @@ func TestValueOnlyContentTypeWrites(t *testing.T) {
 		{"an empty Type clears the header and declares nothing", call("Type", fiberPkg, "Ctx", lit("")), "", false},
 		{"an empty Type with a charset is unknown, not absent", call("Type", fiberPkg, "Ctx", lit(""), lit("utf-8")), "", true},
 		{"a Type that is not fiber's", call("Type", "example.com/other", "Thing", lit("json")), "", false},
+		{"a runtime value under a constant Content-Type name is unknown", call("Set", "net/http", "Header", lit("Content-Type"), runtimeVal), "", true},
+		{"a runtime value under another header declares nothing", call("Set", "net/http", "Header", lit("X-Request-Id"), runtimeVal), "", false},
+		{"an empty value declares nothing", call("Set", "net/http", "Header", lit("Content-Type"), lit("")), "", false},
+		{"a runtime header name declares nothing", call("Set", "net/http", "Header", runtimeVal, runtimeVal), "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -251,7 +255,7 @@ func TestValueOnlyContentTypeWrites(t *testing.T) {
 			if got != tc.want || ok != (tc.want != "") {
 				t.Errorf("contentTypeHeaderWrite = (%q, %v), want (%q, %v)", got, ok, tc.want, tc.want != "")
 			}
-			if unknown := m.unknownContentTypeWrite(tc.edge); unknown != tc.wantUnknown {
+			if unknown, _ := m.unknownContentTypeWrite(tc.edge); unknown != tc.wantUnknown {
 				t.Errorf("unknownContentTypeWrite = %v, want %v", unknown, tc.wantUnknown)
 			}
 		})

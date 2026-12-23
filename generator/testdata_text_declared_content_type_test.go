@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -45,8 +46,7 @@ func TestTestdata_TextHelperDeclaredContentType(t *testing.T) {
 			{"/json", []string{"application/json"}},
 			{"/csv", []string{"text/csv"}},
 			{"/writer-csv", []string{"text/csv"}},
-			// Change-detector: a runtime-valued Set is read as no declaration.
-			{"/runtime", []string{textPlain}},
+			{"/runtime", nil},
 			{"/xml", []string{"application/xml"}},
 			{"/xml-declared", []string{"application/atom+xml"}},
 			{"/xml-json", []string{"application/json"}},
@@ -61,7 +61,7 @@ func TestTestdata_TextHelperDeclaredContentType(t *testing.T) {
 			{"/undeclared", []string{textPlain}},
 			{"/json", []string{"application/json"}},
 			{"/csv", []string{"text/csv"}},
-			{"/runtime", []string{textPlain}},
+			{"/runtime", nil},
 			{"/xml", []string{"application/xml"}},
 			{"/xml-declared", []string{"application/atom+xml"}},
 			{"/xml-json", []string{"application/json"}},
@@ -119,11 +119,89 @@ func TestTestdata_TextHelperDeclaredContentType(t *testing.T) {
 				}
 				// The negative case spelled out: a declared type never leaves
 				// the fallback behind it.
-				if rt.path != "/undeclared" && rt.path != "/runtime" {
+				if rt.path != "/undeclared" {
 					if _, bad := resp.Content[textPlain]; bad {
 						t.Errorf("GET %s documents the text/plain fallback beside a declared Content-Type", rt.path)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestTestdata_RuntimeContentType(t *testing.T) {
+	common := map[string]string{
+		"/conditional-const-200":       "200=text/csv,text/plain",
+		"/conditional-const-201":       "200=text/csv; 201=text/plain",
+		"/conditional-runtime-200":     "200=text/csv",
+		"/conditional-runtime-201":     "201=text/csv",
+		"/const-runtime-200":           "200=text/csv",
+		"/const-runtime-201":           "201=text/csv",
+		"/const-runtime-bytes-200":     "200=text/csv",
+		"/const-runtime-bytes-201":     "201=text/csv",
+		"/early-return-200":            "200=application/octet-stream; 500=",
+		"/early-return-201":            "201=application/octet-stream; 500=",
+		"/helper-argument-after-const": "200=text/csv",
+		"/helper-const-argument":       "200=application/json",
+		"/helper-runtime-argument":     "200=application/json",
+		"/runtime-bytes":               "200=",
+		"/runtime-const-200":           "200=text/csv",
+		"/runtime-const-201":           "201=text/csv",
+		"/runtime-json":                "200=application/json",
+		"/runtime-local":               "200=",
+		"/runtime-text":                "200=",
+		"/two-const-200":               "200=text/csv,text/xml",
+		"/two-const-201":               "200=text/csv,text/xml; 201=text/xml",
+		"/undeclared-bytes":            "200=text/plain",
+	}
+	frameworks := []struct {
+		name      string
+		cfg       *intspec.APISpecConfig
+		overrides map[string]string
+	}{
+		{"gin", intspec.DefaultGinConfig(), nil},
+		{"echo", intspec.DefaultEchoConfig(), nil},
+		{"fiber", intspec.DefaultFiberConfig(), map[string]string{
+			"/helper-const-argument":   "200=text/plain",
+			"/helper-runtime-argument": "200=text/plain",
+			"/two-const-201":           "201=text/xml",
+		}},
+		{"http", intspec.DefaultHTTPConfig(), map[string]string{
+			"/conditional-const-200": "200=text/csv",
+			"/conditional-const-201": "200=text/csv; 201=",
+			"/two-const-201":         "201=text/xml",
+		}},
+		{"chi", intspec.DefaultChiConfig(), map[string]string{
+			"/conditional-const-200": "200=text/csv",
+			"/conditional-const-201": "200=text/csv; 201=",
+			"/two-const-201":         "201=text/xml",
+		}},
+	}
+
+	for _, fw := range frameworks {
+		t.Run(fw.name, func(t *testing.T) {
+			out := loadTestdata(t, "runtime_content_type_"+fw.name, fw.cfg)
+			noDanglingRefs(t, out)
+			want := maps.Clone(common)
+			maps.Copy(want, fw.overrides)
+			got := map[string]string{}
+			for path, item := range out.Paths {
+				op := opFor(item, "GET")
+				statuses := statusKeys(op)
+				slices.Sort(statuses)
+				responses := make([]string, 0, len(statuses))
+				for _, status := range statuses {
+					responses = append(responses, status+"="+strings.ReplaceAll(strings.Join(contentTypesOf(op, status), ","), textPlain, "text/plain"))
+				}
+				got[path] = strings.Join(responses, "; ")
+			}
+			for path := range want {
+				if got[path] != want[path] {
+					t.Errorf("GET %s = %q, want %q", path, got[path], want[path])
+				}
+			}
+			if len(got) != len(want) {
+				t.Errorf("got %d paths, want %d", len(got), len(want))
 			}
 		})
 	}

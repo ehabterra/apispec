@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A Content-Type set from a runtime value no longer documents `text/plain`.**
+  `c.Header("Content-Type", c.Query("type"))` followed by `c.String` or a raw
+  write now gives the status with no media type. This applies only when the
+  route has no other Content-Type declaration and the value is not a parameter
+  of the declared function or method setting it; overriding an earlier
+  declaration is documented as before (#967).
 - **A middleware variable used inside a nested function is read.** Routes in
   chi's `Route` and `Group` callbacks, fiber's `Route` and other function
   literals were documented as open when their middleware came from a variable of

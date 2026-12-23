@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -269,45 +270,58 @@ func (r *ResponsePatternMatcherImpl) contentTypeHeaderWrite(edge *metadata.CallG
 	return "", false
 }
 
-// unknownContentTypeWrite reports whether the call is a setter that always
-// names Content-Type (ContentTypeWrite.ValueOnly) whose value the analysis
-// cannot turn into a media type: decided at runtime, or an extension the fixed
-// table lacks. The handler DID declare one, so a text helper's text/plain
-// fallback does not apply; which one it is stays unsaid rather than guessed
-// (golden rule #7).
+// unknownContentTypeWrite reports whether the call sets Content-Type to a value
+// the analysis cannot turn into a media type: decided at runtime, or an
+// extension the fixed table lacks. The handler DID declare one, so a text
+// helper's text/plain fallback does not apply; which one it is stays unsaid
+// rather than guessed (golden rule #7).
 //
-// Only the value-only shape, because there the call is the declaration. A
-// `Set(name, value)` whose value is a runtime string keeps being read as no
-// declaration at all.
-func (r *ResponsePatternMatcherImpl) unknownContentTypeWrite(edge *metadata.CallGraphEdge) bool {
+// A name/value write (byName) counts only when its name is the constant
+// Content-Type, and only on a route with no other declaration. A
+// constant empty value declares nothing there, nor as the only argument of a
+// setter that always names Content-Type (ContentTypeWrite.ValueOnly).
+func (r *ResponsePatternMatcherImpl) unknownContentTypeWrite(edge *metadata.CallGraphEdge) (unknown, byName bool) {
 	if edge == nil {
-		return false
+		return false, false
 	}
 	name := r.contextProvider.GetString(edge.Callee.Name)
 	pkg := r.contextProvider.GetString(edge.Callee.Pkg)
 	recv := r.contextProvider.GetString(edge.Callee.RecvType)
-	// Decides on the first matching value-only entry, so their regexes must
-	// stay disjoint or a later entry is shadowed.
+	// Decides on the first matching entry that names Content-Type, so the
+	// regexes of those entries must stay disjoint or a later one is shadowed.
 	for _, w := range r.cfg.Framework.ResponseContext.ContentTypeWrites {
-		if !w.ValueOnly && !w.ExtensionValue {
-			continue
-		}
-		_, valueArg, ok := r.headerWriteArgs(edge, w, name, pkg, recv)
-		if !ok {
+		header, valueArg, ok := r.headerWriteArgs(edge, w, name, pkg, recv)
+		if !ok || !strings.EqualFold(header, contentTypeHeader) {
 			continue
 		}
 		value, ok := r.contextProvider.ConstantValue(valueArg)
+		if !w.ValueOnly && !w.ExtensionValue {
+			return !ok && !isParameterOf(edge.Caller, valueArg), true
+		}
 		if ok && value == "" && len(edge.Args) == 1 {
 			// An empty value clears the header, which leaves nothing declared:
 			// the body's own configured default applies.
-			return false
+			return false, false
 		}
 		if ok && value != "" && w.ExtensionValue {
 			_, ok = mediaTypeOfExtension(value)
 		}
-		return !ok || value == ""
+		return !ok || value == "", false
 	}
-	return false
+	return false, false
+}
+
+func isParameterOf(frame metadata.Call, value *metadata.CallArgument) bool {
+	if value.GetKind() != metadata.KindIdent {
+		return false
+	}
+	var params []*metadata.CallArgument
+	if fn, m := frameDecl(frame); fn != nil {
+		params = fn.Signature.Args
+	} else if m != nil {
+		params = m.Signature.Args
+	}
+	return slices.ContainsFunc(params, func(p *metadata.CallArgument) bool { return p.GetName() == value.GetName() })
 }
 
 // contentTypeHeader is the one header a header write DECLARES the media type

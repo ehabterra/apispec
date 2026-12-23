@@ -768,8 +768,8 @@ func newResponderMedia(cp ContextProvider, meta *metadata.Metadata) *responderMe
 }
 
 func (r *responderMedia) declaration(key string, m *ResponsePatternMatcherImpl, node TrackerNodeInterface) {
-	mediaType, tentative, ok := m.headerDeclaration(node)
-	if !ok {
+	mediaType, tentative, byName, ok := m.headerDeclaration(node)
+	if !ok || byName {
 		return
 	}
 	at := edgePosition(node.GetEdge())
