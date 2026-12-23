@@ -860,8 +860,16 @@ func TestSweepRecordExternalTypeFactsArms(t *testing.T) {
 	rec := types.NewNamed(types.NewTypeName(token.NoPos, extPkg, "R", nil), nil, nil)
 	rec.SetUnderlying(types.NewSlice(rec))
 	recordExternalTypeFacts(rec, m)
-	if _, ok := m.ExternalTypes["lib.R"]; !ok {
+	if _, ok := m.ExternalTypes["github.com/ext/lib.R"]; !ok {
 		t.Errorf("recursive type fact missing: %v", m.ExternalTypes)
+	}
+
+	// Facts are keyed by import path only: "lib.T" would also stand for any
+	// other package named lib, whose facts are not these (issue #976).
+	for _, short := range []string{"lib.T", "lib.R"} {
+		if _, ok := m.ExternalTypes[short]; ok {
+			t.Errorf("short-name key %q recorded: %v", short, m.ExternalTypes)
+		}
 	}
 }
 

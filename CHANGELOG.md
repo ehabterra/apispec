@@ -38,6 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their own type, alone or beside the declared one. A declaration ahead of the
   call is now the body's media type, and a structured body keeps its schema
   (#968).
+- **Two dependencies sharing a package and type name are no longer mixed up.**
+  With `example.org/a/v1.Items` and `example.net/b/v1.Items` in one project,
+  what was learned about one could describe the other, so a response of `a`'s
+  type was documented with `b`'s schema. Such facts are now looked up by import
+  path only (#976).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,

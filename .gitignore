@@ -123,3 +123,6 @@ testdata/external_type_refs/external_type_refs
 testdata/foreign_type_qualification/foreign_type_qualification
 testdata/array_untyped_schemas/array_untyped_schemas
 testdata/named_underlying_types/named_underlying_types
+
+# a `go build` inside the external-type name-clash fixture drops its binary beside main.go
+testdata/external_type_name_clash/external_type_name_clash
