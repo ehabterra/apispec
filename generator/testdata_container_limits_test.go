@@ -27,6 +27,7 @@ import (
 func TestTestdata_ContainerLimits(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "container_limits", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	if post := opFor(pathItem(t, out, "/limits"), "POST"); post == nil {
 		t.Fatalf("POST /limits missing; have %v", mapPathKeys(out.Paths))

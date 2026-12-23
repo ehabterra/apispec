@@ -29,6 +29,12 @@ import (
 func TestTestdata_NamedContainerLimits(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "named_container_limits", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+	for _, path := range []string{"/req", "/tree"} {
+		if opFor(pathItem(t, out, path), "POST") == nil {
+			t.Errorf("POST %s missing; have %v", path, mapPathKeys(out.Paths))
+		}
+	}
 
 	// Each schema as JSON, with the fixture's package left out of the names.
 	render := func(schema *spec.Schema) any {
