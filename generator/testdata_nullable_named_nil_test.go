@@ -62,6 +62,18 @@ func TestTestdata_NullableNamedNil(t *testing.T) {
 		}
 	})
 
+	t.Run("generic fields", func(t *testing.T) {
+		body := responseSchemaOf(t, out, "/page", "GET", "200")
+		page := schemaBySuffix(out.Components.Schemas, "_Page_Reaction")
+		reaction := schemaBySuffix(out.Components.Schemas, "_Reaction")
+		if body == nil || body.Ref == "" || page == nil || reaction == nil {
+			t.Fatalf("expected a Page[Reaction] body and both components; got %v", mapSchemaKeys(out.Components.Schemas))
+		}
+		if prop := page.Properties["data"]; prop == nil || prop.Ref == "" || len(prop.AnyOf) != 0 {
+			t.Errorf("Page[Reaction].data = %+v, want a plain $ref to Reaction", prop)
+		}
+	})
+
 	t.Run("struct fields", func(t *testing.T) {
 		post := schemaBySuffix(out.Components.Schemas, "_Post")
 		if post == nil {
