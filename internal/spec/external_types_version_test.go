@@ -100,10 +100,40 @@ func TestShortNameMatchesBare_Versioned(t *testing.T) {
 		{"v2.T", "example.org/ext/lib/v2.T", true}, // today's short form
 		{"v1.Items", "a/v1.Items", true},
 		{"lib.T", "example.org/ext/other/v2.T", false},
+		// A path that carries its version names one package.
+		{"example.org/aaa/v2.T", "other.net/bbb/v2.T", false},
 		{"lib.T", "[]example.org/ext/lib/v2.T", false},
 	} {
 		if got := shortNameMatchesBare(tc.entry, tc.goType); got != tc.want {
 			t.Errorf("shortNameMatchesBare(%q, %q) = %v, want %v", tc.entry, tc.goType, got, tc.want)
 		}
+	}
+}
+
+// An externalTypes entry for another uuid must not defer the registry for a
+// /v5 type no entry supplies: the lookup says no, so it must too.
+func TestConfigHasExternalType_NotWiderThanLookup(t *testing.T) {
+	for _, name := range []string{"github.com/google/uuid.UUID", "uuid.UUID"} {
+		cfg := &APISpecConfig{ExternalTypes: []ExternalType{{Name: name, OpenAPIType: &Schema{Type: "object"}}}}
+		if configHasExternalType(cfg, "github.com/gofrs/uuid/v5.UUID") {
+			t.Errorf("entry %q claims a gofrs v5 type the lookup would not give it", name)
+		}
+		s, _, ok := resolveExternalType("github.com/gofrs/uuid/v5.UUID", cfg, nil, map[string]*Schema{}, map[string]bool{})
+		if !ok || s == nil || s.Type != "string" || s.Format != "uuid" {
+			t.Errorf("entry %q: gofrs v5 resolves to %+v ok=%v, want string/uuid", name, s, ok)
+		}
+	}
+}
+
+// A full versioned path in typeMapping is exact: it does not reach another
+// module's type of the same short name, and the exact entry still wins.
+func TestLookupConfigSchema_FullVersionedPathIsExact(t *testing.T) {
+	aaa := &Schema{Description: "aaa"}
+	cfg := &APISpecConfig{TypeMapping: []TypeMapping{{GoType: "example.org/aaa/v2.T", OpenAPIType: aaa}}}
+	if got := lookupConfigSchema(cfg, "example.org/aaa/v2.T"); got != aaa {
+		t.Errorf("exact entry lost: %+v", got)
+	}
+	if got := lookupConfigSchema(cfg, "other.net/bbb/v2.T"); got != nil {
+		t.Errorf("another module's type matched: %+v", got)
 	}
 }

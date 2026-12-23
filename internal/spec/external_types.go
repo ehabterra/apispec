@@ -106,6 +106,11 @@ func shortNameMatchesBare(entryName, goType string) bool {
 	if !isBareTypeName(entryName) || !isBareTypeName(goType) {
 		return false
 	}
+	// An entry whose path carries its version names one package: matching it by
+	// the short name "v2.T" would apply it to every other module's /v2 type.
+	if withoutMajorVersion(entryName) != entryName {
+		return false
+	}
 	entry := shortTypeName(entryName)
 	return entry == shortTypeName(goType) || entry == shortTypeName(withoutMajorVersion(goType))
 }
@@ -200,8 +205,11 @@ func configHasExternalType(cfg *APISpecConfig, goType string) bool {
 	if lookupExternalType(cfg, goType) != nil {
 		return true
 	}
-	for _, e := range cfg.ExternalTypes { // then short-name fallback
-		if shortNameMatchesBare(e.Name, goType) {
+	// The short-name fallback keeps its original width, which is all the
+	// lookups above and in the mapper can honour: a wider test here defers the
+	// registry for a type no entry then supplies, leaving a placeholder.
+	for _, e := range cfg.ExternalTypes {
+		if isBareTypeName(e.Name) && isBareTypeName(goType) && shortTypeName(e.Name) == shortTypeName(goType) {
 			return true
 		}
 	}

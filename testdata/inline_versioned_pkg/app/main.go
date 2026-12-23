@@ -9,6 +9,7 @@ import (
 
 	"example.org/ext/foo.v4"
 	"example.org/ext/lib/v2"
+	"other.net/bbb/v2"
 )
 
 func send(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
@@ -36,6 +37,11 @@ func idVar(w http.ResponseWriter, r *http.Request) {
 	var u uuid.UUID
 	send(w, u)
 }
+func otherT(w http.ResponseWriter, r *http.Request) { send(w, bbb.T{}) }
+func otherVar(w http.ResponseWriter, r *http.Request) {
+	var v bbb.T
+	send(w, v)
+}
 func variable(w http.ResponseWriter, r *http.Request) {
 	var v lib.T
 	send(w, v)
@@ -56,6 +62,8 @@ func main() {
 	http.HandleFunc("GET /helper", helper)
 	http.HandleFunc("GET /dotted", dotted)
 	http.HandleFunc("GET /variable", variable)
+	http.HandleFunc("GET /other", otherT)
+	http.HandleFunc("GET /other-var", otherVar)
 	http.HandleFunc("GET /num-var", numVar)
 	http.HandleFunc("GET /uuid", id)
 	http.HandleFunc("GET /uuid-list", idList)

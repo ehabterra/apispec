@@ -147,6 +147,39 @@ func TestTestdata_InlineVersionedPackageConfig(t *testing.T) {
 	}
 }
 
+// A typeMapping written with a full versioned path is that package's alone, and
+// an externalTypes entry for another uuid leaves gofrs v5 its format, inline and
+// through a variable.
+func TestTestdata_InlineVersionedPackageNoCrossModule(t *testing.T) {
+	cfg := spec.DefaultHTTPConfig()
+	cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{
+		GoType: "example.org/ext/lib/v2.T", OpenAPIType: &intspec.Schema{Type: "string", Format: "from-config"},
+	})
+	cfg.ExternalTypes = append(cfg.ExternalTypes, intspec.ExternalType{
+		Name: "github.com/google/uuid.UUID", OpenAPIType: &intspec.Schema{Type: "object"},
+	})
+	out := generateInlineVersioned(t, cfg)
+	noDanglingRefs(t, out)
+	schemaOf := func(path string) *intspec.Schema {
+		return out.Paths[path].Get.Responses["200"].Content["application/json"].Schema
+	}
+	for _, path := range []string{"/value", "/variable"} {
+		if s := schemaOf(path); s == nil || s.Format != "from-config" {
+			t.Errorf("GET %s: want the configured schema for lib/v2.T, got %+v", path, s)
+		}
+	}
+	for _, path := range []string{"/other", "/other-var"} {
+		if got := versionedRefName(schemaOf(path)); got != "other_net_bbb_v2_T" {
+			t.Errorf("GET %s: component %q, want bbb's own other_net_bbb_v2_T", path, got)
+		}
+	}
+	for _, path := range []string{"/uuid", "/uuid-var"} {
+		if s := schemaOf(path); s == nil || s.Type != "string" || s.Format != "uuid" {
+			t.Errorf("GET %s: want string/uuid, got %+v", path, s)
+		}
+	}
+}
+
 func generateInlineVersioned(t *testing.T, cfg *spec.APISpecConfig) *spec.OpenAPISpec {
 	t.Helper()
 	out, err := NewGenerator(cfg).GenerateFromDirectory(filepath.Join("..", "testdata", "inline_versioned_pkg", "app"))
