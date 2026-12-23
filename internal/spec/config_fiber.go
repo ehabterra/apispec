@@ -86,6 +86,18 @@ func DefaultFiberConfig() *APISpecConfig {
 			DefaultContentType:        contentTypeText,
 			DefaultContentTypeIfUnset: true,
 		},
+		// c.Context() is fasthttp's *RequestCtx. Its SetBodyStream(Writer)
+		// streams the body with no Content-Type of its own, so fasthttp sends
+		// text/plain unless the handler declared one (issue #902).
+		ResponsePattern{
+			CallRegex:                 `^SetBodyStream(Writer)?$`,
+			RecvTypeRegex:             `^\*?github\.com/valyala/fasthttp\.\*?RequestCtx$`,
+			StatusArgIndex:            -1,
+			TypeArgIndex:              -1,
+			TextBody:                  true,
+			DefaultContentType:        contentTypeText,
+			DefaultContentTypeIfUnset: true,
+		},
 	)
 	// Fiber's renderers take no status: the value is the only argument that
 	// matters, and the config's ImplicitStatus supplies the 200 (issue #578).
