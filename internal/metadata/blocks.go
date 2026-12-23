@@ -277,6 +277,7 @@ func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
 
 	case *ast.TypeSwitchStmt:
 		c.scope(s.Init, s, parent)
+		c.scope(s.Assign, s, parent)
 		c.stmt(s.Init, parent)
 		c.stmt(s.Assign, parent)
 		c.clauses(s.Body, parent, label)
@@ -304,6 +305,11 @@ func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
 		c.loopBody(s.Body, head, parent, label)
 
 	case *ast.RangeStmt:
+		// `for mw := range xs` declares mw for the loop only; with `=` it writes
+		// a variable that outlives it, so it declares nothing.
+		if s.Tok == token.DEFINE && s.Key != nil {
+			c.add(BlockScope, s.Key.Pos(), s.End(), parent, 0, nil)
+		}
 		c.exprs(parent, s.Key, s.Value, s.X)
 		c.loopBody(s.Body, nil, parent, label)
 

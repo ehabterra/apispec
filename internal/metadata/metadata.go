@@ -3139,11 +3139,22 @@ func markDeclWrites(stmt *ast.AssignStmt, info *types.Info, assigns []Assignment
 		name := metadata.StringPool.GetString(assigns[i].VariableName)
 		for _, lhs := range stmt.Lhs {
 			if id, ok := ast.Unparen(lhs).(*ast.Ident); ok && id.Name == name {
-				assigns[i].Decl = info.Defs[id] != nil
+				// A type switch guard declares one variable per case clause, so
+				// go/types gives its identifier no Defs entry (see Implicits).
+				assigns[i].Decl = info.Defs[id] != nil || isTypeSwitchGuard(stmt)
 				break
 			}
 		}
 	}
+}
+
+// isTypeSwitchGuard reports whether stmt is the `v := x.(type)` of a type switch.
+func isTypeSwitchGuard(stmt *ast.AssignStmt) bool {
+	if stmt.Tok != token.DEFINE || len(stmt.Rhs) != 1 {
+		return false
+	}
+	ta, ok := ast.Unparen(stmt.Rhs[0]).(*ast.TypeAssertExpr)
+	return ok && ta.Type == nil
 }
 
 // takesAddress reports whether a method selection takes its operand's address

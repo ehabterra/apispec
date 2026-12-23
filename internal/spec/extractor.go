@@ -1193,15 +1193,66 @@ func (e *Extractor) securityOfRef(ref MiddlewareRef) securityOf {
 	return securityOf{dedupSecurityRequirements(reqs), public, shapes}
 }
 
+// normalized is the security as a set, for comparing two middleware: the
+// alternatives of a requirement list, the scopes of a requirement and the
+// credential shapes of a scheme mean the same in any order, so `A OR B` and
+// `B OR A` agree. The copy leaves the original, whose order the output keeps.
+func (s securityOf) normalized() securityOf {
+	out := securityOf{public: s.public}
+	for _, req := range s.reqs {
+		cp := make(SecurityRequirement, len(req))
+		for name, scopes := range req {
+			cp[name] = slices.Sorted(slices.Values(scopes))
+		}
+		out.reqs = append(out.reqs, cp)
+	}
+	// Compared member by member, not through a joined key: names and scopes may
+	// hold the separator, and two distinct requirements must not tie. Equal
+	// ones are one alternative whatever order their scopes were written in.
+	slices.SortFunc(out.reqs, compareRequirements)
+	out.reqs = slices.CompactFunc(out.reqs, func(a, b SecurityRequirement) bool {
+		return compareRequirements(a, b) == 0
+	})
+	if s.shapes != nil {
+		out.shapes = make(map[string][]apiKeyShape, len(s.shapes))
+		for name, list := range s.shapes {
+			cp := slices.Clone(list)
+			slices.SortFunc(cp, func(a, b apiKeyShape) int {
+				if c := strings.Compare(a.In, b.In); c != 0 {
+					return c
+				}
+				return strings.Compare(a.Name, b.Name)
+			})
+			out.shapes[name] = cp
+		}
+	}
+	return out
+}
+
+// compareRequirements orders two requirements by their sorted scheme names,
+// then by each scheme's scopes (already sorted by normalized).
+func compareRequirements(a, b SecurityRequirement) int {
+	an, bn := slices.Sorted(maps.Keys(a)), slices.Sorted(maps.Keys(b))
+	if c := slices.Compare(an, bn); c != 0 {
+		return c
+	}
+	for _, name := range an {
+		if c := slices.Compare(a[name], b[name]); c != 0 {
+			return c
+		}
+	}
+	return 0
+}
+
 // alternativesAgree reports whether every candidate documents the same
 // security.
 func (e *Extractor) alternativesAgree(refs []MiddlewareRef) bool {
 	if len(refs) == 0 {
 		return false
 	}
-	first := e.securityOfRef(refs[0])
+	first := e.securityOfRef(refs[0]).normalized()
 	for _, r := range refs[1:] {
-		if !reflect.DeepEqual(first, e.securityOfRef(r)) {
+		if !reflect.DeepEqual(first, e.securityOfRef(r).normalized()) {
 			return false
 		}
 	}
