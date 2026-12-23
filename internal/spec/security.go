@@ -207,6 +207,17 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 		return MiddlewareRef{}, false
 	}
 	name := arg.GetName()
+	// A parameter no write of this variable reaches is passed in: its own name
+	// and package keep every mapping that applied to it, but it is not the
+	// package function it may be spelled like, so that function's body says
+	// nothing about it. This holds whether nothing writes the name or every
+	// write belongs to another variable of the same name.
+	unwrittenParam := func() (MiddlewareRef, bool) {
+		if !arg.Param {
+			return MiddlewareRef{}, false
+		}
+		return MiddlewareRef{FunctionName: name, Pkg: arg.GetPkg(), Position: arg.GetPosition(), Param: true}, true
+	}
 	// A call in a function literal is filed under the declaration around it, at
 	// any depth, so its variable is read from there.
 	body := enclosingBody(meta, edge)
@@ -218,7 +229,7 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 	if arg.Param && !slices.ContainsFunc(body.params, func(p *metadata.CallArgument) bool {
 		return p != nil && p.GetName() == name
 	}) {
-		return MiddlewareRef{FunctionName: name, Pkg: arg.GetPkg(), Position: arg.GetPosition(), Param: true}, true
+		return unwrittenParam()
 	}
 	writes := lookupAssignments(edge, name, meta)
 	if len(writes) == 0 {
@@ -241,14 +252,7 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 		return MiddlewareRef{FunctionName: name, Pkg: arg.GetPkg(), Position: arg.GetPosition(), Alts: alts}, true
 	}
 	if len(writes) == 0 {
-		// A parameter nothing writes to is passed in: its own name and package
-		// keep every mapping that applied to it, but it is not the package
-		// function it may be spelled like, so that function's body says nothing
-		// about it.
-		if arg.Param {
-			return MiddlewareRef{FunctionName: name, Pkg: arg.GetPkg(), Position: arg.GetPosition(), Param: true}, true
-		}
-		return MiddlewareRef{}, false
+		return unwrittenParam()
 	}
 	at := callPoint(edge)
 	if at.pos.valid() {
@@ -273,7 +277,7 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 			})
 		})
 		if len(writes) == 0 {
-			return MiddlewareRef{}, false
+			return unwrittenParam()
 		}
 	}
 	set := &handlerValueSet{meta: meta, flow: flow}
@@ -773,6 +777,10 @@ func rangedRefs(list *metadata.CallArgument) []MiddlewareRef {
 	}
 	var out []MiddlewareRef
 	for _, el := range list.Args {
+		// A keyed element (`{0: jwtAuth}`, or a map's value) holds its value in Fun.
+		if el != nil && el.GetKind() == metadata.KindKeyValue && el.Fun != nil {
+			el = el.Fun
+		}
 		if el != nil && (el.Local || el.Param) {
 			continue
 		}

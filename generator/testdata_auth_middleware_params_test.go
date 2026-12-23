@@ -43,6 +43,7 @@ func TestTestdata_AuthMiddlewareParamsKeepMappings(t *testing.T) {
 		{"/method-param", "GET", true},
 		{"/field", "GET", true},
 		{"/param-direct", "GET", true},
+		{"/inner-shadow-open", "GET", true},
 		{"/direct", "GET", false},
 	})
 	out, _, _ = generateReassignedRefs(t, paramsFixture, paramsConfig(`^auth-middleware-params-gin/auth$`))
@@ -53,6 +54,7 @@ func TestTestdata_AuthMiddlewareParamsKeepMappings(t *testing.T) {
 		{"/method-param", "GET", false},
 		{"/field", "GET", false},
 		{"/param-direct", "GET", false},
+		{"/inner-shadow-open", "GET", false},
 	})
 }
 
@@ -62,6 +64,7 @@ func TestTestdata_AuthMiddlewareParamNamedLikeFunction(t *testing.T) {
 	out, unresolved, _ := generateReassignedRefs(t, paramsFixture, spec.DefaultGinConfig())
 	checkReassigned(t, out, []reassignedCase{
 		{"/param-direct", "GET", false},
+		{"/inner-shadow-open", "GET", false},
 	})
 	for _, r := range unresolved {
 		if r.FunctionName == "jwtGuard" {

@@ -29,10 +29,17 @@ import (
 // route keeps its guard; inside it the name is the clause's own and nothing is
 // known of it. A `=` range clause writes the outer variable instead.
 var clauseCases = []reassignedCase{
-	{"/rv-after", "GET", true}, {"/rv-in", "GET", false}, {"/ro-in", "GET", false}, {"/rl-guard", "GET", false},
+	{"/rv-after", "GET", true}, {"/rv-in", "GET", false}, {"/ro-in", "GET", false}, {"/rl-guard", "GET", false}, {"/rl-keyed", "GET", false},
 	{"/ri-after", "GET", true}, {"/ri-in", "GET", false},
 	{"/rk-after", "GET", true},
 	{"/rn-after", "GET", true},
+	// Change detector: a closure in the range header writes the OUTER variable,
+	// so after the loop it holds rateLimit() and the route should be undecided.
+	// The range declaration's scope covers its header, so the closure's write is
+	// taken for the range variable's and dropped, and the outer jwtAuth() is
+	// read. Fixing it needs the header as a region of its own (it is visible
+	// to neither the range variable nor the body); flip this when it is.
+	{"/rh-after", "GET", true},
 	{"/rc-after", "GET", true}, {"/rc-in", "GET", false},
 	{"/re-after", "GET", false}, {"/re-in", "GET", false},
 	{"/ts-after", "GET", true}, {"/ts-in", "GET", false},
@@ -47,7 +54,7 @@ var clauseCases = []reassignedCase{
 // lists only rateLimit(), and a type switch binding or a received value shows
 // nothing: those are listed quietly, like a copy.
 var clauseReported = map[string]string{
-	"/rv-in": "mw", "/ri-in": "mw", "/rc-in": "mw", "/rl-guard": "m",
+	"/rv-in": "mw", "/ri-in": "mw", "/rc-in": "mw", "/rl-guard": "m", "/rl-keyed": "m",
 	"/re-in": "mw", "/re-after": "mw",
 }
 

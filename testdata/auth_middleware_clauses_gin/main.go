@@ -46,6 +46,13 @@ func rangeList(r *gin.Engine) {
 	}
 }
 
+// A keyed element holds its value like a plain one.
+func rangeKeyed(r *gin.Engine) {
+	for _, m := range []gin.HandlerFunc{rateLimit(), 1: jwtAuth()} {
+		r.GET("/rl-keyed", m, health)
+	}
+}
+
 func rangeIndex(r *gin.Engine) {
 	mw := jwtAuth()
 	for i, mw := range []gin.HandlerFunc{rateLimit()} {
@@ -116,11 +123,23 @@ func ifInit(r *gin.Engine) {
 	r.GET("/if-after", mw, health)
 }
 
+// A closure in the range header writes the outer variable, which the range
+// variable does not shadow there: after the loop it holds rateLimit().
+func rangeHeader(r *gin.Engine) {
+	mw := jwtAuth()
+	for _, mw := range func() []gin.HandlerFunc { mw = rateLimit(); return nil }() {
+		_ = mw
+	}
+	r.GET("/rh-after", mw, health)
+}
+
 func main() {
 	r := gin.New()
 	rangeValue(r)
 	rangeOnly(r)
+	rangeHeader(r)
 	rangeList(r)
+	rangeKeyed(r)
 	rangeIndex(r)
 	rangeKey(r, nil)
 	rangeInt(r)

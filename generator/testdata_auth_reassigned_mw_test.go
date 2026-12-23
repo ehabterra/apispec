@@ -168,6 +168,16 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 		// Inside a function literal.
 		{"/closure-jwt", "GET", true},
 		{"/closure-open", "GET", false},
+		// A literal's own parameter named like a package function, one named
+		// like an unwritten function parameter, and the declaration's parameter
+		// they shadow: open, since no mapping covers any of them.
+		{"/lit-param-named", "GET", false},
+		{"/shadowed-unwritten", "GET", false},
+		{"/outer-unwritten", "GET", false},
+		{"/both-open", "GET", false},
+		{"/both-closure-jwt", "GET", false},
+		{"/both-outer-jwt", "GET", true},
+		{"/param-set-jwt", "GET", true},
 		// Two non-auth middleware: nothing to document.
 		{"/neg", "GET", false},
 	})
