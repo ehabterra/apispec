@@ -353,12 +353,12 @@ type ResponseInfo struct {
 	// on its chain is its media type (issue #652).
 	MediaTypeFromHeader bool
 
-	// DefaultIfUnset marks a text body whose ContentType is a fallback that
-	// applies only when the handler declared no Content-Type before it (see
-	// ResponsePattern.DefaultContentTypeIfUnset). It has no schema of its own,
-	// so a declaration in effect on its chain is its media type even when that
-	// is one a serializer produces, which adoption otherwise refuses (issue
-	// #956).
+	// DefaultIfUnset marks a body whose ContentType is a fallback that applies
+	// only when the handler declared no Content-Type before it (see
+	// ResponsePattern.DefaultContentTypeIfUnset). The call keeps a header that
+	// is already set, so a declaration in effect on its chain is its media type
+	// even when that is one a serializer produces, which adoption otherwise
+	// refuses (issues #956, #968).
 	DefaultIfUnset bool
 
 	// UnknownMediaType marks a Content-Type declaration whose media type the
@@ -3106,9 +3106,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	//
 	// Not a tentative declaration: its media type is one a serializer
 	// produces, and beside a body the body describes itself (issue #570). A
-	// text body with a fallback media type (DefaultIfUnset) is the exception:
-	// it has no schema to describe itself with, so what the handler declared
-	// is what it goes out under (issue #956).
+	// body with a fallback media type (DefaultIfUnset) is the exception: the
+	// call keeps a header that is already set, so what the handler declared is
+	// what it goes out under (issues #956, #968).
 	adoptedBy := func(f *fragment) (d *fragment, always bool) {
 		if !f.resp.MediaTypeFromHeader || f.resp.RawBytes || f.resp.HeaderDeclaration || bodyless(f.resp) {
 			return nil, false
@@ -3135,7 +3135,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				// Sent under a media type nothing here can name: the status is
 				// real and the body's shape under it is not claimed.
 				cp.BodyType, cp.Schema = "", nil
-			case cp.DefaultIfUnset && isJSONMediaType(cp.ContentType):
+			case cp.DefaultIfUnset && isJSONMediaType(cp.ContentType) && (cp.Schema == nil || cp.Schema.Ref == ""):
 				// A text helper writing a JSON document: the string's Go type
 				// is not the document's shape (see rawDocumentSchema). Keyed on
 				// the declared type's syntax, not on the configured default: a

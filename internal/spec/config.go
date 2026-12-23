@@ -944,10 +944,9 @@ type ResponsePattern struct {
 	// `render.PlainText`, fiber's `c.JSON`) is not this — it stays a fixed
 	// DefaultContentType or SetsContentType.
 	//
-	// A body that carries no schema of its own (text) adopts a declaration
-	// whatever media type it names, including the ones a serializer produces
-	// (see ResponseInfo.DeclarationOnly): the text is not described by anything
-	// else beside it.
+	// Such a body adopts a declaration whatever media type it names, including
+	// the ones a serializer produces (see ResponseInfo.DeclarationOnly): the
+	// call leaves a header that is already set alone.
 	DefaultContentTypeIfUnset bool `yaml:"defaultContentTypeIfUnset,omitempty" json:"defaultContentTypeIfUnset,omitempty"`
 
 	// SerializedBodyOnly marks a derived responder whose body parameter is
@@ -2042,9 +2041,10 @@ func anyCallRegex(writes []ContentTypeWrite) string {
 // (fileSenderPatterns, statusOnlyPatterns).
 //
 // ifUnset marks a renderer that sets its media type only when the handler has
-// declared none (see ResponsePattern.DefaultContentTypeIfUnset). Only String
-// is one here: it is the text helper, with no schema to describe the body
-// itself. The structured renderers are left as they were.
+// declared none (see ResponsePattern.DefaultContentTypeIfUnset) wherever it is
+// found, which is String. The others depend on the framework: gin and echo
+// write all of them that way, so their configs pass keepsDeclared, while a
+// net/http helper of the same name may overwrite the header.
 var rendererMediaTypes = []struct {
 	call      string
 	mediaType string
@@ -2219,13 +2219,13 @@ func fileSenderPatterns(recvTypeRegex string, writtenStatusWins bool, calls ...s
 // receiver scope, the status/type argument positions, the write-destination
 // gate — so the split changes the media type and nothing else. Callers pass
 // the pattern they used to write out by hand.
-func rendererResponsePatterns(base ResponsePattern) []ResponsePattern {
+func rendererResponsePatterns(base ResponsePattern, keepsDeclared bool) []ResponsePattern {
 	out := make([]ResponsePattern, 0, len(rendererMediaTypes)+1)
 	for _, r := range rendererMediaTypes {
 		p := base
 		p.CallRegex = `^(?i)` + r.call + `$`
 		p.DefaultContentType = r.mediaType
-		p.DefaultContentTypeIfUnset = r.ifUnset
+		p.DefaultContentTypeIfUnset = r.ifUnset || keepsDeclared
 		out = append(out, p)
 	}
 	p := base

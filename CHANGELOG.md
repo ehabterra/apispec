@@ -37,11 +37,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literals were documented as open when their middleware came from a variable of
   the enclosing function. If the variable is changed after the nested function,
   which middleware it holds is not known, and it is reported (#984).
+- **gin and echo renderers honour a declared Content-Type.** `c.XML`, `c.YAML`,
+  `c.HTML` and `c.ProtoBuf` in gin, and `c.XML` and `c.HTML` in echo, set their
+  media type only when the handler has declared none, but were documented under
+  their own type, alone or beside the declared one. A declaration ahead of the
+  call is now the body's media type, and a structured body keeps its schema
+  (#968).
 - **Two dependencies sharing a package and type name are no longer mixed up.**
   With `example.org/a/v1.Items` and `example.net/b/v1.Items` in one project,
   what was learned about one could describe the other, so a response of `a`'s
   type was documented with `b`'s schema. Such facts are now looked up by import
-  path only (#976).
+  path only (#976, thanks @ezherulutas in #981).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,
@@ -65,6 +71,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself. Handlers written as `(&T{}).list` get the same operationId as through a
   variable, `pkg.T.list`, so expect those ids to change (#884, thanks
   @nianshou555qiansui in #961).
+- **Only the listed packages count as well-known types.** Any type called
+  `uuid.UUID`, `decimal.Decimal` or `json.RawMessage` was documented as the
+  well-known one, whichever module it came from. The built-in list now matches
+  the full import path, and names more of the libraries it covers:
+  `pborman/uuid`, `twinj/uuid`, `myesui/uuid`, `gofrs/uuid/v3`,
+  `govalues/decimal`, `greatcloak/decimal` and `segmentio/encoding/json`. For a
+  fork or another library, add a `typeMapping` entry; those still match by short
+  name (#983).
 - **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
   a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
   `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and
@@ -82,7 +96,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was a bare object. It now has `additionalProperties`, as `map[string]string`
   does, and so do maps keyed by a named string or integer or by a type with
   `MarshalText`. A key `encoding/json` cannot write still gives a bare object
-  (#978).
+  (#978, thanks @web-expert93 in #988).
+- **fiber responses streamed with `SetBodyStream` or `SetBodyStreamWriter` are
+  documented.** They had only the no-response placeholder. They are now a `200`
+  with the Content-Type the handler declares, before or after the stream, or
+  fasthttp's `text/plain` default. Other headers set after the stream are kept
+  (#902, thanks @jay23606 in #945).
+- **`schema.nullableWhenNil` covers named types.** A field or response body of a
+  named slice, map, pointer or interface type now admits `null`, as an unnamed
+  one did. Types with their own `MarshalJSON` or `MarshalText` don't (#948,
+  thanks @Gamttae in #960).
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as

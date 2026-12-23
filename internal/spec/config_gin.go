@@ -92,7 +92,7 @@ func DefaultGinConfig() *APISpecConfig {
 		typedRendererCall{call: `^JSONP$`, typeArg: 1, mediaType: contentTypeJSONP},
 		typedRendererCall{call: `^TOML$`, typeArg: 1, mediaType: contentTypeTOML},
 	)...)
-	responsePatterns = append(responsePatterns, rendererResponsePatterns(ginRenderer)...)
+	responsePatterns = append(responsePatterns, rendererResponsePatterns(ginRenderer, true)...)
 	// c.Status(code) sets the status a later body is sent under, like
 	// WriteHeader, but sends no headers: a Content-Type set after it still
 	// applies (issue #652). c.Redirect's location goes in a header, not the

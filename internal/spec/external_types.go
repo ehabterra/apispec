@@ -35,9 +35,10 @@ import (
 // wellKnownExternalSchemas seeds the common ecosystem types whose JSON form is
 // well established, so they render with a precise OpenAPI format instead of a
 // featureless string. This is *data*: adding a library is a one-line change,
-// identical in shape to a user typeMapping entry. Keyed by both the full
-// import path and the short pkg-qualified name; resolveExternalType also falls
-// back to the short form, so listing both is belt-and-suspenders.
+// identical in shape to a user typeMapping entry. Keyed by the full import path
+// and nothing shorter, since any module may have a package uuid with a type UUID
+// (#983). So every path a library is imported by needs its own entry, major
+// versions (/v5) included.
 var wellKnownExternalSchemas = map[string]*Schema{
 	// UUID libraries — RFC-4122 canonical strings, validated by `format: uuid`.
 	// (ULIDs are intentionally NOT here: they are Crockford Base32, not UUIDs,
@@ -45,14 +46,19 @@ var wellKnownExternalSchemas = map[string]*Schema{
 	// to a plain string via their TextMarshaler, which is correct.)
 	"github.com/google/uuid.UUID":    {Type: "string", Format: "uuid"},
 	"github.com/gofrs/uuid.UUID":     {Type: "string", Format: "uuid"},
+	"github.com/gofrs/uuid/v3.UUID":  {Type: "string", Format: "uuid"},
 	"github.com/gofrs/uuid/v5.UUID":  {Type: "string", Format: "uuid"},
 	"github.com/satori/go.uuid.UUID": {Type: "string", Format: "uuid"},
-	"uuid.UUID":                      {Type: "string", Format: "uuid"},
+	"github.com/pborman/uuid.UUID":   {Type: "string", Format: "uuid"},
+	"github.com/twinj/uuid.UUID":     {Type: "string", Format: "uuid"},
+	"github.com/myesui/uuid.UUID":    {Type: "string", Format: "uuid"},
+	"uuid.UUID":                      {Type: "string", Format: "uuid"}, // the standard library's, since Go 1.27
 
 	// Decimal libraries serialize as a precision-preserving string. `decimal`
 	// is a non-standard (annotative) format, so validators ignore it.
 	"github.com/shopspring/decimal.Decimal": {Type: "string", Format: "decimal"},
-	"decimal.Decimal":                       {Type: "string", Format: "decimal"},
+	"github.com/govalues/decimal.Decimal":   {Type: "string", Format: "decimal"},
+	"github.com/greatcloak/decimal.Decimal": {Type: "string", Format: "decimal"},
 
 	// json.RawMessage is bytes copied verbatim into the document, so it is any
 	// JSON value — object, array, number, string or null. The structural rule
@@ -69,7 +75,8 @@ var wellKnownExternalSchemas = map[string]*Schema{
 	"github.com/labstack/echo/v4.HTTPError": echoHTTPErrorSchema(),
 	"github.com/labstack/echo/v5.HTTPError": echoHTTPErrorSchema(),
 	"encoding/json.RawMessage":              {Description: rawJSONNote},
-	"json.RawMessage":                       {Description: rawJSONNote},
+	// An alias of encoding/json's, which a field typed by it is named for.
+	"github.com/segmentio/encoding/json.RawMessage": {Description: rawJSONNote},
 
 	// NOTE: database/sql.Null* deliberately omitted. They have no custom JSON
 	// marshaler, so encoding/json emits the struct ({"String":"…","Valid":…}).
@@ -262,11 +269,9 @@ func resolveExternalType(goType string, cfg *APISpecConfig, meta *metadata.Metad
 		return nil, nil, false
 	}
 
-	// 1. Built-in registry (data). Try full name then short form.
+	// 1. Built-in registry (data). Exact name only: a short name may belong to
+	// another package.
 	if s, ok := wellKnownExternalSchemas[goType]; ok {
-		return cloneSchema(s), nil, true
-	}
-	if s, ok := wellKnownExternalSchemas[shortTypeName(goType)]; ok {
 		return cloneSchema(s), nil, true
 	}
 
