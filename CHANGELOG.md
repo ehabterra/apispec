@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Components for inline values of a versioned package are named by the full
+  package path.** `Encode(lib.T{})` or `lib.Num(1)` with `lib` in a `/v2`
+  module named the component `..._lib_T`, apart from the same type reached
+  through a variable, `..._lib_v2_T`, so one type could appear twice, under a
+  name that could clash with another package's. Both now give `..._lib_v2_T`.
+  Expect renamed components where such a value is written in place, for example
+  `github_com_gofiber_fiber_Map` is now `github_com_gofiber_fiber_v2_Map` (#982).
 - **A limit of zero is written to the spec.** `validate:"min=0"` and the implied
   lower bound of an unsigned type were dropped, because zero read as "not set".
   Every unsigned number now carries `minimum: 0`, so expect those lines when you

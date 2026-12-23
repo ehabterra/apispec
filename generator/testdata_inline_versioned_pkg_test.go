@@ -1,0 +1,97 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	intspec "github.com/ehabterra/apispec/internal/spec"
+	"github.com/ehabterra/apispec/spec"
+)
+
+// TestTestdata_InlineVersionedPackage locks in #982: a type written in place
+// (`lib.T{}`, `lib.Num(1)`) named its component for the package's last path
+// element, so one in a /v2 module became `..._lib_T`, apart from the same type
+// through a variable, `..._lib_v2_T`. A path whose last element is not the
+// package name (`foo.v4`) came out as yet another name.
+func TestTestdata_InlineVersionedPackage(t *testing.T) {
+	g := NewGenerator(spec.DefaultHTTPConfig())
+	out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", "inline_versioned_pkg", "app"))
+	if err != nil || out == nil {
+		t.Fatalf("generate: %v", err)
+	}
+	noDanglingRefs(t, out)
+
+	const (
+		libT  = "example_org_ext_lib_v2_T"
+		libN  = "example_org_ext_lib_v2_Num"
+		fooD  = "example_org_ext_foo_v4_Doc"
+		short = "example_org_ext_lib_T"
+	)
+	ref := func(path string) string {
+		t.Helper()
+		item, ok := out.Paths[path]
+		if !ok {
+			t.Fatalf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+		}
+		resp, ok := item.Get.Responses["200"]
+		if !ok {
+			t.Fatalf("GET %s: no 200", path)
+		}
+		sch := resp.Content["application/json"].Schema
+		if sch == nil {
+			t.Fatalf("GET %s: no schema", path)
+		}
+		return versionedRefName(sch)
+	}
+
+	for path, want := range map[string]string{
+		"/value": libT, "/pointer": libT, "/slice": libT, "/map": libT,
+		"/helper": libT, "/variable": libT, "/default": libT,
+		"/convert": libN, "/dotted": fooD, "/dotted-var": fooD,
+	} {
+		if got := ref(path); got != want {
+			t.Errorf("GET %s: component %q, want %q", path, got, want)
+		}
+	}
+
+	// One component per type, not one per spelling.
+	for name := range out.Components.Schemas {
+		if name == short || strings.HasPrefix(name, "example_org_ext_foo_v4_foo_") {
+			t.Errorf("component %q names the package by its last path element", name)
+		}
+	}
+
+	// Functions, constants and variables selected from a /v2 package are not
+	// types and render as before.
+	for _, path := range []string{"/label", "/version"} {
+		item := out.Paths[path]
+		sch := item.Get.Responses["200"].Content["application/json"].Schema
+		if sch == nil || sch.Type != "string" {
+			t.Errorf("GET %s: want an inline string, got %+v", path, sch)
+		}
+	}
+}
+
+func versionedRefName(s *intspec.Schema) string {
+	for _, sub := range []*intspec.Schema{s, s.Items, s.AdditionalProperties} {
+		if sub != nil && sub.Ref != "" {
+			return sub.Ref[strings.LastIndexByte(sub.Ref, '/')+1:]
+		}
+	}
+	return ""
+}
