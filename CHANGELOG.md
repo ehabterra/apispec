@@ -83,10 +83,11 @@ install `@v0.5.17`.
   name decides it). Expect `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to
   lose its `bearerAuth` and appear in that report. A variable holding a copy of
   another (`mw := other`) or an element of a list (`for _, mw := range list`)
-  is not followed: the route gets no security, a mapping that names only a
-  package no longer covers it, and only `--verbose` lists the variable, so
-  `--strict` does not fail on it. Map the variable's name to settle it (#996). A
-  variable a range clause, type switch or select case declares ends with that statement,
+  is not followed: the route gets no security, and a mapping that names only the
+  package where the routes are registered no longer covers it. Often only
+  `--verbose` lists the variable, so do not rely on `--strict` to catch it. Map
+  the variable's name to settle it (#996). A variable a range clause, type
+  switch or select case declares ends with that statement,
   so a route after it reads the outer variable again, and one inside a range
   loop over a list written there is reported only when an element may be a
   guard. `--strict` counts these reports too, so a check that passed on v0.5.17
