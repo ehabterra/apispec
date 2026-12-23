@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/gofrs/uuid/v5"
 	"net/http"
 
 	"example.org/ext/foo.v4"
@@ -25,6 +26,16 @@ func dottedVar(w http.ResponseWriter, r *http.Request) {
 	var v foo.Doc
 	send(w, v)
 }
+func numVar(w http.ResponseWriter, r *http.Request) {
+	var n lib.Num
+	send(w, n)
+}
+func id(w http.ResponseWriter, r *http.Request)     { send(w, uuid.UUID{}) }
+func idList(w http.ResponseWriter, r *http.Request) { send(w, []uuid.UUID{{}}) }
+func idVar(w http.ResponseWriter, r *http.Request) {
+	var u uuid.UUID
+	send(w, u)
+}
 func variable(w http.ResponseWriter, r *http.Request) {
 	var v lib.T
 	send(w, v)
@@ -45,6 +56,10 @@ func main() {
 	http.HandleFunc("GET /helper", helper)
 	http.HandleFunc("GET /dotted", dotted)
 	http.HandleFunc("GET /variable", variable)
+	http.HandleFunc("GET /num-var", numVar)
+	http.HandleFunc("GET /uuid", id)
+	http.HandleFunc("GET /uuid-list", idList)
+	http.HandleFunc("GET /uuid-var", idVar)
 	http.HandleFunc("GET /dotted-var", dottedVar)
 	http.HandleFunc("GET /label", label)
 	http.HandleFunc("GET /version", version)

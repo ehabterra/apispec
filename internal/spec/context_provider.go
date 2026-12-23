@@ -395,10 +395,10 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 			}
 			// A type written in place (`lib.T{}`, `lib.Num(1)`) carries its package's
 			// full path on the selector. Rendering the qualifier from the ident
-			// goes through DefaultPackageName, which drops a /vN suffix and
-			// mistakes `foo.v4` for a file extension, so the component came out
-			// named for another package than the one the same type reaches
-			// through a variable (#982).
+			// goes through DefaultPackageName, which drops a /vN suffix and, for a
+			// path whose last element is not the package name (`foo.v4`), guesses
+			// the name wrong, so the component was named for another package than
+			// the one the same type reaches through a variable (#982).
 			if arg.X.GetKind() == metadata.KindIdent && arg.X.GetType() == "" &&
 				arg.Sel != nil && arg.Sel.GetPkg() != "" && arg.Sel.GetPkg() == arg.X.GetPkg() &&
 				arg.Sel.GetType() == arg.Sel.GetName() {

@@ -45,6 +45,7 @@ var wellKnownExternalSchemas = map[string]*Schema{
 	// to a plain string via their TextMarshaler, which is correct.)
 	"github.com/google/uuid.UUID":    {Type: "string", Format: "uuid"},
 	"github.com/gofrs/uuid.UUID":     {Type: "string", Format: "uuid"},
+	"github.com/gofrs/uuid/v5.UUID":  {Type: "string", Format: "uuid"},
 	"github.com/satori/go.uuid.UUID": {Type: "string", Format: "uuid"},
 	"uuid.UUID":                      {Type: "string", Format: "uuid"},
 
@@ -102,8 +103,67 @@ func isBareTypeName(s string) bool {
 // entry never matches "[]github.com/google/uuid.UUID"). Exact matches are
 // handled by the caller's first pass.
 func shortNameMatchesBare(entryName, goType string) bool {
-	return isBareTypeName(entryName) && isBareTypeName(goType) &&
-		shortTypeName(entryName) == shortTypeName(goType)
+	if !isBareTypeName(entryName) || !isBareTypeName(goType) {
+		return false
+	}
+	entry := shortTypeName(entryName)
+	return entry == shortTypeName(goType) || entry == shortTypeName(withoutMajorVersion(goType))
+}
+
+// withoutMajorVersion drops the /vN major-version segment of a type's package
+// path ("github.com/gofrs/uuid/v5.UUID" -> "github.com/gofrs/uuid.UUID"). Only
+// a real one, v2 or above after a path element: "a/v1.Items" is a package
+// named v1, and a name with no slash has no path to strip.
+func withoutMajorVersion(name string) string {
+	slash, dot := strings.LastIndex(name, "/"), strings.LastIndex(name, ".")
+	if slash < 0 || dot < slash {
+		return name
+	}
+	path, typ := name[:dot], name[dot:]
+	i := strings.LastIndex(path, "/")
+	if i <= 0 || !isMajorVersionSegment(path[i+1:]) {
+		return name
+	}
+	return path[:i] + typ
+}
+
+// isMajorVersionSegment reports whether s is "v2", "v3", ...: the suffix Go
+// modules of major version 2 and up carry in their path.
+func isMajorVersionSegment(s string) bool {
+	if len(s) < 2 || s[0] != 'v' || s[1] == '0' || s[1] == '1' && len(s) == 2 {
+		return false
+	}
+	for _, r := range s[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// lookupExternalType returns the user's externalTypes entry for a type: the
+// exact name first, then the name without its /vN segment, so an entry written
+// for "example.org/lib.T" still applies to "example.org/lib/v2.T". It never
+// matches by short name: that is typeMapping's, and across modules it is a
+// guess. Every use of externalTypes goes through here, or one of them sees an
+// entry the others do not and the type ends as a placeholder.
+func lookupExternalType(cfg *APISpecConfig, name string) *ExternalType {
+	if cfg == nil {
+		return nil
+	}
+	for i := range cfg.ExternalTypes {
+		if cfg.ExternalTypes[i].Name == name {
+			return &cfg.ExternalTypes[i]
+		}
+	}
+	if bare := withoutMajorVersion(name); bare != name {
+		for i := range cfg.ExternalTypes {
+			if cfg.ExternalTypes[i].Name == bare {
+				return &cfg.ExternalTypes[i]
+			}
+		}
+	}
+	return nil
 }
 
 // lookupConfigSchema returns the user-configured typeMapping schema for goType.
@@ -137,10 +197,8 @@ func configHasExternalType(cfg *APISpecConfig, goType string) bool {
 	if cfg == nil {
 		return false
 	}
-	for _, e := range cfg.ExternalTypes { // exact first
-		if e.Name == goType {
-			return true
-		}
+	if lookupExternalType(cfg, goType) != nil {
+		return true
 	}
 	for _, e := range cfg.ExternalTypes { // then short-name fallback
 		if shortNameMatchesBare(e.Name, goType) {

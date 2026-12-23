@@ -5,7 +5,10 @@ go 1.24
 require (
 	example.org/ext/foo.v4 v1.0.0
 	example.org/ext/lib/v2 v2.0.0
+	github.com/gofrs/uuid/v5 v5.0.0
 )
+
+replace github.com/gofrs/uuid/v5 => ../uuid5
 
 replace example.org/ext/lib/v2 => ../lib/v2
 

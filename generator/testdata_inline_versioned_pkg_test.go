@@ -24,10 +24,10 @@ import (
 )
 
 // TestTestdata_InlineVersionedPackage locks in #982: a type written in place
-// (`lib.T{}`, `lib.Num(1)`) named its component for the package's last path
-// element, so one in a /v2 module became `..._lib_T`, apart from the same type
-// through a variable, `..._lib_v2_T`. A path whose last element is not the
-// package name (`foo.v4`) came out as yet another name.
+// (`lib.T{}`, `lib.Num(1)`) was rendered through a path that drops the /vN
+// segment, so one in a /v2 module was named `..._lib_T`, apart from the same
+// type through a variable, `..._lib_v2_T`. A path whose last element is not the
+// package name (`foo.v4`) came out as yet another name, `..._foo_v4_foo_Doc`.
 func TestTestdata_InlineVersionedPackage(t *testing.T) {
 	g := NewGenerator(spec.DefaultHTTPConfig())
 	out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", "inline_versioned_pkg", "app"))
@@ -76,6 +76,17 @@ func TestTestdata_InlineVersionedPackage(t *testing.T) {
 		}
 	}
 
+	// A well-known type in a /v5 module keeps its format, inline or not.
+	for _, path := range []string{"/uuid", "/uuid-var"} {
+		sch := out.Paths[path].Get.Responses["200"].Content["application/json"].Schema
+		if sch == nil || sch.Type != "string" || sch.Format != "uuid" {
+			t.Errorf("GET %s: want string/uuid, got %+v", path, sch)
+		}
+	}
+	if sch := out.Paths["/uuid-list"].Get.Responses["200"].Content["application/json"].Schema; sch == nil || sch.Items == nil || sch.Items.Format != "uuid" {
+		t.Errorf("GET /uuid-list: want an array of uuid, got %+v", sch)
+	}
+
 	// Functions, constants and variables selected from a /v2 package are not
 	// types and render as before.
 	for _, path := range []string{"/label", "/version"} {
@@ -94,4 +105,53 @@ func versionedRefName(s *intspec.Schema) string {
 		}
 	}
 	return ""
+}
+
+// TestTestdata_InlineVersionedPackageConfig: configuration written without the
+// version keeps applying to a type of a /vN package, written in place or held in
+// a variable. Both lists are keyed the way the docs show them.
+func TestTestdata_InlineVersionedPackageConfig(t *testing.T) {
+	num := &intspec.Schema{Type: "integer", Format: "int-from-config"}
+	for _, goType := range []string{"lib.Num", "example.org/ext/lib.Num", "example.org/ext/lib/v2.Num"} {
+		t.Run("typeMapping "+goType, func(t *testing.T) {
+			cfg := spec.DefaultHTTPConfig()
+			cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{GoType: goType, OpenAPIType: num})
+			out := generateInlineVersioned(t, cfg)
+			for _, path := range []string{"/convert", "/num-var"} {
+				sch := out.Paths[path].Get.Responses["200"].Content["application/json"].Schema
+				if sch == nil || sch.Format != "int-from-config" {
+					t.Errorf("GET %s: want the configured schema, got %+v", path, sch)
+				}
+			}
+		})
+	}
+
+	for _, name := range []string{"example.org/ext/lib.T", "example.org/ext/lib/v2.T"} {
+		t.Run("externalTypes "+name, func(t *testing.T) {
+			cfg := spec.DefaultHTTPConfig()
+			cfg.ExternalTypes = append(cfg.ExternalTypes, intspec.ExternalType{
+				Name: name, OpenAPIType: &intspec.Schema{Type: "object", Description: "from config"},
+			})
+			out := generateInlineVersioned(t, cfg)
+			noDanglingRefs(t, out)
+			for _, path := range []string{"/value", "/variable"} {
+				item := out.Paths[path]
+				if got := versionedRefName(item.Get.Responses["200"].Content["application/json"].Schema); got != "example_org_ext_lib_v2_T" {
+					t.Errorf("GET %s: component %q", path, got)
+				}
+			}
+			if c := out.Components.Schemas["example_org_ext_lib_v2_T"]; c == nil || c.Description != "from config" {
+				t.Errorf("component is not the configured one: %+v", c)
+			}
+		})
+	}
+}
+
+func generateInlineVersioned(t *testing.T, cfg *spec.APISpecConfig) *spec.OpenAPISpec {
+	t.Helper()
+	out, err := NewGenerator(cfg).GenerateFromDirectory(filepath.Join("..", "testdata", "inline_versioned_pkg", "app"))
+	if err != nil || out == nil {
+		t.Fatalf("generate: %v", err)
+	}
+	return out
 }

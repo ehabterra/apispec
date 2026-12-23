@@ -320,23 +320,8 @@ func DefaultFiberConfig() *APISpecConfig {
 		},
 		Defaults: stdDefaults(http.StatusOK),
 		ExternalTypes: []ExternalType{
-			// Matched by exact name, so each major version's import path is its
-			// own entry: fiber.Map in a /v2 or /v3 module is
-			// "github.com/gofiber/fiber/v2.Map".
 			{
 				Name: "github.com/gofiber/fiber.Map",
-				OpenAPIType: &Schema{
-					Type: "object",
-				},
-			},
-			{
-				Name: "github.com/gofiber/fiber/v2.Map",
-				OpenAPIType: &Schema{
-					Type: "object",
-				},
-			},
-			{
-				Name: "github.com/gofiber/fiber/v3.Map",
 				OpenAPIType: &Schema{
 					Type: "object",
 				},
