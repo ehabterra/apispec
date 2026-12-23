@@ -255,11 +255,54 @@ func (r *ResponsePatternMatcherImpl) contentTypeHeaderWrite(edge *metadata.CallG
 		if !ok || !strings.EqualFold(header, contentTypeHeader) {
 			continue
 		}
-		if value, ok := r.contextProvider.ConstantValue(valueArg); ok && value != "" {
-			return value, true
+		value, ok := r.contextProvider.ConstantValue(valueArg)
+		if !ok || value == "" {
+			continue
 		}
+		if w.ExtensionValue {
+			if value, ok = mediaTypeOfExtension(value); !ok {
+				continue
+			}
+		}
+		return value, true
 	}
 	return "", false
+}
+
+// unknownContentTypeWrite reports whether the call is a setter that always
+// names Content-Type (ContentTypeWrite.ValueOnly) whose value the analysis
+// cannot turn into a media type: decided at runtime, or an extension the fixed
+// table lacks. The handler DID declare one, so a text helper's text/plain
+// fallback does not apply; which one it is stays unsaid rather than guessed
+// (golden rule #7).
+//
+// Only the value-only shape, because there the call is the declaration. A
+// `Set(name, value)` whose value is a runtime string keeps being read as no
+// declaration at all.
+func (r *ResponsePatternMatcherImpl) unknownContentTypeWrite(edge *metadata.CallGraphEdge) bool {
+	if edge == nil {
+		return false
+	}
+	name := r.contextProvider.GetString(edge.Callee.Name)
+	pkg := r.contextProvider.GetString(edge.Callee.Pkg)
+	recv := r.contextProvider.GetString(edge.Callee.RecvType)
+	// Decides on the first matching value-only entry, so their regexes must
+	// stay disjoint or a later entry is shadowed.
+	for _, w := range r.cfg.Framework.ResponseContext.ContentTypeWrites {
+		if !w.ValueOnly && !w.ExtensionValue {
+			continue
+		}
+		_, valueArg, ok := r.headerWriteArgs(edge, w, name, pkg, recv)
+		if !ok {
+			continue
+		}
+		value, ok := r.contextProvider.ConstantValue(valueArg)
+		if ok && value != "" && w.ExtensionValue {
+			_, ok = mediaTypeOfExtension(value)
+		}
+		return !ok || value == ""
+	}
+	return false
 }
 
 // contentTypeHeader is the one header a header write DECLARES the media type
@@ -276,6 +319,14 @@ func (r *ResponsePatternMatcherImpl) headerWriteArgs(edge *metadata.CallGraphEdg
 		RecvTypeRegex: w.RecvTypeRegex,
 	}, name, pkg, recv) {
 		return "", nil, false
+	}
+	if w.ValueOnly || w.ExtensionValue {
+		// The call is the declaration: no name argument to read, and never a
+		// response header, since the header it sets is Content-Type.
+		if w.ValueArgIndex < 0 || w.ValueArgIndex >= len(edge.Args) {
+			return "", nil, false
+		}
+		return contentTypeHeader, edge.Args[w.ValueArgIndex], true
 	}
 	if w.NameArgIndex < 0 || w.NameArgIndex >= len(edge.Args) ||
 		w.ValueArgIndex < 0 || w.ValueArgIndex >= len(edge.Args) {
@@ -372,4 +423,12 @@ func baseMediaType(ct string) string {
 // sameMediaType compares two Content-Types on the media type alone.
 func sameMediaType(a, b string) bool {
 	return baseMediaType(a) != "" && baseMediaType(a) == baseMediaType(b)
+}
+
+// isJSONMediaType reports whether a Content-Type names a JSON document:
+// application/json or a structured-syntax `+json` type (RFC 6839) such as
+// application/problem+json.
+func isJSONMediaType(ct string) bool {
+	b := baseMediaType(ct)
+	return b == contentTypeJSON || strings.HasSuffix(b, "+json")
 }

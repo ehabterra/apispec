@@ -904,6 +904,7 @@ func mergeResponseRoles(byMethod map[string]*DetectedWrapper, key string, w *wra
 			entry.Response.TypeFromArg, entry.Response.TypeArgIndex = true, i
 			entry.Response.Deref = inner.Deref
 			entry.Response.DefaultContentType = inner.DefaultContentType
+			entry.Response.DefaultContentTypeIfUnset = inner.DefaultContentTypeIfUnset
 			entry.Response.SetsContentType = inner.SetsContentType
 			entry.Response.DeclaredContentType = inner.DeclaredContentType
 			entry.Response.RawBody = rawBytes
@@ -998,6 +999,7 @@ func normaliseResponseRoles(entry *DetectedWrapper) {
 	p.TypeArgIndex = -1
 	p.Deref = false
 	p.DefaultContentType = ""
+	p.DefaultContentTypeIfUnset = false
 	p.SetsContentType = false
 	p.DeclaredContentType = ""
 	p.RawBody = false

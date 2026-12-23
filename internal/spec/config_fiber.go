@@ -81,8 +81,10 @@ func DefaultFiberConfig() *APISpecConfig {
 			RecvTypeRegex:  `^github\.com/gofiber/fiber(/v\d)?\.\*Ctx$`,
 			// c.SendString writes a string body, which fiber sends as
 			// text/plain; documenting it as JSON says the consumer should parse
-			// it (issue #354).
-			DefaultContentType: contentTypeText,
+			// it (issue #354). It writes the body alone, so a Content-Type the
+			// handler set first is the one that goes out (issue #956).
+			DefaultContentType:        contentTypeText,
+			DefaultContentTypeIfUnset: true,
 		},
 	)
 	// Fiber's renderers take no status: the value is the only argument that
@@ -121,7 +123,7 @@ func DefaultFiberConfig() *APISpecConfig {
 		`^SendFile$`, `^Download$`,
 	)...)
 	responsePatterns = append(responsePatterns, nonJSONEncodePatterns()...)
-	responsePatterns = append(responsePatterns, contentTypeResponsePattern(frameworkContentTypeWrites(`^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?Ctx$`, `^Set$`)))
+	responsePatterns = append(responsePatterns, contentTypeResponsePattern(fiberContentTypeWrites()))
 	responsePatterns = append(responsePatterns, jsonEncodePattern(".*json(iter)?\\.\\*?Encoder"))
 	// No call on the Ctx puts the headers on the wire: fasthttp buffers the
 	// whole response and sends it when the handler returns, so a header set
@@ -198,8 +200,7 @@ func DefaultFiberConfig() *APISpecConfig {
 			ResponseContext: ResponseContextConfig{
 				ImplicitStatus: http.StatusOK,
 				// fiber: c.Set("Content-Type", v).
-				ContentTypeWrites: frameworkContentTypeWrites(
-					`^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?Ctx$`, `^Set$`),
+				ContentTypeWrites: fiberContentTypeWrites(),
 				// fiber does not use net/http at all: a stream is handed
 				// `c.Response().BodyWriter()` (an io.Writer over fasthttp's
 				// response) or the Ctx itself, which has Write/WriteString. So
@@ -327,4 +328,29 @@ func DefaultFiberConfig() *APISpecConfig {
 			},
 		},
 	}
+}
+
+// fiberContentTypeWrites are the ways a fiber handler declares its media type:
+// `c.Set("Content-Type", v)` beside net/http's header map, fasthttp's own
+// `SetContentType(v)` on the request context or the response header, and
+// `c.Type(ext)`, which takes a file extension rather than a media type.
+//
+// The last two name Content-Type by themselves, so they carry no name argument
+// (ContentTypeWrite.ValueOnly). Declared through them, a handler's text body
+// goes out under that type and not under fasthttp's text/plain default (issue
+// #956).
+func fiberContentTypeWrites() []ContentTypeWrite {
+	return append(frameworkContentTypeWrites(`^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?Ctx$`, `^Set$`),
+		ContentTypeWrite{
+			CallRegex:     `^SetContentType$`,
+			RecvTypeRegex: `^\*?(github\.com/valyala/fasthttp\.)?(RequestCtx|ResponseHeader)$`,
+			ValueOnly:     true,
+		},
+		ContentTypeWrite{
+			CallRegex:      `^Type$`,
+			RecvTypeRegex:  `^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?Ctx$`,
+			ValueOnly:      true,
+			ExtensionValue: true,
+		},
+	)
 }

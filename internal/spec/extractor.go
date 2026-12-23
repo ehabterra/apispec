@@ -353,6 +353,21 @@ type ResponseInfo struct {
 	// on its chain is its media type (issue #652).
 	MediaTypeFromHeader bool
 
+	// DefaultIfUnset marks a text body whose ContentType is a fallback that
+	// applies only when the handler declared no Content-Type before it (see
+	// ResponsePattern.DefaultContentTypeIfUnset). It has no schema of its own,
+	// so a declaration in effect on its chain is its media type even when that
+	// is one a serializer produces, which adoption otherwise refuses (issue
+	// #956).
+	DefaultIfUnset bool
+
+	// UnknownMediaType marks a Content-Type declaration whose media type the
+	// analysis cannot read: `c.Type(ext)` with a runtime or unlisted extension
+	// (ContentTypeWrite.ExtensionValue). It is always DeclarationOnly. A body
+	// that adopts it goes out under a media type nothing here can name, so it
+	// is documented without `content` rather than under a guess.
+	UnknownMediaType bool
+
 	// DefersHeaders marks a status write that leaves the headers open (see
 	// ResponsePattern.DefersHeaders): a Content-Type declared after it still
 	// describes the body that follows.
@@ -2949,12 +2964,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// placeholder, or a 200 the handler never sends (issue #652).
 	//
 	// Not a tentative declaration: its media type is one a serializer
-	// produces, and beside a body the body describes itself (issue #570).
+	// produces, and beside a body the body describes itself (issue #570). A
+	// text body with a fallback media type (DefaultIfUnset) is the exception:
+	// it has no schema to describe itself with, so what the handler declared
+	// is what it goes out under (issue #956).
 	adoptedBy := func(f *fragment) (d *fragment, always bool) {
 		if !f.resp.MediaTypeFromHeader || f.resp.RawBytes || f.resp.HeaderDeclaration || bodyless(f.resp) {
 			return nil, false
 		}
-		if d, always := inEffect(f); d != nil && !d.resp.DeclarationOnly {
+		if d, always := inEffect(f); d != nil && (!d.resp.DeclarationOnly || f.resp.DefaultIfUnset) {
 			return d, always
 		}
 		return nil, false
@@ -2971,6 +2989,19 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		if d, always := adoptedBy(f); d != nil {
 			cp := *f.resp
 			cp.ContentType = d.resp.ContentType
+			switch {
+			case d.resp.UnknownMediaType:
+				// Sent under a media type nothing here can name: the status is
+				// real and the body's shape under it is not claimed.
+				cp.BodyType, cp.Schema = "", nil
+			case cp.DefaultIfUnset && isJSONMediaType(cp.ContentType):
+				// A text helper writing a JSON document: the string's Go type
+				// is not the document's shape (see rawDocumentSchema). Keyed on
+				// the declared type's syntax, not on the configured default: a
+				// text/plain default must not turn a declared text/plain string
+				// into an open schema.
+				cp.Schema = rawDocumentSchema(f.resp)
+			}
 			store(&cp, statusStated)
 			// The declaration leaves its own slot only when this body always
 			// follows it. Adopted by an early exit — `c.Header(…text/csv…)`,
@@ -2990,6 +3021,11 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		cp := *d.resp
 		cp.StatusCode = f.resp.StatusCode
 		cp.EntrySites = f.resp.EntrySites
+		if cp.UnknownMediaType {
+			// Bytes sent under a media type nothing here can name: no
+			// placeholder content under an empty key (see UnknownMediaType).
+			cp.BodyType, cp.Schema = "", nil
+		}
 		// Beside raw bytes a tentative declaration IS the body's media type.
 		cp.DeclarationOnly = false
 		// Under the default media type the bytes are a document of that type
@@ -5324,7 +5360,8 @@ func (r *ResponsePatternMatcherImpl) GetPriority() int {
 // call fixes no media type of its own — not by name, not from an argument —
 // and does not write the header itself (see ResponseInfo.MediaTypeFromHeader).
 func takesHeaderMediaType(p *ResponsePattern) bool {
-	return !p.ContentTypeFromHeaderWrite && !p.ContentTypeFromArg && p.DefaultContentType == "" &&
+	return !p.ContentTypeFromHeaderWrite && !p.ContentTypeFromArg &&
+		(p.DefaultContentType == "" || p.DefaultContentTypeIfUnset) &&
 		!p.SetsContentType && p.DeclaredContentType == ""
 }
 
@@ -5344,8 +5381,15 @@ func (r *ResponsePatternMatcherImpl) headerDeclaration(node TrackerNodeInterface
 		return "", false, false
 	}
 	declared, ok = r.contentTypeHeaderWrite(node.GetEdge())
+	unknown := false
 	if !ok {
-		return "", false, false
+		if !r.unknownContentTypeWrite(node.GetEdge()) {
+			return "", false, false
+		}
+		// A declaration whose media type is not readable: tentative, so it
+		// documents nothing on its own, and a body that adopts it says no media
+		// type either (see ResponseInfo.UnknownMediaType).
+		unknown = true
 	}
 	// A header set on an outbound request, or on a map nothing sends, is
 	// not this operation's response — and the generic destination gate cannot
@@ -5369,7 +5413,7 @@ func (r *ResponsePatternMatcherImpl) headerDeclaration(node TrackerNodeInterface
 	// longer fall back to it — the server sniffs them (issue #596) — so a
 	// declared `application/json` is what stops `w.Write([]byte("{…}"))`
 	// being documented as the text/plain it would otherwise be sent as.
-	return declared, r.serializerCovers(declared), true
+	return declared, unknown || r.serializerCovers(declared), true
 }
 
 // ExtractResponse extracts response information from a matched node.
@@ -5432,6 +5476,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		contentType = r.pattern.DefaultContentType
 	}
 	tentative := false
+	unknownMedia := false
 	// A pattern whose media type comes from a header write reads it off the
 	// call, and is ONLY that call: `w.Header().Set("X-Request-Id", …)` matches
 	// the same coarse CallRegex and declares nothing about the body, so a call
@@ -5451,6 +5496,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		}
 		tentative = isTentative
 		contentType = declared
+		unknownMedia = declared == ""
 	}
 	if r.pattern.DeclaredContentType != "" {
 		contentType = r.pattern.DeclaredContentType
@@ -5478,6 +5524,8 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		DeclarationOnly:     tentative,
 		HeaderDeclaration:   r.pattern.ContentTypeFromHeaderWrite,
 		MediaTypeFromHeader: takesHeaderMediaType(&r.pattern),
+		DefaultIfUnset:      r.pattern.DefaultContentTypeIfUnset,
+		UnknownMediaType:    unknownMedia,
 		DefersHeaders:       r.pattern.DefersHeaders,
 		detached:            func() bool { return r.destResolver.WriterDetached(node) },
 	}
@@ -5739,6 +5787,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 					BodyType:            respInfo.BodyType,
 					Schema:              respInfo.Schema,
 					MediaTypeFromHeader: respInfo.MediaTypeFromHeader,
+					DefaultIfUnset:      respInfo.DefaultIfUnset,
 					DefersHeaders:       respInfo.DefersHeaders,
 					detached:            respInfo.detached,
 				}
