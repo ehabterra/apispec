@@ -129,6 +129,52 @@ func TestExprToCallArgument_DropsParens(t *testing.T) {
 	assert.Equal(t, "h", ident.GetName())
 }
 
+// TestCallArgToString_PreservesGrouping ensures that dropping *ast.ParenExpr in
+// ExprToCallArgument still renders grouped binary and unary expressions with
+// their original precedence and associativity.
+func TestCallArgToString_PreservesGrouping(t *testing.T) {
+	fset := token.NewFileSet()
+	info := &types.Info{}
+	meta := &Metadata{StringPool: NewStringPool()}
+
+	intLit := func(v string) *ast.BasicLit { return &ast.BasicLit{Kind: token.INT, Value: v} }
+	bin := func(x ast.Expr, op token.Token, y ast.Expr) *ast.BinaryExpr {
+		return &ast.BinaryExpr{X: x, Op: op, Y: y}
+	}
+	paren := func(x ast.Expr) *ast.ParenExpr { return &ast.ParenExpr{X: x} }
+	unary := func(op token.Token, x ast.Expr) *ast.UnaryExpr { return &ast.UnaryExpr{Op: op, X: x} }
+
+	for _, tc := range []struct {
+		name string
+		expr ast.Expr
+		want string
+	}{
+		{"left lower precedence", bin(paren(bin(intLit("1"), token.ADD, intLit("2"))), token.MUL, intLit("3")), "(1 + 2) * 3"},
+		{"right lower precedence", bin(intLit("3"), token.MUL, paren(bin(intLit("1"), token.ADD, intLit("2")))), "3 * (1 + 2)"},
+		{"right equal precedence", bin(intLit("1"), token.SUB, paren(bin(intLit("2"), token.SUB, intLit("3")))), "1 - (2 - 3)"},
+		{"left associative flat", bin(bin(intLit("1"), token.SUB, intLit("2")), token.SUB, intLit("3")), "1 - 2 - 3"},
+		{"higher precedence right", bin(intLit("1"), token.ADD, bin(intLit("2"), token.MUL, intLit("3"))), "1 + 2 * 3"},
+		{"unary over binary", unary(token.SUB, paren(bin(intLit("1"), token.ADD, intLit("2")))), "-(1 + 2)"},
+		{"logical not over and", unary(token.NOT, paren(bin(&ast.Ident{Name: "a"}, token.LAND, &ast.Ident{Name: "b"}))), "!(a && b)"},
+		{"logical or under and", bin(paren(bin(&ast.Ident{Name: "a"}, token.LOR, &ast.Ident{Name: "b"})), token.LAND, &ast.Ident{Name: "c"}), "(a || b) && c"},
+		{"comparison under and", bin(bin(&ast.Ident{Name: "a"}, token.EQL, &ast.Ident{Name: "b"}), token.LAND, &ast.Ident{Name: "c"}), "a == b && c"},
+		{"double unary minus", unary(token.SUB, paren(unary(token.SUB, &ast.Ident{Name: "x"}))), "-(-x)"},
+		{"distinct nested unary", unary(token.NOT, unary(token.SUB, &ast.Ident{Name: "x"})), "!-x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			arg := ExprToCallArgument(tc.expr, info, "", fset, meta)
+			assert.Equal(t, tc.want, CallArgToString(arg))
+		})
+	}
+
+	assert.False(t, binaryOperandNeedsParens("+", nil, false))
+	assert.False(t, unaryOperandNeedsParens("-", nil))
+	unknownBin := NewCallArgument(meta)
+	unknownBin.SetKind(KindBinary)
+	unknownBin.SetValue("?")
+	assert.False(t, binaryOperandNeedsParens("+", unknownBin, true))
+}
+
 func TestHandleSliceExpr(t *testing.T) {
 	fset := token.NewFileSet()
 	info := &types.Info{}

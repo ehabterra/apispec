@@ -734,12 +734,26 @@ func callArgToString(arg *CallArgument, parent *CallArgument) string {
 		return "call()"
 	case KindUnary:
 		if arg.X != nil {
-			return fmt.Sprintf("%s%s", arg.GetValue(), callArgToString(arg.X, arg))
+			op := arg.GetValue()
+			inner := callArgToString(arg.X, arg)
+			if unaryOperandNeedsParens(op, arg.X) {
+				inner = "(" + inner + ")"
+			}
+			return fmt.Sprintf("%s%s", op, inner)
 		}
 		return arg.GetValue()
 	case KindBinary:
 		if arg.X != nil && arg.Fun != nil {
-			return fmt.Sprintf("%s %s %s", callArgToString(arg.X, arg), arg.GetValue(), callArgToString(arg.Fun, arg))
+			op := arg.GetValue()
+			left := callArgToString(arg.X, arg)
+			right := callArgToString(arg.Fun, arg)
+			if binaryOperandNeedsParens(op, arg.X, false) {
+				left = "(" + left + ")"
+			}
+			if binaryOperandNeedsParens(op, arg.Fun, true) {
+				right = "(" + right + ")"
+			}
+			return fmt.Sprintf("%s %s %s", left, op, right)
 		}
 		return arg.GetValue()
 	case KindIndex:
@@ -841,4 +855,54 @@ func callArgToStringArgs(args []*CallArgument, parent *CallArgument) []string {
 		result[i] = callArgToString(args[i], parent)
 	}
 	return result
+}
+
+// binaryOpPrecedence returns Go's binary operator precedence (1..5), or 0 for
+// unknown operators. Used when rendering normalized expressions so dropping
+// *ast.ParenExpr in ExprToCallArgument preserves grouping in CallArgToString.
+func binaryOpPrecedence(op string) int {
+	switch op {
+	case "||":
+		return 1
+	case "&&":
+		return 2
+	case "==", "!=", "<", "<=", ">", ">=":
+		return 3
+	case "+", "-", "|", "^":
+		return 4
+	case "*", "/", "%", "<<", ">>", "&", "&^":
+		return 5
+	default:
+		return 0
+	}
+}
+
+// binaryOperandNeedsParens reports whether a binary child needs parentheses to
+// preserve precedence and Go's left-associativity when rendered inside parentOp.
+func binaryOperandNeedsParens(parentOp string, child *CallArgument, isRight bool) bool {
+	if child == nil || child.GetKind() != KindBinary {
+		return false
+	}
+	pp := binaryOpPrecedence(parentOp)
+	cp := binaryOpPrecedence(child.GetValue())
+	if pp == 0 || cp == 0 {
+		return false
+	}
+	if isRight {
+		return cp <= pp
+	}
+	return cp < pp
+}
+
+// unaryOperandNeedsParens reports whether a unary child needs parentheses when
+// rendered under op (a binary sub-expression, or a repeated +/- that would fuse
+// into ++/--).
+func unaryOperandNeedsParens(op string, child *CallArgument) bool {
+	if child == nil {
+		return false
+	}
+	if child.GetKind() == KindBinary {
+		return true
+	}
+	return child.GetKind() == KindUnary && (op == "+" || op == "-") && child.GetValue() == op
 }
