@@ -76,6 +76,20 @@ func getPage(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Page[Reaction]{})
 }
 
+func writeBare[T any](w http.ResponseWriter) {
+	var v T
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func getGeneric(w http.ResponseWriter, r *http.Request) {
+	writeBare[Reaction](w)
+}
+
+func getNamed(w http.ResponseWriter, r *http.Request) {
+	var v T
+	_ = json.NewEncoder(w).Encode(v)
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /tags", listTags)
@@ -85,5 +99,7 @@ func main() {
 	mux.HandleFunc("GET /custom", listCustom)
 	mux.HandleFunc("GET /post", getPost)
 	mux.HandleFunc("GET /page", getPage)
+	mux.HandleFunc("GET /generic", getGeneric)
+	mux.HandleFunc("GET /named", getNamed)
 	_ = http.ListenAndServe(":8080", mux)
 }
