@@ -4768,17 +4768,19 @@ func (e *Extractor) completeMapKeyPathParams(route *RouteInfo) {
 	}
 
 	constraints := pathParamConstraints(route.Path)
+	parsedKeys := e.parsedAccessorKeys(route, *accessor)
 	for _, name := range placeholders {
 		if covered[name] {
 			continue
 		}
-		schema := constraints[name].clone()
-		route.Params = append(route.Params, Parameter{
+		param := Parameter{
 			Name:     name,
 			In:       accessor.ParamIn,
 			Required: accessor.ParamIn == "path",
-			Schema:   schema,
-		})
+			Schema:   constraints[name].clone(),
+		}
+		applyParsedType(&param, parsedKeys[name])
+		route.Params = append(route.Params, param)
 	}
 }
 
@@ -5128,10 +5130,7 @@ func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPatter
 	if meta == nil || route.Function == "" {
 		return false
 	}
-	reach := e.reachSet(meta, "accessor:"+pattern.CallRegex+"\x00"+pattern.RecvTypeRegex,
-		func(edge *metadata.CallGraphEdge) bool {
-			return edgeMatchesAccessor(meta, edge, pattern)
-		})
+	reach := e.accessorReach(meta, pattern)
 	// route.Function is package-qualified ("pkg/path.Handler"); call-graph
 	// caller names are bare ("Handler"), so strip the package prefix to match.
 	bareFunc := route.Function
@@ -5151,6 +5150,14 @@ func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPatter
 		}
 	}
 	return false
+}
+
+// accessorReach is the set of functions that transitively call the accessor.
+func (e *Extractor) accessorReach(meta *metadata.Metadata, pattern ParamPattern) map[string]bool {
+	return e.reachSet(meta, "accessor:"+pattern.CallRegex+"\x00"+pattern.RecvTypeRegex,
+		func(edge *metadata.CallGraphEdge) bool {
+			return edgeMatchesAccessor(meta, edge, pattern)
+		})
 }
 
 // edgeMatchesAccessor reports whether a call edge's callee matches a param
@@ -7550,6 +7557,7 @@ func (p *ParamPatternMatcherImpl) ExtractParam(node TrackerNodeInterface, route 
 			applyPathConstraint(param, route.Path)
 		}
 	}
+	applyParsedType(param, edge.ParsedBy)
 
 	return param
 }

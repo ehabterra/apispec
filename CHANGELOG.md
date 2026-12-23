@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A parameter the handler parses is documented as the parsed type.** When the
+  string of `c.Param("id")`, `r.URL.Query().Get("limit")` or `mux.Vars(r)["id"]`
+  goes only into `strconv.Atoi`, `ParseInt` or `ParseUint` in base 10,
+  `ParseFloat` or `ParseBool`, and a failed parse is answered with an error, the
+  parameter is `integer`, `number` or `boolean` instead of `string`. A default
+  given to the accessor is converted too. A handler that ignores the error or
+  falls back to a value of its own accepts any string, so nothing changes there.
+  Expect these types when you regenerate (#911).
 - **Components for inline values of a versioned package are named by the full
   package path.** `Encode(lib.T{})` or `lib.Num(1)` with `lib` in a `/v2`
   module named the component `..._lib_T`, apart from the same type reached

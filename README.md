@@ -221,7 +221,7 @@ func GetUser(c *gin.Context) {
 r.GET("/users/:id", GetUser)
 ```
 
-APISpec v0.5.17 produces (run with the `naming` flags from the next section;
+APISpec produces (run with the `naming` flags from the next section;
 `openapi` and `info` omitted):
 
 ```yaml
@@ -235,7 +235,7 @@ paths:
           in: path
           required: true
           schema:
-            type: string
+            type: integer
       responses:
         "200":
           description: OK
@@ -268,9 +268,9 @@ The summary comes from the doc comment, the `id` parameter from `c.Param("id")`,
 and both status codes and their schemas from the two `c.JSON` calls — the
 handler was reached by following `r.GET`'s handler argument, not by matching a
 comment. `gin.H` is a map, so `H` is an open object. `c.Param` returns a
-string and the route puts no constraint on `:id`, so `id` is documented as
-`string` even though the handler parses it as an integer: a later `strconv`
-conversion does not change a parameter's type. (By
+string, but this handler refuses an `id` that `strconv.Atoi` cannot read, so `id`
+is documented as `integer`. If it fell back to a value of its own instead, `id`
+would stay `string`. (By
 default operation ids and schema names are fully-qualified Go symbols; see the
 next section.)
 

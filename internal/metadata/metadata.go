@@ -3216,6 +3216,7 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 		// NewRouter()'s result, and the conversion is not a call the graph
 		// records, so without that the store had no producer at all.
 		rhsAssign := map[*ast.CallExpr]*ast.AssignStmt{}
+		metadata.parsed = parsedResultsOf(file, info)
 		seenLiterals := map[*ast.CompositeLit]bool{}
 
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -3410,6 +3411,8 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			TypeParamMap:   typeParamMap,
 			ParentFunction: parentFunction,
 			Spread:         call.Ellipsis.IsValid(),
+			ParsedBy:       metadata.parsed.calls[call],
+			ParsedKeys:     metadata.parsed.keys[call],
 			meta:           metadata,
 		}
 

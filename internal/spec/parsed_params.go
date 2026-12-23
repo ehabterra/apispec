@@ -1,0 +1,140 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package spec
+
+import (
+	"strings"
+
+	"github.com/ehabterra/apispec/internal/metadata"
+)
+
+// parsedType is the schema a parse function's accepted strings stand for, and
+// the Go kind a default's text is read as.
+type parsedType struct {
+	schema Schema
+	kind   string
+}
+
+// stringParsers is what a parameter means once a parse function has accepted
+// it (issue #911). The accessors come from the framework's ParamPatterns; these
+// functions are the standard library's, the same under every framework.
+var stringParsers = map[string]parsedType{
+	"strconv.Atoi":       {schema: Schema{Type: "integer"}, kind: "int"},
+	"strconv.ParseInt":   {schema: Schema{Type: "integer"}, kind: "int64"},
+	"strconv.ParseUint":  {schema: Schema{Type: "integer", Minimum: floatBound(0)}, kind: "uint64"},
+	"strconv.ParseFloat": {schema: Schema{Type: "number"}, kind: "float64"},
+	"strconv.ParseBool":  {schema: Schema{Type: "boolean"}, kind: "bool"},
+}
+
+// parsedTypeOf is the type a parse stands for. Only a decimal ParseInt reads
+// what a JSON number spells: base 16 accepts `ff`, and base 0 `0x10`.
+func parsedTypeOf(parse *metadata.ParsedResult) (parsedType, bool) {
+	if parse == nil {
+		return parsedType{}, false
+	}
+	switch parse.Func {
+	case "strconv.ParseInt", "strconv.ParseUint":
+		if len(parse.Args) == 0 || parse.Args[0] != "10" {
+			return parsedType{}, false
+		}
+	}
+	typ, ok := stringParsers[parse.Func]
+	return typ, ok
+}
+
+// applyParsedType documents a parameter as the type its handler insists on.
+// Only a plain string is refined: a route constraint, or a type read off the
+// accessor, already says more.
+func applyParsedType(param *Parameter, parse *metadata.ParsedResult) {
+	typ, ok := parsedTypeOf(parse)
+	if !ok || param == nil {
+		return
+	}
+	var fallback any
+	if param.Schema != nil {
+		plain := *param.Schema
+		fallback, plain.Default = plain.Default, nil
+		if plain.Type != "string" || !isBareSchema(&plain) {
+			return
+		}
+	}
+	schema := typ.schema
+	schema.Minimum = cloneBound(schema.Minimum)
+	// The accessor's own fallback (`c.DefaultQuery("page", "1")`) is text; the
+	// parameter's default is what that text parses to.
+	if text, isText := fallback.(string); isText {
+		if value, converted := convertScalarDefault(typ.kind, text); converted {
+			schema.Default = value
+		}
+	}
+	param.Schema = &schema
+	param.parsed = true
+}
+
+// isBareSchema reports whether a schema says nothing beyond its type.
+func isBareSchema(s *Schema) bool {
+	return s.Format == "" && s.Pattern == "" && len(s.Enum) == 0 && s.Ref == "" &&
+		s.MinLength == nil && s.MaxLength == nil
+}
+
+func cloneBound(bound *float64) *float64 {
+	if bound == nil {
+		return nil
+	}
+	return floatBound(*bound)
+}
+
+// parsedAccessorKeys is what each path variable is parsed by, for a framework
+// whose accessor returns a map (`mux.Vars(r)["id"]`). A key is there only when
+// every read of it is seen and parsed: a handler that also hands the request to
+// a helper that reads the map has reads this cannot name, so it has none.
+func (e *Extractor) parsedAccessorKeys(route *RouteInfo, accessor ParamPattern) map[string]*metadata.ParsedResult {
+	meta := route.Metadata
+	reach := e.accessorReach(meta, accessor)
+	bareFunc := route.Function
+	if route.Package != "" {
+		bareFunc = strings.TrimPrefix(route.Function, route.Package+".")
+	}
+	keys := map[string]*metadata.ParsedResult{}
+	for i := range meta.CallGraph {
+		edge := &meta.CallGraph[i]
+		if getString(meta, edge.Caller.Name) != bareFunc || getString(meta, edge.Caller.Pkg) != route.Package {
+			continue
+		}
+		if !edgeMatchesAccessor(meta, edge, accessor) {
+			if reach[edge.Callee.BaseID()] {
+				return nil
+			}
+			continue
+		}
+		if edge.ParsedKeys == nil {
+			return nil
+		}
+		for key, parse := range edge.ParsedKeys {
+			if known, seen := keys[key]; seen && !sameParsedType(known, parse) {
+				parse = nil
+			}
+			keys[key] = parse
+		}
+	}
+	return keys
+}
+
+// sameParsedType reports whether two parses document the same type.
+func sameParsedType(a, b *metadata.ParsedResult) bool {
+	typeA, okA := parsedTypeOf(a)
+	typeB, okB := parsedTypeOf(b)
+	return okA && okB && typeA.kind == typeB.kind
+}

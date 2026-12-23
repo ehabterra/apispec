@@ -1065,6 +1065,9 @@ func refTargetName(ref string) string {
 // while the bound struct field says `int` and `binding:"required"`, and which
 // call the handler happens to make first must not decide what the document
 // says (CodeRabbit on #601).
+//
+// Between accessor reads the wider one is documented: a parameter one read
+// parses as an integer and another takes as it comes accepts any string.
 func deduplicateParameters(params []Parameter) []Parameter {
 	seen := make(map[string]int)
 	result := make([]Parameter, 0, len(params))
@@ -1085,8 +1088,15 @@ func deduplicateParameters(params []Parameter) []Parameter {
 		}
 		key := p.Name + ":" + p.In
 		if i, exists := seen[key]; exists {
-			if p.declared && !result[i].declared {
-				result[i] = p
+			have := &result[i]
+			switch {
+			case p.declared && !have.declared:
+				*have = p
+			case have.declared || !have.parsed:
+			case !p.parsed:
+				*have = p
+			case p.Schema.Type != have.Schema.Type:
+				have.Schema, have.parsed = &Schema{Type: "string"}, false
 			}
 			continue
 		}
