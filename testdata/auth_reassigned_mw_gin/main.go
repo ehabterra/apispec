@@ -1,0 +1,200 @@
+// Package main reassigns a middleware variable between route registrations.
+// The middleware a route has is the one the variable holds WHERE the route is
+// registered, not the last value written anywhere in the function.
+package main
+
+import (
+	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
+)
+
+// jwtAuth validates a JWT.
+func jwtAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		_, _ = jwt.Parse(c.GetHeader("Authorization"), func(t *jwt.Token) (interface{}, error) {
+			return nil, nil
+		})
+		c.Next()
+	}
+}
+
+// jwtAuth2 is a second JWT middleware, to give a variable two values that
+// document the same security.
+func jwtAuth2() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		_, _ = jwt.Parse(c.Query("token"), func(t *jwt.Token) (interface{}, error) {
+			return nil, nil
+		})
+		c.Next()
+	}
+}
+
+// jwtFunc is a plain middleware function, not a constructor.
+func jwtFunc(c *gin.Context) {
+	_, _ = jwt.Parse(c.GetHeader("Authorization"), func(t *jwt.Token) (interface{}, error) {
+		return nil, nil
+	})
+	c.Next()
+}
+
+func rateLimit() gin.HandlerFunc { return func(c *gin.Context) { c.Next() } }
+
+func otherLimit() gin.HandlerFunc { return func(c *gin.Context) { c.Next() } }
+
+func h(c *gin.Context) { c.String(200, "ok") }
+
+// Config switches behaviour at run time.
+type Config struct{ Auth bool }
+
+// set may write through the address it is given.
+func set(mw *gin.HandlerFunc) { *mw = rateLimit() }
+
+// API registers through a method.
+type API struct{}
+
+func (a *API) routes(r *gin.Engine) {
+	mw := jwtAuth()
+	r.GET("/m/protected", mw, h)
+	mw = rateLimit()
+	r.GET("/m/open", mw, h)
+}
+
+func perRoute(r *gin.Engine) {
+	mw := jwtAuth()
+	r.GET("/protected", mw, h)
+	mw = rateLimit()
+	r.GET("/open", mw, h)
+
+	mw2 := rateLimit()
+	r.GET("/open2", mw2, h)
+	mw2 = jwtAuth()
+	r.GET("/late-protected", mw2, h)
+}
+
+func useScope(r *gin.Engine) {
+	mw := jwtAuth()
+	a := r.Group("/use1")
+	a.Use(mw)
+	a.GET("/x", h)
+	mw = rateLimit()
+	b := r.Group("/use2")
+	b.Use(mw)
+	b.GET("/x", h)
+}
+
+func groupScope(r *gin.Engine) {
+	mw := jwtAuth()
+	a := r.Group("/grp1", mw)
+	a.GET("/x", h)
+	mw = rateLimit()
+	b := r.Group("/grp2", mw)
+	b.GET("/x", h)
+}
+
+func earlyReturn(r *gin.Engine, cfg Config) {
+	mw := rateLimit()
+	if cfg.Auth {
+		mw = jwtAuth()
+		r.GET("/in", mw, h)
+		return
+	}
+	r.GET("/after", mw, h)
+}
+
+func shadowed(r *gin.Engine) {
+	mw := jwtAuth()
+	r.GET("/outer", mw, h)
+	{
+		mw := rateLimit()
+		r.GET("/inner", mw, h)
+	}
+}
+
+func declaredOnly(r *gin.Engine, cfg Config) {
+	var mw gin.HandlerFunc
+	if cfg.Auth {
+		mw = jwtAuth()
+	}
+	r.GET("/declared", mw, h)
+}
+
+func sameSecurity(r *gin.Engine, cfg Config) {
+	mw := jwtAuth()
+	if cfg.Auth {
+		mw = jwtAuth2()
+	}
+	r.GET("/same", mw, h)
+}
+
+func plainFunc(r *gin.Engine) {
+	mw := jwtFunc
+	r.GET("/plain", mw, h)
+}
+
+func branchNoElse(r *gin.Engine, cfg Config) {
+	mw := rateLimit()
+	if cfg.Auth {
+		mw = jwtAuth()
+	}
+	r.GET("/u/if", mw, h)
+}
+
+func branchElse(r *gin.Engine, cfg Config) {
+	var mw gin.HandlerFunc
+	if cfg.Auth {
+		mw = jwtAuth()
+	} else {
+		mw = rateLimit()
+	}
+	r.GET("/u/else", mw, h)
+}
+
+func inLoop(r *gin.Engine, n int) {
+	mw := jwtAuth()
+	for i := 0; i < n; i++ {
+		r.GET("/u/loop", mw, h)
+		mw = rateLimit()
+	}
+}
+
+func reassignedParam(r *gin.Engine, mw gin.HandlerFunc, cfg Config) {
+	if cfg.Auth {
+		mw = jwtAuth()
+	}
+	r.GET("/u/param", mw, h)
+}
+
+func addressTaken(r *gin.Engine) {
+	mw := jwtAuth()
+	set(&mw)
+	r.GET("/u/addr", mw, h)
+}
+
+func nonAuthBranch(r *gin.Engine, cfg Config) {
+	mw := rateLimit()
+	if cfg.Auth {
+		mw = otherLimit()
+	}
+	r.GET("/neg", mw, h)
+}
+
+func main() {
+	r := gin.New()
+	cfg := Config{}
+	(&API{}).routes(r)
+	perRoute(r)
+	useScope(r)
+	groupScope(r)
+	earlyReturn(r, cfg)
+	shadowed(r)
+	declaredOnly(r, cfg)
+	sameSecurity(r, cfg)
+	plainFunc(r)
+	branchNoElse(r, cfg)
+	branchElse(r, cfg)
+	inLoop(r, 2)
+	reassignedParam(r, rateLimit(), cfg)
+	addressTaken(r)
+	nonAuthBranch(r, cfg)
+	_ = r.Run(":8080")
+}

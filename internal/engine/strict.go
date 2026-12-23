@@ -184,7 +184,7 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 	// this finding, not an exempt one: every guarded endpoint is public in the
 	// document.
 	add(StrictSecurity, len(e.unresolvedSecurity),
-		"%d auth middleware matched no security scheme, so the operations behind %s are documented as public: %s",
+		"%d auth middleware matched no security scheme (or is a variable that holds different middleware on different paths), so the operations behind %s are documented as public: %s",
 		len(e.unresolvedSecurity), plural(len(e.unresolvedSecurity), "it", "them"),
 		namedMiddleware(e.unresolvedSecurity))
 

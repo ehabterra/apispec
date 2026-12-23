@@ -46,6 +46,26 @@ type MiddlewareRef struct {
 	// constructions differing only here are the same middleware — and is
 	// excluded from the diagnostics rendering.
 	ConfigCall *metadata.CallArgument `json:"-"`
+
+	// Alts is set on a ref that stands for a VARIABLE holding more than one
+	// middleware where it is read (`mw := jwtAuth(); if x { mw = rateLimit() }`),
+	// instead of one identity. The extractor settles it: the candidates that
+	// document the same security are all the variable can be, the rest leave the
+	// operation with no security of its own (golden rule #7).
+	//
+	// A pointer for the reason ConfigCall is one, and not part of the identity.
+	Alts *MiddlewareAlternatives `json:"-"`
+}
+
+// MiddlewareAlternatives are the middleware a variable may hold where it is
+// read as middleware.
+type MiddlewareAlternatives struct {
+	// Refs are the candidates that could be read.
+	Refs []MiddlewareRef
+	// Undecided reports that the variable cannot be settled to those Refs: one
+	// of its values cannot be read, or its incoming value, its address or a
+	// goto means a write is missing from them.
+	Undecided bool
 }
 
 // String renders a human-readable identity for logs / the UI diagnostics list.
@@ -144,22 +164,70 @@ func middlewareRefFromArg(arg *metadata.CallArgument) (MiddlewareRef, bool) {
 // opaque variable name. Without this the ref is the variable (which matches no
 // mapping and has no analyzable body), so look-through has nothing to follow.
 //
-// The assignment is looked up on the caller function's AssignmentMap (the
-// tracker copies edges without it, so edge.AssignmentMap is usually empty here).
+// The variable is read AT the registration call, by the rules a handler value
+// is read by (handlerValueSet): a write that declares another variable is not
+// this one's, one write that certainly ran settles it, and otherwise every
+// write that can arrive counts. Taking the last write in the function read a
+// reassigned variable's final value at every call above it.
+//
+// One value resolves as before. Several give a ref carrying them as Alts, for
+// the extractor to compare; any the facts cannot settle give the same ref
+// marked Undecided. flow may be nil, which drops nothing and settles nothing.
+// A write or a read that cannot be placed leaves a lone write as the value, as
+// it was before the read point mattered, and several undecided.
+//
 // Returns ok=false when the arg is not an ident, has no recorded assignment, or
-// the assignment yields no call identity (e.g. a plain package-level function
-// value, which is left as-is so it can still match a mapping by name).
-func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallArgument, meta *metadata.Metadata) (MiddlewareRef, bool) {
+// the assignment yields no call identity (e.g. a copy of another variable).
+func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallArgument, meta *metadata.Metadata, flow *blockIndex) (MiddlewareRef, bool) {
 	if edge == nil || arg == nil || arg.GetKind() != metadata.KindIdent {
 		return MiddlewareRef{}, false
 	}
-	assigns := lookupAssignments(edge, arg.GetName(), meta)
-	if len(assigns) == 0 {
+	name := arg.GetName()
+	writes := lookupAssignments(edge, name, meta)
+	if len(writes) == 0 {
 		return MiddlewareRef{}, false
 	}
-	// Latest-wins: the variable's final assignment is the one in effect.
-	assign := assigns[len(assigns)-1]
+	at := callPoint(edge)
+	if at.pos.valid() {
+		kept := make([]metadata.Assignment, 0, len(writes))
+		for i := range writes {
+			if pos := assignmentPos(meta, &writes[i]); writes[i].Decl && pos.valid() && flow.declaredAway(pos, at.pos) {
+				continue
+			}
+			kept = append(kept, writes[i])
+		}
+		if len(kept) == 0 {
+			return MiddlewareRef{}, false
+		}
+		writes = kept
+	}
+	set := &handlerValueSet{meta: meta, flow: flow}
+	chosen, decided, placed := set.writesAt(writes, at, name, callerBodyOf(edge, meta))
+	if !placed && len(writes) == 1 {
+		return middlewareWriteRef(&writes[0], arg)
+	}
+	if decided && len(chosen) == 1 {
+		return middlewareWriteRef(chosen[0], arg)
+	}
 
+	alts := &MiddlewareAlternatives{Undecided: !decided}
+	for _, w := range chosen {
+		if ref, ok := middlewareWriteRef(w, arg); ok {
+			alts.Refs = append(alts.Refs, ref)
+		} else {
+			alts.Undecided = true
+		}
+	}
+	return MiddlewareRef{
+		FunctionName: name,
+		Pkg:          arg.GetPkg(),
+		Position:     arg.GetPosition(),
+		Alts:         alts,
+	}, true
+}
+
+// middlewareWriteRef reads the middleware one assignment gives a variable.
+func middlewareWriteRef(assign *metadata.Assignment, arg *metadata.CallArgument) (MiddlewareRef, bool) {
 	// Assignment from a function call records the callee identity directly.
 	if assign.CalleeFunc != "" {
 		return MiddlewareRef{
@@ -169,13 +237,67 @@ func resolveMiddlewareIdentRef(edge *metadata.CallGraphEdge, arg *metadata.CallA
 		}, true
 	}
 	// Otherwise try to read the identity off the RHS expression (selector/call).
+	// A plain function (`mw = plain`) is a value too, unless it is a local that
+	// holds another one.
 	switch assign.Value.GetKind() {
 	case metadata.KindCall, metadata.KindSelector:
-		if ref, ok := middlewareRefFromArg(&assign.Value); ok {
-			return ref, true
+	case metadata.KindIdent:
+		if assign.Value.Local {
+			return MiddlewareRef{}, false
+		}
+	default:
+		return MiddlewareRef{}, false
+	}
+	return middlewareRefFromArg(&assign.Value)
+}
+
+// writesAt returns the writes of a variable that may be its value where it is
+// read. decided is false when they are not all of it: the variable is
+// addressed, the body jumps with no order to read, or a parameter's incoming
+// value may be the one read. placed is false when the facts cannot place a
+// write or the read at all.
+func (s *handlerValueSet) writesAt(writes []metadata.Assignment, at readPoint, name string, body calleeBody) (out []*metadata.Assignment, decided, placed bool) {
+	every := func() []*metadata.Assignment {
+		all := make([]*metadata.Assignment, len(writes))
+		for i := range writes {
+			all[i] = &writes[i]
+		}
+		return all
+	}
+	if !at.pos.valid() {
+		return every(), false, false
+	}
+	ordered := body.vars == nil || !body.vars.Jumps
+	if ordered && !body.locals[name].Addressed {
+		if w := s.pinned(writes, at); w != nil {
+			return []*metadata.Assignment{w}, true, true
 		}
 	}
-	return MiddlewareRef{}, false
+	reaching, settled, ok := s.reaching(writes, at, ordered)
+	if !ok {
+		return every(), false, false
+	}
+	isParam := slices.ContainsFunc(body.params, func(p *metadata.CallArgument) bool {
+		return p != nil && p.GetName() == name
+	})
+	// A write that certainly runs replaces the incoming value; without one a
+	// parameter may still hold what its caller passed, which is not here. A
+	// local written on one branch only starts out nil, which serves nothing.
+	// Past a goto nothing settles, and an address handed out may write it.
+	decided = len(reaching) > 0 && (settled || !isParam) && ordered && !body.locals[name].Addressed
+	return reaching, decided, true
+}
+
+// callerBodyOf returns the recorded body facts of the function a call is made
+// in, the zero value when they are not found.
+func callerBodyOf(edge *metadata.CallGraphEdge, meta *metadata.Metadata) calleeBody {
+	if meta == nil {
+		return calleeBody{}
+	}
+	name := meta.StringPool.GetString(edge.Caller.Name)
+	pkg := meta.StringPool.GetString(edge.Caller.Pkg)
+	recv := strings.TrimPrefix(meta.StringPool.GetString(edge.Caller.RecvType), "*")
+	return bodyOfNamed(meta, pkg, recv, name)
 }
 
 // lookupAssignments finds the assignment records for a variable name in the

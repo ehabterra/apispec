@@ -1144,6 +1144,84 @@ func mergeMW(base, extra []MiddlewareRef) []MiddlewareRef {
 	return dedupMiddlewareRefs(append(append([]MiddlewareRef{}, base...), extra...))
 }
 
+// settleAlternatives replaces each ref standing for a variable that holds
+// several middleware (MiddlewareRef.Alts) with what is certain of it. When every
+// candidate documents the same security — requirements, public flag and scheme
+// shapes, after the same look-through — the variable is all of them, and any
+// would do. When they differ, or one cannot be read, the route gets no security
+// of its own: picking one is a guess, listing them as alternatives says login is
+// optional, and `security: []` says public (golden rule #7).
+//
+// Silence would hide a guarded route, so a variable that may hold anything that
+// maps to a scheme or shows an auth signal is reported with the unresolved
+// auth middleware, which is also what the strict gate counts.
+func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
+	if !slices.ContainsFunc(refs, func(r MiddlewareRef) bool { return r.Alts != nil }) {
+		return refs
+	}
+	out := make([]MiddlewareRef, 0, len(refs))
+	for _, r := range refs {
+		switch {
+		case r.Alts == nil:
+			out = append(out, r)
+		case !r.Alts.Undecided && e.alternativesAgree(r.Alts.Refs):
+			out = append(out, r.Alts.Refs...)
+		default:
+			e.recordUndecided(r)
+		}
+	}
+	return out
+}
+
+// securityOf is the security one middleware documents.
+type securityOf struct {
+	reqs   []SecurityRequirement
+	public bool
+	shapes map[string][]apiKeyShape
+}
+
+func (e *Extractor) securityOfRef(ref MiddlewareRef) securityOf {
+	reqs, public, _, shapes := resolveSecurityWithShapes(e.expandMiddlewareRefs([]MiddlewareRef{ref}), e.cfg.SecurityMappings)
+	return securityOf{dedupSecurityRequirements(reqs), public, shapes}
+}
+
+// alternativesAgree reports whether every candidate documents the same
+// security.
+func (e *Extractor) alternativesAgree(refs []MiddlewareRef) bool {
+	if len(refs) == 0 {
+		return false
+	}
+	first := e.securityOfRef(refs[0])
+	for _, r := range refs[1:] {
+		if !reflect.DeepEqual(first, e.securityOfRef(r)) {
+			return false
+		}
+	}
+	return true
+}
+
+// recordUndecided reports a variable left undecided when any value it may hold
+// maps to a scheme or looks like authentication.
+func (e *Extractor) recordUndecided(r MiddlewareRef) {
+	meta := e.tree.GetMetadata()
+	guards := slices.ContainsFunc(r.Alts.Refs, func(alt MiddlewareRef) bool {
+		sec := e.securityOfRef(alt)
+		return len(sec.reqs) > 0 || sec.public || e.signalsAuth(alt, meta)
+	})
+	if !guards {
+		return
+	}
+	if e.securityUnresolvedSet == nil {
+		e.securityUnresolvedSet = make(map[string]struct{})
+	}
+	key := r.String() + "@" + r.Position
+	if _, ok := e.securityUnresolvedSet[key]; ok {
+		return
+	}
+	e.securityUnresolvedSet[key] = struct{}{}
+	e.securityUnresolved = append(e.securityUnresolved, r)
+}
+
 // recordUnresolved adds unmatched middleware to the diagnostics list, deduped
 // by identity.
 func (e *Extractor) recordUnresolved(refs []MiddlewareRef) {
@@ -1272,7 +1350,7 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 		}
 	}
 
-	if d := dedupMiddlewareRefs(definite); len(d) > 0 {
+	if d := dedupMiddlewareRefs(e.settleAlternatives(definite)); len(d) > 0 {
 		// Look through custom wrappers (e.g. middleware.Protected() that calls
 		// jwtware.New) to the underlying library scheme.
 		d = e.expandMiddlewareRefs(d)
