@@ -297,6 +297,11 @@ func (r *ResponsePatternMatcherImpl) unknownContentTypeWrite(edge *metadata.Call
 			continue
 		}
 		value, ok := r.contextProvider.ConstantValue(valueArg)
+		if ok && value == "" && len(edge.Args) == 1 {
+			// An empty value clears the header, which leaves nothing declared:
+			// the body's own configured default applies.
+			return false
+		}
 		if ok && value != "" && w.ExtensionValue {
 			_, ok = mediaTypeOfExtension(value)
 		}

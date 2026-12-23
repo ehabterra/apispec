@@ -77,13 +77,23 @@ func TestTestdata_SSEEventStream(t *testing.T) {
 			sse:     map[string]string{"/events": "200"},
 			other: map[string]want{
 				"/items": {"200", "application/json"},
-				// Change-detector: a stream writer with no Content-Type
-				// documents nothing it writes — fasthttp's
-				// SetBodyStreamWriter is no response pattern — so the route
-				// keeps the no-response placeholder. It must never become an
-				// event stream; when the stream writer is recognised this
-				// flips to 200 text/plain.
-				"/plain": {"default", "application/json"},
+				// A stream writer with no Content-Type is sent by fasthttp as
+				// text/plain (issue #902). It must never become an event stream.
+				"/plain": {"200", "text/plain; charset=utf-8"},
+				// A Content-Type the handler declares before the stream is
+				// what the response is, however it was set: c.Set, the
+				// fasthttp context's SetContentType, or c.Type(ext). None of
+				// them may fall back to text/plain (review of #902).
+				"/declared": {"200", "application/json"},
+				"/ctxset":   {"200", "application/x-ndjson"},
+				"/typed":    {"200", "application/json"},
+				// Fiber's built-in extension mappings, not octet-stream.
+				"/png": {"200", "image/png"},
+				// An empty declaration clears it: fasthttp's text/plain default.
+				"/empty": {"200", "text/plain; charset=utf-8"},
+				// A header set after the stream is sent, not dropped
+				// (DefersHeaders on the stream pattern).
+				"/header-after": {"200", "text/plain; charset=utf-8"},
 			},
 		},
 	}
@@ -141,6 +151,13 @@ func TestTestdata_SSEEventStream(t *testing.T) {
 				}
 				if _, ok := resp.Content[w.mediaType]; !ok || len(resp.Content) != 1 {
 					t.Errorf("GET %s content = %v, want only %s", path, mediaTypesOf(resp), w.mediaType)
+				}
+			}
+
+			if tc.fixture == "sse_event_stream_fiber" {
+				_, resp := only("/header-after")
+				if _, ok := resp.Headers["X-Mode"]; !ok {
+					t.Errorf("GET /header-after headers = %v, want X-Mode", resp.Headers)
 				}
 			}
 		})
