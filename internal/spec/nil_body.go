@@ -15,7 +15,10 @@
 package spec
 
 import (
+	"slices"
+
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
 // nullableBody widens a response body's schema to admit null when the value
@@ -50,16 +53,19 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 	if edge != nil {
 		pkgName = getStringFromPool(arg.Meta, edge.Caller.Pkg)
 	}
-	if !refEncodesAsNullWhenUnset(arg.Meta, arg.TypeRef(), pkgName, 0) {
-		return schema
-	}
 	impl, ok := r.contextProvider.(*ContextProviderImpl)
 	if !ok {
 		return schema
 	}
 	name := arg.GetName()
-	assigns, decl := declWritesOf(impl, edge, name)
-	if !mayHoldNil(assigns, decl, name) {
+	assigns, decl, typeParams := declWritesOf(impl, edge, name)
+	ref := arg.TypeRef()
+	// A bare type parameter belongs to the declaration, not to an
+	// unrelated package type of the same name.
+	if ref != nil && ref.Kind == typemodel.KindNamed && ref.Pkg == "" && slices.Contains(typeParams, ref.Name) {
+		return schema
+	}
+	if !refEncodesAsNullWhenUnset(arg.Meta, ref, pkgName, 0) || !mayHoldNil(assigns, decl, name) {
 		return schema
 	}
 	return admitNull(schema)
@@ -67,7 +73,8 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 
 // declWritesOf returns what the declaration whose body holds a call site
 // writes to the local `name`: its assignments, in source order, and what its
-// declarations of the name say (Function.LocalDecls).
+// declarations of the name say (Function.LocalDecls). It also returns that
+// declaration's type parameter names, which can shadow package types.
 //
 // The scopes are callerAssignmentMap's — the calling function, the calling
 // method, then for a closure the function or method it is declared in — and
@@ -75,9 +82,9 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 // receiver is a method, so a same-named function never answers for it.
 // callerAssignmentMap itself cannot be used: it keys on an assignment, and
 // `var items []Item` followed by nothing but the encode assigns nothing.
-func declWritesOf(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name string) ([]metadata.Assignment, metadata.LocalDecl) {
+func declWritesOf(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name string) ([]metadata.Assignment, metadata.LocalDecl, []string) {
 	if edge == nil || name == "" {
-		return nil, metadata.LocalDecl{}
+		return nil, metadata.LocalDecl{}, nil
 	}
 	meta := impl.meta
 	pick := func(assigns map[string][]metadata.Assignment, decls map[string]metadata.LocalDecl) ([]metadata.Assignment, metadata.LocalDecl, bool) {
@@ -95,18 +102,18 @@ func declWritesOf(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name 
 		if recv := impl.GetString(site.RecvType); recv != "" {
 			if m := findMethodByName(meta, pkg, recv, fname); m != nil {
 				if a, d, ok := pick(m.AssignmentMap, m.LocalDecls); ok {
-					return a, d
+					return a, d, m.TypeParams
 				}
 			}
 			continue
 		}
 		if fn := findFunctionByName(meta, pkg, fname); fn != nil {
 			if a, d, ok := pick(fn.AssignmentMap, fn.LocalDecls); ok {
-				return a, d
+				return a, d, fn.TypeParams
 			}
 		}
 	}
-	return nil, metadata.LocalDecl{}
+	return nil, metadata.LocalDecl{}, nil
 }
 
 // mayHoldNil reports whether a local can still hold nil after the writes a
