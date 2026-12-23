@@ -201,7 +201,10 @@ jobs:
                 continue;
               }
               const assignees = (issue.assignees || []).map(a => a.login);
-              const otherLive = claims.find(c => c.live);
+              // A claim the author already holds (their own /take, or another
+              // of their pull requests) is not someone else's: telling them the
+              // issue is taken was wrong (#961).
+              const otherLive = claims.find(c => c.live && c.author !== author);
 
               if ((assignees.length > 0 && !assignees.includes(author)) || otherLive) {
                 // Someone else holds it: tell this PR's author once.
@@ -215,6 +218,9 @@ jobs:
                 continue;
               }
               if (assignees.includes(author)) continue; // already theirs (e.g. assigned by a maintainer)
+              // Their claim from another pull request still stands; it moves to
+              // this one only if that one is closed unmerged.
+              if (claims.some(c => c.live && c.author === author)) continue;
 
               const { data: updated } = await github.rest.issues.addAssignees({
                 owner, repo, issue_number: n, assignees: [author],
