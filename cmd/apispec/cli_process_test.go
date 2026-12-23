@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,6 +149,9 @@ func TestOptionsAroundTheDirectory(t *testing.T) {
 			if !nonEmptyFile(t, filepath.Join(dir, tc.out)) {
 				t.Errorf("%s was not written\n%s", tc.out, out)
 			}
+			if slices.Contains(tc.args, "--write-metadata") && !nonEmptyFile(t, filepath.Join(dir, "metadata.yaml")) {
+				t.Errorf("metadata.yaml was not written\n%s", out)
+			}
 		})
 	}
 }
@@ -247,6 +251,10 @@ func TestStrictInEitherOrder(t *testing.T) {
 		code, out := run(t, dir, args...)
 		if code != strictExitCode {
 			t.Errorf("%v: exit %d, want %d\n%s", args, code, strictExitCode, out)
+		}
+		// The spec is still written when the gate fails.
+		if slices.Contains(args, "-o") && !nonEmptyFile(t, filepath.Join(dir, "s.yaml")) {
+			t.Errorf("%v: s.yaml was not written\n%s", args, out)
 		}
 	}
 	// --strict must not swallow what follows it, and a clean run still passes.
