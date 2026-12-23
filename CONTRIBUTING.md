@@ -272,6 +272,21 @@ If you're unsure about any step, feel free to ask questions or create a draft PR
 
 **Note**: PRs don't need to be perfect. If you're stuck or unsure about something, feel free to open a draft PR and ask for help. Collaboration and feedback help us all improve!
 
+## After Your First Pull Request
+
+- **You are credited.** User-visible changes are listed in [CHANGELOG.md](CHANGELOG.md) with your
+  name and pull request, your picture goes in the README, and the GitHub release notes list every
+  merged pull request.
+- **Pick a second one.** [Good first issues](https://github.com/ehabterra/apispec/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee)
+  are small and checked. After one of those,
+  [any unassigned bug](https://github.com/ehabterra/apispec/issues?q=is%3Aissue+is%3Aopen+label%3Abug+no%3Aassignee)
+  without an open pull request is yours to `/take`. Issues close to code you already changed are
+  the easiest next step.
+- **Try it on your own service.** Run apispec on a Go API you know. If a route is missing or wrong,
+  the registration line in an issue is as useful as a fix.
+- **Follow along.** **Watch → Custom → Releases** tells you when your change ships. A star keeps the
+  project in your list. Neither has any effect on reviews.
+
 ## Using AI Tools
 
 You are welcome to use AI assistants, code generators or any other tools while
