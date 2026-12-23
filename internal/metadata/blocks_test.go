@@ -125,7 +125,13 @@ func TestCollectBlocksShapes(t *testing.T) {
 		{
 			name: "switch and type switch inits open a scope",
 			body: "switch a := f(); a {\ncase 1:\n x()\n}\nswitch b := g(); v := b.(type) {\ncase int:\n _ = v\n}",
-			want: "scope:-:- case:-:1 scope:-:- case:-:2",
+			// The type switch's guard declares v for the statement too.
+			want: "scope:-:- case:-:1 scope:-:- scope:-:- case:-:2",
+		},
+		{
+			name: "a := range clause opens a scope, an = clause does not",
+			body: "for i, v := range xs {\n _ = v\n}\nfor i, v = range xs {\n}",
+			want: "scope:-:- loop:-:- loop:-:-",
 		},
 		{
 			name: "no init, no scope",

@@ -550,7 +550,7 @@ func (s *handlerValueSet) pinned(writes []metadata.Assignment, at readPoint) *me
 	var lastPos codePos
 	for i := range writes {
 		pos := assignmentPos(s.meta, &writes[i])
-		if !s.settles(pos, at) {
+		if writes[i].Range || !s.settles(pos, at) {
 			return nil
 		}
 		if last == nil || lastPos.beforeOrAt(pos) {
@@ -561,6 +561,8 @@ func (s *handlerValueSet) pinned(writes []metadata.Assignment, at readPoint) *me
 }
 
 // settles reports whether a write at pos has certainly run when the read does.
+// A range clause's write is not one: it sits in the statement's header, outside
+// the loop's region, but only runs when the loop does (callers skip it).
 func (s *handlerValueSet) settles(pos codePos, at readPoint) bool {
 	return pos.valid() && at.pos.valid() && pos.file == at.pos.file && at.above(pos) &&
 		s.flow.dominates(pos, at.pos) && s.flow.inScope(pos, at.pos)
@@ -594,7 +596,7 @@ func (s *handlerValueSet) reaching(writes []metadata.Assignment, at readPoint, o
 		if !s.flow.sameDecl(positions[i], at.pos) {
 			return nil, false, false
 		}
-		if ordered && s.flow.sameLiteral(positions[i], at.pos) && s.settles(positions[i], at) {
+		if ordered && s.flow.sameLiteral(positions[i], at.pos) && !writes[i].Range && s.settles(positions[i], at) {
 			settlers = append(settlers, positions[i])
 		}
 	}

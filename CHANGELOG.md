@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With `example.org/a/v1.Items` and `example.net/b/v1.Items` in one project,
   what was learned about one could describe the other, so a response of `a`'s
   type was documented with `b`'s schema. Such facts are now looked up by import
-  path only (#976).
+  path only (#976, thanks @ezherulutas in #981).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,
@@ -52,7 +52,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unknown, the operation gets no security of its own and the variable is
   reported with the unmapped auth middleware (a `securityMappings` entry for its
   name decides it). Expect `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to
-  lose its `bearerAuth` and appear in that report (#977).
+  lose its `bearerAuth` and appear in that report. A variable holding a copy of
+  another (`mw := other`) or an element of a list (`for _, mw := range list`)
+  is undecided as well, so a mapping that names only a
+  package no longer covers it; map the variable's name to settle it. A variable
+  a range clause, type switch or select case declares ends with that statement,
+  so a route after it reads the outer variable again, and one inside a range
+  loop over a list written there is reported only when an element may be a
+  guard (#977).
 - **Parentheses no longer hide a route.** `r.GET(("/a"), (h))`,
   `(g).GET(...)` and `register((e.Group("/v1")))` lost the route, its handler or
   its group prefix. An expression in parentheses is now read as the expression
@@ -72,6 +79,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a `map[string]string` gives its `additionalProperties` a `maxLength: 5`, as it
   does a list's `items`. Rules between `keys` and `endkeys` belong to the keys
   and are left out (#979, thanks @web-expert93 in #986).
+- **A map with a non-string key keeps the type of its values.** `map[int]string`
+  was a bare object. It now has `additionalProperties`, as `map[string]string`
+  does, and so do maps keyed by a named string or integer or by a type with
+  `MarshalText`. A key `encoding/json` cannot write still gives a bare object
+  (#978, thanks @web-expert93 in #988).
+- **fiber responses streamed with `SetBodyStream` or `SetBodyStreamWriter` are
+  documented.** They had only the no-response placeholder. They are now a `200`
+  with the Content-Type the handler declares, before or after the stream, or
+  fasthttp's `text/plain` default. Other headers set after the stream are kept
+  (#902, thanks @jay23606 in #945).
+- **`schema.nullableWhenNil` covers named types.** A field or response body of a
+  named slice, map, pointer or interface type now admits `null`, as an unnamed
+  one did. Types with their own `MarshalJSON` or `MarshalText` don't (#948,
+  thanks @Gamttae in #960).
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as

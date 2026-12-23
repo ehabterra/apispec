@@ -278,8 +278,8 @@ func (r *ResponsePatternMatcherImpl) contentTypeHeaderWrite(edge *metadata.CallG
 //
 // A name/value write (byName) counts only when its name is the constant
 // Content-Type, and only on a route with no other declaration. A
-// constant empty value declares nothing there, while a setter that always names
-// Content-Type (ContentTypeWrite.ValueOnly) is a declaration either way.
+// constant empty value declares nothing there, nor as the only argument of a
+// setter that always names Content-Type (ContentTypeWrite.ValueOnly).
 func (r *ResponsePatternMatcherImpl) unknownContentTypeWrite(edge *metadata.CallGraphEdge) (unknown, byName bool) {
 	if edge == nil {
 		return false, false
@@ -297,6 +297,11 @@ func (r *ResponsePatternMatcherImpl) unknownContentTypeWrite(edge *metadata.Call
 		value, ok := r.contextProvider.ConstantValue(valueArg)
 		if !w.ValueOnly && !w.ExtensionValue {
 			return !ok && !isParameterOf(edge.Caller, valueArg), true
+		}
+		if ok && value == "" && len(edge.Args) == 1 {
+			// An empty value clears the header, which leaves nothing declared:
+			// the body's own configured default applies.
+			return false, false
 		}
 		if ok && value != "" && w.ExtensionValue {
 			_, ok = mediaTypeOfExtension(value)
