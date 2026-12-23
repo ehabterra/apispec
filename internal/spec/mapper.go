@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	goconstant "go/constant"
@@ -2450,6 +2451,10 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 				fieldSchema = cloneSchema(fieldSchema)
 			}
 			applyValidationConstraints(fieldSchema, validationConstraints)
+			if fieldSchema != nil && fieldSchema.Ref != "" {
+				named := strings.TrimPrefix(fieldType, "*")
+				fieldSchema = limitReference(fieldSchema, cmp.Or(schemas[named], usedTypes[named]), validationConstraints)
+			}
 
 			// Add to required fields if marked as required
 			if validationConstraints.Required {
@@ -3501,6 +3506,35 @@ func (c *ValidationConstraints) elementCounts() (minCount, maxCount *int) {
 		maxCount = nil
 	}
 	return minCount, maxCount
+}
+
+// limitReference puts a field's own element limits beside a $ref to a named
+// slice, array or map (issue #974). The component is shared with every other
+// field of the type, so the limits wrap the reference instead:
+// `allOf: [$ref]` with `maxItems` next to it. It returns ref itself when the
+// rules set no such limit, or when target, the component, is something else.
+func limitReference(ref, target *Schema, constraints *ValidationConstraints) *Schema {
+	if target == nil {
+		return ref
+	}
+	scratch := &Schema{Type: target.Type, Items: target.Items, AdditionalProperties: target.AdditionalProperties}
+	applyValidationConstraints(scratch, constraints)
+	limited := &Schema{
+		MinItems:      scratch.MinItems,
+		MaxItems:      scratch.MaxItems,
+		MinProperties: scratch.MinProperties,
+		MaxProperties: scratch.MaxProperties,
+	}
+	// Rules after `dive` land on a copy of the items, kept when they say more
+	// than the component already does.
+	if constraints.Dive != nil && !reflect.DeepEqual(scratch.Items, target.Items) {
+		limited.Items = scratch.Items
+	}
+	if reflect.DeepEqual(limited, &Schema{}) {
+		return ref
+	}
+	limited.AllOf = []*Schema{ref}
+	return limited
 }
 
 // applyValidationConstraints applies validation constraints to an OpenAPI schema
