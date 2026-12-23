@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"bytes"
 	"net/http"
 	"strconv"
 
@@ -27,7 +28,8 @@ import (
 // is v's type, one transform hop back. Returns the payload argument (v) when the
 // sink's argument traces to a configured BodyTransform, or nil when it does not —
 // a raw write (w.Write([]byte("ok"))) has no transform behind it and is kept
-// as-is (honest over wrong).
+// as-is (honest over wrong). Appending JSON whitespace to those bytes leaves
+// the document what it was, so it is looked through (issue #1018).
 //
 // This is the mechanism that lets response detection be anchored on the write
 // sink rather than on the marshal call in isolation (issue #195): a json.Marshal
@@ -35,6 +37,12 @@ import (
 // outbound request) is simply never reached from a sink, so it never becomes a
 // response.
 func (r *ResponsePatternMatcherImpl) unwrapWriteSink(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) *metadata.CallArgument {
+	return r.unwrapWrittenBytes(arg, edge, 0)
+}
+
+// unwrapWrittenBytes is unwrapWriteSink, hops renames deep (`c := append(b,
+// '\n')` leads from c to b).
+func (r *ResponsePatternMatcherImpl) unwrapWrittenBytes(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, hops int) *metadata.CallArgument {
 	if arg == nil || edge == nil || len(r.cfg.Framework.ResponseContext.BodyTransforms) == 0 {
 		return nil
 	}
@@ -42,6 +50,7 @@ func (r *ResponsePatternMatcherImpl) unwrapWriteSink(arg *metadata.CallArgument,
 	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
 		arg = arg.X
 	}
+	arg = trimWhitespaceAppends(arg)
 	if arg == nil {
 		return nil
 	}
@@ -51,13 +60,26 @@ func (r *ResponsePatternMatcherImpl) unwrapWriteSink(arg *metadata.CallArgument,
 	// whose payload argument is the response value.
 	if arg.GetKind() == metadata.KindIdent {
 		assigns := r.sinkAssignments(edge, arg.GetName())
-		if len(assigns) > 0 {
-			a := assigns[len(assigns)-1]
+		// Latest first, stepping over `b = append(b, '\n')`.
+		for i := len(assigns) - 1; i >= 0; i-- {
+			a := assigns[i]
 			if idx, ok := r.matchBodyTransform(a.CalleeFunc, a.CalleePkg); ok {
 				if a.Value.GetKind() == metadata.KindCall && len(a.Value.Args) > idx {
 					return a.Value.Args[idx]
 				}
+				break
 			}
+			base := trimWhitespaceAppends(&a.Value)
+			if base == &a.Value {
+				break
+			}
+			if base.GetKind() == metadata.KindIdent && base.GetName() == arg.GetName() {
+				continue
+			}
+			if hops < maxBuiltLocallyHops {
+				return r.unwrapWrittenBytes(base, edge, hops+1)
+			}
+			break
 		}
 	}
 
@@ -223,7 +245,9 @@ func (r *ResponsePatternMatcherImpl) unwrapHelperReturn(call *metadata.CallArgum
 // (`return json.Marshal(p)`), or a returned local whose assignment is a
 // transform (`b, _ := json.Marshal(p); return b`).
 func (r *ResponsePatternMatcherImpl) helperSerializedParam(fn *metadata.Function) string {
-	consider := func(rv *metadata.CallArgument) string {
+	var consider func(rv *metadata.CallArgument, hops int) string
+	consider = func(rv *metadata.CallArgument, hops int) string {
+		rv = trimWhitespaceAppends(rv)
 		if rv == nil {
 			return ""
 		}
@@ -246,23 +270,55 @@ func (r *ResponsePatternMatcherImpl) helperSerializedParam(fn *metadata.Function
 						}
 					}
 				}
+				// b := append(out, '\n'); return b
+				base := trimWhitespaceAppends(&a.Value)
+				if base != &a.Value && hops < maxBuiltLocallyHops &&
+					(base.GetKind() != metadata.KindIdent || base.GetName() != rv.GetName()) {
+					if p := consider(base, hops+1); p != "" {
+						return p
+					}
+				}
 			}
 		}
 		return ""
 	}
 	for i := range fn.Returns {
 		for j := range fn.Returns[i] {
-			if p := consider(&fn.Returns[i][j]); p != "" {
+			if p := consider(&fn.Returns[i][j], 0); p != "" {
 				return p
 			}
 		}
 	}
 	for i := range fn.ReturnVars {
-		if p := consider(&fn.ReturnVars[i]); p != "" {
+		if p := consider(&fn.ReturnVars[i], 0); p != "" {
 			return p
 		}
 	}
 	return ""
+}
+
+// trimWhitespaceAppends returns the slice that expr appends only JSON
+// whitespace to, at any depth, or expr itself. `append(b, '\n')` holds the same
+// document as b; an append of anything else, or of a value not known here,
+// does not.
+func trimWhitespaceAppends(expr *metadata.CallArgument) *metadata.CallArgument {
+	for isBuiltinAppend(expr) && len(expr.Args) > 0 && allJSONWhitespace(expr.Args[1:]) {
+		expr = expr.Args[0]
+	}
+	return expr
+}
+
+// allJSONWhitespace reports whether every argument is a constant holding nothing
+// but the whitespace JSON allows around a document (RFC 8259, section 2): a
+// byte (`'\n'`), or the string or converted string a `...` spreads.
+func allJSONWhitespace(args []*metadata.CallArgument) bool {
+	for _, a := range args {
+		b, ok := constantBytes(a)
+		if !ok || len(bytes.Trim(b, " \t\r\n")) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // paramIndexOf returns the positional index of the named parameter in fn's
