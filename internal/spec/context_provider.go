@@ -394,6 +394,9 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 				return value
 			}
 			xResult := c.callArgToString(arg.X, strPtr("/"))
+			if arg.X.GetKind() == metadata.KindUnary {
+				xResult = strings.TrimPrefix(xResult, "*")
+			}
 			if xResult != "" {
 				return xResult + "." + arg.Sel.GetName()
 			}

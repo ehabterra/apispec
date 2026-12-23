@@ -160,6 +160,12 @@ func TestCallArgToString_PreservesGrouping(t *testing.T) {
 		{"comparison under and", bin(bin(&ast.Ident{Name: "a"}, token.EQL, &ast.Ident{Name: "b"}), token.LAND, &ast.Ident{Name: "c"}), "a == b && c"},
 		{"double unary minus", unary(token.SUB, paren(unary(token.SUB, &ast.Ident{Name: "x"}))), "-(-x)"},
 		{"distinct nested unary", unary(token.NOT, unary(token.SUB, &ast.Ident{Name: "x"})), "!-x"},
+		{"binary index base", &ast.IndexExpr{X: paren(bin(&ast.BasicLit{Kind: token.STRING, Value: `"ab"`}, token.ADD, &ast.BasicLit{Kind: token.STRING, Value: `"cd"`})), Index: intLit("0")}, "(ab + cd)[0]"},
+		{"star slice base", &ast.SliceExpr{X: paren(&ast.StarExpr{X: &ast.Ident{Name: "p"}}), Low: intLit("1"), High: intLit("3")}, "(*p)[1:3]"},
+		{"star call base", &ast.CallExpr{Fun: paren(&ast.StarExpr{X: &ast.Ident{Name: "f"}})}, "(*f)()"},
+		{"star type assert base", &ast.TypeAssertExpr{X: paren(&ast.StarExpr{X: &ast.Ident{Name: "v"}}), Type: &ast.Ident{Name: "string"}}, "(*v).(string)"},
+		{"star index list base", &ast.IndexListExpr{X: paren(&ast.StarExpr{X: &ast.Ident{Name: "g"}}), Indices: []ast.Expr{&ast.Ident{Name: "int"}, &ast.Ident{Name: "string"}}}, "(*g)[int, string]"},
+		{"unary index base", &ast.IndexExpr{X: paren(unary(token.AND, &ast.Ident{Name: "s"})), Index: intLit("0")}, "(&s)[0]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			arg := ExprToCallArgument(tc.expr, info, "", fset, meta)
@@ -169,6 +175,7 @@ func TestCallArgToString_PreservesGrouping(t *testing.T) {
 
 	assert.False(t, binaryOperandNeedsParens("+", nil, false))
 	assert.False(t, unaryOperandNeedsParens("-", nil))
+	assert.False(t, postfixOperandNeedsParens(nil))
 	unknownBin := NewCallArgument(meta)
 	unknownBin.SetKind(KindBinary)
 	unknownBin.SetValue("?")

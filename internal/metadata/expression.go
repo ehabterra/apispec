@@ -729,7 +729,7 @@ func callArgToString(arg *CallArgument, parent *CallArgument) string {
 		return arg.Sel.GetName()
 	case KindCall:
 		if arg.Fun != nil {
-			return fmt.Sprintf("%s(%s)", callArgToString(arg.Fun, arg), strings.Join(callArgToStringArgs(arg.Args, arg), ", "))
+			return fmt.Sprintf("%s(%s)", wrapPostfixBase(arg.Fun, arg), strings.Join(callArgToStringArgs(arg.Args, arg), ", "))
 		}
 		return "call()"
 	case KindUnary:
@@ -758,12 +758,12 @@ func callArgToString(arg *CallArgument, parent *CallArgument) string {
 		return arg.GetValue()
 	case KindIndex:
 		if arg.X != nil && arg.Fun != nil {
-			return fmt.Sprintf("%s[%s]", callArgToString(arg.X, arg), callArgToString(arg.Fun, arg))
+			return fmt.Sprintf("%s[%s]", wrapPostfixBase(arg.X, arg), callArgToString(arg.Fun, arg))
 		}
 		return "index"
 	case KindIndexList:
 		if arg.X != nil {
-			return fmt.Sprintf("%s[%s]", callArgToString(arg.X, arg), strings.Join(callArgToStringArgs(arg.Args, arg), ", "))
+			return fmt.Sprintf("%s[%s]", wrapPostfixBase(arg.X, arg), strings.Join(callArgToStringArgs(arg.Args, arg), ", "))
 		}
 		return "index_list"
 	case KindParen:
@@ -783,7 +783,7 @@ func callArgToString(arg *CallArgument, parent *CallArgument) string {
 		return fmt.Sprintf("[%s]", arg.GetValue())
 	case KindSlice:
 		if arg.X != nil && len(arg.Args) >= 2 {
-			return fmt.Sprintf("%s[%s:%s]", callArgToString(arg.X, arg), callArgToString(arg.Args[0], arg), callArgToString(arg.Args[1], arg))
+			return fmt.Sprintf("%s[%s:%s]", wrapPostfixBase(arg.X, arg), callArgToString(arg.Args[0], arg), callArgToString(arg.Args[1], arg))
 		}
 		return "slice"
 	case KindCompositeLit:
@@ -798,7 +798,7 @@ func callArgToString(arg *CallArgument, parent *CallArgument) string {
 		return "key: value"
 	case KindTypeAssert:
 		if arg.X != nil && arg.Fun != nil {
-			return fmt.Sprintf("%s.(%s)", callArgToString(arg.X, arg), callArgToString(arg.Fun, arg))
+			return fmt.Sprintf("%s.(%s)", wrapPostfixBase(arg.X, arg), callArgToString(arg.Fun, arg))
 		}
 		return "type_assert"
 	case KindFuncLit:
@@ -905,4 +905,26 @@ func unaryOperandNeedsParens(op string, child *CallArgument) bool {
 		return true
 	}
 	return child.GetKind() == KindUnary && (op == "+" || op == "-") && child.GetValue() == op
+}
+
+// postfixOperandNeedsParens reports whether a postfix base (index, slice, call,
+// or type assertion) needs parentheses when rendered after dropping *ast.ParenExpr.
+func postfixOperandNeedsParens(child *CallArgument) bool {
+	if child == nil {
+		return false
+	}
+	switch child.GetKind() {
+	case KindBinary, KindUnary, KindStar:
+		return true
+	default:
+		return false
+	}
+}
+
+func wrapPostfixBase(child, parent *CallArgument) string {
+	s := callArgToString(child, parent)
+	if postfixOperandNeedsParens(child) {
+		return "(" + s + ")"
+	}
+	return s
 }
