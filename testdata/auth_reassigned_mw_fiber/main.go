@@ -44,8 +44,20 @@ func routes(app *fiber.App, auth bool) {
 	app.Get("/undecided", bm, h)
 }
 
+// A callback of Route and a function literal read the variable of the function
+// around them.
+func inClosure(app *fiber.App) {
+	mw := jwtAuth()
+	app.Route("/rt", func(router fiber.Router) { router.Get("/route-jwt", mw, h) })
+	func() { app.Get("/closure-jwt", mw, h) }()
+	open := rateLimit()
+	app.Route("/rt2", func(router fiber.Router) { router.Get("/route-open", open, h) })
+	func() { app.Get("/closure-open", open, h) }()
+}
+
 func main() {
 	app := fiber.New()
 	routes(app, false)
+	inClosure(app)
 	_ = app.Listen(":8080")
 }

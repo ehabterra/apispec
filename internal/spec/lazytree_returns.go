@@ -1253,6 +1253,8 @@ func sameReturnedValue(a, b *metadata.CallArgument) bool {
 // calleeBody is what resolving a returned value reads from a callee's body.
 // Every return statement, not ReturnVars: that is one of them, picked by arity.
 type calleeBody struct {
+	// recv is a method's receiver identifier, which Signature.Args leaves out.
+	recv    string
 	returns [][]metadata.CallArgument
 	assigns map[string][]metadata.Assignment
 	params  []*metadata.CallArgument
@@ -1314,7 +1316,7 @@ func bodyOfNamed(meta *metadata.Metadata, pkg, recv, name string) calleeBody {
 		}
 		for i := range typ.Methods {
 			if m := &typ.Methods[i]; getString(meta, m.Name) == name {
-				return calleeBody{returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn, vars: m.InterfaceVars, locals: m.LocalDecls, varDecls: m.ShadowDecls, found: true}
+				return calleeBody{recv: m.RecvName, returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn, vars: m.InterfaceVars, locals: m.LocalDecls, varDecls: m.ShadowDecls, found: true}
 			}
 		}
 		return calleeBody{}

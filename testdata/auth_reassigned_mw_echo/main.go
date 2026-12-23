@@ -42,8 +42,16 @@ func routes(e *echo.Echo, auth bool) {
 	e.GET("/undecided", h, bm)
 }
 
+func inClosure(e *echo.Echo) {
+	mw := echojwt.JWT([]byte("secret"))
+	func() { e.GET("/closure-jwt", h, mw) }()
+	open := rateLimit()
+	func() { e.GET("/closure-open", h, open) }()
+}
+
 func main() {
 	e := echo.New()
 	routes(e, false)
+	inClosure(e)
 	_ = e.Start(":8080")
 }
