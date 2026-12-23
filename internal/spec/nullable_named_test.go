@@ -69,6 +69,18 @@ func nullableTestMeta() *metadata.Metadata {
 		}
 		return t
 	}
+	// A true alias whose target is written through a selector (`type A =
+	// other.B`) is recorded with Kind "other" and the selector target, with
+	// AliasOf set.
+	selectorAlias := func(name, pkg, target string, pointer bool) *metadata.Type {
+		t := typ(name, "other", pkg+"."+target)
+		t.AliasOf = &metadata.AliasTarget{
+			Pkg:     pool.Get(pkg),
+			Name:    pool.Get(target),
+			Pointer: pointer,
+		}
+		return t
+	}
 
 	types := []*metadata.Type{
 		typ("Reactions", "other", "[]Reaction"),
@@ -100,6 +112,10 @@ func nullableTestMeta() *metadata.Metadata {
 		alias("AliasPtr", "example.com/mod/models", "Reaction", true),
 		alias("AliasExternal", "example.com/ext", "CustomSlice", false),
 		alias("AliasExternalMarshal", "example.com/ext", "ExternalMarshaler", false),
+		selectorAlias("SelectorAliasSlice", "example.com/ext", "CustomSlice", false),
+		selectorAlias("SelectorAliasExternalMarshal", "example.com/ext", "ExternalMarshaler", false),
+		selectorAlias("SelectorAliasPtr", "example.com/mod/models", "Reaction", true),
+		typ("SelectorDefinedExternalMarshal", "other", "example.com/ext-->ExternalMarshaler"),
 	}
 
 	// TypeInPackage reads a package's declarations from its Files.
@@ -171,6 +187,10 @@ func TestRefEncodesAsNullWhenUnset_NamedTypes(t *testing.T) {
 		{"models-->AliasToSlice", true, "true alias of a named slice"},
 		{"models-->AliasPtr", true, "true alias of a pointer"},
 		{"models-->AliasExternal", true, "true alias of an external slice"},
+		{"models-->SelectorAliasSlice", true, "selector alias of an external slice"},
+		{"models-->SelectorAliasExternalMarshal", false, "selector alias of a self-marshaling external type"},
+		{"models-->SelectorAliasPtr", true, "selector alias of a pointer"},
+		{"models-->SelectorDefinedExternalMarshal", true, "defined type over a self-marshaling external type: methods not inherited"},
 
 		// Types from outside the module read the recorded external facts.
 		{"models-->CrossPkg", true, "external slice fact"},
@@ -217,11 +237,11 @@ func TestRefEncodesAsNullWhenUnset_Guards(t *testing.T) {
 	if refEncodesAsNullWhenUnset(nullableTestMeta(), typemodel.Parse("models-->Reactions"), "example.com/mod/models", 9) {
 		t.Error("a cycle guard at depth > 8 must stop the walk")
 	}
-	if declaredTypeEncodesAsNull(nil, nil, 0) || declaredTypeEncodesAsNull(nullableTestMeta(), nil, 0) {
+	if declaredTypeEncodesAsNull(nil, nil, 0, true) || declaredTypeEncodesAsNull(nullableTestMeta(), nil, 0, true) {
 		t.Error("declaredTypeEncodesAsNull with no declaration must be false")
 	}
 	meta := nullableTestMeta()
-	if declaredTypeEncodesAsNull(meta, &metadata.Type{}, 9) {
+	if declaredTypeEncodesAsNull(meta, &metadata.Type{}, 9, true) {
 		t.Error("declaredTypeEncodesAsNull at depth > 8 must be false")
 	}
 	if typeControlsEncoding(nil, nil) || typeControlsEncoding(meta, nil) {
@@ -266,10 +286,11 @@ func TestExternalNamedEncodesAsNull(t *testing.T) {
 	if externalNamedEncodesAsNull(meta, nil, true) {
 		t.Error("nil ref: must be false")
 	}
-	// Short-name fallback: a full import path whose fact was recorded under the
-	// short pkg.Type key.
-	if !externalNamedEncodesAsNull(meta, &typemodel.TypeRef{Pkg: "example.com/other/pkg", Name: "Slice"}, true) {
-		t.Error("short type name fact should resolve")
+	// External facts are recorded under the full import path as well as the
+	// short pkg.Type key, so a short-only fact is not matched by a full path:
+	// the old fallback could only find a different package's type.
+	if externalNamedEncodesAsNull(meta, &typemodel.TypeRef{Pkg: "example.com/different/pkg", Name: "Slice"}, true) {
+		t.Error("a short-only fact must not be matched across packages")
 	}
 	if externalNamedEncodesAsNull(meta, &typemodel.TypeRef{Pkg: "example.com/other/pkg", Name: "Missing"}, true) {
 		t.Error("missing fact must be false")

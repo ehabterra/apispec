@@ -7,6 +7,8 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+
+	"nullable-named-nil/other"
 )
 
 type Reaction struct {
@@ -28,12 +30,26 @@ type CustomReactions []Reaction
 
 func (CustomReactions) MarshalJSON() ([]byte, error) { return []byte("[]"), nil }
 
+// CustomAlias is a true alias of a type in another package: it keeps
+// Custom's MarshalJSON, so a nil value is [] and never null.
+type CustomAlias = other.Custom
+
+// CustomDefined is a defined type over other.Custom: it inherits no methods,
+// so its nil value is null like any other slice.
+type CustomDefined other.Custom
+
+// PlainAlias is a true alias of an ordinary named slice: nil is null.
+type PlainAlias = other.Plain
+
 type Post struct {
-	Tags      []string        `json:"tags"`
-	Reactions Reactions       `json:"reactions"`
-	ByName    TagsByName      `json:"byName"`
-	Count     Count           `json:"count"`
-	Custom    CustomReactions `json:"custom"`
+	Tags          []string        `json:"tags"`
+	Reactions     Reactions       `json:"reactions"`
+	ByName        TagsByName      `json:"byName"`
+	Count         Count           `json:"count"`
+	Custom        CustomReactions `json:"custom"`
+	CustomAlias   CustomAlias     `json:"customAlias"`
+	CustomDefined CustomDefined   `json:"customDefined"`
+	PlainAlias    PlainAlias      `json:"plainAlias"`
 }
 
 func listTags(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +75,21 @@ func listCount(w http.ResponseWriter, r *http.Request) {
 func listCustom(w http.ResponseWriter, r *http.Request) {
 	var c CustomReactions
 	_ = json.NewEncoder(w).Encode(c)
+}
+
+func listCustomAlias(w http.ResponseWriter, r *http.Request) {
+	var a CustomAlias
+	_ = json.NewEncoder(w).Encode(a)
+}
+
+func listCustomDefined(w http.ResponseWriter, r *http.Request) {
+	var d CustomDefined
+	_ = json.NewEncoder(w).Encode(d)
+}
+
+func listPlainAlias(w http.ResponseWriter, r *http.Request) {
+	var p PlainAlias
+	_ = json.NewEncoder(w).Encode(p)
 }
 
 func getPost(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +128,9 @@ func main() {
 	mux.HandleFunc("GET /by-name", listByName)
 	mux.HandleFunc("GET /count", listCount)
 	mux.HandleFunc("GET /custom", listCustom)
+	mux.HandleFunc("GET /custom-alias", listCustomAlias)
+	mux.HandleFunc("GET /custom-defined", listCustomDefined)
+	mux.HandleFunc("GET /plain-alias", listPlainAlias)
 	mux.HandleFunc("GET /post", getPost)
 	mux.HandleFunc("GET /page", getPage)
 	mux.HandleFunc("GET /generic", getGeneric)

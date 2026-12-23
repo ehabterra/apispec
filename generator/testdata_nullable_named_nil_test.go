@@ -72,6 +72,28 @@ func TestTestdata_NullableNamedNil(t *testing.T) {
 		}
 	})
 
+	t.Run("selector aliases", func(t *testing.T) {
+		// A true alias of another package's self-marshaling type keeps the
+		// target's methods, so a nil value is [] and it stays a plain $ref.
+		if c := responseSchemaOf(t, out, "/custom-alias", "GET", "200"); c != nil {
+			if _, ok := admitsNull(c); ok {
+				t.Errorf("GET /custom-alias: schema = %+v, want it left alone — the alias keeps another package's MarshalJSON", c)
+			}
+		}
+		// A defined type over that target inherits no methods: nil is null.
+		if d := responseSchemaOf(t, out, "/custom-defined", "GET", "200"); d == nil {
+			t.Error("GET /custom-defined: no schema")
+		} else if _, ok := admitsNull(d); !ok {
+			t.Errorf("GET /custom-defined: schema = %+v, want a union admitting null", d)
+		}
+		// A true alias of an ordinary named slice still admits null.
+		if p := responseSchemaOf(t, out, "/plain-alias", "GET", "200"); p == nil {
+			t.Error("GET /plain-alias: no schema")
+		} else if _, ok := admitsNull(p); !ok {
+			t.Errorf("GET /plain-alias: schema = %+v, want a union admitting null", p)
+		}
+	})
+
 	t.Run("generic fields", func(t *testing.T) {
 		body := responseSchemaOf(t, out, "/page", "GET", "200")
 		page := schemaBySuffix(out.Components.Schemas, "_Page_Reaction")
@@ -110,6 +132,17 @@ func TestTestdata_NullableNamedNil(t *testing.T) {
 		}
 		if p := prop("custom"); len(p.AnyOf) != 0 {
 			t.Errorf("Post.custom = %+v, want it left alone", p)
+		}
+		// A true alias of another package's self-marshaling type stays plain,
+		// while a defined type over it and an alias of an ordinary slice admit
+		// null.
+		if p := prop("customAlias"); len(p.AnyOf) != 0 {
+			t.Errorf("Post.customAlias = %+v, want it left alone — the alias keeps another package's MarshalJSON", p)
+		}
+		for _, name := range []string{"customDefined", "plainAlias"} {
+			if _, ok := admitsNull(prop(name)); !ok {
+				t.Errorf("Post.%s = %+v, want a union admitting null", name, prop(name))
+			}
 		}
 	})
 }

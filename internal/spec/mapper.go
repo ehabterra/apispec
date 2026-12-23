@@ -4975,7 +4975,7 @@ func namedTypeEncodesAsNullWith(meta *metadata.Metadata, ref *typemodel.TypeRef,
 	}
 	if ref.Pkg == "" {
 		if typ := meta.TypeInPackage(pkgName, name); typ != nil {
-			return declaredTypeEncodesAsNullWith(meta, typ, depth, ownEncoding)
+			return declaredTypeEncodesAsNull(meta, typ, depth, ownEncoding)
 		}
 		return false
 	}
@@ -4983,17 +4983,15 @@ func namedTypeEncodesAsNullWith(meta *metadata.Metadata, ref *typemodel.TypeRef,
 	if typ == nil {
 		return externalNamedEncodesAsNull(meta, ref, ownEncoding)
 	}
-	return declaredTypeEncodesAsNullWith(meta, typ, depth, ownEncoding)
+	return declaredTypeEncodesAsNull(meta, typ, depth, ownEncoding)
 }
 
 // declaredTypeEncodesAsNull reads a type declaration's underlying kind: a
 // struct cannot be nil, an interface can, and a defined or aliased type either
-// has a nilable underlying type itself or stands for one that does.
-func declaredTypeEncodesAsNull(meta *metadata.Metadata, typ *metadata.Type, depth int) bool {
-	return declaredTypeEncodesAsNullWith(meta, typ, depth, true)
-}
-
-func declaredTypeEncodesAsNullWith(meta *metadata.Metadata, typ *metadata.Type, depth int, ownEncoding bool) bool {
+// has a nilable underlying type itself or stands for one that does. ownEncoding
+// is false while following a defined type to its target, which inherits none of
+// the target's methods.
+func declaredTypeEncodesAsNull(meta *metadata.Metadata, typ *metadata.Type, depth int, ownEncoding bool) bool {
 	if meta == nil || typ == nil || depth > 8 {
 		return false
 	}
@@ -5002,31 +5000,33 @@ func declaredTypeEncodesAsNullWith(meta *metadata.Metadata, typ *metadata.Type, 
 	if ownEncoding && typeControlsEncoding(meta, typ) {
 		return false
 	}
+	// A true alias (`type A = B`) stands for the named type go/types resolves
+	// it to and keeps its methods. The target may be written bare
+	// (`type A = B`) or through a selector (`type A = other.B`), and the
+	// selector form is recorded with Kind "other", so the alias is followed
+	// before the kind dispatch.
+	if alias := typ.AliasOf; alias != nil {
+		if alias.Pointer {
+			return true
+		}
+		target := &typemodel.TypeRef{
+			Kind: typemodel.KindNamed,
+			Pkg:  getStringFromPool(meta, alias.Pkg),
+			Name: getStringFromPool(meta, alias.Name),
+		}
+		if t := typeByName(target.Pkg, target.Name, meta); t != nil {
+			return declaredTypeEncodesAsNull(meta, t, depth+1, ownEncoding)
+		}
+		return externalNamedEncodesAsNull(meta, target, ownEncoding)
+	}
 	switch getStringFromPool(meta, typ.Kind) {
 	case "interface":
 		return true
 	case "struct":
 		return false
-	case "alias":
-		// A true alias (`type A = B`) stands for the named type go/types
-		// resolves it to and keeps its methods; any other alias is a defined
-		// type over an ident — a builtin such as `int`, or another type.
-		if alias := typ.AliasOf; alias != nil {
-			if alias.Pointer {
-				return true
-			}
-			target := &typemodel.TypeRef{
-				Kind: typemodel.KindNamed,
-				Pkg:  getStringFromPool(meta, alias.Pkg),
-				Name: getStringFromPool(meta, alias.Name),
-			}
-			if t := typeByName(target.Pkg, target.Name, meta); t != nil {
-				return declaredTypeEncodesAsNullWith(meta, t, depth+1, ownEncoding)
-			}
-			return externalNamedEncodesAsNull(meta, target, ownEncoding)
-		}
-		fallthrough
-	case "other":
+	case "alias", "other":
+		// A defined type (`type A B`, or `type A =` something unnamed) is not
+		// an alias: its target is read as an underlying type only.
 		ref := meta.TypeRefOf(typ.Target)
 		if underlyingEncodesAsNull(ref) {
 			return true
@@ -5068,7 +5068,9 @@ func typeControlsEncoding(meta *metadata.Metadata, typ *metadata.Type) bool {
 }
 
 // underlyingEncodesAsNull recognizes zero values that encoding/json writes
-// as null. Nil channels and functions are unsupported, not JSON null.
+// as null: a nil pointer, slice or map. Nil channels and functions are
+// unsupported, not JSON null, and a fixed-size array like [2]T has no nil
+// value and never encodes as null.
 func underlyingEncodesAsNull(ref *typemodel.TypeRef) bool {
 	if ref == nil {
 		return false
@@ -5095,9 +5097,6 @@ func externalNamedEncodesAsNull(meta *metadata.Metadata, ref *typemodel.TypeRef,
 		name = ref.Pkg + "." + ref.Name
 	}
 	fact, ok := meta.ExternalTypes[name]
-	if !ok {
-		fact, ok = meta.ExternalTypes[shortTypeName(name)]
-	}
 	if !ok || (ownEncoding && fact.Marshaler != metadata.MarshalerNone) {
 		return false
 	}
