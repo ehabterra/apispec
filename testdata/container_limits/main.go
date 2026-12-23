@@ -17,6 +17,9 @@ type Limits struct {
 	Groups map[string][]string `json:"groups" validate:"gte=0,lte=4"`
 	Any    map[string]any      `json:"any" validate:"max=0"`
 
+	Pair     [2]string `json:"pair" validate:"gte=1,lte=5"`
+	Negative []string  `json:"negative" validate:"gte=-1,lte=5"`
+
 	FreeList []string          `json:"freeList" validate:"required"`
 	FreeMap  map[string]string `json:"freeMap" validate:"required"`
 	Age      int               `json:"age" validate:"gte=1,lte=5"`

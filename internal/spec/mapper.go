@@ -3475,7 +3475,8 @@ func extractValidationConstraints(tag string, keys ...string) *ValidationConstra
 
 // elementCounts is how many elements the rules allow a slice or map to hold,
 // nil for no limit. Explicit length rules win over `min`/`max`, which win over
-// `gte`/`lte`.
+// `gte`/`lte`. A count is never negative, and a keyword that says so makes the
+// schema invalid, so a negative limit is none.
 func (c *ValidationConstraints) elementCounts() (minCount, maxCount *int) {
 	switch {
 	case c.MinLength != nil:
@@ -3492,6 +3493,12 @@ func (c *ValidationConstraints) elementCounts() (minCount, maxCount *int) {
 		maxCount = intBound(int(*c.Max))
 	case c.Lte != nil:
 		maxCount = intBound(*c.Lte)
+	}
+	if minCount != nil && *minCount < 0 {
+		minCount = nil
+	}
+	if maxCount != nil && *maxCount < 0 {
+		maxCount = nil
 	}
 	return minCount, maxCount
 }
@@ -3541,11 +3548,12 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 	// Apply item-count constraints (for array types). `min`/`max` (and
 	// len/minlen/maxlen, gte/lte) on a slice constrain the number of ELEMENTS —
 	// map them to minItems/maxItems (issues #167, #973).
+	// The size of a `[2]string` is already there, and a looser rule leaves it.
 	if schema.Type == "array" {
-		if minCount != nil {
+		if minCount != nil && (schema.MinItems == nil || *minCount > *schema.MinItems) {
 			schema.MinItems = minCount
 		}
-		if maxCount != nil {
+		if maxCount != nil && (schema.MaxItems == nil || *maxCount < *schema.MaxItems) {
 			schema.MaxItems = maxCount
 		}
 		// Post-`dive` constraints apply to each element (issue #165). Clone the

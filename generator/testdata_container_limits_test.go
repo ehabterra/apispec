@@ -63,13 +63,16 @@ func TestTestdata_ContainerLimits(t *testing.T) {
 	}
 
 	for name, want := range map[string]map[string]float64{
-		"tags":     {"minItems": 1, "maxItems": 5},
-		"empty":    {"minItems": 0, "maxItems": 0},
-		"nested":   {},
-		"labels":   {"minProperties": 1, "maxProperties": 5},
-		"fixed":    {"minProperties": 3, "maxProperties": 3},
-		"groups":   {"minProperties": 0, "maxProperties": 4},
-		"any":      {"maxProperties": 0},
+		"tags":   {"minItems": 1, "maxItems": 5},
+		"empty":  {"minItems": 0, "maxItems": 0},
+		"nested": {},
+		"labels": {"minProperties": 1, "maxProperties": 5},
+		"fixed":  {"minProperties": 3, "maxProperties": 3},
+		"groups": {"minProperties": 0, "maxProperties": 4},
+		"any":    {"maxProperties": 0},
+		// The array's own size is the tighter limit; a negative count is none.
+		"pair":     {"minItems": 2, "maxItems": 2},
+		"negative": {"maxItems": 5},
 		"freeList": {},
 		"freeMap":  {},
 		// Not mapped on numbers and strings (docs/LIMITATIONS.md).
