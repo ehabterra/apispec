@@ -3120,6 +3120,10 @@ type ValidationConstraints struct {
 	MaxLength *int
 	Min       *float64
 	Max       *float64
+	// Gte and Lte hold the `gte`/`lte` rules, which count the elements of a
+	// slice or map as `min`/`max` do. Only those containers read them.
+	Gte *int
+	Lte *int
 	// Dive holds the constraints that follow a `dive` token in a validator tag;
 	// they apply to the ELEMENTS of a slice/map rather than the container
 	// (issue #165). Nil when the tag has no `dive`.
@@ -3230,6 +3234,14 @@ func extractValidationConstraints(tag string, keys ...string) *ValidationConstra
 				if val, err := strconv.Atoi(strings.TrimPrefix(rule, "max=")); err == nil {
 					// For numeric validation, use Max instead of MaxLength
 					constraints.Max = &[]float64{float64(val)}[0]
+				}
+			} else if strings.HasPrefix(rule, "gte=") {
+				if val, err := strconv.Atoi(strings.TrimPrefix(rule, "gte=")); err == nil {
+					constraints.Gte = &val
+				}
+			} else if strings.HasPrefix(rule, "lte=") {
+				if val, err := strconv.Atoi(strings.TrimPrefix(rule, "lte=")); err == nil {
+					constraints.Lte = &val
 				}
 			} else if strings.HasPrefix(rule, "len=") {
 				// Length validation for strings, arrays, slices
@@ -3451,6 +3463,7 @@ func extractValidationConstraints(tag string, keys ...string) *ValidationConstra
 	// the format from the schema.
 	if constraints.MinLength == nil && constraints.MaxLength == nil &&
 		constraints.Min == nil && constraints.Max == nil &&
+		constraints.Gte == nil && constraints.Lte == nil &&
 		constraints.Pattern == "" && constraints.Format == "" &&
 		!constraints.Required && len(constraints.Enum) == 0 &&
 		constraints.Dive == nil {
@@ -3458,6 +3471,29 @@ func extractValidationConstraints(tag string, keys ...string) *ValidationConstra
 	}
 
 	return constraints
+}
+
+// elementCounts is how many elements the rules allow a slice or map to hold,
+// nil for no limit. Explicit length rules win over `min`/`max`, which win over
+// `gte`/`lte`.
+func (c *ValidationConstraints) elementCounts() (minCount, maxCount *int) {
+	switch {
+	case c.MinLength != nil:
+		minCount = intBound(*c.MinLength)
+	case c.Min != nil:
+		minCount = intBound(int(*c.Min))
+	case c.Gte != nil:
+		minCount = intBound(*c.Gte)
+	}
+	switch {
+	case c.MaxLength != nil:
+		maxCount = intBound(*c.MaxLength)
+	case c.Max != nil:
+		maxCount = intBound(int(*c.Max))
+	case c.Lte != nil:
+		maxCount = intBound(*c.Lte)
+	}
+	return minCount, maxCount
 }
 
 // applyValidationConstraints applies validation constraints to an OpenAPI schema
@@ -3500,19 +3536,17 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		}
 	}
 
+	minCount, maxCount := constraints.elementCounts()
+
 	// Apply item-count constraints (for array types). `min`/`max` (and
-	// len/minlen/maxlen) on a slice constrain the number of ELEMENTS — map them
-	// to minItems/maxItems (issue #167). Explicit length rules win.
+	// len/minlen/maxlen, gte/lte) on a slice constrain the number of ELEMENTS —
+	// map them to minItems/maxItems (issues #167, #973).
 	if schema.Type == "array" {
-		if constraints.MinLength != nil {
-			schema.MinItems = intBound(*constraints.MinLength)
-		} else if constraints.Min != nil {
-			schema.MinItems = intBound(int(*constraints.Min))
+		if minCount != nil {
+			schema.MinItems = minCount
 		}
-		if constraints.MaxLength != nil {
-			schema.MaxItems = intBound(*constraints.MaxLength)
-		} else if constraints.Max != nil {
-			schema.MaxItems = intBound(int(*constraints.Max))
+		if maxCount != nil {
+			schema.MaxItems = maxCount
 		}
 		// Post-`dive` constraints apply to each element (issue #165). Clone the
 		// item schema before mutating it: even though promoted element types
@@ -3522,6 +3556,17 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		if constraints.Dive != nil && schema.Items != nil {
 			schema.Items = cloneSchema(schema.Items)
 			applyValidationConstraints(schema.Items, constraints.Dive)
+		}
+	}
+
+	// The same rules on a map constrain the number of entries (issue #973). An
+	// inline struct is an object too, without additionalProperties.
+	if schema.Type == "object" && schema.AdditionalProperties != nil {
+		if minCount != nil {
+			schema.MinProperties = minCount
+		}
+		if maxCount != nil {
+			schema.MaxProperties = maxCount
 		}
 	}
 

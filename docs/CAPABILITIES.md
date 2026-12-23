@@ -199,6 +199,8 @@ type Config struct {
 | `min=N`              | `minimum: N`                          |
 | `max=N`              | `maximum: N`                          |
 | `len=N`              | `minLength: N, maxLength: N`          |
+| `min`, `max`, `len`, `gte`, `lte` on a list | `minItems`, `maxItems`  |
+| `min`, `max`, `len`, `gte`, `lte` on a map  | `minProperties`, `maxProperties` |
 | `email`              | `format: email`                       |
 | `url`                | `format: uri`                         |
 | `uuid`               | `format: uuid`                        |

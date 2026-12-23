@@ -17,10 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MinLength` and `MaxLength` are `*int`, with nil meaning no limit (#929,
   thanks @Gamttae in #959). The same goes for lists: `max=0` gives `maxItems: 0`,
   `min=0` gives `minItems: 0`, and `MinItems` and `MaxItems` are `*int` (#969,
-  thanks @web-expert93 in #971).
+  thanks @web-expert93 in #971). `MinProperties` and `MaxProperties` are `*int`
+  too (#973).
 
 ### Fixed
 
+- **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
+  a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
+  `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and
+  `maxProperties` (#973).
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as
