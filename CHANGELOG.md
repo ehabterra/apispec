@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A Content-Type declared on a branch that returns no longer hides a runtime
+  one.** A JSON error helper followed by `return` left a later
+  `w.Header().Set("Content-Type", o.ContentType)` documented as
+  `application/json`. The success response now has no media type (#1008, thanks
+  @AbdAlrahmanAlQaroot).
 - **A Content-Type set from a runtime value no longer documents `text/plain`.**
   `c.Header("Content-Type", c.Query("type"))` followed by `c.String` or a raw
   write now gives the status with no media type. This applies only when the
