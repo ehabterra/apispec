@@ -31,6 +31,16 @@ func TestTestdata_NullableNamedNil(t *testing.T) {
 	noUnresolvedPlaceholders(t, out)
 
 	t.Run("response bodies", func(t *testing.T) {
+		// The generic helper's T shadows the package's named slice.
+		generic := responseSchemaOf(t, out, "/generic", "GET", "200")
+		if generic == nil || generic.Ref == "" || len(generic.AnyOf) != 0 {
+			t.Errorf("generic response = %+v, want a plain $ref to Reaction", generic)
+		}
+		// A non-generic helper using the same package name still admits null.
+		if _, ok := admitsNull(responseSchemaOf(t, out, "/named", "GET", "200")); !ok {
+			t.Error("ordinary named response should admit null")
+		}
+
 		// The unnamed control: []string encodes nil as null.
 		checkNullBody(t, responseSchemaOf(t, out, "/tags", "GET", "200"), nullBodyCase{"tags", true, "array"})
 
