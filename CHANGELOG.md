@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   route has no other Content-Type declaration and the value is not a parameter
   of the declared function or method setting it; overriding an earlier
   declaration is documented as before (#967).
+- **gin and echo renderers honour a declared Content-Type.** `c.XML`, `c.YAML`,
+  `c.HTML` and `c.ProtoBuf` in gin, and `c.XML` and `c.HTML` in echo, set their
+  media type only when the handler has declared none, but were documented under
+  their own type, alone or beside the declared one. A declaration ahead of the
+  call is now the body's media type, and a structured body keeps its schema
+  (#968).
 - **Two dependencies sharing a package and type name are no longer mixed up.**
   With `example.org/a/v1.Items` and `example.net/b/v1.Items` in one project,
   what was learned about one could describe the other, so a response of `a`'s
@@ -66,6 +72,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself. Handlers written as `(&T{}).list` get the same operationId as through a
   variable, `pkg.T.list`, so expect those ids to change (#884, thanks
   @nianshou555qiansui in #961).
+- **Only the listed packages count as well-known types.** Any type called
+  `uuid.UUID`, `decimal.Decimal` or `json.RawMessage` was documented as the
+  well-known one, whichever module it came from. The built-in list now matches
+  the full import path, and names more of the libraries it covers:
+  `pborman/uuid`, `twinj/uuid`, `myesui/uuid`, `gofrs/uuid/v3`,
+  `govalues/decimal`, `greatcloak/decimal` and `segmentio/encoding/json`. For a
+  fork or another library, add a `typeMapping` entry; those still match by short
+  name (#983).
 - **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
   a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
   `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and

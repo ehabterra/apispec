@@ -47,12 +47,26 @@ func TestTestdata_TextHelperDeclaredContentType(t *testing.T) {
 			{"/csv", []string{"text/csv"}},
 			{"/writer-csv", []string{"text/csv"}},
 			{"/runtime", nil},
+			{"/xml", []string{"application/xml"}},
+			{"/xml-declared", []string{"application/atom+xml"}},
+			{"/xml-json", []string{"application/json"}},
+			{"/yaml", []string{"application/yaml"}},
+			{"/yaml-declared", []string{"text/yaml"}},
+			{"/html", []string{"text/html; charset=utf-8"}},
+			{"/html-declared", []string{"application/xhtml+xml"}},
+			{"/protobuf", []string{"application/x-protobuf"}},
+			{"/protobuf-declared", []string{"application/vnd.google.protobuf"}},
 		}},
 		{"echo", "text_declared_content_type_echo", intspec.DefaultEchoConfig(), []route{
 			{"/undeclared", []string{textPlain}},
 			{"/json", []string{"application/json"}},
 			{"/csv", []string{"text/csv"}},
 			{"/runtime", nil},
+			{"/xml", []string{"application/xml"}},
+			{"/xml-declared", []string{"application/atom+xml"}},
+			{"/xml-json", []string{"application/json"}},
+			{"/html", []string{"text/html; charset=utf-8"}},
+			{"/html-declared", []string{"application/xhtml+xml"}},
 		}},
 		{"fiber", "text_declared_content_type_fiber", intspec.DefaultFiberConfig(), []route{
 			{"/undeclared", []string{textPlain}},
@@ -95,6 +109,13 @@ func TestTestdata_TextHelperDeclaredContentType(t *testing.T) {
 				}
 				if rt.path == "/type-runtime-json" && resp.Content["application/json"].Schema == nil {
 					t.Errorf("GET %s lost its body schema", rt.path)
+				}
+				if strings.HasPrefix(rt.path, "/xml") || strings.HasPrefix(rt.path, "/yaml") || strings.HasPrefix(rt.path, "/protobuf") {
+					for mediaType, media := range resp.Content {
+						if media.Schema == nil || !strings.HasSuffix(media.Schema.Ref, "_Item") {
+							t.Errorf("GET %s %s schema = %+v, want a $ref to Item", rt.path, mediaType, media.Schema)
+						}
+					}
 				}
 				// The negative case spelled out: a declared type never leaves
 				// the fallback behind it.
