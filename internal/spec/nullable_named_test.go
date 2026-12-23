@@ -40,6 +40,8 @@ func nullableTestMeta() *metadata.Metadata {
 			"example.com/ext.CustomSlice":       {Underlying: "[]string"},
 			"example.com/other/pkg.Slice":       {Underlying: "[]string"},
 			"pkg.Slice":                         {Underlying: "[]string"},
+			"ext.ExternalInterface":             {Underlying: "interface{ M(example.com/pkg.Value) }"},
+			"ext.ExternalFunc":                  {Underlying: "func(int) error"},
 			"ext.ExternalChan":                  {Underlying: "chan int"},
 			"example.com/ext.ExternalMarshaler": {Marshaler: metadata.MarshalerText, Underlying: "[]string"},
 		},
@@ -136,14 +138,14 @@ func TestRefEncodesAsNullWhenUnset_NamedTypes(t *testing.T) {
 		{"interface{}", true, "an empty interface holds nil"},
 		{"complex64", false, "a predeclared basic is never null"},
 		{"uintptr", false, "a predeclared basic is never null"},
-		{"Reactions", true, "an unqualified name unique to the module resolves"},
+		{"Reactions", true, "an unqualified name in the declaring package resolves"},
 
 		// Named containers and interfaces admit null; structs and basics do not.
 		{"models-->Reactions", true, "named slice"},
 		{"models-->Lookup", true, "named map"},
 		{"models-->Ptr", true, "named pointer"},
-		{"models-->Stream", true, "named chan"},
-		{"models-->Callback", true, "named func"},
+		{"models-->Stream", false, "named chan is unsupported"},
+		{"models-->Callback", false, "named func is unsupported"},
 		{"models-->Handler", true, "named interface"},
 		{"models-->Reaction", false, "named struct"},
 		{"models-->Point", false, "named array"},
@@ -174,40 +176,46 @@ func TestRefEncodesAsNullWhenUnset_NamedTypes(t *testing.T) {
 		{"models-->CrossPkg", true, "external slice fact"},
 		{"models-->CrossInt", false, "external int fact"},
 		{"models-->CrossJSON", true, "defined type over an external MarshalJSON type: methods not inherited"},
-		{"models-->CrossChan", true, "external chan fact"},
+		{"models-->CrossChan", false, "external chan fact is unsupported"},
+		{"ext-->ExternalFunc", false, "external func fact is unsupported"},
+		{"ext-->ExternalInterface", true, "external interface fact admits null"},
 		{"models-->CrossMissing", false, "no fact: left alone"},
 		{"models-->NoSuchType", false, "unknown named type: left alone"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.typeStr, func(t *testing.T) {
-			got := refEncodesAsNullWhenUnset(meta, typemodel.Parse(tc.typeStr), 0)
+			got := refEncodesAsNullWhenUnset(meta, typemodel.Parse(tc.typeStr), "example.com/mod/models", 0)
 			if got != tc.want {
 				t.Errorf("refEncodesAsNullWhenUnset(%s) = %v, want %v — %s", tc.typeStr, got, tc.want, tc.why)
 			}
 		})
 	}
 
-	// A package qualifier that is the declared package NAME resolves too.
-	if got := refEncodesAsNullWhenUnset(meta, typemodel.Parse("example.com/mod/models-->Reactions"), 0); !got {
+	if refEncodesAsNullWhenUnset(meta, typemodel.Parse("Reactions"), "example.com/mod/evil", 0) {
+		t.Error("a bare name must not resolve to a declaration in another package")
+	}
+	if refEncodesAsNullWhenUnset(meta, typemodel.Parse("Reactions"), "", 0) {
+		t.Error("a bare name without a declaring package must not resolve globally")
+	}
+
+	// A full import path qualifies a name too.
+	if got := refEncodesAsNullWhenUnset(meta, typemodel.Parse("example.com/mod/models-->Reactions"), "example.com/mod/models", 0); !got {
 		t.Error("import-path qualified Reactions should admit null")
 	}
 }
 
 func TestRefEncodesAsNullWhenUnset_Guards(t *testing.T) {
-	if refEncodesAsNullWhenUnset(nil, nil, 0) {
+	if refEncodesAsNullWhenUnset(nil, nil, "example.com/mod/models", 0) {
 		t.Error("nil ref must not admit null")
 	}
-	if !refEncodesAsNullWhenUnset(nil, typemodel.Parse("*string"), 0) {
+	if !refEncodesAsNullWhenUnset(nil, typemodel.Parse("*string"), "example.com/mod/models", 0) {
 		t.Error("a pointer needs no metadata")
 	}
-	if refEncodesAsNullWhenUnset(nil, typemodel.Parse("models-->Reactions"), 0) {
+	if refEncodesAsNullWhenUnset(nil, typemodel.Parse("models-->Reactions"), "example.com/mod/models", 0) {
 		t.Error("a named type without metadata must not admit null")
 	}
-	if refEncodesAsNullWhenUnset(nullableTestMeta(), typemodel.Parse("models-->Reactions"), 9) {
+	if refEncodesAsNullWhenUnset(nullableTestMeta(), typemodel.Parse("models-->Reactions"), "example.com/mod/models", 9) {
 		t.Error("a cycle guard at depth > 8 must stop the walk")
-	}
-	if namedTypeEncodesAsNull(nil, nil, 0) {
-		t.Error("namedTypeEncodesAsNull(nil ref) must be false")
 	}
 	if declaredTypeEncodesAsNull(nil, nil, 0) || declaredTypeEncodesAsNull(nullableTestMeta(), nil, 0) {
 		t.Error("declaredTypeEncodesAsNull with no declaration must be false")
@@ -229,13 +237,13 @@ func TestUnderlyingEncodesAsNull(t *testing.T) {
 		{"[]Reaction", true},
 		{"map[string]int", true},
 		{"*Reaction", true},
-		{"chan int", true},
-		{"chan<- int", true},
-		{"<-chan int", true},
-		{"chan", true},
-		{"func(int) error", true},
-		{"func", true},
-		{"interface{ M() }", true},
+		{"chan int", false},
+		{"chan<- int", false},
+		{"<-chan int", false},
+		{"chan", false},
+		{"func(int) error", false},
+		{"func", false},
+		{"interface{ M() }", false},
 		{"any", true},
 		{"int", false},
 		{"string", false},
@@ -244,7 +252,7 @@ func TestUnderlyingEncodesAsNull(t *testing.T) {
 		{"", false},
 	}
 	for _, tc := range cases {
-		if got := underlyingEncodesAsNull(tc.text); got != tc.want {
+		if got := underlyingEncodesAsNull(typemodel.Parse(tc.text)); got != tc.want {
 			t.Errorf("underlyingEncodesAsNull(%q) = %v, want %v", tc.text, got, tc.want)
 		}
 	}

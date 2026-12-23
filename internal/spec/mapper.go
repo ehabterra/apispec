@@ -19,6 +19,8 @@ import (
 	"go/ast"
 	goconstant "go/constant"
 	godoc "go/doc"
+	"go/scanner"
+	"go/token"
 	"go/types"
 	"log"
 	"maps"
@@ -2343,7 +2345,6 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 				pkgName = owner
 			}
 		}
-		_ = pkgName
 
 		// Skip fields that encoding/json never serializes: a `json:"-"` tag,
 		// or an unexported field. Mirrors the anonymous-struct path so both
@@ -2506,9 +2507,15 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			prop = withDescription(prop, doc)
 		}
 		prop = withDeprecated(prop, deprecatedDoc(meta, field.Comments))
-		if !selfMarshaling {
-			prop = nullableWhenNil(cfg, prop, getStringFromPool(meta, field.Type),
-				getStringFromPool(meta, field.Tag), meta)
+		owner := ef.owner
+		if owner == nil {
+			owner = typ
+		}
+		// A bare type parameter is not a package declaration, even if the
+		// package also defines a type of the same name.
+		rawFieldType := getStringFromPool(meta, field.Type)
+		if !selfMarshaling && !slices.Contains(owner.TypeParams, rawFieldType) {
+			prop = nullableWhenNil(cfg, prop, rawFieldType, getStringFromPool(meta, field.Tag), pkgName, meta)
 		}
 		schema.Properties[fieldName] = prop
 	}
@@ -4891,11 +4898,11 @@ func typeMarshalsItself(meta *metadata.Metadata, typ *metadata.Type) bool {
 // single string, and because a `$ref` may carry no sibling keywords — so the
 // union is the only form available there, and using one shape for both saves a
 // generated client from handling two.
-func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag string, meta *metadata.Metadata) *Schema {
+func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag, pkgName string, meta *metadata.Metadata) *Schema {
 	if cfg == nil || !cfg.Schema.NullableWhenNil || prop == nil {
 		return prop
 	}
-	if !encodesAsNullWhenUnset(meta, fieldType) {
+	if !refEncodesAsNullWhenUnset(meta, typemodel.Parse(fieldType), pkgName, 0) {
 		return prop
 	}
 	if jsonTagOmitsEmpty(tag) {
@@ -4927,58 +4934,36 @@ func admitNull(prop *Schema) *Schema {
 	}
 }
 
-// encodesAsNullWhenUnset reports whether the zero value of a type is written as
-// JSON null.
-//
-// Parsed rather than prefix-matched, because the one distinction that matters
-// is invisible to a prefix: `[]T` is nilable and `[2]T` is not, and both start
-// with '['.
-func encodesAsNullWhenUnset(meta *metadata.Metadata, fieldType string) bool {
-	return refEncodesAsNullWhenUnset(meta, typemodel.Parse(strings.TrimSpace(fieldType)), 0)
-}
-
-// refEncodesAsNullWhenUnset is encodesAsNullWhenUnset for a type already
-// parsed, such as a value's memoized CallArgument.TypeRef.
+// refEncodesAsNullWhenUnset reports whether a parsed type's zero value is
+// written as JSON null. pkgName is the package in which a bare name was used.
 //
 // A named type is resolved against its declaration: `type Reactions
 // []Reaction` marshals a nil value to `null` exactly as `[]Reaction` does, so
 // the answer is the declaration's underlying kind, not the rendered type name
 // (issue #948). A named type with its own MarshalJSON stays out, because its
 // encoding is its own.
-func refEncodesAsNullWhenUnset(meta *metadata.Metadata, ref *typemodel.TypeRef, depth int) bool {
+func refEncodesAsNullWhenUnset(meta *metadata.Metadata, ref *typemodel.TypeRef, pkgName string, depth int) bool {
 	if ref == nil {
 		return false
 	}
-	switch ref.Kind {
-	case typemodel.KindPointer, typemodel.KindSlice, typemodel.KindMap:
+	if underlyingEncodesAsNull(ref) {
 		return true
-	case typemodel.KindNamed:
-		return namedTypeEncodesAsNull(meta, ref, depth)
 	}
-	return false
+	return ref.Kind == typemodel.KindNamed && namedTypeEncodesAsNullWith(meta, ref, pkgName, depth, true)
 }
 
-// namedTypeEncodesAsNull answers the null question for a named type: `any` and
-// the empty interface qualify directly, predeclared basics never do, and every
-// other name is looked up in metadata (or, for a type outside the analysed
-// module, in the external-type facts) to read its declaration.
+// namedTypeEncodesAsNullWith looks up a named type in metadata or external
+// facts. An unqualified name is scoped to pkgName, never the whole module.
 //
 // ownEncoding is false while following a defined type (`type A B`) to B: A does
 // not inherit B's methods, so B's MarshalJSON/MarshalText says nothing about
 // what A writes. A true alias keeps the target's method set, so it stays true.
-func namedTypeEncodesAsNull(meta *metadata.Metadata, ref *typemodel.TypeRef, depth int) bool {
-	return namedTypeEncodesAsNullWith(meta, ref, depth, true)
-}
-
-func namedTypeEncodesAsNullWith(meta *metadata.Metadata, ref *typemodel.TypeRef, depth int, ownEncoding bool) bool {
+func namedTypeEncodesAsNullWith(meta *metadata.Metadata, ref *typemodel.TypeRef, pkgName string, depth int, ownEncoding bool) bool {
 	if ref == nil {
 		return false
 	}
 	name := ref.Name
 	if ref.Pkg == "" {
-		if name == "any" || name == "interface{}" || name == "interface {}" {
-			return true
-		}
 		// An unqualified basic name is the builtin, never a same-named
 		// declaration elsewhere in the module.
 		if isPredeclaredNonNilable(name) {
@@ -4988,7 +4973,13 @@ func namedTypeEncodesAsNullWith(meta *metadata.Metadata, ref *typemodel.TypeRef,
 	if meta == nil || depth > 8 {
 		return false
 	}
-	typ := typeByName(ref.Pkg, ref.Name, meta)
+	if ref.Pkg == "" {
+		if typ := meta.TypeInPackage(pkgName, name); typ != nil {
+			return declaredTypeEncodesAsNullWith(meta, typ, depth, ownEncoding)
+		}
+		return false
+	}
+	typ := typeByName(ref.Pkg, name, meta)
 	if typ == nil {
 		return externalNamedEncodesAsNull(meta, ref, ownEncoding)
 	}
@@ -5034,35 +5025,15 @@ func declaredTypeEncodesAsNullWith(meta *metadata.Metadata, typ *metadata.Type, 
 			}
 			return externalNamedEncodesAsNull(meta, target, ownEncoding)
 		}
-		target := getStringFromPool(meta, typ.Target)
-		if underlyingEncodesAsNull(target) {
-			return true
-		}
-		return namedTargetEncodesAsNull(meta, typ, target, depth)
+		fallthrough
 	case "other":
-		target := getStringFromPool(meta, typ.Target)
-		if underlyingEncodesAsNull(target) {
+		ref := meta.TypeRefOf(typ.Target)
+		if underlyingEncodesAsNull(ref) {
 			return true
 		}
-		return namedTargetEncodesAsNull(meta, typ, target, depth)
-	}
-	return false
-}
-
-// namedTargetEncodesAsNull follows a declaration's Target text — a bare name in
-// the declaring package, or a qualified name from another one — to the named
-// type it stands for. The hop is a defined type, so the target's own methods
-// are not inherited (ownEncoding false).
-func namedTargetEncodesAsNull(meta *metadata.Metadata, typ *metadata.Type, target string, depth int) bool {
-	ref := typemodel.Parse(strings.TrimSpace(target))
-	if ref == nil || ref.Kind != typemodel.KindNamed || ref.Name == "" {
-		return false
-	}
-	if ref.Pkg != "" {
-		return namedTypeEncodesAsNullWith(meta, ref, depth+1, false)
-	}
-	if t := typeByName(getStringFromPool(meta, typ.Pkg), ref.Name, meta); t != nil {
-		return declaredTypeEncodesAsNullWith(meta, t, depth+1, false)
+		// A defined type does not inherit the target's methods.
+		return ref != nil && ref.Kind == typemodel.KindNamed && ref.Name != "" &&
+			namedTypeEncodesAsNullWith(meta, ref, getStringFromPool(meta, typ.Pkg), depth+1, false)
 	}
 	return false
 }
@@ -5096,19 +5067,17 @@ func typeControlsEncoding(meta *metadata.Metadata, typ *metadata.Type) bool {
 	return false
 }
 
-// underlyingEncodesAsNull reports whether a declaration's underlying type text
-// (metadata.Type.Target: "[]Reaction", "map[string]int", "*Point", "chan int",
-// "func(int) error") is one encoding/json writes as null when nil.
-func underlyingEncodesAsNull(text string) bool {
-	t := strings.TrimSpace(text)
-	switch {
-	case strings.HasPrefix(t, "[]"), strings.HasPrefix(t, "map["), strings.HasPrefix(t, "*"):
+// underlyingEncodesAsNull recognizes zero values that encoding/json writes
+// as null. Nil channels and functions are unsupported, not JSON null.
+func underlyingEncodesAsNull(ref *typemodel.TypeRef) bool {
+	if ref == nil {
+		return false
+	}
+	switch ref.Kind {
+	case typemodel.KindPointer, typemodel.KindSlice, typemodel.KindMap:
 		return true
-	case t == "chan" || strings.HasPrefix(t, "chan ") || strings.HasPrefix(t, "chan<-") ||
-		strings.HasPrefix(t, "<-chan"):
-		return true
-	case strings.HasPrefix(t, "func("), t == "func", strings.HasPrefix(t, "interface{"), t == "any":
-		return true
+	case typemodel.KindNamed:
+		return ref.Pkg == "" && (ref.Name == "any" || ref.Name == "interface{}" || ref.Name == "interface {}")
 	}
 	return false
 }
@@ -5132,5 +5101,15 @@ func externalNamedEncodesAsNull(meta *metadata.Metadata, ref *typemodel.TypeRef,
 	if !ok || (ownEncoding && fact.Marshaler != metadata.MarshalerNone) {
 		return false
 	}
-	return underlyingEncodesAsNull(fact.Underlying)
+	if underlyingEncodesAsNull(typemodel.Parse(fact.Underlying)) {
+		return true
+	}
+	// External facts may spell out an interface's method set. TypeRef treats
+	// that literal as opaque. Read the leading Go token: method signatures
+	// can contain import paths from go/types, which are not source syntax.
+	var scan scanner.Scanner
+	file := token.NewFileSet().AddFile("", -1, len(fact.Underlying))
+	scan.Init(file, []byte(fact.Underlying), nil, 0)
+	_, kind, _ := scan.Scan()
+	return kind == token.INTERFACE
 }

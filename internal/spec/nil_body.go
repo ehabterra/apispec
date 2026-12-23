@@ -45,7 +45,12 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 	// narrowed from an interface to what is assigned, and a nil `*Item` or a
 	// nil `any` is written as null all the same. A named type is resolved
 	// against its declaration (issue #948).
-	if !refEncodesAsNullWhenUnset(arg.Meta, arg.TypeRef(), 0) {
+	edge := node.GetEdge()
+	var pkgName string
+	if edge != nil {
+		pkgName = getStringFromPool(arg.Meta, edge.Caller.Pkg)
+	}
+	if !refEncodesAsNullWhenUnset(arg.Meta, arg.TypeRef(), pkgName, 0) {
 		return schema
 	}
 	impl, ok := r.contextProvider.(*ContextProviderImpl)
@@ -53,7 +58,7 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 		return schema
 	}
 	name := arg.GetName()
-	assigns, decl := declWritesOf(impl, node.GetEdge(), name)
+	assigns, decl := declWritesOf(impl, edge, name)
 	if !mayHoldNil(assigns, decl, name) {
 		return schema
 	}
