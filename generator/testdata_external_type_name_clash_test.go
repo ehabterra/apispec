@@ -58,6 +58,7 @@ func TestTestdata_ExternalTypeNameClash(t *testing.T) {
 	if got := body("/a"); got.Ref != aItems {
 		t.Errorf("/a = {ref:%q type:%q}, want $ref %s", got.Ref, got.Type, aItems)
 	}
+	component("example_org_a_v1_Items") // noDanglingRefs does not walk response schemas
 
 	usesB := component("github_com_ehabterra_apispec_testdata_external_type_name_clash_UsesB")
 	if x := usesB.Properties["x"]; x == nil || x.Type != "array" || x.Items == nil || x.Items.Type != "integer" {
