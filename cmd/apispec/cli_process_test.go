@@ -83,7 +83,7 @@ func copyFixture(t *testing.T, name string) string {
 		// Only sources: a checkout can hold gitignored openapi*.yaml left by
 		// earlier runs, and a stale one would satisfy an output check.
 		n := e.Name()
-		if e.IsDir() || !(strings.HasSuffix(n, ".go") || n == "go.mod" || n == "go.sum") {
+		if e.IsDir() || (!strings.HasSuffix(n, ".go") && n != "go.mod" && n != "go.sum") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(src, n))
