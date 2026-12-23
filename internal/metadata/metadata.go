@@ -3270,18 +3270,6 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				arg.Edge = edge
 			}
 		}
-		// A parenthesised call argument — `(wrap(h))` — is the call inside it:
-		// link the inner call the same way, so the tracker can expand what it
-		// wraps as it does for the bare call (issue #884).
-		for _, arg := range argMap {
-			inner := UnwrapParens(arg)
-			if inner == nil || inner == arg || inner.Edge != nil || inner.GetKind() != KindCall {
-				continue
-			}
-			if linked, ok := calleeMap[inner.ID()]; ok {
-				inner.Edge = linked
-			}
-		}
 		// A parameter's argument is a copy of the call's own, taken before the
 		// calls it holds were linked above: link it the same way, or a call
 		// passed inline (`reg(dirAt(gt, "/c"))`) has no edge wherever it is

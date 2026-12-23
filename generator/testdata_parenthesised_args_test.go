@@ -49,6 +49,9 @@ func TestTestdata_ParenthesisedArgs(t *testing.T) {
 		// Parenthesised receivers keep their group prefix.
 		"/v1/grouped": {"GET"},
 		"/v2/inline":  {"GET"},
+		// A parenthesised group handed to a helper keeps its prefix.
+		"/grp/r": {"GET"},
+		"/v/r":   {"GET"},
 	})
 
 	for _, tc := range []struct {
@@ -66,6 +69,8 @@ func TestTestdata_ParenthesisedArgs(t *testing.T) {
 		{"/mw", "GET", "200"},
 		{"/v1/grouped", "GET", "200"},
 		{"/v2/inline", "GET", "200"},
+		{"/grp/r", "GET", "200"},
+		{"/v/r", "GET", "200"},
 	} {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			op := opFor(out.Paths[tc.path], tc.method)

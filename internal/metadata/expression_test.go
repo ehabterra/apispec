@@ -104,22 +104,29 @@ func TestHandleIndexListExpr(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-func TestHandleParenExpr(t *testing.T) {
+// TestExprToCallArgument_DropsParens pins issue #884: parentheses record the
+// value inside them, never a KindParen wrapper, so every consumer sees the
+// same argument the bare form produces.
+func TestExprToCallArgument_DropsParens(t *testing.T) {
 	fset := token.NewFileSet()
 	info := &types.Info{}
-	meta := &Metadata{}
+	meta := &Metadata{StringPool: NewStringPool()}
 
-	// Create a parenthesized expression: (x + y)
-	parenExpr := &ast.ParenExpr{
-		X: &ast.BinaryExpr{
-			X:  &ast.Ident{Name: "x"},
-			Op: token.ADD,
-			Y:  &ast.Ident{Name: "y"},
-		},
-	}
+	lit := &ast.BasicLit{Kind: token.STRING, Value: `"/items"`}
+	paren := &ast.ParenExpr{X: lit}
+	result := ExprToCallArgument(paren, info, "", fset, meta)
+	assert.Equal(t, KindLiteral, result.GetKind())
+	assert.Equal(t, `"/items"`, result.GetValue())
 
-	result := handleParenExpr(parenExpr, info, "", fset, meta)
-	assert.NotNil(t, result)
+	// Nested parentheses unwrap to the same inner value.
+	nested := &ast.ParenExpr{X: &ast.ParenExpr{X: &ast.ParenExpr{X: lit}}}
+	result = ExprToCallArgument(nested, info, "", fset, meta)
+	assert.Equal(t, KindLiteral, result.GetKind())
+	assert.Equal(t, `"/items"`, result.GetValue())
+
+	ident := ExprToCallArgument(&ast.ParenExpr{X: &ast.Ident{Name: "h"}}, info, "", fset, meta)
+	assert.Equal(t, KindIdent, ident.GetKind())
+	assert.Equal(t, "h", ident.GetName())
 }
 
 func TestHandleSliceExpr(t *testing.T) {

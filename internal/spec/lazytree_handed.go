@@ -72,8 +72,7 @@ func (t *LazyTree) routeArg(arg *metadata.CallArgument) bool {
 
 // markRouteArg marks arg and the values nested in it as routeArg's. A nested
 // call is walked by its edge's arguments, which need not be the expression's
-// own pointers; a parenthesised argument — `(wrap(h))` — is the value inside
-// the parentheses, whose call edge carries the handler.
+// own pointers.
 //
 // A value handed down is marked while the prune's index is built, and is always
 // marked before its own arguments are listed. Beneath a registration it is the
@@ -86,9 +85,6 @@ func (t *LazyTree) markRouteArg(arg *metadata.CallArgument) {
 		return
 	}
 	t.routeArgs[arg] = true
-	if arg.GetKind() == metadata.KindParen {
-		t.markRouteArg(arg.X)
-	}
 	for _, nested := range arg.Args {
 		t.markRouteArg(nested)
 	}
@@ -115,18 +111,13 @@ func (n *LazyNode) handsToRoute(spec childSpec) bool {
 }
 
 // passedName returns the identifier arg passes: arg itself, or the one a
-// conversion in it converts (`http.HandlerFunc(h)`), through any parentheses
-// around either (`(h)`, `(http.HandlerFunc((h)))`), or nil when it passes
+// conversion in it converts (`http.HandlerFunc(h)`), or nil when it passes
 // something else. A registration's argument is bound by either form: the
 // conversion names a type, so left alone it expanded the key of the name `h`,
 // and a middleware wrapped around it fell to whatever type implements its
 // interface parameter.
 func passedName(arg *metadata.CallArgument) *metadata.CallArgument {
-	for i := 0; i < maxHandlerUnwraps && arg != nil; i++ {
-		arg = metadata.UnwrapParens(arg)
-		if arg == nil || arg.GetKind() != metadata.KindTypeConversion {
-			break
-		}
+	if arg.GetKind() == metadata.KindTypeConversion {
 		arg = convertedHandler(arg)
 	}
 	if arg == nil || arg.GetKind() != metadata.KindIdent {

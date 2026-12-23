@@ -417,7 +417,6 @@ func madeFromParam(writes []metadata.Assignment, name string) bool {
 // binding of frame's parameter of that name answers for: the parameter, or a
 // local made from it (madeFromParam).
 func namesParam(value *metadata.CallArgument, frame metadata.Call) bool {
-	value = metadata.UnwrapParens(value)
 	if value == nil || value.GetKind() != metadata.KindIdent || value.GetName() == "" {
 		return false
 	}

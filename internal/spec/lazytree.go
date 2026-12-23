@@ -2230,10 +2230,8 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	ownerEdge := n.edge
 	if n.isArgument {
 		ownerEdge = nil
-		if n.argType == ArgTypeFunctionCall {
-			if inner := metadata.UnwrapParens(n.arg); inner != nil && inner.Edge != nil {
-				ownerEdge = inner.Edge
-			}
+		if n.argType == ArgTypeFunctionCall && n.arg != nil && n.arg.Edge != nil {
+			ownerEdge = n.arg.Edge
 		}
 	}
 	if ownerEdge != nil {
@@ -2241,28 +2239,15 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 			if i >= t.limits.MaxArgsPerFunction {
 				break
 			}
-			// A parenthesised argument is the value inside it: its own
-			// KindParen ID carries only the position, so key it by the inner
-			// value and take the inner call's edge, as the bare argument
-			// would be (issue #884).
-			inner := metadata.UnwrapParens(arg)
-			if inner == nil {
-				continue
-			}
 			argID := arg.ID()
-			if inner != arg {
-				if id := inner.ID(); id != "" {
-					argID = id
-				}
-			}
-			if argID == "" || inner.GetName() == "nil" ||
+			if argID == "" || arg.GetName() == "nil" ||
 				ownerEdge.Caller.ID() == metadata.StripToBase(argID) || ownerEdge.Callee.ID() == argID {
 				continue
 			}
 			argType := classifyArgument(arg)
 			argEdge := ownerEdge
-			if argType == ArgTypeFunctionCall && inner.Edge != nil {
-				argEdge = inner.Edge
+			if argType == ArgTypeFunctionCall && arg.Edge != nil {
+				argEdge = arg.Edge
 			}
 			argKey := strings.TrimPrefix(argID, "*")
 			plan = append(plan, childSpec{
@@ -2446,12 +2431,12 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 //
 // Interface receivers fan out to their recorded implementers in either form.
 func (n *LazyNode) methodBaseKeys() []string {
-	arg := metadata.UnwrapParens(n.arg)
+	arg := n.arg
 	if !n.isArgument || arg == nil {
 		return nil
 	}
-	if arg.GetKind() == metadata.KindCall && arg.Fun != nil {
-		arg = metadata.UnwrapParens(arg.Fun)
+	if arg.GetKind() == metadata.KindCall && arg.Fun != nil && arg.Fun.GetKind() == metadata.KindSelector {
+		arg = arg.Fun
 	}
 	pkg, recv, selName := selectedMethod(arg)
 	if selName == "" {
@@ -2500,14 +2485,10 @@ func selectedMethod(arg *metadata.CallArgument) (pkg, recv, name string) {
 // yields a key with no edges, so it expands to nothing rather than to something
 // wrong.
 func (n *LazyNode) convertedValueKeys() []string {
-	if !n.isArgument || n.arg == nil {
+	if !n.isArgument || n.arg == nil || n.arg.GetKind() != metadata.KindTypeConversion || len(n.arg.Args) != 1 {
 		return nil
 	}
-	arg := metadata.UnwrapParens(n.arg)
-	if arg == nil || arg.GetKind() != metadata.KindTypeConversion || len(arg.Args) != 1 {
-		return nil
-	}
-	inner := metadata.UnwrapParens(arg.Args[0])
+	inner := n.arg.Args[0]
 	if inner == nil {
 		return nil
 	}
@@ -2546,11 +2527,7 @@ func (n *LazyNode) handlerValueKeys() []string {
 	if !n.isArgument || n.arg == nil || len(n.tree.handlerMethods) == 0 {
 		return nil
 	}
-	arg := metadata.UnwrapParens(n.arg)
-	if arg == nil {
-		return nil
-	}
-	_, reaches := handlerValueMethodKeys(n.tree.meta, n.tree.contextProvider(), n.tree.handlerMethods, n.edge, nil, arg)
+	_, reaches := handlerValueMethodKeys(n.tree.meta, n.tree.contextProvider(), n.tree.handlerMethods, n.edge, nil, n.arg)
 	return reaches
 }
 
@@ -2569,11 +2546,11 @@ func (n *LazyNode) closureValueKey() string {
 	if !n.isArgument || n.arg == nil {
 		return ""
 	}
-	arg := metadata.UnwrapParens(n.arg)
-	if arg != nil && arg.GetKind() == metadata.KindTypeConversion && len(arg.Args) == 1 {
-		arg = metadata.UnwrapParens(arg.Args[0])
+	arg := n.arg
+	if arg.GetKind() == metadata.KindTypeConversion && len(arg.Args) == 1 && arg.Args[0] != nil {
+		arg = arg.Args[0]
 	}
-	if arg == nil || arg.GetKind() != metadata.KindIdent {
+	if arg.GetKind() != metadata.KindIdent {
 		return ""
 	}
 	lit := closureAssignedTo(n.tree.contextProvider(), n.edge, arg)
@@ -2631,7 +2608,7 @@ func (n *LazyNode) argReturnSlot() (int, bool) {
 // scopeArgKey returns the assignment-index key a variable or field argument
 // resolves through, and false when the index holds none for it.
 func (n *LazyNode) scopeArgKey() (assignmentKey, bool) {
-	arg := metadata.UnwrapParens(n.arg)
+	arg := n.arg
 	if !n.isArgument || arg == nil || n.edge == nil {
 		return assignmentKey{}, false
 	}

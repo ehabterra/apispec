@@ -65,7 +65,6 @@ func (b *BasePatternMatcher) resolvePathArg(arg *metadata.CallArgument, node Tra
 	if arg == nil {
 		return "", nil
 	}
-	arg = metadata.UnwrapParens(arg)
 	switch arg.GetKind() {
 	case metadata.KindBinary:
 		return b.resolveConcatenatedPath(arg, node, codePos{}, 0)
@@ -199,7 +198,6 @@ func (b *BasePatternMatcher) resolveConcatenatedPath(arg *metadata.CallArgument,
 // flattenConcat returns the operands of a `+` chain left to right, or nil when
 // the expression contains any other operator.
 func flattenConcat(arg *metadata.CallArgument, acc []*metadata.CallArgument) []*metadata.CallArgument {
-	arg = metadata.UnwrapParens(arg)
 	if arg == nil {
 		return acc
 	}
@@ -223,7 +221,6 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 	if arg == nil {
 		return "", ""
 	}
-	arg = metadata.UnwrapParens(arg)
 	// A conversion changes the TYPE and never the string inside it, so
 	// `string(prefix)` is resolved as `prefix` is (issue #433).
 	if inner, ok := conversionOperand(arg); ok {
@@ -236,20 +233,19 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 	// A prefix the caller passed in: `registerCRUD(r, "/users")` reaching
 	// `m.Delete(base+"/{id}", h)`, or a generated server handed its base URL.
 	if caller, ok := b.callerArgFor(arg, node); ok {
-		// Through parentheses or a conversion at the call site too —
-		// `mountNamed(RoutePrefix("/named"), …)` hands the parameter a converted
-		// literal, and a caller may parenthesise the value it passes.
-		caller = unwrapValue(caller)
-		if caller != nil {
-			if v, ok := b.contextProvider.ConstantValue(caller); ok {
-				return v, ""
-			}
-			// `mount(r, conf.BaseUri("/x"))`: the caller passed a call. Its own
-			// argument lives in the caller's frame, which this rung does not hold,
-			// so only a frame-free one is read.
-			if v, ok := b.callResultPath(caller, nil, codePos{}, depth); ok {
-				return v, ""
-			}
+		// Through a conversion at the call site too — `mountNamed(RoutePrefix("/named"), …)`
+		// hands the parameter a converted literal.
+		if inner, isConv := conversionOperand(caller); isConv {
+			caller = inner
+		}
+		if v, ok := b.contextProvider.ConstantValue(caller); ok {
+			return v, ""
+		}
+		// `mount(r, conf.BaseUri("/x"))`: the caller passed a call. Its own
+		// argument lives in the caller's frame, which this rung does not hold,
+		// so only a frame-free one is read.
+		if v, ok := b.callResultPath(caller, nil, codePos{}, depth); ok {
+			return v, ""
 		}
 	}
 	// A call written as this operand: `conf.BaseUri("/api") + "/items"`.
@@ -349,7 +345,6 @@ func (b *BasePatternMatcher) paramValueFromCallSites(arg *metadata.CallArgument,
 // local variable, a call — is deliberately not followed here, since this rung
 // has no frame to evaluate it in.
 func (b *BasePatternMatcher) callSiteArgValue(arg *metadata.CallArgument, depth int) (string, bool) {
-	arg = metadata.UnwrapParens(arg)
 	if arg == nil || depth >= maxPathVarDepth {
 		return "", false
 	}
@@ -2070,7 +2065,7 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 		if idx >= 0 && idx < len(edge.Args) {
 			// Only a wrapping call (e.g. Auth(h)) is middleware; a bare handler
 			// ident/func-lit is the handler itself, not auth.
-			if h := metadata.UnwrapParens(edge.Args[idx]); h != nil && h.GetKind() == metadata.KindCall {
+			if h := edge.Args[idx]; h.GetKind() == metadata.KindCall {
 				if ref, ok := middlewareRefFromArg(h); ok {
 					refs = append(refs, ref)
 				}
@@ -2097,10 +2092,7 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 		meta = ctxImpl.meta
 	}
 	for i := start; i < end && i < len(edge.Args); i++ {
-		arg := metadata.UnwrapParens(edge.Args[i])
-		if arg == nil {
-			continue
-		}
+		arg := edge.Args[i]
 		// A middleware passed as a local variable (mw := pkg.New(...)) resolves to
 		// the underlying constructor so look-through / mappings can match it.
 		if ref, ok := resolveMiddlewareIdentRef(edge, arg, meta); ok {
@@ -3077,7 +3069,6 @@ func handlerArgValue(arg *metadata.CallArgument) *metadata.CallArgument {
 	// deeper than this is not a wiring style, and a bound keeps a cyclic or
 	// pathological argument tree from spinning here.
 	for i := 0; i < maxHandlerUnwraps && arg != nil; i++ {
-		arg = metadata.UnwrapParens(arg)
 		switch arg.GetKind() {
 		case metadata.KindTypeConversion:
 			inner := convertedHandler(arg)
@@ -3109,11 +3100,7 @@ func convertedHandler(arg *metadata.CallArgument) *metadata.CallArgument {
 	if arg == nil || len(arg.Args) != 1 {
 		return nil
 	}
-	inner := metadata.UnwrapParens(arg.Args[0])
-	if inner == nil {
-		return nil
-	}
-	switch inner.GetKind() {
+	switch inner := arg.Args[0]; inner.GetKind() {
 	case metadata.KindIdent, metadata.KindSelector, metadata.KindFuncLit:
 		return inner
 	default:
@@ -3159,10 +3146,6 @@ func wrappedHandlerDepth(call *metadata.CallArgument, depth int) *metadata.CallA
 	shaped := middlewareShaped(call)
 	var found *metadata.CallArgument
 	for _, arg := range call.Args {
-		arg = metadata.UnwrapParens(arg)
-		if arg == nil {
-			continue
-		}
 		candidate := arg
 		switch arg.GetKind() {
 		case metadata.KindTypeConversion:
@@ -3289,7 +3272,6 @@ func calleeFunctionOf(call *metadata.CallArgument) *metadata.Function {
 // `h.Create(db)` the `db` ident names a value, not a function, so the factory
 // call stays the handler.
 func namesAFunction(arg *metadata.CallArgument) bool {
-	arg = metadata.UnwrapParens(arg)
 	if arg == nil {
 		return false
 	}

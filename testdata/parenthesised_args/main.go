@@ -50,6 +50,11 @@ func registerBothParen(e *gin.Engine, p string, h gin.HandlerFunc) {
 	e.POST((p), (h))
 }
 
+// registerGroup registers a route on a group handed to it in parentheses.
+func registerGroup(g *gin.RouterGroup) {
+	g.GET("/r", listItems)
+}
+
 // The method form already resolved through wrapper detection; guarded here
 // against regression.
 type API struct{ e *gin.Engine }
@@ -79,6 +84,12 @@ func main() {
 	g := e.Group("/v1")
 	(g).GET("/grouped", listItems)
 	(e.Group("/v2")).GET("/inline", listItems)
+
+	// A group passed in parentheses keeps its prefix around a helper's route:
+	// created inline, and assigned first.
+	registerGroup((e.Group("/grp")))
+	vg := (e.Group("/v"))
+	registerGroup((vg))
 
 	_ = e.Run()
 }
