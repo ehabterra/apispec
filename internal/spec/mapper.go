@@ -3548,12 +3548,12 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 	// Apply item-count constraints (for array types). `min`/`max` (and
 	// len/minlen/maxlen, gte/lte) on a slice constrain the number of ELEMENTS —
 	// map them to minItems/maxItems (issues #167, #973).
-	// The size of a `[2]string` is already there, and a looser rule leaves it.
+	// The size of a `[2]string` is already there, and it wins.
 	if schema.Type == "array" {
-		if minCount != nil && (schema.MinItems == nil || *minCount > *schema.MinItems) {
+		if minCount != nil && schema.MinItems == nil {
 			schema.MinItems = minCount
 		}
-		if maxCount != nil && (schema.MaxItems == nil || *maxCount < *schema.MaxItems) {
+		if maxCount != nil && schema.MaxItems == nil {
 			schema.MaxItems = maxCount
 		}
 		// Post-`dive` constraints apply to each element (issue #165). Clone the
