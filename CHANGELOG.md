@@ -272,7 +272,8 @@ text.
   left out (#801).
 - **String enum values keep their exact text.** A constant longer than about
   70 characters was cut short with `...`, and one holding a quote, a backslash
-  or a line break was documented with Go's escapes still in it (#818).
+  or a line break was documented with Go's escapes still in it (#818, thanks
+  @ZYZ666-RGB in #819).
 - **Constants survive a saved metadata file.** String, float and large integer
   constants written to metadata YAML loaded back empty. They now load with
   their value; generated specs were not affected (#802).
@@ -447,7 +448,7 @@ costs about the same CPU as 0.5.11 and runs faster, with more routes found.
   traced the origin to the callee's `r`, which no call produced, so the route
   lost the prefix its caller mounted it under. A returned local that only ever
   holds a composite literal now behaves like `return &Router{}`: the caller's
-  own variable is the origin (#712).
+  own variable is the origin (#712, thanks @redwing509 in #715).
 - **gin request bodies document their `binding:` rules.** gin validates with
   the `binding` struct-tag key, but body schemas read only `validate:`, so a
   body declared the gin way (`binding:"required,min=3"`) listed no required
@@ -2288,7 +2289,8 @@ surface goes from **12 paths to 640**.
 ### Fixed
 
 - Lazy tracker no longer drops receiver-registered routes when middleware
-  reassigns an `r`-named variable. ([#146](https://github.com/ehabterra/apispec/issues/146))
+  reassigns an `r`-named variable. ([#146](https://github.com/ehabterra/apispec/issues/146),
+  thanks @JSap0914 in [#147](https://github.com/ehabterra/apispec/pull/147))
 - Request bodies decoded through a `dec := json.NewDecoder(r.Body); dec.Decode(&dst)`
   wrapper now resolve to a `$ref`. ([#153](https://github.com/ehabterra/apispec/issues/153))
 - Status codes threaded through helper chains, constructor fields, and

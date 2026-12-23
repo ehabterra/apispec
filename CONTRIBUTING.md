@@ -280,7 +280,8 @@ If you're unsure about any step, feel free to ask questions or create a draft PR
 - **Pick a second one.** [Good first issues](https://github.com/ehabterra/apispec/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee)
   are small and checked. After one of those,
   [any unassigned bug](https://github.com/ehabterra/apispec/issues?q=is%3Aissue+is%3Aopen+label%3Abug+no%3Aassignee)
-  is yours to `/take`. Issues close to code you already changed are the easiest next step.
+  without an open pull request is yours to `/take`. Issues close to code you already changed are
+  the easiest next step.
 - **Try it on your own service.** Run apispec on a Go API you know. If a route is missing or wrong,
   the registration line in an issue is as useful as a fix.
 - **Follow along.** **Watch → Custom → Releases** tells you when your change ships. A star keeps the
