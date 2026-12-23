@@ -32,18 +32,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A reassigned middleware variable documents the security it holds at each
+  route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
+  documented `/a` as open and, in the other order, an open route as guarded,
+  because every use read the variable's last write. A route now reads it where
+  it is registered, in per-route, `Use`, `Group` and chi `With` registrations.
+  Where a branch, a loop, a parameter or an address handed out leaves it
+  unknown, the operation gets no security of its own and the variable is
+  reported with the unmapped auth middleware (a `securityMappings` entry for its
+  name decides it). Expect `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to
+  lose its `bearerAuth` and appear in that report (#977).
 - **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
   a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
   `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and
-  `maxProperties` (#973).
+  `maxProperties` (#973, thanks @web-expert93 in #975).
 - **A `validate` limit on a field of a named slice or map type is documented.**
   With `type Names []string`, `validate:"max=5"` on a `Names` field was dropped.
   It now gives `allOf: [$ref]` with `maxItems: 5` beside it, so the shared
-  `Names` component keeps no limit of its own (#974).
+  `Names` component keeps no limit of its own (#974, thanks
+  @web-expert93 in #985).
 - **`validate` rules after `dive` are documented on map values.** `dive,max=5` on
   a `map[string]string` gives its `additionalProperties` a `maxLength: 5`, as it
   does a list's `items`. Rules between `keys` and `endkeys` belong to the keys
-  and are left out (#979).
+  and are left out (#979, thanks @web-expert93 in #986).
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as

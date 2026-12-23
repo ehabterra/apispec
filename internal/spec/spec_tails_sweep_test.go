@@ -190,17 +190,17 @@ func TestSecurityLookupAssignments(t *testing.T) {
 	// resolveMiddlewareIdentRef end-to-end over the CalleeFunc path.
 	edge.AssignmentMap = nil
 	arg := identArg(m, "authMW")
-	ref, ok := resolveMiddlewareIdentRef(edge, arg, m)
+	ref, ok := resolveMiddlewareIdentRef(edge, arg, m, nil)
 	if !ok || ref.FunctionName != "RequireAuth" || ref.Pkg != "app/auth" {
 		t.Errorf("middleware ref = %+v ok=%v", ref, ok)
 	}
 	// Non-ident and missing-variable rejections.
 	lit := metadata.NewCallArgument(m)
 	lit.SetKind(metadata.KindLiteral)
-	if _, ok := resolveMiddlewareIdentRef(edge, lit, m); ok {
+	if _, ok := resolveMiddlewareIdentRef(edge, lit, m, nil); ok {
 		t.Error("literal must not resolve")
 	}
-	if _, ok := resolveMiddlewareIdentRef(edge, identArg(m, "unknown"), m); ok {
+	if _, ok := resolveMiddlewareIdentRef(edge, identArg(m, "unknown"), m, nil); ok {
 		t.Error("unknown ident must not resolve")
 	}
 }
