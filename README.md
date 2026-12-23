@@ -218,7 +218,7 @@ func GetUser(c *gin.Context) {
 r.GET("/users/:id", GetUser)
 ```
 
-APISpec v0.5.15 produces (run with the `naming` flags from the next section;
+APISpec v0.5.17 produces (run with the `naming` flags from the next section;
 `openapi` and `info` omitted):
 
 ```yaml

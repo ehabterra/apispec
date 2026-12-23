@@ -166,6 +166,10 @@ such as fiber's `:id<int>` never adds a numeric format and drops one only when
 it changes the parameter's type (a Go-typed `int64` param keeps
 `format: int64`). `:id<uuid>` still states `format: uuid`.
 
+A field tagged `json:",string"` is a `string`, not a number: `encoding/json`
+sends it quoted. The option reaches an integer, float, boolean or string field,
+or a pointer to one, as it does in the encoder.
+
 </details>
 
 <details>
