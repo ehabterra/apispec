@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
   `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and
   `maxProperties` (#973).
+- **A `validate` limit on a field of a named slice or map type is documented.**
+  With `type Names []string`, `validate:"max=5"` on a `Names` field was dropped.
+  It now gives `allOf: [$ref]` with `maxItems: 5` beside it, so the shared
+  `Names` component keeps no limit of its own (#974).
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as
