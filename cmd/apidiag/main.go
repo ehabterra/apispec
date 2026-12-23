@@ -163,6 +163,13 @@ func parseFlags() *cliConfig {
 	}
 
 	flag.Parse()
+	// Neither tool takes a positional argument (the directory is --dir), and
+	// the flag package stops at the first one, so anything after it was
+	// dropped without a word.
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "%s: unexpected argument %q (the project directory is --dir)\n", "apidiag", flag.Arg(0))
+		os.Exit(2)
+	}
 
 	if cfg.srv.PageSize < 10 {
 		cfg.srv.PageSize = 10

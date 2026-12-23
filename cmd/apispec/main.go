@@ -238,6 +238,32 @@ type CLIConfig struct {
 	ProfileMetricsPath string
 }
 
+// parseInterspersed parses args with options allowed before and after the
+// positional arguments, which the flag package alone does not: it stops at the
+// first non-option word and leaves every later option unparsed. A bare `--`
+// still ends option parsing, and the words after it are all positional.
+// Boolean switches are unaffected: the flag package only reads a value for a
+// non-boolean option, so `. --strict` never takes a following word.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return positional, nil
+		}
+		// Parse drops a terminating `--` without saying so; the word before
+		// the remainder is how to tell it happened.
+		if consumed := len(args) - len(rest); consumed > 0 && args[consumed-1] == "--" {
+			return append(positional, rest...), nil
+		}
+		positional = append(positional, rest[0])
+		args = rest[1:]
+	}
+}
+
 // parseFlags parses command line arguments and returns a CLIConfig
 func parseFlags(args []string) (*CLIConfig, error) {
 	// Create a new flag set to avoid global state
@@ -398,7 +424,8 @@ func parseFlags(args []string) (*CLIConfig, error) {
 	fs.BoolVar(&config.Verbose, "verbose", false, "Enable verbose output")
 	fs.BoolVar(&config.Verbose, "vb", false, "Shorthand for --verbose")
 
-	if err := fs.Parse(args); err != nil {
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
 		return nil, err
 	}
 	// A misspelt style would otherwise fall back to "full" with only a log
@@ -412,9 +439,15 @@ func parseFlags(args []string) (*CLIConfig, error) {
 		return nil, err
 	}
 
-	// Handle positional arguments (override --dir flag)
-	if len(fs.Args()) > 0 {
-		config.InputDir = fs.Args()[0]
+	// The positional directory overrides --dir. Anything beyond it can't be
+	// used, and silently dropping it is how `apispec . --strict` once ran
+	// with no gate at all.
+	if len(positional) > 1 {
+		return nil, fmt.Errorf("unexpected argument %q: only one directory can be analysed (got %q first)",
+			positional[1], positional[0])
+	}
+	if len(positional) == 1 {
+		config.InputDir = positional[0]
 	}
 
 	// Check if output flag was explicitly set
