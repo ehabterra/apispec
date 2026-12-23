@@ -5131,15 +5131,10 @@ func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPatter
 		return false
 	}
 	reach := e.accessorReach(meta, pattern)
-	// route.Function is package-qualified ("pkg/path.Handler"); call-graph
-	// caller names are bare ("Handler"), so strip the package prefix to match.
-	bareFunc := route.Function
-	if route.Package != "" {
-		bareFunc = strings.TrimPrefix(route.Function, route.Package+".")
-	}
+	handler := handlerCallerName(route)
 	for i := range meta.CallGraph {
 		edge := &meta.CallGraph[i]
-		if getString(meta, edge.Caller.Name) != bareFunc {
+		if callerName(meta, edge) != handler {
 			continue
 		}
 		if route.Package != "" && getString(meta, edge.Caller.Pkg) != route.Package {

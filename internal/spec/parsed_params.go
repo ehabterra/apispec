@@ -75,12 +75,26 @@ func applyParsedType(param *Parameter, parse *metadata.ParsedResult) {
 	// The accessor's own fallback (`c.DefaultQuery("page", "1")`) is text; the
 	// parameter's default is what that text parses to.
 	if text, isText := fallback.(string); isText {
-		if value, converted := convertScalarDefault(typ.kind, text); converted {
+		if value, converted := convertScalarDefault(defaultKind(parse, typ.kind), text); converted {
 			schema.Default = value
 		}
 	}
 	param.Schema = &schema
 	param.parsed = true
+}
+
+// defaultKind is the Go kind an accessor's fallback is read as: the parse's own,
+// narrowed to the bit size it asks for, so a fallback the handler itself would
+// refuse (`ParseUint("300", 10, 8)`) is not documented.
+func defaultKind(parse *metadata.ParsedResult, kind string) string {
+	if len(parse.Args) == 0 {
+		return kind
+	}
+	sized := strings.TrimSuffix(kind, "64") + parse.Args[len(parse.Args)-1]
+	if _, known := scalarBits[sized]; known && strings.HasSuffix(kind, "64") {
+		return sized
+	}
+	return kind
 }
 
 // isBareSchema reports whether a schema says nothing beyond its type.
@@ -103,14 +117,11 @@ func cloneBound(bound *float64) *float64 {
 func (e *Extractor) parsedAccessorKeys(route *RouteInfo, accessor ParamPattern) map[string]*metadata.ParsedResult {
 	meta := route.Metadata
 	reach := e.accessorReach(meta, accessor)
-	bareFunc := route.Function
-	if route.Package != "" {
-		bareFunc = strings.TrimPrefix(route.Function, route.Package+".")
-	}
+	handler := handlerCallerName(route)
 	keys := map[string]*metadata.ParsedResult{}
 	for i := range meta.CallGraph {
 		edge := &meta.CallGraph[i]
-		if getString(meta, edge.Caller.Name) != bareFunc || getString(meta, edge.Caller.Pkg) != route.Package {
+		if callerName(meta, edge) != handler || getString(meta, edge.Caller.Pkg) != route.Package {
 			continue
 		}
 		if !edgeMatchesAccessor(meta, edge, accessor) {
@@ -130,6 +141,29 @@ func (e *Extractor) parsedAccessorKeys(route *RouteInfo, accessor ParamPattern) 
 		}
 	}
 	return keys
+}
+
+// handlerCallerName is the route's handler as callerName spells it.
+func handlerCallerName(route *RouteInfo) string {
+	name := handlerDeclName(route)
+	i := strings.LastIndexByte(name, '.')
+	if i < 0 || strings.HasPrefix(name, metadata.FuncLitPrefix) {
+		return name
+	}
+	if recv := receiverTypeName(route.Metadata, route.Package, name[:i]); recv != "" {
+		return recv + name[i:]
+	}
+	return name
+}
+
+// callerName is the function an edge is in, a method with its receiver
+// (`Handler.Get`): two types may both have a Get.
+func callerName(meta *metadata.Metadata, edge *metadata.CallGraphEdge) string {
+	name := getString(meta, edge.Caller.Name)
+	if recv := strings.TrimPrefix(getString(meta, edge.Caller.RecvType), "*"); recv != "" {
+		return recv + "." + name
+	}
+	return name
 }
 
 // sameParsedType reports whether two parses document the same type.

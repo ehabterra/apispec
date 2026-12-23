@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -106,6 +107,40 @@ func loose(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode([]any{ignored, page, logged, partly, alsoN, hex, trimmed, eitherN, q.Get("twice")})
 }
 
+// unsure has an error block that may not refuse the request.
+func unsure(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	early, err := strconv.Atoi(q.Get("early"))
+	if err != nil {
+		if q.Has("legacy") {
+			return
+		}
+		http.Error(w, "bad", http.StatusBadRequest)
+		return
+	}
+	noted, err := strconv.Atoi(q.Get("noted"))
+	if err != nil {
+		log.Println(http.StatusBadRequest, err)
+		return
+	}
+	_, _ = fmt.Fprintln(w, early, noted)
+}
+
+// signs reads one number as unsigned or signed, so it has no lower bound.
+func signs(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("abs") {
+		if _, err := strconv.ParseUint(r.URL.Query().Get("n"), 10, 64); err != nil {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		return
+	}
+	if _, err := strconv.ParseInt(r.URL.Query().Get("n"), 10, 64); err != nil {
+		http.Error(w, "bad", http.StatusBadRequest)
+		return
+	}
+}
+
 // pageOf falls back to the first page, so its caller takes any string.
 func pageOf(r *http.Request) int {
 	n, err := strconv.Atoi(r.URL.Query().Get("page"))
@@ -165,6 +200,8 @@ func main() {
 	mux.HandleFunc("GET /typed/{id}", typed)
 	mux.HandleFunc("GET /loose", loose)
 	mux.HandleFunc("GET /helpers", helpers)
+	mux.HandleFunc("GET /unsure", unsure)
+	mux.HandleFunc("GET /signs", signs)
 	mux.HandleFunc("POST /form", form)
 	_ = http.ListenAndServe(":8080", mux)
 }

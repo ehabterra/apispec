@@ -45,10 +45,16 @@ func TestTestdata_ParsedParams(t *testing.T) {
 				"query either": text, "query twice": text,
 			},
 			// Only the helper that answers the request itself settles the type.
+			"/unsure":  {"query early": text, "query noted": text},
+			"/signs":   {"query n": integer},
 			"/helpers": {"query page": text, "query size": text, "query offset": integer},
 		}},
 		{"parsed_params_gin", spec.DefaultGinConfig(), map[string]map[string]string{
-			"/items/{id}":  {"path id": integer, "query page": `{"type":"integer","default":1}`},
+			"/items/{id}": {
+				"path id": integer, "query page": `{"type":"integer","default":1}`,
+				// The handler refuses its own fallback: 300 is no uint8.
+				"query size": `{"type":"integer","minimum":0}`,
+			},
 			"/loose/{id}":  {"path id": text},
 			"/inline/{id}": {"path id": `{"type":"boolean"}`},
 		}},
@@ -70,6 +76,9 @@ func TestTestdata_ParsedParams(t *testing.T) {
 			// Read as text too, here or in a helper.
 			"/twice/{id}":  {"path id": text},
 			"/helped/{id}": {"path id": text},
+			// The handler is a method, one of two of the same name.
+			"/method/{id}":  {"path id": integer},
+			"/pointer/{id}": {"path id": text},
 		}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {

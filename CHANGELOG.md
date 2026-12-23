@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ParseFloat` or `ParseBool`, and a failed parse is answered with an error, the
   parameter is `integer`, `number` or `boolean` instead of `string`. A default
   given to the accessor is converted too. A handler that ignores the error or
-  falls back to a value of its own accepts any string, so nothing changes there.
+  falls back to a value of its own accepts any string, so nothing changes there,
+  and a constraint in the route (`{id:[0-9]+}`) still documents its pattern.
   Expect these types when you regenerate (#911).
 - **Components for inline values of a versioned package are named by the full
   package path.** `Encode(lib.T{})` or `lib.Num(1)` with `lib` in a `/v2`

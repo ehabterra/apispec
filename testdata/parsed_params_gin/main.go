@@ -21,7 +21,12 @@ func show(c *gin.Context) {
 		c.AbortWithStatus(http.StatusBadRequest)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"id": id, "page": page})
+	size, err := strconv.ParseUint(c.DefaultQuery("size", "300"), 10, 8)
+	if err != nil {
+		c.AbortWithStatus(http.StatusBadRequest)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": id, "page": page, "size": size})
 }
 
 // loose documents the id as text: a bad one is read as 0.

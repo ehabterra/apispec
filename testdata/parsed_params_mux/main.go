@@ -51,11 +51,33 @@ func helped(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode([]any{id, nameOf(r)})
 }
 
+type items struct{}
+
+// get is show as a method.
+func (items) get(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(mux.Vars(r)["id"])
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(id)
+}
+
+type notes struct{}
+
+// get shares its name with the other, and takes any id.
+func (*notes) get(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	_ = json.NewEncoder(w).Encode(vars["id"])
+}
+
 func main() {
 	r := mux.NewRouter()
 	r.HandleFunc("/items/{id}", show).Methods("GET")
 	r.HandleFunc("/items/{id}/children/{name}", child).Methods("GET")
 	r.HandleFunc("/twice/{id}", twice).Methods("GET")
 	r.HandleFunc("/helped/{id}", helped).Methods("GET")
+	r.HandleFunc("/method/{id}", items{}.get).Methods("GET")
+	r.HandleFunc("/pointer/{id}", (&notes{}).get).Methods("GET")
 	_ = http.ListenAndServe(":8080", r)
 }

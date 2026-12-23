@@ -1097,6 +1097,9 @@ func deduplicateParameters(params []Parameter) []Parameter {
 				*have = p
 			case p.Schema.Type != have.Schema.Type:
 				have.Schema, have.parsed = &Schema{Type: "string"}, false
+			case p.Schema.Minimum == nil:
+				// Read as signed on one path and unsigned on another.
+				have.Schema.Minimum = nil
 			}
 			continue
 		}

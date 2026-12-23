@@ -179,7 +179,7 @@ func parseSiteAt(stmt ast.Stmt, check *ast.IfStmt, info *types.Info, onlyError b
 		return parseSite{}, false
 	}
 	errObj := info.ObjectOf(errIdent)
-	if !everyFailureEnters(check.Cond, errObj, info) || !answersFailure(check.Body, info, onlyError) {
+	if !everyFailureEnters(check.Cond, errObj, info) || !answersFailure(check.Body, errObj, info, onlyError) {
 		return parseSite{}, false
 	}
 	result := &ParsedResult{Func: fn.Pkg().Path() + "." + fn.Name()}
@@ -214,21 +214,24 @@ func everyFailureEnters(cond ast.Expr, errObj types.Object, info *types.Info) bo
 // the request. In a function that returns only an error, returning one does.
 // Otherwise the block has to name an error status before it returns, since
 // `log(err); return` answers 200.
-func answersFailure(body *ast.BlockStmt, info *types.Info, onlyError bool) bool {
+func answersFailure(body *ast.BlockStmt, errObj types.Object, info *types.Info, onlyError bool) bool {
 	if len(body.List) == 0 {
 		return false
 	}
 	last, ok := body.List[len(body.List)-1].(*ast.ReturnStmt)
-	if !ok {
+	if !ok || leavesEarly(body.List[:len(body.List)-1]) {
 		return false
 	}
 	if onlyError && len(last.Results) == 1 {
 		result := ast.Unparen(last.Results[0])
-		// `return err`, `return fmt.Errorf(…)`: an error, whatever it is. A
-		// response helper (`return c.JSON(status, …)`) returns one too, so a
-		// call has to be a function of no receiver, or name the status below.
+		// `return err`, `return ErrBadID`, `return fmt.Errorf(…)`: an error,
+		// whatever it is. Another variable may hold nil. A response helper
+		// (`return c.JSON(status, …)`) returns an error type too, so a call has
+		// to be a function of no receiver, or name the status below.
 		if call, isCall := result.(*ast.CallExpr); !isCall {
-			return !info.Types[result].IsNil()
+			if isUseOf(result, errObj, info) || isPackageVar(result, info) {
+				return true
+			}
 		} else if fn := calledFunc(call, info); fn != nil && fn.Signature().Recv() == nil && namesError(fn) {
 			return true
 		}
@@ -248,16 +251,93 @@ func namesError(fn *types.Func) bool {
 		strings.HasPrefix(fn.Name(), "New") && strings.Contains(fn.Name(), "Error")
 }
 
-// namesErrorStatus reports whether a plain statement holds a 4xx or 5xx
-// constant. A nested block may not run, so it is not read.
-func namesErrorStatus(stmt ast.Stmt, info *types.Info) bool {
-	switch stmt.(type) {
-	case *ast.ExprStmt, *ast.ReturnStmt, *ast.AssignStmt:
-	default:
+// leavesEarly reports whether statements can leave the block before its last
+// one: `if legacy { return }` ahead of the answer lets a bad value through.
+func leavesEarly(stmts []ast.Stmt) bool {
+	leaves := false
+	for _, stmt := range stmts {
+		ast.Inspect(stmt, func(n ast.Node) bool {
+			switch n.(type) {
+			case *ast.FuncLit:
+				return false
+			case *ast.ReturnStmt, *ast.BranchStmt:
+				leaves = true
+			}
+			return !leaves
+		})
+	}
+	return leaves
+}
+
+// isPackageVar reports whether an expression is a package's variable, which is
+// how a sentinel error is declared.
+func isPackageVar(expr ast.Expr, info *types.Info) bool {
+	ident, ok := expr.(*ast.Ident)
+	if sel, isSel := expr.(*ast.SelectorExpr); isSel {
+		ident, ok = sel.Sel, true
+	}
+	if !ok {
 		return false
 	}
+	v, ok := info.Uses[ident].(*types.Var)
+	return ok && v.Kind() == types.PackageVar
+}
+
+// namesErrorStatus reports whether a plain statement answers with a 4xx or 5xx
+// constant: one it returns, or one it hands to a call that is also given a
+// parameter of the function, since the response is only reached through those
+// (`http.Error(w, …, 400)`, `c.JSON(400, …)`). `log.Println(400)` has neither.
+// A nested block may not run, so it is not read.
+func namesErrorStatus(stmt ast.Stmt, info *types.Info) bool {
+	switch stmt := stmt.(type) {
+	case *ast.ReturnStmt:
+		return holdsErrorStatus(stmt, info)
+	case *ast.ExprStmt:
+		return answersThroughCall(stmt.X, info)
+	case *ast.AssignStmt:
+		for _, value := range stmt.Rhs {
+			if answersThroughCall(value, info) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// answersThroughCall reports whether a call chain is given both an error status
+// and a parameter: as an argument, or as what its method is called on.
+func answersThroughCall(expr ast.Expr, info *types.Info) bool {
+	status, param := false, false
+	for {
+		switch e := ast.Unparen(expr).(type) {
+		case *ast.CallExpr:
+			for _, arg := range e.Args {
+				status = status || holdsErrorStatus(arg, info)
+				param = param || isParam(arg, info)
+			}
+			expr = e.Fun
+		case *ast.SelectorExpr:
+			expr = e.X
+		default:
+			return status && (param || isParam(expr, info))
+		}
+	}
+}
+
+// isParam reports whether an expression is a parameter of a function.
+func isParam(expr ast.Expr, info *types.Info) bool {
+	ident, ok := ast.Unparen(expr).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	v, ok := info.Uses[ident].(*types.Var)
+	return ok && v.Kind() == types.ParamVar
+}
+
+// holdsErrorStatus reports whether a node holds a 4xx or 5xx constant.
+func holdsErrorStatus(node ast.Node, info *types.Info) bool {
 	named := false
-	ast.Inspect(stmt, func(n ast.Node) bool {
+	ast.Inspect(node, func(n ast.Node) bool {
 		if _, ok := n.(*ast.FuncLit); ok || named {
 			return false
 		}
