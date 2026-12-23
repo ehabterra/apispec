@@ -124,7 +124,7 @@ func ifInit(r *gin.Engine) {
 }
 
 // A closure in the range header writes the outer variable, which the range
-// variable does not shadow there: after the loop it holds rateLimit().
+// variable does not shadow there: after the loop it holds rateLimit() (#1007).
 func rangeHeader(r *gin.Engine) {
 	mw := jwtAuth()
 	for _, mw := range func() []gin.HandlerFunc { mw = rateLimit(); return nil }() {

@@ -37,7 +37,7 @@ var clauseCases = []reassignedCase{
 	// so after the loop it holds rateLimit() and the route should be undecided.
 	// The range declaration's scope covers its header, so the closure's write is
 	// taken for the range variable's and dropped, and the outer jwtAuth() is
-	// read. Fixing it needs the header as a region of its own (it is visible
+	// read. Fixing it needs the header as a region of its own (#1007; it is visible
 	// to neither the range variable nor the body); flip this when it is.
 	{"/rh-after", "GET", true},
 	{"/rc-after", "GET", true}, {"/rc-in", "GET", false},
