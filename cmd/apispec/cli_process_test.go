@@ -80,14 +80,17 @@ func copyFixture(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.IsDir() {
+		// Only sources: a checkout can hold gitignored openapi*.yaml left by
+		// earlier runs, and a stale one would satisfy an output check.
+		n := e.Name()
+		if e.IsDir() || !(strings.HasSuffix(n, ".go") || n == "go.mod" || n == "go.sum") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(src, e.Name()))
+		data, err := os.ReadFile(filepath.Join(src, n))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dst, e.Name()), data, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dst, n), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,7 +166,43 @@ func TestDashLedValueIsTheValue(t *testing.T) {
 	}
 }
 
+// TestSubdirectoryFromTheREADME is the README's layout ("inside your Go
+// module"): go.mod at the root, main.go in cmd/api. A relative -o lands at the
+// module root, not in the directory that was named.
 func TestSubdirectoryFromTheREADME(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "cmd", "api")
+	if err := os.MkdirAll(sub, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for f, to := range map[string]string{"go.mod": root, "go.sum": root, "main.go": sub} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "gin", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(to, f), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, args := range [][]string{
+		{"./cmd/api", "-o", "a.yaml"},
+		{"-o", "b.yaml", "./cmd/api"},
+	} {
+		if code, out := run(t, root, args...); code != 0 {
+			t.Fatalf("%v: exit %d\n%s", args, code, out)
+		}
+		f := []string{"a.yaml", "b.yaml"}[i]
+		if !nonEmptyFile(t, filepath.Join(root, f)) {
+			t.Errorf("%s was not written at the module root", f)
+		}
+		if nonEmptyFile(t, filepath.Join(sub, f)) {
+			t.Errorf("%s was written in cmd/api, not at the module root", f)
+		}
+	}
+}
+
+// A nested module: its own go.mod, so the output lands beside it.
+func TestNestedModuleSubdirectory(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "cmd", "api")
 	if err := os.MkdirAll(sub, 0o750); err != nil {
@@ -248,5 +287,18 @@ func TestPositionalDirectoryBeatsDirFlag(t *testing.T) {
 		if !nonEmptyFile(t, filepath.Join(dir, "p.yaml")) {
 			t.Errorf("%v: no output; the positional directory did not win", args)
 		}
+	}
+}
+
+// TestHelpAndUnknownFlagAfterTheDirectory: options after the directory reach
+// the parser, so --help still exits 0 and a bad one still fails.
+func TestHelpAndUnknownFlagAfterTheDirectory(t *testing.T) {
+	dir := copyFixture(t, "gin")
+	if code, out := run(t, dir, ".", "--help"); code != 0 || !strings.Contains(out, "[directory]") {
+		t.Errorf(". --help: exit %d, want 0 and a usage line with [directory]\n%s", code, out)
+	}
+	code, out := run(t, dir, ".", "--bogus")
+	if code == 0 || !strings.Contains(out, "bogus") {
+		t.Errorf(". --bogus: exit %d, want non-zero naming the flag\n%s", code, out)
 	}
 }

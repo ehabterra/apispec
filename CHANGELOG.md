@@ -35,12 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Options written after the directory are no longer ignored.** `apispec . -o
   out.yaml` exited 0 and wrote no file, because everything after the first
   non-option word was dropped without a message. A CI check written as
-  `apispec . --strict` was therefore not running at all, and a pipeline that
-  has passed on it may now fail with exit 3. Options are accepted before and
+  `apispec . --strict` ran with the `--strict` ignored, so it never gated
+  anything, and a pipeline that has passed on it may now fail with exit 3. Options are accepted before and
   after the directory, `--` still ends them, and a leftover argument (a second
-  directory) is an error that names it. `apispec-ui` and `apidiag`, which take
-  the directory as `--dir`, now refuse a stray positional argument instead of
-  ignoring it. (#1012)
+  directory) is an error that names it. `apispecui` and `apidiag`, which take
+  the directory as `--dir`, now warn when they are given a stray argument,
+  and say that it and everything after it is ignored, instead of dropping it
+  silently. (#1012)
 
 - **A middleware variable used inside a nested function is read.** Routes in
   chi's `Route` and `Group` callbacks, fiber's `Route` and other function

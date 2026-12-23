@@ -277,7 +277,7 @@ func parseFlags(args []string) (*CLIConfig, error) {
 
 	// Custom help
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "%s\n%s\n\nUsage: %s [flags]\n\nFlags:\n",
+		fmt.Fprintf(os.Stderr, "%s\n%s\n\nUsage: %s [flags] [directory]\n\nFlags:\n",
 			engine.CopyrightNotice, engine.LicenseNotice, os.Args[0])
 		fs.PrintDefaults()
 		fmt.Printf("\nExamples:\n")
