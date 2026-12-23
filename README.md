@@ -49,6 +49,9 @@ in each release: **[CHANGELOG.md](CHANGELOG.md)**.
 Listed on [awesome-go](https://github.com/avelino/awesome-go#generators), under
 Generators, as `ehabterra/apispec`.
 
+To keep track of apispec, star the repository to find it again later, or choose
+**Watch → Custom → Releases** to hear about new versions.
+
 ![A gin handler beside the OpenAPI 3.1 spec apispec generates from it: path, query parameter and response header, no annotations](docs/demo.gif)
 
 ▶︎ **[Watch the 77-second demo on YouTube](https://youtu.be/dqW4unmuDNA)** —
@@ -509,6 +512,39 @@ APISpec misses is the single most useful thing you can send, because it becomes
 a test fixture. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup,
 project layout, and how to add a framework, plus
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+### Contributors
+
+These people have had a pull request merged, in the order of their first one:
+
+<!-- markdownlint-disable MD033 -->
+<!-- Add a person when their first pull request is merged. Names per change are in CHANGELOG.md. -->
+<p>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Asattellite"><img src="https://github.com/sattellite.png?size=96" width="48" height="48" alt="@sattellite" title="@sattellite"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alautarok"><img src="https://github.com/lautarok.png?size=96" width="48" height="48" alt="@lautarok" title="@lautarok"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AJSap0914"><img src="https://github.com/JSap0914.png?size=96" width="48" height="48" alt="@JSap0914" title="@JSap0914"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aredwing509"><img src="https://github.com/redwing509.png?size=96" width="48" height="48" alt="@redwing509" title="@redwing509"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AZYZ666-RGB"><img src="https://github.com/ZYZ666-RGB.png?size=96" width="48" height="48" alt="@ZYZ666-RGB" title="@ZYZ666-RGB"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aabhinavrastogi2627"><img src="https://github.com/abhinavrastogi2627.png?size=96" width="48" height="48" alt="@abhinavrastogi2627" title="@abhinavrastogi2627"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Arohan4naik"><img src="https://github.com/rohan4naik.png?size=96" width="48" height="48" alt="@rohan4naik" title="@rohan4naik"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Akiqicc"><img src="https://github.com/kiqicc.png?size=96" width="48" height="48" alt="@kiqicc" title="@kiqicc"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aalphan3231"><img src="https://github.com/alphan3231.png?size=96" width="48" height="48" alt="@alphan3231" title="@alphan3231"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Atonycoder-hub"><img src="https://github.com/tonycoder-hub.png?size=96" width="48" height="48" alt="@tonycoder-hub" title="@tonycoder-hub"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Ajay23606"><img src="https://github.com/jay23606.png?size=96" width="48" height="48" alt="@jay23606" title="@jay23606"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AGamttae"><img src="https://github.com/Gamttae.png?size=96" width="48" height="48" alt="@Gamttae" title="@Gamttae"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Anamanraii"><img src="https://github.com/namanraii.png?size=96" width="48" height="48" alt="@namanraii" title="@namanraii"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aweb-expert93"><img src="https://github.com/web-expert93.png?size=96" width="48" height="48" alt="@web-expert93" title="@web-expert93"></a>
+</p>
+<!-- markdownlint-enable MD033 -->
+
+Bug reports shape the tool as much as code does. Thanks to @avary, @safaci2000 and @sattellite
+for the first ones from outside:
+[#10](https://github.com/ehabterra/apispec/issues/10),
+[#14](https://github.com/ehabterra/apispec/issues/14),
+[#20](https://github.com/ehabterra/apispec/issues/20) and
+[#34](https://github.com/ehabterra/apispec/issues/34).
+
+Want to join them? [CONTRIBUTING.md](CONTRIBUTING.md) explains how to claim an issue with `/take`.
 
 ## Forks & derivatives
 
