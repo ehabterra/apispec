@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one.** A JSON error helper followed by `return` left a later
   `w.Header().Set("Content-Type", o.ContentType)` documented as
   `application/json`. The success response now has no media type (#1008).
+- **Options written after the directory are no longer ignored.** `apispec . -o
+  out.yaml` wrote no file and still exited 0. A CI check written as
+  `apispec . --strict` ran without `--strict`, so it never failed; it may now
+  fail with exit 3. Options work before and after the directory, and a second
+  directory is an error. `apispecui` and `apidiag`, which take the directory as
+  `--dir`, now warn about a stray argument instead of ignoring it silently
+  (#1012).
 - **A Content-Type set from a runtime value no longer documents `text/plain`.**
   `c.Header("Content-Type", c.Query("type"))` followed by `c.String` or a raw
   write now gives the status with no media type. This applies only when the
@@ -75,7 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a range clause, type switch or select case declares ends with that statement,
   so a route after it reads the outer variable again, and one inside a range
   loop over a list written there is reported only when an element may be a
-  guard (#977).
+  guard. `--strict` counts these reports too, so a check that passed on v0.5.17
+  may now exit 3 (#977).
 - **Parentheses no longer hide a route.** `r.GET(("/a"), (h))`,
   `(g).GET(...)` and `register((e.Group("/v1")))` lost the route, its handler or
   its group prefix. An expression in parentheses is now read as the expression
@@ -127,9 +135,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `c.Type(ext)` are now read as Content-Type declarations too; `c.Type` reads
   its extension through a fixed table, and an extension the table lacks or one
   decided at runtime documents the response without a media type rather than a
-  guessed one. A Content-Type header set from a runtime value with `Set` or
-  gin's `c.Header` is not read yet, so `text/plain` is still documented there
-  (#956).
+  guessed one (#956).
 
 ## [0.5.17] - 2026-12-23
 
