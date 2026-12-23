@@ -52,6 +52,7 @@ func TestTestdata_MapKeyTypes(t *testing.T) {
 			"byNumber": items,
 			"bySerial": text,
 			"byPoint":  text,
+			"byMark":   text,
 			"byRegion": items,
 			"bySlot":   text,
 			"byAddr":   text,
@@ -61,6 +62,7 @@ func TestTestdata_MapKeyTypes(t *testing.T) {
 		"_Refused": {
 			"byFloat": `{"type":"object"}`,
 			"byItem":  `{"type":"object"}`,
+			"bySpot":  `{"type":"object"}`,
 		},
 	} {
 		schema := schemaBySuffix(out.Components.Schemas, component)

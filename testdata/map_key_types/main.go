@@ -23,6 +23,12 @@ func (p Point) MarshalText() ([]byte, error) {
 	return []byte(strconv.Itoa(p.X) + "," + strconv.Itoa(p.Y)), nil
 }
 
+// Spot is defined over Point, so it has none of its methods.
+type Spot Point
+
+// Mark is another name for Point, methods included.
+type Mark = Point
+
 type Item struct {
 	Title string `json:"title"`
 }
@@ -37,6 +43,7 @@ type Maps struct {
 	ByNumber map[Number]Item           `json:"byNumber"`
 	BySerial map[Serial]string         `json:"bySerial"`
 	ByPoint  map[Point]string          `json:"byPoint"`
+	ByMark   map[Mark]string           `json:"byMark"`
 	ByRegion map[ids.Region]Item       `json:"byRegion"`
 	BySlot   map[ids.Slot]string       `json:"bySlot"`
 	ByAddr   map[netip.Addr]string     `json:"byAddr"`
@@ -48,6 +55,7 @@ type Maps struct {
 type Refused struct {
 	ByFloat map[float64]string `json:"byFloat"`
 	ByItem  map[Item]string    `json:"byItem"`
+	BySpot  map[Spot]string    `json:"bySpot"`
 }
 
 func maps(w http.ResponseWriter, r *http.Request) {

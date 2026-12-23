@@ -1944,6 +1944,8 @@ func collectUsedTypesFromRoutes(routes []*RouteInfo) map[string]*Schema {
 // implements encoding.TextMarshaler (issue #978). It refuses every other map.
 func encodesAsObjectKey(keyType string, cfg *APISpecConfig, meta *metadata.Metadata) bool {
 	seen := map[string]bool{}
+	// A type defined over another keeps its underlying type, not its methods.
+	ownMethods := true
 	for !seen[keyType] {
 		seen[keyType] = true
 		switch keyType {
@@ -1952,21 +1954,28 @@ func encodesAsObjectKey(keyType string, cfg *APISpecConfig, meta *metadata.Metad
 			return true
 		}
 
-		target := ""
+		target, trueAlias := "", false
 		for _, typ := range findTypesInMetadata(meta, keyType) {
 			if typ == nil {
 				continue
 			}
-			if declaresTextMarshaler(meta, typ) {
+			if ownMethods && declaresTextMarshaler(meta, typ) {
 				return true
 			}
 			if getStringFromPool(meta, typ.Kind) == "alias" {
 				target = getStringFromPool(meta, typ.Target)
+				trueAlias = typ.AliasOf != nil
 			}
 		}
 		if target != "" {
 			keyType = target
+			ownMethods = ownMethods && trueAlias
 			continue
+		}
+		if !ownMethods {
+			if fact, ok := meta.ExternalTypes[keyType]; !ok || fact.Marshaler != metadata.MarshalerNone {
+				return false
+			}
 		}
 
 		// A type from outside the module: a string is one that marshals to text
