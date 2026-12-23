@@ -66,6 +66,9 @@ type MiddlewareAlternatives struct {
 	// of its values cannot be read, or its incoming value, its address or a
 	// goto means a write is missing from them.
 	Undecided bool
+	// ByName marks the ref of a variable a mapping settled by its own name:
+	// only mappings that name a function apply to it (see matchesRef).
+	ByName bool
 }
 
 // String renders a human-readable identity for logs / the UI diagnostics list.
@@ -401,7 +404,7 @@ func lookupAssignments(edge *metadata.CallGraphEdge, name string, meta *metadata
 // anyMappingMatches reports whether any mapping resolves the ref to a scheme.
 func anyMappingMatches(ref MiddlewareRef, mappings []SecurityMapping) bool {
 	for _, m := range mappings {
-		if m.matches(ref) {
+		if m.matchesRef(ref) {
 			return true
 		}
 	}
@@ -419,6 +422,17 @@ func middlewareBaseID(ref MiddlewareRef) string {
 		return ref.Pkg + "." + strings.TrimPrefix(ref.RecvType, "*") + "." + ref.FunctionName
 	}
 	return ref.Pkg + "." + ref.FunctionName
+}
+
+// matchesRef is matches for a ref that may stand for a variable settled by
+// name. A package-only or receiver-only rule says nothing about which
+// middleware such a variable holds, so it must not decide it, and a `public`
+// one least of all: that would document a route that may need a login as open.
+func (m SecurityMapping) matchesRef(ref MiddlewareRef) bool {
+	if ref.Alts != nil && ref.Alts.ByName && m.FunctionNameRegex == "" {
+		return false
+	}
+	return m.matches(ref)
 }
 
 // matches reports whether the mapping's identity matchers all match the ref.
@@ -479,7 +493,7 @@ func resolveSecurityWithShapes(refs []MiddlewareRef, mappings []SecurityMapping)
 	for _, ref := range refs {
 		matched := false
 		for _, m := range mappings {
-			if !m.matches(ref) {
+			if !m.matchesRef(ref) {
 				continue
 			}
 			matched = true

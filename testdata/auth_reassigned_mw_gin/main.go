@@ -4,6 +4,8 @@
 package main
 
 import (
+	"auth-reassigned-mw-gin/noop"
+
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -224,6 +226,16 @@ func copied(r *gin.Engine, cfg Config) {
 	r.GET("/u/copy", m2, h)
 }
 
+// The candidates sit in different packages, so a rule on the registering
+// package can tell them apart without saying which one the variable holds.
+func crossPackage(r *gin.Engine, cfg Config) {
+	mw := noop.MW()
+	if cfg.Auth {
+		mw = jwtAuth()
+	}
+	r.GET("/u/cross", mw, h)
+}
+
 func nonAuthBranch(r *gin.Engine, cfg Config) {
 	mw := rateLimit()
 	if cfg.Auth {
@@ -250,6 +262,7 @@ func main() {
 	reassignedParam(r, rateLimit(), cfg)
 	addressTaken(r)
 	nonAuthBranch(r, cfg)
+	crossPackage(r, cfg)
 	packageVarBranch(r, cfg)
 	packageVarSet(r)
 	paramAddressed(r, rateLimit())

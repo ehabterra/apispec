@@ -1167,9 +1167,12 @@ func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
 		case !r.Alts.Undecided && e.alternativesAgree(r.Alts.Refs):
 			out = append(out, r.Alts.Refs...)
 		default:
-			// A mapping the user wrote for the variable itself is their answer.
-			if plain := (MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position}); anyMappingMatches(plain, e.cfg.SecurityMappings) {
-				out = append(out, plain)
+			// A mapping the user wrote for the variable's own name is their
+			// answer. One that only names a package or receiver is not: it says
+			// nothing about what the variable holds.
+			named := MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position, Alts: &MiddlewareAlternatives{ByName: true}}
+			if anyMappingMatches(named, e.cfg.SecurityMappings) {
+				out = append(out, named)
 				continue
 			}
 			e.recordUndecided(r)

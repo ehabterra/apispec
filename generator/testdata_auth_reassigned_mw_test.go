@@ -131,15 +131,16 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 		{"/u/goto", "GET", false},
 		// A copy of a variable the facts cannot read.
 		{"/u/copy", "GET", false},
+		{"/u/cross", "GET", false},
 		// Two non-auth middleware: nothing to document.
 		{"/neg", "GET", false},
 	})
 
 	// An undecided variable that may hold auth is reported, so the missing
 	// security is not silent: exactly these, once each (if, else, loop, param,
-	// address, package variable, parameter address, goto).
-	if len(unresolved) != 8 {
-		t.Errorf("want 8 undecided variables reported as auth, got %d: %v", len(unresolved), unresolved)
+	// address, package variable, parameter address, goto, cross-package).
+	if len(unresolved) != 9 {
+		t.Errorf("want 9 undecided variables reported as auth, got %d: %v", len(unresolved), unresolved)
 	}
 	for _, r := range unresolved {
 		if strings.Contains(r, "otherLimit") || strings.Contains(r, "rateLimit") {
@@ -230,5 +231,61 @@ func TestTestdata_AuthReassignedMiddlewareMapping(t *testing.T) {
 		if strings.HasSuffix(r, ".mw") {
 			t.Errorf("mapped variable still reported: %v", unresolved)
 		}
+	}
+}
+
+// A mapping that names only a package or receiver says nothing about which
+// middleware an undecided variable holds. It must neither settle the variable
+// nor silence its report, and a `public` one must never yield `security: []`
+// for a route that may need a login. Only a mapping naming a function counts,
+// and the package-only rule beside it does not join in.
+func TestTestdata_AuthReassignedMiddlewarePackageMapping(t *testing.T) {
+	pkg := `^auth-reassigned-mw-gin$`
+	bearer := []spec.SecurityRequirement{{"bearerAuth": {}}}
+
+	for _, tc := range []struct {
+		name     string
+		mappings []spec.SecurityMapping
+		// settled: the variable is decided by the `^mw$` rule.
+		settled bool
+	}{
+		{"package-only bearer", []spec.SecurityMapping{{PkgRegex: pkg, Schemes: bearer}}, false},
+		{"package-only public", []spec.SecurityMapping{{PkgRegex: pkg, Public: true}}, false},
+		{"name beside package-only public", []spec.SecurityMapping{
+			{PkgRegex: pkg, Public: true},
+			{FunctionNameRegex: `^mw$`, Schemes: bearer},
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := spec.DefaultGinConfig()
+			cfg.SecurityMappings = append(cfg.SecurityMappings, tc.mappings...)
+			out, unresolved, _ := generateReassigned(t, "auth_reassigned_mw_gin", cfg)
+			for _, path := range []string{"/u/cross"} {
+				op := opFor(out.Paths[path], "GET")
+				if op == nil {
+					t.Fatalf("GET %s missing", path)
+				}
+				switch {
+				case tc.settled && !hasSecurityScheme(op.Security, "bearerAuth"):
+					t.Errorf("GET %s: want bearerAuth from the ^mw$ rule, got %v", path, op.Security)
+				case tc.settled && op.Security != nil && len(*op.Security) != 1:
+					t.Errorf("GET %s: the package-only rule joined in: %v", path, *op.Security)
+				case !tc.settled && op.Security != nil:
+					t.Errorf("GET %s: a package-only mapping decided an undecided variable: %v", path, *op.Security)
+				}
+			}
+			reported := 0
+			for _, r := range unresolved {
+				if strings.HasSuffix(r, ".mw") {
+					reported++
+				}
+			}
+			if tc.settled && reported != 0 {
+				t.Errorf("settled variable still reported: %v", unresolved)
+			}
+			if !tc.settled && reported == 0 {
+				t.Errorf("undecided variable no longer reported: %v", unresolved)
+			}
+		})
 	}
 }
