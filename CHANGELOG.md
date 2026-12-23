@@ -62,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what was learned about one could describe the other, so a response of `a`'s
   type was documented with `b`'s schema. Such facts are now looked up by import
   path only (#976, thanks @ezherulutas in #981).
+- **A response that sends the value a `switch` tests is documented under the
+  case's status.** `switch m.Status { case 429: c.JSON(m.Status, v) }` put the
+  body under `default`. The status is now the constant of the case, or each of
+  them for `case 401, 403:`, also through a helper the value is passed to. It
+  stays unresolved in the `default` arm and once the arm may have changed the
+  value (#933).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,
