@@ -1119,14 +1119,14 @@ func testMapGoTypeToOpenAPISchema_ArrayTypes(t *testing.T) {
 			}
 
 			if tt.expectedMaxItems != nil {
-				if schema.MaxItems != *tt.expectedMaxItems {
-					t.Errorf("Expected maxItems %d, got %d for %s", *tt.expectedMaxItems, schema.MaxItems, tt.goType)
+				if boundInt(schema.MaxItems) != *tt.expectedMaxItems {
+					t.Errorf("Expected maxItems %d, got %d for %s", *tt.expectedMaxItems, boundInt(schema.MaxItems), tt.goType)
 				}
 			}
 
 			if tt.expectedMinItems != nil {
-				if schema.MinItems != *tt.expectedMinItems {
-					t.Errorf("Expected minItems %d, got %d for %s", *tt.expectedMinItems, schema.MinItems, tt.goType)
+				if boundInt(schema.MinItems) != *tt.expectedMinItems {
+					t.Errorf("Expected minItems %d, got %d for %s", *tt.expectedMinItems, boundInt(schema.MinItems), tt.goType)
 				}
 			}
 		})

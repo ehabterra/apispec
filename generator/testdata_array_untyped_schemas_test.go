@@ -64,8 +64,8 @@ func TestTestdata_ArrayUntypedSchemas(t *testing.T) {
 		if inner.Type != "array" || inner.Items == nil || inner.Items.Type != "integer" {
 			t.Fatalf("element = %+v, want an array of integer", inner)
 		}
-		if inner.MinItems != 2 || inner.MaxItems != 2 {
-			t.Errorf("element bounds = (%d, %d), want (2, 2) from [2]int64", inner.MinItems, inner.MaxItems)
+		if boundInt(inner.MinItems) != 2 || boundInt(inner.MaxItems) != 2 {
+			t.Errorf("element bounds = (%d, %d), want (2, 2) from [2]int64", boundInt(inner.MinItems), boundInt(inner.MaxItems))
 		}
 	})
 
@@ -104,7 +104,7 @@ func TestTestdata_ArrayUntypedSchemas(t *testing.T) {
 		if !ok {
 			t.Fatal("Series.fixed missing")
 		}
-		if fixed.Type != "array" || fixed.MinItems != 3 {
+		if fixed.Type != "array" || boundInt(fixed.MinItems) != 3 {
 			t.Errorf("Series.fixed = %+v, want a 3-bounded array", fixed)
 		}
 		nested, ok := series.Properties["nested"]

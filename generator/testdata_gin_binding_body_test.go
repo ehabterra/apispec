@@ -64,8 +64,8 @@ func TestTestdata_GinBindingBody(t *testing.T) {
 	if p := prop("quantity"); boundFloat(p.Minimum) != 1 || boundFloat(p.Maximum) != 100 {
 		t.Errorf("quantity range = [%v, %v], want [1, 100]", boundFloat(p.Minimum), boundFloat(p.Maximum))
 	}
-	if p := prop("tags"); p.MaxItems != 5 || p.Items == nil || boundInt(p.Items.MinLength) != 2 {
-		t.Errorf("tags = maxItems %d, items %+v; want maxItems 5 and items minLength 2", p.MaxItems, p.Items)
+	if p := prop("tags"); boundInt(p.MaxItems) != 5 || p.Items == nil || boundInt(p.Items.MinLength) != 2 {
+		t.Errorf("tags = maxItems %d, items %+v; want maxItems 5 and items minLength 2", boundInt(p.MaxItems), p.Items)
 	}
 	if p := prop("labels"); p.Items == nil || boundInt(p.Items.MaxLength) != 10 {
 		t.Errorf("labels items = %+v, want maxLength 10 from validate's dive", p.Items)

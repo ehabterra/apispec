@@ -127,8 +127,8 @@ func TestApplyValidationConstraints_ByType(t *testing.T) {
 		Min: f(1), Max: f(10),
 		Dive: &ValidationConstraints{Min: f(5), Max: f(100)},
 	})
-	if arr.MinItems != 1 || arr.MaxItems != 10 {
-		t.Errorf("array: got minItems=%d maxItems=%d, want 1/10", arr.MinItems, arr.MaxItems)
+	if boundInt(arr.MinItems) != 1 || boundInt(arr.MaxItems) != 10 {
+		t.Errorf("array: got minItems=%d maxItems=%d, want 1/10", boundInt(arr.MinItems), boundInt(arr.MaxItems))
 	}
 	if boundFloat(arr.Items.Minimum) != 5 || boundFloat(arr.Items.Maximum) != 100 {
 		t.Errorf("array items: got minimum=%v maximum=%v, want 5/100", boundFloat(arr.Items.Minimum), boundFloat(arr.Items.Maximum))
