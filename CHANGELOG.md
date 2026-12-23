@@ -38,6 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   route has no other Content-Type declaration and the value is not a parameter
   of the declared function or method setting it; overriding an earlier
   declaration is documented as before (#967).
+- **Two dependencies sharing a package and type name are no longer mixed up.**
+  With `example.org/a/v1.Items` and `example.net/b/v1.Items` in one project,
+  what was learned about one could describe the other, so a response of `a`'s
+  type was documented with `b`'s schema. Such facts are now looked up by import
+  path only (#976).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,
