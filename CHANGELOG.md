@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literals were documented as open when their middleware came from a variable of
   the enclosing function. If the variable is changed after the nested function,
   which middleware it holds is not known, and it is reported (#984).
+- **Two dependencies sharing a package and type name are no longer mixed up.**
+  With `example.org/a/v1.Items` and `example.net/b/v1.Items` in one project,
+  what was learned about one could describe the other, so a response of `a`'s
+  type was documented with `b`'s schema. Such facts are now looked up by import
+  path only (#976).
 - **A reassigned middleware variable documents the security it holds at each
   route.** `mw := jwtAuth(); r.GET("/a", mw, h); mw = rateLimit(); r.GET("/b", mw, h)`
   documented `/a` as open and, in the other order, an open route as guarded,
@@ -73,6 +78,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a `map[string]string` gives its `additionalProperties` a `maxLength: 5`, as it
   does a list's `items`. Rules between `keys` and `endkeys` belong to the keys
   and are left out (#979, thanks @web-expert93 in #986).
+- **A map with a non-string key keeps the type of its values.** `map[int]string`
+  was a bare object. It now has `additionalProperties`, as `map[string]string`
+  does, and so do maps keyed by a named string or integer or by a type with
+  `MarshalText`. A key `encoding/json` cannot write still gives a bare object
+  (#978).
 - **Text helpers that fall back to `text/plain` honour a declared Content-Type.**
   fiber's `c.SendString`, gin's `c.String` and echo's `c.String` set `text/plain`
   only when the handler has declared no Content-Type yet, but were documented as
