@@ -1405,7 +1405,10 @@ type Function struct {
 	// ShadowDecls holds, by name, the `var` declarations and range clauses
 	// that write a local named like a parameter, or any variable that holds a
 	// slice or a function (see shadowDecls). Every other write to one is an AssignmentMap entry, and a
-	// function's initialized `var` is in both. Not serialized, like
+	// function's initialized `var` is in both. Also read by the middleware
+	// variable resolver, as the declarations that tell whose a write is
+	// (`var mw T` in an inner block, a range variable that shadows `mw`) and the
+	// initial value of a method's `var mw = jwtAuth()`. Not serialized, like
 	// AddressedParams.
 	ShadowDecls map[string][]Assignment `yaml:"-"`
 	// SliceStores holds, by name, what the body puts in a slice variable

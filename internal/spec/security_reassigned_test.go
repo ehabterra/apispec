@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -126,5 +127,53 @@ func TestWritesAt_Undecided(t *testing.T) {
 		if decided != tc.wantDecided || placed != tc.wantPlaced {
 			t.Errorf("%s: decided=%v placed=%v, want %v %v", tc.name, decided, placed, tc.wantDecided, tc.wantPlaced)
 		}
+	}
+}
+
+// Alternatives, scopes and credential shapes are sets: the same security in a
+// different order agrees, a different one does not.
+func TestSecurityOfNormalized(t *testing.T) {
+	a := securityOf{
+		reqs:   []SecurityRequirement{{"bearerAuth": {"r", "w"}}, {"apiKeyAuth": {}}},
+		shapes: map[string][]apiKeyShape{"apiKeyAuth": {{In: "header", Name: "X"}, {In: "query", Name: "k"}}},
+	}
+	b := securityOf{
+		reqs:   []SecurityRequirement{{"apiKeyAuth": {}}, {"bearerAuth": {"w", "r"}}},
+		shapes: map[string][]apiKeyShape{"apiKeyAuth": {{In: "query", Name: "k"}, {In: "header", Name: "X"}}},
+	}
+	if !reflect.DeepEqual(a.normalized(), b.normalized()) {
+		t.Errorf("same security in another order differs:\n%+v\n%+v", a.normalized(), b.normalized())
+	}
+	if a.reqs[0]["bearerAuth"][0] != "r" {
+		t.Error("normalizing changed the original")
+	}
+	b.public = true
+	if reflect.DeepEqual(a.normalized(), b.normalized()) {
+		t.Error("a different public flag must not agree")
+	}
+	b.public = false
+	b.reqs[1]["bearerAuth"] = []string{"r"}
+	if reflect.DeepEqual(a.normalized(), b.normalized()) {
+		t.Error("different scopes must not agree")
+	}
+}
+
+// Two requirements that differ only in the order of their scopes are one
+// alternative, and scopes that hold the separator of a joined key stay distinct
+// whichever order they are listed in.
+func TestSecurityOfNormalizedDuplicatesAndCollisions(t *testing.T) {
+	dup := securityOf{reqs: []SecurityRequirement{{"A": {"read", "write"}}, {"A": {"write", "read"}}}}
+	one := securityOf{reqs: []SecurityRequirement{{"A": {"read", "write"}}}}
+	if !reflect.DeepEqual(dup.normalized(), one.normalized()) {
+		t.Errorf("duplicates after sorting scopes stayed two:\n%+v\n%+v", dup.normalized(), one.normalized())
+	}
+	p, q := SecurityRequirement{"A": {"c", "a,b"}}, SecurityRequirement{"A": {"a", "b,c"}}
+	pq := securityOf{reqs: []SecurityRequirement{p, q}}
+	qp := securityOf{reqs: []SecurityRequirement{q, p}}
+	if !reflect.DeepEqual(pq.normalized(), qp.normalized()) {
+		t.Errorf("the same pair in another order differs:\n%+v\n%+v", pq.normalized(), qp.normalized())
+	}
+	if n := pq.normalized(); len(n.reqs) != 2 {
+		t.Errorf("distinct requirements merged: %+v", n.reqs)
 	}
 }

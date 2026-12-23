@@ -15,10 +15,14 @@
 package generator
 
 import (
+	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
+	intspec "github.com/ehabterra/apispec/internal/spec"
 	"github.com/ehabterra/apispec/spec"
 )
 
@@ -36,6 +40,7 @@ type reassignedCase struct {
 func checkReassigned(t *testing.T, out *spec.OpenAPISpec, cases []reassignedCase) {
 	t.Helper()
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 	for _, tc := range cases {
 		item, ok := out.Paths[tc.path]
 		if !ok {
@@ -48,12 +53,24 @@ func checkReassigned(t *testing.T, out *spec.OpenAPISpec, cases []reassignedCase
 			continue
 		}
 		switch {
-		case tc.bearer && !hasSecurityScheme(op.Security, "bearerAuth"):
-			t.Errorf("%s %s: want bearerAuth, got security=%v", tc.method, tc.path, op.Security)
+		case tc.bearer && !onlyBearer(op.Security):
+			// The whole requirement, not "contains bearerAuth": `[{bearerAuth}, {}]`
+			// says login is optional, which is the answer this fix refuses.
+			t.Errorf("%s %s: want exactly [{bearerAuth: []}], got security=%v", tc.method, tc.path, op.Security)
 		case !tc.bearer && op.Security != nil:
 			t.Errorf("%s %s: want no security, got %v", tc.method, tc.path, *op.Security)
 		}
 	}
+}
+
+// onlyBearer reports whether reqs is exactly one requirement, bearerAuth with no
+// scopes.
+func onlyBearer(reqs *[]spec.SecurityRequirement) bool {
+	if reqs == nil || len(*reqs) != 1 || len((*reqs)[0]) != 1 {
+		return false
+	}
+	scopes, ok := (*reqs)[0]["bearerAuth"]
+	return ok && len(scopes) == 0
 }
 
 // generateReassigned runs a fixture and returns its spec with the names of the
@@ -61,19 +78,31 @@ func checkReassigned(t *testing.T, out *spec.OpenAPISpec, cases []reassignedCase
 // quietly (verbose) because nothing shows them to be auth.
 func generateReassigned(t *testing.T, name string, cfg *spec.APISpecConfig) (*spec.OpenAPISpec, []string, []string) {
 	t.Helper()
+	out, unresolved, quiet := generateReassignedRefs(t, name, cfg)
+	var names, quietNames []string
+	for _, r := range unresolved {
+		names = append(names, r.String())
+	}
+	for _, r := range quiet {
+		quietNames = append(quietNames, r.String())
+	}
+	return out, names, quietNames
+}
+
+// generateReassignedRefs is generateReassigned with the middleware itself, for
+// a test that needs where each was read.
+func generateReassignedRefs(t *testing.T, name string, cfg *spec.APISpecConfig) (*spec.OpenAPISpec, []intspec.MiddlewareRef, []intspec.MiddlewareRef) {
+	t.Helper()
 	g := NewGenerator(cfg)
 	out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", name))
 	if err != nil || out == nil || out.Paths == nil {
 		t.Fatalf("GenerateFromDirectory(%s): %v", name, err)
 	}
-	var names, quiet []string
-	for _, r := range g.engine.GetUnresolvedSecurity() {
-		names = append(names, r.String())
-	}
-	for _, r := range g.engine.GetUnclassifiedMiddleware() {
-		quiet = append(quiet, r.String())
-	}
-	return out, names, quiet
+	// Every generated fixture gets the structural checks, so a test that reads
+	// only some routes cannot miss a dangling ref or a placeholder.
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+	return out, g.engine.GetUnresolvedSecurity(), g.engine.GetUnclassifiedMiddleware()
 }
 
 // TestTestdata_AuthReassignedMiddlewareGin locks in issue #977: a middleware
@@ -87,7 +116,11 @@ func generateReassigned(t *testing.T, name string, cfg *spec.APISpecConfig) (*sp
 // choosing one value is a guess and `[{bearerAuth}, {}]` claims login is
 // optional.
 func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
-	out, unresolved, quiet := generateReassigned(t, "auth_reassigned_mw_gin", spec.DefaultGinConfig())
+	out, unresolvedRefs, quiet := generateReassignedRefs(t, "auth_reassigned_mw_gin", spec.DefaultGinConfig())
+	quietNames := []string{}
+	for _, r := range quiet {
+		quietNames = append(quietNames, r.String())
+	}
 
 	checkReassigned(t, out, []reassignedCase{
 		// Decided: both directions, in a function and in a method.
@@ -139,23 +172,22 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 	// An undecided variable that may hold auth is reported, so the missing
 	// security is not silent: exactly these, once each (if, else, loop, param,
 	// address, package variable, parameter address, goto, cross-package).
-	if len(unresolved) != 9 {
-		t.Errorf("want 9 undecided variables reported as auth, got %d: %v", len(unresolved), unresolved)
+	// Exactly these, each once, where it is read: a decided variable reported,
+	// or one reported twice, must not pass for an expected one.
+	wantReported := map[string]string{
+		"/u/if": "mw", "/u/else": "mw", "/u/loop": "mw", "/u/param": "mw", "/u/addr": "mw",
+		"/u/global": "gmw", "/u/paramaddr": "mw", "/u/goto": "mw", "/u/cross": "mw",
 	}
-	for _, r := range unresolved {
-		if strings.Contains(r, "otherLimit") || strings.Contains(r, "rateLimit") {
-			t.Errorf("non-auth middleware reported as auth: %v", unresolved)
-		}
-	}
+	checkReported(t, "auth_reassigned_mw_gin", unresolvedRefs, wantReported)
 	// One that holds nothing readable as auth is still listed, quietly: a copy
 	// and a parameter's incoming value may be a guard.
 	for _, name := range []string{".m2", ".mw"} {
 		found := false
-		for _, r := range quiet {
+		for _, r := range quietNames {
 			found = found || strings.HasSuffix(r, name)
 		}
 		if !found {
-			t.Errorf("undecided variable %q missing from the unclassified list: %v", name, quiet)
+			t.Errorf("undecided variable %q missing from the unclassified list: %v", name, quietNames)
 		}
 	}
 }
@@ -287,5 +319,42 @@ func TestTestdata_AuthReassignedMiddlewarePackageMapping(t *testing.T) {
 				t.Errorf("undecided variable no longer reported: %v", unresolved)
 			}
 		})
+	}
+}
+
+// checkReported asserts the middleware reported as auth are exactly want: a
+// variable name per route path, matched by the line the route is registered on
+// (the report places a variable at its use). Each entry once, nothing extra.
+func checkReported(t *testing.T, fixture string, got []intspec.MiddlewareRef, want map[string]string) {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("..", "testdata", fixture, "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(src), "\n")
+	var wantSites, gotSites []string
+	for path, name := range want {
+		line := 0
+		for i, l := range lines {
+			if strings.Contains(l, `"`+path+`"`) {
+				line = i + 1
+			}
+		}
+		if line == 0 {
+			t.Fatalf("route %s not found in the fixture", path)
+		}
+		wantSites = append(wantSites, name+"@"+strconv.Itoa(line))
+	}
+	for _, r := range got {
+		parts := strings.Split(r.Position, ":")
+		if len(parts) < 3 {
+			t.Fatalf("reported %v has no position", r)
+		}
+		gotSites = append(gotSites, r.FunctionName+"@"+parts[len(parts)-2])
+	}
+	sort.Strings(wantSites)
+	sort.Strings(gotSites)
+	if strings.Join(wantSites, ",") != strings.Join(gotSites, ",") {
+		t.Errorf("reported variables\n got  %v\n want %v", gotSites, wantSites)
 	}
 }

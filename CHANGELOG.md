@@ -46,7 +46,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unknown, the operation gets no security of its own and the variable is
   reported with the unmapped auth middleware (a `securityMappings` entry for its
   name decides it). Expect `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to
-  lose its `bearerAuth` and appear in that report (#977).
+  lose its `bearerAuth` and appear in that report. A variable holding a copy of
+  another (`mw := other`) or an element of a list (`for _, mw := range list`)
+  is undecided as well, so a mapping that names only a
+  package no longer covers it; map the variable's name to settle it. A variable
+  a range clause, type switch or select case declares ends with that statement,
+  so a route after it reads the outer variable again, and one inside a range
+  loop over a list written there is reported only when an element may be a
+  guard (#977).
 - **Parentheses no longer hide a route.** `r.GET(("/a"), (h))`,
   `(g).GET(...)` and `register((e.Group("/v1")))` lost the route, its handler or
   its group prefix. An expression in parentheses is now read as the expression
