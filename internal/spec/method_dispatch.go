@@ -122,7 +122,7 @@ func (h handlerScope) contains(p codePos) bool {
 // the method.
 func methodDispatchFor(route *RouteInfo) ([]metadata.MethodBranch, handlerScope) {
 	meta := route.Metadata
-	if meta == nil || route.Function == "" {
+	if meta == nil || route.Function == "" || route.HandlerVariable {
 		return nil, handlerScope{}
 	}
 	bare := handlerDeclName(route)

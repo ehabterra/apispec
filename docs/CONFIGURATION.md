@@ -550,8 +550,35 @@ Sub-keys of `framework`:
 | `upgradePatterns` | Calls that switch the connection to another protocol (gorilla/websocket `Upgrader.Upgrade`, coder/websocket and nhooyr.io/websocket `Accept`, gofiber's `websocket.New`). See [Connection upgrades](#connection-upgrades). |
 | `handlerInterfaceMethods` | Method names that make a type a handler (`ServeHTTP`), so a route registered with a handler *value* is followed into it. |
 | `validateTags` | Struct-tag keys the framework validates with, read with `go-playground/validator` rule syntax beside `validate`. Their rules set `required` and constraints on request bodies and struct-bound parameters. The gin preset sets `binding`; add a key if your project validates under another one. |
+| `ignoredHeaders` | Request headers that are **not** documented as header parameters. Holds the headers a proxy sets by default; see [Ignored request headers](#ignored-request-headers). |
 | `requestContext` | Which receivers/accessors mark a "request body" source. Its `typeRegexes` are also what a param pattern with `requireRequestOrigin` checks against: a query key is read off the request only when its `url.Values` traces to a value of one of these types, so `u.Query().Get(k)` on a URL parsed from configuration is not a parameter. |
 | `responseContext` | Which types are the response *writer*, for response patterns gated on write destination (`requireResponseDestination`). An **empty `writerTypeRegexes` disables that gate**, and with it every streamed body — the `Content-Type` declaration is then unplaceable, so nothing is claimed. Parameter reads state their own exclusion per pattern (`excludeRecvOriginRegex`). |
+
+### Ignored request headers
+
+A handler that builds an absolute URL reads the headers a proxy sets
+(`X-Forwarded-Proto`, `X-Real-IP`, ...), and every route that reaches it used to
+list them as request parameters. An API client never sends them, so
+`framework.ignoredHeaders` leaves them out. The built-in list is
+`X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`,
+`X-Forwarded-Protocol`, `X-Forwarded-Ssl`, `X-Forwarded-Port`, `X-Real-IP`,
+`X-Url-Scheme`, `Front-End-Https`, `Forwarded` and `Via`.
+
+```yaml
+framework:
+  ignoredHeaders: [X-Tenant-Trace]        # added to the built-in list
+```
+
+- Names are compared without case.
+- Like the other lists under `framework`, what you write is **added to** the
+  built-in list. `replaceDefaults: [ignoredHeaders]` makes yours the whole list,
+  and `ignoredHeaders: []` documents every header.
+- Only request header *parameters* are affected: not response headers, security
+  schemes, a `lookupField`, or the header a `securityMappings` entry reads.
+- `apispec --output-config` shows the list in effect, and the UI lists it under
+  the framework settings.
+- **To keep a header documented**, empty the list, or replace it with the names
+  you want left out and leave that one out.
 
 ### Anchoring a response pattern
 
