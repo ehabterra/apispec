@@ -97,7 +97,9 @@ right as far as they go, they just say less than your code knows.
   one (`for _, m := range mws`, `m := c.by["a"]`), is not read either, but there
   an entry on the package does not apply: `m` is reported as covered only by
   that entry, and an entry on its name (`^m$`) decides it. A
-  local variable is read, copies included. Tracked in #1044.
+  local variable is read, copies included, except a list spread into `Use`
+  (`g.Use(mws...)`): that one is not read, so its routes can be documented as
+  open and `--strict` does not report them. Tracked in #1044.
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a

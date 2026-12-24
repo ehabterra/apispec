@@ -2070,8 +2070,10 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 			// ident/func-lit is the handler itself, not auth.
 			if h := edge.Args[idx]; h.GetKind() == metadata.KindCall {
 				// The wrapper may be a variable (`mw(h)` with `mw := auth`): its value
-				// where it is called is the middleware.
-				if fun := h.Fun; fun.GetKind() == metadata.KindIdent && (fun.Local || fun.Param) {
+				// where it is called is the middleware. A call that takes no handler
+				// (`factory()`) wraps nothing: it is a handler factory, so the
+				// variable is not read as a guard.
+				if fun := h.Fun; len(h.Args) > 0 && fun.GetKind() == metadata.KindIdent && (fun.Local || fun.Param) {
 					var meta *metadata.Metadata
 					var flow *blockIndex
 					if ctxImpl, ok := s.contextProvider.(*ContextProviderImpl); ok {

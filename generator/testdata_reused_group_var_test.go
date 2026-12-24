@@ -65,6 +65,7 @@ func TestTestdata_ReusedGroupVar(t *testing.T) {
 				t.Fatalf("GenerateFromDirectory(%s): %v", dir, err)
 			}
 			noDanglingRefs(t, out)
+			noUnresolvedPlaceholders(t, out)
 
 			// Documented under the group that reaches them.
 			want := []string{
@@ -75,8 +76,19 @@ func TestTestdata_ReusedGroupVar(t *testing.T) {
 			}
 			want = append(want, tc.more...)
 			for _, p := range want {
-				if _, ok := out.Paths[p]; !ok {
+				item, ok := out.Paths[p]
+				if !ok {
 					t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
+					continue
+				}
+				// Every route of the fixtures is a GET; mux's HandleFunc carries
+				// no verb of its own, so there any operation will do.
+				if tc.name == "mux" {
+					if item.Get == nil && item.Post == nil && item.Put == nil && item.Delete == nil && item.Patch == nil {
+						t.Errorf("%s has no operation", p)
+					}
+				} else if item.Get == nil {
+					t.Errorf("%s: expected a GET operation", p)
 				}
 			}
 			// Never under the other group's prefix.
@@ -133,6 +145,8 @@ func TestTestdata_ReusedGroupAuth(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := loadTestdata(t, "reused_group_auth_"+tc.name, tc.cfg())
+			noDanglingRefs(t, out)
+			noUnresolvedPlaceholders(t, out)
 			guarded := []string{"/guarded/a", "/guarded2/d", "/cond/in/e"}
 			open := []string{"/open/b", "/open2/c"}
 			for _, p := range guarded {
