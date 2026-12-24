@@ -236,6 +236,7 @@ func DefaultGinConfig() *APISpecConfig {
 				// method call records the bare type name with the path in Pkg.
 				WriterTypeRegexes:           frameworkWriterTypes(`^\*?(github\.com/gin-gonic/gin\.)?ResponseWriter$`),
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
+				SinkVarRegexes:              sinkVars(),
 			},
 			CredentialReads: frameworkCredentialReads(`^github\.com/gin-gonic/gin\.\*?Context$`),
 			UpgradePatterns: frameworkUpgradePatterns(),

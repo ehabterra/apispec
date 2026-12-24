@@ -298,6 +298,13 @@ type Metadata struct {
 	// it is dropped with the other generation caches.
 	localCallees map[*ast.CallExpr]ast.Expr
 
+	// tagValues is what switchTagValues found in the file whose calls are being
+	// recorded, read by processCallExpression.
+	tagValues map[ast.Expr]*KnownInts
+	// parsed is what parsedResultsOf found in the file whose calls are being
+	// recorded, read by processCallExpression.
+	parsed parsedResults
+
 	callDepth map[string]int `yaml:"_"`
 
 	// Enhanced fields for tracker tree simplification
@@ -1658,6 +1665,12 @@ type Variable struct {
 	// asking whether the declaration gave the variable a value at all reads
 	// "no" for it.
 	TupleInit bool `yaml:"tuple_init,omitempty"`
+
+	// InitVar is the package-level variable the initializer names, of this
+	// package or another (`var sink = io.Discard`), nil when it names none.
+	// Value renders the same thing by the file's import name, which does not
+	// say which package it is. Not serialized, like Assignment.Target.
+	InitVar *PackageVar `yaml:"-"`
 }
 
 // Selector represents a selector expression
@@ -1835,6 +1848,12 @@ type CallArgument struct {
 	// same padding.
 	Local bool `yaml:"-"`
 
+	// Known lists the integers the argument can be where the call is written:
+	// under `case 401, 403:` of `switch code`, an argument `code` is one of the
+	// two. Nil when no switch says. Set on a call's own arguments only (issue
+	// #933).
+	Known *KnownInts `yaml:"-"`
+
 	// Param records, for an identifier, that it names a parameter or a
 	// receiver, a function literal's included. Name and Pkg are then those of a
 	// declared function the parameter happens to share a name with, which is not
@@ -1864,6 +1883,12 @@ type CallArgument struct {
 
 	// Reference to metadata for StringPool access
 	Meta *Metadata `yaml:"-"`
+
+	// Var is the package-level variable an identifier or selector names
+	// (`sink`, `io.Discard`), nil when it names anything else: the name and
+	// type alone cannot tell one from a parameter that shadows it. Not
+	// serialized: an in-memory fact for the spec layer.
+	Var *PackageVar `yaml:"-"`
 }
 
 // Helper methods to get string values from StringPool indices
@@ -2379,6 +2404,16 @@ type CallGraphEdge struct {
 	// variadic registrar (issue #612). Not serialized: an in-memory fact for the
 	// spec layer, like Receiver.
 	Spread bool `yaml:"-"`
+
+	// ParsedBy is the parse the call's string result goes into and nowhere
+	// else, when a failed parse is answered with an error: `Atoi` for
+	// `c.Param("id")` in `id, err := strconv.Atoi(c.Param("id"))`. Nil when the
+	// function accepts any string (issue #911). ParsedKeys is the same for a
+	// call that returns a map (`mux.Vars(r)`), by the constant key read; a key
+	// that is also read unparsed is present and nil, and a nil map says nothing
+	// is known of the keys. Not serialized, like Receiver.
+	ParsedBy   *ParsedResult            `yaml:"-"`
+	ParsedKeys map[string]*ParsedResult `yaml:"-"`
 
 	// Chain tracking for chained method calls like app.Group().Use()
 	ChainParent *CallGraphEdge `yaml:"-"`                     // Reference to parent call in chain

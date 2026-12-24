@@ -88,6 +88,7 @@ func DefaultMuxConfig() *APISpecConfig {
 					CallRegex:         `^Methods$`,
 					MethodFromHandler: true,
 					MethodArgIndex:    0,
+					MethodArgVariadic: true,
 					RecvTypeRegex:     `^github\.com/gorilla/mux\.\*?(Router|Route)$`,
 					MethodExtraction:  DefaultMethodExtractionConfig(),
 				},

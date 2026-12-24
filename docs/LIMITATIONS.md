@@ -179,6 +179,12 @@ right as far as they go, they just say less than your code knows.
   in `framework.validateTags`). Of the comparison validators, `gte`/`lte` are
   mapped on lists and maps only; `gt`/`lt`, and `gte`/`lte` on numbers and
   strings, are not yet mapped.
+- **Parsed parameters outside the plain form.** A parameter takes the type of
+  its `strconv` parse only when the `if` right after the parse answers a failure
+  with a 4xx or 5xx constant, or returns the error from a function that returns
+  nothing else. A string changed first (`strings.TrimSpace`), an error passed up
+  by a helper that returns a value too, and an answer whose status is not visible
+  in that block (`badRequest(w)`) leave it a `string`.
 - **A `gorilla/schema` decoder with a renamed tag.** Struct decoding is read
   under gorilla/schema's default `schema` tag; a project that calls
   `SetAliasTag` needs its own pattern with that tag.

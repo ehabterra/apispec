@@ -40,16 +40,18 @@ func TestTestdata_LocalFuncVar(t *testing.T) {
 		// Paths a Gorilla subrouter loses its prefix on when it is passed on
 		// through a second function; declared functions behave the same.
 		skip map[string]bool
+		// Shapes only this fixture has: paths it must document, and must not.
+		extra, extraAbsent []string
 	}{
-		{"local_func_var_gin", spec.DefaultGinConfig(), nil},
-		{"local_func_var_echo", spec.DefaultEchoConfig(), nil},
-		{"local_func_var_mux", spec.DefaultMuxConfig(), map[string]bool{"/fwd/named": true, "/outer/inner": true}},
+		{"local_func_var_gin", spec.DefaultGinConfig(), nil, []string{"/mv/get"}, []string{"/get", "/ptr/a", "/ptr/b"}},
+		{"local_func_var_echo", spec.DefaultEchoConfig(), nil, nil, nil},
+		{"local_func_var_mux", spec.DefaultMuxConfig(), map[string]bool{"/fwd/named": true, "/outer/inner": true}, nil, nil},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			out := loadTestdata(t, tc.fixture, tc.cfg)
 			noDanglingRefs(t, out)
 			noUnresolvedPlaceholders(t, out)
-			for _, p := range want {
+			for _, p := range append(append([]string{}, want...), tc.extra...) {
 				if tc.skip[p] {
 					continue
 				}
@@ -58,7 +60,7 @@ func TestTestdata_LocalFuncVar(t *testing.T) {
 					t.Errorf("GET %s is not documented", p)
 				}
 			}
-			for _, p := range absent {
+			for _, p := range append(append([]string{}, absent...), tc.extraAbsent...) {
 				if _, ok := out.Paths[p]; ok {
 					t.Errorf("%s is documented, want it left out", p)
 				}

@@ -121,6 +121,11 @@ func (f *localFlow) collect(file *ast.File) []*ast.CallExpr {
 			if n.Op == token.AND {
 				f.markOpaque(n.X)
 			}
+		case *ast.SelectorExpr:
+			// `f.Reset()` with a pointer receiver takes f's address as surely as `&f`.
+			if takesAddress(f.info.Selections[n]) {
+				f.markOpaque(n.X)
+			}
 		case *ast.AssignStmt:
 			scope := parent
 			if loop, ok := parent.(*ast.ForStmt); ok && loop.Post == n {

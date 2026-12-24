@@ -1154,6 +1154,9 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		// the handler outranks it — `Any("/x", getX)` serving GET and PUT
 		// splits into both (golden rule #8: dispatch before name inference).
 		handlerArg, _ := r.spreadHandlerArg(edge, hi, node)
+		// In a registration helper the name is the caller's handler's, not
+		// that of the parameter it arrives in (issue #873).
+		handlerArg, _ = resolveArgThroughParams(handlerArg, node)
 		handlerName := r.contextProvider.GetArgumentInfo(handlerArg)
 		if handlerName != "" {
 			routeInfo.Method, _ = r.methodFromFunctionName(handlerName, r.pattern.MethodExtraction)
@@ -2638,7 +2641,18 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 	if p.MethodArgIndex < 0 || p.MethodArgIndex >= len(edge.Args) {
 		return nil
 	}
-	arg := r.verbArgAt(edge, node)
+	if p.MethodArgVariadic {
+		var verbs []string
+		for i := p.MethodArgIndex; i < len(edge.Args); i++ {
+			for _, verb := range r.variadicVerbs(edge, node, i) {
+				if !slices.Contains(verbs, verb) {
+					verbs = append(verbs, verb)
+				}
+			}
+		}
+		return verbs
+	}
+	arg, _ := r.verbArgAt(edge, node, p.MethodArgIndex)
 	if p.MethodFromArg {
 		if verbs := r.verbsFromArg(arg); verbs != nil {
 			return verbs
@@ -2650,8 +2664,44 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 	return nil
 }
 
-// verbArgAt returns the argument a registration carries its verb in, as the
-// caller passed it at this invocation.
+// variadicVerbs returns the verbs the argument at index of a variadic verb list
+// names: its own, or, for a slice spread into the list (`Methods(verbs...)`),
+// all it holds. A helper's variadic parameter is such a slice, and holds what
+// its caller lists there, one argument each.
+func (r *RoutePatternMatcherImpl) variadicVerbs(edge *metadata.CallGraphEdge, node TrackerNodeInterface, index int) []string {
+	arg, at := r.verbArgAt(edge, node, index)
+	if arg == nil {
+		return nil
+	}
+	if arg.GetKind() == metadata.KindCompositeLit || isSliceArg(arg) {
+		return r.verbsFromArg(arg)
+	}
+	var verbs []string
+	if v := r.singleVerbFromArg(arg); v != "" {
+		verbs = append(verbs, v)
+	}
+	if edge.Args[index] != spreadArgOf(edge) || at == nil || at.GetEdge() == nil || at.GetEdge() == edge {
+		return verbs
+	}
+	listed := at.GetEdge().Args
+	first := slices.IndexFunc(listed, func(a *metadata.CallArgument) bool {
+		return a != nil && a.Position == arg.Position && a.ID() == arg.ID()
+	})
+	if first < 0 {
+		return verbs
+	}
+	for _, a := range listed[first+1:] {
+		resolved, _ := resolveArgThroughParams(a, at)
+		if v := r.singleVerbFromArg(resolved); v != "" {
+			verbs = append(verbs, v)
+		}
+	}
+	return verbs
+}
+
+// verbArgAt returns the argument at index, which a registration carries its
+// verb, or one of them, in, as the
+// caller passed it at this invocation, and the node it was passed at.
 //
 // A registration inside a helper receives its verb as a parameter —
 // `func reg(r *mux.Router, m string) { r.Methods(m)… }` — and the parameter
@@ -2664,12 +2714,12 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 // The implicit MethodArgIndex defaults to 0, which on a verb-less pattern is
 // the path or the handler; that argument is not a verb and is returned as it
 // is, so its own resolution stays where it already happens.
-func (r *RoutePatternMatcherImpl) verbArgAt(edge *metadata.CallGraphEdge, node TrackerNodeInterface) *metadata.CallArgument {
+func (r *RoutePatternMatcherImpl) verbArgAt(edge *metadata.CallGraphEdge, node TrackerNodeInterface, index int) (*metadata.CallArgument, TrackerNodeInterface) {
 	p := r.pattern
-	arg := edge.Args[p.MethodArgIndex]
-	if (p.PathFromArg && p.MethodArgIndex == p.PathArgIndex) ||
-		(p.HandlerFromArg && p.MethodArgIndex == p.HandlerArgIndex) {
-		return arg
+	arg := edge.Args[index]
+	if (p.PathFromArg && index == p.PathArgIndex) ||
+		(p.HandlerFromArg && index == p.HandlerArgIndex) {
+		return arg, node
 	}
 	resolved, at := resolveArgThroughParams(arg, node)
 	// The argument is looked up in the frame it resolved in: a list a caller
@@ -2682,7 +2732,7 @@ func (r *RoutePatternMatcherImpl) verbArgAt(edge *metadata.CallGraphEdge, node T
 	for resolved != nil && resolved.GetKind() == metadata.KindParen && resolved.X != nil {
 		resolved = resolved.X
 	}
-	return r.listBehindVariable(resolved, scope)
+	return r.listBehindVariable(resolved, scope), at
 }
 
 // isSliceArg reports whether the argument's type is a slice, read from the
@@ -2811,7 +2861,7 @@ func (r *RoutePatternMatcherImpl) namesOnlyUnservableVerbs(edge *metadata.CallGr
 		p.MethodArgIndex == p.PathArgIndex || p.MethodArgIndex == p.HandlerArgIndex {
 		return false
 	}
-	verbArg := r.verbArgAt(edge, node)
+	verbArg, _ := r.verbArgAt(edge, node, p.MethodArgIndex)
 	if verbArg != nil && verbArg.GetKind() == metadata.KindCompositeLit {
 		verbs, known := r.verbsFromList(verbArg)
 		if !known {

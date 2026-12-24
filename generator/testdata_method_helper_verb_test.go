@@ -227,7 +227,7 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 
 			// Shapes that always resolved.
 			"GET /methods": "Item", "POST /methods": "Item",
-			"GET /every": "", "PUT /every": "", "POST /every/one": "Item",
+			"GET /every": "", "PUT /every": "", "GET /every/one": "Item",
 			"GET /suffixed/a": "Item",
 			"GET /plain/one":  "Item",
 			"GET /plain/two":  "Item", "GET /plain/two/get": "Got",

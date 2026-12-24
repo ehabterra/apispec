@@ -122,11 +122,23 @@ type CallIdentifier struct {
 	position string
 }
 
+// DeclaredReceiver is a receiver's type without type parameters or arguments:
+// `G` for `G[T]` and `G[int]`. A method of a generic type is one function, but
+// its declaration renders the receiver with parameters of its own and a call
+// without them or with its arguments. An ID holding what each one wrote kept
+// the calls in the body apart from the calls to it (issue #869), and StripToBase
+// cut it at the bracket, before the method's name. A receiver is always a named
+// type, so the first bracket opens its list.
+func DeclaredReceiver(recvType string) string {
+	declared, _, _ := strings.Cut(recvType, "[")
+	return declared
+}
+
 func NewCallIdentifier(pkg, name, recvType, position string, generics map[string]string) *CallIdentifier {
 	return &CallIdentifier{
 		pkg:      pkg,
 		name:     name,
-		recvType: recvType,
+		recvType: DeclaredReceiver(recvType),
 		position: position,
 		generics: generics,
 		idCache:  make(map[CallIdentifierType]string),
@@ -1725,6 +1737,7 @@ func processVariables(file *ast.File, info *types.Info, pkgName string, fset *to
 					// The kind travels with the rendering, because the rendering
 					// alone cannot say whether it is a value (Variable.ValueKind).
 					v.ValueKind = metadata.StringPool.Get(init.GetKind())
+					v.InitVar = packageVarOf(vspec.Values[i], info, metadata)
 					// A var initialised by a constant expression has a value
 					// go/types already evaluated. The rendering alone loses
 					// it: its outer quotes are trimmed and its escapes kept,
@@ -3224,6 +3237,8 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 		// NewRouter()'s result, and the conversion is not a call the graph
 		// records, so without that the store had no producer at all.
 		rhsAssign := map[*ast.CallExpr]*ast.AssignStmt{}
+		metadata.tagValues = switchTagValues(file, info)
+		metadata.parsed = parsedResultsOf(file, info)
 		seenLiterals := map[*ast.CompositeLit]bool{}
 
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -3395,6 +3410,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		var argVars []*PackageVar
 		for i, arg := range call.Args {
 			args[i] = ExprToCallArgument(arg, info, pkgName, fset, metadata)
+			args[i].Known = metadata.tagValues[arg]
 			if pv := packageVarOf(arg, info, metadata); pv != nil {
 				if argVars == nil {
 					argVars = make([]*PackageVar, len(call.Args))
@@ -3419,6 +3435,8 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			TypeParamMap:   typeParamMap,
 			ParentFunction: parentFunction,
 			Spread:         call.Ellipsis.IsValid(),
+			ParsedBy:       metadata.parsed.calls[call],
+			ParsedKeys:     metadata.parsed.keys[call],
 			meta:           metadata,
 		}
 
@@ -3553,7 +3571,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		var chainDepth int
 
 		var receiver *CallArgument
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+		if sel, ok := called.Fun.(*ast.SelectorExpr); ok {
 			receiver = methodReceiver(sel, info, pkgName, fset, metadata)
 			cgEdge.ReceiverVar = packageVarOf(sel.X, info, metadata)
 			// Parentheses around the receiver — `(g).GET(…)`,

@@ -130,6 +130,30 @@ func factory(r *gin.Engine) {
 	r.GET("/factory", mk())
 }
 
+// A method value keeps the router it was taken from (review of #1027).
+func methodValue(r *gin.Engine) {
+	g := r.Group("/mv")
+	get := g.GET
+	get("/get", h)
+}
+
+// F is a registration function a pointer method can replace.
+type F func(*gin.RouterGroup)
+
+func regA(g *gin.RouterGroup) { g.GET("/a", h) }
+func regB(g *gin.RouterGroup) { g.GET("/b", h) }
+
+// Reset replaces the function through its receiver's address.
+func (f *F) Reset() { *f = regB }
+
+// `f.Reset()` takes f's address, so which function f holds at the call is
+// runtime state: neither is documented.
+func pointerReset(r *gin.Engine) {
+	var f F = regA
+	f.Reset()
+	f(r.Group("/ptr"))
+}
+
 func main() {
 	r := gin.New()
 	literal(r)
@@ -147,6 +171,8 @@ func main() {
 	immediate(r)
 	shadows(r)
 	factory(r)
+	methodValue(r)
+	pointerReset(r)
 
 	inMain := func(g *gin.RouterGroup) { g.GET("/direct", h) }
 	inMain(r.Group("/main"))

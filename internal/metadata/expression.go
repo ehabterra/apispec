@@ -16,7 +16,9 @@ package metadata
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go/ast"
 	"go/constant"
@@ -41,14 +43,18 @@ func ExprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *t
 
 	switch e := expr.(type) {
 	case *ast.Ident:
-		return handleIdent(e, info, pkgName, fset, meta)
+		arg := handleIdent(e, info, pkgName, fset, meta)
+		arg.Var = packageVarOf(e, info, meta)
+		return arg
 	case *ast.BasicLit:
 		arg := NewCallArgument(meta)
 		arg.SetKind(KindLiteral)
 		arg.SetValue(e.Value)
 		return arg
 	case *ast.SelectorExpr:
-		return handleSelector(e, info, pkgName, fset, meta)
+		arg := handleSelector(e, info, pkgName, fset, meta)
+		arg.Var = packageVarOf(e, info, meta)
+		return arg
 	case *ast.CallExpr:
 		return handleCallExpr(e, info, pkgName, fset, meta)
 	case *ast.UnaryExpr:
@@ -195,14 +201,27 @@ func isParamVar(obj types.Object) bool {
 // setConstStringValue records a constant expression's evaluated value — a
 // fact go/types already proved — so consumers see the same value a string
 // literal would carry (e.g. verb-from-argument route patterns reading
-// http.MethodGet, or const path strings). Scoped to string constants so
-// numeric idents (http.StatusOK everywhere) keep their existing shape.
+// http.MethodGet, or const path strings). Besides strings, only ASCII byte
+// constants are recorded, spelled as a byte literal (`'\n'`), so that
+// `append(b, newline)` reads like the literal; other numeric idents
+// (http.StatusOK everywhere) keep their existing shape. A variable has no
+// constant value, so it is never recorded.
 func setConstStringValue(arg *CallArgument, e ast.Expr, info *types.Info) {
 	if info == nil {
 		return
 	}
-	if tv, ok := info.Types[e]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+	tv, ok := info.Types[e]
+	if !ok || tv.Value == nil {
+		return
+	}
+	if tv.Value.Kind() == constant.String {
 		arg.SetValue(tv.Value.ExactString())
+		return
+	}
+	if basic, ok := types.Unalias(tv.Type).(*types.Basic); ok && basic.Kind() == types.Uint8 {
+		if n, exact := constant.Int64Val(constant.ToInt(tv.Value)); exact && n >= 0 && n < utf8.RuneSelf {
+			arg.SetValue(strconv.QuoteRune(rune(n)))
+		}
 	}
 }
 
