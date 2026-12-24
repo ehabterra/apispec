@@ -437,6 +437,7 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	// specialisation, since which header an apiKey scheme consumes is only
 	// settled there.
 	dropSchemeConsumedParams(routes, cfg.Security, effectiveSchemes(cfg, discoveredSchemes))
+	dropIgnoredHeaderParams(routes, cfg.Framework.IgnoredHeaders)
 	for _, r := range unresolvedPaths {
 		where := r.Position
 		if where == "" {
