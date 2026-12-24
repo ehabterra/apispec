@@ -137,6 +137,16 @@ func methodValue(r *gin.Engine) {
 	get("/get", h)
 }
 
+// At the call the receiver's name is another router: the call is left as
+// before rather than documented under the wrong group.
+func methodValueShadowed(r *gin.Engine) {
+	g := r.Group("/v1")
+	get := g.GET
+	func(g *gin.RouterGroup) {
+		get("/x", h)
+	}(r.Group("/v2"))
+}
+
 // F is a registration function a pointer method can replace.
 type F func(*gin.RouterGroup)
 
@@ -172,6 +182,7 @@ func main() {
 	shadows(r)
 	factory(r)
 	methodValue(r)
+	methodValueShadowed(r)
 	pointerReset(r)
 
 	inMain := func(g *gin.RouterGroup) { g.GET("/direct", h) }

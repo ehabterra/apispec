@@ -62,6 +62,7 @@ func test(param func(int), s S, i I) {
 		{"assigned in a literal", `f := A; run(func() { f = B }); f(1)`, "-"},
 		{"address taken", `f := A; set(&f); f(1)`, "-"},
 		{"method value", `f := s.M; f(1)`, "s.M"},
+		{"method value, receiver name shadowed", `f := s.M; func(s S) { f(1) }(S{})`, "-"},
 		{"interface method value", `f := i.M; f(1)`, "-"},
 		{"parameter", `param(1); param = A; param(1); f := param; f(1)`, "- - -"},
 		{"package variable", `pkgVar(1); pkgVar = B; pkgVar(1); f := pkgVar; f(1)`, "- - -"},
@@ -78,6 +79,7 @@ func test(param func(int), s S, i I) {
 				Defs:       map[*ast.Ident]types.Object{},
 				Uses:       map[*ast.Ident]types.Object{},
 				Selections: map[*ast.SelectorExpr]*types.Selection{},
+				Scopes:     map[ast.Node]*types.Scope{},
 			}
 			conf := types.Config{}
 			if _, err := conf.Check("p", fset, []*ast.File{file}, info); err != nil {

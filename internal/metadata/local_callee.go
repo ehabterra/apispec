@@ -60,13 +60,40 @@ func recordLocalCallees(file *ast.File, info *types.Info, m *Metadata) {
 	// Resolved after the walk: a write further down can reach a call in a loop
 	// or in a literal.
 	for _, call := range flow.collect(file) {
-		if fn := flow.valueAt(ast.Unparen(call.Fun).(*ast.Ident)); fn != nil {
+		if fn := flow.valueAt(ast.Unparen(call.Fun).(*ast.Ident)); fn != nil && receiverHolds(info, file, fn, call.Pos()) {
 			if m.localCallees == nil {
 				m.localCallees = map[*ast.CallExpr]ast.Expr{}
 			}
 			m.localCallees[call] = fn
 		}
 	}
+}
+
+// receiverHolds reports whether the variable a method value was taken from is
+// still the one its name finds at pos: a name declared in between, such as a
+// literal's parameter, would make the call read another receiver.
+func receiverHolds(info *types.Info, file *ast.File, fn ast.Expr, pos token.Pos) bool {
+	sel, ok := fn.(*ast.SelectorExpr)
+	if !ok {
+		return true
+	}
+	id, ok := ast.Unparen(sel.X).(*ast.Ident)
+	if !ok {
+		return true
+	}
+	obj, ok := info.Uses[id].(*types.Var)
+	if !ok {
+		return true
+	}
+	scope := info.Scopes[file]
+	if scope == nil {
+		return false
+	}
+	if scope = scope.Innermost(pos); scope == nil {
+		return false
+	}
+	_, found := scope.LookupParent(id.Name, pos)
+	return found == obj
 }
 
 // calledAs returns call with the function it runs as its Fun, when it goes
