@@ -62,10 +62,13 @@ type RouteInfo struct {
 	// FileServer marks a registration whose pattern declares it serves files,
 	// which selects the file-content responses. Handler absence alone does not.
 	FileServer bool
-	Package    string
-	File       string
-	Function   string
-	Summary    string
+	// chained holds the calls that start the next registrations in the statement
+	// this route is registered in (startsNextRegistration).
+	chained  []TrackerNodeInterface
+	Package  string
+	File     string
+	Function string
+	Summary  string
 	// Description is the operation's long description, sourced from the handler's
 	// Go doc comment (issue #168) when not otherwise set.
 	Description string
@@ -861,7 +864,7 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 	} else if isRoute := !e.continuesVerbModifier(node) && e.executeRoutePattern(node, routeInfo); isRoute {
 		// Check for route patterns
 		e.handleRouteNode(node, read, routeInfo, mountPath, mountTags, mountDynParams, mountMW, routes)
-		for _, next := range e.chainedRegistrations(node) {
+		for _, next := range routeInfo.chained {
 			e.traverseForRoutesWithVisited(next, frame, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
 		}
 	} else {
@@ -960,28 +963,6 @@ func (e *Extractor) startsNextRegistration(route *RouteInfo, node, next TrackerN
 	}
 	_, isMount := e.executeMountPattern(next)
 	return isMount
-}
-
-// chainedRegistrations returns the calls that start the next registration on
-// the chain node heads, past any that register nothing (`Get(…).Use(mw)`).
-func (e *Extractor) chainedRegistrations(node TrackerNodeInterface) []TrackerNodeInterface {
-	if !e.registersRoute(node) {
-		return nil
-	}
-	head := &RouteInfo{Node: node}
-	var found []TrackerNodeInterface
-	var walk func(on TrackerNodeInterface)
-	walk = func(on TrackerNodeInterface) {
-		for _, child := range on.GetChildren() {
-			if e.startsNextRegistration(head, on, child) {
-				found = append(found, child)
-			} else if chainedOn(on, child) {
-				walk(child)
-			}
-		}
-	}
-	walk(node)
-	return found
 }
 
 // executeRoutePattern executes route pattern matching
@@ -2429,8 +2410,16 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 	}
 	for _, child := range children {
 		opensHandler, ruledOut := value.judge(child)
-		// The next route in the statement is not a part of this one.
-		if ruledOut || e.startsNextRegistration(route, routeNode, child) {
+		if ruledOut {
+			continue
+		}
+		// The next route in the statement is not a part of this one. It is
+		// noted here, where the walk has the node: looking for it afterwards
+		// would expand this route's children a second time.
+		if e.startsNextRegistration(route, routeNode, child) {
+			if !slices.Contains(route.chained, child) {
+				route.chained = append(route.chained, child)
+			}
 			continue
 		}
 		// Check for route patterns in children nodes — but only where a child can
