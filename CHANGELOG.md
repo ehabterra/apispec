@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Headers a proxy sets are no longer documented as request parameters.**
+  `X-Forwarded-For`, `-Host`, `-Proto`, `-Protocol`, `-Ssl`, `-Port`,
+  `X-Real-IP`, `X-Url-Scheme`, `Front-End-Https`, `Forwarded` and `Via` are read
+  by helpers such as a `getRequestScheme`, which put them on every operation that
+  reached it (five headers on 203 operations of gitea's API), yet an API client
+  never sends them. The list is `framework.ignoredHeaders`, compared without
+  case: add your own names, replace the list with
+  `framework.replaceDefaults: [ignoredHeaders]`, or write
+  `ignoredHeaders: []` to document every header again. `--output-config` shows it
+  and the UI has a field for it. Expect these parameters to disappear when you
+  regenerate; to keep one, empty the list or replace it without that name (#1056).
+
 - **A parameter the handler parses is documented as the parsed type.** When the
   string of `c.Param("id")`, `r.URL.Query().Get("limit")` or `mux.Vars(r)["id"]`
   goes only into `strconv.Atoi`, `ParseInt` or `ParseUint` in base 10,
@@ -35,6 +47,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each of them. Not changed: a variable that takes its next value from a helper
   it was handed to (`g = sub(g, "/a")`), and a router held in a struct field,
   which is still documented without its group's prefix (#1053).
+
+- **Responses sent through the project's own `ResponseWriter` type keep their
+  status.** Many projects wrap the writer to record the status for logs or
+  metrics. A `201` with a body was then documented as an empty `201` and a `200`
+  holding the body, and an error helper's `404` as an empty `404` with the error
+  type under `200`. On gitea's API that was 445 of 462 operations. The body is
+  now documented under the status it is sent with, for net/http, chi,
+  gorilla/mux, gin and echo, whether the wrapper is a struct, an interface or
+  embedded. A wrapper that may send another status claims none, and one that
+  writes into a buffer is still no response. Expect `201` and error responses to
+  gain their bodies when you regenerate, and `200` to lose bodies that were never
+  sent with it. A handler that writes nothing on success may now show only its
+  error responses: its earlier `200` came from an error body in the wrong place
+  (#1067) (#657).
 
 - **A copied auth middleware no longer opens its routes without a warning.**
   With `mw := other`, or `for _, mw := range list` over a list written in the
