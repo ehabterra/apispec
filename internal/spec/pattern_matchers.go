@@ -932,6 +932,20 @@ func (r *RoutePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	return r.MatchEdge(node.GetEdge())
 }
 
+// RegistersRoute reports whether the pattern matches edge and reads both the
+// path and the handler from its arguments, like fiber's `Get(path, h)`. mux's
+// `Path(p)` or `HandlerFunc(h)` is a part of a registration, not one.
+func (r *RoutePatternMatcherImpl) RegistersRoute(edge *metadata.CallGraphEdge) bool {
+	p := r.pattern
+	if edge == nil || !p.PathFromArg || p.PathArgIndex >= len(edge.Args) {
+		return false
+	}
+	if _, ok := r.handlerArgIndex(edge); !ok {
+		return false
+	}
+	return r.MatchEdge(edge)
+}
+
 // IsVerbModifier reports whether the pattern matches edge and only qualifies
 // a registration with its verb — no path, no handler of its own, like mux's
 // `.Methods("GET")`. A call chained after one inherits that verb, so it cannot

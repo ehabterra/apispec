@@ -1,0 +1,109 @@
+// Copyright 2025 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ehabterra/apispec/spec"
+)
+
+// TestTestdata_ChainedRegistration guards issue #871: where a registration
+// returns the router, each call chained on it is a route of its own, with its
+// own handler's bodies.
+func TestTestdata_ChainedRegistration(t *testing.T) {
+	const (
+		get    = "200 Item"
+		del    = "204"
+		create = "In: 201 Item, 400"
+		orders = "202 Order"
+	)
+	for _, tc := range []struct {
+		fixture string
+		config  *spec.APISpecConfig
+		want    map[string]string
+	}{
+		{"fiber_chained_registration", spec.DefaultFiberConfig(), map[string]string{
+			"GET /two/x": get, "DELETE /two/y": del,
+			"GET /same": get, "DELETE /same": del,
+			"GET /three/a": get, "POST /three/b": create, "PUT /three/c": orders,
+			"GET /plain":  get,
+			"GET /used/x": get, "DELETE /used/y": del,
+			"PATCH /add/x": orders, "GET /add/y": get,
+			"GET /group/x": get, "DELETE /group/y": del,
+			"GET /var/x": get, "DELETE /var/y": del,
+			"GET /helper/x": get, "DELETE /helper/y": del,
+		}},
+		{"gin_chained_registration", spec.DefaultGinConfig(), map[string]string{
+			"GET /two/x": get, "DELETE /two/y": del,
+			"GET /same": get, "POST /same": create, "DELETE /same": del,
+			"GET /used/x": get, "DELETE /used/y": del,
+			"GET /group/x": get, "DELETE /group/y": del,
+			"GET /empty": get, "POST /empty": create,
+			"GET /auth/x": get + " guarded", "DELETE /auth/y": del,
+			"GET /open/x": get, "DELETE /open/y": del + " guarded",
+			"GET /interface/x": get, "POST /interface/y": create, "DELETE /interface/y": del,
+		}},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			out := loadTestdataWithFixtureConfig(t, tc.fixture, tc.config)
+			noDanglingRefs(t, out)
+			noUnresolvedPlaceholders(t, out)
+
+			model := func(ref string) string { return ref[strings.LastIndexAny(ref, "_/")+1:] }
+			got := map[string]string{}
+			for path, item := range out.Paths {
+				for _, verb := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+					op := opFor(item, verb)
+					if op == nil {
+						continue
+					}
+					var statuses []string
+					for _, status := range slices.Sorted(maps.Keys(op.Responses)) {
+						for _, media := range op.Responses[status].Content {
+							if media.Schema != nil && media.Schema.Ref != "" {
+								status += " " + model(media.Schema.Ref)
+							}
+						}
+						statuses = append(statuses, status)
+					}
+					body := ""
+					if op.RequestBody != nil {
+						for _, media := range op.RequestBody.Content {
+							body = model(media.Schema.Ref) + ": "
+						}
+					}
+					got[verb+" "+path] = body + strings.Join(statuses, ", ")
+					if op.Security != nil && len(*op.Security) > 0 {
+						got[verb+" "+path] += " guarded"
+					}
+				}
+			}
+			for route, want := range tc.want {
+				if got[route] != want {
+					t.Errorf("%s = %q, want %q", route, got[route], want)
+				}
+			}
+			for route := range got {
+				if _, ok := tc.want[route]; !ok {
+					t.Errorf("unexpected route %s = %q", route, got[route])
+				}
+			}
+		})
+	}
+}

@@ -30,6 +30,11 @@ var ginRequestContext = RequestContextConfig{
 	BodyReaders: stdlibBodyReaders(),
 }
 
+// ginRouterRecv is what a gin registration is made on: the engine or a group,
+// or the interfaces they are handed around as. Each registration returns
+// IRoutes, so that is the receiver of one chained on another (issue #871).
+const ginRouterRecv = "^github\\.com/gin-gonic/gin\\.(\\*(Engine|RouterGroup)|IRouter|IRoutes)$"
+
 // DefaultGinConfig returns a default configuration for the Gin framework.
 func DefaultGinConfig() *APISpecConfig {
 	// gin's request context, the receiver of its param/bind/response helpers.
@@ -142,7 +147,7 @@ func DefaultGinConfig() *APISpecConfig {
 					// per-route middleware precedes the endpoint handler.
 					HandlerArgIndex:   1,
 					HandlerArgFromEnd: true,
-					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+					RecvTypeRegex:     ginRouterRecv,
 				},
 				{
 					// gin: Handle(httpMethod, relativePath string, handlers
@@ -158,7 +163,7 @@ func DefaultGinConfig() *APISpecConfig {
 					PathArgIndex:      1,
 					HandlerArgIndex:   2,
 					HandlerArgFromEnd: true,
-					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+					RecvTypeRegex:     ginRouterRecv,
 				},
 				{
 					// gin: Match(methods []string, relativePath string,
@@ -174,7 +179,7 @@ func DefaultGinConfig() *APISpecConfig {
 					PathArgIndex:      1,
 					HandlerArgIndex:   2,
 					HandlerArgFromEnd: true,
-					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+					RecvTypeRegex:     ginRouterRecv,
 				},
 				{
 					// gin: Any(relativePath string, handlers ...HandlerFunc)
@@ -191,7 +196,7 @@ func DefaultGinConfig() *APISpecConfig {
 					PathArgIndex:      0,
 					HandlerArgIndex:   1,
 					HandlerArgFromEnd: true,
-					RecvTypeRegex:     "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+					RecvTypeRegex:     ginRouterRecv,
 				},
 				{
 					// gin: Static(relativePath, root) and StaticFS(relativePath,
@@ -208,7 +213,7 @@ func DefaultGinConfig() *APISpecConfig {
 					PathArgIndex:    0,
 					HandlerArgIndex: -1,
 					PathCatchAll:    "filepath",
-					RecvTypeRegex:   "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+					RecvTypeRegex:   ginRouterRecv,
 				},
 				{
 					// gin: StaticFile(relativePath, filepath) and
@@ -220,7 +225,7 @@ func DefaultGinConfig() *APISpecConfig {
 					PathFromArg:     true,
 					PathArgIndex:    0,
 					HandlerArgIndex: -1,
-					RecvTypeRegex:   "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+					RecvTypeRegex:   ginRouterRecv,
 				},
 			},
 			RequestContext: ginRequestContext,
@@ -375,7 +380,7 @@ func DefaultGinConfig() *APISpecConfig {
 					PathArgIndex:   0,
 					RouterArgIndex: 1,
 					IsMount:        true,
-					RecvTypeRegex:  "^github\\.com/gin-gonic/gin\\.\\*(Engine|RouterGroup)$",
+					RecvTypeRegex:  ginRouterRecv,
 				},
 			},
 		},

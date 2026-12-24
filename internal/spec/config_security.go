@@ -73,7 +73,7 @@ func echoSecurityPatterns() []SecurityPattern {
 // and per-route middleware, where the handler is the last variadic argument
 // and is excluded so it is never mistaken for middleware.
 func ginSecurityPatterns() []SecurityPattern {
-	recv := `^github\.com/gin-gonic/gin\.\*(Engine|RouterGroup)$`
+	recv := ginRouterRecv
 	return []SecurityPattern{
 		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		{CallRegex: `^Group$`, Scope: SecurityScopeSubtree, MiddlewareArgIndex: 1, MiddlewareVariadic: true, RecvTypeRegex: recv},

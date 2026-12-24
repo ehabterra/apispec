@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Routes registered in one chained statement are all documented.** fiber's and
+  gin's methods return the router, so `app.Get("/x", get).Delete("/y", del)`
+  registers two routes. In fiber only the last was documented, with the first
+  handler's response added; in gin only the first, with the last one's. gin
+  registrations on a `gin.IRouter` or `gin.IRoutes` value are recognised too
+  (#871).
 - **Options written after the directory are no longer ignored.** `apispec . -o
   out.yaml` wrote no file and still exited 0. A CI check written as
   `apispec . --strict` ran without `--strict`, so it never failed; it may now
