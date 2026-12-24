@@ -541,6 +541,11 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		spec.Components.SecuritySchemes = schemes
 	}
 
+	// Strip HEAD bodies now, so only schemas used solely by a HEAD body are dropped (RFC 9110 §9.3.2).
+	if slices.ContainsFunc(routes, func(r *RouteInfo) bool { return strings.EqualFold(r.Method, "HEAD") }) {
+		stripHeadResponseBodies(spec)
+	}
+
 	// Rename before the consistency check, not after: if a rename ever missed a
 	// $ref site, the repair below reports it instead of the spec shipping a
 	// dangling reference (issue #298).
@@ -788,6 +793,47 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 	}
 
 	return paths
+}
+
+// stripHeadResponseBodies strips HEAD content and drops schemas left unreachable (RFC 9110 §9.3.2).
+func stripHeadResponseBodies(spec *OpenAPISpec) {
+	if spec == nil || spec.Components == nil {
+		return
+	}
+	before := reachableSchemas(spec)
+	for _, item := range spec.Paths {
+		if item.Head == nil {
+			continue
+		}
+		for status, resp := range item.Head.Responses {
+			resp.Content = nil
+			item.Head.Responses[status] = resp
+		}
+	}
+	after := reachableSchemas(spec)
+	for name := range before {
+		if !after[name] {
+			delete(spec.Components.Schemas, name)
+		}
+	}
+}
+
+// reachableSchemas lists component schemas reachable from the paths, following $refs and bare discriminator names through components.
+func reachableSchemas(spec *OpenAPISpec) map[string]bool {
+	comps, used := spec.Components, map[string]bool{}
+	var walk func(*Schema)
+	visit := func(ref string) string {
+		if name := strings.TrimPrefix(ref, refComponentsSchemasPrefix); comps.Schemas[name] != nil && !used[name] {
+			used[name] = true
+			walk(comps.Schemas[name])
+		}
+		return ref
+	}
+	walk = func(s *Schema) {
+		mapSchemaRefs(&OpenAPISpec{Components: &Components{Schemas: map[string]*Schema{"s": s}}}, visit)
+	}
+	mapSchemaRefs(&OpenAPISpec{Paths: spec.Paths}, visit)
+	return used
 }
 
 // unboundPathParams returns the recorded mismatches plus every `in: path`

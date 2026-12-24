@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/spec"
@@ -63,5 +64,29 @@ func TestTestdata_BodylessStatus(t *testing.T) {
 			t.Errorf("%s %s status %s: content present=%v, want %v (content=%v)",
 				tc.method, tc.path, tc.status, hasContent, tc.wantContent, resp.Content)
 		}
+	}
+}
+
+// TestTestdata_HeadResponseBody covers issue #1017: HEAD has no body (RFC 9110 §9.3.2) and keeps headers and statuses.
+func TestTestdata_HeadResponseBody(t *testing.T) {
+	out := loadTestdataWithFixtureConfig(t, "head_response_body", nil)
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+	for _, p := range []string{"/bin/{id}", "/items/{id}", "/only"} {
+		if head := opFor(out.Paths[p], "HEAD"); head == nil || head.Responses["200"].Description == "" || len(head.Responses["200"].Content) != 0 {
+			t.Fatalf("HEAD %s: 200 must exist and have no content", p)
+		}
+	}
+	for _, p := range []string{"/bin/{id}", "/items/{id}"} {
+		head, get := opFor(out.Paths[p], "HEAD"), opFor(out.Paths[p], "GET")
+		if get == nil {
+			t.Fatalf("GET %s missing", p)
+		}
+		if mt := get.Responses["200"].Content["application/json"]; len(head.Responses["200"].Headers) == 0 || mt.Schema == nil || out.Components.Schemas[strings.TrimPrefix(mt.Schema.Ref, "#/components/schemas/")] == nil {
+			t.Errorf("%s: want HEAD headers and a resolving GET JSON schema", p)
+		}
+	}
+	if componentByName(out, "HeadOnly") != nil {
+		t.Errorf("HEAD-only type left in components: %v", mapSchemaKeys(out.Components.Schemas))
 	}
 }
