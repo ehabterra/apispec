@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Headers a proxy sets are no longer documented as request parameters.**
+  `X-Forwarded-For`, `-Host`, `-Proto`, `-Protocol`, `-Ssl`, `-Port`,
+  `X-Real-IP`, `X-Url-Scheme`, `Front-End-Https`, `Forwarded` and `Via` are read
+  by helpers such as a `getRequestScheme`, which put them on every operation that
+  reached it (five headers on 203 operations of gitea's API), yet an API client
+  never sends them. The list is `framework.ignoredHeaders`, compared without
+  case: add your own names, replace the list with
+  `framework.replaceDefaults: [ignoredHeaders]`, or write
+  `ignoredHeaders: []` to document every header again. `--output-config` shows it
+  and the UI has a field for it. Expect these parameters to disappear when you
+  regenerate; to keep one, empty the list or replace it without that name (#1056).
+
 - **A parameter the handler parses is documented as the parsed type.** When the
   string of `c.Param("id")`, `r.URL.Query().Get("limit")` or `mux.Vars(r)["id"]`
   goes only into `strconv.Atoi`, `ParseInt` or `ParseUint` in base 10,

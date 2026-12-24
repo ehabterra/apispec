@@ -131,6 +131,7 @@ func DefaultGinConfig() *APISpecConfig {
 
 	return &APISpecConfig{
 		Framework: FrameworkConfig{
+			IgnoredHeaders: proxyHeaders(),
 			RoutePatterns: []RoutePattern{
 				{
 					CallRegex:      `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)$`,

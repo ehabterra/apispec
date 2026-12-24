@@ -35,6 +35,7 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 - Request bodies from `json.Decode`/`Unmarshal`, framework binders, and custom wrapper helpers (`util.ReadRequest(c, &dto)` → `ctx.Bind(dto)`), traced through the wrapper's parameters.
 - Form and file-upload bodies — a file part or an explicit `ParseMultipartForm` makes it `multipart/form-data` with the file as `string`/`binary`; plain form values alone stay `application/x-www-form-urlencoded`. Form reads on `GET` are documented as query parameters instead.
 - Parameters in path, query, header, cookie and form position, typed by the `strconv` parse the handler insists on: `strconv.Atoi(c.Param("id"))` with a 400 on failure makes `id` an `integer`.
+- Headers a proxy sets — `X-Forwarded-For`, `-Host`, `-Proto`, `-Protocol`, `-Ssl`, `-Port`, `X-Real-IP`, `X-Url-Scheme`, `Front-End-Https`, `Forwarded` and `Via` — are read but not documented as request parameters, since an API client never sends them. The list is `framework.ignoredHeaders`: names are compared without case, you can add your own or empty it to document every header (see [Ignored request headers](CONFIGURATION.md#ignored-request-headers)). Only request header parameters are affected, not response headers or security schemes. From the next release.
 - Which decoder calls count as request bodies is configurable — see [Request body source disambiguation](CONFIGURATION.md#request-body-source-disambiguation).
 
 ## Responses
