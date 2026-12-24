@@ -1334,7 +1334,7 @@ func resolveHandlerArg(cp ContextProvider, arg *metadata.CallArgument, node Trac
 				next, curNode = resolved, resolvedNode
 			}
 			next = handlerArgValue(next)
-			if p := wrappedParam(next, curNode, 0); p != nil {
+			if p := wrappedParam(cp, next, curNode, 0); p != nil {
 				next = p
 			}
 			// A local holding a closure (`h := func(…){…}; r.GET("/x", h)`): the
@@ -3248,23 +3248,50 @@ func wrappedHandlerDepth(call *metadata.CallArgument, depth int) *metadata.CallA
 // not (issue #874). What says that h is the handler is the argument its caller
 // passed, so that is asked here, where the call's frame is known. The parameter
 // itself is returned, and resolveHandlerArg follows it on its next pass.
-func wrappedParam(call *metadata.CallArgument, node TrackerNodeInterface, depth int) *metadata.CallArgument {
-	if call == nil || call.GetKind() != metadata.KindCall || len(call.Args) != 1 || depth >= maxHandlerUnwraps {
+//
+// The arguments are judged as wrappedHandlerDepth judges them, and more than one
+// that could be the handler is as ambiguous here as it is there.
+func wrappedParam(cp ContextProvider, call *metadata.CallArgument, node TrackerNodeInterface, depth int) *metadata.CallArgument {
+	if call == nil || call.GetKind() != metadata.KindCall || depth >= maxHandlerUnwraps {
 		return nil
 	}
-	arg := call.Args[0]
-	switch arg.GetKind() {
-	case metadata.KindCall:
-		return wrappedParam(arg, node, depth+1)
-	case metadata.KindTypeConversion:
-		arg = convertedHandler(arg)
-	default:
-		if !middlewareShaped(call) {
+	shaped := middlewareShaped(call)
+	var found *metadata.CallArgument
+	for _, arg := range call.Args {
+		candidate := arg
+		switch arg.GetKind() {
+		case metadata.KindTypeConversion:
+			candidate = convertedHandler(arg)
+		case metadata.KindCall:
+			if wrappedHandlerDepth(arg, depth+1) != nil {
+				return nil // a function is wrapped beside whatever else there is
+			}
+			candidate = wrappedParam(cp, arg, node, depth+1)
+		default:
+			if !shaped {
+				continue
+			}
+		}
+		if namesAFunction(candidate) {
 			return nil
 		}
+		if !paramHoldsHandler(cp, candidate, node, depth) {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = candidate
 	}
+	return found
+}
+
+// paramHoldsHandler reports whether arg is a parameter whose caller passed a
+// handler that is known: a function, a closure, inline or in a local of the
+// caller's, or a middleware call around one of these.
+func paramHoldsHandler(cp ContextProvider, arg *metadata.CallArgument, node TrackerNodeInterface, depth int) bool {
 	if arg == nil || !arg.Param {
-		return nil
+		return false
 	}
 	held, heldNode := arg, node
 	for hop := 0; hop < paramHopLimit; hop++ {
@@ -3272,14 +3299,15 @@ func wrappedParam(call *metadata.CallArgument, node TrackerNodeInterface, depth 
 		// what the caller passed.
 		held, heldNode = paramViaParent(held, heldNode, true)
 		if held == nil {
-			return nil
+			return false
 		}
 		held = handlerArgValue(held)
-		if namesAFunction(held) {
-			return arg
+		if namesAFunction(held) || closureAt(cp, heldNode, held) != nil ||
+			wrappedParam(cp, held, heldNode, depth+1) != nil {
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
 // middlewareShaped reports whether a call's callee takes and returns the same

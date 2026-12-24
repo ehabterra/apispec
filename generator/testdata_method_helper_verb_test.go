@@ -185,6 +185,12 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"POST /plain/convert/get": ">Got", "OPTIONS /plain/convert/get": ">",
 			"POST /plain/wrap": "In>Item", "OPTIONS /plain/wrap": ">",
 			"POST /plain/wrap/get": ">Got", "OPTIONS /plain/wrap/get": ">",
+			// An adapter of two arguments, one converted.
+			"POST /plain/tagged": "In>Item",
+			// Of two handlers neither is taken for the route's, and the call stays.
+			"POST /plain/either": "",
+			// A closure of the caller's is followed to its verbs.
+			"GET /plain/wrap/closure": ">Got", "DELETE /plain/wrap/closure": ">",
 			// The function a middleware is given can be a method, one of
 			// another package, or a literal.
 			"POST /direct/method": "In>Item", "POST /direct/package": "Extra>Extra",
@@ -230,7 +236,9 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 		})
 		// A wrapped parameter is described by the function its caller passed.
 		for route, want := range map[string]string{
-			"POST /plain/wrap": "create reads a request body as well.",
+			"POST /plain/wrap":   "create reads a request body as well.",
+			"POST /plain/tagged": "create reads a request body as well.",
+			"POST /plain/either": "either serves one of the two, and which is not known.",
 		} {
 			if op := ops[route]; op == nil || op.Summary != want {
 				t.Errorf("%s: want the summary %q, got %+v", route, want, op)
@@ -239,7 +247,8 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 		assertUndescribed(t, ops, "POST /adapted/replaced", "PUT /adapted/replaced",
 			"POST /adapted/replaced/one", "POST /adapted/replaced/late",
 			"POST /adapted/replaced/var", "PUT /adapted/replaced/var",
-			"POST /adapted/replaced/each")
+			"POST /adapted/replaced/each",
+			"POST /plain/wrap/chosen", "POST /adapted/chosen", "POST /literal/wrap")
 	})
 
 	t.Run("gin", func(t *testing.T) {
