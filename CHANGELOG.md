@@ -35,6 +35,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   over; a `securityMappings` entry for the variable's name settles each one.
   Still not read: a list spread into `Use` or `With` (#797), and middleware from
   a parameter, a struct field or a package variable (#1044) (#996).
+- **`apispecui` no longer shows "100% clean" when a route is missing from the
+  spec.** The Overview's score counted only the operations that were found, so
+  a registration left out of the document could not lower it, and a project
+  with no operations scored 100. The brief and the Resolution tile now show
+  counts: operations documented, how many have a gap, and how many
+  registrations were not documented. "Nothing needs attention" appears only
+  when the run's strict findings are empty too, and a project with no
+  operations says that no routes were found, or how many registrations were
+  found and left out. The `health.score` field is gone
+  from `/api/insight/overview` and `/api/insight/export?format=json`
+  (`health.withGap` is new); read `totalRoutes` and `cleanRoutes` as before. The
+  overview also carries `strictFindings` and `notDocumented` of the same run
+  (#1046).
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,
   and so were the messages of `--verbose` and the profiling flags. They now go

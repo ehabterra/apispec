@@ -170,7 +170,12 @@ the result is below the bar".
 ```bash
 apispec -o openapi.yaml --strict                      # gate on everything
 apispec -o openapi.yaml --strict=security,paths       # only these (attach with =)
+apispec ./cmd/api -o openapi.yaml --strict            # with a directory, options on either side
 ```
+
+Before v0.5.18, options written after the directory were ignored, so
+`apispec . --strict` never failed a job. If yours is written that way, expect it
+to start checking when you upgrade.
 
 In CI, combine it with a diff against the committed spec, so the job fails both
 when the spec is incomplete and when the code changed but the spec was not
@@ -385,8 +390,11 @@ to an `apispec.yaml` the CLI reads.
 
 **Insight ▸ Overview** has three layers, each answering one question:
 
-- **Brief**: is the spec in good shape? One line, the health score, and the
-  basic facts: framework, routes, operations and schemas.
+- **Brief**: is the spec in good shape? One line, three counts (operations
+  documented, how many have a gap, registrations not documented) and the basic
+  facts: framework, routes, operations and schemas. There is no percentage: a
+  route missing from the spec cannot lower a share of the routes that were
+  found.
 - **Needs attention**: what should I do? One ranked list covering broken
   references, unresolved types, defaulted statuses, unmapped auth middleware
   and failing gated strict checks. Each row expands to the routes it
