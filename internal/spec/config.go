@@ -698,6 +698,12 @@ type RoutePattern struct {
 	// a single verb.
 	MethodFromArg bool `yaml:"methodFromArg,omitempty" json:"methodFromArg,omitempty"`
 
+	// MethodArgVariadic reads a verb from every argument at MethodArgIndex and
+	// after it, for a registrar that takes them as a variadic parameter:
+	// gorilla/mux's `Methods("GET", "POST")`, or `Methods(verbs...)` (issue
+	// #870). An argument that names no verb the analysis can read is left out.
+	MethodArgVariadic bool `yaml:"methodArgVariadic,omitempty" json:"methodArgVariadic,omitempty"`
+
 	// Method is the one verb a call registers by its nature, for a registrar
 	// that names it nowhere: httprouter's `ServeFiles(path, fs)` always serves
 	// GET, with the verb in neither the call name nor an argument, so without
