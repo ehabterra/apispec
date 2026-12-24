@@ -23,6 +23,7 @@ import (
 )
 
 type RequestIndexRead struct {
+	Request  string
 	Query    bool
 	Key      string
 	KeyParam string
@@ -103,6 +104,10 @@ func recordFrameReads(name, recv, pkgName string, sig *ast.FuncType, body *ast.B
 
 	var reads []RequestIndexRead
 	written := map[RequestIndexRead]bool{}
+	sameKey := func(r RequestIndexRead) RequestIndexRead {
+		r.Request = ""
+		return r
+	}
 	skipped := map[*ast.IndexExpr]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n := n.(type) {
@@ -117,7 +122,7 @@ func recordFrameReads(name, recv, pkgName string, sig *ast.FuncType, body *ast.B
 					}
 					skipped[index] = true
 					if read, ok := requestIndexRead(index, info, params, reassigned); ok {
-						written[read] = true
+						written[sameKey(read)] = true
 					}
 					e = ast.Unparen(index.X)
 				}
@@ -138,7 +143,7 @@ func recordFrameReads(name, recv, pkgName string, sig *ast.FuncType, body *ast.B
 		}
 		return true
 	})
-	reads = slices.DeleteFunc(reads, func(r RequestIndexRead) bool { return written[r] })
+	reads = slices.DeleteFunc(reads, func(r RequestIndexRead) bool { return written[sameKey(r)] })
 	if len(reads) == 0 {
 		return
 	}
@@ -152,8 +157,9 @@ func requestIndexRead(index *ast.IndexExpr, info *types.Info, params, reassigned
 	var read RequestIndexRead
 	switch x := ast.Unparen(index.X).(type) {
 	case *ast.SelectorExpr:
-		if !isRequestParamField(x, info, reassigned, "Form") && !isRequestParamField(x, info, reassigned, "PostForm") {
-			return read, false
+		read.Request = requestParamOfField(x, info, reassigned, "Form")
+		if read.Request == "" {
+			read.Request = requestParamOfField(x, info, reassigned, "PostForm")
 		}
 	case *ast.CallExpr:
 		method, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr)
@@ -165,11 +171,16 @@ func requestIndexRead(index *ast.IndexExpr, info *types.Info, params, reassigned
 			return read, false
 		}
 		url, ok := ast.Unparen(method.X).(*ast.SelectorExpr)
-		if !ok || !isRequestParamField(url, info, reassigned, "URL") {
+		if !ok {
 			return read, false
 		}
+		read.Request = requestParamOfField(url, info, reassigned, "URL")
 		read.Query = true
 	default:
+		return read, false
+	}
+
+	if read.Request == "" {
 		return read, false
 	}
 
@@ -188,23 +199,26 @@ func requestIndexRead(index *ast.IndexExpr, info *types.Info, params, reassigned
 	return read, true
 }
 
-func isRequestParamField(sel *ast.SelectorExpr, info *types.Info, reassigned map[types.Object]bool, name string) bool {
+func requestParamOfField(sel *ast.SelectorExpr, info *types.Info, reassigned map[types.Object]bool, name string) string {
 	field, ok := info.Uses[sel.Sel].(*types.Var)
 	if !ok || !field.IsField() || field.Name() != name || field.Pkg() == nil || field.Pkg().Path() != "net/http" {
-		return false
+		return ""
 	}
 	id, ok := ast.Unparen(sel.X).(*ast.Ident)
 	if !ok {
-		return false
+		return ""
 	}
 	v, ok := info.Uses[id].(*types.Var)
 	if !ok || v.Kind() != types.ParamVar || reassigned[v] {
-		return false
+		return ""
 	}
 	ptr, ok := v.Type().(*types.Pointer)
 	if !ok {
-		return false
+		return ""
 	}
 	named, ok := types.Unalias(ptr.Elem()).(*types.Named)
-	return ok && named.Obj().Name() == "Request" && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "net/http"
+	if !ok || named.Obj().Name() != "Request" || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != "net/http" {
+		return ""
+	}
+	return id.Name
 }

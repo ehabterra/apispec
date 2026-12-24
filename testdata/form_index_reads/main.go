@@ -122,6 +122,75 @@ func wrapped() http.HandlerFunc {
 	}
 }
 
+func second(in, r *http.Request, k string) []string {
+	return r.Form[k]
+}
+
+func secondQuery(in, r *http.Request, k string) []string {
+	return r.URL.Query()[k]
+}
+
+func forwarded(r *http.Request, k string) []string {
+	return values(r, k)
+}
+
+func both(a, b *http.Request) {
+	_ = a.Form["left"]
+	_ = b.URL.Query()["right"]
+}
+
+func outgoing(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	_ = values(out, "form")
+	_ = (&server{}).queried(out, "query")
+	_ = forwarded(out, "forwarded")
+}
+
+func derived(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequestWithContext(r.Context(), "GET", "http://example.com", nil)
+	_ = values(out, "context")
+	_ = (&server{}).queried(out, "context_query")
+	copied, _ := http.NewRequest(r.Method, r.URL.String(), nil)
+	_ = values(copied, "copied")
+}
+
+func cloned(w http.ResponseWriter, r *http.Request) {
+	_ = values(r.Clone(r.Context()), "cloned")
+	c := r.Clone(r.Context())
+	_ = (&server{}).queried(c, "cloned_query")
+}
+
+func pair(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	_ = second(out, r, "second_in")
+	_ = second(r, out, "second_out")
+	_ = secondQuery(out, r, "second_query_in")
+	_ = secondQuery(r, out, "second_query_out")
+	both(r, out)
+}
+
+func shared(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	_ = values(out, "theirs")
+	_ = values(r, "ours")
+	_ = forwarded(r, "passed")
+}
+
+func adapt(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { h(w, r) }
+}
+
+func adapted(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query()["adapted"]
+}
+
+type handler struct{}
+
+func (handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query()["served"]
+	_ = values(r, "helped")
+}
+
 func main() {
 	s := &server{}
 	mux := http.NewServeMux()
@@ -139,5 +208,12 @@ func main() {
 	mux.HandleFunc("GET /literal", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.URL.Query()["literal"]
 	})
+	mux.HandleFunc("GET /outgoing", outgoing)
+	mux.HandleFunc("GET /derived", derived)
+	mux.HandleFunc("GET /cloned", cloned)
+	mux.HandleFunc("GET /pair", pair)
+	mux.HandleFunc("GET /shared", shared)
+	mux.HandleFunc("GET /adapted", adapt(adapted))
+	mux.Handle("GET /served", handler{})
 	_ = http.ListenAndServe(":8080", mux)
 }

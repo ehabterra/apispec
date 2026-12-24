@@ -29,7 +29,7 @@ func (e *Extractor) addRequestIndexParams(route *RouteInfo, baseID string, node 
 		if read.KeyParam != "" {
 			name = e.boundConstant(node, read.KeyParam)
 		}
-		if name == "" {
+		if name == "" || !e.indexesIncomingRequest(node, baseID, read.Request) {
 			continue
 		}
 		in := paramInForm
@@ -42,6 +42,21 @@ func (e *Extractor) addRequestIndexParams(route *RouteInfo, baseID string, node 
 			Schema: &Schema{Type: "array", Items: &Schema{Type: "string"}},
 		}})
 	}
+}
+
+func (e *Extractor) indexesIncomingRequest(node TrackerNodeInterface, function, param string) bool {
+	w := requestOriginWalker{
+		cp:            e.contextProvider,
+		requestTypes:  compileAll(e.cfg.Framework.RequestContext.TypeRegexes),
+		outboundBuilt: true,
+	}
+	if node != nil && node.GetEdge() != nil {
+		if bound, ok := node.GetEdge().ParamArgMap[param]; ok {
+			return w.valueOrigin(&bound, node, 1) != requestOriginElsewhere
+		}
+	}
+	origin, _ := w.originFromCallersOf(param, function, 0)
+	return origin != requestOriginElsewhere
 }
 
 func (e *Extractor) boundConstant(node TrackerNodeInterface, param string) string {

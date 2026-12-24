@@ -40,6 +40,13 @@ func TestTestdata_FormIndexReads(t *testing.T) {
 		{"/unknown", nil},
 		{"/wrapped", nil},
 		{"/literal", []string{"query literal array"}},
+		{"/outgoing", nil},
+		{"/derived", nil},
+		{"/cloned", []string{"query cloned array", "query cloned_query array"}},
+		{"/pair", []string{"query left array", "query second_in array", "query second_query_in array"}},
+		{"/shared", []string{"query ours array", "query passed array"}},
+		{"/adapted", []string{"query adapted array"}},
+		{"/served", []string{"query helped array"}},
 	} {
 		op := opFor(out.Paths[tc.path], "GET")
 		if op == nil {

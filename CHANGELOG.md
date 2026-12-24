@@ -134,8 +134,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A parameter read by indexing the request's form or query is documented.**
   `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
   are now arrays of strings, when the key is a constant or a helper's parameter
-  given a constant at the call. A write to the same key, a delete or a `len`
-  check documents nothing (#1051).
+  given a constant at the call. A write to the same key, a delete, a `len`
+  check or a read of an outgoing request documents nothing (#1051).
 
 ## [0.5.18] - 2026-12-24
 
