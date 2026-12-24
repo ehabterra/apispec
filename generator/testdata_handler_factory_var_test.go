@@ -38,16 +38,18 @@ func TestTestdata_HandlerFactoryVar(t *testing.T) {
 		cfg      func() *spec.APISpecConfig
 		routes   []string
 		reported []string // the lines' @tags, by the variable's use
+		get      bool     // every route is registered for GET alone
 	}{
 		{
 			name: "handler_factory_var_http", cfg: spec.DefaultHTTPConfig,
-			routes:   []string{"/slice", "/map", "/method", "/param", "/noargs", "/w-handler", "/w-func", "/w-plain", "/w-dep"},
-			reported: []string{"logging@/w-dep", "mw@/w-func", "mw@/w-handler", "mw@/w-plain"},
+			routes:   []string{"/slice", "/map", "/method", "/param", "/noargs", "/router", "/w-handler", "/w-func", "/w-plain", "/w-dep", "/w-own", "/w-list", "/w-alias"},
+			reported: []string{"logging@/w-dep", "mw@/w-alias", "mw@/w-func", "mw@/w-handler", "mw@/w-list", "mw@/w-own", "mw@/w-plain"},
 		},
 		{
 			name: "handler_factory_var_mux", cfg: spec.DefaultMuxConfig,
 			routes:   []string{"/slice", "/map", "/param", "/w-handler"},
 			reported: []string{"mw@/w-handler"},
+			get:      true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,8 +61,12 @@ func TestTestdata_HandlerFactoryVar(t *testing.T) {
 			noDanglingRefs(t, out)
 			noUnresolvedPlaceholders(t, out)
 			for _, p := range tc.routes {
-				if _, ok := out.Paths[p]; !ok {
+				item, ok := out.Paths[p]
+				if !ok {
 					t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
+				}
+				if tc.get && item.Get == nil {
+					t.Errorf("GET %s is not documented", p)
 				}
 			}
 			var got []string

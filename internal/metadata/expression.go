@@ -381,22 +381,33 @@ func handlerParamOf(call *ast.CallExpr, info *types.Info) HandlerParamKind {
 	return HandlerParamNone
 }
 
-// isHandlerType reports whether t is net/http's Handler or HandlerFunc, or a
-// function taking (http.ResponseWriter, *http.Request, ...) first.
+// isHandlerType reports whether t is a handler, or a list of them
+// (`...http.Handler`, `[]http.Handler`): net/http's HandlerFunc, a function
+// taking (http.ResponseWriter, *http.Request, ...) first, or an interface that
+// asks for ServeHTTP alone, which http.Handler is and a project's own
+// `type H http.Handler` too. An interface that asks for more (a router) is not
+// taken for one: a function that is handed a router builds from it.
 func isHandlerType(t types.Type) bool {
-	if v, ok := t.(*types.Slice); ok { // a variadic `...http.Handler`
-		t = v.Elem()
+	if list, ok := t.Underlying().(*types.Slice); ok {
+		t = list.Elem()
 	}
-	if named, ok := types.Unalias(t).(*types.Named); ok {
-		if obj := named.Obj(); obj.Pkg() != nil && obj.Pkg().Path() == "net/http" && (obj.Name() == "Handler" || obj.Name() == "HandlerFunc") {
-			return true
+	switch u := t.Underlying().(type) {
+	case *types.Signature:
+		return takesRequest(u)
+	case *types.Interface:
+		if u.NumMethods() != 1 || u.Method(0).Name() != "ServeHTTP" {
+			return false
 		}
+		sig, ok := u.Method(0).Type().(*types.Signature)
+		return ok && takesRequest(sig)
 	}
-	sig, ok := t.Underlying().(*types.Signature)
-	if !ok || sig.Params().Len() < 2 {
-		return false
-	}
-	return isNetHTTPNamed(sig.Params().At(0).Type(), "ResponseWriter") && isNetHTTPNamed(sig.Params().At(1).Type(), "Request")
+	return false
+}
+
+// takesRequest reports whether a function's first parameters are net/http's
+// ResponseWriter and Request.
+func takesRequest(sig *types.Signature) bool {
+	return sig.Params().Len() >= 2 && isNetHTTPNamed(sig.Params().At(0).Type(), "ResponseWriter") && isNetHTTPNamed(sig.Params().At(1).Type(), "Request")
 }
 
 // isNetHTTPNamed reports whether t is net/http's type of that name, or a

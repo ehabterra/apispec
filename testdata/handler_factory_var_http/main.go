@@ -55,6 +55,18 @@ func noArgs(mux *http.ServeMux) {
 	mux.Handle("/noargs", factory())
 }
 
+// router is an http.Handler and more. A function handed one builds from it.
+type router interface {
+	http.Handler
+	Handle(pattern string, h http.Handler)
+}
+
+func fromRouter(mux *http.ServeMux, r router) {
+	mounts := []func(router) http.Handler{func(r router) http.Handler { return r }}
+	mount := mounts[0]
+	mux.Handle("/router", mount(r))
+}
+
 // --- wrappers that cannot be read: still reported ---------------------------
 
 func wrapped(mux *http.ServeMux) {
@@ -81,6 +93,31 @@ func wrappedWithDep(mux *http.ServeMux, log func(string)) {
 	mux.Handle("/w-dep", logging(log, http.HandlerFunc(h))) // @w-dep
 }
 
+// H and Handlers are the project's own names for a handler and a list of them.
+type (
+	H        http.Handler
+	Handlers []http.Handler
+	Aliased  = []http.Handler
+)
+
+func wrappedOwnType(mux *http.ServeMux) {
+	mws := []func(H) http.Handler{func(n H) http.Handler { return n }}
+	mw := mws[0]
+	mux.Handle("/w-own", mw(http.HandlerFunc(h))) // @w-own
+}
+
+func wrappedList(mux *http.ServeMux) {
+	mws := []func(Handlers) http.Handler{func(n Handlers) http.Handler { return n[0] }}
+	mw := mws[0]
+	mux.Handle("/w-list", mw(Handlers{http.HandlerFunc(h)})) // @w-list
+}
+
+func wrappedAlias(mux *http.ServeMux) {
+	mws := []func(Aliased) http.Handler{func(n Aliased) http.Handler { return n[0] }}
+	mw := mws[0]
+	mux.Handle("/w-alias", mw(Aliased{http.HandlerFunc(h)})) // @w-alias
+}
+
 func main() {
 	mux := http.NewServeMux()
 	db := &DB{}
@@ -89,9 +126,13 @@ func main() {
 	methodValue(mux)
 	fromParam(mux, db, newHealth)
 	noArgs(mux)
+	fromRouter(mux, http.NewServeMux())
 	wrapped(mux)
 	wrappedFunc(mux)
 	wrappedPlain(mux)
 	wrappedWithDep(mux, func(string) {})
+	wrappedOwnType(mux)
+	wrappedList(mux)
+	wrappedAlias(mux)
 	_ = http.ListenAndServe(":8080", mux)
 }
