@@ -1334,6 +1334,9 @@ func resolveHandlerArg(cp ContextProvider, arg *metadata.CallArgument, node Trac
 				next, curNode = resolved, resolvedNode
 			}
 			next = handlerArgValue(next)
+			if p := wrappedParam(next, curNode, 0); p != nil {
+				next = p
+			}
 			// A local holding a closure (`h := func(…){…}; r.GET("/x", h)`): the
 			// value is the literal, which is what an inline registration names.
 			// The resolved node's edge is the call made in the scope the ident
@@ -3234,6 +3237,49 @@ func wrappedHandlerDepth(call *metadata.CallArgument, depth int) *metadata.CallA
 		found = candidate
 	}
 	return found
+}
+
+// wrappedParam returns the parameter a middleware call wraps, or nil when the
+// call wraps none that is known to hold a handler:
+//
+//	func plainWrap(r chi.Router, p string, h http.HandlerFunc) { r.Post(p, wrapped(h)) }
+//
+// wrappedHandler peels an argument that names a function, which a parameter does
+// not (issue #874). What says that h is the handler is the argument its caller
+// passed, so that is asked here, where the call's frame is known. The parameter
+// itself is returned, and resolveHandlerArg follows it on its next pass.
+func wrappedParam(call *metadata.CallArgument, node TrackerNodeInterface, depth int) *metadata.CallArgument {
+	if call == nil || call.GetKind() != metadata.KindCall || len(call.Args) != 1 || depth >= maxHandlerUnwraps {
+		return nil
+	}
+	arg := call.Args[0]
+	switch arg.GetKind() {
+	case metadata.KindCall:
+		return wrappedParam(arg, node, depth+1)
+	case metadata.KindTypeConversion:
+		arg = convertedHandler(arg)
+	default:
+		if !middlewareShaped(call) {
+			return nil
+		}
+	}
+	if arg == nil || !arg.Param {
+		return nil
+	}
+	held, heldNode := arg, node
+	for hop := 0; hop < paramHopLimit; hop++ {
+		// The value role: a parameter the function overwrites no longer holds
+		// what the caller passed.
+		held, heldNode = paramViaParent(held, heldNode, true)
+		if held == nil {
+			return nil
+		}
+		held = handlerArgValue(held)
+		if namesAFunction(held) {
+			return arg
+		}
+	}
+	return nil
 }
 
 // middlewareShaped reports whether a call's callee takes and returns the same

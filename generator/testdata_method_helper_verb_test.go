@@ -228,6 +228,14 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"GET /plain/one":  "Item",
 			"GET /plain/two":  "Item", "GET /plain/two/get": "Got",
 		})
+		// A wrapped parameter is described by the function its caller passed.
+		for route, want := range map[string]string{
+			"POST /plain/wrap": "create reads a request body as well.",
+		} {
+			if op := ops[route]; op == nil || op.Summary != want {
+				t.Errorf("%s: want the summary %q, got %+v", route, want, op)
+			}
+		}
 		assertUndescribed(t, ops, "POST /adapted/replaced", "PUT /adapted/replaced",
 			"POST /adapted/replaced/one", "POST /adapted/replaced/late",
 			"POST /adapted/replaced/var", "PUT /adapted/replaced/var",
