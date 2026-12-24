@@ -1696,6 +1696,37 @@ h3 + .info {
   border: 1px solid var(--border);
   border-radius: var(--r-3);
 }
+.brief-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.brief-count {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 96px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--border);
+}
+.brief-count b {
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  line-height: 1.1;
+}
+.brief-count span {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.brief-count.ok {
+  border-left-color: var(--accent-2);
+}
+.brief-count.warn {
+  border-left-color: var(--warn);
+}
+.brief-count.crit {
+  border-left-color: var(--danger);
+}
 .brief-text {
   display: flex;
   flex-direction: column;
