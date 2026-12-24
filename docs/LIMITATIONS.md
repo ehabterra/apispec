@@ -90,10 +90,13 @@ right as far as they go, they just say less than your code knows.
   read.** `r.Use(d.auth)`, `r.Use(pkgAuth)` and `r.Use(mw)` where `mw` is the
   function's own parameter name a value that is written somewhere else, and
   APISpec does not follow it there (a copy of one, `mw := p`, is the same).
-  The routes behind it are documented as open, and no report names them;
-  a `securityMappings` entry on the variable's name or its package still
-  applies. Ranging over such a list, or reading an element of one
-  (`for _, m := range mws`, `m := c.by["a"]`), is the same: quiet, not read. A
+  It adds no security of its own to the routes behind it, and no report says so:
+  they are documented as open unless other middleware or a document-level
+  `security` covers them. A `securityMappings` entry on the variable's name or
+  its package still applies. Ranging over such a list, or reading an element of
+  one (`for _, m := range mws`, `m := c.by["a"]`), is not read either, but there
+  an entry on the package does not apply: `m` is reported as covered only by
+  that entry, and an entry on its name (`^m$`) decides it. A
   local variable is read, copies included. Tracked in #1044.
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —

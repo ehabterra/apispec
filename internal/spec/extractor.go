@@ -1171,6 +1171,7 @@ func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
 	}
 	out := make([]MiddlewareRef, 0, len(refs))
 	for _, r := range refs {
+		r = e.mappedSources(r)
 		switch {
 		case r.Alts == nil:
 			out = append(out, r)
@@ -1181,11 +1182,14 @@ func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
 		case !r.Alts.Undecided && e.alternativesAgree(r.Alts.Refs):
 			out = append(out, e.settledCopy(r)...)
 		default:
-			// A mapping the user wrote for the variable's own name is their
-			// answer. One that only names a package or receiver is not: it says
+			// A mapping the user wrote for the variable's own name, or for one it
+			// is only a copy of, is their answer. One that only names a package or receiver is not: it says
 			// nothing about what the variable holds.
-			named := MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position, Alts: &MiddlewareAlternatives{ByName: true}}
-			if anyMappingMatches(named, e.cfg.SecurityMappings) {
+			if source, ok := e.mappedByName(r.Alts.through); ok {
+				out = append(out, source)
+				continue
+			}
+			if named := r.byName(); anyMappingMatches(named, e.cfg.SecurityMappings) {
 				out = append(out, named)
 				continue
 			}
@@ -1193,6 +1197,41 @@ func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
 		}
 	}
 	return out
+}
+
+// mappedSources replaces each value of a variable that no mapping knows, but
+// that was copied through a variable a mapping names, with that variable. In
+// `src := base; cp := src` a mapping on src guards `Use(src)`, and cp holds the
+// same middleware.
+func (e *Extractor) mappedSources(r MiddlewareRef) MiddlewareRef {
+	if r.Alts == nil || !slices.ContainsFunc(r.Alts.Refs, func(v MiddlewareRef) bool { return v.through != nil }) {
+		return r
+	}
+	alts := *r.Alts
+	alts.Refs = slices.Clone(alts.Refs)
+	for i, v := range alts.Refs {
+		if v.through == nil || e.hasMapping(v) {
+			continue
+		}
+		if source, ok := e.mappedByName(v.through); ok {
+			alts.Refs[i] = source
+		}
+	}
+	r.Alts = &alts
+	return r
+}
+
+// mappedByName returns the first variable of a chain that a mapping names.
+func (e *Extractor) mappedByName(chain *copiedThrough) (MiddlewareRef, bool) {
+	if chain == nil {
+		return MiddlewareRef{}, false
+	}
+	for _, v := range chain.names {
+		if named := v.byName(); anyMappingMatches(named, e.cfg.SecurityMappings) {
+			return named, true
+		}
+	}
+	return MiddlewareRef{}, false
 }
 
 // packageMapped reports whether a mapping that names only a package or receiver
@@ -1215,8 +1254,7 @@ func (e *Extractor) settledCopy(r MiddlewareRef) []MiddlewareRef {
 	if (!r.Alts.Copy && !r.Alts.Every) || slices.ContainsFunc(r.Alts.Refs, e.hasMapping) {
 		return r.Alts.Refs
 	}
-	named := MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position, Alts: &MiddlewareAlternatives{ByName: true}}
-	if anyMappingMatches(named, e.cfg.SecurityMappings) {
+	if named := r.byName(); anyMappingMatches(named, e.cfg.SecurityMappings) {
 		return []MiddlewareRef{named}
 	}
 	if e.packageMapped(r) {

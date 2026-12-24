@@ -48,9 +48,10 @@ import (
 type copiedFixture struct {
 	name string
 	cfg  func() *spec.APISpecConfig
-	// guarded are the routes the default config documents with bearerAuth; every
-	// other route of the fixture is open.
-	guarded []string
+	// guarded are the routes the default config documents with bearerAuth, open
+	// every other route of the fixture. Together they are all of its routes, so
+	// one that generation drops, or adds, fails.
+	guarded, open []string
 	// asIs are routes whose middleware is a field, a package variable or a
 	// parameter used directly, or a copy of one: nothing reads what they hold,
 	// as before this change, and a mapping on the package decides them (#1044).
@@ -73,13 +74,14 @@ var copiedFixtures = []copiedFixture{
 	{
 		name: "auth_copied_mw_gin", cfg: spec.DefaultGinConfig,
 		guarded: []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/copy-paren", "/copy-conv", "/copy-conv-call",
-			"/snap-guarded", "/swap-guarded", "/lit-copy", "/method-copy", "/same", "/grp/x", "/use/x", "/guse/all", "/guse-lit/all", "/plain-guarded", "/l-same/x", "/sp-auth/x"},
+			"/snap-guarded", "/swap-guarded", "/lit-copy", "/method-copy", "/same", "/grp/x", "/use/x", "/guse/all", "/guse-lit/all", "/plain-guarded", "/l-same/x", "/sp-auth/x", "/list-guarded/x", "/list-other"},
+		open:     []string{"/list-guarded-sibling", "/list-open/x", "/list-open-sibling", "/name-source", "/name-copy", "/name-copy2", "/name-either", "/name-list/x", "/name-sibling", "/copies-open", "/copy-open", "/direct-sibling", "/field-copy", "/field-direct", "/grp-sibling", "/guse-lit-sibling", "/guse-open/all", "/guse-sibling", "/l-alias-sibling", "/l-alias/x", "/l-fill-sibling", "/l-fill/x", "/l-same-sibling", "/l-store-open-sibling", "/l-store-open/x", "/l-store-route", "/l-store-route-sibling", "/l-store-sibling", "/l-store/x", "/lit-sibling", "/method-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/pkgvar", "/pkgvar-copy", "/plain-open", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/same-sibling", "/snap-open", "/snap-sibling", "/sp-app-sibling", "/sp-app/x", "/sp-auth-sibling", "/sp-maybe-sibling", "/sp-maybe/x", "/sp-std-sibling", "/sp-std/x", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-break-sibling", "/u-break/x", "/u-called", "/u-called-sibling", "/u-changed", "/u-changed-sibling", "/u-cond-sibling", "/u-cond/x", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling", "/u-map", "/use-sibling"},
 		asIs:     []string{"/field-direct", "/field-copy", "/pkgvar", "/pkgvar-copy", "/param-direct", "/param-copy"},
 		quiet:    []string{"/copies-open", "/open-open", "/plain-open", "/snap-open", "/sp-std/x", "/sp-app/x"},
-		site:     map[string]string{"/l-store/x": "@l-store", "/l-store-open/x": "@l-store-open", "/l-fill/x": "@l-fill", "/l-alias/x": "@l-alias", "/sp-maybe/x": "@sp-maybe", "/u-cond/x": "@u-cond", "/u-break/x": "@u-break", "/guse-open/all": "@guse-open"},
+		site:     map[string]string{"/list-open/x": "@list-open", "/name-list/x": "@name-list", "/l-store/x": "@l-store", "/l-store-open/x": "@l-store-open", "/l-fill/x": "@l-fill", "/l-alias/x": "@l-alias", "/sp-maybe/x": "@sp-maybe", "/u-cond/x": "@u-cond", "/u-break/x": "@u-break", "/guse-open/all": "@guse-open"},
 		reported: []string{"cp@/u-branch", "m@/range-lit", "m@/range-var", "m@@u-break", "m@@u-cond", "m@/u-changed", "m@@sp-maybe"},
 		unread:   []string{"a@/u-cycle", "m@/l-store-route", "m@@l-store", "m@@l-store-open", "m@@l-fill", "m@@l-alias", "ix@/u-index", "mv@/u-map"},
-		covered:  []string{"a@/swap-open", "m@/range-open", "m@@guse-open", "oc@/copy-open", "m@@sp-app", "m@/u-called", "m@/u-held"},
+		covered:  []string{"a@/swap-open", "m@/range-open", "m@@guse-open", "oc@/copy-open", "m@@sp-app", "m@/u-called", "m@/u-held", "m@@list-open", "m@@name-list", "ce@/name-either", "cn@/name-copy", "cn2@/name-copy2", "named@/name-source"},
 		twins: [][2]string{{"/copy", "/direct"}, {"/copy2", "/direct"}, {"/copy-var", "/direct"}, {"/copy-typed", "/direct"},
 			{"/copy-paren", "/direct"}, {"/copy-conv", "/direct"}, {"/lit-copy", "/direct"}, {"/method-copy", "/direct"},
 			{"/grp/x", "/direct"}, {"/use/x", "/direct"}, {"/copy-open", "/open-open"}, {"/param-copy", "/param-direct"},
@@ -89,6 +91,7 @@ var copiedFixtures = []copiedFixture{
 		name: "auth_copied_mw_chi", cfg: spec.DefaultChiConfig,
 		guarded: []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/snap-guarded", "/swap-guarded", "/lit-copy",
 			"/same", "/group", "/route/x", "/mount/x", "/guse/all", "/l-same", "/sp-auth"},
+		open:     []string{"/copies-open", "/copy-open", "/direct-sibling", "/field-copy", "/field-direct", "/group-sibling", "/guse-open/all", "/guse-sibling", "/l-alias", "/l-alias-sibling", "/l-fill", "/l-fill-sibling", "/l-same-sibling", "/l-store", "/l-store-open", "/l-store-open-sibling", "/l-store-route", "/l-store-route-sibling", "/l-store-sibling", "/lit-sibling", "/mount-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/pkgvar", "/pkgvar-copy", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/route-sibling", "/same-sibling", "/snap-open", "/snap-sibling", "/sp-app", "/sp-app-sibling", "/sp-auth-sibling", "/sp-maybe", "/sp-maybe-sibling", "/sp-std", "/sp-std-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cond-sibling", "/u-cond/x", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling"},
 		asIs:     []string{"/field-direct", "/field-copy", "/pkgvar", "/pkgvar-copy", "/param-direct", "/param-copy"},
 		quiet:    []string{"/copies-open", "/open-open", "/snap-open", "/sp-std", "/sp-app"},
 		site:     map[string]string{"/l-store": "@l-store", "/l-store-open": "@l-store-open", "/l-fill": "@l-fill", "/l-alias": "@l-alias", "/sp-maybe": "@sp-maybe", "/u-cond/x": "@u-cond", "/guse-open/all": "@guse-open"},
@@ -103,6 +106,7 @@ var copiedFixtures = []copiedFixture{
 		name: "auth_copied_mw_echo", cfg: spec.DefaultEchoConfig,
 		guarded: []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/copy-conv", "/snap-guarded", "/swap-guarded",
 			"/lit-copy", "/same", "/grp/x", "/use/x", "/guse/all"},
+		open:     []string{"/copies-open", "/copy-open", "/direct-sibling", "/field-copy", "/field-direct", "/grp-sibling", "/guse-open/all", "/guse-sibling", "/lit-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/pkgvar", "/pkgvar-copy", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/same-sibling", "/snap-open", "/snap-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cond-sibling", "/u-cond/x", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling", "/use-sibling"},
 		asIs:     []string{"/field-direct", "/field-copy", "/pkgvar", "/pkgvar-copy", "/param-direct", "/param-copy"},
 		quiet:    []string{"/copies-open", "/open-open", "/snap-open"},
 		site:     map[string]string{"/u-cond/x": "@u-cond", "/guse-open/all": "@guse-open"},
@@ -117,6 +121,7 @@ var copiedFixtures = []copiedFixture{
 		name: "auth_copied_mw_fiber", cfg: spec.DefaultFiberConfig,
 		guarded: []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/copy-conv", "/snap-guarded", "/swap-guarded",
 			"/lit-copy", "/same", "/grp/x", "/use/x", "/route/x", "/guse/all"},
+		open:     []string{"/copies-open", "/copy-open", "/direct-sibling", "/field-copy", "/field-direct", "/grp-sibling", "/guse-open/all", "/guse-sibling", "/lit-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/pkgvar", "/pkgvar-copy", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/route-sibling", "/same-sibling", "/snap-open", "/snap-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cond-sibling", "/u-cond/x", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling", "/use-sibling"},
 		asIs:     []string{"/field-direct", "/field-copy", "/pkgvar", "/pkgvar-copy", "/param-direct", "/param-copy"},
 		quiet:    []string{"/copies-open", "/open-open", "/snap-open"},
 		site:     map[string]string{"/u-cond/x": "@u-cond", "/guse-open/all": "@guse-open"},
@@ -131,6 +136,7 @@ var copiedFixtures = []copiedFixture{
 		name: "auth_copied_mw_mux", cfg: spec.DefaultMuxConfig,
 		guarded: []string{"/direct/x", "/copy/x", "/copy2/x", "/snap-guarded/x", "/swap-guarded/x", "/same/x", "/guse/all",
 			"/wrap-direct", "/wrap-copy", "/wrap-copy2", "/wrap-snap-guarded"},
+		open:  []string{"/copy-open/x", "/copy-sibling", "/copy2-sibling", "/direct-sibling", "/guse-open/all", "/guse-sibling", "/param-copy/x", "/param-direct/x", "/same-sibling", "/snap-open/x", "/snap-sibling", "/swap-open/x", "/u-branch-sibling", "/u-branch/x", "/u-cond-sibling", "/u-cond/x", "/u-held-sibling", "/u-held/x", "/u-index-sibling", "/u-index/x", "/u-wrap-branch", "/u-wrap-cycle", "/u-wrap-sibling", "/wrap-open", "/wrap-param-copy", "/wrap-param-direct", "/wrap-sibling", "/wrap-snap-open", "/wrap-snap-sibling"},
 		asIs:  []string{"/param-direct/x", "/param-copy/x", "/wrap-param-direct", "/wrap-param-copy"},
 		quiet: []string{"/snap-open/x"},
 		site: map[string]string{"/u-cond/x": "@u-cond", "/u-held/x": "@u-held", "/guse-open/all": "@guse-open", "/copy-open/x": "@copy-open",
@@ -144,6 +150,7 @@ var copiedFixtures = []copiedFixture{
 	{
 		name: "auth_copied_mw_http", cfg: spec.DefaultHTTPConfig,
 		guarded:  []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/snap-guarded", "/swap-guarded", "/lit-copy", "/method-copy", "/same"},
+		open:     []string{"/copies-open", "/copy-open", "/lit-sibling", "/method-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/same-sibling", "/snap-open", "/snap-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling"},
 		asIs:     []string{"/param-direct", "/param-copy"},
 		quiet:    []string{"/copies-open"},
 		reported: []string{"cp@/u-branch", "w@/range-lit", "w@/range-var"},
@@ -211,7 +218,9 @@ func (f copiedFixture) run(t *testing.T, extra ...spec.SecurityMapping) copiedRu
 }
 
 // security is the documented security of a route, whatever its method: "" for
-// none, "public" for `security: []`, else the scheme names.
+// none, "public" for `security: []`, else each requirement in turn, with "none"
+// for an empty one, which lets a request in without a login: `bearerAuth` and
+// `bearerAuth OR none` are not the same answer.
 func (r copiedRun) security(t *testing.T, path string) string {
 	t.Helper()
 	item, ok := r.out.Paths[path]
@@ -233,14 +242,38 @@ func (r copiedRun) security(t *testing.T, path string) string {
 	if len(*op.Security) == 0 {
 		return "public"
 	}
-	var names []string
+	var alternatives []string
 	for _, req := range *op.Security {
-		for name := range req {
-			names = append(names, name)
+		var names []string
+		for name, scopes := range req {
+			names = append(names, strings.Join(append([]string{name}, scopes...), ":"))
+		}
+		sort.Strings(names)
+		if len(names) == 0 {
+			names = []string{"none"}
+		}
+		alternatives = append(alternatives, strings.Join(names, " AND "))
+	}
+	return strings.Join(alternatives, " OR ")
+}
+
+// assertRoutes fails when the document's routes are not exactly the ones the
+// fixture declares, open ones included: the security checks walk the document,
+// so they say nothing of a route that is not in it.
+func (f copiedFixture) assertRoutes(t *testing.T, run copiedRun) {
+	t.Helper()
+	want := slices.Sorted(slices.Values(slices.Concat(f.guarded, f.open)))
+	got := slices.Sorted(slices.Values(mapPathKeys(run.out.Paths)))
+	for _, p := range want {
+		if !slices.Contains(got, p) {
+			t.Errorf("route %s is not documented", p)
 		}
 	}
-	sort.Strings(names)
-	return strings.Join(names, ",")
+	for _, p := range got {
+		if !slices.Contains(want, p) {
+			t.Errorf("route %s is documented and not declared by the fixture's table", p)
+		}
+	}
 }
 
 func (f copiedFixture) pkgMapping(public bool) spec.SecurityMapping {
@@ -273,6 +306,7 @@ func TestTestdata_AuthCopiedMiddleware(t *testing.T) {
 	for _, f := range copiedFixtures {
 		t.Run(f.name, func(t *testing.T) {
 			run := f.run(t)
+			f.assertRoutes(t, run)
 			all, siblings := run.routes()
 			for _, p := range all {
 				want := ""
@@ -286,11 +320,6 @@ func TestTestdata_AuthCopiedMiddleware(t *testing.T) {
 			for _, p := range siblings {
 				if got := run.security(t, p); got != "" {
 					t.Errorf("%s: an open sibling documents %q: a Use leaked", p, got)
-				}
-			}
-			for _, p := range f.guarded {
-				if _, ok := run.out.Paths[p]; !ok {
-					t.Errorf("guarded route %s is not in the fixture", p)
 				}
 			}
 			assertSites(t, "reported as auth", run.reported, f.reported)
@@ -348,6 +377,7 @@ func TestTestdata_AuthCopiedMiddlewarePackageMapping(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				run := f.run(t, f.pkgMapping(public))
+				f.assertRoutes(t, run)
 				all, siblings := run.routes()
 				reported := slices.Concat(run.reported, run.unread, run.covered)
 				for _, p := range all {
@@ -434,6 +464,24 @@ func TestTestdata_AuthCopiedMiddlewareByName(t *testing.T) {
 	run = f.run(t, spec.SecurityMapping{FunctionNameRegex: `^cp$`, Public: true})
 	if got := run.security(t, "/copy"); got != "bearerAuth" {
 		t.Errorf("/copy: %q, want the copied middleware's bearerAuth", got)
+	}
+
+	// A rule on the name of the variable that was copied decides the copies as it
+	// decides the variable: one that is only sometimes that value is reported.
+	run = f.run(t, named(`^named$`))
+	for _, p := range []string{"/name-source", "/name-copy", "/name-copy2", "/name-list/x"} {
+		if got := run.security(t, p); got != "bearerAuth" {
+			t.Errorf("%s: %q, want bearerAuth from the ^named$ rule", p, got)
+		}
+	}
+	if got := run.security(t, "/name-either"); got != "" {
+		t.Errorf("/name-either: %q, want open: it may hold a value the rule says nothing of", got)
+	}
+	if !slices.Contains(run.reported, "ce@/name-either") {
+		t.Errorf("/name-either is open and not reported: %v", run.reported)
+	}
+	if got := run.security(t, "/name-sibling"); got != "" {
+		t.Errorf("/name-sibling: %q, want open", got)
 	}
 
 	// `public` and `skip` on the name of a copy of an unmapped value.

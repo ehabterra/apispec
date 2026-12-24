@@ -116,8 +116,9 @@ func (r *middlewareReader) chooseWrites(arg *metadata.CallArgument, writes []met
 	return chosen, decided, false
 }
 
-// addWrite adds what one write (not a range clause's) gives the variable.
-func (r *middlewareReader) addWrite(alts *MiddlewareAlternatives, w *metadata.Assignment, arg *metadata.CallArgument) {
+// addWrite adds what one write (not a range clause's) gives the variable. only
+// is set when that write is all the variable can hold.
+func (r *middlewareReader) addWrite(alts *MiddlewareAlternatives, w *metadata.Assignment, arg *metadata.CallArgument, only bool) {
 	if ref, ok := middlewareWriteRef(w, arg); ok {
 		alts.Refs = append(alts.Refs, ref)
 		return
@@ -128,6 +129,9 @@ func (r *middlewareReader) addWrite(alts *MiddlewareAlternatives, w *metadata.As
 		alts.Copy = true
 		inner, _ := r.read(src, readPoint{pos: assignmentPos(r.meta, w), strict: true}, false)
 		alts.absorb(inner)
+		if only && inner.Alts != nil {
+			alts.through = inner.Alts.through.then(inner)
+		}
 		return
 	}
 	alts.Undecided = true
@@ -140,9 +144,19 @@ func (a *MiddlewareAlternatives) absorb(inner MiddlewareRef) {
 		a.Refs = append(a.Refs, inner)
 		return
 	}
-	a.Refs = append(a.Refs, inner.Alts.Refs...)
+	a.Refs = append(a.Refs, inner.copied()...)
 	a.Undecided = a.Undecided || inner.Alts.Undecided
 	a.Unreadable = a.Unreadable || inner.Alts.Unreadable
+}
+
+// copied is what a variable that is not one identity gives whatever copies it:
+// its candidates, each remembering that it came through this variable.
+func (r MiddlewareRef) copied() []MiddlewareRef {
+	refs := slices.Clone(r.Alts.Refs)
+	for i := range refs {
+		refs[i].through = refs[i].through.then(r)
+	}
+	return refs
 }
 
 // addRange adds what a range clause gives the variable: every element of the
@@ -255,7 +269,7 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 	case metadata.KindCompositeLit:
 		out := listed{readable: true}
 		for _, el := range list.Args {
-			out = out.and(r.element(el, arg))
+			out = out.and(r.element(el, arg, at))
 		}
 		return out
 	case metadata.KindIdent:
@@ -333,7 +347,7 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 			return out.and(r.listRefs(list.Args[1], arg, at))
 		}
 		for _, el := range list.Args[1:] {
-			out = out.and(r.element(el, arg))
+			out = out.and(r.element(el, arg, at))
 		}
 		return out
 	}
@@ -367,8 +381,11 @@ func (r *middlewareReader) sliceStores() sliceReader {
 	return *r.sr
 }
 
-// element reads one element of a list written out.
-func (r *middlewareReader) element(el, arg *metadata.CallArgument) listed {
+// element reads one element of a list written out, at the point the statement
+// that writes the list reads its values: `list, mw := []T{mw}, other` puts the mw
+// from before the statement in the list. The element's own position is past the
+// start of that statement, where other already looks written.
+func (r *middlewareReader) element(el, arg *metadata.CallArgument, at readPoint) listed {
 	// A keyed element (`{0: jwtAuth}`, or a map's value) holds its value in Fun.
 	if el != nil && el.GetKind() == metadata.KindKeyValue && el.Fun != nil {
 		el = el.Fun
@@ -377,15 +394,17 @@ func (r *middlewareReader) element(el, arg *metadata.CallArgument) listed {
 		return listed{inside: true}
 	}
 	el = peelValue(el)
-	file, line, col := parsePosition(el.GetPosition())
-	at := readPoint{pos: codePos{file: file, line: line, col: col}}
+	if !at.pos.valid() || at.pos.file == "" {
+		file, line, col := parsePosition(el.GetPosition())
+		at = readPoint{pos: codePos{file: file, line: line, col: col}}
+	}
 	switch {
 	case el.GetKind() == metadata.KindIdent && (el.Local || el.Param):
 		inner, _ := r.read(el, at, false)
 		if inner.Alts == nil {
 			return listed{refs: []MiddlewareRef{inner}, readable: true}
 		}
-		return listed{refs: inner.Alts.Refs, readable: !inner.Alts.Undecided && !inner.Alts.Unreadable, inside: inner.Alts.Unreadable}
+		return listed{refs: inner.copied(), readable: !inner.Alts.Undecided && !inner.Alts.Unreadable, inside: inner.Alts.Unreadable}
 	case el.GetKind() == metadata.KindFuncLit:
 		return listed{refs: []MiddlewareRef{{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: el.GetPosition(), Opaque: true}}, readable: true}
 	}

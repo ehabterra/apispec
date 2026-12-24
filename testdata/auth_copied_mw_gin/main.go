@@ -68,6 +68,55 @@ func swap(r *gin.Engine) {
 	r.GET("/swap-guarded", b, h)
 }
 
+// A list written in the same statement as another value for the variable in it
+// holds the variable's old value.
+func listBeforeSwap(r *gin.Engine) {
+	mw := auth.Bearer()
+	list, mw := []gin.HandlerFunc{mw}, auth.Log()
+	g := r.Group("/list-guarded")
+	for _, m := range list {
+		g.Use(m)
+	}
+	g.GET("/x", h)
+	r.GET("/list-guarded-sibling", mw, h)
+}
+
+func listBeforeSwapOpen(r *gin.Engine) {
+	mw := auth.Log()
+	list, mw := []gin.HandlerFunc{mw}, auth.Bearer()
+	g := r.Group("/list-open")
+	for _, m := range list {
+		g.Use(m) // @list-open
+	}
+	g.GET("/x", h)
+	r.GET("/list-other", mw, h)
+	r.GET("/list-open-sibling", h)
+}
+
+// A mapping on the name of named decides it, so it decides what named was copied
+// into: a copy, a copy of that, and an element of a list. A copy that may hold
+// something else is not decided by it.
+func namedSource(r *gin.Engine) {
+	base := auth.Log()
+	named := base
+	cn := named
+	cn2 := cn
+	ce := named
+	if cond() {
+		ce = auth.Log2()
+	}
+	r.GET("/name-source", named, h)
+	r.GET("/name-copy", cn, h)
+	r.GET("/name-copy2", cn2, h)
+	r.GET("/name-either", ce, h)
+	r.GET("/name-sibling", h)
+	g := r.Group("/name-list")
+	for _, m := range []gin.HandlerFunc{named} {
+		g.Use(m) // @name-list
+	}
+	g.GET("/x", h)
+}
+
 // A copy made inside a function literal, and one in a method.
 func inLiteral(r *gin.Engine) {
 	src := auth.Bearer()
@@ -418,6 +467,9 @@ func main() {
 	openCopy(r)
 	snapshot(r)
 	swap(r)
+	listBeforeSwap(r)
+	listBeforeSwapOpen(r)
+	namedSource(r)
 	inLiteral(r)
 	(&srv{r}).routes()
 	sameSecurity(r)

@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 
@@ -189,5 +190,57 @@ func TestMiddlewareWriteRef_ConversionAndParen(t *testing.T) {
 	}
 	if src := copiedVariable(&w.Value); src == nil || src.GetName() != "src" {
 		t.Errorf("copiedVariable(T(src)) = %v, want src", src)
+	}
+}
+
+// A list reads its elements before the statement that writes it writes anything
+// else: in `list, mw := []T{mw}, rateLimit()` it holds the mw from above.
+func TestMiddlewareReader_ListElementBeforeItsStatement(t *testing.T) {
+	r, meta := copyBody(nil)
+	el := localIdent(meta, "mw")
+	el.SetPosition("a.go:5:20") // past the start of the statement, at 5:2
+	list := metadata.NewCallArgument(meta)
+	list.SetKind(metadata.KindCompositeLit)
+	list.Args = []*metadata.CallArgument{el}
+	r.body.assigns = map[string][]metadata.Assignment{
+		"mw":   {calleeAt(meta, 3, "jwtAuth"), calleeAt(meta, 5, "rateLimit")},
+		"list": {writeAt(meta, 5, metadata.Assignment{Value: *list})},
+	}
+	got := r.listRefs(localIdent(meta, "list"), localIdent(meta, "m"), readPoint{pos: codePos{file: "a.go", line: 9, col: 2}})
+	if !got.readable || len(got.refs) != 1 || got.refs[0].FunctionName != "jwtAuth" {
+		t.Errorf("list holds %+v, want jwtAuth alone", got)
+	}
+}
+
+// A copy remembers the variables its value came through, nearest to the value
+// first, on the value and on the variable itself.
+func TestMiddlewareReader_CopiedThrough(t *testing.T) {
+	r, meta := copyBody(nil)
+	r.body.assigns = map[string][]metadata.Assignment{
+		"base": {calleeAt(meta, 3, "house")},
+		"src":  {copyOfVar(meta, 4, "base")},
+		"cp":   {copyOfVar(meta, 5, "src")},
+		"cp2":  {copyOfVar(meta, 6, "cp")},
+	}
+	names := func(c *copiedThrough) (out []string) {
+		if c != nil {
+			for _, v := range c.names {
+				out = append(out, v.FunctionName)
+			}
+		}
+		return out
+	}
+	ref, _ := r.read(localIdent(meta, "cp2"), readPoint{pos: codePos{file: "a.go", line: 9, col: 2}}, true)
+	if ref.Alts == nil || len(ref.Alts.Refs) != 1 {
+		t.Fatalf("cp2 = %+v, want one value", ref)
+	}
+	// base holds house itself, so a mapping on base's name decides nothing there
+	// and is not part of the chain.
+	want := []string{"src", "cp"}
+	if got := names(ref.Alts.Refs[0].through); !slices.Equal(got, want) {
+		t.Errorf("the value came through %v, want %v", got, want)
+	}
+	if got := names(ref.Alts.through); !slices.Equal(got, want) {
+		t.Errorf("the variable is a copy through %v, want %v", got, want)
 	}
 }

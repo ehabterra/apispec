@@ -62,6 +62,31 @@ type MiddlewareRef struct {
 	// look through or read auth signals from, whatever package function it is
 	// spelled like.
 	Opaque bool `json:"-"`
+
+	// through names the variables the value was copied through before the one
+	// that holds it here. A mapping on one of those names decides the variable
+	// itself, so it decides a copy of it too.
+	through *copiedThrough
+}
+
+// copiedThrough is a chain of variables a value was copied through, the one
+// nearest to the value first.
+type copiedThrough struct {
+	names []MiddlewareRef
+}
+
+// then returns the chain with one more variable at its end. The receiver is
+// shared by every ref the variable gives, so it is not changed.
+func (c *copiedThrough) then(name MiddlewareRef) *copiedThrough {
+	if c == nil {
+		return &copiedThrough{names: []MiddlewareRef{name}}
+	}
+	return &copiedThrough{names: append(slices.Clone(c.names), name)}
+}
+
+// byName is the ref of a variable that only a mapping on its own name decides.
+func (r MiddlewareRef) byName() MiddlewareRef {
+	return MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position, Alts: &MiddlewareAlternatives{ByName: true}}
 }
 
 // MiddlewareAlternatives are the middleware a variable may hold where it is
@@ -88,6 +113,10 @@ type MiddlewareAlternatives struct {
 	// Every marks a variable a `Use` in a loop takes every element of a list for:
 	// all of Refs apply, not one of them.
 	Every bool
+	// through is set when the variable is one copy and nothing else: what its
+	// source is mapped as by name it is too, also when the source could not be
+	// read. Refs carry their own.
+	through *copiedThrough
 }
 
 // String renders a human-readable identity for logs / the UI diagnostics list.
@@ -326,7 +355,7 @@ func (r *middlewareReader) read(arg *metadata.CallArgument, at readPoint, top bo
 		case w.Range:
 			every = r.addRange(alts, w, arg, at, top && decided && len(chosen) == 1)
 		default:
-			r.addWrite(alts, w, arg)
+			r.addWrite(alts, w, arg, decided && len(chosen) == 1)
 		}
 	}
 	if every {
