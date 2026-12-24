@@ -16,6 +16,7 @@ package spec
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
@@ -65,6 +66,9 @@ func (p *ParamPatternMatcherImpl) readsOutsideRequest(node TrackerNodeInterface)
 		return false // no request types configured: nothing to prove against
 	}
 	w := requestOriginWalker{cp: p.contextProvider, requestTypes: requestTypes}
+	if w.chainedOnResponseHelper(node.GetEdge().ChainParent) {
+		return true
+	}
 	if p.pattern.ExcludeRecvOriginRegex != "" {
 		if re, err := cachedRegex(p.pattern.ExcludeRecvOriginRegex); err == nil {
 			w.foreignType = re
@@ -181,6 +185,9 @@ func (w requestOriginWalker) valueOrigin(arg *metadata.CallArgument, node Tracke
 	case metadata.KindCompositeLit:
 		return requestOriginElsewhere
 	case metadata.KindCall:
+		if w.answersResponseHeader(w.calledHelper(arg)) {
+			return requestOriginElsewhere
+		}
 		fun := arg.Fun
 		// A METHOD's result belongs to its receiver; handleSelector records a
 		// receiver type only for a method, which is what tells `u.Query()` from
@@ -221,6 +228,119 @@ func (w requestOriginWalker) valueOrigin(arg *metadata.CallArgument, node Tracke
 		return requestOriginElsewhere
 	}
 	return requestOriginUnknown
+}
+
+type headerSide int
+
+const (
+	headerSideResponse headerSide = 1 << iota
+	headerSideRequest
+	headerSideOther
+)
+
+const maxHeaderHelperHops = 4
+
+type helperRef struct{ pkg, recv, name string }
+
+func (w requestOriginWalker) chainedOnResponseHelper(call *metadata.CallGraphEdge) bool {
+	if call == nil || !call.StaticCallee {
+		return false
+	}
+	return w.answersResponseHeader(helperRef{
+		pkg:  w.cp.GetString(call.Callee.Pkg),
+		recv: w.cp.GetString(call.Callee.RecvType),
+		name: w.cp.GetString(call.Callee.Name),
+	})
+}
+
+func (w requestOriginWalker) answersResponseHeader(ref helperRef) bool {
+	sides := w.helperSides(ref, 0)
+	return sides&headerSideResponse != 0 && sides&headerSideOther == 0
+}
+
+func (w requestOriginWalker) calledHelper(call *metadata.CallArgument) helperRef {
+	fun := call.Fun
+	if fun == nil {
+		return helperRef{}
+	}
+	switch fun.GetKind() {
+	case metadata.KindIdent:
+		if !fun.Local && !fun.Param {
+			return helperRef{pkg: fun.GetPkg(), name: fun.GetName()}
+		}
+	case metadata.KindSelector:
+		if fun.Sel == nil {
+			break
+		}
+		if t := fun.ReceiverType; t != nil {
+			return helperRef{pkg: t.GetPkg(), recv: t.GetName(), name: fun.Sel.GetName()}
+		}
+		if x := fun.X; x != nil && x.GetKind() == metadata.KindIdent && x.GetType() == "" {
+			return helperRef{pkg: fun.Sel.GetPkg(), name: fun.Sel.GetName()}
+		}
+	}
+	return helperRef{}
+}
+
+func (w requestOriginWalker) helperReturns(ref helperRef) [][]metadata.CallArgument {
+	impl, ok := w.cp.(*ContextProviderImpl)
+	if !ok || impl.meta == nil || ref.pkg == "" || ref.name == "" {
+		return nil
+	}
+	if ref.recv == "" {
+		if fn := impl.meta.FunctionInPackage(ref.pkg, ref.name); fn != nil && !fn.NakedReturn {
+			return fn.Returns
+		}
+		return nil
+	}
+	t := impl.meta.TypeInPackage(ref.pkg, strings.TrimPrefix(ref.recv, "*"))
+	if t == nil {
+		return nil
+	}
+	for i := range t.Methods {
+		if m := &t.Methods[i]; w.cp.GetString(m.Name) == ref.name && !m.NakedReturn {
+			return m.Returns
+		}
+	}
+	return nil
+}
+
+func (w requestOriginWalker) helperSides(ref helperRef, hops int) headerSide {
+	returns := w.helperReturns(ref)
+	if len(returns) == 0 || hops >= maxHeaderHelperHops {
+		return headerSideOther
+	}
+	var sides headerSide
+	for _, values := range returns {
+		if len(values) != 1 {
+			return headerSideOther
+		}
+		sides |= w.returnedSide(&values[0], hops)
+	}
+	return sides
+}
+
+func (w requestOriginWalker) returnedSide(value *metadata.CallArgument, hops int) headerSide {
+	for value != nil && value.GetKind() == metadata.KindParen {
+		value = value.X
+	}
+	if value == nil {
+		return headerSideOther
+	}
+	switch value.GetKind() {
+	case metadata.KindSelector:
+		if value.Sel != nil && value.Sel.GetName() == "Header" && value.X != nil &&
+			strings.TrimPrefix(value.X.GetType(), "*") == "net/http.Request" {
+			return headerSideRequest
+		}
+	case metadata.KindCall:
+		ref := w.calledHelper(value)
+		if ref == (helperRef{pkg: "net/http", recv: "ResponseWriter", name: "Header"}) {
+			return headerSideResponse
+		}
+		return w.helperSides(ref, hops+1)
+	}
+	return headerSideOther
 }
 
 // paramOriginFromCallers places a parameter of the function edge is written in

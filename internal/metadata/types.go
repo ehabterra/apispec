@@ -2389,6 +2389,8 @@ type CallGraphEdge struct {
 	// serialized, and not pooled, so the metadata goldens are unaffected.
 	ResultType string `yaml:"-"`
 
+	StaticCallee bool `yaml:"-"`
+
 	// Spread records that the call's final argument is spread with `...`:
 	// `r.Get(pattern, h...)` passes the slice h as the variadic elements
 	// themselves, where `r.Get(pattern, h)` passes h as ONE element. The two are
