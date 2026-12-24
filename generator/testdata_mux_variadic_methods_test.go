@@ -1,4 +1,4 @@
-// Copyright 2025 Ehab Terra
+// Copyright 2026 Ehab Terra
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -59,7 +59,8 @@ func TestTestdata_MuxVariadicMethods(t *testing.T) {
 				t.Errorf("%s %s repeats operationId %q", verb, path, op.OperationID)
 			}
 			ids[op.OperationID] = true
-			if path != "/split" && !responseRefsType(op.Responses, "Item") {
+			// A HEAD response has no body to check (#1017).
+			if path != "/split" && verb != "HEAD" && !responseRefsType(op.Responses, "Item") {
 				t.Errorf("%s %s: want the Item response, got %v", verb, path, keysOf(op.Responses))
 			}
 		}
