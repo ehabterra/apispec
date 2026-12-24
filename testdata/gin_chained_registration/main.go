@@ -56,5 +56,24 @@ func main() {
 	e.GET("/auth/x", jwtAuth(), get).DELETE("/auth/y", del)
 	e.GET("/open/x", get).DELETE("/open/y", jwtAuth(), del)
 	register(e.Group("/interface"))
+
+	// A Use in the statement guards the routes chained after it, and no other.
+	scoped := e.Group("/scoped")
+	scoped.GET("/x", get).Use(jwtAuth()).DELETE("/y", del).POST("/z", create)
+	e.GET("/after/scoped", get)
+	twice := e.Group("/twice")
+	twice.Use(guard).Use(jwtAuth())
+	twice.GET("/x", get)
+	e.GET("/after/twice", get)
+
+	// The same statement on two groups: only the second one's /y is guarded.
+	plain, secured := e.Group("/plain"), e.Group("/secured")
+	plain.GET("/x", get).DELETE("/y", del)
+	secured.GET("/x", get).DELETE("/y", jwtAuth(), del)
+
+	// A file server has no handler, and is a route of its own all the same.
+	e.GET("/st", get).StaticFile("/asset", "a.txt")
+	e.GET("/st/dir", get).Static("/files", "./files").DELETE("/st/gone", del)
+	e.GET("/st/fs", get).StaticFS("/tree", http.Dir("."))
 	_ = e.Run()
 }

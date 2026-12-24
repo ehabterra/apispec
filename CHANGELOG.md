@@ -80,6 +80,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `{}`. Whitespace that JSON allows around a document no longer hides the
   type, also when a helper returns the bytes (#1018, thanks
   @abdelrahmanwesamgad in #1023).
+- **Routes registered in one chained statement are documented each on its own.**
+  fiber's and gin's methods return the router, so
+  `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the
+  last was documented, with the first handler's response added; in gin only the
+  first, with the last one's. gin registrations on a `gin.IRouter` or
+  `gin.IRoutes` value are recognised too. A third call with the same verb in one
+  statement is still missed (#871).
 
 ## [0.5.18] - 2026-12-24
 
@@ -116,12 +123,6 @@ install `@v0.5.17`.
 
 ### Fixed
 
-- **Routes registered in one chained statement are all documented.** fiber's and
-  gin's methods return the router, so `app.Get("/x", get).Delete("/y", del)`
-  registers two routes. In fiber only the last was documented, with the first
-  handler's response added; in gin only the first, with the last one's. gin
-  registrations on a `gin.IRouter` or `gin.IRoutes` value are recognised too
-  (#871).
 - **Options written after the directory are no longer ignored.** `apispec . -o
   out.yaml` wrote no file and still exited 0. A CI check written as
   `apispec . --strict` ran without `--strict`, so it never failed; it may now

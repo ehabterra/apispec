@@ -654,7 +654,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	for _, root := range e.tree.GetRoots() {
 		e.traverseForRoutes(root, "", nil, nil, nil, &routes)
 	}
-	routes = dropSubsumedMountPrefixes(routes)
+	routes = mergeSameRoutes(dropSubsumedMountPrefixes(routes))
 
 	// One registration naming several verbs becomes one route per verb. Done
 	// before dispatch splitting so both passes see a set where a route has exactly
@@ -1056,9 +1056,10 @@ func (e *Extractor) collectChainSecurity(node TrackerNodeInterface) []Middleware
 	}
 	var refs []MiddlewareRef
 	for parent := edge.ChainParent; parent != nil; parent = parent.ChainParent {
-		// Middleware given to another route in the statement guards that one.
+		// Middleware given to another route in the statement guards that one. A
+		// Use further up the chain still guards this one.
 		if slices.ContainsFunc(e.routeMatchers, func(m RoutePatternMatcher) bool { return m.RegistersRoute(parent) }) {
-			break
+			continue
 		}
 		var bestPriority int
 		var bestRefs []MiddlewareRef
@@ -1891,22 +1892,43 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 		// rather than just the handler name, so the same sub-router
 		// mounted at multiple prefixes yields one route per prefix
 		// instead of the last-mount-wins behaviour from before.
-		var found bool
-		for i := range *routes {
-			if (*routes)[i].Function == routeInfo.Function &&
-				(*routes)[i].MountPath == routeInfo.MountPath &&
-				(*routes)[i].Path == routeInfo.Path &&
-				(*routes)[i].Method == routeInfo.Method &&
-				sameUpgradeProvenance((*routes)[i], routeInfo) {
-				mergeRouteExtraction((*routes)[i], routeInfo)
-				found = true
-				break
-			}
-		}
-		if !found {
-			*routes = append(*routes, routeInfo)
+		//
+		// Two call sites are kept apart here: one of them may be an echo whose
+		// prefix is not known yet. `a.GET("/x", h).DELETE("/y", d)` and the same
+		// on a group b both pass through `DELETE /y`, and merging those would
+		// carry b's middleware to a's route. mergeSameRoutes joins the sites
+		// that still name one operation once the echoes are gone.
+		*routes = addRoute(*routes, routeInfo, func(have *RouteInfo) bool {
+			return registrationSite(have) == registrationSite(routeInfo)
+		})
+	}
+}
+
+// addRoute appends next, or folds it into the first route it repeats: the one
+// with the same operation (mount, path, method and handler) that same accepts.
+func addRoute(routes []*RouteInfo, next *RouteInfo, same func(have *RouteInfo) bool) []*RouteInfo {
+	for _, have := range routes {
+		if have.Function == next.Function &&
+			have.MountPath == next.MountPath &&
+			have.Path == next.Path &&
+			have.Method == next.Method &&
+			sameUpgradeProvenance(have, next) && same(have) {
+			mergeRouteExtraction(have, next)
+			return routes
 		}
 	}
+	return append(routes, next)
+}
+
+// mergeSameRoutes folds registrations of one operation written at different
+// call sites (`if v2 { r.GET("/x", h) } else { r.GET("/x", h) }`) into one route.
+// It runs after dropSubsumedMountPrefixes, when every prefix is known.
+func mergeSameRoutes(routes []*RouteInfo) []*RouteInfo {
+	out := make([]*RouteInfo, 0, len(routes))
+	for _, r := range routes {
+		out = addRoute(out, r, func(*RouteInfo) bool { return true })
+	}
+	return out
 }
 
 // invocationArgs names the invocation a registration is reached through: the

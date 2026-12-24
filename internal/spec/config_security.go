@@ -75,7 +75,11 @@ func echoSecurityPatterns() []SecurityPattern {
 func ginSecurityPatterns() []SecurityPattern {
 	recv := ginRouterRecv
 	return []SecurityPattern{
-		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: recv},
+		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: `^github\.com/gin-gonic/gin\.(\*(Engine|RouterGroup)|IRouter)$`},
+		// A Use chained on another call (`g.GET("/x", h).Use(mw).DELETE("/y", h)`)
+		// is read for the registrations chained after it alone: what it was called
+		// on is not a router whose other routes it could be scoped to.
+		{CallRegex: `^Use$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: `^github\.com/gin-gonic/gin\.IRoutes$`},
 		{CallRegex: `^Group$`, Scope: SecurityScopeSubtree, MiddlewareArgIndex: 1, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		// r.GET("/x", mw..., handler): middleware are the args between the path
 		// and the final handler arg. Any takes the same arguments; Handle puts

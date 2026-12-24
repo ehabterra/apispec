@@ -1,4 +1,4 @@
-// Copyright 2025 Ehab Terra
+// Copyright 2026 Ehab Terra
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -32,6 +32,7 @@ func TestTestdata_ChainedRegistration(t *testing.T) {
 		del    = "204"
 		create = "In: 201 Item, 400"
 		orders = "202 Order"
+		file   = "200, 404"
 	)
 	for _, tc := range []struct {
 		fixture string
@@ -58,6 +59,19 @@ func TestTestdata_ChainedRegistration(t *testing.T) {
 			"GET /auth/x": get + " guarded", "DELETE /auth/y": del,
 			"GET /open/x": get, "DELETE /open/y": del + " guarded",
 			"GET /interface/x": get, "POST /interface/y": create, "DELETE /interface/y": del,
+
+			// A Use in the statement guards what is chained after it alone.
+			"GET /scoped/x": get, "DELETE /scoped/y": del + " guarded", "POST /scoped/z": create + " guarded",
+			"GET /after/scoped": get,
+			// A Use chained on a Use is not read for its group yet, so /twice/x
+			// stays open here. It must not reach the engine's other routes.
+			"GET /twice/x": get, "GET /after/twice": get,
+			"GET /plain/x": get, "DELETE /plain/y": del,
+			"GET /secured/x": get, "DELETE /secured/y": del + " guarded",
+
+			"GET /st": get, "GET /asset": file,
+			"GET /st/dir": get, "GET /files/{filepath}": file, "DELETE /st/gone": del,
+			"GET /st/fs": get, "GET /tree/{filepath}": file,
 		}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
