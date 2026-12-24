@@ -339,6 +339,12 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	// entire serialized metadata) per run.
 	sortedPkgNames := slices.Sorted(maps.Keys(pkgs))
 	metadata.initNames = buildInitNames(pkgs)
+	// Before anything is recorded: every rendering of a call asks for its callee.
+	for _, files := range pkgs {
+		for _, file := range files {
+			recordLocalCallees(file, fileToInfo[file], metadata)
+		}
+	}
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
@@ -592,13 +598,14 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 // releaseGenerationCaches drops the memos that only generation can consult.
 //
-// Both are keyed by values that exist only while the packages are loaded — a
-// go/types Type, a token.Pos of the FileSet being walked — so no lookup can
+// All are keyed by values that exist only while the packages are loaded — a
+// go/types Type, a token.Pos of the FileSet being walked, a syntax node — so no
+// lookup can
 // reach them once generation returns. They are not merely dead weight, either:
 // typeStrCache's keys are the go/types graph itself, so holding it kept every
 // loaded package's types (export data included) alive through the whole spec
 // stage, which is where the run peaks. On a large service that was ~70 MB of
-// live heap, about twice that in RSS, for nothing (issue #742). Both memos
+// live heap, about twice that in RSS, for nothing (issue #742). Those two memos
 // rebuild on demand, so a later call with types in hand still works.
 func (m *Metadata) releaseGenerationCaches() {
 	m.typeStrMutex.Lock()
@@ -607,6 +614,7 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posMutex.Lock()
 	m.posCache = nil
 	m.posMutex.Unlock()
+	m.localCallees = nil
 }
 
 // BuildAssignmentRelationships builds assignment relationships for all call graph edges
@@ -3362,10 +3370,11 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 	}
 
 	callerFunc, callerParts, callerSignatureStr := getEnclosingFunctionName(file, call.Pos(), info, fset, metadata)
-	calleeFunc, calleePkg, calleeParts, calleeWritten := getCalleeFunctionNameAndPackage(call.Fun, file, pkgName, fileToInfo, funcMap, fset, metadata)
+	called := metadata.calledAs(call)
+	calleeFunc, calleePkg, calleeParts, calleeWritten := getCalleeFunctionNameAndPackage(called.Fun, file, pkgName, fileToInfo, funcMap, fset, metadata)
 
 	var calleeSignatureStr string
-	calleeType := getTypeWithGenerics(call.Fun, info)
+	calleeType := getTypeWithGenerics(called.Fun, info)
 	if calleeType != nil {
 		calleeSignatureStr = calleeType.String()
 	}
@@ -3416,7 +3425,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 
 		// Get the *types.Object for the function being called
 		// This is crucial for getting the *declared* generic type parameters
-		extractParamsAndTypeParams(call, info, args, paramArgMap, typeParamMap)
+		extractParamsAndTypeParams(called, info, args, paramArgMap, typeParamMap)
 
 		cgEdge := &CallGraphEdge{
 			Args:           args,
@@ -3481,10 +3490,14 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		// Use funcMap to get callee function declaration
 		var assignmentsInFunc = make(map[string][]Assignment)
 
+		var body ast.Node
 		calleeAstFile := astFileFromFn(calleePkg, calleeFunc, calleeParts, pkgs, metadata)
 
-		if calleeAstFile != nil {
-			fnInfo := fileToInfo[calleeAstFile]
+		if lit, ok := called.Fun.(*ast.FuncLit); ok {
+			// A literal is called from the file it is written in, whether where it
+			// stands or through a local variable.
+			body, calleeAstFile = lit, file
+		} else if calleeAstFile != nil {
 			var funcName string
 
 			if calleeParts == "" {
@@ -3496,30 +3509,35 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			}
 
 			if fn, ok := funcMap[funcName]; ok {
-				seenLiterals := map[*ast.CompositeLit]bool{}
-				ast.Inspect(fn, func(nd ast.Node) bool {
-					if nd == nil {
-						return true
-					}
-
-					addLiteralFieldStores(nd, seenLiterals, assignmentsInFunc, fnInfo, calleePkg, fset, metadata)
-
-					switch expr := nd.(type) {
-					case *ast.AssignStmt:
-						// IMPORTANT: The `file` argument in processAssignment should be the file of the *callee*,
-						// not the caller. Otherwise, info.ObjectOf might return nil for objects not in the caller's file.
-						// We need to find the correct `*ast.File` object for the callee's declaration.
-						// This lookup is more complex than just using `pos.Filename` because `pkgs` is keyed by package path,
-						// and `fileToInfo` maps `*ast.File` pointers.
-						assignments := processAssignment(expr, calleeAstFile, fnInfo, calleePkg, fset, fileToInfo, funcMap, metadata)
-						for _, assign := range assignments {
-							varName := CallArgToString(&assign.Lhs)
-							assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
-						}
-					}
-					return true
-				})
+				body = fn
 			}
+		}
+
+		if body != nil {
+			fnInfo := fileToInfo[calleeAstFile]
+			seenLiterals := map[*ast.CompositeLit]bool{}
+			ast.Inspect(body, func(nd ast.Node) bool {
+				if nd == nil {
+					return true
+				}
+
+				addLiteralFieldStores(nd, seenLiterals, assignmentsInFunc, fnInfo, calleePkg, fset, metadata)
+
+				switch expr := nd.(type) {
+				case *ast.AssignStmt:
+					// IMPORTANT: The `file` argument in processAssignment should be the file of the *callee*,
+					// not the caller. Otherwise, info.ObjectOf might return nil for objects not in the caller's file.
+					// We need to find the correct `*ast.File` object for the callee's declaration.
+					// This lookup is more complex than just using `pos.Filename` because `pkgs` is keyed by package path,
+					// and `fileToInfo` maps `*ast.File` pointers.
+					assignments := processAssignment(expr, calleeAstFile, fnInfo, calleePkg, fset, fileToInfo, funcMap, metadata)
+					for _, assign := range assignments {
+						varName := CallArgToString(&assign.Lhs)
+						assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
+					}
+				}
+				return true
+			})
 		}
 
 		var assignVarName string
@@ -3553,7 +3571,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		var chainDepth int
 
 		var receiver *CallArgument
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+		if sel, ok := called.Fun.(*ast.SelectorExpr); ok {
 			receiver = methodReceiver(sel, info, pkgName, fset, metadata)
 			cgEdge.ReceiverVar = packageVarOf(sel.X, info, metadata)
 			// Parentheses around the receiver — `(g).GET(…)`,
@@ -3902,6 +3920,11 @@ func extractRootVariable(expr ast.Expr) string {
 func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*CallArgument, paramArgMap map[string]CallArgument, typeParamMap map[string]string) {
 	var funcObj types.Object
 	switch fun := call.Fun.(type) {
+	case *ast.FuncLit:
+		if sig, ok := info.TypeOf(fun).(*types.Signature); ok {
+			bindParams(sig, args, paramArgMap, typeParamMap)
+		}
+		return
 	case *ast.Ident:
 		funcObj = info.ObjectOf(fun)
 	case *ast.SelectorExpr:
@@ -4047,22 +4070,25 @@ func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*Ca
 				}
 
 				// Handle regular parameters
-				tup := sig.Params()
-				for i := 0; i < tup.Len(); i++ {
-					field := tup.At(i)
-					if i < len(args) {
-						if args[i].TypeParamMap == nil {
-							args[i].TypeParamMap = map[string]string{}
-						}
-
-						// Propagate type mapping to args
-						maps.Copy(args[i].TypeParamMap, typeParamMap)
-
-						paramArgMap[field.Name()] = *args[i]
-					}
-				}
+				bindParams(sig, args, paramArgMap, typeParamMap)
 			}
 		}
+	}
+}
+
+// bindParams maps each parameter of a called signature to the argument it is
+// given.
+func bindParams(sig *types.Signature, args []*CallArgument, paramArgMap map[string]CallArgument, typeParamMap map[string]string) {
+	tup := sig.Params()
+	for i := 0; i < tup.Len() && i < len(args); i++ {
+		if args[i].TypeParamMap == nil {
+			args[i].TypeParamMap = map[string]string{}
+		}
+
+		// Propagate type mapping to args
+		maps.Copy(args[i].TypeParamMap, typeParamMap)
+
+		paramArgMap[tup.At(i).Name()] = *args[i]
 	}
 }
 

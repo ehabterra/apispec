@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Routes registered through a local function variable are documented.** A
+  function held in a local variable (`reg := func(g *gin.RouterGroup) { … }`,
+  then `reg(r.Group("/g"))`) registered nothing; its routes are now documented
+  under the prefix of the group it is called with, as for a declared function.
+  A method value keeps its router (`get := g.GET` documents `/mv/get`). When
+  more than one function can reach the call, as after a reassignment on a
+  branch or through a pointer method, or when the method value's receiver name
+  means another variable at the call or the receiver is a field, the call is
+  left as before (#999).
+
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,
   and so were the messages of `--verbose` and the profiling flags. They now go

@@ -292,6 +292,12 @@ type Metadata struct {
 	// literalFieldStores.
 	literalFieldCalls map[*ast.CallExpr]string
 
+	// localCallees names the function a call through a local variable runs
+	// (`reg := func…; reg(g)`), where it can be pinned to one. Filled before
+	// anything is recorded and read through calledAs; keyed by syntax nodes, so
+	// it is dropped with the other generation caches.
+	localCallees map[*ast.CallExpr]ast.Expr
+
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	tagValues map[ast.Expr]*KnownInts
@@ -1869,6 +1875,12 @@ type CallArgument struct {
 
 	ReceiverType *CallArgument `yaml:"receiver_type,omitempty"` // The type of the receiver
 
+	// Runs is, for a call through a local variable (`mk()` after `mk := func…`),
+	// the function the variable holds there; nil when Fun names the callee
+	// itself or the variable cannot be pinned to one. Fun stays the call as
+	// written; Runs gives it the identity the call graph records it under.
+	Runs *CallArgument `yaml:"runs,omitempty"`
+
 	// Reference to metadata for StringPool access
 	Meta *Metadata `yaml:"-"`
 
@@ -2123,8 +2135,12 @@ func (a *CallArgument) id(sep string) (string, string) {
 		}
 		return a.Sel.GetName(), typeParam
 	case KindCall:
-		if a.Fun != nil {
-			funID, funTypeParam := a.Fun.id(".")
+		fun := a.Fun
+		if a.Runs != nil {
+			fun = a.Runs
+		}
+		if fun != nil {
+			funID, funTypeParam := fun.id(".")
 			if funTypeParam != "" {
 				typeParam = funTypeParam
 			}
