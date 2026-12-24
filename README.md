@@ -390,8 +390,11 @@ to an `apispec.yaml` the CLI reads.
 
 **Insight ▸ Overview** has three layers, each answering one question:
 
-- **Brief**: is the spec in good shape? One line, the health score, and the
-  basic facts: framework, routes, operations and schemas.
+- **Brief**: is the spec in good shape? One line, three counts (operations
+  documented, how many have a gap, registrations not documented) and the basic
+  facts: framework, routes, operations and schemas. There is no percentage: a
+  route missing from the spec cannot lower a share of the routes that were
+  found.
 - **Needs attention**: what should I do? One ranked list covering broken
   references, unresolved types, defaulted statuses, unmapped auth middleware
   and failing gated strict checks. Each row expands to the routes it
