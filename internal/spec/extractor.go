@@ -74,6 +74,8 @@ type RouteInfo struct {
 	Response    map[string]*ResponseInfo
 	Params      []Parameter
 
+	indexParams []Parameter
+
 	// OperationIDSuffix disambiguates the operationId when one handler yields
 	// several operations (e.g. an r.Method dispatch split into GET/POST). Empty
 	// for ordinary routes. Appended as "_<suffix>" to the computed operationId.
@@ -1964,6 +1966,8 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 		e.pairAndFillResponses(routeInfo, respCandidates)
 	}
 	e.addReturnedSentinels(routeInfo)
+	e.addRequestIndexParams(routeInfo, routeInfo.Package+"."+handlerCallerName(routeInfo), nil)
+	mergeRequestIndexParams(routeInfo)
 
 	// Add map-key path params (mux.Vars) for placeholders the handler reads via
 	// the accessor — including through helper wrappers the subtree walk misses.
@@ -2562,6 +2566,9 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		// Extract parameters
 		if read {
 			route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(child, route))
+			if edge := child.GetEdge(); edge != nil && child.GetArgument() == nil {
+				e.addRequestIndexParams(route, edge.Callee.BaseID(), child)
+			}
 		}
 
 		// An upgrade is a fact about the route, like its request body, and it

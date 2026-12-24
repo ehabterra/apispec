@@ -1,0 +1,78 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package spec
+
+import (
+	"slices"
+
+	"github.com/ehabterra/apispec/internal/metadata"
+)
+
+func (e *Extractor) addRequestIndexParams(route *RouteInfo, baseID string, node TrackerNodeInterface) {
+	if route.Metadata == nil {
+		return
+	}
+	for _, read := range route.Metadata.RequestIndexReads(baseID) {
+		name := read.Key
+		if read.KeyParam != "" {
+			name = e.boundConstant(node, read.KeyParam)
+		}
+		if name == "" {
+			continue
+		}
+		in := paramInForm
+		if read.Query {
+			in = "query"
+		}
+		route.indexParams = appendDistinctParams(route.indexParams, []Parameter{{
+			Name:   name,
+			In:     in,
+			Schema: &Schema{Type: "array", Items: &Schema{Type: "string"}},
+		}})
+	}
+}
+
+func (e *Extractor) boundConstant(node TrackerNodeInterface, param string) string {
+	if node == nil || node.GetEdge() == nil {
+		return ""
+	}
+	bound, ok := node.GetEdge().ParamArgMap[param]
+	if !ok {
+		return ""
+	}
+	arg, _ := resolveValueThroughParams(&bound, node)
+	switch arg.GetKind() {
+	case metadata.KindLiteral:
+		return literalValue(arg.GetValue())
+	case metadata.KindIdent, metadata.KindSelector:
+		if value := arg.GetValue(); value != "" {
+			return literalValue(value)
+		}
+	}
+	return ""
+}
+
+func mergeRequestIndexParams(route *RouteInfo) {
+	queried := !methodTakesRequestBody(route.Method) || route.Request != nil
+	for _, p := range route.indexParams {
+		if !slices.ContainsFunc(route.Params, func(have Parameter) bool {
+			return have.Name == p.Name && (have.In == p.In ||
+				queried && (have.In == paramInForm && p.In == "query" || have.In == "query" && p.In == paramInForm))
+		}) {
+			route.Params = append(route.Params, p)
+		}
+	}
+	route.indexParams = nil
+}

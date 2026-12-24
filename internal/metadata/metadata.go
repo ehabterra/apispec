@@ -505,6 +505,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			// variable never sees its body (issue #801).
 			recordInitializerWrites(file, info, metadata)
 			recordNonAssignWrites(file, info, metadata)
+			recordRequestIndexReads(file, info, pkgName, fset, metadata)
 
 			// Process struct instances and assignments
 			processStructInstances(file, info, pkgName, fset, f, constMap, metadata)
