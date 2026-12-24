@@ -2507,6 +2507,9 @@ func (n *LazyNode) convertedValueKeys() []string {
 	default:
 		return nil
 	}
+	if namesVariable(inner) {
+		return nil
+	}
 	id := strings.TrimPrefix(inner.ID(), "*")
 	if id == "" {
 		return nil
