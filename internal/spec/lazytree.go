@@ -95,6 +95,10 @@ type LazyTree struct {
 	// the Group call, not under main) — mirrored here by excluding them from
 	// the plain caller expansion.
 	claimed map[*metadata.CallGraphEdge]bool
+	// argWrite is the producer of a reused variable named as a call's argument,
+	// by the write that certainly reaches the call (#1053). A call that several
+	// writes may reach has no entry.
+	argWrite map[argSite]*metadata.AssignmentLink
 	// calleeKeyAt maps a call site (position + callee name) to the node key of
 	// the edge written there; see argProducerKey.
 	calleeKeyAt map[string][]string
@@ -840,6 +844,9 @@ type recvKey struct{ name, pkg, fn string }
 func (t *LazyTree) argProducerKey(arg metadata.CallArgument, edge *metadata.CallGraphEdge, producerByVar map[recvKey]string) (string, bool) {
 	switch arg.GetKind() {
 	case metadata.KindIdent:
+		if rel := t.argWrite[argSite{edge, arg.GetName()}]; rel != nil {
+			return producerKeyOf(rel), true
+		}
 		callerFn, callerPkg := getString(t.meta, edge.Caller.Name), getString(t.meta, edge.Caller.Pkg)
 		// A local with no assignment link is read from its own assignment,
 		// never through an origin trace into another body (see localProducer);
@@ -997,6 +1004,17 @@ func (t *LazyTree) buildRelations() {
 		visiting:      map[returnMemoKey]bool{},
 	}
 	var claims []receiverClaim
+	// The writes of each variable, by recvEdgeKey, those a later write to the
+	// same variable displaced from the map among them (#1053).
+	writes := map[string][]*metadata.AssignmentLink{}
+	overwritten := meta.GetOverwrittenAssignmentLinks()
+	for _, rel := range slices.Concat(rels, overwritten) {
+		if getString(meta, rel.Assignment.Func) == getString(meta, rel.Edge.Caller.Name) {
+			local := recvEdgeKey(getString(meta, rel.Assignment.VariableName), &rel.Edge.Caller)
+			writes[local] = append(writes[local], rel)
+		}
+	}
+	reused := t.reusedRouteVars(writes, recvEdgeKey)
 	for _, rel := range rels {
 		producerKey := strings.TrimPrefix(rel.Edge.Callee.ID(), "*")
 		// Bare-name key: consumed by TraceVariableOrigin-driven lookups
@@ -1021,7 +1039,7 @@ func (t *LazyTree) buildRelations() {
 		if len(edges) == 0 {
 			continue
 		}
-		claims = append(claims, receiverClaim{rel: rel, edges: edges})
+		claims = append(claims, receiverClaim{rel: rel, edges: edges, local: local})
 		for _, edge := range edges {
 			if prev, seen := res.claimedBy[edge]; seen && prev != rel {
 				res.claimedBy[edge] = nil // reassigned variable: no single parent
@@ -1030,6 +1048,28 @@ func (t *LazyTree) buildRelations() {
 			res.claimedBy[edge] = rel
 		}
 	}
+	// A variable written with more than one group is one group at a time: its
+	// earlier writes take part in the claims, and each call on it belongs to the
+	// group that reaches it (#1053).
+	for _, rel := range overwritten {
+		if getString(meta, rel.Assignment.Func) != getString(meta, rel.Edge.Caller.Name) {
+			continue
+		}
+		local := recvEdgeKey(getString(meta, rel.Assignment.VariableName), &rel.Edge.Caller)
+		if reused[local] == nil {
+			continue
+		}
+		res.localRels[local] = append(res.localRels[local], rel)
+		if edges := edgesByRecvVar[local]; len(edges) > 0 {
+			claims = append(claims, receiverClaim{rel: rel, edges: edges, local: local})
+			for _, edge := range edges {
+				if prev, seen := res.claimedBy[edge]; !seen || prev != rel {
+					res.claimedBy[edge] = nil // narrowReusedGroups settles it
+				}
+			}
+		}
+	}
+	claims = t.narrowReusedGroups(res, claims, reused, recvEdgeKey)
 	// A package-level variable is one variable whichever function reads it, so
 	// its reads are claimed by its assignment in another scope (issue #582).
 	pkgClaims, framed, framer := t.packageVarClaims(rels, res.claimedBy)
@@ -2585,6 +2625,11 @@ func (n *LazyNode) argProducerIDs() []string {
 // scopeArgProducerIDs is argProducerIDs through the assignment index, keyed by
 // the enclosing function or the selector's container type.
 func (n *LazyNode) scopeArgProducerIDs() []string {
+	if n.isArgument && n.arg != nil && n.edge != nil && n.arg.GetKind() == metadata.KindIdent {
+		if rel := n.tree.argWrite[argSite{n.edge, n.arg.GetName()}]; rel != nil {
+			return n.tree.withArgProducers(producerKeyOf(rel))
+		}
+	}
 	akey, ok := n.scopeArgKey()
 	if !ok {
 		return nil

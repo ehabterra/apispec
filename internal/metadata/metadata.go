@@ -613,6 +613,12 @@ func (m *Metadata) releaseGenerationCaches() {
 // BuildAssignmentRelationships builds assignment relationships for all call graph edges
 func (m *Metadata) BuildAssignmentRelationships() map[AssignmentKey]*AssignmentLink {
 	relationships := make(map[AssignmentKey]*AssignmentLink)
+	m.overwrittenLinks = nil
+	type earlierKey struct {
+		edge *CallGraphEdge
+		pos  int
+	}
+	earlier := map[earlierKey]bool{}
 
 	for i := range m.CallGraph {
 		edge := &m.CallGraph[i]
@@ -643,6 +649,29 @@ func (m *Metadata) BuildAssignmentRelationships() map[AssignmentKey]*AssignmentL
 						Assignment:    &assignment,
 						Edge:          edge,
 					}
+					// The earlier writes of the variable, each linked to its own call
+					// (#1053).
+					selfFed := slices.ContainsFunc(assigns, func(a Assignment) bool { return passesItself(&a.Value, recvVarName) })
+					for j := range assigns[:len(assigns)-1] {
+						a := &assigns[j]
+						if selfFed {
+							break
+						}
+						if !m.writtenByCall(a, edge) || earlier[earlierKey{edge, a.Position}] {
+							continue
+						}
+						earlier[earlierKey{edge, a.Position}] = true
+						m.overwrittenLinks = append(m.overwrittenLinks, &AssignmentLink{
+							AssignmentKey: AssignmentKey{
+								Name:      recvVarName,
+								Pkg:       callerPkg,
+								Type:      m.StringPool.GetString(a.ConcreteType),
+								Container: callerName,
+							},
+							Assignment: a,
+							Edge:       edge,
+						})
+					}
 				}
 			}
 		}
@@ -663,6 +692,10 @@ func (m *Metadata) BuildAssignmentRelationships() map[AssignmentKey]*AssignmentL
 					calleeIdx = i
 				}
 			}
+			// A variable a helper builds its next value from (`g = wrap(g, "/a")`)
+			// stays paired as it was: the prefix reaches its routes through the
+			// helper's own parameter, which a per-write pairing cannot follow.
+			selfFed := slices.ContainsFunc(assigns, func(a Assignment) bool { return passesItself(&a.Value, recvVarName) })
 			// The two keys differ by Container; callee scope goes first, as
 			// the walk records it first.
 			for _, idx := range [2]int{calleeIdx, callerIdx} {
@@ -676,7 +709,7 @@ func (m *Metadata) BuildAssignmentRelationships() map[AssignmentKey]*AssignmentL
 					Type:      m.StringPool.GetString(assignment.ConcreteType),
 					Container: m.StringPool.GetString(assignment.Func),
 				}
-				assignmentEdge := m.assignmentProducer(edge, recvVarName, &assignment, idx == callerIdx)
+				assignmentEdge := m.assignmentProducer(edge, recvVarName, &assignment, idx == callerIdx, selfFed)
 				if assignmentEdge == nil {
 					continue
 				}
@@ -685,6 +718,41 @@ func (m *Metadata) BuildAssignmentRelationships() map[AssignmentKey]*AssignmentL
 					Assignment:    &assignment,
 					Edge:          assignmentEdge,
 				}
+			}
+			// The earlier writes of a variable written more than once. One key
+			// holds one link, so they are kept apart, each with the call that
+			// makes its value (#1053).
+			for i := range assigns {
+				if i == callerIdx || i == calleeIdx || selfFed {
+					continue
+				}
+				a := &assigns[i]
+				var producer *CallGraphEdge
+				if m.inCallerScope(edge, a) {
+					if edge.CalleeRecvVarName == recvVarName && m.writtenByCall(a, edge) {
+						producer = edge
+					}
+				} else {
+					producer = m.callWritingTo(edge, recvVarName, a)
+				}
+				if producer == nil {
+					continue
+				}
+				seen := earlier[earlierKey{producer, a.Position}]
+				if seen {
+					continue
+				}
+				earlier[earlierKey{producer, a.Position}] = true
+				m.overwrittenLinks = append(m.overwrittenLinks, &AssignmentLink{
+					AssignmentKey: AssignmentKey{
+						Name:      recvVarName,
+						Pkg:       m.StringPool.GetString(a.Pkg),
+						Type:      m.StringPool.GetString(a.ConcreteType),
+						Container: m.StringPool.GetString(a.Func),
+					},
+					Assignment: a,
+					Edge:       producer,
+				})
 			}
 		}
 	}
@@ -729,9 +797,14 @@ func (m *Metadata) inCallerScope(edge *CallGraphEdge, a *Assignment) bool {
 // variable expanded every route it registers beneath itself — other handlers'
 // redirects, rate limiters and query parameters documented as this one's
 // (issue #550).
-func (m *Metadata) assignmentProducer(edge *CallGraphEdge, name string, a *Assignment, callerScope bool) *CallGraphEdge {
+func (m *Metadata) assignmentProducer(edge *CallGraphEdge, name string, a *Assignment, callerScope, selfFed bool) *CallGraphEdge {
 	if callerScope {
 		return edge
+	}
+	// Several calls in the body can be assigned to one name; the one that makes
+	// this write's value is the one at its position (#1053).
+	if nested := m.callWritingTo(edge, name, a); nested != nil && !selfFed {
+		return nested
 	}
 	for _, nested := range m.Callers[edge.Callee.BaseID()] {
 		if nested.CalleeRecvVarName == name {
@@ -740,6 +813,42 @@ func (m *Metadata) assignmentProducer(edge *CallGraphEdge, name string, a *Assig
 	}
 	if m.storesBoundParameter(edge, a) {
 		return edge
+	}
+	return nil
+}
+
+// passesItself reports whether a write's value is a call that takes the variable
+// it writes as an argument, however deep in the call's own arguments.
+func passesItself(v *CallArgument, name string) bool {
+	if v == nil || v.GetKind() == KindFuncLit {
+		return false
+	}
+	if v.GetKind() == KindCall {
+		for _, a := range v.Args {
+			if a != nil && a.GetKind() == KindIdent && a.GetName() == name {
+				return true
+			}
+		}
+	}
+	return passesItself(v.X, name) || passesItself(v.Fun, name) || slices.ContainsFunc(v.Args, func(a *CallArgument) bool { return passesItself(a, name) })
+}
+
+// writtenByCall reports whether the assignment's value is the call edge makes.
+func (m *Metadata) writtenByCall(a *Assignment, edge *CallGraphEdge) bool {
+	if a.Value.GetKind() != KindCall {
+		return false
+	}
+	pos := a.Value.GetPosition()
+	return pos != "" && pos == m.StringPool.GetString(edge.Position)
+}
+
+// callWritingTo returns the call in the body of the function edge invokes whose
+// result is the value the assignment writes to the variable, or nil.
+func (m *Metadata) callWritingTo(edge *CallGraphEdge, name string, a *Assignment) *CallGraphEdge {
+	for _, nested := range m.Callers[edge.Callee.BaseID()] {
+		if nested.CalleeRecvVarName == name && m.writtenByCall(a, nested) {
+			return nested
+		}
 	}
 	return nil
 }
@@ -843,6 +952,15 @@ func (m *Metadata) GetAssignmentRelationships() map[AssignmentKey]*AssignmentLin
 		m.assignmentRelationships = m.BuildAssignmentRelationships()
 	}
 	return m.assignmentRelationships
+}
+
+// GetOverwrittenAssignmentLinks returns the links GetAssignmentRelationships
+// dropped because a later write to the same variable took their key: the
+// earlier groups of `g := e.Group("/v1"); …; g = e.Group("/v2")`. Order is the
+// call graph's.
+func (m *Metadata) GetOverwrittenAssignmentLinks() []*AssignmentLink {
+	m.GetAssignmentRelationships()
+	return m.overwrittenLinks
 }
 
 // BuildFuncMap creates a map of function names to their declarations.

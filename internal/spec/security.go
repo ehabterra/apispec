@@ -335,7 +335,7 @@ func (r *middlewareReader) read(arg *metadata.CallArgument, at readPoint, top bo
 	if len(writes) == 0 {
 		return unwrittenParam()
 	}
-	chosen, decided, none := r.chooseWrites(arg, writes, at)
+	chosen, decided, none, _ := r.chooseWrites(arg, writes, at)
 	if none {
 		return unwrittenParam()
 	}
@@ -344,7 +344,6 @@ func (r *middlewareReader) read(arg *metadata.CallArgument, at readPoint, top bo
 			return ref, true
 		}
 	}
-
 	// Several values, or one whose value cannot be read: what the variable holds
 	// is not known, and it must not fall back to a plain ref of its own name,
 	// which a mapping naming only its package could then decide.

@@ -22,6 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A group variable that is written more than once keeps each write's routes.**
+  `g := r.Group("/v1"); g.GET("/x", h); g = r.Group("/v2"); g.GET("/y", h)`
+  documented both routes under one prefix, and the same went for the
+  middleware applied to the group: a route on an open group could be documented
+  as guarded and a guarded one as open. A call on the variable now belongs to the
+  group the variable holds where the call is written, for gin, echo, fiber,
+  gorilla/mux and a chi router mounted from a reused variable, whether the
+  variable is reassigned in `main` or in another function, and so does a helper
+  the variable is handed to. A call that may belong to one of several groups
+  (after an `if`, or in a loop that reassigns the variable) is documented under
+  each of them. A router held in a struct field is still documented without its
+  group's prefix (#1053).
+
 - **A copied auth middleware no longer opens its routes without a warning.**
   With `mw := other`, or `for _, mw := range list` over a list written in the
   function, the route was documented as open and `--strict` passed. The route now

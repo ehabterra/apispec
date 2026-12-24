@@ -1,0 +1,162 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/ehabterra/apispec/spec"
+)
+
+// TestTestdata_ReusedGroupVar locks in a group variable that is written more
+// than once (#1053): `g := r.Group("/a"); g.GET("/x", h); g = r.Group("/b");
+// g.GET("/y", h)`. A call on the variable belongs to the group the variable
+// holds WHERE the call is written; every call used to be filed under one write
+// and documented under its prefix. Where the variable may hold one of several
+// groups — after an `if`, or on a loop's first and later turns — each of them
+// registers the call on some run, and it is documented under each, as the same
+// registration written in both arms of the `if` is. It must never be dropped:
+// `if debug { e = gin.Default() } else { e = gin.New() }` is a whole API.
+func TestTestdata_ReusedGroupVar(t *testing.T) {
+	routed := []string{
+		"/branch1/x", "/branch2/x", "/loop1/in", "/loop2/in", "/loop2/out", // each group that may reach it
+		"/ext/x", "/ext/admin/y", // the new group is made from the old one
+		"/same/x", "/same/s/y", "/either/x", // the choice changes no path
+		"/passed1/r", "/passed2/r", "/passed3/x", // a helper handed the variable
+	}
+	cases := []struct {
+		name string
+		cfg  func() *spec.APISpecConfig
+		// nested is the sub-group's prefix under each group of the "nested"
+		// case, which chi spells with Mount and a router of its own.
+		nested [2]string
+		// more are paths only this framework's fixture has.
+		more []string
+	}{
+		{name: "gin", cfg: spec.DefaultGinConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
+		{name: "echo", cfg: spec.DefaultEchoConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
+		{name: "fiber", cfg: spec.DefaultFiberConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
+		{name: "mux", cfg: spec.DefaultMuxConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
+		{name: "chi", cfg: spec.DefaultChiConfig, nested: [2]string{"/nested1/t/x", "/nested2/u/y"}, more: []string{"/branch/x", "/loop1/in"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join("..", "testdata", "reused_group_var_"+tc.name)
+			gen := NewGenerator(tc.cfg())
+			out, err := gen.GenerateFromDirectory(dir)
+			if err != nil {
+				t.Fatalf("GenerateFromDirectory(%s): %v", dir, err)
+			}
+			noDanglingRefs(t, out)
+
+			// Documented under the group that reaches them.
+			want := []string{
+				"/plain1/x", "/plain2/y", // plain reuse
+				tc.nested[0], tc.nested[1], // a nested group from a reused variable
+				"/shadow1/x", "/shadow1/z", "/shadow2/y", // := in an inner block
+				"/m4a/x", "/m4b/y", // reassigned in main, the entry function
+			}
+			want = append(want, tc.more...)
+			for _, p := range want {
+				if _, ok := out.Paths[p]; !ok {
+					t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
+				}
+			}
+			// Never under the other group's prefix.
+			wrong := []string{
+				"/plain1/y", "/plain2/x", "/shadow1/y", "/shadow2/x", "/shadow2/z",
+				"/m4a/y", "/m4b/x", "/ext/y", "/passed3/r", "/passed1/x",
+			}
+			if tc.name == "chi" {
+				wrong = append(wrong, "/nested1/u/y", "/nested2/t/x", "/nested1/t/y", "/nested2/u/x")
+			} else {
+				wrong = append(wrong, "/nested1/t/y", "/nested2/s/x", "/nested1/s/y", "/nested2/t/x")
+			}
+			for _, p := range wrong {
+				if _, ok := out.Paths[p]; ok {
+					t.Errorf("%s documented: the call sits on the other group", p)
+				}
+			}
+
+			if missing := gen.UnresolvedPaths(); len(missing) != 0 {
+				t.Errorf("registrations reported as not documented: %+v", missing)
+			}
+		})
+	}
+}
+
+// TestTestdata_ReusedGroupVar_FieldGap pins a router held in a struct field:
+// `a.g = r.Group("/f1")` then `a.g = r.Group("/f2")`. A field receiver carries
+// no prefix at all, reused or not, so the routes are documented bare. Kept as a
+// change detector so this flips when field receivers resolve; the gap is filed
+// separately.
+func TestTestdata_ReusedGroupVar_FieldGap(t *testing.T) {
+	out := loadTestdata(t, "reused_group_var_gin", spec.DefaultGinConfig())
+	for _, p := range []string{"/x", "/y"} {
+		if _, ok := out.Paths[p]; !ok {
+			t.Errorf("%s: the field-held group's routes are documented without a prefix today; have %v", p, mapPathKeys(out.Paths))
+		}
+	}
+	if _, ok := out.Paths["/field1/x"]; ok {
+		t.Error("field receivers now resolve their prefix; update this test and the fixture's expectations")
+	}
+}
+
+// TestTestdata_ReusedGroupAuth locks in that group-level middleware follows the
+// group that holds it where it is applied. On a reused variable, every route
+// took the middleware of one write: open routes were documented as guarded and
+// guarded ones as open, a security error in both directions.
+func TestTestdata_ReusedGroupAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  func() *spec.APISpecConfig
+	}{
+		{"gin", spec.DefaultGinConfig},
+		{"echo", spec.DefaultEchoConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := loadTestdata(t, "reused_group_auth_"+tc.name, tc.cfg())
+			guarded := []string{"/guarded/a", "/guarded2/d", "/cond/in/e"}
+			open := []string{"/open/b", "/open2/c"}
+			for _, p := range guarded {
+				item, ok := out.Paths[p]
+				if !ok {
+					t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
+					continue
+				}
+				if !hasSecurityScheme(opFor(item, "GET").Security, "bearerAuth") {
+					t.Errorf("%s: the group was guarded, expected bearerAuth", p)
+				}
+			}
+			for _, p := range open {
+				item, ok := out.Paths[p]
+				if !ok {
+					t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
+					continue
+				}
+				if sec := opFor(item, "GET").Security; sec != nil && len(*sec) > 0 {
+					t.Errorf("%s: the group was open, got security %v", p, *sec)
+				}
+			}
+			for _, p := range []string{"/guarded/b", "/open2/d", "/cond/e", "/in/e"} {
+				if _, ok := out.Paths[p]; ok && !slices.Contains(guarded, p) {
+					t.Errorf("%s documented: the call sits on the other group", p)
+				}
+			}
+		})
+	}
+}
