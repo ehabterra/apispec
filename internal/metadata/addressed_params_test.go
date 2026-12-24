@@ -787,3 +787,48 @@ func f[T ~int | ~string](n int, c Code, s string, b []byte, r []rune, nm Name, g
 		t.Errorf("isCodePointConversion = %v, want %v", got, want)
 	}
 }
+
+// TestSharedElements covers which map and array variables are used in a way
+// that can change their elements without saying so: only the plain uses leave a
+// variable out.
+func TestSharedElements(t *testing.T) {
+	src := `package p
+func set(m map[string]int) {}
+func copyInto(dst, src map[string]int) {}
+func Fn(arg map[string]int) {
+	plain := map[string]int{}
+	plain["a"] = 1
+	_, _ = plain["a"], len(plain)
+	for range plain { }
+	delete(plain, "a")
+	clear(plain)
+	plain = map[string]int{}
+	var arr [2]int
+	arr[0] = 1
+	_ = arr[1]
+	handed := map[string]int{}
+	set(handed)
+	copied := map[string]int{}
+	copyInto(copied, nil)
+	sliced := [2]int{}
+	_ = sliced[:]
+	addr := [2]int{}
+	_ = &addr
+	elem := [2]int{}
+	_ = &elem[0]
+	alias := map[string]int{}
+	other := alias
+	_ = other
+	func() { set(arg) }()
+	var field struct{ m map[string]int }
+	field.m["a"] = 1
+}
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+	want := []string{"addr", "alias", "arg", "copied", "elem", "handed", "other", "sliced"}
+	if got := md.FunctionInPackage("p", "Fn").SharedElements; !slices.Equal(got, want) {
+		t.Errorf("Fn shares the elements of %v, want %v", got, want)
+	}
+}

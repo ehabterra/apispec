@@ -18,6 +18,7 @@ import (
 	"slices"
 
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
 // maxMiddlewareReads bounds one resolution by the variables and lists it reads
@@ -197,7 +198,7 @@ func (r *middlewareReader) fromOutside(v *metadata.CallArgument, at readPoint) b
 	case metadata.KindCall:
 		return !isBuiltinAppend(v) && !isBuiltinCall(v, "make")
 	case metadata.KindIdent:
-		if !v.Local || v.Param {
+		if !v.Local && !v.Param {
 			return true
 		}
 		if !at.pos.valid() || at.pos.file == "" {
@@ -207,8 +208,9 @@ func (r *middlewareReader) fromOutside(v *metadata.CallArgument, at readPoint) b
 		all := r.writesOf(v.GetName())
 		if len(all) == 0 {
 			// Nothing the function wrote: bound by a range over a slice of a
-			// parameter, a type switch or a channel, which was never read.
-			return true
+			// parameter, a type switch or a channel, which was never read. An array
+			// is declared without a write too, and filled in place.
+			return !r.elementStored(v.GetName())
 		}
 		chosen, _, _ := r.chooseWrites(v, all, at)
 		if len(chosen) == 0 {
@@ -273,7 +275,9 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 		defer delete(r.open, key)
 		writes := r.writesOf(list.GetName())
 		if len(writes) == 0 {
-			return listed{} // a parameter, or bound by a type switch or a channel
+			// A parameter, or bound by a type switch or a channel; or an array
+			// filled in place.
+			return listed{inside: r.elementStored(list.GetName())}
 		}
 		chosen, decided, none := r.chooseWrites(list, writes, at)
 		sr := r.sliceStores()
@@ -306,7 +310,13 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 			if w.Range {
 				return listed{inside: !r.fromOutside(&w.Value, readPoint{pos: from, strict: true})}
 			}
-			out = out.and(r.listRefs(&w.Value, arg, readPoint{pos: from, strict: true}))
+			part := r.listRefs(&w.Value, arg, readPoint{pos: from, strict: true})
+			if t := list.TypeRef(); t != nil && (t.Kind == typemodel.KindMap || t.Kind == typemodel.KindArray) {
+				// What is stored in or deleted from a map or an array is known for
+				// slices only (SliceStores), so its elements are candidates.
+				part.readable, part.inside = false, part.inside || r.elementStored(list.GetName())
+			}
+			out = out.and(part)
 		}
 		return out
 	case metadata.KindCall:
@@ -329,6 +339,23 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 		return out
 	}
 	return listed{inside: !r.fromOutside(list, at)}
+}
+
+// elementStored reports whether the function changes an element of the variable
+// where it can be seen to (`l["a"] = mw`), or uses it in a way that may (handed
+// to a call, aliased, copied into: Function.SharedElements).
+func (r *middlewareReader) elementStored(name string) bool {
+	if slices.Contains(r.body.shared, name) {
+		return true
+	}
+	for _, writes := range r.body.assigns {
+		for i := range writes {
+			if lhs := &writes[i].Lhs; lhs.GetKind() == metadata.KindIndex && lhs.X != nil && lhs.X.GetKind() == metadata.KindIdent && lhs.X.GetName() == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sliceStores is the reader's view of the function's slice stores, built once per
