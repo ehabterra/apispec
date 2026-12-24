@@ -295,3 +295,34 @@ func TestResponsePatternMatcher_Destination(t *testing.T) {
 		t.Errorf("destination should resolve to the factory's first arg, got %v", got)
 	}
 }
+
+// TestResponseDestResolver_ChainedSinkAliases exercises memoization of
+// sink-only variable names when each variable is assigned twice from the previous.
+func TestResponseDestResolver_ChainedSinkAliases(t *testing.T) {
+	meta := newTestMeta()
+	r := newRespDestResolver(meta)
+
+	pkg := mkIdent(meta, "io", "")
+	pkg.SetPkg("io")
+	name := mkIdent(meta, "Discard", "io.Writer")
+	name.SetPkg("io")
+	discard := mkSelector(meta, pkg, name)
+	discard.SetType("io.Writer")
+
+	assigns := map[string][]metadata.Assignment{
+		"d0": {{Value: *discard}},
+	}
+	prev := "d0"
+	for i := 1; i <= 25; i++ {
+		cur := "d" + string(rune('a'+(i-1)))
+		ref := mkIdent(meta, prev, "io.Writer")
+		assigns[cur] = []metadata.Assignment{{Value: *ref}, {Value: *ref}}
+		prev = cur
+	}
+	edge := &metadata.CallGraphEdge{AssignmentMap: assigns}
+	arg := mkIdent(meta, prev, "io.Writer")
+	edge.Args = []*metadata.CallArgument{arg}
+	if !r.ShouldDrop(arg, edge) || r.AnyArgReachesWriter(edge) {
+		t.Error("chained io.Discard aliases must resolve as sink-only")
+	}
+}
