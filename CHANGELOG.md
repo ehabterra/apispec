@@ -22,6 +22,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Responses sent through the project's own `ResponseWriter` type keep their
+  status.** Many projects wrap the writer to record the status for logs or
+  metrics. A `201` with a body was then documented as an empty `201` and a `200`
+  holding the body, and an error helper's `404` as an empty `404` with the error
+  type under `200`. On gitea's API that was 445 of 462 operations. The body is
+  now documented under the status it is sent with, for net/http, chi,
+  gorilla/mux, gin and echo, whether the wrapper is a struct, an interface or
+  embedded. A wrapper that may send another status claims none, and one that
+  writes into a buffer is still no response. Expect `201` and error responses to
+  gain their bodies when you regenerate, and `200` to lose bodies that were never
+  sent with it (#657).
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,
   and so were the messages of `--verbose` and the profiling flags. They now go
