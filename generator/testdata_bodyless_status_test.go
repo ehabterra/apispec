@@ -77,15 +77,12 @@ func TestTestdata_HeadResponseBody(t *testing.T) {
 		if head == nil || head.Responses["200"].Description == "" || len(head.Responses["200"].Content) != 0 {
 			t.Fatalf("HEAD %s: 200 must exist and have no content", p)
 		}
-		if get != nil {
-			if len(head.Responses["200"].Headers) == 0 || len(get.Responses["200"].Content) == 0 {
-				t.Errorf("%s: HEAD keeps headers; GET keeps content", p)
-			}
-			for _, mt := range get.Responses["200"].Content {
-				if mt.Schema != nil && mt.Schema.Ref != "" && out.Components.Schemas[strings.TrimPrefix(mt.Schema.Ref, "#/components/schemas/")] == nil {
-					t.Errorf("%s: GET content $ref %q dangles", p, mt.Schema.Ref)
-				}
-			}
+		if get == nil {
+			continue
+		}
+		mt := get.Responses["200"].Content["application/json"]
+		if len(head.Responses["200"].Headers) == 0 || mt.Schema == nil || out.Components.Schemas[strings.TrimPrefix(mt.Schema.Ref, "#/components/schemas/")] == nil {
+			t.Errorf("%s: want HEAD headers and a resolving GET JSON schema", p)
 		}
 	}
 	for name := range out.Components.Schemas {
