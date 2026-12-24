@@ -205,6 +205,7 @@ func DefaultEchoConfig() *APISpecConfig {
 				// implements http.ResponseWriter and is what a stream is handed.
 				WriterTypeRegexes:           frameworkWriterTypes(`^\*?(github\.com/labstack/echo(/v\d+)?\.)?Response$`),
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
+				SinkVarRegexes:              sinkVars(),
 			},
 			CredentialReads: frameworkCredentialReads(`^github\.com/labstack/echo(/v\d+)?\.Context$`),
 			UpgradePatterns: frameworkUpgradePatterns(),

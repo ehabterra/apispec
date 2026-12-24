@@ -70,6 +70,7 @@ var netHTTPResponseContext = ResponseContextConfig{
 	// (provenance, not type — CodeRabbit review on PR #181).
 	WriterTypeRegexes:           frameworkWriterTypes(),
 	WriterCompatibleTypeRegexes: writerCompatibleTypes(),
+	SinkVarRegexes:              sinkVars(),
 	// Serializers whose result, when written to the response writer, carries the
 	// response body's type on their payload argument (issue #195). Serializer-
 	// level, not framework-level, so every net/http-family framework shares it.
@@ -417,6 +418,14 @@ func writerCompatibleTypes() []string {
 		`^io\.Writer$`,
 		`^io\.WriteCloser$`,
 		`^io\.ReadWriter$`,
+	}
+}
+
+// sinkVars are the standard library's writers no response is read from.
+func sinkVars() []string {
+	return []string{
+		`^io(/ioutil)?\.Discard$`,
+		`^os\.Std(out|err)$`,
 	}
 }
 

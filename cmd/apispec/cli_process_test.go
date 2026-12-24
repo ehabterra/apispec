@@ -15,6 +15,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -308,5 +310,45 @@ func TestHelpAndUnknownFlagAfterTheDirectory(t *testing.T) {
 	code, out := run(t, dir, ".", "--bogus")
 	if code == 0 || !strings.Contains(out, "bogus") {
 		t.Errorf(". --bogus: exit %d, want non-zero naming the flag\n%s", code, out)
+	}
+}
+
+// TestStdoutHoldsOnlyTheSpec: without -o the spec goes to stdout, so
+// `apispec . > openapi.json` has to leave a file a JSON parser accepts. The
+// copyright line, the timing and the verbose log go to stderr (#1013).
+func TestStdoutHoldsOnlyTheSpec(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"default", nil},
+		{"directory", []string{"."}},
+		{"verbose", []string{"--verbose"}},
+		{"profiling", []string{"--cpu-profile", "--custom-metrics", "--verbose"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			cmd := exec.Command(binary(t), tc.args...)
+			cmd.Dir = copyFixture(t, "gin")
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("%v\n%s", err, stderr.String())
+			}
+			var doc struct {
+				OpenAPI string                     `json:"openapi"`
+				Paths   map[string]json.RawMessage `json:"paths"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil {
+				t.Fatalf("stdout is not JSON: %v\n%.300s", err, stdout.String())
+			}
+			if doc.OpenAPI == "" || len(doc.Paths) == 0 {
+				t.Errorf("stdout has no spec: openapi %q, %d paths", doc.OpenAPI, len(doc.Paths))
+			}
+			for _, want := range []string{"Copyright", "Time elapsed:"} {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr lacks %q\n%s", want, stderr.String())
+				}
+			}
+		})
 	}
 }

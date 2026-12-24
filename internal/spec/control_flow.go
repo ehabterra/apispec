@@ -510,6 +510,24 @@ func (idx *blockIndex) exitsBetween(earlier, later codePos) []metadata.Block {
 	return exits
 }
 
+func (idx *blockIndex) onReturningBranch(path, other []codePos) bool {
+	if idx == nil {
+		return false
+	}
+	for _, p := range path {
+		for _, b := range idx.byFile[p.file] {
+			if !b.Terminates || b.Kind == metadata.BlockFuncLit || b.Kind == metadata.BlockPlain ||
+				!blockContains(b.Block, p) {
+				continue
+			}
+			if !slices.ContainsFunc(other, func(q codePos) bool { return q.file == p.file && blockContains(b.Block, q) }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // sharesRegion reports whether some recorded region contains both positions.
 //
 // Used to decide whether a write BELOW a call can still be the value at it: in

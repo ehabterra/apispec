@@ -178,7 +178,7 @@ func (mc *MetricsCollector) WriteToFile(filePath string) error {
 		return fmt.Errorf("failed to encode metrics: %w", err)
 	}
 
-	fmt.Printf("Metrics written to: %s\n", filePath)
+	fmt.Fprintf(os.Stderr, "Metrics written to: %s\n", filePath)
 	return nil
 }
 

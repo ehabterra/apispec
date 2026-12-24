@@ -131,6 +131,12 @@ type Parameter struct {
 	// value is, so when both document one parameter the declaration wins
 	// (see deduplicateParameters). Never serialised.
 	declared bool
+
+	// parsed marks a parameter whose schema comes from the parse its accessor's
+	// result goes into (issue #911). Another read of the parameter that is not
+	// parsed takes any string, so it wins (see deduplicateParameters). Never
+	// serialised.
+	parsed bool
 }
 
 // MarshalJSON writes Extensions as sibling keys of the parameter's own fields.

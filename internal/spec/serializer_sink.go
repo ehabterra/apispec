@@ -277,7 +277,8 @@ func (r *ResponsePatternMatcherImpl) contentTypeHeaderWrite(edge *metadata.CallG
 // rather than guessed (golden rule #7).
 //
 // A name/value write (byName) counts only when its name is the constant
-// Content-Type, and only on a route with no other declaration. A
+// Content-Type, and only when every other declaration on the route is on a
+// branch that returns without reaching it. A
 // constant empty value declares nothing there, nor as the only argument of a
 // setter that always names Content-Type (ContentTypeWrite.ValueOnly).
 func (r *ResponsePatternMatcherImpl) unknownContentTypeWrite(edge *metadata.CallGraphEdge) (unknown, byName bool) {

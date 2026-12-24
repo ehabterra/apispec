@@ -97,6 +97,7 @@ func HTTPSecondaryConfig() *APISpecConfig {
 			ResponseContext: ResponseContextConfig{
 				WriterTypeRegexes:           frameworkWriterTypes(),
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
+				SinkVarRegexes:              sinkVars(),
 				ContentTypeWrites:           stdlibContentTypeWrites(),
 				ImplicitStatus:              http.StatusOK,
 			},
@@ -462,6 +463,7 @@ func mergeResponseContext(primary *APISpecConfig, secondaries []*APISpecConfig) 
 		rc.WriterTypeRegexes = appendUniqueStrings(rc.WriterTypeRegexes, src.WriterTypeRegexes...)
 		rc.WriterCompatibleTypeRegexes = appendUniqueStrings(
 			rc.WriterCompatibleTypeRegexes, src.WriterCompatibleTypeRegexes...)
+		rc.SinkVarRegexes = appendUniqueStrings(rc.SinkVarRegexes, src.SinkVarRegexes...)
 		for _, w := range src.ContentTypeWrites {
 			if !seenCT[w] {
 				seenCT[w] = true

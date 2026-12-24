@@ -31,6 +31,11 @@ func main() {
 	e.GET("/helper-const-argument", helperConstArgument)
 	e.GET("/helper-runtime-argument", helperRuntimeArgument)
 	e.GET("/helper-argument-after-const", helperArgumentAfterConst)
+	e.GET("/helper-error-branch", helperErrorBranch)
+	e.GET("/runtime-before-error-branch", runtimeBeforeErrorBranch)
+	e.GET("/inline-error-branch", inlineErrorBranch)
+	e.GET("/declared-before-error-branch", declaredBeforeErrorBranch)
+	e.GET("/branch-without-return", branchWithoutReturn)
 	_ = e.Start(":8080")
 }
 
@@ -191,4 +196,61 @@ func helperArgumentAfterConst(c echo.Context) error {
 func send(c echo.Context, contentType string, body []byte) {
 	c.Response().Header().Set("Content-Type", contentType)
 	_, _ = c.Response().Write(body)
+}
+
+func helperErrorBranch(c echo.Context) error {
+	if c.QueryParam("a") != "" {
+		writeError(c, 404)
+		return nil
+	}
+	c.Response().Header().Set("Content-Type", c.QueryParam("type"))
+	_, _ = c.Response().Write([]byte("x"))
+	return nil
+}
+
+func runtimeBeforeErrorBranch(c echo.Context) error {
+	c.Response().Header().Set("Content-Type", c.QueryParam("type"))
+	if c.QueryParam("a") != "" {
+		writeError(c, 404)
+		return nil
+	}
+	_, _ = c.Response().Write([]byte("x"))
+	return nil
+}
+
+func inlineErrorBranch(c echo.Context) error {
+	if c.QueryParam("a") != "" {
+		c.Response().Header().Set("Content-Type", "application/json")
+		c.Response().WriteHeader(404)
+		_, _ = c.Response().Write([]byte("x"))
+		return nil
+	}
+	c.Response().Header().Set("Content-Type", c.QueryParam("type"))
+	_, _ = c.Response().Write([]byte("x"))
+	return nil
+}
+
+func declaredBeforeErrorBranch(c echo.Context) error {
+	c.Response().Header().Set("Content-Type", "text/csv")
+	if c.QueryParam("a") != "" {
+		writeError(c, 404)
+		return nil
+	}
+	c.Response().Header().Set("Content-Type", c.QueryParam("type"))
+	_, _ = c.Response().Write([]byte("x"))
+	return nil
+}
+
+func branchWithoutReturn(c echo.Context) error {
+	if c.QueryParam("a") != "" {
+		c.Response().Header().Set("Content-Type", "text/csv")
+	}
+	c.Response().Header().Set("Content-Type", c.QueryParam("type"))
+	_, _ = c.Response().Write([]byte("x"))
+	return nil
+}
+
+func writeError(c echo.Context, code int) {
+	c.Response().Header().Set("Content-Type", "application/json")
+	_ = c.JSON(code, map[string]string{"error": "no"})
 }
