@@ -24,6 +24,14 @@ func setS(l []T, v T)          { l[0] = v }
 
 var _ = maps.Copy[map[string]T, map[string]T]
 
+type NM map[string]T
+type NA [1]T
+type AM = map[string]T
+
+func (m NM) Set(v T)  { m["a"] = v }
+func (a *NA) Set(v T) { a[0] = v }
+func setAM(l AM, v T) { l["a"] = v }
+
 func map_index_GL(r *gin.Engine) {
 	l := map[string]T{"a": auth.Bearer()}
 	l["a"] = auth.Log()
@@ -316,6 +324,138 @@ func arr_filled_LG(r *gin.Engine) {
 	r.GET("/arr-filled-LG-sib", h)
 }
 
+func nmap_index_GL(r *gin.Engine) {
+	l := NM{"a": auth.Bearer()}
+	l["a"] = auth.Log()
+	g := r.Group("/nmap-index-GL")
+	for _, m := range l {
+		g.Use(m) // @nmap-index-GL
+	}
+	g.GET("/x", h)
+	r.GET("/nmap-index-GL-sib", h)
+}
+
+func nmap_index_LG(r *gin.Engine) {
+	l := NM{"a": auth.Log()}
+	l["a"] = auth.Bearer()
+	g := r.Group("/nmap-index-LG")
+	for _, m := range l {
+		g.Use(m) // @nmap-index-LG
+	}
+	g.GET("/x", h)
+	r.GET("/nmap-index-LG-sib", h)
+}
+
+func nmap_method_GL(r *gin.Engine) {
+	l := NM{"a": auth.Bearer()}
+	l.Set(auth.Log())
+	g := r.Group("/nmap-method-GL")
+	for _, m := range l {
+		g.Use(m) // @nmap-method-GL
+	}
+	g.GET("/x", h)
+	r.GET("/nmap-method-GL-sib", h)
+}
+
+func nmap_method_LG(r *gin.Engine) {
+	l := NM{"a": auth.Log()}
+	l.Set(auth.Bearer())
+	g := r.Group("/nmap-method-LG")
+	for _, m := range l {
+		g.Use(m) // @nmap-method-LG
+	}
+	g.GET("/x", h)
+	r.GET("/nmap-method-LG-sib", h)
+}
+
+func narr_index_GL(r *gin.Engine) {
+	l := NA{auth.Bearer()}
+	l[0] = auth.Log()
+	g := r.Group("/narr-index-GL")
+	for _, m := range l {
+		g.Use(m) // @narr-index-GL
+	}
+	g.GET("/x", h)
+	r.GET("/narr-index-GL-sib", h)
+}
+
+func narr_index_LG(r *gin.Engine) {
+	l := NA{auth.Log()}
+	l[0] = auth.Bearer()
+	g := r.Group("/narr-index-LG")
+	for _, m := range l {
+		g.Use(m) // @narr-index-LG
+	}
+	g.GET("/x", h)
+	r.GET("/narr-index-LG-sib", h)
+}
+
+func narr_method_GL(r *gin.Engine) {
+	l := NA{auth.Bearer()}
+	l.Set(auth.Log())
+	g := r.Group("/narr-method-GL")
+	for _, m := range l {
+		g.Use(m) // @narr-method-GL
+	}
+	g.GET("/x", h)
+	r.GET("/narr-method-GL-sib", h)
+}
+
+func narr_method_LG(r *gin.Engine) {
+	l := NA{auth.Log()}
+	l.Set(auth.Bearer())
+	g := r.Group("/narr-method-LG")
+	for _, m := range l {
+		g.Use(m) // @narr-method-LG
+	}
+	g.GET("/x", h)
+	r.GET("/narr-method-LG-sib", h)
+}
+
+func alias_index_GL(r *gin.Engine) {
+	l := AM{"a": auth.Bearer()}
+	l["a"] = auth.Log()
+	g := r.Group("/alias-index-GL")
+	for _, m := range l {
+		g.Use(m) // @alias-index-GL
+	}
+	g.GET("/x", h)
+	r.GET("/alias-index-GL-sib", h)
+}
+
+func alias_index_LG(r *gin.Engine) {
+	l := AM{"a": auth.Log()}
+	l["a"] = auth.Bearer()
+	g := r.Group("/alias-index-LG")
+	for _, m := range l {
+		g.Use(m) // @alias-index-LG
+	}
+	g.GET("/x", h)
+	r.GET("/alias-index-LG-sib", h)
+}
+
+func alias_method_GL(r *gin.Engine) {
+	l := AM{"a": auth.Bearer()}
+	setAM(l, auth.Log())
+	g := r.Group("/alias-method-GL")
+	for _, m := range l {
+		g.Use(m) // @alias-method-GL
+	}
+	g.GET("/x", h)
+	r.GET("/alias-method-GL-sib", h)
+}
+
+func alias_method_LG(r *gin.Engine) {
+	l := AM{"a": auth.Log()}
+	setAM(l, auth.Bearer())
+	g := r.Group("/alias-method-LG")
+	for _, m := range l {
+		g.Use(m) // @alias-method-LG
+	}
+	g.GET("/x", h)
+	r.GET("/alias-method-LG-sib", h)
+}
+
 func arr_filled_range_GL(r *gin.Engine) {
 	var l [2]T
 	l[0] = auth.Log()
@@ -384,6 +524,18 @@ func main() {
 	arr_part_LG(r)
 	arr_filled_GL(r)
 	arr_filled_LG(r)
+	nmap_index_GL(r)
+	nmap_index_LG(r)
+	nmap_method_GL(r)
+	nmap_method_LG(r)
+	narr_index_GL(r)
+	narr_index_LG(r)
+	narr_method_GL(r)
+	narr_method_LG(r)
+	alias_index_GL(r)
+	alias_index_LG(r)
+	alias_method_GL(r)
+	alias_method_LG(r)
 	arr_filled_range_GL(r)
 	arr_filled_range_LG(r)
 	param_GL(r, auth.Log())

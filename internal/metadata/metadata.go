@@ -2524,13 +2524,14 @@ func nilable(t types.Type) bool {
 	return false
 }
 
-// sharedElements names the map and array variables fn's body uses in a way that
-// can change their elements without saying so (Function.SharedElements). The
+// sharedElements names the map and array variables of fn's body, whatever their
+// type is called, and says which are used in a way that can change their elements
+// without saying so (Function.SharedElements). The
 // uses that cannot are the plain ones: an index (`l[k] = v`, `l[k]`), a range,
 // `len`, `cap`, `delete` and `clear`, and the variable's own declaration or
 // assignment. Anything else (an argument, a slice of it, `&l`, an alias, a
 // closure's capture of it by a call) hands it to code this pass does not follow.
-func sharedElements(fn *ast.FuncDecl, info *types.Info) []string {
+func sharedElements(fn *ast.FuncDecl, info *types.Info) map[string]bool {
 	if fn.Body == nil || info == nil {
 		return nil
 	}
@@ -2575,15 +2576,13 @@ func sharedElements(fn *ast.FuncDecl, info *types.Info) []string {
 		case *ast.CallExpr:
 			plain = isBuiltinCall(p, "len", info) || isBuiltinCall(p, "cap", info) || isBuiltinCall(p, "delete", info) || isBuiltinCall(p, "clear", info)
 		}
-		if !plain {
-			seen[id.Name] = true
-		}
+		seen[id.Name] = seen[id.Name] || !plain
 		return true
 	})
 	if len(seen) == 0 {
 		return nil
 	}
-	return slices.Sorted(maps.Keys(seen))
+	return seen
 }
 
 // sliceStores returns what fn's body puts in a slice variable's elements other

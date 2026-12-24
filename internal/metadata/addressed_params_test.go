@@ -828,7 +828,14 @@ func Fn(arg map[string]int) {
 	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
 		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
 	want := []string{"addr", "alias", "arg", "copied", "elem", "handed", "other", "sliced"}
-	if got := md.FunctionInPackage("p", "Fn").SharedElements; !slices.Equal(got, want) {
+	var got []string
+	for name, shared := range md.FunctionInPackage("p", "Fn").SharedElements {
+		if shared {
+			got = append(got, name)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
 		t.Errorf("Fn shares the elements of %v, want %v", got, want)
 	}
 }

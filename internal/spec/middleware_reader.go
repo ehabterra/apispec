@@ -18,7 +18,6 @@ import (
 	"slices"
 
 	"github.com/ehabterra/apispec/internal/metadata"
-	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
 // maxMiddlewareReads bounds one resolution by the variables and lists it reads
@@ -311,7 +310,7 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 				return listed{inside: !r.fromOutside(&w.Value, readPoint{pos: from, strict: true})}
 			}
 			part := r.listRefs(&w.Value, arg, readPoint{pos: from, strict: true})
-			if t := list.TypeRef(); t != nil && (t.Kind == typemodel.KindMap || t.Kind == typemodel.KindArray) {
+			if _, keyed := r.body.shared[list.GetName()]; keyed {
 				// What is stored in or deleted from a map or an array is known for
 				// slices only (SliceStores), so its elements are candidates.
 				part.readable, part.inside = false, part.inside || r.elementStored(list.GetName())
@@ -345,7 +344,7 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 // where it can be seen to (`l["a"] = mw`), or uses it in a way that may (handed
 // to a call, aliased, copied into: Function.SharedElements).
 func (r *middlewareReader) elementStored(name string) bool {
-	if slices.Contains(r.body.shared, name) {
+	if r.body.shared[name] {
 		return true
 	}
 	for _, writes := range r.body.assigns {

@@ -1297,7 +1297,7 @@ type Method struct {
 	// SliceStores: see Function.SliceStores.
 	SliceStores map[string][]Assignment `yaml:"-"`
 	// SharedElements: see Function.SharedElements.
-	SharedElements []string `yaml:"-"`
+	SharedElements map[string]bool `yaml:"-"`
 	// LocalDecls: see Function.LocalDecls.
 	LocalDecls map[string]LocalDecl `yaml:"-"`
 	// LiteralVars lists, by the position of a function literal in the method's
@@ -1428,12 +1428,13 @@ type Function struct {
 	// to one listed here need not be all it holds. Not serialized, like
 	// AddressedParams.
 	SliceStores map[string][]Assignment `yaml:"-"`
-	// SharedElements names the map and array variables the body uses other than
+	// SharedElements holds, by name, the variables of a map or an array type the
+	// body uses, named types and aliases included. True for one used other than
 	// by indexing, ranging over or measuring them: handed to a call, copied from
 	// or into (`copy(a[:], …)`, `maps.Copy`), sliced, aliased or addressed. Their
 	// elements may then change where the body does not say, which SliceStores
-	// records for slices only. Sorted; not serialized, like AddressedParams.
-	SharedElements []string `yaml:"-"`
+	// records for slices only. Not serialized, like AddressedParams.
+	SharedElements map[string]bool `yaml:"-"`
 	// LocalDecls holds, by name, what the body's declarations of local
 	// variables say that AssignmentMap cannot: how many variables share the
 	// name, whether one starts at its zero value (`var items []Item`, which

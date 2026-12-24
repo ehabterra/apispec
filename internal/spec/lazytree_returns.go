@@ -1278,7 +1278,7 @@ type calleeBody struct {
 	// out.
 	varDecls map[string][]metadata.Assignment
 	// shared is the body's SharedElements.
-	shared []string
+	shared map[string]bool
 	// found reports that a declaration was recorded at all.
 	found bool
 }

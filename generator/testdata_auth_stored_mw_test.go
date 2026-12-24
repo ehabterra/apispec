@@ -35,7 +35,8 @@ func TestTestdata_AuthStoredMiddleware(t *testing.T) {
 	quiet := []string{"map-reassign-GL", "arr-reassign-GL"}
 	var tags []string
 	for _, id := range []string{"map-index", "map-redo", "map-alias", "map-copy", "map-helper", "map-reassign",
-		"arr-index", "arr-reassign", "arr-alias", "arr-copy", "arr-helper", "arr-part", "arr-filled", "arr-filled-range"} {
+		"arr-index", "arr-reassign", "arr-alias", "arr-copy", "arr-helper", "arr-part", "arr-filled", "arr-filled-range",
+		"nmap-index", "nmap-method", "narr-index", "narr-method", "alias-index", "alias-method"} {
 		tags = append(tags, id+"-GL", id+"-LG")
 	}
 	tags = append(tags, "param-GL", "param-LG")
