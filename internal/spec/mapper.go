@@ -802,8 +802,7 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 	return paths
 }
 
-// dropUnusedComponents removes component schemas nothing references: a HEAD
-// response body is stripped (RFC 9110 §9.3.2), so its schemas stay behind.
+// dropUnusedComponents removes component schemas left unreferenced after HEAD bodies are stripped (RFC 9110 §9.3.2).
 func dropUnusedComponents(spec *OpenAPISpec) {
 	if spec == nil || spec.Components == nil {
 		return

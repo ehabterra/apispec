@@ -73,15 +73,16 @@ func TestTestdata_HeadResponseBody(t *testing.T) {
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 	for _, p := range []string{"/bin/{id}", "/items/{id}", "/only", "/head-only"} {
-		head, get := opFor(out.Paths[p], "HEAD"), opFor(out.Paths[p], "GET")
-		if head == nil || head.Responses["200"].Description == "" || len(head.Responses["200"].Content) != 0 {
+		if head := opFor(out.Paths[p], "HEAD"); head == nil || head.Responses["200"].Description == "" || len(head.Responses["200"].Content) != 0 {
 			t.Fatalf("HEAD %s: 200 must exist and have no content", p)
 		}
+	}
+	for _, p := range []string{"/bin/{id}", "/items/{id}"} {
+		head, get := opFor(out.Paths[p], "HEAD"), opFor(out.Paths[p], "GET")
 		if get == nil {
-			continue
+			t.Fatalf("GET %s missing", p)
 		}
-		mt := get.Responses["200"].Content["application/json"]
-		if len(head.Responses["200"].Headers) == 0 || mt.Schema == nil || out.Components.Schemas[strings.TrimPrefix(mt.Schema.Ref, "#/components/schemas/")] == nil {
+		if mt := get.Responses["200"].Content["application/json"]; len(head.Responses["200"].Headers) == 0 || mt.Schema == nil || out.Components.Schemas[strings.TrimPrefix(mt.Schema.Ref, "#/components/schemas/")] == nil {
 			t.Errorf("%s: want HEAD headers and a resolving GET JSON schema", p)
 		}
 	}
