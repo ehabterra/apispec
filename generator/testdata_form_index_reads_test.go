@@ -38,6 +38,7 @@ func TestTestdata_FormIndexReads(t *testing.T) {
 		{"/index-first", []string{"query q string", "query sort string"}},
 		{"/writes", nil},
 		{"/unknown", nil},
+		{"/concatenated", []string{"header X string", "query abc array", "query subtag array"}},
 		{"/wrapped", nil},
 		{"/literal", []string{"query literal array"}},
 		{"/outgoing", nil},

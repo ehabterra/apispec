@@ -109,24 +109,30 @@ func recordFrameReads(name, recv, pkgName string, sig *ast.FuncType, body *ast.B
 		return r
 	}
 	skipped := map[*ast.IndexExpr]bool{}
+	markWrite := func(target ast.Expr) {
+		for {
+			index, ok := ast.Unparen(target).(*ast.IndexExpr)
+			if !ok {
+				return
+			}
+			skipped[index] = true
+			if read, ok := requestIndexRead(index, info, params, reassigned); ok {
+				written[sameKey(read)] = true
+			}
+			target = index.X
+		}
+	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			return false
 		case *ast.AssignStmt:
 			for _, lhs := range n.Lhs {
-				for e := ast.Unparen(lhs); ; {
-					index, ok := e.(*ast.IndexExpr)
-					if !ok {
-						break
-					}
-					skipped[index] = true
-					if read, ok := requestIndexRead(index, info, params, reassigned); ok {
-						written[sameKey(read)] = true
-					}
-					e = ast.Unparen(index.X)
-				}
+				markWrite(lhs)
 			}
+		case *ast.RangeStmt:
+			markWrite(n.Key)
+			markWrite(n.Value)
 		case *ast.CallExpr:
 			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok && info.Uses[id] == types.Universe.Lookup("len") && len(n.Args) == 1 {
 				if index, ok := ast.Unparen(n.Args[0]).(*ast.IndexExpr); ok {

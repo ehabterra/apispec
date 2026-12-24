@@ -68,7 +68,21 @@ func (e *Extractor) boundConstant(node TrackerNodeInterface, param string) strin
 		return ""
 	}
 	arg, _ := resolveValueThroughParams(&bound, node)
+	return constantText(arg)
+}
+
+func constantText(arg *metadata.CallArgument) string {
+	if arg == nil {
+		return ""
+	}
 	switch arg.GetKind() {
+	case metadata.KindParen:
+		return constantText(arg.X)
+	case metadata.KindBinary:
+		left, right := constantText(arg.X), constantText(arg.Fun)
+		if arg.GetValue() == "+" && left != "" && right != "" {
+			return left + right
+		}
 	case metadata.KindLiteral:
 		return literalValue(arg.GetValue())
 	case metadata.KindIdent, metadata.KindSelector:

@@ -94,6 +94,15 @@ func writes(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	}
 	put(r, "stored", "1")
+	for _, r.Form["ranged"] = range [][]string{{"1"}} {
+	}
+}
+
+func concatenated(w http.ResponseWriter, r *http.Request) {
+	_ = values(r, "sub"+tagKey)
+	_ = values(r, "a"+("b"+"c"))
+	_ = values(r, "run"+mutableKey)
+	_ = values(r, "header"+r.Header.Get("X"))
 }
 
 var mutableKey = "mutable"
@@ -204,6 +213,7 @@ func main() {
 	mux.HandleFunc("GET /index-first", indexFirst)
 	mux.HandleFunc("GET /writes", writes)
 	mux.HandleFunc("GET /unknown", unknown)
+	mux.HandleFunc("GET /concatenated", concatenated)
 	mux.HandleFunc("GET /wrapped", wrapped())
 	mux.HandleFunc("GET /literal", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.URL.Query()["literal"]
