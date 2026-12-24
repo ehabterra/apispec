@@ -169,6 +169,26 @@ func keepQuietDirect(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(dst).Encode(User{})
 }
 
+// keepReplaced has its sink swapped for the response writer.
+func keepReplaced(w http.ResponseWriter, r *http.Request) {
+	dst := sink
+	replace(&dst, w)
+	_ = json.NewEncoder(dst).Encode(User{})
+}
+
+func replace(dst *stream.Writer, with stream.Writer) { *dst = with }
+
+// dropTwice reaches one sink by two assignments.
+func dropTwice(w http.ResponseWriter, r *http.Request) {
+	base := sink
+	dst := base
+	if r.URL.Query().Has("again") {
+		dst = base
+	}
+	_ = json.NewEncoder(dst).Encode(Probe{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // dropBoth picks between two sinks.
 func dropBoth(w http.ResponseWriter, r *http.Request) {
 	dst := sink
@@ -220,6 +240,8 @@ func main() {
 	http.HandleFunc("GET /keep/relay", keepRelay)
 	http.HandleFunc("GET /keep/live", keepLive)
 	http.HandleFunc("GET /drop/both", dropBoth)
+	http.HandleFunc("GET /drop/twice", dropTwice)
+	http.HandleFunc("GET /keep/replaced", keepReplaced)
 	http.HandleFunc("GET /keep/quiet", keepQuiet)
 	http.HandleFunc("GET /keep/either", keepEither)
 	http.HandleFunc("GET /keep/either-reversed", keepEitherReversed)

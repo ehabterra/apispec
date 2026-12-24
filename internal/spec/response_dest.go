@@ -155,7 +155,12 @@ func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *
 			if seen[name] {
 				return false
 			}
+			// Marked for its own walk only: another path may lead here again.
 			seen[name] = true
+			defer delete(seen, name)
+			if addressedLocal(edge, name) {
+				return false // `replace(&dst, w)` stores what no assignment shows
+			}
 			assigns := assignmentsAt(r.contextProvider, edge, name)
 			for i := range assigns {
 				if !r.holdsOnlySinks(&assigns[i].Value, edge, seen) {
@@ -171,6 +176,25 @@ func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *
 				matchAny(r.sinkVarREs, arg.Sel.GetPkg()+"."+arg.Sel.GetName())
 		default:
 			return false
+		}
+	}
+	return false
+}
+
+// addressedLocal reports whether the function a call is in takes the address of
+// its variable name, so something else may write it.
+func addressedLocal(edge *metadata.CallGraphEdge, name string) bool {
+	if edge == nil {
+		return false
+	}
+	frames := []*metadata.Call{&edge.Caller, edge.ParentFunction}
+	for _, frame := range frames {
+		if frame == nil {
+			continue
+		}
+		fn, m := frameDecl(*frame)
+		if fn != nil && fn.LocalDecls[name].Addressed || m != nil && m.LocalDecls[name].Addressed {
+			return true
 		}
 	}
 	return false
