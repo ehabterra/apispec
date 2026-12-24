@@ -339,6 +339,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	// entire serialized metadata) per run.
 	sortedPkgNames := slices.Sorted(maps.Keys(pkgs))
 	metadata.initNames = buildInitNames(pkgs)
+	metadata.indexGenericReceivers(pkgs, fileToInfo)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
@@ -3492,6 +3493,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			ParsedBy:       metadata.parsed.calls[call],
 			ParsedKeys:     metadata.parsed.keys[call],
 			meta:           metadata,
+		}
+		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+			cgEdge.OwnReceiverCall = metadata.isOwnReceiverCall(sel, info)
 		}
 
 		if parentFunction != nil {

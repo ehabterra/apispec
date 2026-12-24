@@ -106,6 +106,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `{}`. Whitespace that JSON allows around a document no longer hides the
   type, also when a helper returns the bytes (#1018, thanks
   @abdelrahmanwesamgad in #1023).
+- **A handler registered as a method value of a generic type names the type
+  argument.** `m.HandleFunc("POST /users", (&Crud[User]{}).create)` documented
+  the bodies in `create` as a component `T`. Where the registration holds `x.m`
+  and `x` is a generic type with type arguments, the method's bodies and the
+  calls it makes on its own receiver now use them. A handler reached any other
+  way, such as through a variable holding the method value, a helper, a wrapper,
+  an embedded type or a generic function, is documented as before (#1032).
 
 ## [0.5.18] - 2026-12-24
 
