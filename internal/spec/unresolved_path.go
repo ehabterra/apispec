@@ -92,7 +92,8 @@ func dropUnresolvedPathRoutes(routes []*RouteInfo) ([]*RouteInfo, []UnresolvedPa
 }
 
 // undocumentablePath reports whether the route cannot be given an operation,
-// and why. Two ways, both about the path APISpec would emit:
+// and why. A route whose verbs are in a package variable the program changes is
+// one; the other two ways are about the path APISpec would emit:
 //
 //  1. Nothing about the location is known — the route's own path resolved to
 //     placeholders and so did the prefix it is mounted at. `/{pattern}` from a
