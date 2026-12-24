@@ -38,6 +38,15 @@ func TestTestdata_WriteSinkAppend(t *testing.T) {
 		{"/returned", "Returned"},
 		{"/returned-var", "ReturnedVar"},
 		{"/appended-call", "AppendedCall"},
+		// A fallback for a failed marshal keeps the type, as before #1018.
+		{"/helper-fallback", "HelperFallback"},
+		// An alias keeps what its source held when it was appended to.
+		{"/alias-kept", "First"},
+		{"/alias-chain", "First"},
+		{"/helper-alias", "HelperAlias"},
+		// A named byte constant is as known as its literal.
+		{"/named-byte", "NamedByte"},
+		{"/typed-byte", "TypedByte"},
 	} {
 		op := opFor(out.Paths[tc.path], "GET")
 		if op == nil {
@@ -57,6 +66,17 @@ func TestTestdata_WriteSinkAppend(t *testing.T) {
 		{"/mixed", "Mixed"},
 		{"/other-reassigned", "OtherReassigned"},
 		{"/prefixed", "Prefixed"},
+		{"/alias-kept", "Second"},
+		{"/alias-chain", "Second"},
+		// A helper's returned local is what reaches the return.
+		{"/helper-dirty", "HelperDirty"},
+		{"/helper-dirty-self", "HelperDirtySelf"},
+		{"/helper-dirty-branch", "HelperDirtyBranch"},
+		{"/helper-dirty-later", "HelperDirtyLater"},
+		{"/helper-replaced", "HelperReplaced"},
+		{"/named-brace", "NamedBrace"},
+		// A variable may hold anything by the time it is appended.
+		{"/variable-byte", "VariableByte"},
 	} {
 		op := opFor(out.Paths[tc.path], "GET")
 		if op == nil {

@@ -212,6 +212,239 @@ func writePrefixed(w http.ResponseWriter, v any) {
 
 func prefixed(w http.ResponseWriter, r *http.Request) { writePrefixed(w, Prefixed{ID: "1"}) }
 
+type First struct {
+	A string `json:"a"`
+}
+
+type Second struct {
+	B string `json:"b"`
+}
+
+func aliasKept(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	b, _ := json.Marshal(First{A: "1"})
+	c := append(b, '\n')
+	b, _ = json.Marshal(Second{B: "2"})
+	_, _ = w.Write(c)
+	_ = b
+}
+
+func aliasChain(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	b, _ := json.Marshal(First{A: "1"})
+	c := append(b, '\n')
+	b, _ = json.Marshal(Second{B: "2"})
+	d := append(c, ' ')
+	_, _ = w.Write(d)
+	_ = b
+}
+
+type HelperDirty struct {
+	ID string `json:"id"`
+}
+
+func encodeHelperDirty(v any) []byte {
+	b, _ := json.Marshal(v)
+	line := append(b, '\n')
+	line = append(line, 'x')
+	return line
+}
+
+func writeHelperDirty(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(encodeHelperDirty(v))
+}
+
+func helperDirty(w http.ResponseWriter, r *http.Request) {
+	writeHelperDirty(w, HelperDirty{ID: "1"})
+}
+
+type HelperDirtySelf struct {
+	ID string `json:"id"`
+}
+
+func encodeHelperDirtySelf(v any) []byte {
+	b, _ := json.Marshal(v)
+	b = append(b, 'x')
+	return b
+}
+
+func writeHelperDirtySelf(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(encodeHelperDirtySelf(v))
+}
+
+func helperDirtySelf(w http.ResponseWriter, r *http.Request) {
+	writeHelperDirtySelf(w, HelperDirtySelf{ID: "1"})
+}
+
+type HelperDirtyBranch struct {
+	ID string `json:"id"`
+}
+
+func encodeHelperDirtyBranch(v any) []byte {
+	b, _ := json.Marshal(v)
+	line := append(b, '\n')
+	if len(line) > 1 {
+		line = append(line, suffix...)
+	}
+	line = append(line, '\n')
+	return line
+}
+
+func writeHelperDirtyBranch(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(encodeHelperDirtyBranch(v))
+}
+
+func helperDirtyBranch(w http.ResponseWriter, r *http.Request) {
+	writeHelperDirtyBranch(w, HelperDirtyBranch{ID: "1"})
+}
+
+type HelperDirtyLater struct {
+	ID string `json:"id"`
+}
+
+func encodeHelperDirtyLater(v any) []byte {
+	b, _ := json.Marshal(v)
+	line := append(b, '\n')
+	if len(line) > 1 {
+		return line
+	}
+	line = append(line, 'x')
+	return line
+}
+
+func writeHelperDirtyLater(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(encodeHelperDirtyLater(v))
+}
+
+func helperDirtyLater(w http.ResponseWriter, r *http.Request) {
+	writeHelperDirtyLater(w, HelperDirtyLater{ID: "1"})
+}
+
+type HelperReplaced struct {
+	ID string `json:"id"`
+}
+
+func encodeHelperReplaced(v any) []byte {
+	b, _ := json.Marshal(v)
+	line := append(b, '\n')
+	line = []byte("plain")
+	return line
+}
+
+func writeHelperReplaced(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(encodeHelperReplaced(v))
+}
+
+func helperReplaced(w http.ResponseWriter, r *http.Request) {
+	writeHelperReplaced(w, HelperReplaced{ID: "1"})
+}
+
+type HelperAlias struct {
+	ID string `json:"id"`
+}
+
+func encodeHelperAlias(v any) []byte {
+	b, _ := json.Marshal(v)
+	line := append(b, '\n')
+	b = append(b, 'x')
+	_ = b
+	return line
+}
+
+func writeHelperAlias(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(encodeHelperAlias(v))
+}
+
+func helperAlias(w http.ResponseWriter, r *http.Request) {
+	writeHelperAlias(w, HelperAlias{ID: "1"})
+}
+
+const newlineByte = '\n'
+
+const typedByte byte = '\n'
+
+const braceByte = '}'
+
+var varByte byte = '\n'
+
+type NamedByte struct {
+	ID string `json:"id"`
+}
+
+func writeNamedByte(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	out, _ := json.Marshal(v)
+	_, _ = w.Write(append(out, newlineByte))
+}
+
+func namedByte(w http.ResponseWriter, r *http.Request) { writeNamedByte(w, NamedByte{ID: "1"}) }
+
+type TypedByte struct {
+	ID string `json:"id"`
+}
+
+func writeTypedByte(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	out, _ := json.Marshal(v)
+	_, _ = w.Write(append(out, typedByte))
+}
+
+func typedByteH(w http.ResponseWriter, r *http.Request) { writeTypedByte(w, TypedByte{ID: "1"}) }
+
+type NamedBrace struct {
+	ID string `json:"id"`
+}
+
+func writeNamedBrace(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	out, _ := json.Marshal(v)
+	_, _ = w.Write(append(out, braceByte))
+}
+
+func namedBrace(w http.ResponseWriter, r *http.Request) { writeNamedBrace(w, NamedBrace{ID: "1"}) }
+
+type VariableByte struct {
+	ID string `json:"id"`
+}
+
+func writeVariableByte(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	out, _ := json.Marshal(v)
+	_, _ = w.Write(append(out, varByte))
+}
+
+func variableByte(w http.ResponseWriter, r *http.Request) {
+	writeVariableByte(w, VariableByte{ID: "1"})
+}
+
+type HelperFallback struct {
+	ID string `json:"id"`
+}
+
+// A fallback for a failed marshal: the helper still documents the marshalled type.
+func encodeHelperFallback(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		b = []byte("{}")
+	}
+	return b
+}
+
+func writeHelperFallback(w http.ResponseWriter, v any) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(encodeHelperFallback(v))
+}
+
+func helperFallback(w http.ResponseWriter, r *http.Request) {
+	writeHelperFallback(w, HelperFallback{ID: "1"})
+}
+
 func encodeReturned(v any) []byte {
 	out, _ := json.Marshal(v)
 	return append(out, '\n')
@@ -246,5 +479,18 @@ func main() {
 	mux.HandleFunc("GET /mixed", mixed)
 	mux.HandleFunc("GET /other-reassigned", otherReassigned)
 	mux.HandleFunc("GET /prefixed", prefixed)
+	mux.HandleFunc("GET /alias-kept", aliasKept)
+	mux.HandleFunc("GET /alias-chain", aliasChain)
+	mux.HandleFunc("GET /helper-dirty", helperDirty)
+	mux.HandleFunc("GET /helper-dirty-self", helperDirtySelf)
+	mux.HandleFunc("GET /helper-dirty-branch", helperDirtyBranch)
+	mux.HandleFunc("GET /helper-dirty-later", helperDirtyLater)
+	mux.HandleFunc("GET /helper-replaced", helperReplaced)
+	mux.HandleFunc("GET /helper-alias", helperAlias)
+	mux.HandleFunc("GET /named-byte", namedByte)
+	mux.HandleFunc("GET /typed-byte", typedByteH)
+	mux.HandleFunc("GET /named-brace", namedBrace)
+	mux.HandleFunc("GET /variable-byte", variableByte)
+	mux.HandleFunc("GET /helper-fallback", helperFallback)
 	_ = http.ListenAndServe(":8080", mux)
 }

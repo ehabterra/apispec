@@ -37,12 +37,6 @@ import (
 // outbound request) is simply never reached from a sink, so it never becomes a
 // response.
 func (r *ResponsePatternMatcherImpl) unwrapWriteSink(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) *metadata.CallArgument {
-	return r.unwrapWrittenBytes(arg, edge, 0)
-}
-
-// unwrapWrittenBytes is unwrapWriteSink, hops renames deep (`c := append(b,
-// '\n')` leads from c to b).
-func (r *ResponsePatternMatcherImpl) unwrapWrittenBytes(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, hops int) *metadata.CallArgument {
 	if arg == nil || edge == nil || len(r.cfg.Framework.ResponseContext.BodyTransforms) == 0 {
 		return nil
 	}
@@ -50,48 +44,90 @@ func (r *ResponsePatternMatcherImpl) unwrapWrittenBytes(arg *metadata.CallArgume
 	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
 		arg = arg.X
 	}
-	arg = trimWhitespaceAppends(arg)
 	if arg == nil {
 		return nil
 	}
 
 	// Direct local assignment: b, _ := json.Marshal(v); w.Write(b). The
 	// assignment records the transform's callee (func + pkg) and its RHS call,
-	// whose payload argument is the response value.
-	if arg.GetKind() == metadata.KindIdent {
-		assigns := r.sinkAssignments(edge, arg.GetName())
-		// Latest first, stepping over `b = append(b, '\n')`.
-		for i := len(assigns) - 1; i >= 0; i-- {
-			a := assigns[i]
-			if idx, ok := r.matchBodyTransform(a.CalleeFunc, a.CalleePkg); ok {
-				if a.Value.GetKind() == metadata.KindCall && len(a.Value.Args) > idx {
-					return a.Value.Args[idx]
-				}
-				break
-			}
-			base := trimWhitespaceAppends(&a.Value)
-			if base == &a.Value {
-				break
-			}
-			if base.GetKind() == metadata.KindIdent && base.GetName() == arg.GetName() {
-				continue
-			}
-			if hops < maxBuiltLocallyHops {
-				return r.unwrapWrittenBytes(base, edge, hops+1)
-			}
-			break
-		}
+	// whose payload argument is the response value. The sink itself is not a
+	// read point: the latest assignment to the written name answers.
+	src := r.traceBytes(arg, srcPoint{}, func(name string) []metadata.Assignment {
+		return r.sinkAssignments(edge, name)
+	})
+	if src.payload != nil {
+		return src.payload
 	}
 
 	// Helper-return hop: w.Write(encode(v)) where encode returns a transform
 	// result (`b, _ := json.Marshal(e); return b`). The payload is the helper's
 	// parameter bound to THIS call's argument, so the type resolves in the
 	// caller's scope from the actual call-site value.
-	if arg.GetKind() == metadata.KindCall {
-		return r.unwrapHelperReturn(arg, edge)
+	if src.expr != nil && src.expr.GetKind() == metadata.KindCall {
+		return r.unwrapHelperReturn(src.expr, edge)
 	}
 
 	return nil
+}
+
+// srcPoint is where in a function a value is read: only assignments written
+// ahead of it can have supplied the value. The zero point bounds nothing.
+type srcPoint struct{ line, col int }
+
+func (p srcPoint) admits(q srcPoint) bool {
+	return p == srcPoint{} || q.line < p.line || (q.line == p.line && q.col < p.col)
+}
+
+func srcPointOf(position string) srcPoint {
+	_, line, col := parsePosition(position)
+	return srcPoint{line: line, col: col}
+}
+
+// bytesSource is what traceBytes found behind written bytes: the payload of the
+// transform that produced a local, or else the expression the bytes are, for
+// the caller to judge. Both are nil when neither is known. appended reports that
+// a local on the way was appended something other than JSON whitespace.
+type bytesSource struct {
+	expr, payload *metadata.CallArgument
+	appended      bool
+}
+
+// traceBytes follows expr back through whitespace appends and the locals they
+// were stored in, reading each local as of the statement that read it: in
+// `c := append(b, '\n'); b, _ = json.Marshal(other)`, c still holds the first b.
+// Each step moves to an earlier statement, so `b = append(b, '\n')` ends too.
+func (r *ResponsePatternMatcherImpl) traceBytes(expr *metadata.CallArgument, at srcPoint, lookup func(string) []metadata.Assignment) bytesSource {
+	expr = trimWhitespaceAppends(expr)
+	for expr != nil && expr.GetKind() == metadata.KindIdent {
+		assigns := lookup(expr.GetName())
+		i := len(assigns) - 1
+		for i >= 0 && !at.admits(srcPointOf(r.contextProvider.GetString(assigns[i].Position))) {
+			i--
+		}
+		if i < 0 {
+			break
+		}
+		a := assigns[i]
+		if idx, ok := r.matchBodyTransform(a.CalleeFunc, a.CalleePkg); ok {
+			if a.Value.GetKind() == metadata.KindCall && len(a.Value.Args) > idx {
+				return bytesSource{payload: a.Value.Args[idx]}
+			}
+			return bytesSource{}
+		}
+		base := trimWhitespaceAppends(&a.Value)
+		if base == &a.Value {
+			return bytesSource{appended: isBuiltinAppend(base)}
+		}
+		at = srcPointOf(r.contextProvider.GetString(a.Position))
+		if at == (srcPoint{}) {
+			return bytesSource{}
+		}
+		if isBuiltinAppend(base) {
+			return bytesSource{appended: true}
+		}
+		expr = base
+	}
+	return bytesSource{expr: expr}
 }
 
 // writesElsewhere reports whether this call provably writes somewhere other
@@ -242,59 +278,61 @@ func (r *ResponsePatternMatcherImpl) unwrapHelperReturn(call *metadata.CallArgum
 // helperSerializedParam returns the name of the parameter that fn serializes via
 // a body transform and returns, or "" when fn does not return a serialized
 // parameter. It inspects each returned value: a returned transform call
-// (`return json.Marshal(p)`), or a returned local whose assignment is a
-// transform (`b, _ := json.Marshal(p); return b`).
+// (`return json.Marshal(p)`), or a returned local, traced from the assignment
+// that reaches the return (`b, _ := json.Marshal(p); return b`). A returned
+// local that was appended other bytes on any return leaves fn unresolved.
 func (r *ResponsePatternMatcherImpl) helperSerializedParam(fn *metadata.Function) string {
-	var consider func(rv *metadata.CallArgument, hops int) string
-	consider = func(rv *metadata.CallArgument, hops int) string {
-		rv = trimWhitespaceAppends(rv)
-		if rv == nil {
-			return ""
-		}
-		// return json.Marshal(p)
-		if rv.GetKind() == metadata.KindCall && rv.Fun != nil {
-			if idx, ok := r.matchBodyTransform(calleeNameOf(rv.Fun), rv.Fun.GetPkg()); ok && len(rv.Args) > idx {
-				if p := rv.Args[idx]; p.GetKind() == metadata.KindIdent {
-					return p.GetName()
-				}
-			}
-			return ""
-		}
-		// return b, where b, _ := json.Marshal(p)
+	param, appended := "", false
+	consider := func(rv *metadata.CallArgument) {
 		if rv.GetKind() == metadata.KindIdent {
-			for _, a := range fn.AssignmentMap[rv.GetName()] {
-				if idx, ok := r.matchBodyTransform(a.CalleeFunc, a.CalleePkg); ok {
-					if a.Value.GetKind() == metadata.KindCall && len(a.Value.Args) > idx {
-						if p := a.Value.Args[idx]; p.GetKind() == metadata.KindIdent {
-							return p.GetName()
-						}
-					}
+			assigns := fn.AssignmentMap[rv.GetName()]
+			// An update that appends other bytes changes what is returned, on any path.
+			for i := range assigns {
+				if a := &assigns[i]; isBuiltinAppend(&a.Value) && trimWhitespaceAppends(&a.Value) == &a.Value {
+					appended = true
+					return
 				}
-				// b := append(out, '\n'); return b
-				base := trimWhitespaceAppends(&a.Value)
-				if base != &a.Value && hops < maxBuiltLocallyHops &&
-					(base.GetKind() != metadata.KindIdent || base.GetName() != rv.GetName()) {
-					if p := consider(base, hops+1); p != "" {
-						return p
+			}
+			// return b, where b, _ := json.Marshal(p): as before, any such assignment
+			// answers, so a fallback (`if err != nil { b = []byte("{}") }`) keeps the type.
+			for _, a := range assigns {
+				if idx, ok := r.matchBodyTransform(a.CalleeFunc, a.CalleePkg); ok &&
+					a.Value.GetKind() == metadata.KindCall && len(a.Value.Args) > idx {
+					if p := a.Value.Args[idx]; param == "" && p.GetKind() == metadata.KindIdent {
+						param = p.GetName()
 					}
+					return
 				}
 			}
 		}
-		return ""
+		// Otherwise follow whitespace appends back from the return.
+		src := r.traceBytes(rv, srcPointOf(rv.GetPosition()), func(name string) []metadata.Assignment {
+			return fn.AssignmentMap[name]
+		})
+		appended = appended || src.appended
+		payload := src.payload
+		// return json.Marshal(p)
+		if call := src.expr; call != nil && call.GetKind() == metadata.KindCall && call.Fun != nil {
+			if idx, ok := r.matchBodyTransform(calleeNameOf(call.Fun), call.Fun.GetPkg()); ok && len(call.Args) > idx {
+				payload = call.Args[idx]
+			}
+		}
+		if param == "" && payload != nil && payload.GetKind() == metadata.KindIdent {
+			param = payload.GetName()
+		}
 	}
 	for i := range fn.Returns {
 		for j := range fn.Returns[i] {
-			if p := consider(&fn.Returns[i][j], 0); p != "" {
-				return p
-			}
+			consider(&fn.Returns[i][j])
 		}
 	}
 	for i := range fn.ReturnVars {
-		if p := consider(&fn.ReturnVars[i], 0); p != "" {
-			return p
-		}
+		consider(&fn.ReturnVars[i])
 	}
-	return ""
+	if appended {
+		return ""
+	}
+	return param
 }
 
 // trimWhitespaceAppends returns the slice that expr appends only JSON
