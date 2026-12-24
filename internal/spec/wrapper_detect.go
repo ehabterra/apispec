@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
@@ -314,6 +315,7 @@ func deriveWrapper(cp ContextProvider, params *paramIndex, w *wrapperMethod, cha
 
 	var verb verbRole
 	verbInPath := false
+	var handlerVerb *RoutePattern
 	for _, part := range chain {
 		inner, edge := part.matcher.pattern, part.edge
 		// A path that writes fixed text around the parameter cannot be forwarded: the
@@ -336,6 +338,9 @@ func deriveWrapper(cp ContextProvider, params *paramIndex, w *wrapperMethod, cha
 			verb = verbOf(params, w, part)
 		}
 		verbInPath = verbInPath || inner.MethodFromPath
+		if inner.MethodFromHandler && inner.HandlerFromArg && handlerVerb == nil {
+			handlerVerb = &inner
+		}
 	}
 
 	// The registration decides the verb, whatever the method is called: a `Get`
@@ -363,6 +368,13 @@ func deriveWrapper(cp ContextProvider, params *paramIndex, w *wrapperMethod, cha
 		// No verb in the method's own text leaves room for one in its
 		// caller's: `s.handle("GET /users", h)`.
 		out.Pattern.MethodFromPath = verb.kind == verbNone && verbInPath
+		// Or for the guess the registration itself makes from the handler's name
+		// (chi's `HandleFunc(p, h)`, gin's `Any`): without it the same handler
+		// got another verb through the method than registered directly (#873).
+		if verb.kind == verbNone && !named && !verbInPath && handlerVerb != nil {
+			out.Pattern.MethodFromHandler = true
+			out.Pattern.MethodExtraction = handlerVerb.MethodExtraction
+		}
 	}
 
 	// Path and handler are what a registration IS. Without both, applying the
@@ -517,6 +529,18 @@ func groupWrappers(found map[string]DetectedWrapper) []DetectedWrapper {
 	return out
 }
 
+// handlerVerbKey tells apart the ways a pattern reads a verb from the handler's
+// name, by what the mapping says and not by which copy of it is used.
+func handlerVerbKey(p RoutePattern) string {
+	if !p.MethodFromHandler {
+		return ""
+	}
+	if p.MethodExtraction == nil {
+		return "default"
+	}
+	return fmt.Sprintf("%+v", *p.MethodExtraction)
+}
+
 // rolesKey identifies what a derived pattern forwards and the verb it states.
 // Everything that can differ between two methods of one type has to be in it:
 // methods that share a key share a pattern.
@@ -525,6 +549,7 @@ func rolesKey(p RoutePattern) string {
 		placeKey(p),
 		boolKey(p.MethodFromArg), itoa(p.MethodArgIndex),
 		boolKey(p.MethodFromCall), boolKey(p.MethodFromPath), p.Method,
+		handlerVerbKey(p),
 	}, ",")
 }
 

@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A registration that states no verb documents the same one through a helper.**
+  chi's `HandleFunc(p, h)` and `Handle`, and gin's, echo's and fiber's
+  catch-alls, guess the verb from the handler's name. Through a method of the
+  project's own router the route got `POST` instead, and through a plain function
+  the name read was that of the helper's parameter, so `createItem` became `GET`.
+  Expect verbs to move on projects with such a helper (#873).
 - **Options written after the directory are no longer ignored.** `apispec . -o
   out.yaml` wrote no file and still exited 0. A CI check written as
   `apispec . --strict` ran without `--strict`, so it never failed; it may now
