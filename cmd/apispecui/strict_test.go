@@ -112,3 +112,55 @@ func TestAnalysisSwitchDefaultsOn(t *testing.T) {
 		t.Error("on(nil) and on(&true) must be true, on(&false) false")
 	}
 }
+
+// The Overview must not read as complete while a registration is missing from
+// the spec (#1046). Its counts see only the operations that were found, so the
+// registration left out has to reach the UI as the run's `paths` finding, and
+// the overview payload must carry no percentage to read as 100.
+func TestOverviewAndFindingsShowAnUndocumentedRegistration(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		dir          string
+		wantOps      int
+		wantPathsFnd int
+	}{
+		{"table registration left out", "../../testdata/route_table", 2, 1},
+		{"clean project", "../../testdata/echo", -1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &UIServer{cfg: &ServerConfig{}, inputDir: tc.dir}
+			code, resp, raw := postGenerate(t, s, GenerateRequest{Dir: tc.dir})
+			if code != http.StatusOK {
+				t.Fatalf("status %d: %s", code, raw)
+			}
+			paths := 0
+			for _, f := range resp.StrictFindings {
+				if f.Category == "paths" {
+					paths += f.Count
+				}
+			}
+			if paths != tc.wantPathsFnd {
+				t.Errorf("paths findings = %d, want %d (%+v)", paths, tc.wantPathsFnd, resp.StrictFindings)
+			}
+
+			rec := httptest.NewRecorder()
+			s.handleInsightOverview(rec, httptest.NewRequest(http.MethodGet, "/api/insight/overview", nil))
+			var rep struct {
+				Operations int `json:"operations"`
+				Health     map[string]int
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := rep.Health["score"]; ok {
+				t.Errorf("overview still carries health.score: %s", rec.Body.String())
+			}
+			if tc.wantOps >= 0 && (rep.Operations != tc.wantOps || rep.Health["totalRoutes"] != tc.wantOps) {
+				t.Errorf("operations = %d, totalRoutes = %d, want %d", rep.Operations, rep.Health["totalRoutes"], tc.wantOps)
+			}
+			if rep.Health["totalRoutes"] != rep.Operations || rep.Health["cleanRoutes"]+rep.Health["withGap"] != rep.Operations {
+				t.Errorf("health %v does not add up to %d operations", rep.Health, rep.Operations)
+			}
+		})
+	}
+}

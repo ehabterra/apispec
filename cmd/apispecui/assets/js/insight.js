@@ -17,7 +17,7 @@ function normalizeReport(d) {
   }
   d.analysis = d.analysis || {};
   if (!Array.isArray(d.analysis.frameworks)) d.analysis.frameworks = [];
-  d.health = d.health || { score: 0, cleanRoutes: 0, totalRoutes: 0 };
+  d.health = d.health || { cleanRoutes: 0, totalRoutes: 0, withGap: 0 };
   d.callGraph = d.callGraph || { packages: 0, functions: 0, edges: 0 };
   d.security = d.security || { schemesDefined: 0, schemes: [], protected: 0, public: 0, unsecured: 0, bySchemeUsage: [] };
   d.resolution = d.resolution || { full: 0, partial: 0, broken: 0 };

@@ -15,7 +15,7 @@
 import { html, useState, useEffect, useRef } from "/assets/js/preact.js";
 import { useStore } from "/assets/js/store.js";
 import { openConfigGroup } from "/assets/js/actions.js";
-import { Donut, Gauge, Info } from "/assets/js/components/charts.js";
+import { Donut, Info } from "/assets/js/components/charts.js";
 import { Bars, shortName, statusColor, KIND_LABEL, INFO, ExportModal } from "/assets/js/insight_common.js";
 
 /* ---- small helpers -------------------------------------------------- */
@@ -209,27 +209,52 @@ function TodoRow({ item, onRoute }) {
 
 /* ---- brief ---------------------------------------------------------- */
 
-function Brief({ rep, todo, onExport }) {
+// undocumentedCount is how many registrations the run left out of the spec: the
+// strict "paths" finding. The overview report cannot see them (it counts the
+// operations that were found), which is why no figure built from it alone may
+// say the spec is complete (#1046). A run where nothing matched at all reports
+// the finding too, but with no operation there is nothing to compare it with:
+// the brief says no routes were found instead.
+function undocumentedCount(s) {
+  return (s.strictFindings || []).filter((f) => f.category === "paths").reduce((n, f) => n + f.count, 0);
+}
+
+function Brief({ rep, todo, s, onExport }) {
   const crit = todo.filter((t) => t.sev === "crit").length;
   const a = rep.analysis || {};
   const h = rep.health;
-  const tone = crit ? "crit" : todo.length ? "warn" : "ok";
-  const headline = !todo.length
-    ? "Nothing needs attention — every reference resolves and no gated check fails."
-    : `${plural(todo.length, "thing")} ${todo.length === 1 ? "needs" : "need"} attention${crit ? ` — ${crit} to fix` : ""}.`;
+  const findings = s.strictFindings || [];
+  const noRoutes = rep.operations === 0;
+  const undocumented = noRoutes ? 0 : undocumentedCount(s);
+  const tone = noRoutes || crit ? "crit" : todo.length || findings.length ? "warn" : "ok";
+  const cats = [...new Set(findings.map((f) => f.category))].join(", ");
+  const headline = noRoutes
+    ? "No routes were found — the spec has no operations."
+    : todo.length
+      ? `${plural(todo.length, "thing")} ${todo.length === 1 ? "needs" : "need"} attention${crit ? ` — ${crit} to fix` : ""}.`
+      : findings.length
+        ? `The run reports ${plural(findings.length, "shortfall")} (${cats}) — the spec may be incomplete.`
+        : "Nothing needs attention — every reference resolves and no strict check fails.";
   const facts = [
     a.primary ? `${a.primary}${a.frameworks.length > 1 ? ` + ${a.frameworks.length - 1} more` : ""}` : "",
     plural(rep.routes, "route"),
     plural(rep.operations, "operation"),
     plural(rep.components, "schema"),
   ].filter(Boolean);
+  const counts = [
+    { n: h.totalRoutes, label: h.totalRoutes === 1 ? "operation documented" : "operations documented", tone: h.totalRoutes ? "ok" : "crit" },
+    { n: h.withGap, label: h.withGap === 1 ? "has a gap" : "have a gap", tone: h.withGap ? "warn" : "ok" },
+    { n: undocumented, label: undocumented === 1 ? "registration not documented" : "registrations not documented", tone: undocumented ? "crit" : "ok" },
+  ];
 
   return html`<div class="brief">
-    <${Gauge} value=${h.score} size=${84} label="clean" />
+    <div class="brief-counts" role="list">
+      ${counts.map((c) => html`<div class=${"brief-count " + c.tone} role="listitem"><b>${c.n}</b><span>${c.label}</span></div>`)}
+    </div>
     <div class="brief-text">
       <div class="brief-head"><span class="tone-dot" style=${"background:" + TONE[tone].color}></span>${headline}</div>
       <div class="brief-sub">
-        ${h.cleanRoutes} of ${h.totalRoutes} operations resolved cleanly
+        Counts cover the operations in the spec; a registration that was left out is only in the third number.
         <${Info} text=${INFO.health} />
       </div>
       <div class="brief-facts">${facts.map((f) => html`<span>${f}</span>`)}</div>
@@ -274,22 +299,27 @@ function resolutionTile(rep, ctx) {
     .filter((t) => t.count > 0)
     .map((t) => ({ name: (TAXO[t.name] || [t.name])[0], count: t.count, color: (TAXO[t.name] || [])[1] }));
   const issues = rep.issues;
-  // The value IS the brief's health score (operations with no warning-level
-  // issue), so the page never shows two percentages for one question; the bar
-  // keeps the full/partial/broken split visible.
+  // Counts, not a percentage: the tile sees the operations that were found, so
+  // a registration left out of the spec cannot lower a share of them (#1046).
+  const undocumented = undocumentedCount(ctx.s);
   return {
     id: "resolution",
     label: "Resolution",
     question: "Did every operation resolve?",
-    value: total ? rep.health.score + "%" : "—",
-    unit: "clean",
-    tone: r.broken ? "crit" : r.partial ? "warn" : "ok",
+    value: total ? String(total) : "—",
+    unit: total ? (total === 1 ? "operation" : "operations") : "",
+    tone: r.broken || !total ? "crit" : r.partial || undocumented ? "warn" : "ok",
     segs,
-    caption: r.broken || r.partial
-      ? [`${r.full} fully resolved`, r.partial && `${r.partial} partial`, r.broken && `${r.broken} broken`].filter(Boolean).join(" · ")
-      : "all fully resolved",
+    caption: !total
+      ? "no routes were found"
+      : [
+          r.broken || r.partial ? [`${r.full} fully resolved`, r.partial && `${r.partial} partial`, r.broken && `${r.broken} broken`].filter(Boolean).join(" · ") : "all documented operations fully resolved",
+          undocumented && `${plural(undocumented, "registration")} not documented`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
     detail: () => html`
-      <${DSec} title="Operations by state" info=${INFO.resolution} note=${`${rep.health.cleanRoutes} of ${rep.health.totalRoutes} operations are clean — no warning-level issue. Partial operations are usable with a gap (a defaulted status, a generic body); broken ones reach the spec with a dangling reference, a placeholder type or no responses.`}>
+      <${DSec} title="Operations by state" info=${INFO.resolution} note=${`${rep.health.totalRoutes} operations are documented, ${rep.health.withGap} with a gap. Registrations left out of the spec are not among them (see the Quality gate). Partial operations are usable with a gap (a defaulted status, a generic body); broken ones reach the spec with a dangling reference, a placeholder type or no responses.`}>
         <${SegBar} segs=${segs} tall=${true} /><${Legend} segs=${segs} all=${true} />
       <//>
       <${DSec} title="Why not resolved" info=${INFO.taxonomy} note="One operation can appear under more than one cause.">
@@ -726,7 +756,7 @@ export function Overview({ rep, onTag, onRoute }) {
 
   return html`
     <div class="overview">
-      <${Brief} rep=${rep} todo=${todo} onExport=${() => setExportOpen(true)} />
+      <${Brief} rep=${rep} todo=${todo} s=${s} onExport=${() => setExportOpen(true)} />
 
       <div class=${"ov-main" + (todo.length ? " has-todo" : "")}>
       ${todo.length
