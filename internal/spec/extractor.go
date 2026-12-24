@@ -6901,10 +6901,18 @@ func statusesFromSwitch(arg *metadata.CallArgument, node TrackerNodeInterface) (
 		return nil, false
 	}
 	known, inFrame := arg.Known, true
-	if known == nil {
-		if caller, _ := resolveValueThroughParams(arg, node); caller != nil && caller != arg {
-			known, inFrame = caller.Known, false
+	// The nearest caller whose arm says so: what it was passed itself, further
+	// up, is the value before its switch narrowed it.
+	for hop := 0; known == nil && hop < paramHopLimit; hop++ {
+		caller, at := paramViaParent(arg, node, true)
+		if caller == nil {
+			break
 		}
+		known, inFrame = caller.Known, false
+		if at == nil {
+			break
+		}
+		arg, node = caller, at
 	}
 	if known == nil {
 		return nil, false

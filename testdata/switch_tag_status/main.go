@@ -100,6 +100,16 @@ func hidden(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// narrow switches on a code it is given, and hands it on.
+func narrow(w http.ResponseWriter, code int) {
+	switch code {
+	case http.StatusUnauthorized:
+		reply(w, code, Body{})
+	}
+}
+
+func narrowed(w http.ResponseWriter, r *http.Request) { narrow(w, status(r)) }
+
 // Kept unknown: the switch does not say what is sent.
 
 func reassigned(w http.ResponseWriter, r *http.Request) {
@@ -154,6 +164,7 @@ func main() {
 	mux.HandleFunc("GET /several", several)
 	mux.HandleFunc("GET /fallen", fallen)
 	mux.HandleFunc("GET /assigned", assigned)
+	mux.HandleFunc("GET /narrowed", narrowed)
 	mux.HandleFunc("GET /remapped", remapped)
 	mux.HandleFunc("GET /hidden", hidden)
 	mux.HandleFunc("GET /reassigned", reassigned)
