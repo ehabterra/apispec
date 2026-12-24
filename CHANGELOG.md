@@ -49,6 +49,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was handed to (`g = sub(g, "/a")`), and a router held in a struct field,
   which is still documented without its group's prefix (#1053).
 
+- **The UI's validator tag keys, returned error sentinels and credential reads
+  now reach the run.** The editor offered all three, but `apispecui` never copied
+  them into the configuration it generates with, so Generate, the YAML view and
+  Save config always used the framework's own. A list from the editor is now the
+  whole list, an emptied validator tag or error sentinel list switches the
+  extras off, and an omitted one keeps the framework's (#1063). Saved configs
+  mark the validator and sentinel lists as replacements, keep explicit empty
+  lists, and a loaded config keeps the framework's credential-read lists when
+  the file omits them.
+
 - **Responses sent through the project's own `ResponseWriter` type keep their
   status.** Many projects wrap the writer to record the status for logs or
   metrics. A `201` with a body was then documented as an empty `201` and a `200`

@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1759,6 +1760,27 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 		// request header (issue #1056).
 		if fc.IgnoredHeaders != nil {
 			cfg.Framework.IgnoredHeaders = fc.IgnoredHeaders
+		}
+		// The validator tag keys follow the same rule: an emptied list switches
+		// the extra keys off, an omitted one keeps the framework's (issue #1063).
+		if fc.ValidateTags != nil {
+			cfg.Framework.ValidateTags = fc.ValidateTags
+			if !slices.Contains(cfg.Framework.ReplaceDefaults, "validateTags") {
+				cfg.Framework.ReplaceDefaults = append(cfg.Framework.ReplaceDefaults, "validateTags")
+			}
+		}
+		if fc.ErrorSentinels != nil {
+			cfg.Framework.ErrorSentinels = fc.ErrorSentinels
+			if !slices.Contains(cfg.Framework.ReplaceDefaults, "errorSentinels") {
+				cfg.Framework.ReplaceDefaults = append(cfg.Framework.ReplaceDefaults, "errorSentinels")
+			}
+		}
+		// Credential reads is a block of lists. Like the request and response
+		// context below, it replaces the framework's block only when the UI
+		// submitted something.
+		if cr := fc.CredentialReads; len(cr.Accessors) > 0 || len(cr.NameRegexes) > 0 ||
+			len(cr.NamedReads) > 0 || len(cr.RefusalStatuses) > 0 {
+			cfg.Framework.CredentialReads = cr
 		}
 		// Request-context describes how to detect the request body source
 		// for generic decoders (json.Decode / Unmarshal / render.DecodeJSON).

@@ -141,7 +141,7 @@ type FrameworkConfig struct {
 	// `validate` key. gin spells it `binding`. Both the body schemas and the
 	// struct-bound parameters read it: a schema serves its type wherever it
 	// appears, so the key cannot belong to any one pattern (issue #600).
-	ValidateTags []string `yaml:"validateTags,omitempty" json:"validateTags,omitempty"`
+	ValidateTags ValidateTagList `yaml:"validateTags,omitempty" json:"validateTags,omitzero"`
 
 	// IgnoredHeaders names the request headers that are NOT documented as
 	// header parameters, compared without case. A proxy sets the well-known
@@ -163,7 +163,7 @@ type FrameworkConfig struct {
 	// `return echo.ErrForbidden`, fiber's `return fiber.ErrNotFound` (issue
 	// #556). A returned sentinel is a package variable, not a call, so no
 	// ResponsePattern can see it.
-	ErrorSentinels []ErrorSentinel `yaml:"errorSentinels,omitempty" json:"errorSentinels,omitempty"`
+	ErrorSentinels ErrorSentinelList `yaml:"errorSentinels,omitempty" json:"errorSentinels,omitzero"`
 
 	// UpgradePatterns name the calls that take a request's connection over for
 	// another protocol: gorilla/websocket's Upgrader.Upgrade, coder/websocket's
@@ -223,6 +223,24 @@ type ConnectionKind string
 // ConnectionWebSocket marks a route whose handler upgrades the connection to
 // the WebSocket protocol.
 const ConnectionWebSocket ConnectionKind = "websocket"
+
+// ValidateTagList is FrameworkConfig.ValidateTags. Like UpgradePatternList,
+// nil means the framework's preset stays and an explicit empty list means no
+// extra validator tag keys. IsZero makes yaml.v3's omitempty and
+// encoding/json's omitzero leave out only nil, so an empty list is written as
+// [] and survives Save config and Load config.
+type ValidateTagList []string
+
+// IsZero reports whether the list is absent rather than empty.
+func (l ValidateTagList) IsZero() bool { return l == nil }
+
+// ErrorSentinelList is FrameworkConfig.ErrorSentinels with the same
+// omitted-versus-empty rule as UpgradePatternList: nil leaves the framework's
+// sentinels in place, while an explicit empty list writes [].
+type ErrorSentinelList []ErrorSentinel
+
+// IsZero reports whether the list is absent rather than empty.
+func (l ErrorSentinelList) IsZero() bool { return l == nil }
 
 // UpgradePatternList is FrameworkConfig.UpgradePatterns. A nil list and an
 // empty one mean different things there: nil leaves the framework's seed in

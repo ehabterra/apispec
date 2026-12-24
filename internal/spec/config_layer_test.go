@@ -16,6 +16,7 @@ package spec
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
@@ -326,5 +327,89 @@ framework:
 		if priority(i) >= priority(1) {
 			t.Errorf("built-in route pattern %d (%d) outranks the first file's (%d)", i, priority(i), priority(1))
 		}
+	}
+}
+
+// TestEmptyValidatorAndSentinelListsSurviveSerialization guards the
+// omitted-versus-empty rule for validator tag keys and returned error
+// sentinels. An omitted list keeps the framework preset; an explicitly empty
+// one turns it off and must be written as [] by both YAML and JSON, so Save
+// config and Load config do not bring the preset back.
+func TestEmptyValidatorAndSentinelListsSurviveSerialization(t *testing.T) {
+	empty := APISpecConfig{Framework: FrameworkConfig{
+		ValidateTags:   ValidateTagList{},
+		ErrorSentinels: ErrorSentinelList{},
+	}}
+	y, err := yaml.Marshal(empty)
+	if err != nil {
+		t.Fatalf("yaml marshal: %v", err)
+	}
+	for _, want := range []string{"validateTags: []", "errorSentinels: []"} {
+		if !strings.Contains(string(y), want) {
+			t.Errorf("YAML of explicit empty lists lacks %q:\n%s", want, y)
+		}
+	}
+	j, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatalf("json marshal: %v", err)
+	}
+	for _, want := range []string{`"validateTags":[]`, `"errorSentinels":[]`} {
+		if !strings.Contains(string(j), want) {
+			t.Errorf("JSON of explicit empty lists lacks %q: %s", want, j)
+		}
+	}
+
+	var omitted APISpecConfig
+	yOmitted, _ := yaml.Marshal(omitted)
+	jOmitted, _ := json.Marshal(omitted)
+	for _, text := range []string{string(yOmitted), string(jOmitted)} {
+		if strings.Contains(text, "validateTags") || strings.Contains(text, "errorSentinels") {
+			t.Errorf("omitted lists were written instead of left absent: %s", text)
+		}
+	}
+
+	// Explicit empty lists decode over the framework presets as empty, while an
+	// omitted field leaves the preset in place.
+	gin := DefaultGinConfig().Framework
+	if err := yaml.Unmarshal([]byte("validateTags: []\n"), &gin); err != nil {
+		t.Fatalf("yaml decode: %v", err)
+	}
+	if len(gin.ValidateTags) != 0 {
+		t.Errorf("explicit empty validateTags decoded onto gin gave %v, want none", gin.ValidateTags)
+	}
+	echo := DefaultEchoConfig().Framework
+	if err := yaml.Unmarshal([]byte("errorSentinels: []\n"), &echo); err != nil {
+		t.Fatalf("yaml decode: %v", err)
+	}
+	if len(echo.ErrorSentinels) != 0 {
+		t.Errorf("explicit empty errorSentinels decoded onto echo gave %d, want none", len(echo.ErrorSentinels))
+	}
+	var ginJSON APISpecConfig = *DefaultGinConfig()
+	if err := json.Unmarshal([]byte(`{"framework":{"validateTags":[]}}`), &ginJSON); err != nil {
+		t.Fatalf("json decode: %v", err)
+	}
+	if len(ginJSON.Framework.ValidateTags) != 0 {
+		t.Errorf("explicit empty validateTags decoded from JSON gave %v, want none", ginJSON.Framework.ValidateTags)
+	}
+	if got := DefaultGinConfig().Framework.ValidateTags; len(got) == 0 {
+		t.Error("gin preset lost its binding tag key")
+	}
+
+	// The CLI loader over a framework preset must also keep the saved empty
+	// lists empty rather than restoring the preset.
+	path := writeConfig(t, string(y))
+	loaded, err := LoadAPISpecConfigOnto(path, DefaultGinConfig())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(loaded.Framework.ValidateTags) != 0 {
+		t.Errorf("loaded empty validateTags gave %v, want none", loaded.Framework.ValidateTags)
+	}
+	loadedEcho, err := LoadAPISpecConfigOnto(path, DefaultEchoConfig())
+	if err != nil {
+		t.Fatalf("load echo: %v", err)
+	}
+	if len(loadedEcho.Framework.ErrorSentinels) != 0 {
+		t.Errorf("loaded empty errorSentinels gave %d, want none", len(loadedEcho.Framework.ErrorSentinels))
 	}
 }

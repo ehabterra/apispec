@@ -467,6 +467,22 @@ export function openSaveConfig() {
   });
 }
 
+// A loaded config normally omits credentialReads unless the user wrote that
+// block. The server replaces the whole credentialReads block when the editor
+// submits one, so keep the framework preset's lists as the base; lists the
+// file states (including an explicit empty one) still win. Without this,
+// editing nameRegexes on a loaded config sends a block with only nameRegexes
+// and drops the preset accessors, named reads and refusal statuses.
+function withCredentialReadsPreset(framework, preset) {
+  const defaults = (preset && preset.credentialReads) || {};
+  if (!preset || !preset.credentialReads) return framework;
+  const loaded = framework.credentialReads || {};
+  return {
+    ...framework,
+    credentialReads: { ...defaults, ...loaded },
+  };
+}
+
 async function loadConfigFile(path) {
   closeBrowse();
   if (!path) return;
@@ -475,7 +491,8 @@ async function loadConfigFile(path) {
     const d = await getJSON("/api/load-config?path=" + encodeURIComponent(path));
     applyConfigSections(d.config);
     if (d.config && d.config.framework) {
-      setState({ frameworkConfig: d.config.framework });
+      const preset = getState().frameworkConfig;
+      setState({ frameworkConfig: withCredentialReadsPreset(d.config.framework, preset) });
     }
     setStatus("config loaded from " + path, "ok");
   } catch (e) {
