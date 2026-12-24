@@ -115,6 +115,9 @@ func undocumentablePath(route *RouteInfo) (string, bool) {
 	if route == nil {
 		return "", false
 	}
+	if route.verbsUnread() {
+		return "its verbs are in a package variable that the program changes", true
+	}
 	final := route.OpenAPIPath()
 	if route.PathUnresolved && pathIsAllPlaceholders(ownedPath(route, final), route.DynamicParams) {
 		return "no part of its path could be read", true

@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A gorilla/mux verb list in a package variable is read.**
+  `Methods(verbs...)` in the expression that names the path and the handler
+  documents the verbs `verbs` was initialised with instead of `POST`. When the
+  module changes the variable, the route is left out and reported as
+  unresolved (#1035).
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,
   and so were the messages of `--verbose` and the profiling flags. They now go
