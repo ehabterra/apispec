@@ -1154,6 +1154,9 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		// the handler outranks it — `Any("/x", getX)` serving GET and PUT
 		// splits into both (golden rule #8: dispatch before name inference).
 		handlerArg, _ := r.spreadHandlerArg(edge, hi, node)
+		// In a registration helper the name is the caller's handler's, not
+		// that of the parameter it arrives in (issue #873).
+		handlerArg, _ = resolveArgThroughParams(handlerArg, node)
 		handlerName := r.contextProvider.GetArgumentInfo(handlerArg)
 		if handlerName != "" {
 			routeInfo.Method, _ = r.methodFromFunctionName(handlerName, r.pattern.MethodExtraction)
