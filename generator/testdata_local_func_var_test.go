@@ -43,7 +43,7 @@ func TestTestdata_LocalFuncVar(t *testing.T) {
 		// Shapes only this fixture has: paths it must document, and must not.
 		extra, extraAbsent []string
 	}{
-		{"local_func_var_gin", spec.DefaultGinConfig(), nil, []string{"/mv/get"}, []string{"/get", "/ptr/a", "/ptr/b", "/v2/x"}},
+		{"local_func_var_gin", spec.DefaultGinConfig(), nil, []string{"/mv/get", "/made/here"}, []string{"/get", "/ptr/a", "/ptr/b", "/v2/x", "/field", "/fld/field"}},
 		{"local_func_var_echo", spec.DefaultEchoConfig(), nil, nil, nil},
 		{"local_func_var_mux", spec.DefaultMuxConfig(), map[string]bool{"/fwd/named": true, "/outer/inner": true}, nil, nil},
 	} {

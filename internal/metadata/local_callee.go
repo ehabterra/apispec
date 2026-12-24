@@ -71,7 +71,8 @@ func recordLocalCallees(file *ast.File, info *types.Info, m *Metadata) {
 
 // receiverHolds reports whether the variable a method value was taken from is
 // still the one its name finds at pos: a name declared in between, such as a
-// literal's parameter, would make the call read another receiver.
+// literal's parameter, would make the call read another receiver. A receiver
+// that is no name holds only when it is made by a call.
 func receiverHolds(info *types.Info, file *ast.File, fn ast.Expr, pos token.Pos) bool {
 	sel, ok := fn.(*ast.SelectorExpr)
 	if !ok {
@@ -79,7 +80,9 @@ func receiverHolds(info *types.Info, file *ast.File, fn ast.Expr, pos token.Pos)
 	}
 	id, ok := ast.Unparen(sel.X).(*ast.Ident)
 	if !ok {
-		return true
+		// A receiver made at the call cannot change; a field can.
+		_, made := ast.Unparen(sel.X).(*ast.CallExpr)
+		return made
 	}
 	obj, ok := info.Uses[id].(*types.Var)
 	if !ok {

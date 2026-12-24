@@ -28,8 +28,9 @@ import (
 // want lists what those calls run, in source order, "-" for a call left alone.
 func TestRecordLocalCallees(t *testing.T) {
 	const decls = `package p
-type S struct{ fn func(int) }
+type S struct{ fn func(int); in *S }
 func (S) M(int) {}
+func mk() S { return S{} }
 type I interface{ M(int) }
 func A(int) {}
 func B(int) {}
@@ -63,6 +64,8 @@ func test(param func(int), s S, i I) {
 		{"address taken", `f := A; set(&f); f(1)`, "-"},
 		{"method value", `f := s.M; f(1)`, "s.M"},
 		{"method value, receiver name shadowed", `f := s.M; func(s S) { f(1) }(S{})`, "-"},
+		{"method value of a field", `f := s.in.M; f(1)`, "-"},
+		{"method value of a call's result", `f := mk().M; f(1)`, "mk().M"},
 		{"interface method value", `f := i.M; f(1)`, "-"},
 		{"parameter", `param(1); param = A; param(1); f := param; f(1)`, "- - -"},
 		{"package variable", `pkgVar(1); pkgVar = B; pkgVar(1); f := pkgVar; f(1)`, "- - -"},

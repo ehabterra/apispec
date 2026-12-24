@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A method value keeps its router (`get := g.GET` documents `/mv/get`). When
   more than one function can reach the call, as after a reassignment on a
   branch or through a pointer method, or when the method value's receiver name
-  means another variable at the call, the call is left as before (#999).
+  means another variable at the call or the receiver is a field, the call is
+  left as before (#999).
 
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,

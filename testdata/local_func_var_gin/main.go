@@ -147,6 +147,23 @@ func methodValueShadowed(r *gin.Engine) {
 	}(r.Group("/v2"))
 }
 
+// A method value of a router made at the call keeps that router.
+func methodValueMade(r *gin.Engine) {
+	get := r.Group("/made").GET
+	get("/here", h)
+}
+
+type app struct{ g *gin.RouterGroup }
+
+// A field can be replaced before the call, so the method value is left as
+// before rather than documented without its group.
+func methodValueField(r *gin.Engine) {
+	a := &app{}
+	a.g = r.Group("/fld")
+	get := a.g.GET
+	get("/field", h)
+}
+
 // F is a registration function a pointer method can replace.
 type F func(*gin.RouterGroup)
 
@@ -183,6 +200,8 @@ func main() {
 	factory(r)
 	methodValue(r)
 	methodValueShadowed(r)
+	methodValueMade(r)
+	methodValueField(r)
 	pointerReset(r)
 
 	inMain := func(g *gin.RouterGroup) { g.GET("/direct", h) }
