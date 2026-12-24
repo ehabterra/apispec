@@ -5716,6 +5716,15 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			statusResolved = true
 			respInfo.StatusInFrame = true
 			respInfo.StatusCode = status
+		} else if switched, inFrame := statusesFromSwitch(statusArg, node); len(switched) > 0 {
+			// The switch the call sits in tests this very value, so its case
+			// says more than any write to it does (issue #933). Several values
+			// fan out below.
+			if len(switched) == 1 {
+				statusResolved = true
+				respInfo.StatusInFrame = inFrame
+				respInfo.StatusCode = switched[0]
+			}
 		} else if status, ok := r.statusFromLocalVar(statusArg, node); ok {
 			// `code := http.StatusConflict; c.JSON(code, v)` — a local the call
 			// reads, with one value reaching it (issue #579). Several values
@@ -5921,7 +5930,11 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// err)) still produce responses when the branches encode the codes.
 	if r.pattern.StatusFromArg && len(edge.Args) > r.pattern.StatusArgIndex {
 		statusArg := edge.Args[r.pattern.StatusArgIndex]
-		expanded, residue := r.expandStatusesFromIdent(statusArg, edge)
+		expanded, _ := statusesFromSwitch(statusArg, node)
+		residue := false
+		if len(expanded) == 0 {
+			expanded, residue = r.expandStatusesFromIdent(statusArg, edge)
+		}
 		if len(expanded) == 0 && !residue {
 			// The status arg wasn't a directly branch-assigned local. It may be
 			// a constructor field (err.Code) whose value was set across branches
@@ -6885,6 +6898,41 @@ func (r *ResponsePatternMatcherImpl) statusVarAssignments(arg *metadata.CallArgu
 	}
 	file, line, col := positionOfInstanceID(edge.Callee.ID())
 	return r.assignmentsReachingAt(am[name], codePos{file: file, line: line, col: col}), impl
+}
+
+// statusesFromSwitch lists the statuses a status argument can hold because the
+// call sits in an arm of a switch over it: `case 401, 403:` around
+// `c.JSON(code, v)`, or around a helper the code is passed to (issue #933).
+// inFrame is false for the helper's caller. A case value that is no HTTP status
+// (`case 0:`) is not one sent, so the arm then says nothing. Nor does it about a
+// helper that overwrites the code it is given.
+func statusesFromSwitch(arg *metadata.CallArgument, node TrackerNodeInterface) (codes []int, inFrame bool) {
+	if arg == nil {
+		return nil, false
+	}
+	known, inFrame := arg.Known, true
+	// The nearest caller whose arm says so: what it was passed itself, further
+	// up, is the value before its switch narrowed it.
+	for hop := 0; known == nil && hop < paramHopLimit; hop++ {
+		caller, at := paramViaParent(arg, node, true)
+		if caller == nil {
+			break
+		}
+		known, inFrame = caller.Known, false
+		if at == nil {
+			break
+		}
+		arg, node = caller, at
+	}
+	if known == nil {
+		return nil, false
+	}
+	for _, code := range *known {
+		if !isHTTPStatus(code) {
+			return nil, false
+		}
+	}
+	return *known, inFrame
 }
 
 // statusFromLocalVar resolves a status argument that is a local variable with

@@ -292,6 +292,10 @@ type Metadata struct {
 	// literalFieldStores.
 	literalFieldCalls map[*ast.CallExpr]string
 
+	// tagValues is what switchTagValues found in the file whose calls are being
+	// recorded, read by processCallExpression.
+	tagValues map[ast.Expr]*KnownInts
+
 	callDepth map[string]int `yaml:"_"`
 
 	// Enhanced fields for tracker tree simplification
@@ -1828,6 +1832,12 @@ type CallArgument struct {
 	// that parameter is not what the identifier holds. Beside CodePoint for the
 	// same padding.
 	Local bool `yaml:"-"`
+
+	// Known lists the integers the argument can be where the call is written:
+	// under `case 401, 403:` of `switch code`, an argument `code` is one of the
+	// two. Nil when no switch says. Set on a call's own arguments only (issue
+	// #933).
+	Known *KnownInts `yaml:"-"`
 
 	// Param records, for an identifier, that it names a parameter or a
 	// receiver, a function literal's included. Name and Pkg are then those of a
