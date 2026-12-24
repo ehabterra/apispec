@@ -302,6 +302,13 @@ type ResponseContextConfig struct {
 	// writer, so the response is kept (honest over wrong).
 	WriterCompatibleTypeRegexes []string `yaml:"writerCompatibleTypeRegexes,omitempty" json:"writerCompatibleTypeRegexes,omitempty"`
 
+	// SinkVarRegexes match package-level variables, as `pkgpath.Name`, that hold
+	// a writer which is never the response: `io.Discard`, `os.Stderr`. An encode
+	// into one, or into a variable that only ever holds one, documents no body,
+	// although its declared type is a compatible interface like io.Writer. Left
+	// unset, the standard library's apply.
+	SinkVarRegexes []string `yaml:"sinkVarRegexes,omitempty" json:"sinkVarRegexes,omitempty"`
+
 	// BodyTransforms describe serialization calls whose result is a response
 	// body. When a write sink writes their result — the decoupled shape
 	// `b, _ := json.Marshal(v); w.Write(b)`, or `w.Write(encode(v))` — the body

@@ -1656,6 +1656,12 @@ type Variable struct {
 	// asking whether the declaration gave the variable a value at all reads
 	// "no" for it.
 	TupleInit bool `yaml:"tuple_init,omitempty"`
+
+	// InitVar is the package-level variable the initializer names, of this
+	// package or another (`var sink = io.Discard`), nil when it names none.
+	// Value renders the same thing by the file's import name, which does not
+	// say which package it is. Not serialized, like Assignment.Target.
+	InitVar *PackageVar `yaml:"-"`
 }
 
 // Selector represents a selector expression
@@ -1862,6 +1868,12 @@ type CallArgument struct {
 
 	// Reference to metadata for StringPool access
 	Meta *Metadata `yaml:"-"`
+
+	// Var is the package-level variable an identifier or selector names
+	// (`sink`, `io.Discard`), nil when it names anything else: the name and
+	// type alone cannot tell one from a parameter that shadows it. Not
+	// serialized: an in-memory fact for the spec layer.
+	Var *PackageVar `yaml:"-"`
 }
 
 // Helper methods to get string values from StringPool indices

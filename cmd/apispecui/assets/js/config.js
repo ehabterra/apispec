@@ -836,6 +836,7 @@ function ResponseContextEditor({ rc, onChange }) {
   return html`
     ${area("Writer type regexes (one per line)", lines(rc?.writerTypeRegexes), (e) => set("writerTypeRegexes", toLines(e.target.value)), "^net/http\\.ResponseWriter$")}
     ${area("Writer-compatible type regexes (one per line)", lines(rc?.writerCompatibleTypeRegexes), (e) => set("writerCompatibleTypeRegexes", toLines(e.target.value)), "^io\\.Writer$")}
+    ${area("Sink variable regexes, never the response (one per line)", lines(rc?.sinkVarRegexes), (e) => set("sinkVarRegexes", toLines(e.target.value)), "^io\\.Discard$")}
     <div class="field">
       <label class="row" style="gap:6px">
         <span>Implicit status</span>

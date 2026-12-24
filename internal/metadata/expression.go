@@ -41,14 +41,18 @@ func ExprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *t
 
 	switch e := expr.(type) {
 	case *ast.Ident:
-		return handleIdent(e, info, pkgName, fset, meta)
+		arg := handleIdent(e, info, pkgName, fset, meta)
+		arg.Var = packageVarOf(e, info, meta)
+		return arg
 	case *ast.BasicLit:
 		arg := NewCallArgument(meta)
 		arg.SetKind(KindLiteral)
 		arg.SetValue(e.Value)
 		return arg
 	case *ast.SelectorExpr:
-		return handleSelector(e, info, pkgName, fset, meta)
+		arg := handleSelector(e, info, pkgName, fset, meta)
+		arg.Var = packageVarOf(e, info, meta)
+		return arg
 	case *ast.CallExpr:
 		return handleCallExpr(e, info, pkgName, fset, meta)
 	case *ast.UnaryExpr:

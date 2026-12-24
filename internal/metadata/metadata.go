@@ -1729,6 +1729,7 @@ func processVariables(file *ast.File, info *types.Info, pkgName string, fset *to
 					// The kind travels with the rendering, because the rendering
 					// alone cannot say whether it is a value (Variable.ValueKind).
 					v.ValueKind = metadata.StringPool.Get(init.GetKind())
+					v.InitVar = packageVarOf(vspec.Values[i], info, metadata)
 					// A var initialised by a constant expression has a value
 					// go/types already evaluated. The rendering alone loses
 					// it: its outer quotes are trimmed and its escapes kept,
