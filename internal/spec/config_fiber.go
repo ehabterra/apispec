@@ -226,6 +226,7 @@ func DefaultFiberConfig() *APISpecConfig {
 					`^\*?(github\.com/valyala/fasthttp\.)?Response$`,
 				),
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
+				SinkVarRegexes:              sinkVars(),
 			},
 			RequestBodyPatterns: []RequestBodyPattern{
 				{
@@ -317,6 +318,17 @@ func DefaultFiberConfig() *APISpecConfig {
 				},
 				{
 					CallRegex:      `^Group$`,
+					PathFromArg:    true,
+					RouterFromArg:  true,
+					PathArgIndex:   0,
+					RouterArgIndex: 1,
+					IsMount:        true,
+					RecvTypeRegex:  `^github\.com/gofiber/fiber(/v\d)?\.\*?(App|Router|Group)$`,
+				},
+				{
+					// fiber: Route(prefix, fn, name...) hands fn a router
+					// mounted at the prefix, like chi's Route (issue #998).
+					CallRegex:      `^Route$`,
 					PathFromArg:    true,
 					RouterFromArg:  true,
 					PathArgIndex:   0,

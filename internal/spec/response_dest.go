@@ -34,6 +34,7 @@ type responseDestResolver struct {
 	contextProvider ContextProvider
 	writerTypeREs   []*regexp.Regexp // types that ARE a response writer
 	compatibleREs   []*regexp.Regexp // interfaces a response writer satisfies (io.Writer, ...)
+	sinkVarREs      []*regexp.Regexp // package variables that hold a sink (io.Discard)
 	// bufferSinks are the calls that flush a buffer's bytes to a writer, which
 	// is the one forward question this otherwise-backward resolver asks (#471).
 	bufferSinks []bufferSinkMatcher
@@ -61,6 +62,15 @@ func newResponseDestResolver(cfg *APISpecConfig, contextProvider ContextProvider
 	for _, p := range cfg.Framework.ResponseContext.WriterCompatibleTypeRegexes {
 		if re, err := cachedRegex(p); err == nil {
 			r.compatibleREs = append(r.compatibleREs, re)
+		}
+	}
+	sinks := cfg.Framework.ResponseContext.SinkVarRegexes
+	if sinks == nil {
+		sinks = sinkVars()
+	}
+	for _, p := range sinks {
+		if re, err := cachedRegex(p); err == nil {
+			r.sinkVarREs = append(r.sinkVarREs, re)
 		}
 	}
 	for _, p := range cfg.Framework.RequestContext.TypeRegexes {
@@ -110,22 +120,33 @@ func (r *responseDestResolver) ShouldDrop(arg *metadata.CallArgument, edge *meta
 
 // possibleWriter is the fallback after a destination has not been traced to
 // the response writer. A compatible interface can still be the real writer,
-// including one read through a struct field. io.Discard is a known sink even
-// though its declared type is io.Writer.
+// including one read through a struct field. A variable that holds a configured
+// sink such as io.Discard cannot, though its declared type is io.Writer too.
 func (r *responseDestResolver) possibleWriter(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
 	t := r.leafType(arg, edge, make(map[string]bool, 4))
 	if t != "" && !matchAny(r.compatibleREs, t) {
 		return false
 	}
-	return !r.isDiscardWriter(arg, edge)
+	return !r.isSinkVar(arg, edge)
 }
 
-// isDiscardWriter follows local aliases to the standard-library variable.
-// Match the package path, not the spelling used by the caller: a local struct
-// field named Discard or a variable from another package is not io.Discard.
-func (r *responseDestResolver) isDiscardWriter(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
-	seen := make(map[string]bool, 4)
+// isSinkVar reports whether arg holds a configured sink (SinkVarRegexes):
+// the variable itself, a local given nothing else, or a package-level variable
+// whose only value it is. Which variable an expression names is the type
+// checker's answer, so a parameter or a field called Discard is never taken for
+// io.Discard.
+func (r *responseDestResolver) isSinkVar(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
+	return r.holdsOnlySinks(arg, edge, make(map[string]bool, 4))
+}
+
+// holdsOnlySinks reports whether everything arg may hold is a sink. A local
+// that is given the response writer on one path (`dst := w; if quiet { dst =
+// sink }`) sends its body on that path.
+func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, seen map[string]bool) bool {
 	for arg != nil {
+		if arg.Var != nil {
+			return r.holdsSink(arg.Var)
+		}
 		switch arg.GetKind() {
 		case metadata.KindUnary, metadata.KindStar, metadata.KindParen:
 			arg = arg.X
@@ -134,16 +155,86 @@ func (r *responseDestResolver) isDiscardWriter(arg *metadata.CallArgument, edge 
 			if seen[name] {
 				return false
 			}
+			// Marked for its own walk only: another path may lead here again.
 			seen[name] = true
-			arg = latestAssignment(r.contextProvider, edge, name)
+			defer delete(seen, name)
+			if addressedLocal(edge, name) {
+				return false // `replace(&dst, w)` stores what no assignment shows
+			}
+			assigns := assignmentsAt(r.contextProvider, edge, name)
+			for i := range assigns {
+				if !r.holdsOnlySinks(&assigns[i].Value, edge, seen) {
+					return false
+				}
+			}
+			return len(assigns) > 0
 		case metadata.KindSelector:
-			return arg.X != nil && arg.X.GetKind() == metadata.KindIdent && arg.X.GetPkg() == "io" &&
-				arg.X.GetType() == "" && arg.Sel != nil && arg.Sel.GetPkg() == "io" && arg.Sel.GetName() == "Discard"
+			// Metadata read back from YAML names no variable; a selector on a
+			// package still says which one it is.
+			return arg.X != nil && arg.X.GetKind() == metadata.KindIdent && arg.X.GetType() == "" &&
+				arg.Sel != nil && arg.X.GetPkg() == arg.Sel.GetPkg() &&
+				matchAny(r.sinkVarREs, arg.Sel.GetPkg()+"."+arg.Sel.GetName())
 		default:
 			return false
 		}
 	}
 	return false
+}
+
+// addressedLocal reports whether the function a call is in takes the address of
+// its variable name, so something else may write it.
+func addressedLocal(edge *metadata.CallGraphEdge, name string) bool {
+	if edge == nil {
+		return false
+	}
+	frames := []*metadata.Call{&edge.Caller, edge.ParentFunction}
+	for _, frame := range frames {
+		if frame == nil {
+			continue
+		}
+		fn, m := frameDecl(*frame)
+		if fn != nil && fn.LocalDecls[name].Addressed || m != nil && m.LocalDecls[name].Addressed {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsSink follows a package-level variable through the initializers it is
+// given to a configured sink. One that anything may write later holds whatever
+// that stores, which can be the response writer, so it is not a sink.
+func (r *responseDestResolver) holdsSink(v *metadata.PackageVar) bool {
+	impl, ok := r.contextProvider.(*ContextProviderImpl)
+	if !ok || impl.meta == nil {
+		return false
+	}
+	seen := map[metadata.PackageVar]bool{}
+	for v != nil && !seen[*v] {
+		seen[*v] = true
+		pkg, name := impl.GetString(v.Pkg), impl.GetString(v.Name)
+		if matchAny(r.sinkVarREs, pkg+"."+name) {
+			return true
+		}
+		if impl.reassignedPackageVar(pkg, name) {
+			return false
+		}
+		v = initVarOf(impl.meta, pkg, name)
+	}
+	return false
+}
+
+// initVarOf is the package-level variable that initializes another, or nil.
+func initVarOf(meta *metadata.Metadata, pkg, name string) *metadata.PackageVar {
+	p := meta.Packages[pkg]
+	if p == nil {
+		return nil
+	}
+	for _, fileName := range meta.SortedFileNames(pkg) {
+		if v := p.Files[fileName].Variables[name]; v != nil {
+			return v.InitVar
+		}
+	}
+	return nil
 }
 
 // AnyArgReachesWriter reports whether any of the call's arguments traces to the

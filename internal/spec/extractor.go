@@ -2741,8 +2741,18 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 	}
 	route.Response = saved
-	if slices.ContainsFunc(frags, func(f fragment) bool { return f.resp.HeaderDeclaration && !f.resp.runtimeByName }) {
-		frags = slices.DeleteFunc(frags, func(f fragment) bool { return f.resp.runtimeByName })
+	var readable [][]codePos
+	for _, f := range frags {
+		if f.resp.HeaderDeclaration && !f.resp.runtimeByName {
+			readable = append(readable, f.sites)
+		}
+	}
+	if len(readable) > 0 {
+		frags = slices.DeleteFunc(frags, func(f fragment) bool {
+			return f.resp.runtimeByName && slices.ContainsFunc(readable, func(d []codePos) bool {
+				return !e.controlFlow().onReturningBranch(d, f.sites)
+			})
+		})
 	}
 	// The slots pairing did not fill: only those can turn out to hold nothing
 	// but moved declarations (see the cleanup after pairing).
@@ -4828,17 +4838,19 @@ func (e *Extractor) completeMapKeyPathParams(route *RouteInfo) {
 	}
 
 	constraints := pathParamConstraints(route.Path)
+	parsedKeys := e.parsedAccessorKeys(route, *accessor)
 	for _, name := range placeholders {
 		if covered[name] {
 			continue
 		}
-		schema := constraints[name].clone()
-		route.Params = append(route.Params, Parameter{
+		param := Parameter{
 			Name:     name,
 			In:       accessor.ParamIn,
 			Required: accessor.ParamIn == "path",
-			Schema:   schema,
-		})
+			Schema:   constraints[name].clone(),
+		}
+		applyParsedType(&param, parsedKeys[name])
+		route.Params = append(route.Params, param)
 	}
 }
 
@@ -5188,19 +5200,11 @@ func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPatter
 	if meta == nil || route.Function == "" {
 		return false
 	}
-	reach := e.reachSet(meta, "accessor:"+pattern.CallRegex+"\x00"+pattern.RecvTypeRegex,
-		func(edge *metadata.CallGraphEdge) bool {
-			return edgeMatchesAccessor(meta, edge, pattern)
-		})
-	// route.Function is package-qualified ("pkg/path.Handler"); call-graph
-	// caller names are bare ("Handler"), so strip the package prefix to match.
-	bareFunc := route.Function
-	if route.Package != "" {
-		bareFunc = strings.TrimPrefix(route.Function, route.Package+".")
-	}
+	reach := e.accessorReach(meta, pattern)
+	handler := handlerCallerName(route)
 	for i := range meta.CallGraph {
 		edge := &meta.CallGraph[i]
-		if getString(meta, edge.Caller.Name) != bareFunc {
+		if !callerIs(meta, edge, handler) {
 			continue
 		}
 		if route.Package != "" && getString(meta, edge.Caller.Pkg) != route.Package {
@@ -5211,6 +5215,14 @@ func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPatter
 		}
 	}
 	return false
+}
+
+// accessorReach is the set of functions that transitively call the accessor.
+func (e *Extractor) accessorReach(meta *metadata.Metadata, pattern ParamPattern) map[string]bool {
+	return e.reachSet(meta, "accessor:"+pattern.CallRegex+"\x00"+pattern.RecvTypeRegex,
+		func(edge *metadata.CallGraphEdge) bool {
+			return edgeMatchesAccessor(meta, edge, pattern)
+		})
 }
 
 // edgeMatchesAccessor reports whether a call edge's callee matches a param
@@ -5766,6 +5778,15 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			statusResolved = true
 			respInfo.StatusInFrame = true
 			respInfo.StatusCode = status
+		} else if switched, inFrame := statusesFromSwitch(statusArg, node); len(switched) > 0 {
+			// The switch the call sits in tests this very value, so its case
+			// says more than any write to it does (issue #933). Several values
+			// fan out below.
+			if len(switched) == 1 {
+				statusResolved = true
+				respInfo.StatusInFrame = inFrame
+				respInfo.StatusCode = switched[0]
+			}
 		} else if status, ok := r.statusFromLocalVar(statusArg, node); ok {
 			// `code := http.StatusConflict; c.JSON(code, v)` — a local the call
 			// reads, with one value reaching it (issue #579). Several values
@@ -5971,7 +5992,11 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// err)) still produce responses when the branches encode the codes.
 	if r.pattern.StatusFromArg && len(edge.Args) > r.pattern.StatusArgIndex {
 		statusArg := edge.Args[r.pattern.StatusArgIndex]
-		expanded, residue := r.expandStatusesFromIdent(statusArg, edge)
+		expanded, _ := statusesFromSwitch(statusArg, node)
+		residue := false
+		if len(expanded) == 0 {
+			expanded, residue = r.expandStatusesFromIdent(statusArg, edge)
+		}
 		if len(expanded) == 0 && !residue {
 			// The status arg wasn't a directly branch-assigned local. It may be
 			// a constructor field (err.Code) whose value was set across branches
@@ -6937,6 +6962,41 @@ func (r *ResponsePatternMatcherImpl) statusVarAssignments(arg *metadata.CallArgu
 	return r.assignmentsReachingAt(am[name], codePos{file: file, line: line, col: col}), impl
 }
 
+// statusesFromSwitch lists the statuses a status argument can hold because the
+// call sits in an arm of a switch over it: `case 401, 403:` around
+// `c.JSON(code, v)`, or around a helper the code is passed to (issue #933).
+// inFrame is false for the helper's caller. A case value that is no HTTP status
+// (`case 0:`) is not one sent, so the arm then says nothing. Nor does it about a
+// helper that overwrites the code it is given.
+func statusesFromSwitch(arg *metadata.CallArgument, node TrackerNodeInterface) (codes []int, inFrame bool) {
+	if arg == nil {
+		return nil, false
+	}
+	known, inFrame := arg.Known, true
+	// The nearest caller whose arm says so: what it was passed itself, further
+	// up, is the value before its switch narrowed it.
+	for hop := 0; known == nil && hop < paramHopLimit; hop++ {
+		caller, at := paramViaParent(arg, node, true)
+		if caller == nil {
+			break
+		}
+		known, inFrame = caller.Known, false
+		if at == nil {
+			break
+		}
+		arg, node = caller, at
+	}
+	if known == nil {
+		return nil, false
+	}
+	for _, code := range *known {
+		if !isHTTPStatus(code) {
+			return nil, false
+		}
+	}
+	return *known, inFrame
+}
+
 // statusFromLocalVar resolves a status argument that is a local variable with
 // exactly one value reaching the call (issue #579). A literal or constant
 // argument resolved before this; a branch-assigned one with several values is
@@ -7609,6 +7669,10 @@ func (p *ParamPatternMatcherImpl) ExtractParam(node TrackerNodeInterface, route 
 		if route != nil {
 			applyPathConstraint(param, route.Path)
 		}
+	}
+	if parse := edge.ParsedBy; parse != nil &&
+		(!parse.ReturnsError || route != nil && handlerMakes(route, edge)) {
+		applyParsedType(param, parse)
 	}
 
 	return param
