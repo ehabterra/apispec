@@ -39,6 +39,9 @@ func TestTestdata_SwitchTagStatus(t *testing.T) {
 			"/several":    {"401": "", "403": ""},
 			"/fallen":     {"404": "", "410": ""},
 			"/assigned":   {"423": "Body"},
+			// The helper sends another code than the one tested.
+			"/remapped":   {"403": "Body"},
+			"/hidden":     {"500": "Body"},
 			"/reassigned": {"default": "Body"},
 			"/reset":      {"default": "Body"},
 			"/other":      {"default": "Body"},

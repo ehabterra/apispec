@@ -50,6 +50,9 @@ func switchTagValues(file *ast.File, info *types.Info) map[ast.Expr]*KnownInts {
 		if !ok {
 			return true
 		}
+		if tag.writtenByLiteral(file, stmt, info) {
+			return true
+		}
 		var above KnownInts // what a fallthrough carries into the next arm
 		fell := false
 		for _, clause := range stmt.Body.List {
@@ -75,7 +78,7 @@ func switchTagValues(file *ast.File, info *types.Info) map[ast.Expr]*KnownInts {
 				above = nil
 			}
 			for _, read := range tag.readsIn(arm.Body, info) {
-				if changedBefore(changes, read.Pos()) || tag.writtenByLiteral(file, stmt, info) {
+				if changedBefore(changes, read.Pos()) {
 					continue
 				}
 				if values == nil {

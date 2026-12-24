@@ -6894,14 +6894,15 @@ func (r *ResponsePatternMatcherImpl) statusVarAssignments(arg *metadata.CallArgu
 // call sits in an arm of a switch over it: `case 401, 403:` around
 // `c.JSON(code, v)`, or around a helper the code is passed to (issue #933).
 // inFrame is false for the helper's caller. A case value that is no HTTP status
-// (`case 0:`) is not one sent, so the arm then says nothing.
+// (`case 0:`) is not one sent, so the arm then says nothing. Nor does it about a
+// helper that overwrites the code it is given.
 func statusesFromSwitch(arg *metadata.CallArgument, node TrackerNodeInterface) (codes []int, inFrame bool) {
 	if arg == nil {
 		return nil, false
 	}
 	known, inFrame := arg.Known, true
 	if known == nil {
-		if caller, _ := resolveArgThroughParams(arg, node); caller != nil && caller != arg {
+		if caller, _ := resolveValueThroughParams(arg, node); caller != nil && caller != arg {
 			known, inFrame = caller.Known, false
 		}
 	}

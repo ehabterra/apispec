@@ -70,6 +70,36 @@ func assigned(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// remap answers 403 for the 401 it is given.
+func remap(w http.ResponseWriter, code int, v any) {
+	if code == http.StatusUnauthorized {
+		code = http.StatusForbidden
+	}
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// hide answers 500 whatever it is given.
+func hide(w http.ResponseWriter, code int, v any) {
+	code = http.StatusInternalServerError
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func remapped(w http.ResponseWriter, r *http.Request) {
+	switch code := status(r); code {
+	case http.StatusUnauthorized:
+		remap(w, code, Body{})
+	}
+}
+
+func hidden(w http.ResponseWriter, r *http.Request) {
+	switch code := status(r); code {
+	case http.StatusUnauthorized:
+		hide(w, code, Body{})
+	}
+}
+
 // Kept unknown: the switch does not say what is sent.
 
 func reassigned(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +154,8 @@ func main() {
 	mux.HandleFunc("GET /several", several)
 	mux.HandleFunc("GET /fallen", fallen)
 	mux.HandleFunc("GET /assigned", assigned)
+	mux.HandleFunc("GET /remapped", remapped)
+	mux.HandleFunc("GET /hidden", hidden)
 	mux.HandleFunc("GET /reassigned", reassigned)
 	mux.HandleFunc("GET /reset", reset)
 	mux.HandleFunc("GET /other", other)
