@@ -37,6 +37,14 @@ func (t *LazyTree) reusedRouteVars(writes map[string][]*metadata.AssignmentLink,
 			continue
 		}
 		name := getString(t.meta, rels[0].Assignment.VariableName)
+		// `g = wrap(g, "/a")` hands the variable to a helper that builds the next
+		// group from it: the prefix reaches the routes through the helper's own
+		// parameter binding, which reading a write here cannot follow, so the
+		// variable keeps the whole-variable reading it had.
+		if slices.ContainsFunc(rels, func(rel *metadata.AssignmentLink) bool { return metadata.PassesItself(&rel.Assignment.Value, name) }) {
+			delete(writes, local)
+			continue
+		}
 		names[name] = true
 	}
 	reused := reusedGroups{}

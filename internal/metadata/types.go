@@ -303,10 +303,10 @@ type Metadata struct {
 
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
-	// overwrittenLinks holds the links BuildAssignmentRelationships replaced:
-	// one variable written twice in a function keys to one AssignmentKey, so
-	// only the last write is in assignmentRelationships (#1053).
-	overwrittenLinks []*AssignmentLink `yaml:"-"`
+	// writeLinks holds one link per write that is a call, each paired with the
+	// call at its own position (#1053); see GetWriteLinks.
+	writeLinks      []*AssignmentLink `yaml:"-"`
+	writeLinksBuilt bool              `yaml:"-"`
 
 	// Performance optimization caches
 	traceVariableCache   map[string]TraceVariableResult                  `yaml:"-"`

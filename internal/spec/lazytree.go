@@ -40,6 +40,7 @@ package spec
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -1004,11 +1005,11 @@ func (t *LazyTree) buildRelations() {
 		visiting:      map[returnMemoKey]bool{},
 	}
 	var claims []receiverClaim
-	// The writes of each variable, by recvEdgeKey, those a later write to the
-	// same variable displaced from the map among them (#1053).
+	// The writes of each variable, by recvEdgeKey, each paired with its own call
+	// (#1053). Read only for a variable routing code uses; every other variable
+	// keeps the pairing below, which is the one every other consumer reads.
 	writes := map[string][]*metadata.AssignmentLink{}
-	overwritten := meta.GetOverwrittenAssignmentLinks()
-	for _, rel := range slices.Concat(rels, overwritten) {
+	for _, rel := range meta.GetWriteLinks() {
 		if getString(meta, rel.Assignment.Func) == getString(meta, rel.Edge.Caller.Name) {
 			local := recvEdgeKey(getString(meta, rel.Assignment.VariableName), &rel.Edge.Caller)
 			writes[local] = append(writes[local], rel)
@@ -1034,6 +1035,9 @@ func (t *LazyTree) buildRelations() {
 			continue
 		}
 		local := recvEdgeKey(vk.name, &rel.Edge.Caller)
+		if reused[local] != nil {
+			continue // its writes are claimed below, each by its own call
+		}
 		res.localRels[local] = append(res.localRels[local], rel)
 		edges := edgesByRecvVar[local]
 		if len(edges) == 0 {
@@ -1048,23 +1052,18 @@ func (t *LazyTree) buildRelations() {
 			res.claimedBy[edge] = rel
 		}
 	}
-	// A variable written with more than one group is one group at a time: its
-	// earlier writes take part in the claims, and each call on it belongs to the
-	// group that reaches it (#1053).
-	for _, rel := range overwritten {
-		if getString(meta, rel.Assignment.Func) != getString(meta, rel.Edge.Caller.Name) {
-			continue
-		}
-		local := recvEdgeKey(getString(meta, rel.Assignment.VariableName), &rel.Edge.Caller)
-		if reused[local] == nil {
-			continue
-		}
-		res.localRels[local] = append(res.localRels[local], rel)
-		if edges := edgesByRecvVar[local]; len(edges) > 0 {
-			claims = append(claims, receiverClaim{rel: rel, edges: edges, local: local})
-			for _, edge := range edges {
-				if prev, seen := res.claimedBy[edge]; !seen || prev != rel {
-					res.claimedBy[edge] = nil // narrowReusedGroups settles it
+	// A variable written with more than one group is one group at a time: each
+	// write claims the calls on it, and each call belongs to the group that
+	// reaches it (#1053).
+	for _, local := range slices.Sorted(maps.Keys(reused)) {
+		for _, rel := range reused[local] {
+			res.localRels[local] = append(res.localRels[local], rel)
+			if edges := edgesByRecvVar[local]; len(edges) > 0 {
+				claims = append(claims, receiverClaim{rel: rel, edges: edges, local: local})
+				for _, edge := range edges {
+					if prev, seen := res.claimedBy[edge]; !seen || prev != rel {
+						res.claimedBy[edge] = nil // narrowReusedGroups settles it
+					}
 				}
 			}
 		}
