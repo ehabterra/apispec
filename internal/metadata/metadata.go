@@ -450,6 +450,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.InterfaceVars = ifaceVars
 				m.ShadowDecls = shadowDecls(fn, info, params, pkgName, fset, metadata)
 				m.SliceStores = sliceStores(fn, info, params, pkgName, fset, metadata)
+				m.SharedElements = sharedElements(fn, info)
 				m.LocalDecls = localDecls(fn, info)
 				m.LiteralVars = literalVars(fn, info, params, pkgName, fset, metadata)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
@@ -1626,6 +1627,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			InterfaceVars:   interfaceVars(fn, info, fset),
 			ShadowDecls:     shadowDecls(fn, info, params, pkgName, fset, metadata),
 			SliceStores:     sliceStores(fn, info, params, pkgName, fset, metadata),
+			SharedElements:  sharedElements(fn, info),
 			LocalDecls:      localDecls(fn, info),
 		}
 
@@ -2523,6 +2525,67 @@ func nilable(t types.Type) bool {
 		return true
 	}
 	return false
+}
+
+// sharedElements names the map and array variables of fn's body, whatever their
+// type is called, and says which are used in a way that can change their elements
+// without saying so (Function.SharedElements). The
+// uses that cannot are the plain ones: an index (`l[k] = v`, `l[k]`), a range,
+// `len`, `cap`, `delete` and `clear`, and the variable's own declaration or
+// assignment. Anything else (an argument, a slice of it, `&l`, an alias, a
+// closure's capture of it by a call) hands it to code this pass does not follow.
+func sharedElements(fn *ast.FuncDecl, info *types.Info) map[string]bool {
+	if fn.Body == nil || info == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var stack []ast.Node
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		id, ok := n.(*ast.Ident)
+		if !ok || len(stack) < 2 {
+			return true
+		}
+		v, ok := info.Uses[id].(*types.Var)
+		if !ok || v.IsField() {
+			return true
+		}
+		switch v.Type().Underlying().(type) {
+		case *types.Map, *types.Array:
+		default:
+			return true
+		}
+		parent := stack[len(stack)-2]
+		plain := false
+		switch p := parent.(type) {
+		case *ast.IndexExpr:
+			// An index is plain unless its address is taken (`&l[0]`).
+			plain = p.X == id
+			if plain && len(stack) > 2 {
+				if u, ok := stack[len(stack)-3].(*ast.UnaryExpr); ok && u.Op == token.AND {
+					plain = false
+				}
+			}
+		case *ast.RangeStmt:
+			plain = p.X == id || p.Key == id || p.Value == id
+		case *ast.AssignStmt:
+			for _, l := range p.Lhs {
+				plain = plain || l == ast.Expr(id)
+			}
+		case *ast.CallExpr:
+			plain = isBuiltinCall(p, "len", info) || isBuiltinCall(p, "cap", info) || isBuiltinCall(p, "delete", info) || isBuiltinCall(p, "clear", info)
+		}
+		seen[id.Name] = seen[id.Name] || !plain
+		return true
+	})
+	if len(seen) == 0 {
+		return nil
+	}
+	return seen
 }
 
 // sliceStores returns what fn's body puts in a slice variable's elements other

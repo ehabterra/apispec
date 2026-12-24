@@ -22,13 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A gorilla/mux verb list in a package variable is read.**
-  `Methods(verbs...)` in the expression that names the path and the handler,
-  with no `Subrouter` in it, documents the constants `verbs` was initialised
-  with instead of `POST`. When the module changes the variable directly, the
-  route is left out and reported as unresolved. A write made through a copy or
-  inside a function it is passed to is missed, see `docs/LIMITATIONS.md`
-  (#1035).
+- **A copied auth middleware no longer opens its routes without a warning.**
+  With `mw := other`, or `for _, mw := range list` over a list written in the
+  function, the route was documented as open and `--strict` passed. The route now
+  documents what the original held at the moment of the copy, also through a
+  conversion, a swap, a nested function or a wrapper (`mux.Handle(p, mw(h))`).
+  Where the function changes a list or a map after writing it, reads one element
+  of it, or copies in a cycle, apispec reports that the value could not be read
+  and `--strict` fails. It also reports a variable that only a mapping on its
+  package or receiver covers, because such a mapping doesn't say what the
+  variable holds. `--strict` may therefore name variables that v0.5.18 passed
+  over; a `securityMappings` entry for the variable's name settles each one.
+  Still not read: a list spread into `Use` or `With` (#797), and middleware from
+  a parameter, a struct field or a package variable (#1044) (#996).
 - **`apispecui` no longer shows "100% clean" when a route is missing from the
   spec.** The Overview's score counted only the operations that were found, so
   a registration left out of the document could not lower it, and a project
@@ -100,6 +106,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `{}`. Whitespace that JSON allows around a document no longer hides the
   type, also when a helper returns the bytes (#1018, thanks
   @abdelrahmanwesamgad in #1023).
+- **A gorilla/mux verb list in a package variable is read.**
+  `Methods(verbs...)` in the expression that names the path and the handler,
+  with no `Subrouter` in it, documents the constants `verbs` was initialised
+  with instead of `POST`. When the module changes the variable directly, the
+  route is left out and reported as unresolved. A write made through a copy or
+  inside a function it is passed to is missed, see `docs/LIMITATIONS.md`
+  (#1035).
 
 ## [0.5.18] - 2026-12-24
 
