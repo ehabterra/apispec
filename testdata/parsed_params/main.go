@@ -141,6 +141,47 @@ func signs(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// filter is loaded by a helper that leaves a bad page to its caller.
+type filter struct{ Page int }
+
+func (f *filter) load(r *http.Request) error {
+	n, err := strconv.Atoi(r.URL.Query().Get("page"))
+	if err != nil {
+		return err
+	}
+	f.Page = n
+	return nil
+}
+
+func (f *filter) check(w http.ResponseWriter, r *http.Request) error {
+	n, err := strconv.Atoi(r.URL.Query().Get("size"))
+	if err != nil {
+		http.Error(w, "bad", http.StatusBadRequest)
+		return err
+	}
+	f.Page *= n
+	return nil
+}
+
+// recovered goes on with a page of its own, and checks a size that check
+// refuses itself.
+func recovered(w http.ResponseWriter, r *http.Request) {
+	f := &filter{}
+	if err := f.load(r); err != nil {
+		f.Page = 1
+	}
+	if f.check(w, r) != nil {
+		return
+	}
+	_ = json.NewEncoder(w).Encode(f.Page)
+}
+
+func dismissed(w http.ResponseWriter, r *http.Request) {
+	f := &filter{}
+	_ = f.load(r)
+	_ = json.NewEncoder(w).Encode(f.Page)
+}
+
 // pageOf falls back to the first page, so its caller takes any string.
 func pageOf(r *http.Request) int {
 	n, err := strconv.Atoi(r.URL.Query().Get("page"))
@@ -200,6 +241,8 @@ func main() {
 	mux.HandleFunc("GET /typed/{id}", typed)
 	mux.HandleFunc("GET /loose", loose)
 	mux.HandleFunc("GET /helpers", helpers)
+	mux.HandleFunc("GET /recovered", recovered)
+	mux.HandleFunc("GET /dismissed", dismissed)
 	mux.HandleFunc("GET /unsure", unsure)
 	mux.HandleFunc("GET /signs", signs)
 	mux.HandleFunc("POST /form", form)

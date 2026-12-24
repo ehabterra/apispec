@@ -34,6 +34,11 @@ type ParsedResult struct {
 	// (the base and the bit size of `strconv.ParseInt`), and "" for one that
 	// is not constant.
 	Args []string
+	// ReturnsError is set when the failure is only returned as an error, even
+	// one that names a status (`return echo.NewHTTPError(400)`), and nothing is
+	// sent. What that does to the request is the caller's to say: a framework
+	// refuses it, a helper's caller may go on.
+	ReturnsError bool
 }
 
 // parsedResults holds, by call expression, what parsedResultsOf found in a
@@ -182,7 +187,10 @@ func parseSiteAt(stmt ast.Stmt, check *ast.IfStmt, info *types.Info, onlyError b
 	if !everyFailureEnters(check.Cond, errObj, info) || !answersFailure(check.Body, errObj, info, onlyError) {
 		return parseSite{}, false
 	}
-	result := &ParsedResult{Func: fn.Pkg().Path() + "." + fn.Name()}
+	result := &ParsedResult{
+		Func:         fn.Pkg().Path() + "." + fn.Name(),
+		ReturnsError: !answersItself(check.Body, info),
+	}
 	for _, arg := range call.Args[1:] {
 		text := ""
 		if value := info.Types[arg].Value; value != nil {
@@ -232,6 +240,9 @@ func answersFailure(body *ast.BlockStmt, errObj types.Object, info *types.Info, 
 			if isUseOf(result, errObj, info) || isPackageVar(result, info) || isComposite(result) {
 				return true
 			}
+		} else if typ := info.TypeOf(call); typ != nil && !types.IsInterface(typ) {
+			// `echo.NewHTTPError(…)` returns *echo.HTTPError: no plain nil.
+			return true
 		} else if fn := calledFunc(call, info); fn != nil && fn.Signature().Recv() == nil && namesError(fn) {
 			return true
 		}
@@ -244,8 +255,8 @@ func answersFailure(body *ast.BlockStmt, errObj types.Object, info *types.Info, 
 	return false
 }
 
-// namesError reports whether a function makes an error: errors.New,
-// fmt.Errorf, echo.NewHTTPError, fiber.NewError.
+// namesError reports whether a function whose result is a plain `error` makes
+// one: errors.New, fmt.Errorf.
 func namesError(fn *types.Func) bool {
 	return fn.Name() == "Errorf" || fn.Pkg() != nil && fn.Pkg().Path() == "errors" ||
 		strings.HasPrefix(fn.Name(), "New") && strings.Contains(fn.Name(), "Error")
@@ -309,6 +320,23 @@ func namesErrorStatus(stmt ast.Stmt, info *types.Info) bool {
 			if answersThroughCall(value, info) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// answersItself reports whether a block sends an error status, rather than
+// leaving that to whoever is returned the error.
+func answersItself(body *ast.BlockStmt, info *types.Info) bool {
+	for _, stmt := range body.List {
+		if ret, ok := stmt.(*ast.ReturnStmt); ok {
+			for _, result := range ret.Results {
+				if answersThroughCall(result, info) {
+					return true
+				}
+			}
+		} else if namesErrorStatus(stmt, info) {
+			return true
 		}
 	}
 	return false

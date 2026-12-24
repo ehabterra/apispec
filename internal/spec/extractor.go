@@ -5134,7 +5134,7 @@ func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPatter
 	handler := handlerCallerName(route)
 	for i := range meta.CallGraph {
 		edge := &meta.CallGraph[i]
-		if callerName(meta, edge) != handler {
+		if !callerIs(meta, edge, handler) {
 			continue
 		}
 		if route.Package != "" && getString(meta, edge.Caller.Pkg) != route.Package {
@@ -7552,7 +7552,10 @@ func (p *ParamPatternMatcherImpl) ExtractParam(node TrackerNodeInterface, route 
 			applyPathConstraint(param, route.Path)
 		}
 	}
-	applyParsedType(param, edge.ParsedBy)
+	if parse := edge.ParsedBy; parse != nil &&
+		(!parse.ReturnsError || route != nil && handlerMakes(route, edge)) {
+		applyParsedType(param, parse)
+	}
 
 	return param
 }

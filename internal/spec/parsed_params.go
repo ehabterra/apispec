@@ -121,7 +121,7 @@ func (e *Extractor) parsedAccessorKeys(route *RouteInfo, accessor ParamPattern) 
 	keys := map[string]*metadata.ParsedResult{}
 	for i := range meta.CallGraph {
 		edge := &meta.CallGraph[i]
-		if callerName(meta, edge) != handler || getString(meta, edge.Caller.Pkg) != route.Package {
+		if !callerIs(meta, edge, handler) || getString(meta, edge.Caller.Pkg) != route.Package {
 			continue
 		}
 		if !edgeMatchesAccessor(meta, edge, accessor) {
@@ -164,6 +164,21 @@ func callerName(meta *metadata.Metadata, edge *metadata.CallGraphEdge) string {
 		return recv + "." + name
 	}
 	return name
+}
+
+// callerIs reports whether an edge is in the function handlerCallerName names.
+// It is asked of every edge for every route, so the plain name, which rules out
+// nearly all of them, is compared before callerName builds one.
+func callerIs(meta *metadata.Metadata, edge *metadata.CallGraphEdge, handler string) bool {
+	return strings.HasSuffix(handler, getString(meta, edge.Caller.Name)) && callerName(meta, edge) == handler
+}
+
+// handlerMakes reports whether the route's own handler makes a call, rather
+// than a function it calls.
+func handlerMakes(route *RouteInfo, edge *metadata.CallGraphEdge) bool {
+	meta := route.Metadata
+	return meta != nil && callerIs(meta, edge, handlerCallerName(route)) &&
+		getString(meta, edge.Caller.Pkg) == route.Package
 }
 
 // sameParsedType reports whether two parses document the same type.

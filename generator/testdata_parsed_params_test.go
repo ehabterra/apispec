@@ -45,9 +45,12 @@ func TestTestdata_ParsedParams(t *testing.T) {
 				"query either": text, "query twice": text,
 			},
 			// Only the helper that answers the request itself settles the type.
-			"/unsure":  {"query early": text, "query noted": text},
-			"/signs":   {"query n": integer},
-			"/helpers": {"query page": text, "query size": text, "query offset": integer},
+			// A helper that only returns its error leaves the answer to its caller.
+			"/recovered": {"query page": text, "query size": integer},
+			"/dismissed": {"query page": text},
+			"/unsure":    {"query early": text, "query noted": text},
+			"/signs":     {"query n": integer},
+			"/helpers":   {"query page": text, "query size": text, "query offset": integer},
 		}},
 		{"parsed_params_gin", spec.DefaultGinConfig(), map[string]map[string]string{
 			"/items/{id}": {
@@ -59,8 +62,12 @@ func TestTestdata_ParsedParams(t *testing.T) {
 			"/inline/{id}": {"path id": `{"type":"boolean"}`},
 		}},
 		{"parsed_params_echo", spec.DefaultEchoConfig(), map[string]map[string]string{
-			"/items/{id}": {"path id": integer, "query page": integer},
-			"/loose/{id}": {"path id": text},
+			"/items/{id}":  {"path id": integer, "query page": integer},
+			"/method/{id}": {"path id": integer},
+			"/inline/{id}": {"path id": integer},
+			"/helped":      {"query page": text},
+			"/answered":    {"query size": integer},
+			"/loose/{id}":  {"path id": text},
 		}},
 		{"parsed_params_fiber", spec.DefaultFiberConfig(), map[string]map[string]string{
 			"/items/{id}": {"path id": integer, "query page": integer},
