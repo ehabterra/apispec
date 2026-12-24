@@ -92,7 +92,9 @@ right as far as they go, they just say less than your code knows.
   APISpec does not follow it there (a copy of one, `mw := p`, is the same).
   The routes behind it are documented as open, and no report names them;
   a `securityMappings` entry on the variable's name or its package still
-  applies. A local variable is read, copies included. Tracked in #1044.
+  applies. Ranging over such a list, or reading an element of one
+  (`for _, m := range mws`, `m := c.by["a"]`), is the same: quiet, not read. A
+  local variable is read, copies included. Tracked in #1044.
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a

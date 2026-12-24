@@ -441,9 +441,11 @@ full model.
 
 A middleware held in a variable (`cp := src`, `var mw = src`, a range over a list
 written in the function) is what the variable held where it was used, so a copy
-documents what its source would. A value that cannot be read (an index or map
-read, an element of a list from a parameter, a call, a cycle) is reported, and
-`--strict` fails on it. A mapping that names only a package or receiver says
+documents what its source would. A value the function itself hides (a list stored
+into after it was written, an index or map read of a list written there, a cycle)
+is reported as "could not be read", and `--strict` fails on it. One that comes
+from outside the function (a parameter, a field, a package variable, a call's
+result) was never read and stays quiet. A mapping that names only a package or receiver says
 nothing about what a variable holds: it never decides one, `public` included,
 and a variable it alone covers is reported too. A `securityMappings` entry for
 the variable's own name (`functionNameRegex`) decides it, `skip` and `public`

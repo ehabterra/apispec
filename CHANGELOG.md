@@ -29,9 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could resolve, so their routes came out open and `--strict` passed. The value
   at the copy counts (`a, b = b, a` swaps), several values at the copy are all
   carried, and a range over a list written in the function is read: a `Use` in
-  the loop body applies every element. What cannot be read (an index or map
-  read, an element of a list from a parameter, a call, a cycle) is now reported
-  as "could not be read", and a variable covered only by a mapping on its
+  the loop body applies every element. What the function itself hides (a list stored
+  into after it was written, an index or map read of a list written there, a
+  cycle) is now reported as "could not be read", and a variable covered only by a mapping on its
   package or receiver is reported too, because such a mapping says nothing about
   what the variable holds. A list stored into after it was written (in place,
   through a helper or an alias) is reported, not read as first written; a list

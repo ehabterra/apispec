@@ -127,11 +127,8 @@ func TestTestdata_AuthMiddlewareRangeListStrict(t *testing.T) {
 		}
 		return len(g.engine.StrictFindings([]engine.StrictCategory{engine.StrictSecurity})), names
 	}
-	// `written` holds no guard and is quiet. `held` ranges over a list its
-	// parameter brings, which says nothing: it could not be read, and is
-	// reported as such instead of as authentication (#996).
-	if n, got := strict("auth_middleware_rangelist_gin"); n != 1 || len(got) != 0 {
-		t.Errorf("want only the unread list reported, none as auth: strict findings %d, variables %v", n, got)
+	if n, got := strict("auth_middleware_rangelist_gin"); n != 0 || len(got) != 0 {
+		t.Errorf("a list with no guard is reported: strict findings %d, variables %v", n, got)
 	}
 	if n, got := strict("auth_middleware_clauses_gin"); n == 0 || !slices.Contains(got, "m") {
 		t.Errorf("a list holding jwtAuth is not reported: strict findings %d, variables %v", n, got)

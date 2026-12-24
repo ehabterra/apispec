@@ -78,6 +78,12 @@ func (r *middlewareReader) writesOf(name string) []metadata.Assignment {
 func (r *middlewareReader) chooseWrites(arg *metadata.CallArgument, writes []metadata.Assignment, at readPoint) (chosen []*metadata.Assignment, decided, none bool) {
 	meta, flow := r.meta, r.flow
 	if at.pos.valid() {
+		if at.strict {
+			// `m := m` reads the outer variable: the one it declares is another.
+			writes = slices.DeleteFunc(slices.Clone(writes), func(w metadata.Assignment) bool {
+				return w.Decl && !w.Range && assignmentPos(meta, &w) == at.pos
+			})
+		}
 		writes = writesOfVariableAt(writes, at, flow, meta)
 		// `var mw T` gives no value: it only said whose the other writes are. One
 		// that follows a write of the name declares another variable, nil where
@@ -124,7 +130,8 @@ func (r *middlewareReader) addWrite(alts *MiddlewareAlternatives, w *metadata.As
 		alts.absorb(inner)
 		return
 	}
-	alts.Undecided, alts.Unreadable = true, true
+	alts.Undecided = true
+	alts.Unreadable = alts.Unreadable || !r.fromOutside(&w.Value, readPoint{pos: assignmentPos(r.meta, w), strict: true})
 }
 
 // absorb takes in what a variable that was copied held.
@@ -149,7 +156,7 @@ func (r *middlewareReader) addRange(alts *MiddlewareAlternatives, w *metadata.As
 	alts.Refs = append(alts.Refs, list.refs...)
 	alts.Undecided = true
 	if !list.readable {
-		alts.Unreadable = true
+		alts.Unreadable = alts.Unreadable || list.inside
 		return false
 	}
 	return single && !list.maybe && r.applyAll && len(list.refs) > 0 && at.pos.valid() &&
@@ -161,8 +168,77 @@ type listed struct {
 	refs []MiddlewareRef
 	// readable: every element could be read, so refs is all of them.
 	readable bool
+	// inside: an element that could not be read is one this function put there,
+	// so its own code hides it. One that comes from outside (a parameter, a
+	// field, a package variable, a call's result) was never read (#1044).
+	inside bool
 	// maybe: some of refs are there on one path only.
 	maybe bool
+}
+
+// and joins what two parts of one list hold.
+func (l listed) and(m listed) listed {
+	return listed{refs: append(l.refs, m.refs...), readable: l.readable && m.readable, inside: l.inside || m.inside, maybe: l.maybe || m.maybe}
+}
+
+// fromOutside reports whether a value is taken from something the function did
+// not make: a parameter, a field, a package variable or a call's result, or a
+// part of one.
+func (r *middlewareReader) fromOutside(v *metadata.CallArgument, at readPoint) bool {
+	if r.steps++; r.steps > maxMiddlewareReads {
+		return false
+	}
+	v = peelValue(v)
+	switch v.GetKind() {
+	case metadata.KindIndex, metadata.KindSlice, metadata.KindTypeAssert, metadata.KindStar, metadata.KindUnary:
+		return v.X != nil && r.fromOutside(v.X, at)
+	case metadata.KindSelector:
+		return true
+	case metadata.KindCall:
+		return !isBuiltinAppend(v) && !isBuiltinCall(v, "make")
+	case metadata.KindIdent:
+		if !v.Local || v.Param {
+			return true
+		}
+		if !at.pos.valid() || at.pos.file == "" {
+			file, line, col := parsePosition(v.GetPosition())
+			at = readPoint{pos: codePos{file: file, line: line, col: col}}
+		}
+		all := r.writesOf(v.GetName())
+		if len(all) == 0 {
+			// Nothing the function wrote: bound by a range over a slice of a
+			// parameter, a type switch or a channel, which was never read.
+			return true
+		}
+		chosen, _, _ := r.chooseWrites(v, all, at)
+		if len(chosen) == 0 {
+			// Where the block facts cannot tell which write the position sees (a
+			// loop variable two loops of one function declare), the nearest write
+			// above it is the one, and every write when none is above.
+			var nearest *metadata.Assignment
+			var nearestPos codePos
+			for i := range all {
+				pos := assignmentPos(r.meta, &all[i])
+				if pos.valid() && at.pos.valid() && pos.file == at.pos.file && pos.beforeOrAt(at.pos) && (nearest == nil || nearestPos.beforeOrAt(pos)) {
+					nearest, nearestPos = &all[i], pos
+				}
+			}
+			if nearest != nil {
+				chosen = append(chosen, nearest)
+			} else {
+				for i := range all {
+					chosen = append(chosen, &all[i])
+				}
+			}
+		}
+		for _, w := range chosen {
+			if !r.fromOutside(&w.Value, readPoint{pos: assignmentPos(r.meta, w), strict: true}) {
+				return false
+			}
+		}
+		return len(chosen) > 0
+	}
+	return false
 }
 
 // listRefs reads the middleware a range clause's list holds: one written out in
@@ -172,43 +248,46 @@ type listed struct {
 func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.CallArgument, at readPoint) listed {
 	list = peelValue(list)
 	if r.steps++; r.steps > maxMiddlewareReads {
-		return listed{}
+		return listed{inside: true}
 	}
 	switch list.GetKind() {
 	case metadata.KindCompositeLit:
 		out := listed{readable: true}
 		for _, el := range list.Args {
-			refs, ok := r.element(el, arg)
-			out.refs = append(out.refs, refs...)
-			out.readable = out.readable && ok
+			out = out.and(r.element(el, arg))
 		}
 		return out
 	case metadata.KindIdent:
 		if list.GetName() == "nil" && !list.Local && !list.Param {
 			return listed{readable: true}
 		}
-		if !list.Local || list.Param {
-			return listed{}
+		if !list.Local && !list.Param {
+			return listed{} // a package variable
 		}
 		key := readKey{name: list.GetName(), pos: at.pos}
 		if r.open[key] {
-			return listed{}
+			// `l = append(l, x)` in a loop: what it holds is being collected.
+			return listed{readable: true, maybe: true}
 		}
 		r.open[key] = true
 		defer delete(r.open, key)
 		writes := r.writesOf(list.GetName())
 		if len(writes) == 0 {
-			return listed{}
+			return listed{} // a parameter, or bound by a type switch or a channel
 		}
 		chosen, decided, none := r.chooseWrites(list, writes, at)
 		sr := r.sliceStores()
+		if list.Param && (none || len(chosen) == 0) {
+			return listed{} // the caller's
+		}
 		if none || len(chosen) == 0 {
 			// `var l []T` with nothing appended yet: an empty list, unless
 			// something stored into it since.
-			return listed{readable: !sr.storedBetween(list.GetName(), codePos{}, at.pos, sr.stores)}
+			stored := sr.storedBetween(list.GetName(), codePos{}, at.pos, sr.stores)
+			return listed{readable: !stored, inside: stored}
 		}
-		if !decided {
-			return listed{}
+		if !decided && !list.Param {
+			return listed{inside: true}
 		}
 		// Where no write certainly ran, the list may still be the empty one it
 		// was declared as.
@@ -216,19 +295,18 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 		if !maybe {
 			maybe = (&handlerValueSet{meta: r.meta, flow: r.flow}).pinned([]metadata.Assignment{*chosen[0]}, at) == nil
 		}
-		out := listed{readable: true, maybe: maybe}
+		// A parameter no write certainly replaced may still hold the caller's.
+		out := listed{readable: decided, maybe: maybe}
 		for _, w := range chosen {
 			from := assignmentPos(r.meta, w)
 			// A list stored into after it was written is not what it was written with.
-			if w.Range || sr.storedBetween(list.GetName(), from, at.pos, sr.stores) {
-				return listed{}
+			if sr.storedBetween(list.GetName(), from, at.pos, sr.stores) {
+				return listed{inside: true}
 			}
-			one := r.listRefs(&w.Value, arg, readPoint{pos: from, strict: true})
-			if !one.readable {
-				return listed{}
+			if w.Range {
+				return listed{inside: !r.fromOutside(&w.Value, readPoint{pos: from, strict: true})}
 			}
-			out.refs = append(out.refs, one.refs...)
-			out.maybe = out.maybe || one.maybe
+			out = out.and(r.listRefs(&w.Value, arg, readPoint{pos: from, strict: true}))
 		}
 		return out
 	case metadata.KindCall:
@@ -236,24 +314,21 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 			return listed{readable: true}
 		}
 		if !isBuiltinAppend(list) || len(list.Args) == 0 {
-			return listed{}
+			return listed{inside: isBuiltinCall(list, "make")}
 		}
 		out := r.listRefs(list.Args[0], arg, at)
 		if list.Spread {
 			if len(list.Args) != 2 {
-				return listed{}
+				return listed{inside: true}
 			}
-			more := r.listRefs(list.Args[1], arg, at)
-			return listed{refs: append(out.refs, more.refs...), readable: out.readable && more.readable, maybe: out.maybe || more.maybe}
+			return out.and(r.listRefs(list.Args[1], arg, at))
 		}
 		for _, el := range list.Args[1:] {
-			refs, ok := r.element(el, arg)
-			out.refs = append(out.refs, refs...)
-			out.readable = out.readable && ok
+			out = out.and(r.element(el, arg))
 		}
 		return out
 	}
-	return listed{}
+	return listed{inside: !r.fromOutside(list, at)}
 }
 
 // sliceStores is the reader's view of the function's slice stores, built once per
@@ -266,32 +341,32 @@ func (r *middlewareReader) sliceStores() sliceReader {
 	return *r.sr
 }
 
-// element reads one element of a list written out: ok is false when it cannot
-// be read as a middleware, or is a variable that cannot be settled.
-func (r *middlewareReader) element(el, arg *metadata.CallArgument) (refs []MiddlewareRef, ok bool) {
+// element reads one element of a list written out.
+func (r *middlewareReader) element(el, arg *metadata.CallArgument) listed {
 	// A keyed element (`{0: jwtAuth}`, or a map's value) holds its value in Fun.
 	if el != nil && el.GetKind() == metadata.KindKeyValue && el.Fun != nil {
 		el = el.Fun
 	}
+	if el == nil {
+		return listed{inside: true}
+	}
 	el = peelValue(el)
+	file, line, col := parsePosition(el.GetPosition())
+	at := readPoint{pos: codePos{file: file, line: line, col: col}}
 	switch {
-	case el == nil:
-		return nil, false
 	case el.GetKind() == metadata.KindIdent && (el.Local || el.Param):
-		file, line, col := parsePosition(el.GetPosition())
-		inner, _ := r.read(el, readPoint{pos: codePos{file: file, line: line, col: col}}, false)
+		inner, _ := r.read(el, at, false)
 		if inner.Alts == nil {
-			return []MiddlewareRef{inner}, true
+			return listed{refs: []MiddlewareRef{inner}, readable: true}
 		}
-		return inner.Alts.Refs, !inner.Alts.Undecided && !inner.Alts.Unreadable
+		return listed{refs: inner.Alts.Refs, readable: !inner.Alts.Undecided && !inner.Alts.Unreadable, inside: inner.Alts.Unreadable}
 	case el.GetKind() == metadata.KindFuncLit:
-		return []MiddlewareRef{{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: el.GetPosition(), Opaque: true}}, true
+		return listed{refs: []MiddlewareRef{{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: el.GetPosition(), Opaque: true}}, readable: true}
 	}
-	ref, ok := middlewareRefFromArg(el)
-	if !ok {
-		return nil, false
+	if ref, ok := middlewareRefFromArg(el); ok {
+		return listed{refs: []MiddlewareRef{ref}, readable: true}
 	}
-	return []MiddlewareRef{ref}, true
+	return listed{inside: !r.fromOutside(el, at)}
 }
 
 // peelValue returns the value a conversion or parentheses carry: `T(v)` and
