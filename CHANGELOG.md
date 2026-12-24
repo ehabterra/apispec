@@ -34,6 +34,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A group variable that is written more than once keeps each write's routes.**
+  `g := r.Group("/v1"); g.GET("/x", h); g = r.Group("/v2"); g.GET("/y", h)`
+  documented both routes under one prefix, and the same went for the
+  middleware applied to the group: a route on an open group could be documented
+  as guarded and a guarded one as open. A call on the variable now belongs to the
+  group the variable holds where the call is written, for gin, echo, fiber,
+  gorilla/mux and a chi router mounted from a reused variable, whether the
+  variable is reassigned in `main` or in another function, and so does a helper
+  the variable is handed to. A call that may belong to one of several groups
+  (after an `if`, or in a loop that reassigns the variable) is documented under
+  each of them, except where one group is made from the other or a helper gets
+  the variable (#1071). Not changed: a variable that takes its next value from a helper
+  it was handed to (`g = sub(g, "/a")`), and a router held in a struct field,
+  which is still documented without its group's prefix (#1053).
+
 - **Responses sent through the project's own `ResponseWriter` type keep their
   status.** Many projects wrap the writer to record the status for logs or
   metrics. A `201` with a body was then documented as an empty `201` and a `200`
@@ -47,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sent with it. A handler that writes nothing on success may now show only its
   error responses: its earlier `200` came from an error body in the wrong place
   (#1067) (#657).
+
 - **A copied auth middleware no longer opens its routes without a warning.**
   With `mw := other`, or `for _, mw := range list` over a list written in the
   function, the route was documented as open and `--strict` passed. The route now
@@ -101,6 +117,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the name read was that of the helper's parameter, so `createItem` became `GET`.
   Expect verbs to move on projects with such a helper (#873, thanks
   @shihabulminhaz in #1029).
+- **A response header read through a helper is no longer a request parameter.**
+  With `func (b *Base) RespHeader() http.Header { return b.Resp.Header() }`,
+  `b.RespHeader().Get(k)` documented `k` as a request header. A function or
+  method of your module whose every return is an `http.ResponseWriter`'s
+  `Header()`, directly or through another such helper (four at most), now adds
+  no parameter, and neither does one that returns either that or a request's
+  `Header`. A helper that returns a request's headers, or anything else, is read
+  as before (#1050).
 - **Routes registered by a method of a generic type are documented.** With
   `type G[T any] struct{ e *gin.Engine }`, nothing `func (g *G[T]) routes()`
   registered reached the spec, while the same method on a plain type worked
@@ -131,14 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `{}`. Whitespace that JSON allows around a document no longer hides the
   type, also when a helper returns the bytes (#1018, thanks
   @abdelrahmanwesamgad in #1023).
-- **A response header read through a helper is no longer a request parameter.**
-  With `func (b *Base) RespHeader() http.Header { return b.Resp.Header() }`,
-  `b.RespHeader().Get(k)` documented `k` as a request header. A function or
-  method of your module whose every return is an `http.ResponseWriter`'s
-  `Header()`, directly or through another such helper (four at most), now adds
-  no parameter, and neither does one that returns either that or a request's
-  `Header`. A helper that returns a request's headers, or anything else, is read
-  as before (#1050).
+- **A handler variable named like a function is no longer read as it.** In
+  `create := handlers[key]; r.Post("/x", create)`, `/x` got the request body,
+  responses, summary and verbs of the package's `create` function, which is not
+  what the variable holds. A local or a parameter is now documented the same
+  whatever its name is (#874).
 
 ## [0.5.18] - 2026-12-24
 
