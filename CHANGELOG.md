@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   falls back to a value of its own accepts any string, so nothing changes there,
   and a constraint in the route (`{id:[0-9]+}`) still documents its pattern.
   Expect these types when you regenerate (#911, thanks
-  @web-expert93 in #1001).
+  @shihabulminhaz in #1001).
 
 ### Fixed
 
@@ -42,19 +42,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or passed through a helper. Expect the missing operations when you regenerate,
   including `OPTIONS` and `HEAD` where a route names them. A project's own router
   can say the same with `methodArgVariadic` (#870, thanks
-  @web-expert93 in #1028).
+  @shihabulminhaz in #1028).
 - **A registration that states no verb documents the same one through a helper.**
   chi's `HandleFunc(p, h)` and `Handle`, and gin's, echo's and fiber's
   catch-alls, guess the verb from the handler's name. Through a method of the
   project's own router the route got `POST` instead, and through a plain function
   the name read was that of the helper's parameter, so `createItem` became `GET`.
   Expect verbs to move on projects with such a helper (#873, thanks
-  @web-expert93 in #1029).
+  @shihabulminhaz in #1029).
 - **Routes registered by a method of a generic type are documented.** With
   `type G[T any] struct{ e *gin.Engine }`, nothing `func (g *G[T]) routes()`
   registered reached the spec, while the same method on a plain type worked
   (#869, thanks
-  @web-expert93 in #1030).
+  @shihabulminhaz in #1030).
 - **Routes inside fiber's `Route` callback keep their prefix.**
   `app.Route("/api", func(r fiber.Router) { r.Get("/x", h) })` was documented
   as `/x`; it is now `/api/x`. A route added to the outer app from inside the
@@ -66,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them for `case 401, 403:`, also through a helper the value is passed to. It
   stays unresolved in the `default` arm and once the arm may have changed the
   value (#933, thanks
-  @web-expert93 in #1003).
+  @shihabulminhaz in #1003).
 - **An encode into a variable that holds `io.Discard` is no response.** With
   `var sink io.Writer = io.Discard`, `json.NewEncoder(sink).Encode(v)` was
   documented as the response body, because only `io.Discard` itself was known.
@@ -74,7 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in another package, unless something may store another writer in it.
   `ioutil.Discard`, `os.Stdout` and `os.Stderr` count too, and the list can be
   changed with `responseContext.sinkVarRegexes` in the config (#943, thanks
-  @web-expert93 in #1005).
+  @shihabulminhaz in #1005).
 - **JSON written with a trailing newline keeps its type.** `out, _ :=
   json.Marshal(v)` followed by `w.Write(append(out, '\n'))` documented the body
   as `{}`. Whitespace that JSON allows around a document no longer hides the
@@ -111,7 +111,7 @@ install `@v0.5.17`.
   `MinLength` and `MaxLength` are `*int`, with nil meaning no limit (#929,
   thanks @Gamttae in #959). The same goes for lists: `max=0` gives `maxItems: 0`,
   `min=0` gives `minItems: 0`, and `MinItems` and `MaxItems` are `*int` (#969,
-  thanks @web-expert93 in #971). `MinProperties` and `MaxProperties` are `*int`
+  thanks @shihabulminhaz in #971). `MinProperties` and `MaxProperties` are `*int`
   too (#973).
 
 ### Fixed
@@ -183,21 +183,21 @@ install `@v0.5.17`.
 - **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
   a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
   `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and
-  `maxProperties` (#973, thanks @web-expert93 in #975).
+  `maxProperties` (#973, thanks @shihabulminhaz in #975).
 - **A `validate` limit on a field of a named slice or map type is documented.**
   With `type Names []string`, `validate:"max=5"` on a `Names` field was dropped.
   It now gives `allOf: [$ref]` with `maxItems: 5` beside it, so the shared
   `Names` component keeps no limit of its own (#974, thanks
-  @web-expert93 in #985).
+  @shihabulminhaz in #985).
 - **`validate` rules after `dive` are documented on map values.** `dive,max=5` on
   a `map[string]string` gives its `additionalProperties` a `maxLength: 5`, as it
   does a list's `items`. Rules between `keys` and `endkeys` belong to the keys
-  and are left out (#979, thanks @web-expert93 in #986).
+  and are left out (#979, thanks @shihabulminhaz in #986).
 - **A map with a non-string key keeps the type of its values.** `map[int]string`
   was a bare object. It now has `additionalProperties`, as `map[string]string`
   does, and so do maps keyed by a named string or integer or by a type with
   `MarshalText`. A key `encoding/json` cannot write still gives a bare object
-  (#978, thanks @web-expert93 in #988).
+  (#978, thanks @shihabulminhaz in #988).
 - **fiber responses streamed with `SetBodyStream` or `SetBodyStreamWriter` are
   documented.** They had only the no-response placeholder. They are now a `200`
   with the Content-Type the handler declares, before or after the stream, or
