@@ -33,7 +33,10 @@ make build
 ./apispec --output openapi.yaml
 
 # Generate with call graph diagram
-./apispec --output openapi.yaml --diagram
+./apispec --output openapi.yaml --diagram diagram.html
+
+# Analyze another directory; options work before and after it
+./apispec ./myproject --output openapi.yaml --strict
 
 # Generate with custom configuration
 ./apispec --config my-config.yaml --output openapi.yaml
@@ -64,7 +67,7 @@ make build
 ./apispec --output openapi.yaml
 
 # Generate with diagram and metadata
-./apispec --output openapi.yaml --diagram --write-metadata
+./apispec --output openapi.yaml --diagram diagram.html --write-metadata
 
 # Analyze specific directory with custom limits
 ./apispec --dir ./myproject --output openapi.yaml --max-nodes 100000

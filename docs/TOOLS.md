@@ -31,6 +31,14 @@ apispec --output openapi.yaml --cpu-profile --mem-profile
 CLI flags always override values from a config file, and a positional argument
 overrides `--dir` (`apispec ./api -o spec.yaml`).
 
+Options work before and after the directory, so `apispec . --strict` and
+`apispec --strict .` are the same command. Only one directory can be given: a
+second one, or a stray word, is an error that names it and exits `1`. Before
+v0.5.18, everything after the directory was ignored without a message:
+`apispec . -o out.yaml` wrote no file, and `apispec . --strict` checked nothing.
+`apispecui` and `apidiag` take the directory as `--dir` only; they warn about a
+stray argument, ignore it and everything after it, and still start.
+
 A relative path given to `--output`, `--output-config` or `--diagram` is taken
 from the root of the analyzed module (the directory of its `go.mod`), not from
 the directory you run the command in: with `proj/go.mod`, and no `go.mod` in
@@ -123,6 +131,13 @@ warnings the run already prints. Bare `--strict` gates on everything; a value
 stderr line stays quiet when the config declares no `securityMappings` at all,
 since auth detection is then effectively off and it would be noise on every
 run. The gate does not exempt that case — it is the worst one.
+
+From v0.5.18 it also fires when a local middleware variable may hold different
+middleware at a route (`mw := noop(); if cfg.Auth { mw = jwtAuth() }`). The
+operation then gets no `security` of its own, and the run names the variable. A
+`securityMappings` entry for the variable's name settles it. Middleware that is
+passed in as a parameter or kept in a struct field is not reported; see
+[Security / authentication detection](CAPABILITIES.md#security--authentication-detection).
 
 Exit `3` rather than `1`, so a script can distinguish "apispec could not run"
 from "apispec ran and the result is below the bar". `--strict=false` turns the

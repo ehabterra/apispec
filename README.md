@@ -170,7 +170,12 @@ the result is below the bar".
 ```bash
 apispec -o openapi.yaml --strict                      # gate on everything
 apispec -o openapi.yaml --strict=security,paths       # only these (attach with =)
+apispec ./cmd/api -o openapi.yaml --strict            # with a directory, options on either side
 ```
+
+Before v0.5.18, options written after the directory were ignored, so
+`apispec . --strict` never failed a job. If yours is written that way, expect it
+to start checking when you upgrade.
 
 In CI, combine it with a diff against the committed spec, so the job fails both
 when the spec is incomplete and when the code changed but the spec was not
