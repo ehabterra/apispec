@@ -1246,6 +1246,8 @@ type Method struct {
 	// Returns then holds only some of what the function can return.
 	NakedReturn bool `yaml:"naked_return,omitempty"`
 
+	ResultDefer bool `yaml:"-"`
+
 	// map of variable name to all assignments (for alias/reassignment tracking)
 	AssignmentMap map[string][]Assignment `yaml:"assignments,omitempty"`
 
@@ -1386,6 +1388,8 @@ type Function struct {
 	// bare `return`, which carries no expression and so is not in Returns:
 	// Returns then holds only some of what the function can return.
 	NakedReturn bool `yaml:"naked_return,omitempty"`
+
+	ResultDefer bool `yaml:"-"`
 
 	// map of variable name to all assignments (for alias/reassignment tracking)
 	AssignmentMap map[string][]Assignment `yaml:"assignments,omitempty"`

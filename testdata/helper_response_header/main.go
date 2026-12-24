@@ -36,6 +36,20 @@ func (b *Base) Either(out bool) http.Header {
 	return b.Req.Header
 }
 
+func typed[T any](_ *http.Request, w http.ResponseWriter) http.Header { return w.Header() }
+
+func pair[K, V any](_ *http.Request, w http.ResponseWriter) http.Header { return w.Header() }
+
+func deferred(b *Base) (h http.Header) {
+	defer func() { h = b.Req.Header }()
+	return b.Resp.Header()
+}
+
+func (b *Base) Deferred() (h http.Header) {
+	defer func() { h = b.Req.Header }()
+	return b.Resp.Header()
+}
+
 func read(h http.Header) string { return h.Get("X-Passed") }
 
 func (b *Base) Total(ctx *Context) {
@@ -49,11 +63,17 @@ func (b *Base) Total(ctx *Context) {
 	h := b.RespHeader()
 	_ = h.Get("X-Variable")
 	_ = read(b.RespHeader())
+	one := typed[int](b.Req, b.Resp)
+	_ = one.Get("X-Typed")
+	two := pair[int, string](b.Req, b.Resp)
+	_ = two.Get("X-Typed-Pair")
 
 	_ = b.ReqHeader().Get("X-Req-Method")
 	_ = requestHeaderOf(b.Req).Get("X-Req-Function")
 	_ = same(b.Req.Header).Get("X-Req-Same")
 	_ = b.hdr().Get("X-Func-Field")
+	_ = deferred(b).Get("X-Deferred-Function")
+	_ = b.Deferred().Get("X-Deferred-Method")
 }
 
 func local(r *http.Request) {

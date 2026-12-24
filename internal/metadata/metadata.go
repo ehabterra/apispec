@@ -436,6 +436,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					ReturnVars:    returnVars,
 					Returns:       allReturns,
 					NakedReturn:   hasNakedReturn(fn),
+					ResultDefer:   hasResultDefer(fn),
 					Filename:      metadata.StringPool.Get(fileName),
 					Dispatch:      detectBodyDispatch(fn.Body, info, fset, metadata),
 					EndLine:       bodyEndLine(fn, fset),
@@ -1616,6 +1617,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			ReturnVars:      returnVars,
 			Returns:         allReturns,
 			NakedReturn:     hasNakedReturn(fn),
+			ResultDefer:     hasResultDefer(fn),
 			AssignmentMap:   assignmentsInFunc,
 			MethodDispatch:  detectMethodDispatch(fn.Body, info, fset),
 			EndLine:         bodyEndLine(fn, fset),
@@ -3267,6 +3269,23 @@ func hasNakedReturn(fn *ast.FuncDecl) bool {
 			if len(n.Results) == 0 {
 				found = true
 			}
+		}
+		return !found
+	})
+	return found
+}
+
+func hasResultDefer(fn *ast.FuncDecl) bool {
+	if fn.Body == nil || fn.Type.Results == nil || len(fn.Type.Results.List) == 0 || len(fn.Type.Results.List[0].Names) == 0 {
+		return false
+	}
+	found := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.DeferStmt:
+			found = true
 		}
 		return !found
 	})

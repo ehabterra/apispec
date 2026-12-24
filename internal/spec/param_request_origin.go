@@ -260,6 +260,9 @@ func (w requestOriginWalker) answersResponseHeader(ref helperRef) bool {
 
 func (w requestOriginWalker) calledHelper(call *metadata.CallArgument) helperRef {
 	fun := call.Fun
+	for fun != nil && (fun.GetKind() == metadata.KindIndex || fun.GetKind() == metadata.KindIndexList) {
+		fun = fun.X
+	}
 	if fun == nil {
 		return helperRef{}
 	}
@@ -288,7 +291,7 @@ func (w requestOriginWalker) helperReturns(ref helperRef) [][]metadata.CallArgum
 		return nil
 	}
 	if ref.recv == "" {
-		if fn := impl.meta.FunctionInPackage(ref.pkg, ref.name); fn != nil && !fn.NakedReturn {
+		if fn := impl.meta.FunctionInPackage(ref.pkg, ref.name); fn != nil && !fn.NakedReturn && !fn.ResultDefer {
 			return fn.Returns
 		}
 		return nil
@@ -298,7 +301,7 @@ func (w requestOriginWalker) helperReturns(ref helperRef) [][]metadata.CallArgum
 		return nil
 	}
 	for i := range t.Methods {
-		if m := &t.Methods[i]; w.cp.GetString(m.Name) == ref.name && !m.NakedReturn {
+		if m := &t.Methods[i]; w.cp.GetString(m.Name) == ref.name && !m.NakedReturn && !m.ResultDefer {
 			return m.Returns
 		}
 	}
