@@ -132,7 +132,7 @@ For large codebases, consider these optimizations:
 
 ## Related Tools
 
-- **[apidiag](cmd/apidiag/README.md)**: Interactive web-based diagram server
+- **[apidiag](../apidiag/README.md)**: Interactive web-based diagram server
 - **[Main Documentation](../../README.md)**: Complete project documentation
 
 ## License
