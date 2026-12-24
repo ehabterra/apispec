@@ -237,6 +237,11 @@ func resolveMiddlewareRef(edge *metadata.CallGraphEdge, arg *metadata.CallArgume
 		applyAll: applyAll,
 		open:     map[readKey]bool{},
 	}
+	if edge.Spread && arg.Local && arg == edge.Args[len(edge.Args)-1] {
+		list := r.listRefs(arg, arg, callPoint(edge))
+		return MiddlewareRef{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: arg.GetPosition(),
+			Alts: &MiddlewareAlternatives{Refs: list.refs, Unreadable: !list.readable, Undecided: !list.readable || list.maybe, Every: true, Copy: true}}, true
+	}
 	return r.read(arg, callPoint(edge), true)
 }
 

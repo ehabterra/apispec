@@ -209,6 +209,129 @@ type deps struct{ mw mw }
 
 var pkgMW = auth.Bearer()
 
+// --- lists changed in place, and lists spread into Use / With --------------------
+
+// A list stored into after it was written is not what it was written with: in
+// place, through a helper, or through an alias.
+func storedGuard(r chi.Router) {
+	l := []mw{auth.Log()}
+	l[0] = auth.Bearer()
+	r.Group(func(g chi.Router) {
+		for _, m := range l {
+			g.Use(m) // @l-store
+		}
+		g.Get("/l-store", h)
+	})
+	r.Get("/l-store-sibling", h)
+}
+
+func storedOpen(r chi.Router) {
+	l := []mw{auth.Bearer()}
+	l[0] = auth.Log()
+	r.Group(func(g chi.Router) {
+		for _, m := range l {
+			g.Use(m) // @l-store-open
+		}
+		g.Get("/l-store-open", h)
+	})
+	r.Get("/l-store-open-sibling", h)
+}
+
+func fill(l []mw) { l[0] = auth.Bearer() }
+
+func storedByHelper(r chi.Router) {
+	l := []mw{auth.Log()}
+	fill(l)
+	r.Group(func(g chi.Router) {
+		for _, m := range l {
+			g.Use(m) // @l-fill
+		}
+		g.Get("/l-fill", h)
+	})
+	r.Get("/l-fill-sibling", h)
+}
+
+func storedByAlias(r chi.Router) {
+	l := []mw{auth.Log()}
+	l2 := l
+	l2[0] = auth.Bearer()
+	r.Group(func(g chi.Router) {
+		for _, m := range l {
+			g.Use(m) // @l-alias
+		}
+		g.Get("/l-alias", h)
+	})
+	r.Get("/l-alias-sibling", h)
+}
+
+func storedPerRoute(r chi.Router) {
+	l := []mw{auth.Log()}
+	l[0] = auth.Bearer()
+	for _, m := range l {
+		r.With(m).Get("/l-store-route", h)
+	}
+	r.Get("/l-store-route-sibling", h)
+}
+
+func unchangedList(r chi.Router) {
+	l := []mw{auth.Log(), auth.Bearer()}
+	r.Group(func(g chi.Router) {
+		for _, m := range l {
+			g.Use(m)
+		}
+		g.Get("/l-same", h)
+	})
+	r.Get("/l-same-sibling", h)
+}
+
+// A list of middleware that guards nothing, spread into Use or With: ordinary
+// code, and nothing to report with the default config.
+func spreadStd(r chi.Router) {
+	std := []mw{auth.Log(), auth.Log2()}
+	r.Group(func(g chi.Router) {
+		g.Use(std...) // @sp-std
+		g.Get("/sp-std", h)
+	})
+	r.With(std...).Get("/sp-with", h)
+	r.Get("/sp-std-sibling", h)
+}
+
+func spreadAppended(r chi.Router) {
+	std := []mw{auth.Log()}
+	if cond() {
+		std = append(std, auth.Log2())
+	}
+	r.Group(func(g chi.Router) {
+		g.Use(std...) // @sp-app
+		g.Get("/sp-app", h)
+	})
+	r.Get("/sp-app-sibling", h)
+}
+
+// A spread list that holds a guard applies it.
+func spreadAuth(r chi.Router) {
+	std := []mw{auth.Log(), auth.Bearer()}
+	r.Group(func(g chi.Router) {
+		g.Use(std...) // @sp-auth
+		g.Get("/sp-auth", h)
+	})
+	r.With(std...).Get("/sp-auth-with", h)
+	r.Get("/sp-auth-sibling", h)
+}
+
+// A guard added on one path may or may not be there: reported, not guessed.
+func spreadAuthMaybe(r chi.Router) {
+	std := []mw{auth.Log()}
+	if cond() {
+		std = append(std, auth.Bearer())
+	}
+	r.Group(func(g chi.Router) {
+		g.Use(std...) // @sp-maybe
+		g.Get("/sp-maybe", h)
+	})
+	r.Get("/sp-maybe-sibling", h)
+}
+
 func direct(r chi.Router) {
 	d := deps{mw: auth.Bearer()}
 	r.With(d.mw).Get("/field-direct", h)
@@ -240,6 +363,16 @@ func main() {
 	heldList(r, nil)
 	index(r)
 	cycle(r)
+	storedGuard(r)
+	storedOpen(r)
+	storedByHelper(r)
+	storedByAlias(r)
+	storedPerRoute(r)
+	unchangedList(r)
+	spreadStd(r)
+	spreadAppended(r)
+	spreadAuth(r)
+	spreadAuthMaybe(r)
 	direct(r)
 	_ = http.ListenAndServe(":8080", r)
 }

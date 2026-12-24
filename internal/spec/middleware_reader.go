@@ -15,6 +15,8 @@
 package spec
 
 import (
+	"slices"
+
 	"github.com/ehabterra/apispec/internal/metadata"
 )
 
@@ -84,26 +86,17 @@ func (r *middlewareReader) chooseWrites(arg *metadata.CallArgument, writes []met
 		valueless := func(w metadata.Assignment) bool {
 			return w.Decl && !w.Range && w.Value.GetKind() == ""
 		}
-		all := append([]metadata.Assignment(nil), writes...)
-		kept := writes[:0:0]
-		for _, w := range writes {
-			if valueless(w) {
-				pos := assignmentPos(meta, &w)
-				above := false
-				for _, o := range all {
-					op := assignmentPos(meta, &o)
-					if !valueless(o) && op.valid() && pos.valid() && op != pos && op.beforeOrAt(pos) {
-						above = true
-						break
-					}
-				}
-				if !above {
-					continue
-				}
+		all := slices.Clone(writes)
+		writes = slices.DeleteFunc(writes, func(w metadata.Assignment) bool {
+			if !valueless(w) {
+				return false
 			}
-			kept = append(kept, w)
-		}
-		writes = kept
+			pos := assignmentPos(meta, &w)
+			return !slices.ContainsFunc(all, func(o metadata.Assignment) bool {
+				op := assignmentPos(meta, &o)
+				return !valueless(o) && op.valid() && pos.valid() && op != pos && op.beforeOrAt(pos)
+			})
+		})
 		if len(writes) == 0 {
 			return nil, false, true
 		}
@@ -158,7 +151,7 @@ func (r *middlewareReader) addRange(alts *MiddlewareAlternatives, w *metadata.As
 		alts.Unreadable = true
 		return false
 	}
-	return single && r.applyAll && len(list.refs) > 0 && at.pos.valid() &&
+	return single && !list.maybe && r.applyAll && len(list.refs) > 0 && at.pos.valid() &&
 		r.flow.everyTurn(at.pos, from) && !r.flow.stopsEarly(at.pos)
 }
 
@@ -167,6 +160,8 @@ type listed struct {
 	refs []MiddlewareRef
 	// readable: every element could be read, so refs is all of them.
 	readable bool
+	// maybe: some of refs are there on one path only.
+	maybe bool
 }
 
 // listRefs reads the middleware a range clause's list holds: one written out in
@@ -202,10 +197,35 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 			return listed{}
 		}
 		chosen, decided, none := r.chooseWrites(list, writes, at)
-		if none || !decided || len(chosen) != 1 || chosen[0].Range || chosen[0].CalleeFunc != "" {
+		if none || !decided {
 			return listed{}
 		}
-		return r.listRefs(&chosen[0].Value, arg, readPoint{pos: assignmentPos(r.meta, chosen[0]), strict: true})
+		sr := newSliceReader(NewContextProvider(r.meta), r.edge)
+		out := listed{readable: true, maybe: len(chosen) > 1}
+		for _, w := range chosen {
+			from := assignmentPos(r.meta, w)
+			if w.Range || sr.storedBetween(list.GetName(), from, at.pos, sr.stores) {
+				return listed{}
+			}
+			one := r.listRefs(&w.Value, arg, readPoint{pos: from, strict: true})
+			if !one.readable {
+				return listed{}
+			}
+			out.refs = append(out.refs, one.refs...)
+			out.maybe = out.maybe || one.maybe
+		}
+		return out
+	case metadata.KindCall:
+		if !isBuiltinAppend(list) || len(list.Args) == 0 || list.Spread {
+			return listed{}
+		}
+		out := r.listRefs(list.Args[0], arg, at)
+		for _, el := range list.Args[1:] {
+			refs, ok := r.element(el, arg)
+			out.refs = append(out.refs, refs...)
+			out.readable = out.readable && ok
+		}
+		return out
 	}
 	return listed{}
 }

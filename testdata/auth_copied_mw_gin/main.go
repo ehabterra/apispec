@@ -251,6 +251,121 @@ func calledList(r *gin.Engine) {
 	r.GET("/u-called-sibling", h)
 }
 
+// --- lists changed in place, and lists spread into Use ---------------------------
+
+// A list stored into after it was written is not what it was written with: in
+// place, through a helper, or through an alias. Read as first written, the first
+// would document a guard that is not there and the second leave one unreported.
+func storedGuard(r *gin.Engine) {
+	g := r.Group("/l-store")
+	l := []gin.HandlerFunc{auth.Log()}
+	l[0] = auth.Bearer()
+	for _, m := range l {
+		g.Use(m) // @l-store
+	}
+	g.GET("/x", h)
+	r.GET("/l-store-sibling", h)
+}
+
+func storedOpen(r *gin.Engine) {
+	g := r.Group("/l-store-open")
+	l := []gin.HandlerFunc{auth.Bearer()}
+	l[0] = auth.Log()
+	for _, m := range l {
+		g.Use(m) // @l-store-open
+	}
+	g.GET("/x", h)
+	r.GET("/l-store-open-sibling", h)
+}
+
+func fill(l []gin.HandlerFunc) { l[0] = auth.Bearer() }
+
+func storedByHelper(r *gin.Engine) {
+	g := r.Group("/l-fill")
+	l := []gin.HandlerFunc{auth.Log()}
+	fill(l)
+	for _, m := range l {
+		g.Use(m) // @l-fill
+	}
+	g.GET("/x", h)
+	r.GET("/l-fill-sibling", h)
+}
+
+func storedByAlias(r *gin.Engine) {
+	g := r.Group("/l-alias")
+	l := []gin.HandlerFunc{auth.Log()}
+	l2 := l
+	l2[0] = auth.Bearer()
+	for _, m := range l {
+		g.Use(m) // @l-alias
+	}
+	g.GET("/x", h)
+	r.GET("/l-alias-sibling", h)
+}
+
+func storedPerRoute(r *gin.Engine) {
+	l := []gin.HandlerFunc{auth.Log()}
+	l[0] = auth.Bearer()
+	for _, m := range l {
+		r.GET("/l-store-route", m, h)
+	}
+	r.GET("/l-store-route-sibling", h)
+}
+
+// A list that is not changed is still read: an unchanged one stays guarded.
+func unchangedList(r *gin.Engine) {
+	g := r.Group("/l-same")
+	l := []gin.HandlerFunc{auth.Log(), auth.Bearer()}
+	for _, m := range l {
+		g.Use(m)
+	}
+	g.GET("/x", h)
+	r.GET("/l-same-sibling", h)
+}
+
+// A list of middleware that guards nothing, spread into Use: ordinary code, and
+// nothing to report with the default config.
+func spreadStd(r *gin.Engine) {
+	std := []gin.HandlerFunc{gin.Logger(), gin.Recovery()}
+	g := r.Group("/sp-std")
+	g.Use(std...) // @sp-std
+	g.GET("/x", h)
+	r.GET("/sp-std-sibling", h)
+}
+
+// Appended to on one path: the extra element is possible, and guards nothing.
+func spreadAppended(r *gin.Engine) {
+	std := []gin.HandlerFunc{gin.Logger()}
+	if cond() {
+		std = append(std, gin.Recovery())
+	}
+	g := r.Group("/sp-app")
+	g.Use(std...) // @sp-app
+	g.GET("/x", h)
+	r.GET("/sp-app-sibling", h)
+}
+
+// A spread list that holds a guard applies it.
+func spreadAuth(r *gin.Engine) {
+	std := []gin.HandlerFunc{gin.Logger(), auth.Bearer()}
+	g := r.Group("/sp-auth")
+	g.Use(std...) // @sp-auth
+	g.GET("/x", h)
+	r.GET("/sp-auth-sibling", h)
+}
+
+// A guard added on one path may or may not be there: reported, not guessed.
+func spreadAuthMaybe(r *gin.Engine) {
+	std := []gin.HandlerFunc{gin.Logger()}
+	if cond() {
+		std = append(std, auth.Bearer())
+	}
+	g := r.Group("/sp-maybe")
+	g.Use(std...) // @sp-maybe
+	g.GET("/x", h)
+	r.GET("/sp-maybe-sibling", h)
+}
+
 // Each is the other's value, in a loop: no value ever starts it.
 func cycle(r *gin.Engine) {
 	a, b := auth.Log(), auth.Log()
@@ -311,6 +426,16 @@ func main() {
 	heldList(r, nil)
 	index(r)
 	changedList(r)
+	storedGuard(r)
+	storedOpen(r)
+	storedByHelper(r)
+	storedByAlias(r)
+	storedPerRoute(r)
+	unchangedList(r)
+	spreadStd(r)
+	spreadAppended(r)
+	spreadAuth(r)
+	spreadAuthMaybe(r)
 	calledList(r)
 	cycle(r)
 	direct(r)
