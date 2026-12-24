@@ -541,9 +541,9 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		spec.Components.SecuritySchemes = schemes
 	}
 
-	// A HEAD response loses its body (RFC 9110 §9.3.2): drop schemas left unused.
+	// Strip HEAD bodies now, so only schemas used solely by a HEAD body are dropped (RFC 9110 §9.3.2).
 	if slices.ContainsFunc(routes, func(r *RouteInfo) bool { return strings.EqualFold(r.Method, "HEAD") }) {
-		dropUnusedComponents(spec)
+		stripHeadResponseBodies(spec)
 	}
 
 	// Rename before the consistency check, not after: if a rename ever missed a
@@ -775,13 +775,6 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		if route.Connection == ConnectionWebSocket {
 			operation.Responses = upgradeResponses(route.Response)
 		}
-		// A HEAD response has no body (RFC 9110 §9.3.2): keep statuses and headers.
-		if strings.EqualFold(route.Method, "HEAD") {
-			for status, resp := range operation.Responses {
-				resp.Content = nil
-				operation.Responses[status] = resp
-			}
-		}
 		operation.Extensions = connectionExtensions(route.Connection)
 
 		// Per-operation security resolved from detected auth middleware.
@@ -802,34 +795,45 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 	return paths
 }
 
-// dropUnusedComponents removes component schemas left unreferenced after HEAD bodies are stripped (RFC 9110 §9.3.2).
-func dropUnusedComponents(spec *OpenAPISpec) {
+// stripHeadResponseBodies strips HEAD content and drops schemas left unreachable (RFC 9110 §9.3.2).
+func stripHeadResponseBodies(spec *OpenAPISpec) {
 	if spec == nil || spec.Components == nil {
 		return
 	}
+	before := reachableSchemas(spec)
+	for _, item := range spec.Paths {
+		if item.Head == nil {
+			continue
+		}
+		for status, resp := range item.Head.Responses {
+			resp.Content = nil
+			item.Head.Responses[status] = resp
+		}
+	}
+	after := reachableSchemas(spec)
+	for name := range before {
+		if !after[name] {
+			delete(spec.Components.Schemas, name)
+		}
+	}
+}
+
+// reachableSchemas lists component schemas reachable from the paths, following $refs and bare discriminator names through components.
+func reachableSchemas(spec *OpenAPISpec) map[string]bool {
 	comps, used := spec.Components, map[string]bool{}
-	mark := func(s *OpenAPISpec) {
-		mapSchemaRefs(s, func(ref string) string {
-			if name := strings.TrimPrefix(ref, refComponentsSchemasPrefix); comps.Schemas[name] != nil {
-				used[name] = true
-			}
-			return ref
-		})
-	}
-	mark(&OpenAPISpec{Paths: spec.Paths})
-	for prev := -1; prev != len(used); {
-		prev = len(used)
-		for name := range used {
-			if s := comps.Schemas[name]; s != nil {
-				mark(&OpenAPISpec{Components: &Components{Schemas: map[string]*Schema{"s": s}}})
-			}
+	var walk func(*Schema)
+	visit := func(ref string) string {
+		if name := strings.TrimPrefix(ref, refComponentsSchemasPrefix); comps.Schemas[name] != nil && !used[name] {
+			used[name] = true
+			walk(comps.Schemas[name])
 		}
+		return ref
 	}
-	for name := range comps.Schemas {
-		if !used[name] {
-			delete(comps.Schemas, name)
-		}
+	walk = func(s *Schema) {
+		mapSchemaRefs(&OpenAPISpec{Components: &Components{Schemas: map[string]*Schema{"s": s}}}, visit)
 	}
+	mapSchemaRefs(&OpenAPISpec{Paths: spec.Paths}, visit)
+	return used
 }
 
 // unboundPathParams returns the recorded mismatches plus every `in: path`

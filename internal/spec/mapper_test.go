@@ -2725,14 +2725,17 @@ func TestCanAddRefSchemaForType_AnonymousStruct(t *testing.T) {
 	}
 }
 
-// TestDropUnusedComponentsKeepsDiscriminatorTarget: a bare discriminator
-// mapping value naming a component is a reference the cleanup must keep.
-func TestDropUnusedComponentsKeepsDiscriminatorTarget(t *testing.T) {
-	spec := specWithSchemas(map[string]*Schema{"Dog": {}, "Unused": {}})
+// TestStripHeadResponseBodies: HEAD content is stripped and only schemas reached solely from a HEAD body are dropped (RFC 9110 §9.3.2).
+func TestStripHeadResponseBodies(t *testing.T) {
+	spec := specWithSchemas(map[string]*Schema{"Dog": {}, "Unused": {}, "HeadOnly": {Properties: map[string]*Schema{"p": refTo("HeadChild")}}, "HeadChild": {}})
 	disc := &Schema{Discriminator: &Discriminator{PropertyName: "k", Mapping: map[string]string{"d": "Dog"}}}
-	spec.Paths["/p"] = PathItem{Get: &Operation{Responses: map[string]Response{"200": {Content: map[string]MediaType{"application/json": {Schema: disc}}}}}}
-	dropUnusedComponents(spec)
-	if spec.Components.Schemas["Dog"] == nil || spec.Components.Schemas["Unused"] != nil {
-		t.Errorf("schemas = %v, want Dog kept and Unused dropped", spec.Components.Schemas)
+	head := &Operation{Responses: map[string]Response{"200": {Headers: map[string]Header{"X-A": {}}, Content: map[string]MediaType{"application/json": {Schema: refTo("HeadOnly")}}}}}
+	spec.Paths["/p"] = PathItem{Get: &Operation{Responses: map[string]Response{"200": {Content: map[string]MediaType{"application/json": {Schema: disc}}}}}, Head: head}
+	stripHeadResponseBodies(spec)
+	if _, ok := head.Responses["200"].Headers["X-A"]; !ok || len(head.Responses["200"].Content) != 0 {
+		t.Errorf("HEAD 200 = %+v, want headers kept and content stripped", head.Responses["200"])
+	}
+	if got := spec.Components.Schemas; got["Dog"] == nil || got["Unused"] == nil || got["HeadOnly"] != nil || got["HeadChild"] != nil {
+		t.Errorf("schemas left = %v, want only Dog and Unused", got)
 	}
 }

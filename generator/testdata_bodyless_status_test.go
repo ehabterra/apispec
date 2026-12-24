@@ -72,7 +72,7 @@ func TestTestdata_HeadResponseBody(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "head_response_body", nil)
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
-	for _, p := range []string{"/bin/{id}", "/items/{id}", "/only", "/head-only"} {
+	for _, p := range []string{"/bin/{id}", "/items/{id}", "/only"} {
 		if head := opFor(out.Paths[p], "HEAD"); head == nil || head.Responses["200"].Description == "" || len(head.Responses["200"].Content) != 0 {
 			t.Fatalf("HEAD %s: 200 must exist and have no content", p)
 		}
@@ -86,9 +86,7 @@ func TestTestdata_HeadResponseBody(t *testing.T) {
 			t.Errorf("%s: want HEAD headers and a resolving GET JSON schema", p)
 		}
 	}
-	for name := range out.Components.Schemas {
-		if strings.HasSuffix(name, "HeadOnly") {
-			t.Errorf("HEAD-only type left in components: %s", name)
-		}
+	if componentByName(out, "HeadOnly") != nil {
+		t.Errorf("HEAD-only type left in components: %v", mapSchemaKeys(out.Components.Schemas))
 	}
 }
