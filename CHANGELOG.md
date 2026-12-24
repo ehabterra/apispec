@@ -32,7 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   embedded. A wrapper that may send another status claims none, and one that
   writes into a buffer is still no response. Expect `201` and error responses to
   gain their bodies when you regenerate, and `200` to lose bodies that were never
-  sent with it (#657).
+  sent with it. A handler that writes nothing on success may now show only its
+  error responses: its earlier `200` came from an error body in the wrong place
+  (#1067) (#657).
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,
   and so were the messages of `--verbose` and the profiling flags. They now go
