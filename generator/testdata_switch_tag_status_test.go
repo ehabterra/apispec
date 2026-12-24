@@ -35,10 +35,10 @@ func TestTestdata_SwitchTagStatus(t *testing.T) {
 		statuses map[string]map[string]string
 	}{
 		{"switch_tag_status", spec.DefaultHTTPConfig(), map[string]map[string]string{
-			"/field":      {"401": "Body", "429": "Problem"},
-			"/several":    {"401": "", "403": ""},
-			"/fallen":     {"404": "", "410": ""},
-			"/assigned":   {"423": "Body"},
+			"/field":    {"401": "Body", "429": "Problem"},
+			"/several":  {"401": "", "403": ""},
+			"/fallen":   {"404": "", "410": ""},
+			"/assigned": {"423": "Body"},
 			// The helper sends another code than the one tested.
 			"/remapped":   {"403": "Body"},
 			"/hidden":     {"500": "Body"},
