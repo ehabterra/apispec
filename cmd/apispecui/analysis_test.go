@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -165,6 +166,29 @@ func TestBuildAPISpecConfigUpgradePatternsNilVsEmpty(t *testing.T) {
 	}
 	if n := len(empty.Framework.UpgradePatterns); n != 0 {
 		t.Errorf("explicit empty upgradePatterns kept %d seed entries, want 0", n)
+	}
+}
+
+// TestBuildAPISpecConfigIgnoredHeaders pins what the editor's list of ignored
+// request headers does (issue #1056): omitted keeps the framework's list, a
+// list of names is the whole list, and an empty one documents every header.
+func TestBuildAPISpecConfigIgnoredHeaders(t *testing.T) {
+	build := func(names []string) []string {
+		t.Helper()
+		cfg, _, err := buildAPISpecConfig(&GenerateRequest{Framework: "chi", FrameworkConfig: &spec.FrameworkConfig{IgnoredHeaders: names}}, t.TempDir())
+		if err != nil {
+			t.Fatalf("buildAPISpecConfig: %v", err)
+		}
+		return cfg.Framework.IgnoredHeaders
+	}
+	if got := build(nil); !slices.Contains(got, "X-Forwarded-Proto") {
+		t.Errorf("an omitted list gave %v, want the framework's list", got)
+	}
+	if got := build([]string{"X-Tenant-Trace"}); !slices.Equal(got, []string{"X-Tenant-Trace"}) {
+		t.Errorf("a list from the editor gave %v, want it as sent", got)
+	}
+	if got := build([]string{}); len(got) != 0 {
+		t.Errorf("an emptied list kept %v, want none", got)
 	}
 }
 

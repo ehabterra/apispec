@@ -1746,6 +1746,11 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 		if fc.UpgradePatterns != nil {
 			cfg.Framework.UpgradePatterns = fc.UpgradePatterns
 		}
+		// The same goes for the ignored headers: an emptied list documents every
+		// request header (issue #1056).
+		if fc.IgnoredHeaders != nil {
+			cfg.Framework.IgnoredHeaders = fc.IgnoredHeaders
+		}
 		// Request-context describes how to detect the request body source
 		// for generic decoders (json.Decode / Unmarshal / render.DecodeJSON).
 		// Only override defaults when the UI submitted something.
