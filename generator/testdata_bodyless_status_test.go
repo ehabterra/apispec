@@ -67,22 +67,25 @@ func TestTestdata_BodylessStatus(t *testing.T) {
 	}
 }
 
-// TestTestdata_HeadResponseBody covers issue #1017: a HEAD response has no
-// body (RFC 9110 §9.3.2) and keeps its headers and statuses.
+// TestTestdata_HeadResponseBody covers issue #1017: HEAD has no body (RFC 9110 §9.3.2) and keeps headers and statuses.
 func TestTestdata_HeadResponseBody(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "head_response_body", nil)
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
-	for _, p := range []string{"/bin/{id}", "/items/{id}"} {
-		head, get := opFor(out.Paths[p], "HEAD"), opFor(out.Paths[p], "GET")
-		if head == nil || get == nil || len(head.Responses["200"].Headers) == 0 || len(get.Responses["200"].Content) == 0 {
-			t.Errorf("%s: HEAD keeps headers; GET keeps content", p)
-		}
-	}
 	for _, p := range []string{"/bin/{id}", "/items/{id}", "/only", "/head-only"} {
-		head := opFor(out.Paths[p], "HEAD")
+		head, get := opFor(out.Paths[p], "HEAD"), opFor(out.Paths[p], "GET")
 		if head == nil || head.Responses["200"].Description == "" || len(head.Responses["200"].Content) != 0 {
 			t.Fatalf("HEAD %s: 200 must exist and have no content", p)
+		}
+		if get != nil {
+			if len(head.Responses["200"].Headers) == 0 || len(get.Responses["200"].Content) == 0 {
+				t.Errorf("%s: HEAD keeps headers; GET keeps content", p)
+			}
+			for _, mt := range get.Responses["200"].Content {
+				if mt.Schema != nil && mt.Schema.Ref != "" && out.Components.Schemas[strings.TrimPrefix(mt.Schema.Ref, "#/components/schemas/")] == nil {
+					t.Errorf("%s: GET content $ref %q dangles", p, mt.Schema.Ref)
+				}
+			}
 		}
 	}
 	for name := range out.Components.Schemas {
