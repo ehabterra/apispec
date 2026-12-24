@@ -1259,6 +1259,7 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		handlerArg = resolveHandlerArg(r.contextProvider, handlerArg, handlerNode)
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
+		routeInfo.HandlerVariable = namesVariable(handlerArg)
 		// A spread chain whose end is not known may have no name at all
 		// (`ms[:1]...`, `*hs...`). What it is made from is no handler, so the
 		// route says nothing of one, and is kept all the same (IsValid). So is one
@@ -1373,12 +1374,17 @@ func handlerUnbound(arg *metadata.CallArgument, handlerMethods []string) bool {
 		return false
 	}
 	pkg, name := arg.GetPkg(), arg.GetName()
-	if name == "" || arg.Meta.FunctionInPackage(pkg, name) != nil {
+	if name == "" {
 		return false
 	}
-	for _, file := range arg.Meta.SortedFiles(pkg) {
-		if _, ok := file.Variables[name]; ok {
+	if !namesVariable(arg) {
+		if arg.Meta.FunctionInPackage(pkg, name) != nil {
 			return false
+		}
+		for _, file := range arg.Meta.SortedFiles(pkg) {
+			if _, ok := file.Variables[name]; ok {
+				return false
+			}
 		}
 	}
 	tpkg, tname, pointer := handlerValueTypeOf(arg)
@@ -3274,6 +3280,9 @@ func calleeFunctionOf(call *metadata.CallArgument) *metadata.Function {
 // `h.Create(db)` the `db` ident names a value, not a function, so the factory
 // call stays the handler.
 func namesAFunction(arg *metadata.CallArgument) bool {
+	if namesVariable(arg) {
+		return false // whatever function shares its name (issue #874)
+	}
 	if arg == nil {
 		return false
 	}

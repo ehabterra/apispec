@@ -2970,7 +2970,7 @@ func resolveHandlerDecl(route *RouteInfo, handlerMethods ...string) *handlerDecl
 		}
 		return handlerValueDecl(route, name, handlerMethods...)
 	}
-	if fn := findFunctionByName(route.Metadata, route.Package, name); fn != nil {
+	if fn := findFunctionByName(route.Metadata, route.Package, name); fn != nil && !route.HandlerVariable {
 		return &handlerDeclInfo{comments: fn.Comments, returns: fn.Returns}
 	}
 	return handlerValueDecl(route, name, handlerMethods...)

@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A handler variable named like a function is no longer read as it.** In
+  `create := handlers[key]; r.Post("/x", create)`, `/x` got the request body,
+  responses, summary and verbs of the package's `create` function, which is not
+  what the variable holds. A local or a parameter is now documented the same
+  whatever its name is (#874).
 - **Options written after the directory are no longer ignored.** `apispec . -o
   out.yaml` wrote no file and still exited 0. A CI check written as
   `apispec . --strict` ran without `--strict`, so it never failed; it may now
