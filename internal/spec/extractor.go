@@ -2681,8 +2681,18 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 	}
 	route.Response = saved
-	if slices.ContainsFunc(frags, func(f fragment) bool { return f.resp.HeaderDeclaration && !f.resp.runtimeByName }) {
-		frags = slices.DeleteFunc(frags, func(f fragment) bool { return f.resp.runtimeByName })
+	var readable [][]codePos
+	for _, f := range frags {
+		if f.resp.HeaderDeclaration && !f.resp.runtimeByName {
+			readable = append(readable, f.sites)
+		}
+	}
+	if len(readable) > 0 {
+		frags = slices.DeleteFunc(frags, func(f fragment) bool {
+			return f.resp.runtimeByName && slices.ContainsFunc(readable, func(d []codePos) bool {
+				return !e.controlFlow().onReturningBranch(d, f.sites)
+			})
+		})
 	}
 	// The slots pairing did not fill: only those can turn out to hold nothing
 	// but moved declarations (see the cleanup after pairing).

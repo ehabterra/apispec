@@ -31,6 +31,11 @@ func main() {
 	r.GET("/helper-const-argument", helperConstArgument)
 	r.GET("/helper-runtime-argument", helperRuntimeArgument)
 	r.GET("/helper-argument-after-const", helperArgumentAfterConst)
+	r.GET("/helper-error-branch", helperErrorBranch)
+	r.GET("/runtime-before-error-branch", runtimeBeforeErrorBranch)
+	r.GET("/inline-error-branch", inlineErrorBranch)
+	r.GET("/declared-before-error-branch", declaredBeforeErrorBranch)
+	r.GET("/branch-without-return", branchWithoutReturn)
 	_ = r.Run()
 }
 
@@ -181,4 +186,56 @@ func helperArgumentAfterConst(c *gin.Context) {
 func send(c *gin.Context, contentType string, body []byte) {
 	c.Header("Content-Type", contentType)
 	_, _ = c.Writer.Write(body)
+}
+
+func helperErrorBranch(c *gin.Context) {
+	if c.Query("a") != "" {
+		writeError(c, 404)
+		return
+	}
+	c.Header("Content-Type", c.Query("type"))
+	_, _ = c.Writer.Write([]byte("x"))
+}
+
+func runtimeBeforeErrorBranch(c *gin.Context) {
+	c.Header("Content-Type", c.Query("type"))
+	if c.Query("a") != "" {
+		writeError(c, 404)
+		return
+	}
+	_, _ = c.Writer.Write([]byte("x"))
+}
+
+func inlineErrorBranch(c *gin.Context) {
+	if c.Query("a") != "" {
+		c.Header("Content-Type", "application/json")
+		c.Status(404)
+		_, _ = c.Writer.Write([]byte("x"))
+		return
+	}
+	c.Header("Content-Type", c.Query("type"))
+	_, _ = c.Writer.Write([]byte("x"))
+}
+
+func declaredBeforeErrorBranch(c *gin.Context) {
+	c.Header("Content-Type", "text/csv")
+	if c.Query("a") != "" {
+		writeError(c, 404)
+		return
+	}
+	c.Header("Content-Type", c.Query("type"))
+	_, _ = c.Writer.Write([]byte("x"))
+}
+
+func branchWithoutReturn(c *gin.Context) {
+	if c.Query("a") != "" {
+		c.Header("Content-Type", "text/csv")
+	}
+	c.Header("Content-Type", c.Query("type"))
+	_, _ = c.Writer.Write([]byte("x"))
+}
+
+func writeError(c *gin.Context, code int) {
+	c.Header("Content-Type", "application/json")
+	c.JSON(code, map[string]string{"error": "no"})
 }

@@ -31,6 +31,11 @@ func main() {
 	mux.HandleFunc("GET /helper-const-argument", helperConstArgument)
 	mux.HandleFunc("GET /helper-runtime-argument", helperRuntimeArgument)
 	mux.HandleFunc("GET /helper-argument-after-const", helperArgumentAfterConst)
+	mux.HandleFunc("GET /helper-error-branch", helperErrorBranch)
+	mux.HandleFunc("GET /runtime-before-error-branch", runtimeBeforeErrorBranch)
+	mux.HandleFunc("GET /inline-error-branch", inlineErrorBranch)
+	mux.HandleFunc("GET /declared-before-error-branch", declaredBeforeErrorBranch)
+	mux.HandleFunc("GET /branch-without-return", branchWithoutReturn)
 	_ = http.ListenAndServe(":8080", mux)
 }
 
@@ -192,4 +197,57 @@ func helperArgumentAfterConst(w http.ResponseWriter, r *http.Request) {
 func send(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
 	w.Header().Set("Content-Type", contentType)
 	_, _ = w.Write(body)
+}
+
+func helperErrorBranch(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("a") != "" {
+		writeError(w, 404)
+		return
+	}
+	w.Header().Set("Content-Type", r.URL.Query().Get("type"))
+	_, _ = w.Write([]byte("x"))
+}
+
+func runtimeBeforeErrorBranch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", r.URL.Query().Get("type"))
+	if r.URL.Query().Get("a") != "" {
+		writeError(w, 404)
+		return
+	}
+	_, _ = w.Write([]byte("x"))
+}
+
+func inlineErrorBranch(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("a") != "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(404)
+		_, _ = w.Write([]byte("x"))
+		return
+	}
+	w.Header().Set("Content-Type", r.URL.Query().Get("type"))
+	_, _ = w.Write([]byte("x"))
+}
+
+func declaredBeforeErrorBranch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	if r.URL.Query().Get("a") != "" {
+		writeError(w, 404)
+		return
+	}
+	w.Header().Set("Content-Type", r.URL.Query().Get("type"))
+	_, _ = w.Write([]byte("x"))
+}
+
+func branchWithoutReturn(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("a") != "" {
+		w.Header().Set("Content-Type", "text/csv")
+	}
+	w.Header().Set("Content-Type", r.URL.Query().Get("type"))
+	_, _ = w.Write([]byte("x"))
+}
+
+func writeError(w http.ResponseWriter, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": "no"})
 }
