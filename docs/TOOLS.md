@@ -132,8 +132,8 @@ stderr line stays quiet when the config declares no `securityMappings` at all,
 since auth detection is then effectively off and it would be noise on every
 run. The gate does not exempt that case — it is the worst one.
 
-From v0.5.18 it also fires when a local middleware variable may hold different
-middleware at a route (`mw := noop(); if cfg.Auth { mw = jwtAuth() }`). The
+From v0.5.18 it also fires when a local middleware variable may hold middleware
+with different security at a route (`mw := noop(); if cfg.Auth { mw = jwtAuth() }`). The
 operation then gets no `security` of its own, and the run names the variable. A
 `securityMappings` entry for the variable's name settles it. Middleware that is
 passed in as a parameter or kept in a struct field is not reported; see
