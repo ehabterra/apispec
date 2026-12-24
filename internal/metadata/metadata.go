@@ -733,10 +733,14 @@ func (m *Metadata) assignmentProducer(edge *CallGraphEdge, name string, a *Assig
 	if callerScope {
 		return edge
 	}
+	var producer *CallGraphEdge
 	for _, nested := range m.Callers[edge.Callee.BaseID()] {
-		if nested.CalleeRecvVarName == name {
-			return nested
+		if nested.CalleeRecvVarName == name && (producer == nil || m.continuesChain(producer, nested)) {
+			producer = nested
 		}
+	}
+	if producer != nil {
+		return producer
 	}
 	if m.storesBoundParameter(edge, a) {
 		return edge
@@ -858,18 +862,22 @@ func (m *Metadata) GetWriteLinks() []*AssignmentLink {
 	}
 	m.writeLinksBuilt = true
 	type key struct {
-		edge *CallGraphEdge
 		pos  int
 		name string
 	}
-	seen := map[key]bool{}
+	links := map[key]*AssignmentLink{}
 	add := func(name string, a *Assignment, producer *CallGraphEdge) {
-		k := key{producer, a.Position, name}
-		if producer == nil || seen[k] {
+		if producer == nil {
 			return
 		}
-		seen[k] = true
-		m.writeLinks = append(m.writeLinks, &AssignmentLink{
+		k := key{a.Position, name}
+		if link := links[k]; link != nil {
+			if m.continuesChain(link.Edge, producer) {
+				link.Edge = producer
+			}
+			return
+		}
+		link := &AssignmentLink{
 			AssignmentKey: AssignmentKey{
 				Name:      name,
 				Pkg:       m.StringPool.GetString(a.Pkg),
@@ -878,7 +886,9 @@ func (m *Metadata) GetWriteLinks() []*AssignmentLink {
 			},
 			Assignment: a,
 			Edge:       producer,
-		})
+		}
+		links[k] = link
+		m.writeLinks = append(m.writeLinks, link)
 	}
 	for i := range m.CallGraph {
 		edge := &m.CallGraph[i]
@@ -950,12 +960,17 @@ func (m *Metadata) writtenByCall(a *Assignment, edge *CallGraphEdge) bool {
 // callWritingTo returns the call in the body of the function edge invokes whose
 // result is the value the assignment writes to the variable, or nil.
 func (m *Metadata) callWritingTo(edge *CallGraphEdge, name string, a *Assignment) *CallGraphEdge {
+	var producer *CallGraphEdge
 	for _, nested := range m.Callers[edge.Callee.BaseID()] {
-		if nested.CalleeRecvVarName == name && m.writtenByCall(a, nested) {
-			return nested
+		if nested.CalleeRecvVarName == name && m.writtenByCall(a, nested) && (producer == nil || m.continuesChain(producer, nested)) {
+			producer = nested
 		}
 	}
-	return nil
+	return producer
+}
+
+func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
+	return next.Position == producer.Position && len(m.Callers[next.Callee.BaseID()]) > 0
 }
 
 // BuildFuncMap creates a map of function names to their declarations.
