@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -115,51 +116,87 @@ func TestAnalysisSwitchDefaultsOn(t *testing.T) {
 
 // The Overview must not read as complete while a registration is missing from
 // the spec (#1046). Its counts see only the operations that were found, so the
-// registration left out has to reach the UI as the run's `paths` finding, and
-// the overview payload must carry no percentage to read as 100.
-func TestOverviewAndFindingsShowAnUndocumentedRegistration(t *testing.T) {
+// report carries what its run left out: the findings, and the number of
+// registrations not documented. It has no percentage to read as 100.
+func TestOverviewShowsAnUndocumentedRegistration(t *testing.T) {
+	allLeftOut := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod": "module example.com/leftout\n\ngo 1.24\n",
+		"main.go": `package main
+
+import (
+	"net/http"
+	"os"
+)
+
+func get(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }
+
+func main() {
+	http.HandleFunc("GET "+os.Getenv("ITEMS"), get)
+	http.HandleFunc("POST "+os.Getenv("ORDERS"), get)
+	_ = http.ListenAndServe(":8080", nil)
+}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(allLeftOut, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One server for all of them, so a report must not keep the findings of the
+	// generation before it.
+	s := &UIServer{cfg: &ServerConfig{}, inputDir: allLeftOut}
 	for _, tc := range []struct {
-		name         string
-		dir          string
-		wantOps      int
-		wantPathsFnd int
+		name, dir            string
+		wantOps, wantLeftOut int
+		wantPathsFinding     bool
 	}{
-		{"table registration left out", "../../testdata/route_table", 2, 1},
-		{"clean project", "../../testdata/echo", -1, 0},
+		{name: "table registration left out", dir: "../../testdata/route_table", wantOps: 2, wantLeftOut: 1, wantPathsFinding: true},
+		{name: "every registration left out", dir: allLeftOut, wantLeftOut: 2, wantPathsFinding: true},
+		{name: "clean project", dir: "../../testdata/echo", wantOps: 7},
+		// The same finding, and no registration behind it.
+		{name: "nothing matched", dir: strictModule(t), wantPathsFinding: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &UIServer{cfg: &ServerConfig{}, inputDir: tc.dir}
+			s.inputDir = tc.dir
 			code, resp, raw := postGenerate(t, s, GenerateRequest{Dir: tc.dir})
 			if code != http.StatusOK {
 				t.Fatalf("status %d: %s", code, raw)
 			}
-			paths := 0
-			for _, f := range resp.StrictFindings {
-				if f.Category == "paths" {
-					paths += f.Count
-				}
-			}
-			if paths != tc.wantPathsFnd {
-				t.Errorf("paths findings = %d, want %d (%+v)", paths, tc.wantPathsFnd, resp.StrictFindings)
-			}
 
 			rec := httptest.NewRecorder()
 			s.handleInsightOverview(rec, httptest.NewRequest(http.MethodGet, "/api/insight/overview", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("overview status %d: %s", rec.Code, rec.Body.String())
+			}
 			var rep struct {
-				Operations int `json:"operations"`
-				Health     map[string]int
+				Operations     int                 `json:"operations"`
+				Health         map[string]int      `json:"health"`
+				StrictFindings []StrictFindingJSON `json:"strictFindings"`
+				NotDocumented  *int                `json:"notDocumented"`
 			}
 			if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
 				t.Fatal(err)
 			}
+			if rep.Health == nil || rep.NotDocumented == nil {
+				t.Fatalf("overview has no health or notDocumented: %s", rec.Body.String())
+			}
 			if _, ok := rep.Health["score"]; ok {
 				t.Errorf("overview still carries health.score: %s", rec.Body.String())
 			}
-			if tc.wantOps >= 0 && (rep.Operations != tc.wantOps || rep.Health["totalRoutes"] != tc.wantOps) {
-				t.Errorf("operations = %d, totalRoutes = %d, want %d", rep.Operations, rep.Health["totalRoutes"], tc.wantOps)
+			if rep.Operations != tc.wantOps {
+				t.Errorf("operations = %d, want %d", rep.Operations, tc.wantOps)
 			}
 			if rep.Health["totalRoutes"] != rep.Operations || rep.Health["cleanRoutes"]+rep.Health["withGap"] != rep.Operations {
 				t.Errorf("health %v does not add up to %d operations", rep.Health, rep.Operations)
+			}
+			if *rep.NotDocumented != tc.wantLeftOut {
+				t.Errorf("notDocumented = %d, want %d", *rep.NotDocumented, tc.wantLeftOut)
+			}
+			if !slices.Equal(rep.StrictFindings, resp.StrictFindings) {
+				t.Errorf("overview findings %+v, the run's are %+v", rep.StrictFindings, resp.StrictFindings)
+			}
+			if got := slices.ContainsFunc(rep.StrictFindings, func(f StrictFindingJSON) bool { return f.Category == "paths" }); got != tc.wantPathsFinding {
+				t.Errorf("a paths finding: %v, want %v (%+v)", got, tc.wantPathsFinding, rep.StrictFindings)
 			}
 		})
 	}

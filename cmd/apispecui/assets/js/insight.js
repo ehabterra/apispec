@@ -15,6 +15,8 @@ function normalizeReport(d) {
   for (const k of ["issues", "endpoints", "byMethod", "byStatus", "statusBodies", "byContentType", "byTag", "topTypes", "taxonomy", "verbDispatch"]) {
     if (!Array.isArray(d[k])) d[k] = [];
   }
+  if (!Array.isArray(d.strictFindings)) d.strictFindings = [];
+  d.notDocumented = d.notDocumented || 0;
   d.analysis = d.analysis || {};
   if (!Array.isArray(d.analysis.frameworks)) d.analysis.frameworks = [];
   d.health = d.health || { cleanRoutes: 0, totalRoutes: 0, withGap: 0 };

@@ -29,9 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counts: operations documented, how many have a gap, and how many
   registrations were not documented. "Nothing needs attention" appears only
   when the run's strict findings are empty too, and a project with no
-  operations says that no routes were found. The `health.score` field is gone
-  from `/api/insight/overview` and `/api/insight/export?format=json` (`health.withGap` is new); read
-  `totalRoutes` and `cleanRoutes` as before (#1046).
+  operations says that no routes were found, or how many registrations were
+  found and left out. The `health.score` field is gone
+  from `/api/insight/overview` and `/api/insight/export?format=json`
+  (`health.withGap` is new); read `totalRoutes` and `cleanRoutes` as before. The
+  overview also carries `strictFindings` and `notDocumented` of the same run
+  (#1046).
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,
   and so were the messages of `--verbose` and the profiling flags. They now go

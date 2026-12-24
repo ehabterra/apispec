@@ -174,7 +174,7 @@ Two things worth knowing before a first run on a large project:
 
 **Insight** (the ◷ tab) reports how the spec was produced, not just what is in it. Its **Overview** is three layers:
 
-- **Brief**: three counts (operations documented, how many have a gap, registrations not documented) and one line saying whether anything needs attention. It says so only when the strict findings are empty too, and a project with no operations says that no routes were found.
+- **Brief**: three counts (operations documented, how many have a gap, registrations not documented) and one line saying whether anything needs attention. It says so only when the strict findings are empty too, and a project with no operations says that no routes were found, or how many registrations were found and left out.
 - **Needs attention**: one ranked list of what to do. Issues are grouped by cause and counted by distinct operation. The list also includes unmapped auth middleware and failing gated strict categories. Each row expands to the routes it affects, a route opens in the Endpoint view, and a cause that config can fix links to its Configure group, for example *Map a type →*.
 - **At a glance**: seven tiles with one anatomy (label, value, bar, caption). *How complete is the spec*: Resolution, Response bodies, Coverage, Quality gate (the `--strict` check, counted whether or not a category is gated). *What the API is*: Security, API shape, How it was read. Every tile opens the same side drawer with its detail; ←/→ step between tiles and Esc closes it. On a wide screen Needs attention and the tiles sit side by side; the layout follows the space it has, down to one column.
 
@@ -196,7 +196,7 @@ Key endpoints (`cmd/apispecui/main.go` registers more — config load/save, gene
 | `/api/config.yaml`          | Current effective config                               |
 | `/api/generate` (POST)      | Trigger spec generation with the current config        |
 | `/api/detect` (GET)         | Detected frameworks + a pre-filled config for the project |
-| `/api/insight/overview`     | Whole-API insight report for the last-generated spec   |
+| `/api/insight/overview`     | Whole-API insight report for the last-generated spec, with that run's `strictFindings` and the number of registrations `notDocumented` |
 | `/api/insight/endpoint`     | Per-route insight report (`?method=&path=`, optional `?trace=tracker\|callgraph`) |
 | `/api/insight/source`       | Source window around a trace position (`?pos=file:line`), restricted to the analyzed module, GOROOT and the module cache |
 | `/api/insight/export`       | The report as Markdown, or `?format=json` (`?scope=endpoint` for one route, `?redact=1` to redact paths) |

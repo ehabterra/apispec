@@ -209,27 +209,21 @@ function TodoRow({ item, onRoute }) {
 
 /* ---- brief ---------------------------------------------------------- */
 
-// undocumentedCount is how many registrations the run left out of the spec: the
-// strict "paths" finding. The overview report cannot see them (it counts the
-// operations that were found), which is why no figure built from it alone may
-// say the spec is complete (#1046). A run where nothing matched at all reports
-// the finding too, but with no operation there is nothing to compare it with:
-// the brief says no routes were found instead.
-function undocumentedCount(s) {
-  return (s.strictFindings || []).filter((f) => f.category === "paths").reduce((n, f) => n + f.count, 0);
-}
-
 function Brief({ rep, todo, s, onExport }) {
   const crit = todo.filter((t) => t.sev === "crit").length;
   const a = rep.analysis || {};
   const h = rep.health;
   const findings = s.strictFindings || [];
   const noRoutes = rep.operations === 0;
-  const undocumented = noRoutes ? 0 : undocumentedCount(s);
+  // From the report, with its findings: the counts below see only operations
+  // that were found, so none of them alone may say the spec is complete (#1046).
+  const undocumented = rep.notDocumented;
   const tone = noRoutes || crit ? "crit" : todo.length || findings.length ? "warn" : "ok";
   const cats = [...new Set(findings.map((f) => f.category))].join(", ");
   const headline = noRoutes
-    ? "No routes were found — the spec has no operations."
+    ? undocumented
+      ? `The spec has no operations — ${plural(undocumented, "registration")} found, none documented.`
+      : "No routes were found — the spec has no operations."
     : todo.length
       ? `${plural(todo.length, "thing")} ${todo.length === 1 ? "needs" : "need"} attention${crit ? ` — ${crit} to fix` : ""}.`
       : findings.length
@@ -244,7 +238,7 @@ function Brief({ rep, todo, s, onExport }) {
   const counts = [
     { n: h.totalRoutes, label: h.totalRoutes === 1 ? "operation documented" : "operations documented", tone: h.totalRoutes ? "ok" : "crit" },
     { n: h.withGap, label: h.withGap === 1 ? "has a gap" : "have a gap", tone: h.withGap ? "warn" : "ok" },
-    { n: undocumented, label: undocumented === 1 ? "registration not documented" : "registrations not documented", tone: undocumented ? "crit" : "ok" },
+    { n: undocumented, label: undocumented === 1 ? "registration not documented" : "registrations not documented", tone: undocumented ? "crit" : noRoutes ? "" : "ok" },
   ];
 
   return html`<div class="brief">
@@ -301,7 +295,7 @@ function resolutionTile(rep, ctx) {
   const issues = rep.issues;
   // Counts, not a percentage: the tile sees the operations that were found, so
   // a registration left out of the spec cannot lower a share of them (#1046).
-  const undocumented = undocumentedCount(ctx.s);
+  const undocumented = rep.notDocumented;
   return {
     id: "resolution",
     label: "Resolution",
@@ -311,7 +305,9 @@ function resolutionTile(rep, ctx) {
     tone: r.broken || !total ? "crit" : r.partial || undocumented ? "warn" : "ok",
     segs,
     caption: !total
-      ? "no routes were found"
+      ? undocumented
+        ? `${plural(undocumented, "registration")} not documented`
+        : "no routes were found"
       : [
           r.broken || r.partial ? [`${r.full} fully resolved`, r.partial && `${r.partial} partial`, r.broken && `${r.broken} broken`].filter(Boolean).join(" · ") : "all documented operations fully resolved",
           undocumented && `${plural(undocumented, "registration")} not documented`,
@@ -737,7 +733,9 @@ function Drawer({ tiles, openId, setOpenId }) {
 /* ---- overview ------------------------------------------------------- */
 
 export function Overview({ rep, onTag, onRoute }) {
-  const s = useStore();
+  // The findings are the report's own: the store holds those of this tab's last
+  // run, and another tab may have generated since.
+  const s = { ...useStore(), strictFindings: rep.strictFindings };
   const [openId, setOpenId] = useState("");
   const [exportOpen, setExportOpen] = useState(false);
   const ctx = { s, onTag, onRoute };
