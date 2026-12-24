@@ -337,6 +337,7 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 
 	arg.SetKind(KindCall)
 	arg.Spread = e.Ellipsis.IsValid()
+	arg.HandlerParam = handlerParamOf(e, info)
 	arg.ParamArgMap = paramArgMap
 	arg.TypeParamMap = typeParamMap
 
@@ -354,6 +355,62 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 		}
 	}
 	return arg
+}
+
+// handlerParamOf reads, from the type checker, whether the function a call
+// invokes has a handler parameter. It is a fact about the signature, so a
+// variable holding the function reads the same as the function itself.
+func handlerParamOf(call *ast.CallExpr, info *types.Info) HandlerParamKind {
+	if info == nil {
+		return HandlerParamUnknown
+	}
+	t := info.TypeOf(call.Fun)
+	if t == nil {
+		return HandlerParamUnknown
+	}
+	sig, ok := t.Underlying().(*types.Signature)
+	if !ok {
+		return HandlerParamUnknown
+	}
+	params := sig.Params()
+	for i := range params.Len() {
+		if isHandlerType(params.At(i).Type()) {
+			return HandlerParamTaken
+		}
+	}
+	return HandlerParamNone
+}
+
+// isHandlerType reports whether t is net/http's Handler or HandlerFunc, or a
+// function taking (http.ResponseWriter, *http.Request, ...) first.
+func isHandlerType(t types.Type) bool {
+	if v, ok := t.(*types.Slice); ok { // a variadic `...http.Handler`
+		t = v.Elem()
+	}
+	if named, ok := types.Unalias(t).(*types.Named); ok {
+		if obj := named.Obj(); obj.Pkg() != nil && obj.Pkg().Path() == "net/http" && (obj.Name() == "Handler" || obj.Name() == "HandlerFunc") {
+			return true
+		}
+	}
+	sig, ok := t.Underlying().(*types.Signature)
+	if !ok || sig.Params().Len() < 2 {
+		return false
+	}
+	return isNetHTTPNamed(sig.Params().At(0).Type(), "ResponseWriter") && isNetHTTPNamed(sig.Params().At(1).Type(), "Request")
+}
+
+// isNetHTTPNamed reports whether t is net/http's type of that name, or a
+// pointer to it.
+func isNetHTTPNamed(t types.Type, name string) bool {
+	if ptr, ok := types.Unalias(t).(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok {
+		return false
+	}
+	obj := named.Obj()
+	return obj.Pkg() != nil && obj.Pkg().Path() == "net/http" && obj.Name() == name
 }
 
 // handleUnaryExprWithMetadata processes unary expressions with StringPool integration
