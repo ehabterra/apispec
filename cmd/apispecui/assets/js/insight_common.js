@@ -33,7 +33,7 @@ export const KIND_LABEL = {
 
 export const INFO = {
   health:
-    "Share of routes whose request/response schemas fully resolve — no dangling $refs, unresolved/placeholder types, or synthesized path params.",
+    "How many of the documented operations have a warning-level gap (a dangling $ref, an unresolved or placeholder type, no responses). It counts only what is in the spec: a registration the run left out is not in it, and is shown apart.",
   components: "Named schemas emitted under components/schemas in the generated spec.",
   routes: "Distinct path templates (e.g. /users/{id}).",
   operations: "Method + path combinations (one path can have GET, POST, …).",
