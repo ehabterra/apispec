@@ -22,24 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A middleware variable copied from another documents what its source held.**
-  `cp := src`, `var mw = src`, `var mw T = src`, `(src)`, `gin.HandlerFunc(src)`,
-  a copy of a copy, a copy inside a method or a function literal, and a copy
-  used as a wrapper (`mux.Handle(p, mw(h))`) were read as a variable nothing
-  could resolve, so their routes came out open and `--strict` passed. The value
-  at the copy counts (`a, b = b, a` swaps), several values at the copy are all
-  carried, and a range over a list written in the function is read: a `Use` in
-  the loop body applies every element. What the function itself hides (a list stored
-  into after it was written, an index or map read of a list written there, a
-  cycle) is now reported as "could not be read", and a variable covered only by a mapping on its
-  package or receiver is reported too, because such a mapping says nothing about
-  what the variable holds. A list stored into after it was written (in place,
-  through a helper or an alias) is reported, not read as first written; a list
-  built with `var` or `make` and `append` is read. A list spread into `Use` or
-  `With` (`r.Use(std...)`) is not read, as before (#797). A
-  `securityMappings` entry for the variable's name
-  still decides it. `--strict` may now report variables it passed over in
-  v0.5.18 (#996).
+- **A copied auth middleware no longer opens its routes without a warning.**
+  With `mw := other`, or `for _, mw := range list` over a list written in the
+  function, the route was documented as open and `--strict` passed. The route now
+  documents what the original held at the moment of the copy, also through a
+  conversion, a swap, a nested function or a wrapper (`mux.Handle(p, mw(h))`).
+  Where the function changes a list or a map after writing it, reads one element
+  of it, or copies in a cycle, apispec reports that the value could not be read
+  and `--strict` fails. It also reports a variable that only a mapping on its
+  package or receiver covers, because such a mapping doesn't say what the
+  variable holds. `--strict` may therefore name variables that v0.5.18 passed
+  over; a `securityMappings` entry for the variable's name settles each one.
+  Still not read: a list spread into `Use` or `With` (#797), and middleware from
+  a parameter, a struct field or a package variable (#1044) (#996).
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,
   and so were the messages of `--verbose` and the profiling flags. They now go
