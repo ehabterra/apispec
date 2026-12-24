@@ -31,6 +31,17 @@ apispec --output openapi.yaml --cpu-profile --mem-profile
 CLI flags always override values from a config file, and a positional argument
 overrides `--dir` (`apispec ./api -o spec.yaml`).
 
+A relative path given to `--output`, `--output-config` or `--diagram` is taken
+from the root of the analyzed module (the directory of its `go.mod`), not from
+the directory you run the command in: with `proj/go.mod`, and no `go.mod` in
+`proj/sub`, both `apispec --dir proj -o spec.yaml` and
+`apispec --dir proj/sub -o spec.yaml` write `proj/spec.yaml`. An absolute path is
+used as given.
+
+`--write-metadata` puts `metadata.yaml` in the module root too. With
+`--split-metadata` it writes `metadata-string-pool.yaml`, `metadata-packages.yaml`
+and `metadata-call-graph.yaml` there instead.
+
 ### Full flag reference
 
 | Flag                        | Shorthand | Description                                            | Default                         |

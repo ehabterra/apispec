@@ -31,6 +31,11 @@ func main() {
 	app.Get("/helper-const-argument", helperConstArgument)
 	app.Get("/helper-runtime-argument", helperRuntimeArgument)
 	app.Get("/helper-argument-after-const", helperArgumentAfterConst)
+	app.Get("/helper-error-branch", helperErrorBranch)
+	app.Get("/runtime-before-error-branch", runtimeBeforeErrorBranch)
+	app.Get("/inline-error-branch", inlineErrorBranch)
+	app.Get("/declared-before-error-branch", declaredBeforeErrorBranch)
+	app.Get("/branch-without-return", branchWithoutReturn)
 	_ = app.Listen(":3000")
 }
 
@@ -191,4 +196,61 @@ func helperArgumentAfterConst(c *fiber.Ctx) error {
 func send(c *fiber.Ctx, contentType string, body []byte) {
 	c.Set("Content-Type", contentType)
 	_, _ = c.Write(body)
+}
+
+func helperErrorBranch(c *fiber.Ctx) error {
+	if c.Query("a") != "" {
+		writeError(c, 404)
+		return nil
+	}
+	c.Set("Content-Type", c.Query("type"))
+	_, _ = c.Write([]byte("x"))
+	return nil
+}
+
+func runtimeBeforeErrorBranch(c *fiber.Ctx) error {
+	c.Set("Content-Type", c.Query("type"))
+	if c.Query("a") != "" {
+		writeError(c, 404)
+		return nil
+	}
+	_, _ = c.Write([]byte("x"))
+	return nil
+}
+
+func inlineErrorBranch(c *fiber.Ctx) error {
+	if c.Query("a") != "" {
+		c.Set("Content-Type", "application/json")
+		c.Status(404)
+		_, _ = c.Write([]byte("x"))
+		return nil
+	}
+	c.Set("Content-Type", c.Query("type"))
+	_, _ = c.Write([]byte("x"))
+	return nil
+}
+
+func declaredBeforeErrorBranch(c *fiber.Ctx) error {
+	c.Set("Content-Type", "text/csv")
+	if c.Query("a") != "" {
+		writeError(c, 404)
+		return nil
+	}
+	c.Set("Content-Type", c.Query("type"))
+	_, _ = c.Write([]byte("x"))
+	return nil
+}
+
+func branchWithoutReturn(c *fiber.Ctx) error {
+	if c.Query("a") != "" {
+		c.Set("Content-Type", "text/csv")
+	}
+	c.Set("Content-Type", c.Query("type"))
+	_, _ = c.Write([]byte("x"))
+	return nil
+}
+
+func writeError(c *fiber.Ctx, code int) {
+	c.Set("Content-Type", "application/json")
+	_ = c.Status(code).JSON(map[string]string{"error": "no"})
 }

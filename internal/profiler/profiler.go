@@ -258,14 +258,14 @@ func (p *Profiler) startCPUProfile() error {
 		return err
 	}
 
-	fmt.Printf("CPU profiling started: %s\n", filePath)
+	fmt.Fprintf(os.Stderr, "CPU profiling started: %s\n", filePath)
 	return nil
 }
 
 // startMemProfile starts memory profiling
 func (p *Profiler) startMemProfile() error {
 	// Memory profiling is done at stop time
-	fmt.Printf("Memory profiling enabled: %s\n", filepath.Join(p.config.OutputDir, p.config.MemProfilePath))
+	fmt.Fprintf(os.Stderr, "Memory profiling enabled: %s\n", filepath.Join(p.config.OutputDir, p.config.MemProfilePath))
 	return nil
 }
 
@@ -287,14 +287,14 @@ func (p *Profiler) stopMemProfile() error {
 		return err
 	}
 
-	fmt.Printf("Memory profile written: %s\n", filePath)
+	fmt.Fprintf(os.Stderr, "Memory profile written: %s\n", filePath)
 	return nil
 }
 
 // startBlockProfile starts block profiling
 func (p *Profiler) startBlockProfile() error {
 	runtime.SetBlockProfileRate(1) // Profile every block event
-	fmt.Printf("Block profiling enabled: %s\n", filepath.Join(p.config.OutputDir, p.config.BlockProfilePath))
+	fmt.Fprintf(os.Stderr, "Block profiling enabled: %s\n", filepath.Join(p.config.OutputDir, p.config.BlockProfilePath))
 	return nil
 }
 
@@ -316,14 +316,14 @@ func (p *Profiler) stopBlockProfile() error {
 	}
 
 	runtime.SetBlockProfileRate(0) // Disable block profiling
-	fmt.Printf("Block profile written: %s\n", filePath)
+	fmt.Fprintf(os.Stderr, "Block profile written: %s\n", filePath)
 	return nil
 }
 
 // startMutexProfile starts mutex profiling
 func (p *Profiler) startMutexProfile() error {
 	runtime.SetMutexProfileFraction(1) // Profile every mutex event
-	fmt.Printf("Mutex profiling enabled: %s\n", filepath.Join(p.config.OutputDir, p.config.MutexProfilePath))
+	fmt.Fprintf(os.Stderr, "Mutex profiling enabled: %s\n", filepath.Join(p.config.OutputDir, p.config.MutexProfilePath))
 	return nil
 }
 
@@ -345,7 +345,7 @@ func (p *Profiler) stopMutexProfile() error {
 	}
 
 	runtime.SetMutexProfileFraction(0) // Disable mutex profiling
-	fmt.Printf("Mutex profile written: %s\n", filePath)
+	fmt.Fprintf(os.Stderr, "Mutex profile written: %s\n", filePath)
 	return nil
 }
 
@@ -366,7 +366,7 @@ func (p *Profiler) startTraceProfile() error {
 		return err
 	}
 
-	fmt.Printf("Trace profiling started: %s\n", filePath)
+	fmt.Fprintf(os.Stderr, "Trace profiling started: %s\n", filePath)
 	return nil
 }
 

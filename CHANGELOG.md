@@ -9,6 +9,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A parameter the handler parses is documented as the parsed type.** When the
+  string of `c.Param("id")`, `r.URL.Query().Get("limit")` or `mux.Vars(r)["id"]`
+  goes only into `strconv.Atoi`, `ParseInt` or `ParseUint` in base 10,
+  `ParseFloat` or `ParseBool`, and a failed parse is answered with an error, the
+  parameter is `integer`, `number` or `boolean` instead of `string`. A default
+  given to the accessor is converted too. A handler that ignores the error or
+  falls back to a value of its own accepts any string, so nothing changes there,
+  and a constraint in the route (`{id:[0-9]+}`) still documents its pattern.
+  Expect these types when you regenerate (#911, thanks
+  @shihabulminhaz in #1001).
+
+### Fixed
+
+- **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
+  stdout, but the copyright line and the elapsed time were printed there too,
+  and so were the messages of `--verbose` and the profiling flags. They now go
+  to stderr, with or without `-o` (#1013, thanks
+  @MhDTam in #1024).
+- **A Content-Type declared on a branch that returns no longer hides a runtime
+  one.** A JSON error helper followed by `return` left a later
+  `w.Header().Set("Content-Type", o.ContentType)` documented as
+  `application/json`. The success response now has no media type (#1008, thanks
+  @AbdAlrahmanAlQaroot in #1021).
+- **A `HEAD` operation is documented without a response body.** A handler
+  registered for both `GET` and `HEAD` gave the `HEAD` responses its body,
+  which a server never sends. Statuses and headers stay, and a schema that only
+  a `HEAD` body used is no longer listed (#1017, thanks @medlabib in #1022).
+- **Every verb of a gorilla/mux `Methods` call is documented.**
+  `HandleFunc("/x", h).Methods("GET", "POST")` gave `GET /x` alone; each verb is
+  now an operation, also when they are spread from a list (`Methods(verbs...)`)
+  or passed through a helper. Expect the missing operations when you regenerate,
+  including `OPTIONS` and `HEAD` where a route names them. A project's own router
+  can say the same with `methodArgVariadic` (#870, thanks
+  @shihabulminhaz in #1028).
+- **A registration that states no verb documents the same one through a helper.**
+  chi's `HandleFunc(p, h)` and `Handle`, and gin's, echo's and fiber's
+  catch-alls, guess the verb from the handler's name. Through a method of the
+  project's own router the route got `POST` instead, and through a plain function
+  the name read was that of the helper's parameter, so `createItem` became `GET`.
+  Expect verbs to move on projects with such a helper (#873, thanks
+  @shihabulminhaz in #1029).
+- **Routes registered by a method of a generic type are documented.** With
+  `type G[T any] struct{ e *gin.Engine }`, nothing `func (g *G[T]) routes()`
+  registered reached the spec, while the same method on a plain type worked
+  (#869, thanks
+  @shihabulminhaz in #1030).
+- **Routes inside fiber's `Route` callback keep their prefix.**
+  `app.Route("/api", func(r fiber.Router) { r.Get("/x", h) })` was documented
+  as `/x`; it is now `/api/x`. A route added to the outer app from inside the
+  callback still gets the prefix by mistake, as with chi; see #1031 (#998,
+  thanks @abdelrahmanwesamgad in #1026).
+- **A response that sends the value a `switch` tests is documented under the
+  case's status.** `switch m.Status { case 429: c.JSON(m.Status, v) }` put the
+  body under `default`. The status is now the constant of the case, or each of
+  them for `case 401, 403:`, also through a helper the value is passed to. It
+  stays unresolved in the `default` arm and once the arm may have changed the
+  value (#933, thanks
+  @shihabulminhaz in #1003).
+- **An encode into a variable that holds `io.Discard` is no response.** With
+  `var sink io.Writer = io.Discard`, `json.NewEncoder(sink).Encode(v)` was
+  documented as the response body, because only `io.Discard` itself was known.
+  A package-level variable is now followed to what it is initialised with, also
+  in another package, unless something may store another writer in it.
+  `ioutil.Discard`, `os.Stdout` and `os.Stderr` count too, and the list can be
+  changed with `responseContext.sinkVarRegexes` in the config (#943, thanks
+  @shihabulminhaz in #1005).
+- **JSON written with a trailing newline keeps its type.** `out, _ :=
+  json.Marshal(v)` followed by `w.Write(append(out, '\n'))` documented the body
+  as `{}`. Whitespace that JSON allows around a document no longer hides the
+  type, also when a helper returns the bytes (#1018, thanks
+  @abdelrahmanwesamgad in #1023).
+
+## [0.5.18] - 2026-12-24
+
+Options written after the directory work, so `apispec . --strict` now checks the
+spec, and a CI job that passed that way may fail. Auth middleware kept in a
+variable is read where each route is registered, which corrects routes that were
+documented as open. Limits of zero, and more `validate` limits on lists and maps,
+are documented. Security, limits and some component names can change on
+regeneration; see Changed and Fixed. To stay on the earlier output for now,
+install `@v0.5.17`.
+
+### Changed
+
 - **Components for inline values of a versioned package are named by the full
   package path.** `Encode(lib.T{})` or `lib.Num(1)` with `lib` in a `/v2`
   module named the component `..._lib_T`, apart from the same type reached
@@ -27,7 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MinLength` and `MaxLength` are `*int`, with nil meaning no limit (#929,
   thanks @Gamttae in #959). The same goes for lists: `max=0` gives `maxItems: 0`,
   `min=0` gives `minItems: 0`, and `MinItems` and `MaxItems` are `*int` (#969,
-  thanks @web-expert93 in #971). `MinProperties` and `MaxProperties` are `*int`
+  thanks @shihabulminhaz in #971). `MinProperties` and `MaxProperties` are `*int`
   too (#973).
 
 ### Fixed
@@ -78,9 +162,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name decides it). Expect `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to
   lose its `bearerAuth` and appear in that report. A variable holding a copy of
   another (`mw := other`) or an element of a list (`for _, mw := range list`)
-  is undecided as well, so a mapping that names only a
-  package no longer covers it; map the variable's name to settle it. A variable
-  a range clause, type switch or select case declares ends with that statement,
+  is not followed: the route gets no security, and a mapping that names only the
+  package where the routes are registered no longer covers it. Often only
+  `--verbose` lists the variable, so do not rely on `--strict` to catch it. Map
+  the variable's name to settle it (#996). A variable a range clause, type
+  switch or select case declares ends with that statement,
   so a route after it reads the outer variable again, and one inside a range
   loop over a list written there is reported only when an element may be a
   guard. `--strict` counts these reports too, so a check that passed on v0.5.17
@@ -102,21 +188,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **More `validate` limits on lists and maps are documented.** `gte=1,lte=5` on
   a list gives `minItems: 1` and `maxItems: 5`, as `min` and `max` already did.
   `min`, `max`, `len`, `gte` and `lte` on a map give `minProperties` and
-  `maxProperties` (#973, thanks @web-expert93 in #975).
+  `maxProperties` (#973, thanks @shihabulminhaz in #975).
 - **A `validate` limit on a field of a named slice or map type is documented.**
   With `type Names []string`, `validate:"max=5"` on a `Names` field was dropped.
   It now gives `allOf: [$ref]` with `maxItems: 5` beside it, so the shared
   `Names` component keeps no limit of its own (#974, thanks
-  @web-expert93 in #985).
+  @shihabulminhaz in #985).
 - **`validate` rules after `dive` are documented on map values.** `dive,max=5` on
   a `map[string]string` gives its `additionalProperties` a `maxLength: 5`, as it
   does a list's `items`. Rules between `keys` and `endkeys` belong to the keys
-  and are left out (#979, thanks @web-expert93 in #986).
+  and are left out (#979, thanks @shihabulminhaz in #986).
 - **A map with a non-string key keeps the type of its values.** `map[int]string`
   was a bare object. It now has `additionalProperties`, as `map[string]string`
   does, and so do maps keyed by a named string or integer or by a type with
   `MarshalText`. A key `encoding/json` cannot write still gives a bare object
-  (#978, thanks @web-expert93 in #988).
+  (#978, thanks @shihabulminhaz in #988).
 - **fiber responses streamed with `SetBodyStream` or `SetBodyStreamWriter` are
   documented.** They had only the no-response placeholder. They are now a `200`
   with the Content-Type the handler declares, before or after the stream, or
@@ -2415,7 +2501,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.17...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.18...HEAD
+[0.5.18]: https://github.com/ehabterra/apispec/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/ehabterra/apispec/compare/v0.5.16...v0.5.17
 [0.5.16]: https://github.com/ehabterra/apispec/compare/v0.5.15...v0.5.16
 [0.5.15]: https://github.com/ehabterra/apispec/compare/v0.5.14...v0.5.15
