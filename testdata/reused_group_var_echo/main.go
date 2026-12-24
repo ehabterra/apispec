@@ -1,0 +1,136 @@
+// Package main reuses one variable for more than one route group (#1053): a
+// route registered on the variable is documented under the group the variable
+// held at the registration, not the one it holds last. Cases, each with its own
+// prefix: a plain reuse (/plain1, /plain2), a reuse carried round a loop (the
+// registration in the body sees each group in turn: documented under both), a
+// reuse in one branch only (both), a nested group made from a reused variable,
+// the group kept in a field, a := that shadows it in an inner block, a group
+// made from the variable's own (/ext/admin), a condition that changes no path,
+// and a helper handed the variable twice.
+package main
+
+import (
+	"net/http"
+	"os"
+
+	"github.com/labstack/echo/v4"
+)
+
+func cond() bool { return os.Getenv("X") != "" }
+
+func h(c echo.Context) error { return c.String(http.StatusOK, "ok") }
+
+type app struct{ g *echo.Group }
+
+func plain(r *echo.Echo) {
+	g := r.Group("/plain1")
+	g.GET("/x", h)
+	g = r.Group("/plain2")
+	g.GET("/y", h)
+}
+
+func loop(r *echo.Echo) {
+	g := r.Group("/loop1")
+	for i := 0; i < 2; i++ {
+		g.GET("/in", h)
+		g = r.Group("/loop2")
+	}
+	g.GET("/out", h)
+}
+
+func branch(r *echo.Echo) {
+	g := r.Group("/branch1")
+	if cond() {
+		g = r.Group("/branch2")
+	}
+	g.GET("/x", h)
+}
+
+func nested(r *echo.Echo) {
+	g := r.Group("/nested1")
+	s := g.Group("/s")
+	s.GET("/x", h)
+	g = r.Group("/nested2")
+	t := g.Group("/t")
+	t.GET("/y", h)
+}
+
+func field(r *echo.Echo) {
+	a := &app{}
+	a.g = r.Group("/field1")
+	a.g.GET("/x", h)
+	a.g = r.Group("/field2")
+	a.g.GET("/y", h)
+}
+
+func shadow(r *echo.Echo) {
+	g := r.Group("/shadow1")
+	g.GET("/x", h)
+	{
+		g := r.Group("/shadow2")
+		g.GET("/y", h)
+	}
+	g.GET("/z", h)
+}
+
+// The new group is made from the one the variable holds.
+func extend(r *echo.Echo) {
+	g := r.Group("/ext")
+	g.GET("/x", h)
+	g = g.Group("/admin")
+	g.GET("/y", h)
+}
+
+// Both groups answer at one prefix, so what the condition picks changes no path.
+func same(r *echo.Echo) {
+	g := r.Group("/same")
+	if cond() {
+		g = r.Group("/same")
+	}
+	g.GET("/x", h)
+	s := g.Group("/s")
+	s.GET("/y", h)
+}
+
+// The router itself is one of two.
+func either() {
+	var r *echo.Echo
+	if cond() {
+		r = echo.New()
+	} else {
+		r = echo.New()
+	}
+	r.GET("/either/x", h)
+}
+
+func register(rg *echo.Group) { rg.GET("/r", h) }
+
+// A helper is handed the group the variable holds at each call.
+func passed(r *echo.Echo) {
+	g := r.Group("/passed1")
+	register(g)
+	g = r.Group("/passed2")
+	register(g)
+	g = r.Group("/passed3")
+	g.GET("/x", h)
+}
+
+func main() {
+	r := echo.New()
+	plain(r)
+	loop(r)
+	branch(r)
+	nested(r)
+	field(r)
+	shadow(r)
+	extend(r)
+	same(r)
+	either()
+	passed(r)
+	// The variable is reassigned in main itself, the entry function.
+	g := r.Group("/m4a")
+	g.GET("/x", h)
+	g = r.Group("/m4b")
+	g.GET("/y", h)
+	_ = r.Start(":8080")
+}

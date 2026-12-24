@@ -1022,6 +1022,13 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 		// receiver — the router the group was made from, not the group. An
 		// alias (`alias := g`) is resolved as the local it copies.
 		name := arg.GetName()
+		if rel := r.t.argWrite[argSite{edge, name}]; rel != nil {
+			// A variable reused for several values is the one it holds here.
+			if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+				return p, ok
+			}
+			return returnPlace{key: producerKeyOf(rel)}, true
+		}
 	local:
 		for aliases := 0; ; aliases++ {
 			rels := r.localRels[name+"\x00"+edge.Caller.BaseID()]

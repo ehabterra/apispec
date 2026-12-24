@@ -65,7 +65,11 @@ type RouteInfo struct {
 	Package    string
 	File       string
 	Function   string
-	Summary    string
+	// HandlerVariable marks a handler that is a local or a parameter. Function
+	// is then the variable's name, and a declared function of that name is
+	// another thing: nothing about it is the route's (issue #874).
+	HandlerVariable bool
+	Summary         string
 	// Description is the operation's long description, sourced from the handler's
 	// Go doc comment (issue #168) when not otherwise set.
 	Description string
@@ -4283,6 +4287,9 @@ func appendUniqueSites(dst []codePos, src []codePos) []codePos {
 // over meta.Callers. Used to rank undetermined-status response fragments by
 // how close to the handler they were written.
 func (e *Extractor) handlerCallDepths(route *RouteInfo) map[string]int {
+	if route.HandlerVariable {
+		return map[string]int{}
+	}
 	if cached, ok := e.callDepthsByFn[route.Function]; ok {
 		return cached
 	}
@@ -4966,7 +4973,7 @@ func (e *Extractor) PathParamMismatches() []PathParamMismatch {
 // with CalleeFunc/CalleePkg on the assignment) is "accessor-derived", and any
 // `accessorVar["key"]` or inline `mux.Vars(r)["key"]` index yields that key.
 func (e *Extractor) recordPathVarKeyMismatches(route *RouteInfo) {
-	if route == nil || route.Metadata == nil || route.Function == "" {
+	if route == nil || route.Metadata == nil || route.Function == "" || route.HandlerVariable {
 		return
 	}
 	accessor := e.mapKeyAccessor()
@@ -5287,7 +5294,7 @@ func findMethodByName(meta *metadata.Metadata, pkg, recv, name string) *metadata
 // package), so it works regardless of the exact key format.
 func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPattern) bool {
 	meta := route.Metadata
-	if meta == nil || route.Function == "" {
+	if meta == nil || route.Function == "" || route.HandlerVariable {
 		return false
 	}
 	reach := e.accessorReach(meta, pattern)

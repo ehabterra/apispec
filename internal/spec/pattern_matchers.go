@@ -1262,6 +1262,7 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		handlerArg = resolveHandlerArg(r.contextProvider, handlerArg, handlerNode)
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
+		routeInfo.HandlerVariable = namesVariable(handlerArg)
 		// A spread chain whose end is not known may have no name at all
 		// (`ms[:1]...`, `*hs...`). What it is made from is no handler, so the
 		// route says nothing of one, and is kept all the same (IsValid). So is one
@@ -1333,6 +1334,9 @@ func resolveHandlerArg(cp ContextProvider, arg *metadata.CallArgument, node Trac
 				next, curNode = resolved, resolvedNode
 			}
 			next = handlerArgValue(next)
+			if p := wrappedParam(cp, next, curNode, 0); p != nil {
+				next = p
+			}
 			// A local holding a closure (`h := func(…){…}; r.GET("/x", h)`): the
 			// value is the literal, which is what an inline registration names.
 			// The resolved node's edge is the call made in the scope the ident
@@ -1376,12 +1380,17 @@ func handlerUnbound(arg *metadata.CallArgument, handlerMethods []string) bool {
 		return false
 	}
 	pkg, name := arg.GetPkg(), arg.GetName()
-	if name == "" || arg.Meta.FunctionInPackage(pkg, name) != nil {
+	if name == "" {
 		return false
 	}
-	for _, file := range arg.Meta.SortedFiles(pkg) {
-		if _, ok := file.Variables[name]; ok {
+	if !namesVariable(arg) {
+		if arg.Meta.FunctionInPackage(pkg, name) != nil {
 			return false
+		}
+		for _, file := range arg.Meta.SortedFiles(pkg) {
+			if _, ok := file.Variables[name]; ok {
+				return false
+			}
 		}
 	}
 	tpkg, tname, pointer := handlerValueTypeOf(arg)
@@ -2070,8 +2079,12 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 			// ident/func-lit is the handler itself, not auth.
 			if h := edge.Args[idx]; h.GetKind() == metadata.KindCall {
 				// The wrapper may be a variable (`mw(h)` with `mw := auth`): its value
-				// where it is called is the middleware.
-				if fun := h.Fun; fun.GetKind() == metadata.KindIdent && (fun.Local || fun.Param) {
+				// where it is called is the middleware. A call is a wrapper when the
+				// function it calls takes a handler, which its signature says; one
+				// that takes none (`factory(db)`) is a handler factory, and one whose
+				// signature is not known is left alone, so the variable is not read
+				// as a guard.
+				if fun := h.Fun; h.HandlerParam == metadata.HandlerParamTaken && fun.GetKind() == metadata.KindIdent && (fun.Local || fun.Param) {
 					var meta *metadata.Metadata
 					var flow *blockIndex
 					if ctxImpl, ok := s.contextProvider.(*ContextProviderImpl); ok {
@@ -3251,6 +3264,77 @@ func wrappedHandlerDepth(call *metadata.CallArgument, depth int) *metadata.CallA
 	return found
 }
 
+// wrappedParam returns the parameter a middleware call wraps, or nil when the
+// call wraps none that is known to hold a handler:
+//
+//	func plainWrap(r chi.Router, p string, h http.HandlerFunc) { r.Post(p, wrapped(h)) }
+//
+// wrappedHandler peels an argument that names a function, which a parameter does
+// not (issue #874). What says that h is the handler is the argument its caller
+// passed, so that is asked here, where the call's frame is known. The parameter
+// itself is returned, and resolveHandlerArg follows it on its next pass.
+//
+// The arguments are judged as wrappedHandlerDepth judges them, and more than one
+// that could be the handler is as ambiguous here as it is there.
+func wrappedParam(cp ContextProvider, call *metadata.CallArgument, node TrackerNodeInterface, depth int) *metadata.CallArgument {
+	if call == nil || call.GetKind() != metadata.KindCall || depth >= maxHandlerUnwraps {
+		return nil
+	}
+	shaped := middlewareShaped(call)
+	var found *metadata.CallArgument
+	for _, arg := range call.Args {
+		candidate := arg
+		switch arg.GetKind() {
+		case metadata.KindTypeConversion:
+			candidate = convertedHandler(arg)
+		case metadata.KindCall:
+			if wrappedHandlerDepth(arg, depth+1) != nil {
+				return nil // a function is wrapped beside whatever else there is
+			}
+			candidate = wrappedParam(cp, arg, node, depth+1)
+		default:
+			if !shaped {
+				continue
+			}
+		}
+		if namesAFunction(candidate) {
+			return nil
+		}
+		if !paramHoldsHandler(cp, candidate, node, depth) {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = candidate
+	}
+	return found
+}
+
+// paramHoldsHandler reports whether arg is a parameter whose caller passed a
+// handler that is known: a function, a closure, inline or in a local of the
+// caller's, or a middleware call around one of these.
+func paramHoldsHandler(cp ContextProvider, arg *metadata.CallArgument, node TrackerNodeInterface, depth int) bool {
+	if arg == nil || !arg.Param {
+		return false
+	}
+	held, heldNode := arg, node
+	for hop := 0; hop < paramHopLimit; hop++ {
+		// The value role: a parameter the function overwrites no longer holds
+		// what the caller passed.
+		held, heldNode = paramViaParent(held, heldNode, true)
+		if held == nil {
+			return false
+		}
+		held = handlerArgValue(held)
+		if namesAFunction(held) || closureAt(cp, heldNode, held) != nil ||
+			wrappedParam(cp, held, heldNode, depth+1) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // middlewareShaped reports whether a call's callee takes and returns the same
 // type — the middleware shape in every framework (`func(http.Handler)
 // http.Handler`, `func(echo.HandlerFunc) echo.HandlerFunc`, and a
@@ -3345,6 +3429,9 @@ func calleeFunctionOf(call *metadata.CallArgument) *metadata.Function {
 // `h.Create(db)` the `db` ident names a value, not a function, so the factory
 // call stays the handler.
 func namesAFunction(arg *metadata.CallArgument) bool {
+	if namesVariable(arg) {
+		return false // whatever function shares its name (issue #874)
+	}
 	if arg == nil {
 		return false
 	}
