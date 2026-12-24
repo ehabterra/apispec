@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.18] - 2026-12-24
+
+Options written after the directory work, so `apispec . --strict` now checks the
+spec, and a CI job that passed that way may fail. Auth middleware kept in a
+variable is read where each route is registered, which corrects routes that were
+documented as open. Limits of zero, and more `validate` limits on lists and maps,
+are documented. Security, limits and some component names can change on
+regeneration; see Changed and Fixed. To stay on the earlier output for now,
+install `@v0.5.17`.
+
 ### Changed
 
 - **Components for inline values of a versioned package are named by the full
@@ -73,9 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name decides it). Expect `mw := noop(); if cfg.Auth { mw = jwtAuth() }` to
   lose its `bearerAuth` and appear in that report. A variable holding a copy of
   another (`mw := other`) or an element of a list (`for _, mw := range list`)
-  is undecided as well, so a mapping that names only a
-  package no longer covers it; map the variable's name to settle it. A variable
-  a range clause, type switch or select case declares ends with that statement,
+  is not followed: the route gets no security, and a mapping that names only the
+  package where the routes are registered no longer covers it. Often only
+  `--verbose` lists the variable, so do not rely on `--strict` to catch it. Map
+  the variable's name to settle it (#996). A variable a range clause, type
+  switch or select case declares ends with that statement,
   so a route after it reads the outer variable again, and one inside a range
   loop over a list written there is reported only when an element may be a
   guard. `--strict` counts these reports too, so a check that passed on v0.5.17
@@ -2410,7 +2422,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.17...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.18...HEAD
+[0.5.18]: https://github.com/ehabterra/apispec/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/ehabterra/apispec/compare/v0.5.16...v0.5.17
 [0.5.16]: https://github.com/ehabterra/apispec/compare/v0.5.15...v0.5.16
 [0.5.15]: https://github.com/ehabterra/apispec/compare/v0.5.14...v0.5.15
