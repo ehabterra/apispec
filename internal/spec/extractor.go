@@ -486,6 +486,14 @@ type Extractor struct {
 	// reported, at verbose level, rather than dropped (issue #520).
 	securityUnclassified []MiddlewareRef
 
+	// securityUnread collects variables that may hold middleware whose value
+	// could not be read at all, so the routes behind them are documented without
+	// any security the variable may carry.
+	securityUnread []MiddlewareRef
+	// securityCovered collects variables a mapping naming only a package or
+	// receiver matches, which decides nothing about what they hold.
+	securityCovered []MiddlewareRef
+
 	// mwReadsCred memoizes readsCredential per function BaseID.
 	mwReadsCred map[string]bool
 
@@ -1163,24 +1171,107 @@ func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
 	}
 	out := make([]MiddlewareRef, 0, len(refs))
 	for _, r := range refs {
+		r = e.mappedSources(r)
 		switch {
 		case r.Alts == nil:
 			out = append(out, r)
+		case r.Alts.Every && !r.Alts.Undecided:
+			// A `Use` in a loop over a list written out applies every element, so
+			// they need not agree.
+			out = append(out, e.settledCopy(r)...)
 		case !r.Alts.Undecided && e.alternativesAgree(r.Alts.Refs):
-			out = append(out, r.Alts.Refs...)
+			out = append(out, e.settledCopy(r)...)
 		default:
-			// A mapping the user wrote for the variable's own name is their
-			// answer. One that only names a package or receiver is not: it says
+			// A mapping the user wrote for the variable's own name, or for one it
+			// is only a copy of, is their answer. One that only names a package or receiver is not: it says
 			// nothing about what the variable holds.
-			named := MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position, Alts: &MiddlewareAlternatives{ByName: true}}
-			if anyMappingMatches(named, e.cfg.SecurityMappings) {
+			if source, ok := e.mappedByName(r.Alts.through); ok {
+				out = append(out, source)
+				continue
+			}
+			if named := r.byName(); anyMappingMatches(named, e.cfg.SecurityMappings) {
 				out = append(out, named)
 				continue
 			}
-			e.recordUndecided(r)
+			e.recordUndecided(r, e.packageMapped(r))
 		}
 	}
 	return out
+}
+
+// mappedSources replaces each value of a variable that no mapping knows, but
+// that was copied through a variable a mapping names, with that variable. In
+// `src := base; cp := src` a mapping on src guards `Use(src)`, and cp holds the
+// same middleware.
+func (e *Extractor) mappedSources(r MiddlewareRef) MiddlewareRef {
+	if r.Alts == nil || !slices.ContainsFunc(r.Alts.Refs, func(v MiddlewareRef) bool { return v.through != nil }) {
+		return r
+	}
+	alts := *r.Alts
+	alts.Refs = slices.Clone(alts.Refs)
+	for i, v := range alts.Refs {
+		if v.through == nil || e.hasMapping(v) {
+			continue
+		}
+		if source, ok := e.mappedByName(v.through); ok {
+			alts.Refs[i] = source
+		}
+	}
+	r.Alts = &alts
+	return r
+}
+
+// mappedByName returns the first variable of a chain that a mapping names.
+func (e *Extractor) mappedByName(chain *copiedThrough) (MiddlewareRef, bool) {
+	if chain == nil {
+		return MiddlewareRef{}, false
+	}
+	for _, v := range chain.names {
+		if named := v.byName(); anyMappingMatches(named, e.cfg.SecurityMappings) {
+			return named, true
+		}
+	}
+	return MiddlewareRef{}, false
+}
+
+// packageMapped reports whether a mapping that names only a package or receiver
+// matches the variable itself. Before a variable's value was read it was the
+// ref a copy gave, so such a mapping documented the route with a scheme; now it
+// decides nothing, and the route is reported instead of silently open.
+func (e *Extractor) packageMapped(r MiddlewareRef) bool {
+	plain := MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position}
+	return anyMappingMatches(plain, e.cfg.SecurityMappings)
+}
+
+// settledCopy is what a variable written from another (or taking every element
+// of a list) gives when everything it may hold documents the same security. The value it holds wins. When that has
+// no mapping, a mapping on the variable's own name still applies (the advice a
+// report gives), `skip` and `public` included. A variable no mapping says
+// anything of, but that a package-only mapping covers, was guarded before its
+// value was read: it is reported unless the report of unmapped auth middleware
+// already names the value.
+func (e *Extractor) settledCopy(r MiddlewareRef) []MiddlewareRef {
+	if (!r.Alts.Copy && !r.Alts.Every) || slices.ContainsFunc(r.Alts.Refs, e.hasMapping) {
+		return r.Alts.Refs
+	}
+	if named := r.byName(); anyMappingMatches(named, e.cfg.SecurityMappings) {
+		return []MiddlewareRef{named}
+	}
+	if e.packageMapped(r) {
+		meta := e.tree.GetMetadata()
+		if !slices.ContainsFunc(r.Alts.Refs, func(alt MiddlewareRef) bool { return e.signalsAuth(alt, meta) }) {
+			e.recordVariable(&e.securityCovered, r)
+		}
+	}
+	return r.Alts.Refs
+}
+
+// hasMapping reports whether a mapping decides the middleware, after the same
+// look-through that resolves its security.
+func (e *Extractor) hasMapping(ref MiddlewareRef) bool {
+	return slices.ContainsFunc(e.expandMiddlewareRefs([]MiddlewareRef{ref}), func(x MiddlewareRef) bool {
+		return anyMappingMatches(x, e.cfg.SecurityMappings)
+	})
 }
 
 // securityOf is the security one middleware documents.
@@ -1263,10 +1354,13 @@ func (e *Extractor) alternativesAgree(refs []MiddlewareRef) bool {
 
 // recordUndecided reports a variable left undecided. One that may hold anything
 // that maps to a scheme or looks like authentication goes with the unresolved
-// auth middleware. Any other goes to the unclassified list, so it is never in
-// no report: a value nobody could read (a copy, a parameter's incoming value)
-// may be a guard, and on main such a variable was in that list too.
-func (e *Extractor) recordUndecided(r MiddlewareRef) {
+// auth middleware. One with a value that could not be read at all, which may be
+// a guard whatever the others are, goes to the unread list, and one that only a
+// package-only mapping covers (so the route was documented with its scheme
+// before the value was read) to the covered list. Any other goes to the
+// unclassified list, so it is never in no report: on main such a variable was
+// in that list too.
+func (e *Extractor) recordUndecided(r MiddlewareRef, covered bool) {
 	meta := e.tree.GetMetadata()
 	guards := slices.ContainsFunc(r.Alts.Refs, func(alt MiddlewareRef) bool {
 		sec := e.securityOfRef(alt)
@@ -1280,11 +1374,29 @@ func (e *Extractor) recordUndecided(r MiddlewareRef) {
 		return
 	}
 	e.securityUnresolvedSet[key] = struct{}{}
-	if guards {
+	switch {
+	case guards:
 		e.securityUnresolved = append(e.securityUnresolved, r)
+	case r.Alts.Unreadable:
+		e.securityUnread = append(e.securityUnread, r)
+	case covered:
+		e.securityCovered = append(e.securityCovered, r)
+	default:
+		e.securityUnclassified = append(e.securityUnclassified, r)
+	}
+}
+
+// recordVariable adds a variable to one of the lists, once.
+func (e *Extractor) recordVariable(list *[]MiddlewareRef, r MiddlewareRef) {
+	if e.securityUnresolvedSet == nil {
+		e.securityUnresolvedSet = make(map[string]struct{})
+	}
+	key := "variable:" + r.String() + "@" + r.Position
+	if _, ok := e.securityUnresolvedSet[key]; ok {
 		return
 	}
-	e.securityUnclassified = append(e.securityUnclassified, r)
+	e.securityUnresolvedSet[key] = struct{}{}
+	*list = append(*list, r)
 }
 
 // recordUnresolved adds unmatched middleware to the diagnostics list, deduped
@@ -1331,6 +1443,32 @@ func (e *Extractor) UnresolvedSecurity() []MiddlewareRef {
 // listed, so the strict rule above costs visibility rather than the answer.
 func (e *Extractor) UnclassifiedMiddleware() []MiddlewareRef {
 	return e.securityUnclassified
+}
+
+// UnreadMiddleware returns the middleware variables that may hold a value that
+// could not be read, so the operations behind them may be guarded and are
+// documented without security. Sorted by position, then name, so the report is
+// the same on every run.
+func (e *Extractor) UnreadMiddleware() []MiddlewareRef {
+	return sortedVariables(e.securityUnread)
+}
+
+// PackageMappedMiddleware returns the middleware variables only a mapping on a
+// package or receiver covers: it says nothing about what they hold, and a route
+// they guard is documented without the scheme the mapping names.
+func (e *Extractor) PackageMappedMiddleware() []MiddlewareRef {
+	return sortedVariables(e.securityCovered)
+}
+
+func sortedVariables(refs []MiddlewareRef) []MiddlewareRef {
+	out := slices.Clone(refs)
+	slices.SortStableFunc(out, func(a, b MiddlewareRef) int {
+		if c := strings.Compare(a.Position, b.Position); c != 0 {
+			return c
+		}
+		return strings.Compare(a.String(), b.String())
+	})
+	return out
 }
 
 // dedupMiddlewareRefs removes duplicate refs, preserving order.
@@ -1425,7 +1563,7 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 		keepShapes(found)
 		e.recordUnresolved(unresolved)
 	}
-	if sp := dedupMiddlewareRefs(speculative); len(sp) > 0 {
+	if sp := dedupMiddlewareRefs(e.settleAlternatives(speculative)); len(sp) > 0 {
 		sp = e.expandMiddlewareRefs(sp)
 		r, pub, _, found := resolveSecurityWithShapes(sp, e.cfg.SecurityMappings) // ignore unresolved (ambiguous slot)
 		reqs = append(reqs, r...)

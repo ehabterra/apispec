@@ -1277,6 +1277,8 @@ type calleeBody struct {
 	// clauses of variables that hold a function, which a method's assigns leave
 	// out.
 	varDecls map[string][]metadata.Assignment
+	// shared is the body's SharedElements.
+	shared map[string]bool
 	// found reports that a declaration was recorded at all.
 	found bool
 }
@@ -1316,13 +1318,13 @@ func bodyOfNamed(meta *metadata.Metadata, pkg, recv, name string) calleeBody {
 		}
 		for i := range typ.Methods {
 			if m := &typ.Methods[i]; getString(meta, m.Name) == name {
-				return calleeBody{recv: m.RecvName, returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn, vars: m.InterfaceVars, locals: m.LocalDecls, varDecls: m.ShadowDecls, found: true}
+				return calleeBody{recv: m.RecvName, returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn, vars: m.InterfaceVars, locals: m.LocalDecls, varDecls: m.ShadowDecls, shared: m.SharedElements, found: true}
 			}
 		}
 		return calleeBody{}
 	}
 	if fn := meta.FunctionInPackage(pkg, name); fn != nil {
-		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, shadowed: fn.ShadowedParams, naked: fn.NakedReturn, vars: fn.InterfaceVars, locals: fn.LocalDecls, varDecls: fn.ShadowDecls, found: true}
+		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, shadowed: fn.ShadowedParams, naked: fn.NakedReturn, vars: fn.InterfaceVars, locals: fn.LocalDecls, varDecls: fn.ShadowDecls, shared: fn.SharedElements, found: true}
 	}
 	return calleeBody{}
 }

@@ -194,12 +194,15 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 	wantReported := map[string]string{
 		"/u/if": "mw", "/u/else": "mw", "/u/loop": "mw", "/u/param": "mw", "/u/addr": "mw",
 		"/u/global": "gmw", "/u/paramaddr": "mw", "/u/goto": "mw", "/u/cross": "mw",
+		// A copy is what its source held where it was made: m2 is jwtAuth() or
+		// rateLimit(), so it may guard (#996; it was listed quietly before).
+		"/u/copy":    "m2",
 		"/both-open": "mw", "/both-closure-jwt": "mw",
 	}
 	checkReported(t, "auth_reassigned_mw_gin", unresolvedRefs, wantReported)
-	// One that holds nothing readable as auth is still listed, quietly: a copy
-	// and a parameter's incoming value may be a guard.
-	for _, name := range []string{".m2", ".mw"} {
+	// One that holds nothing readable as auth is still listed, quietly: a
+	// parameter's incoming value may be a guard.
+	for _, name := range []string{".mw"} {
 		found := false
 		for _, r := range quietNames {
 			found = found || strings.HasSuffix(r, name)

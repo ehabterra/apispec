@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -191,7 +191,7 @@ Why that diff is worth reviewing:
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security` | auth middleware matched no `securityMappings` entry | the endpoints behind it are documented as **public** |
+| `security` | auth middleware matched no `securityMappings` entry, or a middleware variable holds a value that could not be read, or only a mapping on its package covers it | the endpoints behind it are documented as **public** |
 | `paths` | no part of a registration's path could be read, its verb could not be read (`method + " /hello"` leaves a space in the path), or nothing matched | the endpoint is **missing entirely** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`) cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
@@ -390,8 +390,11 @@ to an `apispec.yaml` the CLI reads.
 
 **Insight ▸ Overview** has three layers, each answering one question:
 
-- **Brief**: is the spec in good shape? One line, the health score, and the
-  basic facts: framework, routes, operations and schemas.
+- **Brief**: is the spec in good shape? One line, three counts (operations
+  documented, how many have a gap, registrations not documented) and the basic
+  facts: framework, routes, operations and schemas. There is no percentage: a
+  route missing from the spec cannot lower a share of the routes that were
+  found.
 - **Needs attention**: what should I do? One ranked list covering broken
   references, unresolved types, defaulted statuses, unmapped auth middleware
   and failing gated strict checks. Each row expands to the routes it

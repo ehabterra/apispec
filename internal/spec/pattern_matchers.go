@@ -2069,6 +2069,25 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 			// Only a wrapping call (e.g. Auth(h)) is middleware; a bare handler
 			// ident/func-lit is the handler itself, not auth.
 			if h := edge.Args[idx]; h.GetKind() == metadata.KindCall {
+				// The wrapper may be a variable (`mw(h)` with `mw := auth`): its value
+				// where it is called is the middleware.
+				if fun := h.Fun; fun.GetKind() == metadata.KindIdent && (fun.Local || fun.Param) {
+					var meta *metadata.Metadata
+					var flow *blockIndex
+					if ctxImpl, ok := s.contextProvider.(*ContextProviderImpl); ok {
+						meta = ctxImpl.meta
+						flow = ctxImpl.controlFlow()
+					}
+					if ref, ok := resolveMiddlewareRef(edge, fun, meta, flow, false); ok {
+						if ref.Alts == nil {
+							// Held as the variable, so a mapping on the variable's own
+							// name and one that covers only its package are seen.
+							ref = MiddlewareRef{FunctionName: fun.GetName(), Pkg: fun.GetPkg(), Position: fun.GetPosition(),
+								Alts: &MiddlewareAlternatives{Refs: []MiddlewareRef{ref}, Copy: true}}
+						}
+						return append(refs, ref)
+					}
+				}
 				if ref, ok := middlewareRefFromArg(h); ok {
 					refs = append(refs, ref)
 				}
@@ -2100,7 +2119,9 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 		arg := edge.Args[i]
 		// A middleware passed as a local variable (mw := pkg.New(...)) resolves to
 		// the underlying constructor so look-through / mappings can match it.
-		if ref, ok := resolveMiddlewareIdentRef(edge, arg, meta, flow); ok {
+		// `Use` applies each middleware it is given, so a variable that takes every
+		// element of a list is all of them.
+		if ref, ok := resolveMiddlewareRef(edge, arg, meta, flow, s.pattern.Scope == SecurityScopeRouter); ok {
 			refs = append(refs, ref)
 			continue
 		}

@@ -15,6 +15,7 @@
 package insight
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -69,9 +70,9 @@ func TestBuildOverview_CountsAndHealth(t *testing.T) {
 	if got := countOf(rep.ByMethod, "POST"); got != 1 {
 		t.Errorf("POST = %d, want 1", got)
 	}
-	// clean routes: /a and /d (info-only) → 2 of 4 → 50%
-	if rep.Health.Score != 50 {
-		t.Errorf("health = %d, want 50 (%+v)", rep.Health.Score, rep.Health)
+	// clean routes: /a and /d (info-only): 2 of 4, so 2 carry a gap
+	if rep.Health.TotalRoutes != 4 || rep.Health.CleanRoutes != 2 || rep.Health.WithGap != 2 {
+		t.Errorf("health = %+v, want 4 operations, 2 clean, 2 with a gap", rep.Health)
 	}
 	// Order referenced by /a and /d(data) → top type with count 2
 	if len(rep.TopTypes) == 0 || rep.TopTypes[0].Name != "Order" || rep.TopTypes[0].Count != 2 {
@@ -113,8 +114,8 @@ func TestBuildOverview_NoResponses(t *testing.T) {
 	if !hasKind(rep.Issues, "no-responses") {
 		t.Errorf("expected no-responses issue, got %+v", rep.Issues)
 	}
-	if rep.Health.Score != 0 {
-		t.Errorf("health = %d, want 0 (the only route is unclean)", rep.Health.Score)
+	if rep.Health.TotalRoutes != 1 || rep.Health.CleanRoutes != 0 || rep.Health.WithGap != 1 {
+		t.Errorf("health = %+v, want the only operation counted as having a gap", rep.Health)
 	}
 }
 
@@ -174,8 +175,8 @@ func TestBuildOverview_ResolutionCoverageTaxonomy(t *testing.T) {
 		t.Errorf("taxonomy dangling-ref = %d, want 1 (%+v)", countOf(rep.Taxonomy, "dangling-ref"), rep.Taxonomy)
 	}
 	// default-status is info-level, so /b stays "clean"; health counts /a and /b.
-	if rep.Health.Score != 67 {
-		t.Errorf("health = %d, want 67 (default-status must not drop the score)", rep.Health.Score)
+	if rep.Health.CleanRoutes != 2 || rep.Health.WithGap != 1 {
+		t.Errorf("health = %+v, want 2 clean and 1 with a gap (default-status is not a gap)", rep.Health)
 	}
 }
 
@@ -372,4 +373,24 @@ func hasKind(issues []Issue, kind string) bool {
 		}
 	}
 	return false
+}
+
+// There is no percentage to read: a spec with no operation has none that are
+// clean, and none with a gap, and the JSON carries no "score" for a reader to
+// show as 100% (#1046).
+func TestBuildOverview_NoOperationsHasNoScore(t *testing.T) {
+	rep := BuildOverview(&spec.OpenAPISpec{Paths: map[string]spec.PathItem{}}, nil)
+	if rep.Operations != 0 || rep.Health != (Health{}) {
+		t.Errorf("empty spec: operations %d, health %+v, want all zero", rep.Operations, rep.Health)
+	}
+	raw, err := json.Marshal(rep.Health)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "score") {
+		t.Errorf("health still carries a score: %s", raw)
+	}
+	if got := rep.Summary(); strings.Contains(got, "%") {
+		t.Errorf("summary shows a percentage: %q", got)
+	}
 }
