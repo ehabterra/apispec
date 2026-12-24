@@ -84,6 +84,23 @@ func shadow(r chi.Router) {
 	s.Get("/z", h)
 }
 
+// sub mounts a router on a new one and returns that.
+func sub(r *chi.Mux, prefix string) *chi.Mux {
+	outer := chi.NewRouter()
+	outer.Mount(prefix, r)
+	return outer
+}
+
+// The variable's next value is a helper's, made from the one it holds. What the
+// helper does to it is not followed per write, and the mount below still counts.
+func handedBack(r chi.Router) {
+	s := chi.NewRouter()
+	s.Get("/x", h)
+	s = sub(s, "/sub")
+	s.Get("/y", h)
+	r.Mount("/back", s)
+}
+
 func main() {
 	r := chi.NewRouter()
 	plain(r)
@@ -92,6 +109,7 @@ func main() {
 	nested(r)
 	field(r)
 	shadow(r)
+	handedBack(r)
 	// The variable is reassigned in main itself, the entry function.
 	s := chi.NewRouter()
 	s.Get("/x", h)

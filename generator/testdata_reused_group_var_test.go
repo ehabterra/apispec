@@ -51,7 +51,10 @@ func TestTestdata_ReusedGroupVar(t *testing.T) {
 		{name: "echo", cfg: spec.DefaultEchoConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
 		{name: "fiber", cfg: spec.DefaultFiberConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
 		{name: "mux", cfg: spec.DefaultMuxConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
-		{name: "chi", cfg: spec.DefaultChiConfig, nested: [2]string{"/nested1/t/x", "/nested2/u/y"}, more: []string{"/branch/x", "/loop1/in"}},
+		// KNOWN GAP: /back/x is served at /back/sub/x. The variable takes its next
+		// value from a helper it was handed to, which no write pairing follows; it
+		// must at least keep its mount, as it did. Pin /back/sub/x when it does.
+		{name: "chi", cfg: spec.DefaultChiConfig, nested: [2]string{"/nested1/t/x", "/nested2/u/y"}, more: []string{"/branch/x", "/loop1/in", "/back/y", "/back/x"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
