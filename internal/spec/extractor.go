@@ -4314,6 +4314,11 @@ func (e *Extractor) handlerCallDepths(route *RouteInfo) map[string]int {
 // previously-collected candidate node.
 func (e *Extractor) extractResponsesMatched(node TrackerNodeInterface, route *RouteInfo) []*ResponseInfo {
 	if idx := e.responseMatcherIndex(node); idx >= 0 {
+		// The match is memoized per edge; whether the call that entered this
+		// one is the write already is this node's own.
+		if p, ok := e.responseMatchers[idx].GetPattern().(ResponsePattern); ok && writtenByCaller(e.contextProvider, &p, node) {
+			return nil
+		}
 		return e.responseMatchers[idx].ExtractResponse(node, route)
 	}
 	return nil
@@ -5625,9 +5630,10 @@ func (r *ResponsePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	// Check receiver type. Both the recorded receiver and the one the call
 	// was written against are accepted — see recvForms (issue #260).
 	if !matchesRecvType(r.contextProvider, &edge.Callee, r.pattern.RecvType, r.pattern.RecvTypeRegex) {
-		return false
+		// A project's own writer that forwards the status is the write itself;
+		// the call it forwards to is left out in extractResponsesMatched (#657).
+		return forwardsStatus(r.contextProvider, &r.pattern, &edge.Callee, 0)
 	}
-
 	return true
 }
 
