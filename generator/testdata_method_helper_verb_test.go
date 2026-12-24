@@ -185,18 +185,21 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"POST /plain/convert/get": ">Got", "OPTIONS /plain/convert/get": ">",
 			"POST /plain/wrap": "In>Item", "OPTIONS /plain/wrap": ">",
 			"POST /plain/wrap/get": ">Got", "OPTIONS /plain/wrap/get": ">",
+			// An adapter of two arguments, one converted.
+			"POST /plain/tagged": "In>Item",
+			// Of two handlers neither is taken for the route's, and the call stays.
+			"POST /plain/either": "",
+			// A closure of the caller's is followed to its verbs.
+			"GET /plain/wrap/closure": ">Got", "DELETE /plain/wrap/closure": ">",
 			// The function a middleware is given can be a method, one of
 			// another package, or a literal.
 			"POST /direct/method": "In>Item", "POST /direct/package": "Extra>Extra",
 			"POST /direct/literal": "In>Got",
 			// A handler picked at run time, in a variable named like the
-			// function create. Its request body is not the route's. KNOWN GAP:
-			// nor is its 200, read as below. Pin ">".
-			"POST /plain/wrap/chosen": ">Item", "OPTIONS /plain/wrap/chosen": ">",
-			// KNOWN GAP: passed by itself or converted, such a variable is
-			// read as the function it is named after, with create's bodies.
-			// Pin ">" when a name is no longer taken for the function.
-			"POST /adapted/chosen": "In>Item", "OPTIONS /adapted/chosen": ">",
+			// function create, whose bodies are not the route's.
+			"POST /plain/wrap/chosen": ">", "OPTIONS /plain/wrap/chosen": ">",
+			// Nor are they when it is converted.
+			"POST /adapted/chosen": ">", "OPTIONS /adapted/chosen": ">",
 			// A variable named like the parameter holds another handler.
 			"POST /adapted/replaced": ">", "PUT /adapted/replaced": ">",
 			"POST /adapted/replaced/one": ">", "POST /adapted/replaced/late": ">",
@@ -212,9 +215,8 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"POST /adapted/rewrapped/value": "In>Item",
 			"POST /plain/asserted":          "In>Item",
 			// A literal's parameter named like a function holds another one
-			// too. KNOWN GAP: the 200 is still create's, as for
-			// /adapted/chosen. Pin ">".
-			"POST /literal/wrap": ">Item", "OPTIONS /literal/wrap": ">",
+			// too.
+			"POST /literal/wrap": ">", "OPTIONS /literal/wrap": ">",
 			"POST /kit/both": "In>Item", "PUT /kit/both": "In>Item",
 
 			// A verb read at run time falls to the default, as in a plain
@@ -232,10 +234,21 @@ func TestTestdata_MethodHelperVerb(t *testing.T) {
 			"GET /plain/one":  "Item",
 			"GET /plain/two":  "Item", "GET /plain/two/get": "Got",
 		})
+		// A wrapped parameter is described by the function its caller passed.
+		for route, want := range map[string]string{
+			"POST /plain/wrap":   "create reads a request body as well.",
+			"POST /plain/tagged": "create reads a request body as well.",
+			"POST /plain/either": "either serves one of the two, and which is not known.",
+		} {
+			if op := ops[route]; op == nil || op.Summary != want {
+				t.Errorf("%s: want the summary %q, got %+v", route, want, op)
+			}
+		}
 		assertUndescribed(t, ops, "POST /adapted/replaced", "PUT /adapted/replaced",
 			"POST /adapted/replaced/one", "POST /adapted/replaced/late",
 			"POST /adapted/replaced/var", "PUT /adapted/replaced/var",
-			"POST /adapted/replaced/each")
+			"POST /adapted/replaced/each",
+			"POST /plain/wrap/chosen", "POST /adapted/chosen", "POST /literal/wrap")
 	})
 
 	t.Run("gin", func(t *testing.T) {

@@ -846,6 +846,119 @@ func (m *Metadata) GetAssignmentRelationships() map[AssignmentKey]*AssignmentLin
 	return m.assignmentRelationships
 }
 
+// GetWriteLinks returns a link for every write to a variable that is a call,
+// each paired with the call at its OWN position: `g = r.Group("/v2")` with the
+// Group call written there. GetAssignmentRelationships keeps one link per
+// variable, and pairs its last write with the first call that produced any of
+// its values, which is exact for a variable written once and not for one written
+// again (#1053). That map is what every other consumer reads, unchanged; this is
+// for the spec layer's reading of a variable that routing code uses.
+func (m *Metadata) GetWriteLinks() []*AssignmentLink {
+	if m.writeLinksBuilt {
+		return m.writeLinks
+	}
+	m.writeLinksBuilt = true
+	type key struct {
+		edge *CallGraphEdge
+		pos  int
+		name string
+	}
+	seen := map[key]bool{}
+	add := func(name string, a *Assignment, producer *CallGraphEdge) {
+		k := key{producer, a.Position, name}
+		if producer == nil || seen[k] {
+			return
+		}
+		seen[k] = true
+		m.writeLinks = append(m.writeLinks, &AssignmentLink{
+			AssignmentKey: AssignmentKey{
+				Name:      name,
+				Pkg:       m.StringPool.GetString(a.Pkg),
+				Type:      m.StringPool.GetString(a.ConcreteType),
+				Container: m.StringPool.GetString(a.Func),
+			},
+			Assignment: a,
+			Edge:       producer,
+		})
+	}
+	for i := range m.CallGraph {
+		edge := &m.CallGraph[i]
+		callerName := m.StringPool.GetString(edge.Caller.Name)
+		callerPkg := m.StringPool.GetString(edge.Caller.Pkg)
+		// An entry function's own writes.
+		if isEntryFunc(callerName, m.StringPool.GetString(edge.Caller.RecvType)) {
+			for _, file := range m.SortedFiles(callerPkg) {
+				fn, ok := file.Functions[callerName]
+				if !ok {
+					continue
+				}
+				for name, assigns := range fn.AssignmentMap {
+					if edge.CalleeRecvVarName != name {
+						continue
+					}
+					for j := range assigns {
+						if m.writtenByCall(&assigns[j], edge) {
+							add(name, &assigns[j], edge)
+						}
+					}
+				}
+			}
+		}
+		for name, assigns := range edge.AssignmentMap {
+			for j := range assigns {
+				a := &assigns[j]
+				if m.inCallerScope(edge, a) {
+					if edge.CalleeRecvVarName == name && m.writtenByCall(a, edge) {
+						add(name, a, edge)
+					}
+				} else {
+					add(name, a, m.callWritingTo(edge, name, a))
+				}
+			}
+		}
+	}
+	return m.writeLinks
+}
+
+// PassesItself reports whether a write's value is a call that takes the variable
+// it writes as an argument, however deep in the call's own arguments.
+func PassesItself(v *CallArgument, name string) bool { return passesItself(v, name) }
+
+// passesItself is PassesItself.
+func passesItself(v *CallArgument, name string) bool {
+	if v == nil || v.GetKind() == KindFuncLit {
+		return false
+	}
+	if v.GetKind() == KindCall {
+		for _, a := range v.Args {
+			if a != nil && a.GetKind() == KindIdent && a.GetName() == name {
+				return true
+			}
+		}
+	}
+	return passesItself(v.X, name) || passesItself(v.Fun, name) || slices.ContainsFunc(v.Args, func(a *CallArgument) bool { return passesItself(a, name) })
+}
+
+// writtenByCall reports whether the assignment's value is the call edge makes.
+func (m *Metadata) writtenByCall(a *Assignment, edge *CallGraphEdge) bool {
+	if a.Value.GetKind() != KindCall {
+		return false
+	}
+	pos := a.Value.GetPosition()
+	return pos != "" && pos == m.StringPool.GetString(edge.Position)
+}
+
+// callWritingTo returns the call in the body of the function edge invokes whose
+// result is the value the assignment writes to the variable, or nil.
+func (m *Metadata) callWritingTo(edge *CallGraphEdge, name string, a *Assignment) *CallGraphEdge {
+	for _, nested := range m.Callers[edge.Callee.BaseID()] {
+		if nested.CalleeRecvVarName == name && m.writtenByCall(a, nested) {
+			return nested
+		}
+	}
+	return nil
+}
+
 // BuildFuncMap creates a map of function names to their declarations.
 // Method keys carry no package prefix, so cross-package collisions are
 // last-writer-wins — iterate in sorted order so the winner is stable per run.

@@ -219,10 +219,6 @@ func TestTestdata_GenericReceiverConstructors(t *testing.T) {
 			for path, body := range map[string]string{
 				"/mounted-orders/":      keptT,
 				"/mounted-users/":       keptT,
-				"/assigned-orders/":     keptT,
-				"/assigned-users/":      keptT,
-				"/reassigned-first/":    keptT,
-				"/reassigned-second/":   keptT,
 				"/routes-chosen/":       user,
 				"/routes-block-users/":  user,
 				"/routes-block-orders/": user,

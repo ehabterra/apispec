@@ -74,8 +74,9 @@ func (r *middlewareReader) writesOf(name string) []metadata.Assignment {
 
 // chooseWrites returns the writes of the variable that may be its value at a
 // point, and whether they are all of it. none is true when nothing writes the
-// variable there.
-func (r *middlewareReader) chooseWrites(arg *metadata.CallArgument, writes []metadata.Assignment, at readPoint) (chosen []*metadata.Assignment, decided, none bool) {
+// variable there. placed is false when the facts cannot place a write or the
+// read, so the writes are every one there is (see writesAt).
+func (r *middlewareReader) chooseWrites(arg *metadata.CallArgument, writes []metadata.Assignment, at readPoint) (chosen []*metadata.Assignment, decided, none, placed bool) {
 	meta, flow := r.meta, r.flow
 	if at.pos.valid() {
 		if at.strict {
@@ -105,15 +106,15 @@ func (r *middlewareReader) chooseWrites(arg *metadata.CallArgument, writes []met
 			})
 		})
 		if len(writes) == 0 {
-			return nil, false, true
+			return nil, false, true, false
 		}
 	}
 	set := &handlerValueSet{meta: meta, flow: flow}
-	chosen, decided, placed := set.writesAt(writes, at, arg, r.body)
+	chosen, decided, placed = set.writesAt(writes, at, arg, r.body)
 	if !placed && len(writes) == 1 {
 		chosen, decided = []*metadata.Assignment{&writes[0]}, true
 	}
-	return chosen, decided, false
+	return chosen, decided, false, placed
 }
 
 // addWrite adds what one write (not a range clause's) gives the variable. only
@@ -225,7 +226,7 @@ func (r *middlewareReader) fromOutside(v *metadata.CallArgument, at readPoint) b
 			// is declared without a write too, and filled in place.
 			return !r.elementStored(v.GetName())
 		}
-		chosen, _, _ := r.chooseWrites(v, all, at)
+		chosen, _, _, _ := r.chooseWrites(v, all, at)
 		if len(chosen) == 0 {
 			// Where the block facts cannot tell which write the position sees (a
 			// loop variable two loops of one function declare), the nearest write
@@ -292,7 +293,7 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 			// filled in place.
 			return listed{inside: r.elementStored(list.GetName())}
 		}
-		chosen, decided, none := r.chooseWrites(list, writes, at)
+		chosen, decided, none, _ := r.chooseWrites(list, writes, at)
 		sr := r.sliceStores()
 		if list.Param && (none || len(chosen) == 0) {
 			return listed{} // the caller's

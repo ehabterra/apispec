@@ -305,6 +305,10 @@ type Metadata struct {
 
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
+	// writeLinks holds one link per write that is a call, each paired with the
+	// call at its own position (#1053); see GetWriteLinks.
+	writeLinks      []*AssignmentLink `yaml:"-"`
+	writeLinksBuilt bool              `yaml:"-"`
 
 	// Performance optimization caches
 	traceVariableCache   map[string]TraceVariableResult                  `yaml:"-"`
@@ -1840,6 +1844,13 @@ type CallArgument struct {
 	// carry it. Placed beside IsGenericType so it fits that field's padding.
 	Spread bool `yaml:"-"`
 
+	// HandlerParam records, for a call, whether the signature of the function it
+	// calls has a parameter that is an HTTP handler (net/http's Handler or
+	// HandlerFunc, or a func(http.ResponseWriter, *http.Request, ...)): a call
+	// that is handed one wraps it. HandlerParamUnknown is a callee whose
+	// signature the type checker did not give.
+	HandlerParam HandlerParamKind `yaml:"-"`
+
 	// CodePoint records, for a type conversion, that it turns an integer into
 	// a string: `string(rune(47))` is "/", the character with that code point,
 	// not the digits. Every other conversion to a string type keeps the text it
@@ -3057,3 +3068,15 @@ func (m *Metadata) GetAllInterfaceResolutions() map[InterfaceResolutionKey]*Inte
 	}
 	return result
 }
+
+// HandlerParamKind says whether a called function takes an HTTP handler.
+type HandlerParamKind uint8
+
+const (
+	// HandlerParamUnknown: the callee's signature is not known.
+	HandlerParamUnknown HandlerParamKind = iota
+	// HandlerParamNone: the signature is known and takes no handler.
+	HandlerParamNone
+	// HandlerParamTaken: the signature has a handler parameter.
+	HandlerParamTaken
+)

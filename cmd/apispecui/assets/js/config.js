@@ -609,6 +609,10 @@ export function ConfigMode() {
             ${area("Tag keys (one per line)", lines(fc.validateTags), (e) => setFC("validateTags", toLines(e.target.value)), "binding")}
           <//>
 
+          <${Section} title="Ignored request headers" help="Request headers that are NOT documented as header parameters, compared without case. The default list holds the headers a proxy sets (X-Forwarded-For, X-Forwarded-Proto, X-Real-IP, Via, ...), which an API client never sends. Add your own, or clear the list to document every header. One per line." hint=${`${(fc.ignoredHeaders || []).length}`}>
+            ${area("Header names (one per line)", lines(fc.ignoredHeaders), (e) => setFC("ignoredHeaders", toLines(e.target.value)), "X-Forwarded-For")}
+          <//>
+
           <${Section} title="Request context" help="Disambiguates generic decoders. json.Decode / json.Unmarshal / render.DecodeJSON decode request bodies AND unrelated data (config files, internal payloads). A decoder counts as a request body only when its source traces back to a body accessor on a request-context value. Type regexes = the request types to watch (e.g. ^\\*?net/http\\.Request$, ^.*gin\\.\\*Context$). Body accessors = methods that yield the body (e.g. ^Body$, ^GetRawData$). Leave empty to fall back to receiver-only matching.">
             <${RequestContextEditor} rc=${fc.requestContext} onChange=${(v) => setFC("requestContext", v)} />
           <//>

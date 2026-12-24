@@ -330,6 +330,38 @@ func plainConvert(r chi.Router, p string, create http.HandlerFunc) {
 }
 
 // The plain functions that always resolved.
+// tagged is no middleware by its shape: what it wraps is said by the conversion.
+func tagged(h http.HandlerFunc, tag string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Tag", tag)
+		h(w, r)
+	}
+}
+
+func plainTagged(r chi.Router, p string, create http.HandlerFunc) {
+	r.Post(p, tagged(http.HandlerFunc(create), "a"))
+}
+
+// either serves one of the two, and which is not known.
+func either(a, b http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("b") {
+			b.ServeHTTP(w, r)
+			return
+		}
+		a.ServeHTTP(w, r)
+	}
+}
+
+func plainEither(r chi.Router, p string, create, other http.HandlerFunc) {
+	r.Post(p, either(http.HandlerFunc(create), http.HandlerFunc(other)))
+}
+
+// The verbs are those the handler answers, so it has to be known here.
+func plainWrapAny(r chi.Router, p string, create http.HandlerFunc) {
+	r.HandleFunc(p, wrapped(create))
+}
+
 func plainOne(r chi.Router, p string, f http.HandlerFunc) { r.Get(p, f) }
 func plainTwo(r chi.Router, p string, f http.HandlerFunc) {
 	r.Get(p, f)
@@ -498,6 +530,18 @@ func main() {
 		r.Post("/literal/wrap", wrapped(create))
 		r.Options("/literal/wrap", cors)
 	})
+	plainTagged(r, "/plain/tagged", create)
+	plainEither(r, "/plain/either", create, get)
+	// The caller's handler can be a closure it holds in a variable.
+	dispatch := func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(Got{})
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+	plainWrapAny(r, "/plain/wrap/closure", dispatch)
 	plainConvert(r, "/plain/convert", create)
 	plainConvert(r, "/plain/convert/get", get)
 	plainOne(r, "/plain/one", item)

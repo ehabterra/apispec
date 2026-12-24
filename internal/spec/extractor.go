@@ -65,7 +65,11 @@ type RouteInfo struct {
 	Package    string
 	File       string
 	Function   string
-	Summary    string
+	// HandlerVariable marks a handler that is a local or a parameter. Function
+	// is then the variable's name, and a declared function of that name is
+	// another thing: nothing about it is the route's (issue #874).
+	HandlerVariable bool
+	Summary         string
 	// Description is the operation's long description, sourced from the handler's
 	// Go doc comment (issue #168) when not otherwise set.
 	Description string
@@ -4276,6 +4280,9 @@ func appendUniqueSites(dst []codePos, src []codePos) []codePos {
 // over meta.Callers. Used to rank undetermined-status response fragments by
 // how close to the handler they were written.
 func (e *Extractor) handlerCallDepths(route *RouteInfo) map[string]int {
+	if route.HandlerVariable {
+		return map[string]int{}
+	}
 	if cached, ok := e.callDepthsByFn[route.Function]; ok {
 		return cached
 	}
@@ -4314,6 +4321,11 @@ func (e *Extractor) handlerCallDepths(route *RouteInfo) map[string]int {
 // previously-collected candidate node.
 func (e *Extractor) extractResponsesMatched(node TrackerNodeInterface, route *RouteInfo) []*ResponseInfo {
 	if idx := e.responseMatcherIndex(node); idx >= 0 {
+		// The match is memoized per edge; whether the call that entered this
+		// one is the write already is this node's own.
+		if p, ok := e.responseMatchers[idx].GetPattern().(ResponsePattern); ok && writtenByCaller(e.contextProvider, &p, node) {
+			return nil
+		}
 		return e.responseMatchers[idx].ExtractResponse(node, route)
 	}
 	return nil
@@ -4954,7 +4966,7 @@ func (e *Extractor) PathParamMismatches() []PathParamMismatch {
 // with CalleeFunc/CalleePkg on the assignment) is "accessor-derived", and any
 // `accessorVar["key"]` or inline `mux.Vars(r)["key"]` index yields that key.
 func (e *Extractor) recordPathVarKeyMismatches(route *RouteInfo) {
-	if route == nil || route.Metadata == nil || route.Function == "" {
+	if route == nil || route.Metadata == nil || route.Function == "" || route.HandlerVariable {
 		return
 	}
 	accessor := e.mapKeyAccessor()
@@ -5275,7 +5287,7 @@ func findMethodByName(meta *metadata.Metadata, pkg, recv, name string) *metadata
 // package), so it works regardless of the exact key format.
 func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPattern) bool {
 	meta := route.Metadata
-	if meta == nil || route.Function == "" {
+	if meta == nil || route.Function == "" || route.HandlerVariable {
 		return false
 	}
 	reach := e.accessorReach(meta, pattern)
@@ -5632,9 +5644,10 @@ func (r *ResponsePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	// Check receiver type. Both the recorded receiver and the one the call
 	// was written against are accepted — see recvForms (issue #260).
 	if !matchesRecvType(r.contextProvider, &edge.Callee, r.pattern.RecvType, r.pattern.RecvTypeRegex) {
-		return false
+		// A project's own writer that forwards the status is the write itself;
+		// the call it forwards to is left out in extractResponsesMatched (#657).
+		return forwardsStatus(r.contextProvider, &r.pattern, &edge.Callee, 0)
 	}
-
 	return true
 }
 

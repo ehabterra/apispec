@@ -256,7 +256,13 @@ func TestTestdata_HelperFrameResponse(t *testing.T) {
 // and nothing documents `verbose` at all. GET /self is the other side of the
 // gate: a header read nested as another call's argument is its own statement.
 func TestTestdata_HelperFrameParam(t *testing.T) {
+	// The header GET /self reads is one a proxy sets, which the defaults leave
+	// out of the parameters (#1056); this test is about the read, so it asks for
+	// every header.
+	plain := intspec.DefaultHTTPConfig()
+	plain.Framework.IgnoredHeaders = nil
 	accessor := intspec.DefaultHTTPConfig()
+	accessor.Framework.IgnoredHeaders = nil
 	accessor.Framework.ParamPatterns = append(accessor.Framework.ParamPatterns, intspec.ParamPattern{
 		CallRegex:     "^readFlag$",
 		ParamIn:       "query",
@@ -268,7 +274,7 @@ func TestTestdata_HelperFrameParam(t *testing.T) {
 		getWant string
 	}{
 		{"accessor", accessor, "path:id query:verbose"},
-		{"default", intspec.DefaultHTTPConfig(), "path:id"},
+		{"default", plain, "path:id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := loadTestdataWithFixtureConfig(t, "http_helper_frame_param", tc.cfg)
