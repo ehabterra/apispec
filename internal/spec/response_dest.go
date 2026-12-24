@@ -131,11 +131,18 @@ func (r *responseDestResolver) possibleWriter(arg *metadata.CallArgument, edge *
 }
 
 // isSinkVar reports whether arg holds a configured sink (SinkVarRegexes):
-// the variable itself, a local given it, or a package-level variable whose only
-// value it is. Which variable an expression names is the type checker's answer,
-// so a parameter or a field called Discard is never taken for io.Discard.
+// the variable itself, a local given nothing else, or a package-level variable
+// whose only value it is. Which variable an expression names is the type
+// checker's answer, so a parameter or a field called Discard is never taken for
+// io.Discard.
 func (r *responseDestResolver) isSinkVar(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
-	seen := make(map[string]bool, 4)
+	return r.holdsOnlySinks(arg, edge, make(map[string]bool, 4))
+}
+
+// holdsOnlySinks reports whether everything arg may hold is a sink. A local
+// that is given the response writer on one path (`dst := w; if quiet { dst =
+// sink }`) sends its body on that path.
+func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, seen map[string]bool) bool {
 	for arg != nil {
 		if arg.Var != nil {
 			return r.holdsSink(arg.Var)
@@ -149,7 +156,13 @@ func (r *responseDestResolver) isSinkVar(arg *metadata.CallArgument, edge *metad
 				return false
 			}
 			seen[name] = true
-			arg = latestAssignment(r.contextProvider, edge, name)
+			assigns := assignmentsAt(r.contextProvider, edge, name)
+			for i := range assigns {
+				if !r.holdsOnlySinks(&assigns[i].Value, edge, seen) {
+					return false
+				}
+			}
+			return len(assigns) > 0
 		case metadata.KindSelector:
 			// Metadata read back from YAML names no variable; a selector on a
 			// package still says which one it is.

@@ -132,6 +132,53 @@ func keepLive(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(sinks.Live).Encode(User{})
 }
 
+// keepQuiet sends the body unless it is asked not to.
+func keepQuiet(w http.ResponseWriter, r *http.Request) {
+	var dst stream.Writer = w
+	if r.URL.Query().Has("quiet") {
+		dst = sink
+	}
+	_ = json.NewEncoder(dst).Encode(User{})
+}
+
+func keepEither(w http.ResponseWriter, r *http.Request) {
+	var dst stream.Writer
+	if r.URL.Query().Has("quiet") {
+		dst = sink
+	} else {
+		dst = w
+	}
+	_ = json.NewEncoder(dst).Encode(User{})
+}
+
+func keepEitherReversed(w http.ResponseWriter, r *http.Request) {
+	var dst stream.Writer
+	if r.URL.Query().Has("loud") {
+		dst = w
+	} else {
+		dst = sink
+	}
+	_ = json.NewEncoder(dst).Encode(User{})
+}
+
+func keepQuietDirect(w http.ResponseWriter, r *http.Request) {
+	var dst stream.Writer = w
+	if r.URL.Query().Has("quiet") {
+		dst = stream.Discard
+	}
+	_ = json.NewEncoder(dst).Encode(User{})
+}
+
+// dropBoth picks between two sinks.
+func dropBoth(w http.ResponseWriter, r *http.Request) {
+	dst := sink
+	if r.URL.Query().Has("console") {
+		dst = console
+	}
+	_ = json.NewEncoder(dst).Encode(Probe{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // keepShadowed writes to its own parameter, which only shares the name.
 func keepShadowed(w http.ResponseWriter, r *http.Request) {
 	send(w)
@@ -172,6 +219,11 @@ func main() {
 	http.HandleFunc("GET /keep/built", keepBuilt)
 	http.HandleFunc("GET /keep/relay", keepRelay)
 	http.HandleFunc("GET /keep/live", keepLive)
+	http.HandleFunc("GET /drop/both", dropBoth)
+	http.HandleFunc("GET /keep/quiet", keepQuiet)
+	http.HandleFunc("GET /keep/either", keepEither)
+	http.HandleFunc("GET /keep/either-reversed", keepEitherReversed)
+	http.HandleFunc("GET /keep/quiet-direct", keepQuietDirect)
 	http.HandleFunc("GET /keep/shadowed", keepShadowed)
 	http.HandleFunc("GET /keep/shadowed-local", keepShadowedLocal)
 	_ = http.ListenAndServe(":8080", nil)

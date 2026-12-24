@@ -53,8 +53,8 @@ func TestTestdata_DiscardSink(t *testing.T) {
 			t.Errorf("GET %s: want 204, got %v", path, keysOf(op.Responses))
 		}
 	}
-	if drops != 11 || keeps != 8 {
-		t.Errorf("found %d drop and %d keep routes, want 11 and 8", drops, keeps)
+	if drops != 12 || keeps != 12 {
+		t.Errorf("found %d drop and %d keep routes, want 12 and 12", drops, keeps)
 	}
 }
 
