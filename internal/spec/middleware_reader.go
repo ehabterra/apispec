@@ -1,0 +1,264 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package spec
+
+import (
+	"github.com/ehabterra/apispec/internal/metadata"
+)
+
+// maxMiddlewareReads bounds one resolution by the variables and lists it reads
+// in total, like maxHandlerValueSteps: a chain of copies is short on any real
+// service, and a long or cyclic one must end rather than cost the whole walk.
+const maxMiddlewareReads = maxHandlerValueSteps
+
+// readKey is a variable read at a point; reading it again while it is open is
+// a cycle (`a = b; b = a` in a loop).
+type readKey struct {
+	name string
+	pos  codePos
+}
+
+// middlewareReader reads what a middleware variable holds where a call uses it.
+//
+// A variable written from another (`mw := src`) holds what the source held where
+// the copy was made, which is read by the same rules as the use is, at the
+// copy's own point: a later write to the source, or to the copy, is not part of
+// it. Which write reaches a point is handlerValueSet's answer; nothing here
+// decides that.
+type middlewareReader struct {
+	edge *metadata.CallGraphEdge
+	meta *metadata.Metadata
+	flow *blockIndex
+	body calleeBody
+	// applyAll is set when the call applies every middleware it is given.
+	applyAll bool
+	steps    int
+	open     map[readKey]bool
+}
+
+// unreadable is the variable's ref for a value that cannot be followed: no
+// candidate, undecided, and marked so the report says it could not be read.
+func (r *middlewareReader) unreadable(arg *metadata.CallArgument, top bool) MiddlewareRef {
+	return MiddlewareRef{
+		FunctionName: arg.GetName(),
+		Pkg:          arg.GetPkg(),
+		Position:     arg.GetPosition(),
+		Alts:         &MiddlewareAlternatives{Undecided: true, Unreadable: true, Copy: !top},
+	}
+}
+
+// writesOf returns the writes recorded for a variable name in the function the
+// call is made in.
+func (r *middlewareReader) writesOf(name string) []metadata.Assignment {
+	writes := lookupAssignments(r.edge, name, r.meta)
+	if len(writes) == 0 {
+		writes = r.body.assigns[name]
+	}
+	return withMethodDecls(writes, r.body, name, r.meta)
+}
+
+// chooseWrites returns the writes of the variable that may be its value at a
+// point, and whether they are all of it. none is true when nothing writes the
+// variable there.
+func (r *middlewareReader) chooseWrites(arg *metadata.CallArgument, writes []metadata.Assignment, at readPoint) (chosen []*metadata.Assignment, decided, none bool) {
+	meta, flow := r.meta, r.flow
+	if at.pos.valid() {
+		writes = writesOfVariableAt(writes, at, flow, meta)
+		// `var mw T` gives no value: it only said whose the other writes are. One
+		// that follows a write of the name declares another variable, nil where
+		// it is read, and stays a write so the outer value does not reach the
+		// read; it cannot be read, so the variable is undecided. With nothing
+		// above it, the variable starts nil as any local does.
+		valueless := func(w metadata.Assignment) bool {
+			return w.Decl && !w.Range && w.Value.GetKind() == ""
+		}
+		all := append([]metadata.Assignment(nil), writes...)
+		kept := writes[:0:0]
+		for _, w := range writes {
+			if valueless(w) {
+				pos := assignmentPos(meta, &w)
+				above := false
+				for _, o := range all {
+					op := assignmentPos(meta, &o)
+					if !valueless(o) && op.valid() && pos.valid() && op != pos && op.beforeOrAt(pos) {
+						above = true
+						break
+					}
+				}
+				if !above {
+					continue
+				}
+			}
+			kept = append(kept, w)
+		}
+		writes = kept
+		if len(writes) == 0 {
+			return nil, false, true
+		}
+	}
+	set := &handlerValueSet{meta: meta, flow: flow}
+	chosen, decided, placed := set.writesAt(writes, at, arg, r.body)
+	if !placed && len(writes) == 1 {
+		chosen, decided = []*metadata.Assignment{&writes[0]}, true
+	}
+	return chosen, decided, false
+}
+
+// addWrite adds what one write (not a range clause's) gives the variable.
+func (r *middlewareReader) addWrite(alts *MiddlewareAlternatives, w *metadata.Assignment, arg *metadata.CallArgument) {
+	if ref, ok := middlewareWriteRef(w, arg); ok {
+		alts.Refs = append(alts.Refs, ref)
+		return
+	}
+	if src := copiedVariable(&w.Value); src != nil {
+		// Read where the copy is made, and not past it: the statement's own
+		// writes are not there yet (`a, b = b, a`).
+		alts.Copy = true
+		inner, _ := r.read(src, readPoint{pos: assignmentPos(r.meta, w), strict: true}, false)
+		alts.absorb(inner)
+		return
+	}
+	alts.Undecided, alts.Unreadable = true, true
+}
+
+// absorb takes in what a variable that was copied held.
+func (a *MiddlewareAlternatives) absorb(inner MiddlewareRef) {
+	if inner.Alts == nil {
+		a.Refs = append(a.Refs, inner)
+		return
+	}
+	a.Refs = append(a.Refs, inner.Alts.Refs...)
+	a.Undecided = a.Undecided || inner.Alts.Undecided
+	a.Unreadable = a.Unreadable || inner.Alts.Unreadable
+}
+
+// addRange adds what a range clause gives the variable: every element of the
+// list is a value it can hold. The list is read where the clause is. It
+// reports whether the call applies every element, which it does when it is a
+// `Use` in the loop's own body that runs for each of them, and every element
+// could be read.
+func (r *middlewareReader) addRange(alts *MiddlewareAlternatives, w *metadata.Assignment, arg *metadata.CallArgument, at readPoint, single bool) bool {
+	from := assignmentPos(r.meta, w)
+	list := r.listRefs(&w.Value, arg, readPoint{pos: from, strict: true})
+	alts.Refs = append(alts.Refs, list.refs...)
+	alts.Undecided = true
+	if !list.readable {
+		alts.Unreadable = true
+		return false
+	}
+	return single && r.applyAll && len(list.refs) > 0 && at.pos.valid() &&
+		r.flow.everyTurn(at.pos, from) && !r.flow.stopsEarly(at.pos)
+}
+
+// listed is what a range clause's list can hold.
+type listed struct {
+	refs []MiddlewareRef
+	// readable: every element could be read, so refs is all of them.
+	readable bool
+}
+
+// listRefs reads the middleware a range clause's list holds: one written out in
+// the clause, or in a variable that only that one write gives where the loop
+// starts. A list a call returns, a parameter, a list that changes before the
+// loop, or a channel says nothing, and is not readable.
+func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.CallArgument, at readPoint) listed {
+	list = peelValue(list)
+	if r.steps++; r.steps > maxMiddlewareReads {
+		return listed{}
+	}
+	switch list.GetKind() {
+	case metadata.KindCompositeLit:
+		out := listed{readable: true}
+		for _, el := range list.Args {
+			refs, ok := r.element(el, arg)
+			out.refs = append(out.refs, refs...)
+			out.readable = out.readable && ok
+		}
+		return out
+	case metadata.KindIdent:
+		if !list.Local || list.Param {
+			return listed{}
+		}
+		key := readKey{name: list.GetName(), pos: at.pos}
+		if r.open[key] {
+			return listed{}
+		}
+		r.open[key] = true
+		defer delete(r.open, key)
+		writes := r.writesOf(list.GetName())
+		if len(writes) == 0 {
+			return listed{}
+		}
+		chosen, decided, none := r.chooseWrites(list, writes, at)
+		if none || !decided || len(chosen) != 1 || chosen[0].Range || chosen[0].CalleeFunc != "" {
+			return listed{}
+		}
+		return r.listRefs(&chosen[0].Value, arg, readPoint{pos: assignmentPos(r.meta, chosen[0]), strict: true})
+	}
+	return listed{}
+}
+
+// element reads one element of a list written out: ok is false when it cannot
+// be read as a middleware, or is a variable that cannot be settled.
+func (r *middlewareReader) element(el, arg *metadata.CallArgument) (refs []MiddlewareRef, ok bool) {
+	// A keyed element (`{0: jwtAuth}`, or a map's value) holds its value in Fun.
+	if el != nil && el.GetKind() == metadata.KindKeyValue && el.Fun != nil {
+		el = el.Fun
+	}
+	el = peelValue(el)
+	switch {
+	case el == nil:
+		return nil, false
+	case el.GetKind() == metadata.KindIdent && (el.Local || el.Param):
+		file, line, col := parsePosition(el.GetPosition())
+		inner, _ := r.read(el, readPoint{pos: codePos{file: file, line: line, col: col}}, false)
+		if inner.Alts == nil {
+			return []MiddlewareRef{inner}, true
+		}
+		return inner.Alts.Refs, !inner.Alts.Undecided && !inner.Alts.Unreadable
+	case el.GetKind() == metadata.KindFuncLit:
+		return []MiddlewareRef{{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: el.GetPosition(), Opaque: true}}, true
+	}
+	ref, ok := middlewareRefFromArg(el)
+	if !ok {
+		return nil, false
+	}
+	return []MiddlewareRef{ref}, true
+}
+
+// peelValue returns the value a conversion or parentheses carry: `T(v)` and
+// `(v)` hold v.
+func peelValue(v *metadata.CallArgument) *metadata.CallArgument {
+	for v != nil {
+		switch {
+		case v.GetKind() == metadata.KindParen && v.X != nil:
+			v = v.X
+		case v.GetKind() == metadata.KindTypeConversion && len(v.Args) == 1 && v.Args[0] != nil && !v.CodePoint:
+			v = v.Args[0]
+		default:
+			return v
+		}
+	}
+	return v
+}
+
+// copiedVariable returns the local or parameter a write copies, or nil.
+func copiedVariable(v *metadata.CallArgument) *metadata.CallArgument {
+	v = peelValue(v)
+	if v.GetKind() == metadata.KindIdent && (v.Local || v.Param) {
+		return v
+	}
+	return nil
+}

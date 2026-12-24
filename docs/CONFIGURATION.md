@@ -439,6 +439,17 @@ securityMappings:
 / wrapper). See [`AUTH_DETECTION_DESIGN.md`](AUTH_DETECTION_DESIGN.md) for the
 full model.
 
+A middleware held in a variable (`cp := src`, `var mw = src`, a range over a list
+written in the function) is what the variable held where it was used, so a copy
+documents what its source would. A value that cannot be read (an index or map
+read, an element of a list from a parameter, a call, a cycle) is reported, and
+`--strict` fails on it. A mapping that names only a package or receiver says
+nothing about what a variable holds: it never decides one, `public` included,
+and a variable it alone covers is reported too. A `securityMappings` entry for
+the variable's own name (`functionNameRegex`) decides it, `skip` and `public`
+included, unless the value it holds has a mapping of its own. A field, a
+package variable or a parameter used directly is not read (see LIMITATIONS).
+
 ### `lookupField` / `lookupArgIndex`
 
 `lookupField` names the configuration field that states where an API key is

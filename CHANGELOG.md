@@ -22,6 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A middleware variable copied from another documents what its source held.**
+  `cp := src`, `var mw = src`, `var mw T = src`, `(src)`, `gin.HandlerFunc(src)`,
+  a copy of a copy, a copy inside a method or a function literal, and a copy
+  used as a wrapper (`mux.Handle(p, mw(h))`) were read as a variable nothing
+  could resolve, so their routes came out open and `--strict` passed. The value
+  at the copy counts (`a, b = b, a` swaps), several values at the copy are all
+  carried, and a range over a list written in the function is read: a `Use` in
+  the loop body applies every element. What cannot be read (an index or map
+  read, an element of a list from a parameter, a call, a cycle) is now reported
+  as "could not be read", and a variable covered only by a mapping on its
+  package or receiver is reported too, because such a mapping says nothing about
+  what the variable holds. A `securityMappings` entry for the variable's name
+  still decides it. `--strict` may now report variables it passed over in
+  v0.5.18 (#996).
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,
   and so were the messages of `--verbose` and the profiling flags. They now go
