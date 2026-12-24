@@ -122,11 +122,23 @@ type CallIdentifier struct {
 	position string
 }
 
+// DeclaredReceiver is a receiver's type without type parameters or arguments:
+// `G` for `G[T]` and `G[int]`. A method of a generic type is one function, but
+// its declaration renders the receiver with parameters of its own and a call
+// without them or with its arguments. An ID holding what each one wrote kept
+// the calls in the body apart from the calls to it (issue #869), and StripToBase
+// cut it at the bracket, before the method's name. A receiver is always a named
+// type, so the first bracket opens its list.
+func DeclaredReceiver(recvType string) string {
+	declared, _, _ := strings.Cut(recvType, "[")
+	return declared
+}
+
 func NewCallIdentifier(pkg, name, recvType, position string, generics map[string]string) *CallIdentifier {
 	return &CallIdentifier{
 		pkg:      pkg,
 		name:     name,
-		recvType: recvType,
+		recvType: DeclaredReceiver(recvType),
 		position: position,
 		generics: generics,
 		idCache:  make(map[CallIdentifierType]string),

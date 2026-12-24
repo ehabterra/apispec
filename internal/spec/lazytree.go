@@ -2442,7 +2442,7 @@ func (n *LazyNode) methodBaseKeys() []string {
 	if selName == "" {
 		return nil
 	}
-	keys := []string{pkg + "." + recv + "." + selName}
+	keys := []string{pkg + "." + metadata.DeclaredReceiver(recv) + "." + selName}
 	// Interface receiver: fan out to every implementer's method, mirroring
 	// the eager build's ImplementedBy attachment.
 	keys = append(keys, n.tree.implementerKeys(pkg, recv, selName)...)
