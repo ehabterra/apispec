@@ -663,6 +663,7 @@ const PATTERN_FIELDS = {
     ["fileServer", "File server", "bool", "The call serves files from a file system, not a handler: the operation answers with file content and a not-found. Needs a fixed 'Method' and no handler argument."],
     ["pathCatchAll", "Path catch-all", "string", "The catch-all parameter the call appends to its path, for a registrar that names only a prefix: gin's Static('/assets', dir) serves /assets/*filepath, so 'filepath' documents /assets/{filepath}. A trailing slash on the prefix is absorbed. Leave empty when the path argument is the whole path."],
     ["methodFromArg", "Method from arg", "bool", "The verb travels as the argument at 'Method arg index', and may name several: a house router's Methods('GET,POST', path, h) registers both, and one operation per verb is emitted. Use this for a registrar whose entry point takes the verb as a value."],
+    ["methodArgVariadic", "Method args variadic", "bool", "Every argument from 'Method arg index' on names a verb: gorilla/mux's Methods('GET', 'POST') registers both, and one operation per verb is emitted."],
     ...SCOPE_FILTERS,
   ],
   requestBodyPatterns: [

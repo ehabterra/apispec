@@ -523,7 +523,7 @@ func groupWrappers(found map[string]DetectedWrapper) []DetectedWrapper {
 func rolesKey(p RoutePattern) string {
 	return strings.Join([]string{
 		placeKey(p),
-		boolKey(p.MethodFromArg), itoa(p.MethodArgIndex),
+		boolKey(p.MethodFromArg), boolKey(p.MethodArgVariadic), itoa(p.MethodArgIndex),
 		boolKey(p.MethodFromCall), boolKey(p.MethodFromPath), p.Method,
 	}, ",")
 }

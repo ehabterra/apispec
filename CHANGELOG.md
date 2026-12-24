@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Every verb of a gorilla/mux `Methods` call is documented.**
+  `HandleFunc("/x", h).Methods("GET", "POST")` gave `GET /x` alone; each verb is
+  now an operation, also when they are spread from a list (`Methods(verbs...)`)
+  or passed through a helper. Expect the missing operations when you regenerate,
+  including `OPTIONS` and `HEAD` where a route names them. A project's own router
+  can say the same with `methodArgVariadic` (#870).
 - **Options written after the directory are no longer ignored.** `apispec . -o
   out.yaml` wrote no file and still exited 0. A CI check written as
   `apispec . --strict` ran without `--strict`, so it never failed; it may now
