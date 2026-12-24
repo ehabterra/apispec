@@ -295,6 +295,9 @@ type Metadata struct {
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	tagValues map[ast.Expr]*KnownInts
+	// parsed is what parsedResultsOf found in the file whose calls are being
+	// recorded, read by processCallExpression.
+	parsed parsedResults
 
 	callDepth map[string]int `yaml:"_"`
 
@@ -2385,6 +2388,16 @@ type CallGraphEdge struct {
 	// variadic registrar (issue #612). Not serialized: an in-memory fact for the
 	// spec layer, like Receiver.
 	Spread bool `yaml:"-"`
+
+	// ParsedBy is the parse the call's string result goes into and nowhere
+	// else, when a failed parse is answered with an error: `Atoi` for
+	// `c.Param("id")` in `id, err := strconv.Atoi(c.Param("id"))`. Nil when the
+	// function accepts any string (issue #911). ParsedKeys is the same for a
+	// call that returns a map (`mux.Vars(r)`), by the constant key read; a key
+	// that is also read unparsed is present and nil, and a nil map says nothing
+	// is known of the keys. Not serialized, like Receiver.
+	ParsedBy   *ParsedResult            `yaml:"-"`
+	ParsedKeys map[string]*ParsedResult `yaml:"-"`
 
 	// Chain tracking for chained method calls like app.Group().Use()
 	ChainParent *CallGraphEdge `yaml:"-"`                     // Reference to parent call in chain

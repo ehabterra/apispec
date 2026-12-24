@@ -34,7 +34,7 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 
 - Request bodies from `json.Decode`/`Unmarshal`, framework binders, and custom wrapper helpers (`util.ReadRequest(c, &dto)` → `ctx.Bind(dto)`), traced through the wrapper's parameters.
 - Form and file-upload bodies — a file part or an explicit `ParseMultipartForm` makes it `multipart/form-data` with the file as `string`/`binary`; plain form values alone stay `application/x-www-form-urlencoded`. Form reads on `GET` are documented as query parameters instead.
-- Parameters in path, query, header, cookie and form position.
+- Parameters in path, query, header, cookie and form position, typed by the `strconv` parse the handler insists on: `strconv.Atoi(c.Param("id"))` with a 400 on failure makes `id` an `integer`.
 - Which decoder calls count as request bodies is configurable — see [Request body source disambiguation](CONFIGURATION.md#request-body-source-disambiguation).
 
 ## Responses
