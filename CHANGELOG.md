@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Routes registered by a method of a generic type are documented.** With
+  `type G[T any] struct{ e *gin.Engine }`, nothing `func (g *G[T]) routes()`
+  registered reached the spec, while the same method on a plain type worked
+  (#869).
 - **Options written after the directory are no longer ignored.** `apispec . -o
   out.yaml` wrote no file and still exited 0. A CI check written as
   `apispec . --strict` ran without `--strict`, so it never failed; it may now
