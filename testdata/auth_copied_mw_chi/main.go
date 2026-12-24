@@ -209,7 +209,7 @@ type deps struct{ mw mw }
 
 var pkgMW = auth.Bearer()
 
-// --- lists changed in place, and lists spread into Use / With --------------------
+// --- lists changed in place, and lists spread into Use --------------------
 
 // A list stored into after it was written is not what it was written with: in
 // place, through a helper, or through an alias.
@@ -284,15 +284,16 @@ func unchangedList(r chi.Router) {
 	r.Get("/l-same-sibling", h)
 }
 
-// A list of middleware that guards nothing, spread into Use or With: ordinary
+// A list of middleware that guards nothing, ranged over into Use or With: ordinary
 // code, and nothing to report with the default config.
 func spreadStd(r chi.Router) {
 	std := []mw{auth.Log(), auth.Log2()}
 	r.Group(func(g chi.Router) {
-		g.Use(std...) // @sp-std
+		for _, m := range std {
+			g.Use(m) // @sp-std
+		}
 		g.Get("/sp-std", h)
 	})
-	r.With(std...).Get("/sp-with", h)
 	r.Get("/sp-std-sibling", h)
 }
 
@@ -302,20 +303,23 @@ func spreadAppended(r chi.Router) {
 		std = append(std, auth.Log2())
 	}
 	r.Group(func(g chi.Router) {
-		g.Use(std...) // @sp-app
+		for _, m := range std {
+			g.Use(m) // @sp-app
+		}
 		g.Get("/sp-app", h)
 	})
 	r.Get("/sp-app-sibling", h)
 }
 
-// A spread list that holds a guard applies it.
+// A listed that holds a guard applies it.
 func spreadAuth(r chi.Router) {
 	std := []mw{auth.Log(), auth.Bearer()}
 	r.Group(func(g chi.Router) {
-		g.Use(std...) // @sp-auth
+		for _, m := range std {
+			g.Use(m) // @sp-auth
+		}
 		g.Get("/sp-auth", h)
 	})
-	r.With(std...).Get("/sp-auth-with", h)
 	r.Get("/sp-auth-sibling", h)
 }
 
@@ -326,7 +330,9 @@ func spreadAuthMaybe(r chi.Router) {
 		std = append(std, auth.Bearer())
 	}
 	r.Group(func(g chi.Router) {
-		g.Use(std...) // @sp-maybe
+		for _, m := range std {
+			g.Use(m) // @sp-maybe
+		}
 		g.Get("/sp-maybe", h)
 	})
 	r.Get("/sp-maybe-sibling", h)

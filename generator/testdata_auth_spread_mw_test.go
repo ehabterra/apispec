@@ -16,32 +16,41 @@ package generator
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/spec"
 )
 
-// A list of ordinary middleware spread into Use or With (`r.Use(std...)` with
-// Logger and Recovery) is the most common way to write one. It guards nothing,
-// so with the default config nothing is reported and --strict passes, as it did
-// before spread lists were read (#996). A spread list that holds a guard
-// documents it, and a list the function takes as a parameter is not read and
-// stays as it was.
+// A list spread into Use or With (`r.Use(std...)`) is not read: it is neither
+// applied nor reported "could not be read", and the result is main's, whatever
+// it holds (reading spread lists is #797, which these pins mark). Two results
+// are not nothing: a list a call returns keeps the result of the call (a guard
+// returned by a function guards), and a mapping that names only the package of
+// the routes, which guarded a spread variable before copies were read, is
+// reported as covering it.
 func TestTestdata_AuthSpreadMiddleware(t *testing.T) {
 	cases := []struct {
 		name    string
 		cfg     func() *spec.APISpecConfig
 		guarded []string
 		open    []string
+		covered []string
 	}{
-		{"auth_spread_mw_gin", spec.DefaultGinConfig, []string{"/jwt/x"},
-			[]string{"/std/x", "/app/x", "/chain", "/par/x", "/std-sibling", "/app-sibling", "/jwt-sibling"}},
-		{"auth_spread_mw_chi", spec.DefaultChiConfig, []string{"/jwt"},
-			[]string{"/std", "/with", "/app", "/std-sibling", "/app-sibling", "/jwt-sibling"}},
+		// /jwt holds a guard in a written list that is spread: open until #797.
+		{"auth_spread_mw_gin", spec.DefaultGinConfig, []string{"/from-guard/x"},
+			[]string{"/std/x", "/app/x", "/chain", "/par/x", "/jwt/x", "/from-plumbing/x", "/from-tuple/x", "/std-sibling", "/app-sibling", "/jwt-sibling"},
+			// /app is written by an append, whose callee reads as the builtin `append`
+			// (a gap that main has too): open and not reported.
+			[]string{"std@@std", "std@@jwt"}},
+		{"auth_spread_mw_chi", spec.DefaultChiConfig, []string{"/from-guard"},
+			[]string{"/std", "/with", "/app", "/jwt", "/from-plumbing", "/from-tuple", "/std-sibling", "/app-sibling", "/jwt-sibling"},
+			[]string{"std@@std", "std@/jwt", "std@/with"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			run := copiedFixture{name: tc.name, cfg: tc.cfg}.run(t)
+			f := copiedFixture{name: tc.name, cfg: tc.cfg}
+			run := f.run(t)
 			for _, p := range tc.guarded {
 				if got := run.security(t, p); got != "bearerAuth" {
 					t.Errorf("%s: %q, want bearerAuth", p, got)
@@ -53,10 +62,22 @@ func TestTestdata_AuthSpreadMiddleware(t *testing.T) {
 				}
 			}
 			if all := slices.Concat(run.reported, run.unread, run.covered); len(all) != 0 {
-				t.Errorf("spread lists of ordinary middleware are reported: %v", all)
+				t.Errorf("spread lists are reported on the default config: %v", all)
 			}
 			if len(run.strict) != 0 {
-				t.Errorf("--strict fails on ordinary spread lists: %v", run.strict)
+				t.Errorf("--strict fails on spread lists: %v", run.strict)
+			}
+			// Under a package-only mapping the routes stay as they are, and the
+			// variables it matches are reported as covered.
+			mapped := f.run(t, f.pkgMapping(false))
+			for _, p := range tc.open {
+				if mapped.security(t, p) != "" && !strings.Contains(p, "chain") && !strings.Contains(p, "par") && !strings.Contains(p, "from-") {
+					t.Errorf("%s: a package-only mapping decided a spread variable", p)
+				}
+			}
+			assertSites(t, "covered by a package", mapped.covered, tc.covered)
+			if len(mapped.unread) != 0 {
+				t.Errorf("unread under a package-only mapping: %v", mapped.unread)
 			}
 		})
 	}

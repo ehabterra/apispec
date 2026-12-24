@@ -48,6 +48,7 @@ type middlewareReader struct {
 	applyAll bool
 	steps    int
 	open     map[readKey]bool
+	sr       *sliceReader
 }
 
 // unreadable is the variable's ref for a value that cannot be followed: no
@@ -183,6 +184,9 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 		}
 		return out
 	case metadata.KindIdent:
+		if list.GetName() == "nil" && !list.Local && !list.Param {
+			return listed{readable: true}
+		}
 		if !list.Local || list.Param {
 			return listed{}
 		}
@@ -197,13 +201,25 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 			return listed{}
 		}
 		chosen, decided, none := r.chooseWrites(list, writes, at)
-		if none || !decided {
+		sr := r.sliceStores()
+		if none || len(chosen) == 0 {
+			// `var l []T` with nothing appended yet: an empty list, unless
+			// something stored into it since.
+			return listed{readable: !sr.storedBetween(list.GetName(), codePos{}, at.pos, sr.stores)}
+		}
+		if !decided {
 			return listed{}
 		}
-		sr := newSliceReader(NewContextProvider(r.meta), r.edge)
-		out := listed{readable: true, maybe: len(chosen) > 1}
+		// Where no write certainly ran, the list may still be the empty one it
+		// was declared as.
+		maybe := len(chosen) > 1
+		if !maybe {
+			maybe = (&handlerValueSet{meta: r.meta, flow: r.flow}).pinned([]metadata.Assignment{*chosen[0]}, at) == nil
+		}
+		out := listed{readable: true, maybe: maybe}
 		for _, w := range chosen {
 			from := assignmentPos(r.meta, w)
+			// A list stored into after it was written is not what it was written with.
 			if w.Range || sr.storedBetween(list.GetName(), from, at.pos, sr.stores) {
 				return listed{}
 			}
@@ -216,10 +232,20 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 		}
 		return out
 	case metadata.KindCall:
-		if !isBuiltinAppend(list) || len(list.Args) == 0 || list.Spread {
+		if isBuiltinCall(list, "make") && len(list.Args) > 1 && list.Args[1].GetValue() == "0" {
+			return listed{readable: true}
+		}
+		if !isBuiltinAppend(list) || len(list.Args) == 0 {
 			return listed{}
 		}
 		out := r.listRefs(list.Args[0], arg, at)
+		if list.Spread {
+			if len(list.Args) != 2 {
+				return listed{}
+			}
+			more := r.listRefs(list.Args[1], arg, at)
+			return listed{refs: append(out.refs, more.refs...), readable: out.readable && more.readable, maybe: out.maybe || more.maybe}
+		}
 		for _, el := range list.Args[1:] {
 			refs, ok := r.element(el, arg)
 			out.refs = append(out.refs, refs...)
@@ -228,6 +254,16 @@ func (r *middlewareReader) listRefs(list *metadata.CallArgument, arg *metadata.C
 		return out
 	}
 	return listed{}
+}
+
+// sliceStores is the reader's view of the function's slice stores, built once per
+// resolution on the block index the reader already holds.
+func (r *middlewareReader) sliceStores() sliceReader {
+	if r.sr == nil {
+		sr := newSliceReader(&ContextProviderImpl{meta: r.meta, blocks: r.flow}, r.edge)
+		r.sr = &sr
+	}
+	return *r.sr
 }
 
 // element reads one element of a list written out: ok is false when it cannot

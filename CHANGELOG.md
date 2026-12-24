@@ -34,9 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as "could not be read", and a variable covered only by a mapping on its
   package or receiver is reported too, because such a mapping says nothing about
   what the variable holds. A list stored into after it was written (in place,
-  through a helper or an alias) is reported, not read as first written, and a
-  list spread into `Use` or `With` (`r.Use(std...)`) is read: ordinary
-  middleware in it reports nothing and a guard in it is applied. A
+  through a helper or an alias) is reported, not read as first written; a list
+  built with `var` or `make` and `append` is read. A list spread into `Use` or
+  `With` (`r.Use(std...)`) is not read, as before (#797). A
   `securityMappings` entry for the variable's name
   still decides it. `--strict` may now report variables it passed over in
   v0.5.18 (#996).

@@ -323,12 +323,14 @@ func unchangedList(r *gin.Engine) {
 	r.GET("/l-same-sibling", h)
 }
 
-// A list of middleware that guards nothing, spread into Use: ordinary code, and
+// A list of middleware that guards nothing, ranged over into Use: ordinary code, and
 // nothing to report with the default config.
 func spreadStd(r *gin.Engine) {
 	std := []gin.HandlerFunc{gin.Logger(), gin.Recovery()}
 	g := r.Group("/sp-std")
-	g.Use(std...) // @sp-std
+	for _, m := range std {
+		g.Use(m) // @sp-std
+	}
 	g.GET("/x", h)
 	r.GET("/sp-std-sibling", h)
 }
@@ -340,16 +342,20 @@ func spreadAppended(r *gin.Engine) {
 		std = append(std, gin.Recovery())
 	}
 	g := r.Group("/sp-app")
-	g.Use(std...) // @sp-app
+	for _, m := range std {
+		g.Use(m) // @sp-app
+	}
 	g.GET("/x", h)
 	r.GET("/sp-app-sibling", h)
 }
 
-// A spread list that holds a guard applies it.
+// A listed that holds a guard applies it.
 func spreadAuth(r *gin.Engine) {
 	std := []gin.HandlerFunc{gin.Logger(), auth.Bearer()}
 	g := r.Group("/sp-auth")
-	g.Use(std...) // @sp-auth
+	for _, m := range std {
+		g.Use(m) // @sp-auth
+	}
 	g.GET("/x", h)
 	r.GET("/sp-auth-sibling", h)
 }
@@ -361,7 +367,9 @@ func spreadAuthMaybe(r *gin.Engine) {
 		std = append(std, auth.Bearer())
 	}
 	g := r.Group("/sp-maybe")
-	g.Use(std...) // @sp-maybe
+	for _, m := range std {
+		g.Use(m) // @sp-maybe
+	}
 	g.GET("/x", h)
 	r.GET("/sp-maybe-sibling", h)
 }

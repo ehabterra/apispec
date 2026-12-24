@@ -237,12 +237,15 @@ func resolveMiddlewareRef(edge *metadata.CallGraphEdge, arg *metadata.CallArgume
 		applyAll: applyAll,
 		open:     map[readKey]bool{},
 	}
-	if edge.Spread && arg.Local && arg == edge.Args[len(edge.Args)-1] {
-		list := r.listRefs(arg, arg, callPoint(edge))
-		return MiddlewareRef{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: arg.GetPosition(),
-			Alts: &MiddlewareAlternatives{Refs: list.refs, Unreadable: !list.readable, Undecided: !list.readable || list.maybe, Every: true, Copy: true}}, true
+	ref, ok := r.read(arg, callPoint(edge), true)
+	if ok && ref.Alts != nil && len(edge.Args) > 0 && edge.Spread && arg == edge.Args[len(edge.Args)-1] {
+		// A list spread into the call (`Use(l...)`) is not one middleware and was
+		// never read: what it holds is neither applied nor reported as unread
+		// (reading spread lists is #797). A list a call returns keeps the
+		// result of the call, which is the plain ref above.
+		ref.Alts.Unreadable = false
 	}
-	return r.read(arg, callPoint(edge), true)
+	return ref, ok
 }
 
 // read is resolveMiddlewareIdentRef for one variable read at a point. top is
