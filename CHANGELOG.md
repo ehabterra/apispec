@@ -147,6 +147,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `{}`. Whitespace that JSON allows around a document no longer hides the
   type, also when a helper returns the bytes (#1018, thanks
   @abdelrahmanwesamgad in #1023).
+- **A handler variable named like a function is no longer read as it.** In
+  `create := handlers[key]; r.Post("/x", create)`, `/x` got the request body,
+  responses, summary and verbs of the package's `create` function, which is not
+  what the variable holds. A local or a parameter is now documented the same
+  whatever its name is (#874).
 
 ## [0.5.18] - 2026-12-24
 

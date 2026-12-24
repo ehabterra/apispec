@@ -2349,7 +2349,9 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 		}
 	}
 	expandKey := func(key string) { expandBound(key, boundHere) }
-	expandKey(metadata.StripToBase(t.keyString(n.key)))
+	if !n.isArgument || !namesVariable(n.arg) {
+		expandKey(metadata.StripToBase(t.keyString(n.key)))
+	}
 	// Interface-method callee (module.RegisterRoutes(...) where module is an
 	// interface): fan out into the concrete implementers' method bodies —
 	// the eager build's ImplementedBy attachment. Without this, dispatch on
@@ -2460,6 +2462,14 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	return slices.Insert(plan, calleeStart, frames...)
 }
 
+// namesVariable reports whether arg names a local or a parameter. Its key is
+// `pkg.name` like a declared function's, so expanding it read the body of a
+// function that only shares the name (issue #874). What the variable holds is
+// reached through its producers and bindings.
+func namesVariable(arg *metadata.CallArgument) bool {
+	return arg != nil && arg.GetKind() == metadata.KindIdent && (arg.Local || arg.Param)
+}
+
 // methodBaseKeys resolves a method-referencing argument to the base ID(s) of
 // the method it points at, so expansion can follow into its body:
 //
@@ -2534,6 +2544,9 @@ func (n *LazyNode) convertedValueKeys() []string {
 	switch inner.GetKind() {
 	case metadata.KindIdent, metadata.KindSelector, metadata.KindFuncLit:
 	default:
+		return nil
+	}
+	if namesVariable(inner) {
 		return nil
 	}
 	id := strings.TrimPrefix(inner.ID(), "*")
