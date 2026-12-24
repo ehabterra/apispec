@@ -56,6 +56,10 @@ func TestTestdata_ReusedVarBuilder(t *testing.T) {
 				all[p] = names
 			}
 			for path, names := range all {
+				if item := out.Paths[path]; item.Get == nil {
+					t.Errorf("GET %s is not documented", path)
+					continue
+				}
 				var got []string
 				for _, p := range paramNamesAt(t, out, path) {
 					got = append(got, p[0])
@@ -68,8 +72,7 @@ func TestTestdata_ReusedVarBuilder(t *testing.T) {
 			}
 			// The handlers that send a body still do.
 			for _, p := range []string{"/users", "/inline", "/twice"} {
-				item := out.Paths[p]
-				op := firstOperation(&item)
+				op := out.Paths[p].Get
 				if op == nil || len(op.Responses["200"].Content) == 0 {
 					t.Errorf("%s: the 200 response lost its body", p)
 				}
