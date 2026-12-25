@@ -39,7 +39,8 @@ example](#minimal-example-gin) below, or from the effective config that
     ```
 
     A misspelt name fails the run and lists the valid ones. An empty list
-    (`routePatterns: []`) still means *none*.
+    (`routePatterns: []`) still means *none*, and so does a list that is named in
+    `replaceDefaults` but not written at all.
 - **Presets still apply on top of your config.** Import-gated security/auth
   mappings, CLI entrypoint fields and derived router-wrapper patterns are added
   to whatever you supply; your own entries take precedence.
