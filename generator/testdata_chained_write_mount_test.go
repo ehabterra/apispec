@@ -38,4 +38,9 @@ func TestTestdata_ChainedWriteMount(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(out.Paths)); !slices.Equal(got, want) {
 		t.Errorf("paths = %v, want %v", got, want)
 	}
+	for _, path := range want {
+		if opFor(out.Paths[path], "GET") == nil {
+			t.Errorf("GET %s missing", path)
+		}
+	}
 }
