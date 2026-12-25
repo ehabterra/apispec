@@ -96,6 +96,10 @@ type LazyTree struct {
 	// the Group call, not under main) — mirrored here by excluding them from
 	// the plain caller expansion.
 	claimed map[*metadata.CallGraphEdge]bool
+	// groupUnknown marks a registration a function literal makes on a variable of
+	// the function around it, when the literal runs after the variable may have
+	// changed (issue #1061).
+	groupUnknown map[string]bool
 	// argWrite is the producer of a reused variable named as a call's argument,
 	// by the write that certainly reaches the call (#1053). A call that several
 	// writes may reach has no entry.
@@ -972,6 +976,9 @@ func (t *LazyTree) buildRelations() {
 	// edges under one arbitrary producer and claiming them away from the
 	// other nine.
 	edgesByRecvVar := map[string][]*metadata.CallGraphEdge{}
+	// Registrations a function literal makes on a variable of the function around
+	// it (issue #1061).
+	var captured []*metadata.CallGraphEdge
 	recvEdgeKey := func(varName string, caller *metadata.Call) string {
 		return varName + "\x00" + caller.BaseID()
 	}
@@ -988,6 +995,9 @@ func (t *LazyTree) buildRelations() {
 			// claimed and bound with the variable's own calls (issue #718).
 			k := recvEdgeKey(cp.identAlias(edge, edge.CalleeVarName), &edge.Caller)
 			edgesByRecvVar[k] = append(edgesByRecvVar[k], edge)
+			if edge.Capture != nil {
+				captured = append(captured, edge)
+			}
 		}
 	}
 
@@ -1019,6 +1029,7 @@ func (t *LazyTree) buildRelations() {
 			writes[local] = append(writes[local], rel)
 		}
 	}
+	t.joinCaptured(captured, edgesByRecvVar, recvEdgeKey)
 	reused := t.reusedRouteVars(writes, recvEdgeKey)
 	for _, rel := range rels {
 		producerKey := strings.TrimPrefix(rel.Edge.Callee.ID(), "*")

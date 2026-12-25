@@ -32,6 +32,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A route registered in a function literal on a group it captures keeps the
+  group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
+  the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,
+  with the group's middleware (a `Use` the literal makes guards the group's routes
+  wherever they are written), for a group that is a local, a parameter or a
+  package variable, in `main` and in other functions, in literals nested in
+  literals, and in a literal handed to a function that runs it. The write that
+  reaches the literal where it is written decides, so a group given another value
+  under an `if` documents both. A literal that is stored, deferred or started as a
+  goroutine, on a group written more than once, may run after the variable
+  changed: its route is not documented, and it is reported (`--strict`) where the
+  analysis reaches the call, as it does for `defer` and `go` (#1061).
 - **A group reassigned in the branches of `main` no longer gives paths that
   nothing serves.** With `g = g.Group("/v2")` in one arm of an `if` and
   `g = g.Group("/v1")` in the other, `main` documented `/api/v1/v2/users` and
