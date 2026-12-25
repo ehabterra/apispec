@@ -74,6 +74,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no parameter, and neither does one that returns either that or a request's
   `Header`. A helper that returns a request's headers, or anything else, is read
   as before (#1050).
+- **A handler built by a library call and held in a variable is linked to its
+  route.** `h := websocket.New(echo)` followed by `app.Get("/ws", h)` documented
+  the route with the placeholder response, while `app.Get("/ws", websocket.New(echo))`
+  documented the WebSocket upgrade: the variable's producer has no body in the
+  module, so the call never sat beneath the route. A route argument naming a
+  variable now carries an external producer call itself, so
+  `h := http.TimeoutHandler(http.HandlerFunc(list), …)` and `w := gin.WrapF(list)`
+  document what their inline forms do. A variable overwritten before the
+  registration, or built by a function that returns something other than the
+  call it was given, documents only the handler it holds. Not changed: a
+  handler passed on through a helper's parameter, or initialized in a `var`
+  declaration (#581) (#895).
 - **The UI's validator tag keys, returned error sentinels and credential reads
   now reach the run.** The editor offered all three, but `apispecui` never copied
   them into the configuration it generates with, so Generate, the YAML view and
@@ -172,7 +184,6 @@ install `@v0.5.18`.
   it was handed to (`g = sub(g, "/a")`), whose routes are missing or lack the
   helper's prefix (#1089), and a router held in a struct field, which is still
   documented without its group's prefix (#676) (#1053).
-
 - **A router built by a chained call is mounted under its prefix outside `main`
   too.** `users := NewUsers().Routes()` followed by `m.Mount("/users", users)` in
   another function left the mounted routes out of the spec (#1075, thanks
