@@ -227,6 +227,9 @@ export function openProject() {
 export async function pickProject(dir) {
   closeBrowse();
   if (!dir) return;
+  // A config load still pending belongs to the previous project; drop it so it
+  // cannot overwrite the settings the new project is about to apply.
+  cancelConfigLoad();
   setStatus("loading project…");
   try {
     applyDetect(await api.project(dir));
@@ -489,6 +492,13 @@ function withCredentialReadsPreset(framework, preset) {
 // Each config load gets a sequence number so a slower earlier load cannot
 // overwrite the result of a newer one that already committed.
 let configLoadSeq = 0;
+
+// cancelConfigLoad discards any config load still in flight (its result is
+// ignored when it arrives) and releases the editors it locked.
+function cancelConfigLoad() {
+  configLoadSeq++;
+  setState({ configLoading: false });
+}
 
 async function loadConfigFile(path) {
   closeBrowse();

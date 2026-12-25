@@ -1,0 +1,70 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// jsFunctionBody returns the text of the named top-level function in a JS
+// source, up to the closing brace at column 0.
+func jsFunctionBody(t *testing.T, src, name string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?m)^(?:export )?(?:async )?function ` + name + `\(`)
+	loc := re.FindStringIndex(src)
+	if loc == nil {
+		t.Fatalf("function %s not found in actions.js", name)
+	}
+	end := strings.Index(src[loc[0]:], "\n}\n")
+	if end < 0 {
+		t.Fatalf("function %s has no closing brace at column 0", name)
+	}
+	return src[loc[0] : loc[0]+end]
+}
+
+// TestProjectSwitchDiscardsPendingConfigLoad guards the load sequence in
+// actions.js. A config load that is still in flight when the user picks
+// another project must not commit afterwards, or Generate and Save config use
+// the previous project's settings. loadConfigFile commits only while its
+// sequence number is current, so pickProject has to advance it, and it has to
+// clear configLoading itself because the stale load's cleanup is skipped.
+func TestProjectSwitchDiscardsPendingConfigLoad(t *testing.T) {
+	raw, err := os.ReadFile("assets/js/actions.js")
+	if err != nil {
+		t.Fatalf("read actions: %v", err)
+	}
+	src := string(raw)
+
+	cancel := jsFunctionBody(t, src, "cancelConfigLoad")
+	if !strings.Contains(cancel, "configLoadSeq++") {
+		t.Error("cancelConfigLoad does not advance configLoadSeq, so a pending load still commits")
+	}
+	if !strings.Contains(cancel, "configLoading: false") {
+		t.Error("cancelConfigLoad does not clear configLoading, so the editors stay locked")
+	}
+
+	pick := jsFunctionBody(t, src, "pickProject")
+	call := strings.Index(pick, "cancelConfigLoad()")
+	apply := strings.Index(pick, "applyDetect(")
+	if call < 0 {
+		t.Fatal("pickProject does not cancel a pending config load")
+	}
+	if apply < 0 || call > apply {
+		t.Error("pickProject must cancel the pending config load before it applies the new project")
+	}
+}
