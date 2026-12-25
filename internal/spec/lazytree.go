@@ -219,6 +219,9 @@ type LazyTree struct {
 	// field lookup that lands on the option call can step through to the
 	// value that was stored (CartAPIs(...) above).
 	producerArgs map[string][]string
+	// storedProducers holds the producers of the variables and fields that store
+	// a parameter, which the assignIndex winner does not name (see storedArgs).
+	storedProducers map[assignmentKey][]string
 
 	// nodesBuilt counts distinct callee keys — what MaxNodesPerTree bounds. It is
 	// NOT the number of nodes: see nodesMaterialized, and issue #247 for why the
@@ -1169,6 +1172,8 @@ func (t *LazyTree) buildRelations() {
 	t.assignIndex = map[assignmentKey]string{}
 	t.assignSlot = map[assignmentKey]int{}
 	t.producerArgs = map[string][]string{}
+	t.storedProducers = map[assignmentKey][]string{}
+	stored := t.newStoredArgs(rels)
 	for _, rel := range rels {
 		akey := assignmentKey{
 			Name:      getString(meta, rel.Assignment.VariableName),
@@ -1187,13 +1192,18 @@ func (t *LazyTree) buildRelations() {
 		} else {
 			delete(t.assignSlot, akey) // last write wins, as for assignIndex
 		}
+		if ids, ok := stored.producers(rel); ok {
+			t.storedProducers[akey] = ids
+		} else {
+			delete(t.storedProducers, akey)
+		}
 
 		// Step-through for option/builder producers: the values the producing
 		// call was given (WithCartRouter(cartRest.CartAPIs(app)) stores
 		// CartAPIs' result, not WithCartRouter's).
 		edge := rel.Edge
 		t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], edge.Args,
-			recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, producerByVar)
+			recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, stored.held)
 	}
 
 	hanger := &forwardHanger{t: t, attaches: map[*forwardParam][]forwardAttach{}, hung: map[hungKey]bool{}}
@@ -1223,8 +1233,8 @@ func (t *LazyTree) buildRelations() {
 }
 
 // appendArgProducers appends to ids the producers of the values a producing
-// call was given: a local's producer (looked up in the caller scope, whose name
-// field is ignored) and a nested call's own callee — and then, through that
+// call was given: a local's producers (held, asked in the caller scope, whose
+// name field is ignored) and a nested call's own callee — and then, through that
 // call's arguments, the values IT was given.
 //
 // The descent follows the expression's own nesting, never a callee. It is what
@@ -1232,16 +1242,14 @@ func (t *LazyTree) buildRelations() {
 // `h := logMW(http.StripPrefix("/api", api))` the stored value is api, two calls
 // in, and stopping one level down left h with StripPrefix's producer only, so
 // api's routes never hung under the mount of h (issue #734).
-func appendArgProducers(ids []string, args []*metadata.CallArgument, scope recvKey, producerByVar map[recvKey]string) []string {
+func appendArgProducers(ids []string, args []*metadata.CallArgument, scope recvKey, held func(recvKey) []string) []string {
 	for _, arg := range args {
 		if arg == nil {
 			continue
 		}
 		switch arg.GetKind() {
 		case metadata.KindIdent:
-			if p, ok := producerByVar[recvKey{name: arg.GetName(), pkg: scope.pkg, fn: scope.fn}]; ok {
-				ids = append(ids, p)
-			}
+			ids = append(ids, held(recvKey{name: arg.GetName(), pkg: scope.pkg, fn: scope.fn})...)
 		case metadata.KindCall:
 			if arg.Edge != nil {
 				ids = append(ids, strings.TrimPrefix(arg.Edge.Callee.ID(), "*"))
@@ -1254,7 +1262,7 @@ func appendArgProducers(ids []string, args []*metadata.CallArgument, scope recvK
 					ids = append(ids, fpkg+"."+name)
 				}
 			}
-			ids = appendArgProducers(ids, arg.Args, scope, producerByVar)
+			ids = appendArgProducers(ids, arg.Args, scope, held)
 		}
 	}
 	return ids
@@ -2728,11 +2736,14 @@ func (t *LazyTree) producersFor(akey assignmentKey) []string {
 	if !ok {
 		return nil
 	}
+	if stored, ok := t.storedProducers[akey]; ok {
+		return t.withArgProducers(stored...)
+	}
 	return t.withArgProducers(producer)
 }
 
-// withArgProducers returns producer followed by the producers of the values it
-// was given, transitively. appendArgProducers already descends a call nested
+// withArgProducers returns producers followed by the producers of the values they
+// were given, transitively. appendArgProducers already descends a call nested
 // in the producing expression; a local in it stops at that local's own
 // producer, whose arguments are recorded under it in turn, so they are
 // followed here: `stripped := http.StripPrefix("/api", api); h :=
@@ -2740,17 +2751,19 @@ func (t *LazyTree) producersFor(akey assignmentKey) []string {
 // `logMW(http.StripPrefix("/api", api))` stores it (issue #734). The direct
 // arguments come first, as recorded; a producer met again further down — a
 // local wrapped through itself — is not followed twice.
-func (t *LazyTree) withArgProducers(producer string) []string {
-	direct := t.producerArgs[producer]
-	out := append([]string{producer}, direct...)
-	if len(direct) == 0 {
+func (t *LazyTree) withArgProducers(producers ...string) []string {
+	out := append([]string{}, producers...)
+	for _, p := range producers {
+		out = append(out, t.producerArgs[p]...)
+	}
+	if len(out) == len(producers) {
 		return out
 	}
 	seen := make(map[string]bool, len(out))
 	for _, p := range out {
 		seen[p] = true
 	}
-	for i := 1; i < len(out); i++ {
+	for i := len(producers); i < len(out); i++ {
 		for _, p := range t.producerArgs[out[i]] {
 			if !seen[p] {
 				seen[p] = true

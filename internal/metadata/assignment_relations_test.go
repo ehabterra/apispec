@@ -656,3 +656,35 @@ func main() { setup() }
 		t.Errorf("Same's same produced by %q, want %q; have %v", got, want, linked)
 	}
 }
+
+// TestStoredParameterNamesTheParameter covers issue #1060: an assignment that
+// stores a parameter is linked to the call that passed the value, and says which
+// of the call's arguments the value is. A call's own result names none.
+func TestStoredParameterNamesTheParameter(t *testing.T) {
+	meta := metadataFor(t, `package main
+
+type MW func()
+type R struct{ mw MW }
+
+func mk() MW { return func() {} }
+func use(MW) {}
+func setup(r *R, p MW) {
+	mw := p
+	use(mw)
+	r.mw = p
+	made := mk()
+	use(made)
+}
+
+func main() { setup(&R{}, mk()) }
+`)
+	got := map[string]string{}
+	for key, link := range meta.GetAssignmentRelationships() {
+		got[key.Name] = meta.StringPool.GetString(link.Edge.Callee.Name) + ":" + link.StoredParam
+	}
+	for name, want := range map[string]string{"mw": "setup:p", "made": "mk:"} {
+		if got[name] != want {
+			t.Errorf("%s is linked to %q, want %q (all: %v)", name, got[name], want, got)
+		}
+	}
+}
