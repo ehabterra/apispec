@@ -488,7 +488,7 @@ export function ConfigMode() {
             <button class="btn secondary sm" onClick=${() => addTo("externalTypes", { name: "", openapiType: { type: "string" } })}>+ Add external type</button>
           <//>
 
-          <${Section} title="Overrides" help="Per-handler escape hatch when inference is wrong or incomplete: force a summary, response status/type or tags. Matched by fully-qualified function name. Example: function github.com/me/api/handlers.GetUser → summary 'Fetch a user by ID', response status 200, response type github.com/me/api/models.User, tags Users." hint=${`${(c.overrides || []).length}`}>
+          <${Section} title="Overrides" help="Per-handler escape hatch when inference is wrong or incomplete: force a summary, description, response status/type or tags. Matched by bare handler name (GetUser), pkg.GetUser, Type.Method, or full import path. Example: function GetUser → summary 'Fetch a user by ID', response status 401, tags Users." hint=${`${(c.overrides || []).length}`}>
             ${(c.overrides || []).map(
               (o, i) => html`
                 <div class="card">
@@ -496,8 +496,9 @@ export function ConfigMode() {
                     <strong style="font-size:var(--fs-sm)">Override ${i + 1}</strong>
                     <span class="spacer"></span>${RowDelete(() => delAt("overrides", i))}
                   </div>
-                  ${txt("Function name", o.functionName, (e) => updAt("overrides", i, { functionName: e.target.value }), "pkg.Handler")}
+                  ${txt("Function name", o.functionName, (e) => updAt("overrides", i, { functionName: e.target.value }), "GetUser or pkg.GetUser")}
                   ${txt("Summary", o.summary, (e) => updAt("overrides", i, { summary: e.target.value }))}
+                  ${txt("Description", o.description, (e) => updAt("overrides", i, { description: e.target.value }))}
                   <div class="row">
                     ${txt("Response status", o.responseStatus, (e) => updAt("overrides", i, { responseStatus: parseInt(e.target.value, 10) || 0 }))}
                     ${txt("Response type", o.responseType, (e) => updAt("overrides", i, { responseType: e.target.value }))}

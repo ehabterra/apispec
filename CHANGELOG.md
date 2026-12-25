@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a route registered with an explicit verb. A body read before the dispatch, which
   was dropped, is documented for every verb that reaches it: one inside
   `if r.Method != http.MethodGet { … }` is not a `GET`'s (#834).
+- **A list emptied inside `requestContext` or `responseContext` in the UI stays
+  empty after Save config and Load config.** The saved file named the list in
+  `replaceDefaults` but left the empty list out, so loading it, in the UI or with
+  `--config`, brought the framework's entries back. A list named in
+  `replaceDefaults` and not given now means none; before, the name was ignored
+  (#1107).
 - **A route registered in a function literal on a group it captures keeps the
   group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
   the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,
@@ -139,6 +145,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gets a valid component key too: `Étage` is `-u00C9-tage-Param`. These
   placeholder names, and the tags and generated operation IDs built from them,
   change on regeneration (#692).
+- **Config `overrides` match short handler names and apply `description`,
+  `responseStatus` and `responseType`.** `functionName` matched only the full
+  import path, `description` was ignored, `responseStatus` never added a
+  response, and `responseType` set `BodyType` without building the response
+  schema. `functionName` now matches a bare handler or method name (`GetUser`),
+  `Type.Method` (the method's receiver type, also for a handler read from a
+  struct field), `pkg.GetUser` (by path suffix or declared package name) and the
+  full import path; `description` sets the operation description;
+  `responseStatus` adds or updates that response; and `responseType` sets the
+  schema of the response `responseStatus` names, or of the 2xx response(s) when
+  no status is given. A handler held in a local variable or a parameter
+  (`fv := api.GetUser; r.Get("/x", fv)`) now matches no override, not even by
+  the variable's full name (`example.com/app.fv`), which used to match: that
+  name is also the name of any package function the variable shadows, so the
+  function's override would land on a route it is not registered on (#874).
+  Name the function in the registration to override it (#892).
 
 ## [0.5.19] - 2026-12-25
 

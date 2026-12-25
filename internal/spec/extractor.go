@@ -7900,36 +7900,347 @@ func NewOverrideApplier(cfg *APISpecConfig) *OverrideApplierImpl {
 	}
 }
 
-// ApplyOverrides applies manual overrides to route info
+// ApplyOverrides applies manual overrides to route info.
 func (o *OverrideApplierImpl) ApplyOverrides(routeInfo *RouteInfo) {
+	if o == nil || o.cfg == nil || routeInfo == nil {
+		return
+	}
 	for _, override := range o.cfg.Overrides {
-		if override.FunctionName == routeInfo.Function {
-			if override.Summary != "" {
-				routeInfo.Summary = override.Summary
+		if !overrideMatchesRoute(override.FunctionName, routeInfo) {
+			continue
+		}
+		if override.Summary != "" {
+			routeInfo.Summary = override.Summary
+		}
+		if override.Description != "" {
+			routeInfo.Description = override.Description
+		}
+		if len(override.Tags) > 0 {
+			routeInfo.Tags = override.Tags
+		}
+		switch {
+		case override.ResponseStatus > 0:
+			if routeInfo.Response == nil {
+				routeInfo.Response = map[string]*ResponseInfo{}
 			}
-			if res, exists := routeInfo.Response[fmt.Sprintf("%d", override.ResponseStatus)]; exists && override.ResponseStatus != 0 && routeInfo.Response != nil {
+			key := strconv.Itoa(override.ResponseStatus)
+			res := routeInfo.Response[key]
+			if res == nil {
+				res = &ResponseInfo{StatusCode: override.ResponseStatus}
+				routeInfo.Response[key] = res
+			} else {
 				res.StatusCode = override.ResponseStatus
 			}
-			if override.ResponseType != "" && routeInfo.Response != nil {
-				for _, res := range routeInfo.Response {
-					res.BodyType = preprocessingBodyType(override.ResponseType)
-				}
+			if override.ResponseType != "" {
+				o.applyResponseType(routeInfo, res, override.ResponseType)
 			}
-			if len(override.Tags) > 0 {
-				routeInfo.Tags = override.Tags
+		case override.ResponseType != "":
+			for _, res := range o.responseTypeTargets(routeInfo) {
+				o.applyResponseType(routeInfo, res, override.ResponseType)
 			}
 		}
 	}
 }
 
-// HasOverride checks if there's an override for a function
+// HasOverride checks if there's an override for a function.
 func (o *OverrideApplierImpl) HasOverride(functionName string) bool {
+	if o == nil || o.cfg == nil || functionName == "" {
+		return false
+	}
+	norm := strings.ReplaceAll(functionName, TypeSep, ".")
 	for _, override := range o.cfg.Overrides {
-		if override.FunctionName == functionName {
+		if matchQualifiedName(norm, override.FunctionName) {
 			return true
 		}
 	}
 	return false
+}
+
+// responseTypeTargets selects the response(s) a status-less responseType
+// override updates: the 2xx success response(s) when any exist (leaving 4xx/5xx
+// error bodies untouched), otherwise the existing responses, or a fresh
+// response at the configured default status when the route has none.
+func (o *OverrideApplierImpl) responseTypeTargets(routeInfo *RouteInfo) []*ResponseInfo {
+	var twoXX, all []*ResponseInfo
+	for _, k := range slices.Sorted(maps.Keys(routeInfo.Response)) {
+		res := routeInfo.Response[k]
+		if res == nil {
+			continue
+		}
+		all = append(all, res)
+		code := res.StatusCode
+		if code <= 0 {
+			code, _ = strconv.Atoi(k)
+		}
+		if code >= 200 && code < 300 {
+			twoXX = append(twoXX, res)
+		}
+	}
+	if len(twoXX) > 0 {
+		return twoXX
+	}
+	if len(all) > 0 {
+		return all
+	}
+	status := o.defaultResponseStatus()
+	res := &ResponseInfo{StatusCode: status}
+	if routeInfo.Response == nil {
+		routeInfo.Response = map[string]*ResponseInfo{}
+	}
+	routeInfo.Response[strconv.Itoa(status)] = res
+	return []*ResponseInfo{res}
+}
+
+func (o *OverrideApplierImpl) applyResponseType(routeInfo *RouteInfo, res *ResponseInfo, rawType string) {
+	bodyType := qualifyOverrideType(rawType, routeInfo)
+	prevBody := res.BodyType
+	prevOneOf := res.OneOfTypes
+	if routeInfo.UsedTypes == nil {
+		routeInfo.UsedTypes = map[string]*Schema{}
+	}
+	res.BodyType = preprocessingBodyType(bodyType)
+	res.OneOfTypes = nil
+	res.Alternates = nil
+	if res.ContentType == "" {
+		res.ContentType = o.defaultResponseContentType()
+	}
+	res.Schema = mapGoTypeForRoute(routeInfo.UsedTypes, bodyType, routeInfo.Metadata, o.cfg)
+	pruneReplacedUsedTypes(routeInfo, prevBody, prevOneOf)
+}
+
+func (o *OverrideApplierImpl) defaultResponseContentType() string {
+	if o != nil && o.cfg != nil && o.cfg.Defaults.ResponseContentType != "" {
+		return o.cfg.Defaults.ResponseContentType
+	}
+	return defaultResponseContentType
+}
+
+func (o *OverrideApplierImpl) defaultResponseStatus() int {
+	if o != nil && o.cfg != nil && o.cfg.Defaults.ResponseStatus > 0 {
+		return o.cfg.Defaults.ResponseStatus
+	}
+	return http.StatusOK
+}
+
+// overrideMatchesRoute reports whether overrideName names route's handler, in
+// full import-path form, package-qualified form (`pkg.GetUser`, either by path
+// suffix or declared Go package name), receiver-qualified form (`Handler.Login`),
+// or as a bare function or method name (`GetUser`). A local variable or
+// anonymous literal never matches a declared handler's override (issue #874).
+func overrideMatchesRoute(overrideName string, route *RouteInfo) bool {
+	if overrideName == "" || route == nil || route.Function == "" {
+		return false
+	}
+	if route.HandlerVariable || route.HandlerUnbound || route.HandlerNone {
+		return false
+	}
+	if overrideName == route.Function {
+		return true
+	}
+	decl := handlerDeclName(route)
+	if decl == "" || strings.HasPrefix(decl, "FuncLit:") {
+		return false
+	}
+	// A handler read from a struct field renders as its field path
+	// (`Deps.Handler.List`, `Deps` a type in the route's package). A suffix
+	// starting inside that path would read the field name as a receiver type, so
+	// the path matches only names covering all of it; the declared receiver is
+	// matched below.
+	i := strings.LastIndexByte(decl, '.')
+	fieldPath := false
+	if i >= 0 && route.Metadata != nil {
+		if j := strings.LastIndexByte(decl[:i], '.'); j >= 0 {
+			fieldPath = findType(route.Metadata, route.Package, decl[:j]) != nil
+		}
+	}
+	matchDecl := func(qualified string) bool {
+		return matchQualifiedName(qualified, overrideName) && (!fieldPath || len(overrideName) >= len(decl))
+	}
+	canonical := decl
+	if route.Package != "" && !strings.HasPrefix(decl, route.Package+".") {
+		canonical = route.Package + "." + decl
+	}
+	if matchDecl(canonical) {
+		return true
+	}
+	var declaredPkg string
+	if route.Metadata != nil && route.Package != "" {
+		declaredPkg = route.Metadata.PackageDeclaredName(route.Package)
+		if declaredPkg != "" && matchDecl(declaredPkg+"."+decl) {
+			return true
+		}
+	}
+	if i >= 0 && route.Metadata != nil {
+		if recv := receiverTypeName(route.Metadata, route.Package, decl[:i]); recv != "" && recv != decl[:i] {
+			methodDecl := recv + decl[i:]
+			full := methodDecl
+			if route.Package != "" {
+				full = route.Package + "." + methodDecl
+			}
+			if matchQualifiedName(full, overrideName) {
+				return true
+			}
+			if declaredPkg != "" && matchQualifiedName(declaredPkg+"."+methodDecl, overrideName) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// matchQualifiedName matches target against full either identically or as a
+// suffix preceded by '.' or '/'.
+func matchQualifiedName(full, target string) bool {
+	if target == "" {
+		return false
+	}
+	if full == target {
+		return true
+	}
+	if len(full) <= len(target) || !strings.HasSuffix(full, target) {
+		return false
+	}
+	sep := full[len(full)-len(target)-1]
+	return sep == '.' || sep == '/'
+}
+
+// qualifyOverrideType resolves a bare or short-qualified Go type written in an
+// override against the route's package and metadata when unambiguous, so a bare
+// `User` or `gin.User` reuses the package's declared component rather than
+// registering a second short-named schema.
+func qualifyOverrideType(goType string, route *RouteInfo) string {
+	if route == nil || route.Metadata == nil || goType == "" {
+		return goType
+	}
+	canon := canonicalPackageQualifier(goType, route.Metadata)
+	if canon != goType {
+		return canon
+	}
+	if route.Package == "" {
+		return goType
+	}
+	// Clone before mutating: TypeRefs are shared (golden rule #2).
+	c := typemodel.Parse(goType).Clone()
+	if !qualifyOverrideRef(c, route) {
+		return goType
+	}
+	return c.String()
+}
+
+// qualifyOverrideRef sets route's package on each named type in ref, through
+// pointer, slice, array, chan and map constructors (key and value), that is
+// bare or qualified by the package's base name and declared there. It reports
+// whether anything changed.
+func qualifyOverrideRef(ref *typemodel.TypeRef, route *RouteInfo) bool {
+	core := ref.Core()
+	if core == nil {
+		return false
+	}
+	if core.Kind == typemodel.KindMap {
+		key := qualifyOverrideRef(core.Key, route)
+		elem := qualifyOverrideRef(core.Elem, route)
+		return key || elem
+	}
+	if !core.IsNamed() || metadata.IsPrimitiveType(core.Name) || core.Name == "any" {
+		return false
+	}
+	if core.Pkg == "" || (!strings.Contains(core.Pkg, "/") && packageBaseName(route.Package) == core.Pkg) {
+		if route.Metadata.TypeInPackage(route.Package, core.Name) != nil {
+			core.Pkg = route.Package
+			return true
+		}
+	}
+	return false
+}
+
+// pruneReplacedUsedTypes drops component keys from route.UsedTypes that belonged
+// only to the response body an override just replaced. A key the route's
+// remaining schemas still reach through a $ref (an Envelope whose field is the
+// replaced User) stays: component generation reuses a cached schema without
+// re-registering what it references.
+func pruneReplacedUsedTypes(route *RouteInfo, prevBody string, prevOneOf []string) {
+	if route == nil || len(route.UsedTypes) == 0 {
+		return
+	}
+	referenced := referencedComponents(route)
+	stillUsed := func(name string) bool {
+		if referenced[schemaComponentNameReplacer.Replace(strings.TrimPrefix(name, "*"))] {
+			return true
+		}
+		if name == "" {
+			return true
+		}
+		if route.Request != nil {
+			if route.Request.BodyType == name || slices.Contains(route.Request.OneOfTypes, name) {
+				return true
+			}
+		}
+		for _, r := range route.Response {
+			if r != nil && (r.BodyType == name || slices.Contains(r.OneOfTypes, name)) {
+				return true
+			}
+		}
+		return false
+	}
+	if prevBody != "" && !stillUsed(prevBody) {
+		delete(route.UsedTypes, prevBody)
+	}
+	for _, t := range prevOneOf {
+		if !stillUsed(t) {
+			delete(route.UsedTypes, t)
+		}
+	}
+}
+
+// referencedComponents returns the component names reachable through $refs
+// from route's request, response and parameter schemas, following each ref
+// into the schemas cached under route.UsedTypes.
+func referencedComponents(route *RouteInfo) map[string]bool {
+	cached := map[string][]*Schema{}
+	for key, s := range route.UsedTypes {
+		if s != nil {
+			name := schemaComponentNameReplacer.Replace(strings.TrimPrefix(key, "*"))
+			cached[name] = append(cached[name], s)
+		}
+	}
+	refs := map[string]bool{}
+	seen := map[*Schema]bool{}
+	var walk func(s *Schema)
+	walk = func(s *Schema) {
+		if s == nil || seen[s] {
+			return
+		}
+		seen[s] = true
+		if name, ok := componentSchemaName(s.Ref); ok && !refs[name] {
+			refs[name] = true
+			for _, c := range cached[name] {
+				walk(c)
+			}
+		}
+		for _, p := range s.Properties {
+			walk(p)
+		}
+		walk(s.Items)
+		walk(s.AdditionalProperties)
+		walk(s.Not)
+		for _, list := range [][]*Schema{s.AllOf, s.OneOf, s.AnyOf} {
+			for _, member := range list {
+				walk(member)
+			}
+		}
+	}
+	if route.Request != nil {
+		walk(route.Request.Schema)
+	}
+	for _, r := range route.Response {
+		if r != nil {
+			walk(r.Schema)
+		}
+	}
+	for i := range route.Params {
+		walk(route.Params[i].Schema)
+	}
+	return refs
 }
 
 // otherMediaType reports whether two fragments of one status describe DIFFERENT
