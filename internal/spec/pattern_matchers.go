@@ -2360,6 +2360,13 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 			}
 		}
 
+		if instance, ok := receiverInstance(arg, typeNode, route); ok {
+			bodyType, oneOfTypes = instance, nil
+			if r.pattern.Deref {
+				bodyType = strings.TrimPrefix(bodyType, "*")
+			}
+		}
+
 		// Fold a generic instantiation into the internal form so a generic
 		// request body keys to the same clean component as the equivalent
 		// response body (no duplicate schema). Mirrors the response matcher.
