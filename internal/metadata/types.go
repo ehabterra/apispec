@@ -306,6 +306,8 @@ type Metadata struct {
 	// uses is the positions each object is read at, by the info of the file
 	// they are in; built when a literal kept in a local asks (usesOf).
 	uses map[*types.Info]map[types.Object][]token.Pos
+	// writes counts the values each variable of a file is given (writesOf).
+	writes map[*ast.File]map[types.Object]int
 
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
@@ -2369,6 +2371,9 @@ type Capture struct {
 	// At is the position of the outermost literal between the call and From: where
 	// the variable is read when that literal runs where it is written.
 	At int
+	// Rewritten is set when the variable is given more than one value, or its
+	// address is taken, so what a Late literal reads is not known.
+	Rewritten bool
 	// HandedTo are the positions (as Position of a CallGraphEdge) of the calls a
 	// literal between the call and From is an argument of. Such a call may give
 	// what runs inside it a scope of its own
@@ -3083,19 +3088,6 @@ func (m *Metadata) GetInterfaceResolution(interfaceType, structType, pkg string)
 	}
 
 	return "", false
-}
-
-// GetAllInterfaceResolutions returns all interface resolutions for debugging purposes
-func (m *Metadata) GetAllInterfaceResolutions() map[InterfaceResolutionKey]*InterfaceResolution {
-	if m.interfaceResolutions == nil {
-		return make(map[InterfaceResolutionKey]*InterfaceResolution)
-	}
-
-	result := make(map[InterfaceResolutionKey]*InterfaceResolution)
-	for k, v := range m.interfaceResolutions {
-		result[k] = v
-	}
-	return result
 }
 
 // HandlerParamKind says whether a called function takes an HTTP handler.

@@ -42,8 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reaches the literal where it is written decides, so a group given another value
   under an `if` documents both. A literal that is stored, deferred or started as a
   goroutine, on a group written more than once, may run after the variable
-  changed: its registration is reported (`--strict`) instead of documented under
-  the wrong group or none (#1061).
+  changed: its route is not documented, and it is reported (`--strict`) where the
+  analysis reaches the call, as it does for `defer` and `go` (#1061).
 - **A group reassigned in the branches of `main` no longer gives paths that
   nothing serves.** With `g = g.Group("/v2")` in one arm of an `if` and
   `g = g.Group("/v1")` in the other, `main` documented `/api/v1/v2/users` and

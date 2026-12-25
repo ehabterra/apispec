@@ -73,6 +73,12 @@ func main() {
 	defer func() { df.GET("/stale", h) }()
 	df = r.Group("/df2")
 
+	// The new value is another variable, not a call: still another group.
+	cp := r.Group("/cp1")
+	cp2 := r.Group("/cp2")
+	defer func() { cp.GET("/copied", h) }()
+	cp = cp2
+
 	// A stored literal nothing calls registers nothing.
 	dead := r.Group("/dead")
 	_ = func() { dead.GET("/never", h) }

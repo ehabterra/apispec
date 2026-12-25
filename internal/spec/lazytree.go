@@ -99,7 +99,7 @@ type LazyTree struct {
 	// groupUnknown marks a registration a function literal makes on a variable of
 	// the function around it, when the literal runs after the variable may have
 	// changed (issue #1061).
-	groupUnknown map[*metadata.CallGraphEdge]bool
+	groupUnknown map[string]bool
 	// argWrite is the producer of a reused variable named as a call's argument,
 	// by the write that certainly reaches the call (#1053). A call that several
 	// writes may reach has no entry.
@@ -1025,7 +1025,7 @@ func (t *LazyTree) buildRelations() {
 			writes[local] = append(writes[local], rel)
 		}
 	}
-	t.joinCaptured(captured, writes, edgesByRecvVar, recvEdgeKey)
+	t.joinCaptured(captured, edgesByRecvVar, recvEdgeKey)
 	reused := t.reusedRouteVars(writes, recvEdgeKey)
 	for _, rel := range rels {
 		producerKey := strings.TrimPrefix(rel.Edge.Callee.ID(), "*")

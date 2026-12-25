@@ -51,12 +51,13 @@ func TestTestdata_CapturedGroup(t *testing.T) {
 		extra []string
 		verb  string // mux registers without one, which documents POST
 		auth  bool
+		lost  int // registrations reported: the deferred literals
 	}{
-		{"gin", spec.DefaultGinConfig, []string{"/root", "/loop/n/x", "/sec/guarded", "/sec/direct", "/open/free"}, "GET", true},
-		{"echo", spec.DefaultEchoConfig, []string{"/sec/guarded", "/sec/direct", "/open/free"}, "GET", true},
-		{"fiber", spec.DefaultFiberConfig, nil, "GET", false},
-		{"chi", spec.DefaultChiConfig, nil, "GET", false},
-		{"mux", spec.DefaultMuxConfig, nil, "POST", false},
+		{"gin", spec.DefaultGinConfig, []string{"/root", "/loop/n/x", "/sec/guarded", "/sec/direct", "/open/free"}, "GET", true, 2},
+		{"echo", spec.DefaultEchoConfig, []string{"/sec/guarded", "/sec/direct", "/open/free"}, "GET", true, 1},
+		{"fiber", spec.DefaultFiberConfig, nil, "GET", false, 2},
+		{"chi", spec.DefaultChiConfig, nil, "GET", false, 1},
+		{"mux", spec.DefaultMuxConfig, nil, "POST", false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gen := NewGenerator(tc.cfg())
@@ -79,10 +80,15 @@ func TestTestdata_CapturedGroup(t *testing.T) {
 				}
 			}
 
-			// The deferred literal runs after its group changed: reported.
+			// A deferred literal runs after its group changed: reported.
 			missing := gen.UnresolvedPaths()
-			if len(missing) != 1 || !strings.Contains(missing[0].Reason, "function literal") || !strings.Contains(missing[0].Position, "main.go:") {
-				t.Errorf("want the deferred registration reported, got %+v", missing)
+			if len(missing) != tc.lost {
+				t.Errorf("%d registrations reported, want %d: %+v", len(missing), tc.lost, missing)
+			}
+			for _, m := range missing {
+				if !strings.Contains(m.Reason, "function literal") || !strings.Contains(m.Position, "main.go:") {
+					t.Errorf("want a deferred registration, got %+v", m)
+				}
 			}
 
 			if tc.auth {

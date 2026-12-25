@@ -326,7 +326,7 @@ func declaringFunc(edge *metadata.CallGraphEdge, name string) *metadata.Call {
 // that is the same unless the literal is stored and run after the variable
 // changed, and then no write can be named, so the registration is left out
 // (and reported) rather than documented under the wrong group or none.
-func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, writes map[string][]*metadata.AssignmentLink, edgesByRecvVar map[string][]*metadata.CallGraphEdge, recvEdgeKey func(string, *metadata.Call) string) {
+func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvVar map[string][]*metadata.CallGraphEdge, recvEdgeKey func(string, *metadata.Call) string) {
 	if len(captured) == 0 {
 		return
 	}
@@ -364,11 +364,11 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, writes map[s
 			continue
 		}
 		for _, edge := range byVar[local] {
-			if rels := writes[local]; edge.Capture.Late && len(rels) > 1 && slices.ContainsFunc(rels[1:], func(rel *metadata.AssignmentLink) bool { return rel != rels[0] }) {
+			if edge.Capture.Late && edge.Capture.Rewritten {
 				if t.groupUnknown == nil {
-					t.groupUnknown = map[*metadata.CallGraphEdge]bool{}
+					t.groupUnknown = map[string]bool{}
 				}
-				t.groupUnknown[edge] = true
+				t.groupUnknown[edge.Callee.ID()] = true
 				continue
 			}
 			edgesByRecvVar[local] = append(edgesByRecvVar[local], edge)
@@ -416,14 +416,15 @@ func (t *LazyTree) handingCalls(captured []*metadata.CallGraphEdge) map[int][]*m
 }
 
 // groupUnknownAt reports whether the registration at edge, or the call it is
-// chained on, is one whose group is not known (see joinCaptured). The extractor
-// finds it by this method, so the tree must keep it.
+// chained on, is one whose group is not known (see joinCaptured). The marks are
+// by call site: a ChainParent points at the edge as it was before it was stored
+// in the call graph. The extractor finds this method by its name.
 func (t *LazyTree) groupUnknownAt(edge *metadata.CallGraphEdge) bool {
 	if len(t.groupUnknown) == 0 {
 		return false
 	}
 	for ; edge != nil; edge = edge.ChainParent {
-		if t.groupUnknown[edge] {
+		if t.groupUnknown[edge.Callee.ID()] {
 			return true
 		}
 	}

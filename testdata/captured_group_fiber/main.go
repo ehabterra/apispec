@@ -76,6 +76,11 @@ func main() {
 	defer func() { df.Get("/stale", h) }()
 	df = r.Group("/df2")
 
+	// The route is chained on the group's Use.
+	ch := r.Group("/ch1")
+	defer func() { ch.Use(func(c *fiber.Ctx) error { return c.Next() }).Get("/chained", h) }()
+	ch = r.Group("/ch2")
+
 	// A literal nothing runs registers nothing.
 	dead := r.Group("/dead")
 	_ = func() { dead.Get("/never", h) }

@@ -631,6 +631,7 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.recvTypeParams = nil
 	m.genericRecvVars = nil
 	m.uses = nil
+	m.writes = nil
 }
 
 // BuildAssignmentRelationships builds assignment relationships for all call graph edges
@@ -3422,7 +3423,7 @@ func (m *Metadata) capturedVariable(edge *CallGraphEdge, id *ast.Ident, call *as
 			handedTo = append(handedTo, callTaking(file, use))
 		}
 	}
-	c := &Capture{From: *from, Late: late}
+	c := &Capture{From: *from, Rewritten: m.writesOf(file, info, v) > 1, Late: late}
 	if outer != nil {
 		c.At = m.positionIndex(outer.Pos(), fset)
 	}
@@ -3454,7 +3455,8 @@ func literalRunsLater(file *ast.File, pos, declared token.Pos) (later, dead bool
 			}
 			switch literalUseOf(lit, stack) {
 			case literalHanded:
-				handedTo = append(handedTo, handingCall(lit, stack))
+				call, _ := parentOf(stack).(*ast.CallExpr)
+				handedTo = append(handedTo, call)
 			case literalLater:
 				later = true
 			case literalStored:
@@ -3480,12 +3482,11 @@ const (
 	literalStored                   // kept in a local variable
 )
 
-// handingCall is the call a literal below stack's last node is an argument of.
-func handingCall(lit *ast.FuncLit, stack []ast.Node) *ast.CallExpr {
+// parentOf is what holds a node below stack's last one, past parentheses, or nil.
+func parentOf(stack []ast.Node) ast.Node {
 	for i := len(stack) - 1; i >= 0; i-- {
 		if _, paren := stack[i].(*ast.ParenExpr); !paren {
-			call, _ := stack[i].(*ast.CallExpr)
-			return call
+			return stack[i]
 		}
 	}
 	return nil
@@ -3524,10 +3525,7 @@ func literalUseOf(lit *ast.FuncLit, stack []ast.Node) literalUse {
 
 // storedName is the local a literal below stack's last node is assigned to.
 func storedName(lit *ast.FuncLit, stack []ast.Node) *ast.Ident {
-	if len(stack) == 0 {
-		return nil
-	}
-	switch parent := stack[len(stack)-1].(type) {
+	switch parent := parentOf(stack).(type) {
 	case *ast.AssignStmt:
 		if len(parent.Lhs) == len(parent.Rhs) {
 			for i, rhs := range parent.Rhs {
@@ -3588,18 +3586,61 @@ func (m *Metadata) usesOf(info *types.Info, obj types.Object) []token.Pos {
 	return index[obj]
 }
 
+// writesOf counts the values a variable is given in its file: where it is
+// declared (a parameter gets one there), by assignment, and by a range clause.
+// Taking its address counts as well, since anything may be written through it.
+func (m *Metadata) writesOf(file *ast.File, info *types.Info, v types.Object) int {
+	if m.writes == nil {
+		m.writes = map[*ast.File]map[types.Object]int{}
+	}
+	counts := m.writes[file]
+	if counts == nil {
+		counts = map[types.Object]int{}
+		note := func(e ast.Expr) {
+			if id, ok := ast.Unparen(e).(*ast.Ident); ok {
+				counts[info.ObjectOf(id)]++
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				for _, lhs := range n.Lhs {
+					note(lhs)
+				}
+			case *ast.ValueSpec:
+				if len(n.Values) > 0 {
+					for _, name := range n.Names {
+						note(name)
+					}
+				}
+			case *ast.RangeStmt:
+				note(n.Key)
+				note(n.Value)
+			case *ast.Field:
+				for _, name := range n.Names {
+					note(name)
+				}
+			case *ast.UnaryExpr:
+				if n.Op == token.AND {
+					note(n.X)
+				}
+			}
+			return true
+		})
+		m.writes[file] = counts
+	}
+	return counts[v]
+}
+
 // discarded reports whether a literal is assigned to the blank identifier, which
 // is how Go lets one that nothing runs be written. A local that holds one must
 // be read, and what reads it is not followed here.
 func discarded(lit *ast.FuncLit, stack []ast.Node) bool {
-	if len(stack) == 0 {
-		return false
-	}
 	blank := func(e ast.Expr) bool {
 		id, ok := e.(*ast.Ident)
 		return ok && id.Name == "_"
 	}
-	switch parent := stack[len(stack)-1].(type) {
+	switch parent := parentOf(stack).(type) {
 	case *ast.AssignStmt:
 		for i, rhs := range parent.Rhs {
 			if ast.Unparen(rhs) == lit && len(parent.Lhs) == len(parent.Rhs) && blank(parent.Lhs[i]) {

@@ -48,13 +48,32 @@ func main() {
 	defer func() { g.Get("deferred") }()
 	go func() { g.Get("started") }()
 	_ = func() { g.Get("discarded") }
+	var kept = func() { g.Get("kept") }
+	with(func() { kept() })
+	var _ = func() { g.Get("dropped") }
+	var one, two = func() { g.Get("one") }, (func() { g.Get("two") })
+	one()
+	with(two)
+	table := []func(){func() { g.Get("listed") }}
+	table[0]()
+	(func() { g.Get("paren") })()
 	func() { own := &R{}; own.Get("own") }()
 	func() { pkg.Get("pkg") }()
 	func() { g.F.Get("field") }()
 	func() { func() { g.Get("nested") }() }()
 	func(g *R) { g.Get("shadow") }(g)
 	g.Get("direct")
+	a, b := &R{}, &R{}
+	defer func() { a.Get("copied") }()
+	a = b
+	for a = range map[*R]bool{} {
+	}
+	at := &R{}
+	defer func() { at.Get("addressed") }()
+	point(&at)
 }
+
+func point(**R) {}
 
 func with(f func()) { f() }
 `)
@@ -67,6 +86,7 @@ func with(f func()) { f() }
 	type want struct {
 		from                 string
 		late, handed, absent bool
+		rewritten            bool
 	}
 	for arg, w := range map[string]*want{
 		"param":     {from: "param"},
@@ -77,6 +97,14 @@ func with(f func()) { f() }
 		"deferred":  {from: "main", late: true},
 		"started":   {from: "main", late: true},
 		"discarded": {absent: true},
+		"kept":      {from: "main", late: true, handed: true},
+		"dropped":   {absent: true},
+		"one":       {from: "main", late: true},
+		"two":       {from: "main", late: true, handed: true},
+		"listed":    {from: "main", late: true},
+		"paren":     {from: "main"},
+		"copied":    {from: "main", late: true, rewritten: true},
+		"addressed": {from: "main", late: true, rewritten: true},
 		"own":       nil,
 		"pkg":       nil,
 		"field":     nil,
@@ -108,6 +136,9 @@ func with(f func()) { f() }
 			}
 			if (len(got.Capture.HandedTo) > 0) != w.handed {
 				t.Errorf("%s: handed to %v, want handed = %v", arg, got.Capture.HandedTo, w.handed)
+			}
+			if got.Capture.Rewritten != w.rewritten {
+				t.Errorf("%s: rewritten = %v, want %v", arg, got.Capture.Rewritten, w.rewritten)
 			}
 			if got.Capture.Late != w.late {
 				t.Errorf("%s: late = %v, want %v", arg, got.Capture.Late, w.late)
