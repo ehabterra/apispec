@@ -250,6 +250,8 @@ func TestTestdata_AuthReassignedMiddlewareFrameworks(t *testing.T) {
 			{"/undecided", "GET", false},
 			{"/closure-jwt", "GET", true},
 			{"/closure-open", "GET", false},
+			{"/hook", "GET", false},
+			{"/list", "GET", false},
 		}},
 		{"auth_reassigned_mw_mux", spec.DefaultMuxConfig, []reassignedCase{
 			{"/use1/x", "GET", true},
@@ -415,5 +417,18 @@ func TestTestdata_AuthReassignedMiddlewareUnwrittenParams(t *testing.T) {
 		if op := opFor(out.Paths[path], "GET"); op == nil || !onlyBearer(op.Security) {
 			t.Errorf("GET %s: want the package mapping's bearerAuth, got %v", path, op)
 		}
+	}
+}
+
+// fiber's Use takes the path first. A variable holding it was read as a
+// middleware, and one with more than one value was reported as a guard that
+// could not be read, which fails --strict.
+func TestTestdata_UsePathIsNotMiddleware(t *testing.T) {
+	g := NewGenerator(spec.DefaultFiberConfig())
+	if _, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", "auth_reassigned_mw_fiber")); err != nil {
+		t.Fatal(err)
+	}
+	if unread := g.engine.GetUnreadMiddleware(); len(unread) != 0 {
+		t.Errorf("a path variable is reported as an unread middleware: %v", unread)
 	}
 }
