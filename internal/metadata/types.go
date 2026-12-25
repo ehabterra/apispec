@@ -243,9 +243,10 @@ type Metadata struct {
 	initializerWrites map[string]map[string]bool
 	// nonAssignWrites covers range-assignment and increment/decrement targets,
 	// which do not have an ast.AssignStmt or an AssignmentMap entry.
-	nonAssignWrites map[string]map[string]bool
-	stringLists     map[PackageVar][]string
-	listWrites      map[PackageVar]bool
+	nonAssignWrites   map[string]map[string]bool
+	stringLists       map[PackageVar][]string
+	listWrites        map[PackageVar]bool
+	requestIndexReads map[string][]RequestIndexRead
 	// sortedTypeNames caches each FILE's type names in sorted order, with the
 	// type count they were sorted at — the same shape and the same reason as
 	// sortedFiles above, for the inner loop of astFileFromFn.

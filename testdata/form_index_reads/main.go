@@ -1,0 +1,309 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+const tagKey = "tag"
+
+type server struct{}
+
+type filter struct {
+	Form map[string][]string
+}
+
+func values(r *http.Request, k string) []string {
+	if r.Form == nil {
+		_ = r.ParseMultipartForm(1 << 20)
+	}
+	if v, ok := r.Form[k]; ok {
+		return v
+	}
+	return nil
+}
+
+func list(w http.ResponseWriter, r *http.Request) {
+	_ = values(r, "status")
+	w.WriteHeader(204)
+}
+
+func twice(w http.ResponseWriter, r *http.Request) {
+	_ = values(r, "first")
+	_ = values(r, tagKey)
+	w.WriteHeader(204)
+}
+
+func inline(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query()["label"]
+	_ = r.Form["state"][0]
+	for range r.PostForm[tagKey] {
+	}
+}
+
+func postedOnGet(w http.ResponseWriter, r *http.Request) {
+	_ = r.PostForm["posted"]
+	w.WriteHeader(204)
+}
+
+func formAndPosted(w http.ResponseWriter, r *http.Request) {
+	_ = r.PostForm["both"]
+	_ = r.Form["both"]
+	_ = r.PostForm["mixed"]
+	_ = r.URL.Query()["mixed"]
+	w.WriteHeader(204)
+}
+
+type note struct {
+	Text string `json:"text"`
+}
+
+func postedWithJSON(w http.ResponseWriter, r *http.Request) {
+	var n note
+	_ = json.NewDecoder(r.Body).Decode(&n)
+	_ = r.PostForm["posted"]
+	_ = r.Form["form"]
+	w.WriteHeader(204)
+}
+
+func tags(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		w.WriteHeader(200)
+	case http.MethodPost:
+		_ = r.PostForm["tags"]
+		w.WriteHeader(201)
+	case http.MethodDelete:
+		w.WriteHeader(204)
+	}
+}
+
+func fromFirst(in, out *http.Request) []string {
+	out.Form["first_only"] = []string{"1"}
+	return in.Form["first_only"]
+}
+
+func writesOther(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	out.Form = url.Values{}
+	_ = fromFirst(r, out)
+	w.WriteHeader(204)
+}
+
+func writesThenReads(r *http.Request, k string) []string {
+	r.Form["internal"] = []string{"1"}
+	return r.Form[k]
+}
+
+func writtenByHelper(w http.ResponseWriter, r *http.Request) {
+	_ = writesThenReads(r, "internal")
+	_ = writesThenReads(r, "external")
+	w.WriteHeader(204)
+}
+
+func calledDirectly(w http.ResponseWriter, r *http.Request) {
+	_ = r.Form["called"]
+	w.WriteHeader(204)
+}
+
+func warmUp(w http.ResponseWriter) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	calledDirectly(w, out)
+}
+
+func submit(w http.ResponseWriter, r *http.Request) {
+	_, _ = r.PostForm["ids"]
+	_ = r.URL.Query()["page"]
+	w.WriteHeader(204)
+}
+
+func (s *server) queried(r *http.Request, k string) []string {
+	return r.URL.Query()[k]
+}
+
+func (s *server) direct(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query()["direct"]
+	w.WriteHeader(204)
+}
+
+func (s *server) method(w http.ResponseWriter, r *http.Request) {
+	_ = s.queried(r, "owner")
+	w.WriteHeader(204)
+}
+
+func accessorFirst(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query().Get("q")
+	_ = r.FormValue("sort")
+	_ = r.URL.Query()["q"]
+	_ = r.Form["sort"]
+}
+
+func indexFirst(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query()["q"]
+	_ = r.Form["sort"]
+	_ = r.URL.Query().Get("q")
+	_ = r.FormValue("sort")
+}
+
+func put(r *http.Request, k, v string) {
+	r.Form[k] = []string{v}
+}
+
+func lowered(r *http.Request, k string) []string {
+	k = strings.ToLower(k)
+	return r.Form[k]
+}
+
+func writes(w http.ResponseWriter, r *http.Request) {
+	r.Form["written"] = []string{"1"}
+	_ = r.Form["written"]
+	r.PostForm["appended"] = append(r.PostForm["appended"], "1")
+	delete(r.Form, "deleted")
+	if len(r.Form["counted"]) > 0 {
+		w.WriteHeader(204)
+	}
+	put(r, "stored", "1")
+	for _, r.Form["ranged"] = range [][]string{{"1"}} {
+	}
+}
+
+func concatenated(w http.ResponseWriter, r *http.Request) {
+	_ = values(r, "sub"+tagKey)
+	_ = values(r, "a"+("b"+"c"))
+	_ = values(r, ""+"plain")
+	_ = values(r, "run"+mutableKey)
+	_ = values(r, "header"+r.Header.Get("X"))
+}
+
+var mutableKey = "mutable"
+
+func unknown(w http.ResponseWriter, r *http.Request) {
+	localKey := "local"
+	_ = values(r, mutableKey)
+	_ = values(r, localKey)
+	_ = r.URL.Query()[mutableKey]
+	_ = r.URL.Query()[localKey]
+	_ = lowered(r, "Mixed")
+	_ = values(r, r.Method)
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	_ = out.Form["outbound"]
+	local := url.Values{}
+	_ = local["local"]
+	q := r.URL.Query()
+	_ = q["aliased"]
+	f := filter{}
+	_ = f.Form["own"]
+}
+
+func wrapped() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_ = r.URL.Query()["closure"]
+	}
+}
+
+func second(in, r *http.Request, k string) []string {
+	return r.Form[k]
+}
+
+func secondQuery(in, r *http.Request, k string) []string {
+	return r.URL.Query()[k]
+}
+
+func forwarded(r *http.Request, k string) []string {
+	return values(r, k)
+}
+
+func both(a, b *http.Request) {
+	_ = a.Form["left"]
+	_ = b.URL.Query()["right"]
+}
+
+func outgoing(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	_ = values(out, "form")
+	_ = (&server{}).queried(out, "query")
+	_ = forwarded(out, "forwarded")
+}
+
+func derived(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequestWithContext(r.Context(), "GET", "http://example.com", nil)
+	_ = values(out, "context")
+	_ = (&server{}).queried(out, "context_query")
+	copied, _ := http.NewRequest(r.Method, r.URL.String(), nil)
+	_ = values(copied, "copied")
+}
+
+func cloned(w http.ResponseWriter, r *http.Request) {
+	_ = values(r.Clone(r.Context()), "cloned")
+	c := r.Clone(r.Context())
+	_ = (&server{}).queried(c, "cloned_query")
+}
+
+func pair(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	_ = second(out, r, "second_in")
+	_ = second(r, out, "second_out")
+	_ = secondQuery(out, r, "second_query_in")
+	_ = secondQuery(r, out, "second_query_out")
+	both(r, out)
+}
+
+func shared(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	_ = values(out, "theirs")
+	_ = values(r, "ours")
+	_ = forwarded(r, "passed")
+}
+
+func adapt(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { h(w, r) }
+}
+
+func adapted(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query()["adapted"]
+}
+
+type handler struct{}
+
+func (handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query()["served"]
+	_ = values(r, "helped")
+}
+
+func main() {
+	s := &server{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /list", list)
+	mux.HandleFunc("GET /twice", twice)
+	mux.HandleFunc("GET /inline", inline)
+	mux.HandleFunc("POST /submit", submit)
+	mux.HandleFunc("GET /writes-other", writesOther)
+	mux.HandleFunc("GET /written-by-helper", writtenByHelper)
+	mux.HandleFunc("GET /called-directly", calledDirectly)
+	mux.HandleFunc("GET /posted", postedOnGet)
+	mux.HandleFunc("GET /both", formAndPosted)
+	mux.HandleFunc("POST /both", formAndPosted)
+	mux.HandleFunc("POST /json", postedWithJSON)
+	mux.HandleFunc("/tags", tags)
+	mux.HandleFunc("GET /method", s.method)
+	mux.HandleFunc("GET /direct", s.direct)
+	mux.HandleFunc("GET /accessor-first", accessorFirst)
+	mux.HandleFunc("GET /index-first", indexFirst)
+	mux.HandleFunc("GET /writes", writes)
+	mux.HandleFunc("GET /unknown", unknown)
+	mux.HandleFunc("GET /concatenated", concatenated)
+	mux.HandleFunc("GET /wrapped", wrapped())
+	mux.HandleFunc("GET /literal", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.URL.Query()["literal"]
+	})
+	mux.HandleFunc("GET /outgoing", outgoing)
+	mux.HandleFunc("GET /derived", derived)
+	mux.HandleFunc("GET /cloned", cloned)
+	mux.HandleFunc("GET /pair", pair)
+	mux.HandleFunc("GET /shared", shared)
+	mux.HandleFunc("GET /adapted", adapt(adapted))
+	mux.Handle("GET /served", handler{})
+	_ = http.ListenAndServe(":8080", mux)
+}
