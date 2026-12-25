@@ -83,3 +83,59 @@ func TestConfigEditorIsInertWhileLoading(t *testing.T) {
 		t.Error("the mode-split editor is not inert while configLoading, so keyboard input still reaches the fields")
 	}
 }
+
+// TestFrameworkSelectorRefreshesDetectionBlock guards the framework selector:
+// changing the framework must drop the previous framework's frameworkConfig
+// before Generate can send it, then load the selected framework's preset.
+func TestFrameworkSelectorRefreshesDetectionBlock(t *testing.T) {
+	raw, err := os.ReadFile("assets/js/actions.js")
+	if err != nil {
+		t.Fatalf("read actions: %v", err)
+	}
+	sel := jsFunctionBody(t, string(raw), "selectFramework")
+	if !strings.Contains(sel, "frameworkConfig: null") {
+		t.Error("selectFramework must drop the previous framework block at once")
+	}
+	if !strings.Contains(sel, `!== fw`) {
+		t.Error("selectFramework must ignore a preset that arrives after another selector change")
+	}
+	spec, err := os.ReadFile("assets/js/spec.js")
+	if err != nil {
+		t.Fatalf("read spec: %v", err)
+	}
+	if strings.Contains(string(spec), `setState({ framework: e.target.value })`) {
+		t.Error("the framework selector must call selectFramework, not set framework alone")
+	}
+	if !strings.Contains(string(spec), "selectFramework(e.target.value)") {
+		t.Error("the framework selector does not refresh the framework block")
+	}
+}
+
+// TestConfigLoadBindsProjectAndWaitsForPreset guards the three load races:
+// the load commits only for its initiating project, a failed preset lookup
+// does not block the valid file, and Generate waits for a pending load.
+func TestConfigLoadBindsProjectAndWaitsForPreset(t *testing.T) {
+	raw, err := os.ReadFile("assets/js/actions.js")
+	if err != nil {
+		t.Fatalf("read actions: %v", err)
+	}
+	src := string(raw)
+	load := jsFunctionBody(t, src, "loadConfigNow")
+	if !strings.Contains(load, "getState().project !== project") {
+		t.Error("loadConfigNow must drop a load whose project changed")
+	}
+	if strings.Contains(load, "if (seq !== configLoadSeq) return false;") {
+		t.Error("loadConfigNow has a sequence guard without the project guard")
+	}
+	if !strings.Contains(load, "presetWarning") {
+		t.Error("a failed preset lookup must not reject the loaded file")
+	}
+	use := jsFunctionBody(t, src, "useSuggestedConfig")
+	if !strings.Contains(use, "getState().suggestedConfigPath === path") {
+		t.Error("useSuggestedConfig must clear only the suggestion it loaded")
+	}
+	gen := jsFunctionBody(t, src, "generate")
+	if !strings.Contains(gen, "if (pendingConfigLoad) await pendingConfigLoad") {
+		t.Error("generate must wait for a pending config load")
+	}
+}
