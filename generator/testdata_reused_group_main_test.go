@@ -38,7 +38,7 @@ func TestTestdata_ReusedGroupMain(t *testing.T) {
 		"/ret/1/x",                                 // the other arm returns
 		"/b1/a/x", "/b1/b/x", "/b2/c/y", "/b2/d/y", // two blocks, one name (#1117)
 		// A plain if: only the made group is documented. The unreassigned
-		// group's own routes (/pi/x, /b3/x, /b4/y) are missing until #1112; the
+		// group's own routes (/pi/x, /b3/x, /b4/y) are missing until #1071; the
 		// fixture flips when it lands, and no prefix may be mixed meanwhile.
 		"/pi/admin/x", "/b3/admin/x", "/b4/staff/y",
 	}
@@ -46,11 +46,12 @@ func TestTestdata_ReusedGroupMain(t *testing.T) {
 		name string
 		cfg  func() *spec.APISpecConfig
 		auth bool
+		verb string // mux registers without one, which documents POST
 	}{
-		{"gin", spec.DefaultGinConfig, true},
-		{"echo", spec.DefaultEchoConfig, true},
-		{"fiber", spec.DefaultFiberConfig, false},
-		{"mux", spec.DefaultMuxConfig, false},
+		{"gin", spec.DefaultGinConfig, true, "GET"},
+		{"echo", spec.DefaultEchoConfig, true, "GET"},
+		{"fiber", spec.DefaultFiberConfig, false, "GET"},
+		{"mux", spec.DefaultMuxConfig, false, "POST"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gen := NewGenerator(tc.cfg())
@@ -70,6 +71,11 @@ func TestTestdata_ReusedGroupMain(t *testing.T) {
 			wantAll = slices.Sorted(slices.Values(wantAll))
 			if !slices.Equal(have, wantAll) {
 				t.Fatalf("paths\n have %v\n want %v", have, wantAll)
+			}
+			for _, p := range have {
+				if opFor(out.Paths[p], tc.verb) == nil {
+					t.Errorf("%s has no %s operation", p, tc.verb)
+				}
 			}
 			if tc.auth {
 				if !hasSecurityScheme(opFor(out.Paths["/sec/guarded/x"], "GET").Security, "bearerAuth") {
