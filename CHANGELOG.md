@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A group reassigned in the branches of `main` no longer gives paths that
+  nothing serves.** With `g = g.Group("/v2")` in one arm of an `if` and
+  `g = g.Group("/v1")` in the other, `main` documented `/api/v1/v2/users` and
+  `/api/v2/v1/users`, and `--strict` said nothing; the same code in a function
+  `main` calls was right. The writes a variable has in `main` or `init` were read
+  as one write each, so none could be placed. They are `/api/v1/users` and
+  `/api/v2/users` now, as are the arms of an else-if chain or a switch, and two
+  blocks that each declare a group of the same name no longer mix their
+  prefixes. A plain `if` with no `else` still documents only the group it makes
+  (#1112) (#1116, #1117).
 - **A helper that indexes the form is followed when its call is an argument.**
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first
