@@ -2586,7 +2586,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		// Extract parameters
 		if read {
 			route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(child, route))
-			if edge := child.GetEdge(); edge != nil && child.GetArgument() == nil {
+			if edge := child.GetEdge(); edge != nil && (child.GetArgument() == nil || child.GetArgument().Edge == edge) {
 				e.addRequestIndexParams(route, edge.Callee.BaseID(), child)
 			}
 		}

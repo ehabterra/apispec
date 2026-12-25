@@ -57,6 +57,15 @@ func TestTestdata_FormIndexReads(t *testing.T) {
 		{"/fields", []string{"query direct array", "query form array", "query queried array", "query returned array"}},
 		{"/field-writes", []string{"query kept array", "query written array"}},
 		{"/field-outgoing", []string{"query accessor string", "query direct array", "query helper array"}},
+		{"/nested", []string{"query labels array"}},
+		{"/nested-deep", []string{"query deep array"}},
+		{"/nested-helpers", []string{"query forwarded array", "query returned array"}},
+		{"/nested-method", []string{"query owner array"}},
+		{"/nested-condition", []string{"query condition array"}},
+		{"/nested-range", []string{"query ranged array"}},
+		{"/nested-twice", []string{"query left array", "query right array"}},
+		{"/nested-expression", []string{"query length array", "query spread array"}},
+		{"/nested-outgoing", nil},
 	} {
 		op := opFor(out.Paths[tc.path], "GET")
 		if op == nil {
@@ -74,6 +83,15 @@ func TestTestdata_FormIndexReads(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("GET %s parameters = %v, want %v", tc.path, got, tc.want)
 		}
+	}
+
+	nested := opFor(out.Paths["/nested-posted"], "POST")
+	if nested == nil || nested.RequestBody == nil {
+		t.Fatalf("POST /nested-posted has no request body")
+	}
+	ids := nested.RequestBody.Content["application/x-www-form-urlencoded"].Schema
+	if len(nested.Parameters) != 0 || ids == nil || len(ids.Properties) != 1 || ids.Properties["ids"] == nil {
+		t.Errorf("POST /nested-posted parameters = %+v, body = %+v, want only the body ids", nested.Parameters, ids)
 	}
 
 	submit := opFor(out.Paths["/submit"], "POST")
