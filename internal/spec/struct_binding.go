@@ -105,6 +105,7 @@ func (p *ParamPatternMatcherImpl) boundStruct(arg *metadata.CallArgument, node T
 // boundField is one struct field a binding fills, with the package its type
 // names resolve against.
 type boundField struct {
+	owner *metadata.Type
 	name  string
 	field metadata.Field
 	pkg   string
@@ -167,7 +168,7 @@ func collectBoundFields(meta *metadata.Metadata, typ *metadata.Type, binding Str
 	for i, f := range typ.Fields {
 		embedsBefore(i)
 		if name := boundFieldName(meta, f, binding); name != "" {
-			*out = append(*out, boundField{name: name, field: f, pkg: pkg, depth: depth})
+			*out = append(*out, boundField{name: name, field: f, pkg: pkg, depth: depth, owner: typ})
 		}
 	}
 	embedsBefore(len(typ.Fields))

@@ -298,7 +298,26 @@ func distinctMultiFormat(c *gin.Context) {
 	c.JSON(http.StatusOK, fp)
 }
 
+type Base struct {
+	ID int `json:"id" form:"base_id" xml:"base_id"`
+}
+
+type Count struct {
+	Value int `json:"value,string" xml:"value"`
+}
+
+func shadowed(c *gin.Context) {
+	var in Count
+	var chosen binding.Binding = binding.XML
+	{
+		chosen := binding.Query
+		_ = chosen
+	}
+	_ = c.ShouldBindWith(&in, chosen)
+}
+
 type Tagged struct {
+	Base
 	Title  string `json:"title" form:"item" xml:"entry" binding:"required"`
 	Hidden string `json:"hidden" form:"-" xml:"-"`
 }
@@ -341,6 +360,7 @@ func normalizedBinder(c *gin.Context) {
 func main() {
 	r := gin.Default()
 	r.POST("/tagged", tagged)
+	r.POST("/shadowed", shadowed)
 	r.POST("/saved", savedBinder)
 	r.POST("/normalized", normalizedBinder)
 	r.POST("/items", create)

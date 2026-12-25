@@ -2414,8 +2414,13 @@ func bindingAssignment(cp ContextProvider, edge *metadata.CallGraphEdge, arg *me
 	}
 	for i := len(assigns) - 1; i >= 0; i-- {
 		pos := assignmentPos(arg.Meta, &assigns[i])
-		if use.valid() && pos.valid() && pos.file == use.file && !pos.beforeOrAt(use) {
-			continue
+		if use.valid() && pos.valid() && pos.file == use.file {
+			if !pos.beforeOrAt(use) {
+				continue
+			}
+			if impl, ok := cp.(*ContextProviderImpl); ok && assigns[i].Decl && impl.controlFlow().declaredAway(pos, use) {
+				continue
+			}
 		}
 		return &assigns[i].Value
 	}

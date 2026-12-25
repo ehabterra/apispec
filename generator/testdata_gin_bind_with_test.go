@@ -22,6 +22,23 @@ import (
 	"github.com/ehabterra/apispec/internal/spec"
 )
 
+func TestGinBindWithExternalOverride(t *testing.T) {
+	cfg := spec.DefaultGinConfig()
+	cfg.ExternalTypes = append(cfg.ExternalTypes, spec.ExternalType{Name: "github.com/ehabterra/apispec/testdata/gin_bind_with.Count", OpenAPIType: &spec.Schema{Type: "string", Format: "custom-count"}})
+	out := loadTestdata(t, "gin_bind_with", cfg)
+	op := out.Paths["/shadowed"].Post
+	if op == nil || op.RequestBody == nil {
+		t.Fatal("missing XML body")
+	}
+	schema := op.RequestBody.Content["application/xml"].Schema
+	if schema != nil && schema.Ref != "" {
+		schema = out.Components.Schemas[strings.TrimPrefix(schema.Ref, "#/components/schemas/")]
+	}
+	if schema == nil || schema.Format != "custom-count" {
+		t.Errorf("lost external override: %+v", schema)
+	}
+}
+
 // TestTestdata_GinBindWith pins issue #1080: gin's MustBindWith,
 // ShouldBindWith, BindWith, ShouldBindBodyWith and their short forms document
 // the request body under the media type named by the binder (or query/header
@@ -88,11 +105,21 @@ func TestTestdata_GinBindWith(t *testing.T) {
 			t.Errorf("%s: expected required property %q, got %+v", ct, key, schema)
 		} else if (schema.Properties["hidden"] != nil) != (ct == "application/json") {
 			t.Errorf("%s: unexpected hidden field visibility", ct)
+		} else if ct != "application/json" && (schema.Properties["base_id"] == nil || schema.Properties["id"] != nil) {
+			t.Errorf("%s: missing promoted base_id", ct)
 		}
 	}
 
 	assertBody("/saved", "POST", map[string]string{"application/xml": "_Item"})
 	assertBody("/normalized", "POST", map[string]string{"application/json": "_Item"})
+	shadow := out.Paths["/shadowed"].Post
+	if shadow == nil || shadow.RequestBody == nil {
+		t.Fatal("missing XML bind after inner scope")
+	}
+	count := shadow.RequestBody.Content["application/xml"].Schema
+	if count == nil || count.Properties["value"] == nil || count.Properties["value"].Type != "integer" {
+		t.Errorf("XML count should remain numeric: %+v", count)
+	}
 	// Issue #1080 reproduction: helper switching between binding.JSON and binding.Form.
 	assertBody("/items", "POST", map[string]string{
 		"application/json":                  "_Item",

@@ -2436,7 +2436,7 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 
 // A request with non-JSON field names needs its own schema. Keep it inline
 // so a JSON response using the same Go type still has its original component.
-// Leave containers, custom mappings and embedded layouts to the regular mapper.
+// Leave containers and explicit type overrides to the regular mapper.
 func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *APISpecConfig) *Schema {
 	binding := StructBinding{UntaggedByName: true}
 	switch contentType {
@@ -2449,25 +2449,34 @@ func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *API
 	}
 	key := stripPointer(bodyType)
 	ref := typemodel.Parse(key)
-	if route.Metadata == nil || !ref.IsNamed() || (cfg != nil && lookupConfigSchema(cfg, key) != nil) {
+	if route.Metadata == nil || !ref.IsNamed() || (cfg != nil && lookupConfigSchema(cfg, key) != nil) ||
+		lookupExternalType(cfg, strings.ReplaceAll(key, TypeSep, ".")) != nil {
 		return nil
 	}
 	typ := typeByName(ref.Pkg, ref.Name, route.Metadata)
-	if typ == nil || !isStructType(route.Metadata, typ) || len(typ.Embeds) > 0 {
+	if typ == nil || !isStructType(route.Metadata, typ) {
 		return nil
 	}
-	for _, field := range typ.Fields {
-		if boundFieldName(route.Metadata, field, binding) != jsonFieldName(route.Metadata, field) {
-			schema, nested := structSchemaForBinding(route.UsedTypes, key, typ, route.Metadata, cfg, map[string]bool{key: true}, binding)
-			for name, s := range nested {
-				if s != nil && route.UsedTypes[name] == nil {
-					route.UsedTypes[name] = s
-				}
-			}
-			return schema
+	// A named embed is not a promoted field. Preserve its regular layout.
+	for _, idx := range typ.EmbedTags {
+		if _, ok := reflect.StructTag(getStringFromPool(route.Metadata, idx)).Lookup(binding.Tag); ok {
+			return nil
 		}
 	}
-	return nil
+	differs := len(typ.Embeds) > 0 || slices.ContainsFunc(typ.Fields, func(field metadata.Field) bool {
+		return boundFieldName(route.Metadata, field, binding) != jsonFieldName(route.Metadata, field) ||
+			(binding.Tag == "xml" && jsonTagHasStringOption(getStringFromPool(route.Metadata, field.Tag)))
+	})
+	if !differs {
+		return nil
+	}
+	schema, nested := structSchemaForBinding(route.UsedTypes, key, typ, route.Metadata, cfg, map[string]bool{key: true}, binding)
+	for name, s := range nested {
+		if s != nil && route.UsedTypes[name] == nil {
+			route.UsedTypes[name] = s
+		}
+	}
+	return schema
 }
 
 func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool, binding StructBinding) (*Schema, map[string]*Schema) {
@@ -2539,10 +2548,8 @@ func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metad
 	if binding.Tag == "" {
 		fields = effectiveJSONFields(meta, typ)
 	} else {
-		for _, f := range typ.Fields {
-			if boundFieldName(meta, f, binding) != "" {
-				fields = append(fields, effectiveField{field: f, owner: typ})
-			}
+		for _, f := range boundFields(meta, typ, binding) {
+			fields = append(fields, effectiveField{field: f.field, owner: f.owner, depth: f.depth})
 		}
 	}
 	for _, ef := range fields {
