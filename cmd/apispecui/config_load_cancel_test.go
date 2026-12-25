@@ -68,3 +68,18 @@ func TestProjectSwitchDiscardsPendingConfigLoad(t *testing.T) {
 		t.Error("pickProject must cancel the pending config load before it applies the new project")
 	}
 }
+
+// TestConfigEditorIsInertWhileLoading guards keyboard input during a config
+// load. pointer-events:none stops the mouse only; Tab can still focus a field
+// and an edit made there is overwritten when the load commits. The editor
+// subtree has to be inert while configLoading is set.
+func TestConfigEditorIsInertWhileLoading(t *testing.T) {
+	raw, err := os.ReadFile("assets/js/config.js")
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	re := regexp.MustCompile(`<div class="mode-split"[^>]*\binert=\$\{s\.configLoading\}`)
+	if !re.Match(raw) {
+		t.Error("the mode-split editor is not inert while configLoading, so keyboard input still reaches the fields")
+	}
+}
