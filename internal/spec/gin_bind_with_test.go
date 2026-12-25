@@ -148,6 +148,13 @@ func TestPreferRequestInfoAlternates(t *testing.T) {
 		}
 	}
 
+	// A later bind replaces the previous type even when XML is secondary.
+	replacement := &RequestInfo{ContentType: contentTypeXML, BodyType: "app.Shape", OneOfTypes: []string{"app.Circle", "app.Square"}, Schema: &Schema{Ref: "#/components/schemas/app_Circle"}}
+	got := preferRequestInfo(preferRequestInfo(jsonReq, xmlReq), replacement)
+	if got.Alternates[contentTypeXML] != replacement.Schema || !slices.Equal(got.OneOfTypes, []string{"app.JSONItem", "app.Circle", "app.Square"}) {
+		t.Errorf("unexpected XML alternate or component types: %+v", got)
+	}
+
 	// A generic body must not pollute a concrete body's alternates.
 	kept := preferRequestInfo(merged, genericReq)
 	if kept != merged {
@@ -172,6 +179,31 @@ func TestPreferRequestInfoAlternates(t *testing.T) {
 	}
 	if len(updated.Alternates) != 2 || updated.Alternates[contentTypeFormURLEncoded] == nil || updated.Alternates[contentTypeXML] == nil {
 		t.Errorf("same-media-type update dropped alternates: %+v", updated.Alternates)
+	}
+}
+
+func TestGinBindWithMethodScope(t *testing.T) {
+	pos := func(line int) codePos { return codePos{file: "handler.go", line: line, col: 1} }
+	arms := armScope{scope: handlerScope{file: "handler.go", start: pos(1), end: pos(30)}, ranges: map[string][]lineRange{"POST": {{start: 5, end: 9}}, "PUT": {{start: 15, end: 19}}}}
+	post := &RequestInfo{ContentType: contentTypeJSON, Schema: &Schema{Ref: "A"}, EntrySites: []codePos{pos(6)}}
+	put := &RequestInfo{ContentType: contentTypeXML, Schema: &Schema{Ref: "B"}, File: "handler.go", Line: 16}
+	route := &RouteInfo{Request: preferRequestInfo(post, put)}
+	for method, want := range map[string]*RequestInfo{"POST": post, "PUT": put} {
+		arms.method = method
+		got := routeScopedToArm(route, arms, "").Request
+		if got == nil || got.Schema != want.Schema || len(got.Alternates) > 0 {
+			t.Errorf("%s body = %+v, want only %s", method, got, want.ContentType)
+		}
+	}
+}
+
+func TestGinBindWithFixedJSON(t *testing.T) {
+	for _, name := range []string{"BindJSON", "ShouldBindJSON", "ShouldBindBodyWithJSON"} {
+		if !slices.ContainsFunc(ginRequestBodyPatterns(""), func(p RequestBodyPattern) bool {
+			return regexMatches(p.CallRegex, name) && p.DefaultContentType == contentTypeJSON
+		}) {
+			t.Errorf("%s should override the default with JSON", name)
+		}
 	}
 }
 

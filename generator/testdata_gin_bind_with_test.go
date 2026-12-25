@@ -28,6 +28,8 @@ import (
 // parameters when binding.Query / binding.Header is passed).
 func TestTestdata_GinBindWith(t *testing.T) {
 	out := loadTestdata(t, "gin_bind_with", spec.DefaultGinConfig())
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	assertBody := func(path, method string, want map[string]string) {
 		t.Helper()
@@ -67,6 +69,30 @@ func TestTestdata_GinBindWith(t *testing.T) {
 		}
 	}
 
+	op := out.Paths["/tagged"].Post
+	if op == nil || op.RequestBody == nil {
+		t.Fatal("missing /tagged POST body")
+	}
+	body := op.RequestBody
+	for ct, key := range map[string]string{
+		"application/json":                  "title",
+		"application/xml":                   "entry",
+		"multipart/form-data":               "item",
+		"application/x-www-form-urlencoded": "item",
+	} {
+		schema := body.Content[ct].Schema
+		if schema != nil && schema.Ref != "" {
+			schema = out.Components.Schemas[strings.TrimPrefix(schema.Ref, "#/components/schemas/")]
+		}
+		if schema == nil || schema.Properties[key] == nil || !slices.Contains(schema.Required, key) {
+			t.Errorf("%s: expected required property %q, got %+v", ct, key, schema)
+		} else if (schema.Properties["hidden"] != nil) != (ct == "application/json") {
+			t.Errorf("%s: unexpected hidden field visibility", ct)
+		}
+	}
+
+	assertBody("/saved", "POST", map[string]string{"application/xml": "_Item"})
+	assertBody("/normalized", "POST", map[string]string{"application/json": "_Item"})
 	// Issue #1080 reproduction: helper switching between binding.JSON and binding.Form.
 	assertBody("/items", "POST", map[string]string{
 		"application/json":                  "_Item",

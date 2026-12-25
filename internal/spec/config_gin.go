@@ -431,7 +431,8 @@ func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
 		}
 	}
 	return []RequestBodyPattern{
-		body(`^(?i)(Bind|ShouldBind|BindJSON|ShouldBindJSON|ShouldBindBodyWithJSON)$`, ""),
+		body(`^(?i)(Bind|ShouldBind)$`, ""),
+		body(`^(?i)(BindJSON|ShouldBindJSON|ShouldBindBodyWithJSON)$`, contentTypeJSON),
 		body(`^(?i)(BindXML|ShouldBindXML|ShouldBindBodyWithXML)$`, contentTypeXML),
 		body(`^(?i)(BindYAML|ShouldBindYAML|ShouldBindBodyWithYAML)$`, contentTypeYAML),
 		body(`^(?i)(BindTOML|ShouldBindTOML|ShouldBindBodyWithTOML)$`, contentTypeTOML),

@@ -16,7 +16,7 @@ type Item struct {
 }
 
 type UploadForm struct {
-	Title string `form:"title" binding:"required"`
+	Title string `json:"title" form:"title" binding:"required"`
 }
 
 type SearchQuery struct {
@@ -33,7 +33,7 @@ type JSONPayload struct {
 }
 
 type FormPayload struct {
-	Label string `form:"label" binding:"required"`
+	Label string `json:"label" form:"label" binding:"required"`
 }
 
 // bind is the issue's reproduction: a helper switching on Content-Type to pick
@@ -298,8 +298,51 @@ func distinctMultiFormat(c *gin.Context) {
 	c.JSON(http.StatusOK, fp)
 }
 
+type Tagged struct {
+	Title  string `json:"title" form:"item" xml:"entry" binding:"required"`
+	Hidden string `json:"hidden" form:"-" xml:"-"`
+}
+
+func tagged(c *gin.Context) {
+	var in Tagged
+	switch c.ContentType() {
+	case binding.MIMEJSON:
+		_ = c.ShouldBindWith(&in, binding.JSON)
+	case binding.MIMEXML:
+		_ = c.ShouldBindWith(&in, binding.XML)
+	case binding.MIMEMultipartPOSTForm:
+		_ = c.ShouldBindWith(&in, binding.FormMultipart)
+	default:
+		_ = c.ShouldBindWith(&in, binding.Form)
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func savedBinder(c *gin.Context) {
+	var in Item
+	var b binding.Binding = binding.XML
+	saved := b
+	b = binding.Query
+	_ = b
+	_ = c.ShouldBindWith(&in, saved)
+}
+
+func normalize(binding.Binding) binding.Binding { return binding.JSON }
+
+func (b *Binder) BindNormalized(c *gin.Context, dst any, bb binding.Binding) error {
+	return c.ShouldBindWith(dst, normalize(bb))
+}
+
+func normalizedBinder(c *gin.Context) {
+	var in Item
+	_ = (&Binder{}).BindNormalized(c, &in, binding.XML)
+}
+
 func main() {
 	r := gin.Default()
+	r.POST("/tagged", tagged)
+	r.POST("/saved", savedBinder)
+	r.POST("/normalized", normalizedBinder)
 	r.POST("/items", create)
 	r.POST("/xml", createXML)
 	r.POST("/yaml", createYAML)

@@ -2387,7 +2387,12 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		if schema != nil {
 			reqInfo.OneOfTypes = oneOfTypes
 		} else {
-			schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
+			if r.pattern.DefaultContentType != "" || len(r.pattern.MediaTypeBindings) > 0 {
+				schema = boundRequestSchema(route, bodyType, contentType, r.cfg)
+			}
+			if schema == nil {
+				schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
+			}
 		}
 		reqInfo.Schema = schema
 	}
@@ -2397,6 +2402,24 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 	}
 
 	return reqInfo
+}
+
+// Look up each alias at its own use site. A later write to the source
+// variable does not change the value saved by an earlier assignment.
+func bindingAssignment(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metadata.CallArgument) *metadata.CallArgument {
+	assigns := assignmentsAt(cp, edge, arg.GetName())
+	var use codePos
+	if arg.Meta != nil {
+		use = argumentPos(arg)
+	}
+	for i := len(assigns) - 1; i >= 0; i-- {
+		pos := assignmentPos(arg.Meta, &assigns[i])
+		if use.valid() && pos.valid() && pos.file == use.file && !pos.beforeOrAt(use) {
+			continue
+		}
+		return &assigns[i].Value
+	}
+	return nil
 }
 
 // resolveSymbolArg follows a binder/symbol argument (e.g. gin's `binding.JSON`,
@@ -2415,11 +2438,9 @@ func resolveSymbolArg(cp ContextProvider, arg *metadata.CallArgument, node Track
 		if arg == nil || arg.GetKind() != metadata.KindIdent {
 			break
 		}
-		if edge != nil {
-			if rhs := latestAssignment(cp, edge, arg.GetName()); rhs != nil {
-				arg = rhs
-				continue
-			}
+		if rhs := bindingAssignment(cp, edge, arg); rhs != nil {
+			arg = rhs
+			continue
 		}
 		if at != nil {
 			resolved, rnode := resolveArgThroughParams(arg, at)

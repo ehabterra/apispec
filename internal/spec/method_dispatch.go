@@ -400,9 +400,10 @@ func routeScopedToArm(route *RouteInfo, arms armScope, idSuffix string) *RouteIn
 		}
 		nr.Response[slot] = resp
 	}
-	if route.Request != nil &&
-		arms.belongsTo(sitesOf(route.Request.EntrySites, route.Request.File, route.Request.Line)) {
-		nr.Request = route.Request
+	for _, bind := range route.Request.requestBinds() {
+		if arms.belongsTo(sitesOf(bind.EntrySites, bind.File, bind.Line)) {
+			nr.Request = preferRequestInfo(nr.Request, bind)
+		}
 	}
 	if route.Connection != "" && !arms.connectionBelongs(route.ConnectionSites) {
 		nr.Connection = ""

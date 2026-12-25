@@ -1061,7 +1061,7 @@ func deriveRequestWrapper(byMethod map[string]*DetectedWrapper, key string, w *w
 	if matched && ct != "" {
 		derivedCT = ct
 	} else if len(inner.MediaTypeBindings) > 0 {
-		if bi, ok := params.indexOf(w, argAt(edge, inner.MediaTypeArgIndex)); ok {
+		if bi, ok := params.valueIndexOf(w, argAt(edge, inner.MediaTypeArgIndex)); ok {
 			derivedMediaArg = bi
 			derivedMediaBindings = inner.MediaTypeBindings
 		}
