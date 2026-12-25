@@ -634,6 +634,55 @@ func TestCredentialReadListsSurviveSaveAndLoad(t *testing.T) {
 		}
 	})
 
+	t.Run("all four credential lists explicitly empty on gin", func(t *testing.T) {
+		fc := &spec.FrameworkConfig{CredentialReads: spec.CredentialReadConfig{
+			Accessors:       spec.CredentialAccessorList{},
+			NameRegexes:     spec.CredentialNameRegexList{},
+			NamedReads:      spec.CredentialAccessorList{},
+			RefusalStatuses: spec.CredentialRefusalStatusList{},
+		}}
+		path, saved := saveFramework(t, "gin", fc)
+		for _, want := range []string{
+			"credentialReads:", "accessors: []", "nameRegexes: []", "namedReads: []", "refusalStatuses: []",
+		} {
+			if !strings.Contains(string(saved), want) {
+				t.Errorf("saved config lacks %q:\n%s", want, saved)
+			}
+		}
+		var onDisk spec.APISpecConfig
+		if err := yaml.Unmarshal(saved, &onDisk); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{
+			"credentialReads.accessors",
+			"credentialReads.nameRegexes",
+			"credentialReads.namedReads",
+			"credentialReads.refusalStatuses",
+		} {
+			if !slices.Contains(onDisk.Framework.ReplaceDefaults, name) {
+				t.Errorf("saved replaceDefaults = %v, want %s", onDisk.Framework.ReplaceDefaults, name)
+			}
+		}
+		loaded, err := spec.LoadAPISpecConfigOnto(path, spec.DefaultGinConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := loaded.Framework.CredentialReads
+		if len(got.Accessors) != 0 || len(got.NameRegexes) != 0 || len(got.NamedReads) != 0 || len(got.RefusalStatuses) != 0 {
+			t.Errorf("CLI load of explicitly empty credentialReads = %+v, want all four empty", got)
+		}
+		rec := httptest.NewRecorder()
+		(&UIServer{inputDir: filepath.Dir(path)}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path), nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("load-config: %d %s", rec.Code, rec.Body.String())
+		}
+		for _, want := range []string{`"accessors":[]`, `"nameRegexes":[]`, `"namedReads":[]`, `"refusalStatuses":[]`} {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("load-config JSON lacks %q: %s", want, rec.Body.String())
+			}
+		}
+	})
+
 	t.Run("load-config JSON keeps explicit empty and omits absent credential lists", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "apispec.yaml")

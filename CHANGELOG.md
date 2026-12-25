@@ -57,7 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   extras off, and an omitted one keeps the framework's (#1063). Saved configs
   mark the validator and sentinel lists as replacements, keep explicit empty
   lists, and a loaded config keeps the framework's credential-read lists when
-  the file omits them.
+  the file omits them. A config load fails instead of committing partial
+  credential reads when the framework preset cannot be fetched, and refetches
+  the preset if the framework selector changed during the load.
 
 - **Responses sent through the project's own `ResponseWriter` type keep their
   status.** Many projects wrap the writer to record the status for logs or

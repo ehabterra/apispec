@@ -491,14 +491,24 @@ async function loadConfigFile(path) {
   if (!path) return;
   setStatus("loading config…");
   try {
-    const fw = getState().framework || "net/http";
-    const [d, defaults] = await Promise.all([
-      getJSON("/api/load-config?path=" + encodeURIComponent(path)),
-      getJSON("/api/default-framework?framework=" + encodeURIComponent(fw)).catch(() => null),
-    ]);
+    const d = await getJSON("/api/load-config?path=" + encodeURIComponent(path));
+    let preset = null;
+    if (d.config && d.config.framework) {
+      // The preset must belong to the selection that is current when the load
+      // commits. If the framework selector changes while a request is pending,
+      // restart the lookup for the new selection; a failed lookup rejects the
+      // whole load before any section is applied.
+      for (;;) {
+        const fw = getState().framework || "net/http";
+        const defaults = await getJSON("/api/default-framework?framework=" + encodeURIComponent(fw));
+        if ((getState().framework || "net/http") === fw) {
+          preset = defaults && defaults.frameworkConfig;
+          break;
+        }
+      }
+    }
     applyConfigSections(d.config);
     if (d.config && d.config.framework) {
-      const preset = defaults && defaults.frameworkConfig;
       setState({ frameworkConfig: withCredentialReadsPreset(d.config.framework, preset) });
     }
     setStatus("config loaded from " + path, "ok");
