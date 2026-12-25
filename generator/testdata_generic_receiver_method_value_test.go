@@ -23,9 +23,27 @@ import (
 	"github.com/ehabterra/apispec/spec"
 )
 
+func concreteTypesResolved(t *testing.T, out *spec.OpenAPISpec) {
+	t.Helper()
+	found := false
+	for name, schema := range out.Components.Schemas {
+		if !strings.HasSuffix(name, "_User") && !strings.HasSuffix(name, "_Order") {
+			continue
+		}
+		found = true
+		if schema == nil || len(schema.Properties) == 0 {
+			t.Errorf("component %s: no properties, got %+v", name, schema)
+		}
+	}
+	if !found {
+		t.Error("no User or Order component")
+	}
+}
+
 func TestTestdata_GenericReceiverBodies(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "generic_receiver_bodies", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
+	concreteTypesResolved(t, out)
 
 	const (
 		user   = `{"$ref":"#/components/schemas/github_com_ehabterra_apispec_testdata_generic_receiver_bodies_User"}`
@@ -183,6 +201,7 @@ func TestTestdata_GenericReceiverConstructors(t *testing.T) {
 		t.Run(dir, func(t *testing.T) {
 			out := loadTestdataWithFixtureConfig(t, dir, cfg)
 			noDanglingRefs(t, out)
+			concreteTypesResolved(t, out)
 
 			prefix := `{"$ref":"#/components/schemas/github_com_ehabterra_apispec_testdata_` + dir + `_`
 			user, order := prefix+`User"}`, prefix+`Order"}`
@@ -257,6 +276,7 @@ func TestTestdata_GenericReceiverAliases(t *testing.T) {
 	}
 	out := loadTestdataWithFixtureConfig(t, "generic_receiver_aliases", cfg)
 	noDanglingRefs(t, out)
+	concreteTypesResolved(t, out)
 
 	const (
 		prefix = "github_com_ehabterra_apispec_testdata_generic_receiver_aliases_"
