@@ -33,8 +33,11 @@ func (e *Extractor) addRequestIndexParams(route *RouteInfo, baseID string, node 
 			continue
 		}
 		in := paramInForm
-		if read.Query {
+		switch {
+		case read.Query:
 			in = "query"
+		case read.PostForm:
+			in = paramInPostForm
 		}
 		route.indexParams = appendDistinctParams(route.indexParams, []Parameter{{
 			Name:   name,
@@ -68,29 +71,31 @@ func (e *Extractor) boundConstant(node TrackerNodeInterface, param string) strin
 		return ""
 	}
 	arg, _ := resolveValueThroughParams(&bound, node)
-	return constantText(arg)
+	text, _ := constantText(arg)
+	return text
 }
 
-func constantText(arg *metadata.CallArgument) string {
+func constantText(arg *metadata.CallArgument) (string, bool) {
 	if arg == nil {
-		return ""
+		return "", false
 	}
 	switch arg.GetKind() {
 	case metadata.KindParen:
 		return constantText(arg.X)
 	case metadata.KindBinary:
-		left, right := constantText(arg.X), constantText(arg.Fun)
-		if arg.GetValue() == "+" && left != "" && right != "" {
-			return left + right
+		left, leftOK := constantText(arg.X)
+		right, rightOK := constantText(arg.Fun)
+		if arg.GetValue() == "+" && leftOK && rightOK {
+			return left + right, true
 		}
 	case metadata.KindLiteral:
-		return literalValue(arg.GetValue())
+		return literalValue(arg.GetValue()), true
 	case metadata.KindIdent, metadata.KindSelector:
 		if value := arg.GetValue(); value != "" {
-			return literalValue(value)
+			return literalValue(value), true
 		}
 	}
-	return ""
+	return "", false
 }
 
 func mergeRequestIndexParams(route *RouteInfo) {

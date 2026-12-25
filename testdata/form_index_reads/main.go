@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -39,6 +40,43 @@ func inline(w http.ResponseWriter, r *http.Request) {
 	_ = r.URL.Query()["label"]
 	_ = r.Form["state"][0]
 	for range r.PostForm[tagKey] {
+	}
+}
+
+func postedOnGet(w http.ResponseWriter, r *http.Request) {
+	_ = r.PostForm["posted"]
+	w.WriteHeader(204)
+}
+
+func formAndPosted(w http.ResponseWriter, r *http.Request) {
+	_ = r.PostForm["both"]
+	_ = r.Form["both"]
+	_ = r.PostForm["mixed"]
+	_ = r.URL.Query()["mixed"]
+	w.WriteHeader(204)
+}
+
+type note struct {
+	Text string `json:"text"`
+}
+
+func postedWithJSON(w http.ResponseWriter, r *http.Request) {
+	var n note
+	_ = json.NewDecoder(r.Body).Decode(&n)
+	_ = r.PostForm["posted"]
+	_ = r.Form["form"]
+	w.WriteHeader(204)
+}
+
+func tags(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		w.WriteHeader(200)
+	case http.MethodPost:
+		_ = r.PostForm["tags"]
+		w.WriteHeader(201)
+	case http.MethodDelete:
+		w.WriteHeader(204)
 	}
 }
 
@@ -101,6 +139,7 @@ func writes(w http.ResponseWriter, r *http.Request) {
 func concatenated(w http.ResponseWriter, r *http.Request) {
 	_ = values(r, "sub"+tagKey)
 	_ = values(r, "a"+("b"+"c"))
+	_ = values(r, ""+"plain")
 	_ = values(r, "run"+mutableKey)
 	_ = values(r, "header"+r.Header.Get("X"))
 }
@@ -207,6 +246,11 @@ func main() {
 	mux.HandleFunc("GET /twice", twice)
 	mux.HandleFunc("GET /inline", inline)
 	mux.HandleFunc("POST /submit", submit)
+	mux.HandleFunc("GET /posted", postedOnGet)
+	mux.HandleFunc("GET /both", formAndPosted)
+	mux.HandleFunc("POST /both", formAndPosted)
+	mux.HandleFunc("POST /json", postedWithJSON)
+	mux.HandleFunc("/tags", tags)
 	mux.HandleFunc("GET /method", s.method)
 	mux.HandleFunc("GET /direct", s.direct)
 	mux.HandleFunc("GET /accessor-first", accessorFirst)

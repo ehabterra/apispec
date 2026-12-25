@@ -31,14 +31,17 @@ func TestTestdata_FormIndexReads(t *testing.T) {
 	}{
 		{"/list", []string{"query status array"}},
 		{"/twice", []string{"query first array", "query tag array"}},
-		{"/inline", []string{"query label array", "query state array", "query tag array"}},
+		{"/inline", []string{"query label array", "query state array"}},
+		{"/posted", nil},
+		{"/both", []string{"query both array", "query mixed array"}},
+		{"/tags", nil},
 		{"/method", []string{"query owner array"}},
 		{"/direct", []string{"query direct array"}},
 		{"/accessor-first", []string{"query q string", "query sort string"}},
 		{"/index-first", []string{"query q string", "query sort string"}},
 		{"/writes", nil},
 		{"/unknown", nil},
-		{"/concatenated", []string{"header X string", "query abc array", "query subtag array"}},
+		{"/concatenated", []string{"header X string", "query abc array", "query plain array", "query subtag array"}},
 		{"/wrapped", nil},
 		{"/literal", []string{"query literal array"}},
 		{"/outgoing", nil},
@@ -77,5 +80,50 @@ func TestTestdata_FormIndexReads(t *testing.T) {
 	body := submit.RequestBody.Content["application/x-www-form-urlencoded"].Schema
 	if body == nil || len(body.Properties) != 1 || body.Properties["ids"] == nil || body.Properties["ids"].Type != "array" {
 		t.Errorf("POST /submit body = %+v, want the array ids", body)
+	}
+
+	both := opFor(out.Paths["/both"], "POST")
+	if both == nil || both.RequestBody == nil {
+		t.Fatalf("POST /both has no request body")
+	}
+	body = both.RequestBody.Content["application/x-www-form-urlencoded"].Schema
+	if body == nil || len(body.Properties) != 2 || body.Properties["both"] == nil || body.Properties["mixed"] == nil {
+		t.Errorf("POST /both body = %+v, want both and mixed", body)
+	}
+	if len(both.Parameters) != 1 || both.Parameters[0].Name != "mixed" || both.Parameters[0].In != "query" {
+		t.Errorf("POST /both parameters = %+v, want the query mixed", both.Parameters)
+	}
+
+	decoded := opFor(out.Paths["/json"], "POST")
+	if decoded == nil || decoded.RequestBody == nil {
+		t.Fatalf("POST /json has no request body")
+	}
+	if _, ok := decoded.RequestBody.Content["application/json"]; !ok || len(decoded.RequestBody.Content) != 1 {
+		t.Errorf("POST /json content = %+v, want only application/json", decoded.RequestBody.Content)
+	}
+	if len(decoded.Parameters) != 1 || decoded.Parameters[0].Name != "form" || decoded.Parameters[0].In != "query" {
+		t.Errorf("POST /json parameters = %+v, want the query form", decoded.Parameters)
+	}
+
+	tagged := opFor(out.Paths["/tags"], "POST")
+	if tagged == nil || tagged.RequestBody == nil {
+		t.Fatalf("POST /tags has no request body")
+	}
+	body = tagged.RequestBody.Content["application/x-www-form-urlencoded"].Schema
+	if body == nil || len(body.Properties) != 1 || body.Properties["tags"] == nil || body.Properties["tags"].Type != "array" {
+		t.Errorf("POST /tags body = %+v, want the array tags", body)
+	}
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		op := opFor(out.Paths["/tags"], method)
+		if op == nil {
+			t.Errorf("%s /tags missing", method)
+			continue
+		}
+		if len(op.Parameters) != 0 {
+			t.Errorf("%s /tags parameters = %+v, want none", method, op.Parameters)
+		}
+		if method != "POST" && op.RequestBody != nil {
+			t.Errorf("%s /tags body = %+v, want none", method, op.RequestBody)
+		}
 	}
 }

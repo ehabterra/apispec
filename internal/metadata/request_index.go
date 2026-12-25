@@ -25,6 +25,7 @@ import (
 type RequestIndexRead struct {
 	Request  string
 	Query    bool
+	PostForm bool
 	Key      string
 	KeyParam string
 }
@@ -166,6 +167,7 @@ func requestIndexRead(index *ast.IndexExpr, info *types.Info, params, reassigned
 		read.Request = requestParamOfField(x, info, reassigned, "Form")
 		if read.Request == "" {
 			read.Request = requestParamOfField(x, info, reassigned, "PostForm")
+			read.PostForm = true
 		}
 	case *ast.CallExpr:
 		method, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr)
