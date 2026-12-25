@@ -22,13 +22,18 @@ import (
 // dynamicParamComponentName / refTargetName stay symmetric. ensureAllPathParams
 // relies on this symmetry to recognise that a $ref covers a placeholder.
 func TestDynamicParamNameRoundTrip(t *testing.T) {
-	cases := []string{"mountPoint", "prefix", "x", "userID"}
+	cases := []string{"mountPoint", "prefix", "x", "userID", "BaseUri", "Path", "path"}
+	refs := map[string]string{}
 	for _, name := range cases {
 		ref := dynamicParamRef(name)
 		got := refTargetName(ref)
 		if got != name {
 			t.Errorf("round-trip for %q: ref=%q decoded=%q", name, ref, got)
 		}
+		if other, dup := refs[ref]; dup {
+			t.Errorf("%q and %q share the component %q", name, other, ref)
+		}
+		refs[ref] = name
 	}
 }
 

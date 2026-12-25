@@ -1103,6 +1103,12 @@ func addDynamicPathParamComponents(components *Components, routes []*RouteInfo) 
 	}
 }
 
+// exportedParamSuffix ends the component key of a placeholder whose name is
+// already capitalized. The hyphen cannot occur in a Go identifier, so `{Path}`
+// (Path-Param) and `{path}` (PathParam) never share a key, and refTargetName
+// can tell which of the two a key stands for (issue #692).
+const exportedParamSuffix = "-Param"
+
 // dynamicParamComponentName returns the PascalCase + "Param" suffix used as
 // the key under components.parameters for a synthesized placeholder.
 func dynamicParamComponentName(name string) string {
@@ -1110,6 +1116,9 @@ func dynamicParamComponentName(name string) string {
 		return "PathParam"
 	}
 	first := strings.ToUpper(name[:1])
+	if first == name[:1] && first != strings.ToLower(first) {
+		return name + exportedParamSuffix
+	}
 	return first + name[1:] + "Param"
 }
 
@@ -1128,6 +1137,9 @@ func refTargetName(ref string) string {
 		return ""
 	}
 	key := strings.TrimPrefix(ref, prefix)
+	if name, ok := strings.CutSuffix(key, exportedParamSuffix); ok {
+		return name
+	}
 	key = strings.TrimSuffix(key, "Param")
 	if key == "" {
 		return ""
