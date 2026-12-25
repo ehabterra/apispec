@@ -198,6 +198,51 @@ func main() {
 			if got := slices.ContainsFunc(rep.StrictFindings, func(f StrictFindingJSON) bool { return f.Category == "paths" }); got != tc.wantPathsFinding {
 				t.Errorf("a paths finding: %v, want %v (%+v)", got, tc.wantPathsFinding, rep.StrictFindings)
 			}
+
+			// The export says what the page says (#1065).
+			export := func(query string) string {
+				t.Helper()
+				out := httptest.NewRecorder()
+				s.handleInsightExport(out, httptest.NewRequest(http.MethodGet, "/api/insight/export"+query, nil))
+				if out.Code != http.StatusOK {
+					t.Fatalf("export status %d: %s", out.Code, out.Body.String())
+				}
+				return out.Body.String()
+			}
+			if got := export("?format=json"); got != rec.Body.String() {
+				t.Errorf("JSON export differs from the overview:\n%s\n---\n%s", got, rec.Body.String())
+			}
+			md := export("")
+			if got := strings.Contains(md, "Nothing to fix"); got == tc.wantPathsFinding {
+				t.Errorf("clean bill: %v with a paths finding: %v\n%s", got, tc.wantPathsFinding, md)
+			}
+			for _, f := range rep.StrictFindings {
+				if !strings.Contains(md, f.Detail) {
+					t.Errorf("export is missing the %s finding %q\n%s", f.Category, f.Detail, md)
+				}
+			}
+			if got := strings.Contains(md, "not documented**"); got != (tc.wantLeftOut > 0) {
+				t.Errorf("export counts registrations not documented: %v, want %d\n%s", got, tc.wantLeftOut, md)
+			}
 		})
+	}
+}
+
+// A gate of "all" is every category to the server, so the page must expand it
+// before asking what is gated: a card that looked "paths" up in ["all"] said
+// "passing" beside a failed strict check (#1065). The check is shallow, like
+// TestConfigEditorCoversEveryField: no file builds the set from the raw value.
+func TestGateIsReadThroughGatedCategories(t *testing.T) {
+	for _, name := range []string{"config.js", "insight_overview.js"} {
+		source, err := os.ReadFile(filepath.Join("assets", "js", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(source), "new Set(s.strict") {
+			t.Errorf("%s reads s.strict without gatedCategories, which expands \"all\"", name)
+		}
+		if !strings.Contains(string(source), "gatedCategories(s.strict") {
+			t.Errorf("%s does not read the gate through gatedCategories", name)
+		}
 	}
 }

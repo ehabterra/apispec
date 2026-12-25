@@ -118,6 +118,14 @@ export function setState(patch) {
   listeners.forEach((fn) => fn());
 }
 
+// gatedCategories is the set of strict categories a run is held to. "all" stands
+// for every one of them, as it does for the server and for --strict, so whoever
+// shows the gate has to expand it or a failing gate reads as passing (#1065).
+export function gatedCategories(strict, categories) {
+  const picked = strict || [];
+  return new Set(picked.includes("all") ? categories : picked);
+}
+
 export function setStatus(text, kind = "") {
   setState({ status: { text, kind } });
 }

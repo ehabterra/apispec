@@ -27,6 +27,19 @@ type ExportOptions struct {
 	ConfigYAML string // current effective config, included so the AI can suggest config fixes
 	ModulePath string // used for redaction
 	Redact     bool   // replace the module path with a placeholder
+
+	// Shortfalls and NotDocumented are what the run left out of the spec. The
+	// report is built from the spec, so it cannot know them: without these an
+	// export would call a spec clean that is missing routes (#1065).
+	Shortfalls    []Shortfall
+	NotDocumented int // registrations that matched and have no operation
+}
+
+// Shortfall is one finding of the run: a class of things it could not document.
+type Shortfall struct {
+	Category string
+	Count    int
+	Detail   string
 }
 
 // BuildExportMarkdown turns the open issues into a self-contained,
@@ -65,11 +78,29 @@ func BuildExportMarkdown(rep *OverviewReport, opts ExportOptions) string {
 		fmt.Fprintf(&b, "%s\n\n", line)
 	}
 
+	incomplete := len(opts.Shortfalls) > 0 || opts.NotDocumented > 0
+
 	// Nothing to fix → don't emit an AI prompt or dump the config. A clean
 	// spec needs no action, so the export is just a one-line clean bill.
-	if len(warns) == 0 {
+	if len(warns) == 0 && !incomplete {
 		b.WriteString("No blocking issues were detected — the spec resolved cleanly. Nothing to fix.\n")
 		return b.String()
+	}
+
+	if incomplete {
+		b.WriteString("## Left out of the spec\n\n")
+		b.WriteString("The run could not document everything it found, so the spec may be incomplete. The counts above cover only the operations in the spec.\n\n")
+		if opts.NotDocumented > 0 {
+			noun := "registrations"
+			if opts.NotDocumented == 1 {
+				noun = "registration"
+			}
+			fmt.Fprintf(&b, "- **%d %s not documented**\n", opts.NotDocumented, noun)
+		}
+		for _, f := range opts.Shortfalls {
+			fmt.Fprintf(&b, "- **%s** (%d): %s\n", f.Category, f.Count, red(f.Detail))
+		}
+		b.WriteString("\n")
 	}
 
 	modPrefix := moduleRefPrefix(opts.ModulePath)
@@ -77,10 +108,9 @@ func BuildExportMarkdown(rep *OverviewReport, opts ExportOptions) string {
 		return modPrefix != "" && strings.HasPrefix(ref, modPrefix)
 	}
 
-	fmt.Fprintf(&b, "There are %d issue(s). Suggest the *smallest* fix for **each** — but first classify the type, because the right fix differs:\n\n", len(warns))
-	b.WriteString("- **In-module type** (defined in your own module): apispec should resolve it automatically, so a placeholder almost always means the analyzer never saw the definition — prefer **(A) a Go code / analysis fix**. Common causes: the package failed to type-check and was skipped (re-run with `-verbose` and look for \"Skipping package … due to errors\"), the type uses generics/embedding/aliases the resolver didn't follow, or the body/response isn't assigned in a traceable way. Add a config entry only as a last resort — it hand-writes a schema apispec should derive, and it rots when the type changes.\n")
-	b.WriteString("- **External type** (third-party, outside your module): prefer **(B) an apispec config entry** (`externalTypes` / `typeMapping` / `overrides`) mapping it to an explicit schema — like the existing `uuid.UUID` entry.\n")
-	b.WriteString("State the class, which option you chose, and why. Give the fix verbatim.\n\n")
+	if len(warns) > 0 {
+		writeIssueGuidance(&b, len(warns))
+	}
 
 	for idx, is := range warns {
 		fmt.Fprintf(&b, "## %d. %s %s\n", idx+1, is.Method, red(is.Path))
@@ -106,6 +136,14 @@ func BuildExportMarkdown(rep *OverviewReport, opts ExportOptions) string {
 	}
 
 	return b.String()
+}
+
+// writeIssueGuidance opens the list of n issues with how to choose a fix.
+func writeIssueGuidance(b *strings.Builder, n int) {
+	fmt.Fprintf(b, "There are %d issue(s). Suggest the *smallest* fix for **each** — but first classify the type, because the right fix differs:\n\n", n)
+	b.WriteString("- **In-module type** (defined in your own module): apispec should resolve it automatically, so a placeholder almost always means the analyzer never saw the definition — prefer **(A) a Go code / analysis fix**. Common causes: the package failed to type-check and was skipped (re-run with `-verbose` and look for \"Skipping package … due to errors\"), the type uses generics/embedding/aliases the resolver didn't follow, or the body/response isn't assigned in a traceable way. Add a config entry only as a last resort — it hand-writes a schema apispec should derive, and it rots when the type changes.\n")
+	b.WriteString("- **External type** (third-party, outside your module): prefer **(B) an apispec config entry** (`externalTypes` / `typeMapping` / `overrides`) mapping it to an explicit schema — like the existing `uuid.UUID` entry.\n")
+	b.WriteString("State the class, which option you chose, and why. Give the fix verbatim.\n\n")
 }
 
 // moduleRefPrefix sanitizes the module path the same way schema component

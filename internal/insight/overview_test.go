@@ -344,6 +344,38 @@ func TestBuildExportMarkdown(t *testing.T) {
 	}
 }
 
+// A report with no issue is a clean bill only when its run left nothing out: the
+// report is built from the spec, so it cannot see what is missing (#1065).
+func TestBuildExportMarkdown_LeftOut(t *testing.T) {
+	const clean = "Nothing to fix"
+	rep := &OverviewReport{}
+	if md := BuildExportMarkdown(rep, ExportOptions{}); !strings.Contains(md, clean) {
+		t.Errorf("clean run has no clean bill:\n%s", md)
+	}
+
+	md := BuildExportMarkdown(rep, ExportOptions{
+		ConfigYAML:    "framework: chi\n",
+		ModulePath:    "github.com/me/app",
+		Redact:        true,
+		NotDocumented: 2,
+		Shortfalls:    []Shortfall{{Category: "paths", Count: 2, Detail: "first at github.com/me/app/main.go"}},
+	})
+	for _, want := range []string{
+		"2 registrations not documented",
+		"**paths** (2): first at example.com/app/main.go",
+		"framework: chi",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("export markdown missing %q\n---\n%s", want, md)
+		}
+	}
+	for _, bad := range []string{clean, "There are 0 issue(s)", "github.com/me/app"} {
+		if strings.Contains(md, bad) {
+			t.Errorf("export markdown contains %q\n---\n%s", bad, md)
+		}
+	}
+}
+
 func TestBuildExportMarkdown_Redact(t *testing.T) {
 	rep := &OverviewReport{
 		Issues: []Issue{{Severity: "warn", Kind: "dangling-ref", Method: "GET", Path: "/x", Ref: "github.com/me/app_pkg_Foo", Detail: "github.com/me/app thing"}},

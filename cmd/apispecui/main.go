@@ -1881,6 +1881,13 @@ type overviewResponse struct {
 	NotDocumented int `json:"notDocumented"`
 }
 
+// leftOut is the response of the current run, still without its report. The
+// overview and the export both start from it, so they cannot disagree. The caller
+// holds s.mu and reads the spec under the same lock.
+func (s *UIServer) leftOut() overviewResponse {
+	return overviewResponse{StrictFindings: s.currentFindings, NotDocumented: s.currentNotDocumented}
+}
+
 // handleInsightOverview returns the whole-API insight report derived
 // from the last-generated spec and metadata.
 func (s *UIServer) handleInsightOverview(w http.ResponseWriter, r *http.Request) {
@@ -1889,7 +1896,7 @@ func (s *UIServer) handleInsightOverview(w http.ResponseWriter, r *http.Request)
 	sp := s.currentSpec
 	mt := s.currentMeta
 	analysis := s.currentAnalysis
-	resp := overviewResponse{StrictFindings: s.currentFindings, NotDocumented: s.currentNotDocumented}
+	resp := s.leftOut()
 	s.mu.RUnlock()
 	if sp == nil {
 		writeError(w, http.StatusConflict, "no spec yet — generate first")
@@ -2074,6 +2081,11 @@ func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 	sp := s.currentSpec
 	mt := s.currentMeta
 	cfg := s.currentCfg
+	// The export is what gets handed to an AI or pasted into an issue, so it
+	// carries the same analysis context the view shows, and the same account of
+	// what the run left out. Read with the spec, so they are of one run.
+	analysis := s.currentAnalysis
+	resp := s.leftOut()
 	s.mu.RUnlock()
 	if sp == nil {
 		writeError(w, http.StatusConflict, "no spec yet — generate first")
@@ -2108,18 +2120,18 @@ func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rep := insight.BuildOverview(sp, mt)
-	// The export is what gets handed to an AI or pasted into an issue, so it
-	// carries the same analysis context the view shows.
-	s.mu.RLock()
-	rep.Analysis = s.currentAnalysis
-	s.mu.RUnlock()
+	resp.OverviewReport = insight.BuildOverview(sp, mt)
+	resp.Analysis = analysis
 	if jsonFmt {
-		writeJSON(w, http.StatusOK, rep)
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
+	opts.NotDocumented = resp.NotDocumented
+	for _, f := range resp.StrictFindings {
+		opts.Shortfalls = append(opts.Shortfalls, insight.Shortfall(f))
+	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	_, _ = w.Write([]byte(insight.BuildExportMarkdown(rep, opts)))
+	_, _ = w.Write([]byte(insight.BuildExportMarkdown(resp.OverviewReport, opts)))
 }
 
 // handleLoadConfig reads an APISpec config YAML file from an absolute
