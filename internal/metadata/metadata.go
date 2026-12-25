@@ -543,6 +543,10 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 	roots := metadata.CallGraphRoots()
 	walked := make(map[*CallGraphEdge]bool, len(metadata.CallGraph))
+	// copied holds the instances already made below. Two generic functions that
+	// call each other (`walk[T]` and `visit[K]`) would each copy the other's call
+	// again for every copy entered, without end.
+	copied := map[[2]string]bool{}
 	for _, edge := range roots {
 		metadata.TraverseCallerChildren(edge, walked, func(parent, child *CallGraphEdge) {
 			if len(parent.TypeParamMap) > 0 && len(child.TypeParamMap) > 0 {
@@ -570,6 +574,12 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					newChild.Callee.identifier = nil
 					newChild.Callee.Edge = &newChild
 					newChild.Callee.buildIdentifier()
+
+					instance := [2]string{newChild.Caller.identifier.ID(InstanceID), newChild.Callee.identifier.ID(InstanceID)}
+					if copied[instance] {
+						return
+					}
+					copied[instance] = true
 
 					metadata.CallGraph = append(metadata.CallGraph, newChild)
 					metadata.Callers[newChild.Caller.identifier.ID(BaseID)] = append(metadata.Callers[newChild.Caller.identifier.ID(BaseID)], &newChild)

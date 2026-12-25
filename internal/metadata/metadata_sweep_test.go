@@ -24,6 +24,7 @@ import (
 	"go/types"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -1396,5 +1397,32 @@ func TestSweepFrameworkDetectorHelpers(t *testing.T) {
 	// isProjectRelatedPackage rejects mock packages outright.
 	if fd4.isProjectRelatedPackage("some/mockthing") {
 		t.Error("mock import should not be project-related")
+	}
+}
+
+// Two generic functions that call each other, with parameters named apart: the
+// walk copies a call for the type parameters it is reached with, and each copy
+// it enters must not copy the other call again. The walk ends (issue #1083).
+func TestGenericFunctionsCallingEachOther(t *testing.T) {
+	src := `package main
+
+func walk[T any](v T, n int) { if n > 0 { visit[T](v, n-1) } }
+func visit[K any](v K, n int) { if n > 0 { walk[K](v, n-1) } }
+func main() { walk[int](1, 3) }
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	done := make(chan *Metadata, 1)
+	go func() {
+		done <- GenerateMetadata(map[string]map[string]*ast.File{"main": {"main.go": file}},
+			map[*ast.File]*types.Info{file: info}, map[string]string{"main": "main"}, fset)
+	}()
+	select {
+	case m := <-done:
+		// Three calls written, and the few instances of the two inside.
+		if n := len(m.CallGraph); n < 3 || n > 12 {
+			t.Errorf("%d calls in the graph, want the three written and a few instances", n)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the walk does not end")
 	}
 }
