@@ -41,6 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   router takes the callback's prefix. A house router whose callback takes no
   router (`m.Group("/p", func() { m.Get("/x", h) })`) still keeps the prefix
   the nesting gives it (#1124).
+- **A list emptied inside `requestContext` or `responseContext` in the UI stays
+  empty after Save config and Load config.** The saved file named the list in
+  `replaceDefaults` but left the empty list out, so loading it, in the UI or with
+  `--config`, brought the framework's entries back. A list named in
+  `replaceDefaults` and not given now means none; before, the name was ignored
+  (#1107).
 - **A route registered in a function literal on a group it captures keeps the
   group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
   the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,

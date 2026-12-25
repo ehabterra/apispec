@@ -115,6 +115,31 @@ framework:
 	}
 }
 
+// A list named in replaceDefaults but not given is none, for a nested list and
+// a top-level one. Its siblings keep the built-in entries (issue #1107).
+func TestLayerNamedListWithoutEntriesIsNone(t *testing.T) {
+	preset := DefaultChiConfig().Framework
+	if len(preset.RequestContext.BodyAccessors) == 0 || len(preset.ParamPatterns) == 0 {
+		t.Fatal("the chi preset has no entries to drop")
+	}
+	cfg, err := LoadAPISpecConfigOnto(writeConfig(t, `
+framework:
+  replaceDefaults: [requestContext.bodyAccessors, paramPatterns]
+`), DefaultChiConfig())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := cfg.Framework.RequestContext.BodyAccessors; len(got) != 0 {
+		t.Errorf("bodyAccessors = %v, want none", got)
+	}
+	if got := cfg.Framework.ParamPatterns; len(got) != 0 {
+		t.Errorf("paramPatterns has %d entries, want none", len(got))
+	}
+	if got := cfg.Framework.RequestContext.TypeRegexes; !reflect.DeepEqual(got, preset.RequestContext.TypeRegexes) {
+		t.Errorf("typeRegexes = %v, want the preset's %v", got, preset.RequestContext.TypeRegexes)
+	}
+}
+
 // TestLayerRejectsUnknownReplaceName pins that a misspelt replaceDefaults entry
 // fails the load. Warning would leave the list merged while its author believes
 // it replaced — the same silent divergence the layering exists to end.
@@ -519,5 +544,12 @@ func TestMissingPresetLists(t *testing.T) {
 	want := []string{"requestContext.bodyAccessors", "routePatterns"}
 	if got := MissingPresetLists(preset, shorter); !reflect.DeepEqual(got, want) {
 		t.Errorf("lists missing an entry = %v, want %v", got, want)
+	}
+
+	// Loaded from a file that emptied it: named, and left out of the JSON.
+	loaded := FrameworkConfig{ReplaceDefaults: []string{"requestContext.bodyAccessors"}}
+	want = []string{"requestContext.bodyAccessors"}
+	if got := MissingPresetLists(preset, loaded); !reflect.DeepEqual(got, want) {
+		t.Errorf("lists named but not given = %v, want %v", got, want)
 	}
 }
