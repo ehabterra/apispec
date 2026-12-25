@@ -330,6 +330,12 @@ func TestApplyOverridesMatchingAndFields(t *testing.T) {
 				want:     false,
 			},
 			{
+				name:     "local handler variable's full name does not match",
+				override: "github.com/org/svc/api.fv",
+				route:    RouteInfo{Package: "github.com/org/svc/api", Function: "github.com/org/svc/api.fv", HandlerVariable: true},
+				want:     false,
+			},
+			{
 				name:     "anonymous closure does not match",
 				override: "FuncLit:main.go:10:5",
 				route:    RouteInfo{Package: "github.com/org/svc/api", Function: "github.com/org/svc/api.FuncLit:main.go:10:5"},

@@ -251,7 +251,7 @@ overrides:
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `functionName` | string | Bare function or method name (`GetUser`), receiver and method (`Handler.GetUser`), package-qualified name (`api.GetUser`), or full import path (`github.com/your-org/service/internal/api.GetUser`). A bare name matches every handler of that name across packages; qualify with `pkg.Func` or `Type.Method` to target one. |
+| `functionName` | string | Bare function or method name (`GetUser`), receiver and method (`Handler.GetUser`), package-qualified name (`api.GetUser`), or full import path (`github.com/your-org/service/internal/api.GetUser`). A bare name matches every handler of that name across packages; qualify with `pkg.Func` or `Type.Method` to target one. A handler held in a local variable or a parameter (`fv := api.GetUser`), or written as a function literal, matches no override. |
 | `summary` | string | Operation summary (replaces any Go doc-comment summary). |
 | `description` | string | Operation description (replaces any Go doc-comment description). |
 | `tags` | list | Operation tags. |
