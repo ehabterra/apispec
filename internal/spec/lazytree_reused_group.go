@@ -245,6 +245,19 @@ func callsInWrites(rels []*metadata.AssignmentLink) map[string]*metadata.Assignm
 	return inside
 }
 
+// writesInBody is every write of the variable in the function the call is made
+// in. An edge's own AssignmentMap is not that: for a call in main or init, which
+// nothing calls, the metadata files the call's own write there (#580), so
+// `g = g.Group("/v2")` read back one write, itself, and a variable written in
+// two arms of an `if` could place none of them (#1116). The function's map holds
+// them all; writesOf stays the answer where it has none.
+func writesInBody(r *middlewareReader, name string) []metadata.Assignment {
+	if writes := r.body.assigns[name]; len(writes) > 0 {
+		return withMethodDecls(writes, r.body, name, r.meta)
+	}
+	return r.writesOf(name)
+}
+
 // reachingLinks returns the writes of a variable that may be its value at the
 // call edge: one when it certainly is, none where the facts cannot place a write
 // or the call, or where a value that is no link of rels may reach it (a copy of
@@ -266,7 +279,7 @@ func reachingLinks(meta *metadata.Metadata, flow *blockIndex, edge *metadata.Cal
 		at = readPoint{pos: assignmentPos(meta, own.Assignment), strict: true}
 	}
 	r := &middlewareReader{edge: edge, meta: meta, flow: flow, body: body, open: map[readKey]bool{}}
-	chosen, _, none, placed := r.chooseWrites(ident, r.writesOf(name), at)
+	chosen, _, none, placed := r.chooseWrites(ident, writesInBody(r, name), at)
 	if none || !placed {
 		return nil
 	}
