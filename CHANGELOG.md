@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A helper that indexes the form is followed when its call is an argument.**
+  With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
+  `ints(index(r, "labels"))` gave no parameter, while assigning the result first
+  did. `r.PostForm[k]` and `r.URL.Query()[k]` helpers are followed there too
+  (#1104).
 - **A parameter read by indexing the request's form or query is documented.**
   `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
   are now arrays of strings, when the key is a constant or a helper's parameter

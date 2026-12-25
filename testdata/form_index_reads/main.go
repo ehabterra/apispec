@@ -335,6 +335,75 @@ func fieldOutgoing(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
+func indexed(r *http.Request, k string) []string { return r.Form[k] }
+
+func posted(r *http.Request, k string) []string { return r.PostForm[k] }
+
+func count(v []string) int { return len(v) }
+
+func same(v []string) []string { return v }
+
+func counted(r *http.Request, k string) int { return count(indexed(r, k)) }
+
+func relayed(r *http.Request, k string) []string { return same(same(indexed(r, k))) }
+
+func nestedArgument(w http.ResponseWriter, r *http.Request) {
+	_ = count(indexed(r, "labels"))
+	w.WriteHeader(204)
+}
+
+func nestedDeep(w http.ResponseWriter, r *http.Request) {
+	_ = count(same(same(indexed(r, "deep"))))
+	w.WriteHeader(204)
+}
+
+func nestedHelpers(w http.ResponseWriter, r *http.Request) {
+	_ = count(relayed(r, "forwarded"))
+	_ = counted(r, "returned")
+	w.WriteHeader(204)
+}
+
+func (s *server) nestedMethod(w http.ResponseWriter, r *http.Request) {
+	_ = count(s.queried(r, "owner"))
+	w.WriteHeader(204)
+}
+
+func nestedCondition(w http.ResponseWriter, r *http.Request) {
+	if count(indexed(r, "condition")) > 0 {
+		w.WriteHeader(204)
+	}
+}
+
+func nestedRange(w http.ResponseWriter, r *http.Request) {
+	for range same(indexed(r, "ranged")) {
+	}
+	w.WriteHeader(204)
+}
+
+func nestedTwice(w http.ResponseWriter, r *http.Request) {
+	_ = count(indexed(r, "left"))
+	_ = count(indexed(r, "right"))
+	_ = count(indexed(r, "left"))
+	w.WriteHeader(204)
+}
+
+func nestedPosted(w http.ResponseWriter, r *http.Request) {
+	_ = count(posted(r, "ids"))
+	w.WriteHeader(204)
+}
+
+func nestedOutgoing(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	_ = count(indexed(out, "sent"))
+	w.WriteHeader(204)
+}
+
+func nestedExpression(w http.ResponseWriter, r *http.Request) {
+	_ = len(indexed(r, "length"))
+	_ = count(append([]string{}, indexed(r, "spread")...))
+	w.WriteHeader(204)
+}
+
 func main() {
 	s := &server{}
 	mux := http.NewServeMux()
@@ -372,5 +441,15 @@ func main() {
 	mux.HandleFunc("POST /fields-posted", fieldsPosted)
 	mux.HandleFunc("GET /field-writes", fieldWrites)
 	mux.HandleFunc("GET /field-outgoing", fieldOutgoing)
+	mux.HandleFunc("GET /nested", nestedArgument)
+	mux.HandleFunc("GET /nested-deep", nestedDeep)
+	mux.HandleFunc("GET /nested-helpers", nestedHelpers)
+	mux.HandleFunc("GET /nested-method", s.nestedMethod)
+	mux.HandleFunc("GET /nested-condition", nestedCondition)
+	mux.HandleFunc("GET /nested-range", nestedRange)
+	mux.HandleFunc("GET /nested-twice", nestedTwice)
+	mux.HandleFunc("POST /nested-posted", nestedPosted)
+	mux.HandleFunc("GET /nested-expression", nestedExpression)
+	mux.HandleFunc("GET /nested-outgoing", nestedOutgoing)
 	_ = http.ListenAndServe(":8080", mux)
 }
