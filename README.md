@@ -275,8 +275,8 @@ handler was reached by following `r.GET`'s handler argument, not by matching a
 comment. `gin.H` is a map, so `H` is an open object. `c.Param` returns a
 string, but this handler refuses an `id` that `strconv.Atoi` cannot read, so `id`
 is documented as `integer`. If it fell back to a value of its own instead, `id`
-would stay `string`. (This is on `main` and comes with the next release; v0.5.18
-and earlier give `string` here.) (By
+would stay `string`. (From v0.5.19; earlier
+versions give `string` here.) (By
 default operation ids and schema names are fully-qualified Go symbols; see the
 next section.)
 

@@ -121,7 +121,7 @@ warnings the run already prints. Bare `--strict` gates on everything; a value
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security`   | auth middleware matched no `securityMappings` entry | the endpoints behind it are documented as **public** |
+| `security`   | auth middleware matched no `securityMappings` entry, a middleware variable holds a value that could not be read, or only an entry on its package covers it | the endpoints behind it are documented as **public** |
 | `paths`      | a registration's path is built at runtime, or nothing matched at all | the endpoint is **missing entirely** |
 | `schemas`    | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | `--max-nodes` or `--max-nodes-per-route` cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |

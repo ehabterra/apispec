@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.19] - 2026-12-25
+
+Routes on a group variable that is written more than once keep the prefix and
+security of the group they were added to, and apispec finishes on large projects
+that never ended before. Headers a proxy sets are no longer request parameters,
+and a parameter the handler parses has the parsed type. Paths, security,
+parameters and statuses can change on regeneration; see Changed and Fixed. To
+stay on the earlier output for now, install `@v0.5.18`.
+
 ### Changed
 
 - **Headers a proxy sets are no longer documented as request parameters.**
@@ -51,8 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (after an `if`, or in a loop that reassigns the variable) is documented under
   each of them, except where one group is made from the other or a helper gets
   the variable (#1071). Not changed: a variable that takes its next value from a helper
-  it was handed to (`g = sub(g, "/a")`), and a router held in a struct field,
-  which is still documented without its group's prefix (#1053).
+  it was handed to (`g = sub(g, "/a")`), whose routes are missing (#1089), and a
+  router held in a struct field, which is still documented without its group's
+  prefix (#676) (#1053).
 
 - **Responses sent through the project's own `ResponseWriter` type keep their
   status.** Many projects wrap the writer to record the status for logs or
@@ -2573,7 +2583,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.18...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.19...HEAD
+[0.5.19]: https://github.com/ehabterra/apispec/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/ehabterra/apispec/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/ehabterra/apispec/compare/v0.5.16...v0.5.17
 [0.5.16]: https://github.com/ehabterra/apispec/compare/v0.5.15...v0.5.16
