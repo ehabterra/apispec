@@ -52,7 +52,7 @@ func TestTestdata_OutboundResponseHeader(t *testing.T) {
 		{
 			fixture: "helper_response_header",
 			cfg:     spec.DefaultHTTPConfig(),
-			want:    []string{"X-Req-Method", "X-Req-Function", "X-Req-Same", "X-Func-Field", "X-Shadowed", "X-Shadowed-Variable", "X-Deferred-Function", "X-Deferred-Method"},
+			want:    []string{"X-Req-Method", "X-Req-Function", "X-Req-Same", "X-Func-Field", "X-Method-Expression", "X-Shadowed", "X-Shadowed-Variable", "X-Deferred-Function", "X-Deferred-Method"},
 			reject: []string{
 				"X-Method", "X-Values", "X-Two-Hops", "X-Own-Interface", "X-Promoted",
 				"X-Function", "X-Either", "X-Variable", "X-Passed", "X-Typed", "X-Typed-Pair",

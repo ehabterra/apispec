@@ -24,6 +24,9 @@ func headerOf(w http.ResponseWriter) http.Header  { return w.Header() }
 func requestHeaderOf(r *http.Request) http.Header { return r.Header }
 func same(h http.Header) http.Header              { return h }
 
+func (Base) Headers(r *http.Request) http.Header { return r.Header }
+func Headers() http.Header                       { return out.Header() }
+
 var out http.ResponseWriter
 
 func shadowed(*http.Request) http.Header { return out.Header() }
@@ -72,6 +75,7 @@ func (b *Base) Total(ctx *Context) {
 	_ = requestHeaderOf(b.Req).Get("X-Req-Function")
 	_ = same(b.Req.Header).Get("X-Req-Same")
 	_ = b.hdr().Get("X-Func-Field")
+	_ = Base.Headers(Base{}, b.Req).Get("X-Method-Expression")
 	_ = deferred(b).Get("X-Deferred-Function")
 	_ = b.Deferred().Get("X-Deferred-Method")
 }
@@ -97,5 +101,6 @@ func main() {
 	})
 	_ = shadowed(nil)
 	_ = hdr()
+	_ = Headers()
 	_ = http.ListenAndServe(":8080", nil)
 }

@@ -3817,7 +3817,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		cgEdge.ChainParent = chainParent
 		cgEdge.Receiver = receiver
 		if info != nil {
-			cgEdge.StaticCallee = typeutil.StaticCallee(info, call) != nil
+			if fn := typeutil.StaticCallee(info, call); fn != nil {
+				cgEdge.StaticCallee = (fn.Signature().Recv() != nil) == (metadata.StringPool.GetString(cgEdge.Callee.RecvType) != "")
+			}
 			if rt := info.TypeOf(call); rt != nil {
 				if _, tuple := rt.(*types.Tuple); !tuple {
 					cgEdge.ResultType = typeStringOf(metadata, rt)

@@ -332,9 +332,10 @@ func (w requestOriginWalker) returnedSide(value *metadata.CallArgument, hops int
 	}
 	switch value.GetKind() {
 	case metadata.KindSelector:
-		if value.Sel != nil && value.Sel.GetName() == "Header" && value.X != nil &&
-			strings.TrimPrefix(value.X.GetType(), "*") == "net/http.Request" {
-			return headerSideRequest
+		if value.Sel != nil && value.Sel.GetName() == "Header" {
+			if t := value.X.TypeRef().Core(); t.IsNamed() && t.Pkg == "net/http" && t.Name == "Request" {
+				return headerSideRequest
+			}
 		}
 	case metadata.KindCall:
 		ref := w.calledHelper(value)
