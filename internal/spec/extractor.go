@@ -7947,21 +7947,36 @@ func overrideMatchesRoute(overrideName string, route *RouteInfo) bool {
 	if decl == "" || strings.HasPrefix(decl, "FuncLit:") {
 		return false
 	}
+	// A handler read from a struct field renders as its field path
+	// (`Deps.Handler.List`, `Deps` a type in the route's package). A suffix
+	// starting inside that path would read the field name as a receiver type, so
+	// the path matches only names covering all of it; the declared receiver is
+	// matched below.
+	i := strings.LastIndexByte(decl, '.')
+	fieldPath := false
+	if i >= 0 && route.Metadata != nil {
+		if j := strings.LastIndexByte(decl[:i], '.'); j >= 0 {
+			fieldPath = findType(route.Metadata, route.Package, decl[:j]) != nil
+		}
+	}
+	matchDecl := func(qualified string) bool {
+		return matchQualifiedName(qualified, overrideName) && (!fieldPath || len(overrideName) >= len(decl))
+	}
 	canonical := decl
 	if route.Package != "" && !strings.HasPrefix(decl, route.Package+".") {
 		canonical = route.Package + "." + decl
 	}
-	if matchQualifiedName(canonical, overrideName) {
+	if matchDecl(canonical) {
 		return true
 	}
 	var declaredPkg string
 	if route.Metadata != nil && route.Package != "" {
 		declaredPkg = route.Metadata.PackageDeclaredName(route.Package)
-		if declaredPkg != "" && matchQualifiedName(declaredPkg+"."+decl, overrideName) {
+		if declaredPkg != "" && matchDecl(declaredPkg+"."+decl) {
 			return true
 		}
 	}
-	if i := strings.LastIndexByte(decl, '.'); i >= 0 && route.Metadata != nil {
+	if i >= 0 && route.Metadata != nil {
 		if recv := receiverTypeName(route.Metadata, route.Package, decl[:i]); recv != "" && recv != decl[:i] {
 			methodDecl := recv + decl[i:]
 			full := methodDecl

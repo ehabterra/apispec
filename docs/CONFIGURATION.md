@@ -251,12 +251,12 @@ overrides:
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `functionName` | string | Bare function or method name (`GetUser`), receiver and method (`Handler.GetUser`), package-qualified name (`api.GetUser`), or full import path (`github.com/your-org/service/internal/api.GetUser`). A bare name matches every handler of that name across packages; qualify with `pkg.Func` or `Type.Method` to target one. A handler held in a local variable or a parameter (`fv := api.GetUser`), or written as a function literal, matches no override. |
+| `functionName` | string | Bare function or method name (`GetUser`), receiver and method (`Handler.GetUser`), package-qualified name (`api.GetUser`), or full import path (`github.com/your-org/service/internal/api.GetUser`). A bare name matches every handler of that name across packages; qualify with `pkg.Func` or `Type.Method` to target one. For a handler read from a struct field (`deps.Handler.List`), `Type.Method` names the method's receiver type (`UserHandler.List`), not the field; the field path matches only in full (`Deps.Handler.List`, or with its package). A handler held in a local variable or a parameter (`fv := api.GetUser`), or written as a function literal, matches no override. |
 | `summary` | string | Operation summary (replaces any Go doc-comment summary). |
 | `description` | string | Operation description (replaces any Go doc-comment description). |
 | `tags` | list | Operation tags. |
 | `responseStatus` | int | Adds that status response if absent, or selects the existing one; other statuses on the operation stay. |
-| `responseType` | string | Go type for the body of the response `responseStatus` names. When `responseStatus` is omitted, sets the body of the 2xx response(s) (or existing responses when none is 2xx, or creates a response at `defaults.responseStatus` when the route has none). |
+| `responseType` | string | Go type for the body of the response `responseStatus` names. When `responseStatus` is omitted, sets the body of the 2xx response(s) (or existing responses when none is 2xx, or creates a response at `defaults.responseStatus` when the route has none). Write generic type arguments with their import path (`common.Page[github.com/your-org/service/internal/api.User]`): a bare argument, the `User` in `common.Page[User]`, can resolve to a `User` declared in the generic type's package rather than the handler's. |
 
 ## `include` / `exclude`
 

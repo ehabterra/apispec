@@ -80,7 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   import path, `description` was ignored, `responseStatus` never added a
   response, and `responseType` set `BodyType` without building the response
   schema. `functionName` now matches a bare handler or method name (`GetUser`),
-  `Type.Method`, `pkg.GetUser` (by path suffix or declared package name) and the
+  `Type.Method` (the method's receiver type, also for a handler read from a
+  struct field), `pkg.GetUser` (by path suffix or declared package name) and the
   full import path; `description` sets the operation description;
   `responseStatus` adds or updates that response; and `responseType` sets the
   schema of the response `responseStatus` names, or of the 2xx response(s) when

@@ -312,6 +312,30 @@ func TestApplyOverridesMatchingAndFields(t *testing.T) {
 				want:     true,
 			},
 			{
+				name:     "field-path method handler by full field path",
+				override: "github.com/org/svc/users/v2.Deps.Handler.List",
+				route:    RouteInfo{Metadata: meta, Package: "github.com/org/svc/users/v2", Function: "github.com/org/svc/users/v2" + TypeSep + "Deps.Handler.List"},
+				want:     true,
+			},
+			{
+				name:     "field-path method handler by bare method name",
+				override: "List",
+				route:    RouteInfo{Metadata: meta, Package: "github.com/org/svc/users/v2", Function: "github.com/org/svc/users/v2" + TypeSep + "Deps.Handler.List"},
+				want:     true,
+			},
+			{
+				name:     "field name is not read as the receiver type",
+				override: "Handler.List",
+				route:    RouteInfo{Metadata: meta, Package: "github.com/org/svc/users/v2", Function: "github.com/org/svc/users/v2" + TypeSep + "Deps.Handler.List"},
+				want:     false,
+			},
+			{
+				name:     "cross-package receiver by package-qualified Type.Method",
+				override: "auth.Handler.Login",
+				route:    RouteInfo{Metadata: meta, Package: "github.com/org/svc/users/v2", Function: "github.com/org/svc/users/v2" + TypeSep + "github.com/org/svc/auth.Handler.Login"},
+				want:     true,
+			},
+			{
 				name:     "substring without boundary does not match",
 				override: "User",
 				route:    RouteInfo{Package: "github.com/org/svc/api", Function: "github.com/org/svc/api.GetUser"},
