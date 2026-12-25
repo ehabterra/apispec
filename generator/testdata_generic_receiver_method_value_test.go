@@ -104,6 +104,9 @@ func TestTestdata_GenericReceiverBodies(t *testing.T) {
 		{"GET", "/handler/assigned", "", "200", result},
 		{"GET", "/handler/returned", "", "200", result},
 		{"GET", "/handler/mixed", "", "200", result},
+		{"GET", "/users/report", "", "200", `{"$ref":"#/components/schemas/github_com_gin-gonic_gin_H"}`},
+		{"GET", "/handler/error-map", "", "200", `{"$ref":"#/components/schemas/github_com_gin-gonic_gin_H"}`},
+		{"GET", "/handler/generic", "", "default", `{"type":"object"}`},
 		{"POST", "/handler/literal-bound", result, "default", `{"type":"object"}`},
 	}
 	schemaJSON := func(content map[string]intspec.MediaType) string {
@@ -149,27 +152,26 @@ func TestTestdata_GenericReceiverBodies(t *testing.T) {
 		}
 	}
 
-	component := func(path string) *spec.Schema {
-		media := opFor(pathItem(t, out, path), "GET").Responses["200"].Content["application/json"]
+	component := func(verb, path, status string) *spec.Schema {
+		media := opFor(pathItem(t, out, path), verb).Responses[status].Content["application/json"]
 		if media.Schema == nil {
-			t.Fatalf("GET %s: no response schema", path)
+			t.Fatalf("%s %s: no response schema", verb, path)
 		}
 		schema := out.Components.Schemas[strings.TrimPrefix(media.Schema.Ref, "#/components/schemas/")]
 		if schema == nil || schema.Properties["items"] == nil {
-			t.Fatalf("GET %s: no page component for %q", path, media.Schema.Ref)
+			t.Fatalf("%s %s: no page component for %q", verb, path, media.Schema.Ref)
 		}
 		return schema
 	}
-	for path, item := range map[string]string{"/users/page": user, "/orders/page": order} {
-		b, _ := json.Marshal(component(path).Properties["items"].Items)
-		if string(b) != item {
-			t.Errorf("GET %s items: %s, want %s", path, b, item)
+	for _, tc := range []struct{ verb, path, status, item string }{
+		{"GET", "/users/page", "200", user},
+		{"GET", "/orders/page", "200", order},
+		{"POST", "/nested", "201", user},
+	} {
+		b, _ := json.Marshal(component(tc.verb, tc.path, tc.status).Properties["items"].Items)
+		if string(b) != tc.item {
+			t.Errorf("%s %s items: %s, want %s", tc.verb, tc.path, b, tc.item)
 		}
-	}
-
-	nested := opFor(pathItem(t, out, "/nested"), "POST")
-	if nested == nil || !responseRefsType(nested.Responses, "Page_") || !responseRefsType(nested.Responses, "User") {
-		t.Errorf("POST /nested: want Page[User], got %+v", nested)
 	}
 }
 

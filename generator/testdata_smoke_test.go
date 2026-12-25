@@ -190,6 +190,28 @@ func noDanglingRefs(t *testing.T, out *spec.OpenAPISpec) {
 	for _, s := range out.Components.Schemas {
 		walk(s)
 	}
+	walkContent := func(content map[string]intspec.MediaType) {
+		for _, media := range content {
+			walk(media.Schema)
+		}
+	}
+	for _, item := range out.Paths {
+		for _, method := range []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"} {
+			op := opFor(item, method)
+			if op == nil {
+				continue
+			}
+			for _, param := range op.Parameters {
+				walk(param.Schema)
+			}
+			if op.RequestBody != nil {
+				walkContent(op.RequestBody.Content)
+			}
+			for _, response := range op.Responses {
+				walkContent(response.Content)
+			}
+		}
+	}
 
 	for _, name := range refs {
 		if _, ok := out.Components.Schemas[name]; !ok {
