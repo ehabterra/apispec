@@ -86,9 +86,9 @@ that someone else has already opened.
   comment saying it is being worked on in an open pull request, it is taken.
   Please don't open a competing pull request for it; ask on the issue instead.
 - **Say you're taking it.** Comment `/take` on the issue and a bot assigns it
-  to you. Comment `/release` to give it back if you can't continue. A `/take`
-  claim lasts until you release it or a maintainer does; closing one of your
-  pull requests doesn't release it.
+  to you. Comment `/release` to give it back if you can't continue. Closing one
+  of your pull requests doesn't release a `/take` claim. How long a claim lasts
+  is under [How long a claim lasts](#how-long-a-claim-lasts).
 - **Opening a pull request claims it too.** Link the issue with a closing
   keyword in the pull request description, such as `Fixes #123`. A scheduled
   bot assigns the issue to the author of the first open pull request that links
@@ -102,15 +102,74 @@ that someone else has already opened.
   If you can't finish, comment `/release` on the issue (or just say so). A
   maintainer can also release a claim by unassigning you; the bot won't put the
   assignment back, so ask on the issue if you want it again.
-- **Stale claims.** If an assigned issue has had no activity for about two
-  weeks, a maintainer may check in and, without a reply, release it for
-  someone else.
 - **Already assigned?** If you open a pull request for an issue someone else
   holds, the bot says so on your pull request and a maintainer will look at how
   the two pieces of work fit together. If two pull requests claim the same issue
   at the same moment, the earlier claim stands and the bot withdraws the other. Occasionally two pull requests for the
   same issue both arrive; the maintainers then merge the one that fits the
   codebase best and explain why on the other.
+
+### How long a claim lasts
+
+A claimed issue is closed to everyone else, so a claim has a time limit. A
+maintainer always reminds you first, in a comment, and nothing is released
+without that reminder.
+
+| Situation | Reminder | Released |
+|-----------|----------|----------|
+| No pull request and no update from you | after 7 days | 3 days later |
+| Updates from you, but no pull request yet | after 21 days | 30 days after you claimed it |
+| Your pull request is waiting for you | after 14 days | 7 days later |
+| Your pull request is waiting for a maintainer | never | never |
+
+**Urgent issues, labelled `P0`, have shorter limits**, because they hold up the
+next version or give many users wrong output:
+
+| Situation (`P0`) | Reminder | Released |
+|------------------|----------|----------|
+| No pull request and no update from you | after 2 days | 1 day later |
+| Updates from you, but no pull request yet | after 5 days | 7 days after you claimed it |
+| Your pull request is waiting for you | after 3 days | 2 days later |
+
+If a claimed issue becomes `P0` later, the shorter limits count from the day it
+gets the label.
+
+- **An update** is any comment of yours on the issue or its pull request that
+  says where you are, or a new commit on the pull request. One sentence is
+  enough.
+- **A draft pull request counts as a pull request.** Opening one early is the
+  easiest way to keep your claim.
+- **Your pull request is waiting for you** when a maintainer asked for a change
+  or a question is open, when a check fails because of your change, or when it
+  conflicts with `main`. If you answered and nothing is left for you to do, it
+  is waiting for a maintainer and the clock stops.
+- **After a release** the issue is free for anyone, including you: `/take`
+  claims it again if nobody else has. An open pull request for it is closed at
+  the same time, because an open one keeps the issue claimed. To go on with it,
+  comment `/take` first, then reopen it. If someone else continues from your
+  commits, you keep the credit for them.
+- A release says nothing about you or your work. It only lets somebody else try.
+
+#### Asking for more time
+
+Comment on the issue before the limit, or in reply to the reminder, and say
+until when, for example:
+
+> I need more time, until 15 January.
+
+- **You don't have to give a reason.** Holidays, exams, work or a harder problem
+  than expected are all fine.
+- **Up to 14 more days is yours as soon as you ask**, once per claim. No one has
+  to approve it.
+- **For longer, or a second time,** a maintainer answers on the issue. Until
+  then the issue stays yours.
+- **For a `P0` issue** a maintainer has to agree first, and may suggest that
+  somebody helps you or takes over.
+- **Missed the limit?** Ask on the issue anyway. If nobody else has started, you
+  get it back.
+
+These limits apply from 26 December 2026. For an issue claimed before that, they
+count from that day.
 
 ## Making Changes
 
