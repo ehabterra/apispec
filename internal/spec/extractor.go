@@ -172,6 +172,11 @@ type RouteInfo struct {
 	// (issue #428).
 	PathUnresolved bool
 
+	// VerbsUnknown marks a route registered for a package verb list that
+	// loaded code changes. It is reported instead of documented unless the
+	// verbs were read some other way.
+	VerbsUnknown bool
+
 	// PathCatchAllAppended marks a route whose last segment is the catch-all
 	// RoutePattern.PathCatchAll added, not one the program wrote. It reads as
 	// a template parameter like any other, so without the mark an unreadable
@@ -943,6 +948,12 @@ func (e *Extractor) executeRoutePattern(node TrackerNodeInterface, routeInfo *Ro
 			if found {
 				bestPriority = priority
 			}
+		}
+	}
+
+	if found {
+		if list := verbListChainOf(e.contextProvider, e.cfg, node.GetEdge()); list != nil && list.changed {
+			routeInfo.VerbsUnknown = true
 		}
 	}
 
@@ -1988,6 +1999,7 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 				(*routes)[i].MountPath == routeInfo.MountPath &&
 				(*routes)[i].Path == routeInfo.Path &&
 				(*routes)[i].Method == routeInfo.Method &&
+				(*routes)[i].verbsUnread() == routeInfo.verbsUnread() &&
 				sameUpgradeProvenance((*routes)[i], routeInfo) {
 				mergeRouteExtraction((*routes)[i], routeInfo)
 				found = true
@@ -2058,6 +2070,10 @@ func mergeRouteExtraction(existing, next *RouteInfo) {
 		existing.addVerb(verb)
 	}
 	existing.addVerb(next.Method)
+}
+
+func (r *RouteInfo) verbsUnread() bool {
+	return r.VerbsUnknown && !r.MethodExplicit
 }
 
 // addVerb records verb as one more method the route is registered for, unless
