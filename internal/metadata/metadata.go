@@ -542,8 +542,9 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	metadata.BuildCallGraphMaps()
 
 	roots := metadata.CallGraphRoots()
+	walked := make(map[*CallGraphEdge]bool, len(metadata.CallGraph))
 	for _, edge := range roots {
-		metadata.TraverseCallerChildren(edge, func(parent, child *CallGraphEdge) {
+		metadata.TraverseCallerChildren(edge, walked, func(parent, child *CallGraphEdge) {
 			if len(parent.TypeParamMap) > 0 && len(child.TypeParamMap) > 0 {
 				missing := false
 				for k := range parent.TypeParamMap {

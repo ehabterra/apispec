@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/importer"
 	"go/parser"
@@ -495,18 +496,48 @@ func TestSweepTraverseCallerChildrenSelfLoop(t *testing.T) {
 	m.CallGraph = []CallGraphEdge{edgeAB, edgeBB}
 	m.BuildCallGraphMaps()
 
+	// b's call to itself is handed over under a's call and under itself.
 	var visits int
-	m.TraverseCallerChildren(&m.CallGraph[0], func(parent, child *CallGraphEdge) { visits++ })
-	if visits != 1 {
-		t.Errorf("self loop should be visited once, got %d", visits)
+	m.TraverseCallerChildren(&m.CallGraph[0], map[*CallGraphEdge]bool{}, func(parent, child *CallGraphEdge) { visits++ })
+	if visits != 2 {
+		t.Errorf("want the self call handed over twice, got %d", visits)
 	}
+}
 
-	// At the self-calling depth cap the child edge is skipped entirely.
-	m.callDepth[m.CallGraph[0].Callee.BaseID()] = MaxSelfCallingDepth
-	visits = 0
-	m.TraverseCallerChildren(&m.CallGraph[0], func(parent, child *CallGraphEdge) { visits++ })
-	if visits != 0 {
-		t.Errorf("capped self loop should be skipped, got %d visits", visits)
+// Issue #1083: the walk entered a call once per path to it. Here every function
+// of a layer calls every function of the next, so 25 layers of 3 hold 219 calls
+// and 3^24 paths. The work is counted, not timed.
+func TestTraverseCallerChildrenEntersACallOnce(t *testing.T) {
+	const layers, width = 25, 3
+	name := func(layer, i int) string { return fmt.Sprintf("f%d_%d", layer, i) }
+	m := sweepMeta()
+	m.CallGraph = []CallGraphEdge{}
+	for i := range width {
+		m.CallGraph = append(m.CallGraph, CallGraphEdge{Caller: sweepCall(m, "main", "p"), Callee: sweepCall(m, name(0, i), "p")})
+	}
+	for l := range layers - 1 {
+		for i := range width {
+			for j := range width {
+				m.CallGraph = append(m.CallGraph, CallGraphEdge{Caller: sweepCall(m, name(l, i), "p"), Callee: sweepCall(m, name(l+1, j), "p")})
+			}
+		}
+	}
+	m.BuildCallGraphMaps()
+
+	limit := len(m.CallGraph) * width
+	visits := 0
+	done := map[*CallGraphEdge]bool{}
+	seen := map[*CallGraphEdge]bool{}
+	for i := range width {
+		m.TraverseCallerChildren(&m.CallGraph[i], done, func(parent, child *CallGraphEdge) {
+			seen[child] = true
+			if visits++; visits > limit {
+				t.Fatalf("more than %d calls handed over", limit)
+			}
+		})
+	}
+	if want := len(m.CallGraph) - width; len(seen) != want {
+		t.Errorf("want all %d calls below the roots reached, got %d", want, len(seen))
 	}
 }
 
