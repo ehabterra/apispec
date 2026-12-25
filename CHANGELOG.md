@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/api/v2/users` now, as are the arms of an else-if chain or a switch, and two
   blocks that each declare a group of the same name no longer mix their
   prefixes. A plain `if` with no `else` still documents only the group it makes
-  (#1112) (#1116, #1117).
+  (#1071) (#1116, #1117).
 - **A helper that indexes the form is followed when its call is an argument.**
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first
