@@ -24,6 +24,7 @@ import (
 
 type RequestIndexRead struct {
 	Request  string
+	Member   bool
 	Query    bool
 	PostForm bool
 	Key      string
@@ -160,9 +161,9 @@ func requestIndexRead(index *ast.IndexExpr, info *types.Info, params, reassigned
 	var read RequestIndexRead
 	switch x := ast.Unparen(index.X).(type) {
 	case *ast.SelectorExpr:
-		read.Request = requestParamOfField(x, info, reassigned, "Form")
+		read.Request, read.Member = requestOfField(x, info, reassigned, "Form")
 		if read.Request == "" {
-			read.Request = requestParamOfField(x, info, reassigned, "PostForm")
+			read.Request, read.Member = requestOfField(x, info, reassigned, "PostForm")
 			read.PostForm = true
 		}
 	case *ast.CallExpr:
@@ -178,7 +179,7 @@ func requestIndexRead(index *ast.IndexExpr, info *types.Info, params, reassigned
 		if !ok {
 			return read, false
 		}
-		read.Request = requestParamOfField(url, info, reassigned, "URL")
+		read.Request, read.Member = requestOfField(url, info, reassigned, "URL")
 		read.Query = true
 	default:
 		return read, false
@@ -203,26 +204,62 @@ func requestIndexRead(index *ast.IndexExpr, info *types.Info, params, reassigned
 	return read, true
 }
 
-func requestParamOfField(sel *ast.SelectorExpr, info *types.Info, reassigned map[types.Object]bool, name string) string {
+func requestOfField(sel *ast.SelectorExpr, info *types.Info, reassigned map[types.Object]bool, name string) (string, bool) {
 	field, ok := info.Uses[sel.Sel].(*types.Var)
 	if !ok || !field.IsField() || field.Name() != name || field.Pkg() == nil || field.Pkg().Path() != "net/http" {
-		return ""
+		return "", false
 	}
-	id, ok := ast.Unparen(sel.X).(*ast.Ident)
-	if !ok {
-		return ""
+	switch x := ast.Unparen(sel.X).(type) {
+	case *ast.Ident:
+		v, ok := info.Uses[x].(*types.Var)
+		if !ok || v.Kind() != types.ParamVar || reassigned[v] {
+			return "", false
+		}
+		if ptr, ok := v.Type().(*types.Pointer); ok && isHTTPRequest(ptr.Elem()) {
+			return x.Name, false
+		}
+	case *ast.SelectorExpr, *ast.CallExpr:
+		t := info.TypeOf(x)
+		if t == nil {
+			return "", false
+		}
+		if ptr, ok := t.Underlying().(*types.Pointer); ok {
+			t = ptr.Elem()
+		}
+		if isHTTPRequest(t) {
+			return memberPath(x, info), true
+		}
 	}
-	v, ok := info.Uses[id].(*types.Var)
-	if !ok || v.Kind() != types.ParamVar || reassigned[v] {
-		return ""
+	return "", false
+}
+
+func isHTTPRequest(t types.Type) bool {
+	named, ok := types.Unalias(t).(*types.Named)
+	return ok && named.Obj().Name() == "Request" && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "net/http"
+}
+
+func memberPath(e ast.Expr, info *types.Info) string {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		if _, ok := info.Uses[e].(*types.Var); ok {
+			return e.Name
+		}
+	case *ast.SelectorExpr:
+		if selection := info.Selections[e]; selection != nil && selection.Kind() == types.FieldVal {
+			if owner := memberPath(e.X, info); owner != "" {
+				return owner + "." + e.Sel.Name
+			}
+		}
+	case *ast.CallExpr:
+		method, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr)
+		if !ok || len(e.Args) != 0 {
+			return ""
+		}
+		if selection := info.Selections[method]; selection != nil && selection.Kind() == types.MethodVal {
+			if owner := memberPath(method.X, info); owner != "" {
+				return owner + "." + method.Sel.Name + "()"
+			}
+		}
 	}
-	ptr, ok := v.Type().(*types.Pointer)
-	if !ok {
-		return ""
-	}
-	named, ok := types.Unalias(ptr.Elem()).(*types.Named)
-	if !ok || named.Obj().Name() != "Request" || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != "net/http" {
-		return ""
-	}
-	return id.Name
+	return ""
 }

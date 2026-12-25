@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only, and nowhere when the operation has none. A write to the same key, a
   delete, a `len` check or a read of a request built with `http.NewRequest`
   documents nothing, nor does a direct read in a handler that another function
+  returns. The request can also be one held in a struct field
+  (`b.Req.Form[k]`) or reached through the framework's context, as with Gin's
+  `c.Request.Form[k]` and Echo's `c.Request().Form[k]`. As `FormValue` does,
+  such a read counts as the incoming request whatever the field holds or the method
   returns (#1051).
 - **A gorilla/mux verb list in a package variable is read.**
   `Methods(verbs...)` in the expression that names the path and the handler,
