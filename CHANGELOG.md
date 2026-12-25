@@ -60,7 +60,7 @@ stay on the earlier output for now, install `@v0.5.18`.
   (after an `if`, or in a loop that reassigns the variable) is documented under
   each of them, except where one group is made from the other or a helper gets
   the variable (#1071). Not changed: a variable that takes its next value from a helper
-  it was handed to (`g = sub(g, "/a")`), whose routes are missing (#1089), and a
+  it was handed to (`g = sub(g, "/a")`), whose routes are missing, or with chi lack the helper's prefix (#1089), and a
   router held in a struct field, which is still documented without its group's
   prefix (#676) (#1053).
 

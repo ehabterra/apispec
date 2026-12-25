@@ -105,8 +105,8 @@ right as far as they go, they just say less than your code knows.
   `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
   ([#676](https://github.com/ehabterra/apispec/issues/676)).
 - **A group variable that is reassigned from a helper loses its routes.** With
-  `g = sub(g, "/b")`, every route on `g` is missing, and `--strict` doesn't
-  report it. Use a new variable instead: `g2 := sub(g, "/b")`
+  `g = sub(g, "/b")`, every route on `g` is missing, and with chi the later ones
+  are documented without `/b`. `--strict` doesn't report it. Use a new variable instead: `g2 := sub(g, "/b")`
   ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —

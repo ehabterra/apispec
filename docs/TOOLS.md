@@ -121,7 +121,7 @@ warnings the run already prints. Bare `--strict` gates on everything; a value
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security`   | auth middleware matched no `securityMappings` entry, a middleware variable holds a value that could not be read, or only an entry on its package covers it | the endpoints behind it are documented as **public** |
+| `security`   | auth middleware matched no `securityMappings` entry, a local middleware variable holds a value that could not be read (not a parameter, a struct field or a copy of one), or only an entry on its package covers it | the endpoints behind it are documented as **public** |
 | `paths`      | a registration's path is built at runtime, or nothing matched at all | the endpoint is **missing entirely** |
 | `schemas`    | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | `--max-nodes` or `--max-nodes-per-route` cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
@@ -136,7 +136,8 @@ From v0.5.18 it also fires when a local middleware variable may hold middleware
 with different security at a route (`mw := noop(); if cfg.Auth { mw = jwtAuth() }`). The
 operation then gets no `security` of its own, and the run names the variable. A
 `securityMappings` entry for the variable's name settles it. Middleware that is
-passed in as a parameter or kept in a struct field is not reported; see
+passed in as a parameter or kept in a struct field is not reported, and neither is
+a local copy of one (`mw := cfg.Auth`); see
 [Security / authentication detection](CAPABILITIES.md#security--authentication-detection).
 
 Exit `3` rather than `1`, so a script can distinguish "apispec could not run"
