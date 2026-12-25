@@ -7808,8 +7808,9 @@ func NewOverrideApplier(cfg *APISpecConfig) *OverrideApplierImpl {
 
 // ApplyOverrides applies manual overrides to route info
 func (o *OverrideApplierImpl) ApplyOverrides(routeInfo *RouteInfo) {
+	short := simpleReceiverArgs(routeInfo.Function)
 	for _, override := range o.cfg.Overrides {
-		if override.FunctionName == routeInfo.Function {
+		if override.FunctionName == routeInfo.Function || override.FunctionName == short {
 			if override.Summary != "" {
 				routeInfo.Summary = override.Summary
 			}
@@ -7830,8 +7831,9 @@ func (o *OverrideApplierImpl) ApplyOverrides(routeInfo *RouteInfo) {
 
 // HasOverride checks if there's an override for a function
 func (o *OverrideApplierImpl) HasOverride(functionName string) bool {
+	short := simpleReceiverArgs(functionName)
 	for _, override := range o.cfg.Overrides {
-		if override.FunctionName == functionName {
+		if override.FunctionName == functionName || override.FunctionName == short {
 			return true
 		}
 	}

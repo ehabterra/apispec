@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Generic instantiations over same-named types of different packages are
+  separate components.** `Page[alpha.User]` and `Page[beta.User]` were both
+  `crud_Page_User`, with `Items` pointing at `crud.User`. A type argument from
+  another package now keeps its package while the fields are resolved, so they
+  point at the right type. The component keeps its short `Page_User` name unless
+  two instantiations claim it, or a struct field already names the same one in
+  full; then the arguments are qualified (#1098). `typeMapping`, `externalTypes`
+  and `overrides` entries written with the short arguments (`Box[Time]`) still
+  match, and apply to every instantiation that spells that way.
 - **A helper that indexes the form is followed when its call is an argument.**
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first

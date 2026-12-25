@@ -266,9 +266,12 @@ fiber up to v2 are supported.
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
   A plain `any`/`interface{}` **parameter** is not affected: that resolves, and
   keeps resolving when one helper serves several routes with different types.
-  A cross-package type used as a **type argument** also loses its package in the
-  component name (`app_Page_Product`, where the same type returned directly is
-  `app_inner_Product`).
+  A **type argument** from another package keeps its package while the fields are
+  resolved, but the component name stays short (`app_Page_Product`, where the
+  same type returned directly is `app_inner_Product`) unless two instantiations
+  claim it or a struct field already names the same one in full. A config entry
+  with the short argument (`Page[Product]`) applies to every instantiation that
+  spells that way.
 - **An `http.Handler` value read from somewhere the code's assignments do not
   show**, when several types in the module implement the interface. A variable,
   a helper's parameter and a function's result are followed, a handler wrapped
