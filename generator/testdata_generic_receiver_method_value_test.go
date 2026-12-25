@@ -244,6 +244,46 @@ func TestTestdata_GenericReceiverStaticHandler(t *testing.T) {
 	}
 }
 
+func TestTestdata_GenericReceiverAliases(t *testing.T) {
+	const pkg = "github.com/ehabterra/apispec/testdata/generic_receiver_aliases"
+	cfg := spec.DefaultHTTPConfig()
+	for _, name := range []string{pkg + ".Mapped", pkg + "/names.Mapped"} {
+		cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{
+			GoType:      name,
+			OpenAPIType: &spec.Schema{Type: "string", Format: "mapped"},
+		})
+	}
+	out := loadTestdataWithFixtureConfig(t, "generic_receiver_aliases", cfg)
+	noDanglingRefs(t, out)
+
+	const (
+		prefix = "github_com_ehabterra_apispec_testdata_generic_receiver_aliases_"
+		ref    = `{"$ref":"#/components/schemas/` + prefix
+		mapped = `{"type":"string","format":"mapped"}`
+		raw    = `{"description":"Arbitrary JSON, copied verbatim (encoding/json.RawMessage)."}`
+	)
+	if m := out.Components.Schemas[prefix+"Field"].Properties["m"]; m == nil || m.Format != "mapped" {
+		t.Errorf("Field.m = %+v, want the mapped format", m)
+	}
+	for path, want := range map[string]string{
+		"/mapped":          mapped,
+		"/mapped/imported": mapped,
+		"/raw":             raw,
+		"/raw/direct":      raw,
+		"/account":         ref + `Account"}`,
+		"/account/direct":  ref + `Account"}`,
+		"/accounts":        ref + `Accounts"}`,
+		"/accounts/direct": ref + `Accounts"}`,
+		"/pointer":         ref + `AccountPointer"}`,
+		"/pointer/direct":  ref + `AccountPointer"}`,
+		"/local":           ref + `User"}`,
+		"/generic":         `{"type":"array","items":` + ref + `User"}}`,
+	} {
+		assertBodies(t, out, "POST", path, want, "200", want)
+	}
+	assertBodies(t, out, "GET", "/mapped/page", "", "200", ref+`Page_Mapped"}`)
+}
+
 func assertBodies(t *testing.T, out *spec.OpenAPISpec, verb, path, wantRequest, status, wantResponse string) {
 	t.Helper()
 	op := opFor(pathItem(t, out, path), verb)

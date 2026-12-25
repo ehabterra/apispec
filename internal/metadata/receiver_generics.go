@@ -136,6 +136,11 @@ type typeRenderer struct {
 }
 
 func (r *typeRenderer) render(t types.Type) (string, bool) {
+	if a, ok := t.(*types.Alias); ok && a.TypeArgs().Len() == 0 {
+		if obj := a.Obj(); obj.Pkg() != nil && obj.Parent() == obj.Pkg().Scope() {
+			return obj.Pkg().Path() + "." + obj.Name(), true
+		}
+	}
 	switch t := types.Unalias(t).(type) {
 	case *types.Basic:
 		return t.Name(), t.Info()&types.IsUntyped == 0 && t.Kind() != types.Invalid
