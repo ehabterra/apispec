@@ -219,6 +219,10 @@ type LazyTree struct {
 	// field lookup that lands on the option call can step through to the
 	// value that was stored (CartAPIs(...) above).
 	producerArgs map[string][]string
+	// producerEdge: producer callee ID -> the call that produced the value, so
+	// a route's variable argument can carry a producer outside the analysed
+	// packages itself (see externalProducerEdge).
+	producerEdge map[string]*metadata.CallGraphEdge
 
 	// nodesBuilt counts distinct callee keys — what MaxNodesPerTree bounds. It is
 	// NOT the number of nodes: see nodesMaterialized, and issue #247 for why the
@@ -1169,6 +1173,10 @@ func (t *LazyTree) buildRelations() {
 	t.assignIndex = map[assignmentKey]string{}
 	t.assignSlot = map[assignmentKey]int{}
 	t.producerArgs = map[string][]string{}
+	t.producerEdge = map[string]*metadata.CallGraphEdge{}
+	for _, rel := range t.argWrite {
+		t.producerEdge[producerKeyOf(rel)] = rel.Edge
+	}
 	for _, rel := range rels {
 		akey := assignmentKey{
 			Name:      getString(meta, rel.Assignment.VariableName),
@@ -1192,6 +1200,7 @@ func (t *LazyTree) buildRelations() {
 		// call was given (WithCartRouter(cartRest.CartAPIs(app)) stores
 		// CartAPIs' result, not WithCartRouter's).
 		edge := rel.Edge
+		t.producerEdge[producerID] = edge
 		t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], edge.Args,
 			recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, producerByVar)
 	}
@@ -2422,6 +2431,9 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 				appendCallee(edge, false)
 			}
 		}
+		if edge := n.externalProducerEdge(producerID); edge != nil {
+			appendCallee(edge, false)
+		}
 		if !ownFrame {
 			frames = append(frames, t.bindingFrames[producerID]...)
 		}
@@ -2632,6 +2644,36 @@ func (n *LazyNode) argProducerIDs() []string {
 		return ids
 	}
 	return n.packageVarArgProducerIDs()
+}
+
+// externalProducerEdge returns the call that produced a route registration's
+// variable argument when that call is to a function outside the analysed
+// packages, and nil otherwise.
+//
+// `h := websocket.New(echo); app.Get("/ws", h)` resolves h to its producer, but
+// what the producer contributes is its body and the calls claimed under it, and
+// a library function has neither. The call itself is still a fact a matcher
+// reads (fiber's websocket.New is an upgrade), and the inline
+// `app.Get("/ws", websocket.New(echo))` has it as the argument's own node, so
+// without it the variable form documented a plain route (issue #895). A
+// producer in the module needs nothing more: its body already is the subtree.
+//
+// Only an argument of a registration, like the handlers handed down to one
+// (routeArg): every other variable whose producer is a library call — a
+// database handle, a parsed query value — would otherwise repeat that call
+// beneath each use.
+func (n *LazyNode) externalProducerEdge(producerID string) *metadata.CallGraphEdge {
+	if !n.isArgument || !n.tree.routeArg(n.arg) {
+		return nil
+	}
+	edge := n.tree.producerEdge[producerID]
+	if edge == nil {
+		return nil
+	}
+	if _, analysed := n.tree.meta.Packages[getString(n.tree.meta, edge.Callee.Pkg)]; analysed {
+		return nil
+	}
+	return edge
 }
 
 // scopeArgProducerIDs is argProducerIDs through the assignment index, keyed by

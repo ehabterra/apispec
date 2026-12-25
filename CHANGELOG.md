@@ -54,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was handed to (`g = sub(g, "/a")`), and a router held in a struct field,
   which is still documented without its group's prefix (#1053).
 
+- **A handler built by a library call and held in a variable is linked to its
+  route.** `h := websocket.New(echo)` followed by `app.Get("/ws", h)` documented
+  the route with the placeholder response, while `app.Get("/ws", websocket.New(echo))`
+  documented the WebSocket upgrade: the variable's producer has no body in the
+  module, so the call never sat beneath the route. A route argument naming a
+  variable now carries an external producer call itself. Not changed: a handler
+  passed on through a helper's parameter, or initialized in a `var` declaration
+  (#581) (#895).
 - **A router built by a chained call is mounted under its prefix outside `main`
   too.** `users := NewUsers().Routes()` followed by `m.Mount("/users", users)` in
   another function left the mounted routes out of the spec (#1075).
