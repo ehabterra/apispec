@@ -38,7 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Post` take only the handler. Those calls matched no route pattern, and a
   verb chained after another would have replaced it. `GET /events` and
   `POST /events` are found now, including a chain held in a variable, one
-  started on a group, and a `RouteChain` written after a verb (#1123).
+  started on a group, and a `RouteChain` written after a verb. The new
+  `pathFromMount` route-pattern field is editable in the config UI (#1123).
 - **A group reassigned in the branches of `main` no longer gives paths that
   nothing serves.** With `g = g.Group("/v2")` in one arm of an `if` and
   `g = g.Group("/v1")` in the other, `main` documented `/api/v1/v2/users` and

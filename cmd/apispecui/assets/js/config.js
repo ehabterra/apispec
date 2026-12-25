@@ -665,6 +665,7 @@ const PATTERN_FIELDS = {
     ["methodFromCall", "Method from call name", "bool", "Derive the HTTP method from the called function name (e.g. GET())."],
     ["methodFromHandler", "Method from handler", "bool", "Derive the method from the handler function name."],
     ["pathFromArg", "Path from arg", "bool", "Read the path from the path argument."],
+    ["pathFromMount", "Path from mount", "bool", "The call takes no path of its own: the path is the enclosing mount prefix. fiber v3's RouteChain(\"/events\").Get(handler) stores the path on the chain, and the verb takes only the handler."],
     ["handlerFromArg", "Handler from arg", "bool", "Resolve the handler from the handler argument."],
     ["methodFromPath", "Method from path", "bool", "The path argument may carry the verb, Go 1.22 style: mux.HandleFunc('GET /users', h). An explicit verb here wins over every other source and suppresses switch-on-r.Method splitting."],
     ["method", "Fixed method", "string", "The one verb this call always registers, for a registrar that names it nowhere: httprouter's ServeFiles(path, fs) serves GET. It wins over every other verb source and suppresses switch-on-r.Method splitting; leave empty when the verb is read from the call, an argument or the path."],
