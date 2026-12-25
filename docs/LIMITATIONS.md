@@ -20,7 +20,7 @@ for several different jobs and APISpec is not equally good at all of them.
 | **Documentation for humans** — an always-current reference for an existing service | ✅ **Yes**, with `naming:` set | The default operationIds and schema names are fully-qualified Go symbols; set [`naming`](CONFIGURATION.md#naming) for readable ones. |
 | **A published contract** — partner integrations, third-party SDKs, contract testing | ⚠️ **Not without review** | The error contract, field optionality and some media types are under-stated (see [What APISpec does not state](#what-apispec-does-not-state)). Treat the output as a draft to curate, not as the contract. |
 | **A spec-first workflow** — the spec is the source of truth and the code follows | ❌ **Wrong tool** | APISpec derives the spec *from* the code. If you want the spec to lead, use a spec-first generator (oapi-codegen, ogen) — APISpec can still document the server it produces. |
-| **A non-Go service, or Go without static routing** | ❌ **Wrong tool** | Routes assembled from runtime tables or config files are reported as unresolved rather than guessed at. |
+| **A non-Go service, or Go without static routing** | ❌ **Wrong tool** | Routes assembled from runtime tables or config files are not documented. A path built at runtime is reported, but a loop over a table of route structs can still leave one made-up path such as `/{Pattern}` ([#1085](https://github.com/ehabterra/apispec/issues/1085)). |
 
 **Run it unattended?** Only behind a check. By default APISpec logs what it
 could not resolve and still exits `0`; run it with
@@ -157,6 +157,13 @@ right as far as they go, they just say less than your code knows.
   default verb, not all nine.
 
 ## What APISpec cannot see
+
+**The newest major versions of two frameworks.** With echo v5 and fiber v3 the
+routes are found, but not what is inside the handlers: request bodies,
+parameters and responses are missing, and `--strict` doesn't report it yet
+([#1077](https://github.com/ehabterra/apispec/issues/1077),
+[#1078](https://github.com/ehabterra/apispec/issues/1078)). Echo up to v4 and
+fiber up to v2 are supported.
 
 - **Two bodies under one status, unless each branch writes that status
   itself.** Branches that each call `w.WriteHeader(200)` before their body
