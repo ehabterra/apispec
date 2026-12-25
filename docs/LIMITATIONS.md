@@ -99,7 +99,21 @@ right as far as they go, they just say less than your code knows.
   that entry, and an entry on its name (`^m$`) decides it. A
   local variable is read, copies included, except a list spread into `Use`
   (`g.Use(mws...)`): that one is not read, so its routes can be documented as
-  open and `--strict` does not report them. Tracked in #1044.
+  open and `--strict` does not report them. Tracked in #1044, and #797 for
+  spread lists.
+- **A router kept in a struct field loses its group's prefix.**
+  `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
+  ([#676](https://github.com/ehabterra/apispec/issues/676)).
+- **A group variable that is reassigned from a helper has wrong routes.** With
+  `g = sub(g, "/b")` in `main`, every route on `g` is missing. In another
+  function, and with chi, the later ones are documented without `/b`. `--strict`
+  doesn't report either. Use a new variable instead, everywhere the helper is
+  called: `g2 := sub(g, "/b")`
+  ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
+- **A `ServeMux` mounted without `http.StripPrefix` hides its routes.** With
+  `root.Handle("/v1/", api())`, where the inner mux registers `GET /v1/users`,
+  only one operation at `/v1/` is documented, and `--strict` doesn't report it
+  ([#1091](https://github.com/ehabterra/apispec/issues/1091)).
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
@@ -113,8 +127,8 @@ right as far as they go, they just say less than your code knows.
   STREAMS instead declares it:
   `w.Header().Set("Content-Type", "application/pdf")` is read, including when
   the value is a constant, and documents the download. A value assembled at
-  runtime (`mime.TypeByExtension(ext)`) is not, and the operation keeps the
-  default rather than guessing; set it with a per-pattern
+  runtime (`mime.TypeByExtension(ext)`) is not, and the response is
+  documented without a media type rather than a guess; set it with a per-pattern
   `defaultContentType`. A file sender (`c.File(path)`, `http.ServeFile`,
   fiber's `SendFile`) serves whatever the file is, so its body is documented
   as bytes under the range `*/*` rather than a named type. Which calls count as a declaration is configurable per
