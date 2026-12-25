@@ -115,6 +115,49 @@ func passed(r *mux.Router) {
 	g.HandleFunc("/x", h)
 }
 
+// The group is chosen under an if: made from the old one, twice over, and with
+// no prefix of its own (#1071).
+func chosen(r *mux.Router) {
+	g := r.PathPrefix("/chosen").Subrouter()
+	if cond() {
+		g = g.PathPrefix("/admin").Subrouter()
+	}
+	g.HandleFunc("/x", h)
+	if cond() {
+		g = g.PathPrefix("/deep").Subrouter()
+	}
+	s := g.PathPrefix("/s").Subrouter()
+	s.HandleFunc("/y", h)
+}
+
+func forward(rg *mux.Router) { register(rg) }
+
+// A helper is handed a group chosen under an if, directly and through another
+// helper. A route only one of the groups has stays with it, and a group the
+// variable holds later is not one of them (#1071).
+func passedChosen(r *mux.Router) {
+	g := r.PathPrefix("/pick1").Subrouter()
+	if cond() {
+		g = r.PathPrefix("/pick2").Subrouter()
+		g.HandleFunc("/only", h)
+	}
+	register(g)
+	g = r.PathPrefix("/pick3").Subrouter()
+	g.HandleFunc("/x", h)
+
+	n := r.PathPrefix("/in").Subrouter()
+	if cond() {
+		n = n.PathPrefix("/sub").Subrouter()
+	}
+	register(n)
+
+	f := r.PathPrefix("/fwd1").Subrouter()
+	if cond() {
+		f = r.PathPrefix("/fwd2").Subrouter()
+	}
+	forward(f)
+}
+
 func main() {
 	r := mux.NewRouter()
 	plain(r)
@@ -127,6 +170,8 @@ func main() {
 	same(r)
 	either()
 	passed(r)
+	chosen(r)
+	passedChosen(r)
 	// The variable is reassigned in main itself, the entry function.
 	g := r.PathPrefix("/m4a").Subrouter()
 	g.HandleFunc("/x", h)

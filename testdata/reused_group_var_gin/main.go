@@ -115,6 +115,49 @@ func passed(r *gin.Engine) {
 	g.GET("/x", h)
 }
 
+// The group is chosen under an if: made from the old one, twice over, and with
+// no prefix of its own (#1071).
+func chosen(r *gin.Engine) {
+	g := r.Group("/chosen")
+	if cond() {
+		g = g.Group("/admin")
+	}
+	g.GET("/x", h)
+	if cond() {
+		g = g.Group("/deep")
+	}
+	s := g.Group("/s")
+	s.GET("/y", h)
+}
+
+func forward(rg *gin.RouterGroup) { register(rg) }
+
+// A helper is handed a group chosen under an if, directly and through another
+// helper. A route only one of the groups has stays with it, and a group the
+// variable holds later is not one of them (#1071).
+func passedChosen(r *gin.Engine) {
+	g := r.Group("/pick1")
+	if cond() {
+		g = r.Group("/pick2")
+		g.GET("/only", h)
+	}
+	register(g)
+	g = r.Group("/pick3")
+	g.GET("/x", h)
+
+	n := r.Group("/in")
+	if cond() {
+		n = n.Group("/sub")
+	}
+	register(n)
+
+	f := r.Group("/fwd1")
+	if cond() {
+		f = r.Group("/fwd2")
+	}
+	forward(f)
+}
+
 func main() {
 	r := gin.New()
 	plain(r)
@@ -127,6 +170,8 @@ func main() {
 	same(r)
 	either()
 	passed(r)
+	chosen(r)
+	passedChosen(r)
 	// The variable is reassigned in main itself, the entry function.
 	g := r.Group("/m4a")
 	g.GET("/x", h)

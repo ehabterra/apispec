@@ -100,6 +100,15 @@ type LazyTree struct {
 	// by the write that certainly reaches the call (#1053). A call that several
 	// writes may reach has no entry.
 	argWrite map[argSite]*metadata.AssignmentLink
+	// argWrites is the writes that may reach such a call when there are several:
+	// a helper's calls on its parameter are bound to each of them (#1071).
+	argWrites map[argSite][]*metadata.AssignmentLink
+	// groupWrites is the writes of the variables that hold one of several groups
+	// at some call, by the call that makes the group (see groupLineage).
+	groupWrites map[*metadata.CallGraphEdge]groupWrite
+	// mountPrefix reports whether a call mounts or groups routes under a prefix
+	// of its own. Installed by the extractor, as edgeMatches is; nil adds none.
+	mountPrefix func(*metadata.CallGraphEdge) bool
 	// calleeKeyAt maps a call site (position + callee name) to the node key of
 	// the edge written there; see argProducerKey.
 	calleeKeyAt map[string][]string
@@ -1116,6 +1125,19 @@ func (t *LazyTree) buildRelations() {
 				unresolved = append(unresolved, paramClaim{bind: paramBind{arg: arg, edge: edge, param: param}, site: site, edges: paramEdges, forwarded: true})
 				continue
 			}
+			// A variable that may hold one of several groups binds the helper's
+			// calls to each (#1071). The first one alone is what res reads the
+			// binding as: a group the helper returns has one place.
+			if rels := t.argWritesOf(arg, edge); rels[0] != nil {
+				for i, rel := range rels {
+					b := paramBind{arg: arg, edge: edge, param: param, key: producerKeyOf(rel), write: rel}
+					paramClaims = append(paramClaims, paramClaim{bind: b, site: site, edges: paramEdges})
+					if i == 0 {
+						res.bind(site, b, paramEdges)
+					}
+				}
+				continue
+			}
 			producerKey, ok := t.argProducerKey(arg, edge, producerByVar)
 			if !ok {
 				// Resolved once the bindings that can be are known: a value a
@@ -1209,7 +1231,11 @@ func (t *LazyTree) buildRelations() {
 		if len(place.path) == 0 && t.framesBinding(c.bind.edge) {
 			if frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg); ok {
 				t.bindingFrames[place.key] = append(t.bindingFrames[place.key], frame)
-				t.paramEdgesAt[frame.arg] = append(t.paramEdgesAt[frame.arg], c.edges...)
+				// One frame hangs under each group the argument may hold; it
+				// lists the helper's calls once.
+				if c.bind.write == nil || len(t.paramEdgesAt[frame.arg]) == 0 {
+					t.paramEdgesAt[frame.arg] = append(t.paramEdgesAt[frame.arg], c.edges...)
+				}
 				t.notePackageVarFrame(frame.arg, c.bind, c.edges)
 			} else {
 				t.bindReturned(place, c.edges)
@@ -1384,6 +1410,16 @@ func (t *LazyTree) SetEdgeMatcher(match func(*metadata.CallGraphEdge) bool) {
 	}
 	t.edgeMatches = match
 	t.reach, t.reachBuilt = nil, false
+}
+
+// SetMountPrefix supplies the predicate deciding whether a call mounts or groups
+// routes under a prefix of its own, which tells a group that is another path
+// from one that only adds middleware (see outermost). Installed by the
+// extractor before it walks, as SetEdgeMatcher is.
+func (t *LazyTree) SetMountPrefix(match func(*metadata.CallGraphEdge) bool) {
+	if t != nil {
+		t.mountPrefix = match
+	}
 }
 
 // addEntrypointRoots appends a root per qualifying entrypoint. Called from
@@ -2412,7 +2448,13 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// site's frame under it would nest the frames into one another.
 	ownFrame := n.isArgument && (len(t.paramEdgesAt[n.arg]) > 0 || len(t.forwardSpecs[n.arg]) > 0)
 	var frames []childSpec
-	for _, producerID := range n.argProducerIDs() {
+	producers := n.argProducerIDs()
+	if ownFrame && n.edge != nil && t.argWritesOf(*n.arg, n.edge)[0] != nil {
+		// The frame hangs under each group the variable may hold, and lists what
+		// belongs to all of them: the calls of one would land under the others.
+		producers = nil
+	}
+	for _, producerID := range producers {
 		if edges := t.receiverChildren[producerID]; len(edges) > 0 {
 			keyID, interned := t.keyIDs[producerID]
 			for _, edge := range edges {

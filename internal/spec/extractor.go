@@ -716,6 +716,11 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 //
 // share every other field of the key and have subsequence mounts too, and the
 // shorter one is a real endpoint. Segments alone cannot tell them apart.
+//
+// Nor is a copy an echo when the two hang under different groups one variable
+// may hold (issue #1071): after `if admin { g = g.Group("/admin") }`, `g.GET`
+// is one registration that serves /base/x on some runs and /base/admin/x on
+// others.
 func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 	type key struct{ site, fn, method, path string }
 	groups := make(map[key][]int)
@@ -727,6 +732,12 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 	}
 
 	drop := make([]bool, len(routes))
+	// echoOf reports whether i's segments are a strictly shorter subsequence of
+	// j's (j is the more-complete mount of the same handler).
+	echoOf := func(i, j int) bool {
+		return len(segs[i]) < len(segs[j]) && isSubsequence(segs[i], segs[j]) &&
+			!alternativeGroups(routes[i], routes[j])
+	}
 	for _, idxs := range groups {
 		if len(idxs) < 2 {
 			continue
@@ -736,9 +747,7 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 				if i == j {
 					continue
 				}
-				// Drop i if its segments are a strictly shorter subsequence
-				// of j's (j is the more-complete mount of the same handler).
-				if len(segs[i]) < len(segs[j]) && isSubsequence(segs[i], segs[j]) {
+				if echoOf(i, j) {
 					drop[i] = true
 					break
 				}
@@ -776,6 +785,26 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 		}
 	}
 	return out
+}
+
+// alternativeGroups reports whether a and b, two copies of one registration,
+// hang under different groups a variable may hold, each with everything its
+// group is made from (see LazyNode.groupLineage).
+func alternativeGroups(a, b *RouteInfo) bool {
+	an, ok := a.Node.(*LazyNode)
+	if !ok {
+		return false
+	}
+	bn, ok := b.Node.(*LazyNode)
+	if !ok {
+		return false
+	}
+	al, ok := an.groupLineage()
+	if !ok {
+		return false
+	}
+	bl, ok := bn.groupLineage()
+	return ok && !slices.Equal(al, bl)
 }
 
 // registrationSite identifies the registration call a route was matched at:

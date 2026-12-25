@@ -110,7 +110,9 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 	}
 
 	// choice[local][edge] is the links of the writes the call belongs to. A call
-	// with no entry is left as it was.
+	// with no entry is left as it was. madeFrom[local][w] is the links w itself is
+	// made from (`g = g.Group("/admin")`).
+	madeFrom := map[string]groupOrigins{}
 	choice := map[string]map[*metadata.CallGraphEdge][]*metadata.AssignmentLink{}
 	for _, c := range claims {
 		rels := reused[c.local]
@@ -119,7 +121,7 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 		}
 		name := getString(meta, rels[0].Assignment.VariableName)
 		picks := map[*metadata.CallGraphEdge][]*metadata.AssignmentLink{}
-		madeFrom := map[*metadata.AssignmentLink][]*metadata.AssignmentLink{}
+		from := groupOrigins{}
 		for _, edge := range c.edges {
 			reach := reachingLinks(meta, flow, edge, name, rels, inside[c.local])
 			if len(reach) == 0 {
@@ -127,12 +129,14 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 			}
 			picks[edge] = reach
 			if own := inside[c.local][getString(meta, edge.Position)]; own != nil {
-				madeFrom[own] = append(madeFrom[own], reach...)
+				from[own] = append(from[own], reach...)
 			}
 		}
+		madeFrom[c.local] = from
 		for edge, reach := range picks {
-			reach = outermost(reach, madeFrom)
+			reach = outermost(reach, from, t.addsPrefix)
 			picks[edge] = reach
+			t.noteAlternatives(c.local, reach, from)
 			res.claimedBy[edge] = nil // several: no single parent
 			if len(reach) == 1 {
 				res.claimedBy[edge] = reach[0]
@@ -155,17 +159,26 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 			if rels == nil {
 				continue
 			}
-			// Undecided is left to the readers that keep alternatives (a handler
-			// value held in a variable, #977); only a write that certainly
-			// reaches the call names its producer.
 			reach := reachingLinks(meta, flow, edge, name, rels, inside[local])
-			if len(reach) != 1 {
-				continue
+			reach = outermost(reach, madeFrom[local], t.addsPrefix)
+			site := argSite{edge, name}
+			switch len(reach) {
+			case 0:
+			case 1:
+				if t.argWrite == nil {
+					t.argWrite = map[argSite]*metadata.AssignmentLink{}
+				}
+				t.argWrite[site] = reach[0]
+			default:
+				// Undecided is left to the readers that keep alternatives (a
+				// handler value held in a variable, #977), except for a helper's
+				// parameter, which is bound to each of them (#1071).
+				if t.argWrites == nil {
+					t.argWrites = map[argSite][]*metadata.AssignmentLink{}
+				}
+				t.argWrites[site] = reach
+				t.noteAlternatives(local, reach, madeFrom[local])
 			}
-			if t.argWrite == nil {
-				t.argWrite = map[argSite]*metadata.AssignmentLink{}
-			}
-			t.argWrite[argSite{edge, name}] = reach[0]
 		}
 	}
 
@@ -190,13 +203,18 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 	return out
 }
 
+// groupOrigins is, for each write of one variable, the writes of it that may be
+// the value its own group is made from.
+type groupOrigins map[*metadata.AssignmentLink][]*metadata.AssignmentLink
+
 // outermost drops, of the groups a call may belong to, the ones another of them
-// is made from. In `if auth { g = g.Group("", jwt) }` the call below hangs under
-// the new group, whose own place under the old one gives it the whole prefix; a
-// copy under the old group alone is what dropSubsumedMountPrefixes would drop
-// again, and with one more `if` after another it would double the routes' subtree
-// each time.
-func outermost(reach []*metadata.AssignmentLink, madeFrom map[*metadata.AssignmentLink][]*metadata.AssignmentLink) []*metadata.AssignmentLink {
+// is made from without a prefix of its own. In `if auth { g = g.Group("", jwt) }`
+// the call below hangs under the new group, whose own place under the old one
+// gives it the whole prefix; a copy under the old group alone documents the same
+// path, and with one more `if` after another it would double the routes' subtree
+// each time. A new group that adds a prefix is another path, so both stay: `if
+// admin { g = g.Group("/admin") }` serves the call below at either (#1071).
+func outermost(reach []*metadata.AssignmentLink, madeFrom groupOrigins, addsPrefix func(*metadata.AssignmentLink) bool) []*metadata.AssignmentLink {
 	if len(reach) < 2 {
 		return reach
 	}
@@ -206,7 +224,7 @@ func outermost(reach []*metadata.AssignmentLink, madeFrom map[*metadata.Assignme
 			break
 		}
 		if slices.ContainsFunc(kept, func(other *metadata.AssignmentLink) bool {
-			return other != rel && slices.Contains(madeFrom[other], rel)
+			return other != rel && slices.Contains(madeFrom[other], rel) && !addsPrefix(other)
 		}) {
 			kept = slices.DeleteFunc(kept, func(k *metadata.AssignmentLink) bool { return k == rel })
 		}
@@ -214,10 +232,99 @@ func outermost(reach []*metadata.AssignmentLink, madeFrom map[*metadata.Assignme
 	return kept
 }
 
+// addsPrefix reports whether the calls that make a write's group, the last one
+// and those it is chained on, put a prefix in front of its routes.
+func (t *LazyTree) addsPrefix(rel *metadata.AssignmentLink) bool {
+	if t.mountPrefix == nil {
+		return false
+	}
+	for edge := rel.Edge; edge != nil; edge = edge.ChainParent {
+		if t.mountPrefix(edge) {
+			return true
+		}
+	}
+	return false
+}
+
+// groupWrite is a write of a variable that holds one of several groups: the
+// variable, by recvEdgeKey, and the calls whose groups this one is made from.
+type groupWrite struct {
+	local string
+	from  []*metadata.CallGraphEdge
+}
+
+// noteAlternatives records the writes a call may belong to when there are
+// several, with what they are made from, for groupLineage to read.
+func (t *LazyTree) noteAlternatives(local string, reach []*metadata.AssignmentLink, madeFrom groupOrigins) {
+	if len(reach) < 2 {
+		return
+	}
+	var note func(rel *metadata.AssignmentLink)
+	note = func(rel *metadata.AssignmentLink) {
+		if _, seen := t.groupWrites[rel.Edge]; seen {
+			return
+		}
+		if t.groupWrites == nil {
+			t.groupWrites = map[*metadata.CallGraphEdge]groupWrite{}
+		}
+		w := groupWrite{local: local}
+		for _, from := range madeFrom[rel] {
+			w.from = append(w.from, from.Edge)
+		}
+		t.groupWrites[rel.Edge] = w
+		for _, from := range madeFrom[rel] {
+			note(from)
+		}
+	}
+	for _, rel := range reach {
+		note(rel)
+	}
+}
+
+// groupLineage returns the alternative groups n hangs under, innermost first:
+// which of the groups a variable may hold this copy of the call belongs to. ok
+// is false when n hangs under none, or under one that is made from another the
+// ancestry does not show — an incomplete copy, not an alternative.
+func (n *LazyNode) groupLineage() (lineage []*metadata.CallGraphEdge, ok bool) {
+	writes := n.tree.groupWrites
+	if len(writes) == 0 {
+		return nil, false
+	}
+	open := map[string]groupWrite{} // the innermost write of each variable still to be placed
+	for cur := n; cur != nil; cur = cur.parent {
+		w, isWrite := writes[cur.edge]
+		if !isWrite || cur.isArgument {
+			continue
+		}
+		if inner, seen := open[w.local]; seen && len(inner.from) > 0 && !slices.Contains(inner.from, cur.edge) {
+			return nil, false
+		}
+		open[w.local] = w
+		lineage = append(lineage, cur.edge)
+	}
+	for _, w := range open {
+		if len(w.from) > 0 {
+			return nil, false
+		}
+	}
+	return lineage, len(lineage) > 0
+}
+
 // argSite is a variable named as an argument of one call.
 type argSite struct {
 	edge *metadata.CallGraphEdge
 	name string
+}
+
+// argWritesOf returns the writes that may be the value of arg at edge when
+// there are several, else a single nil: the argument is read as it is.
+func (t *LazyTree) argWritesOf(arg metadata.CallArgument, edge *metadata.CallGraphEdge) []*metadata.AssignmentLink {
+	if arg.GetKind() == metadata.KindIdent {
+		if rels := t.argWrites[argSite{edge, arg.GetName()}]; len(rels) > 0 {
+			return rels
+		}
+	}
+	return []*metadata.AssignmentLink{nil}
 }
 
 // callsInWrites maps the position of each call written inside a write of the

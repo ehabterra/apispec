@@ -25,9 +25,10 @@ func guardedLast(e *echo.Echo) {
 	g.GET("/d", h)
 }
 
-// guardedIf adds the guard on a condition, twice over. The route hangs under the
-// guarded group once, not under each combination, and is documented with the
-// guard, as it is for a conditional Use.
+// guardedIf adds the guard on a condition, twice over. The first adds no prefix, so
+// the route hangs under the guarded group once, not beside it; the second does,
+// so the route is documented at both paths. Each has the guard, as it has for a
+// conditional Use.
 func guardedIf(e *echo.Echo, on bool) {
 	g := e.Group("/cond")
 	if on {
@@ -39,10 +40,21 @@ func guardedIf(e *echo.Echo, on bool) {
 	g.GET("/e", h)
 }
 
+// guardedNested may move the route to a guarded group inside the open one: it is
+// documented under both, and only the guarded one takes the guard (#1071).
+func guardedNested(e *echo.Echo, on bool) {
+	g := e.Group("/member")
+	if on {
+		g = g.Group("/admin", echojwt.JWT([]byte("secret")))
+	}
+	g.GET("/f", h)
+}
+
 func main() {
 	e := echo.New()
 	guardedFirst(e)
 	guardedLast(e)
 	guardedIf(e, true)
+	guardedNested(e, true)
 	_ = e.Start(":8080")
 }
