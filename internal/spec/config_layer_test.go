@@ -16,6 +16,7 @@ package spec
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
@@ -235,13 +236,13 @@ func TestLayerFlagsSpecificityChosenLists(t *testing.T) {
 		t.Helper()
 		for i := 0; i < n; i++ {
 			if flag(i) != (i == 0) {
-				t.Errorf("%s[%d].configLayer != 0 = %v, want only the added entry flagged", name, i, flag(i))
+				t.Errorf("%s[%d].ConfigLayer != 0 = %v, want only the added entry flagged", name, i, flag(i))
 			}
 		}
 	}
-	flagged("routePatterns", len(fw.RoutePatterns), func(i int) bool { return fw.RoutePatterns[i].configLayer != 0 })
-	flagged("mountPatterns", len(fw.MountPatterns), func(i int) bool { return fw.MountPatterns[i].configLayer != 0 })
-	flagged("securityPatterns", len(fw.SecurityPatterns), func(i int) bool { return fw.SecurityPatterns[i].configLayer != 0 })
+	flagged("routePatterns", len(fw.RoutePatterns), func(i int) bool { return fw.RoutePatterns[i].ConfigLayer != 0 })
+	flagged("mountPatterns", len(fw.MountPatterns), func(i int) bool { return fw.MountPatterns[i].ConfigLayer != 0 })
+	flagged("securityPatterns", len(fw.SecurityPatterns), func(i int) bool { return fw.SecurityPatterns[i].ConfigLayer != 0 })
 
 	// The flagged entry is the LEAST specific of its list, and still ranks first.
 	userRoute := NewRoutePatternMatcher(fw.RoutePatterns[0], cfg, nil)
@@ -326,5 +327,172 @@ framework:
 		if priority(i) >= priority(1) {
 			t.Errorf("built-in route pattern %d (%d) outranks the first file's (%d)", i, priority(i), priority(1))
 		}
+	}
+}
+
+// TestEmptyValidatorAndSentinelListsSurviveSerialization guards the
+// omitted-versus-empty rule for validator tag keys and returned error
+// sentinels. An omitted list keeps the framework preset; an explicitly empty
+// one turns it off and must be written as [] by both YAML and JSON, so Save
+// config and Load config do not bring the preset back.
+func TestEmptyValidatorAndSentinelListsSurviveSerialization(t *testing.T) {
+	empty := APISpecConfig{Framework: FrameworkConfig{
+		ValidateTags:   ValidateTagList{},
+		ErrorSentinels: ErrorSentinelList{},
+	}}
+	y, err := yaml.Marshal(empty)
+	if err != nil {
+		t.Fatalf("yaml marshal: %v", err)
+	}
+	for _, want := range []string{"validateTags: []", "errorSentinels: []"} {
+		if !strings.Contains(string(y), want) {
+			t.Errorf("YAML of explicit empty lists lacks %q:\n%s", want, y)
+		}
+	}
+	j, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatalf("json marshal: %v", err)
+	}
+	for _, want := range []string{`"validateTags":[]`, `"errorSentinels":[]`} {
+		if !strings.Contains(string(j), want) {
+			t.Errorf("JSON of explicit empty lists lacks %q: %s", want, j)
+		}
+	}
+
+	var omitted APISpecConfig
+	yOmitted, _ := yaml.Marshal(omitted)
+	jOmitted, _ := json.Marshal(omitted)
+	for _, text := range []string{string(yOmitted), string(jOmitted)} {
+		if strings.Contains(text, "validateTags") || strings.Contains(text, "errorSentinels") {
+			t.Errorf("omitted lists were written instead of left absent: %s", text)
+		}
+	}
+
+	// Explicit empty lists decode over the framework presets as empty, while an
+	// omitted field leaves the preset in place.
+	gin := DefaultGinConfig().Framework
+	if err := yaml.Unmarshal([]byte("validateTags: []\n"), &gin); err != nil {
+		t.Fatalf("yaml decode: %v", err)
+	}
+	if len(gin.ValidateTags) != 0 {
+		t.Errorf("explicit empty validateTags decoded onto gin gave %v, want none", gin.ValidateTags)
+	}
+	echo := DefaultEchoConfig().Framework
+	if err := yaml.Unmarshal([]byte("errorSentinels: []\n"), &echo); err != nil {
+		t.Fatalf("yaml decode: %v", err)
+	}
+	if len(echo.ErrorSentinels) != 0 {
+		t.Errorf("explicit empty errorSentinels decoded onto echo gave %d, want none", len(echo.ErrorSentinels))
+	}
+	ginJSON := *DefaultGinConfig()
+	if err := json.Unmarshal([]byte(`{"framework":{"validateTags":[]}}`), &ginJSON); err != nil {
+		t.Fatalf("json decode: %v", err)
+	}
+	if len(ginJSON.Framework.ValidateTags) != 0 {
+		t.Errorf("explicit empty validateTags decoded from JSON gave %v, want none", ginJSON.Framework.ValidateTags)
+	}
+	if got := DefaultGinConfig().Framework.ValidateTags; len(got) == 0 {
+		t.Error("gin preset lost its binding tag key")
+	}
+
+	// The CLI loader over a framework preset must also keep the saved empty
+	// lists empty rather than restoring the preset.
+	path := writeConfig(t, string(y))
+	loaded, err := LoadAPISpecConfigOnto(path, DefaultGinConfig())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(loaded.Framework.ValidateTags) != 0 {
+		t.Errorf("loaded empty validateTags gave %v, want none", loaded.Framework.ValidateTags)
+	}
+	loadedEcho, err := LoadAPISpecConfigOnto(path, DefaultEchoConfig())
+	if err != nil {
+		t.Fatalf("load echo: %v", err)
+	}
+	if len(loadedEcho.Framework.ErrorSentinels) != 0 {
+		t.Errorf("loaded empty errorSentinels gave %d, want none", len(loadedEcho.Framework.ErrorSentinels))
+	}
+}
+
+// TestEmptyCredentialReadListsSurviveSerialization guards the same
+// omitted-versus-empty rule for all four credential-read lists. An omitted
+// block keeps the framework preset; explicitly cleared lists are written as []
+// by YAML and JSON, survive LoadAPISpecConfigOnto, and do not bring the preset
+// lists back.
+func TestEmptyCredentialReadListsSurviveSerialization(t *testing.T) {
+	empty := APISpecConfig{Framework: FrameworkConfig{
+		CredentialReads: CredentialReadConfig{
+			Accessors:       CredentialAccessorList{},
+			NameRegexes:     CredentialNameRegexList{},
+			NamedReads:      CredentialAccessorList{},
+			RefusalStatuses: CredentialRefusalStatusList{},
+		},
+	}}
+	y, err := yaml.Marshal(empty)
+	if err != nil {
+		t.Fatalf("yaml marshal: %v", err)
+	}
+	for _, want := range []string{"accessors: []", "nameRegexes: []", "namedReads: []", "refusalStatuses: []"} {
+		if !strings.Contains(string(y), want) {
+			t.Errorf("YAML of explicit empty credential lists lacks %q:\n%s", want, y)
+		}
+	}
+	j, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatalf("json marshal: %v", err)
+	}
+	for _, want := range []string{`"accessors":[]`, `"nameRegexes":[]`, `"namedReads":[]`, `"refusalStatuses":[]`} {
+		if !strings.Contains(string(j), want) {
+			t.Errorf("JSON of explicit empty credential lists lacks %q: %s", want, j)
+		}
+	}
+
+	var omitted APISpecConfig
+	yOmitted, _ := yaml.Marshal(omitted)
+	jOmitted, _ := json.Marshal(omitted)
+	for _, text := range []string{string(yOmitted), string(jOmitted)} {
+		if strings.Contains(text, "credentialReads") {
+			t.Errorf("an omitted credentialReads block was written instead of left absent: %s", text)
+		}
+	}
+
+	// An explicitly empty field inside a credentialReads block decodes onto the
+	// preset as empty while omitted sibling lists keep their preset values.
+	gin := DefaultGinConfig().Framework
+	if err := yaml.Unmarshal([]byte("credentialReads:\n  nameRegexes: []\n"), &gin); err != nil {
+		t.Fatalf("yaml decode: %v", err)
+	}
+	if len(gin.CredentialReads.NameRegexes) != 0 {
+		t.Errorf("explicit empty nameRegexes decoded onto gin gave %v, want none", gin.CredentialReads.NameRegexes)
+	}
+	if len(gin.CredentialReads.Accessors) == 0 {
+		t.Error("an omitted accessors list lost gin's preset")
+	}
+
+	// The saved block replaces the whole preset with one custom accessor and
+	// explicit empty sibling lists.
+	path := writeConfig(t, `framework:
+  replaceDefaults:
+    - credentialReads.accessors
+    - credentialReads.nameRegexes
+    - credentialReads.namedReads
+    - credentialReads.refusalStatuses
+  credentialReads:
+    accessors:
+      - callRegex: ^HouseAuth$
+    nameRegexes: []
+    namedReads: []
+    refusalStatuses: []
+`)
+	loaded, err := LoadAPISpecConfigOnto(path, DefaultGinConfig())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	got := loaded.Framework.CredentialReads
+	if len(got.Accessors) != 1 || got.Accessors[0].CallRegex != "^HouseAuth$" {
+		t.Errorf("loaded accessors = %+v, want only the custom one", got.Accessors)
+	}
+	if len(got.NameRegexes) != 0 || len(got.NamedReads) != 0 || len(got.RefusalStatuses) != 0 {
+		t.Errorf("loaded credentialReads = %+v, want explicit empty sibling lists", got)
 	}
 }

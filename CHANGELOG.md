@@ -36,6 +36,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no parameter, and neither does one that returns either that or a request's
   `Header`. A helper that returns a request's headers, or anything else, is read
   as before (#1050).
+- **The UI's validator tag keys, returned error sentinels and credential reads
+  now reach the run.** The editor offered all three, but `apispecui` never copied
+  them into the configuration it generates with, so Generate, the YAML view and
+  Save config always used the framework's own. A list from the editor is now the
+  whole list, an emptied validator tag or error sentinel list switches the
+  extras off, and an omitted one keeps the framework's (#1063). Saved configs
+  mark the validator and sentinel lists as replacements and keep explicit empty
+  lists. Loading a config file layers its framework block over the project's
+  preset on the server, as the CLI does, and choosing a framework in the UI
+  keeps the patterns of every detected framework. A pattern the file adds keeps
+  its precedence over a built-in one while it travels through the page, a saved
+  config names a list that dropped preset entries in `replaceDefaults` so the
+  removed entries stay out after Load, and a rejected `--config` file no longer
+  leaves part of itself in the loaded preset.
 - **A handler registered as a method value of a generic type names the type
   argument.** `m.HandleFunc("POST /users", (&Crud[User]{}).create)` documented
   the bodies in `create` as a component `T`. Where the registration holds `x.m`

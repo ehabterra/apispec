@@ -297,6 +297,12 @@ func LoadAPISpecConfigOnto(path string, base *APISpecConfig) (*APISpecConfig, er
 	if err != nil {
 		return nil, err
 	}
+	return ApplyAPISpecConfigYAML(data, base)
+}
+
+// ApplyAPISpecConfigYAML is LoadAPISpecConfigOnto for YAML already in memory:
+// the same layering over base, used by the UI's YAML editor.
+func ApplyAPISpecConfigYAML(data []byte, base *APISpecConfig) (*APISpecConfig, error) {
 	if base == nil {
 		base = &APISpecConfig{}
 	}
