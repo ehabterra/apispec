@@ -1215,7 +1215,7 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 			if where == "" {
 				where = unresolved[0].Handler
 			}
-			line := fmt.Sprintf("%d registration(s) build their path at runtime and are not documented (first at %s). Register those paths statically to include them.",
+			line := fmt.Sprintf("%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are not documented (first at %s). Register those paths and verbs statically to include them.",
 				len(unresolved), where)
 			if msg != "" {
 				msg += " "

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A gorilla/mux verb list in a package variable is read.**
+  `Methods(verbs...)` in the expression that names the path and the handler,
+  with no `Subrouter` in it, documents the constants `verbs` was initialised
+  with instead of `POST`. When the module changes the variable directly, the
+  route is left out and reported as unresolved. A write made through a copy or
+  inside a function it is passed to is missed, see `docs/LIMITATIONS.md`
+  (#1035).
+- **A response header read through a helper is no longer a request parameter.**
+  With `func (b *Base) RespHeader() http.Header { return b.Resp.Header() }`,
+  `b.RespHeader().Get(k)` documented `k` as a request header. A function or
+  method of your module whose every return is an `http.ResponseWriter`'s
+  `Header()`, directly or through another such helper (four at most), now adds
+  no parameter, and neither does one that returns either that or a request's
+  `Header`. A helper that returns a request's headers, or anything else, is read
+  as before (#1050).
+
 ## [0.5.19] - 2026-12-25
 
 Routes on a group variable that is written more than once keep the prefix and
