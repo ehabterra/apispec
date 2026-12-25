@@ -60,8 +60,7 @@ jobs:
             const open = [];
             const closed = [];
             if (context.eventName === 'issue_comment') {
-              const { data } = await github.rest.pulls.get({ owner, repo, pull_number: context.payload.issue.number });
-              open.push(data);
+              open.push({ number: context.payload.issue.number, user: context.payload.issue.user });
             } else {
               open.push(...await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 }));
               const since = Date.now() - 3 * 24 * 3600 * 1000;
@@ -77,7 +76,10 @@ jobs:
             for (const p of [...open, ...closed]) {
               if (p.user.type === 'Bot') continue;
               try {
-                await handle(p);
+                // As it is now, not as it was listed: a comment run may have
+                // claimed an issue for it in the meantime.
+                const { data: now } = await github.rest.pulls.get({ owner, repo, pull_number: p.number });
+                await handle(now);
               } catch (e) {
                 failures.push(`#${p.number}: ${e.message}`);
               }
