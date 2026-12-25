@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A handler returned by a library no longer borrows another type's
+  responses.** With one `ServeHTTP` type in the module,
+  `http.TimeoutHandler`, `http.StripPrefix` and other functions outside the
+  module were taken to return it, so a route documented that type's responses
+  even when nothing registered it. This covers a call written in the
+  registration or held in a local variable. A handler passed into such a call is still
+  documented, and a value that may also come from outside documents none of the
+  type's responses (#1100).
 - **A helper that indexes the form is followed when its call is an argument.**
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first

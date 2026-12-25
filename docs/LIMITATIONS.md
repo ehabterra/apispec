@@ -278,7 +278,13 @@ fiber up to v2 are supported.
   the implementers might serve, so the route stays and no implementer's
   parameters or responses are documented on it. A wrapper given one handler that
   can be followed and one that cannot (`fallback(health{}, s.handler)`)
-  documents only the one that can.
+  documents only the one that can. With a single implementing type, that type
+  is documented without this lookup, unless the lookup meets a call to a
+  function outside the module: then the value is looked up as above, and an
+  operation summary may still be taken from the type's `ServeHTTP` comment. An
+  outside result stored in a package variable or a struct field, or returned by
+  a function held in a variable or itself returned by a call, is not met, so the
+  type is still documented there.
 - **A call to `ServeHTTP` on an interface your module declares** (`type Server
   interface { ServeHTTP(…) }`), made by a handler or by a middleware around it.
   What the value holds is not looked up at that call, so the route also

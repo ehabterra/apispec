@@ -50,7 +50,8 @@ type handlerValueSet struct {
 	methods []string
 
 	handlerTally
-	steps int
+	steps   int
+	foreign int
 	// open holds the assignments being read, so that one met again through
 	// itself (`for … { h = logging(h) }`) adds nothing to what it already adds.
 	open map[openWrite]bool
@@ -115,21 +116,29 @@ type handlerFrame struct {
 // extractor passes the node it walked to, and a parameter is followed to what
 // this path's caller passed.
 //
-// The lookup runs only for a value of interface type with more than one
-// candidate (ambiguousHandlerValue), so the common shapes cost what they did.
+// The lookup runs only for a value of interface type with a candidate, so the
+// common shapes cost what they did. With exactly one, the answer is that one
+// unless the lookup met a function outside the analysed packages.
 func handlerValueMethodKeys(meta *metadata.Metadata, cp ContextProvider, handlerMethods []string, edge *metadata.CallGraphEdge, node TrackerNodeInterface, arg *metadata.CallArgument) (serves, reaches []string) {
 	pkg, name, pointer := handlerValueTypeOf(arg)
 	keys := handlerMethodKeys(meta, handlerMethods, pkg, name, pointer)
-	if !ambiguousHandlerValue(meta, keys, pkg, name) {
+	if len(keys) == 0 || !handlerInterfaceType(meta, pkg, name) {
 		return keys, keys
 	}
+	sole := len(keys) == 1
 	impl, ok := cp.(*ContextProviderImpl)
 	if !ok || edge == nil {
+		if sole {
+			return keys, keys
+		}
 		return nil, keys
 	}
 	set := &handlerValueSet{meta: meta, flow: impl.controlFlow(), methods: handlerMethods, open: map[openWrite]bool{}}
 	frame := &handlerFrame{body: enclosingBody(meta, edge), edge: edge, node: node}
 	known := set.add(arg, 0, frame, callPoint(edge)) && set.steps <= maxHandlerValueSteps
+	if sole && set.foreign == 0 {
+		return keys, keys
+	}
 	if !known || (set.values > 1 && (set.silent || set.unknown)) {
 		// One value of several with no readable body leaves the others only
 		// some of what may serve.
@@ -137,7 +146,7 @@ func handlerValueMethodKeys(meta *metadata.Metadata, cp ContextProvider, handler
 	}
 	slices.Sort(set.keys)
 	serves = slices.Compact(set.keys)
-	if set.unknown {
+	if set.unknown || sole {
 		return serves, keys
 	}
 	return serves, serves
@@ -374,6 +383,9 @@ func (s *handlerValueSet) addCall(call *metadata.CallArgument, idx int, frame *h
 		s.handlerTally = before
 		known = s.addConcrete(call)
 	}
+	if !found && !known && s.outsideAnalysis(call) {
+		s.foreign++
+	}
 	// A body that was read and gives no answer may return a handler of its own
 	// as well; one that cannot be read at all is taken for a wrapper.
 	unread := found && !known
@@ -410,14 +422,15 @@ func (s *handlerValueSet) addWrapped(call *metadata.CallArgument, frame *handler
 		switch {
 		case len(keys) > 0:
 			wrapped = true
-			before := s.handlerTally
+			before, foreign := s.handlerTally, s.foreign
 			if s.add(arg, 0, frame, at) {
 				continue
 			}
 			s.handlerTally = before
-			if ambiguousHandlerValue(s.meta, keys, pkg, name) {
+			switch {
+			case ambiguousHandlerValue(s.meta, keys, pkg, name):
 				s.unknown = true
-			} else {
+			case s.foreign == foreign:
 				s.keys = append(s.keys, keys...)
 			}
 		case arg.GetKind() == metadata.KindCall:
@@ -428,6 +441,15 @@ func (s *handlerValueSet) addWrapped(call *metadata.CallArgument, frame *handler
 		}
 	}
 	return wrapped, readable || !wrapped
+}
+
+func (s *handlerValueSet) outsideAnalysis(call *metadata.CallArgument) bool {
+	pkg := calleePkgOf(call.Fun)
+	if pkg == "" {
+		return false
+	}
+	_, analysed := s.meta.Packages[pkg]
+	return !analysed
 }
 
 // unreadArgument reports whether a call binds its i-th argument to a parameter
