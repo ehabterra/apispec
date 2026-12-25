@@ -44,6 +44,18 @@ func register(r gin.IRouter) {
 	r.POST("/y", create).DELETE("/y", del)
 }
 
+// routes takes the interface a chained call returns too: a Use on the parameter
+// guards the router, not one statement.
+func routes(r gin.IRoutes) {
+	r.Use(jwtAuth())
+	r.GET("/items", get)
+}
+
+// openRoutes has no Use, so its route stays open.
+func openRoutes(r gin.IRoutes) {
+	r.GET("/items", get)
+}
+
 func main() {
 	e := gin.New()
 	e.GET("/two/x", get).DELETE("/two/y", del)
@@ -70,6 +82,14 @@ func main() {
 	plain, secured := e.Group("/plain"), e.Group("/secured")
 	plain.GET("/x", get).DELETE("/y", del)
 	secured.GET("/x", get).DELETE("/y", jwtAuth(), del)
+
+	// A router held as gin.IRoutes, in a parameter and in a variable.
+	routes(e.Group("/routes/param"))
+	openRoutes(e.Group("/routes/open"))
+	var held gin.IRoutes = e.Group("/routes/var")
+	held.Use(jwtAuth())
+	held.GET("/items", get)
+	e.GET("/after/routes", get)
 
 	// A file server has no handler, and is a route of its own all the same.
 	e.GET("/st", get).StaticFile("/asset", "a.txt")

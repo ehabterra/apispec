@@ -35,6 +35,7 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 - Request bodies from `json.Decode`/`Unmarshal`, framework binders, and custom wrapper helpers (`util.ReadRequest(c, &dto)` → `ctx.Bind(dto)`), traced through the wrapper's parameters.
 - Form and file-upload bodies — a file part or an explicit `ParseMultipartForm` makes it `multipart/form-data` with the file as `string`/`binary`; plain form values alone stay `application/x-www-form-urlencoded`. Form reads on `GET` are documented as query parameters instead.
 - Parameters in path, query, header, cookie and form position, typed by the `strconv` parse the handler insists on: `strconv.Atoi(c.Param("id"))` with a 400 on failure makes `id` an `integer`.
+- Headers a proxy sets — `X-Forwarded-For`, `-Host`, `-Proto`, `-Protocol`, `-Ssl`, `-Port`, `X-Real-IP`, `X-Url-Scheme`, `Front-End-Https`, `Forwarded` and `Via` — are read but not documented as request parameters, since an API client never sends them. The list is `framework.ignoredHeaders`: names are compared without case, you can add your own or empty it to document every header (see [Ignored request headers](CONFIGURATION.md#ignored-request-headers)). Only request header parameters are affected, not response headers or security schemes.
 - Which decoder calls count as request bodies is configurable — see [Request body source disambiguation](CONFIGURATION.md#request-body-source-disambiguation).
 
 ## Responses
@@ -43,6 +44,8 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 - Wrapper/envelope specialisation — when a payload flows through a shared helper whose field is `interface{}`/`any`, the concrete per-route type is recovered from the call site and emitted as an `allOf` of the base envelope plus a `data` override.
 - Map-literal envelopes — a response written as a map composite literal with constant string keys is documented as an object with those `properties`, each value resolved to its own type instead of collapsing to `additionalProperties`.
 - Interface-typed bodies resolved to the concrete type statically assigned, returned, or bound at the call site — including embedded-interface handler dispatch. When several concrete types are possible on different branches the interface is kept rather than guessed.
+- Declared media types — a `Content-Type` the handler sets before the reply is the body's media type, also for the helpers that set their own only when none is set: gin's `c.String`, `c.XML`, `c.YAML`, `c.HTML` and `c.ProtoBuf`, echo's `c.String`, `c.XML` and `c.HTML`, and fiber's `c.SendString`. `c.Header("Content-Type", "text/csv")` followed by `c.String(200, rows)` is documented as `text/csv`, not `text/plain`. fiber's `c.Type("csv")` and fasthttp's `SetContentType` count as declarations too. When the only declaration takes its value at run time (`c.Header("Content-Type", c.Query("type"))`), the response is documented without a media type rather than with a guessed `text/plain`. From v0.5.18.
+- Streamed fiber bodies — `SetBodyStream` and `SetBodyStreamWriter` document the status the handler sets before the stream, or `200` when it sets none, with the `Content-Type` it declares, before or after the call, or `text/plain` when it declares none. From v0.5.18.
 - Server-Sent Events — gin's `c.SSEvent` (directly, inside a `c.Stream` closure, or in a helper the handler calls) and any handler that declares `Content-Type: text/event-stream` and writes the frames (net/http, chi, mux, echo's `c.Response()`, fiber's `c.Set` with `SetBodyStreamWriter`) are documented as a `text/event-stream` response of `type: string`. The status is the one written ahead of the stream, else 200. The event data's type is not documented as a schema.
 - Response headers — `w.Header().Set("Location", …)`, gin's `c.Header`, echo's `c.Response().Header().Set`, fiber's `c.Set` — documented under `responses.<status>.headers` on every response the write always precedes: a header set ahead of a branch is on each status the branch can send, one set on an error arm only on that status. A constant value becomes the `example`. The calls are the same `responseContext.contentTypeWrites` a Content-Type declaration is read from, so a house setter added there documents its headers too. Not documented: a header name decided at runtime, `Content-Type` (it is the media type), a header set on an outbound request, one set after the status was written, and one a helper sets on only some of its paths.
 
@@ -52,12 +55,13 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 - Enum resolution from constants, `enum` tags, or `oneof` validator tags — attributed per declared type, never borrowed between two types sharing an underlying type.
 - Assignment & alias tracking: `:=`, `=`, multi-assign, tuple returns, alias chains, latest-wins shadowing. Registration **paths** are read through the same tracking (`p := "/users"`, an alias chain, a variable prefix with a literal tail), through a type conversion (`r.Mount(string(prefix), sub)`), and — for a prefix a helper takes as a parameter — from the helper's call sites. Always subject to agreement: two branches assigning different paths, or two callers passing different prefixes, is reported as unresolvable rather than documented at one of them. A write that the registration cannot reach — below it in straight-line code — does not count against that agreement, while one below it *inside a loop* does, since a later iteration carries it back.
 - Composite literals, maps, slices, fixed-size and variable-length arrays (`[16]byte`, `[5]int`, `[...]int`), pointers and automatic dereferencing, selectors and nested field access.
+- Maps are objects whose `additionalProperties` is the value's schema, whatever the key, as long as `encoding/json` can write it: a string, an integer, a type named after one of them, or a type with `MarshalText`. `map[int]Item` and `map[string]Item` get the same schema (non-string keys from v0.5.18). A map with a key it cannot write (`map[float64]string`) stays a bare object.
 - Struct fields, embedded fields, and tag-based metadata (`json`, `xml`, `form`, `validate`, …).
 - Inline (anonymous) struct types as request/response bodies and as nested fields — captured structurally from `go/types`, so the inline schema shows real properties and resolves named field types to `$ref`s.
 - Generics on functions and parametric types — `Page[User]` and `Page[Product]` get distinct schemas, and written, multi-parameter, nested and compiler-*inferred* instantiations all resolve.
 - Function-local named types used as bodies, emitted as real component schemas rather than dangling `$ref`s.
-- External package types resolved to underlying primitives, with `externalTypes` for custom overrides.
-- `go-playground/validator` tags mapped to OpenAPI constraints, routed by field type (`min` on a string → `minLength`, on a number → `minimum`, on a slice → `minItems`), with `dive` applying post-`dive` rules to elements.
+- External package types resolved to underlying primitives, with `externalTypes` for custom overrides. Well-known types (`uuid.UUID`, `decimal.Decimal`, `json.RawMessage` and others) are recognised by their full import path, so another package's `uuid.UUID` is documented as the type it is (from v0.5.18). For a fork that is written the same way on the wire, add a `typeMapping` entry.
+- `go-playground/validator` tags mapped to OpenAPI constraints, routed by field type (`min` on a string → `minLength`, on a number → `minimum`, on a slice → `minItems`), with `dive` applying post-`dive` rules to elements and map values. A limit of zero is written like any other (`min=0` gives `minimum: 0`).
 - Go doc comments on handlers → operation `summary`/`description`; on types and fields → schema and property `description`.
 - `Deprecated:` doc paragraphs (and swaggo `@Deprecated`) → `deprecated: true` on the operation, component schema or property.
 - CGO packages can be skipped to avoid build errors.
@@ -158,7 +162,7 @@ Every number names its width, so a client generator does not default an
 `int` and `uint` are 64-bit on every realistic server target. `uint` and
 `uint64` reach 2^64-1, past `int64`, so they carry the registered `uint64`
 format instead of a signed one; `uint32` does not fit in `int32` but does fit
-in `int64`. The same schema appears for a field, a pointer, a slice
+in `int64`. Every unsigned number also carries `minimum: 0` (from v0.5.18). The same schema appears for a field, a pointer, a slice
 element, a map value, a top-level body and a named type (`type UserID int64`).
 `[]byte` stays `string`, `format: byte`, as `encoding/json` encodes it. A
 `typeMapping` entry for the kind wins over this table, and a route constraint
@@ -211,6 +215,34 @@ type Config struct {
 | `containsany=chars`  | `pattern: ".*[chars].*"`              |
 | `e164`               | `pattern: "^\\+[1-9]\\d{1,14}$"`      |
 | `dive`               | rules after it apply to the **elements** (`items.*`, or `additionalProperties.*` on a map) |
+| `keys … endkeys`     | not mapped: these rules are about the map's keys |
+
+```go
+type Order struct {
+    Items  []string          `json:"items" validate:"gte=1,lte=20"`
+    Labels map[string]string `json:"labels" validate:"max=5,dive,max=40"`
+}
+```
+
+```yaml
+items:
+  type: array
+  items:
+    type: string
+  minItems: 1
+  maxItems: 20
+labels:
+  type: object
+  additionalProperties:
+    type: string
+    maxLength: 40
+  maxProperties: 5
+```
+
+A limit on a field of a named list or map (`type Names []string`, then
+`Names Names` with `validate:"max=5"`) belongs to that field: it is written beside
+`allOf: [$ref]`, and the shared `Names` component keeps no limit. Limits on maps,
+`gte`/`lte` on lists, and limits on named types are documented from v0.5.18.
 
 Struct-level (cross-field) rules on a blank marker field (`` _ struct{} `validate:"gtefield=Min"` ``) surface as a schema `description` note.
 
@@ -326,6 +358,19 @@ r.With(authMiddleware).Get("/admin", admin) // per-route chain → protected
 ```
 
 Common JWT/auth libraries are recognised with **zero config** via an import detector (echo-jwt, appleboy/gin-jwt, gofiber/contrib/jwt, golang-jwt validation calls, and more). A route is documented as public (`security: []`) when it sits behind a middleware you map with `public: true` in `securityMappings` (see below). No middleware is marked public by default, but an operation where no auth was found (no mapped middleware, no document-level `security`) carries no `security`, which the document reads as public. A runtime `Skipper` predicate on an auth middleware (echo-jwt's `Config.Skipper`, for one) is not evaluated: the routes it skips keep the security of the routes around them.
+
+**Middleware kept in a local variable** is read as what the variable holds where the route is registered, also inside a nested function such as chi's `Route` and `Group` callbacks or fiber's `Route` (from v0.5.18):
+
+```go
+login := jwtAuth
+r.Get("/status", status)               // open
+r.Route("/orders", func(r chi.Router) {
+    r.Use(login)
+    r.Post("/", createOrder)           // → security: [{ bearerAuth: [] }]
+})
+```
+
+When the variable may hold middleware with different security at the route, for example after an `if`, the operation gets no `security` and the variable is listed with the unresolved middleware. If every value it may hold documents the same security, that security is kept. **Some places are not read at all**: middleware kept in a struct field or a package variable, received as a function parameter ([#1044](https://github.com/ehabterra/apispec/issues/1044)), spread from a list ([#797](https://github.com/ehabterra/apispec/issues/797)) or, in v0.5.18, copied from another variable ([#996](https://github.com/ehabterra/apispec/issues/996)). Those routes are documented as open, and neither the default output nor `--strict` says so. For a field, a variable or a parameter, a `securityMappings` entry for its name (`functionNameRegex: ^login$`) brings the security back. Check the routes you expect to be protected.
 
 When a custom middleware can't be mapped to a scheme automatically, `apispec` **warns and lists** the unresolved middleware; `apispecui` surfaces the same list with a picker to assign a scheme interactively. To map one yourself:
 

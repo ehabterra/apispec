@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -98,7 +98,7 @@ than after an afternoon:
 | **Document an existing service** that has no spec at all | ✅ Nothing to annotate — point it at the module and read the result. Set [`naming`](docs/CONFIGURATION.md#naming) for readable operation ids. |
 | Publish a **contract for partners or third-party SDKs** | ⚠️ **Review it first.** The error contract, field optionality and some media types are under-stated — see [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state). Treat the output as a draft to curate. |
 | Work **spec-first** — the spec is the source of truth, the code follows | ❌ Wrong tool by design. APISpec derives the spec *from* the code. Use oapi-codegen or ogen; APISpec can still document the server they generate. |
-| Document routes assembled at **runtime** (route tables, config files, plugins) | ❌ Statically unknowable. APISpec reports these rather than guessing — [`UnresolvedPaths()`](docs/LIMITATIONS.md#what-apispec-cannot-see) names each one. |
+| Document routes assembled at **runtime** (route tables, config files, plugins) | ❌ Statically unknowable. APISpec reports these rather than guessing — [`UnresolvedPaths()`](docs/LIMITATIONS.md#what-apispec-cannot-see) names each one, except a route table on a router with a prefix ([#1085](https://github.com/ehabterra/apispec/issues/1085)). |
 
 > [!IMPORTANT]
 > **By default APISpec exits `0` even when it could not resolve everything.**
@@ -170,7 +170,12 @@ the result is below the bar".
 ```bash
 apispec -o openapi.yaml --strict                      # gate on everything
 apispec -o openapi.yaml --strict=security,paths       # only these (attach with =)
+apispec ./cmd/api -o openapi.yaml --strict            # with a directory, options on either side
 ```
+
+Before v0.5.18, options written after the directory were ignored, so
+`apispec . --strict` never failed a job. If yours is written that way, expect it
+to start checking when you upgrade.
 
 In CI, combine it with a diff against the committed spec, so the job fails both
 when the spec is incomplete and when the code changed but the spec was not
@@ -186,7 +191,7 @@ Why that diff is worth reviewing:
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security` | auth middleware matched no `securityMappings` entry | the endpoints behind it are documented as **public** |
+| `security` | auth middleware matched no `securityMappings` entry, or a middleware variable holds a value that could not be read, or only a mapping on its package covers it | the endpoints behind it are documented as **public** |
 | `paths` | no part of a registration's path could be read, its verb could not be read (`method + " /hello"` leaves a space in the path), or nothing matched | the endpoint is **missing entirely** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`) cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
@@ -305,12 +310,17 @@ for a reason you cannot see.
 | Framework | Routes & methods | Path params | Groups / mounting | Request body | Responses | Auth |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | **[Gin](https://apispec.ehabterra.com/gin-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **[Echo](https://apispec.ehabterra.com/echo-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **[Echo](https://apispec.ehabterra.com/echo-openapi-generator/)** (up to v4) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Chi](https://apispec.ehabterra.com/chi-openapi-generator/)** | ✅ | ✅ | ✅ (incl. `render`) | ✅ | ✅ | ✅ |
-| **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** (up to v2) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Gorilla Mux](https://apispec.ehabterra.com/gorilla-mux-openapi-generator/)** | ✅ | ✅ | ✅ (`PathPrefix`, `Subrouter`) | ✅ | ✅ | ✅ |
 | **[httprouter](https://apispec.ehabterra.com/httprouter-openapi-generator/)** (julienschmidt; from v0.5.14) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
 | **[`net/http`](https://apispec.ehabterra.com/net-http-openapi-generator/)** | ✅ (Go 1.22 method patterns) | ✅ (`{id}`, `r.PathValue`) | basic | ✅ | ✅ | ✅ |
+
+With **echo v5** and **fiber v3** only the routes are found: bodies, parameters
+and responses are missing, and `--strict` doesn't report it yet
+([#1077](https://github.com/ehabterra/apispec/issues/1077),
+[#1078](https://github.com/ehabterra/apispec/issues/1078)).
 
 Beyond the matrix, and with no configuration: **your own router and context
 types** (`func (r *Router) Get(...)`, `ctx.JSON/Bind/Query`), **mixed
@@ -385,8 +395,11 @@ to an `apispec.yaml` the CLI reads.
 
 **Insight ▸ Overview** has three layers, each answering one question:
 
-- **Brief**: is the spec in good shape? One line, the health score, and the
-  basic facts: framework, routes, operations and schemas.
+- **Brief**: is the spec in good shape? One line, three counts (operations
+  documented, how many have a gap, registrations not documented) and the basic
+  facts: framework, routes, operations and schemas. There is no percentage: a
+  route missing from the spec cannot lower a share of the routes that were
+  found.
 - **Needs attention**: what should I do? One ranked list covering broken
   references, unresolved types, defaulted statuses, unmapped auth middleware
   and failing gated strict checks. Each row expands to the routes it
@@ -541,6 +554,7 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AMhDTam"><img src="https://github.com/MhDTam.png?size=96" width="48" height="48" alt="@MhDTam" title="@MhDTam"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Amedlabib"><img src="https://github.com/medlabib.png?size=96" width="48" height="48" alt="@medlabib" title="@medlabib"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aabdelrahmanwesamgad"><img src="https://github.com/abdelrahmanwesamgad.png?size=96" width="48" height="48" alt="@abdelrahmanwesamgad" title="@abdelrahmanwesamgad"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAws-Abdulsattar"><img src="https://github.com/Aws-Abdulsattar.png?size=96" width="48" height="48" alt="@Aws-Abdulsattar" title="@Aws-Abdulsattar"></a>
 </p>
 <!-- markdownlint-enable MD033 -->
 

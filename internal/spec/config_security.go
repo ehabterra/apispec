@@ -76,6 +76,11 @@ func ginSecurityPatterns() []SecurityPattern {
 	recv := ginRouterRecv
 	return []SecurityPattern{
 		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: `^github\.com/gin-gonic/gin\.(\*(Engine|RouterGroup)|IRouter)$`},
+		// gin.IRoutes is both the type of a router held in a variable or a
+		// parameter and what a chained call returns. A Use on the variable guards
+		// the router, so this comes before the chained one below: the first match
+		// wins.
+		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, NotChained: true, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: `^github\.com/gin-gonic/gin\.IRoutes$`},
 		// A Use chained on another call (`g.GET("/x", h).Use(mw).DELETE("/y", h)`)
 		// is read for the registrations chained after it alone: what it was called
 		// on is not a router whose other routes it could be scoped to.

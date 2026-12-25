@@ -439,6 +439,30 @@ securityMappings:
 / wrapper). See [`AUTH_DETECTION_DESIGN.md`](AUTH_DETECTION_DESIGN.md) for the
 full model.
 
+A middleware held in a variable (`cp := src`, `var mw = src`, a range over a list
+written in the function) is what the variable held where it was used, so a copy
+documents what its source would. A value the function itself hides (a list stored
+into after it was written, an index or map read of a list written there, a cycle)
+is reported as "could not be read", and `--strict` fails on it (without
+`--strict` the line on stderr appears only when there are `securityMappings`,
+from a library apispec knows or your own). One that comes
+from outside the function (a parameter, a field, a package variable, a call's
+result) was never read and stays quiet.
+
+Two kinds of mapping treat such a copy or range variable differently:
+
+- An entry that names only a package or receiver says nothing about what the
+  variable holds, so it does not decide it, `public` included. A variable it
+  alone covers is reported.
+- An entry for the variable's own name (`functionNameRegex`) decides it, `skip`
+  and `public` included, unless the value it holds has a mapping of its own. It
+  decides the copies of that variable too.
+
+A field, a package variable or a parameter used directly, or a plain copy of
+one, is not read (see [LIMITATIONS](LIMITATIONS.md)). It is known by its name and package alone, so a
+package-only entry does decide it, and `public: true` there documents its routes
+as public.
+
 ### `lookupField` / `lookupArgIndex`
 
 `lookupField` names the configuration field that states where an API key is
@@ -521,13 +545,40 @@ Sub-keys of `framework`:
 | `responsePatterns` | Calls that write a response (status + body type). **Anchor any pattern that extracts a body type** — see below. |
 | `paramPatterns` | Calls that read a parameter, and its `in:` location. |
 | `mountPatterns` | Sub-router mounting (path-prefix composition). |
-| `securityPatterns` | Where/how auth middleware is applied (scope). |
+| `securityPatterns` | Where/how auth middleware is applied (scope). `notChained: true` limits a pattern to calls that are not made on another call's result: `r.Use(mw)` matches, `r.GET("/x", h).Use(mw)` does not. The first pattern that matches a call wins. |
 | `entrypointPatterns` | Struct fields holding a function a library calls back (a CLI `Action`/`RunE`), so routes registered there are reachable. Presets apply from your imports. |
 | `upgradePatterns` | Calls that switch the connection to another protocol (gorilla/websocket `Upgrader.Upgrade`, coder/websocket and nhooyr.io/websocket `Accept`, gofiber's `websocket.New`). See [Connection upgrades](#connection-upgrades). |
 | `handlerInterfaceMethods` | Method names that make a type a handler (`ServeHTTP`), so a route registered with a handler *value* is followed into it. |
 | `validateTags` | Struct-tag keys the framework validates with, read with `go-playground/validator` rule syntax beside `validate`. Their rules set `required` and constraints on request bodies and struct-bound parameters. The gin preset sets `binding`; add a key if your project validates under another one. |
+| `ignoredHeaders` | Request headers that are **not** documented as header parameters. Holds the headers a proxy sets by default; see [Ignored request headers](#ignored-request-headers). |
 | `requestContext` | Which receivers/accessors mark a "request body" source. Its `typeRegexes` are also what a param pattern with `requireRequestOrigin` checks against: a query key is read off the request only when its `url.Values` traces to a value of one of these types, so `u.Query().Get(k)` on a URL parsed from configuration is not a parameter. |
 | `responseContext` | Which types are the response *writer*, for response patterns gated on write destination (`requireResponseDestination`). An **empty `writerTypeRegexes` disables that gate**, and with it every streamed body — the `Content-Type` declaration is then unplaceable, so nothing is claimed. Parameter reads state their own exclusion per pattern (`excludeRecvOriginRegex`). |
+
+### Ignored request headers
+
+A handler that builds an absolute URL reads the headers a proxy sets
+(`X-Forwarded-Proto`, `X-Real-IP`, ...), and every route that reaches it used to
+list them as request parameters. An API client never sends them, so
+`framework.ignoredHeaders` leaves them out. The built-in list is
+`X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`,
+`X-Forwarded-Protocol`, `X-Forwarded-Ssl`, `X-Forwarded-Port`, `X-Real-IP`,
+`X-Url-Scheme`, `Front-End-Https`, `Forwarded` and `Via`.
+
+```yaml
+framework:
+  ignoredHeaders: [X-Tenant-Trace]        # added to the built-in list
+```
+
+- Names are compared without case.
+- Like the other lists under `framework`, what you write is **added to** the
+  built-in list. `replaceDefaults: [ignoredHeaders]` makes yours the whole list,
+  and `ignoredHeaders: []` documents every header.
+- Only request header *parameters* are affected: not response headers, security
+  schemes, a `lookupField`, or the header a `securityMappings` entry reads.
+- `apispec --output-config` shows the list in effect, and the UI lists it under
+  the framework settings.
+- **To keep a header documented**, empty the list, or replace it with the names
+  you want left out and leave that one out.
 
 ### Anchoring a response pattern
 

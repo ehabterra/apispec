@@ -143,6 +143,21 @@ type FrameworkConfig struct {
 	// appears, so the key cannot belong to any one pattern (issue #600).
 	ValidateTags []string `yaml:"validateTags,omitempty" json:"validateTags,omitempty"`
 
+	// IgnoredHeaders names the request headers that are NOT documented as
+	// header parameters, compared without case. A proxy sets the well-known
+	// ones (X-Forwarded-*, X-Real-IP, ...) and an API client never sends them,
+	// yet a handler that reads them — gitea's getRequestScheme — would put each
+	// on every operation that calls it (issue #1056). Only request header
+	// PARAMETERS are affected: response headers, security schemes, a lookup
+	// field and a header a securityMappings entry relies on are read elsewhere.
+	//
+	// Layered like validateTags: a config file's entries are added to the
+	// built-in list, `replaceDefaults: [ignoredHeaders]` replaces it, and an
+	// explicitly empty list (`ignoredHeaders: []`) documents every header, so it
+	// is written even when empty: --output-config must not turn it back into the
+	// default on the next load.
+	IgnoredHeaders []string `yaml:"ignoredHeaders" json:"ignoredHeaders"`
+
 	// ErrorSentinels describe the error VALUES a handler returns that the
 	// framework's error handler turns into a response — echo's
 	// `return echo.ErrForbidden`, fiber's `return fiber.ErrNotFound` (issue
@@ -1290,6 +1305,11 @@ type SecurityPattern struct {
 	FunctionNameRegex string `yaml:"functionNameRegex,omitempty" json:"functionNameRegex,omitempty"`
 	RecvType          string `yaml:"recvType,omitempty" json:"recvType,omitempty"`
 	RecvTypeRegex     string `yaml:"recvTypeRegex,omitempty" json:"recvTypeRegex,omitempty"` // e.g. chi.*Mux / echo.*(Echo|Group)
+
+	// NotChained limits the pattern to calls that are not made on another call's
+	// result: `r.Use(mw)` matches, `r.GET("/x", h).Use(mw)` does not. It tells
+	// the two apart where both receivers have the same type.
+	NotChained bool `yaml:"notChained,omitempty" json:"notChained,omitempty"`
 
 	// Scope describes how far the matched middleware reaches. One of the
 	// SecurityScope* constants (router|subtree|route|wrapper).

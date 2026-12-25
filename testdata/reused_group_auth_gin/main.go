@@ -1,0 +1,62 @@
+// Package main reuses one group variable for a guarded group and an open one.
+// Group-level middleware belongs to the group that holds it where it is
+// applied, so a route is guarded only when ITS group was: documenting the
+// guarded group's routes as open, or the open group's as guarded, is a
+// security error either way.
+package main
+
+import (
+	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
+)
+
+func jwtAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		_, _ = jwt.Parse(c.GetHeader("Authorization"), func(t *jwt.Token) (interface{}, error) {
+			return nil, nil
+		})
+		c.Next()
+	}
+}
+
+func h(c *gin.Context) { c.String(200, "ok") }
+
+// guardedFirst guards the group the variable holds first.
+func guardedFirst(r *gin.Engine) {
+	g := r.Group("/guarded")
+	g.Use(jwtAuth())
+	g.GET("/a", h)
+	g = r.Group("/open")
+	g.GET("/b", h)
+}
+
+// guardedLast guards the group the variable holds last.
+func guardedLast(r *gin.Engine) {
+	g := r.Group("/open2")
+	g.GET("/c", h)
+	g = r.Group("/guarded2")
+	g.Use(jwtAuth())
+	g.GET("/d", h)
+}
+
+// guardedIf adds the guard on a condition, twice over. The routes hang under the
+// guarded group once, not under each combination, and are documented with the
+// guard, as they are for a conditional Use.
+func guardedIf(r *gin.Engine, on bool) {
+	g := r.Group("/cond")
+	if on {
+		g = g.Group("", jwtAuth())
+	}
+	if on {
+		g = g.Group("/in", jwtAuth())
+	}
+	g.GET("/e", h)
+}
+
+func main() {
+	r := gin.New()
+	guardedFirst(r)
+	guardedLast(r)
+	guardedIf(r, true)
+	_ = r.Run()
+}

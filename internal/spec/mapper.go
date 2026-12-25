@@ -366,6 +366,16 @@ type SecurityDiagnostics struct {
 	// somewhere the walk does not reach can still find it (issue #520).
 	UnclassifiedMiddleware []MiddlewareRef
 
+	// UnreadMiddleware lists middleware variables that may hold a value that
+	// could not be read (a list from a parameter, an index, a cycle). The
+	// operations behind them may be guarded and are documented without security.
+	UnreadMiddleware []MiddlewareRef
+
+	// PackageMappedMiddleware lists middleware variables covered only by a
+	// mapping that names a package or receiver, which says nothing about what
+	// they hold.
+	PackageMappedMiddleware []MiddlewareRef
+
 	// PathParamMismatches lists handlers that read a map-key path variable
 	// (mux.Vars(r)["userId"]) whose key matches no route placeholder — a likely
 	// typo, since the read is always empty.
@@ -427,6 +437,7 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	// specialisation, since which header an apiKey scheme consumes is only
 	// settled there.
 	dropSchemeConsumedParams(routes, cfg.Security, effectiveSchemes(cfg, discoveredSchemes))
+	dropIgnoredHeaderParams(routes, cfg.Framework.IgnoredHeaders)
 	for _, r := range unresolvedPaths {
 		where := r.Position
 		if where == "" {
@@ -466,6 +477,23 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 			"or refuse with 401) but map to no security scheme, so the operations they "+
 			"guard are documented as PUBLIC (add securityMappings to resolve): %s.%s",
 			len(unresolved), strings.Join(names, ", "), advice)
+	}
+
+	// The two ways a middleware variable is left without a scheme that are not a
+	// finding of authentication: its value could not be read at all, or only a
+	// mapping on its package covers it. Each says what it is, since "looks like
+	// authentication" would not be true of either. Same gate as above.
+	if cfg != nil && len(cfg.SecurityMappings) > 0 {
+		if unread := extractor.UnreadMiddleware(); len(unread) > 0 {
+			log.Printf("[security] %d middleware variable(s) hold a value that could not be read, "+
+				"so the operations behind them may be guarded and are documented WITHOUT security: %s.%s",
+				len(unread), labels(unread), VariableMiddlewareAdvice)
+		}
+		if covered := extractor.PackageMappedMiddleware(); len(covered) > 0 {
+			log.Printf("[security] %d middleware variable(s) are covered only by a mapping on a package or receiver, "+
+				"which says nothing about what they hold, so the operations behind them are documented without its scheme: %s.%s",
+				len(covered), labels(covered), VariableMiddlewareAdvice)
+		}
 	}
 
 	// Warn about handlers that read a path variable by a key with no matching
@@ -558,11 +586,13 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	unresolvedRefs := repairDanglingRefs(spec, usedTypes)
 
 	diag := &SecurityDiagnostics{
-		UnresolvedMiddleware:   extractor.UnresolvedSecurity(),
-		UnclassifiedMiddleware: extractor.UnclassifiedMiddleware(),
-		PathParamMismatches:    extractor.PathParamMismatches(),
-		UnresolvedRefs:         unresolvedRefs,
-		UnresolvedPaths:        unresolvedPaths,
+		UnresolvedMiddleware:    extractor.UnresolvedSecurity(),
+		UnclassifiedMiddleware:  extractor.UnclassifiedMiddleware(),
+		UnreadMiddleware:        extractor.UnreadMiddleware(),
+		PackageMappedMiddleware: extractor.PackageMappedMiddleware(),
+		PathParamMismatches:     extractor.PathParamMismatches(),
+		UnresolvedRefs:          unresolvedRefs,
+		UnresolvedPaths:         unresolvedPaths,
 	}
 	// Joined here because this is the one place both halves exist: the tree
 	// knows which registrations a limit cut short, and `routes` is what those
@@ -3029,7 +3059,7 @@ func resolveHandlerDecl(route *RouteInfo, handlerMethods ...string) *handlerDecl
 		}
 		return handlerValueDecl(route, name, handlerMethods...)
 	}
-	if fn := findFunctionByName(route.Metadata, route.Package, name); fn != nil {
+	if fn := findFunctionByName(route.Metadata, route.Package, name); fn != nil && !route.HandlerVariable {
 		return &handlerDeclInfo{comments: fn.Comments, returns: fn.Returns}
 	}
 	return handlerValueDecl(route, name, handlerMethods...)
@@ -5335,4 +5365,13 @@ func externalNamedEncodesAsNull(meta *metadata.Metadata, ref *typemodel.TypeRef,
 	scan.Init(file, []byte(fact.Underlying), nil, 0)
 	_, kind, _ := scan.Scan()
 	return kind == token.INTERFACE
+}
+
+// labels renders refs for a report, in the order given.
+func labels(refs []MiddlewareRef) string {
+	names := make([]string, len(refs))
+	for i, r := range refs {
+		names[i] = r.Label()
+	}
+	return strings.Join(names, ", ")
 }
