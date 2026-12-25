@@ -512,6 +512,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			recordInitializerWrites(file, info, metadata)
 			recordNonAssignWrites(file, info, metadata)
 			recordStringLists(file, info, metadata)
+			recordRequestIndexReads(file, info, pkgName, fset, metadata)
 
 			// Process struct instances and assignments
 			processStructInstances(file, info, pkgName, fset, f, constMap, metadata)
