@@ -6,13 +6,18 @@ name: Claim linked issue
 # merged, the assignment is released again. An issue that already has an
 # assignee is never reassigned.
 #
-# It runs on a schedule rather than on pull request events: GitHub restricts
-# pull_request_target on public repositories by default, and keeping that
-# default is safer than loosening it. Each run reconciles every open pull
-# request and those closed in the last few days from their current state, so
-# a claim lands on the next run. GitHub delays and drops frequent scheduled
-# runs: in practice they have been hours apart, not 15 minutes. /take is
-# immediate. Nothing here checks out or runs pull request code.
+# It runs on a comment on a pull request rather than on the pull request itself:
+# GitHub restricts pull_request_target on public repositories by default, and
+# keeping that default is safer than loosening it. The review bot comments on
+# every new pull request within a minute, so that is when the claim lands; any
+# later comment looks at that pull request again. issue_comment runs the
+# workflow file of the default branch.
+#
+# The schedule is the backup: it reconciles every open pull request and those
+# closed in the last few days from their current state. GitHub delays and drops
+# frequent scheduled runs: in practice they have been hours apart, not 15
+# minutes. /take is immediate. Nothing here checks out or runs pull request
+# code.
 #
 # A claim is recorded as a comment the workflow itself writes on the issue,
 # naming the pull request. Only the workflow's own comments count, a claim is
@@ -20,6 +25,8 @@ name: Claim linked issue
 # author, and the earliest live claim wins if two claims race. /take claims
 # (take-issue.yml) are honoured the same way.
 on:
+  issue_comment:
+    types: [created]
   schedule:
     - cron: '*/15 * * * *'
   workflow_dispatch:
@@ -31,11 +38,14 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: claim-issue
+  # One group per pull request: GitHub keeps a single waiting run per group, so
+  # with a shared one two new pull requests could push each other out.
+  group: claim-issue-${{ github.event.issue.number || 'all' }}
   cancel-in-progress: false
 
 jobs:
   claim:
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v7
@@ -44,17 +54,24 @@ jobs:
             const { owner, repo } = context.repo;
             const BOT = 'github-actions[bot]';
 
-            // Pull requests to reconcile: every open one, plus those closed in the
-            // last three days (so an unmerged close releases its claim).
-            const open = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
-            const since = Date.now() - 3 * 24 * 3600 * 1000;
+            // Pull requests to reconcile: the one that was commented on, or
+            // every open one plus those closed in the last three days (so an
+            // unmerged close releases its claim).
+            const open = [];
             const closed = [];
-            for await (const page of github.paginate.iterator(github.rest.pulls.list, {
-              owner, repo, state: 'closed', sort: 'updated', direction: 'desc', per_page: 100,
-            })) {
-              const recent = page.data.filter(p => Date.parse(p.updated_at) >= since);
-              closed.push(...recent);
-              if (recent.length < page.data.length) break;
+            if (context.eventName === 'issue_comment') {
+              const { data } = await github.rest.pulls.get({ owner, repo, pull_number: context.payload.issue.number });
+              open.push(data);
+            } else {
+              open.push(...await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 }));
+              const since = Date.now() - 3 * 24 * 3600 * 1000;
+              for await (const page of github.paginate.iterator(github.rest.pulls.list, {
+                owner, repo, state: 'closed', sort: 'updated', direction: 'desc', per_page: 100,
+              })) {
+                const recent = page.data.filter(p => Date.parse(p.updated_at) >= since);
+                closed.push(...recent);
+                if (recent.length < page.data.length) break;
+              }
             }
             const failures = [];
             for (const p of [...open, ...closed]) {
