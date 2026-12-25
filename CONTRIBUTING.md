@@ -90,12 +90,12 @@ that someone else has already opened.
   of your pull requests doesn't release a `/take` claim. How long a claim lasts
   is under [How long a claim lasts](#how-long-a-claim-lasts).
 - **Opening a pull request claims it too.** Link the issue with a closing
-  keyword in the pull request description, such as `Fixes #123`. A scheduled
-  bot assigns the issue to the author of the first open pull request that links
-  it. That can take several hours, so comment `/take` on the issue if you want
-  it right away. If GitHub won't let it assign you (it only assigns people who have commented on
-  the issue or have access to the repository), it leaves a comment on the issue
-  recording your claim instead, which counts the same. Draft pull requests
+  keyword in the pull request description, such as `Fixes #123`. A bot assigns
+  the issue to the author of the first open pull request that links it, usually
+  within a few minutes. If nothing happens, comment `/take` on the issue. If
+  GitHub won't let the bot assign you (it only assigns people who have commented
+  on the issue or have access to the repository), it leaves a comment on the
+  issue recording your claim instead, which counts the same. Draft pull requests
   count. A plain mention such as `see #123` does not claim anything.
 - **Closing releases it.** If the pull request is closed without being merged,
   the bot removes the assignment and notes on the issue that it is free again.
