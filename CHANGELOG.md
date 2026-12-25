@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **apispec finishes on a route that serves many handlers.** Every response
+  header a handler sets was compared with every response of the route, once per
+  copy of a shared helper. On miniflux that was 686 million comparisons for one
+  route, and the run never ended. The question is now asked once per call, so
+  miniflux takes about half a minute, and the specs of the projects that did
+  finish are unchanged (#1079).
 - **apispec finishes on projects with a dense call graph.** A step before the
   routes are read walked every path through the call graph, so the time and
   memory it needed grew without limit: navidrome and ollama never finished. Each
