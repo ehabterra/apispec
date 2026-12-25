@@ -261,6 +261,13 @@ type RequestInfo struct {
 	// EntrySites are the call sites the walk passed through to reach this body,
 	// the statement's own site last. See ResponseInfo.EntrySites.
 	EntrySites []codePos
+
+	// notOnGet marks a body whose binder reads something else on a GET or HEAD
+	// (RequestBodyPattern.AllowForGetMethods unset). onGet is then the body a
+	// GET does have, when the handler reads one another way. Both are used up
+	// by settleVerbBindings.
+	notOnGet bool
+	onGet    *RequestInfo
 }
 
 // ResponseInfo represents response information
@@ -689,6 +696,9 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 
 	// Between dispatch splitting and the guesses (golden rule #8).
 	routes = mergeSettledDuplicates(applyUpgradeMethod(routes))
+
+	// Every verb is final here, so what depends on it can be decided.
+	settleVerbBindings(routes)
 
 	// Diagnose map-key path-variable reads whose key matches no path placeholder.
 	// Done over the finalised route set so method/path are settled (handleRouteNode
@@ -4511,6 +4521,9 @@ func positionOfInstanceID(id string) (string, int, int) {
 // a composed allOf, or an array) beats a generic placeholder (`{type: object}`
 // from an unresolved `interface{}`). On a tie the newer one wins, preserving
 // the previous last-write-wins behaviour.
+//
+// The two are also weighed for a GET, where a general binder has no body: the
+// one it would displace is kept in onGet.
 func preferRequestInfo(cur, next *RequestInfo) *RequestInfo {
 	if cur == nil {
 		return next
@@ -4518,6 +4531,21 @@ func preferRequestInfo(cur, next *RequestInfo) *RequestInfo {
 	if next == nil {
 		return cur
 	}
+	kept := preferSpecificRequest(cur, next)
+	if !kept.notOnGet {
+		return kept
+	}
+	onGet := preferRequestInfo(cur.forGet(), next.forGet())
+	if onGet == kept.onGet {
+		return kept
+	}
+	merged := *kept
+	merged.onGet = onGet
+	return &merged
+}
+
+// preferSpecificRequest is preferRequestInfo's choice between two bodies.
+func preferSpecificRequest(cur, next *RequestInfo) *RequestInfo {
 	curConcrete, nextConcrete := requestIsConcrete(cur), requestIsConcrete(next)
 	if nextConcrete && !curConcrete {
 		return next

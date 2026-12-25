@@ -2297,8 +2297,13 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		}
 	}
 
+	if !r.pattern.AllowForGetMethods && servesOnlyGet(route) {
+		return nil
+	}
+
 	reqInfo := &RequestInfo{
 		ContentType: r.cfg.Defaults.RequestContentType,
+		notOnGet:    !r.pattern.AllowForGetMethods,
 	}
 
 	edge := node.GetEdge()

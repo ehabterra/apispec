@@ -269,22 +269,24 @@ func DefaultFiberConfig() *APISpecConfig {
 			},
 			RequestBodyPatterns: []RequestBodyPattern{
 				{
-					CallRegex:     `^BodyParser$`,
-					TypeArgIndex:  0,
-					TypeFromArg:   true,
-					Deref:         true,
-					RecvTypeRegex: `^github\.com/gofiber/fiber(/v\d)?\.\*?Ctx$`,
+					CallRegex:          `^BodyParser$`,
+					TypeArgIndex:       0,
+					TypeFromArg:        true,
+					Deref:              true,
+					AllowForGetMethods: true,
+					RecvTypeRegex:      `^github\.com/gofiber/fiber(/v\d)?\.\*?Ctx$`,
 				},
 				{
 					// v3: c.Bind().Body(&v) reads by the request's media type and
 					// c.Bind().JSON(&v) as JSON; the body is documented as JSON,
 					// as BodyParser's is. The XML, MsgPack and CBOR binders are
 					// not read: their media type would be documented wrongly.
-					CallRegex:     `^(Body|JSON|All)$`,
-					TypeArgIndex:  0,
-					TypeFromArg:   true,
-					Deref:         true,
-					RecvTypeRegex: fiberV3Bind,
+					CallRegex:          `^(Body|JSON|All)$`,
+					TypeArgIndex:       0,
+					TypeFromArg:        true,
+					Deref:              true,
+					AllowForGetMethods: true,
+					RecvTypeRegex:      fiberV3Bind,
 				},
 				jsonDecodeRequestPattern(".*json(iter)?\\.\\*?Decoder"),
 				jsonUnmarshalRequestPattern("json"),

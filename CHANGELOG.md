@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `GET` handler that uses a general binder no longer documents a request
+  body.** gin's `ShouldBind` and echo's `Bind` read the query string on a `GET`
+  or `HEAD`, but the operation had a required JSON body. It now has none, and
+  gin's `ShouldBind` and `Bind` document the struct's `form` fields as query
+  parameters there. One handler registered for several verbs gets each verb's own
+  reading. `allowForGetMethods` on a request body pattern, which nothing read, now
+  decides this: the bundled patterns that read the body itself (`ShouldBindJSON`,
+  `BodyParser`, a decoder on `r.Body`) set it and keep their body. A custom pattern
+  for such a call needs `allowForGetMethods: true` to keep one on a `GET` (#1120).
 - **A route registered in a function literal on a group it captures keeps the
   group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
   the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,

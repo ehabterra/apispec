@@ -92,7 +92,14 @@ framework:
       handlerFromArg: true
       handlerArgIndex: 2
   requestBodyPatterns:
-    - callRegex: ^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm|ShouldBind)$
+    - callRegex: ^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm)$
+      typeFromArg: true
+      deref: true
+      # Reads the body whatever the verb. Without this, a GET or HEAD
+      # operation documents no body for the call.
+      allowForGetMethods: true
+    # Reads the query string on a GET, so it documents no body there.
+    - callRegex: ^ShouldBind$
       typeFromArg: true
       deref: true
   responsePatterns:
@@ -497,7 +504,11 @@ framework:
       pathFromArg: true
       handlerFromArg: true
   requestBodyPatterns:
-    - callRegex: ^(?i)(BindJSON|ShouldBindJSON|ShouldBind)$
+    - callRegex: ^(?i)(BindJSON|ShouldBindJSON)$
+      typeFromArg: true
+      deref: true
+      allowForGetMethods: true   # keep the body on GET and HEAD (default: drop it)
+    - callRegex: ^ShouldBind$
       typeFromArg: true
       deref: true
   responsePatterns:

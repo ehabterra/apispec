@@ -137,6 +137,11 @@ type Parameter struct {
 	// parsed takes any string, so it wins (see deduplicateParameters). Never
 	// serialised.
 	parsed bool
+
+	// methods limits a parameter to some of the verbs its route serves, until
+	// settleVerbBindings hands each verb its own. Empty means every verb. Never
+	// serialised.
+	methods []string
 }
 
 // MarshalJSON writes Extensions as sibling keys of the parameter's own fields.
