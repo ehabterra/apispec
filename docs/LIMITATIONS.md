@@ -72,14 +72,12 @@ right as far as they go, they just say less than your code knows.
   it as the expected ceiling rather than a defect awaiting a fix. The practical
   consequence: a generated client's response union is wider than reality, never
   narrower. [`overrides`](CONFIGURATION.md#overrides) cannot narrow it today:
-  they set an operation's summary and tags; `responseType` only adds a
-  schema-less `content` entry to bodyless responses, so it cannot drop a branch.
+  they add or retype responses, not remove statuses already on the route.
 - **Responses written by middleware are not attributed to the route.** An auth
   middleware's `401`, a rate limiter's `429` or a recovery handler's `500` are
   written outside the handler, so they do not appear on the operations they
-  protect. [`overrides`](CONFIGURATION.md#overrides) cannot add them (`responseStatus`
-  neither adds nor changes a response), so describe them as a
-  document-level convention.
+  protect. Add them per handler with [`overrides`](CONFIGURATION.md#overrides) or
+  describe them as a document-level convention.
 - **A runtime skip on auth middleware is not read.** A `Skipper` predicate,
   such as echo-jwt's `Config.Skipper`, is a function the middleware calls on
   each request, and APISpec does not evaluate it, so the routes it skips are
