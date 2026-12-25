@@ -91,6 +91,11 @@ func main() {
 	held.GET("/items", get)
 	e.GET("/after/routes", get)
 
+	// The second call is made on the first one's result, held in a variable.
+	v1 := e.Group("/v1")
+	ch := v1.GET("/a", get)
+	ch.POST("/b", create)
+
 	// A file server has no handler, and is a route of its own all the same.
 	e.GET("/st", get).StaticFile("/asset", "a.txt")
 	e.GET("/st/dir", get).Static("/files", "./files").DELETE("/st/gone", del)

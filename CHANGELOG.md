@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no parameter, and neither does one that returns either that or a request's
   `Header`. A helper that returns a request's headers, or anything else, is read
   as before (#1050).
+- **Routes registered in one chained statement are documented each on its own.**
+  fiber's and gin's methods return the router, so
+  `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the
+  last was documented, with the first handler's response added; in gin only the
+  first, with the last one's. gin registrations on a `gin.IRouter` or
+  `gin.IRoutes` value are recognised too. A third call with the same verb in one
+  statement is still missed (#871).
 
 ## [0.5.19] - 2026-12-25
 
@@ -191,13 +198,6 @@ install `@v0.5.18`.
   as `{}`. Whitespace that JSON allows around a document no longer hides the
   type, also when a helper returns the bytes (#1018, thanks
   @abdelrahmanwesamgad in #1023).
-- **Routes registered in one chained statement are documented each on its own.**
-  fiber's and gin's methods return the router, so
-  `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the
-  last was documented, with the first handler's response added; in gin only the
-  first, with the last one's. gin registrations on a `gin.IRouter` or
-  `gin.IRoutes` value are recognised too. A third call with the same verb in one
-  statement is still missed (#871).
 - **A handler variable named like a function is no longer read as it.** In
   `create := handlers[key]; r.Post("/x", create)`, `/x` got the request body,
   responses, summary and verbs of the package's `create` function, which is not

@@ -49,6 +49,8 @@ func TestTestdata_ChainedRegistration(t *testing.T) {
 			"GET /group/x": get, "DELETE /group/y": del,
 			"GET /var/x": get, "DELETE /var/y": del,
 			"GET /helper/x": get, "DELETE /helper/y": del,
+			"GET /held/a": get, "POST /held/b": create,
+			"GET /v1/a": get, "POST /v1/b": create,
 		}},
 		{"gin_chained_registration", spec.DefaultGinConfig(), map[string]string{
 			"GET /two/x": get, "DELETE /two/y": del,
@@ -72,6 +74,8 @@ func TestTestdata_ChainedRegistration(t *testing.T) {
 			// gin.IRoutes is what a chained call returns and a router's type too.
 			"GET /routes/param/items": get + " guarded", "GET /routes/open/items": get,
 			"GET /routes/var/items": get + " guarded", "GET /after/routes": get,
+
+			"GET /v1/a": get, "POST /v1/b": create,
 
 			"GET /st": get, "GET /asset": file,
 			"GET /st/dir": get, "GET /files/{filepath}": file, "DELETE /st/gone": del,

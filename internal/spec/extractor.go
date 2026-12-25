@@ -970,9 +970,12 @@ func chainedOn(node, next TrackerNodeInterface) bool {
 // group, in the statement node registers one in. fiber's and gin's methods
 // return the router: `app.Get("/x", get).Delete("/y", del)` is two routes,
 // where mux's `HandleFunc("/x", h).Methods("GET")` is one in two calls (issue
-// #871). Only a call after a registration complete in itself can be another.
+// #871). Only a call after a registration complete in itself can be another. It
+// need not be chained: in `ch := v1.GET("/a", get); ch.POST("/b", create)` the
+// second is made on a variable that holds the first one's result.
 func (e *Extractor) startsNextRegistration(route *RouteInfo, node, next TrackerNodeInterface) bool {
-	if !chainedOn(node, next) || !e.registersRoute(route.Node) {
+	follows := chainedOn(node, next) || e.completesSameRegistration(node, next)
+	if !follows || !e.registersRoute(route.Node) {
 		return false
 	}
 	if e.registersRoute(next) {

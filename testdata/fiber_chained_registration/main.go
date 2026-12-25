@@ -53,5 +53,12 @@ func main() {
 	g := e.Group("/var")
 	g.Get("/x", get).Delete("/y", del)
 	register(e.Group("/helper"))
+
+	// The second call is made on the first one's result, held in a variable.
+	held := e.Group("/held").Get("/a", get)
+	held.Post("/b", create)
+	v1 := e.Group("/v1")
+	ch := v1.Get("/a", get)
+	ch.Post("/b", create)
 	_ = e.Listen(":8080")
 }
