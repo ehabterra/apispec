@@ -244,6 +244,8 @@ type Metadata struct {
 	// nonAssignWrites covers range-assignment and increment/decrement targets,
 	// which do not have an ast.AssignStmt or an AssignmentMap entry.
 	nonAssignWrites map[string]map[string]bool
+	stringLists     map[PackageVar][]string
+	listWrites      map[PackageVar]bool
 	// sortedTypeNames caches each FILE's type names in sorted order, with the
 	// type count they were sorted at — the same shape and the same reason as
 	// sortedFiles above, for the inner loop of astFileFromFn.
@@ -1241,6 +1243,8 @@ type Method struct {
 	// Returns then holds only some of what the function can return.
 	NakedReturn bool `yaml:"naked_return,omitempty"`
 
+	ResultDefer bool `yaml:"-"`
+
 	// map of variable name to all assignments (for alias/reassignment tracking)
 	AssignmentMap map[string][]Assignment `yaml:"assignments,omitempty"`
 
@@ -1381,6 +1385,8 @@ type Function struct {
 	// bare `return`, which carries no expression and so is not in Returns:
 	// Returns then holds only some of what the function can return.
 	NakedReturn bool `yaml:"naked_return,omitempty"`
+
+	ResultDefer bool `yaml:"-"`
 
 	// map of variable name to all assignments (for alias/reassignment tracking)
 	AssignmentMap map[string][]Assignment `yaml:"assignments,omitempty"`
@@ -2390,6 +2396,8 @@ type CallGraphEdge struct {
 	// constructor returns (issue #556). Empty for a tuple or no result. Not
 	// serialized, and not pooled, so the metadata goldens are unaffected.
 	ResultType string `yaml:"-"`
+
+	StaticCallee bool `yaml:"-"`
 
 	// Spread records that the call's final argument is spread with `...`:
 	// `r.Get(pattern, h...)` passes the slice h as the variadic elements
