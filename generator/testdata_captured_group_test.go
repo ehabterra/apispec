@@ -118,7 +118,7 @@ func TestTestdata_CapturedGroup(t *testing.T) {
 // not even one in the same literal, and not the routes of a group the variable
 // held before or after.
 func TestTestdata_CapturedGroupAuth(t *testing.T) {
-	guarded := []string{"/a/lit", "/a/outside", "/b/other", "/c/x", "/e1/x", "/fa/ya"}
+	guarded := []string{"/a/lit", "/a/outside", "/b/other", "/c/x", "/e1/x", "/fa/ya", "/u/x"}
 	open := []string{"/e2/y", "/fb/x", "/o/x"}
 	for _, tc := range []struct {
 		name  string

@@ -71,6 +71,8 @@ func main() {
 	at := &R{}
 	defer func() { at.Get("addressed") }()
 	point(&at)
+	defer with(func() { g.Get("defer-handed") })
+	go with(func() { g.Get("go-handed") })
 }
 
 func point(**R) {}
@@ -89,28 +91,30 @@ func with(f func()) { f() }
 		rewritten            bool
 	}
 	for arg, w := range map[string]*want{
-		"param":     {from: "param"},
-		"spot":      {from: "main"},
-		"arg":       {from: "main", handed: true},
-		"stored":    {from: "main", late: true},
-		"scoped":    {from: "main", late: true, handed: true},
-		"deferred":  {from: "main", late: true},
-		"started":   {from: "main", late: true},
-		"discarded": {absent: true},
-		"kept":      {from: "main", late: true, handed: true},
-		"dropped":   {absent: true},
-		"one":       {from: "main", late: true},
-		"two":       {from: "main", late: true, handed: true},
-		"listed":    {from: "main", late: true},
-		"paren":     {from: "main"},
-		"copied":    {from: "main", late: true, rewritten: true},
-		"addressed": {from: "main", late: true, rewritten: true},
-		"own":       nil,
-		"pkg":       nil,
-		"field":     nil,
-		"nested":    {from: "main"},
-		"shadow":    nil,
-		"direct":    nil,
+		"param":        {from: "param"},
+		"spot":         {from: "main"},
+		"arg":          {from: "main", handed: true},
+		"stored":       {from: "main", late: true},
+		"scoped":       {from: "main", late: true, handed: true},
+		"deferred":     {from: "main", late: true},
+		"started":      {from: "main", late: true},
+		"discarded":    {absent: true},
+		"kept":         {from: "main", late: true, handed: true},
+		"dropped":      {absent: true},
+		"one":          {from: "main", late: true},
+		"two":          {from: "main", late: true, handed: true},
+		"listed":       {from: "main", late: true},
+		"paren":        {from: "main"},
+		"defer-handed": {from: "main", late: true, handed: true},
+		"go-handed":    {from: "main", late: true, handed: true},
+		"copied":       {from: "main", late: true, rewritten: true},
+		"addressed":    {from: "main", late: true, rewritten: true},
+		"own":          nil,
+		"pkg":          nil,
+		"field":        nil,
+		"nested":       {from: "main"},
+		"shadow":       nil,
+		"direct":       nil,
 	} {
 		var got *CallGraphEdge
 		for i := range meta.CallGraph {

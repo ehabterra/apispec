@@ -3457,6 +3457,7 @@ func literalRunsLater(file *ast.File, pos, declared token.Pos) (later, dead bool
 			case literalHanded:
 				call, _ := parentOf(stack).(*ast.CallExpr)
 				handedTo = append(handedTo, call)
+				later = later || postponed(call, stack)
 			case literalLater:
 				later = true
 			case literalStored:
@@ -3481,6 +3482,20 @@ const (
 	literalLater                    // deferred, started as a goroutine, or kept somewhere
 	literalStored                   // kept in a local variable
 )
+
+// postponed reports whether a call on stack is the one of a `defer` or `go`, so
+// that a literal it is handed runs later than it is written.
+func postponed(call *ast.CallExpr, stack []ast.Node) bool {
+	return slices.ContainsFunc(stack, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.DeferStmt:
+			return n.Call == call
+		case *ast.GoStmt:
+			return n.Call == call
+		}
+		return false
+	})
+}
 
 // parentOf is what holds a node below stack's last one, past parentheses, or nil.
 func parentOf(stack []ast.Node) ast.Node {
@@ -3580,6 +3595,9 @@ func (m *Metadata) usesOf(info *types.Info, obj types.Object) []token.Pos {
 		index = map[types.Object][]token.Pos{}
 		for id, o := range info.Uses {
 			index[o] = append(index[o], id.Pos())
+		}
+		for _, at := range index {
+			slices.Sort(at) // info.Uses is a map: what reads this interns in its order
 		}
 		m.uses[info] = index
 	}

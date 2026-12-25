@@ -50,6 +50,11 @@ func main() {
 	func() { fa.Use(mw); fa.Get("/ya", h); fb.Get("/x", h) }()
 
 	// A group with no guard.
+	// The literal makes only the Use: the routes are outside it.
+	u := r.Group("/u")
+	func() { u.Use(mw) }()
+	u.Get("/x", h)
+
 	o := r.Group("/o")
 	func() { o.Get("/x", h) }()
 }

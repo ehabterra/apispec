@@ -360,7 +360,8 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 		registers[local] = registers[local] || t.registersOrLeads(edge, 0)
 	}
 	for _, local := range keys {
-		if !registers[local] {
+		// The routes may all be outside the literal, which only makes the `Use`.
+		if !registers[local] && !slices.ContainsFunc(edgesByRecvVar[local], func(edge *metadata.CallGraphEdge) bool { return t.registersOrLeads(edge, 0) }) {
 			continue
 		}
 		for _, edge := range byVar[local] {
