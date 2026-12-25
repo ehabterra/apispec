@@ -588,3 +588,85 @@ func TestValidatorAndSentinelListsSurviveSaveAndLoad(t *testing.T) {
 		}
 	})
 }
+
+// TestCredentialReadListsSurviveSaveAndLoad follows explicit empty credential
+// lists beside a nonempty sibling through Save config, the CLI loader and the
+// load-config JSON response. Empty lists must stay written as [], and all four
+// copied lists must be replacement lists so the CLI does not add presets back.
+func TestCredentialReadListsSurviveSaveAndLoad(t *testing.T) {
+	t.Run("explicit empty nameRegexes beside custom accessors on gin", func(t *testing.T) {
+		fc := &spec.FrameworkConfig{CredentialReads: spec.CredentialReadConfig{
+			Accessors:   spec.CredentialAccessorList{{CallRegex: `^HouseAuth$`}},
+			NameRegexes: spec.CredentialNameRegexList{},
+		}}
+		path, saved := saveFramework(t, "gin", fc)
+		for _, want := range []string{
+			"credentialReads:", "accessors:", "nameRegexes: []", "namedReads: []", "refusalStatuses: []",
+		} {
+			if !strings.Contains(string(saved), want) {
+				t.Errorf("saved config lacks %q:\n%s", want, saved)
+			}
+		}
+		var onDisk spec.APISpecConfig
+		if err := yaml.Unmarshal(saved, &onDisk); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{
+			"credentialReads.accessors",
+			"credentialReads.nameRegexes",
+			"credentialReads.namedReads",
+			"credentialReads.refusalStatuses",
+		} {
+			if !slices.Contains(onDisk.Framework.ReplaceDefaults, name) {
+				t.Errorf("saved replaceDefaults = %v, want %s", onDisk.Framework.ReplaceDefaults, name)
+			}
+		}
+		loaded, err := spec.LoadAPISpecConfigOnto(path, spec.DefaultGinConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := loaded.Framework.CredentialReads
+		if len(got.Accessors) != 1 || got.Accessors[0].CallRegex != `^HouseAuth$` {
+			t.Errorf("CLI load of replaced accessors = %+v, want only the custom one", got.Accessors)
+		}
+		if len(got.NameRegexes) != 0 || len(got.NamedReads) != 0 || len(got.RefusalStatuses) != 0 {
+			t.Errorf("CLI load of saved credentialReads = %+v, want explicit empty sibling lists", got)
+		}
+	})
+
+	t.Run("load-config JSON keeps explicit empty and omits absent credential lists", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "apispec.yaml")
+		doc := "framework:\n  credentialReads:\n    nameRegexes: []\n"
+		if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		(&UIServer{inputDir: dir}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path), nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("load-config: %d %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"nameRegexes":[]`) {
+			t.Errorf("load-config JSON lost the explicit empty nameRegexes list: %s", rec.Body.String())
+		}
+		var payload struct {
+			Config struct {
+				Framework struct {
+					CredentialReads map[string]json.RawMessage `json:"credentialReads"`
+				} `json:"framework"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		cr := payload.Config.Framework.CredentialReads
+		if string(cr["nameRegexes"]) != "[]" {
+			t.Errorf("load-config JSON nameRegexes = %s, want []", cr["nameRegexes"])
+		}
+		for _, absent := range []string{"accessors", "namedReads", "refusalStatuses"} {
+			if _, ok := cr[absent]; ok {
+				t.Errorf("load-config JSON wrote absent credential list %q: %s", absent, cr[absent])
+			}
+		}
+	})
+}

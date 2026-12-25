@@ -126,7 +126,7 @@ type FrameworkConfig struct {
 	// recovery, CORS and rate-limiting ones that share its slot. Used to decide
 	// whether an unmapped middleware is reported as a missing security scheme
 	// (issue #520) — never to decide what a scheme IS.
-	CredentialReads CredentialReadConfig `yaml:"credentialReads,omitempty" json:"credentialReads,omitempty"`
+	CredentialReads CredentialReadConfig `yaml:"credentialReads,omitempty" json:"credentialReads,omitzero"`
 
 	RequestContext RequestContextConfig `yaml:"requestContext,omitempty" json:"requestContext,omitempty"`
 
@@ -560,12 +560,12 @@ type BodyReader struct {
 type CredentialReadConfig struct {
 	// Accessors are calls that ARE a credential read whatever they are passed:
 	// `r.BasicAuth()`, `c.Cookie(name)`, a library's token extractor.
-	Accessors []CredentialAccessor `yaml:"accessors,omitempty" json:"accessors,omitempty"`
+	Accessors CredentialAccessorList `yaml:"accessors,omitempty" json:"accessors,omitzero"`
 
 	// NameRegexes are matched against the string LITERALS a call is given, so
 	// `r.Header.Get("Authorization")` counts and `r.Header.Get("X-Request-Id")`
 	// does not. The header read is not the signal; the header it names is.
-	NameRegexes []string `yaml:"nameRegexes,omitempty" json:"nameRegexes,omitempty"`
+	NameRegexes CredentialNameRegexList `yaml:"nameRegexes,omitempty" json:"nameRegexes,omitzero"`
 
 	// NamedReads are the calls that READ something out of the request by name —
 	// `r.Header.Get(x)`, `c.GetHeader(x)`, `c.QueryParam(x)`. A credential name
@@ -575,7 +575,7 @@ type CredentialReadConfig struct {
 	// `log.Debug("Authorization")` or a proxy middleware SETTING an outbound
 	// `Authorization` header read as authentication. The name is evidence about
 	// what is being read; it says nothing on its own.
-	NamedReads []CredentialAccessor `yaml:"namedReads,omitempty" json:"namedReads,omitempty"`
+	NamedReads CredentialAccessorList `yaml:"namedReads,omitempty" json:"namedReads,omitzero"`
 
 	// RefusalStatuses are the statuses whose meaning IS "this request is not
 	// authenticated" — a second, independent signal, sufficient on its own.
@@ -591,7 +591,39 @@ type CredentialReadConfig struct {
 	// render decides the status outside its own call graph. Either signal alone
 	// leaves real auth middleware unreported, and an unreported one means its
 	// routes are documented as public.
-	RefusalStatuses []int `yaml:"refusalStatuses,omitempty" json:"refusalStatuses,omitempty"`
+	RefusalStatuses CredentialRefusalStatusList `yaml:"refusalStatuses,omitempty" json:"refusalStatuses,omitzero"`
+}
+
+// CredentialAccessorList is the accessor list type for both credential
+// accessors and named reads. Nil means the list was omitted; a non-nil empty
+// list means it was explicitly cleared. IsZero makes yaml.v3's omitempty and
+// encoding/json's omitzero leave out only nil, so an empty list is written as
+// [] and survives Save config and Load config.
+type CredentialAccessorList []CredentialAccessor
+
+// IsZero reports whether the list is absent rather than empty.
+func (l CredentialAccessorList) IsZero() bool { return l == nil }
+
+// CredentialNameRegexList is the credential name-regex list type with the same
+// omitted-versus-empty rule as CredentialAccessorList.
+type CredentialNameRegexList []string
+
+// IsZero reports whether the list is absent rather than empty.
+func (l CredentialNameRegexList) IsZero() bool { return l == nil }
+
+// CredentialRefusalStatusList is the refusal-status list type with the same
+// omitted-versus-empty rule as CredentialAccessorList.
+type CredentialRefusalStatusList []int
+
+// IsZero reports whether the list is absent rather than empty.
+func (l CredentialRefusalStatusList) IsZero() bool { return l == nil }
+
+// IsZero reports whether the whole credential-read block is absent. A block
+// with any explicitly empty list is not zero, so it is written instead of
+// being dropped as an omitted block.
+func (c CredentialReadConfig) IsZero() bool {
+	return c.Accessors == nil && c.NameRegexes == nil &&
+		c.NamedReads == nil && c.RefusalStatuses == nil
 }
 
 func (c CredentialReadConfig) empty() bool {

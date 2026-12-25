@@ -413,3 +413,86 @@ func TestEmptyValidatorAndSentinelListsSurviveSerialization(t *testing.T) {
 		t.Errorf("loaded empty errorSentinels gave %d, want none", len(loadedEcho.Framework.ErrorSentinels))
 	}
 }
+
+// TestEmptyCredentialReadListsSurviveSerialization guards the same
+// omitted-versus-empty rule for all four credential-read lists. An omitted
+// block keeps the framework preset; explicitly cleared lists are written as []
+// by YAML and JSON, survive LoadAPISpecConfigOnto, and do not bring the preset
+// lists back.
+func TestEmptyCredentialReadListsSurviveSerialization(t *testing.T) {
+	empty := APISpecConfig{Framework: FrameworkConfig{
+		CredentialReads: CredentialReadConfig{
+			Accessors:       CredentialAccessorList{},
+			NameRegexes:     CredentialNameRegexList{},
+			NamedReads:      CredentialAccessorList{},
+			RefusalStatuses: CredentialRefusalStatusList{},
+		},
+	}}
+	y, err := yaml.Marshal(empty)
+	if err != nil {
+		t.Fatalf("yaml marshal: %v", err)
+	}
+	for _, want := range []string{"accessors: []", "nameRegexes: []", "namedReads: []", "refusalStatuses: []"} {
+		if !strings.Contains(string(y), want) {
+			t.Errorf("YAML of explicit empty credential lists lacks %q:\n%s", want, y)
+		}
+	}
+	j, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatalf("json marshal: %v", err)
+	}
+	for _, want := range []string{`"accessors":[]`, `"nameRegexes":[]`, `"namedReads":[]`, `"refusalStatuses":[]`} {
+		if !strings.Contains(string(j), want) {
+			t.Errorf("JSON of explicit empty credential lists lacks %q: %s", want, j)
+		}
+	}
+
+	var omitted APISpecConfig
+	yOmitted, _ := yaml.Marshal(omitted)
+	jOmitted, _ := json.Marshal(omitted)
+	for _, text := range []string{string(yOmitted), string(jOmitted)} {
+		if strings.Contains(text, "credentialReads") {
+			t.Errorf("an omitted credentialReads block was written instead of left absent: %s", text)
+		}
+	}
+
+	// An explicitly empty field inside a credentialReads block decodes onto the
+	// preset as empty while omitted sibling lists keep their preset values.
+	gin := DefaultGinConfig().Framework
+	if err := yaml.Unmarshal([]byte("credentialReads:\n  nameRegexes: []\n"), &gin); err != nil {
+		t.Fatalf("yaml decode: %v", err)
+	}
+	if len(gin.CredentialReads.NameRegexes) != 0 {
+		t.Errorf("explicit empty nameRegexes decoded onto gin gave %v, want none", gin.CredentialReads.NameRegexes)
+	}
+	if len(gin.CredentialReads.Accessors) == 0 {
+		t.Error("an omitted accessors list lost gin's preset")
+	}
+
+	// The saved block replaces the whole preset with one custom accessor and
+	// explicit empty sibling lists.
+	path := writeConfig(t, `framework:
+  replaceDefaults:
+    - credentialReads.accessors
+    - credentialReads.nameRegexes
+    - credentialReads.namedReads
+    - credentialReads.refusalStatuses
+  credentialReads:
+    accessors:
+      - callRegex: ^HouseAuth$
+    nameRegexes: []
+    namedReads: []
+    refusalStatuses: []
+`)
+	loaded, err := LoadAPISpecConfigOnto(path, DefaultGinConfig())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	got := loaded.Framework.CredentialReads
+	if len(got.Accessors) != 1 || got.Accessors[0].CallRegex != "^HouseAuth$" {
+		t.Errorf("loaded accessors = %+v, want only the custom one", got.Accessors)
+	}
+	if len(got.NameRegexes) != 0 || len(got.NamedReads) != 0 || len(got.RefusalStatuses) != 0 {
+		t.Errorf("loaded credentialReads = %+v, want explicit empty sibling lists", got)
+	}
+}

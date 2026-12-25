@@ -1777,10 +1777,34 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 		}
 		// Credential reads is a block of lists. Like the request and response
 		// context below, it replaces the framework's block only when the UI
-		// submitted something.
-		if cr := fc.CredentialReads; len(cr.Accessors) > 0 || len(cr.NameRegexes) > 0 ||
-			len(cr.NamedReads) > 0 || len(cr.RefusalStatuses) > 0 {
+		// submitted something. A non-nil empty list counts as submitted: it is a
+		// deliberate "none". Missing siblings in a submitted block become
+		// explicit empty lists too, so the whole block is self-contained.
+		if cr := fc.CredentialReads; cr.Accessors != nil || cr.NameRegexes != nil ||
+			cr.NamedReads != nil || cr.RefusalStatuses != nil {
+			if cr.Accessors == nil {
+				cr.Accessors = spec.CredentialAccessorList{}
+			}
+			if cr.NameRegexes == nil {
+				cr.NameRegexes = spec.CredentialNameRegexList{}
+			}
+			if cr.NamedReads == nil {
+				cr.NamedReads = spec.CredentialAccessorList{}
+			}
+			if cr.RefusalStatuses == nil {
+				cr.RefusalStatuses = spec.CredentialRefusalStatusList{}
+			}
 			cfg.Framework.CredentialReads = cr
+			for _, name := range []string{
+				"credentialReads.accessors",
+				"credentialReads.nameRegexes",
+				"credentialReads.namedReads",
+				"credentialReads.refusalStatuses",
+			} {
+				if !slices.Contains(cfg.Framework.ReplaceDefaults, name) {
+					cfg.Framework.ReplaceDefaults = append(cfg.Framework.ReplaceDefaults, name)
+				}
+			}
 		}
 		// Request-context describes how to detect the request body source
 		// for generic decoders (json.Decode / Unmarshal / render.DecodeJSON).

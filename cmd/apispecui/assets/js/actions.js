@@ -473,6 +473,9 @@ export function openSaveConfig() {
 // file states (including an explicit empty one) still win. Without this,
 // editing nameRegexes on a loaded config sends a block with only nameRegexes
 // and drops the preset accessors, named reads and refusal statuses.
+// Callers pass the selected framework's defaults fetched from the server, not
+// the editable frameworkConfig state: an earlier edit or a framework change
+// must not leak into the loaded file.
 function withCredentialReadsPreset(framework, preset) {
   const defaults = (preset && preset.credentialReads) || {};
   if (!preset || !preset.credentialReads) return framework;
@@ -488,10 +491,14 @@ async function loadConfigFile(path) {
   if (!path) return;
   setStatus("loading config…");
   try {
-    const d = await getJSON("/api/load-config?path=" + encodeURIComponent(path));
+    const fw = getState().framework || "net/http";
+    const [d, defaults] = await Promise.all([
+      getJSON("/api/load-config?path=" + encodeURIComponent(path)),
+      getJSON("/api/default-framework?framework=" + encodeURIComponent(fw)).catch(() => null),
+    ]);
     applyConfigSections(d.config);
     if (d.config && d.config.framework) {
-      const preset = getState().frameworkConfig;
+      const preset = defaults && defaults.frameworkConfig;
       setState({ frameworkConfig: withCredentialReadsPreset(d.config.framework, preset) });
     }
     setStatus("config loaded from " + path, "ok");
