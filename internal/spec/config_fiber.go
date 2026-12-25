@@ -480,7 +480,7 @@ func fiberV3ParamPatterns() []ParamPattern {
 		method(`^FormValue$`, "form"),
 		method(`^Cookies$`, "cookie"),
 		method(`^Get$`, "header"),
-		{CallRegex: `^(GetAll|HasHeader)$`, ParamIn: "header", ParamArgIndex: 0, RecvTypeRegex: fiberV3Read},
+		{CallRegex: `^(GetAll|HasHeader|HasHeaderValue)$`, ParamIn: "header", ParamArgIndex: 0, RecvTypeRegex: fiberV3Read},
 		function(`^Params$`, "path"),
 		function(`^Query$`, "query"),
 		function(`^GetReqHeader$`, "header"),

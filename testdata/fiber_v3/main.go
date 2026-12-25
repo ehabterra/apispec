@@ -126,6 +126,10 @@ func viaReq(c fiber.Ctx) error {
 	_ = c.Req().Params("id")
 	_ = c.Req().Get("X-Req")
 	_ = c.Req().Cookies("theme", "light")
+	_ = c.Req().GetAll("X-Multi")
+	_ = c.Req().HasHeader("X-Flag")
+	_ = c.Req().HasHeaderValue("X-Mode", "fast")
+	_ = c.Res().Get("X-Reply") // a response header: not a parameter
 	return c.Res().Status(202).JSON(Item{})
 }
 
@@ -189,7 +193,7 @@ func ping(c fiber.Ctx) error { return c.SendString("pong") }
 type notAContext struct{}
 
 func (notAContext) Query(key string, def ...string) string { return key }
-func (notAContext) Params(key string) string                { return key }
+func (notAContext) Params(key string) string               { return key }
 
 func lookalike(c fiber.Ctx) error {
 	var n notAContext

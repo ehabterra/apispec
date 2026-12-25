@@ -59,7 +59,7 @@ func TestTestdata_FiberV3(t *testing.T) {
 			params: []string{"path:id", "query:search", "header:X-Trace"}, body: "application/json"},
 		// The Req and Res halves of the context.
 		{path: "/api/via-req/{id}", method: "GET", statuses: []string{"202"},
-			params: []string{"query:dry", "path:id", "header:X-Req", "cookie:theme"}},
+			params: []string{"query:dry", "path:id", "header:X-Req", "cookie:theme", "header:X-Multi", "header:X-Flag", "header:X-Mode"}},
 		{path: "/api/via-res", method: "DELETE", statuses: []string{"204"}},
 		{path: "/api/upload", method: "POST", statuses: []string{"201"}, body: "multipart/form-data"},
 		{path: "/api/form", method: "POST", statuses: []string{"202"}, body: "application/x-www-form-urlencoded"},
