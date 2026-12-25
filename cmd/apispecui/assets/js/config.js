@@ -315,7 +315,11 @@ export function ConfigMode() {
 
   return html`
     <${ConfigUI.Provider} value=${{ query, bulk }}>
-    <div class="mode-split">
+    ${s.configLoading &&
+    html`<div class="pad" role="status" aria-live="polite" style="border-bottom:1px solid var(--border);background:var(--info-bg,#06283a);font-size:var(--fs-sm)">
+      Loading config… editing is paused until the load finishes.
+    </div>`}
+    <div class="mode-split" aria-busy=${s.configLoading ? "true" : "false"} style=${s.configLoading ? "pointer-events:none;opacity:0.6" : ""}>
       <div class="leftpanel">
         <div class="pad" style="border-bottom:1px solid var(--border)">
           <strong>Configure</strong>

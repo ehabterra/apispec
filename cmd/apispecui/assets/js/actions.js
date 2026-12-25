@@ -486,12 +486,24 @@ function withCredentialReadsPreset(framework, preset) {
   };
 }
 
+// Each config load gets a sequence number so a slower earlier load cannot
+// overwrite the result of a newer one that already committed.
+let configLoadSeq = 0;
+
 async function loadConfigFile(path) {
   closeBrowse();
-  if (!path) return;
+  if (!path) return false;
+  const seq = ++configLoadSeq;
+  // Stop any focused editor from accepting changes while the load is pending;
+  // ConfigMode also blocks pointer input until configLoading clears.
+  if (typeof document !== "undefined" && document.activeElement && document.activeElement.blur) {
+    document.activeElement.blur();
+  }
+  setState({ configLoading: true });
   setStatus("loading config…");
   try {
     const d = await getJSON("/api/load-config?path=" + encodeURIComponent(path));
+    if (seq !== configLoadSeq) return false;
     let preset = null;
     if (d.config && d.config.framework) {
       // The preset must belong to the selection that is current when the load
@@ -501,19 +513,26 @@ async function loadConfigFile(path) {
       for (;;) {
         const fw = getState().framework || "net/http";
         const defaults = await getJSON("/api/default-framework?framework=" + encodeURIComponent(fw));
+        if (seq !== configLoadSeq) return false;
         if ((getState().framework || "net/http") === fw) {
           preset = defaults && defaults.frameworkConfig;
           break;
         }
       }
     }
+    if (seq !== configLoadSeq) return false;
     applyConfigSections(d.config);
     if (d.config && d.config.framework) {
       setState({ frameworkConfig: withCredentialReadsPreset(d.config.framework, preset) });
     }
     setStatus("config loaded from " + path, "ok");
+    return true;
   } catch (e) {
+    if (seq !== configLoadSeq) return false;
     setStatus("load failed: " + e.message, "err");
+    return false;
+  } finally {
+    if (seq === configLoadSeq) setState({ configLoading: false });
   }
 }
 
@@ -524,12 +543,13 @@ async function saveConfigFile(path) {
 }
 
 // useSuggestedConfig loads the apispec.yaml the server found in the project and
-// clears the suggestion. dismissSuggestedConfig just hides it for the session.
+// clears the suggestion only when the load succeeded, so a failed load leaves
+// the banner available for a retry. dismissSuggestedConfig hides it for the session.
 export async function useSuggestedConfig() {
   const path = getState().suggestedConfigPath;
   if (!path) return;
-  await loadConfigFile(path);
-  setState({ suggestedConfigPath: "" });
+  const ok = await loadConfigFile(path);
+  if (ok) setState({ suggestedConfigPath: "" });
 }
 
 export function dismissSuggestedConfig() {
