@@ -145,9 +145,9 @@ gets the label.
   is waiting for a maintainer and the clock stops.
 - **After a release** the issue is free for anyone, including you: `/take`
   claims it again if nobody else has. An open pull request for it is closed at
-  the same time, because an open one keeps the issue claimed. You can reopen it
-  if nobody else has started. If someone continues from your commits, you keep
-  the credit for them.
+  the same time, because an open one keeps the issue claimed. To go on with it,
+  comment `/take` first, then reopen it. If someone else continues from your
+  commits, you keep the credit for them.
 - A release says nothing about you or your work. It only lets somebody else try.
 
 #### Asking for more time
