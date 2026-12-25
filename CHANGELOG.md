@@ -40,7 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   way, such as through a variable holding the method value, a helper, a wrapper,
   an embedded type or a generic function, is documented as before, and so is one
   whose type argument is an anonymous struct. A type argument that is a
-  declared alias keeps its name, so a `typeMapping` for it applies (#1032).
+  declared alias keeps its name, so a `typeMapping` for it applies, except where
+  the alias is the item of a slice, as in a body written `[]Mapped` directly
+  (#1032).
 
 ## [0.5.19] - 2026-12-25
 

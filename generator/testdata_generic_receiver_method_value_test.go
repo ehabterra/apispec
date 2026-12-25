@@ -27,7 +27,7 @@ func concreteTypesResolved(t *testing.T, out *spec.OpenAPISpec) {
 	t.Helper()
 	found := false
 	for name, schema := range out.Components.Schemas {
-		if !strings.HasSuffix(name, "_User") && !strings.HasSuffix(name, "_Order") {
+		if !strings.HasSuffix(name, "_User") && !strings.HasSuffix(name, "_Order") && !strings.HasSuffix(name, "_api_Response") {
 			continue
 		}
 		found = true
