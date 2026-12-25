@@ -17,6 +17,8 @@ func main() {
 	e.GET("/raw", handlers.Raw)
 	e.GET("/fail", handlers.Fail)
 	e.GET("/download", handlers.Download)
+	e.GET("/defaults/:id", handlers.Defaults)
+	e.POST("/upload", handlers.Upload)
 	e.Static("/assets", "public")
 
 	api := e.Group("/api")

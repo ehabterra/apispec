@@ -92,3 +92,18 @@ func Import(c *echo.Context) error {
 	}
 	return c.JSON(http.StatusAccepted, models.Health{Status: "queued"})
 }
+
+// Defaults reads through the Context's own methods with a default, which have
+// the names of the package functions but take no context argument.
+func Defaults(c *echo.Context) error {
+	_ = c.ParamOr("id", "none")
+	_ = c.QueryParamOr("page", "1")
+	return c.NoContent(http.StatusNoContent)
+}
+
+// Upload reads form values, one with a default.
+func Upload(c *echo.Context) error {
+	_ = c.FormValue("title")
+	_ = c.FormValueOr("lang", "en")
+	return c.NoContent(http.StatusCreated)
+}

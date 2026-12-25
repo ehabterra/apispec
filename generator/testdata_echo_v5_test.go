@@ -51,6 +51,9 @@ func TestTestdata_EchoV5(t *testing.T) {
 		{path: "/api/admin/items/{id}", method: "DELETE", statuses: []string{"204", "403"}, secured: true},
 		// BindBody, a v5 package function.
 		{path: "/api/admin/import", method: "POST", statuses: []string{"202"}, body: true, secured: true},
+		// Context methods with a default; form values.
+		{path: "/defaults/{id}", method: "GET", statuses: []string{"204"}, params: []string{"path:id", "query:page"}},
+		{path: "/upload", method: "POST", statuses: []string{"201"}, body: true},
 		// Handler factory and a response written by a helper.
 		{path: "/health", method: "GET", statuses: []string{"200"}},
 		{path: "/fail", method: "GET", statuses: []string{"409"}},
@@ -80,6 +83,19 @@ func TestTestdata_EchoV5(t *testing.T) {
 		if secured := op.Security != nil && len(*op.Security) > 0; secured != w.secured {
 			t.Errorf("%s %s secured = %v, want %v", w.method, w.path, secured, w.secured)
 		}
+	}
+
+	// `c.QueryParamOr("page", "1")` names page and defaults to 1. The package
+	// function of the same name takes the context first, and reading the method
+	// that way documents a parameter called "1".
+	if op := opFor(out.Paths["/defaults/{id}"], "GET"); len(op.Parameters) != 2 {
+		t.Errorf("GET /defaults/{id} parameters = %+v, want id and page only", op.Parameters)
+	} else if page := findParam(op, "page"); page == nil || page.Schema == nil || page.Schema.Default != "1" {
+		t.Errorf("page = %+v, want the default 1", page)
+	}
+	form := opFor(out.Paths["/upload"], "POST").RequestBody.Content["application/x-www-form-urlencoded"].Schema
+	if form == nil || len(form.Properties) != 2 || form.Properties["title"] == nil || form.Properties["lang"] == nil {
+		t.Errorf("POST /upload form = %+v, want title and lang", form)
 	}
 
 	// A returned v5 sentinel answers `{"message": string}`.

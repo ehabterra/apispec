@@ -37,34 +37,46 @@ var echoRequestContext = RequestContextConfig{
 	BodyReaders: stdlibBodyReaders(),
 }
 
-// echoV5Pkg is the v5 package path. The package-level helpers v5 adds beside
-// the Context methods (BindBody, PathParam[T], ...) are scoped to it, because
-// they take the context as an argument and so carry no receiver to match.
-const echoV5Pkg = `^github\.com/labstack/echo/v5$`
+// echoV5Func scopes a pattern to v5's package functions (BindBody,
+// PathParam[T], ...). A plain function's owner is its package path alone, so a
+// Context method of the same name (`c.QueryParamOr("page", "1")`) is left out:
+// its arguments sit one place earlier, and its default value would be read as
+// the name.
+const echoV5Func = `^github\.com/labstack/echo/v5$`
 
-// echoV5ParamPatterns are the parameter readers v5 exposes as package
-// functions, `echo.PathParam[int](c, "id")` and `echo.BindQueryParams(c, &q)`:
-// the context comes first, so the name is argument 1 and the bound struct is
-// argument 1. The generic helpers' type argument is not read, so the schema
-// stays a string rather than a guessed type.
+// echoV5Param reads one parameter from a v5 package function such as
+// `echo.PathParam[int](c, "id")`: the context comes first, so the name is
+// argument 1. The type argument is not read, so the schema stays a string
+// rather than a guessed type.
 func echoV5Param(call, in string, multi bool, def int) ParamPattern {
 	return ParamPattern{
-		CallRegex:         call,
-		ParamIn:           in,
-		ParamArgIndex:     1,
-		Multi:             multi,
-		DefaultArgIndex:   def,
-		CalleePkgPatterns: []string{echoV5Pkg},
+		CallRegex:       call,
+		ParamIn:         in,
+		ParamArgIndex:   1,
+		Multi:           multi,
+		DefaultArgIndex: def,
+		RecvTypeRegex:   echoV5Func,
 	}
 }
 
+// echoV5ParamPatterns are the parameter readers v5 adds: the package functions,
+// and the Context methods that take a default (`c.QueryParamOr("page", "1")`).
 func echoV5ParamPatterns() []ParamPattern {
 	bind := func(call, tag, in string) ParamPattern {
 		return ParamPattern{
-			CallRegex:         call,
-			TypeArgIndex:      1,
-			StructBindings:    []StructBinding{{Tag: tag, In: in}},
-			CalleePkgPatterns: []string{echoV5Pkg},
+			CallRegex:      call,
+			TypeArgIndex:   1,
+			StructBindings: []StructBinding{{Tag: tag, In: in}},
+			RecvTypeRegex:  echoV5Func,
+		}
+	}
+	methodOr := func(call, in string) ParamPattern {
+		return ParamPattern{
+			CallRegex:       call,
+			ParamIn:         in,
+			ParamArgIndex:   0,
+			DefaultArgIndex: 1,
+			RecvTypeRegex:   echoContextType,
 		}
 	}
 	return []ParamPattern{
@@ -79,6 +91,9 @@ func echoV5ParamPatterns() []ParamPattern {
 		bind(`^BindPathValues$`, "param", "path"),
 		bind(`^BindQueryParams$`, "query", "query"),
 		bind(`^BindHeaders$`, "header", "header"),
+		methodOr(`^ParamOr$`, "path"),
+		methodOr(`^QueryParamOr$`, "query"),
+		methodOr(`^FormValueOr$`, "form"),
 	}
 }
 
@@ -291,11 +306,11 @@ func DefaultEchoConfig() *APISpecConfig {
 				{
 					// v5: BindBody(c, &v) is a package function, with the
 					// context first (v4 only has the method).
-					CallRegex:         `^BindBody$`,
-					TypeArgIndex:      1,
-					TypeFromArg:       true,
-					Deref:             true,
-					CalleePkgPatterns: []string{echoV5Pkg},
+					CallRegex:     `^BindBody$`,
+					TypeArgIndex:  1,
+					TypeFromArg:   true,
+					Deref:         true,
+					RecvTypeRegex: echoV5Func,
 				},
 				jsonDecodeRequestPattern(".*json(iter)?\\.\\*Decoder"),
 				jsonUnmarshalRequestPattern("json"),

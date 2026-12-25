@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   operation empty: no body, no parameters, only `default`. They are now read like
   v4's, including v5's package functions (`echo.BindBody`, `echo.BindQueryParams`,
   `echo.BindPathValues`, `echo.BindHeaders`), the generic `echo.PathParam[T]`,
-  `QueryParam[T]` and `FormValue[T]` helpers, writes through `c.Response()` (an
+  `QueryParam[T]` and `FormValue[T]` helpers, the methods with a default
+  (`c.QueryParamOr("page", "1")`), writes through `c.Response()` (an
   `http.ResponseWriter` in v5) and the returned `echo.ErrNotFound` family, which
   answer `{"message": string}`. Generic helpers are typed as strings. v4 output
   is unchanged (#1077).
