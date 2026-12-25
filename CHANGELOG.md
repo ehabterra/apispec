@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A parameter read by indexing the request's form or query is documented.**
+  `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
+  are now arrays of strings, when the key is a constant or a helper's parameter
+  given a constant at the call. A `PostForm` read is documented in the form body
+  only, and nowhere when the operation has none. A write to the same key, a
+  delete, a `len` check or a read of a request built with `http.NewRequest`
+  documents nothing, nor does a direct read in a handler that another function
+  returns. The request can also be one held in a struct field
+  (`b.Req.Form[k]`) or reached through the framework's context, as with Gin's
+  `c.Request.Form[k]` and Echo's `c.Request().Form[k]`. As `FormValue` does,
+  such a read counts as the incoming request whatever the field holds or the method
+  returns (#1051).
 - **A gorilla/mux verb list in a package variable is read.**
   `Methods(verbs...)` in the expression that names the path and the handler,
   with no `Subrouter` in it, documents the constants `verbs` was initialised
@@ -38,6 +50,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   config names a list that dropped preset entries in `replaceDefaults` so the
   removed entries stay out after Load, and a rejected `--config` file no longer
   leaves part of itself in the loaded preset.
+- **A handler registered as a method value of a generic type names the type
+  argument.** `m.HandleFunc("POST /users", (&Crud[User]{}).create)` documented
+  the bodies in `create` as a component `T`. Where the registration holds `x.m`
+  and `x` is a generic type with type arguments, the method's bodies and the
+  calls it makes on its own receiver now use them. A handler reached any other
+  way, such as through a variable holding the method value, a helper, a wrapper,
+  an embedded type or a generic function, is documented as before, and so is one
+  whose type argument is an anonymous struct. A type argument that is a
+  declared alias keeps its name, so a `typeMapping` for it applies, except where
+  the alias is the item of a slice, as in a body written `[]Mapped` directly
+  (#1032).
 
 ## [0.5.19] - 2026-12-25
 

@@ -78,6 +78,8 @@ type RouteInfo struct {
 	Response    map[string]*ResponseInfo
 	Params      []Parameter
 
+	indexParams []Parameter
+
 	// OperationIDSuffix disambiguates the operationId when one handler yields
 	// several operations (e.g. an r.Method dispatch split into GET/POST). Empty
 	// for ordinary routes. Appended as "_<suffix>" to the computed operationId.
@@ -1979,6 +1981,8 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 		e.pairAndFillResponses(routeInfo, respCandidates)
 	}
 	e.addReturnedSentinels(routeInfo)
+	e.addRequestIndexParams(routeInfo, routeInfo.Package+"."+handlerCallerName(routeInfo), nil)
+	mergeRequestIndexParams(routeInfo)
 
 	// Add map-key path params (mux.Vars) for placeholders the handler reads via
 	// the accessor — including through helper wrappers the subtree walk misses.
@@ -2582,6 +2586,9 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		// Extract parameters
 		if read {
 			route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(child, route))
+			if edge := child.GetEdge(); edge != nil && child.GetArgument() == nil {
+				e.addRequestIndexParams(route, edge.Callee.BaseID(), child)
+			}
 		}
 
 		// An upgrade is a fact about the route, like its request body, and it
@@ -5320,7 +5327,7 @@ func appendCatchAll(path, name string) string {
 // necessarily the node being extracted: after a multi-hop parameter trace the
 // scope-dependent lookups have to read the function the value actually came
 // from.
-func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, typeNode TrackerNodeInterface) (string, []string) {
+func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, typeNode TrackerNodeInterface, route *RouteInfo) (string, []string) {
 	var bodyType string
 	var oneOfTypes []string
 	// A parenthesised value is the value: `("bad path "+r.URL.Path)` carries
@@ -5408,6 +5415,13 @@ func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, 
 	if resolved, isParam := resolveTypeParam(bodyType, typeNode, r.metadata()); isParam {
 		bodyType = resolved
 		oneOfTypes = nil // the instantiation is the answer; there is no ambiguity to report
+	}
+
+	if instance, ok := receiverInstance(arg, typeNode, route); ok {
+		bodyType, oneOfTypes = instance, nil
+		if r.pattern.Deref {
+			bodyType = strings.TrimPrefix(bodyType, "*")
+		}
 	}
 
 	// Inferred generic instantiations arrive as the go/types string
@@ -5922,7 +5936,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		// const ident's literal value can leak into the schema as a $ref.
 		// Concrete types assigned to an interface-typed body, when there is more
 		// than one — see oneOfSchemaFor (issue #201).
-		bodyType, oneOfTypes := r.resolveArgType(arg, typeNode)
+		bodyType, oneOfTypes := r.resolveArgType(arg, typeNode, route)
 
 		respInfo.BodyType = preprocessingBodyType(bodyType)
 
@@ -5934,7 +5948,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		if schema != nil {
 			respInfo.OneOfTypes = oneOfTypes
 		} else if lit := mapLiteralSchema(arg, func(v *metadata.CallArgument) string {
-			t, _ := r.resolveArgType(v, typeNode)
+			t, _ := r.resolveArgType(v, typeNode, route)
 			return t
 		}, route.UsedTypes, route.Metadata, r.cfg); lit != nil {
 			// A string-keyed map literal knows its own keys and each value's

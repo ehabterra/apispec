@@ -220,6 +220,8 @@ type Metadata struct {
 	// implementersCache memoizes ImplementersOf, which otherwise re-scans every
 	// package and type (with two sorts) on every call.
 	implementersCache map[string][]string
+	recvTypeParams    map[*types.TypeParam]int
+	genericRecvVars   map[types.Object]bool
 	implementersMutex sync.RWMutex
 	// memo holds what the layers above derive from these facts and reuse for
 	// the rest of the run — see Memo.
@@ -243,9 +245,10 @@ type Metadata struct {
 	initializerWrites map[string]map[string]bool
 	// nonAssignWrites covers range-assignment and increment/decrement targets,
 	// which do not have an ast.AssignStmt or an AssignmentMap entry.
-	nonAssignWrites map[string]map[string]bool
-	stringLists     map[PackageVar][]string
-	listWrites      map[PackageVar]bool
+	nonAssignWrites   map[string]map[string]bool
+	stringLists       map[PackageVar][]string
+	listWrites        map[PackageVar]bool
+	requestIndexReads map[string][]RequestIndexRead
 	// sortedTypeNames caches each FILE's type names in sorted order, with the
 	// type count they were sorted at — the same shape and the same reason as
 	// sortedFiles above, for the inner loop of astFileFromFn.
@@ -1827,6 +1830,8 @@ type CallArgument struct {
 	ParamArgMap  map[string]CallArgument `yaml:"-"` // parameter name -> argument
 	TypeParamMap map[string]string       `yaml:"-"` // type parameter name -> concrete type
 
+	ReceiverGeneric *ReceiverGeneric `yaml:"-"`
+
 	// Type parameter resolution information
 	ResolvedType  int  `yaml:"resolved_type,omitempty"`   // The concrete type after type parameter resolution
 	IsGenericType bool `yaml:"is_generic_type,omitempty"` // Whether this argument represents a generic type
@@ -2361,6 +2366,7 @@ type CallGraphEdge struct {
 
 	CalleeVarName     string `yaml:"callee_var_name,omitempty"`
 	CalleeRecvVarName string `yaml:"callee_recv_var_name,omitempty"`
+	OwnReceiverCall   bool   `yaml:"-"`
 
 	// Receiver is the expression a METHOD call is made on when that is not
 	// itself a call: `w` in `w.Header()`, `req.Header` in `req.Header.Set(…)`,

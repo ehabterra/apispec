@@ -1261,6 +1261,9 @@ func methodTakesRequestBody(method string) bool {
 //     multipart/form-data, otherwise application/x-www-form-urlencoded.
 //   - otherwise: each form param is rewritten to `in: query`, a valid location.
 //
+// A PostForm read never sees the URL query, so on the fallback path it is
+// dropped.
+//
 // A file part has no query form, so on the fallback path file params are dropped
 // rather than mislabelled — a GET handler reading FormFile is describing a body
 // the method does not carry, and inventing `in: query, format: binary` for it
@@ -1316,6 +1319,9 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 			if schema.Properties == nil {
 				schema.Properties = make(map[string]*Schema, len(formParams))
 			}
+			if schema.Properties[fp.Name] != nil && fp.In == paramInPostForm {
+				continue
+			}
 			schema.Properties[fp.Name] = s
 			if fp.Required {
 				schema.Required = append(schema.Required, fp.Name)
@@ -1336,7 +1342,7 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 
 	// Query-param fallback (non-body methods, or a body already exists).
 	for _, fp := range formParams {
-		if fp.In == paramInFormFile {
+		if fp.In == paramInFormFile || fp.In == paramInPostForm {
 			continue
 		}
 		fp.In = "query"
@@ -1348,7 +1354,7 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 // isFormSentinel reports whether a parameter location is one of the form
 // sentinels the mapper consumes rather than emits.
 func isFormSentinel(in string) bool {
-	return in == paramInForm || in == paramInFormFile
+	return in == paramInForm || in == paramInPostForm || in == paramInFormFile
 }
 
 // fileServerResponses is the response of a registration that serves files with

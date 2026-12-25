@@ -69,6 +69,7 @@ const (
 	// locations: the mapper consumes them (resolveFormParams) and turns them
 	// into a request body, so none of them can reach the output as an `in:`.
 	paramInForm      = "form"
+	paramInPostForm  = "postForm"
 	paramInFormFile  = "formFile"
 	paramInMultipart = "multipart"
 )
@@ -1114,6 +1115,8 @@ type ParamPattern struct {
 	// body rather than a parameter (see resolveFormParams):
 	//   paramInForm      — a form value, ambiguous between query and body until
 	//                      the HTTP method is known (issue #171)
+	//   paramInPostForm  — a form value read from the body only, dropped when the
+	//                      operation has no form body
 	//   paramInFormFile  — a file part; contributes a binary property and makes
 	//                      the body multipart (issue #207)
 	//   paramInMultipart — a marker call (ParseMultipartForm/MultipartForm) that
