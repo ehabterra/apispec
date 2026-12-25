@@ -243,7 +243,18 @@ func DefaultGinConfig() *APISpecConfig {
 			UpgradePatterns: frameworkUpgradePatterns(),
 			RequestBodyPatterns: []RequestBodyPattern{
 				{
-					CallRegex:     `^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm|ShouldBind)$`,
+					CallRegex:          `^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm)$`,
+					TypeArgIndex:       0,
+					TypeFromArg:        true,
+					Deref:              true,
+					AllowForGetMethods: true,
+					RecvTypeRegex:      ginContextRecv,
+				},
+				{
+					// Picks its binder by verb and media type, and on a GET
+					// that is always the form binder, which reads the query
+					// string: see the ParamPattern for the same call.
+					CallRegex:     `^(?i)ShouldBind$`,
 					TypeArgIndex:  0,
 					TypeFromArg:   true,
 					Deref:         true,
@@ -352,6 +363,16 @@ func DefaultGinConfig() *APISpecConfig {
 					TypeArgIndex:   0,
 					StructBindings: []StructBinding{{Tag: "form", In: "query", UntaggedByName: true}},
 					RecvTypeRegex:  ginContextRecv,
+				},
+				{
+					// The general binders read the query string on a GET or
+					// HEAD, and the body on other verbs (issue #1120).
+					CallRegex:    "^(ShouldBind|Bind)$",
+					TypeArgIndex: 0,
+					StructBindings: []StructBinding{
+						{Tag: "form", In: "query", UntaggedByName: true, Methods: []string{"GET", "HEAD"}},
+					},
+					RecvTypeRegex: ginContextRecv,
 				},
 				{
 					CallRegex:      "^(ShouldBindUri|BindUri)$",

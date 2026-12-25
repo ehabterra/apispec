@@ -1060,6 +1060,7 @@ func deriveRequestWrapper(byMethod map[string]*DetectedWrapper, key string, w *w
 		Deref:                inner.Deref,
 		RequireRequestSource: gate.require,
 		BodySourceArgIndex:   gate.argIndex,
+		AllowForGetMethods:   inner.AllowForGetMethods,
 	}
 	entry.Complete = true
 }

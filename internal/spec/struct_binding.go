@@ -56,10 +56,15 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 	var placeholders []string
 	var params []Parameter
 	for _, binding := range p.pattern.StructBindings {
-		if len(binding.Methods) > 0 && !slices.ContainsFunc(binding.Methods, func(m string) bool {
-			return strings.EqualFold(m, route.Method)
-		}) {
-			continue
+		var limited []string
+		if len(binding.Methods) > 0 {
+			verbs := routeVerbs(route)
+			switch served := countVerbs(verbs, binding.Methods); {
+			case served == 0:
+				continue
+			case served < len(verbs):
+				limited = binding.Methods
+			}
 		}
 		if binding.SourceRegex != "" && !p.decodesFrom(node, binding) {
 			continue
@@ -76,6 +81,7 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 				continue
 			}
 			if param := p.structFieldParam(route, bf, binding); param != nil {
+				param.methods = limited
 				params = append(params, *param)
 			}
 		}

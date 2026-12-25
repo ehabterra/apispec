@@ -306,11 +306,12 @@ func DefaultEchoConfig() *APISpecConfig {
 				{
 					// v5: BindBody(c, &v) is a package function, with the
 					// context first (v4 only has the method).
-					CallRegex:     `^BindBody$`,
-					TypeArgIndex:  1,
-					TypeFromArg:   true,
-					Deref:         true,
-					RecvTypeRegex: echoV5Func,
+					CallRegex:          `^BindBody$`,
+					TypeArgIndex:       1,
+					TypeFromArg:        true,
+					Deref:              true,
+					AllowForGetMethods: true,
+					RecvTypeRegex:      echoV5Func,
 				},
 				jsonDecodeRequestPattern(".*json(iter)?\\.\\*Decoder"),
 				jsonUnmarshalRequestPattern("json"),

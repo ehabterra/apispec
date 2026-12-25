@@ -885,8 +885,12 @@ type RequestBodyPattern struct {
 	BodyFromReceiver     bool `yaml:"bodyFromReceiver,omitempty" json:"bodyFromReceiver,omitempty"`
 	BodySourceArgIndex   int  `yaml:"bodySourceArgIndex,omitempty" json:"bodySourceArgIndex,omitempty"`
 
-	// Context-aware validation
-	AllowForGetMethods bool `yaml:"allowForGetMethods,omitempty" json:"allowForGetMethods,omitempty"` // Allow this pattern for GET/HEAD methods
+	// AllowForGetMethods keeps the body on GET and HEAD operations. Set it for a
+	// call that reads the body whatever the verb (`c.ShouldBindJSON(&v)`, a
+	// decoder on r.Body). Without it the call documents no body there, which is
+	// right for a general binder: gin's ShouldBind and echo's Bind fill the
+	// struct from the query string on a GET (issue #1120).
+	AllowForGetMethods bool `yaml:"allowForGetMethods,omitempty" json:"allowForGetMethods,omitempty"`
 
 	// Package/type filtering: narrow this pattern by where the call is MADE and
 	// what it is made on. Each list is a set of alternatives, an empty list is no
@@ -2326,6 +2330,7 @@ func jsonDecodeRequestPattern(recvTypeRegex string) RequestBodyPattern {
 		RecvTypeRegex:        recvTypeRegex,
 		RequireRequestSource: true,
 		BodyFromReceiver:     true,
+		AllowForGetMethods:   true,
 	}
 }
 
@@ -2340,6 +2345,7 @@ func jsonUnmarshalRequestPattern(recvTypeRegex string) RequestBodyPattern {
 		RecvTypeRegex:        recvTypeRegex,
 		RequireRequestSource: true,
 		BodySourceArgIndex:   0,
+		AllowForGetMethods:   true,
 	}
 }
 

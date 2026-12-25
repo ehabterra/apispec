@@ -111,7 +111,7 @@ func mergeRequestIndexParams(route *RouteInfo) {
 	queried := !methodTakesRequestBody(route.Method) || route.Request != nil
 	for _, p := range route.indexParams {
 		if !slices.ContainsFunc(route.Params, func(have Parameter) bool {
-			return have.Name == p.Name && (have.In == p.In ||
+			return len(have.methods) == 0 && have.Name == p.Name && (have.In == p.In ||
 				queried && (have.In == paramInForm && p.In == "query" || have.In == "query" && p.In == paramInForm))
 		}) {
 			route.Params = append(route.Params, p)
