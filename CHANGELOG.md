@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fiber v3 routes registered with `RouteChain` are documented.**
+  `app.RouteChain("/events").Get(list).Post(create)` stored the path on the
+  chain and registered each verb on the `Register` it returns, whose `Get` and
+  `Post` take only the handler. Those calls matched no route pattern, and a
+  verb chained after another would have replaced it. `GET /events` and
+  `POST /events` are found now, including a chain held in a variable, one
+  started on a group, and a `RouteChain` written after a verb (#1123).
 - **A group reassigned in the branches of `main` no longer gives paths that
   nothing serves.** With `g = g.Group("/v2")` in one arm of an `if` and
   `g = g.Group("/v1")` in the other, `main` documented `/api/v1/v2/users` and

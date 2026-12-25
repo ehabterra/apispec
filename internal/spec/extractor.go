@@ -51,9 +51,13 @@ type RouteInfo struct {
 	// /users). Path stays "" so joinPaths can tell it from an explicit "/";
 	// this flag is what marks it as set rather than not-yet-extracted.
 	PathEmpty bool
-	MountPath string
-	Method    string
-	Handler   string
+	// PathFromMount records a registration whose path is the enclosing mount
+	// (fiber v3 RouteChain). The prefix is copied onto Path once it is known,
+	// because two such calls written on one line can share a call-site id.
+	PathFromMount bool `json:"-"`
+	MountPath     string
+	Method        string
+	Handler       string
 	// HandlerNone marks a registration that serves without a handler function
 	// (httprouter's ServeFiles takes a file system). It stands in for the
 	// handler in IsValid, and the operation carries no handler-derived summary,
@@ -671,6 +675,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 		e.traverseForRoutes(root, "", nil, nil, nil, &routes)
 	}
 	routes = dropSubsumedMountPrefixes(routes)
+	routes = dropPartialPathFromMount(routes)
 
 	// One registration naming several verbs becomes one route per verb. Done
 	// before dispatch splitting so both passes see a set where a route has exactly
@@ -1974,7 +1979,11 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	var respCandidates []responseCandidate
 	chain := make([]string, 0, 32)
 	handler := &handlerSelection{route: node}
-	e.extractRouteChildren(node, handler, routeInfo, mountTags, routes, visitedEdges, &chain, &respCandidates)
+	e.extractRouteChildren(node, handler, routeInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visitedEdges, &chain, &respCandidates)
+	// A verb returns the Register, so a RouteChain written after it hangs
+	// under the verb. The mount walk stopped at the verb, and without this
+	// the nested chain is reached later with no prefix (issue #1123).
+	e.extractChainedMounts(node, mountPath, mountTags, mountDynParams, mountMW, routes)
 	if groups := handler.alternatives(node, respCandidates); groups != nil {
 		e.pairHandlerAlternatives(routeInfo, groups)
 	} else {
@@ -1990,6 +1999,15 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 
 	// Apply overrides
 	e.overrideApplier.ApplyOverrides(routeInfo)
+
+	// The path of a RouteChain registration is the mount prefix. Leaving it
+	// only in MountPath makes two verbs written on one line look like one
+	// registration at two prefixes, and the shorter path is dropped.
+	if routeInfo.PathFromMount && routeInfo.Path == "" && routeInfo.MountPath != "" {
+		routeInfo.Path = routeInfo.MountPath
+		routeInfo.MountPath = ""
+		routeInfo.PathEmpty = false
+	}
 
 	if routeInfo.IsValid() && routes != nil {
 		// Update existing route or add new one. Dedup key is the
@@ -2499,8 +2517,8 @@ func chainSites(chain []string) []codePos {
 }
 
 // extractRouteChildren extracts request, response, and params from children nodes
-func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate) {
-	e.extractRouteChildrenScoped(routeNode, handler, route, mountTags, routes, visitedEdges, chain, respCandidates, true, true, 0)
+func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate) {
+	e.extractRouteChildrenScoped(routeNode, handler, route, mountPath, mountTags, mountDynParams, mountMW, routes, visitedEdges, chain, respCandidates, true, true, 0)
 }
 
 // extractRouteChildrenScoped is extractRouteChildren with the permission to
@@ -2513,7 +2531,7 @@ func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, handler
 //
 // handler gathers what the handler values on the walk may hold: the body of an
 // implementer they rule out is not walked at all.
-func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate, mayComplete, bodyScope bool, depth int) {
+func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate, mayComplete, bodyScope bool, depth int) {
 	children := routeNode.GetChildren()
 	var value *selectedValue
 	if len(children) > 0 {
@@ -2524,6 +2542,14 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		if ruledOut {
 			continue
 		}
+		// A mount chained onto this registration owns its own subtree.
+		// Walking it here would record the inner verb at this route's prefix
+		// (issue #1123). extractChainedMounts visits the mount with that prefix.
+		if child.GetArgument() == nil {
+			if _, isMount := e.executeMountPattern(child); isMount {
+				continue
+			}
+		}
 		// Check for route patterns in children nodes — but only where a child can
 		// legitimately COMPLETE this route (see completesSameRegistration). A
 		// registration matched deeper, inside a function this route calls, is the
@@ -2531,6 +2557,18 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		// overwrite the outer route's method, path and handler with the inner
 		// call's still-unresolved parameters (issue #221).
 		childMayComplete := mayComplete && e.completesSameRegistration(routeNode, child)
+		if childMayComplete && e.startsOwnRegistration(child) {
+			// A pathless verb chained after another registration is a second
+			// route, not a field of the first. fiber v3
+			// `RouteChain("/x").Get(a).Post(b)` registers both; letting Post
+			// complete Get would keep only the last verb (issue #1123). The
+			// child's handler body is its own, so this walk does not read it.
+			childRoute := NewRouteInfo()
+			if e.executeRoutePattern(child, childRoute) {
+				e.handleRouteNode(child, fwdFrame{}, childRoute, mountPath, mountTags, mountDynParams, mountMW, routes)
+			}
+			continue
+		}
 		if childMayComplete {
 			priorDyn := route.DynamicParams
 			if isRoute := e.executeRoutePattern(child, route); isRoute {
@@ -2621,7 +2659,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		if pushed {
 			*chain = append(*chain, child.GetEdge().Callee.ID())
 		}
-		e.extractRouteChildrenScoped(child, handler, route, mountTags, routes, visitedEdges, chain, respCandidates, childMayComplete, childBodyScope, depth+1)
+		e.extractRouteChildrenScoped(child, handler, route, mountPath, mountTags, mountDynParams, mountMW, routes, visitedEdges, chain, respCandidates, childMayComplete, childBodyScope, depth+1)
 		if pushed {
 			*chain = (*chain)[:len(*chain)-1]
 		}
@@ -2660,6 +2698,109 @@ func readsAsStatement(parent, child TrackerNodeInterface) bool {
 	}
 	arg := child.GetArgument()
 	return arg == nil || child.GetEdge() == parent.GetEdge() || child.GetEdge() == arg.Edge
+}
+
+// startsOwnRegistration reports whether node is a pathless registration whose
+// path comes from the enclosing mount. fiber v3's Register.Get is one: chained
+// after another verb it is a second route, not a field of the first. A
+// continuation that carries its own path or only a handler (mux HandlerFunc)
+// still completes the registration it is chained on.
+func (e *Extractor) startsOwnRegistration(node TrackerNodeInterface) bool {
+	for _, i := range e.routeMatchersFor(node) {
+		m, ok := e.routeMatchers[i].(*RoutePatternMatcherImpl)
+		if ok && m.pattern.PathFromMount && m.pattern.HandlerFromArg {
+			return true
+		}
+	}
+	return false
+}
+
+// extractChainedMounts walks mounts chained onto a route. fiber v3's
+// `RouteChain("/nest").Get(h).RouteChain("/inner").Get(h2)` returns the
+// Register from Get, so the inner RouteChain is a child of the verb rather
+// than of the outer mount. The verb's own walk already recorded GET /nest;
+// this carries /nest into the inner chain. A continuation such as Name is
+// followed, and a verb that starts its own registration is left to that
+// registration's walk.
+func (e *Extractor) extractChainedMounts(node TrackerNodeInterface, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
+	if node == nil || node.GetEdge() == nil {
+		return
+	}
+	id := node.GetEdge().Callee.ID()
+	for _, child := range node.GetChildren() {
+		if child == nil || child.GetArgument() != nil {
+			continue
+		}
+		ce := child.GetEdge()
+		if ce == nil || ce.ChainParent == nil || ce.ChainParent.Callee.ID() != id {
+			continue
+		}
+		if _, isMount := e.executeMountPattern(child); isMount {
+			e.traverseForRoutesWithVisited(child, fwdFrame{}, mountPath, mountTags, mountDynParams, mountMW, routes, map[string]bool{})
+			continue
+		}
+		if e.startsOwnRegistration(child) {
+			continue
+		}
+		e.extractChainedMounts(child, mountPath, mountTags, mountDynParams, mountMW, routes)
+	}
+}
+
+// dropPartialPathFromMount removes a RouteChain registration that was also
+// reached without an enclosing prefix. The same call written on one line as
+// another verb shares a call-site id, so dropSubsumedMountPrefixes cannot be
+// keyed on the empty path those registrations have before the prefix is joined.
+// After the join, a partial visit is the same handler and method at a path that
+// is a strict segment suffix of the fully prefixed one.
+func dropPartialPathFromMount(routes []*RouteInfo) []*RouteInfo {
+	drop := make([]bool, len(routes))
+	for i, route := range routes {
+		if route == nil || !route.PathFromMount {
+			continue
+		}
+		shortPath := route.OpenAPIPath()
+		short := mountSegments(shortPath)
+		for j, other := range routes {
+			if i == j || other == nil || !other.PathFromMount {
+				continue
+			}
+			if registrationSite(route) != registrationSite(other) || route.Function != other.Function || route.Method != other.Method {
+				continue
+			}
+			longPath := other.OpenAPIPath()
+			long := mountSegments(longPath)
+			// A visit that never entered the RouteChain mount documents the
+			// verb at "/", because the verb call itself has no path.
+			if shortPath == "/" && longPath != "/" {
+				drop[i] = true
+				break
+			}
+			if len(short) < len(long) && segmentSuffix(short, long) {
+				drop[i] = true
+				break
+			}
+		}
+	}
+	kept := routes[:0]
+	for i, route := range routes {
+		if !drop[i] {
+			kept = append(kept, route)
+		}
+	}
+	return kept
+}
+
+func segmentSuffix(short, long []string) bool {
+	if len(short) == 0 || len(short) > len(long) {
+		return false
+	}
+	off := len(long) - len(short)
+	for i := range short {
+		if short[i] != long[off+i] {
+			return false
+		}
+	}
+	return true
 }
 
 // completesSameRegistration reports whether a child node can finish the route its

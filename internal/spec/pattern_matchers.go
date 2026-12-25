@@ -1175,7 +1175,15 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		found = true
 	}
 
-	if r.pattern.PathFromArg && len(edge.Args) > r.pattern.PathArgIndex {
+	if r.pattern.PathFromMount {
+		// The path lives on the mount this call hangs under. An empty path
+		// means that prefix itself; leaving Path unset would make the route
+		// invalid and drop it.
+		routeInfo.Path = ""
+		routeInfo.PathEmpty = true
+		routeInfo.PathFromMount = true
+		found = true
+	} else if r.pattern.PathFromArg && len(edge.Args) > r.pattern.PathArgIndex {
 		path, dynNames := r.resolvePathArg(edge.Args[r.pattern.PathArgIndex], node)
 		// Go 1.22's net/http.ServeMux carries the HTTP method on the
 		// registration pattern itself: mux.HandleFunc("GET /users/{id}", h).

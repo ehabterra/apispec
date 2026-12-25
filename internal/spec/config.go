@@ -810,6 +810,13 @@ type RoutePattern struct {
 	PathFromArg    bool `yaml:"pathFromArg,omitempty" json:"pathFromArg,omitempty"`       // Extract path from argument
 	HandlerFromArg bool `yaml:"handlerFromArg,omitempty" json:"handlerFromArg,omitempty"` // Extract handler from argument
 
+	// PathFromMount marks a registration that takes no path of its own: the
+	// path is the enclosing mount prefix. fiber v3's
+	// `RouteChain("/events").Get(h)` stores "/events" on the chain and the
+	// verb call takes only the handler, so the route's path is the empty
+	// string and joinPaths keeps the prefix (issue #1123).
+	PathFromMount bool `yaml:"pathFromMount,omitempty" json:"pathFromMount,omitempty"`
+
 	// Method extraction configuration
 	MethodExtraction *MethodExtractionConfig `yaml:"methodExtraction,omitempty" json:"methodExtraction,omitempty"`
 

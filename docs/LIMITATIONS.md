@@ -184,11 +184,11 @@ parameters), the package functions `fiber.Params[T]`, `fiber.Query[T]` and
   would be documented wrongly as JSON;
 - a media type passed as `c.JSON(v, "application/problem+json")`'s second
   argument, which is documented as `application/json`;
-- `app.RouteChain("/x").Get(h)`, whose routes are not found;
 - `c.Redirect().Status(301).To(...)`, which documents 301 and also 302, because
   the two calls are not paired;
-- `app.Trace`, `app.Connect` and `app.Query` routes, `c.AutoFormat`,
-  `c.Format`, `c.SendStream` and `c.SendStreamWriter`;
+- `app.Trace`, `app.Connect` and `app.Query` routes, and the same verbs on
+  the `Register` returned by `RouteChain`, `c.AutoFormat`, `c.Format`,
+  `c.SendStream` and `c.SendStreamWriter`;
 - a custom context (`fiber.CustomCtx`) and the `middleware/openapi` typed
   routes;
 - `gofiber/contrib/v3` JWT, which is untested.
