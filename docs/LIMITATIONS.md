@@ -104,6 +104,17 @@ right as far as they go, they just say less than your code knows.
 - **A router kept in a struct field loses its group's prefix.**
   `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
   ([#676](https://github.com/ehabterra/apispec/issues/676)).
+- **A group made inside a function literal loses its prefix.**
+  `func() { g := r.Group("/v1"); g.GET("/x", h) }()` documents `/x`, and so does
+  a literal that takes the group as a parameter
+  (`func(g *gin.RouterGroup) { … }(r.Group("/v1"))`). A literal that only reads a
+  group made outside it is fine
+  ([#1125](https://github.com/ehabterra/apispec/issues/1125)).
+- **A group a literal reads is the one it has where the literal is written.** For
+  a literal called on the spot or handed to a call that is the group that runs it.
+  For one that is stored or deferred, on a group written more than once, no group
+  can be named: the registration is left out, and `--strict` reports it only where
+  the literal is run in a place the analysis reaches (`defer`, `go`).
 - **A group variable that is reassigned from a helper has wrong routes.** With
   `g = sub(g, "/b")` in `main`, every route on `g` is missing. In another
   function, and with chi, the later ones are documented without `/b`. `--strict`
