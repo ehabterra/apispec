@@ -13,9 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
   are now arrays of strings, when the key is a constant or a helper's parameter
   given a constant at the call. A `PostForm` read is documented in the form body
-  only, and nowhere when the operation has none. A write to the same key, a delete, a `len`
-  check or a read of a request built with `http.NewRequest` documents nothing,
-  nor does a direct read in a handler that another function returns (#1051).
+  only, and nowhere when the operation has none. A write to the same key, a
+  delete, a `len` check or a read of a request built with `http.NewRequest`
+  documents nothing, nor does a direct read in a handler that another function
+  returns (#1051).
+- **A gorilla/mux verb list in a package variable is read.**
+  `Methods(verbs...)` in the expression that names the path and the handler,
+  with no `Subrouter` in it, documents the constants `verbs` was initialised
+  with instead of `POST`. When the module changes the variable directly, the
+  route is left out and reported as unresolved. A write made through a copy or
+  inside a function it is passed to is missed, see `docs/LIMITATIONS.md`
+  (#1035).
 
 ## [0.5.19] - 2026-12-25
 
