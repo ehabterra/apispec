@@ -272,6 +272,69 @@ func (handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = values(r, "helped")
 }
 
+type Base struct {
+	Req   *http.Request
+	Other *http.Request
+}
+
+func (b *Base) Strings(key string) []string {
+	if v, ok := b.Req.Form[key]; ok {
+		return v
+	}
+	return nil
+}
+
+func (b *Base) Posted(key string) []string {
+	return b.Req.PostForm[key]
+}
+
+func (b *Base) Queried(key string) []string {
+	return b.Req.URL.Query()[key]
+}
+
+func (b *Base) Request() *http.Request {
+	return b.Req
+}
+
+type APIContext struct{ *Base }
+
+func fields(w http.ResponseWriter, r *http.Request) {
+	ctx := &APIContext{Base: &Base{Req: r}}
+	_ = ctx.Strings("form")
+	_ = ctx.Queried("queried")
+	_ = ctx.Posted("posted")
+	_ = ctx.Req.Form["direct"]
+	_ = ctx.Request().Form["returned"]
+	w.WriteHeader(204)
+}
+
+func fieldsPosted(w http.ResponseWriter, r *http.Request) {
+	b := &Base{Req: r}
+	_ = b.Posted("posted")
+	w.WriteHeader(204)
+}
+
+func fieldWrites(w http.ResponseWriter, r *http.Request) {
+	b := &Base{Req: r, Other: r}
+	b.Req.Form["written"] = []string{"1"}
+	_ = b.Req.Form["written"]
+	_ = b.Other.Form["written"]
+	b.Request().Form["returned"] = []string{"1"}
+	_ = b.Request().Form["returned"]
+	b.Other.Form["kept"] = []string{"1"}
+	_ = b.Req.Form["kept"]
+	w.WriteHeader(204)
+}
+
+func fieldOutgoing(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	b := &Base{Req: out}
+	_ = b.Req.FormValue("accessor")
+	_ = b.Strings("helper")
+	_ = b.Req.Form["direct"]
+	w.WriteHeader(204)
+}
+
 func main() {
 	s := &server{}
 	mux := http.NewServeMux()
@@ -305,5 +368,9 @@ func main() {
 	mux.HandleFunc("GET /shared", shared)
 	mux.HandleFunc("GET /adapted", adapt(adapted))
 	mux.Handle("GET /served", handler{})
+	mux.HandleFunc("GET /fields", fields)
+	mux.HandleFunc("POST /fields-posted", fieldsPosted)
+	mux.HandleFunc("GET /field-writes", fieldWrites)
+	mux.HandleFunc("GET /field-outgoing", fieldOutgoing)
 	_ = http.ListenAndServe(":8080", mux)
 }

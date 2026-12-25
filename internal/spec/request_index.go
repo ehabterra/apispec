@@ -30,12 +30,12 @@ func (e *Extractor) addRequestIndexParams(route *RouteInfo, baseID string, node 
 		if read.KeyParam != "" {
 			name = e.boundConstant(node, read.KeyParam)
 		}
-		target := metadata.RequestIndexRead{Request: read.Request, Query: read.Query, PostForm: read.PostForm, Key: name}
+		target := metadata.RequestIndexRead{Request: read.Request, Member: read.Member, Query: read.Query, PostForm: read.PostForm, Key: name}
 		if read.Written {
 			written[target] = true
 			continue
 		}
-		if name == "" || written[target] || !e.indexesIncomingRequest(node, baseID, read.Request) {
+		if name == "" || written[target] || !read.Member && !e.indexesIncomingRequest(node, baseID, read.Request) {
 			continue
 		}
 		in := paramInForm

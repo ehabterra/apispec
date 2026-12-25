@@ -54,6 +54,9 @@ func TestTestdata_FormIndexReads(t *testing.T) {
 		{"/shared", []string{"query ours array", "query passed array"}},
 		{"/adapted", []string{"query adapted array"}},
 		{"/served", []string{"query helped array"}},
+		{"/fields", []string{"query direct array", "query form array", "query queried array", "query returned array"}},
+		{"/field-writes", []string{"query kept array", "query written array"}},
+		{"/field-outgoing", []string{"query accessor string", "query direct array", "query helper array"}},
 	} {
 		op := opFor(out.Paths[tc.path], "GET")
 		if op == nil {
@@ -128,5 +131,49 @@ func TestTestdata_FormIndexReads(t *testing.T) {
 		if method != "POST" && op.RequestBody != nil {
 			t.Errorf("%s /tags body = %+v, want none", method, op.RequestBody)
 		}
+	}
+
+	fieldsPosted := opFor(out.Paths["/fields-posted"], "POST")
+	if fieldsPosted == nil || fieldsPosted.RequestBody == nil {
+		t.Fatalf("POST /fields-posted has no request body")
+	}
+	body = fieldsPosted.RequestBody.Content["application/x-www-form-urlencoded"].Schema
+	if body == nil || len(body.Properties) != 1 || body.Properties["posted"] == nil || body.Properties["posted"].Type != "array" {
+		t.Errorf("POST /fields-posted body = %+v, want the array posted", body)
+	}
+}
+
+func TestTestdata_FormIndexReadsThroughContext(t *testing.T) {
+	for _, name := range []string{"form_index_reads_gin", "form_index_reads_echo"} {
+		t.Run(name, func(t *testing.T) {
+			out := loadTestdata(t, name, nil)
+			noDanglingRefs(t, out)
+
+			search := opFor(out.Paths["/search"], "GET")
+			if search == nil {
+				t.Fatalf("GET /search missing; have %v", mapPathKeys(out.Paths))
+			}
+			var got []string
+			for _, p := range search.Parameters {
+				got = append(got, p.In+" "+p.Name+" "+p.Schema.Type)
+			}
+			slices.Sort(got)
+			want := []string{"query accessor string", "query form array", "query helper array", "query query array"}
+			if !slices.Equal(got, want) {
+				t.Errorf("GET /search parameters = %v, want %v", got, want)
+			}
+
+			submit := opFor(out.Paths["/submit"], "POST")
+			if submit == nil || submit.RequestBody == nil {
+				t.Fatalf("POST /submit has no request body")
+			}
+			body := submit.RequestBody.Content["application/x-www-form-urlencoded"].Schema
+			if body == nil || len(body.Properties) != 1 || body.Properties["posted"] == nil || body.Properties["posted"].Type != "array" {
+				t.Errorf("POST /submit body = %+v, want the array posted", body)
+			}
+			if len(submit.Parameters) != 0 {
+				t.Errorf("POST /submit parameters = %+v, want none", submit.Parameters)
+			}
+		})
 	}
 }
