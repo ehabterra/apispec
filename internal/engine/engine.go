@@ -285,6 +285,11 @@ type Engine struct {
 	// GetUnclassifiedMiddleware.
 	unclassifiedMiddleware []intspec.MiddlewareRef
 
+	// unreadMiddleware and packageMappedMiddleware are the middleware variables
+	// left without a scheme that are no auth finding — see their getters.
+	unreadMiddleware        []intspec.MiddlewareRef
+	packageMappedMiddleware []intspec.MiddlewareRef
+
 	// unresolvedRefs lists $refs the generated document could not satisfy and
 	// that were repaired with a placeholder, from the most recent generation.
 	unresolvedRefs []intspec.UnresolvedRef
@@ -958,6 +963,8 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 	if secDiag != nil {
 		e.unresolvedSecurity = secDiag.UnresolvedMiddleware
 		e.unclassifiedMiddleware = secDiag.UnclassifiedMiddleware
+		e.unreadMiddleware = secDiag.UnreadMiddleware
+		e.packageMappedMiddleware = secDiag.PackageMappedMiddleware
 		e.pathParamMismatches = secDiag.PathParamMismatches
 		e.unresolvedRefs = secDiag.UnresolvedRefs
 		e.unresolvedPaths = secDiag.UnresolvedPaths
@@ -1424,6 +1431,21 @@ func (e *Engine) GetUnclassifiedMiddleware() []intspec.MiddlewareRef {
 	return e.unclassifiedMiddleware
 }
 
+// GetUnreadMiddleware returns the middleware variables of the most recent
+// generation that may hold a value that could not be read (a list from a
+// parameter, an index, a cycle). Their operations may be guarded and are
+// documented without security.
+func (e *Engine) GetUnreadMiddleware() []intspec.MiddlewareRef {
+	return e.unreadMiddleware
+}
+
+// GetPackageMappedMiddleware returns the middleware variables of the most
+// recent generation that only a mapping on a package or receiver covers, which
+// says nothing about what they hold.
+func (e *Engine) GetPackageMappedMiddleware() []intspec.MiddlewareRef {
+	return e.packageMappedMiddleware
+}
+
 // GetDetectedWrappers returns the router wrappers derived during the most recent
 // generation, applied or not.
 func (e *Engine) GetDetectedWrappers() []intspec.DetectedWrapper {
@@ -1492,7 +1514,7 @@ func (e *Engine) reportUnresolvedPaths() {
 		where = first.Handler
 	}
 	e.reportPhase(fmt.Sprintf(
-		"%d registration(s) build their path at runtime and are NOT documented (first at %s) — "+
+		"%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are NOT documented (first at %s) — "+
 			"the routes they register are missing from the spec",
 		len(e.unresolvedPaths), where), 0)
 }
@@ -1591,7 +1613,7 @@ func (e *Engine) reportNoRoutes() {
 	// a different diagnosis, and the advice below would send the reader looking
 	// for an unsupported router they do not have (issue #428).
 	if len(e.unresolvedPaths) > 0 {
-		log.Printf("[engine] 0 paths documented: every registration that matched builds its path at runtime — see the %d line(s) above",
+		log.Printf("[engine] 0 paths documented: every registration that matched builds its path at runtime or takes its verbs from a variable that may change — see the %d line(s) above",
 			len(e.unresolvedPaths))
 		return
 	}

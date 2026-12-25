@@ -27,6 +27,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/tools/go/types/typeutil"
+
 	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
@@ -319,6 +321,8 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 		CallGraph:  make([]CallGraphEdge, 0),
 
 		ParentFunctions: make(map[string][]*CallGraphEdge),
+		stringLists:     map[PackageVar][]string{},
+		listWrites:      map[PackageVar]bool{},
 
 		// Initialize performance optimization caches
 		traceVariableCache: make(map[string]TraceVariableResult),
@@ -339,6 +343,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	// entire serialized metadata) per run.
 	sortedPkgNames := slices.Sorted(maps.Keys(pkgs))
 	metadata.initNames = buildInitNames(pkgs)
+	metadata.indexGenericReceivers(pkgs, fileToInfo)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
@@ -434,6 +439,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					ReturnVars:    returnVars,
 					Returns:       allReturns,
 					NakedReturn:   hasNakedReturn(fn),
+					ResultDefer:   hasResultDefer(fn),
 					Filename:      metadata.StringPool.Get(fileName),
 					Dispatch:      detectBodyDispatch(fn.Body, info, fset, metadata),
 					EndLine:       bodyEndLine(fn, fset),
@@ -448,6 +454,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.InterfaceVars = ifaceVars
 				m.ShadowDecls = shadowDecls(fn, info, params, pkgName, fset, metadata)
 				m.SliceStores = sliceStores(fn, info, params, pkgName, fset, metadata)
+				m.SharedElements = sharedElements(fn, info)
 				m.LocalDecls = localDecls(fn, info)
 				m.LiteralVars = literalVars(fn, info, params, pkgName, fset, metadata)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
@@ -504,6 +511,8 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			// variable never sees its body (issue #801).
 			recordInitializerWrites(file, info, metadata)
 			recordNonAssignWrites(file, info, metadata)
+			recordStringLists(file, info, metadata)
+			recordRequestIndexReads(file, info, pkgName, fset, metadata)
 
 			// Process struct instances and assignments
 			processStructInstances(file, info, pkgName, fset, f, constMap, metadata)
@@ -541,8 +550,13 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	metadata.BuildCallGraphMaps()
 
 	roots := metadata.CallGraphRoots()
+	walked := make(map[*CallGraphEdge]bool, len(metadata.CallGraph))
+	// copied holds the instances already made below. Two generic functions that
+	// call each other (`walk[T]` and `visit[K]`) would each copy the other's call
+	// again for every copy entered, without end.
+	copied := map[[2]string]bool{}
 	for _, edge := range roots {
-		metadata.TraverseCallerChildren(edge, func(parent, child *CallGraphEdge) {
+		metadata.TraverseCallerChildren(edge, walked, func(parent, child *CallGraphEdge) {
 			if len(parent.TypeParamMap) > 0 && len(child.TypeParamMap) > 0 {
 				missing := false
 				for k := range parent.TypeParamMap {
@@ -569,6 +583,12 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					newChild.Callee.Edge = &newChild
 					newChild.Callee.buildIdentifier()
 
+					instance := [2]string{newChild.Caller.identifier.ID(InstanceID), newChild.Callee.identifier.ID(InstanceID)}
+					if copied[instance] {
+						return
+					}
+					copied[instance] = true
+
 					metadata.CallGraph = append(metadata.CallGraph, newChild)
 					metadata.Callers[newChild.Caller.identifier.ID(BaseID)] = append(metadata.Callers[newChild.Caller.identifier.ID(BaseID)], &newChild)
 				}
@@ -592,14 +612,14 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 // releaseGenerationCaches drops the memos that only generation can consult.
 //
-// Both are keyed by values that exist only while the packages are loaded — a
-// go/types Type, a token.Pos of the FileSet being walked — so no lookup can
+// All are keyed by values that exist only while the packages are loaded — a
+// go/types Type or object, a token.Pos of the FileSet being walked — so no lookup can
 // reach them once generation returns. They are not merely dead weight, either:
 // typeStrCache's keys are the go/types graph itself, so holding it kept every
 // loaded package's types (export data included) alive through the whole spec
 // stage, which is where the run peaks. On a large service that was ~70 MB of
-// live heap, about twice that in RSS, for nothing (issue #742). Both memos
-// rebuild on demand, so a later call with types in hand still works.
+// live heap, about twice that in RSS, for nothing (issue #742). The first two
+// memos rebuild on demand, so a later call with types in hand still works.
 func (m *Metadata) releaseGenerationCaches() {
 	m.typeStrMutex.Lock()
 	m.typeStrCache = nil
@@ -607,6 +627,8 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posMutex.Lock()
 	m.posCache = nil
 	m.posMutex.Unlock()
+	m.recvTypeParams = nil
+	m.genericRecvVars = nil
 }
 
 // BuildAssignmentRelationships builds assignment relationships for all call graph edges
@@ -732,10 +754,14 @@ func (m *Metadata) assignmentProducer(edge *CallGraphEdge, name string, a *Assig
 	if callerScope {
 		return edge
 	}
+	var producer *CallGraphEdge
 	for _, nested := range m.Callers[edge.Callee.BaseID()] {
-		if nested.CalleeRecvVarName == name {
-			return nested
+		if nested.CalleeRecvVarName == name && (producer == nil || m.continuesChain(producer, nested)) {
+			producer = nested
 		}
+	}
+	if producer != nil {
+		return producer
 	}
 	if m.storesBoundParameter(edge, a) {
 		return edge
@@ -842,6 +868,130 @@ func (m *Metadata) GetAssignmentRelationships() map[AssignmentKey]*AssignmentLin
 		m.assignmentRelationships = m.BuildAssignmentRelationships()
 	}
 	return m.assignmentRelationships
+}
+
+// GetWriteLinks returns a link for every write to a variable that is a call,
+// each paired with the call at its OWN position: `g = r.Group("/v2")` with the
+// Group call written there. GetAssignmentRelationships keeps one link per
+// variable, and pairs its last write with the first call that produced any of
+// its values, which is exact for a variable written once and not for one written
+// again (#1053). That map is what every other consumer reads, unchanged; this is
+// for the spec layer's reading of a variable that routing code uses.
+func (m *Metadata) GetWriteLinks() []*AssignmentLink {
+	if m.writeLinksBuilt {
+		return m.writeLinks
+	}
+	m.writeLinksBuilt = true
+	type key struct {
+		pos  int
+		name string
+	}
+	links := map[key]*AssignmentLink{}
+	add := func(name string, a *Assignment, producer *CallGraphEdge) {
+		if producer == nil {
+			return
+		}
+		k := key{a.Position, name}
+		if link := links[k]; link != nil {
+			if m.continuesChain(link.Edge, producer) {
+				link.Edge = producer
+			}
+			return
+		}
+		link := &AssignmentLink{
+			AssignmentKey: AssignmentKey{
+				Name:      name,
+				Pkg:       m.StringPool.GetString(a.Pkg),
+				Type:      m.StringPool.GetString(a.ConcreteType),
+				Container: m.StringPool.GetString(a.Func),
+			},
+			Assignment: a,
+			Edge:       producer,
+		}
+		links[k] = link
+		m.writeLinks = append(m.writeLinks, link)
+	}
+	for i := range m.CallGraph {
+		edge := &m.CallGraph[i]
+		callerName := m.StringPool.GetString(edge.Caller.Name)
+		callerPkg := m.StringPool.GetString(edge.Caller.Pkg)
+		// An entry function's own writes.
+		if isEntryFunc(callerName, m.StringPool.GetString(edge.Caller.RecvType)) {
+			for _, file := range m.SortedFiles(callerPkg) {
+				fn, ok := file.Functions[callerName]
+				if !ok {
+					continue
+				}
+				for name, assigns := range fn.AssignmentMap {
+					if edge.CalleeRecvVarName != name {
+						continue
+					}
+					for j := range assigns {
+						if m.writtenByCall(&assigns[j], edge) {
+							add(name, &assigns[j], edge)
+						}
+					}
+				}
+			}
+		}
+		for name, assigns := range edge.AssignmentMap {
+			for j := range assigns {
+				a := &assigns[j]
+				if m.inCallerScope(edge, a) {
+					if edge.CalleeRecvVarName == name && m.writtenByCall(a, edge) {
+						add(name, a, edge)
+					}
+				} else {
+					add(name, a, m.callWritingTo(edge, name, a))
+				}
+			}
+		}
+	}
+	return m.writeLinks
+}
+
+// PassesItself reports whether a write's value is a call that takes the variable
+// it writes as an argument, however deep in the call's own arguments.
+func PassesItself(v *CallArgument, name string) bool { return passesItself(v, name) }
+
+// passesItself is PassesItself.
+func passesItself(v *CallArgument, name string) bool {
+	if v == nil || v.GetKind() == KindFuncLit {
+		return false
+	}
+	if v.GetKind() == KindCall {
+		for _, a := range v.Args {
+			if a != nil && a.GetKind() == KindIdent && a.GetName() == name {
+				return true
+			}
+		}
+	}
+	return passesItself(v.X, name) || passesItself(v.Fun, name) || slices.ContainsFunc(v.Args, func(a *CallArgument) bool { return passesItself(a, name) })
+}
+
+// writtenByCall reports whether the assignment's value is the call edge makes.
+func (m *Metadata) writtenByCall(a *Assignment, edge *CallGraphEdge) bool {
+	if a.Value.GetKind() != KindCall {
+		return false
+	}
+	pos := a.Value.GetPosition()
+	return pos != "" && pos == m.StringPool.GetString(edge.Position)
+}
+
+// callWritingTo returns the call in the body of the function edge invokes whose
+// result is the value the assignment writes to the variable, or nil.
+func (m *Metadata) callWritingTo(edge *CallGraphEdge, name string, a *Assignment) *CallGraphEdge {
+	var producer *CallGraphEdge
+	for _, nested := range m.Callers[edge.Callee.BaseID()] {
+		if nested.CalleeRecvVarName == name && m.writtenByCall(a, nested) && (producer == nil || m.continuesChain(producer, nested)) {
+			producer = nested
+		}
+	}
+	return producer
+}
+
+func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
+	return next.Position == producer.Position && len(m.Callers[next.Callee.BaseID()]) > 0
 }
 
 // BuildFuncMap creates a map of function names to their declarations.
@@ -1613,6 +1763,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			ReturnVars:      returnVars,
 			Returns:         allReturns,
 			NakedReturn:     hasNakedReturn(fn),
+			ResultDefer:     hasResultDefer(fn),
 			AssignmentMap:   assignmentsInFunc,
 			MethodDispatch:  detectMethodDispatch(fn.Body, info, fset),
 			EndLine:         bodyEndLine(fn, fset),
@@ -1623,6 +1774,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			InterfaceVars:   interfaceVars(fn, info, fset),
 			ShadowDecls:     shadowDecls(fn, info, params, pkgName, fset, metadata),
 			SliceStores:     sliceStores(fn, info, params, pkgName, fset, metadata),
+			SharedElements:  sharedElements(fn, info),
 			LocalDecls:      localDecls(fn, info),
 		}
 
@@ -2522,6 +2674,67 @@ func nilable(t types.Type) bool {
 	return false
 }
 
+// sharedElements names the map and array variables of fn's body, whatever their
+// type is called, and says which are used in a way that can change their elements
+// without saying so (Function.SharedElements). The
+// uses that cannot are the plain ones: an index (`l[k] = v`, `l[k]`), a range,
+// `len`, `cap`, `delete` and `clear`, and the variable's own declaration or
+// assignment. Anything else (an argument, a slice of it, `&l`, an alias, a
+// closure's capture of it by a call) hands it to code this pass does not follow.
+func sharedElements(fn *ast.FuncDecl, info *types.Info) map[string]bool {
+	if fn.Body == nil || info == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var stack []ast.Node
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		id, ok := n.(*ast.Ident)
+		if !ok || len(stack) < 2 {
+			return true
+		}
+		v, ok := info.Uses[id].(*types.Var)
+		if !ok || v.IsField() {
+			return true
+		}
+		switch v.Type().Underlying().(type) {
+		case *types.Map, *types.Array:
+		default:
+			return true
+		}
+		parent := stack[len(stack)-2]
+		plain := false
+		switch p := parent.(type) {
+		case *ast.IndexExpr:
+			// An index is plain unless its address is taken (`&l[0]`).
+			plain = p.X == id
+			if plain && len(stack) > 2 {
+				if u, ok := stack[len(stack)-3].(*ast.UnaryExpr); ok && u.Op == token.AND {
+					plain = false
+				}
+			}
+		case *ast.RangeStmt:
+			plain = p.X == id || p.Key == id || p.Value == id
+		case *ast.AssignStmt:
+			for _, l := range p.Lhs {
+				plain = plain || l == ast.Expr(id)
+			}
+		case *ast.CallExpr:
+			plain = isBuiltinCall(p, "len", info) || isBuiltinCall(p, "cap", info) || isBuiltinCall(p, "delete", info) || isBuiltinCall(p, "clear", info)
+		}
+		seen[id.Name] = seen[id.Name] || !plain
+		return true
+	})
+	if len(seen) == 0 {
+		return nil
+	}
+	return seen
+}
+
 // sliceStores returns what fn's body puts in a slice variable's elements other
 // than by assigning the variable (Function.SliceStores), by the variable's name:
 //
@@ -3208,6 +3421,23 @@ func hasNakedReturn(fn *ast.FuncDecl) bool {
 	return found
 }
 
+func hasResultDefer(fn *ast.FuncDecl) bool {
+	if fn.Body == nil || fn.Type.Results == nil || len(fn.Type.Results.List) == 0 || len(fn.Type.Results.List[0].Names) == 0 {
+		return false
+	}
+	found := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.DeferStmt:
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.File, pkgName string, fileToInfo map[*ast.File]*types.Info, fset *token.FileSet, funcMap map[string]*ast.FuncDecl, metadata *Metadata) {
 	// Stable file order within the package (files is a map) so call-graph edge
 	// order is deterministic across runs.
@@ -3430,6 +3660,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			ParsedKeys:     metadata.parsed.keys[call],
 			meta:           metadata,
 		}
+		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+			cgEdge.OwnReceiverCall = metadata.isOwnReceiverCall(sel, info)
+		}
 
 		if parentFunction != nil {
 			metadata.ParentFunctions[parentFunction.ID()] = append(metadata.ParentFunctions[parentFunction.ID()], cgEdge)
@@ -3594,6 +3827,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		cgEdge.ChainParent = chainParent
 		cgEdge.Receiver = receiver
 		if info != nil {
+			if fn := typeutil.StaticCallee(info, call); fn != nil {
+				cgEdge.StaticCallee = (fn.Signature().Recv() != nil) == (metadata.StringPool.GetString(cgEdge.Callee.RecvType) != "")
+			}
 			if rt := info.TypeOf(call); rt != nil {
 				if _, tuple := rt.(*types.Tuple); !tuple {
 					cgEdge.ResultType = typeStringOf(metadata, rt)

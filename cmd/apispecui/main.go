@@ -394,8 +394,14 @@ type UIServer struct {
 	// frameworks, the tracker engine, what the entrypoint gate did. None of it is
 	// recoverable from the spec, so the Insight view is served it from here.
 	currentAnalysis insight.AnalysisInfo
-	lastGen         time.Time
-	lastErr         string
+	// currentFindings and currentNotDocumented are what the run that produced
+	// currentSpec left out: every strict finding, and how many registrations
+	// matched but have no operation. The Insight view is served them with the
+	// report, so a page never shows one run's report beside another's findings.
+	currentFindings      []StrictFindingJSON
+	currentNotDocumented int
+	lastGen              time.Time
+	lastErr              string
 
 	// metaCache is keyed by absolute input dir. Cleared on project switch.
 	metaCache map[string]*MetadataSummary
@@ -1161,12 +1167,15 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 
 		expansion := gen.GetExpansionStats()
+		findings, strictFailed := strictReport(gen, strictGated)
 		now := time.Now()
 		s.mu.Lock()
 		s.currentSpec = out
 		s.currentCfg = apiCfg
 		s.currentMeta = genMeta
 		s.currentAnalysis = analysisInfo(req.Framework, detectedFrameworks, gen.GetEntrypointStats(), expansion)
+		s.currentFindings = findings
+		s.currentNotDocumented = len(gen.GetUnresolvedPaths())
 		s.lastGen = now
 		s.lastErr = ""
 		s.genPhase = ""
@@ -1205,7 +1214,7 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 			if where == "" {
 				where = unresolved[0].Handler
 			}
-			line := fmt.Sprintf("%d registration(s) build their path at runtime and are not documented (first at %s). Register those paths statically to include them.",
+			line := fmt.Sprintf("%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are not documented (first at %s). Register those paths and verbs statically to include them.",
 				len(unresolved), where)
 			if msg != "" {
 				msg += " "
@@ -1227,7 +1236,7 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		if expansion.Truncated {
 			resp.NodeLimit = expansion.Limit
 		}
-		resp.StrictFindings, resp.StrictFailed = strictReport(gen, strictGated)
+		resp.StrictFindings, resp.StrictFailed = findings, strictFailed
 		for _, c := range strictGated {
 			resp.StrictGated = append(resp.StrictGated, string(c))
 		}
@@ -1746,6 +1755,11 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 		if fc.UpgradePatterns != nil {
 			cfg.Framework.UpgradePatterns = fc.UpgradePatterns
 		}
+		// The same goes for the ignored headers: an emptied list documents every
+		// request header (issue #1056).
+		if fc.IgnoredHeaders != nil {
+			cfg.Framework.IgnoredHeaders = fc.IgnoredHeaders
+		}
 		// Request-context describes how to detect the request body source
 		// for generic decoders (json.Decode / Unmarshal / render.DecodeJSON).
 		// Only override defaults when the UI submitted something.
@@ -1857,24 +1871,35 @@ func (s *UIServer) handleParseConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cfg)
 }
 
+// overviewResponse is the overview report with what its run left out of the
+// spec, which the report cannot see: it is built from the spec.
+type overviewResponse struct {
+	*insight.OverviewReport
+	StrictFindings []StrictFindingJSON `json:"strictFindings"`
+	// NotDocumented counts the registrations that matched and have no operation.
+	// A run where nothing matched has the same "paths" finding and a zero here.
+	NotDocumented int `json:"notDocumented"`
+}
+
 // handleInsightOverview returns the whole-API insight report derived
 // from the last-generated spec and metadata.
 func (s *UIServer) handleInsightOverview(w http.ResponseWriter, r *http.Request) {
+	// One snapshot: a generation finishing in between must not mix two runs.
 	s.mu.RLock()
 	sp := s.currentSpec
 	mt := s.currentMeta
+	analysis := s.currentAnalysis
+	resp := overviewResponse{StrictFindings: s.currentFindings, NotDocumented: s.currentNotDocumented}
 	s.mu.RUnlock()
 	if sp == nil {
 		writeError(w, http.StatusConflict, "no spec yet — generate first")
 		return
 	}
-	rep := insight.BuildOverview(sp, mt)
+	resp.OverviewReport = insight.BuildOverview(sp, mt)
 	// Supplied rather than derived: the spec does not record which frameworks
 	// were detected or what the entrypoint gate did.
-	s.mu.RLock()
-	rep.Analysis = s.currentAnalysis
-	s.mu.RUnlock()
-	writeJSON(w, http.StatusOK, rep)
+	resp.Analysis = analysis
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleInsightEndpoint returns the per-route insight report for

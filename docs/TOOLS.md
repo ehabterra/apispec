@@ -31,6 +31,14 @@ apispec --output openapi.yaml --cpu-profile --mem-profile
 CLI flags always override values from a config file, and a positional argument
 overrides `--dir` (`apispec ./api -o spec.yaml`).
 
+Options work before and after the directory, so `apispec . --strict` and
+`apispec --strict .` are the same command. Only one directory can be given: a
+second one, or a stray word, is an error that names it and exits `1`. Before
+v0.5.18, everything after the directory was ignored without a message:
+`apispec . -o out.yaml` wrote no file, and `apispec . --strict` checked nothing.
+`apispecui` and `apidiag` take the directory as `--dir` only; they warn about a
+stray argument, ignore it and everything after it, and still start.
+
 A relative path given to `--output`, `--output-config` or `--diagram` is taken
 from the root of the analyzed module (the directory of its `go.mod`), not from
 the directory you run the command in: with `proj/go.mod`, and no `go.mod` in
@@ -113,7 +121,7 @@ warnings the run already prints. Bare `--strict` gates on everything; a value
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security`   | auth middleware matched no `securityMappings` entry | the endpoints behind it are documented as **public** |
+| `security`   | auth middleware matched no `securityMappings` entry, a local middleware variable holds a value that could not be read (not a parameter, a struct field or a copy of one), or only an entry on its package covers it | the endpoints behind it are documented as **public** |
 | `paths`      | a registration's path is built at runtime, or nothing matched at all | the endpoint is **missing entirely** |
 | `schemas`    | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | `--max-nodes` or `--max-nodes-per-route` cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
@@ -123,6 +131,14 @@ warnings the run already prints. Bare `--strict` gates on everything; a value
 stderr line stays quiet when the config declares no `securityMappings` at all,
 since auth detection is then effectively off and it would be noise on every
 run. The gate does not exempt that case — it is the worst one.
+
+From v0.5.18 it also fires when a local middleware variable may hold middleware
+with different security at a route (`mw := noop(); if cfg.Auth { mw = jwtAuth() }`). The
+operation then gets no `security` of its own, and the run names the variable. A
+`securityMappings` entry for the variable's name settles it. Middleware that is
+passed in as a parameter or kept in a struct field is not reported, and neither is
+a local copy of one (`mw := cfg.Auth`); see
+[Security / authentication detection](CAPABILITIES.md#security--authentication-detection).
 
 Exit `3` rather than `1`, so a script can distinguish "apispec could not run"
 from "apispec ran and the result is below the bar". `--strict=false` turns the
@@ -159,7 +175,7 @@ Two things worth knowing before a first run on a large project:
 
 **Insight** (the ◷ tab) reports how the spec was produced, not just what is in it. Its **Overview** is three layers:
 
-- **Brief**: the health score and one line saying whether anything needs attention.
+- **Brief**: three counts (operations documented, how many have a gap, registrations not documented) and one line saying whether anything needs attention. It says so only when the strict findings are empty too, and a project with no operations says that no routes were found, or how many registrations were found and left out.
 - **Needs attention**: one ranked list of what to do. Issues are grouped by cause and counted by distinct operation. The list also includes unmapped auth middleware and failing gated strict categories. Each row expands to the routes it affects, a route opens in the Endpoint view, and a cause that config can fix links to its Configure group, for example *Map a type →*.
 - **At a glance**: seven tiles with one anatomy (label, value, bar, caption). *How complete is the spec*: Resolution, Response bodies, Coverage, Quality gate (the `--strict` check, counted whether or not a category is gated). *What the API is*: Security, API shape, How it was read. Every tile opens the same side drawer with its detail; ←/→ step between tiles and Esc closes it. On a wide screen Needs attention and the tiles sit side by side; the layout follows the space it has, down to one column.
 
@@ -181,7 +197,7 @@ Key endpoints (`cmd/apispecui/main.go` registers more — config load/save, gene
 | `/api/config.yaml`          | Current effective config                               |
 | `/api/generate` (POST)      | Trigger spec generation with the current config        |
 | `/api/detect` (GET)         | Detected frameworks + a pre-filled config for the project |
-| `/api/insight/overview`     | Whole-API insight report for the last-generated spec   |
+| `/api/insight/overview`     | Whole-API insight report for the last-generated spec, with that run's `strictFindings` and the number of registrations `notDocumented` |
 | `/api/insight/endpoint`     | Per-route insight report (`?method=&path=`, optional `?trace=tracker\|callgraph`) |
 | `/api/insight/source`       | Source window around a trace position (`?pos=file:line`), restricted to the analyzed module, GOROOT and the module cache |
 | `/api/insight/export`       | The report as Markdown, or `?format=json` (`?scope=endpoint` for one route, `?redact=1` to redact paths) |

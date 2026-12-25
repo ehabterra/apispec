@@ -1022,6 +1022,13 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 		// receiver — the router the group was made from, not the group. An
 		// alias (`alias := g`) is resolved as the local it copies.
 		name := arg.GetName()
+		if rel := r.t.argWrite[argSite{edge, name}]; rel != nil {
+			// A variable reused for several values is the one it holds here.
+			if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+				return p, ok
+			}
+			return returnPlace{key: producerKeyOf(rel)}, true
+		}
 	local:
 		for aliases := 0; ; aliases++ {
 			rels := r.localRels[name+"\x00"+edge.Caller.BaseID()]
@@ -1277,6 +1284,8 @@ type calleeBody struct {
 	// clauses of variables that hold a function, which a method's assigns leave
 	// out.
 	varDecls map[string][]metadata.Assignment
+	// shared is the body's SharedElements.
+	shared map[string]bool
 	// found reports that a declaration was recorded at all.
 	found bool
 }
@@ -1316,13 +1325,13 @@ func bodyOfNamed(meta *metadata.Metadata, pkg, recv, name string) calleeBody {
 		}
 		for i := range typ.Methods {
 			if m := &typ.Methods[i]; getString(meta, m.Name) == name {
-				return calleeBody{recv: m.RecvName, returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn, vars: m.InterfaceVars, locals: m.LocalDecls, varDecls: m.ShadowDecls, found: true}
+				return calleeBody{recv: m.RecvName, returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn, vars: m.InterfaceVars, locals: m.LocalDecls, varDecls: m.ShadowDecls, shared: m.SharedElements, found: true}
 			}
 		}
 		return calleeBody{}
 	}
 	if fn := meta.FunctionInPackage(pkg, name); fn != nil {
-		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, shadowed: fn.ShadowedParams, naked: fn.NakedReturn, vars: fn.InterfaceVars, locals: fn.LocalDecls, varDecls: fn.ShadowDecls, found: true}
+		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, shadowed: fn.ShadowedParams, naked: fn.NakedReturn, vars: fn.InterfaceVars, locals: fn.LocalDecls, varDecls: fn.ShadowDecls, shared: fn.SharedElements, found: true}
 	}
 	return calleeBody{}
 }

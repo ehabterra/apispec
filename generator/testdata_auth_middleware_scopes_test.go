@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -39,8 +40,11 @@ func TestTestdata_AuthMiddlewareScopes(t *testing.T) {
 		{"/method-var", "GET", false},
 		{"/method-single", "GET", true},
 		{"/shadow", "GET", true},
+		// A parameter copied is used as the parameter is (#996).
 		{"/param", "GET", false},
-		{"/copy", "GET", false},
+		// A copy is what it was made of: jwtAuth() here, where it was copied.
+		// The write after it is not part of it.
+		{"/copy", "GET", true},
 		{"/copy-after", "GET", false},
 		{"/same-alternatives", "GET", true},
 		{"/var-unset-shadow", "GET", true},
@@ -53,8 +57,8 @@ func TestTestdata_AuthMiddlewareScopes(t *testing.T) {
 		{"/literal", "GET", false},
 	})
 	// The two with a guard among their values are reported as auth, and so is the
-	// range element, which a list of guards may hold; the copy and the parameter
-	// hold nothing readable, so they are listed quietly instead.
+	// range element, which a list of guards may hold; the copied parameter holds
+	// nothing readable as auth, so it is listed quietly instead.
 	checkReported(t, "auth_middleware_scopes_gin", unresolved, map[string]string{
 		"/func-var": "mw", "/method-var": "mw", "/range-inner": "mw", "/inner-var": "mw",
 	})
@@ -62,7 +66,8 @@ func TestTestdata_AuthMiddlewareScopes(t *testing.T) {
 
 // A mapping that names only the package must not decide a variable whose value
 // cannot be read, `public: true` included: that would document a route that may
-// need a login as open.
+// need a login as open. A copy is not such a variable: it is read, and what it
+// holds is mapped as its twin is (#996).
 func TestTestdata_AuthMiddlewareScopesPackageMapping(t *testing.T) {
 	for _, public := range []bool{false, true} {
 		cfg := spec.DefaultGinConfig()
@@ -72,9 +77,17 @@ func TestTestdata_AuthMiddlewareScopesPackageMapping(t *testing.T) {
 		}
 		cfg.SecurityMappings = append(cfg.SecurityMappings, m)
 		out, _, _ := generateReassignedRefs(t, "auth_middleware_scopes_gin", cfg)
-		for _, path := range []string{"/copy", "/param", "/range-inner"} {
+		for _, path := range []string{"/range-inner"} {
 			if op := opFor(out.Paths[path], "GET"); op == nil || op.Security != nil {
-				t.Errorf("public=%v GET %s: a package-only mapping decided an unreadable variable: %v", public, path, op.Security)
+				t.Errorf("public=%v GET %s: a package-only mapping decided an unreadable variable: %v", public, path, op)
+			}
+		}
+		// The copy holds jwtAuth() and the copied parameter is used as the
+		// parameter is: each documents what its uncopied twin does.
+		for _, pair := range [][2]string{{"/copy", "/ref"}, {"/param", "/param-direct"}} {
+			got, want := opFor(out.Paths[pair[0]], "GET"), opFor(out.Paths[pair[1]], "GET")
+			if got == nil || want == nil || !reflect.DeepEqual(got.Security, want.Security) {
+				t.Errorf("public=%v GET %s: %v, but its twin %s has %v", public, pair[0], got.Security, pair[1], want.Security)
 			}
 		}
 	}

@@ -69,6 +69,7 @@ const (
 	// locations: the mapper consumes them (resolveFormParams) and turns them
 	// into a request body, so none of them can reach the output as an `in:`.
 	paramInForm      = "form"
+	paramInPostForm  = "postForm"
 	paramInFormFile  = "formFile"
 	paramInMultipart = "multipart"
 )
@@ -142,6 +143,21 @@ type FrameworkConfig struct {
 	// struct-bound parameters read it: a schema serves its type wherever it
 	// appears, so the key cannot belong to any one pattern (issue #600).
 	ValidateTags []string `yaml:"validateTags,omitempty" json:"validateTags,omitempty"`
+
+	// IgnoredHeaders names the request headers that are NOT documented as
+	// header parameters, compared without case. A proxy sets the well-known
+	// ones (X-Forwarded-*, X-Real-IP, ...) and an API client never sends them,
+	// yet a handler that reads them — gitea's getRequestScheme — would put each
+	// on every operation that calls it (issue #1056). Only request header
+	// PARAMETERS are affected: response headers, security schemes, a lookup
+	// field and a header a securityMappings entry relies on are read elsewhere.
+	//
+	// Layered like validateTags: a config file's entries are added to the
+	// built-in list, `replaceDefaults: [ignoredHeaders]` replaces it, and an
+	// explicitly empty list (`ignoredHeaders: []`) documents every header, so it
+	// is written even when empty: --output-config must not turn it back into the
+	// default on the next load.
+	IgnoredHeaders []string `yaml:"ignoredHeaders" json:"ignoredHeaders"`
 
 	// ErrorSentinels describe the error VALUES a handler returns that the
 	// framework's error handler turns into a response — echo's
@@ -1049,6 +1065,8 @@ type ParamPattern struct {
 	// body rather than a parameter (see resolveFormParams):
 	//   paramInForm      — a form value, ambiguous between query and body until
 	//                      the HTTP method is known (issue #171)
+	//   paramInPostForm  — a form value read from the body only, dropped when the
+	//                      operation has no form body
 	//   paramInFormFile  — a file part; contributes a binary property and makes
 	//                      the body multipart (issue #207)
 	//   paramInMultipart — a marker call (ParseMultipartForm/MultipartForm) that

@@ -65,7 +65,11 @@ type RouteInfo struct {
 	Package    string
 	File       string
 	Function   string
-	Summary    string
+	// HandlerVariable marks a handler that is a local or a parameter. Function
+	// is then the variable's name, and a declared function of that name is
+	// another thing: nothing about it is the route's (issue #874).
+	HandlerVariable bool
+	Summary         string
 	// Description is the operation's long description, sourced from the handler's
 	// Go doc comment (issue #168) when not otherwise set.
 	Description string
@@ -73,6 +77,8 @@ type RouteInfo struct {
 	Request     *RequestInfo
 	Response    map[string]*ResponseInfo
 	Params      []Parameter
+
+	indexParams []Parameter
 
 	// OperationIDSuffix disambiguates the operationId when one handler yields
 	// several operations (e.g. an r.Method dispatch split into GET/POST). Empty
@@ -167,6 +173,11 @@ type RouteInfo struct {
 	// the endpoint is still locatable. undocumentablePath owns the rule
 	// (issue #428).
 	PathUnresolved bool
+
+	// VerbsUnknown marks a route registered for a package verb list that
+	// loaded code changes. It is reported instead of documented unless the
+	// verbs were read some other way.
+	VerbsUnknown bool
 
 	// PathCatchAllAppended marks a route whose last segment is the catch-all
 	// RoutePattern.PathCatchAll added, not one the program wrote. It reads as
@@ -485,6 +496,14 @@ type Extractor struct {
 	// securityUnresolved so the warning can be about auth while these are still
 	// reported, at verbose level, rather than dropped (issue #520).
 	securityUnclassified []MiddlewareRef
+
+	// securityUnread collects variables that may hold middleware whose value
+	// could not be read at all, so the routes behind them are documented without
+	// any security the variable may carry.
+	securityUnread []MiddlewareRef
+	// securityCovered collects variables a mapping naming only a package or
+	// receiver matches, which decides nothing about what they hold.
+	securityCovered []MiddlewareRef
 
 	// mwReadsCred memoizes readsCredential per function BaseID.
 	mwReadsCred map[string]bool
@@ -934,6 +953,12 @@ func (e *Extractor) executeRoutePattern(node TrackerNodeInterface, routeInfo *Ro
 		}
 	}
 
+	if found {
+		if list := verbListChainOf(e.contextProvider, e.cfg, node.GetEdge()); list != nil && list.changed {
+			routeInfo.VerbsUnknown = true
+		}
+	}
+
 	return found
 }
 
@@ -1163,24 +1188,107 @@ func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
 	}
 	out := make([]MiddlewareRef, 0, len(refs))
 	for _, r := range refs {
+		r = e.mappedSources(r)
 		switch {
 		case r.Alts == nil:
 			out = append(out, r)
+		case r.Alts.Every && !r.Alts.Undecided:
+			// A `Use` in a loop over a list written out applies every element, so
+			// they need not agree.
+			out = append(out, e.settledCopy(r)...)
 		case !r.Alts.Undecided && e.alternativesAgree(r.Alts.Refs):
-			out = append(out, r.Alts.Refs...)
+			out = append(out, e.settledCopy(r)...)
 		default:
-			// A mapping the user wrote for the variable's own name is their
-			// answer. One that only names a package or receiver is not: it says
+			// A mapping the user wrote for the variable's own name, or for one it
+			// is only a copy of, is their answer. One that only names a package or receiver is not: it says
 			// nothing about what the variable holds.
-			named := MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position, Alts: &MiddlewareAlternatives{ByName: true}}
-			if anyMappingMatches(named, e.cfg.SecurityMappings) {
+			if source, ok := e.mappedByName(r.Alts.through); ok {
+				out = append(out, source)
+				continue
+			}
+			if named := r.byName(); anyMappingMatches(named, e.cfg.SecurityMappings) {
 				out = append(out, named)
 				continue
 			}
-			e.recordUndecided(r)
+			e.recordUndecided(r, e.packageMapped(r))
 		}
 	}
 	return out
+}
+
+// mappedSources replaces each value of a variable that no mapping knows, but
+// that was copied through a variable a mapping names, with that variable. In
+// `src := base; cp := src` a mapping on src guards `Use(src)`, and cp holds the
+// same middleware.
+func (e *Extractor) mappedSources(r MiddlewareRef) MiddlewareRef {
+	if r.Alts == nil || !slices.ContainsFunc(r.Alts.Refs, func(v MiddlewareRef) bool { return v.through != nil }) {
+		return r
+	}
+	alts := *r.Alts
+	alts.Refs = slices.Clone(alts.Refs)
+	for i, v := range alts.Refs {
+		if v.through == nil || e.hasMapping(v) {
+			continue
+		}
+		if source, ok := e.mappedByName(v.through); ok {
+			alts.Refs[i] = source
+		}
+	}
+	r.Alts = &alts
+	return r
+}
+
+// mappedByName returns the first variable of a chain that a mapping names.
+func (e *Extractor) mappedByName(chain *copiedThrough) (MiddlewareRef, bool) {
+	if chain == nil {
+		return MiddlewareRef{}, false
+	}
+	for _, v := range chain.names {
+		if named := v.byName(); anyMappingMatches(named, e.cfg.SecurityMappings) {
+			return named, true
+		}
+	}
+	return MiddlewareRef{}, false
+}
+
+// packageMapped reports whether a mapping that names only a package or receiver
+// matches the variable itself. Before a variable's value was read it was the
+// ref a copy gave, so such a mapping documented the route with a scheme; now it
+// decides nothing, and the route is reported instead of silently open.
+func (e *Extractor) packageMapped(r MiddlewareRef) bool {
+	plain := MiddlewareRef{FunctionName: r.FunctionName, Pkg: r.Pkg, Position: r.Position}
+	return anyMappingMatches(plain, e.cfg.SecurityMappings)
+}
+
+// settledCopy is what a variable written from another (or taking every element
+// of a list) gives when everything it may hold documents the same security. The value it holds wins. When that has
+// no mapping, a mapping on the variable's own name still applies (the advice a
+// report gives), `skip` and `public` included. A variable no mapping says
+// anything of, but that a package-only mapping covers, was guarded before its
+// value was read: it is reported unless the report of unmapped auth middleware
+// already names the value.
+func (e *Extractor) settledCopy(r MiddlewareRef) []MiddlewareRef {
+	if (!r.Alts.Copy && !r.Alts.Every) || slices.ContainsFunc(r.Alts.Refs, e.hasMapping) {
+		return r.Alts.Refs
+	}
+	if named := r.byName(); anyMappingMatches(named, e.cfg.SecurityMappings) {
+		return []MiddlewareRef{named}
+	}
+	if e.packageMapped(r) {
+		meta := e.tree.GetMetadata()
+		if !slices.ContainsFunc(r.Alts.Refs, func(alt MiddlewareRef) bool { return e.signalsAuth(alt, meta) }) {
+			e.recordVariable(&e.securityCovered, r)
+		}
+	}
+	return r.Alts.Refs
+}
+
+// hasMapping reports whether a mapping decides the middleware, after the same
+// look-through that resolves its security.
+func (e *Extractor) hasMapping(ref MiddlewareRef) bool {
+	return slices.ContainsFunc(e.expandMiddlewareRefs([]MiddlewareRef{ref}), func(x MiddlewareRef) bool {
+		return anyMappingMatches(x, e.cfg.SecurityMappings)
+	})
 }
 
 // securityOf is the security one middleware documents.
@@ -1263,10 +1371,13 @@ func (e *Extractor) alternativesAgree(refs []MiddlewareRef) bool {
 
 // recordUndecided reports a variable left undecided. One that may hold anything
 // that maps to a scheme or looks like authentication goes with the unresolved
-// auth middleware. Any other goes to the unclassified list, so it is never in
-// no report: a value nobody could read (a copy, a parameter's incoming value)
-// may be a guard, and on main such a variable was in that list too.
-func (e *Extractor) recordUndecided(r MiddlewareRef) {
+// auth middleware. One with a value that could not be read at all, which may be
+// a guard whatever the others are, goes to the unread list, and one that only a
+// package-only mapping covers (so the route was documented with its scheme
+// before the value was read) to the covered list. Any other goes to the
+// unclassified list, so it is never in no report: on main such a variable was
+// in that list too.
+func (e *Extractor) recordUndecided(r MiddlewareRef, covered bool) {
 	meta := e.tree.GetMetadata()
 	guards := slices.ContainsFunc(r.Alts.Refs, func(alt MiddlewareRef) bool {
 		sec := e.securityOfRef(alt)
@@ -1280,11 +1391,29 @@ func (e *Extractor) recordUndecided(r MiddlewareRef) {
 		return
 	}
 	e.securityUnresolvedSet[key] = struct{}{}
-	if guards {
+	switch {
+	case guards:
 		e.securityUnresolved = append(e.securityUnresolved, r)
+	case r.Alts.Unreadable:
+		e.securityUnread = append(e.securityUnread, r)
+	case covered:
+		e.securityCovered = append(e.securityCovered, r)
+	default:
+		e.securityUnclassified = append(e.securityUnclassified, r)
+	}
+}
+
+// recordVariable adds a variable to one of the lists, once.
+func (e *Extractor) recordVariable(list *[]MiddlewareRef, r MiddlewareRef) {
+	if e.securityUnresolvedSet == nil {
+		e.securityUnresolvedSet = make(map[string]struct{})
+	}
+	key := "variable:" + r.String() + "@" + r.Position
+	if _, ok := e.securityUnresolvedSet[key]; ok {
 		return
 	}
-	e.securityUnclassified = append(e.securityUnclassified, r)
+	e.securityUnresolvedSet[key] = struct{}{}
+	*list = append(*list, r)
 }
 
 // recordUnresolved adds unmatched middleware to the diagnostics list, deduped
@@ -1331,6 +1460,32 @@ func (e *Extractor) UnresolvedSecurity() []MiddlewareRef {
 // listed, so the strict rule above costs visibility rather than the answer.
 func (e *Extractor) UnclassifiedMiddleware() []MiddlewareRef {
 	return e.securityUnclassified
+}
+
+// UnreadMiddleware returns the middleware variables that may hold a value that
+// could not be read, so the operations behind them may be guarded and are
+// documented without security. Sorted by position, then name, so the report is
+// the same on every run.
+func (e *Extractor) UnreadMiddleware() []MiddlewareRef {
+	return sortedVariables(e.securityUnread)
+}
+
+// PackageMappedMiddleware returns the middleware variables only a mapping on a
+// package or receiver covers: it says nothing about what they hold, and a route
+// they guard is documented without the scheme the mapping names.
+func (e *Extractor) PackageMappedMiddleware() []MiddlewareRef {
+	return sortedVariables(e.securityCovered)
+}
+
+func sortedVariables(refs []MiddlewareRef) []MiddlewareRef {
+	out := slices.Clone(refs)
+	slices.SortStableFunc(out, func(a, b MiddlewareRef) int {
+		if c := strings.Compare(a.Position, b.Position); c != 0 {
+			return c
+		}
+		return strings.Compare(a.String(), b.String())
+	})
+	return out
 }
 
 // dedupMiddlewareRefs removes duplicate refs, preserving order.
@@ -1425,7 +1580,7 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 		keepShapes(found)
 		e.recordUnresolved(unresolved)
 	}
-	if sp := dedupMiddlewareRefs(speculative); len(sp) > 0 {
+	if sp := dedupMiddlewareRefs(e.settleAlternatives(speculative)); len(sp) > 0 {
 		sp = e.expandMiddlewareRefs(sp)
 		r, pub, _, found := resolveSecurityWithShapes(sp, e.cfg.SecurityMappings) // ignore unresolved (ambiguous slot)
 		reqs = append(reqs, r...)
@@ -1826,6 +1981,8 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 		e.pairAndFillResponses(routeInfo, respCandidates)
 	}
 	e.addReturnedSentinels(routeInfo)
+	e.addRequestIndexParams(routeInfo, routeInfo.Package+"."+handlerCallerName(routeInfo), nil)
+	mergeRequestIndexParams(routeInfo)
 
 	// Add map-key path params (mux.Vars) for placeholders the handler reads via
 	// the accessor — including through helper wrappers the subtree walk misses.
@@ -1846,6 +2003,7 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 				(*routes)[i].MountPath == routeInfo.MountPath &&
 				(*routes)[i].Path == routeInfo.Path &&
 				(*routes)[i].Method == routeInfo.Method &&
+				(*routes)[i].verbsUnread() == routeInfo.verbsUnread() &&
 				sameUpgradeProvenance((*routes)[i], routeInfo) {
 				mergeRouteExtraction((*routes)[i], routeInfo)
 				found = true
@@ -1916,6 +2074,10 @@ func mergeRouteExtraction(existing, next *RouteInfo) {
 		existing.addVerb(verb)
 	}
 	existing.addVerb(next.Method)
+}
+
+func (r *RouteInfo) verbsUnread() bool {
+	return r.VerbsUnknown && !r.MethodExplicit
 }
 
 // addVerb records verb as one more method the route is registered for, unless
@@ -2424,6 +2586,9 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		// Extract parameters
 		if read {
 			route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(child, route))
+			if edge := child.GetEdge(); edge != nil && child.GetArgument() == nil {
+				e.addRequestIndexParams(route, edge.Callee.BaseID(), child)
+			}
 		}
 
 		// An upgrade is a fact about the route, like its request body, and it
@@ -2975,7 +3140,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// Answers are memoized: header attachment (issue #363) asks it of the same
 	// frame prefixes for every copy of a header write, and the exit scan walks
 	// every write in the file.
-	var exitWrites map[string][]chainPos
+	var exitWrites *writeIndex
 	reaches := func(chain string, earlier, later codePos, post bool) bool {
 		flow := e.controlFlow()
 		if post {
@@ -2992,7 +3157,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		if exitWrites == nil {
 			// Every point a response write runs through: its own statement,
 			// the call that dispatched it, and the frames it was reached by.
-			exitWrites = map[string][]chainPos{}
+			exitWrites = newWriteIndex()
 			for i := range frags {
 				g := &frags[i]
 				// Setting a header answers nothing: an exit that only does
@@ -3001,13 +3166,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 					continue
 				}
 				at := codePos{file: g.file, line: g.line, col: g.col}
-				for _, p := range append([]codePos{at, g.inner}, g.sites...) {
-					exitWrites[p.file] = append(exitWrites[p.file], chainPos{chain: g.chain, pos: p})
+				exitWrites.add(g.chain, at)
+				exitWrites.add(g.chain, g.inner)
+				for _, p := range g.sites {
+					exitWrites.add(g.chain, p)
 				}
 			}
 		}
 		for _, exit := range exits {
-			if !writesIn(exitWrites[earlier.file], chain, exit) {
+			if !exitWrites.writesIn(earlier.file, chain, exit) {
 				return false
 			}
 		}
@@ -3019,6 +3186,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		post           bool
 	}
 	reached := map[reachKey]bool{}
+	// post asks it of an earlier point that may sit in a branch later is past
+	// (see blockIndex.postFollows).
 	reachesVia := func(chain string, earlier, later codePos, post bool) bool {
 		k := reachKey{chain, earlier, later, post}
 		r, ok := reached[k]
@@ -3030,11 +3199,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	}
 	alwaysReaches := func(chain string, earlier, later codePos) bool {
 		return reachesVia(chain, earlier, later, false)
-	}
-	// alwaysReachesPost is alwaysReaches for an earlier point that may sit in
-	// a branch later is past (see blockIndex.postFollows).
-	alwaysReachesPost := func(chain string, earlier, later codePos) bool {
-		return reachesVia(chain, earlier, later, true)
 	}
 	// inheritedDeclaration returns the Content-Type declaration the statement
 	// f inherits from the frames that called into its own: the
@@ -3728,175 +3892,48 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	if len(headerWrites) == 0 {
 		return
 	}
-	flow := e.controlFlow()
-	// Every node copy of a statement is its own fragment, so one header write
-	// arrives as many — on a real service a shared responder's header once per
-	// route it serves — against as many copies of the responses. Copies that
-	// share a chain and a position answer every question below alike, so each
-	// distinct point gets an id once (pointOf) and answers are memoized by
-	// ids: keyed by the chains themselves, each lookup rehashed them.
-	//
-	// A point also carries its top: the handler statement it runs through.
-	// Two points under different tops meet in the handler's own frame, so
-	// whether one runs before the other is a question about two handler
-	// statements, asked once per pair of them, and about whether the first
-	// point's own frames always run it, asked once per point. That is nearly
-	// every pair — a handler's header writes against its responses — and the
-	// full walk is left to points that share a top.
+	// The responses a header can go with, each with the slot it was stored in,
+	// and the writes that put the headers on the wire. Copies that share a chain
+	// and a position are one point (see headerOrder).
+	order := newHeaderOrder(e.controlFlow(), reachesVia)
 	type pointKey struct {
 		chain string
 		at    stmtPos
 	}
-	type point struct {
-		f       *fragment
-		id, top int
-	}
-	points := map[pointKey]point{}
-	topIDs := map[codePos]int{}
-	var topAt []codePos
-	pointOf := func(f *fragment) point {
-		k := pointKey{f.chain, posOf(f)}
-		p, ok := points[k]
-		if !ok {
-			at := pointIn(f.chain, "", k.at.at)
-			top, seen := topIDs[at]
-			if !seen {
-				top = len(topAt)
-				topIDs[at] = top
-				topAt = append(topAt, at)
-			}
-			p = point{f: f, id: len(points), top: top}
-			points[k] = p
-		}
-		p.f = f
-		return p
-	}
-	// runsBefore reports whether a always ran by the time b runs: in the
-	// frame both are reached through, what a runs at dominates what b runs
-	// at, and every frame below on a's side always runs it. A header set
-	// inside a helper — `setTotal(w, n)`, then the body — goes with the body
-	// only when the helper sets it on every path through.
-	dominatesIn := func(x, y codePos) bool {
-		return x.valid() && x.file == y.file && x != y && flow.dominates(x, y)
-	}
-	alwaysRuns := func(chain, frame string, at codePos) bool {
-		for _, step := range framesBelow(chain, frame, at) {
-			entry := flow.declEntry(step.pos)
-			if !entry.valid() || !alwaysReaches(step.chain, entry, step.pos) {
-				return false
-			}
-		}
-		return true
-	}
-	runsBeforeAt := func(a, b *fragment) bool {
-		ap, bp := posOf(a), posOf(b)
-		if a.chain == b.chain {
-			x, y := framePositions(ap, bp)
-			return x.file == y.file && x != y && flow.dominates(x, y)
-		}
-		frame := commonFrame(a.chain, b.chain)
-		x, y := pointIn(a.chain, frame, ap.at), pointIn(b.chain, frame, bp.at)
-		return dominatesIn(x, y) && alwaysRuns(a.chain, frame, ap.at)
-	}
-	ran := map[[2]int]bool{}
-	topRan := map[[2]int]bool{}
-	runsAlways := map[int]bool{}
-	runsBefore := func(a, b point) bool {
-		if a.top != b.top {
-			k := [2]int{a.top, b.top}
-			d, ok := topRan[k]
-			if !ok {
-				d = dominatesIn(topAt[a.top], topAt[b.top])
-				topRan[k] = d
-			}
-			if !d {
-				return false
-			}
-			r, ok := runsAlways[a.id]
-			if !ok {
-				r = alwaysRuns(a.f.chain, "", posOf(a.f).at)
-				runsAlways[a.id] = r
-			}
-			return r
-		}
-		k := [2]int{a.id, b.id}
-		r, ok := ran[k]
-		if !ok {
-			r = runsBeforeAt(a.f, b.f)
-			ran[k] = r
-		}
-		return r
-	}
-	// follows reports whether b always runs once a has: in the frame both
-	// are reached through, a's point always goes on to b's (see
-	// alwaysReaches), and every frame below on b's side always runs it. a
-	// may sit in a branch b is past — `if ok { render() }; set()` — since
-	// what is asked is that b follows a, not that a precedes b on every
-	// path (blockIndex.postFollows). It
-	// is the other direction of runsBefore, asked only of a response that
-	// leaves the headers open until the handler returns.
-	followed := map[[2]int]bool{}
-	followsAt := func(a, b *fragment) bool {
-		ap, bp := posOf(a), posOf(b)
-		if a.chain == b.chain {
-			x, y := framePositions(ap, bp)
-			return x.valid() && x.file == y.file && x != y && alwaysReachesPost(a.chain, x, y)
-		}
-		frame := commonFrame(a.chain, b.chain)
-		x, y := pointIn(a.chain, frame, ap.at), pointIn(b.chain, frame, bp.at)
-		return x.valid() && x.file == y.file && x != y && alwaysReachesPost(frame, x, y) && alwaysRuns(b.chain, frame, bp.at)
-	}
-	follows := func(a, b point) bool {
-		k := [2]int{a.id, b.id}
-		r, ok := followed[k]
-		if !ok {
-			r = followsAt(a.f, b.f)
-			followed[k] = r
-		}
-		return r
-	}
-	// The responses a header can go with: each stored fragment once per
-	// point and status, with the slot it was stored in.
 	type target struct {
-		point
-		slot string
+		pointKey
+		status int
 	}
-	var targets []target
-	seenTarget := map[[2]int]bool{}
+	seenTarget := map[target]bool{}
+	var slots []string
 	for i := range frags {
 		g := &frags[i]
 		status, ok := sentAs[g]
 		if !ok || (g.resp.HeaderDeclaration && moved[g.resp]) {
 			continue
 		}
-		if p := pointOf(g); !seenTarget[[2]int{p.id, status}] {
-			seenTarget[[2]int{p.id, status}] = true
-			targets = append(targets, target{p, strconv.Itoa(status)})
+		t := target{pointKey{g.chain, posOf(g)}, status}
+		if seenTarget[t] {
+			continue
 		}
+		seenTarget[t] = true
+		slot := strconv.Itoa(status)
+		if !slices.Contains(slots, slot) {
+			slots = append(slots, slot)
+		}
+		order.addResponse(order.point(g.chain, t.at), slot, g.resp.DefersHeaders)
 	}
-	var liveCommits []point
-	commitsAt := map[int][]*fragment{} // point id -> the copies of the write there
+	// One that went to another writer closes nothing. One copy that cannot tell
+	// is enough to take it for the response's.
+	commitCopies := map[pointKey][]*fragment{}
 	for _, c := range commits {
-		p := pointOf(c)
-		if len(commitsAt[p.id]) == 0 {
-			liveCommits = append(liveCommits, p)
-		}
-		commitsAt[p.id] = append(commitsAt[p.id], c)
-	}
-	// dead reports whether the header at h's point is set after a status
-	// went out, so it is never sent. One that went to another writer closes
-	// nothing. That is asked last, of a write that would make the header dead,
-	// and one copy that cannot tell is enough to take it for the response's.
-	deadAt := map[int]bool{}
-	dead := func(h point) bool {
-		d, ok := deadAt[h.id]
-		if !ok {
-			d = slices.ContainsFunc(liveCommits, func(c point) bool {
-				return runsBefore(c, h) && slices.ContainsFunc(commitsAt[c.id], func(f *fragment) bool { return !isDetached(f) })
+		k := pointKey{c.chain, posOf(c)}
+		if len(commitCopies[k]) == 0 {
+			order.addCommit(order.point(c.chain, k.at), func() bool {
+				return !slices.ContainsFunc(commitCopies[k], func(f *fragment) bool { return !isDetached(f) })
 			})
-			deadAt[h.id] = d
 		}
-		return d
+		commitCopies[k] = append(commitCopies[k], c)
 	}
 	// A header goes with every response it always precedes: set ahead of an
 	// if/else that writes 400 or 201 it is sent with both, and set on the arm
@@ -3914,50 +3951,46 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// all — after a commit, or to a header map that is not the response's.
 	owned := map[string]bool{}
 	type headerAt struct {
-		point         int
+		pointKey
 		name, example string
 	}
 	seenHeader := map[headerAt]bool{}
 	for _, hf := range headerWrites {
-		h := pointOf(hf)
 		write := *hf.resp.HeaderWrite
-		k := headerAt{h.id, write.Name, write.Example}
+		k := headerAt{pointKey{hf.chain, posOf(hf)}, write.Name, write.Example}
 		if seenHeader[k] {
 			continue // another copy of the same write
 		}
 		seenHeader[k] = true
 		detached := write.detached
 		write.detached = nil
-		top := topAt[h.top]
-		write.origins = []headerSetAt{{top, write.Example}}
-		asked, sent := false, false
+		write.origins = []headerSetAt{{pointIn(hf.chain, "", k.at.at), write.Example}}
 		key := textproto.CanonicalMIMEHeaderKey(write.Name)
-		for _, t := range targets {
-			resp := route.Response[t.slot]
-			if resp == nil {
-				continue
-			}
-			if have, ok := resp.Headers[key]; ok && slices.Contains(have.origins, write.origins[0]) {
-				continue // nothing this write would change
-			}
-			if !runsBefore(h, t.point) && (!t.f.resp.DefersHeaders || !follows(t.point, h)) {
-				continue
-			}
-			if !asked {
-				asked = true
-				sent = !dead(h) && (detached == nil || !detached())
-			}
-			if !sent {
-				break
-			}
+		// The slots this write would change.
+		open := slices.DeleteFunc(slices.Clone(slots), func(slot string) bool {
+			resp := route.Response[slot]
+			return resp == nil || slices.Contains(resp.Headers[key].origins, write.origins[0])
+		})
+		if len(open) == 0 {
+			continue
+		}
+		h := order.point(hf.chain, k.at)
+		goesWith := map[string]bool{}
+		order.slotsOf(h, goesWith)
+		open = slices.DeleteFunc(open, func(slot string) bool { return !goesWith[slot] })
+		if len(open) == 0 || order.dead(h) || detached != nil && detached() {
+			continue
+		}
+		for _, slot := range open {
 			// The slot's response may be shared with another route's
 			// (preset slots), so it is copied before it is changed.
-			if !owned[t.slot] {
+			resp := route.Response[slot]
+			if !owned[slot] {
 				cp := *resp
 				cp.Headers = maps.Clone(resp.Headers)
 				resp = &cp
-				route.Response[t.slot] = resp
-				owned[t.slot] = true
+				route.Response[slot] = resp
+				owned[slot] = true
 			}
 			addResponseHeader(resp, key, write)
 		}
@@ -4138,6 +4171,9 @@ func appendUniqueSites(dst []codePos, src []codePos) []codePos {
 // over meta.Callers. Used to rank undetermined-status response fragments by
 // how close to the handler they were written.
 func (e *Extractor) handlerCallDepths(route *RouteInfo) map[string]int {
+	if route.HandlerVariable {
+		return map[string]int{}
+	}
 	if cached, ok := e.callDepthsByFn[route.Function]; ok {
 		return cached
 	}
@@ -4176,6 +4212,11 @@ func (e *Extractor) handlerCallDepths(route *RouteInfo) map[string]int {
 // previously-collected candidate node.
 func (e *Extractor) extractResponsesMatched(node TrackerNodeInterface, route *RouteInfo) []*ResponseInfo {
 	if idx := e.responseMatcherIndex(node); idx >= 0 {
+		// The match is memoized per edge; whether the call that entered this
+		// one is the write already is this node's own.
+		if p, ok := e.responseMatchers[idx].GetPattern().(ResponsePattern); ok && writtenByCaller(e.contextProvider, &p, node) {
+			return nil
+		}
 		return e.responseMatchers[idx].ExtractResponse(node, route)
 	}
 	return nil
@@ -4307,12 +4348,52 @@ func framesBelow(chain, frame string, at codePos) []chainPos {
 	}
 }
 
+// writeIndex holds the points response writes run through, by file and position,
+// each with the chains it is reached on. A shared responder is reached on
+// thousands of chains, and scanning every one of them for each early exit is
+// quadratic (issue #1079).
+type writeIndex struct {
+	byFile map[string][]*writePoint
+	at     map[codePos]*writePoint
+}
+
+type writePoint struct {
+	pos    codePos
+	chains []string
+	sorted bool
+}
+
+func newWriteIndex() *writeIndex {
+	return &writeIndex{byFile: map[string][]*writePoint{}, at: map[codePos]*writePoint{}}
+}
+
+func (x *writeIndex) add(chain string, pos codePos) {
+	p := x.at[pos]
+	if p == nil {
+		p = &writePoint{pos: pos}
+		x.at[pos] = p
+		x.byFile[pos.file] = append(x.byFile[pos.file], p)
+	}
+	p.chains = append(p.chains, chain)
+	p.sorted = false
+}
+
 // writesIn reports whether a response on chain, or in a frame entered from it,
 // runs through the region: an exit that answers the response itself.
-func writesIn(writes []chainPos, chain string, region metadata.Block) bool {
-	for _, w := range writes {
-		if isFrameOf(chain, w.chain) &&
-			blockContains(region, w.pos) {
+func (x *writeIndex) writesIn(file, chain string, region metadata.Block) bool {
+	for _, p := range x.byFile[file] {
+		if !blockContains(region, p.pos) {
+			continue
+		}
+		if !p.sorted {
+			slices.Sort(p.chains)
+			p.chains = slices.Compact(p.chains)
+			p.sorted = true
+		}
+		// chainSep sorts below every byte of a call, so the chains entered from
+		// chain come right after it, ahead of any that only share its text.
+		i, _ := slices.BinarySearch(p.chains, chain)
+		if i < len(p.chains) && isFrameOf(chain, p.chains[i]) {
 			return true
 		}
 	}
@@ -4816,7 +4897,7 @@ func (e *Extractor) PathParamMismatches() []PathParamMismatch {
 // with CalleeFunc/CalleePkg on the assignment) is "accessor-derived", and any
 // `accessorVar["key"]` or inline `mux.Vars(r)["key"]` index yields that key.
 func (e *Extractor) recordPathVarKeyMismatches(route *RouteInfo) {
-	if route == nil || route.Metadata == nil || route.Function == "" {
+	if route == nil || route.Metadata == nil || route.Function == "" || route.HandlerVariable {
 		return
 	}
 	accessor := e.mapKeyAccessor()
@@ -5137,7 +5218,7 @@ func findMethodByName(meta *metadata.Metadata, pkg, recv, name string) *metadata
 // package), so it works regardless of the exact key format.
 func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPattern) bool {
 	meta := route.Metadata
-	if meta == nil || route.Function == "" {
+	if meta == nil || route.Function == "" || route.HandlerVariable {
 		return false
 	}
 	reach := e.accessorReach(meta, pattern)
@@ -5246,7 +5327,7 @@ func appendCatchAll(path, name string) string {
 // necessarily the node being extracted: after a multi-hop parameter trace the
 // scope-dependent lookups have to read the function the value actually came
 // from.
-func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, typeNode TrackerNodeInterface) (string, []string) {
+func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, typeNode TrackerNodeInterface, route *RouteInfo) (string, []string) {
 	var bodyType string
 	var oneOfTypes []string
 	// A parenthesised value is the value: `("bad path "+r.URL.Path)` carries
@@ -5334,6 +5415,13 @@ func (r *ResponsePatternMatcherImpl) resolveArgType(arg *metadata.CallArgument, 
 	if resolved, isParam := resolveTypeParam(bodyType, typeNode, r.metadata()); isParam {
 		bodyType = resolved
 		oneOfTypes = nil // the instantiation is the answer; there is no ambiguity to report
+	}
+
+	if instance, ok := receiverInstance(arg, typeNode, route); ok {
+		bodyType, oneOfTypes = instance, nil
+		if r.pattern.Deref {
+			bodyType = strings.TrimPrefix(bodyType, "*")
+		}
 	}
 
 	// Inferred generic instantiations arrive as the go/types string
@@ -5487,9 +5575,10 @@ func (r *ResponsePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	// Check receiver type. Both the recorded receiver and the one the call
 	// was written against are accepted — see recvForms (issue #260).
 	if !matchesRecvType(r.contextProvider, &edge.Callee, r.pattern.RecvType, r.pattern.RecvTypeRegex) {
-		return false
+		// A project's own writer that forwards the status is the write itself;
+		// the call it forwards to is left out in extractResponsesMatched (#657).
+		return forwardsStatus(r.contextProvider, &r.pattern, &edge.Callee, 0)
 	}
-
 	return true
 }
 
@@ -5847,7 +5936,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		// const ident's literal value can leak into the schema as a $ref.
 		// Concrete types assigned to an interface-typed body, when there is more
 		// than one — see oneOfSchemaFor (issue #201).
-		bodyType, oneOfTypes := r.resolveArgType(arg, typeNode)
+		bodyType, oneOfTypes := r.resolveArgType(arg, typeNode, route)
 
 		respInfo.BodyType = preprocessingBodyType(bodyType)
 
@@ -5859,7 +5948,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		if schema != nil {
 			respInfo.OneOfTypes = oneOfTypes
 		} else if lit := mapLiteralSchema(arg, func(v *metadata.CallArgument) string {
-			t, _ := r.resolveArgType(v, typeNode)
+			t, _ := r.resolveArgType(v, typeNode, route)
 			return t
 		}, route.UsedTypes, route.Metadata, r.cfg); lit != nil {
 			// A string-keyed map literal knows its own keys and each value's

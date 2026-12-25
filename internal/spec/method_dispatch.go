@@ -122,7 +122,7 @@ func (h handlerScope) contains(p codePos) bool {
 // the method.
 func methodDispatchFor(route *RouteInfo) ([]metadata.MethodBranch, handlerScope) {
 	meta := route.Metadata
-	if meta == nil || route.Function == "" {
+	if meta == nil || route.Function == "" || route.HandlerVariable {
 		return nil, handlerScope{}
 	}
 	bare := handlerDeclName(route)
@@ -359,6 +359,7 @@ func routeScopedToArm(route *RouteInfo, arms armScope, idSuffix string) *RouteIn
 	nr := *route // shallow copy; Method/Request/Response are per-arm below
 	nr.Method = arms.method
 	nr.MethodGuessed = false
+	nr.VerbsUnknown = false
 	nr.OperationIDSuffix = idSuffix
 	nr.Response = map[string]*ResponseInfo{}
 	nr.Request = nil

@@ -220,6 +220,8 @@ type Metadata struct {
 	// implementersCache memoizes ImplementersOf, which otherwise re-scans every
 	// package and type (with two sorts) on every call.
 	implementersCache map[string][]string
+	recvTypeParams    map[*types.TypeParam]int
+	genericRecvVars   map[types.Object]bool
 	implementersMutex sync.RWMutex
 	// memo holds what the layers above derive from these facts and reuse for
 	// the rest of the run — see Memo.
@@ -243,7 +245,10 @@ type Metadata struct {
 	initializerWrites map[string]map[string]bool
 	// nonAssignWrites covers range-assignment and increment/decrement targets,
 	// which do not have an ast.AssignStmt or an AssignmentMap entry.
-	nonAssignWrites map[string]map[string]bool
+	nonAssignWrites   map[string]map[string]bool
+	stringLists       map[PackageVar][]string
+	listWrites        map[PackageVar]bool
+	requestIndexReads map[string][]RequestIndexRead
 	// sortedTypeNames caches each FILE's type names in sorted order, with the
 	// type count they were sorted at — the same shape and the same reason as
 	// sortedFiles above, for the inner loop of astFileFromFn.
@@ -299,10 +304,12 @@ type Metadata struct {
 	// recorded, read by processCallExpression.
 	parsed parsedResults
 
-	callDepth map[string]int `yaml:"_"`
-
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
+	// writeLinks holds one link per write that is a call, each paired with the
+	// call at its own position (#1053); see GetWriteLinks.
+	writeLinks      []*AssignmentLink `yaml:"-"`
+	writeLinksBuilt bool              `yaml:"-"`
 
 	// Performance optimization caches
 	traceVariableCache   map[string]TraceVariableResult                  `yaml:"-"`
@@ -382,7 +389,6 @@ func (m *Metadata) BuildCallGraphMaps() {
 	m.Callees = make(map[string][]*CallGraphEdge)
 	m.Args = make(map[string][]*CallGraphEdge)
 	m.calleeByNamePkg = make(map[calleeNamePkg][]*CallGraphEdge)
-	m.callDepth = map[string]int{}
 
 	for i := range m.CallGraph {
 		edge := &m.CallGraph[i]
@@ -1003,35 +1009,29 @@ func ExtractGenericTypes(input string) []string {
 	return result
 }
 
-const MaxSelfCallingDepth = 50
-
-// TraverseCallerChildren traverses the call graph using base IDs
-func (m *Metadata) TraverseCallerChildren(edge *CallGraphEdge, action func(parent, child *CallGraphEdge)) {
-	m.traverseCallerChildrenHelper(edge, action, make(map[string]bool))
-}
-
-// traverseCallerChildrenHelper is the internal implementation with cycle detection
-func (m *Metadata) traverseCallerChildrenHelper(edge *CallGraphEdge, action func(parent, child *CallGraphEdge), visited map[string]bool) {
-	calleeBase := edge.Callee.BaseID()
-
-	// Check for cycles
-	if visited[calleeBase] {
-		return
-	}
-	visited[calleeBase] = true
-	defer delete(visited, calleeBase)
-
-	if children, ok := m.Callers[calleeBase]; ok {
-		for _, child := range children {
-			if calleeBase == child.Callee.BaseID() { // Limit self calling
-				if m.callDepth[calleeBase] >= MaxSelfCallingDepth {
-					continue
-				}
-				m.callDepth[calleeBase]++
-			}
-			action(edge, child)
-			m.traverseCallerChildrenHelper(child, action, visited)
+// TraverseCallerChildren walks the call graph from edge and hands action each
+// call together with every call made by the function it calls. done holds the
+// calls already entered and is shared by the walks of all roots: a call is
+// entered once, not once per path that leads to it, because the number of paths
+// is exponential in a dense graph.
+func (m *Metadata) TraverseCallerChildren(edge *CallGraphEdge, done map[*CallGraphEdge]bool, action func(parent, child *CallGraphEdge)) {
+	stack := []*CallGraphEdge{edge}
+	for len(stack) > 0 {
+		parent := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if done[parent] {
+			continue
 		}
+		done[parent] = true
+		calleeBase := parent.Callee.BaseID()
+		// The action may add calls to the list being read; those are read too.
+		first := len(stack)
+		for i := 0; i < len(m.Callers[calleeBase]); i++ {
+			child := m.Callers[calleeBase][i]
+			action(parent, child)
+			stack = append(stack, child)
+		}
+		slices.Reverse(stack[first:])
 	}
 }
 
@@ -1246,6 +1246,8 @@ type Method struct {
 	// Returns then holds only some of what the function can return.
 	NakedReturn bool `yaml:"naked_return,omitempty"`
 
+	ResultDefer bool `yaml:"-"`
+
 	// map of variable name to all assignments (for alias/reassignment tracking)
 	AssignmentMap map[string][]Assignment `yaml:"assignments,omitempty"`
 
@@ -1296,6 +1298,8 @@ type Method struct {
 	ShadowDecls map[string][]Assignment `yaml:"-"`
 	// SliceStores: see Function.SliceStores.
 	SliceStores map[string][]Assignment `yaml:"-"`
+	// SharedElements: see Function.SharedElements.
+	SharedElements map[string]bool `yaml:"-"`
 	// LocalDecls: see Function.LocalDecls.
 	LocalDecls map[string]LocalDecl `yaml:"-"`
 	// LiteralVars lists, by the position of a function literal in the method's
@@ -1385,6 +1389,8 @@ type Function struct {
 	// Returns then holds only some of what the function can return.
 	NakedReturn bool `yaml:"naked_return,omitempty"`
 
+	ResultDefer bool `yaml:"-"`
+
 	// map of variable name to all assignments (for alias/reassignment tracking)
 	AssignmentMap map[string][]Assignment `yaml:"assignments,omitempty"`
 
@@ -1426,6 +1432,13 @@ type Function struct {
 	// to one listed here need not be all it holds. Not serialized, like
 	// AddressedParams.
 	SliceStores map[string][]Assignment `yaml:"-"`
+	// SharedElements holds, by name, the variables of a map or an array type the
+	// body uses, named types and aliases included. True for one used other than
+	// by indexing, ranging over or measuring them: handed to a call, copied from
+	// or into (`copy(a[:], …)`, `maps.Copy`), sliced, aliased or addressed. Their
+	// elements may then change where the body does not say, which SliceStores
+	// records for slices only. Not serialized, like AddressedParams.
+	SharedElements map[string]bool `yaml:"-"`
 	// LocalDecls holds, by name, what the body's declarations of local
 	// variables say that AssignmentMap cannot: how many variables share the
 	// name, whether one starts at its zero value (`var items []Item`, which
@@ -1817,6 +1830,8 @@ type CallArgument struct {
 	ParamArgMap  map[string]CallArgument `yaml:"-"` // parameter name -> argument
 	TypeParamMap map[string]string       `yaml:"-"` // type parameter name -> concrete type
 
+	ReceiverGeneric *ReceiverGeneric `yaml:"-"`
+
 	// Type parameter resolution information
 	ResolvedType  int  `yaml:"resolved_type,omitempty"`   // The concrete type after type parameter resolution
 	IsGenericType bool `yaml:"is_generic_type,omitempty"` // Whether this argument represents a generic type
@@ -1826,6 +1841,13 @@ type CallArgument struct {
 	// nested as an argument (`append(c.h, h...)`) has no edge of its own to
 	// carry it. Placed beside IsGenericType so it fits that field's padding.
 	Spread bool `yaml:"-"`
+
+	// HandlerParam records, for a call, whether the signature of the function it
+	// calls has a parameter that is an HTTP handler (net/http's Handler or
+	// HandlerFunc, or a func(http.ResponseWriter, *http.Request, ...)): a call
+	// that is handed one wraps it. HandlerParamUnknown is a callee whose
+	// signature the type checker did not give.
+	HandlerParam HandlerParamKind `yaml:"-"`
 
 	// CodePoint records, for a type conversion, that it turns an integer into
 	// a string: `string(rune(47))` is "/", the character with that code point,
@@ -2344,6 +2366,7 @@ type CallGraphEdge struct {
 
 	CalleeVarName     string `yaml:"callee_var_name,omitempty"`
 	CalleeRecvVarName string `yaml:"callee_recv_var_name,omitempty"`
+	OwnReceiverCall   bool   `yaml:"-"`
 
 	// Receiver is the expression a METHOD call is made on when that is not
 	// itself a call: `w` in `w.Header()`, `req.Header` in `req.Header.Set(…)`,
@@ -2379,6 +2402,8 @@ type CallGraphEdge struct {
 	// constructor returns (issue #556). Empty for a tuple or no result. Not
 	// serialized, and not pooled, so the metadata goldens are unaffected.
 	ResultType string `yaml:"-"`
+
+	StaticCallee bool `yaml:"-"`
 
 	// Spread records that the call's final argument is spread with `...`:
 	// `r.Get(pattern, h...)` passes the slice h as the variadic elements
@@ -3043,3 +3068,15 @@ func (m *Metadata) GetAllInterfaceResolutions() map[InterfaceResolutionKey]*Inte
 	}
 	return result
 }
+
+// HandlerParamKind says whether a called function takes an HTTP handler.
+type HandlerParamKind uint8
+
+const (
+	// HandlerParamUnknown: the callee's signature is not known.
+	HandlerParamUnknown HandlerParamKind = iota
+	// HandlerParamNone: the signature is known and takes no handler.
+	HandlerParamNone
+	// HandlerParamTaken: the signature has a handler parameter.
+	HandlerParamTaken
+)

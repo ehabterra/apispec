@@ -289,12 +289,22 @@ func (r *responseDestResolver) reachesWriter(arg *metadata.CallArgument, edge *m
 	case metadata.KindIdent:
 		return r.reachesWriterIdent(arg, edge, visited)
 
-	case metadata.KindCompositeLit, metadata.KindKeyValue:
+	case metadata.KindKeyValue:
+		// The value is what the field holds; the key only names the field, and
+		// a key whose field is of a writer type (`ResponseWriter: x`) says
+		// nothing of what x is.
+		//
+		// A writer read from a field or a call (`c.Writer`, `c.Response()`) is
+		// taken by its type here only, where a wrapper is built around it: a
+		// field written to directly may hold a recorder.
+		return r.reachesWriter(arg.Fun, edge, visited) || r.typedAsWriter(arg.Fun)
+
+	case metadata.KindCompositeLit:
 		// A struct wrapping the writer: &loggingWriter{w} or
-		// loggingWriter{ResponseWriter: w}. Any element (or key-value value)
-		// that reaches the writer makes the wrapper a writer.
+		// loggingWriter{ResponseWriter: w}. Any element that reaches the writer
+		// makes the wrapper a writer.
 		for _, el := range arg.Args {
-			if r.reachesWriter(el, edge, visited) {
+			if r.reachesWriter(el, edge, visited) || r.typedAsWriter(el) {
 				return true
 			}
 		}
@@ -320,6 +330,18 @@ func (r *responseDestResolver) reachesWriter(arg *metadata.CallArgument, edge *m
 		return false
 	}
 	return false
+}
+
+// typedAsWriter reports whether an expression is typed as a response writer
+// itself, not as something one satisfies.
+func (r *responseDestResolver) typedAsWriter(arg *metadata.CallArgument) bool {
+	if arg == nil || (arg.GetKind() != metadata.KindSelector && arg.GetKind() != metadata.KindCall) {
+		return false
+	}
+	if t := arg.GetResolvedType(); t != "" && matchAny(r.writerTypeREs, t) {
+		return true
+	}
+	return matchAny(r.writerTypeREs, arg.GetType())
 }
 
 // reachesWriterIdent traces an ident to the handler's response-writer

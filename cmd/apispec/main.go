@@ -664,7 +664,7 @@ func writeOutput(openAPISpec interface{}, config *CLIConfig, genEngine *engine.E
 		case genEngine.GetRouteDiscovery().Paths > 0:
 			fmt.Println("Successfully generated:", outputPath)
 		case len(genEngine.GetUnresolvedPaths()) > 0:
-			fmt.Println("Generated (0 paths — every registration builds its path at runtime):", outputPath)
+			fmt.Println("Generated (0 paths — every registration builds its path at runtime or takes its verbs from a variable that may change):", outputPath)
 		default:
 			fmt.Println("Generated (0 paths — nothing matched):", outputPath)
 		}

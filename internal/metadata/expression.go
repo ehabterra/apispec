@@ -34,6 +34,14 @@ const (
 
 // ExprToCallArgument returns a structured CallArgument for an expression.
 func ExprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *token.FileSet, meta *Metadata) *CallArgument {
+	arg := exprToCallArgument(expr, info, pkgName, fset, meta)
+	if meta != nil {
+		meta.noteReceiverTemplate(arg, expr, info)
+	}
+	return arg
+}
+
+func exprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *token.FileSet, meta *Metadata) *CallArgument {
 	if expr == nil {
 		arg := NewCallArgument(meta)
 		arg.SetKind(KindRaw)
@@ -278,6 +286,9 @@ func handleSelector(e *ast.SelectorExpr, info *types.Info, pkgName string, fset 
 	arg.SetType(typeStr)
 	arg.SetPosition(meta.positionString(e.Pos(), fset))
 	arg.ReceiverType = receiverArg
+	if typeArgs := methodValueTypeArgs(e, info); typeArgs != nil {
+		arg.ReceiverGeneric = &ReceiverGeneric{TypeArgs: typeArgs}
+	}
 	setConstStringValue(arg, e, info)
 
 	return arg
@@ -337,6 +348,7 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 
 	arg.SetKind(KindCall)
 	arg.Spread = e.Ellipsis.IsValid()
+	arg.HandlerParam = handlerParamOf(e, info)
 	arg.ParamArgMap = paramArgMap
 	arg.TypeParamMap = typeParamMap
 
@@ -354,6 +366,73 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 		}
 	}
 	return arg
+}
+
+// handlerParamOf reads, from the type checker, whether the function a call
+// invokes has a handler parameter. It is a fact about the signature, so a
+// variable holding the function reads the same as the function itself.
+func handlerParamOf(call *ast.CallExpr, info *types.Info) HandlerParamKind {
+	if info == nil {
+		return HandlerParamUnknown
+	}
+	t := info.TypeOf(call.Fun)
+	if t == nil {
+		return HandlerParamUnknown
+	}
+	sig, ok := t.Underlying().(*types.Signature)
+	if !ok {
+		return HandlerParamUnknown
+	}
+	params := sig.Params()
+	for i := range params.Len() {
+		if isHandlerType(params.At(i).Type()) {
+			return HandlerParamTaken
+		}
+	}
+	return HandlerParamNone
+}
+
+// isHandlerType reports whether t is a handler, or a list of them
+// (`...http.Handler`, `[]http.Handler`): net/http's HandlerFunc, a function
+// taking (http.ResponseWriter, *http.Request, ...) first, or an interface that
+// asks for ServeHTTP alone, which http.Handler is and a project's own
+// `type H http.Handler` too. An interface that asks for more (a router) is not
+// taken for one: a function that is handed a router builds from it.
+func isHandlerType(t types.Type) bool {
+	if list, ok := t.Underlying().(*types.Slice); ok {
+		t = list.Elem()
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Signature:
+		return takesRequest(u)
+	case *types.Interface:
+		if u.NumMethods() != 1 || u.Method(0).Name() != "ServeHTTP" {
+			return false
+		}
+		sig, ok := u.Method(0).Type().(*types.Signature)
+		return ok && takesRequest(sig)
+	}
+	return false
+}
+
+// takesRequest reports whether a function's first parameters are net/http's
+// ResponseWriter and Request.
+func takesRequest(sig *types.Signature) bool {
+	return sig.Params().Len() >= 2 && isNetHTTPNamed(sig.Params().At(0).Type(), "ResponseWriter") && isNetHTTPNamed(sig.Params().At(1).Type(), "Request")
+}
+
+// isNetHTTPNamed reports whether t is net/http's type of that name, or a
+// pointer to it.
+func isNetHTTPNamed(t types.Type, name string) bool {
+	if ptr, ok := types.Unalias(t).(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok {
+		return false
+	}
+	obj := named.Obj()
+	return obj.Pkg() != nil && obj.Pkg().Path() == "net/http" && obj.Name() == name
 }
 
 // handleUnaryExprWithMetadata processes unary expressions with StringPool integration

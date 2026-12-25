@@ -181,7 +181,6 @@ func danglingRefs(t *testing.T, out *spec.OpenAPISpec) []string {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("unmarshal spec: %v", err)
 	}
-
 	unescape := strings.NewReplacer("~1", "/", "~0", "~")
 	resolves := func(ref string) bool {
 		pointer, local := strings.CutPrefix(ref, "#/")
@@ -210,16 +209,11 @@ func danglingRefs(t *testing.T, out *spec.OpenAPISpec) []string {
 	// Under these keys the children are names, so a child called "default" or
 	// "example" is a property or a response and not a payload.
 	namesUnder := []string{".properties", ".responses", ".schemas", ".parameters", ".headers", ".requestBodies"}
+	isNameMap := func(at string) bool {
+		return slices.ContainsFunc(namesUnder, func(suffix string) bool { return strings.HasSuffix(at, suffix) })
+	}
 	isPayload := func(key, at string) bool {
-		if key != "example" && key != "default" && key != "enum" {
-			return false
-		}
-		for _, suffix := range namesUnder {
-			if strings.HasSuffix(at, suffix) {
-				return false
-			}
-		}
-		return true
+		return (key == "example" || key == "default" || key == "enum") && !isNameMap(at)
 	}
 
 	var dangling []string
@@ -231,9 +225,21 @@ func danglingRefs(t *testing.T, out *spec.OpenAPISpec) []string {
 				dangling = append(dangling, fmt.Sprintf("%s -> %q", at, ref))
 			}
 			for key, child := range n {
-				if !isPayload(key, at) {
-					walk(child, at+"."+key)
+				if isPayload(key, at) {
+					continue
 				}
+				// An entry of `examples` is an Example object: it may be a
+				// $ref, but its `value` is payload.
+				if examples, ok := child.(map[string]any); ok && key == "examples" && !isNameMap(at) {
+					for name, entry := range examples {
+						if example, ok := entry.(map[string]any); ok {
+							delete(example, "value")
+							walk(example, at+".examples."+name)
+						}
+					}
+					continue
+				}
+				walk(child, at+"."+key)
 			}
 		case []any:
 			for i, child := range n {
@@ -284,6 +290,9 @@ func TestDanglingRefs(t *testing.T) {
 		{"array member", doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(&intspec.Schema{Ref: "#/components/schemas/Present/allOf/0"})}}},
 			map[string]*intspec.Schema{"Present": {AllOf: []*intspec.Schema{{Type: "object"}}}}), ""},
 		{"example data", doc(&intspec.Operation{}, map[string]*intspec.Schema{"A": {Type: "object", Example: map[string]any{"$ref": "customer-value"}}}), ""},
+		{"example value", doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: map[string]intspec.MediaType{"application/json": {
+			Examples: map[string]intspec.Example{"one": {Value: map[string]any{"$ref": "customer-value"}}},
+		}}}}}, schemas), ""},
 		{"property called default", doc(&intspec.Operation{}, map[string]*intspec.Schema{"A": {Type: "object", Properties: map[string]*intspec.Schema{"default": missing}}}),
 			"spec.components.schemas.A.properties.default"},
 	}

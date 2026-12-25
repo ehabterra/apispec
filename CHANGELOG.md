@@ -7,7 +7,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A parameter read by indexing the request's form or query is documented.**
+  `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
+  are now arrays of strings, when the key is a constant or a helper's parameter
+  given a constant at the call. A `PostForm` read is documented in the form body
+  only, and nowhere when the operation has none. A write to the same key, a
+  delete, a `len` check or a read of a request built with `http.NewRequest`
+  documents nothing, nor does a direct read in a handler that another function
+  returns (#1051).
+- **A gorilla/mux verb list in a package variable is read.**
+  `Methods(verbs...)` in the expression that names the path and the handler,
+  with no `Subrouter` in it, documents the constants `verbs` was initialised
+  with instead of `POST`. When the module changes the variable directly, the
+  route is left out and reported as unresolved. A write made through a copy or
+  inside a function it is passed to is missed, see `docs/LIMITATIONS.md`
+  (#1035).
+- **A response header read through a helper is no longer a request parameter.**
+  With `func (b *Base) RespHeader() http.Header { return b.Resp.Header() }`,
+  `b.RespHeader().Get(k)` documented `k` as a request header. A function or
+  method of your module whose every return is an `http.ResponseWriter`'s
+  `Header()`, directly or through another such helper (four at most), now adds
+  no parameter, and neither does one that returns either that or a request's
+  `Header`. A helper that returns a request's headers, or anything else, is read
+  as before (#1050).
+- **A handler registered as a method value of a generic type names the type
+  argument.** `m.HandleFunc("POST /users", (&Crud[User]{}).create)` documented
+  the bodies in `create` as a component `T`. Where the registration holds `x.m`
+  and `x` is a generic type with type arguments, the method's bodies and the
+  calls it makes on its own receiver now use them. A handler reached any other
+  way, such as through a variable holding the method value, a helper, a wrapper,
+  an embedded type or a generic function, is documented as before, and so is one
+  whose type argument is an anonymous struct. A type argument that is a
+  declared alias keeps its name, so a `typeMapping` for it applies, except where
+  the alias is the item of a slice, as in a body written `[]Mapped` directly
+  (#1032).
+
+## [0.5.19] - 2026-12-25
+
+Routes on a group variable that is written more than once keep the prefix and
+security of the group they were added to, and apispec finishes on large projects
+where it never did, such as navidrome, ollama and miniflux. Headers a proxy sets
+are no longer request parameters, and a parameter the handler parses has the
+parsed type. Paths, security, parameters and statuses can change on
+regeneration; see Changed and Fixed. To stay on the earlier output for now,
+install `@v0.5.18`.
+
 ### Changed
+
+- **Headers a proxy sets are no longer documented as request parameters.**
+  `X-Forwarded-For`, `-Host`, `-Proto`, `-Protocol`, `-Ssl`, `-Port`,
+  `X-Real-IP`, `X-Url-Scheme`, `Front-End-Https`, `Forwarded` and `Via` are read
+  by helpers such as a `getRequestScheme`, which put them on every operation that
+  reached it (five headers on 203 operations of gitea's API), yet an API client
+  never sends them. The list is `framework.ignoredHeaders`, compared without
+  case: add your own names, replace the list with
+  `framework.replaceDefaults: [ignoredHeaders]`, or write
+  `ignoredHeaders: []` to document every header again. `--output-config` shows it
+  and the UI has a field for it. Expect these parameters to disappear when you
+  regenerate; to keep one, empty the list or replace it without that name (#1056).
 
 - **A parameter the handler parses is documented as the parsed type.** When the
   string of `c.Param("id")`, `r.URL.Query().Get("limit")` or `mux.Vars(r)["id"]`
@@ -22,6 +81,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **apispec finishes on a route that serves many handlers.** Every response
+  header a handler sets was compared with every response of the route, once per
+  copy of a shared helper. On miniflux that was 686 million comparisons for one
+  route, and the run never ended. The question is now asked once per call, so
+  miniflux takes about half a minute, and the specs of the projects that did
+  finish are unchanged (#1079).
+- **apispec finishes on projects with a dense call graph.** A step before the
+  routes are read walked every path through the call graph, so the time and
+  memory it needed grew without limit: navidrome and ollama never finished. Each
+  call is now visited once. navidrome takes 16 seconds and ollama about a minute,
+  and the specs of the projects that did finish are unchanged (#1083).
+- **A group variable that is written more than once keeps each write's routes.**
+  `g := r.Group("/v1"); g.GET("/x", h); g = r.Group("/v2"); g.GET("/y", h)`
+  documented both routes under one prefix, and the same went for the
+  middleware applied to the group: a route on an open group could be documented
+  as guarded and a guarded one as open. A call on the variable now belongs to the
+  group the variable holds where the call is written, for gin, echo, fiber,
+  gorilla/mux and a chi router mounted from a reused variable, whether the
+  variable is reassigned in `main` or in another function, and so does a helper
+  the variable is handed to. A call that may belong to one of several groups
+  (after an `if`, or in a loop that reassigns the variable) is documented under
+  each of them, except where one group is made from the other or a helper gets
+  the variable (#1071). Not changed: a variable that takes its next value from a helper
+  it was handed to (`g = sub(g, "/a")`), whose routes are missing or lack the
+  helper's prefix (#1089), and a router held in a struct field, which is still
+  documented without its group's prefix (#676) (#1053).
+
+- **A router built by a chained call is mounted under its prefix outside `main`
+  too.** `users := NewUsers().Routes()` followed by `m.Mount("/users", users)` in
+  another function left the mounted routes out of the spec (#1075, thanks
+  @AbdAlrahmanAlQaroot in #1076).
+- **Responses sent through the project's own `ResponseWriter` type keep their
+  status.** Many projects wrap the writer to record the status for logs or
+  metrics. A `201` with a body was then documented as an empty `201` and a `200`
+  holding the body, and an error helper's `404` as an empty `404` with the error
+  type under `200`. On gitea's API that was 445 of 462 operations. The body is
+  now documented under the status it is sent with, for net/http, chi,
+  gorilla/mux, gin and echo, whether the wrapper is a struct, an interface or
+  embedded. A wrapper that may send another status claims none, and one that
+  writes into a buffer is still no response. Expect `201` and error responses to
+  gain their bodies when you regenerate, and `200` to lose bodies that were never
+  sent with it. A handler that writes nothing on success may now show only its
+  error responses: its earlier `200` came from an error body in the wrong place
+  (#1067) (#657).
+
+- **A copied auth middleware no longer opens its routes without a warning.**
+  With `mw := other`, or `for _, mw := range list` over a list written in the
+  function, the route was documented as open and `--strict` passed. The route now
+  documents what the original held at the moment of the copy, also through a
+  conversion, a swap, a nested function or a wrapper (`mux.Handle(p, mw(h))`).
+  Where the function changes a list or a map after writing it, reads one element
+  of it, or copies in a cycle, apispec reports that the value could not be read
+  and `--strict` fails. It also reports a variable that only a mapping on its
+  package or receiver covers, because such a mapping doesn't say what the
+  variable holds. `--strict` may therefore name variables that v0.5.18 passed
+  over; a `securityMappings` entry for the variable's name settles each one.
+  Still not read: a list spread into `Use` or `With` (#797), and middleware from
+  a parameter, a struct field or a package variable (#1044) (#996).
+- **`apispecui` no longer shows "100% clean" when a route is missing from the
+  spec.** The Overview's score counted only the operations that were found, so
+  a registration left out of the document could not lower it, and a project
+  with no operations scored 100. The brief and the Resolution tile now show
+  counts: operations documented, how many have a gap, and how many
+  registrations were not documented. "Nothing needs attention" appears only
+  when the run's strict findings are empty too, and a project with no
+  operations says that no routes were found, or how many registrations were
+  found and left out. The `health.score` field is gone
+  from `/api/insight/overview` and `/api/insight/export?format=json`
+  (`health.withGap` is new); read `totalRoutes` and `cleanRoutes` as before. The
+  overview also carries `strictFindings` and `notDocumented` of the same run
+  (#1046).
 - **`apispec . > openapi.json` writes valid JSON.** Without `-o` the spec goes to
   stdout, but the copyright line and the elapsed time were printed there too,
   and so were the messages of `--verbose` and the profiling flags. They now go
@@ -80,6 +210,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `{}`. Whitespace that JSON allows around a document no longer hides the
   type, also when a helper returns the bytes (#1018, thanks
   @abdelrahmanwesamgad in #1023).
+- **A handler variable named like a function is no longer read as it.** In
+  `create := handlers[key]; r.Post("/x", create)`, `/x` got the request body,
+  responses, summary and verbs of the package's `create` function, which is not
+  what the variable holds. A local or a parameter is now documented the same
+  whatever its name is (#874, thanks @shihabulminhaz in #1034).
 
 ## [0.5.18] - 2026-12-24
 
@@ -2496,7 +2631,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.18...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.19...HEAD
+[0.5.19]: https://github.com/ehabterra/apispec/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/ehabterra/apispec/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/ehabterra/apispec/compare/v0.5.16...v0.5.17
 [0.5.16]: https://github.com/ehabterra/apispec/compare/v0.5.15...v0.5.16

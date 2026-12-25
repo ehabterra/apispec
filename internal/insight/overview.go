@@ -18,8 +18,9 @@
 // hand-built inputs and reused by the apispecui server.
 //
 // Phase 3 covers the whole-API Overview: route/method/status/content
-// histograms, a resolution-health score, a navigable "needs attention"
-// issue list, component/type stats, and call-graph stats. Per-endpoint
+// histograms, resolution-health counts (operations documented, with a gap), a
+// navigable "needs attention" issue list, component/type stats, and call-graph
+// stats. Per-endpoint
 // tracker-tree metrics (call fan-out, parameter propagation depth, …)
 // arrive in Phase 4.
 package insight
@@ -54,11 +55,17 @@ type Issue struct {
 	Ref      string `json:"ref,omitempty"` // component name involved, if any
 }
 
-// Health is the resolution-health summary.
+// Health counts the operations that are in the document: how many there are
+// and how many carry a warning-level gap. It is deliberately not a percentage:
+// it can only see operations that were found, so a route missing from the spec
+// cannot lower it, and "100% clean" beside a registration that was not
+// documented says the spec is complete when it is not (#1046). The registrations
+// that were left out are the run's strict "paths" finding, which the overview
+// does not have; a reader that states how good the spec is must read both.
 type Health struct {
-	Score       int `json:"score"` // 0..100
-	TotalRoutes int `json:"totalRoutes"`
-	CleanRoutes int `json:"cleanRoutes"`
+	TotalRoutes int `json:"totalRoutes"` // operations documented
+	CleanRoutes int `json:"cleanRoutes"` // of those, with no warning-level issue
+	WithGap     int `json:"withGap"`     // of those, with at least one
 }
 
 // CallGraphStats summarises the analysed call graph.
@@ -359,12 +366,7 @@ func BuildOverview(s *spec.OpenAPISpec, meta *metadata.Metadata) *OverviewReport
 	rep.ByContentType = sortedCounts(ctC, true)
 	rep.TopTypes = topN(sortedCounts(typeC, true), 10)
 
-	rep.Health = Health{TotalRoutes: total, CleanRoutes: clean}
-	if total > 0 {
-		rep.Health.Score = int((float64(clean) / float64(total) * 100) + 0.5)
-	} else {
-		rep.Health.Score = 100
-	}
+	rep.Health = Health{TotalRoutes: total, CleanRoutes: clean, WithGap: total - clean}
 
 	// Stable issue order: warns first, then by path/method.
 	sort.SliceStable(rep.Issues, func(i, j int) bool {
@@ -968,8 +970,8 @@ func (r *OverviewReport) Summary() string {
 			warns++
 		}
 	}
-	return fmt.Sprintf("%d routes, %d ops, health %d%%, %d warnings",
-		r.Routes, r.Operations, r.Health.Score, warns)
+	return fmt.Sprintf("%d routes, %d ops, %d with a gap, %d warnings",
+		r.Routes, r.Operations, r.Health.WithGap, warns)
 }
 
 // AnalysisLine states how the spec was produced, for the export. Empty when the
