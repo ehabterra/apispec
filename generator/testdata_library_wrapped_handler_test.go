@@ -33,27 +33,31 @@ func TestTestdata_LibraryWrappedHandler(t *testing.T) {
 
 func checkLibraryWrappedHandler(t *testing.T, out *spec.OpenAPISpec) {
 	t.Helper()
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 	for path, want := range map[string][]string{
-		"/inline":        {"201"},
-		"/var":           {"default"},
-		"/strip":         {"201"},
-		"/bytes":         {"201"},
-		"/semicolons":    {"201"},
-		"/missing":       {"default"},
-		"/nested":        {"default"},
-		"/nested-inline": {"201"},
-		"/built":         {"201"},
-		"/param":         {"201"},
-		"/helper":        {"201"},
-		"/helper-nested": {"201"},
-		"/method":        {"default"},
-		"/own":           {"202"},
-		"/own-var":       {"202"},
-		"/rewrapped":     {"202"},
-		"/helper-own":    {"202"},
-		"/made":          {"202"},
-		"/made-var":      {"202"},
-		"/field":         {"202"},
+		"/inline":         {"201"},
+		"/var":            {"default"},
+		"/strip":          {"201"},
+		"/bytes":          {"201"},
+		"/semicolons":     {"201"},
+		"/missing":        {"default"},
+		"/nested":         {"default"},
+		"/nested-inline":  {"201"},
+		"/built":          {"201"},
+		"/param":          {"201"},
+		"/helper":         {"201"},
+		"/helper-nested":  {"201"},
+		"/method":         {"default"},
+		"/own":            {"202"},
+		"/own-var":        {"202"},
+		"/rewrapped":      {"202"},
+		"/helper-own":     {"202"},
+		"/made":           {"202"},
+		"/made-var":       {"202"},
+		"/field":          {"202"},
+		"/either":         {"default"},
+		"/either-wrapped": {"default"},
 	} {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {

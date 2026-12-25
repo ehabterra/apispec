@@ -58,6 +58,18 @@ func main() {
 	mux.Handle("GET /helper-own", wrap(items{}))
 	mux.Handle("GET /helper-nested", http.TimeoutHandler(limited(), time.Second, ""))
 
+	var either http.Handler = items{}
+	if time.Now().Year() > 2000 {
+		either = http.NotFoundHandler()
+	}
+	mux.Handle("GET /either", either)
+
+	var eitherWrapped http.Handler = items{}
+	if time.Now().Year() > 2000 {
+		eitherWrapped = http.StripPrefix("/a", http.NotFoundHandler())
+	}
+	mux.Handle("GET /either-wrapped", eitherWrapped)
+
 	served := http.NewServeMux()
 	found, _ := served.Handler(nil)
 	mux.Handle("GET /method", found)

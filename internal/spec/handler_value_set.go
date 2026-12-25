@@ -427,10 +427,9 @@ func (s *handlerValueSet) addWrapped(call *metadata.CallArgument, frame *handler
 				continue
 			}
 			s.handlerTally = before
-			switch {
-			case ambiguousHandlerValue(s.meta, keys, pkg, name):
+			if s.foreign != foreign || ambiguousHandlerValue(s.meta, keys, pkg, name) {
 				s.unknown = true
-			case s.foreign == foreign:
+			} else {
 				s.keys = append(s.keys, keys...)
 			}
 		case arg.GetKind() == metadata.KindCall:
