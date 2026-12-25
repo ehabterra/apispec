@@ -110,9 +110,10 @@ right as far as they go, they just say less than your code knows.
   doesn't report either. Use a new variable instead, everywhere the helper is
   called: `g2 := sub(g, "/b")`
   ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
-- **On some projects apispec doesn't finish.** Matching the responses of a
-  handler that reaches many writes through shared helpers can take too long
-  ([#1079](https://github.com/ehabterra/apispec/issues/1079)).
+- **A `ServeMux` mounted without `http.StripPrefix` hides its routes.** With
+  `root.Handle("/v1/", api())`, where the inner mux registers `GET /v1/users`,
+  only one operation at `/v1/` is documented, and `--strict` doesn't report it
+  ([#1091](https://github.com/ehabterra/apispec/issues/1091)).
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
