@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -275,8 +275,8 @@ handler was reached by following `r.GET`'s handler argument, not by matching a
 comment. `gin.H` is a map, so `H` is an open object. `c.Param` returns a
 string, but this handler refuses an `id` that `strconv.Atoi` cannot read, so `id`
 is documented as `integer`. If it fell back to a value of its own instead, `id`
-would stay `string`. (This is on `main` and comes with the next release; v0.5.18
-and earlier give `string` here.) (By
+would stay `string`. (From v0.5.19; earlier
+versions give `string` here.) (By
 default operation ids and schema names are fully-qualified Go symbols; see the
 next section.)
 

@@ -2714,6 +2714,9 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 				}
 			}
 		}
+		if len(verbs) == 0 {
+			return r.packageListVerbs(edge)
+		}
 		return verbs
 	}
 	arg, _ := r.verbArgAt(edge, node, p.MethodArgIndex)

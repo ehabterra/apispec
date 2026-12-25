@@ -27,6 +27,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/tools/go/types/typeutil"
+
 	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
@@ -319,6 +321,8 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 		CallGraph:  make([]CallGraphEdge, 0),
 
 		ParentFunctions: make(map[string][]*CallGraphEdge),
+		stringLists:     map[PackageVar][]string{},
+		listWrites:      map[PackageVar]bool{},
 
 		// Initialize performance optimization caches
 		traceVariableCache: make(map[string]TraceVariableResult),
@@ -434,6 +438,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					ReturnVars:    returnVars,
 					Returns:       allReturns,
 					NakedReturn:   hasNakedReturn(fn),
+					ResultDefer:   hasResultDefer(fn),
 					Filename:      metadata.StringPool.Get(fileName),
 					Dispatch:      detectBodyDispatch(fn.Body, info, fset, metadata),
 					EndLine:       bodyEndLine(fn, fset),
@@ -505,6 +510,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			// variable never sees its body (issue #801).
 			recordInitializerWrites(file, info, metadata)
 			recordNonAssignWrites(file, info, metadata)
+			recordStringLists(file, info, metadata)
 
 			// Process struct instances and assignments
 			processStructInstances(file, info, pkgName, fset, f, constMap, metadata)
@@ -744,10 +750,14 @@ func (m *Metadata) assignmentProducer(edge *CallGraphEdge, name string, a *Assig
 	if callerScope {
 		return edge
 	}
+	var producer *CallGraphEdge
 	for _, nested := range m.Callers[edge.Callee.BaseID()] {
-		if nested.CalleeRecvVarName == name {
-			return nested
+		if nested.CalleeRecvVarName == name && (producer == nil || m.continuesChain(producer, nested)) {
+			producer = nested
 		}
+	}
+	if producer != nil {
+		return producer
 	}
 	if m.storesBoundParameter(edge, a) {
 		return edge
@@ -869,18 +879,22 @@ func (m *Metadata) GetWriteLinks() []*AssignmentLink {
 	}
 	m.writeLinksBuilt = true
 	type key struct {
-		edge *CallGraphEdge
 		pos  int
 		name string
 	}
-	seen := map[key]bool{}
+	links := map[key]*AssignmentLink{}
 	add := func(name string, a *Assignment, producer *CallGraphEdge) {
-		k := key{producer, a.Position, name}
-		if producer == nil || seen[k] {
+		if producer == nil {
 			return
 		}
-		seen[k] = true
-		m.writeLinks = append(m.writeLinks, &AssignmentLink{
+		k := key{a.Position, name}
+		if link := links[k]; link != nil {
+			if m.continuesChain(link.Edge, producer) {
+				link.Edge = producer
+			}
+			return
+		}
+		link := &AssignmentLink{
 			AssignmentKey: AssignmentKey{
 				Name:      name,
 				Pkg:       m.StringPool.GetString(a.Pkg),
@@ -889,7 +903,9 @@ func (m *Metadata) GetWriteLinks() []*AssignmentLink {
 			},
 			Assignment: a,
 			Edge:       producer,
-		})
+		}
+		links[k] = link
+		m.writeLinks = append(m.writeLinks, link)
 	}
 	for i := range m.CallGraph {
 		edge := &m.CallGraph[i]
@@ -961,12 +977,17 @@ func (m *Metadata) writtenByCall(a *Assignment, edge *CallGraphEdge) bool {
 // callWritingTo returns the call in the body of the function edge invokes whose
 // result is the value the assignment writes to the variable, or nil.
 func (m *Metadata) callWritingTo(edge *CallGraphEdge, name string, a *Assignment) *CallGraphEdge {
+	var producer *CallGraphEdge
 	for _, nested := range m.Callers[edge.Callee.BaseID()] {
-		if nested.CalleeRecvVarName == name && m.writtenByCall(a, nested) {
-			return nested
+		if nested.CalleeRecvVarName == name && m.writtenByCall(a, nested) && (producer == nil || m.continuesChain(producer, nested)) {
+			producer = nested
 		}
 	}
-	return nil
+	return producer
+}
+
+func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
+	return next.Position == producer.Position && len(m.Callers[next.Callee.BaseID()]) > 0
 }
 
 // BuildFuncMap creates a map of function names to their declarations.
@@ -1738,6 +1759,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			ReturnVars:      returnVars,
 			Returns:         allReturns,
 			NakedReturn:     hasNakedReturn(fn),
+			ResultDefer:     hasResultDefer(fn),
 			AssignmentMap:   assignmentsInFunc,
 			MethodDispatch:  detectMethodDispatch(fn.Body, info, fset),
 			EndLine:         bodyEndLine(fn, fset),
@@ -3395,6 +3417,23 @@ func hasNakedReturn(fn *ast.FuncDecl) bool {
 	return found
 }
 
+func hasResultDefer(fn *ast.FuncDecl) bool {
+	if fn.Body == nil || fn.Type.Results == nil || len(fn.Type.Results.List) == 0 || len(fn.Type.Results.List[0].Names) == 0 {
+		return false
+	}
+	found := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.DeferStmt:
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.File, pkgName string, fileToInfo map[*ast.File]*types.Info, fset *token.FileSet, funcMap map[string]*ast.FuncDecl, metadata *Metadata) {
 	// Stable file order within the package (files is a map) so call-graph edge
 	// order is deterministic across runs.
@@ -3781,6 +3820,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		cgEdge.ChainParent = chainParent
 		cgEdge.Receiver = receiver
 		if info != nil {
+			if fn := typeutil.StaticCallee(info, call); fn != nil {
+				cgEdge.StaticCallee = (fn.Signature().Recv() != nil) == (metadata.StringPool.GetString(cgEdge.Callee.RecvType) != "")
+			}
 			if rt := info.TypeOf(call); rt != nil {
 				if _, tuple := rt.(*types.Tuple); !tuple {
 					cgEdge.ResultType = typeStringOf(metadata, rt)

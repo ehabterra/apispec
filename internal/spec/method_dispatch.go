@@ -359,6 +359,7 @@ func routeScopedToArm(route *RouteInfo, arms armScope, idSuffix string) *RouteIn
 	nr := *route // shallow copy; Method/Request/Response are per-arm below
 	nr.Method = arms.method
 	nr.MethodGuessed = false
+	nr.VerbsUnknown = false
 	nr.OperationIDSuffix = idSuffix
 	nr.Response = map[string]*ResponseInfo{}
 	nr.Request = nil
