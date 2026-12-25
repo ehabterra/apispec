@@ -311,9 +311,10 @@ func (a armScope) belongsTo(sites []codePos) bool {
 
 // requestBelongs reports whether method's requests have the body read through
 // these call sites. It is belongsTo, plus a body read ahead of every arm: that
-// one is read whatever the verb. Code after an arm is not the same case. It
-// often runs only for the verbs that arm did not return for, so a body read
-// there is still given to no verb.
+// one is read whatever the verb, unless the block it is in keeps method out
+// (`if r.Method != http.MethodGet { … }`). Code after an arm is not the same
+// case. It often runs only for the verbs that arm did not return for, so a body
+// read there is still given to no verb.
 func (a armScope) requestBelongs(sites []codePos) bool {
 	if a.belongsTo(sites) {
 		return true
@@ -326,13 +327,22 @@ func (a armScope) requestBelongs(sites []codePos) bool {
 	return true
 }
 
-// aheadOfArms reports whether a line comes before the first dispatch arm.
+// aheadOfArms reports whether a line comes before the first arm that names a
+// verb, in code method reaches.
 func (a armScope) aheadOfArms(line int) bool {
-	for _, rs := range a.ranges {
+	for verb, rs := range a.ranges {
+		if verb == verblessArms {
+			continue
+		}
 		for _, r := range rs {
 			if line >= r.start {
 				return false
 			}
+		}
+	}
+	for _, o := range a.open {
+		if line >= o.start && line <= o.end && slices.Contains(o.excludes, a.method) {
+			return false
 		}
 	}
 	return true

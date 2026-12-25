@@ -98,6 +98,55 @@ func ahead(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// notForGet skips the decode for a GET, ahead of the switch.
+func notForGet(w http.ResponseWriter, r *http.Request) {
+	var q CreateReq
+	if r.Method != http.MethodGet {
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+	}
+	switch r.Method {
+	case http.MethodGet:
+		w.WriteHeader(http.StatusOK)
+	case http.MethodPost:
+		w.WriteHeader(http.StatusCreated)
+	}
+}
+
+// eitherVerb decodes for two verbs in one block, ahead of the switch.
+func eitherVerb(w http.ResponseWriter, r *http.Request) {
+	var q CreateReq
+	if r.Method == http.MethodPost || r.Method == http.MethodPut {
+		_ = json.NewDecoder(r.Body).Decode(&q)
+	}
+	switch r.Method {
+	case http.MethodPost:
+		w.WriteHeader(http.StatusCreated)
+	case http.MethodPut:
+		w.WriteHeader(http.StatusOK)
+	case http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// refuseOthers turns the other verbs away, then decodes for the rest.
+func refuseOthers(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodPut {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var q CreateReq
+	_ = json.NewDecoder(r.Body).Decode(&q)
+	switch r.Method {
+	case http.MethodPost:
+		w.WriteHeader(http.StatusCreated)
+	case http.MethodPut:
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
 // inDefault reads a body only for the verbs no arm names.
 func inDefault(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -138,6 +187,9 @@ func main() {
 	mux.HandleFunc("/shared-helper", sharedHelper)
 	mux.HandleFunc("/same-helper", sameHelper)
 	mux.HandleFunc("/ahead", ahead)
+	mux.HandleFunc("/not-for-get", notForGet)
+	mux.HandleFunc("/either-verb", eitherVerb)
+	mux.HandleFunc("/refuse-others", refuseOthers)
 	mux.HandleFunc("/default", inDefault)
 	mux.HandleFunc("/after-get", afterGet)
 	mux.HandleFunc("/method", server{}.method)

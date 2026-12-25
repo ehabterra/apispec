@@ -45,7 +45,7 @@ func detectMethodDispatch(body *ast.BlockStmt, info *types.Info, fset *token.Fil
 	if body == nil || info == nil || fset == nil {
 		return nil
 	}
-	var branches []MethodBranch
+	var branches, guards []MethodBranch
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch stmt := n.(type) {
 		case *ast.SwitchStmt:
@@ -102,10 +102,83 @@ func detectMethodDispatch(body *ast.BlockStmt, info *types.Info, fset *token.Fil
 				branches = append(branches, arms...)
 				return false // the whole if/else-if chain is consumed here
 			}
+			guards = append(guards, methodGuardArms(stmt, info, fset)...)
 		}
 		return true
 	})
-	return branches
+	// A guard alone is no dispatch: it says who skips a block, not what each
+	// verb does.
+	if len(branches) == 0 {
+		return nil
+	}
+	return append(branches, guards...)
+}
+
+// methodGuardArms returns the blocks of an `if` that tests r.Method without
+// being an arm of its own (`if r.Method != http.MethodGet { … }`, `if r.Method ==
+// http.MethodPost || r.Method == http.MethodPut { … }`) as verb-less arms, each
+// excluding the verbs that cannot enter it.
+func methodGuardArms(stmt *ast.IfStmt, info *types.Info, fset *token.FileSet) []MethodBranch {
+	if !testsRequestMethod(stmt.Cond, info) {
+		return nil
+	}
+	arm := func(block ast.Stmt, outcome bool) MethodBranch {
+		var excludes []string
+		for _, verb := range allVerbs() {
+			if !methodCondMay(stmt.Cond, info, verb, outcome) {
+				excludes = append(excludes, verb)
+			}
+		}
+		return MethodBranch{
+			Excludes:  excludes,
+			StartLine: fset.Position(block.Pos()).Line,
+			EndLine:   fset.Position(block.End()).Line,
+		}
+	}
+	arms := []MethodBranch{arm(stmt.Body, true)}
+	if stmt.Else != nil {
+		arms = append(arms, arm(stmt.Else, false))
+	}
+	return arms
+}
+
+func testsRequestMethod(cond ast.Expr, info *types.Info) bool {
+	found := false
+	ast.Inspect(cond, func(n ast.Node) bool {
+		if e, ok := n.(ast.Expr); ok && isRequestMethodExpr(e, info) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// methodCondMay reports whether cond can have the given outcome for a request
+// of this verb. Anything it cannot read may go either way.
+func methodCondMay(cond ast.Expr, info *types.Info, verb string, outcome bool) bool {
+	switch e := cond.(type) {
+	case *ast.ParenExpr:
+		return methodCondMay(e.X, info, verb, outcome)
+	case *ast.UnaryExpr:
+		if e.Op == token.NOT {
+			return methodCondMay(e.X, info, verb, !outcome)
+		}
+	case *ast.BinaryExpr:
+		if e.Op == token.LAND || e.Op == token.LOR {
+			x, y := methodCondMay(e.X, info, verb, outcome), methodCondMay(e.Y, info, verb, outcome)
+			if (e.Op == token.LAND) == outcome {
+				return x && y
+			}
+			return x || y
+		}
+		if v := ifMethodEqVerb(e, info); v != "" {
+			return (v == verb) == outcome
+		}
+		if v := ifMethodNeVerb(e, info); v != "" {
+			return (v != verb) == outcome
+		}
+	}
+	return true
 }
 
 // detectLitDispatch records the r.Method dispatch of every function literal in

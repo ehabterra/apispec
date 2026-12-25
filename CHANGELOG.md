@@ -37,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the others were documented as taking none. Each verb now has the body its arm
   reads, for `switch` and `if` chains, in functions, methods and closures, and for
   a route registered with an explicit verb. A body read before the dispatch, which
-  was dropped, is documented for every verb (#834).
+  was dropped, is documented for every verb that reaches it: one inside
+  `if r.Method != http.MethodGet { … }` is not a `GET`'s (#834).
 - **A route registered in a function literal on a group it captures keeps the
   group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
   the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,

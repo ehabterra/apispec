@@ -39,6 +39,9 @@ func TestTestdata_MethodSwitchBodies(t *testing.T) {
 			"/shared-helper": {"POST": create, "PUT": update},
 			"/same-helper":   {"POST": create, "PUT": create, "DELETE": none},
 			"/ahead":         {"POST": create, "PUT": create},
+			"/not-for-get":   {"GET": none, "POST": create},
+			"/either-verb":   {"POST": create, "PUT": create, "DELETE": none},
+			"/refuse-others": {"POST": create, "PUT": create},
 			"/default":       {"GET": none, "POST": create},
 			"/after-get":     {"GET": none},
 			"/method":        {"POST": create, "PUT": update},
@@ -69,7 +72,8 @@ func TestTestdata_MethodSwitchBodies(t *testing.T) {
 					}
 					got := none
 					if op.RequestBody != nil {
-						if s := op.RequestBody.Content["application/json"].Schema; s != nil {
+						got = "a body with no JSON component"
+						if s := op.RequestBody.Content["application/json"].Schema; s != nil && s.Ref != "" {
 							got = s.Ref[strings.LastIndexAny(s.Ref, "_/")+1:]
 						}
 					}

@@ -226,7 +226,8 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   registered one per verb (`mux.HandleFunc("PUT /x", putX)`). One handler
   registered under several verbs still shares its schema across them.
 - **A request body read after an arm of an `r.Method` split.** Each verb has the
-  body its own arm reads, and one read ahead of the first arm is every verb's. A
+  body its own arm reads, and one read ahead of the first arm is every verb's, except
+  those its block keeps out (`if r.Method != http.MethodGet { … }`). A
   body read below an arm (`if r.Method == http.MethodGet { …; return }`, then a
   decode) is given to none of the split's verbs, because whether they reach it
   depends on how the arm ends.
