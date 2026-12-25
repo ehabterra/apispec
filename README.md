@@ -310,17 +310,18 @@ for a reason you cannot see.
 | Framework | Routes & methods | Path params | Groups / mounting | Request body | Responses | Auth |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | **[Gin](https://apispec.ehabterra.com/gin-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **[Echo](https://apispec.ehabterra.com/echo-openapi-generator/)** (up to v4) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **[Echo](https://apispec.ehabterra.com/echo-openapi-generator/)** (v4 and v5) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Chi](https://apispec.ehabterra.com/chi-openapi-generator/)** | ✅ | ✅ | ✅ (incl. `render`) | ✅ | ✅ | ✅ |
 | **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** (up to v2) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Gorilla Mux](https://apispec.ehabterra.com/gorilla-mux-openapi-generator/)** | ✅ | ✅ | ✅ (`PathPrefix`, `Subrouter`) | ✅ | ✅ | ✅ |
 | **[httprouter](https://apispec.ehabterra.com/httprouter-openapi-generator/)** (julienschmidt; from v0.5.14) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
 | **[`net/http`](https://apispec.ehabterra.com/net-http-openapi-generator/)** | ✅ (Go 1.22 method patterns) | ✅ (`{id}`, `r.PathValue`) | basic | ✅ | ✅ | ✅ |
 
-With **echo v5** and **fiber v3** only the routes are found: bodies, parameters
-and responses are missing, and `--strict` doesn't report it yet
-([#1077](https://github.com/ehabterra/apispec/issues/1077),
-[#1078](https://github.com/ehabterra/apispec/issues/1078)).
+With **fiber v3** only the routes are found: bodies, parameters and responses
+are missing, and `--strict` doesn't report it yet
+([#1078](https://github.com/ehabterra/apispec/issues/1078)). Echo v5, where the
+context is `*echo.Context`, is read like v4; what v5 parts are not covered is in
+[LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-cannot-see).
 
 Beyond the matrix, and with no configuration: **your own router and context
 types** (`func (r *Router) Get(...)`, `ctx.JSON/Bind/Query`), **mixed
