@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Fiber v3 is supported.** Handlers taking the interface `fiber.Ctx`, which is
+  `*fiber.Ctx` in v2, were found as routes with every operation empty: no body,
+  no parameters, only `default`. They are now read like v2's, including the
+  `c.Req()` and `c.Res()` halves, `c.Bind()` (`Body`, `JSON`, `Query`, `URI`,
+  `Header`, `Cookie`, `Form`, `All`), the package functions `fiber.Params[T]`,
+  `fiber.Query[T]` and `fiber.GetReqHeader[T]`, the methods' default values
+  (`c.Query("page", "1")`), `c.NoContent()`, `c.Redirect().To(...)`,
+  `c.Error(...)` and the websocket contrib's upgrade. Generic helpers are typed
+  as strings. v2 output is unchanged (#1078).
 - **Echo v5 is supported.** Handlers taking `*echo.Context`, which is a struct in
   v5 where v4's `echo.Context` is an interface, were found as routes with every
   operation empty: no body, no parameters, only `default`. They are now read like
