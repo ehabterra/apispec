@@ -7,8 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Fiber v3 is supported.** Handlers taking the interface `fiber.Ctx`, which is
+  `*fiber.Ctx` in v2, were found as routes with every operation empty: no body,
+  no parameters, only `default`. They are now read like v2's, including the
+  `c.Req()` and `c.Res()` halves, `c.Bind()` (`Body`, `JSON`, `Query`, `URI`,
+  `Header`, `Cookie`, `Form`, `All`), the package functions `fiber.Params[T]`,
+  `fiber.Query[T]` and `fiber.GetReqHeader[T]`, the methods' default values
+  (`c.Query("page", "1")`), `c.NoContent()`, `c.Redirect().To(...)`,
+  `c.Error(...)`, sub-apps mounted with `app.Use("/users", sub)` and the
+  websocket contrib's upgrade. Generic helpers are typed as strings. v2 output is
+  unchanged (#1078).
+- **Echo v5 is supported.** Handlers taking `*echo.Context`, which is a struct in
+  v5 where v4's `echo.Context` is an interface, were found as routes with every
+  operation empty: no body, no parameters, only `default`. They are now read like
+  v4's, including v5's package functions (`echo.BindBody`, `echo.BindQueryParams`,
+  `echo.BindPathValues`, `echo.BindHeaders`), the generic `echo.PathParam[T]`,
+  `QueryParam[T]` and `FormValue[T]` helpers, the methods with a default
+  (`c.QueryParamOr("page", "1")`), writes through `c.Response()` (an
+  `http.ResponseWriter` in v5) and the returned `echo.ErrNotFound` family, which
+  answer `{"message": string}`. Generic helpers are typed as strings. v4 output
+  is unchanged (#1077).
+
 ### Fixed
 
+- **A route registered in a function literal on a group it captures keeps the
+  group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
+  the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,
+  with the group's middleware (a `Use` the literal makes guards the group's routes
+  wherever they are written), for a group that is a local, a parameter or a
+  package variable, in `main` and in other functions, in literals nested in
+  literals, and in a literal handed to a function that runs it. The write that
+  reaches the literal where it is written decides, so a group given another value
+  under an `if` documents both. A literal that is stored, deferred or started as a
+  goroutine, on a group written more than once, may run after the variable
+  changed: its route is not documented, and it is reported (`--strict`) where the
+  analysis reaches the call, as it does for `defer` and `go` (#1061).
+- **A group reassigned in the branches of `main` no longer gives paths that
+  nothing serves.** With `g = g.Group("/v2")` in one arm of an `if` and
+  `g = g.Group("/v1")` in the other, `main` documented `/api/v1/v2/users` and
+  `/api/v2/v1/users`, and `--strict` said nothing; the same code in a function
+  `main` calls was right. The writes a variable has in `main` or `init` were read
+  as one write each, so none could be placed. They are `/api/v1/users` and
+  `/api/v2/users` now, as are the arms of an else-if chain or a switch, and two
+  blocks that each declare a group of the same name no longer mix their
+  prefixes. A plain `if` with no `else` still documents only the group it makes
+  (#1071) (#1116, #1117).
 - **A helper that indexes the form is followed when its call is an argument.**
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first
@@ -41,6 +86,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no parameter, and neither does one that returns either that or a request's
   `Header`. A helper that returns a request's headers, or anything else, is read
   as before (#1050).
+- **A handler built by a library call and held in a variable is linked to its
+  route.** `h := websocket.New(echo)` followed by `app.Get("/ws", h)` documented
+  the route with the placeholder response, while `app.Get("/ws", websocket.New(echo))`
+  documented the WebSocket upgrade: the variable's producer has no body in the
+  module, so the call never sat beneath the route. A route argument naming a
+  variable now carries an external producer call itself, so
+  `h := http.TimeoutHandler(http.HandlerFunc(list), …)` and `w := gin.WrapF(list)`
+  document what their inline forms do. A variable overwritten before the
+  registration, or built by a function that returns something other than the
+  call it was given, documents only the handler it holds. Not changed: a
+  handler passed on through a helper's parameter, or initialized in a `var`
+  declaration (#581) (#895).
 - **The UI's validator tag keys, returned error sentinels and credential reads
   now reach the run.** The editor offered all three, but `apispecui` never copied
   them into the configuration it generates with, so Generate, the YAML view and

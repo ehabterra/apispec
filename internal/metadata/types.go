@@ -303,6 +303,11 @@ type Metadata struct {
 	// parsed is what parsedResultsOf found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	parsed parsedResults
+	// uses is the positions each object is read at, by the info of the file
+	// they are in; built when a literal kept in a local asks (usesOf).
+	uses map[*types.Info]map[types.Object][]token.Pos
+	// writes counts the values each variable of a file is given (writesOf).
+	writes map[*ast.File]map[types.Object]int
 
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
@@ -2352,6 +2357,30 @@ func (c *Call) buildIdentifier() {
 	)
 }
 
+// Capture says where a variable that a function literal reads is declared.
+type Capture struct {
+	// From is the function that declares the variable, named as the Caller of the
+	// calls written there is: a declared function, or the literal that holds the
+	// declaration. The variable's writes are made in it.
+	From Call
+	// Late is set when a literal between the call and From is not run where it is
+	// written: stored, deferred or started as a goroutine. The variable then holds
+	// what it holds when that literal is called, which the writes above the
+	// literal do not say.
+	Late bool
+	// At is the position of the outermost literal between the call and From: where
+	// the variable is read when that literal runs where it is written.
+	At int
+	// Rewritten is set when the variable is given more than one value, or its
+	// address is taken, so what a Late literal reads is not known.
+	Rewritten bool
+	// HandedTo are the positions (as Position of a CallGraphEdge) of the calls a
+	// literal between the call and From is an argument of. Such a call may give
+	// what runs inside it a scope of its own
+	// (`r.Group("/api", func() { r.Get("/x", h) })`).
+	HandedTo []int
+}
+
 // CallGraphEdge represents an edge in the call graph
 type CallGraphEdge struct {
 	Caller        Call                    `yaml:"caller,omitempty"`
@@ -2367,6 +2396,11 @@ type CallGraphEdge struct {
 	CalleeVarName     string `yaml:"callee_var_name,omitempty"`
 	CalleeRecvVarName string `yaml:"callee_recv_var_name,omitempty"`
 	OwnReceiverCall   bool   `yaml:"-"`
+
+	// Capture is set when the receiver `g` of `g.GET(…)` is a variable the call's
+	// function literal takes from a function around it, not one it declares
+	// (issue #1061). Not serialized, like Receiver.
+	Capture *Capture `yaml:"-"`
 
 	// Receiver is the expression a METHOD call is made on when that is not
 	// itself a call: `w` in `w.Header()`, `req.Header` in `req.Header.Set(…)`,
@@ -3054,19 +3088,6 @@ func (m *Metadata) GetInterfaceResolution(interfaceType, structType, pkg string)
 	}
 
 	return "", false
-}
-
-// GetAllInterfaceResolutions returns all interface resolutions for debugging purposes
-func (m *Metadata) GetAllInterfaceResolutions() map[InterfaceResolutionKey]*InterfaceResolution {
-	if m.interfaceResolutions == nil {
-		return make(map[InterfaceResolutionKey]*InterfaceResolution)
-	}
-
-	result := make(map[InterfaceResolutionKey]*InterfaceResolution)
-	for k, v := range m.interfaceResolutions {
-		result[k] = v
-	}
-	return result
 }
 
 // HandlerParamKind says whether a called function takes an HTTP handler.

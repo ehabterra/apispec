@@ -179,6 +179,12 @@ type RouteInfo struct {
 	// verbs were read some other way.
 	VerbsUnknown bool
 
+	// GroupUnknown marks a route a function literal registers on a router of the
+	// function around it that the facts cannot tell: the literal may run after
+	// the variable was given another group (issue #1061). Its prefix is not
+	// known, so it is reported instead of documented under none.
+	GroupUnknown bool
+
 	// PathCatchAllAppended marks a route whose last segment is the catch-all
 	// RoutePattern.PathCatchAll added, not one the program wrote. It reads as
 	// a template parameter like any other, so without the mark an unreadable
@@ -957,6 +963,11 @@ func (e *Extractor) executeRoutePattern(node TrackerNodeInterface, routeInfo *Ro
 		if list := verbListChainOf(e.contextProvider, e.cfg, node.GetEdge()); list != nil && list.changed {
 			routeInfo.VerbsUnknown = true
 		}
+		if tree, ok := e.tree.(interface {
+			groupUnknownAt(*metadata.CallGraphEdge) bool
+		}); ok && tree.groupUnknownAt(node.GetEdge()) {
+			routeInfo.GroupUnknown = true
+		}
 	}
 
 	return found
@@ -1016,8 +1027,12 @@ func (e *Extractor) callerKey(node TrackerNodeInterface) string {
 	if node == nil || node.GetEdge() == nil {
 		return ""
 	}
-	edge := node.GetEdge()
-	return e.contextProvider.GetString(edge.Caller.Name) + "|" + e.contextProvider.GetString(edge.Caller.Pkg)
+	return e.callKey(&node.GetEdge().Caller)
+}
+
+// callKey is callerKey for the function itself.
+func (e *Extractor) callKey(fn *metadata.Call) string {
+	return e.contextProvider.GetString(fn.Name) + "|" + e.contextProvider.GetString(fn.Pkg)
 }
 
 // collectChainSecurity walks the route's chain-parent edges (e.g. the With in
@@ -1057,7 +1072,14 @@ func (e *Extractor) collectChainSecurity(node TrackerNodeInterface) []Middleware
 type routerUse struct {
 	refs []MiddlewareRef
 	recv routerRecv
+	// from and caller are set for a `Use` a function literal makes on a variable
+	// of the function around it: that function, and the literal it is written in.
+	from, caller, name string
 }
+
+// capturedUses is where collectRouterSecurityByCaller lists those, whichever
+// literal they are written in: no function is named so.
+const capturedUses = "\x00captured"
 
 // collectRouterSecurityByCaller gathers router-scope middleware (e.g. `Use`)
 // from a set of sibling nodes, grouped by their caller, so each sibling only
@@ -1077,7 +1099,12 @@ func (e *Extractor) collectRouterSecurityByCaller(children []TrackerNodeInterfac
 				byCaller = make(map[string][]routerUse)
 			}
 			k := e.callerKey(child)
-			byCaller[k] = append(byCaller[k], routerUse{refs: refs, recv: e.receiverOf(child)})
+			use := routerUse{refs: refs, recv: e.receiverOf(child)}
+			if edge := child.GetEdge(); edge != nil && edge.Capture != nil {
+				use.from, use.caller, use.name = e.callKey(&edge.Capture.From), k, chainHead(edge).CalleeVarName
+				byCaller[capturedUses] = append(byCaller[capturedUses], use)
+			}
+			byCaller[k] = append(byCaller[k], use)
 		}
 	}
 	return byCaller
@@ -1109,6 +1136,12 @@ func (e *Extractor) collectRouterSecurityByCaller(children []TrackerNodeInterfac
 // `register(x, x)` still reads as two routers inside register.
 func (e *Extractor) routerSecurityFor(byCaller map[string][]routerUse, child TrackerNodeInterface) []MiddlewareRef {
 	uses := byCaller[e.callerKey(child)]
+	// A literal's call on a router of the function around it is under that
+	// function's `Use` on the router too (issue #1061).
+	if edge := child.GetEdge(); edge != nil && edge.Capture != nil {
+		uses = slices.Concat(uses, byCaller[e.callKey(&edge.Capture.From)])
+	}
+	uses = append(uses, e.capturedUsesFor(byCaller, child)...)
 	if len(uses) == 0 {
 		return nil
 	}
@@ -1132,6 +1165,43 @@ func (e *Extractor) routerSecurityFor(byCaller map[string][]routerUse, child Tra
 		refs = append(refs, u.refs...)
 	}
 	return refs
+}
+
+// capturedUsesFor are the `Use` calls that a function literal makes on the
+// variable child's call is made on, when that is not child's own function: a
+// guard written in one literal reaches the routes of the same variable in
+// another, and in the function that declares it (issue #1061). The variable is
+// the same one only if it is named alike and declared in the same function.
+func (e *Extractor) capturedUsesFor(byCaller map[string][]routerUse, child TrackerNodeInterface) []routerUse {
+	all := byCaller[capturedUses]
+	edge := child.GetEdge()
+	if len(all) == 0 || edge == nil {
+		return nil
+	}
+	name := chainHead(edge).CalleeVarName
+	if name == "" {
+		return nil
+	}
+	from := e.callerKey(child)
+	if edge.Capture != nil {
+		from = e.callKey(&edge.Capture.From)
+	}
+	own := e.callerKey(child)
+	var out []routerUse
+	for _, u := range all {
+		if u.from == from && u.name == name && u.caller != own && u.caller != from {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// chainHead is the first call of the chain edge ends.
+func chainHead(edge *metadata.CallGraphEdge) *metadata.CallGraphEdge {
+	for hops := 0; edge.ChainParent != nil && hops < maxChainHops; hops++ {
+		edge = edge.ChainParent
+	}
+	return edge
 }
 
 // passesVar reports whether node's call may be handed the variable name as an
@@ -2004,6 +2074,7 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 				(*routes)[i].Path == routeInfo.Path &&
 				(*routes)[i].Method == routeInfo.Method &&
 				(*routes)[i].verbsUnread() == routeInfo.verbsUnread() &&
+				(*routes)[i].GroupUnknown == routeInfo.GroupUnknown &&
 				sameUpgradeProvenance((*routes)[i], routeInfo) {
 				mergeRouteExtraction((*routes)[i], routeInfo)
 				found = true

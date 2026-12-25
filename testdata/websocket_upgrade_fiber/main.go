@@ -46,6 +46,19 @@ func upgradeRequired(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusUpgradeRequired).JSON(fiber.Map{"error": "upgrade required"})
 }
 
+// pkgWS is assigned in init and registered by name in main.
+var pkgWS fiber.Handler
+
+func init() {
+	pkgWS = websocket.New(echo)
+}
+
+// registerChat builds its handler into a local before registering it.
+func registerChat(app *fiber.App) {
+	chat := websocket.New(echo)
+	app.Get("/ws/chat", chat)
+}
+
 func main() {
 	app := fiber.New()
 
@@ -61,16 +74,32 @@ func main() {
 	api := app.Group("/api")
 	api.Get("/ws/:room", websocket.New(echo))
 
-	// The handler built first and registered by variable. Not detected yet:
-	// websocket.New has no body in the analysed code, so the variable has
-	// nothing to expand into and the route's tree never holds the call.
+	// The handler built first and registered by variable. websocket.New has
+	// no body in the analysed code, so the route carries the call itself.
 	wsHandler := websocket.New(echo)
 	app.Get("/ws/var", wsHandler)
+	api.Get("/ws/var/:room", wsHandler)
+	app.Get("/ws/pkg", pkgWS)
+
+	// The same, with the variable made and registered inside a helper.
+	registerChat(app)
 
 	// Negative: the IsWebSocketUpgrade guard alone, in front of a REST handler.
 	app.Get("/guarded", upgradeRequired, listItems)
 
 	app.Get("/items", listItems)
 
+	// Negatives: a variable that held a WebSocket handler and is reassigned a
+	// plain one before it is registered, and a factory that is handed a
+	// WebSocket handler but returns a plain one.
+	reassigned := websocket.New(echo)
+	reassigned = listItems
+	app.Get("/reassigned", reassigned)
+	plain := plainHandler(websocket.New(echo))
+	app.Get("/factory", plain)
+
 	_ = app.Listen(":3000")
 }
+
+// plainHandler ignores the handler it is given.
+func plainHandler(_ fiber.Handler) fiber.Handler { return listItems }

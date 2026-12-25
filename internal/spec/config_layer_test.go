@@ -496,3 +496,28 @@ func TestEmptyCredentialReadListsSurviveSerialization(t *testing.T) {
 		t.Errorf("loaded credentialReads = %+v, want explicit empty sibling lists", got)
 	}
 }
+
+// A saved config names a list in replaceDefaults only when it drops an entry of
+// the preset: a list that is absent, complete or only longer adds to it.
+func TestMissingPresetLists(t *testing.T) {
+	preset := DefaultChiConfig().Framework
+
+	if got := MissingPresetLists(preset, preset); len(got) != 0 {
+		t.Errorf("the preset itself lacks %v", got)
+	}
+	if got := MissingPresetLists(preset, FrameworkConfig{}); len(got) != 0 {
+		t.Errorf("lists that were not given are named: %v", got)
+	}
+
+	longer := FrameworkConfig{RoutePatterns: append([]RoutePattern{{CallRegex: "^Mine$"}}, preset.RoutePatterns...)}
+	if got := MissingPresetLists(preset, longer); len(got) != 0 {
+		t.Errorf("a list with an added entry is named: %v", got)
+	}
+
+	shorter := FrameworkConfig{RoutePatterns: preset.RoutePatterns[1:]}
+	shorter.RequestContext.BodyAccessors = []string{}
+	want := []string{"requestContext.bodyAccessors", "routePatterns"}
+	if got := MissingPresetLists(preset, shorter); !reflect.DeepEqual(got, want) {
+		t.Errorf("lists missing an entry = %v, want %v", got, want)
+	}
+}

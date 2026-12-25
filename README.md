@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -309,17 +309,16 @@ for a reason you cannot see.
 | Framework | Routes & methods | Path params | Groups / mounting | Request body | Responses | Auth |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | **[Gin](https://apispec.ehabterra.com/gin-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **[Echo](https://apispec.ehabterra.com/echo-openapi-generator/)** (up to v4) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **[Echo](https://apispec.ehabterra.com/echo-openapi-generator/)** (v4 and v5) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Chi](https://apispec.ehabterra.com/chi-openapi-generator/)** | ✅ | ✅ | ✅ (incl. `render`) | ✅ | ✅ | ✅ |
-| **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** (up to v2) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** (v2 and v3) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Gorilla Mux](https://apispec.ehabterra.com/gorilla-mux-openapi-generator/)** | ✅ | ✅ | ✅ (`PathPrefix`, `Subrouter`) | ✅ | ✅ | ✅ |
 | **[httprouter](https://apispec.ehabterra.com/httprouter-openapi-generator/)** (julienschmidt; from v0.5.14) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
 | **[`net/http`](https://apispec.ehabterra.com/net-http-openapi-generator/)** | ✅ (Go 1.22 method patterns) | ✅ (`{id}`, `r.PathValue`) | basic | ✅ | ✅ | ✅ |
 
-With **echo v5** and **fiber v3** only the routes are found: bodies, parameters
-and responses are missing, and `--strict` doesn't report it yet
-([#1077](https://github.com/ehabterra/apispec/issues/1077),
-[#1078](https://github.com/ehabterra/apispec/issues/1078)).
+Echo v5, where the context is `*echo.Context`, and fiber v3, where it is the
+interface `fiber.Ctx`, are read like v4 and v2. What their newer parts leave out
+is in [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-cannot-see).
 
 Beyond the matrix, and with no configuration: **your own router and context
 types** (`func (r *Router) Get(...)`, `ctx.JSON/Bind/Query`), **mixed
