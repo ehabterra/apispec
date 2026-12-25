@@ -27,6 +27,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/tools/go/types/typeutil"
+
 	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
@@ -436,6 +438,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					ReturnVars:    returnVars,
 					Returns:       allReturns,
 					NakedReturn:   hasNakedReturn(fn),
+					ResultDefer:   hasResultDefer(fn),
 					Filename:      metadata.StringPool.Get(fileName),
 					Dispatch:      detectBodyDispatch(fn.Body, info, fset, metadata),
 					EndLine:       bodyEndLine(fn, fset),
@@ -1756,6 +1759,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			ReturnVars:      returnVars,
 			Returns:         allReturns,
 			NakedReturn:     hasNakedReturn(fn),
+			ResultDefer:     hasResultDefer(fn),
 			AssignmentMap:   assignmentsInFunc,
 			MethodDispatch:  detectMethodDispatch(fn.Body, info, fset),
 			EndLine:         bodyEndLine(fn, fset),
@@ -3413,6 +3417,23 @@ func hasNakedReturn(fn *ast.FuncDecl) bool {
 	return found
 }
 
+func hasResultDefer(fn *ast.FuncDecl) bool {
+	if fn.Body == nil || fn.Type.Results == nil || len(fn.Type.Results.List) == 0 || len(fn.Type.Results.List[0].Names) == 0 {
+		return false
+	}
+	found := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.DeferStmt:
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.File, pkgName string, fileToInfo map[*ast.File]*types.Info, fset *token.FileSet, funcMap map[string]*ast.FuncDecl, metadata *Metadata) {
 	// Stable file order within the package (files is a map) so call-graph edge
 	// order is deterministic across runs.
@@ -3799,6 +3820,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		cgEdge.ChainParent = chainParent
 		cgEdge.Receiver = receiver
 		if info != nil {
+			if fn := typeutil.StaticCallee(info, call); fn != nil {
+				cgEdge.StaticCallee = (fn.Signature().Recv() != nil) == (metadata.StringPool.GetString(cgEdge.Callee.RecvType) != "")
+			}
 			if rt := info.TypeOf(call); rt != nil {
 				if _, tuple := rt.(*types.Tuple); !tuple {
 					cgEdge.ResultType = typeStringOf(metadata, rt)
