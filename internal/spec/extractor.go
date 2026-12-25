@@ -3133,7 +3133,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// Answers are memoized: header attachment (issue #363) asks it of the same
 	// frame prefixes for every copy of a header write, and the exit scan walks
 	// every write in the file.
-	var exitWrites map[string][]chainPos
+	var exitWrites *writeIndex
 	reaches := func(chain string, earlier, later codePos, post bool) bool {
 		flow := e.controlFlow()
 		if post {
@@ -3150,7 +3150,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		if exitWrites == nil {
 			// Every point a response write runs through: its own statement,
 			// the call that dispatched it, and the frames it was reached by.
-			exitWrites = map[string][]chainPos{}
+			exitWrites = newWriteIndex()
 			for i := range frags {
 				g := &frags[i]
 				// Setting a header answers nothing: an exit that only does
@@ -3159,13 +3159,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 					continue
 				}
 				at := codePos{file: g.file, line: g.line, col: g.col}
-				for _, p := range append([]codePos{at, g.inner}, g.sites...) {
-					exitWrites[p.file] = append(exitWrites[p.file], chainPos{chain: g.chain, pos: p})
+				exitWrites.add(g.chain, at)
+				exitWrites.add(g.chain, g.inner)
+				for _, p := range g.sites {
+					exitWrites.add(g.chain, p)
 				}
 			}
 		}
 		for _, exit := range exits {
-			if !writesIn(exitWrites[earlier.file], chain, exit) {
+			if !exitWrites.writesIn(earlier.file, chain, exit) {
 				return false
 			}
 		}
@@ -3177,6 +3179,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		post           bool
 	}
 	reached := map[reachKey]bool{}
+	// post asks it of an earlier point that may sit in a branch later is past
+	// (see blockIndex.postFollows).
 	reachesVia := func(chain string, earlier, later codePos, post bool) bool {
 		k := reachKey{chain, earlier, later, post}
 		r, ok := reached[k]
@@ -3188,11 +3192,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	}
 	alwaysReaches := func(chain string, earlier, later codePos) bool {
 		return reachesVia(chain, earlier, later, false)
-	}
-	// alwaysReachesPost is alwaysReaches for an earlier point that may sit in
-	// a branch later is past (see blockIndex.postFollows).
-	alwaysReachesPost := func(chain string, earlier, later codePos) bool {
-		return reachesVia(chain, earlier, later, true)
 	}
 	// inheritedDeclaration returns the Content-Type declaration the statement
 	// f inherits from the frames that called into its own: the
@@ -3886,175 +3885,48 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	if len(headerWrites) == 0 {
 		return
 	}
-	flow := e.controlFlow()
-	// Every node copy of a statement is its own fragment, so one header write
-	// arrives as many — on a real service a shared responder's header once per
-	// route it serves — against as many copies of the responses. Copies that
-	// share a chain and a position answer every question below alike, so each
-	// distinct point gets an id once (pointOf) and answers are memoized by
-	// ids: keyed by the chains themselves, each lookup rehashed them.
-	//
-	// A point also carries its top: the handler statement it runs through.
-	// Two points under different tops meet in the handler's own frame, so
-	// whether one runs before the other is a question about two handler
-	// statements, asked once per pair of them, and about whether the first
-	// point's own frames always run it, asked once per point. That is nearly
-	// every pair — a handler's header writes against its responses — and the
-	// full walk is left to points that share a top.
+	// The responses a header can go with, each with the slot it was stored in,
+	// and the writes that put the headers on the wire. Copies that share a chain
+	// and a position are one point (see headerOrder).
+	order := newHeaderOrder(e.controlFlow(), reachesVia)
 	type pointKey struct {
 		chain string
 		at    stmtPos
 	}
-	type point struct {
-		f       *fragment
-		id, top int
-	}
-	points := map[pointKey]point{}
-	topIDs := map[codePos]int{}
-	var topAt []codePos
-	pointOf := func(f *fragment) point {
-		k := pointKey{f.chain, posOf(f)}
-		p, ok := points[k]
-		if !ok {
-			at := pointIn(f.chain, "", k.at.at)
-			top, seen := topIDs[at]
-			if !seen {
-				top = len(topAt)
-				topIDs[at] = top
-				topAt = append(topAt, at)
-			}
-			p = point{f: f, id: len(points), top: top}
-			points[k] = p
-		}
-		p.f = f
-		return p
-	}
-	// runsBefore reports whether a always ran by the time b runs: in the
-	// frame both are reached through, what a runs at dominates what b runs
-	// at, and every frame below on a's side always runs it. A header set
-	// inside a helper — `setTotal(w, n)`, then the body — goes with the body
-	// only when the helper sets it on every path through.
-	dominatesIn := func(x, y codePos) bool {
-		return x.valid() && x.file == y.file && x != y && flow.dominates(x, y)
-	}
-	alwaysRuns := func(chain, frame string, at codePos) bool {
-		for _, step := range framesBelow(chain, frame, at) {
-			entry := flow.declEntry(step.pos)
-			if !entry.valid() || !alwaysReaches(step.chain, entry, step.pos) {
-				return false
-			}
-		}
-		return true
-	}
-	runsBeforeAt := func(a, b *fragment) bool {
-		ap, bp := posOf(a), posOf(b)
-		if a.chain == b.chain {
-			x, y := framePositions(ap, bp)
-			return x.file == y.file && x != y && flow.dominates(x, y)
-		}
-		frame := commonFrame(a.chain, b.chain)
-		x, y := pointIn(a.chain, frame, ap.at), pointIn(b.chain, frame, bp.at)
-		return dominatesIn(x, y) && alwaysRuns(a.chain, frame, ap.at)
-	}
-	ran := map[[2]int]bool{}
-	topRan := map[[2]int]bool{}
-	runsAlways := map[int]bool{}
-	runsBefore := func(a, b point) bool {
-		if a.top != b.top {
-			k := [2]int{a.top, b.top}
-			d, ok := topRan[k]
-			if !ok {
-				d = dominatesIn(topAt[a.top], topAt[b.top])
-				topRan[k] = d
-			}
-			if !d {
-				return false
-			}
-			r, ok := runsAlways[a.id]
-			if !ok {
-				r = alwaysRuns(a.f.chain, "", posOf(a.f).at)
-				runsAlways[a.id] = r
-			}
-			return r
-		}
-		k := [2]int{a.id, b.id}
-		r, ok := ran[k]
-		if !ok {
-			r = runsBeforeAt(a.f, b.f)
-			ran[k] = r
-		}
-		return r
-	}
-	// follows reports whether b always runs once a has: in the frame both
-	// are reached through, a's point always goes on to b's (see
-	// alwaysReaches), and every frame below on b's side always runs it. a
-	// may sit in a branch b is past — `if ok { render() }; set()` — since
-	// what is asked is that b follows a, not that a precedes b on every
-	// path (blockIndex.postFollows). It
-	// is the other direction of runsBefore, asked only of a response that
-	// leaves the headers open until the handler returns.
-	followed := map[[2]int]bool{}
-	followsAt := func(a, b *fragment) bool {
-		ap, bp := posOf(a), posOf(b)
-		if a.chain == b.chain {
-			x, y := framePositions(ap, bp)
-			return x.valid() && x.file == y.file && x != y && alwaysReachesPost(a.chain, x, y)
-		}
-		frame := commonFrame(a.chain, b.chain)
-		x, y := pointIn(a.chain, frame, ap.at), pointIn(b.chain, frame, bp.at)
-		return x.valid() && x.file == y.file && x != y && alwaysReachesPost(frame, x, y) && alwaysRuns(b.chain, frame, bp.at)
-	}
-	follows := func(a, b point) bool {
-		k := [2]int{a.id, b.id}
-		r, ok := followed[k]
-		if !ok {
-			r = followsAt(a.f, b.f)
-			followed[k] = r
-		}
-		return r
-	}
-	// The responses a header can go with: each stored fragment once per
-	// point and status, with the slot it was stored in.
 	type target struct {
-		point
-		slot string
+		pointKey
+		status int
 	}
-	var targets []target
-	seenTarget := map[[2]int]bool{}
+	seenTarget := map[target]bool{}
+	var slots []string
 	for i := range frags {
 		g := &frags[i]
 		status, ok := sentAs[g]
 		if !ok || (g.resp.HeaderDeclaration && moved[g.resp]) {
 			continue
 		}
-		if p := pointOf(g); !seenTarget[[2]int{p.id, status}] {
-			seenTarget[[2]int{p.id, status}] = true
-			targets = append(targets, target{p, strconv.Itoa(status)})
+		t := target{pointKey{g.chain, posOf(g)}, status}
+		if seenTarget[t] {
+			continue
 		}
+		seenTarget[t] = true
+		slot := strconv.Itoa(status)
+		if !slices.Contains(slots, slot) {
+			slots = append(slots, slot)
+		}
+		order.addResponse(order.point(g.chain, t.at), slot, g.resp.DefersHeaders)
 	}
-	var liveCommits []point
-	commitsAt := map[int][]*fragment{} // point id -> the copies of the write there
+	// One that went to another writer closes nothing. One copy that cannot tell
+	// is enough to take it for the response's.
+	commitCopies := map[pointKey][]*fragment{}
 	for _, c := range commits {
-		p := pointOf(c)
-		if len(commitsAt[p.id]) == 0 {
-			liveCommits = append(liveCommits, p)
-		}
-		commitsAt[p.id] = append(commitsAt[p.id], c)
-	}
-	// dead reports whether the header at h's point is set after a status
-	// went out, so it is never sent. One that went to another writer closes
-	// nothing. That is asked last, of a write that would make the header dead,
-	// and one copy that cannot tell is enough to take it for the response's.
-	deadAt := map[int]bool{}
-	dead := func(h point) bool {
-		d, ok := deadAt[h.id]
-		if !ok {
-			d = slices.ContainsFunc(liveCommits, func(c point) bool {
-				return runsBefore(c, h) && slices.ContainsFunc(commitsAt[c.id], func(f *fragment) bool { return !isDetached(f) })
+		k := pointKey{c.chain, posOf(c)}
+		if len(commitCopies[k]) == 0 {
+			order.addCommit(order.point(c.chain, k.at), func() bool {
+				return !slices.ContainsFunc(commitCopies[k], func(f *fragment) bool { return !isDetached(f) })
 			})
-			deadAt[h.id] = d
 		}
-		return d
+		commitCopies[k] = append(commitCopies[k], c)
 	}
 	// A header goes with every response it always precedes: set ahead of an
 	// if/else that writes 400 or 201 it is sent with both, and set on the arm
@@ -4072,50 +3944,46 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// all — after a commit, or to a header map that is not the response's.
 	owned := map[string]bool{}
 	type headerAt struct {
-		point         int
+		pointKey
 		name, example string
 	}
 	seenHeader := map[headerAt]bool{}
 	for _, hf := range headerWrites {
-		h := pointOf(hf)
 		write := *hf.resp.HeaderWrite
-		k := headerAt{h.id, write.Name, write.Example}
+		k := headerAt{pointKey{hf.chain, posOf(hf)}, write.Name, write.Example}
 		if seenHeader[k] {
 			continue // another copy of the same write
 		}
 		seenHeader[k] = true
 		detached := write.detached
 		write.detached = nil
-		top := topAt[h.top]
-		write.origins = []headerSetAt{{top, write.Example}}
-		asked, sent := false, false
+		write.origins = []headerSetAt{{pointIn(hf.chain, "", k.at.at), write.Example}}
 		key := textproto.CanonicalMIMEHeaderKey(write.Name)
-		for _, t := range targets {
-			resp := route.Response[t.slot]
-			if resp == nil {
-				continue
-			}
-			if have, ok := resp.Headers[key]; ok && slices.Contains(have.origins, write.origins[0]) {
-				continue // nothing this write would change
-			}
-			if !runsBefore(h, t.point) && (!t.f.resp.DefersHeaders || !follows(t.point, h)) {
-				continue
-			}
-			if !asked {
-				asked = true
-				sent = !dead(h) && (detached == nil || !detached())
-			}
-			if !sent {
-				break
-			}
+		// The slots this write would change.
+		open := slices.DeleteFunc(slices.Clone(slots), func(slot string) bool {
+			resp := route.Response[slot]
+			return resp == nil || slices.Contains(resp.Headers[key].origins, write.origins[0])
+		})
+		if len(open) == 0 {
+			continue
+		}
+		h := order.point(hf.chain, k.at)
+		goesWith := map[string]bool{}
+		order.slotsOf(h, goesWith)
+		open = slices.DeleteFunc(open, func(slot string) bool { return !goesWith[slot] })
+		if len(open) == 0 || order.dead(h) || detached != nil && detached() {
+			continue
+		}
+		for _, slot := range open {
 			// The slot's response may be shared with another route's
 			// (preset slots), so it is copied before it is changed.
-			if !owned[t.slot] {
+			resp := route.Response[slot]
+			if !owned[slot] {
 				cp := *resp
 				cp.Headers = maps.Clone(resp.Headers)
 				resp = &cp
-				route.Response[t.slot] = resp
-				owned[t.slot] = true
+				route.Response[slot] = resp
+				owned[slot] = true
 			}
 			addResponseHeader(resp, key, write)
 		}
@@ -4473,12 +4341,52 @@ func framesBelow(chain, frame string, at codePos) []chainPos {
 	}
 }
 
+// writeIndex holds the points response writes run through, by file and position,
+// each with the chains it is reached on. A shared responder is reached on
+// thousands of chains, and scanning every one of them for each early exit is
+// quadratic (issue #1079).
+type writeIndex struct {
+	byFile map[string][]*writePoint
+	at     map[codePos]*writePoint
+}
+
+type writePoint struct {
+	pos    codePos
+	chains []string
+	sorted bool
+}
+
+func newWriteIndex() *writeIndex {
+	return &writeIndex{byFile: map[string][]*writePoint{}, at: map[codePos]*writePoint{}}
+}
+
+func (x *writeIndex) add(chain string, pos codePos) {
+	p := x.at[pos]
+	if p == nil {
+		p = &writePoint{pos: pos}
+		x.at[pos] = p
+		x.byFile[pos.file] = append(x.byFile[pos.file], p)
+	}
+	p.chains = append(p.chains, chain)
+	p.sorted = false
+}
+
 // writesIn reports whether a response on chain, or in a frame entered from it,
 // runs through the region: an exit that answers the response itself.
-func writesIn(writes []chainPos, chain string, region metadata.Block) bool {
-	for _, w := range writes {
-		if isFrameOf(chain, w.chain) &&
-			blockContains(region, w.pos) {
+func (x *writeIndex) writesIn(file, chain string, region metadata.Block) bool {
+	for _, p := range x.byFile[file] {
+		if !blockContains(region, p.pos) {
+			continue
+		}
+		if !p.sorted {
+			slices.Sort(p.chains)
+			p.chains = slices.Compact(p.chains)
+			p.sorted = true
+		}
+		// chainSep sorts below every byte of a call, so the chains entered from
+		// chain come right after it, ahead of any that only share its text.
+		i, _ := slices.BinarySearch(p.chains, chain)
+		if i < len(p.chains) && isFrameOf(chain, p.chains[i]) {
 			return true
 		}
 	}
