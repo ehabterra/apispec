@@ -384,7 +384,7 @@ func TestEmptyValidatorAndSentinelListsSurviveSerialization(t *testing.T) {
 	if len(echo.ErrorSentinels) != 0 {
 		t.Errorf("explicit empty errorSentinels decoded onto echo gave %d, want none", len(echo.ErrorSentinels))
 	}
-	var ginJSON APISpecConfig = *DefaultGinConfig()
+	ginJSON := *DefaultGinConfig()
 	if err := json.Unmarshal([]byte(`{"framework":{"validateTags":[]}}`), &ginJSON); err != nil {
 		t.Fatalf("json decode: %v", err)
 	}
