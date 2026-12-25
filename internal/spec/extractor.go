@@ -8010,28 +8010,54 @@ func qualifyOverrideType(goType string, route *RouteInfo) string {
 	if route.Package == "" {
 		return goType
 	}
-	ref := typemodel.Parse(goType)
-	core := ref.Core()
-	if core == nil || !core.IsNamed() || metadata.IsPrimitiveType(core.Name) || core.Name == "any" {
+	// Clone before mutating: TypeRefs are shared (golden rule #2).
+	c := typemodel.Parse(goType).Clone()
+	if !qualifyOverrideRef(c, route) {
 		return goType
+	}
+	return c.String()
+}
+
+// qualifyOverrideRef sets route's package on each named type in ref, through
+// pointer, slice, array, chan and map constructors (key and value), that is
+// bare or qualified by the package's base name and declared there. It reports
+// whether anything changed.
+func qualifyOverrideRef(ref *typemodel.TypeRef, route *RouteInfo) bool {
+	core := ref.Core()
+	if core == nil {
+		return false
+	}
+	if core.Kind == typemodel.KindMap {
+		key := qualifyOverrideRef(core.Key, route)
+		elem := qualifyOverrideRef(core.Elem, route)
+		return key || elem
+	}
+	if !core.IsNamed() || metadata.IsPrimitiveType(core.Name) || core.Name == "any" {
+		return false
 	}
 	if core.Pkg == "" || (!strings.Contains(core.Pkg, "/") && packageBaseName(route.Package) == core.Pkg) {
 		if route.Metadata.TypeInPackage(route.Package, core.Name) != nil {
-			c := ref.Clone()
-			c.Core().Pkg = route.Package
-			return c.String()
+			core.Pkg = route.Package
+			return true
 		}
 	}
-	return goType
+	return false
 }
 
 // pruneReplacedUsedTypes drops component keys from route.UsedTypes that belonged
-// only to the response body an override just replaced.
+// only to the response body an override just replaced. A key the route's
+// remaining schemas still reach through a $ref (an Envelope whose field is the
+// replaced User) stays: component generation reuses a cached schema without
+// re-registering what it references.
 func pruneReplacedUsedTypes(route *RouteInfo, prevBody string, prevOneOf []string) {
 	if route == nil || len(route.UsedTypes) == 0 {
 		return
 	}
+	referenced := referencedComponents(route)
 	stillUsed := func(name string) bool {
+		if referenced[schemaComponentNameReplacer.Replace(strings.TrimPrefix(name, "*"))] {
+			return true
+		}
 		if name == "" {
 			return true
 		}
@@ -8055,6 +8081,57 @@ func pruneReplacedUsedTypes(route *RouteInfo, prevBody string, prevOneOf []strin
 			delete(route.UsedTypes, t)
 		}
 	}
+}
+
+// referencedComponents returns the component names reachable through $refs
+// from route's request, response and parameter schemas, following each ref
+// into the schemas cached under route.UsedTypes.
+func referencedComponents(route *RouteInfo) map[string]bool {
+	cached := map[string][]*Schema{}
+	for key, s := range route.UsedTypes {
+		if s != nil {
+			name := schemaComponentNameReplacer.Replace(strings.TrimPrefix(key, "*"))
+			cached[name] = append(cached[name], s)
+		}
+	}
+	refs := map[string]bool{}
+	seen := map[*Schema]bool{}
+	var walk func(s *Schema)
+	walk = func(s *Schema) {
+		if s == nil || seen[s] {
+			return
+		}
+		seen[s] = true
+		if name, ok := componentSchemaName(s.Ref); ok && !refs[name] {
+			refs[name] = true
+			for _, c := range cached[name] {
+				walk(c)
+			}
+		}
+		for _, p := range s.Properties {
+			walk(p)
+		}
+		walk(s.Items)
+		walk(s.AdditionalProperties)
+		walk(s.Not)
+		for _, list := range [][]*Schema{s.AllOf, s.OneOf, s.AnyOf} {
+			for _, member := range list {
+				walk(member)
+			}
+		}
+	}
+	if route.Request != nil {
+		walk(route.Request.Schema)
+	}
+	for _, r := range route.Response {
+		if r != nil {
+			walk(r.Schema)
+		}
+	}
+	for i := range route.Params {
+		walk(route.Params[i].Schema)
+	}
+	return refs
 }
 
 // otherMediaType reports whether two fragments of one status describe DIFFERENT
