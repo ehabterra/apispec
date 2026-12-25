@@ -140,6 +140,16 @@ install `@v0.5.18`.
   helper's prefix (#1089), and a router held in a struct field, which is still
   documented without its group's prefix (#676) (#1053).
 
+- **Config `overrides` match short handler names and apply `description`,
+  `responseStatus` and `responseType`.** `functionName` matched only the full
+  import path, `description` was ignored, `responseStatus` never added a
+  response, and `responseType` set `BodyType` without building the response
+  schema. `functionName` now matches a bare handler or method name (`GetUser`),
+  `Type.Method`, `pkg.GetUser` (by path suffix or declared package name) and the
+  full import path; `description` sets the operation description;
+  `responseStatus` adds or updates that response; and `responseType` sets the
+  schema of the response `responseStatus` names, or of the 2xx response(s) when
+  no status is given (#892).
 - **A router built by a chained call is mounted under its prefix outside `main`
   too.** `users := NewUsers().Routes()` followed by `m.Mount("/users", users)` in
   another function left the mounted routes out of the spec (#1075, thanks

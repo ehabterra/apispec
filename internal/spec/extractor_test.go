@@ -249,6 +249,192 @@ func TestOverrideApplier(t *testing.T) {
 	}
 }
 
+func TestApplyOverridesMatchingAndFields(t *testing.T) {
+	pool := metadata.NewStringPool()
+	meta := &metadata.Metadata{
+		StringPool: pool,
+		Packages: map[string]*metadata.Package{
+			"github.com/org/svc/users/v2": {
+				Name: pool.Get("users"),
+				Types: map[string]*metadata.Type{
+					"Deps": {
+						Fields: []metadata.Field{
+							{Name: pool.Get("Handler"), Type: pool.Get("*github.com/org/svc/users/v2.UserHandler")},
+						},
+					},
+					"User": {Kind: pool.Get("struct")},
+				},
+			},
+		},
+	}
+
+	t.Run("matches bare, package-qualified, receiver-method, declared-package and full names", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			override string
+			route    RouteInfo
+			want     bool
+		}{
+			{
+				name:     "bare function name",
+				override: "GetUser",
+				route:    RouteInfo{Package: "github.com/org/svc/api", Function: "github.com/org/svc/api.GetUser"},
+				want:     true,
+			},
+			{
+				name:     "package base name",
+				override: "api.GetUser",
+				route:    RouteInfo{Package: "github.com/org/svc/api", Function: "github.com/org/svc/api.GetUser"},
+				want:     true,
+			},
+			{
+				name:     "declared package name on versioned path",
+				override: "users.GetUser",
+				route:    RouteInfo{Metadata: meta, Package: "github.com/org/svc/users/v2", Function: "github.com/org/svc/users/v2.GetUser"},
+				want:     true,
+			},
+			{
+				name:     "method handler by Type.Method",
+				override: "Handler.Login",
+				route:    RouteInfo{Package: "github.com/org/svc/auth", Function: "github.com/org/svc/auth" + TypeSep + "github.com/org/svc/auth.Handler.Login"},
+				want:     true,
+			},
+			{
+				name:     "method handler by bare method name",
+				override: "Login",
+				route:    RouteInfo{Package: "github.com/org/svc/auth", Function: "github.com/org/svc/auth" + TypeSep + "github.com/org/svc/auth.Handler.Login"},
+				want:     true,
+			},
+			{
+				name:     "field-path method handler by declaring Type.Method",
+				override: "UserHandler.List",
+				route:    RouteInfo{Metadata: meta, Package: "github.com/org/svc/users/v2", Function: "github.com/org/svc/users/v2" + TypeSep + "Deps.Handler.List"},
+				want:     true,
+			},
+			{
+				name:     "substring without boundary does not match",
+				override: "User",
+				route:    RouteInfo{Package: "github.com/org/svc/api", Function: "github.com/org/svc/api.GetUser"},
+				want:     false,
+			},
+			{
+				name:     "partial package suffix without boundary does not match",
+				override: "pi.GetUser",
+				route:    RouteInfo{Package: "github.com/org/svc/api", Function: "github.com/org/svc/api.GetUser"},
+				want:     false,
+			},
+			{
+				name:     "local handler variable sharing a function name does not match",
+				override: "GetUser",
+				route:    RouteInfo{Package: "github.com/org/svc/api", Function: "GetUser", HandlerVariable: true},
+				want:     false,
+			},
+			{
+				name:     "anonymous closure does not match",
+				override: "FuncLit:main.go:10:5",
+				route:    RouteInfo{Package: "github.com/org/svc/api", Function: "github.com/org/svc/api.FuncLit:main.go:10:5"},
+				want:     false,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				applier := NewOverrideApplier(&APISpecConfig{
+					Overrides: []Override{{FunctionName: tc.override, Summary: "hit"}},
+				})
+				r := tc.route
+				applier.ApplyOverrides(&r)
+				if got := (r.Summary == "hit"); got != tc.want {
+					t.Errorf("match = %v, want %v (Summary=%q)", got, tc.want, r.Summary)
+				}
+			})
+		}
+	})
+
+	t.Run("sets description, adds responseStatus, and scopes responseType", func(t *testing.T) {
+		cfg := &APISpecConfig{
+			Overrides: []Override{
+				{
+					FunctionName:   "GetUser",
+					Summary:        "Fetch a user by ID",
+					Description:    "Returns the user record for the given ID.",
+					Tags:           []string{"ovtag"},
+					ResponseStatus: 401,
+					ResponseType:   "string",
+				},
+			},
+		}
+		route := &RouteInfo{
+			Metadata: meta,
+			Package:  "github.com/org/svc/users/v2",
+			Function: "github.com/org/svc/users/v2.GetUser",
+			Response: map[string]*ResponseInfo{
+				"200": {StatusCode: 200, ContentType: "application/json", BodyType: "github.com/org/svc/users/v2.User", Schema: &Schema{Ref: "#/components/schemas/User"}},
+				"404": {StatusCode: 404, ContentType: "application/json", BodyType: "ErrBody", Schema: &Schema{Type: "object"}},
+			},
+		}
+		NewOverrideApplier(cfg).ApplyOverrides(route)
+
+		if route.Summary != "Fetch a user by ID" {
+			t.Errorf("Summary = %q", route.Summary)
+		}
+		if route.Description != "Returns the user record for the given ID." {
+			t.Errorf("Description = %q", route.Description)
+		}
+		if r200 := route.Response["200"]; r200.BodyType != "github.com/org/svc/users/v2.User" || r200.Schema.Ref == "" {
+			t.Errorf("200 body was overwritten: %+v", r200)
+		}
+		if r404 := route.Response["404"]; r404.BodyType != "ErrBody" {
+			t.Errorf("404 body was overwritten: %+v", r404)
+		}
+		r401 := route.Response["401"]
+		if r401 == nil || r401.StatusCode != 401 || r401.ContentType != "application/json" || r401.Schema == nil || r401.Schema.Type != "string" {
+			t.Fatalf("401 response = %+v, want status 401 with string schema", r401)
+		}
+	})
+
+	t.Run("responseType without responseStatus updates 2xx only and drops unused old type", func(t *testing.T) {
+		cfg := &APISpecConfig{
+			Overrides: []Override{{FunctionName: "CreateUser", ResponseType: "string"}},
+		}
+		route := &RouteInfo{
+			Package:   "github.com/org/svc/api",
+			Function:  "github.com/org/svc/api.CreateUser",
+			UsedTypes: map[string]*Schema{"OldResp": {Type: "object"}, "ErrResp": {Type: "object"}},
+			Response: map[string]*ResponseInfo{
+				"201": {StatusCode: 201, ContentType: "application/json", BodyType: "OldResp", Schema: &Schema{Ref: "#/components/schemas/OldResp"}},
+				"400": {StatusCode: 400, ContentType: "application/json", BodyType: "ErrResp", Schema: &Schema{Ref: "#/components/schemas/ErrResp"}},
+			},
+		}
+		NewOverrideApplier(cfg).ApplyOverrides(route)
+
+		if r201 := route.Response["201"]; r201.BodyType != "string" || r201.Schema == nil || r201.Schema.Type != "string" {
+			t.Errorf("201 response = %+v, want string schema", r201)
+		}
+		if r400 := route.Response["400"]; r400.BodyType != "ErrResp" || r400.Schema == nil || r400.Schema.Ref == "" {
+			t.Errorf("400 error response was overwritten: %+v", r400)
+		}
+		if _, leaked := route.UsedTypes["OldResp"]; leaked {
+			t.Error("replaced OldResp remained in UsedTypes")
+		}
+		if _, kept := route.UsedTypes["ErrResp"]; !kept {
+			t.Error("still-referenced ErrResp was removed from UsedTypes")
+		}
+	})
+
+	t.Run("responseType on route with no responses creates default status response", func(t *testing.T) {
+		cfg := &APISpecConfig{
+			Defaults:  Defaults{ResponseStatus: 202, ResponseContentType: "application/problem+json"},
+			Overrides: []Override{{FunctionName: "Trigger", ResponseType: "string"}},
+		}
+		route := &RouteInfo{Function: "Trigger"}
+		NewOverrideApplier(cfg).ApplyOverrides(route)
+		r202 := route.Response["202"]
+		if r202 == nil || r202.StatusCode != 202 || r202.ContentType != "application/problem+json" || r202.Schema == nil || r202.Schema.Type != "string" {
+			t.Fatalf("202 response = %+v, want status 202 string under configured content type", r202)
+		}
+	})
+}
+
 func TestExtractResponse_WithLiteralValue(t *testing.T) {
 	// Create a simple metadata structure for testing
 	meta := &metadata.Metadata{

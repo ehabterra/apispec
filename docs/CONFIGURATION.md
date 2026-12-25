@@ -126,7 +126,7 @@ framework:
 | `externalDocs` | object | OpenAPI `externalDocs` block. |
 | `typeMapping` | list | Map a Go type to a fixed OpenAPI schema. |
 | `externalTypes` | list | Give a package/external type a custom schema. |
-| `overrides` | list | Per-handler summary and tags. |
+| `overrides` | list | Per-handler summary, description, tags and response overrides. |
 | `include` / `exclude` | object | Filter which files/packages/functions/types are analysed. |
 | `defaults` | object | Fallback content types and response status. |
 | `naming` | object | How operationIds and component names are spelled. |
@@ -235,24 +235,28 @@ externalTypes:
 
 ## `overrides`
 
-Manual, per-handler overrides applied by function name. Today they set an
-operation's summary and tags; they cannot add, remove or retype a response.
+Manual, per-handler overrides applied by function name. Useful when static
+analysis cannot recover a summary or description, when middleware adds a status
+outside the handler, or when a response's body type needs to be set by hand;
+they do not remove statuses already detected on the route.
 
 ```yaml
 overrides:
-  - functionName: github.com/your-org/service/internal/api.GetUser
+  - functionName: GetUser
     summary: Fetch a user by ID
+    description: Returns the user record for the given ID.
+    responseStatus: 401
     tags: [users]
 ```
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `functionName` | string | The handler's package-qualified name, as the default `full` operationId shows it for a function handler. A bare `GetUser` matches nothing. |
-| `summary` | string | Operation summary. |
+| `functionName` | string | Bare function or method name (`GetUser`), receiver and method (`Handler.GetUser`), package-qualified name (`api.GetUser`), or full import path (`github.com/your-org/service/internal/api.GetUser`). A bare name matches every handler of that name across packages; qualify with `pkg.Func` or `Type.Method` to target one. |
+| `summary` | string | Operation summary (replaces any Go doc-comment summary). |
+| `description` | string | Operation description (replaces any Go doc-comment description). |
 | `tags` | list | Operation tags. |
-| `description` | string | Accepted, but not used. |
-| `responseStatus` | int | Accepted, but adds no response and changes none. |
-| `responseType` | string | Does not change a typed response's body. A response with no body, such as a redirect or a status-only write, gets a `content` entry without a schema. |
+| `responseStatus` | int | Adds that status response if absent, or selects the existing one; other statuses on the operation stay. |
+| `responseType` | string | Go type for the body of the response `responseStatus` names. When `responseStatus` is omitted, sets the body of the 2xx response(s) (or existing responses when none is 2xx, or creates a response at `defaults.responseStatus` when the route has none). |
 
 ## `include` / `exclude`
 

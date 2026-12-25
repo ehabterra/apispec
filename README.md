@@ -116,8 +116,7 @@ than guessing one option. Where it stops:
 
 - **Responses written by middleware** — an auth middleware's `401`, a rate
   limiter's `429` — happen outside the handler, so they are not on the
-  operations they protect, and [`overrides`](docs/CONFIGURATION.md#overrides)
-  cannot add a response today.
+  operations they protect. Add them with [`overrides`](docs/CONFIGURATION.md#overrides).
 - **A route registered behind a runtime condition** (an env var, a feature
   flag) is documented as always present.
 - **Routes built from a runtime table** (`for _, r := range routes`) are
@@ -427,7 +426,7 @@ patterns. Reach for a config file when you want to:
 | Pin how a Go type renders (`uuid.UUID`, `time.Time`, a house enum) | [`typeMapping`](docs/CONFIGURATION.md#typemapping) / [`externalTypes`](docs/CONFIGURATION.md#externaltypes) |
 | Keep internal packages or ops endpoints out of the spec | [`include` / `exclude`](docs/CONFIGURATION.md#include--exclude) |
 | Map a house auth middleware to a security scheme | [`securityMappings`](docs/CONFIGURATION.md#security-security-securityschemes-securitymappings) |
-| Fix a summary or tags by hand | [`overrides`](docs/CONFIGURATION.md#overrides) |
+| Fix a summary, description or response by hand | [`overrides`](docs/CONFIGURATION.md#overrides) |
 | Teach it a bespoke router, wrapper or decoder | [`framework`](docs/CONFIGURATION.md#framework-advanced) |
 
 A config is layered over the detected defaults, so write only what you want to
