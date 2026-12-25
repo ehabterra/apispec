@@ -99,6 +99,9 @@ func TestFrameworkSelectorRefreshesDetectionBlock(t *testing.T) {
 	if !strings.Contains(sel, `!== fw`) {
 		t.Error("selectFramework must ignore a preset that arrives after another selector change")
 	}
+	if !strings.Contains(sel, "const loadSeq = configLoadSeq") || !strings.Contains(sel, "configLoadSeq !== loadSeq") {
+		t.Error("selectFramework must ignore a preset reply that arrives after a config file load")
+	}
 	spec, err := os.ReadFile("assets/js/spec.js")
 	if err != nil {
 		t.Fatalf("read spec: %v", err)

@@ -828,7 +828,7 @@ type RoutePattern struct {
 	// would lose every overlap to a more specific built-in and have its
 	// extraction overwritten. Set by layerFrameworkLists; never read from or
 	// written to a file.
-	configLayer int
+	ConfigLayer int `yaml:"-" json:"configLayer,omitempty"`
 }
 
 // HandlerArgIndexFor resolves which argument of a registration call holds the
@@ -1291,7 +1291,7 @@ type MountPattern struct {
 	CalleeRecvTypePatterns []string `yaml:"calleeRecvTypePatterns,omitempty" json:"calleeRecvTypePatterns,omitempty"`
 
 	// configLayer: see RoutePattern.configLayer.
-	configLayer int
+	ConfigLayer int `yaml:"-" json:"configLayer,omitempty"`
 
 	// argsOnly scopes the prefix to the call's ARGUMENTS. A project router's
 	// own Mount method (detectForwardingMounts, #611) is expanded into its body
@@ -1376,7 +1376,7 @@ type SecurityPattern struct {
 	CalleeRecvTypePatterns []string `yaml:"calleeRecvTypePatterns,omitempty" json:"calleeRecvTypePatterns,omitempty"`
 
 	// configLayer: see RoutePattern.configLayer.
-	configLayer int
+	ConfigLayer int `yaml:"-" json:"configLayer,omitempty"`
 }
 
 // SecurityMapping resolves a middleware *identity* (the function, constructor,

@@ -581,6 +581,7 @@ export async function useSuggestedConfig() {
 // the server and is applied only if that framework is still selected.
 export async function selectFramework(fw) {
   if (!fw || fw === (getState().framework || "net/http")) return;
+  const loadSeq = configLoadSeq;
   setState({ framework: fw, frameworkConfig: null });
   setStatus("loading " + fw + " defaults…");
   try {
@@ -589,10 +590,14 @@ export async function selectFramework(fw) {
       15000,
     );
     if ((getState().framework || "net/http") !== fw) return;
+    // A config file loaded while this preset was in flight already put its
+    // lists in place; do not overwrite them with the preset reply.
+    if (configLoadSeq !== loadSeq) return;
     setState({ frameworkConfig: d.frameworkConfig || null });
     setStatus("loaded " + fw + " detection defaults", "ok");
   } catch (e) {
     if ((getState().framework || "net/http") !== fw) return;
+    if (configLoadSeq !== loadSeq) return;
     setStatus(e.message, "err");
   }
 }

@@ -236,13 +236,13 @@ func TestLayerFlagsSpecificityChosenLists(t *testing.T) {
 		t.Helper()
 		for i := 0; i < n; i++ {
 			if flag(i) != (i == 0) {
-				t.Errorf("%s[%d].configLayer != 0 = %v, want only the added entry flagged", name, i, flag(i))
+				t.Errorf("%s[%d].ConfigLayer != 0 = %v, want only the added entry flagged", name, i, flag(i))
 			}
 		}
 	}
-	flagged("routePatterns", len(fw.RoutePatterns), func(i int) bool { return fw.RoutePatterns[i].configLayer != 0 })
-	flagged("mountPatterns", len(fw.MountPatterns), func(i int) bool { return fw.MountPatterns[i].configLayer != 0 })
-	flagged("securityPatterns", len(fw.SecurityPatterns), func(i int) bool { return fw.SecurityPatterns[i].configLayer != 0 })
+	flagged("routePatterns", len(fw.RoutePatterns), func(i int) bool { return fw.RoutePatterns[i].ConfigLayer != 0 })
+	flagged("mountPatterns", len(fw.MountPatterns), func(i int) bool { return fw.MountPatterns[i].ConfigLayer != 0 })
+	flagged("securityPatterns", len(fw.SecurityPatterns), func(i int) bool { return fw.SecurityPatterns[i].ConfigLayer != 0 })
 
 	// The flagged entry is the LEAST specific of its list, and still ranks first.
 	userRoute := NewRoutePatternMatcher(fw.RoutePatterns[0], cfg, nil)

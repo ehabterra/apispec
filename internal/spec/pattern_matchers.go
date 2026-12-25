@@ -1038,7 +1038,7 @@ func (r *RoutePatternMatcherImpl) GetPriority() int {
 	if r.pattern.RecvTypeRegex != "" || r.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += r.pattern.configLayer * configPatternPriority
+	priority += r.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -1873,7 +1873,7 @@ func (m *MountPatternMatcherImpl) GetPriority() int {
 	if m.pattern.RecvTypeRegex != "" || m.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += m.pattern.configLayer * configPatternPriority
+	priority += m.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -2041,7 +2041,7 @@ func (s *SecurityPatternMatcherImpl) GetPriority() int {
 	if s.pattern.RecvTypeRegex != "" || s.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += s.pattern.configLayer * configPatternPriority
+	priority += s.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 

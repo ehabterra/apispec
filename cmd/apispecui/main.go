@@ -764,8 +764,18 @@ func (s *UIServer) buildDetectResponse(dir string) DetectResponse {
 	if s.cfg.ConfigFile != "" {
 		if loaded, lerr := spec.LoadAPISpecConfigOnto(s.cfg.ConfigFile, base); lerr == nil {
 			base = loaded
-		} else if s.cfg.Verbose {
-			log.Printf("could not load --config %s: %v", s.cfg.ConfigFile, lerr)
+		} else {
+			if s.cfg.Verbose {
+				log.Printf("could not load --config %s: %v", s.cfg.ConfigFile, lerr)
+			}
+			// Loading modifies base in place before validation can fail, so a
+			// rejected file would still seed part of its config. Re-compose an
+			// untouched preset for the response.
+			if fresh, _, ferr := engine.ComposeFrameworkConfig(root); ferr == nil && fresh != nil {
+				base = fresh
+			} else {
+				base = defaultConfigForFramework(framework)
+			}
 		}
 	}
 
@@ -1730,6 +1740,7 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 	cfg.ExcludeTypeComments = req.ExcludeTypeComments
 	cfg.Schema = req.Schema
 
+	presetFramework := cfg.Framework
 	if req.FrameworkConfig != nil {
 		fc := req.FrameworkConfig
 		if fc.RoutePatterns != nil {
@@ -1821,6 +1832,15 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 		// for patterns gated on write destination.
 		if len(fc.ResponseContext.WriterTypeRegexes) > 0 || len(fc.ResponseContext.WriterCompatibleTypeRegexes) > 0 {
 			cfg.Framework.ResponseContext = fc.ResponseContext
+		}
+		// A list the editor sent without one of the preset's entries is a
+		// deliberate replacement: name it in replaceDefaults so Save and Load
+		// does not bring the removed entries back. Lists that keep every preset
+		// entry are not named, so their added entries keep the configLayer mark.
+		for _, name := range spec.MissingPresetLists(presetFramework, *fc) {
+			if !slices.Contains(cfg.Framework.ReplaceDefaults, name) {
+				cfg.Framework.ReplaceDefaults = append(cfg.Framework.ReplaceDefaults, name)
+			}
 		}
 	}
 	// Enforce the same security-config checks LoadAPISpecConfig applies, so

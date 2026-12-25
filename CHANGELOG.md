@@ -33,7 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mark the validator and sentinel lists as replacements and keep explicit empty
   lists. Loading a config file layers its framework block over the project's
   preset on the server, as the CLI does, and choosing a framework in the UI
-  keeps the patterns of every detected framework.
+  keeps the patterns of every detected framework. A pattern the file adds keeps
+  its precedence over a built-in one while it travels through the page, a saved
+  config names a list that dropped preset entries in `replaceDefaults` so the
+  removed entries stay out after Load, and a rejected `--config` file no longer
+  leaves part of itself in the loaded preset.
 
 ## [0.5.19] - 2026-12-25
 
