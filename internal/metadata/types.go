@@ -2402,6 +2402,13 @@ type CallGraphEdge struct {
 	// (issue #1061). Not serialized, like Receiver.
 	Capture *Capture `yaml:"-"`
 
+	// CallbackHasParams is set when an argument of the call is a function that
+	// takes at least one parameter, and no function argument takes none. chi's
+	// Route and Group hand the callback a router; a house router whose Group
+	// callback is `func()` scopes by nesting instead (issue #1124). Not
+	// serialized, like Capture.
+	CallbackHasParams bool `yaml:"-"`
+
 	// Receiver is the expression a METHOD call is made on when that is not
 	// itself a call: `w` in `w.Header()`, `req.Header` in `req.Header.Set(…)`,
 	// `h` in `h.Set(…)`. A chained call's receiver is its ChainParent instead,

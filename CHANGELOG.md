@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A route registered on an outer router inside a chi `Route` or `Group`
+  callback keeps that router's prefix.** Inside
+  `r.Route("/api", func(api chi.Router) { api.Route("/sub", func(s chi.Router) {
+  api.Get("/five", h); r.Get("/six", h) }) })`, `/five` was documented as
+  `/api/sub/five` and `/six` as `/api/sub/six`, and `--strict` said nothing.
+  The callback is handed a router of its own, so only a registration on that
+  router takes the callback's prefix. A house router whose callback takes no
+  router (`m.Group("/p", func() { m.Get("/x", h) })`) still keeps the prefix
+  the nesting gives it (#1124).
 - **A route registered in a function literal on a group it captures keeps the
   group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
   the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,

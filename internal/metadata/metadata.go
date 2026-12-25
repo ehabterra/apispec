@@ -3385,6 +3385,35 @@ func isTypeSwitchGuard(stmt *ast.AssignStmt) bool {
 	return ok && ta.Type == nil
 }
 
+// callbackHasParams reports whether the call is handed a function that takes
+// parameters, and no function that takes none. A zero-parameter callback is
+// how a house router scopes by nesting; a callback with parameters is given
+// values of its own, as chi's Route and Group are given a router (issue #1124).
+// A call that passes both keeps the nesting reading, which is the one a
+// missing prefix cannot recover.
+func callbackHasParams(call *ast.CallExpr, info *types.Info) bool {
+	if info == nil || call == nil {
+		return false
+	}
+	hasParams, hasZero := false, false
+	for _, arg := range call.Args {
+		t := info.TypeOf(arg)
+		if t == nil {
+			continue
+		}
+		sig, ok := t.Underlying().(*types.Signature)
+		if !ok {
+			continue
+		}
+		if sig.Params().Len() == 0 {
+			hasZero = true
+		} else {
+			hasParams = true
+		}
+	}
+	return hasParams && !hasZero
+}
+
 // capturedVariable says where the variable a function literal's call is made on
 // is declared, when it is not the literal itself: a local or parameter of a
 // function around it. A package variable, a field and anything the literal
@@ -3942,16 +3971,17 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		extractParamsAndTypeParams(call, info, args, paramArgMap, typeParamMap)
 
 		cgEdge := &CallGraphEdge{
-			Args:           args,
-			ArgVars:        argVars,
-			Position:       metadata.positionIndex(call.Pos(), fset),
-			ParamArgMap:    paramArgMap,
-			TypeParamMap:   typeParamMap,
-			ParentFunction: parentFunction,
-			Spread:         call.Ellipsis.IsValid(),
-			ParsedBy:       metadata.parsed.calls[call],
-			ParsedKeys:     metadata.parsed.keys[call],
-			meta:           metadata,
+			Args:              args,
+			ArgVars:           argVars,
+			Position:          metadata.positionIndex(call.Pos(), fset),
+			ParamArgMap:       paramArgMap,
+			TypeParamMap:      typeParamMap,
+			ParentFunction:    parentFunction,
+			Spread:            call.Ellipsis.IsValid(),
+			ParsedBy:          metadata.parsed.calls[call],
+			ParsedKeys:        metadata.parsed.keys[call],
+			CallbackHasParams: callbackHasParams(call, info),
+			meta:              metadata,
 		}
 		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
 			cgEdge.OwnReceiverCall = metadata.isOwnReceiverCall(sel, info)

@@ -100,6 +100,13 @@ type LazyTree struct {
 	// the function around it, when the literal runs after the variable may have
 	// changed (issue #1061).
 	groupUnknown map[string]bool
+	// capturedJoined are the registrations joinCaptured moved onto the variable
+	// they read. capturedUnder lists those a parameter of a function literal
+	// declares and nothing claimed: the literal is called by the router, so no
+	// call site binds the parameter, and the call belongs with the literal's
+	// own calls (issue #1124).
+	capturedJoined []*metadata.CallGraphEdge
+	capturedUnder  map[string][]*metadata.CallGraphEdge
 	// argWrite is the producer of a reused variable named as a call's argument,
 	// by the write that certainly reaches the call (#1053). A call that several
 	// writes may reach has no entry.
@@ -1240,6 +1247,7 @@ func (t *LazyTree) buildRelations() {
 		t.noteMoved(c.bind.edge, c.bind.arg, place, c.edges)
 		t.markBound(c.site, c.edges)
 	}
+	t.placeCapturedParams()
 }
 
 // appendArgProducers appends to ids the producers of the values a producing
@@ -1494,6 +1502,7 @@ func (t *LazyTree) edgesFor(baseKey string) []*metadata.CallGraphEdge {
 		}
 		out = append(out, edge)
 	}
+	out = append(out, t.capturedUnder[baseKey]...)
 	t.calleeEdges[baseKey] = out
 	return out
 }
