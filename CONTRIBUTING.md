@@ -144,8 +144,10 @@ gets the label.
   conflicts with `main`. If you answered and nothing is left for you to do, it
   is waiting for a maintainer and the clock stops.
 - **After a release** the issue is free for anyone, including you: `/take`
-  claims it again if nobody else has. If you had an open pull request, someone
-  else may continue from your commits, and you keep the credit for them.
+  claims it again if nobody else has. An open pull request for it is closed at
+  the same time, because an open one keeps the issue claimed. You can reopen it
+  if nobody else has started. If someone continues from your commits, you keep
+  the credit for them.
 - A release says nothing about you or your work. It only lets somebody else try.
 
 #### Asking for more time
