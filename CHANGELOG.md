@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **apispec finishes on projects with a dense call graph.** A step before the
+  routes are read walked every path through the call graph, so the time and
+  memory it needed grew without limit: navidrome and ollama never finished. Each
+  call is now visited once. navidrome takes 16 seconds and ollama about a minute,
+  and the specs of the projects that did finish are unchanged (#1083).
 - **A group variable that is written more than once keeps each write's routes.**
   `g := r.Group("/v1"); g.GET("/x", h); g = r.Group("/v2"); g.GET("/y", h)`
   documented both routes under one prefix, and the same went for the
