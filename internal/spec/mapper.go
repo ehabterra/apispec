@@ -759,13 +759,22 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		// decodes it, so it is required (issue #167) — an OpenAPI requestBody
 		// defaults to optional otherwise.
 		if route.Request != nil {
+			content := map[string]MediaType{
+				route.Request.ContentType: {
+					Schema: route.Request.Schema,
+				},
+			}
+			for _, ct := range sortedKeys(route.Request.Alternates) {
+				if _, taken := content[ct]; taken {
+					continue
+				}
+				content[ct] = MediaType{
+					Schema: route.Request.Alternates[ct],
+				}
+			}
 			operation.RequestBody = &RequestBody{
 				Required: true,
-				Content: map[string]MediaType{
-					route.Request.ContentType: {
-						Schema: route.Request.Schema,
-					},
-				},
+				Content:  content,
 			}
 		}
 

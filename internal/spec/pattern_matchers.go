@@ -2295,11 +2295,24 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		}
 	}
 
-	reqInfo := &RequestInfo{
-		ContentType: r.cfg.Defaults.RequestContentType,
+	edge := node.GetEdge()
+	contentType := r.cfg.Defaults.RequestContentType
+	if r.pattern.DefaultContentType != "" {
+		contentType = r.pattern.DefaultContentType
+	}
+	if ct, nonBody, matched := resolveMediaTypeBinding(r.contextProvider, r.pattern, edge, node); matched {
+		if nonBody {
+			return nil
+		}
+		if ct != "" {
+			contentType = ct
+		}
 	}
 
-	edge := node.GetEdge()
+	reqInfo := &RequestInfo{
+		ContentType: contentType,
+	}
+
 	if r.pattern.TypeFromArg && len(edge.Args) > r.pattern.TypeArgIndex {
 		arg := edge.Args[r.pattern.TypeArgIndex]
 		// Parameter tracing through a binding wrapper: when the bound value is a
@@ -2384,6 +2397,82 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 	}
 
 	return reqInfo
+}
+
+// resolveSymbolArg follows a binder/symbol argument (e.g. gin's `binding.JSON`,
+// `binding.Query`) through local assignments and wrapper parameters and returns
+// its declaring package path and symbol name.
+func resolveSymbolArg(cp ContextProvider, arg *metadata.CallArgument, node TrackerNodeInterface) (pkg, name string) {
+	at := node
+	var edge *metadata.CallGraphEdge
+	if at != nil {
+		edge = at.GetEdge()
+	}
+	for hops := 0; arg != nil && hops < maxRequestOriginHops; hops++ {
+		for arg != nil && (arg.GetKind() == metadata.KindParen || arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar) {
+			arg = arg.X
+		}
+		if arg == nil || arg.GetKind() != metadata.KindIdent {
+			break
+		}
+		if edge != nil {
+			if rhs := latestAssignment(cp, edge, arg.GetName()); rhs != nil {
+				arg = rhs
+				continue
+			}
+		}
+		if at != nil {
+			resolved, rnode := resolveArgThroughParams(arg, at)
+			if resolved != nil && resolved != arg && rnode != nil {
+				arg, at, edge = resolved, rnode, rnode.GetEdge()
+				continue
+			}
+		}
+		break
+	}
+	if arg == nil {
+		return "", ""
+	}
+	switch arg.GetKind() {
+	case metadata.KindSelector:
+		if arg.Sel == nil {
+			return "", ""
+		}
+		name = arg.Sel.GetName()
+		pkg = arg.Sel.GetPkg()
+		if pkg == "" {
+			pkg = arg.GetPkg()
+		}
+		if pkg == "" && arg.X != nil {
+			pkg = arg.X.GetPkg()
+		}
+		return pkg, name
+	case metadata.KindIdent:
+		return arg.GetPkg(), arg.GetName()
+	}
+	return "", ""
+}
+
+// resolveMediaTypeBinding evaluates a RequestBodyPattern's MediaTypeBindings
+// against the call's binder argument at MediaTypeArgIndex.
+func resolveMediaTypeBinding(cp ContextProvider, pattern RequestBodyPattern, edge *metadata.CallGraphEdge, node TrackerNodeInterface) (contentType string, nonBody, matched bool) {
+	if len(pattern.MediaTypeBindings) == 0 || edge == nil || pattern.MediaTypeArgIndex < 0 || pattern.MediaTypeArgIndex >= len(edge.Args) {
+		return "", false, false
+	}
+	pkg, name := resolveSymbolArg(cp, edge.Args[pattern.MediaTypeArgIndex], node)
+	if name == "" {
+		return "", false, false
+	}
+	for _, b := range pattern.MediaTypeBindings {
+		if b.PkgRegex != "" && !regexMatches(b.PkgRegex, pkg) {
+			continue
+		}
+		if !regexMatches(b.NameRegex, name) {
+			continue
+		}
+		return b.ContentType, b.NonBody, true
+	}
+	return "", false, false
 }
 
 // Helper methods for BasePatternMatcher

@@ -50,7 +50,9 @@ const (
 	contentTypeText     = "text/plain; charset=utf-8"
 	contentTypeHTML     = "text/html; charset=utf-8"
 	contentTypeProtobuf = "application/x-protobuf"
+	contentTypeMsgPack  = "application/x-msgpack"
 	contentTypeJSON     = "application/json"
+	contentTypePlain    = "text/plain"
 	contentTypeJSONP    = "application/javascript; charset=utf-8"
 	// fiber's JSONP names the older text/javascript (MIMETextJavaScriptCharsetUTF8).
 	contentTypeJSONPText = "text/javascript; charset=utf-8"
@@ -824,6 +826,24 @@ type RequestBodyPattern struct {
 	TypeFromReturn bool `yaml:"typeFromReturn,omitempty" json:"typeFromReturn,omitempty"` // Extract type from return value
 	Deref          bool `yaml:"deref,omitempty" json:"deref,omitempty"`                   // Dereference pointer types
 
+	// DefaultContentType overrides Defaults.RequestContentType when set — e.g.
+	// "application/xml" for gin's BindXML/ShouldBindXML, or
+	// "application/x-www-form-urlencoded" for BindForm.
+	DefaultContentType string `yaml:"defaultContentType,omitempty" json:"defaultContentType,omitempty"`
+
+	// MediaTypeArgIndex is the argument that selects the binder/format when one
+	// call serves several representations — gin's `c.MustBindWith(&in, binding.XML)`
+	// puts the binder at index 1. Consulted only when MediaTypeBindings is set.
+	MediaTypeArgIndex int `yaml:"mediaTypeArgIndex,omitempty" json:"mediaTypeArgIndex,omitempty"`
+
+	// MediaTypeBindings maps a binder symbol at MediaTypeArgIndex (matched by
+	// declaring package and name, following local variables and wrapper
+	// parameters) to the request media type it decodes, or marks it NonBody so
+	// parameter-only binders (gin's binding.Query, binding.Header) emit no
+	// requestBody (issue #1080). When the argument matches no entry (a custom
+	// or dynamic binder), DefaultContentType / Defaults.RequestContentType applies.
+	MediaTypeBindings []MediaTypeBinding `yaml:"mediaTypeBindings,omitempty" json:"mediaTypeBindings,omitempty"`
+
 	// Body-source verification. When RequireRequestSource is true, the
 	// matcher only accepts the call if its data source can be traced back to
 	// a request-context body accessor (see FrameworkConfig.RequestContext).
@@ -844,6 +864,24 @@ type RequestBodyPattern struct {
 	CallerRecvTypePatterns []string `yaml:"callerRecvTypePatterns,omitempty" json:"callerRecvTypePatterns,omitempty"`
 	CalleePkgPatterns      []string `yaml:"calleePkgPatterns,omitempty" json:"calleePkgPatterns,omitempty"`
 	CalleeRecvTypePatterns []string `yaml:"calleeRecvTypePatterns,omitempty" json:"calleeRecvTypePatterns,omitempty"`
+}
+
+// MediaTypeBinding maps a binder symbol passed as an argument — gin's
+// `binding.JSON`, `binding.Form`, `binding.Query` — to the request media type
+// it decodes, or marks it as a non-body binder (issue #1080).
+type MediaTypeBinding struct {
+	// PkgRegex matches the symbol's declaring package path (e.g.
+	// `^github\.com/gin-gonic/gin/binding$`). Empty matches any package.
+	PkgRegex string `yaml:"pkgRegex,omitempty" json:"pkgRegex,omitempty"`
+	// NameRegex matches the symbol's name (e.g. `^JSON$`, `^(Form|FormPost)$`).
+	NameRegex string `yaml:"nameRegex" json:"nameRegex"`
+	// ContentType is the OpenAPI media type this binder decodes. Ignored when
+	// NonBody is true.
+	ContentType string `yaml:"contentType,omitempty" json:"contentType,omitempty"`
+	// NonBody marks a binder that reads parameters rather than a request body
+	// (gin's binding.Query, binding.Header), so a RequestBodyPattern declines
+	// the call instead of emitting a false requestBody.
+	NonBody bool `yaml:"nonBody,omitempty" json:"nonBody,omitempty"`
 }
 
 // ResponsePattern defines how to extract response information
@@ -1163,6 +1201,12 @@ type StructBinding struct {
 	// is not provably built outside the request (`u.Query()` on a URL parsed
 	// from configuration documents nothing). Empty means no source check
 	// (issue #602).
+	//
+	// When SourcePkgRegex is also set, the argument at SourceArgIndex is matched
+	// as a package-qualified binder symbol (e.g. gin's `binding.Query` in
+	// `c.ShouldBindWith(&q, binding.Query)`) by its declaring package and name
+	// rather than as a request-derived data map (issue #1080).
+	SourcePkgRegex string `yaml:"sourcePkgRegex,omitempty" json:"sourcePkgRegex,omitempty"`
 	SourceRegex    string `yaml:"sourceRegex,omitempty" json:"sourceRegex,omitempty"`
 	SourceArgIndex int    `yaml:"sourceArgIndex,omitempty" json:"sourceArgIndex,omitempty"`
 

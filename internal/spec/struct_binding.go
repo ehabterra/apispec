@@ -387,6 +387,10 @@ func (p *ParamPatternMatcherImpl) decodesFrom(node TrackerNodeInterface, binding
 	if edge == nil || binding.SourceArgIndex < 0 || binding.SourceArgIndex >= len(edge.Args) {
 		return false
 	}
+	if binding.SourcePkgRegex != "" {
+		pkg, name := resolveSymbolArg(p.contextProvider, edge.Args[binding.SourceArgIndex], node)
+		return name != "" && regexMatches(binding.SourcePkgRegex, pkg) && regexMatches(binding.SourceRegex, name)
+	}
 	re, err := cachedRegex(binding.SourceRegex)
 	if err != nil {
 		return false

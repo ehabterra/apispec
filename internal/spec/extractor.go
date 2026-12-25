@@ -240,6 +240,12 @@ type RequestInfo struct {
 	ContentType string
 	BodyType    string
 
+	// Alternates holds additional media types this operation accepts when a
+	// handler binds more than one representation (e.g. a gin helper switching
+	// between binding.JSON and binding.Form, issue #1080). Mirrors
+	// ResponseInfo.Alternates.
+	Alternates map[string]*Schema
+
 	// File and Line locate the call site that produced this request body, used
 	// to attribute it to an r.Method dispatch branch (see splitMethodDispatchRoutes).
 	File string
@@ -4507,8 +4513,11 @@ func positionOfInstanceID(id string) (string, int, int) {
 // preferRequestInfo chooses the more specific of two request bodies for the
 // same route. A concrete schema (a named-type $ref, an object with properties,
 // a composed allOf, or an array) beats a generic placeholder (`{type: object}`
-// from an unresolved `interface{}`). On a tie the newer one wins, preserving
-// the previous last-write-wins behaviour.
+// from an unresolved `interface{}`). When two equally specific bodies carry
+// distinct media types (e.g. a handler binding both application/json and
+// application/x-www-form-urlencoded, issue #1080), both representations are
+// kept via Alternates, mirroring ResponseInfo. On a same-media-type tie the
+// newer one wins, preserving the previous last-write-wins behaviour.
 func preferRequestInfo(cur, next *RequestInfo) *RequestInfo {
 	if cur == nil {
 		return next
@@ -4523,7 +4532,66 @@ func preferRequestInfo(cur, next *RequestInfo) *RequestInfo {
 	if curConcrete && !nextConcrete {
 		return cur
 	}
+	if cur.ContentType != "" && next.ContentType != "" && cur.ContentType != next.ContentType {
+		return addAlternateRequestMediaType(cur, next)
+	}
+	if len(cur.Alternates) > 0 || len(next.Alternates) > 0 {
+		merged := *next
+		merged.Alternates = make(map[string]*Schema, len(cur.Alternates)+len(next.Alternates))
+		for ct, s := range cur.Alternates {
+			if ct != merged.ContentType {
+				addAlternateSchema(merged.Alternates, ct, s)
+			}
+		}
+		for ct, s := range next.Alternates {
+			if ct != merged.ContentType {
+				addAlternateSchema(merged.Alternates, ct, s)
+			}
+		}
+		if len(merged.Alternates) == 0 {
+			merged.Alternates = nil
+		}
+		merged.OneOfTypes = appendUniqueStrings(merged.OneOfTypes, alternateRequestBodyTypes(cur, next)...)
+		return &merged
+	}
 	return next
+}
+
+// addAlternateRequestMediaType records next's representation on cur so a
+// multi-format request binder emits every media type it accepts.
+func addAlternateRequestMediaType(cur, next *RequestInfo) *RequestInfo {
+	merged := *cur
+	merged.Alternates = make(map[string]*Schema, len(cur.Alternates)+len(next.Alternates)+1)
+	for ct, s := range cur.Alternates {
+		merged.Alternates[ct] = s
+	}
+	for ct, s := range next.Alternates {
+		if ct != merged.ContentType {
+			addAlternateSchema(merged.Alternates, ct, s)
+		}
+	}
+	if next.ContentType != merged.ContentType {
+		addAlternateSchema(merged.Alternates, next.ContentType, next.Schema)
+	}
+	merged.OneOfTypes = appendUniqueStrings(merged.OneOfTypes, alternateRequestBodyTypes(cur, next)...)
+	return &merged
+}
+
+// alternateRequestBodyTypes lists the Go types two merging request fragments
+// describe so component collection never drops a type referenced only under an
+// alternate media type.
+func alternateRequestBodyTypes(cur, next *RequestInfo) []string {
+	var out []string
+	for _, r := range []*RequestInfo{cur, next} {
+		if r == nil {
+			continue
+		}
+		if r.BodyType != "" {
+			out = append(out, r.BodyType)
+		}
+		out = append(out, r.OneOfTypes...)
+	}
+	return out
 }
 
 // requestIsConcrete reports whether a request body carries a resolved type

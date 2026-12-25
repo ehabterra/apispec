@@ -1,0 +1,330 @@
+// Fixture for issue #1080: gin's MustBindWith, ShouldBindWith, BindWith,
+// ShouldBindBodyWith and their short forms read a request body (or query/header
+// parameters when handed binding.Query / binding.Header), with the second
+// argument naming the media type.
+package main
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
+)
+
+type Item struct {
+	Name string `json:"name" xml:"name" yaml:"name" toml:"name" form:"name" binding:"required"`
+}
+
+type UploadForm struct {
+	Title string `form:"title" binding:"required"`
+}
+
+type SearchQuery struct {
+	Q     string `form:"q" binding:"required"`
+	Limit int    `form:"limit"`
+}
+
+type TenantHeader struct {
+	Tenant string `header:"X-Tenant" binding:"required"`
+}
+
+type JSONPayload struct {
+	Title string `json:"title" binding:"required"`
+}
+
+type FormPayload struct {
+	Label string `form:"label" binding:"required"`
+}
+
+// bind is the issue's reproduction: a helper switching on Content-Type to pick
+// between binding.JSON and binding.Form.
+func bind(ctx *gin.Context, obj any) error {
+	switch ctx.ContentType() {
+	case binding.MIMEJSON:
+		return ctx.MustBindWith(obj, binding.JSON)
+	default:
+		return ctx.MustBindWith(obj, binding.Form)
+	}
+}
+
+func create(c *gin.Context) {
+	var in Item
+	if err := bind(c, &in); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createXML(c *gin.Context) {
+	var in Item
+	if err := c.ShouldBindWith(&in, binding.XML); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createYAML(c *gin.Context) {
+	var in Item
+	if err := c.MustBindWith(&in, binding.YAML); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createTOML(c *gin.Context) {
+	var in Item
+	if err := c.ShouldBindWith(&in, binding.TOML); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createMultipart(c *gin.Context) {
+	var in UploadForm
+	if err := c.ShouldBindWith(&in, binding.FormMultipart); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createFormPost(c *gin.Context) {
+	var in Item
+	if err := c.MustBindWith(&in, binding.FormPost); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createLegacyBindWith(c *gin.Context) {
+	var in Item
+	if err := c.BindWith(&in, binding.JSON); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createBodyWith(c *gin.Context) {
+	var in Item
+	if err := c.ShouldBindBodyWith(&in, binding.JSON); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createBodyWithJSON(c *gin.Context) {
+	var in Item
+	if err := c.ShouldBindBodyWithJSON(&in); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createBodyWithXML(c *gin.Context) {
+	var in Item
+	if err := c.ShouldBindBodyWithXML(&in); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createBodyWithYAML(c *gin.Context) {
+	var in Item
+	if err := c.ShouldBindBodyWithYAML(&in); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createBodyWithTOML(c *gin.Context) {
+	var in Item
+	if err := c.ShouldBindBodyWithTOML(&in); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createShortXML(c *gin.Context) {
+	var in Item
+	if err := c.ShouldBindXML(&in); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func createBind(c *gin.Context) {
+	var in Item
+	if err := c.Bind(&in); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func searchItems(c *gin.Context) {
+	var q SearchQuery
+	if err := c.ShouldBindWith(&q, binding.Query); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, []Item{})
+}
+
+func checkHeaders(c *gin.Context) {
+	var h TenantHeader
+	if err := c.MustBindWith(&h, binding.Header); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, Item{})
+}
+
+// bindWith forwards both the destination and the binder from the caller.
+func bindWith(c *gin.Context, obj any, b binding.Binding) error {
+	return c.ShouldBindWith(obj, b)
+}
+
+func wrappedQuery(c *gin.Context) {
+	var q SearchQuery
+	if err := bindWith(c, &q, binding.Query); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, []Item{})
+}
+
+func wrappedXML(c *gin.Context) {
+	var in Item
+	if err := bindWith(c, &in, binding.XML); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+type customBinder struct{}
+
+func (customBinder) Name() string                  { return "custom" }
+func (customBinder) Bind(*http.Request, any) error { return nil }
+
+func createCustom(c *gin.Context) {
+	var in Item
+	if err := c.ShouldBindWith(&in, customBinder{}); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+// Binder tests method-receiver wrapper detection alongside explicit binders.
+type Binder struct{}
+
+func (b *Binder) BindQuery(c *gin.Context, dst any) error {
+	return c.ShouldBindWith(dst, binding.Query)
+}
+
+func (b *Binder) BindXML(c *gin.Context, dst any) error {
+	return c.ShouldBindWith(dst, binding.XML)
+}
+
+func (b *Binder) BindDynamic(c *gin.Context, dst any, bb binding.Binding) error {
+	return c.ShouldBindWith(dst, bb)
+}
+
+func (b *Binder) BindEither(c *gin.Context, dst any) error {
+	switch c.ContentType() {
+	case binding.MIMEJSON:
+		return c.MustBindWith(dst, binding.JSON)
+	default:
+		return c.MustBindWith(dst, binding.Form)
+	}
+}
+
+func methodQuery(c *gin.Context) {
+	var q SearchQuery
+	if err := (&Binder{}).BindQuery(c, &q); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, []Item{})
+}
+
+func methodXML(c *gin.Context) {
+	var in Item
+	if err := (&Binder{}).BindXML(c, &in); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func methodDynamicQuery(c *gin.Context) {
+	var q SearchQuery
+	if err := (&Binder{}).BindDynamic(c, &q, binding.Query); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, []Item{})
+}
+
+func methodDynamicXML(c *gin.Context) {
+	var in Item
+	if err := (&Binder{}).BindDynamic(c, &in, binding.XML); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func methodEither(c *gin.Context) {
+	var in Item
+	if err := (&Binder{}).BindEither(c, &in); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func localVarBinder(c *gin.Context) {
+	var in Item
+	b := binding.XML
+	if err := c.ShouldBindWith(&in, b); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+
+func distinctMultiFormat(c *gin.Context) {
+	if c.ContentType() == binding.MIMEJSON {
+		var jp JSONPayload
+		if err := c.ShouldBindWith(&jp, binding.JSON); err != nil {
+			return
+		}
+		c.JSON(http.StatusOK, jp)
+		return
+	}
+	var fp FormPayload
+	if err := c.ShouldBindWith(&fp, binding.Form); err != nil {
+		return
+	}
+	c.JSON(http.StatusOK, fp)
+}
+
+func main() {
+	r := gin.Default()
+	r.POST("/items", create)
+	r.POST("/xml", createXML)
+	r.POST("/yaml", createYAML)
+	r.POST("/toml", createTOML)
+	r.POST("/multipart", createMultipart)
+	r.POST("/form-post", createFormPost)
+	r.POST("/legacy-bind-with", createLegacyBindWith)
+	r.POST("/body-with", createBodyWith)
+	r.POST("/body-with-json", createBodyWithJSON)
+	r.POST("/body-with-xml", createBodyWithXML)
+	r.POST("/body-with-yaml", createBodyWithYAML)
+	r.POST("/body-with-toml", createBodyWithTOML)
+	r.POST("/short-xml", createShortXML)
+	r.POST("/bind", createBind)
+	r.GET("/search", searchItems)
+	r.GET("/headers", checkHeaders)
+	r.GET("/wrapped-query", wrappedQuery)
+	r.POST("/wrapped-xml", wrappedXML)
+	r.POST("/custom", createCustom)
+	r.GET("/method-query", methodQuery)
+	r.POST("/method-xml", methodXML)
+	r.GET("/method-dynamic-query", methodDynamicQuery)
+	r.POST("/method-dynamic-xml", methodDynamicXML)
+	r.POST("/method-either", methodEither)
+	r.POST("/local-var-binder", localVarBinder)
+	r.POST("/distinct-multi", distinctMultiFormat)
+	_ = r.Run()
+}
