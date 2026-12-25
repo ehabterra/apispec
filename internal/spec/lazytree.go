@@ -2421,7 +2421,7 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// site's frame under it would nest the frames into one another.
 	ownFrame := n.isArgument && (len(t.paramEdgesAt[n.arg]) > 0 || len(t.forwardSpecs[n.arg]) > 0)
 	var frames []childSpec
-	for _, producerID := range n.argProducerIDs() {
+	for i, producerID := range n.argProducerIDs() {
 		if edges := t.receiverChildren[producerID]; len(edges) > 0 {
 			keyID, interned := t.keyIDs[producerID]
 			for _, edge := range edges {
@@ -2431,8 +2431,13 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 				appendCallee(edge, false)
 			}
 		}
-		if edge := n.externalProducerEdge(producerID); edge != nil {
-			appendCallee(edge, false)
+		// Only the variable's own producer, which comes first: the rest are the
+		// values that producer was given, and `pkgH = drop(w)` registers what
+		// drop returns, not w.
+		if i == 0 {
+			if edge := n.externalProducerEdge(producerID); edge != nil {
+				appendCallee(edge, false)
+			}
 		}
 		if !ownFrame {
 			frames = append(frames, t.bindingFrames[producerID]...)
@@ -2673,10 +2678,22 @@ func (n *LazyNode) externalProducerEdge(producerID string) *metadata.CallGraphEd
 	if _, analysed := n.tree.meta.Packages[getString(n.tree.meta, rel.Edge.Callee.Pkg)]; analysed {
 		return nil
 	}
-	if !n.producerMayReach(rel) {
+	if !producedByOwnWrite(n.tree.meta, rel) || !n.producerMayReach(rel) {
 		return nil
 	}
 	return rel.Edge
+}
+
+// producedByOwnWrite reports whether rel's call is written in rel's own
+// assignment. A link can pair a variable's last write with a call of an earlier
+// one: in `h := http.TimeoutHandler(…); h = http.HandlerFunc(two)` the
+// conversion is no call, so the link holds the second write and TimeoutHandler,
+// and that the second write reaches the route says nothing about the call.
+func producedByOwnWrite(meta *metadata.Metadata, rel *metadata.AssignmentLink) bool {
+	if rel.Assignment == nil {
+		return false
+	}
+	return callsInWrites([]*metadata.AssignmentLink{rel})[getString(meta, rel.Edge.Position)] == rel
 }
 
 // producerMayReach reports whether rel's write can be the argument's value at
