@@ -1103,23 +1103,43 @@ func addDynamicPathParamComponents(components *Components, routes []*RouteInfo) 
 	}
 }
 
-// exportedParamSuffix ends the component key of a placeholder whose name is
-// already capitalized. The hyphen cannot occur in a Go identifier, so `{Path}`
-// (Path-Param) and `{path}` (PathParam) never share a key, and refTargetName
-// can tell which of the two a key stands for (issue #692).
-const exportedParamSuffix = "-Param"
+// exactParamSuffix ends the component key of a placeholder whose name the key
+// spells exactly, instead of capitalizing it: a name that is already
+// capitalized, or one with a character OpenAPI does not allow in a key. The
+// hyphen cannot occur in a Go identifier, so `{Path}` (Path-Param) and `{path}`
+// (PathParam) never share a key, and refTargetName can tell which of the two a
+// key stands for (issue #692).
+const exactParamSuffix = "-Param"
 
-// dynamicParamComponentName returns the PascalCase + "Param" suffix used as
-// the key under components.parameters for a synthesized placeholder.
+// dynamicParamComponentName returns the key under components.parameters for a
+// synthesized placeholder: PascalCase + "Param", or the exact name +
+// exactParamSuffix. OpenAPI allows only [a-zA-Z0-9._-] in a key while a Go
+// identifier may hold any Unicode letter, so every other character is written
+// as `-uXXXX-`, its code point in hex (`Étage` is `-u00C9-tage-Param`).
 func dynamicParamComponentName(name string) string {
 	if name == "" {
 		return "PathParam"
 	}
-	first := strings.ToUpper(name[:1])
-	if first == name[:1] && first != strings.ToLower(first) {
-		return name + exportedParamSuffix
+	var b strings.Builder
+	for _, r := range name {
+		if isParamKeyRune(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "-u%04X-", r)
+		}
 	}
-	return first + name[1:] + "Param"
+	key := b.String()
+	if key != name || (name[0] >= 'A' && name[0] <= 'Z') {
+		return key + exactParamSuffix
+	}
+	return strings.ToUpper(name[:1]) + name[1:] + "Param"
+}
+
+// isParamKeyRune reports whether r stands for itself in a component key. The
+// hyphen and the dot are legal there but are not in a Go identifier; leaving
+// them out keeps `-uXXXX-` unambiguous.
+func isParamKeyRune(r rune) bool {
+	return r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 }
 
 // dynamicParamRef returns the $ref string pointing at the component
@@ -1129,16 +1149,22 @@ func dynamicParamRef(name string) string {
 }
 
 // refTargetName extracts the trailing segment of a #/components/parameters/<X>
-// ref and reverses the PascalCase + "Param" mangling so callers can match
-// against placeholder names found in a path.
+// ref and reverses dynamicParamComponentName so callers can match against
+// placeholder names found in a path.
 func refTargetName(ref string) string {
 	const prefix = "#/components/parameters/"
 	if !strings.HasPrefix(ref, prefix) {
 		return ""
 	}
 	key := strings.TrimPrefix(ref, prefix)
-	if name, ok := strings.CutSuffix(key, exportedParamSuffix); ok {
-		return name
+	if name, ok := strings.CutSuffix(key, exactParamSuffix); ok {
+		return mustCachedRegex(`-u[0-9A-F]{4,6}-`).ReplaceAllStringFunc(name, func(esc string) string {
+			r, err := strconv.ParseInt(esc[2:len(esc)-1], 16, 32)
+			if err != nil {
+				return esc
+			}
+			return string(rune(r))
+		})
 	}
 	key = strings.TrimSuffix(key, "Param")
 	if key == "" {
