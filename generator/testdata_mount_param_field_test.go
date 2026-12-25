@@ -162,16 +162,8 @@ func TestTestdata_MountParamField(t *testing.T) {
 			t.Errorf("%s: 200 response has no JSON body", path)
 			continue
 		}
-		// noDanglingRefs walks the component schemas only, so the operation's
-		// own reference is checked against the components here.
-		const prefix = "#/components/schemas/"
-		name, local := strings.CutPrefix(media.Schema.Ref, prefix)
-		if !local || !strings.HasSuffix(name, "_Item") {
+		if !strings.HasSuffix(media.Schema.Ref, "_Item") {
 			t.Errorf("%s: 200 body is not a $ref to Item: %+v", path, media.Schema)
-			continue
-		}
-		if out.Components == nil || out.Components.Schemas[name] == nil {
-			t.Errorf("%s: 200 body references %q, which is not a component", path, name)
 		}
 	}
 

@@ -126,8 +126,10 @@ func dynamicNameList(name string) []string {
 // route stays addressable instead of losing the segment (issue #34).
 func placeholderFor(arg *metadata.CallArgument) (path, dynamicName string) {
 	name := arg.GetName()
-	if name == "" && arg.Fun != nil {
-		name = arg.Fun.GetName()
+	if name == "" {
+		// A selector callee (`conf.BaseUri(...)`, `pkg.Fn(...)`) keeps its name
+		// in Fun.Sel, so Fun.GetName() alone would miss it (issue #692).
+		name = calleeNameOf(arg.Fun)
 	}
 	if name == "" && arg.Sel != nil {
 		name = arg.Sel.GetName()
@@ -1038,7 +1040,7 @@ func (r *RoutePatternMatcherImpl) GetPriority() int {
 	if r.pattern.RecvTypeRegex != "" || r.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += r.pattern.configLayer * configPatternPriority
+	priority += r.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -1873,7 +1875,7 @@ func (m *MountPatternMatcherImpl) GetPriority() int {
 	if m.pattern.RecvTypeRegex != "" || m.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += m.pattern.configLayer * configPatternPriority
+	priority += m.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -2041,7 +2043,7 @@ func (s *SecurityPatternMatcherImpl) GetPriority() int {
 	if s.pattern.RecvTypeRegex != "" || s.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += s.pattern.configLayer * configPatternPriority
+	priority += s.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -2356,6 +2358,13 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 
 			// Apply dereferencing if needed
 			if r.pattern.Deref && strings.HasPrefix(bodyType, "*") {
+				bodyType = strings.TrimPrefix(bodyType, "*")
+			}
+		}
+
+		if instance, ok := receiverInstance(arg, typeNode, route); ok {
+			bodyType, oneOfTypes = instance, nil
+			if r.pattern.Deref {
 				bodyType = strings.TrimPrefix(bodyType, "*")
 			}
 		}

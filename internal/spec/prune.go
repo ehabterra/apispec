@@ -309,7 +309,10 @@ func (e *Extractor) edgeMatchesAnyFamily(edge *metadata.CallGraphEdge) bool {
 		}
 	}
 	// The upgrade patterns are read off the same walk (issue #371).
-	return e.upgradeKind(node) != ""
+	if e.upgradeKind(node) != "" {
+		return true
+	}
+	return len(e.tree.GetMetadata().RequestIndexReads(edge.Callee.BaseID())) > 0
 }
 
 // enableBarrenPruning hands the tree the matcher-derived predicate, memoized per

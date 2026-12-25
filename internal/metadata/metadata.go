@@ -343,6 +343,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	// entire serialized metadata) per run.
 	sortedPkgNames := slices.Sorted(maps.Keys(pkgs))
 	metadata.initNames = buildInitNames(pkgs)
+	metadata.indexGenericReceivers(pkgs, fileToInfo)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
@@ -511,6 +512,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			recordInitializerWrites(file, info, metadata)
 			recordNonAssignWrites(file, info, metadata)
 			recordStringLists(file, info, metadata)
+			recordRequestIndexReads(file, info, pkgName, fset, metadata)
 
 			// Process struct instances and assignments
 			processStructInstances(file, info, pkgName, fset, f, constMap, metadata)
@@ -610,14 +612,14 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 // releaseGenerationCaches drops the memos that only generation can consult.
 //
-// Both are keyed by values that exist only while the packages are loaded — a
-// go/types Type, a token.Pos of the FileSet being walked — so no lookup can
+// All are keyed by values that exist only while the packages are loaded — a
+// go/types Type or object, a token.Pos of the FileSet being walked — so no lookup can
 // reach them once generation returns. They are not merely dead weight, either:
 // typeStrCache's keys are the go/types graph itself, so holding it kept every
 // loaded package's types (export data included) alive through the whole spec
 // stage, which is where the run peaks. On a large service that was ~70 MB of
-// live heap, about twice that in RSS, for nothing (issue #742). Both memos
-// rebuild on demand, so a later call with types in hand still works.
+// live heap, about twice that in RSS, for nothing (issue #742). The first two
+// memos rebuild on demand, so a later call with types in hand still works.
 func (m *Metadata) releaseGenerationCaches() {
 	m.typeStrMutex.Lock()
 	m.typeStrCache = nil
@@ -625,6 +627,8 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posMutex.Lock()
 	m.posCache = nil
 	m.posMutex.Unlock()
+	m.recvTypeParams = nil
+	m.genericRecvVars = nil
 }
 
 // BuildAssignmentRelationships builds assignment relationships for all call graph edges
@@ -3655,6 +3659,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			ParsedBy:       metadata.parsed.calls[call],
 			ParsedKeys:     metadata.parsed.keys[call],
 			meta:           metadata,
+		}
+		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+			cgEdge.OwnReceiverCall = metadata.isOwnReceiverCall(sel, info)
 		}
 
 		if parentFunction != nil {

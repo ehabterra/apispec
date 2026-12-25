@@ -95,3 +95,9 @@ func LoadAPISpecConfig(path string) (*APISpecConfig, error) { return intspec.Loa
 func LoadAPISpecConfigOnto(path string, base *APISpecConfig) (*APISpecConfig, error) {
 	return intspec.LoadAPISpecConfigOnto(path, base)
 }
+
+// ApplyAPISpecConfigYAML layers YAML already in memory over an existing
+// configuration, with the same rules as LoadAPISpecConfigOnto.
+func ApplyAPISpecConfigYAML(data []byte, base *APISpecConfig) (*APISpecConfig, error) {
+	return intspec.ApplyAPISpecConfigYAML(data, base)
+}

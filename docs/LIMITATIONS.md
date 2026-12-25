@@ -172,12 +172,36 @@ right as far as they go, they just say less than your code knows.
 
 ## What APISpec cannot see
 
-**The newest major versions of two frameworks.** With echo v5 and fiber v3 the
-routes are found, but not what is inside the handlers: request bodies,
-parameters and responses are missing, and `--strict` doesn't report it yet
-([#1077](https://github.com/ehabterra/apispec/issues/1077),
-[#1078](https://github.com/ehabterra/apispec/issues/1078)). Echo up to v4 and
-fiber up to v2 are supported.
+**Fiber v3, in part.** Handlers taking the interface `fiber.Ctx` are read like
+v2's, with the `c.Req()` and `c.Res()` halves, `c.Bind()` (`Body`, `JSON`, `All`
+for the body; `Query`, `URI`, `Header`, `Cookie`, `Form` and `All` for
+parameters), the package functions `fiber.Params[T]`, `fiber.Query[T]` and
+`fiber.GetReqHeader[T]`, the methods that take a default (`c.Query("page",
+"1")`), `c.NoContent()`, `c.Redirect().To(...)` and `c.Error(...)`. Not read:
+
+- the type argument of a generic helper, so such a parameter is a string;
+- `c.Bind().XML`, `MsgPack`, `CBOR` and `Custom`, whose request media type
+  would be documented wrongly as JSON;
+- a media type passed as `c.JSON(v, "application/problem+json")`'s second
+  argument, which is documented as `application/json`;
+- `app.RouteChain("/x").Get(h)`, whose routes are not found;
+- `c.Redirect().Status(301).To(...)`, which documents 301 and also 302, because
+  the two calls are not paired;
+- `app.Trace`, `app.Connect` and `app.Query` routes, `c.AutoFormat`,
+  `c.Format`, `c.SendStream` and `c.SendStreamWriter`;
+- a custom context (`fiber.CustomCtx`) and the `middleware/openapi` typed
+  routes;
+- `gofiber/contrib/v3` JWT, which is untested.
+
+**Echo v5, in part.** Handlers taking `*echo.Context` are read like v4's, with
+v5's package functions (`echo.BindBody`, `echo.BindQueryParams`,
+`echo.BindPathValues`, `echo.BindHeaders`), generic helpers (`echo.PathParam[T]`,
+`QueryParam[T]`, `FormValue[T]` and their `Or` and plural forms) and sentinels
+(`return echo.ErrForbidden`). Not read: the type argument of a generic helper,
+so such a parameter is documented as a string; `echo.QueryParamsBinder`,
+`PathValuesBinder` and `FormFieldBinder` chains (v4 has them too); an
+`HTTPErrorHandler` you replace, whose output is not the default
+`{"message": …}`; and `echo-jwt` against v5, which is untested.
 
 - **Two bodies under one status, unless each branch writes that status
   itself.** Branches that each call `w.WriteHeader(200)` before their body

@@ -7,8 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Fiber v3 is supported.** Handlers taking the interface `fiber.Ctx`, which is
+  `*fiber.Ctx` in v2, were found as routes with every operation empty: no body,
+  no parameters, only `default`. They are now read like v2's, including the
+  `c.Req()` and `c.Res()` halves, `c.Bind()` (`Body`, `JSON`, `Query`, `URI`,
+  `Header`, `Cookie`, `Form`, `All`), the package functions `fiber.Params[T]`,
+  `fiber.Query[T]` and `fiber.GetReqHeader[T]`, the methods' default values
+  (`c.Query("page", "1")`), `c.NoContent()`, `c.Redirect().To(...)`,
+  `c.Error(...)`, sub-apps mounted with `app.Use("/users", sub)` and the
+  websocket contrib's upgrade. Generic helpers are typed as strings. v2 output is
+  unchanged (#1078).
+- **Echo v5 is supported.** Handlers taking `*echo.Context`, which is a struct in
+  v5 where v4's `echo.Context` is an interface, were found as routes with every
+  operation empty: no body, no parameters, only `default`. They are now read like
+  v4's, including v5's package functions (`echo.BindBody`, `echo.BindQueryParams`,
+  `echo.BindPathValues`, `echo.BindHeaders`), the generic `echo.PathParam[T]`,
+  `QueryParam[T]` and `FormValue[T]` helpers, the methods with a default
+  (`c.QueryParamOr("page", "1")`), writes through `c.Response()` (an
+  `http.ResponseWriter` in v5) and the returned `echo.ErrNotFound` family, which
+  answer `{"message": string}`. Generic helpers are typed as strings. v4 output
+  is unchanged (#1077).
+
 ### Fixed
 
+- **A group reassigned in the branches of `main` no longer gives paths that
+  nothing serves.** With `g = g.Group("/v2")` in one arm of an `if` and
+  `g = g.Group("/v1")` in the other, `main` documented `/api/v1/v2/users` and
+  `/api/v2/v1/users`, and `--strict` said nothing; the same code in a function
+  `main` calls was right. The writes a variable has in `main` or `init` were read
+  as one write each, so none could be placed. They are `/api/v1/users` and
+  `/api/v2/users` now, as are the arms of an else-if chain or a switch, and two
+  blocks that each declare a group of the same name no longer mix their
+  prefixes. A plain `if` with no `else` still documents only the group it makes
+  (#1071) (#1116, #1117).
+- **A helper that indexes the form is followed when its call is an argument.**
+  With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
+  `ints(index(r, "labels"))` gave no parameter, while assigning the result first
+  did. `r.PostForm[k]` and `r.URL.Query()[k]` helpers are followed there too
+  (#1104).
+- **A parameter read by indexing the request's form or query is documented.**
+  `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
+  are now arrays of strings, when the key is a constant or a helper's parameter
+  given a constant at the call. A `PostForm` read is documented in the form body
+  only, and nowhere when the operation has none. A write to the same key, a
+  delete, a `len` check or a read of a request built with `http.NewRequest`
+  documents nothing, nor does a direct read in a handler that another function
+  returns. The request can also be one held in a struct field
+  (`b.Req.Form[k]`) or reached through the framework's context, as with Gin's
+  `c.Request.Form[k]` and Echo's `c.Request().Form[k]`. As `FormValue` does,
+  such a read counts as the incoming request whatever the field holds or the method
+  returns (#1051).
 - **A gorilla/mux verb list in a package variable is read.**
   `Methods(verbs...)` in the expression that names the path and the handler,
   with no `Subrouter` in it, documents the constants `verbs` was initialised
@@ -36,6 +86,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call it was given, documents only the handler it holds. Not changed: a
   handler passed on through a helper's parameter, or initialized in a `var`
   declaration (#581) (#895).
+- **The UI's validator tag keys, returned error sentinels and credential reads
+  now reach the run.** The editor offered all three, but `apispecui` never copied
+  them into the configuration it generates with, so Generate, the YAML view and
+  Save config always used the framework's own. A list from the editor is now the
+  whole list, an emptied validator tag or error sentinel list switches the
+  extras off, and an omitted one keeps the framework's (#1063). Saved configs
+  mark the validator and sentinel lists as replacements and keep explicit empty
+  lists. Loading a config file layers its framework block over the project's
+  preset on the server, as the CLI does, and choosing a framework in the UI
+  keeps the patterns of every detected framework. A pattern the file adds keeps
+  its precedence over a built-in one while it travels through the page, a saved
+  config names a list that dropped preset entries in `replaceDefaults` so the
+  removed entries stay out after Load, and a rejected `--config` file no longer
+  leaves part of itself in the loaded preset.
+- **A handler registered as a method value of a generic type names the type
+  argument.** `m.HandleFunc("POST /users", (&Crud[User]{}).create)` documented
+  the bodies in `create` as a component `T`. Where the registration holds `x.m`
+  and `x` is a generic type with type arguments, the method's bodies and the
+  calls it makes on its own receiver now use them. A handler reached any other
+  way, such as through a variable holding the method value, a helper, a wrapper,
+  an embedded type or a generic function, is documented as before, and so is one
+  whose type argument is an anonymous struct. A type argument that is a
+  declared alias keeps its name, so a `typeMapping` for it applies, except where
+  the alias is the item of a slice, as in a body written `[]Mapped` directly
+  (#1032).
+- **An unresolved path segment built by a method or another package's function is
+  named after it.** `r.Group(conf.BaseUri("/c"))` whose result can't be read gave
+  `/{path}/leaf`; it is now `/{BaseUri}/leaf`, as a plain function call already
+  was. A placeholder with a capitalized name was also declared twice as a path
+  parameter; it is declared once, and its component key is now `BaseUri-Param`,
+  so `{Path}` and `{path}` no longer share one. A name with a non-ASCII letter
+  gets a valid component key too: `Étage` is `-u00C9-tage-Param`. These
+  placeholder names, and the tags and generated operation IDs built from them,
+  change on regeneration (#692).
 
 ## [0.5.19] - 2026-12-25
 
