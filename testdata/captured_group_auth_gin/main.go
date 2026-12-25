@@ -69,7 +69,7 @@ func main() {
 	// A group with no guard.
 	// The literal makes only the Use: the routes are outside it.
 	u := r.Group("/u")
-	func() { u.Use(guard) }()
+	func() { u.Use(mw) }()
 	u.GET("/x", h)
 
 	o := r.Group("/o")
