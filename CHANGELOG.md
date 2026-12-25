@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A gorilla/mux verb list in a package variable is read.**
+  `Methods(verbs...)` in the expression that names the path and the handler,
+  with no `Subrouter` in it, documents the constants `verbs` was initialised
+  with instead of `POST`. When the module changes the variable directly, the
+  route is left out and reported as unresolved. A write made through a copy or
+  inside a function it is passed to is missed, see `docs/LIMITATIONS.md`
+  (#1035).
 - **A handler registered as a method value of a generic type names the type
   argument.** `m.HandleFunc("POST /users", (&Crud[User]{}).create)` documented
   the bodies in `create` as a component `T`. Where the registration holds `x.m`
