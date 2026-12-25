@@ -212,6 +212,18 @@ func echoSocket(c *websocket.Conn) {
 	}
 }
 
+func guard(c fiber.Ctx) error { return c.Next() }
+
+// newShop builds a sub-app with one of its own mounted inside.
+func newShop() *fiber.App {
+	orders := fiber.New()
+	orders.Get("/latest", ping)
+	shop := fiber.New()
+	shop.Get("/open", ping)
+	shop.Use("/orders", orders)
+	return shop
+}
+
 func main() {
 	app := fiber.New()
 
@@ -249,6 +261,11 @@ func main() {
 	app.Add([]string{"GET", "HEAD"}, "/multi", ping)
 	app.All("/any", ping)
 	app.Get("/ws", websocket.New(echoSocket))
+
+	// v3 mounts a sub-app with Use; with a handler the same call is middleware.
+	app.Use("/shop", newShop())
+	app.Use("/guarded", guard)
+	app.Get("/guarded/ping", ping)
 
 	_ = app.Listen(":8080")
 }

@@ -387,6 +387,19 @@ func DefaultFiberConfig() *APISpecConfig {
 					RecvTypeRegex:  `^github\.com/gofiber/fiber(/v\d)?\.\*?(App|Router|Group)$`,
 				},
 				{
+					// v3 has no Mount: Use(prefix, subApp) mounts, and the same
+					// call with a handler is middleware, so the argument's type
+					// decides.
+					CallRegex:          `^Use$`,
+					PathFromArg:        true,
+					RouterFromArg:      true,
+					PathArgIndex:       0,
+					RouterArgIndex:     1,
+					IsMount:            true,
+					RecvTypeRegex:      `^github\.com/gofiber/fiber/v3\.\*?(App|Router|Group)$`,
+					RouterArgTypeRegex: `^\*?github\.com/gofiber/fiber/v3\.\*?App$`,
+				},
+				{
 					CallRegex:     `^Use$`,
 					PathFromArg:   false,
 					RouterFromArg: false,

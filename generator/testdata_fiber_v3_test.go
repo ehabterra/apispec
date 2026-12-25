@@ -79,6 +79,11 @@ func TestTestdata_FiberV3(t *testing.T) {
 		{path: "/v1/ping", method: "GET", statuses: []string{"200"}},
 		{path: "/multi", method: "GET", statuses: []string{"200"}},
 		{path: "/any", method: "GET", statuses: []string{"200"}},
+		// Use(prefix, subApp) mounts, one inside the other; Use(prefix, handler)
+		// is middleware.
+		{path: "/shop/open", method: "GET", statuses: []string{"200"}},
+		{path: "/shop/orders/latest", method: "GET", statuses: []string{"200"}},
+		{path: "/guarded/ping", method: "GET", statuses: []string{"200"}},
 		// The websocket contrib's upgrade.
 		{path: "/ws", method: "GET", statuses: []string{"101"}},
 	} {
@@ -151,8 +156,10 @@ func TestTestdata_FiberV3(t *testing.T) {
 			}
 		}
 	}
-	if _, ok := out.Paths["/files"]; ok {
-		t.Errorf("static middleware registered /files")
+	for _, path := range []string{"/files", "/guarded", "/open", "/latest", "/orders/latest", "/shop/latest"} {
+		if _, ok := out.Paths[path]; ok {
+			t.Errorf("%s is documented, and nothing serves it", path)
+		}
 	}
 
 	// Change-detector: RouteChain("/chain").Get(...) registers on the Register it
