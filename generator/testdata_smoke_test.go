@@ -15,9 +15,12 @@
 package generator
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -156,68 +159,162 @@ func propertyNames(s *intspec.Schema) []string {
 	return names
 }
 
+// noDanglingRefs fails for every $ref in the document that points at nothing,
+// whether it sits in a component or in an operation under paths.
 func noDanglingRefs(t *testing.T, out *spec.OpenAPISpec) {
 	t.Helper()
-	if out.Components == nil {
-		return
+	for _, ref := range danglingRefs(t, out) {
+		t.Errorf("dangling $ref: %s", ref)
 	}
-	const prefix = "#/components/schemas/"
+}
 
-	var refs []string
-	var walk func(s *intspec.Schema)
-	walk = func(s *intspec.Schema) {
-		if s == nil {
-			return
-		}
-		if strings.HasPrefix(s.Ref, prefix) {
-			refs = append(refs, strings.TrimPrefix(s.Ref, prefix))
-		}
-		for _, c := range s.Properties {
-			walk(c)
-		}
-		walk(s.Items)
-		walk(s.AdditionalProperties)
-		for _, c := range s.AllOf {
-			walk(c)
-		}
-		for _, c := range s.OneOf {
-			walk(c)
-		}
-		for _, c := range s.AnyOf {
-			walk(c)
-		}
+// danglingRefs lists the $refs in out that do not resolve, as "location ->
+// target". It walks the marshalled document rather than the Go types, so
+// parameters, headers and callbacks are covered along with schemas.
+func danglingRefs(t *testing.T, out *spec.OpenAPISpec) []string {
+	t.Helper()
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatalf("marshal spec: %v", err)
 	}
-	for _, s := range out.Components.Schemas {
-		walk(s)
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal spec: %v", err)
 	}
-	walkContent := func(content map[string]intspec.MediaType) {
-		for _, media := range content {
-			walk(media.Schema)
+	unescape := strings.NewReplacer("~1", "/", "~0", "~")
+	resolves := func(ref string) bool {
+		pointer, local := strings.CutPrefix(ref, "#/")
+		if !local {
+			return false
 		}
-	}
-	for _, item := range out.Paths {
-		for _, method := range []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"} {
-			op := opFor(item, method)
-			if op == nil {
-				continue
-			}
-			for _, param := range op.Parameters {
-				walk(param.Schema)
-			}
-			if op.RequestBody != nil {
-				walkContent(op.RequestBody.Content)
-			}
-			for _, response := range op.Responses {
-				walkContent(response.Content)
+		cur := doc
+		for _, token := range strings.Split(pointer, "/") {
+			switch n := cur.(type) {
+			case map[string]any:
+				cur = n[unescape.Replace(token)]
+			case []any:
+				i, err := strconv.Atoi(token)
+				if err != nil || i < 0 || i >= len(n) {
+					return false
+				}
+				cur = n[i]
+			default:
+				return false
 			}
 		}
+		// A missing key and a null component are both nothing to point at.
+		return cur != nil
 	}
 
-	for _, name := range refs {
-		if _, ok := out.Components.Schemas[name]; !ok {
-			t.Errorf("dangling $ref: %q has no defined component", name)
+	// Under these keys the children are names, so a child called "default" or
+	// "example" is a property or a response and not a payload.
+	namesUnder := []string{".properties", ".responses", ".schemas", ".parameters", ".headers", ".requestBodies"}
+	isNameMap := func(at string) bool {
+		return slices.ContainsFunc(namesUnder, func(suffix string) bool { return strings.HasSuffix(at, suffix) })
+	}
+	isPayload := func(key, at string) bool {
+		return (key == "example" || key == "default" || key == "enum") && !isNameMap(at)
+	}
+
+	var dangling []string
+	var walk func(node any, at string)
+	walk = func(node any, at string) {
+		switch n := node.(type) {
+		case map[string]any:
+			if ref, ok := n["$ref"].(string); ok && !resolves(ref) {
+				dangling = append(dangling, fmt.Sprintf("%s -> %q", at, ref))
+			}
+			for key, child := range n {
+				if isPayload(key, at) {
+					continue
+				}
+				// An entry of `examples` is an Example object: it may be a
+				// $ref, but its `value` is payload.
+				if examples, ok := child.(map[string]any); ok && key == "examples" && !isNameMap(at) {
+					for name, entry := range examples {
+						if example, ok := entry.(map[string]any); ok {
+							delete(example, "value")
+							walk(example, at+".examples."+name)
+						}
+					}
+					continue
+				}
+				walk(child, at+"."+key)
+			}
+		case []any:
+			for i, child := range n {
+				walk(child, fmt.Sprintf("%s[%d]", at, i))
+			}
 		}
 	}
+	walk(doc, "spec")
+	sort.Strings(dangling)
+	return dangling
+}
+
+// TestDanglingRefs pins issue #795: the helper used to look at
+// components.schemas only, so a missing component referenced from an operation
+// passed every fixture test.
+func TestDanglingRefs(t *testing.T) {
+	missing := &intspec.Schema{Ref: "#/components/schemas/Missing"}
+	present := &intspec.Schema{Ref: "#/components/schemas/Present"}
+	body := func(s *intspec.Schema) map[string]intspec.MediaType {
+		return map[string]intspec.MediaType{"application/json": {Schema: s}}
+	}
+	doc := func(op *intspec.Operation, schemas map[string]*intspec.Schema) *spec.OpenAPISpec {
+		return &spec.OpenAPISpec{
+			Paths:      map[string]intspec.PathItem{"/x": {Get: op}},
+			Components: &spec.Components{Schemas: schemas},
+		}
+	}
+	schemas := map[string]*intspec.Schema{"Present": {Type: "object"}}
+
+	tests := []struct {
+		name string
+		out  *spec.OpenAPISpec
+		want string // location of the one dangling $ref, "" for none
+	}{
+		{"resolved", doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(present)}}}, schemas), ""},
+		{"response", doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(missing)}}}, schemas),
+			"spec.paths./x.get.responses.200.content.application/json.schema"},
+		{"nested in a response", doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(&intspec.Schema{Type: "array", Items: missing})}}}, schemas),
+			"spec.paths./x.get.responses.200.content.application/json.schema.items"},
+		{"request body", doc(&intspec.Operation{RequestBody: &intspec.RequestBody{Content: body(missing)}}, schemas),
+			"spec.paths./x.get.requestBody.content.application/json.schema"},
+		{"parameter", doc(&intspec.Operation{Parameters: []intspec.Parameter{{Name: "q", In: "query", Schema: missing}}}, schemas),
+			"spec.paths./x.get.parameters[0].schema"},
+		{"component", doc(&intspec.Operation{}, map[string]*intspec.Schema{"A": {Type: "object", Properties: map[string]*intspec.Schema{"b": missing}}}),
+			"spec.components.schemas.A.properties.b"},
+		{"no components at all", &spec.OpenAPISpec{Paths: map[string]intspec.PathItem{"/x": {Get: &intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(missing)}}}}}},
+			"spec.paths./x.get.responses.200.content.application/json.schema"},
+		{"array member", doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(&intspec.Schema{Ref: "#/components/schemas/Present/allOf/0"})}}},
+			map[string]*intspec.Schema{"Present": {AllOf: []*intspec.Schema{{Type: "object"}}}}), ""},
+		{"example data", doc(&intspec.Operation{}, map[string]*intspec.Schema{"A": {Type: "object", Example: map[string]any{"$ref": "customer-value"}}}), ""},
+		{"example value", doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: map[string]intspec.MediaType{"application/json": {
+			Examples: map[string]intspec.Example{"one": {Value: map[string]any{"$ref": "customer-value"}}},
+		}}}}}, schemas), ""},
+		{"property called default", doc(&intspec.Operation{}, map[string]*intspec.Schema{"A": {Type: "object", Properties: map[string]*intspec.Schema{"default": missing}}}),
+			"spec.components.schemas.A.properties.default"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var want []string
+			if tt.want != "" {
+				want = []string{fmt.Sprintf("%s -> %q", tt.want, missing.Ref)}
+			}
+			if got := danglingRefs(t, tt.out); !slices.Equal(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+
+	t.Run("null component", func(t *testing.T) {
+		out := doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(present)}}},
+			map[string]*intspec.Schema{"Present": nil})
+		if got := danglingRefs(t, out); len(got) != 1 {
+			t.Errorf("got %q, want the ref to the null component", got)
+		}
+	})
 }
 
 // ---------------------------------------------------------------------
