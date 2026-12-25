@@ -126,8 +126,10 @@ func dynamicNameList(name string) []string {
 // route stays addressable instead of losing the segment (issue #34).
 func placeholderFor(arg *metadata.CallArgument) (path, dynamicName string) {
 	name := arg.GetName()
-	if name == "" && arg.Fun != nil {
-		name = arg.Fun.GetName()
+	if name == "" {
+		// A selector callee (`conf.BaseUri(...)`, `pkg.Fn(...)`) keeps its name
+		// in Fun.Sel, so Fun.GetName() alone would miss it (issue #692).
+		name = calleeNameOf(arg.Fun)
 	}
 	if name == "" && arg.Sel != nil {
 		name = arg.Sel.GetName()

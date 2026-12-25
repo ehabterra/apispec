@@ -66,6 +66,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   declared alias keeps its name, so a `typeMapping` for it applies, except where
   the alias is the item of a slice, as in a body written `[]Mapped` directly
   (#1032).
+- **An unresolved path segment built by a method or another package's function is
+  named after it.** `r.Group(conf.BaseUri("/c"))` whose result can't be read gave
+  `/{path}/leaf`; it is now `/{BaseUri}/leaf`, as a plain function call already
+  was. A placeholder with a capitalized name was also declared twice as a path
+  parameter; it is declared once, and its component key is now `BaseUri-Param`,
+  so `{Path}` and `{path}` no longer share one. A name with a non-ASCII letter
+  gets a valid component key too: `Étage` is `-u00C9-tage-Param`. These
+  placeholder names, and the tags and generated operation IDs built from them,
+  change on regeneration (#692).
 
 ## [0.5.19] - 2026-12-25
 

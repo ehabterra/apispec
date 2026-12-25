@@ -80,7 +80,7 @@ func TestJoinedPath(t *testing.T) {
 		if v, ok := b.joinedPath(call, &pathNode{}, codePos{}, 0); ok {
 			t.Errorf("want no value, got %q", v)
 		}
-		if path, dyn := b.resolvePathArg(call, nil); path != "{path}" || len(dyn) != 1 {
+		if path, dyn := b.resolvePathArg(call, nil); path != "{Join}" || len(dyn) != 1 {
 			t.Errorf("got (%q, %v), want the whole call as one placeholder", path, dyn)
 		}
 	})
