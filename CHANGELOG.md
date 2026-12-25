@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Echo v5 is supported.** Handlers taking `*echo.Context`, which is a struct in
+  v5 where v4's `echo.Context` is an interface, were found as routes with every
+  operation empty: no body, no parameters, only `default`. They are now read like
+  v4's, including v5's package functions (`echo.BindBody`, `echo.BindQueryParams`,
+  `echo.BindPathValues`, `echo.BindHeaders`), the generic `echo.PathParam[T]`,
+  `QueryParam[T]` and `FormValue[T]` helpers, the methods with a default
+  (`c.QueryParamOr("page", "1")`), writes through `c.Response()` (an
+  `http.ResponseWriter` in v5) and the returned `echo.ErrNotFound` family, which
+  answer `{"message": string}`. Generic helpers are typed as strings. v4 output
+  is unchanged (#1077).
+
 ### Fixed
 
 - **A helper that indexes the form is followed when its call is an argument.**

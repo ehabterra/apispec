@@ -172,12 +172,20 @@ right as far as they go, they just say less than your code knows.
 
 ## What APISpec cannot see
 
-**The newest major versions of two frameworks.** With echo v5 and fiber v3 the
-routes are found, but not what is inside the handlers: request bodies,
-parameters and responses are missing, and `--strict` doesn't report it yet
-([#1077](https://github.com/ehabterra/apispec/issues/1077),
-[#1078](https://github.com/ehabterra/apispec/issues/1078)). Echo up to v4 and
-fiber up to v2 are supported.
+**Fiber v3.** The routes are found, but not what is inside the handlers:
+request bodies, parameters and responses are missing, and `--strict` doesn't
+report it yet ([#1078](https://github.com/ehabterra/apispec/issues/1078)). Fiber
+up to v2 is supported.
+
+**Echo v5, in part.** Handlers taking `*echo.Context` are read like v4's, with
+v5's package functions (`echo.BindBody`, `echo.BindQueryParams`,
+`echo.BindPathValues`, `echo.BindHeaders`), generic helpers (`echo.PathParam[T]`,
+`QueryParam[T]`, `FormValue[T]` and their `Or` and plural forms) and sentinels
+(`return echo.ErrForbidden`). Not read: the type argument of a generic helper,
+so such a parameter is documented as a string; `echo.QueryParamsBinder`,
+`PathValuesBinder` and `FormFieldBinder` chains (v4 has them too); an
+`HTTPErrorHandler` you replace, whose output is not the default
+`{"message": …}`; and `echo-jwt` against v5, which is untested.
 
 - **Two bodies under one status, unless each branch writes that status
   itself.** Branches that each call `w.WriteHeader(200)` before their body

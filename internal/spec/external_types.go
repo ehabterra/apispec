@@ -73,7 +73,7 @@ var wellKnownExternalSchemas = map[string]*Schema{
 	// type path carries it.
 	"github.com/labstack/echo.HTTPError":    echoHTTPErrorSchema(),
 	"github.com/labstack/echo/v4.HTTPError": echoHTTPErrorSchema(),
-	"github.com/labstack/echo/v5.HTTPError": echoHTTPErrorSchema(),
+	"github.com/labstack/echo/v5.HTTPError": echoV5HTTPErrorSchema(),
 	"encoding/json.RawMessage":              {Description: rawJSONNote},
 	// An alias of encoding/json's, which a field typed by it is named for.
 	"github.com/segmentio/encoding/json.RawMessage": {Description: rawJSONNote},
@@ -237,6 +237,14 @@ func echoHTTPErrorSchema() *Schema {
 		Description: "The error echo's default HTTPErrorHandler renders.",
 		Properties:  map[string]*Schema{"message": {}},
 	}
+}
+
+// echoV5HTTPErrorSchema is the same body with v5's typed message: HTTPError.Message
+// is a string there, where v4 holds any value (`Message interface{}`).
+func echoV5HTTPErrorSchema() *Schema {
+	s := echoHTTPErrorSchema()
+	s.Properties = map[string]*Schema{"message": {Type: "string"}}
+	return s
 }
 
 // rawJSONNote documents a schema that is deliberately unconstrained. Unlike
