@@ -754,19 +754,18 @@ func (s *UIServer) buildDetectResponse(dir string) DetectResponse {
 		framework = frameworks[0]
 	}
 
-	var base *spec.APISpecConfig
+	base := composed
+	if base == nil {
+		base = defaultConfigForFramework(framework)
+	}
+	// Layer the file over the composed preset, as the CLI does, so the file's
+	// framework block adds to the framework's lists unless it names them in
+	// replaceDefaults (issue #1063).
 	if s.cfg.ConfigFile != "" {
-		if loaded, lerr := spec.LoadAPISpecConfig(s.cfg.ConfigFile); lerr == nil {
+		if loaded, lerr := spec.LoadAPISpecConfigOnto(s.cfg.ConfigFile, base); lerr == nil {
 			base = loaded
 		} else if s.cfg.Verbose {
 			log.Printf("could not load --config %s: %v", s.cfg.ConfigFile, lerr)
-		}
-	}
-	if base == nil {
-		if composed != nil {
-			base = composed
-		} else {
-			base = defaultConfigForFramework(framework)
 		}
 	}
 
@@ -920,12 +919,18 @@ func (s *UIServer) handleProject(w http.ResponseWriter, r *http.Request) {
 // handleDefaultFramework returns just the FrameworkConfig (route/request/
 // response/param/mount patterns) for a named framework. Used by the UI to
 // reload the pattern editors when the user changes the framework selector.
+// The named framework leads, but every framework detected in the project still
+// merges in as a scoped view, so picking one does not drop the routes of the
+// others (issue #1063).
 func (s *UIServer) handleDefaultFramework(w http.ResponseWriter, r *http.Request) {
 	fw := r.URL.Query().Get("framework")
 	if fw == "" {
 		fw = "net/http"
 	}
 	cfg := defaultConfigForFramework(fw)
+	if composed, _, err := engine.ComposeFrameworkConfigWithPrimary(s.currentDir(), fw); err == nil && composed != nil {
+		cfg = composed
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"framework":       fw,
 		"frameworkConfig": cfg.Framework,
@@ -1909,9 +1914,20 @@ func (s *UIServer) handleParseConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	cfg := &spec.APISpecConfig{}
-	if err := yaml.Unmarshal([]byte(body.YAML), cfg); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid YAML: "+err.Error())
+	// Layer the YAML over the project's composed preset, exactly as
+	// /api/load-config does, so "Apply YAML to form" keeps the framework's
+	// lists when the document is short (issue #1063).
+	fw := strings.TrimSpace(r.URL.Query().Get("framework"))
+	base, _, cerr := engine.ComposeFrameworkConfigWithPrimary(s.currentDir(), fw)
+	if cerr != nil || base == nil {
+		if fw == "" {
+			fw = "net/http"
+		}
+		base = defaultConfigForFramework(fw)
+	}
+	cfg, err := spec.ApplyAPISpecConfigYAML([]byte(body.YAML), base)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid config: "+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, cfg)
@@ -2195,14 +2211,20 @@ func (s *UIServer) handleLoadConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "not a file: "+abs)
 		return
 	}
-	data, err := os.ReadFile(abs)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "read failed: "+err.Error())
-		return
+	fw := strings.TrimSpace(r.URL.Query().Get("framework"))
+	// Layer the file's framework block over the project's composed preset, as
+	// the CLI does, so the page gets complete lists and a list written in the
+	// file adds to the framework's unless replaceDefaults names it (issue #1063).
+	base, _, cerr := engine.ComposeFrameworkConfigWithPrimary(s.currentDir(), fw)
+	if cerr != nil || base == nil {
+		if fw == "" {
+			fw = "net/http"
+		}
+		base = defaultConfigForFramework(fw)
 	}
-	cfg := &spec.APISpecConfig{}
-	if err := yaml.Unmarshal(data, cfg); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid YAML: "+err.Error())
+	cfg, err := spec.LoadAPISpecConfigOnto(abs, base)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid config: "+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"path": abs, "config": cfg})

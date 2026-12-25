@@ -683,39 +683,81 @@ func TestCredentialReadListsSurviveSaveAndLoad(t *testing.T) {
 		}
 	})
 
-	t.Run("load-config JSON keeps explicit empty and omits absent credential lists", func(t *testing.T) {
+	t.Run("load-config JSON keeps an explicit empty nameRegexes list", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "apispec.yaml")
-		doc := "framework:\n  credentialReads:\n    nameRegexes: []\n"
+		doc := "framework:\n  replaceDefaults: [credentialReads.nameRegexes]\n  credentialReads:\n    nameRegexes: []\n"
 		if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		rec := httptest.NewRecorder()
-		(&UIServer{inputDir: dir}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path), nil))
+		(&UIServer{inputDir: dir}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path)+"&framework=gin", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("load-config: %d %s", rec.Code, rec.Body.String())
 		}
 		if !strings.Contains(rec.Body.String(), `"nameRegexes":[]`) {
 			t.Errorf("load-config JSON lost the explicit empty nameRegexes list: %s", rec.Body.String())
 		}
+	})
+
+	// A short list in a config file must add to the framework's preset, as it
+	// does for the CLI, not replace the whole credentialReads block: requireUser
+	// in the chi example reads Authorization through the preset's accessors.
+	t.Run("load-config layers a short list over the chi preset", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "apispec.yaml")
+		doc := "framework:\n  credentialReads:\n    nameRegexes: [\"^X-House-Key$\"]\n"
+		if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		(&UIServer{inputDir: dir}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path)+"&framework=chi", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("load-config: %d %s", rec.Code, rec.Body.String())
+		}
 		var payload struct {
 			Config struct {
-				Framework struct {
-					CredentialReads map[string]json.RawMessage `json:"credentialReads"`
-				} `json:"framework"`
+				Framework spec.FrameworkConfig `json:"framework"`
 			} `json:"config"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 			t.Fatal(err)
 		}
 		cr := payload.Config.Framework.CredentialReads
-		if string(cr["nameRegexes"]) != "[]" {
-			t.Errorf("load-config JSON nameRegexes = %s, want []", cr["nameRegexes"])
+		if len(cr.Accessors) == 0 {
+			t.Errorf("load-config dropped the chi preset's credential accessors: %+v", cr)
 		}
-		for _, absent := range []string{"accessors", "namedReads", "refusalStatuses"} {
-			if _, ok := cr[absent]; ok {
-				t.Errorf("load-config JSON wrote absent credential list %q: %s", absent, cr[absent])
-			}
+		if !slices.Contains([]string(cr.NameRegexes), `^X-House-Key$`) {
+			t.Errorf("load-config lost the file's nameRegexes entry: %+v", cr.NameRegexes)
+		}
+		if len(cr.NameRegexes) < 2 {
+			t.Errorf("load-config replaced the preset nameRegexes instead of adding to them: %+v", cr.NameRegexes)
 		}
 	})
+}
+
+// TestFrameworkChangeKeepsDetectedFrameworkRoutes checks the mixed chi+gin
+// fixture: choosing gin in the UI must keep the chi routes too, so Generate
+// still documents all 5 paths (issue #1063).
+func TestFrameworkChangeKeepsDetectedFrameworkRoutes(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata", "secondary_framework_params")
+	s := &UIServer{cfg: &ServerConfig{}, inputDir: dir}
+	rec := httptest.NewRecorder()
+	s.handleDefaultFramework(rec, httptest.NewRequest(http.MethodGet, "/api/default-framework?framework=gin", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default-framework: %d %s", rec.Code, rec.Body.String())
+	}
+	var d struct {
+		FrameworkConfig spec.FrameworkConfig `json:"frameworkConfig"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	code, resp, raw := postGenerate(t, s, GenerateRequest{Dir: dir, Framework: "gin", FrameworkConfig: &d.FrameworkConfig})
+	if code != http.StatusOK {
+		t.Fatalf("generate after framework change: %d %s", code, raw)
+	}
+	if resp.PathCount != 5 {
+		t.Errorf("paths after selecting gin = %d, want 5 (both frameworks): %s", resp.PathCount, raw)
+	}
 }

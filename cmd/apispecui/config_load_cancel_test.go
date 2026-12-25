@@ -111,9 +111,11 @@ func TestFrameworkSelectorRefreshesDetectionBlock(t *testing.T) {
 	}
 }
 
-// TestConfigLoadBindsProjectAndWaitsForPreset guards the three load races:
-// the load commits only for its initiating project, a failed preset lookup
-// does not block the valid file, and Generate waits for a pending load.
+// TestConfigLoadBindsProjectAndWaitsForPreset guards the load races: the load
+// commits only for its initiating project, a framework change during the load
+// asks the server again for the new selection, and Generate waits for a pending
+// load. The server layers the file over the framework preset, so the page does
+// not fetch a preset separately.
 func TestConfigLoadBindsProjectAndWaitsForPreset(t *testing.T) {
 	raw, err := os.ReadFile("assets/js/actions.js")
 	if err != nil {
@@ -127,8 +129,11 @@ func TestConfigLoadBindsProjectAndWaitsForPreset(t *testing.T) {
 	if strings.Contains(load, "if (seq !== configLoadSeq) return false;") {
 		t.Error("loadConfigNow has a sequence guard without the project guard")
 	}
-	if !strings.Contains(load, "presetWarning") {
-		t.Error("a failed preset lookup must not reject the loaded file")
+	if strings.Contains(load, "/api/default-framework") {
+		t.Error("loadConfigNow must not fetch the framework preset separately; the server layers it")
+	}
+	if !strings.Contains(load, "&framework=") {
+		t.Error("loadConfigNow must tell the server which framework is selected")
 	}
 	use := jsFunctionBody(t, src, "useSuggestedConfig")
 	if !strings.Contains(use, "getState().suggestedConfigPath === path") {

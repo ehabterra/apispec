@@ -475,30 +475,11 @@ export function openSaveConfig() {
   });
 }
 
-// A loaded config normally omits credentialReads unless the user wrote that
-// block. The server replaces the whole credentialReads block when the editor
-// submits one, so keep the framework preset's lists as the base; lists the
-// file states (including an explicit empty one) still win. Without this,
-// editing nameRegexes on a loaded config sends a block with only nameRegexes
-// and drops the preset accessors, named reads and refusal statuses.
-// Callers pass the selected framework's defaults fetched from the server, not
-// the editable frameworkConfig state: an earlier edit or a framework change
-// must not leak into the loaded file.
-function withCredentialReadsPreset(framework, preset) {
-  const defaults = (preset && preset.credentialReads) || {};
-  if (!preset || !preset.credentialReads) return framework;
-  const loaded = framework.credentialReads || {};
-  return {
-    ...framework,
-    credentialReads: { ...defaults, ...loaded },
-  };
-}
-
 // Each config load gets a sequence number so a slower earlier load cannot
 // overwrite the result of a newer one that already committed.
 let configLoadSeq = 0;
-// A load settles when its file read and preset lookup finish (or fail); a
-// Generate started meanwhile waits for it instead of using the older config.
+// A load settles when its file read finishes (or fails); a Generate started
+// meanwhile waits for it instead of using the older config.
 let pendingConfigLoad = null;
 
 // cancelConfigLoad discards any config load still in flight (its result is
@@ -527,44 +508,24 @@ async function getJSONWithTimeout(url, ms) {
 async function loadConfigNow(path, seq) {
   const project = getState().project;
   try {
-    const d = await getJSON("/api/load-config?path=" + encodeURIComponent(path));
-    if (seq !== configLoadSeq || getState().project !== project) return false;
-    let preset = null;
-    let presetWarning = "";
-    if (d.config && d.config.framework) {
-      // The preset must belong to the selection that is current when the load
-      // commits. If the framework selector changes while a request is pending,
-      // restart the lookup for the new selection. A failed or timed-out lookup
-      // does not block a valid file: the loaded block is applied without the
-      // preset fill (missing lists stay omitted, never empty).
-      for (;;) {
-        const fw = getState().framework || "net/http";
-        try {
-          const defaults = await getJSONWithTimeout(
-            "/api/default-framework?framework=" + encodeURIComponent(fw),
-            15000,
-          );
-          if (seq !== configLoadSeq || getState().project !== project) return false;
-          if ((getState().framework || "net/http") === fw) {
-            preset = defaults && defaults.frameworkConfig;
-            break;
-          }
-        } catch (e) {
-          if (seq !== configLoadSeq || getState().project !== project) return false;
-          if ((getState().framework || "net/http") === fw) {
-            presetWarning = ` (preset unavailable: ${e.message}; file loaded without preset merge)`;
-            break;
-          }
-        }
+    // The server layers the file's framework block over the project's preset
+    // for the framework that is selected now. If the selector changes while a
+    // request is pending, ask again for the new selection before committing.
+    for (;;) {
+      const fw = getState().framework || "net/http";
+      const d = await getJSONWithTimeout(
+        "/api/load-config?path=" + encodeURIComponent(path) + "&framework=" + encodeURIComponent(fw),
+        15000,
+      );
+      if (seq !== configLoadSeq || getState().project !== project) return false;
+      if ((getState().framework || "net/http") !== fw) continue;
+      applyConfigSections(d.config);
+      if (d.config && d.config.framework) {
+        setState({ frameworkConfig: d.config.framework });
       }
+      setStatus("config loaded from " + path, "ok");
+      return true;
     }
-    if (seq !== configLoadSeq || getState().project !== project) return false;
-    applyConfigSections(d.config);
-    if (d.config && d.config.framework) {
-      setState({ frameworkConfig: withCredentialReadsPreset(d.config.framework, preset) });
-    }
-    setStatus("config loaded from " + path + presetWarning, presetWarning ? "warn" : "ok");
-    return true;
   } catch (e) {
     if (seq !== configLoadSeq || getState().project !== project) return false;
     setStatus("load failed: " + e.message, "err");

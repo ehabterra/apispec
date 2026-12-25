@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no parameter, and neither does one that returns either that or a request's
   `Header`. A helper that returns a request's headers, or anything else, is read
   as before (#1050).
+- **The UI's validator tag keys, returned error sentinels and credential reads
+  now reach the run.** The editor offered all three, but `apispecui` never copied
+  them into the configuration it generates with, so Generate, the YAML view and
+  Save config always used the framework's own. A list from the editor is now the
+  whole list, an emptied validator tag or error sentinel list switches the
+  extras off, and an omitted one keeps the framework's (#1063). Saved configs
+  mark the validator and sentinel lists as replacements and keep explicit empty
+  lists. Loading a config file layers its framework block over the project's
+  preset on the server, as the CLI does, and choosing a framework in the UI
+  keeps the patterns of every detected framework.
 
 ## [0.5.19] - 2026-12-25
 
@@ -88,18 +98,6 @@ install `@v0.5.18`.
   it was handed to (`g = sub(g, "/a")`), whose routes are missing or lack the
   helper's prefix (#1089), and a router held in a struct field, which is still
   documented without its group's prefix (#676) (#1053).
-
-- **The UI's validator tag keys, returned error sentinels and credential reads
-  now reach the run.** The editor offered all three, but `apispecui` never copied
-  them into the configuration it generates with, so Generate, the YAML view and
-  Save config always used the framework's own. A list from the editor is now the
-  whole list, an emptied validator tag or error sentinel list switches the
-  extras off, and an omitted one keeps the framework's (#1063). Saved configs
-  mark the validator and sentinel lists as replacements, keep explicit empty
-  lists, and a loaded config keeps the framework's credential-read lists when
-  the file omits them. A config load fails instead of committing partial
-  credential reads when the framework preset cannot be fetched, and refetches
-  the preset if the framework selector changed during the load.
 
 - **A router built by a chained call is mounted under its prefix outside `main`
   too.** `users := NewUsers().Routes()` followed by `m.Mount("/users", users)` in
