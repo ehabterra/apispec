@@ -196,6 +196,20 @@ fiber up to v2 are supported.
   order. The others are documented without one, also when each arm calls its
   own function. One body-reading arm beside arms that read none is
   documented correctly, and so are handlers registered one per verb.
+- **A verb list in a package variable.** `Methods(verbs...)` is read when
+  `verbs` is a package-level `[]string` initialised with a literal of
+  constants, and the same expression names the path and the handler, with no
+  `Subrouter` in it. If the module assigns it, writes an element, takes its
+  address, or passes it first to `clear`, `copy` or an in-place function of
+  `slices` or `sort`, the route is left out and reported as unresolved, unless
+  the registering function assigns it one literal. A handler that switches on
+  `r.Method` still documents the verbs of its arms. Passing it to any other
+  function or copying it to another variable is not counted as a change, so a
+  write made that way is missed and the initial verbs are documented. Every
+  other shape (a subrouter, a held route or router, a parameter, a function
+  result, a struct field, a map, an index or a reslice, a list with no literal
+  initialiser) is not read and is documented as `POST` unless something else
+  names the verb.
 - **A gorilla/mux handler registered straight on a prefix.**
   `r.PathPrefix("/files/").Handler(h)`, or the same chain ending in
   `HandlerFunc`, documents no operation, with or without `.Methods(...)`. A
