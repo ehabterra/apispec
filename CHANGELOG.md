@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.5.19] - 2026-12-25
 
 Routes on a group variable that is written more than once keep the prefix and
-security of the group they were added to, and apispec finishes on large projects
-that never ended before. Headers a proxy sets are no longer request parameters,
+security of the group they were added to, and apispec finishes on some large
+projects that never ended before (not all: #1079). Headers a proxy sets are no longer request parameters,
 and a parameter the handler parses has the parsed type. Paths, security,
 parameters and statuses can change on regeneration; see Changed and Fixed. To
 stay on the earlier output for now, install `@v0.5.18`.
@@ -60,7 +60,8 @@ stay on the earlier output for now, install `@v0.5.18`.
   (after an `if`, or in a loop that reassigns the variable) is documented under
   each of them, except where one group is made from the other or a helper gets
   the variable (#1071). Not changed: a variable that takes its next value from a helper
-  it was handed to (`g = sub(g, "/a")`), whose routes are missing, or with chi lack the helper's prefix (#1089), and a
+  it was handed to (`g = sub(g, "/a")`), whose routes are missing
+  or lack the helper's prefix (#1089), and a
   router held in a struct field, which is still documented without its group's
   prefix (#676) (#1053).
 
