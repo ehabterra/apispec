@@ -90,7 +90,7 @@ jobs:
             const holder = (await claims(issue)).find(c => c.live && c.author !== who);
             if (assigned.length > 0 || holder) {
               const where = holder && holder.kind === 'pr' ? `is already being worked on in #${holder.pr}` : 'is already assigned';
-              await reply(`Thanks @${who}! This issue ${where}, so please pick another one or ask here first. See [Claiming an issue](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#claiming-an-issue).`);
+              await reply(`Thanks @${who}! This issue ${where}, so please pick another one or ask here first. Claims have [time limits](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#how-long-a-claim-lasts), so it may become free again.`);
               return;
             }
 

@@ -132,7 +132,25 @@ jobs:
               const l = await ledger();
               if (l.issues.includes(n)) return;
               const issues = [...l.issues, n].sort((a, b) => a - b);
-              const body = `${ledgerTag}<!-- claimed:${issues.join(',')} -->This pull request claims ${issues.map(i => `#${i}`).join(', ')}. Closing it without merging releases the claim.`;
+              // The numbers are the "waiting for you" row of each table under
+              // "How long a claim lasts" in CONTRIBUTING.md: change them together.
+              let urgent = false;
+              for (const i of issues) {
+                const issue = await getIssue(i);
+                if (issue && (issue.labels || []).some(x => (x.name || x) === 'P0')) urgent = true;
+              }
+              const [remind, close] = urgent ? ['3 days', '2 days'] : ['14 days', '7 days'];
+              const docs = `https://github.com/${owner}/${repo}/blob/main`;
+              const body = [
+                `${ledgerTag}<!-- claimed:${issues.join(',')} -->`,
+                `Thank you for the pull request! It claims ${issues.map(i => `#${i}`).join(', ')}, so others know the work is taken. Closing it without merging releases the claim.${urgent ? ' The work is urgent (`P0`), so its time limits are shorter.' : ''}`,
+                '',
+                `- **While it waits for a maintainer,** there is no time limit.`,
+                `- **While it waits for you** (a requested change, a question, a failing check or a conflict), there is a reminder after ${remind}. ${close} later the claim is released and this pull request closed. One sentence here is enough to keep it. See [all limits](${docs}/CONTRIBUTING.md#how-long-a-claim-lasts).`,
+                `- **Need more time?** Comment on the issue with a date, for example "I need more time, until 15 January".${urgent ? ' For a `P0` issue a maintainer has to agree first.' : ''} See [asking for more time](${docs}/CONTRIBUTING.md#asking-for-more-time).`,
+                '',
+                `Please also read our [Code of Conduct](${docs}/CODE_OF_CONDUCT.md).`,
+              ].join('\n');
               if (l.comment) await github.rest.issues.updateComment({ owner, repo, comment_id: l.comment.id, body });
               else await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
             }
