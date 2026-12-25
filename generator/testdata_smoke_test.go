@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -189,12 +190,34 @@ func danglingRefs(t *testing.T, out *spec.OpenAPISpec) []string {
 		}
 		cur := doc
 		for _, token := range strings.Split(pointer, "/") {
-			m, _ := cur.(map[string]any)
-			next, ok := m[unescape.Replace(token)]
-			if !ok {
+			switch n := cur.(type) {
+			case map[string]any:
+				cur = n[unescape.Replace(token)]
+			case []any:
+				i, err := strconv.Atoi(token)
+				if err != nil || i < 0 || i >= len(n) {
+					return false
+				}
+				cur = n[i]
+			default:
 				return false
 			}
-			cur = next
+		}
+		// A missing key and a null component are both nothing to point at.
+		return cur != nil
+	}
+
+	// Under these keys the children are names, so a child called "default" or
+	// "example" is a property or a response and not a payload.
+	namesUnder := []string{".properties", ".responses", ".schemas", ".parameters", ".headers", ".requestBodies"}
+	isPayload := func(key, at string) bool {
+		if key != "example" && key != "default" && key != "enum" {
+			return false
+		}
+		for _, suffix := range namesUnder {
+			if strings.HasSuffix(at, suffix) {
+				return false
+			}
 		}
 		return true
 	}
@@ -208,7 +231,9 @@ func danglingRefs(t *testing.T, out *spec.OpenAPISpec) []string {
 				dangling = append(dangling, fmt.Sprintf("%s -> %q", at, ref))
 			}
 			for key, child := range n {
-				walk(child, at+"."+key)
+				if !isPayload(key, at) {
+					walk(child, at+"."+key)
+				}
 			}
 		case []any:
 			for i, child := range n {
@@ -256,6 +281,11 @@ func TestDanglingRefs(t *testing.T) {
 			"spec.components.schemas.A.properties.b"},
 		{"no components at all", &spec.OpenAPISpec{Paths: map[string]intspec.PathItem{"/x": {Get: &intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(missing)}}}}}},
 			"spec.paths./x.get.responses.200.content.application/json.schema"},
+		{"array member", doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(&intspec.Schema{Ref: "#/components/schemas/Present/allOf/0"})}}},
+			map[string]*intspec.Schema{"Present": {AllOf: []*intspec.Schema{{Type: "object"}}}}), ""},
+		{"example data", doc(&intspec.Operation{}, map[string]*intspec.Schema{"A": {Type: "object", Example: map[string]any{"$ref": "customer-value"}}}), ""},
+		{"property called default", doc(&intspec.Operation{}, map[string]*intspec.Schema{"A": {Type: "object", Properties: map[string]*intspec.Schema{"default": missing}}}),
+			"spec.components.schemas.A.properties.default"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -268,6 +298,14 @@ func TestDanglingRefs(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("null component", func(t *testing.T) {
+		out := doc(&intspec.Operation{Responses: map[string]intspec.Response{"200": {Content: body(present)}}},
+			map[string]*intspec.Schema{"Present": nil})
+		if got := danglingRefs(t, out); len(got) != 1 {
+			t.Errorf("got %q, want the ref to the null component", got)
+		}
+	})
 }
 
 // ---------------------------------------------------------------------
