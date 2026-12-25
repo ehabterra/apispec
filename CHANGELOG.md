@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was handed to (`g = sub(g, "/a")`), and a router held in a struct field,
   which is still documented without its group's prefix (#1053).
 
+- **A router built by a chained call is mounted under its prefix outside `main`
+  too.** `users := NewUsers().Routes()` followed by `m.Mount("/users", users)` in
+  another function left the mounted routes out of the spec (#1075).
 - **Responses sent through the project's own `ResponseWriter` type keep their
   status.** Many projects wrap the writer to record the status for logs or
   metrics. A `201` with a body was then documented as an empty `201` and a `200`
