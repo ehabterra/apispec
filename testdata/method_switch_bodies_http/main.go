@@ -1,0 +1,157 @@
+// Package main reads a request body in more than one arm of an r.Method
+// dispatch: every verb keeps the body its own arm reads (issue #834).
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+type CreateReq struct {
+	N string `json:"n"`
+}
+
+type UpdateReq struct {
+	M string `json:"m"`
+}
+
+type Item struct {
+	ID string `json:"id"`
+}
+
+func create(w http.ResponseWriter, r *http.Request) {
+	var q CreateReq
+	_ = json.NewDecoder(r.Body).Decode(&q)
+	w.WriteHeader(http.StatusCreated)
+}
+
+func update(w http.ResponseWriter, r *http.Request) {
+	var q UpdateReq
+	_ = json.NewDecoder(r.Body).Decode(&q)
+	w.WriteHeader(http.StatusOK)
+}
+
+func decode(r *http.Request, v any) {
+	_ = json.NewDecoder(r.Body).Decode(v)
+}
+
+// helpers reads each body in a function its arm calls.
+func helpers(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		create(w, r)
+	case http.MethodPut:
+		update(w, r)
+	case http.MethodGet:
+		_ = json.NewEncoder(w).Encode(Item{})
+	}
+}
+
+// inline reads each body in the arm, in an if chain.
+func inline(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPut {
+		var q UpdateReq
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		w.WriteHeader(http.StatusOK)
+	} else if r.Method == http.MethodPost {
+		var q CreateReq
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		w.WriteHeader(http.StatusCreated)
+	}
+}
+
+// sharedHelper decodes a different type through one helper.
+func sharedHelper(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		var q CreateReq
+		decode(r, &q)
+		w.WriteHeader(http.StatusCreated)
+	case http.MethodPut:
+		var q UpdateReq
+		decode(r, &q)
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+// sameHelper calls one function, with one type, from both arms.
+func sameHelper(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		create(w, r)
+	case http.MethodPut:
+		create(w, r)
+	case http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// ahead reads the body before it looks at the verb.
+func ahead(w http.ResponseWriter, r *http.Request) {
+	var q CreateReq
+	_ = json.NewDecoder(r.Body).Decode(&q)
+	switch r.Method {
+	case http.MethodPost:
+		w.WriteHeader(http.StatusCreated)
+	case http.MethodPut:
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+// inDefault reads a body only for the verbs no arm names.
+func inDefault(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		_ = json.NewEncoder(w).Encode(Item{})
+	case http.MethodPost:
+		create(w, r)
+	default:
+		update(w, r)
+	}
+}
+
+// afterGet returns for a GET, so the body below is never a GET's.
+func afterGet(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(Item{})
+		return
+	}
+	create(w, r)
+}
+
+type server struct{}
+
+// method dispatches in a method handler.
+func (server) method(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		create(w, r)
+	case http.MethodPut:
+		update(w, r)
+	}
+}
+
+func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/helpers", helpers)
+	mux.HandleFunc("/inline", inline)
+	mux.HandleFunc("/shared-helper", sharedHelper)
+	mux.HandleFunc("/same-helper", sameHelper)
+	mux.HandleFunc("/ahead", ahead)
+	mux.HandleFunc("/default", inDefault)
+	mux.HandleFunc("/after-get", afterGet)
+	mux.HandleFunc("/method", server{}.method)
+	mux.HandleFunc("/closure", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			create(w, r)
+		case http.MethodPut:
+			update(w, r)
+		}
+	})
+	// The verb is the registration's; the other arm is dead for it.
+	mux.HandleFunc("POST /explicit", helpers)
+	mux.HandleFunc("PUT /explicit", helpers)
+	mux.HandleFunc("GET /explicit", helpers)
+	_ = http.ListenAndServe(":8080", mux)
+}
