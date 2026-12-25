@@ -171,6 +171,10 @@ type Item struct{ Name string }
 func Make(n string) *Item { return &Item{Name: n} }
 
 func use() { _ = Make("x") }
+
+type Box[T any] struct{ v T }
+
+func (b *Box[T]) Get() T { return b.v }
 `)
 	meta := GenerateMetadata(
 		map[string]map[string]*ast.File{"p": {"sweep.go": file}},
@@ -180,6 +184,10 @@ func use() { _ = Make("x") }
 	)
 	if meta.typeStrCache != nil || meta.posCache != nil {
 		t.Fatalf("generation kept its memos: %d types, %d positions", len(meta.typeStrCache), len(meta.posCache))
+	}
+
+	if meta.recvTypeParams != nil || meta.genericRecvVars != nil {
+		t.Fatalf("generation kept its receiver indexes: %d type parameters, %d receivers", len(meta.recvTypeParams), len(meta.genericRecvVars))
 	}
 
 	// A position generation already interned resolves to the same pool slot:
