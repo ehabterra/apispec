@@ -2065,6 +2065,16 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddleware(node TrackerNodeInterface
 	return s.ExtractMiddlewareFromEdge(node.GetEdge())
 }
 
+// isPathArgument reports whether a registration's argument is a path or a list
+// of paths: a string, or a []string.
+func isPathArgument(arg *metadata.CallArgument) bool {
+	t := arg.TypeRef()
+	if t != nil && t.Kind == typemodel.KindSlice {
+		t = t.Elem
+	}
+	return t.IsNamed() && t.Pkg == "" && t.Name == "string"
+}
+
 // ExtractMiddlewareFromEdge is the edge-level form of ExtractMiddleware.
 func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.CallGraphEdge) []MiddlewareRef {
 	if edge == nil {
@@ -2130,6 +2140,11 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 	}
 	for i := start; i < end && i < len(edge.Args); i++ {
 		arg := edge.Args[i]
+		// fiber's Use takes the path first (`app.Use(path, mw)`): a string is where
+		// the middleware applies, never one, whatever the variable holds.
+		if isPathArgument(arg) {
+			continue
+		}
 		// A middleware passed as a local variable (mw := pkg.New(...)) resolves to
 		// the underlying constructor so look-through / mappings can match it.
 		// `Use` applies each middleware it is given, so a variable that takes every

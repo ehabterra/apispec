@@ -301,8 +301,6 @@ type Metadata struct {
 	// recorded, read by processCallExpression.
 	parsed parsedResults
 
-	callDepth map[string]int `yaml:"_"`
-
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
 	// writeLinks holds one link per write that is a call, each paired with the
@@ -388,7 +386,6 @@ func (m *Metadata) BuildCallGraphMaps() {
 	m.Callees = make(map[string][]*CallGraphEdge)
 	m.Args = make(map[string][]*CallGraphEdge)
 	m.calleeByNamePkg = make(map[calleeNamePkg][]*CallGraphEdge)
-	m.callDepth = map[string]int{}
 
 	for i := range m.CallGraph {
 		edge := &m.CallGraph[i]
@@ -1009,35 +1006,29 @@ func ExtractGenericTypes(input string) []string {
 	return result
 }
 
-const MaxSelfCallingDepth = 50
-
-// TraverseCallerChildren traverses the call graph using base IDs
-func (m *Metadata) TraverseCallerChildren(edge *CallGraphEdge, action func(parent, child *CallGraphEdge)) {
-	m.traverseCallerChildrenHelper(edge, action, make(map[string]bool))
-}
-
-// traverseCallerChildrenHelper is the internal implementation with cycle detection
-func (m *Metadata) traverseCallerChildrenHelper(edge *CallGraphEdge, action func(parent, child *CallGraphEdge), visited map[string]bool) {
-	calleeBase := edge.Callee.BaseID()
-
-	// Check for cycles
-	if visited[calleeBase] {
-		return
-	}
-	visited[calleeBase] = true
-	defer delete(visited, calleeBase)
-
-	if children, ok := m.Callers[calleeBase]; ok {
-		for _, child := range children {
-			if calleeBase == child.Callee.BaseID() { // Limit self calling
-				if m.callDepth[calleeBase] >= MaxSelfCallingDepth {
-					continue
-				}
-				m.callDepth[calleeBase]++
-			}
-			action(edge, child)
-			m.traverseCallerChildrenHelper(child, action, visited)
+// TraverseCallerChildren walks the call graph from edge and hands action each
+// call together with every call made by the function it calls. done holds the
+// calls already entered and is shared by the walks of all roots: a call is
+// entered once, not once per path that leads to it, because the number of paths
+// is exponential in a dense graph.
+func (m *Metadata) TraverseCallerChildren(edge *CallGraphEdge, done map[*CallGraphEdge]bool, action func(parent, child *CallGraphEdge)) {
+	stack := []*CallGraphEdge{edge}
+	for len(stack) > 0 {
+		parent := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if done[parent] {
+			continue
 		}
+		done[parent] = true
+		calleeBase := parent.Callee.BaseID()
+		// The action may add calls to the list being read; those are read too.
+		first := len(stack)
+		for i := 0; i < len(m.Callers[calleeBase]); i++ {
+			child := m.Callers[calleeBase][i]
+			action(parent, child)
+			stack = append(stack, child)
+		}
+		slices.Reverse(stack[first:])
 	}
 }
 
