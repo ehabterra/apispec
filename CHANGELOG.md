@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A parameter read by indexing the request's form or query is documented.**
+  `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
+  are now arrays of strings, when the key is a constant or a helper's parameter
+  given a constant at the call. A write to the same key, a delete, a `len`
+  check or a read of a request built with `http.NewRequest` documents nothing,
+  nor does a direct read in a handler that another function returns (#1051).
+
+## [0.5.19] - 2026-12-25
+
+Routes on a group variable that is written more than once keep the prefix and
+security of the group they were added to, and apispec finishes on large projects
+where it never did, such as navidrome, ollama and miniflux. Headers a proxy sets
+are no longer request parameters, and a parameter the handler parses has the
+parsed type. Paths, security, parameters and statuses can change on
+regeneration; see Changed and Fixed. To stay on the earlier output for now,
+install `@v0.5.18`.
+
 ### Changed
 
 - **Headers a proxy sets are no longer documented as request parameters.**
@@ -34,6 +53,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **apispec finishes on a route that serves many handlers.** Every response
+  header a handler sets was compared with every response of the route, once per
+  copy of a shared helper. On miniflux that was 686 million comparisons for one
+  route, and the run never ended. The question is now asked once per call, so
+  miniflux takes about half a minute, and the specs of the projects that did
+  finish are unchanged (#1079).
+- **apispec finishes on projects with a dense call graph.** A step before the
+  routes are read walked every path through the call graph, so the time and
+  memory it needed grew without limit: navidrome and ollama never finished. Each
+  call is now visited once. navidrome takes 16 seconds and ollama about a minute,
+  and the specs of the projects that did finish are unchanged (#1083).
 - **A group variable that is written more than once keeps each write's routes.**
   `g := r.Group("/v1"); g.GET("/x", h); g = r.Group("/v2"); g.GET("/y", h)`
   documented both routes under one prefix, and the same went for the
@@ -46,9 +76,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (after an `if`, or in a loop that reassigns the variable) is documented under
   each of them, except where one group is made from the other or a helper gets
   the variable (#1071). Not changed: a variable that takes its next value from a helper
-  it was handed to (`g = sub(g, "/a")`), and a router held in a struct field,
-  which is still documented without its group's prefix (#1053).
+  it was handed to (`g = sub(g, "/a")`), whose routes are missing or lack the
+  helper's prefix (#1089), and a router held in a struct field, which is still
+  documented without its group's prefix (#676) (#1053).
 
+- **A router built by a chained call is mounted under its prefix outside `main`
+  too.** `users := NewUsers().Routes()` followed by `m.Mount("/users", users)` in
+  another function left the mounted routes out of the spec (#1075, thanks
+  @AbdAlrahmanAlQaroot in #1076).
 - **Responses sent through the project's own `ResponseWriter` type keep their
   status.** Many projects wrap the writer to record the status for logs or
   metrics. A `201` with a body was then documented as an empty `201` and a `200`
@@ -103,12 +138,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registered for both `GET` and `HEAD` gave the `HEAD` responses its body,
   which a server never sends. Statuses and headers stay, and a schema that only
   a `HEAD` body used is no longer listed (#1017, thanks @medlabib in #1022).
-- **A parameter read by indexing the request's form or query is documented.**
-  `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
-  are now arrays of strings, when the key is a constant or a helper's parameter
-  given a constant at the call. A write to the same key, a delete, a `len`
-  check or a read of a request built with `http.NewRequest` documents nothing,
-  nor does a direct read in a handler that another function returns (#1051).
 - **Every verb of a gorilla/mux `Methods` call is documented.**
   `HandleFunc("/x", h).Methods("GET", "POST")` gave `GET /x` alone; each verb is
   now an operation, also when they are spread from a list (`Methods(verbs...)`)
@@ -157,7 +186,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `create := handlers[key]; r.Post("/x", create)`, `/x` got the request body,
   responses, summary and verbs of the package's `create` function, which is not
   what the variable holds. A local or a parameter is now documented the same
-  whatever its name is (#874).
+  whatever its name is (#874, thanks @shihabulminhaz in #1034).
 
 ## [0.5.18] - 2026-12-24
 
@@ -2574,7 +2603,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.18...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.19...HEAD
+[0.5.19]: https://github.com/ehabterra/apispec/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/ehabterra/apispec/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/ehabterra/apispec/compare/v0.5.16...v0.5.17
 [0.5.16]: https://github.com/ehabterra/apispec/compare/v0.5.15...v0.5.16
