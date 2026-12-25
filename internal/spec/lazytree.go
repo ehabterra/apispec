@@ -219,10 +219,10 @@ type LazyTree struct {
 	// field lookup that lands on the option call can step through to the
 	// value that was stored (CartAPIs(...) above).
 	producerArgs map[string][]string
-	// producerEdge: producer callee ID -> the call that produced the value, so
-	// a route's variable argument can carry a producer outside the analysed
-	// packages itself (see externalProducerEdge).
-	producerEdge map[string]*metadata.CallGraphEdge
+	// producerLink: producer callee ID -> the write of the call that produced
+	// the value, so a route's variable argument can carry a producer outside
+	// the analysed packages itself (see externalProducerEdge).
+	producerLink map[string]*metadata.AssignmentLink
 
 	// nodesBuilt counts distinct callee keys — what MaxNodesPerTree bounds. It is
 	// NOT the number of nodes: see nodesMaterialized, and issue #247 for why the
@@ -1173,9 +1173,9 @@ func (t *LazyTree) buildRelations() {
 	t.assignIndex = map[assignmentKey]string{}
 	t.assignSlot = map[assignmentKey]int{}
 	t.producerArgs = map[string][]string{}
-	t.producerEdge = map[string]*metadata.CallGraphEdge{}
+	t.producerLink = map[string]*metadata.AssignmentLink{}
 	for _, rel := range t.argWrite {
-		t.producerEdge[producerKeyOf(rel)] = rel.Edge
+		t.producerLink[producerKeyOf(rel)] = rel
 	}
 	for _, rel := range rels {
 		akey := assignmentKey{
@@ -1200,7 +1200,7 @@ func (t *LazyTree) buildRelations() {
 		// call was given (WithCartRouter(cartRest.CartAPIs(app)) stores
 		// CartAPIs' result, not WithCartRouter's).
 		edge := rel.Edge
-		t.producerEdge[producerID] = edge
+		t.producerLink[producerID] = rel
 		t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], edge.Args,
 			recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, producerByVar)
 	}
@@ -2666,14 +2666,35 @@ func (n *LazyNode) externalProducerEdge(producerID string) *metadata.CallGraphEd
 	if !n.isArgument || !n.tree.routeArg(n.arg) {
 		return nil
 	}
-	edge := n.tree.producerEdge[producerID]
-	if edge == nil {
+	rel := n.tree.producerLink[producerID]
+	if rel == nil || rel.Edge == nil {
 		return nil
 	}
-	if _, analysed := n.tree.meta.Packages[getString(n.tree.meta, edge.Callee.Pkg)]; analysed {
+	if _, analysed := n.tree.meta.Packages[getString(n.tree.meta, rel.Edge.Callee.Pkg)]; analysed {
 		return nil
 	}
-	return edge
+	if !n.producerMayReach(rel) {
+		return nil
+	}
+	return rel.Edge
+}
+
+// producerMayReach reports whether rel's write can be the argument's value at
+// the registration. Where the write and the registration share a function, the
+// write must certainly reach it: `h := websocket.New(echo); h = listItems;
+// app.Get("/x", h)` registers listItems, and the assignment index, which keeps
+// only calls, still names websocket.New for h. A write in another function (a
+// package variable set in init) is not placed against the registration.
+func (n *LazyNode) producerMayReach(rel *metadata.AssignmentLink) bool {
+	meta := n.tree.meta
+	if n.edge == nil || n.arg.GetKind() != metadata.KindIdent ||
+		getString(meta, rel.Edge.Caller.Name) != getString(meta, n.edge.Caller.Name) ||
+		getString(meta, rel.Edge.Caller.Pkg) != getString(meta, n.edge.Caller.Pkg) {
+		return true
+	}
+	rels := []*metadata.AssignmentLink{rel}
+	flow := n.tree.contextProvider().controlFlow()
+	return len(reachingLinks(meta, flow, n.edge, n.arg.GetName(), rels, callsInWrites(rels))) == 1
 }
 
 // scopeArgProducerIDs is argProducerIDs through the assignment index, keyed by

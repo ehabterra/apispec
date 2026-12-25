@@ -89,5 +89,17 @@ func main() {
 
 	app.Get("/items", listItems)
 
+	// Negatives: a variable that held a WebSocket handler and is reassigned a
+	// plain one before it is registered, and a factory that is handed a
+	// WebSocket handler but returns a plain one.
+	reassigned := websocket.New(echo)
+	reassigned = listItems
+	app.Get("/reassigned", reassigned)
+	plain := plainHandler(websocket.New(echo))
+	app.Get("/factory", plain)
+
 	_ = app.Listen(":3000")
 }
+
+// plainHandler ignores the handler it is given.
+func plainHandler(_ fiber.Handler) fiber.Handler { return listItems }

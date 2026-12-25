@@ -81,4 +81,20 @@ func TestTestdata_WebSocketUpgradeFiber(t *testing.T) {
 			t.Errorf("GET %s: 200 lost its application/json body: %v", path, op.Responses["200"].Content)
 		}
 	}
+
+	// Negatives: the registered variable no longer holds the websocket.New
+	// result (reassigned, or a factory that drops its argument), so the route
+	// must not carry the upgrade.
+	for _, path := range []string{"/reassigned", "/factory"} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			t.Fatalf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+		}
+		if _, ok := op.Extensions["x-websocket"]; ok {
+			t.Errorf("GET %s is marked x-websocket; the registered handler never upgrades", path)
+		}
+		if _, ok := op.Responses["101"]; ok {
+			t.Errorf("GET %s documents 101; the registered handler never upgrades", path)
+		}
+	}
 }

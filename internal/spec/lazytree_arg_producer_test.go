@@ -392,9 +392,9 @@ func TestExternalProducerEdge(t *testing.T) {
 	tree := &LazyTree{
 		meta:      meta,
 		routeArgs: map[*metadata.CallArgument]bool{routeArg: true},
-		producerEdge: map[string]*metadata.CallGraphEdge{
-			extKey: extEdge,
-			ownKey: ownEdge,
+		producerLink: map[string]*metadata.AssignmentLink{
+			extKey: {Edge: extEdge},
+			ownKey: {Edge: ownEdge},
 		},
 	}
 
