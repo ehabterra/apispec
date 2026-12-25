@@ -129,8 +129,12 @@ func shortNameMatchesBare(entryName, goType string) bool {
 // withoutMajorVersion drops the /vN major-version segment of a type's package
 // path ("github.com/gofrs/uuid/v5.UUID" -> "github.com/gofrs/uuid.UUID"). Only
 // a real one, v2 or above after a path element: "a/v1.Items" is a package
-// named v1, and a name with no slash has no path to strip.
+// named v1, and a name with no slash has no path to strip. The type arguments
+// of a generic keep their paths: another version there is another type.
 func withoutMajorVersion(name string) string {
+	if i := strings.Index(name, "["); i > 0 && isBareTypeName(name) {
+		return withoutMajorVersion(name[:i]) + name[i:]
+	}
 	slash, dot := strings.LastIndex(name, "/"), strings.LastIndex(name, ".")
 	if slash < 0 || dot < slash {
 		return name

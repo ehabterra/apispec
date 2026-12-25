@@ -137,3 +137,20 @@ func TestLookupConfigSchema_FullVersionedPathIsExact(t *testing.T) {
 		t.Errorf("another module's type matched: %+v", got)
 	}
 }
+
+func TestMajorVersionFallbackKeepsArgumentPackages(t *testing.T) {
+	entry := &Schema{Type: "string"}
+	cfg := &APISpecConfig{ExternalTypes: []ExternalType{{Name: "example.org/crud.Box[example.org/wire.Event]", OpenAPIType: entry}}}
+
+	for _, name := range []string{
+		"example.org/crud.Box[example.org/wire.Event]",
+		"example.org/crud/v2.Box[example.org/wire.Event]",
+	} {
+		if e := lookupExternalType(cfg, name); e == nil || e.OpenAPIType != entry {
+			t.Errorf("%s: want the entry, got %+v", name, e)
+		}
+	}
+	if e := lookupExternalType(cfg, "example.org/crud.Box[example.org/wire/v2.Event]"); e != nil {
+		t.Errorf("an entry for wire.Event must not apply to wire/v2.Event, got %+v", e)
+	}
+}
