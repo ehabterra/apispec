@@ -43,6 +43,12 @@ stay on the earlier output for now, install `@v0.5.18`.
 
 ### Fixed
 
+- **apispec finishes on a route that serves many handlers.** Every response
+  header a handler sets was compared with every response of the route, once per
+  copy of a shared helper. On miniflux that was 686 million comparisons for one
+  route, and the run never ended. The question is now asked once per call, so
+  miniflux takes about half a minute, and the specs of the projects that did
+  finish are unchanged (#1079).
 - **apispec finishes on projects with a dense call graph.** A step before the
   routes are read walked every path through the call graph, so the time and
   memory it needed grew without limit: navidrome and ollama never finished. Each
@@ -65,6 +71,9 @@ stay on the earlier output for now, install `@v0.5.18`.
   router held in a struct field, which is still documented without its group's
   prefix (#676) (#1053).
 
+- **A router built by a chained call is mounted under its prefix outside `main`
+  too.** `users := NewUsers().Routes()` followed by `m.Mount("/users", users)` in
+  another function left the mounted routes out of the spec (#1075).
 - **Responses sent through the project's own `ResponseWriter` type keep their
   status.** Many projects wrap the writer to record the status for logs or
   metrics. A `201` with a body was then documented as an empty `201` and a `200`
