@@ -24,12 +24,18 @@ func (e *Extractor) addRequestIndexParams(route *RouteInfo, baseID string, node 
 	if route.Metadata == nil {
 		return
 	}
+	written := map[metadata.RequestIndexRead]bool{}
 	for _, read := range route.Metadata.RequestIndexReads(baseID) {
 		name := read.Key
 		if read.KeyParam != "" {
 			name = e.boundConstant(node, read.KeyParam)
 		}
-		if name == "" || !e.indexesIncomingRequest(node, baseID, read.Request) {
+		target := metadata.RequestIndexRead{Request: read.Request, Query: read.Query, PostForm: read.PostForm, Key: name}
+		if read.Written {
+			written[target] = true
+			continue
+		}
+		if name == "" || written[target] || !e.indexesIncomingRequest(node, baseID, read.Request) {
 			continue
 		}
 		in := paramInForm
@@ -48,12 +54,15 @@ func (e *Extractor) addRequestIndexParams(route *RouteInfo, baseID string, node 
 }
 
 func (e *Extractor) indexesIncomingRequest(node TrackerNodeInterface, function, param string) bool {
+	if node == nil {
+		return true
+	}
 	w := requestOriginWalker{
 		cp:            e.contextProvider,
 		requestTypes:  compileAll(e.cfg.Framework.RequestContext.TypeRegexes),
 		outboundBuilt: true,
 	}
-	if node != nil && node.GetEdge() != nil {
+	if node.GetEdge() != nil {
 		if bound, ok := node.GetEdge().ParamArgMap[param]; ok {
 			return w.valueOrigin(&bound, node, 1) != requestOriginElsewhere
 		}

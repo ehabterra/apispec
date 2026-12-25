@@ -28,6 +28,7 @@ type RequestIndexRead struct {
 	PostForm bool
 	Key      string
 	KeyParam string
+	Written  bool
 }
 
 func (m *Metadata) RequestIndexReads(baseID string) []RequestIndexRead {
@@ -103,12 +104,7 @@ func recordFrameReads(name, recv, pkgName string, sig *ast.FuncType, body *ast.B
 		}
 	}
 
-	var reads []RequestIndexRead
-	written := map[RequestIndexRead]bool{}
-	sameKey := func(r RequestIndexRead) RequestIndexRead {
-		r.Request = ""
-		return r
-	}
+	var reads, writes []RequestIndexRead
 	skipped := map[*ast.IndexExpr]bool{}
 	markWrite := func(target ast.Expr) {
 		for {
@@ -118,7 +114,8 @@ func recordFrameReads(name, recv, pkgName string, sig *ast.FuncType, body *ast.B
 			}
 			skipped[index] = true
 			if read, ok := requestIndexRead(index, info, params, reassigned); ok {
-				written[sameKey(read)] = true
+				read.Written = true
+				writes = append(writes, read)
 			}
 			target = index.X
 		}
@@ -150,14 +147,13 @@ func recordFrameReads(name, recv, pkgName string, sig *ast.FuncType, body *ast.B
 		}
 		return true
 	})
-	reads = slices.DeleteFunc(reads, func(r RequestIndexRead) bool { return written[sameKey(r)] })
 	if len(reads) == 0 {
 		return
 	}
 	if meta.requestIndexReads == nil {
 		meta.requestIndexReads = map[string][]RequestIndexRead{}
 	}
-	meta.requestIndexReads[NewCallIdentifier(pkgName, name, recv, "", nil).ID(BaseID)] = reads
+	meta.requestIndexReads[NewCallIdentifier(pkgName, name, recv, "", nil).ID(BaseID)] = append(writes, reads...)
 }
 
 func requestIndexRead(index *ast.IndexExpr, info *types.Info, params, reassigned map[types.Object]bool) (RequestIndexRead, bool) {

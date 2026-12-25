@@ -80,6 +80,39 @@ func tags(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func fromFirst(in, out *http.Request) []string {
+	out.Form["first_only"] = []string{"1"}
+	return in.Form["first_only"]
+}
+
+func writesOther(w http.ResponseWriter, r *http.Request) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	out.Form = url.Values{}
+	_ = fromFirst(r, out)
+	w.WriteHeader(204)
+}
+
+func writesThenReads(r *http.Request, k string) []string {
+	r.Form["internal"] = []string{"1"}
+	return r.Form[k]
+}
+
+func writtenByHelper(w http.ResponseWriter, r *http.Request) {
+	_ = writesThenReads(r, "internal")
+	_ = writesThenReads(r, "external")
+	w.WriteHeader(204)
+}
+
+func calledDirectly(w http.ResponseWriter, r *http.Request) {
+	_ = r.Form["called"]
+	w.WriteHeader(204)
+}
+
+func warmUp(w http.ResponseWriter) {
+	out, _ := http.NewRequest("GET", "http://example.com", nil)
+	calledDirectly(w, out)
+}
+
 func submit(w http.ResponseWriter, r *http.Request) {
 	_, _ = r.PostForm["ids"]
 	_ = r.URL.Query()["page"]
@@ -246,6 +279,9 @@ func main() {
 	mux.HandleFunc("GET /twice", twice)
 	mux.HandleFunc("GET /inline", inline)
 	mux.HandleFunc("POST /submit", submit)
+	mux.HandleFunc("GET /writes-other", writesOther)
+	mux.HandleFunc("GET /written-by-helper", writtenByHelper)
+	mux.HandleFunc("GET /called-directly", calledDirectly)
 	mux.HandleFunc("GET /posted", postedOnGet)
 	mux.HandleFunc("GET /both", formAndPosted)
 	mux.HandleFunc("POST /both", formAndPosted)
