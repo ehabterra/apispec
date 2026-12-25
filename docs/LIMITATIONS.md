@@ -20,7 +20,7 @@ for several different jobs and APISpec is not equally good at all of them.
 | **Documentation for humans** — an always-current reference for an existing service | ✅ **Yes**, with `naming:` set | The default operationIds and schema names are fully-qualified Go symbols; set [`naming`](CONFIGURATION.md#naming) for readable ones. |
 | **A published contract** — partner integrations, third-party SDKs, contract testing | ⚠️ **Not without review** | The error contract, field optionality and some media types are under-stated (see [What APISpec does not state](#what-apispec-does-not-state)). Treat the output as a draft to curate, not as the contract. |
 | **A spec-first workflow** — the spec is the source of truth and the code follows | ❌ **Wrong tool** | APISpec derives the spec *from* the code. If you want the spec to lead, use a spec-first generator (oapi-codegen, ogen) — APISpec can still document the server it produces. |
-| **A non-Go service, or Go without static routing** | ❌ **Wrong tool** | Routes assembled from runtime tables or config files are reported as unresolved rather than guessed at. |
+| **A non-Go service, or Go without static routing** | ❌ **Wrong tool** | Routes assembled from runtime tables or config files are not documented. They are reported, except under a known prefix, where a loop over a table leaves one operation such as `/api/{Pattern}` and no report ([#1085](https://github.com/ehabterra/apispec/issues/1085)). |
 
 **Run it unattended?** Only behind a check. By default APISpec logs what it
 could not resolve and still exits `0`; run it with
@@ -99,7 +99,21 @@ right as far as they go, they just say less than your code knows.
   that entry, and an entry on its name (`^m$`) decides it. A
   local variable is read, copies included, except a list spread into `Use`
   (`g.Use(mws...)`): that one is not read, so its routes can be documented as
-  open and `--strict` does not report them. Tracked in #1044.
+  open and `--strict` does not report them. Tracked in #1044, and #797 for
+  spread lists.
+- **A router kept in a struct field loses its group's prefix.**
+  `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
+  ([#676](https://github.com/ehabterra/apispec/issues/676)).
+- **A group variable that is reassigned from a helper has wrong routes.** With
+  `g = sub(g, "/b")` in `main`, every route on `g` is missing. In another
+  function, and with chi, the later ones are documented without `/b`. `--strict`
+  doesn't report either. Use a new variable instead, everywhere the helper is
+  called: `g2 := sub(g, "/b")`
+  ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
+- **A `ServeMux` mounted without `http.StripPrefix` hides its routes.** With
+  `root.Handle("/v1/", api())`, where the inner mux registers `GET /v1/users`,
+  only one operation at `/v1/` is documented, and `--strict` doesn't report it
+  ([#1091](https://github.com/ehabterra/apispec/issues/1091)).
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
@@ -113,8 +127,8 @@ right as far as they go, they just say less than your code knows.
   STREAMS instead declares it:
   `w.Header().Set("Content-Type", "application/pdf")` is read, including when
   the value is a constant, and documents the download. A value assembled at
-  runtime (`mime.TypeByExtension(ext)`) is not, and the operation keeps the
-  default rather than guessing; set it with a per-pattern
+  runtime (`mime.TypeByExtension(ext)`) is not, and the response is
+  documented without a media type rather than a guess; set it with a per-pattern
   `defaultContentType`. A file sender (`c.File(path)`, `http.ServeFile`,
   fiber's `SendFile`) serves whatever the file is, so its body is documented
   as bytes under the range `*/*` rather than a named type. Which calls count as a declaration is configurable per
@@ -157,6 +171,13 @@ right as far as they go, they just say less than your code knows.
   default verb, not all nine.
 
 ## What APISpec cannot see
+
+**The newest major versions of two frameworks.** With echo v5 and fiber v3 the
+routes are found, but not what is inside the handlers: request bodies,
+parameters and responses are missing, and `--strict` doesn't report it yet
+([#1077](https://github.com/ehabterra/apispec/issues/1077),
+[#1078](https://github.com/ehabterra/apispec/issues/1078)). Echo up to v4 and
+fiber up to v2 are supported.
 
 - **Two bodies under one status, unless each branch writes that status
   itself.** Branches that each call `w.WriteHeader(200)` before their body
@@ -223,6 +244,9 @@ right as far as they go, they just say less than your code knows.
   (`/{dynamicBase}/dyn`), and an unreadable tail under a prefix that IS known
   (`/repo/{owner}/{name}/info/lfs/{path}` — a catch-all seen through a wrapper)
   are all real endpoints, documented approximately.
+  A loop over a route table on a router with a prefix gets the same treatment
+  and shouldn't: it leaves a single `/api/{Pattern}` for the whole table, and
+  nothing is reported ([#1085](https://github.com/ehabterra/apispec/issues/1085)).
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
   value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
