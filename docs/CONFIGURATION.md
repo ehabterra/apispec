@@ -88,12 +88,21 @@ framework:
       recvTypeRegex: ^example\.com/app\.\*?Router$
       methodFromArg: true
       methodArgIndex: 0
-      # methodArgVariadic: true   # for a last parameter `verbs ...string`: every
-      #                           # argument from methodArgIndex on is a verb
       pathFromArg: true
       pathArgIndex: 1
       handlerFromArg: true
       handlerArgIndex: 2
+    # Verbs as the last, variadic argument: `Handle("/search", h, "GET", "POST")`.
+    # Every argument from methodArgIndex on is a verb.
+    - callRegex: ^Handle$
+      recvTypeRegex: ^example\.com/app\.\*?Router$
+      methodFromArg: true
+      methodArgVariadic: true
+      methodArgIndex: 2
+      pathFromArg: true
+      pathArgIndex: 0
+      handlerFromArg: true
+      handlerArgIndex: 1
   requestBodyPatterns:
     - callRegex: ^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm|ShouldBind)$
       typeFromArg: true
@@ -385,8 +394,8 @@ schema:
 - **`nullableWhenNil`** widens a field to `anyOf: [<schema>, {type: "null"}]`
   when its zero value is written as `null`: a pointer, slice, map or interface
   with neither `omitempty` nor `omitzero`, named types (`type Tags []string`)
-  included. Strings, fixed-size arrays and types with their own `MarshalJSON` or
-  `MarshalText` are never widened. Use it
+  included. Strings, fixed-size arrays and named types with their own
+  `MarshalJSON` or `MarshalText` are not widened; a pointer to one is. Use it
   together with `requiredFromJSONTags`. The same field is then always *present*
   and sometimes *null*, and `required` without `nullable` claims more than the
   server guarantees.
