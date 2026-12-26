@@ -79,20 +79,40 @@ func TestStartsNextRegistration(t *testing.T) {
 	first := call("main", "GET", "main.go:1:2", nil, lit, h)
 	part := call("main", "Path", "main.go:2:2", nil, lit)
 
+	// ch := app.GET("/x", h); ch.POST("/x", h)
+	held := call("main", "GET", "main.go:3:2", nil, lit, h)
+	held.CalleeRecvVarName = "ch"
+	onHeld := func(caller string) *TrackerNode {
+		n := call(caller, "POST", "main.go:4:2", nil, lit, h)
+		n.CalleeVarName = "ch"
+		return n
+	}
+	// app.GET("/x", h).Use(h).POST("/x", h), and with the Use on ch
+	use := call("main", "Use", "main.go:1:20", first, h)
+	useHeld := call("main", "Use", "main.go:4:2", nil, h)
+	useHeld.CalleeVarName = "ch"
+	// r.mux.With().POST("/x", h) in the function GET is
+	with := call("GET", "With", "router.go:5:8", nil)
+
 	for _, tc := range []struct {
-		name       string
-		node, next *TrackerNode
-		want       bool
+		name              string
+		route, node, next *TrackerNode
+		want              bool
 	}{
-		{"a route chained on a route", first, call("main", "POST", "main.go:1:20", first, lit, h), true},
-		{"a route on a variable holding the result", first, call("main", "POST", "main.go:3:2", nil, lit, h), true},
-		{"a group chained on a route", first, call("main", "Group", "main.go:1:20", first, lit), true},
-		{"a call that registers nothing", first, call("main", "Use", "main.go:1:20", first, h), false},
-		{"a registration inside the called function", first, call("GET", "POST", "router.go:5:2", nil, lit, h), false},
-		{"the handler of a route begun by Path", part, call("main", "HandlerFunc", "main.go:2:20", part, h), false},
-		{"a route after an incomplete one", part, call("main", "GET", "main.go:2:20", part, lit, h), false},
+		{"a route chained on a route", first, first, call("main", "POST", "main.go:1:20", first, lit, h), true},
+		{"a route chained on a call on a route", first, use, call("main", "POST", "main.go:1:30", use, lit, h), true},
+		{"a route on a variable holding the result", held, held, onHeld("main"), true},
+		{"a route chained on a call on that variable", held, useHeld, call("main", "POST", "main.go:4:20", useHeld, lit, h), true},
+		{"a variable of that name in another function", held, held, onHeld("other"), false},
+		{"a separate route in the same function", first, first, call("main", "POST", "main.go:3:2", nil, lit, h), false},
+		{"a group chained on a route", first, first, call("main", "Group", "main.go:1:20", first, lit), true},
+		{"a call that registers nothing", first, first, use, false},
+		{"a registration inside the called function", first, first, call("GET", "POST", "router.go:5:2", nil, lit, h), false},
+		{"a registration chained inside the called function", first, with, call("GET", "POST", "router.go:5:15", with, lit, h), false},
+		{"the handler of a route begun by Path", part, part, call("main", "HandlerFunc", "main.go:2:20", part, h), false},
+		{"a route after an incomplete one", part, part, call("main", "GET", "main.go:2:20", part, lit, h), false},
 	} {
-		if got := e.startsNextRegistration(&RouteInfo{Node: tc.node}, tc.node, tc.next); got != tc.want {
+		if got := e.startsNextRegistration(&RouteInfo{Node: tc.route}, tc.node, tc.next); got != tc.want {
 			t.Errorf("%s: startsNextRegistration = %v, want %v", tc.name, got, tc.want)
 		}
 	}

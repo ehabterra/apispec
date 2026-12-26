@@ -1015,6 +1015,38 @@ func chainedOn(node, next TrackerNodeInterface) bool {
 		edge.ChainParent.Callee.ID() == on.Callee.ID()
 }
 
+// calledOnResultVariable reports whether next is a call made, in the same
+// function, on the variable on's result was assigned to.
+func calledOnResultVariable(on, next *metadata.CallGraphEdge) bool {
+	return on.CalleeRecvVarName != "" && next.CalleeVarName == on.CalleeRecvVarName &&
+		next.Caller.BaseID() == on.Caller.BaseID()
+}
+
+// madeOnResultOf reports whether next, a child of node, is made on what
+// registration returned: chained on it, or called on a variable that holds it,
+// with any calls in between (`Get(…).Use(mw).Delete(…)`) made on it too. A chain
+// written further in is not: a house router's `Get` runs
+// `r.mux.With(mw).Method(verb, pattern, h)`, which registers the same route.
+func madeOnResultOf(registration, node, next TrackerNodeInterface) bool {
+	if registration == nil || node == nil || next == nil || next.GetArgument() != nil {
+		return false
+	}
+	first, on, edge := registration.GetEdge(), node.GetEdge(), next.GetEdge()
+	if first == nil || on == nil || edge == nil || !chainedOn(node, next) && !calledOnResultVariable(on, edge) {
+		return false
+	}
+	// The calls in between are read from their edges: the tree does not hang a
+	// chained call under the one it is chained on.
+	for ; ; on = on.ChainParent {
+		if on.Callee.ID() == first.Callee.ID() {
+			return true
+		}
+		if on.ChainParent == nil {
+			return calledOnResultVariable(first, on)
+		}
+	}
+}
+
 // startsNextRegistration reports whether next begins another route, or another
 // group, in the statement node registers one in. fiber's and gin's methods
 // return the router: `app.Get("/x", get).Delete("/y", del)` is two routes,
@@ -1023,8 +1055,7 @@ func chainedOn(node, next TrackerNodeInterface) bool {
 // need not be chained: in `ch := v1.GET("/a", get); ch.POST("/b", create)` the
 // second is made on a variable that holds the first one's result.
 func (e *Extractor) startsNextRegistration(route *RouteInfo, node, next TrackerNodeInterface) bool {
-	follows := chainedOn(node, next) || e.completesSameRegistration(node, next)
-	if !follows || !e.registersRoute(route.Node) {
+	if !madeOnResultOf(route.Node, node, next) || !e.registersRoute(route.Node) {
 		return false
 	}
 	if e.registersRoute(next) {

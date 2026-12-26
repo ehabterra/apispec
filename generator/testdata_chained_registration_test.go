@@ -129,3 +129,25 @@ func TestTestdata_ChainedRegistration(t *testing.T) {
 		})
 	}
 }
+
+// TestTestdata_RouterWrapperChainedChi guards the other side of issue #871: a
+// chain inside a project's own router type registers the route being read, not
+// the next one, so the paths main registers are the only ones.
+func TestTestdata_RouterWrapperChainedChi(t *testing.T) {
+	out := loadTestdata(t, "router_wrapper_chained_chi", spec.DefaultChiConfig())
+	noDanglingRefs(t, out)
+
+	var got []string
+	for path, item := range out.Paths {
+		for _, verb := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+			if opFor(item, verb) != nil {
+				got = append(got, verb+" "+path)
+			}
+		}
+	}
+	slices.Sort(got)
+	want := []string{"GET /items/both", "GET /items/list", "GET /top", "POST /items/both"}
+	if !slices.Equal(got, want) {
+		t.Errorf("routes = %v, want %v", got, want)
+	}
+}
