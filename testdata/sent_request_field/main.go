@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/url"
 
+	"sentrequestfield/across"
 	"sentrequestfield/built"
+	"sentrequestfield/derived"
 	"sentrequestfield/excluded"
 	"sentrequestfield/generic"
 	"sentrequestfield/latest"
@@ -199,9 +201,51 @@ func copies(w http.ResponseWriter, r *http.Request) {
 	out, _ := http.NewRequest("GET", "http://billing.internal/invoices", nil)
 	out.URL.RawQuery = r.URL.RawQuery
 	c := &copied{req: out}
-	// Accepted limitation: both forward the caller's key, and neither is documented.
+	// Accepted limitation: both forward the caller's key, and only the one read from the field is documented.
 	_ = c.req.URL.Query().Get("field")
 	_ = out.URL.Query().Get("local")
+	w.WriteHeader(204)
+}
+
+type fetcher interface{ Fetch(string) string }
+
+type origin struct{ url string }
+
+type settings struct{ url string }
+
+func acrossPackages(w http.ResponseWriter, r *http.Request) {
+	a := &across.Written{}
+	a.Base = r.URL.String()
+	_ = a.Page()
+	_ = (&across.Literal{Base: r.URL.String() + "&v=1"}).Page()
+	from := origin{url: r.URL.String()}
+	var f fetcher = &across.Fetched{}
+	_ = f.Fetch(from.url)
+	o := across.Open()
+	o.Req().URL.RawQuery = r.URL.RawQuery
+	_ = o.Page()
+	_ = (&across.Filled{}).Page(r.URL.RawQuery)
+	p := across.Replace()
+	overwritten.Restore(p, r)
+	_ = p.Page()
+	w.WriteHeader(204)
+}
+
+func settled(w http.ResponseWriter, r *http.Request) {
+	to := settings{url: "http://billing.internal"}
+	_ = (&across.Configured{Base: to.url}).Page()
+	w.WriteHeader(204)
+}
+
+func remote(w http.ResponseWriter, r *http.Request) {
+	_ = derived.Dial(r.URL.String()).Page()
+	w.WriteHeader(204)
+}
+
+func fixed(w http.ResponseWriter, r *http.Request) {
+	f := &derived.Fixed{}
+	f.Use("http://billing.internal/invoices")
+	_ = f.Page()
 	w.WriteHeader(204)
 }
 
@@ -220,5 +264,11 @@ func main() {
 	http.HandleFunc("GET /excluded", excluded.Handle)
 	http.HandleFunc("GET /overwritten", overwritten.Handle)
 	http.HandleFunc("GET /swapped", swapped.Handle)
+	http.HandleFunc("GET /across", acrossPackages)
+	http.HandleFunc("GET /settled", settled)
+	http.HandleFunc("GET /remote", remote)
+	http.HandleFunc("GET /fixed", fixed)
+	http.HandleFunc("GET /derived", derived.Forward)
+	http.HandleFunc("GET /configured", derived.Configured)
 	_ = http.ListenAndServe(":0", nil)
 }

@@ -209,9 +209,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (its URL, or `r.Context()`), or one that cannot be placed, keeps its
   parameters, as does every field of a package with a file left out of the
   analysis. `FormValue` and `Cookie` reads are still documented, as they are on
-  a local variable. As with a local variable, a key is lost when
-  the URL handed to `http.NewRequest` is read from a struct field such as
-  `u.base` or joined with `+`, or when the key is copied onto the request
+  a local variable. The keys also stay when the URL handed to `http.NewRequest`
+  comes from the incoming one through a struct field such as `u.base` or joined
+  with `+`, and when something is assigned to the request's `URL` or `Header`
   afterwards (#1103).
 - **A middleware written as a function literal is read.** An inline literal
   gave the route no middleware at all, and one in a local variable was known

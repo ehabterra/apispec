@@ -212,21 +212,14 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
 `HTTPErrorHandler` you replace, whose output is not the default
 `{"message": …}`; and `echo-jwt` against v5, which is untested.
 
-- **A key copied from the incoming request onto a request the service sends.**
+- **A key copied from the incoming request onto a request held in a local.**
   After `out, _ := http.NewRequest("GET", target, nil)` and
   `out.URL.RawQuery = r.URL.RawQuery`, `out.URL.Query().Get("page")` documents no
-  `page` parameter: the request is judged by where it was built, not by what was
-  copied onto it. The same holds when `out` is stored in an unexported struct
-  field first and read as `c.req.URL.Query().Get("page")`, and when a builder
-  makes the copy before it returns `out`. Read the key from `r` to have it
-  documented. A local that holds a builder's result keeps its keys once
-  something is assigned to a part of it, such as `out.URL` or `out.Header`.
-- **A URL taken off the incoming request and handed on to `http.NewRequest`
-  indirectly.** After `u.base = r.URL.String()`,
-  `http.NewRequest("GET", u.base, nil)` documents none of the keys read off the
-  result, also when a builder does it, and neither does
-  `http.NewRequest("GET", r.URL.String()+"&v=1", nil)`. Pass `r.URL.String()`
-  itself, or read the key from `r`.
+  `page` parameter: the local is judged by where it was built, not by what was
+  copied onto it. The same goes for a URL that reaches `http.NewRequest` through
+  a struct field (`u.base`) or joined with `+`. Read the key from `r` to have it
+  documented. A request held in a struct field or returned by a builder keeps
+  its keys in all of these cases.
 - **A write to an unexported field in a file left out by build constraints** is
   not seen, because that file is not part of the analyzed build. A file left out
   by the test and mock filters or `--exclude-file` keeps the keys of every field
@@ -236,12 +229,12 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   `*r = *r.WithContext(ctx)`, or assigns through a `*T` in a generic function,
   keeps the keys of every field, response and builder result in it. So does, for
   one read, a builder handed a variable assigned more than once, or a URL
-  variable that a `range` clause writes or whose address is taken. A builder's
-  parameter is judged by all of its callers: one that passes the incoming URL
-  keeps the keys for the others too.
-- **A request or response overwritten in another package.** `*req = *r`, or a
-  helper that does it, in another package is not seen, so keys read off the
-  field afterwards are not documented.
+  variable that a `range` clause writes or whose address is taken. A request
+  whose `URL` or `Header` is assigned to keeps them whatever is assigned. A
+  builder's parameter is judged by all of its callers, and a struct field by all
+  of its writes: one that brings in the incoming request keeps the keys for the
+  others too. The URL is followed across packages for up to 16 steps; an
+  incoming URL further away than that loses its keys.
 - **A request from a builder that cannot be followed** keeps the keys read off
   it as query parameters of the operation. A builder is followed when it is a
   function or method of the same package and every `return` gives `nil` or a

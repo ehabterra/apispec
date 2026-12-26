@@ -16,6 +16,7 @@ package spec
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -400,11 +401,14 @@ func (w requestOriginWalker) sentOrigin(arg *metadata.CallArgument, hops int) (r
 	if !ok || impl.meta == nil {
 		return requestOriginUnknown, false
 	}
-	positions := impl.meta.SentAt(arg)
-	if len(positions) == 0 {
+	read := impl.meta.SentAt(arg)
+	if len(read.Calls) == 0 {
 		return requestOriginUnknown, false
 	}
-	for _, position := range positions {
+	if slices.ContainsFunc(read.URLTypes, func(t string) bool { return matchAny(w.requestTypes, t) }) {
+		return requestOriginRequest, true
+	}
+	for _, position := range read.Calls {
 		edges := impl.callsAt(position)
 		if len(edges) == 0 {
 			return requestOriginUnknown, false
