@@ -32,17 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Generic instantiations over same-named types of different packages are
-  separate components.** `Page[alpha.User]` and `Page[beta.User]` were both
-  `crud_Page_User`, with `Items` pointing at `crud.User`. A type argument from
-  another package now keeps its package while the fields are resolved, so they
-  point at the right type. The component keeps its short `Page_User` name unless
-  two instantiations claim it, or a struct field already names the same one in
-  full; then the arguments are qualified (#1098). `typeMapping`, `externalTypes`
-  and `overrides` entries written with the short arguments (`Box[Time]`) still
-  match, and apply to every instantiation that spells that way. A field
-  whose argument is declared next to the struct (`Users crud.Page[User]`, with
-  `User` from the struct's own package) still loses that package.
+- **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
+  more arms decoded a body, the last arm in the source kept its `requestBody` and
+  the others were documented as taking none. Each verb now has the body its arm
+  reads, for `switch` and `if` chains, in functions, methods and closures, and for
+  a route registered with an explicit verb. A body read before the dispatch, which
+  was dropped, is documented for every verb that reaches it: one inside
+  `if r.Method != http.MethodGet { … }` is not a `GET`'s (#834).
 - **A route registered on an outer router inside a chi `Route` or `Group`
   callback keeps that router's prefix.** Inside
   `r.Route("/api", func(api chi.Router) { api.Route("/sub", func(s chi.Router) {
@@ -174,6 +170,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name is also the name of any package function the variable shadows, so the
   function's override would land on a route it is not registered on (#874).
   Name the function in the registration to override it (#892).
+- **Generic instantiations over same-named types of different packages are
+  separate components.** `Page[alpha.User]` and `Page[beta.User]` were both
+  `crud_Page_User`, with `Items` pointing at `crud.User`. A type argument from
+  another package now keeps its package while the fields are resolved, so they
+  point at the right type. The component keeps its short `Page_User` name unless
+  two instantiations claim it, or a struct field already names the same one in
+  full; then the arguments are qualified (#1098). `typeMapping`, `externalTypes`
+  and `overrides` entries written with the short arguments (`Box[Time]`) still
+  match, and apply to every instantiation that spells that way. A field
+  whose argument is declared next to the struct (`Users crud.Page[User]`, with
+  `User` from the struct's own package) still loses that package.
 
 ## [0.5.19] - 2026-12-25
 
