@@ -170,6 +170,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name is also the name of any package function the variable shadows, so the
   function's override would land on a route it is not registered on (#874).
   Name the function in the registration to override it (#892).
+- **Generic instantiations over same-named types of different packages are
+  separate components.** `Page[alpha.User]` and `Page[beta.User]` were both
+  `crud_Page_User`, with `Items` pointing at `crud.User`. A type argument from
+  another package now keeps its package while the fields are resolved, so they
+  point at the right type. The component keeps its short `Page_User` name unless
+  two instantiations claim it, or a struct field already names the same one in
+  full; then the arguments are qualified (#1098). `typeMapping`, `externalTypes`
+  and `overrides` entries written with the short arguments (`Box[Time]`) still
+  match, and apply to every instantiation that spells that way. A field
+  whose argument is declared next to the struct (`Users crud.Page[User]`, with
+  `User` from the struct's own package) still loses that package.
 - **A handler returned by a library no longer borrows another type's
   responses.** With one `ServeHTTP` type in the module,
   `http.TimeoutHandler`, `http.StripPrefix` and other functions outside the

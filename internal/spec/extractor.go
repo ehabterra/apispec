@@ -7905,8 +7905,10 @@ func (o *OverrideApplierImpl) ApplyOverrides(routeInfo *RouteInfo) {
 	if o == nil || o.cfg == nil || routeInfo == nil {
 		return
 	}
+	short := *routeInfo
+	short.Function = simpleReceiverArgs(routeInfo.Function)
 	for _, override := range o.cfg.Overrides {
-		if !overrideMatchesRoute(override.FunctionName, routeInfo) {
+		if !overrideMatchesRoute(override.FunctionName, routeInfo) && !overrideMatchesRoute(override.FunctionName, &short) {
 			continue
 		}
 		if override.Summary != "" {
@@ -7948,8 +7950,9 @@ func (o *OverrideApplierImpl) HasOverride(functionName string) bool {
 		return false
 	}
 	norm := strings.ReplaceAll(functionName, TypeSep, ".")
+	short := strings.ReplaceAll(simpleReceiverArgs(functionName), TypeSep, ".")
 	for _, override := range o.cfg.Overrides {
-		if matchQualifiedName(norm, override.FunctionName) {
+		if matchQualifiedName(norm, override.FunctionName) || matchQualifiedName(short, override.FunctionName) {
 			return true
 		}
 	}
