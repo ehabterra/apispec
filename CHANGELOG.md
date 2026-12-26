@@ -78,6 +78,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `overrides` entry written against the old name must be updated. A generic type
   of such a package written in place (`opid.Page[T]{}`) gets the same component
   as through a variable, not an empty one named without the version (#940).
+- **A constant from a package whose name differs from its directory is read.**
+  For `const Created = 201` in `package opid` under `v2/`,
+  `w.WriteHeader(opid.Created)` was documented under `default` as "Status code
+  could not be determined"; it is now `201`. A route path, a content type or a
+  parameter name held in a package variable of such a package is read too, and
+  so is a parameter name in a field of a package struct (#1153).
 
 ## [0.5.20] - 2026-12-26
 
