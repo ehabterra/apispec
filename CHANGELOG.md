@@ -39,6 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a route registered with an explicit verb. A body read before the dispatch, which
   was dropped, is documented for every verb that reaches it: one inside
   `if r.Method != http.MethodGet { … }` is not a `GET`'s (#834).
+- **A route registered on an outer router inside a chi `Route` or `Group`
+  callback keeps that router's prefix.** Inside
+  `r.Route("/api", func(api chi.Router) { api.Route("/sub", func(s chi.Router) {
+  api.Get("/five", h); r.Get("/six", h) }) })`, `/five` was documented as
+  `/api/sub/five` and `/six` as `/api/sub/six`, and `--strict` said nothing.
+  The callback is handed a router of its own, so only a registration on that
+  router takes the callback's prefix. A house router whose callback takes no
+  router (`m.Group("/p", func() { m.Get("/x", h) })`) still keeps the prefix
+  the nesting gives it (#1124).
 - **A list emptied inside `requestContext` or `responseContext` in the UI stays
   empty after Save config and Load config.** The saved file named the list in
   `replaceDefaults` but left the empty list out, so loading it, in the UI or with

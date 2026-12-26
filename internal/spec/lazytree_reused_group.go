@@ -345,9 +345,15 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 		// scope is what the tree already gives the call there, and a second
 		// placement under the variable's group would drop it (and double the
 		// tree of a router that registers everything this way).
+		//
+		// The scope is the nesting only when the callback takes no router of
+		// its own. chi's Route and Group hand the callback a router, and a
+		// route the literal registers on a router from outside keeps that
+		// router's prefix (issue #1124): joining it to the variable's own
+		// calls is what gives it that prefix.
 		if slices.ContainsFunc(edge.Capture.HandedTo, func(pos int) bool {
 			return slices.ContainsFunc(handing[pos], func(h *metadata.CallGraphEdge) bool {
-				return t.routeMatch(h) || t.leadsToRoute(h.Callee.BaseID())
+				return (t.routeMatch(h) || t.leadsToRoute(h.Callee.BaseID())) && !h.CallbackHasParams
 			})
 		}) {
 			continue
@@ -373,7 +379,44 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 				continue
 			}
 			edgesByRecvVar[local] = append(edgesByRecvVar[local], edge)
+			t.capturedJoined = append(t.capturedJoined, edge)
 		}
+	}
+}
+
+// placeCapturedParams puts a joined registration with the calls of the literal
+// that declares the variable, when that variable is the literal's parameter and
+// no assignment or call site claimed the call. chi calls the Route callback
+// itself, so the parameter is bound by no analysed call, and a registration
+// left in the inner callback would keep that callback's prefix (issue #1124).
+// A parameter a call site does bind stays with that binding.
+func (t *LazyTree) placeCapturedParams() {
+	if len(t.capturedJoined) == 0 {
+		return
+	}
+	bound := map[*metadata.CallGraphEdge]bool{}
+	for _, at := range t.boundAt {
+		for edge := range at {
+			bound[edge] = true
+		}
+	}
+	t.capturedUnder = map[string][]*metadata.CallGraphEdge{}
+	for _, edge := range t.capturedJoined {
+		if edge.Capture == nil || t.claimed[edge] || bound[edge] {
+			continue
+		}
+		if !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) {
+			continue
+		}
+		t.claimed[edge] = true
+		key := edge.Capture.From.BaseID()
+		t.capturedUnder[key] = append(t.capturedUnder[key], edge)
+	}
+	for key, edges := range t.capturedUnder {
+		slices.SortFunc(edges, func(a, b *metadata.CallGraphEdge) int {
+			return a.Position - b.Position
+		})
+		t.capturedUnder[key] = edges
 	}
 }
 
