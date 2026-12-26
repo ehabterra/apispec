@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"regexp"
 	"testing"
 )
 
@@ -22,13 +23,23 @@ import (
 // dynamicParamComponentName / refTargetName stay symmetric. ensureAllPathParams
 // relies on this symmetry to recognise that a $ref covers a placeholder.
 func TestDynamicParamNameRoundTrip(t *testing.T) {
-	cases := []string{"mountPoint", "prefix", "x", "userID"}
+	cases := []string{"mountPoint", "prefix", "x", "userID", "BaseUri", "Path", "path", "Étage", "étage", "éÉ", "caféPath", "名前", "a𐐀b", "uE9"}
+	// The only characters OpenAPI allows in a component key.
+	validKey := regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+	refs := map[string]string{}
 	for _, name := range cases {
 		ref := dynamicParamRef(name)
 		got := refTargetName(ref)
 		if got != name {
 			t.Errorf("round-trip for %q: ref=%q decoded=%q", name, ref, got)
 		}
+		if key := dynamicParamComponentName(name); !validKey.MatchString(key) {
+			t.Errorf("component key %q for %q is not a valid OpenAPI key", key, name)
+		}
+		if other, dup := refs[ref]; dup {
+			t.Errorf("%q and %q share the component %q", name, other, ref)
+		}
+		refs[ref] = name
 	}
 }
 

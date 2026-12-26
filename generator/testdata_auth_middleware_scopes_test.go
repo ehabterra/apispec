@@ -54,7 +54,7 @@ func TestTestdata_AuthMiddlewareScopes(t *testing.T) {
 		{"/inner-var", "GET", false},
 		{"/inner-var-outer", "GET", true},
 		{"/range-inner", "GET", false},
-		{"/literal", "GET", false},
+		{"/literal", "GET", true},
 	})
 	// The two with a guard among their values are reported as auth, and so is the
 	// range element, which a list of guards may hold; the copied parameter holds

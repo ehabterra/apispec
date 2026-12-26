@@ -6,8 +6,9 @@ import "github.com/gin-gonic/gin"
 
 type Config struct{ base string }
 
-// BaseUri is evaluated at runtime, so the group prefix is unresolvable.
-func (c *Config) BaseUri(res string) string { return c.base + res }
+// path is evaluated at runtime, so the group prefix is unresolvable. The
+// placeholder takes its name, which is also the routes' own param.
+func (c *Config) path(res string) string { return c.base + res }
 
 func h(c *gin.Context) {}
 
@@ -16,35 +17,35 @@ func main() {
 	conf := &Config{}
 
 	// (a) route catch-all named like the placeholder
-	a := r.Group(conf.BaseUri("/a"))
+	a := r.Group(conf.path("/a"))
 	a.GET("/folders/import/*path", h)
 
 	// (b) route :path param
-	b := r.Group(conf.BaseUri("/b"))
+	b := r.Group(conf.path("/b"))
 	b.GET("/items/:path", h)
 
 	// (c) two nested unresolved groups: each is its own segment (issue #690)
-	c1 := r.Group(conf.BaseUri("/c"))
-	c2 := c1.Group(conf.BaseUri("/inner"))
+	c1 := r.Group(conf.path("/c"))
+	c2 := c1.Group(conf.path("/inner"))
 	c2.GET("/leaf", h)
 
 	// (d) control: different param name
-	d := r.Group(conf.BaseUri("/d"))
+	d := r.Group(conf.path("/d"))
 	d.GET("/things/:id", h)
 
 	// (e) real :path in the prefix, unresolved route path
 	e := r.Group("/e/:path")
-	e.GET(conf.BaseUri("/x"), h)
+	e.GET(conf.path("/x"), h)
 
 	// (f) unresolved outer group, real :path in the inner group
-	f := r.Group(conf.BaseUri("/f"))
+	f := r.Group(conf.path("/f"))
 	f2 := f.Group("/:path")
 	f2.GET("/y", h)
 
 	// (g) three nested unresolved groups
-	g1 := r.Group(conf.BaseUri("/g"))
-	g2 := g1.Group(conf.BaseUri("/g2"))
-	g3 := g2.Group(conf.BaseUri("/g3"))
+	g1 := r.Group(conf.path("/g"))
+	g2 := g1.Group(conf.path("/g2"))
+	g3 := g2.Group(conf.path("/g3"))
 	g3.GET("/deep", h)
 
 	// (v) a literal segment repeated by a nested group is served twice

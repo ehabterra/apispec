@@ -16,6 +16,7 @@ package spec
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -100,6 +101,8 @@ type requestOriginWalker struct {
 	// …)` is handed the request's context, so its response otherwise traces to
 	// the request.
 	foreignType *regexp.Regexp
+
+	outboundBuilt bool
 }
 
 // callOrigin places what a call is made on: the root of its chain, then that
@@ -134,6 +137,12 @@ func (w requestOriginWalker) valueOrigin(arg *metadata.CallArgument, node Tracke
 	}
 	if w.foreignType != nil && w.foreignType.MatchString(arg.GetType()) {
 		return requestOriginElsewhere
+	}
+	if w.outboundBuilt && buildsOutboundRequest(arg) {
+		return requestOriginElsewhere
+	}
+	if origin, ok := w.sentOrigin(arg, hops); ok {
+		return origin
 	}
 	// A variable's TYPE is the last thing asked, not the first: a
 	// *http.Request is not necessarily THE request. `req, _ :=
@@ -353,11 +362,18 @@ func (w requestOriginWalker) returnedSide(value *metadata.CallArgument, hops int
 // elsewhere, and no answer otherwise — including when some caller does not
 // bind the name at all, which means it is not a parameter.
 func (w requestOriginWalker) paramOriginFromCallers(name string, edge *metadata.CallGraphEdge, hops int) (requestOrigin, bool) {
-	impl, ok := w.cp.(*ContextProviderImpl)
-	if !ok || impl.meta == nil || edge == nil || name == "" || hops >= maxRequestOriginHops {
+	if edge == nil {
 		return requestOriginUnknown, false
 	}
-	callers := impl.meta.Callees[edge.Caller.BaseID()]
+	return w.originFromCallersOf(name, edge.Caller.BaseID(), hops)
+}
+
+func (w requestOriginWalker) originFromCallersOf(name, function string, hops int) (requestOrigin, bool) {
+	impl, ok := w.cp.(*ContextProviderImpl)
+	if !ok || impl.meta == nil || name == "" || hops >= maxRequestOriginHops {
+		return requestOriginUnknown, false
+	}
+	callers := impl.meta.Callees[function]
 	if len(callers) == 0 {
 		return requestOriginUnknown, false
 	}
@@ -378,6 +394,53 @@ func (w requestOriginWalker) paramOriginFromCallers(name string, edge *metadata.
 		return requestOriginElsewhere, true
 	}
 	return requestOriginUnknown, false
+}
+
+func (w requestOriginWalker) sentOrigin(arg *metadata.CallArgument, hops int) (requestOrigin, bool) {
+	impl, ok := w.cp.(*ContextProviderImpl)
+	if !ok || impl.meta == nil {
+		return requestOriginUnknown, false
+	}
+	read := impl.meta.SentAt(arg)
+	if len(read.Calls) == 0 {
+		return requestOriginUnknown, false
+	}
+	if slices.ContainsFunc(read.URLTypes, func(t string) bool { return matchAny(w.requestTypes, t) }) {
+		return requestOriginRequest, true
+	}
+	for _, position := range read.Calls {
+		edges := impl.callsAt(position)
+		if len(edges) == 0 {
+			return requestOriginUnknown, false
+		}
+		for _, edge := range edges {
+			for _, a := range edge.Args {
+				if w.valueOrigin(a, callSiteFrame{edge: edge}, hops+1) == requestOriginRequest {
+					return requestOriginRequest, true
+				}
+			}
+		}
+	}
+	return requestOriginElsewhere, true
+}
+
+func (c *ContextProviderImpl) callsAt(position int) []*metadata.CallGraphEdge {
+	if c.edgesAt == nil {
+		c.edgesAt = map[int][]*metadata.CallGraphEdge{}
+		for i := range c.meta.CallGraph {
+			edge := &c.meta.CallGraph[i]
+			c.edgesAt[edge.Position] = append(c.edgesAt[edge.Position], edge)
+		}
+	}
+	return c.edgesAt[position]
+}
+
+func buildsOutboundRequest(arg *metadata.CallArgument) bool {
+	if arg.GetKind() != metadata.KindCall || arg.Fun == nil || arg.Fun.GetKind() != metadata.KindSelector || arg.Fun.Sel == nil {
+		return false
+	}
+	name := arg.Fun.Sel.GetName()
+	return arg.Fun.Sel.GetPkg() == "net/http" && (name == "NewRequest" || name == "NewRequestWithContext")
 }
 
 // callSiteFrame evaluates a value at a call site with no tree path above it:

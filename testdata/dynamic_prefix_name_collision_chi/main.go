@@ -10,7 +10,8 @@ import (
 
 type Config struct{ base string }
 
-func (c *Config) BaseUri(res string) string { return c.base + res }
+// path names the placeholder, so it clashes with the routes' own param.
+func (c *Config) path(res string) string { return c.base + res }
 
 func h(w http.ResponseWriter, r *http.Request) {}
 
@@ -18,27 +19,27 @@ func main() {
 	r := chi.NewRouter()
 	conf := &Config{}
 
-	r.Route(conf.BaseUri("/a"), func(a chi.Router) {
+	r.Route(conf.path("/a"), func(a chi.Router) {
 		a.Get("/import/*", h)
 		a.Get("/item/{path}", h)
 	})
 	r.Route("/e/{path}", func(e chi.Router) {
-		e.Get(conf.BaseUri("/x"), h)
+		e.Get(conf.path("/x"), h)
 	})
-	r.Route(conf.BaseUri("/f"), func(f chi.Router) {
+	r.Route(conf.path("/f"), func(f chi.Router) {
 		f.Route("/{path}", func(f2 chi.Router) {
 			f2.Get("/y", h)
 		})
 	})
 	// Nested unresolved prefixes are one segment each (#690).
-	r.Route(conf.BaseUri("/c"), func(c chi.Router) {
-		c.Route(conf.BaseUri("/inner"), func(c2 chi.Router) {
+	r.Route(conf.path("/c"), func(c chi.Router) {
+		c.Route(conf.path("/inner"), func(c2 chi.Router) {
 			c2.Get("/leaf", h)
 		})
 	})
-	r.Route(conf.BaseUri("/g"), func(g chi.Router) {
-		g.Route(conf.BaseUri("/g2"), func(g2 chi.Router) {
-			g2.Route(conf.BaseUri("/g3"), func(g3 chi.Router) {
+	r.Route(conf.path("/g"), func(g chi.Router) {
+		g.Route(conf.path("/g2"), func(g2 chi.Router) {
+			g2.Route(conf.path("/g3"), func(g3 chi.Router) {
 				g3.Get("/deep", h)
 			})
 		})
@@ -57,8 +58,8 @@ func main() {
 	inner := chi.NewRouter()
 	inner.Get("/mounted", h)
 	outer := chi.NewRouter()
-	outer.Mount(conf.BaseUri("/inner"), inner)
-	r.Mount(conf.BaseUri("/outer"), outer)
+	outer.Mount(conf.path("/inner"), inner)
+	r.Mount(conf.path("/outer"), outer)
 
 	_ = http.ListenAndServe(":8080", r)
 }

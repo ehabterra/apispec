@@ -56,6 +56,8 @@ type ContextProviderImpl struct {
 	// storesIn backs sliceReader.stores: whether a function stores in a
 	// slice it is passed.
 	storesIn map[metadata.HandedSlice]bool
+
+	edgesAt map[int][]*metadata.CallGraphEdge
 }
 
 // NewContextProvider creates a new context provider

@@ -1,0 +1,48 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/ehabterra/apispec/internal/spec"
+)
+
+func TestTestdata_SameNamedCaller(t *testing.T) {
+	out := loadTestdata(t, "same_named_caller", spec.DefaultHTTPConfig())
+	noDanglingRefs(t, out)
+
+	want := map[string][]string{
+		"/billing":        nil,
+		"/billing/export": nil,
+		"/users":          {"page"},
+		"/users/export":   {"format"},
+	}
+	for path, names := range want {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			t.Fatalf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+		}
+		var got []string
+		for _, p := range op.Parameters {
+			got = append(got, p.Name)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, names) {
+			t.Errorf("GET %s parameters = %q, want %q", path, got, names)
+		}
+	}
+}
