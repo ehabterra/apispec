@@ -934,6 +934,21 @@ func (r *RoutePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	return r.MatchEdge(node.GetEdge())
 }
 
+// RegistersRoute reports whether the pattern matches edge and reads both the
+// path and the handler from its arguments, like fiber's `Get(path, h)`. A file
+// server (gin's `StaticFile(path, file)`) has no handler to read and is complete
+// without one. mux's `Path(p)` or `HandlerFunc(h)` is a part of a registration.
+func (r *RoutePatternMatcherImpl) RegistersRoute(edge *metadata.CallGraphEdge) bool {
+	p := r.pattern
+	if edge == nil || !p.PathFromArg || p.PathArgIndex >= len(edge.Args) {
+		return false
+	}
+	if _, ok := r.handlerArgIndex(edge); !ok && !p.FileServer {
+		return false
+	}
+	return r.MatchEdge(edge)
+}
+
 // IsVerbModifier reports whether the pattern matches edge and only qualifies
 // a registration with its verb — no path, no handler of its own, like mux's
 // `.Methods("GET")`. A call chained after one inherits that verb, so it cannot
@@ -2023,7 +2038,7 @@ func (s *SecurityPatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) boo
 		return false
 	}
 
-	return true
+	return !s.pattern.NotChained || edge.ChainParent == nil
 }
 
 // GetPattern returns the security pattern
