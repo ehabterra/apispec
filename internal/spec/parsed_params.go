@@ -15,6 +15,8 @@
 package spec
 
 import (
+	"go/constant"
+	"go/token"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -70,7 +72,8 @@ func applyParsedType(param *Parameter, parse *metadata.ParsedResult) {
 
 // applyTypeArgument documents a parameter as the type a generic accessor was
 // asked for (ParamPattern.TypeParam). A multi-value accessor returns a slice of
-// it, so there it is what one occurrence holds.
+// it, so there it is what one occurrence holds. The accessor's fallback is a Go
+// value, not the text a client sends.
 func applyTypeArgument(param *Parameter, kind string) {
 	if kind == "" || kind == "string" || param == nil || param.Schema == nil {
 		return
@@ -79,25 +82,41 @@ func applyTypeArgument(param *Parameter, kind string) {
 	if kind == "bool" {
 		typ = &Schema{Type: "boolean"}
 	}
-	if typ == nil {
-		// The fallback is a Go value of a type with a text form of its own:
-		// `5*time.Second` is not what a client writes.
-		own := *param.Schema
-		own.Default = nil
-		param.Schema = &own
-		return
-	}
-	if param.Schema.Type == "array" {
-		if items := refineString(param.Schema.Items, *typ, kind); items != nil {
-			list := *param.Schema
-			list.Items = items
-			param.Schema = &list
+	own := *param.Schema
+	fallback, _ := own.Default.(string)
+	own.Default = nil
+	switch {
+	case typ == nil:
+		// A type with a text form of its own: `5*time.Second` is not what a
+		// client writes.
+	case own.Type == "array":
+		if items := refineString(own.Items, *typ, kind); items != nil {
+			own.Items = items
+			param.parsed = true
 		}
-		return
+	default:
+		if refined := refineString(&own, *typ, kind); refined != nil {
+			own = *refined
+			param.parsed = true
+		}
+		// A route constraint may have given the schema its type already.
+		if value, ok := goScalar(kind, fallback); ok && own.Type == typ.Type {
+			own.Default = value
+		}
 	}
-	if schema := refineString(param.Schema, *typ, kind); schema != nil {
-		param.Schema = schema
+	param.Schema = &own
+}
+
+// goScalar reads a Go literal as a value of kind: `0x10` is 16 and `010` is 8,
+// which the text of a request is not.
+func goScalar(kind, literal string) (any, bool) {
+	if literal == "" {
+		return nil, false
 	}
+	if value := constant.MakeFromLiteral(literal, token.INT, 0); value.Kind() == constant.Int {
+		literal = value.ExactString()
+	}
+	return convertScalarDefault(kind, literal)
 }
 
 // refineString returns typ in place of a schema that says only "string", with

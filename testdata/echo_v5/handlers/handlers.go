@@ -113,6 +113,10 @@ func Typed(c *echo.Context) error {
 	_, _ = echo.QueryParamOr[float64](c, "ratio", 0.5)
 	_, _ = echo.QueryParamOr[string](c, "lang", "en")
 	_, _ = echo.QueryParamOr[time.Duration](c, "wait", 5)
+	_, _ = echo.QueryParamOr[int](c, "mask", 0x10)
+	// Read as a number and as text: any text is accepted.
+	_, _ = echo.QueryParam[int](c, "mixed")
+	_, _ = echo.QueryParam[string](c, "mixed")
 	return c.NoContent(http.StatusNoContent)
 }
 

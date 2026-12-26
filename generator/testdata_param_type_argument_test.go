@@ -33,7 +33,7 @@ func TestTestdata_ParamTypeArgument(t *testing.T) {
 			out += " of " + s.Items.Type + " " + s.Items.Format
 		}
 		if s.Default != nil {
-			out += fmt.Sprintf(" = %#v", s.Default)
+			out += fmt.Sprintf(" = %v", s.Default)
 		}
 		return out
 	}
@@ -56,8 +56,10 @@ func TestTestdata_ParamTypeArgument(t *testing.T) {
 		"ids":   "array  of integer int64",
 		"limit": "integer int64 = 20",
 		"ratio": "number double = 0.5",
-		"lang":  `string  = "en"`,
+		"lang":  "string  = en",
 		"wait":  "string ",
+		"mask":  "integer int64 = 16",
+		"mixed": "string ",
 	} {
 		p := findParam(typed, name)
 		if p == nil {
