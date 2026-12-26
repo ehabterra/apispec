@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`apispecui`: the exported insight report says what the run left out.** The
+  Markdown said "the spec resolved cleanly. Nothing to fix." while the page
+  reported registrations not documented, even for a project where every one was
+  left out. It now lists the strict findings of its run and the number of
+  registrations not documented, and the JSON export carries both as
+  `strictFindings` and `notDocumented`, as `/api/insight/overview` does. The
+  Quality gate card and the Strict mode checkboxes also read a gate of `all` as
+  every category, so the card no longer says "passing" beside a failed strict
+  check, and add up the findings of one category instead of showing the last.
+  With "redact identifiers" on, source paths inside the project are written
+  relative to it (#1065).
 - **Fiber v3 routes registered with `RouteChain` are documented.**
   `app.RouteChain("/events").Get(list).Post(create)` stored the path on the
   chain and registered each verb on the `Register` it returns, whose `Get` and

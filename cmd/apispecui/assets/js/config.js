@@ -4,7 +4,7 @@
 // / parameters / mounts / request context). Everything is bound to the
 // store and sent (structured) to /api/generate — no legacy editor.
 import { html, useState, useEffect, createContext, useContext } from "/assets/js/preact.js";
-import { useStore, setConfig, setState, getState } from "/assets/js/store.js";
+import { useStore, setConfig, setState, getState, gatedCategories } from "/assets/js/store.js";
 import { openLoadConfig, openSaveConfig, resetFrameworkDefaults, generate } from "/assets/js/actions.js";
 import { Info } from "/assets/js/components/charts.js";
 
@@ -1104,8 +1104,8 @@ function TrackerLimits() {
 // from the server so it cannot drift from the engine's.
 function StrictMode() {
   const s = useStore();
-  const gated = new Set(s.strict || []);
   const cats = s.strictCategories || [];
+  const gated = gatedCategories(s.strict, cats);
   const findings = s.strictFindings || [];
   const toggle = (cat, checked) => {
     const next = new Set(gated);
