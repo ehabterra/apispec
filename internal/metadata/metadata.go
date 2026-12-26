@@ -597,6 +597,10 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 		})
 	}
 
+	if metadata.calleeIndexEdges != len(metadata.CallGraph) {
+		metadata.indexCalleesByNamePkg()
+	}
+
 	// Process function return types to fill ResolvedType
 	metadata.ProcessFunctionReturnTypes()
 

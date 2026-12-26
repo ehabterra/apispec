@@ -318,9 +318,14 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
   A plain `any`/`interface{}` **parameter** is not affected: that resolves, and
   keeps resolving when one helper serves several routes with different types.
-  A cross-package type used as a **type argument** also loses its package in the
-  component name (`app_Page_Product`, where the same type returned directly is
-  `app_inner_Product`).
+  A **type argument** from another package keeps its package while the fields are
+  resolved, but the component name stays short (`app_Page_Product`, where the
+  same type returned directly is `app_inner_Product`) unless two instantiations
+  claim it or a struct field already names the same one in full. A config entry
+  with the short argument (`Page[Product]`) applies to every instantiation that
+  spells that way. A struct field whose argument is declared next to the
+  struct (`Users crud.Page[User]`, with `User` from the struct's own package)
+  still loses that package: its items point at `crud.User`.
 - **An `http.Handler` value read from somewhere the code's assignments do not
   show**, when several types in the module implement the interface. A variable,
   a helper's parameter and a function's result are followed, a handler wrapped
@@ -330,7 +335,15 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   the implementers might serve, so the route stays and no implementer's
   parameters or responses are documented on it. A wrapper given one handler that
   can be followed and one that cannot (`fallback(health{}, s.handler)`)
-  documents only the one that can.
+  documents only the one that can. With a single implementing type, that type
+  is documented without this lookup, unless the lookup meets a call to a
+  function outside the module: then the value is looked up as above, and an
+  operation summary may still be taken from the type's `ServeHTTP` comment. An
+  outside result stored in a package variable or a struct field, or returned by
+  a function held in a variable or itself returned by a call, is not met, so the
+  type is still documented there. A func converted inside a literal passed to
+  such a function (`lib.New(lib.Options{Handler: http.HandlerFunc(get)})`) is
+  not followed, so that route documents `default`.
 - **A call to `ServeHTTP` on an interface your module declares** (`type Server
   interface { ServeHTTP(…) }`), made by a handler or by a middleware around it.
   What the value holds is not looked up at that call, so the route also

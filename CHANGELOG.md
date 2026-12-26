@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer `{"message": string}`. Generic helpers are typed as strings. v4 output
   is unchanged (#1077).
 
+### Performance
+
+- **Projects with generic calls are analysed faster.** Tracing where a variable
+  comes from uses an index of the call graph, but the copies made of generic calls
+  were added after it was built, and from then on every trace read the whole
+  graph. On gitea a run takes 16% fewer instructions, with the same output.
+
 ### Fixed
 
 - **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
@@ -170,13 +177,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name is also the name of any package function the variable shadows, so the
   function's override would land on a route it is not registered on (#874).
   Name the function in the registration to override it (#892).
-- **A key read off a request the service sends is no longer a parameter when the
-  request is held in a field or taken from a response.** This covers an
-  unexported field whose every write is a request from `http.NewRequest`, and
-  `resp.Request` when the response comes from `http.Get`, `Head`, `Post` or
-  `PostForm`. A request built directly from the incoming one, or one that
-  cannot be placed, keeps its parameters, as does every field of a package with
-  a file left out of the analysis. As with a local variable, a key is lost when
+- **Generic instantiations over same-named types of different packages are
+  separate components.** `Page[alpha.User]` and `Page[beta.User]` were both
+  `crud_Page_User`, with `Items` pointing at `crud.User`. A type argument from
+  another package now keeps its package while the fields are resolved, so they
+  point at the right type. The component keeps its short `Page_User` name unless
+  two instantiations claim it, or a struct field already names the same one in
+  full; then the arguments are qualified (#1098). `typeMapping`, `externalTypes`
+  and `overrides` entries written with the short arguments (`Box[Time]`) still
+  match, and apply to every instantiation that spells that way. A field
+  whose argument is declared next to the struct (`Users crud.Page[User]`, with
+  `User` from the struct's own package) still loses that package.
+- **A handler returned by a library no longer borrows another type's
+  responses.** With one `ServeHTTP` type in the module,
+  `http.TimeoutHandler`, `http.StripPrefix` and other functions outside the
+  module were taken to return it, so a route documented that type's responses
+  even when nothing registered it. This covers a call written in the
+  registration or held in a local variable. A handler passed into such a call is
+  still documented, also when a call returns it beside an error
+  (`lo.Must(newItems())`) or a literal holds it
+  (`lib.New(lib.Options{Handler: newItems()})`), and a value that may also
+  come from outside documents none of the type's responses (#1100).
+- **A query or header key read off a request the service sends is no longer a
+  parameter when the request is held in a field or taken from a response.**
+  This covers an unexported field whose every write is a request from
+  `http.NewRequest`, and `resp.Request` when the response comes from `http.Get`,
+  `Head`, `Post` or `PostForm`. A request built directly from the incoming one
+  (its URL, or `r.Context()`), or one that cannot be placed, keeps its
+  parameters, as does every field of a package with a file left out of the
+  analysis. `FormValue` and `Cookie` reads are still documented, as they are on
+  a local variable. As with a local variable, a key is lost when
   the URL handed to `http.NewRequest` is read from a struct field such as
   `u.base` or joined with `+`, or when the key is copied onto the request
   afterwards (#1103).

@@ -394,7 +394,6 @@ func (m *Metadata) BuildCallGraphMaps() {
 	m.Callers = make(map[string][]*CallGraphEdge)
 	m.Callees = make(map[string][]*CallGraphEdge)
 	m.Args = make(map[string][]*CallGraphEdge)
-	m.calleeByNamePkg = make(map[calleeNamePkg][]*CallGraphEdge)
 
 	for i := range m.CallGraph {
 		edge := &m.CallGraph[i]
@@ -404,18 +403,29 @@ func (m *Metadata) BuildCallGraphMaps() {
 
 		m.Callers[callerBase] = append(m.Callers[callerBase], edge)
 		m.Callees[calleeBase] = append(m.Callees[calleeBase], edge)
-		// Buckets are appended in CallGraph order, so iterating one yields the
-		// matching edges in exactly the order a linear scan would visit them.
-		// That is what lets the index replace the scan without changing which
-		// edge wins (see calleeEdgesByNamePkg).
-		nk := calleeNamePkg{name: edge.Callee.Name, pkg: edge.Callee.Pkg}
-		m.calleeByNamePkg[nk] = append(m.calleeByNamePkg[nk], edge)
-
 		// Index arguments by their base IDs
 		for _, arg := range edge.Args {
 			argBase := StripToBase(arg.ID())
 			m.Args[argBase] = append(m.Args[argBase], edge)
 		}
+	}
+	m.indexCalleesByNamePkg()
+}
+
+// indexCalleesByNamePkg builds the index calleeEdgesByNamePkg answers from. It
+// is apart from the other maps because generation appends edges after they are
+// built, the copies of generic calls, and an index of the shorter graph answers
+// nothing.
+//
+// Buckets are appended in CallGraph order, so iterating one yields the matching
+// edges in exactly the order a linear scan would visit them. That is what lets
+// the index replace the scan without changing which edge wins.
+func (m *Metadata) indexCalleesByNamePkg() {
+	m.calleeByNamePkg = make(map[calleeNamePkg][]*CallGraphEdge)
+	for i := range m.CallGraph {
+		edge := &m.CallGraph[i]
+		nk := calleeNamePkg{name: edge.Callee.Name, pkg: edge.Callee.Pkg}
+		m.calleeByNamePkg[nk] = append(m.calleeByNamePkg[nk], edge)
 	}
 	m.calleeIndexEdges = len(m.CallGraph)
 }

@@ -418,8 +418,8 @@ type handlerSelection struct {
 // selectedValue is one handler value of a selection.
 type selectedValue struct {
 	// fanned is every handler method the value's type offers, selected the
-	// ones the value may hold. They differ only for an interface with several
-	// implementers; selected is then empty for an unbounded set.
+	// ones the value may hold. They differ only for an interface; selected is
+	// then empty for an unbounded set.
 	fanned, selected []string
 	// registered reports that the value is written in the registration's own
 	// statement, so its body is the route's.
@@ -428,8 +428,8 @@ type selectedValue struct {
 
 // handlerFan is what a handler argument's type alone offers.
 type handlerFan struct {
-	keys      []string
-	ambiguous bool
+	keys        []string
+	ofInterface bool
 }
 
 // handlerFanOf returns the handler methods arg's type offers, memoized per
@@ -440,7 +440,7 @@ func (e *Extractor) handlerFanOf(arg *metadata.CallArgument) handlerFan {
 	}
 	pkg, name, pointer := handlerValueTypeOf(arg)
 	fan := handlerFan{keys: handlerMethodKeys(arg.Meta, e.cfg.Framework.HandlerInterfaceMethods, pkg, name, pointer)}
-	fan.ambiguous = ambiguousHandlerValue(arg.Meta, fan.keys, pkg, name)
+	fan.ofInterface = len(fan.keys) > 0 && handlerInterfaceType(arg.Meta, pkg, name)
 	if e.handlerFans == nil {
 		e.handlerFans = map[*metadata.CallArgument]handlerFan{}
 	}
@@ -461,9 +461,11 @@ func (e *Extractor) selectValue(sel *handlerSelection, node TrackerNodeInterface
 	}
 	statement := statementOf(node)
 	value := &selectedValue{fanned: fan.keys, selected: fan.keys, registered: statement == sel.route}
-	if fan.ambiguous {
+	if fan.ofInterface {
 		value.selected, _ = handlerValueMethodKeys(arg.Meta, e.contextProvider, e.cfg.Framework.HandlerInterfaceMethods, node.GetEdge(), statement, arg)
-		sel.held = append(sel.held, value.selected...)
+		if len(fan.keys) > 1 {
+			sel.held = append(sel.held, value.selected...)
+		}
 	}
 	return value
 }
