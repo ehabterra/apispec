@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
+  more arms decoded a body, the last arm in the source kept its `requestBody` and
+  the others were documented as taking none. Each verb now has the body its arm
+  reads, for `switch` and `if` chains, in functions, methods and closures, and for
+  a route registered with an explicit verb. A body read before the dispatch, which
+  was dropped, is documented for every verb that reaches it: one inside
+  `if r.Method != http.MethodGet { … }` is not a `GET`'s (#834).
 - **A route registered on an outer router inside a chi `Route` or `Group`
   callback keeps that router's prefix.** Inside
   `r.Route("/api", func(api chi.Router) { api.Route("/sub", func(s chi.Router) {
