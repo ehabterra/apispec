@@ -5205,14 +5205,12 @@ func findFunctionByName(meta *metadata.Metadata, pkg, name string) *metadata.Fun
 // ast.Inspect records the closure's `err := NewX(…, status)` assignment on the
 // *enclosing* declared function or method (via the edge's ParentFunction).
 // Enclosing methods live in Type.Methods keyed by receiver, not in
-// file.Functions, so findFunctionByName alone would miss them.
+// file.Functions, so functionAssignmentMap alone would miss them.
 func callerAssignmentMap(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, varName string) map[string][]metadata.Assignment {
-	if fn := findFunctionByName(impl.meta, impl.GetString(edge.Caller.Pkg), impl.GetString(edge.Caller.Name)); fn != nil {
-		if len(fn.AssignmentMap[varName]) > 0 {
-			return fn.AssignmentMap
-		}
+	if am := functionAssignmentMap(impl, edge.Caller.Pkg, edge.Caller.RecvType, edge.Caller.Name, varName); am != nil {
+		return am
 	}
-	// The caller may itself be a METHOD, which findFunctionByName cannot see:
+	// The caller may itself be a METHOD, which functionAssignmentMap leaves out:
 	// methods are stored per-Type rather than in the file's function table. The
 	// method scope was reached only through ParentFunction, i.e. only for a
 	// closure declared inside one — so for a call written directly in a method
@@ -5231,12 +5229,21 @@ func callerAssignmentMap(impl *ContextProviderImpl, edge *metadata.CallGraphEdge
 	if pf == nil {
 		return nil
 	}
-	if fn := findFunctionByName(impl.meta, impl.GetString(pf.Pkg), impl.GetString(pf.Name)); fn != nil {
-		if len(fn.AssignmentMap[varName]) > 0 {
-			return fn.AssignmentMap
-		}
+	if am := functionAssignmentMap(impl, pf.Pkg, pf.RecvType, pf.Name, varName); am != nil {
+		return am
 	}
 	return methodAssignmentMap(impl.meta, impl.GetString(pf.Pkg), impl.GetString(pf.RecvType), impl.GetString(pf.Name), varName)
+}
+
+func functionAssignmentMap(impl *ContextProviderImpl, pkg, recv, name int, varName string) map[string][]metadata.Assignment {
+	if impl.GetString(recv) != "" {
+		return nil
+	}
+	fn := impl.meta.FunctionInPackage(impl.GetString(pkg), impl.GetString(name))
+	if fn == nil || len(fn.AssignmentMap[varName]) == 0 {
+		return nil
+	}
+	return fn.AssignmentMap
 }
 
 // assignmentsAt returns the assignments to the variable `name` visible at the

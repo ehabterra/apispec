@@ -228,6 +228,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variable's name. A mapping with only `pkgRegex` still applies to a literal in
   a variable, and not to an inline one, or to the calls a literal makes into its
   own package, directly or through other functions there (#997).
+- **A handler method no longer takes its variables from a same-named function in
+  another package.** `req := r.WithContext(ctx)` in `users.Handler.List` was
+  looked up in `billing.List` when that function also assigned a `req`, so the
+  parameters read off it were lost. The same went for a closure returned by a
+  method. A variable is now looked up only in the function or method that
+  contains the call (#1140).
 
 ## [0.5.19] - 2026-12-25
 
