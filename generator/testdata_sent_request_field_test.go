@@ -38,6 +38,7 @@ func TestTestdata_SentRequestField(t *testing.T) {
 		"/settled":     nil,
 		"/bound":       {"expr", "generic", "receiver"},
 		"/unbound":     nil,
+		"/unread":      {"channel", "closure"},
 		"/unmatched":   {"function", "library", "mapped"},
 		"/logged":      nil,
 		"/fixed":       nil,

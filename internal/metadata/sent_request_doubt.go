@@ -285,7 +285,7 @@ func (p *sentProgram) typesBehind(s *sentScan, call *ast.CallExpr) map[string]bo
 			w.expr(source)
 		}
 	}
-	if len(w.next) > 0 {
+	if w.unread || len(w.next) > 0 {
 		return nil
 	}
 	return w.found
@@ -298,6 +298,9 @@ type urlSources struct {
 	seen    map[sourceStep]bool
 	found   map[string]bool
 	next    []sourceExpr
+	// unread is set by a source nothing here can follow: a function value's
+	// result, or what a channel delivers.
+	unread bool
 }
 
 type sourceStep struct {
@@ -325,9 +328,15 @@ func (w *urlSources) expr(source sourceExpr) {
 			}
 		case *ast.CallExpr:
 			w.typed(s, n)
-			if fn := s.callee(n); fn != nil && w.enter(fn, nil) {
+			switch fn := s.callee(n); {
+			case fn == nil:
+				called := s.info.Types[n.Fun]
+				w.unread = w.unread || !called.IsType() && !called.IsBuiltin()
+			case w.enter(fn, nil):
 				w.next = append(w.next, w.program.returned(fn)...)
 			}
+		case *ast.UnaryExpr:
+			w.unread = w.unread || n.Op == token.ARROW
 		case *ast.Ident:
 			w.typed(s, n)
 			if v, ok := s.info.Uses[n].(*types.Var); ok && !v.IsField() {

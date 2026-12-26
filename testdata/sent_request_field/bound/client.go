@@ -63,6 +63,24 @@ func Unmatched(w http.ResponseWriter, r *http.Request) {
 	_ = c.URL.Query().Get("library")
 }
 
+type fromCall struct{ req *http.Request }
+
+type fromChannel struct{ req *http.Request }
+
+// Unread builds URLs from sources that can't be followed.
+func Unread(w http.ResponseWriter, r *http.Request) {
+	target := func() string { return r.URL.String() }
+	a := &fromCall{}
+	a.req, _ = http.NewRequest("GET", target(), nil)
+	_ = a.req.URL.Query().Get("closure")
+	queue := make(chan string, 1)
+	queue <- r.URL.String()
+	b := &fromChannel{}
+	b.req, _ = http.NewRequest("GET", <-queue, nil)
+	_ = b.req.URL.Query().Get("channel")
+	w.WriteHeader(204)
+}
+
 func Logged(w http.ResponseWriter, r *http.Request) {
 	out := build()
 	log.Printf("sending %v", out)
