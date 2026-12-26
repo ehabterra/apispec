@@ -65,6 +65,10 @@ func TestTestdata_OperationIDPackageName(t *testing.T) {
 		}
 	}
 
+	if opFor(out.Paths["/v2-literal"], "GET") == nil {
+		t.Error("GET /v2-literal missing")
+	}
+
 	// The handler's declaration is looked up by the same name, so its doc
 	// comment is found as well.
 	for path, summary := range map[string]string{
