@@ -249,6 +249,7 @@ type Metadata struct {
 	stringLists       map[PackageVar][]string
 	listWrites        map[PackageVar]bool
 	requestIndexReads map[string][]RequestIndexRead
+	sentReads         map[int][]int
 	// sortedTypeNames caches each FILE's type names in sorted order, with the
 	// type count they were sorted at — the same shape and the same reason as
 	// sortedFiles above, for the inner loop of astFileFromFn.
@@ -1879,12 +1880,6 @@ type CallArgument struct {
 	// same padding.
 	Local bool `yaml:"-"`
 
-	// Known lists the integers the argument can be where the call is written:
-	// under `case 401, 403:` of `switch code`, an argument `code` is one of the
-	// two. Nil when no switch says. Set on a call's own arguments only (issue
-	// #933).
-	Known *KnownInts `yaml:"-"`
-
 	// Param records, for an identifier, that it names a parameter or a
 	// receiver, a function literal's included. Name and Pkg are then those of a
 	// declared function the parameter happens to share a name with, which is not
@@ -1914,6 +1909,12 @@ type CallArgument struct {
 	// type alone cannot tell one from a parameter that shadows it. Not
 	// serialized: an in-memory fact for the spec layer.
 	Var *PackageVar `yaml:"-"`
+
+	// Known lists the integers the argument can be where the call is written:
+	// under `case 401, 403:` of `switch code`, an argument `code` is one of the
+	// two. Nil when no switch says. Set on a call's own arguments only (issue
+	// #933).
+	Known *KnownInts `yaml:"-"`
 }
 
 // Helper methods to get string values from StringPool indices
