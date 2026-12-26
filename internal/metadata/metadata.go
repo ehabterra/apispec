@@ -347,6 +347,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
+		metadata.recordSentRequests(files, fileToInfo, fset)
 		pkg := &Package{
 			Files: make(map[string]*File),
 		}
