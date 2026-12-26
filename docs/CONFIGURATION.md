@@ -562,7 +562,7 @@ Sub-keys of `framework`:
 | `responsePatterns` | Calls that write a response (status + body type). **Anchor any pattern that extracts a body type** — see below. |
 | `paramPatterns` | Calls that read a parameter, and its `in:` location. |
 | `mountPatterns` | Sub-router mounting (path-prefix composition). |
-| `securityPatterns` | Where/how auth middleware is applied (scope). |
+| `securityPatterns` | Where/how auth middleware is applied (scope). `notChained: true` limits a pattern to calls that are not made on another call's result: `r.Use(mw)` matches, `r.GET("/x", h).Use(mw)` does not. The first pattern that matches a call wins. |
 | `entrypointPatterns` | Struct fields holding a function a library calls back (a CLI `Action`/`RunE`), so routes registered there are reachable. Presets apply from your imports. |
 | `upgradePatterns` | Calls that switch the connection to another protocol (gorilla/websocket `Upgrader.Upgrade`, coder/websocket and nhooyr.io/websocket `Accept`, gofiber's `websocket.New`). See [Connection upgrades](#connection-upgrades). |
 | `handlerInterfaceMethods` | Method names that make a type a handler (`ServeHTTP`), so a route registered with a handler *value* is followed into it. |

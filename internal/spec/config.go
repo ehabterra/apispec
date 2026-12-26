@@ -1359,6 +1359,11 @@ type SecurityPattern struct {
 	RecvType          string `yaml:"recvType,omitempty" json:"recvType,omitempty"`
 	RecvTypeRegex     string `yaml:"recvTypeRegex,omitempty" json:"recvTypeRegex,omitempty"` // e.g. chi.*Mux / echo.*(Echo|Group)
 
+	// NotChained limits the pattern to calls that are not made on another call's
+	// result: `r.Use(mw)` matches, `r.GET("/x", h).Use(mw)` does not. It tells
+	// the two apart where both receivers have the same type.
+	NotChained bool `yaml:"notChained,omitempty" json:"notChained,omitempty"`
+
 	// Scope describes how far the matched middleware reaches. One of the
 	// SecurityScope* constants (router|subtree|route|wrapper).
 	Scope string `yaml:"scope,omitempty" json:"scope,omitempty"`

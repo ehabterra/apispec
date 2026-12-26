@@ -744,6 +744,7 @@ const PATTERN_FIELDS = {
   securityPatterns: [
     ...COMMON_MATCH,
     ["scope", "Scope", "select:router,subtree,route,wrapper", "How far the matched middleware reaches. router = routes registered on the same router AFTER this call (chi/echo/gin/mux Use) · subtree = everything inside the mounted group/closure · route = this single registration (chi With, per-route middleware args) · wrapper = the handler argument is wrapped by an auth function (net/http, mux Handle)."],
+    ["notChained", "Not chained", "bool", "Match only a call that is not made on another call's result: r.Use(mw), but not r.GET('/x', h).Use(mw)."],
     ["middlewareArgIndex", "Middleware arg index", "int", "Index of the first middleware argument. e.g. r.Use(mw) → 0, r.Group('/v1', mw) → 1."],
     ["middlewareVariadic", "Middleware variadic", "bool", "Collect every argument from that index to the end (Use(a, b, c))."],
     ["middlewareExcludeLast", "Exclude last arg", "bool", "With variadic: skip the final argument because it is the handler, not middleware — gin/fiber per-route middleware."],
