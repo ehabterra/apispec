@@ -233,12 +233,12 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   different statuses are told apart, and so are separate handler functions
   registered one per verb (`mux.HandleFunc("PUT /x", putX)`). One handler
   registered under several verbs still shares its schema across them.
-- **Request bodies on more than one verb of an `r.Method` split.** When two or
-  more arms decode a request body, only one verb keeps its `requestBody`: the
-  one with a resolved type over an `interface{}`, otherwise the last in source
-  order. The others are documented without one, also when each arm calls its
-  own function. One body-reading arm beside arms that read none is
-  documented correctly, and so are handlers registered one per verb.
+- **A request body read after an arm of an `r.Method` split.** Each verb has the
+  body its own arm reads, and one read ahead of the first arm is every verb's, except
+  those its block keeps out (`if r.Method != http.MethodGet { … }`). A
+  body read below an arm (`if r.Method == http.MethodGet { …; return }`, then a
+  decode) is given to none of the split's verbs, because whether they reach it
+  depends on how the arm ends.
 - **A verb list in a package variable.** `Methods(verbs...)` is read when
   `verbs` is a package-level `[]string` initialised with a literal of
   constants, and the same expression names the path and the handler, with no

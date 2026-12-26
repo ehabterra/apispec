@@ -32,13 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A key read off a request the service sends is no longer a parameter when the
-  request is held in a field or taken from a response.** This covers an
-  unexported field whose every write is a request from `http.NewRequest`, and
-  `resp.Request` when the response comes from `http.Get`, `Head`, `Post` or
-  `PostForm`. A request built from the incoming one, or one that cannot be
-  placed, keeps its parameters. As with a local variable, a key copied from the
-  incoming request onto the sent one is not documented (#1103).
+- **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
+  more arms decoded a body, the last arm in the source kept its `requestBody` and
+  the others were documented as taking none. Each verb now has the body its arm
+  reads, for `switch` and `if` chains, in functions, methods and closures, and for
+  a route registered with an explicit verb. A body read before the dispatch, which
+  was dropped, is documented for every verb that reaches it: one inside
+  `if r.Method != http.MethodGet { … }` is not a `GET`'s (#834).
 - **A route registered on an outer router inside a chi `Route` or `Group`
   callback keeps that router's prefix.** Inside
   `r.Route("/api", func(api chi.Router) { api.Route("/sub", func(s chi.Router) {
@@ -170,6 +170,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name is also the name of any package function the variable shadows, so the
   function's override would land on a route it is not registered on (#874).
   Name the function in the registration to override it (#892).
+- **A key read off a request the service sends is no longer a parameter when the
+  request is held in a field or taken from a response.** This covers an
+  unexported field whose every write is a request from `http.NewRequest`, and
+  `resp.Request` when the response comes from `http.Get`, `Head`, `Post` or
+  `PostForm`. A request built directly from the incoming one, or one that
+  cannot be placed, keeps its parameters, as does every field of a package with
+  a file left out of the analysis. As with a local variable, a key is lost when
+  the request is built from a string first taken off the incoming one, or has
+  the key copied onto it afterwards (#1103).
 
 ## [0.5.19] - 2026-12-25
 
