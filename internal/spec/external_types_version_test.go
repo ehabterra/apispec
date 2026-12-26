@@ -150,7 +150,12 @@ func TestMajorVersionFallbackKeepsArgumentPackages(t *testing.T) {
 			t.Errorf("%s: want the entry, got %+v", name, e)
 		}
 	}
-	if e := lookupExternalType(cfg, "example.org/crud.Box[example.org/wire/v2.Event]"); e != nil {
-		t.Errorf("an entry for wire.Event must not apply to wire/v2.Event, got %+v", e)
+	for _, name := range []string{
+		"example.org/crud.Box[example.org/wire/v2.Event]",
+		"*example.org/crud.Box[example.org/wire/v2.Event]",
+	} {
+		if e := lookupExternalType(cfg, name); e != nil {
+			t.Errorf("%s: an entry for wire.Event must not apply, got %+v", name, e)
+		}
 	}
 }
