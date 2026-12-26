@@ -934,6 +934,34 @@ func (r *RoutePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	return r.MatchEdge(node.GetEdge())
 }
 
+// RegistersRoute reports whether the pattern matches edge and reads both the
+// path and the handler from its arguments, like fiber's `Get(path, h)`. A
+// pathFromMount registration is complete the same way: the path is the
+// enclosing mount, and the handler is still on the call. A file server (gin's
+// `StaticFile(path, file)`) has no handler to read and is complete without one.
+// mux's `Path(p)` or `HandlerFunc(h)` is a part of a registration.
+func (r *RoutePatternMatcherImpl) RegistersRoute(edge *metadata.CallGraphEdge) bool {
+	p := r.pattern
+	if edge == nil {
+		return false
+	}
+	// A pathFromMount registration is complete without a path argument: the
+	// path is the enclosing mount, and the handler is still on the call.
+	if p.PathFromMount {
+		if _, ok := r.handlerArgIndex(edge); !ok && !p.FileServer {
+			return false
+		}
+		return r.MatchEdge(edge)
+	}
+	if !p.PathFromArg || p.PathArgIndex >= len(edge.Args) {
+		return false
+	}
+	if _, ok := r.handlerArgIndex(edge); !ok && !p.FileServer {
+		return false
+	}
+	return r.MatchEdge(edge)
+}
+
 // IsVerbModifier reports whether the pattern matches edge and only qualifies
 // a registration with its verb — no path, no handler of its own, like mux's
 // `.Methods("GET")`. A call chained after one inherits that verb, so it cannot
@@ -1176,11 +1204,10 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 	}
 
 	if r.pattern.PathFromMount {
-		// The path lives on the mount this call hangs under. An empty path
-		// means that prefix itself; leaving Path unset would make the route
-		// invalid and drop it.
+		// The path lives on the mount this call hangs under. PathEmpty stays
+		// false until that mount is known: without one the route must not be
+		// documented at "/".
 		routeInfo.Path = ""
-		routeInfo.PathEmpty = true
 		routeInfo.PathFromMount = true
 		found = true
 	} else if r.pattern.PathFromArg && len(edge.Args) > r.pattern.PathArgIndex {
@@ -2031,7 +2058,7 @@ func (s *SecurityPatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) boo
 		return false
 	}
 
-	return true
+	return !s.pattern.NotChained || edge.ChainParent == nil
 }
 
 // GetPattern returns the security pattern

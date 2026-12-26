@@ -96,10 +96,30 @@ type LazyTree struct {
 	// the Group call, not under main) — mirrored here by excluding them from
 	// the plain caller expansion.
 	claimed map[*metadata.CallGraphEdge]bool
+	// groupUnknown marks a registration a function literal makes on a variable of
+	// the function around it, when the literal runs after the variable may have
+	// changed (issue #1061).
+	groupUnknown map[string]bool
+	// capturedJoined are the registrations joinCaptured moved onto the variable
+	// they read. capturedUnder lists those a parameter of a function literal
+	// declares and nothing claimed: the literal is called by the router, so no
+	// call site binds the parameter, and the call belongs with the literal's
+	// own calls (issue #1124).
+	capturedJoined []*metadata.CallGraphEdge
+	capturedUnder  map[string][]*metadata.CallGraphEdge
 	// argWrite is the producer of a reused variable named as a call's argument,
 	// by the write that certainly reaches the call (#1053). A call that several
 	// writes may reach has no entry.
 	argWrite map[argSite]*metadata.AssignmentLink
+	// argWrites is the writes that may reach such a call when there are several:
+	// a helper's calls on its parameter are bound to each of them (#1071).
+	argWrites map[argSite][]*metadata.AssignmentLink
+	// groupWrites is the writes of the variables that hold one of several groups
+	// at some call, by the call that makes the group (see groupLineage).
+	groupWrites map[*metadata.CallGraphEdge]groupWrite
+	// mountPrefix reports whether a call mounts or groups routes under a prefix
+	// of its own. Installed by the extractor, as edgeMatches is; nil adds none.
+	mountPrefix func(*metadata.CallGraphEdge) bool
 	// calleeKeyAt maps a call site (position + callee name) to the node key of
 	// the edge written there; see argProducerKey.
 	calleeKeyAt map[string][]string
@@ -219,6 +239,10 @@ type LazyTree struct {
 	// field lookup that lands on the option call can step through to the
 	// value that was stored (CartAPIs(...) above).
 	producerArgs map[string][]string
+	// producerLink: producer callee ID -> the write of the call that produced
+	// the value, so a route's variable argument can carry a producer outside
+	// the analysed packages itself (see externalProducerEdge).
+	producerLink map[string]*metadata.AssignmentLink
 
 	// nodesBuilt counts distinct callee keys — what MaxNodesPerTree bounds. It is
 	// NOT the number of nodes: see nodesMaterialized, and issue #247 for why the
@@ -968,6 +992,9 @@ func (t *LazyTree) buildRelations() {
 	// edges under one arbitrary producer and claiming them away from the
 	// other nine.
 	edgesByRecvVar := map[string][]*metadata.CallGraphEdge{}
+	// Registrations a function literal makes on a variable of the function around
+	// it (issue #1061).
+	var captured []*metadata.CallGraphEdge
 	recvEdgeKey := func(varName string, caller *metadata.Call) string {
 		return varName + "\x00" + caller.BaseID()
 	}
@@ -984,6 +1011,9 @@ func (t *LazyTree) buildRelations() {
 			// claimed and bound with the variable's own calls (issue #718).
 			k := recvEdgeKey(cp.identAlias(edge, edge.CalleeVarName), &edge.Caller)
 			edgesByRecvVar[k] = append(edgesByRecvVar[k], edge)
+			if edge.Capture != nil {
+				captured = append(captured, edge)
+			}
 		}
 	}
 
@@ -1015,6 +1045,7 @@ func (t *LazyTree) buildRelations() {
 			writes[local] = append(writes[local], rel)
 		}
 	}
+	t.joinCaptured(captured, edgesByRecvVar, recvEdgeKey)
 	reused := t.reusedRouteVars(writes, recvEdgeKey)
 	for _, rel := range rels {
 		producerKey := strings.TrimPrefix(rel.Edge.Callee.ID(), "*")
@@ -1116,6 +1147,19 @@ func (t *LazyTree) buildRelations() {
 				unresolved = append(unresolved, paramClaim{bind: paramBind{arg: arg, edge: edge, param: param}, site: site, edges: paramEdges, forwarded: true})
 				continue
 			}
+			// A variable that may hold one of several groups binds the helper's
+			// calls to each (#1071). The first one alone is what res reads the
+			// binding as: a group the helper returns has one place.
+			if rels := t.argWritesOf(arg, edge); rels[0] != nil {
+				for i, rel := range rels {
+					b := paramBind{arg: arg, edge: edge, param: param, key: producerKeyOf(rel), write: rel}
+					paramClaims = append(paramClaims, paramClaim{bind: b, site: site, edges: paramEdges})
+					if i == 0 {
+						res.bind(site, b, paramEdges)
+					}
+				}
+				continue
+			}
 			producerKey, ok := t.argProducerKey(arg, edge, producerByVar)
 			if !ok {
 				// Resolved once the bindings that can be are known: a value a
@@ -1169,6 +1213,10 @@ func (t *LazyTree) buildRelations() {
 	t.assignIndex = map[assignmentKey]string{}
 	t.assignSlot = map[assignmentKey]int{}
 	t.producerArgs = map[string][]string{}
+	t.producerLink = map[string]*metadata.AssignmentLink{}
+	for _, rel := range t.argWrite {
+		t.producerLink[producerKeyOf(rel)] = rel
+	}
 	for _, rel := range rels {
 		akey := assignmentKey{
 			Name:      getString(meta, rel.Assignment.VariableName),
@@ -1192,6 +1240,7 @@ func (t *LazyTree) buildRelations() {
 		// call was given (WithCartRouter(cartRest.CartAPIs(app)) stores
 		// CartAPIs' result, not WithCartRouter's).
 		edge := rel.Edge
+		t.producerLink[producerID] = rel
 		t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], edge.Args,
 			recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, producerByVar)
 	}
@@ -1209,7 +1258,11 @@ func (t *LazyTree) buildRelations() {
 		if len(place.path) == 0 && t.framesBinding(c.bind.edge) {
 			if frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg); ok {
 				t.bindingFrames[place.key] = append(t.bindingFrames[place.key], frame)
-				t.paramEdgesAt[frame.arg] = append(t.paramEdgesAt[frame.arg], c.edges...)
+				// One frame hangs under each group the argument may hold; it
+				// lists the helper's calls once.
+				if c.bind.write == nil || len(t.paramEdgesAt[frame.arg]) == 0 {
+					t.paramEdgesAt[frame.arg] = append(t.paramEdgesAt[frame.arg], c.edges...)
+				}
 				t.notePackageVarFrame(frame.arg, c.bind, c.edges)
 			} else {
 				t.bindReturned(place, c.edges)
@@ -1220,6 +1273,7 @@ func (t *LazyTree) buildRelations() {
 		t.noteMoved(c.bind.edge, c.bind.arg, place, c.edges)
 		t.markBound(c.site, c.edges)
 	}
+	t.placeCapturedParams()
 }
 
 // appendArgProducers appends to ids the producers of the values a producing
@@ -1386,6 +1440,16 @@ func (t *LazyTree) SetEdgeMatcher(match func(*metadata.CallGraphEdge) bool) {
 	t.reach, t.reachBuilt = nil, false
 }
 
+// SetMountPrefix supplies the predicate deciding whether a call mounts or groups
+// routes under a prefix of its own, which tells a group that is another path
+// from one that only adds middleware (see outermost). Installed by the
+// extractor before it walks, as SetEdgeMatcher is.
+func (t *LazyTree) SetMountPrefix(match func(*metadata.CallGraphEdge) bool) {
+	if t != nil {
+		t.mountPrefix = match
+	}
+}
+
 // addEntrypointRoots appends a root per qualifying entrypoint. Called from
 // buildRelations (which every expansion path already goes through) rather than
 // from the constructor, because the candidate set comes out of the same walk that
@@ -1474,6 +1538,7 @@ func (t *LazyTree) edgesFor(baseKey string) []*metadata.CallGraphEdge {
 		}
 		out = append(out, edge)
 	}
+	out = append(out, t.capturedUnder[baseKey]...)
 	t.calleeEdges[baseKey] = out
 	return out
 }
@@ -2412,13 +2477,27 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// site's frame under it would nest the frames into one another.
 	ownFrame := n.isArgument && (len(t.paramEdgesAt[n.arg]) > 0 || len(t.forwardSpecs[n.arg]) > 0)
 	var frames []childSpec
-	for _, producerID := range n.argProducerIDs() {
+	producers := n.argProducerIDs()
+	if ownFrame && n.edge != nil && t.argWritesOf(*n.arg, n.edge)[0] != nil {
+		// The frame hangs under each group the variable may hold, and lists what
+		// belongs to all of them: the calls of one would land under the others.
+		producers = nil
+	}
+	for i, producerID := range producers {
 		if edges := t.receiverChildren[producerID]; len(edges) > 0 {
 			keyID, interned := t.keyIDs[producerID]
 			for _, edge := range edges {
 				if interned && t.framedApart(edge, keyID) {
 					continue
 				}
+				appendCallee(edge, false)
+			}
+		}
+		// Only the variable's own producer, which comes first: the rest are the
+		// values that producer was given, and `pkgH = drop(w)` registers what
+		// drop returns, not w.
+		if i == 0 {
+			if edge := n.externalProducerEdge(producerID); edge != nil {
 				appendCallee(edge, false)
 			}
 		}
@@ -2632,6 +2711,69 @@ func (n *LazyNode) argProducerIDs() []string {
 		return ids
 	}
 	return n.packageVarArgProducerIDs()
+}
+
+// externalProducerEdge returns the call that produced a route registration's
+// variable argument when that call is to a function outside the analysed
+// packages, and nil otherwise.
+//
+// `h := websocket.New(echo); app.Get("/ws", h)` resolves h to its producer, but
+// what the producer contributes is its body and the calls claimed under it, and
+// a library function has neither. The call itself is still a fact a matcher
+// reads (fiber's websocket.New is an upgrade), and the inline
+// `app.Get("/ws", websocket.New(echo))` has it as the argument's own node, so
+// without it the variable form documented a plain route (issue #895). A
+// producer in the module needs nothing more: its body already is the subtree.
+//
+// Only an argument of a registration, like the handlers handed down to one
+// (routeArg): every other variable whose producer is a library call — a
+// database handle, a parsed query value — would otherwise repeat that call
+// beneath each use.
+func (n *LazyNode) externalProducerEdge(producerID string) *metadata.CallGraphEdge {
+	if !n.isArgument || !n.tree.routeArg(n.arg) {
+		return nil
+	}
+	rel := n.tree.producerLink[producerID]
+	if rel == nil || rel.Edge == nil {
+		return nil
+	}
+	if _, analysed := n.tree.meta.Packages[getString(n.tree.meta, rel.Edge.Callee.Pkg)]; analysed {
+		return nil
+	}
+	if !producedByOwnWrite(n.tree.meta, rel) || !n.producerMayReach(rel) {
+		return nil
+	}
+	return rel.Edge
+}
+
+// producedByOwnWrite reports whether rel's call is written in rel's own
+// assignment. A link can pair a variable's last write with a call of an earlier
+// one: in `h := http.TimeoutHandler(…); h = http.HandlerFunc(two)` the
+// conversion is no call, so the link holds the second write and TimeoutHandler,
+// and that the second write reaches the route says nothing about the call.
+func producedByOwnWrite(meta *metadata.Metadata, rel *metadata.AssignmentLink) bool {
+	if rel.Assignment == nil {
+		return false
+	}
+	return callsInWrites([]*metadata.AssignmentLink{rel})[getString(meta, rel.Edge.Position)] == rel
+}
+
+// producerMayReach reports whether rel's write can be the argument's value at
+// the registration. Where the write and the registration share a function, the
+// write must certainly reach it: `h := websocket.New(echo); h = listItems;
+// app.Get("/x", h)` registers listItems, and the assignment index, which keeps
+// only calls, still names websocket.New for h. A write in another function (a
+// package variable set in init) is not placed against the registration.
+func (n *LazyNode) producerMayReach(rel *metadata.AssignmentLink) bool {
+	meta := n.tree.meta
+	if n.edge == nil || n.arg.GetKind() != metadata.KindIdent ||
+		getString(meta, rel.Edge.Caller.Name) != getString(meta, n.edge.Caller.Name) ||
+		getString(meta, rel.Edge.Caller.Pkg) != getString(meta, n.edge.Caller.Pkg) {
+		return true
+	}
+	rels := []*metadata.AssignmentLink{rel}
+	flow := n.tree.contextProvider().controlFlow()
+	return len(reachingLinks(meta, flow, n.edge, n.arg.GetName(), rels, callsInWrites(rels))) == 1
 }
 
 // scopeArgProducerIDs is argProducerIDs through the assignment index, keyed by

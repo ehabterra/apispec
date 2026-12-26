@@ -16,6 +16,7 @@ package spec
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
@@ -59,7 +60,7 @@ func (t *LazyTree) reusedRouteVars(writes map[string][]*metadata.AssignmentLink,
 			if !names[name] {
 				return
 			}
-			if local := recvEdgeKey(name, &edge.Caller); writes[local] != nil && reused[local] == nil {
+			if local := recvEdgeKey(name, declaringFunc(edge, name)); writes[local] != nil && reused[local] == nil {
 				used = append(used, local)
 			}
 		}
@@ -110,7 +111,9 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 	}
 
 	// choice[local][edge] is the links of the writes the call belongs to. A call
-	// with no entry is left as it was.
+	// with no entry is left as it was. madeFrom[local][w] is the links w itself is
+	// made from (`g = g.Group("/admin")`).
+	madeFrom := map[string]groupOrigins{}
 	choice := map[string]map[*metadata.CallGraphEdge][]*metadata.AssignmentLink{}
 	for _, c := range claims {
 		rels := reused[c.local]
@@ -119,7 +122,7 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 		}
 		name := getString(meta, rels[0].Assignment.VariableName)
 		picks := map[*metadata.CallGraphEdge][]*metadata.AssignmentLink{}
-		madeFrom := map[*metadata.AssignmentLink][]*metadata.AssignmentLink{}
+		from := groupOrigins{}
 		for _, edge := range c.edges {
 			reach := reachingLinks(meta, flow, edge, name, rels, inside[c.local])
 			if len(reach) == 0 {
@@ -127,12 +130,14 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 			}
 			picks[edge] = reach
 			if own := inside[c.local][getString(meta, edge.Position)]; own != nil {
-				madeFrom[own] = append(madeFrom[own], reach...)
+				from[own] = append(from[own], reach...)
 			}
 		}
+		madeFrom[c.local] = from
 		for edge, reach := range picks {
-			reach = outermost(reach, madeFrom)
+			reach = outermost(reach, from, t.addsPrefix)
 			picks[edge] = reach
+			t.noteAlternatives(c.local, reach, from)
 			res.claimedBy[edge] = nil // several: no single parent
 			if len(reach) == 1 {
 				res.claimedBy[edge] = reach[0]
@@ -155,17 +160,26 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 			if rels == nil {
 				continue
 			}
-			// Undecided is left to the readers that keep alternatives (a handler
-			// value held in a variable, #977); only a write that certainly
-			// reaches the call names its producer.
 			reach := reachingLinks(meta, flow, edge, name, rels, inside[local])
-			if len(reach) != 1 {
-				continue
+			reach = outermost(reach, madeFrom[local], t.addsPrefix)
+			site := argSite{edge, name}
+			switch len(reach) {
+			case 0:
+			case 1:
+				if t.argWrite == nil {
+					t.argWrite = map[argSite]*metadata.AssignmentLink{}
+				}
+				t.argWrite[site] = reach[0]
+			default:
+				// Undecided is left to the readers that keep alternatives (a
+				// handler value held in a variable, #977), except for a helper's
+				// parameter, which is bound to each of them (#1071).
+				if t.argWrites == nil {
+					t.argWrites = map[argSite][]*metadata.AssignmentLink{}
+				}
+				t.argWrites[site] = reach
+				t.noteAlternatives(local, reach, madeFrom[local])
 			}
-			if t.argWrite == nil {
-				t.argWrite = map[argSite]*metadata.AssignmentLink{}
-			}
-			t.argWrite[argSite{edge, name}] = reach[0]
 		}
 	}
 
@@ -190,13 +204,18 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 	return out
 }
 
+// groupOrigins is, for each write of one variable, the writes of it that may be
+// the value its own group is made from.
+type groupOrigins map[*metadata.AssignmentLink][]*metadata.AssignmentLink
+
 // outermost drops, of the groups a call may belong to, the ones another of them
-// is made from. In `if auth { g = g.Group("", jwt) }` the call below hangs under
-// the new group, whose own place under the old one gives it the whole prefix; a
-// copy under the old group alone is what dropSubsumedMountPrefixes would drop
-// again, and with one more `if` after another it would double the routes' subtree
-// each time.
-func outermost(reach []*metadata.AssignmentLink, madeFrom map[*metadata.AssignmentLink][]*metadata.AssignmentLink) []*metadata.AssignmentLink {
+// is made from without a prefix of its own. In `if auth { g = g.Group("", jwt) }`
+// the call below hangs under the new group, whose own place under the old one
+// gives it the whole prefix; a copy under the old group alone documents the same
+// path, and with one more `if` after another it would double the routes' subtree
+// each time. A new group that adds a prefix is another path, so both stay: `if
+// admin { g = g.Group("/admin") }` serves the call below at either (#1071).
+func outermost(reach []*metadata.AssignmentLink, madeFrom groupOrigins, addsPrefix func(*metadata.AssignmentLink) bool) []*metadata.AssignmentLink {
 	if len(reach) < 2 {
 		return reach
 	}
@@ -206,7 +225,7 @@ func outermost(reach []*metadata.AssignmentLink, madeFrom map[*metadata.Assignme
 			break
 		}
 		if slices.ContainsFunc(kept, func(other *metadata.AssignmentLink) bool {
-			return other != rel && slices.Contains(madeFrom[other], rel)
+			return other != rel && slices.Contains(madeFrom[other], rel) && !addsPrefix(other)
 		}) {
 			kept = slices.DeleteFunc(kept, func(k *metadata.AssignmentLink) bool { return k == rel })
 		}
@@ -214,10 +233,99 @@ func outermost(reach []*metadata.AssignmentLink, madeFrom map[*metadata.Assignme
 	return kept
 }
 
+// addsPrefix reports whether the calls that make a write's group, the last one
+// and those it is chained on, put a prefix in front of its routes.
+func (t *LazyTree) addsPrefix(rel *metadata.AssignmentLink) bool {
+	if t.mountPrefix == nil {
+		return false
+	}
+	for edge := rel.Edge; edge != nil; edge = edge.ChainParent {
+		if t.mountPrefix(edge) {
+			return true
+		}
+	}
+	return false
+}
+
+// groupWrite is a write of a variable that holds one of several groups: the
+// variable, by recvEdgeKey, and the calls whose groups this one is made from.
+type groupWrite struct {
+	local string
+	from  []*metadata.CallGraphEdge
+}
+
+// noteAlternatives records the writes a call may belong to when there are
+// several, with what they are made from, for groupLineage to read.
+func (t *LazyTree) noteAlternatives(local string, reach []*metadata.AssignmentLink, madeFrom groupOrigins) {
+	if len(reach) < 2 {
+		return
+	}
+	var note func(rel *metadata.AssignmentLink)
+	note = func(rel *metadata.AssignmentLink) {
+		if _, seen := t.groupWrites[rel.Edge]; seen {
+			return
+		}
+		if t.groupWrites == nil {
+			t.groupWrites = map[*metadata.CallGraphEdge]groupWrite{}
+		}
+		w := groupWrite{local: local}
+		for _, from := range madeFrom[rel] {
+			w.from = append(w.from, from.Edge)
+		}
+		t.groupWrites[rel.Edge] = w
+		for _, from := range madeFrom[rel] {
+			note(from)
+		}
+	}
+	for _, rel := range reach {
+		note(rel)
+	}
+}
+
+// groupLineage returns the alternative groups n hangs under, innermost first:
+// which of the groups a variable may hold this copy of the call belongs to. ok
+// is false when n hangs under none, or under one that is made from another the
+// ancestry does not show — an incomplete copy, not an alternative.
+func (n *LazyNode) groupLineage() (lineage []*metadata.CallGraphEdge, ok bool) {
+	writes := n.tree.groupWrites
+	if len(writes) == 0 {
+		return nil, false
+	}
+	open := map[string]groupWrite{} // the innermost write of each variable still to be placed
+	for cur := n; cur != nil; cur = cur.parent {
+		w, isWrite := writes[cur.edge]
+		if !isWrite || cur.isArgument {
+			continue
+		}
+		if inner, seen := open[w.local]; seen && len(inner.from) > 0 && !slices.Contains(inner.from, cur.edge) {
+			return nil, false
+		}
+		open[w.local] = w
+		lineage = append(lineage, cur.edge)
+	}
+	for _, w := range open {
+		if len(w.from) > 0 {
+			return nil, false
+		}
+	}
+	return lineage, len(lineage) > 0
+}
+
 // argSite is a variable named as an argument of one call.
 type argSite struct {
 	edge *metadata.CallGraphEdge
 	name string
+}
+
+// argWritesOf returns the writes that may be the value of arg at edge when
+// there are several, else a single nil: the argument is read as it is.
+func (t *LazyTree) argWritesOf(arg metadata.CallArgument, edge *metadata.CallGraphEdge) []*metadata.AssignmentLink {
+	if arg.GetKind() == metadata.KindIdent {
+		if rels := t.argWrites[argSite{edge, arg.GetName()}]; len(rels) > 0 {
+			return rels
+		}
+	}
+	return []*metadata.AssignmentLink{nil}
 }
 
 // callsInWrites maps the position of each call written inside a write of the
@@ -274,6 +382,13 @@ func reachingLinks(meta *metadata.Metadata, flow *blockIndex, edge *metadata.Cal
 		}
 	}
 	at := callPoint(edge)
+	if c := edge.Capture; c != nil && !c.Late && c.At != 0 {
+		// A literal that runs where it is written reads the variable there: the
+		// writes below it have not happened, and the write inside the literal's
+		// own text is not the one that reaches it.
+		file, line, col := parsePosition(getString(meta, c.At))
+		at = readPoint{pos: codePos{file: file, line: line, col: col - 1}}
+	}
 	if own := inside[getString(meta, edge.Position)]; own != nil {
 		// `g = g.Group("/admin")` reads g before it writes it.
 		at = readPoint{pos: assignmentPos(meta, own.Assignment), strict: true}
@@ -283,9 +398,18 @@ func reachingLinks(meta *metadata.Metadata, flow *blockIndex, edge *metadata.Cal
 	if none || !placed {
 		return nil
 	}
+	writes := make([]codePos, len(chosen))
+	for i, w := range chosen {
+		writes[i] = assignmentPos(meta, w)
+	}
 	reach := make([]*metadata.AssignmentLink, 0, len(chosen))
-	for _, w := range chosen {
-		pos := assignmentPos(meta, w)
+	ordered := body.vars == nil || !body.vars.Jumps // a goto may jump over both arms
+	for _, pos := range writes {
+		// An `if` with an `else` that moves the group in both arms leaves no run
+		// where the call is made on the one before it.
+		if ordered && len(writes) > 1 && flow.rewrittenBefore(pos, writes, at.pos) {
+			continue
+		}
 		i := slices.IndexFunc(rels, func(rel *metadata.AssignmentLink) bool {
 			return assignmentPos(meta, rel.Assignment) == pos
 		})
@@ -300,3 +424,173 @@ func reachingLinks(meta *metadata.Metadata, flow *blockIndex, edge *metadata.Cal
 	}
 	return reach
 }
+
+// declaringFunc is the function whose variable name is in a call of edge: the
+// one that declares it, which for a variable a literal captures is not the
+// literal the call is written in (issue #1061).
+func declaringFunc(edge *metadata.CallGraphEdge, name string) *metadata.Call {
+	if edge.Capture != nil && name == edge.CalleeVarName {
+		return &edge.Capture.From
+	}
+	return &edge.Caller
+}
+
+// joinCaptured puts the registrations a function literal makes on a variable it
+// takes from the function around it with that variable's own calls, so they
+// belong to its group and carry its prefix. The write that matters is the one
+// that reaches the literal's call, which is read where the literal is written:
+// that is the same unless the literal is stored and run after the variable
+// changed, and then no write can be named, so the registration is left out
+// (and reported) rather than documented under the wrong group or none.
+func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvVar map[string][]*metadata.CallGraphEdge, recvEdgeKey func(string, *metadata.Call) string) {
+	if len(captured) == 0 {
+		return
+	}
+	handing := t.handingCalls(captured)
+	// A variable's calls are joined together once any of them registers: its
+	// `Use` is what guards the routes, and left behind it would leave them open.
+	// A call on a variable nothing registers on (`svc.Find(id)` in a handler
+	// literal) stays where it is.
+	byVar := map[string][]*metadata.CallGraphEdge{}
+	registers := map[string]bool{}
+	var keys []string
+	for _, edge := range captured {
+		// A literal handed to a call that registers or leads to a registration
+		// may be scoped by it: `m.Group("/p", func() { m.Get("/x", h) })` puts
+		// `/p` on what the literal registers, wherever `m` is declared. That
+		// scope is what the tree already gives the call there, and a second
+		// placement under the variable's group would drop it (and double the
+		// tree of a router that registers everything this way).
+		//
+		// The scope is the nesting only when the callback takes no router of
+		// its own. chi's Route and Group hand the callback a router, and a
+		// route the literal registers on a router from outside keeps that
+		// router's prefix (issue #1124): joining it to the variable's own
+		// calls is what gives it that prefix.
+		if slices.ContainsFunc(edge.Capture.HandedTo, func(pos int) bool {
+			return slices.ContainsFunc(handing[pos], func(h *metadata.CallGraphEdge) bool {
+				return (t.routeMatch(h) || t.leadsToRoute(h.Callee.BaseID())) && !h.CallbackHasParams
+			})
+		}) {
+			continue
+		}
+		local := recvEdgeKey(edge.CalleeVarName, &edge.Capture.From)
+		if byVar[local] == nil {
+			keys = append(keys, local)
+		}
+		byVar[local] = append(byVar[local], edge)
+		registers[local] = registers[local] || t.registersOrLeads(edge, 0)
+	}
+	for _, local := range keys {
+		// The routes may all be outside the literal, which only makes the `Use`.
+		if !registers[local] && !slices.ContainsFunc(edgesByRecvVar[local], func(edge *metadata.CallGraphEdge) bool { return t.registersOrLeads(edge, 0) }) {
+			continue
+		}
+		for _, edge := range byVar[local] {
+			if edge.Capture.Late && edge.Capture.Rewritten {
+				if t.groupUnknown == nil {
+					t.groupUnknown = map[string]bool{}
+				}
+				t.groupUnknown[edge.Callee.ID()] = true
+				continue
+			}
+			edgesByRecvVar[local] = append(edgesByRecvVar[local], edge)
+			t.capturedJoined = append(t.capturedJoined, edge)
+		}
+	}
+}
+
+// placeCapturedParams puts a joined registration with the calls of the literal
+// that declares the variable, when that variable is the literal's parameter and
+// no assignment or call site claimed the call. chi calls the Route callback
+// itself, so the parameter is bound by no analysed call, and a registration
+// left in the inner callback would keep that callback's prefix (issue #1124).
+// A parameter a call site does bind stays with that binding.
+func (t *LazyTree) placeCapturedParams() {
+	if len(t.capturedJoined) == 0 {
+		return
+	}
+	bound := map[*metadata.CallGraphEdge]bool{}
+	for _, at := range t.boundAt {
+		for edge := range at {
+			bound[edge] = true
+		}
+	}
+	t.capturedUnder = map[string][]*metadata.CallGraphEdge{}
+	for _, edge := range t.capturedJoined {
+		if edge.Capture == nil || t.claimed[edge] || bound[edge] {
+			continue
+		}
+		if !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) {
+			continue
+		}
+		t.claimed[edge] = true
+		key := edge.Capture.From.BaseID()
+		t.capturedUnder[key] = append(t.capturedUnder[key], edge)
+	}
+	for key, edges := range t.capturedUnder {
+		slices.SortFunc(edges, func(a, b *metadata.CallGraphEdge) int {
+			return a.Position - b.Position
+		})
+		t.capturedUnder[key] = edges
+	}
+}
+
+// registersOrLeads reports whether a call is a registration, leads to one, or has
+// a call chained on it that does (`g.Use(auth).GET("/x", h)`).
+func (t *LazyTree) registersOrLeads(edge *metadata.CallGraphEdge, depth int) bool {
+	if t.routeMatch == nil || t.routeMatch(edge) || t.leadsToRoute(edge.Callee.BaseID()) {
+		return true
+	}
+	if depth > 8 {
+		return false
+	}
+	return slices.ContainsFunc(t.chainChildren[strings.TrimPrefix(edge.Callee.ID(), "*")], func(c *metadata.CallGraphEdge) bool {
+		return t.registersOrLeads(c, depth+1)
+	})
+}
+
+// handingCalls are the call-graph edges at the positions the captured calls'
+// literals are handed to, by position. None when nothing scopes a literal: the
+// route matcher is what says a call may.
+func (t *LazyTree) handingCalls(captured []*metadata.CallGraphEdge) map[int][]*metadata.CallGraphEdge {
+	if t.routeMatch == nil {
+		return nil
+	}
+	need := map[int]bool{}
+	for _, edge := range captured {
+		for _, pos := range edge.Capture.HandedTo {
+			need[pos] = true
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	handing := map[int][]*metadata.CallGraphEdge{}
+	for i := range t.meta.CallGraph {
+		if edge := &t.meta.CallGraph[i]; need[edge.Position] {
+			handing[edge.Position] = append(handing[edge.Position], edge)
+		}
+	}
+	return handing
+}
+
+// groupUnknownAt reports whether the registration at edge, or the call it is
+// chained on, is one whose group is not known (see joinCaptured). The marks are
+// by call site: a ChainParent points at the edge as it was before it was stored
+// in the call graph. The extractor finds this method by its name.
+func (t *LazyTree) groupUnknownAt(edge *metadata.CallGraphEdge) bool {
+	if len(t.groupUnknown) == 0 {
+		return false
+	}
+	for ; edge != nil; edge = edge.ChainParent {
+		if t.groupUnknown[edge.Callee.ID()] {
+			return true
+		}
+	}
+	return false
+}
+
+var _ interface {
+	groupUnknownAt(*metadata.CallGraphEdge) bool
+} = (*LazyTree)(nil)

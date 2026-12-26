@@ -39,7 +39,8 @@ example](#minimal-example-gin) below, or from the effective config that
     ```
 
     A misspelt name fails the run and lists the valid ones. An empty list
-    (`routePatterns: []`) still means *none*.
+    (`routePatterns: []`) still means *none*, and so does a list that is named in
+    `replaceDefaults` but not written at all.
 - **Presets still apply on top of your config.** Import-gated security/auth
   mappings, CLI entrypoint fields and derived router-wrapper patterns are added
   to whatever you supply; your own entries take precedence.
@@ -91,6 +92,17 @@ framework:
       pathArgIndex: 1
       handlerFromArg: true
       handlerArgIndex: 2
+    # Verbs as the last, variadic argument: `Handle("/search", h, "GET", "POST")`.
+    # Every argument from methodArgIndex on is a verb.
+    - callRegex: ^Handle$
+      recvTypeRegex: ^example\.com/app\.\*?Router$
+      methodFromArg: true
+      methodArgVariadic: true
+      methodArgIndex: 2
+      pathFromArg: true
+      pathArgIndex: 0
+      handlerFromArg: true
+      handlerArgIndex: 1
   requestBodyPatterns:
     - callRegex: ^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm|ShouldBind)$
       typeFromArg: true
@@ -126,7 +138,7 @@ framework:
 | `externalDocs` | object | OpenAPI `externalDocs` block. |
 | `typeMapping` | list | Map a Go type to a fixed OpenAPI schema. |
 | `externalTypes` | list | Give a package/external type a custom schema. |
-| `overrides` | list | Per-handler summary and tags. |
+| `overrides` | list | Per-handler summary, description, tags and response overrides. |
 | `include` / `exclude` | object | Filter which files/packages/functions/types are analysed. |
 | `defaults` | object | Fallback content types and response status. |
 | `naming` | object | How operationIds and component names are spelled. |
@@ -235,24 +247,28 @@ externalTypes:
 
 ## `overrides`
 
-Manual, per-handler overrides applied by function name. Today they set an
-operation's summary and tags; they cannot add, remove or retype a response.
+Manual, per-handler overrides applied by function name. Useful when static
+analysis cannot recover a summary or description, when middleware adds a status
+outside the handler, or when a response's body type needs to be set by hand;
+they do not remove statuses already detected on the route.
 
 ```yaml
 overrides:
-  - functionName: github.com/your-org/service/internal/api.GetUser
+  - functionName: GetUser
     summary: Fetch a user by ID
+    description: Returns the user record for the given ID.
+    responseStatus: 401
     tags: [users]
 ```
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `functionName` | string | The handler's package-qualified name, as the default `full` operationId shows it for a function handler. A bare `GetUser` matches nothing. |
-| `summary` | string | Operation summary. |
+| `functionName` | string | Bare function or method name (`GetUser`), receiver and method (`Handler.GetUser`), package-qualified name (`api.GetUser`), or full import path (`github.com/your-org/service/internal/api.GetUser`). A bare name matches every handler of that name across packages; qualify with `pkg.Func` or `Type.Method` to target one. For a handler read from a struct field (`deps.Handler.List`), `Type.Method` names the method's receiver type (`UserHandler.List`), not the field; the field path matches only in full (`Deps.Handler.List`, or with its package). A handler held in a local variable or a parameter (`fv := api.GetUser`), or written as a function literal, matches no override. |
+| `summary` | string | Operation summary (replaces any Go doc-comment summary). |
+| `description` | string | Operation description (replaces any Go doc-comment description). |
 | `tags` | list | Operation tags. |
-| `description` | string | Accepted, but not used. |
-| `responseStatus` | int | Accepted, but adds no response and changes none. |
-| `responseType` | string | Does not change a typed response's body. A response with no body, such as a redirect or a status-only write, gets a `content` entry without a schema. |
+| `responseStatus` | int | Adds that status response if absent, or selects the existing one; other statuses on the operation stay. |
+| `responseType` | string | Go type for the body of the response `responseStatus` names. When `responseStatus` is omitted, sets the body of the 2xx response(s) (or existing responses when none is 2xx, or creates a response at `defaults.responseStatus` when the route has none). Write generic type arguments with their import path (`common.Page[github.com/your-org/service/internal/api.User]`): a bare argument, the `User` in `common.Page[User]`, can resolve to a `User` declared in the generic type's package rather than the handler's. |
 
 ## `include` / `exclude`
 
@@ -377,8 +393,9 @@ schema:
   marked, since a nil embedded pointer contributes no fields at all.
 - **`nullableWhenNil`** widens a field to `anyOf: [<schema>, {type: "null"}]`
   when its zero value is written as `null`: a pointer, slice, map or interface
-  with neither `omitempty` nor `omitzero`. Strings and fixed-size arrays are
-  never widened. Use it
+  with neither `omitempty` nor `omitzero`, named types (`type Tags []string`)
+  included. Strings, fixed-size arrays and named types with their own
+  `MarshalJSON` or `MarshalText` are not widened; a pointer to one is. Use it
   together with `requiredFromJSONTags`. The same field is then always *present*
   and sometimes *null*, and `required` without `nullable` claims more than the
   server guarantees.
@@ -545,14 +562,14 @@ Sub-keys of `framework`:
 | `responsePatterns` | Calls that write a response (status + body type). **Anchor any pattern that extracts a body type** — see below. |
 | `paramPatterns` | Calls that read a parameter, and its `in:` location. |
 | `mountPatterns` | Sub-router mounting (path-prefix composition). |
-| `securityPatterns` | Where/how auth middleware is applied (scope). |
+| `securityPatterns` | Where/how auth middleware is applied (scope). `notChained: true` limits a pattern to calls that are not made on another call's result: `r.Use(mw)` matches, `r.GET("/x", h).Use(mw)` does not. The first pattern that matches a call wins. |
 | `entrypointPatterns` | Struct fields holding a function a library calls back (a CLI `Action`/`RunE`), so routes registered there are reachable. Presets apply from your imports. |
 | `upgradePatterns` | Calls that switch the connection to another protocol (gorilla/websocket `Upgrader.Upgrade`, coder/websocket and nhooyr.io/websocket `Accept`, gofiber's `websocket.New`). See [Connection upgrades](#connection-upgrades). |
 | `handlerInterfaceMethods` | Method names that make a type a handler (`ServeHTTP`), so a route registered with a handler *value* is followed into it. |
 | `validateTags` | Struct-tag keys the framework validates with, read with `go-playground/validator` rule syntax beside `validate`. Their rules set `required` and constraints on request bodies and struct-bound parameters. The gin preset sets `binding`; add a key if your project validates under another one. |
 | `ignoredHeaders` | Request headers that are **not** documented as header parameters. Holds the headers a proxy sets by default; see [Ignored request headers](#ignored-request-headers). |
 | `requestContext` | Which receivers/accessors mark a "request body" source. Its `typeRegexes` are also what a param pattern with `requireRequestOrigin` checks against: a query key is read off the request only when its `url.Values` traces to a value of one of these types, so `u.Query().Get(k)` on a URL parsed from configuration is not a parameter. |
-| `responseContext` | Which types are the response *writer*, for response patterns gated on write destination (`requireResponseDestination`). An **empty `writerTypeRegexes` disables that gate**, and with it every streamed body — the `Content-Type` declaration is then unplaceable, so nothing is claimed. Parameter reads state their own exclusion per pattern (`excludeRecvOriginRegex`). |
+| `responseContext` | Which types are the response *writer*, for response patterns gated on write destination (`requireResponseDestination`). An **empty `writerTypeRegexes` disables that gate**, and with it every streamed body — the `Content-Type` declaration is then unplaceable, so nothing is claimed. `sinkVarRegexes` names package variables, as `pkgpath.Name`, that hold a writer which is never the response: JSON encoded into one documents no body. Left unset, the standard library's (`io.Discard`, `os.Stderr`, …) apply. Parameter reads state their own exclusion per pattern (`excludeRecvOriginRegex`). |
 
 ### Ignored request headers
 
@@ -646,6 +663,19 @@ told where the media type comes from. Two pattern fields say so:
   typeArgIndex: 2
   rawBody: true
 ```
+
+### Path from the mount
+
+`pathFromMount: true` marks a registration that takes no path of its own. The
+route's path is the enclosing mount prefix. fiber v3's
+`RouteChain("/events").Get(handler)` stores `/events` on the chain, and `Get`
+takes only the handler.
+
+The setting works only below that mount. A `pathFromMount` call reached with
+no mount has no path, and the route is not documented at `/`. A verb reached
+outside its `RouteChain` is not documented at the prefix around the chain
+either: `api.RouteChain("/events").Get(list)` under `app.Group("/api")` is
+`GET /api/events`, not `GET /api`.
 
 ### Scoping a pattern to where the call is made
 

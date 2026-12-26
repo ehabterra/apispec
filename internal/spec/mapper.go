@@ -726,7 +726,7 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		}
 
 		// Create operation
-		operationID := pkg + strings.Replace(strings.Replace(route.Function, TypeSep, ".", 1), pkg, "", 1)
+		operationID := pkg + strings.Replace(strings.Replace(simpleReceiverArgs(route.Function), TypeSep, ".", 1), pkg, "", 1)
 		if route.OperationIDSuffix != "" {
 			operationID += "_" + route.OperationIDSuffix
 		}
@@ -2468,6 +2468,10 @@ func namedLeaf(t *typemodel.TypeRef) *typemodel.TypeRef {
 		}
 	}
 	return nil
+}
+
+func isNamedInstantiation(ref *typemodel.TypeRef) bool {
+	return ref.Kind == typemodel.KindNamed && len(ref.Args) > 0 && ref.Name != "map"
 }
 
 // generateStructSchema generates a schema for a struct type
@@ -4394,7 +4398,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	}
 
 	// Handle map types
-	if strings.Contains(goType, "map[") {
+	if strings.Contains(goType, "map[") && !isNamedInstantiation(goTypeRef) {
 		startIdx := strings.Index(goType, "map[")
 		endIdx := strings.Index(goType, "]")
 		if endIdx > startIdx+4 {

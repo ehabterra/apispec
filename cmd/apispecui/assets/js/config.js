@@ -488,7 +488,7 @@ export function ConfigMode() {
             <button class="btn secondary sm" onClick=${() => addTo("externalTypes", { name: "", openapiType: { type: "string" } })}>+ Add external type</button>
           <//>
 
-          <${Section} title="Overrides" help="Per-handler escape hatch when inference is wrong or incomplete: force a summary, response status/type or tags. Matched by fully-qualified function name. Example: function github.com/me/api/handlers.GetUser → summary 'Fetch a user by ID', response status 200, response type github.com/me/api/models.User, tags Users." hint=${`${(c.overrides || []).length}`}>
+          <${Section} title="Overrides" help="Per-handler escape hatch when inference is wrong or incomplete: force a summary, description, response status/type or tags. Matched by bare handler name (GetUser), pkg.GetUser, Type.Method, or full import path. Example: function GetUser → summary 'Fetch a user by ID', response status 401, tags Users." hint=${`${(c.overrides || []).length}`}>
             ${(c.overrides || []).map(
               (o, i) => html`
                 <div class="card">
@@ -496,8 +496,9 @@ export function ConfigMode() {
                     <strong style="font-size:var(--fs-sm)">Override ${i + 1}</strong>
                     <span class="spacer"></span>${RowDelete(() => delAt("overrides", i))}
                   </div>
-                  ${txt("Function name", o.functionName, (e) => updAt("overrides", i, { functionName: e.target.value }), "pkg.Handler")}
+                  ${txt("Function name", o.functionName, (e) => updAt("overrides", i, { functionName: e.target.value }), "GetUser or pkg.GetUser")}
                   ${txt("Summary", o.summary, (e) => updAt("overrides", i, { summary: e.target.value }))}
+                  ${txt("Description", o.description, (e) => updAt("overrides", i, { description: e.target.value }))}
                   <div class="row">
                     ${txt("Response status", o.responseStatus, (e) => updAt("overrides", i, { responseStatus: parseInt(e.target.value, 10) || 0 }))}
                     ${txt("Response type", o.responseType, (e) => updAt("overrides", i, { responseType: e.target.value }))}
@@ -665,7 +666,7 @@ const PATTERN_FIELDS = {
     ["methodFromCall", "Method from call name", "bool", "Derive the HTTP method from the called function name (e.g. GET())."],
     ["methodFromHandler", "Method from handler", "bool", "Derive the method from the handler function name."],
     ["pathFromArg", "Path from arg", "bool", "Read the path from the path argument."],
-    ["pathFromMount", "Path from mount", "bool", "The call takes no path of its own: the path is the enclosing mount prefix. fiber v3's RouteChain(\"/events\").Get(handler) stores the path on the chain, and the verb takes only the handler."],
+    ["pathFromMount", "Path from mount", "bool", "The call takes no path of its own: the path is the enclosing mount prefix. fiber v3's RouteChain('/events').Get(handler) stores the path on the chain, and the verb takes only the handler."],
     ["handlerFromArg", "Handler from arg", "bool", "Resolve the handler from the handler argument."],
     ["methodFromPath", "Method from path", "bool", "The path argument may carry the verb, Go 1.22 style: mux.HandleFunc('GET /users', h). An explicit verb here wins over every other source and suppresses switch-on-r.Method splitting."],
     ["method", "Fixed method", "string", "The one verb this call always registers, for a registrar that names it nowhere: httprouter's ServeFiles(path, fs) serves GET. It wins over every other verb source and suppresses switch-on-r.Method splitting; leave empty when the verb is read from the call, an argument or the path."],
@@ -744,6 +745,7 @@ const PATTERN_FIELDS = {
   securityPatterns: [
     ...COMMON_MATCH,
     ["scope", "Scope", "select:router,subtree,route,wrapper", "How far the matched middleware reaches. router = routes registered on the same router AFTER this call (chi/echo/gin/mux Use) · subtree = everything inside the mounted group/closure · route = this single registration (chi With, per-route middleware args) · wrapper = the handler argument is wrapped by an auth function (net/http, mux Handle)."],
+    ["notChained", "Not chained", "bool", "Match only a call that is not made on another call's result: r.Use(mw), but not r.GET('/x', h).Use(mw)."],
     ["middlewareArgIndex", "Middleware arg index", "int", "Index of the first middleware argument. e.g. r.Use(mw) → 0, r.Group('/v1', mw) → 1."],
     ["middlewareVariadic", "Middleware variadic", "bool", "Collect every argument from that index to the end (Use(a, b, c))."],
     ["middlewareExcludeLast", "Exclude last arg", "bool", "With variadic: skip the final argument because it is the handler, not middleware — gin/fiber per-route middleware."],

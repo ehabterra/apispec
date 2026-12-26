@@ -243,3 +243,38 @@ func TestHelpers(t *testing.T) {
 		t.Error("surrounding whitespace must be trimmed")
 	}
 }
+
+func TestInternalKeepsArgPackagesFromOutsideTheBase(t *testing.T) {
+	for in, want := range map[string]string{
+		"a/crud-->Page[a/alpha.User]":               "a/crud-->Page[a/alpha.User]",
+		"a/crud-->Page[a/crud.User]":                "a/crud-->Page[User]",
+		"a/crud-->Page[string]":                     "a/crud-->Page[string]",
+		"a/crud-->Box[*a/beta.User]":                "a/crud-->Box[*a/beta.User]",
+		"a/crud-->Box[[]a/beta.User]":               "a/crud-->Box[[]a/beta.User]",
+		"a/crud-->Box[map[string]a/beta.User]":      "a/crud-->Box[map[string]a/beta.User]",
+		"a/crud-->Box[a/crud.Page[a/beta.User]]":    "a/crud-->Box[a/crud.Page[a/beta.User]]",
+		"a/crud-->Pair[a/crud.User, a/beta.User]":   "a/crud-->Pair[a/crud.User, a/beta.User]",
+		"a/crud-->Box[a/wire/v2.Event]":             "a/crud-->Box[a/wire/v2.Event]",
+		"a/crud-->Box[x/vendor/a/wire.Event]":       "a/crud-->Box[x/vendor/a/wire.Event]",
+		"[]a/crud-->Page[a/alpha.User]":             "[]a/crud-->Page[a/alpha.User]",
+		"a/crud.Envelope[a/crud.Page[a/crud.User]]": "a/crud-->Envelope[Page[User]]",
+	} {
+		if got := Parse(in).Internal(); got != want {
+			t.Errorf("Parse(%q).Internal() = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestShortArgsDropsEveryArgPackage(t *testing.T) {
+	for in, want := range map[string]string{
+		"a/crud-->Page[a/alpha.User]":                "a/crud-->Page[User]",
+		"a/crud.Box[a/crud.Page[a/beta.User]]":       "a/crud-->Box[Page[User]]",
+		"a/crud-->Pair[a/alpha.User, []a/beta.User]": "a/crud-->Pair[User, []User]",
+		"[]a/crud-->Box[*a/wire/v2.Event]":           "[]a/crud-->Box[*Event]",
+		"a/crud-->Page":                              "a/crud-->Page",
+	} {
+		if got := Parse(in).ShortArgs(); got != want {
+			t.Errorf("Parse(%q).ShortArgs() = %q, want %q", in, got, want)
+		}
+	}
+}

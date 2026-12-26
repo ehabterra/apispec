@@ -813,8 +813,8 @@ type RoutePattern struct {
 	// PathFromMount marks a registration that takes no path of its own: the
 	// path is the enclosing mount prefix. fiber v3's
 	// `RouteChain("/events").Get(h)` stores "/events" on the chain and the
-	// verb call takes only the handler, so the route's path is the empty
-	// string and joinPaths keeps the prefix (issue #1123).
+	// verb call takes only the handler. The route is documented only below
+	// that mount; with no mount it is not documented at "/" (issue #1123).
 	PathFromMount bool `yaml:"pathFromMount,omitempty" json:"pathFromMount,omitempty"`
 
 	// Method extraction configuration
@@ -1365,6 +1365,11 @@ type SecurityPattern struct {
 	FunctionNameRegex string `yaml:"functionNameRegex,omitempty" json:"functionNameRegex,omitempty"`
 	RecvType          string `yaml:"recvType,omitempty" json:"recvType,omitempty"`
 	RecvTypeRegex     string `yaml:"recvTypeRegex,omitempty" json:"recvTypeRegex,omitempty"` // e.g. chi.*Mux / echo.*(Echo|Group)
+
+	// NotChained limits the pattern to calls that are not made on another call's
+	// result: `r.Use(mw)` matches, `r.GET("/x", h).Use(mw)` does not. It tells
+	// the two apart where both receivers have the same type.
+	NotChained bool `yaml:"notChained,omitempty" json:"notChained,omitempty"`
 
 	// Scope describes how far the matched middleware reaches. One of the
 	// SecurityScope* constants (router|subtree|route|wrapper).

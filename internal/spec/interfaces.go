@@ -37,6 +37,10 @@ type RoutePatternMatcher interface {
 	// ExtractRoute extracts route information from a matched node
 	ExtractRoute(node TrackerNodeInterface, routeInfo *RouteInfo) bool
 
+	// RegistersRoute reports whether the edge is a registration complete in
+	// itself, with a path and a handler among its own arguments (issue #871).
+	RegistersRoute(edge *metadata.CallGraphEdge) bool
+
 	// IsVerbModifier reports whether the edge is a call that only sets the verb
 	// of the registration it is chained on (mux `.Methods("GET")`), with the
 	// verb read as bound at node, the call chained after it.

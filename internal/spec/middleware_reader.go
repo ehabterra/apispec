@@ -407,7 +407,7 @@ func (r *middlewareReader) element(el, arg *metadata.CallArgument, at readPoint)
 		}
 		return listed{refs: inner.copied(), readable: !inner.Alts.Undecided && !inner.Alts.Unreadable, inside: inner.Alts.Unreadable}
 	case el.GetKind() == metadata.KindFuncLit:
-		return listed{refs: []MiddlewareRef{{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: el.GetPosition(), Opaque: true}}, readable: true}
+		return listed{refs: []MiddlewareRef{{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: el.GetPosition(), Opaque: true, literal: el.GetPosition()}}, readable: true}
 	}
 	if ref, ok := middlewareRefFromArg(el); ok {
 		return listed{refs: []MiddlewareRef{ref}, readable: true}

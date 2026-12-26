@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -116,8 +116,7 @@ than guessing one option. Where it stops:
 
 - **Responses written by middleware** — an auth middleware's `401`, a rate
   limiter's `429` — happen outside the handler, so they are not on the
-  operations they protect, and [`overrides`](docs/CONFIGURATION.md#overrides)
-  cannot add a response today.
+  operations they protect. Add them with [`overrides`](docs/CONFIGURATION.md#overrides).
 - **A route registered behind a runtime condition** (an env var, a feature
   flag) is documented as always present.
 - **Routes built from a runtime table** (`for _, r := range routes`) are
@@ -426,7 +425,7 @@ patterns. Reach for a config file when you want to:
 | Pin how a Go type renders (`uuid.UUID`, `time.Time`, a house enum) | [`typeMapping`](docs/CONFIGURATION.md#typemapping) / [`externalTypes`](docs/CONFIGURATION.md#externaltypes) |
 | Keep internal packages or ops endpoints out of the spec | [`include` / `exclude`](docs/CONFIGURATION.md#include--exclude) |
 | Map a house auth middleware to a security scheme | [`securityMappings`](docs/CONFIGURATION.md#security-security-securityschemes-securitymappings) |
-| Fix a summary or tags by hand | [`overrides`](docs/CONFIGURATION.md#overrides) |
+| Fix a summary, description or response by hand | [`overrides`](docs/CONFIGURATION.md#overrides) |
 | Teach it a bespoke router, wrapper or decoder | [`framework`](docs/CONFIGURATION.md#framework-advanced) |
 
 A config is layered over the detected defaults, so write only what you want to
@@ -554,6 +553,11 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Amedlabib"><img src="https://github.com/medlabib.png?size=96" width="48" height="48" alt="@medlabib" title="@medlabib"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aabdelrahmanwesamgad"><img src="https://github.com/abdelrahmanwesamgad.png?size=96" width="48" height="48" alt="@abdelrahmanwesamgad" title="@abdelrahmanwesamgad"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAws-Abdulsattar"><img src="https://github.com/Aws-Abdulsattar.png?size=96" width="48" height="48" alt="@Aws-Abdulsattar" title="@Aws-Abdulsattar"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAarpit688"><img src="https://github.com/Aarpit688.png?size=96" width="48" height="48" alt="@Aarpit688" title="@Aarpit688"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ABeehtrix"><img src="https://github.com/Beehtrix.png?size=96" width="48" height="48" alt="@Beehtrix" title="@Beehtrix"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Afasyaziyan"><img src="https://github.com/fasyaziyan.png?size=96" width="48" height="48" alt="@fasyaziyan" title="@fasyaziyan"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AJayChauhan2"><img src="https://github.com/JayChauhan2.png?size=96" width="48" height="48" alt="@JayChauhan2" title="@JayChauhan2"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alunoxd"><img src="https://github.com/lunoxd.png?size=96" width="48" height="48" alt="@lunoxd" title="@lunoxd"></a>
 </p>
 <!-- markdownlint-enable MD033 -->
 
