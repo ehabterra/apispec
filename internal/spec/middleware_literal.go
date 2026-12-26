@@ -56,12 +56,12 @@ func (e *Extractor) fileEdges(meta *metadata.Metadata) map[string][]*metadata.Ca
 	return e.edgesByFile
 }
 
-func (e *Extractor) guardsInside(key string, edge *metadata.CallGraphEdge, callee MiddlewareRef) bool {
-	if !strings.HasPrefix(key, literalKeyPrefix) || callee.Pkg != e.contextProvider.GetString(edge.Caller.Pkg) {
+func (e *Extractor) guardsInside(literalPkg string, callee MiddlewareRef) bool {
+	if literalPkg == "" || callee.Pkg != literalPkg {
 		return anyMappingMatches(callee, e.cfg.SecurityMappings)
 	}
 	return slices.ContainsFunc(e.cfg.SecurityMappings, func(m SecurityMapping) bool {
-		return m.FunctionNameRegex != "" && m.matches(callee)
+		return (m.FunctionNameRegex != "" || m.RecvTypeRegex != "") && m.matches(callee)
 	})
 }
 

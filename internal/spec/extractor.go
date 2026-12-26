@@ -1704,7 +1704,7 @@ func (e *Extractor) expandMiddlewareRefs(refs []MiddlewareRef) []MiddlewareRef {
 			out = append(out, ref)
 			continue
 		}
-		if resolved := e.middlewareMatchesThrough(key, meta); len(resolved) > 0 {
+		if resolved := e.middlewareMatchesThrough(key, "", meta); len(resolved) > 0 {
 			out = append(out, resolved...)
 			continue
 		}

@@ -31,6 +31,8 @@ package spec
 //     a demand-driven walk instead of using the bottom-up pass.
 
 import (
+	"strings"
+
 	"github.com/ehabterra/apispec/internal/metadata"
 )
 
@@ -101,18 +103,19 @@ func (e *Extractor) reachSet(meta *metadata.Metadata, cacheKey string, match fun
 // Memoized per function. Cycles: a function re-entered on the current
 // resolution path contributes nothing (same as the old visited-set
 // behavior); its own memo entry is computed from its remaining edges.
-func (e *Extractor) middlewareMatchesThrough(key string, meta *metadata.Metadata) []MiddlewareRef {
-	if cached, ok := e.mwResolved[key]; ok {
+func (e *Extractor) middlewareMatchesThrough(key, within string, meta *metadata.Metadata) []MiddlewareRef {
+	memo := within + " " + key
+	if cached, ok := e.mwResolved[memo]; ok {
 		return cached
 	}
-	if e.mwOnStack[key] {
+	if e.mwOnStack[memo] {
 		return nil
 	}
 	if e.mwOnStack == nil {
 		e.mwOnStack = make(map[string]bool)
 	}
-	e.mwOnStack[key] = true
-	defer delete(e.mwOnStack, key)
+	e.mwOnStack[memo] = true
+	defer delete(e.mwOnStack, memo)
 
 	var found []MiddlewareRef
 	scan := func(edges []*metadata.CallGraphEdge) {
@@ -121,7 +124,11 @@ func (e *Extractor) middlewareMatchesThrough(key string, meta *metadata.Metadata
 			if callee.empty() {
 				continue
 			}
-			if e.guardsInside(key, edge, callee) {
+			scope := within
+			if strings.HasPrefix(key, literalKeyPrefix) {
+				scope = e.contextProvider.GetString(edge.Caller.Pkg)
+			}
+			if e.guardsInside(scope, callee) {
 				found = append(found, callee)
 				continue
 			}
@@ -129,7 +136,7 @@ func (e *Extractor) middlewareMatchesThrough(key string, meta *metadata.Metadata
 			if calleeKey == "" {
 				continue
 			}
-			found = append(found, e.middlewareMatchesThrough(calleeKey, meta)...)
+			found = append(found, e.middlewareMatchesThrough(calleeKey, scope, meta)...)
 		}
 	}
 	scan(e.middlewareEdges(key, meta))
@@ -138,6 +145,6 @@ func (e *Extractor) middlewareMatchesThrough(key string, meta *metadata.Metadata
 	if e.mwResolved == nil {
 		e.mwResolved = make(map[string][]MiddlewareRef)
 	}
-	e.mwResolved[key] = found
+	e.mwResolved[memo] = found
 	return found
 }

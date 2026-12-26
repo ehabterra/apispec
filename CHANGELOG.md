@@ -214,9 +214,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gave the route no middleware at all, and one in a variable was known only by
   its name, so a guard written this way was documented as public. The calls
   inside the literal are now followed like those of a named middleware, and a
-  literal that maps to no scheme is reported by its position. A mapping that
-  only names a package still applies to a literal in a variable, and not to an
-  inline one (#997).
+  literal that maps to no scheme is reported by its position, or by its
+  variable's name. A mapping with only `pkgRegex` still applies to a literal in
+  a variable, and not to an inline one, or to the calls a literal makes into its
+  own package, directly or through other functions there (#997).
 
 ## [0.5.19] - 2026-12-25
 

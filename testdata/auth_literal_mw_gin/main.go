@@ -77,6 +77,46 @@ func listed(r *gin.Engine) {
 	g.GET("/x", h)
 }
 
+type Auth struct{}
+
+func (Auth) Verify(c *gin.Context) { c.Next() }
+
+type Guest struct{}
+
+func (Guest) Allow(c *gin.Context) { c.Next() }
+
+func record(c *gin.Context) { stamp(c) }
+
+func stamp(c *gin.Context) { c.Set("seen", true) }
+
+func nested(r *gin.Engine) {
+	r.GET("/inline-helper", func(c *gin.Context) { record(c) }, h)
+}
+
+func receiver(r *gin.Engine) {
+	var a Auth
+	verified := func(c *gin.Context) { a.Verify(c) }
+	r.GET("/recv-variable", verified, h)
+	r.GET("/recv-inline", func(c *gin.Context) { a.Verify(c) }, h)
+	r.GET("/recv-named", screen, h)
+	var o Guest
+	g := r.Group("/guest", check)
+	g.GET("/inline", func(c *gin.Context) { o.Allow(c) }, h)
+	allowed := func(c *gin.Context) { o.Allow(c) }
+	g.GET("/variable", allowed, h)
+	g.GET("/named", greet, h)
+}
+
+func screen(c *gin.Context) {
+	var a Auth
+	a.Verify(c)
+}
+
+func greet(c *gin.Context) {
+	var o Guest
+	o.Allow(c)
+}
+
 type server struct{}
 
 func (server) routes(r *gin.Engine) {
@@ -91,6 +131,8 @@ func main() {
 	use(r)
 	group(r)
 	listed(r)
+	nested(r)
+	receiver(r)
 	server{}.routes(r)
 	_ = r.Run()
 }

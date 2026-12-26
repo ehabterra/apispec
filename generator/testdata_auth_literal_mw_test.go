@@ -33,8 +33,9 @@ func TestTestdata_AuthLiteralMiddleware(t *testing.T) {
 		unmapped, quiet int
 	}{
 		{"auth_literal_mw_gin", spec.DefaultGinConfig,
-			[]string{"/inline", "/inline-conv", "/inline-nested", "/variable", "/returned", "/returned-call", "/use/x", "/group/x", "/listed/x", "/method"},
-			[]string{"/inline-log", "/inline-header", "/inline-sibling", "/variable-log", "/use-log/x"}, []string{"/variable-log"}, 1, 2},
+			[]string{"/inline", "/inline-conv", "/inline-nested", "/variable", "/returned", "/returned-call", "/use/x", "/group/x", "/listed/x", "/method", "/guest/inline", "/guest/variable", "/guest/named"},
+			[]string{"/inline-log", "/inline-header", "/inline-sibling", "/variable-log", "/use-log/x", "/inline-helper", "/recv-inline", "/recv-variable", "/recv-named"},
+			[]string{"/variable-log", "/recv-variable", "/recv-named"}, 1, 5},
 		{"auth_literal_mw_echo", spec.DefaultEchoConfig,
 			[]string{"/inline", "/variable", "/returned", "/use/x", "/group/x"},
 			[]string{"/inline-log", "/inline-sibling"}, nil, 0, 1},
@@ -99,5 +100,25 @@ func TestTestdata_AuthLiteralMiddleware(t *testing.T) {
 			run, _ = generate(cfg)
 			check(run, slices.Concat(f.guarded, f.byPackage))
 		})
+	}
+}
+
+func TestTestdata_AuthLiteralMiddlewareReceiverMapping(t *testing.T) {
+	cfg := spec.DefaultGinConfig()
+	cfg.SecurityMappings = append(cfg.SecurityMappings,
+		spec.SecurityMapping{RecvTypeRegex: `Auth$`, Schemes: []spec.SecurityRequirement{{"bearerAuth": {}}}},
+		spec.SecurityMapping{RecvTypeRegex: `Guest$`, Public: true})
+	out, err := NewGenerator(cfg).GenerateFromDirectory(filepath.Join("..", "testdata", "auth_literal_mw_gin"))
+	if err != nil || out == nil || out.Paths == nil {
+		t.Fatalf("GenerateFromDirectory: %v", err)
+	}
+	run := copiedRun{out: out}
+	for path, want := range map[string]string{
+		"/recv-inline": "bearerAuth", "/recv-variable": "bearerAuth", "/recv-named": "bearerAuth",
+		"/guest/inline": "public", "/guest/variable": "public", "/guest/named": "public",
+	} {
+		if got := run.security(t, path); got != want {
+			t.Errorf("%s: security %q, want %q", path, got, want)
+		}
 	}
 }
