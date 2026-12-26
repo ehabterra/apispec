@@ -62,25 +62,65 @@ func applyParsedType(param *Parameter, parse *metadata.ParsedResult) {
 	if !ok || param == nil {
 		return
 	}
+	if schema := refineString(param.Schema, typ.schema, defaultKind(parse, typ.kind)); schema != nil {
+		param.Schema = schema
+		param.parsed = true
+	}
+}
+
+// applyTypeArgument documents a parameter as the type a generic accessor was
+// asked for (ParamPattern.TypeParam). A multi-value accessor returns a slice of
+// it, so there it is what one occurrence holds.
+func applyTypeArgument(param *Parameter, kind string) {
+	if kind == "" || kind == "string" || param == nil || param.Schema == nil {
+		return
+	}
+	typ := basicNumberSchema(kind)
+	if kind == "bool" {
+		typ = &Schema{Type: "boolean"}
+	}
+	if typ == nil {
+		// The fallback is a Go value of a type with a text form of its own:
+		// `5*time.Second` is not what a client writes.
+		own := *param.Schema
+		own.Default = nil
+		param.Schema = &own
+		return
+	}
+	if param.Schema.Type == "array" {
+		if items := refineString(param.Schema.Items, *typ, kind); items != nil {
+			list := *param.Schema
+			list.Items = items
+			param.Schema = &list
+		}
+		return
+	}
+	if schema := refineString(param.Schema, *typ, kind); schema != nil {
+		param.Schema = schema
+	}
+}
+
+// refineString returns typ in place of a schema that says only "string", with
+// its default read as kind, or nil when the schema says more.
+func refineString(from *Schema, typ Schema, kind string) *Schema {
 	var fallback any
-	if param.Schema != nil {
-		plain := *param.Schema
+	if from != nil {
+		plain := *from
 		fallback, plain.Default = plain.Default, nil
 		if plain.Type != "string" || !isBareSchema(&plain) {
-			return
+			return nil
 		}
 	}
-	schema := typ.schema
+	schema := typ
 	schema.Minimum = cloneBound(schema.Minimum)
 	// The accessor's own fallback (`c.DefaultQuery("page", "1")`) is text; the
 	// parameter's default is what that text parses to.
 	if text, isText := fallback.(string); isText {
-		if value, converted := convertScalarDefault(defaultKind(parse, typ.kind), text); converted {
+		if value, converted := convertScalarDefault(kind, text); converted {
 			schema.Default = value
 		}
 	}
-	param.Schema = &schema
-	param.parsed = true
+	return &schema
 }
 
 // defaultKind is the Go kind an accessor's fallback is read as: the parse's own,
