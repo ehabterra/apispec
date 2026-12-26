@@ -40,13 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The callback is handed a router of its own, so only a registration on that
   router takes the callback's prefix. A house router whose callback takes no
   router (`m.Group("/p", func() { m.Get("/x", h) })`) still keeps the prefix
-  the nesting gives it (#1124).
+  the nesting gives it (#1124, thanks
+  @JayChauhan2 in #1132).
 - **A list emptied inside `requestContext` or `responseContext` in the UI stays
   empty after Save config and Load config.** The saved file named the list in
   `replaceDefaults` but left the empty list out, so loading it, in the UI or with
   `--config`, brought the framework's entries back. A list named in
   `replaceDefaults` and not given now means none; before, the name was ignored
-  (#1107).
+  (#1107, thanks
+  @lunoxd in #1131).
 - **A route registered in a function literal on a group it captures keeps the
   group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
   the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,
@@ -73,7 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first
   did. `r.PostForm[k]` and `r.URL.Query()[k]` helpers are followed there too
-  (#1104).
+  (#1104, thanks
+  @AbdAlrahmanAlQaroot in #1105).
 - **A parameter read by indexing the request's form or query is documented.**
   `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
   are now arrays of strings, when the key is a constant or a helper's parameter
@@ -85,14 +88,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`b.Req.Form[k]`) or reached through the framework's context, as with Gin's
   `c.Request.Form[k]` and Echo's `c.Request().Form[k]`. As `FormValue` does,
   such a read counts as the incoming request whatever the field holds or the method
-  returns (#1051).
+  returns (#1051, thanks
+  @AbdAlrahmanAlQaroot in #1073 and #1102).
 - **A gorilla/mux verb list in a package variable is read.**
   `Methods(verbs...)` in the expression that names the path and the handler,
   with no `Subrouter` in it, documents the constants `verbs` was initialised
   with instead of `POST`. When the module changes the variable directly, the
   route is left out and reported as unresolved. A write made through a copy or
   inside a function it is passed to is missed, see `docs/LIMITATIONS.md`
-  (#1035).
+  (#1035, thanks
+  @AbdAlrahmanAlQaroot in #1064).
 - **A response header read through a helper is no longer a request parameter.**
   With `func (b *Base) RespHeader() http.Header { return b.Resp.Header() }`,
   `b.RespHeader().Get(k)` documented `k` as a request header. A function or
@@ -100,7 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Header()`, directly or through another such helper (four at most), now adds
   no parameter, and neither does one that returns either that or a request's
   `Header`. A helper that returns a request's headers, or anything else, is read
-  as before (#1050).
+  as before (#1050, thanks
+  @AbdAlrahmanAlQaroot in #1072).
 - **A handler built by a library call and held in a variable is linked to its
   route.** `h := websocket.New(echo)` followed by `app.Get("/ws", h)` documented
   the route with the placeholder response, while `app.Get("/ws", websocket.New(echo))`
@@ -112,13 +118,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registration, or built by a function that returns something other than the
   call it was given, documents only the handler it holds. Not changed: a
   handler passed on through a helper's parameter, or initialized in a `var`
-  declaration (#581) (#895).
+  declaration (#581) (#895, thanks
+  @JayChauhan2 in #1093).
 - **The UI's validator tag keys, returned error sentinels and credential reads
   now reach the run.** The editor offered all three, but `apispecui` never copied
   them into the configuration it generates with, so Generate, the YAML view and
   Save config always used the framework's own. A list from the editor is now the
   whole list, an emptied validator tag or error sentinel list switches the
-  extras off, and an omitted one keeps the framework's (#1063). Saved configs
+  extras off, and an omitted one keeps the framework's (#1063, thanks
+  @Beehtrix in #1074). Saved configs
   mark the validator and sentinel lists as replacements and keep explicit empty
   lists. Loading a config file layers its framework block over the project's
   preset on the server, as the CLI does, and choosing a framework in the UI
@@ -137,7 +145,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose type argument is an anonymous struct. A type argument that is a
   declared alias keeps its name, so a `typeMapping` for it applies, except where
   the alias is the item of a slice, as in a body written `[]Mapped` directly
-  (#1032).
+  (#1032, thanks
+  @AbdAlrahmanAlQaroot in #1068).
 - **An unresolved path segment built by a method or another package's function is
   named after it.** `r.Group(conf.BaseUri("/c"))` whose result can't be read gave
   `/{path}/leaf`; it is now `/{BaseUri}/leaf`, as a plain function call already
@@ -146,7 +155,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so `{Path}` and `{path}` no longer share one. A name with a non-ASCII letter
   gets a valid component key too: `Étage` is `-u00C9-tage-Param`. These
   placeholder names, and the tags and generated operation IDs built from them,
-  change on regeneration (#692).
+  change on regeneration (#692, thanks
+  @fasyaziyan in #1106).
 - **Config `overrides` match short handler names and apply `description`,
   `responseStatus` and `responseType`.** `functionName` matched only the full
   import path, `description` was ignored, `responseStatus` never added a
@@ -162,7 +172,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the variable's full name (`example.com/app.fv`), which used to match: that
   name is also the name of any package function the variable shadows, so the
   function's override would land on a route it is not registered on (#874).
-  Name the function in the registration to override it (#892).
+  Name the function in the registration to override it (#892, thanks
+  @JayChauhan2 in #1094).
 
 ## [0.5.19] - 2026-12-25
 
