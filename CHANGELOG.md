@@ -211,10 +211,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `u.base` or joined with `+`, or when the key is copied onto the request
   afterwards (#1103).
 - **A middleware written as a function literal is read.** An inline literal
-  gave the route no middleware at all, and one in a variable was known only by
-  its name, so a guard written this way was documented as public. The calls
-  inside the literal are now followed like those of a named middleware, and a
-  literal that maps to no scheme is reported by its position, or by its
+  gave the route no middleware at all, and one in a local variable was known
+  only by its name, so a guard written this way was documented as public. The
+  calls inside the literal are now followed like those of a named middleware,
+  and a literal that maps to no scheme is reported by its position, or by its
   variable's name. A mapping with only `pkgRegex` still applies to a literal in
   a variable, and not to an inline one, or to the calls a literal makes into its
   own package, directly or through other functions there (#997).
