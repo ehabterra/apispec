@@ -98,8 +98,7 @@ func (e *Extractor) authSignalThrough(key string, meta *metadata.Metadata, seen 
 			}
 		}
 	}
-	scan(meta.Callers[key])
-	scan(e.parentFnIndex[key])
+	scan(e.middlewareEdges(key, meta))
 
 	// Only a POSITIVE is memoized. A negative depends on the state this walk
 	// was in when it reached the function — the remaining depth, and which
