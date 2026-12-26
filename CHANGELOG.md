@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Generic parameter helpers are documented with their type.**
+  `echo.PathParam[int](c, "id")` (echo v5) and `fiber.Query[int](c, "page")`
+  (fiber v3) were documented as strings. They now have the integer, number or
+  boolean type they are asked for, and so does a default:
+  `echo.QueryParamOr(c, "page", 1)` has the default `1`, not `"1"`. Any other
+  type stays a string. For a helper of your own, name its type parameter with the
+  new `typeParam` setting of a parameter pattern (#1119).
+
 ### Fixed
 
 - **gorilla/mux: a handler registered on a path prefix is documented.**
@@ -14,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no warning. They are now `/files/{wildcard}`, as a chi `/files/*` route is. A
   router registered there without `http.StripPrefix` keeps its own paths. A mount
   pattern has the new `pathCatchAll` setting for this (#832).
+- **A handler or middleware that a constructor returns by name is documented.**
+  With `func newShow() http.HandlerFunc { return show }`, the route in
+  `mux.HandleFunc("GET /x", newShow())` had no parameters and only a `default`
+  response, while a constructor that returns a function literal was read. A
+  returned method (`return a.show`), a conversion (`return
+  http.HandlerFunc(show)`) and a constructor that returns another one's result
+  are read too, for every framework. One that returns different functions on
+  different paths documents all of them (#1148).
 - **`apispecui`: the exported insight report says what the run left out.** The
   Markdown said "the spec resolved cleanly. Nothing to fix." while the page
   reported registrations not documented, even for a project where every one was

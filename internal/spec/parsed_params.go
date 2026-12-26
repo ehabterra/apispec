@@ -15,6 +15,8 @@
 package spec
 
 import (
+	"go/constant"
+	"go/token"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -62,25 +64,82 @@ func applyParsedType(param *Parameter, parse *metadata.ParsedResult) {
 	if !ok || param == nil {
 		return
 	}
-	var fallback any
-	if param.Schema != nil {
-		plain := *param.Schema
-		fallback, plain.Default = plain.Default, nil
-		if plain.Type != "string" || !isBareSchema(&plain) {
-			return
+	if schema := refineString(param.Schema, typ.schema, defaultKind(parse, typ.kind)); schema != nil {
+		param.Schema = schema
+		param.parsed = true
+	}
+}
+
+// applyTypeArgument documents a parameter as the type a generic accessor was
+// asked for (ParamPattern.TypeParam). A multi-value accessor returns a slice of
+// it, so there it is what one occurrence holds. The accessor's fallback is a Go
+// value, not the text a client sends.
+func applyTypeArgument(param *Parameter, kind string) {
+	if kind == "" || kind == "string" || param == nil || param.Schema == nil {
+		return
+	}
+	typ := basicNumberSchema(kind)
+	if kind == "bool" {
+		typ = &Schema{Type: "boolean"}
+	}
+	own := *param.Schema
+	fallback, _ := own.Default.(string)
+	own.Default = nil
+	switch {
+	case typ == nil:
+		// A type with a text form of its own: `5*time.Second` is not what a
+		// client writes.
+	case own.Type == "array":
+		if items := refineString(own.Items, *typ, kind); items != nil {
+			own.Items = items
+			param.parsed = true
+		}
+	default:
+		if refined := refineString(&own, *typ, kind); refined != nil {
+			own = *refined
+			param.parsed = true
+		}
+		// A route constraint may have given the schema its type already.
+		if value, ok := goScalar(kind, fallback); ok && own.Type == typ.Type {
+			own.Default = value
 		}
 	}
-	schema := typ.schema
+	param.Schema = &own
+}
+
+// goScalar reads a Go literal as a value of kind: `0x10` is 16 and `010` is 8,
+// which the text of a request is not.
+func goScalar(kind, literal string) (any, bool) {
+	if literal == "" {
+		return nil, false
+	}
+	if value := constant.MakeFromLiteral(literal, token.INT, 0); value.Kind() == constant.Int {
+		literal = value.ExactString()
+	}
+	return convertScalarDefault(kind, literal)
+}
+
+// refineString returns typ in place of a schema that says only "string", with
+// its default read as kind, or nil when the schema says more.
+func refineString(from *Schema, typ Schema, kind string) *Schema {
+	var fallback any
+	if from != nil {
+		plain := *from
+		fallback, plain.Default = plain.Default, nil
+		if plain.Type != "string" || !isBareSchema(&plain) {
+			return nil
+		}
+	}
+	schema := typ
 	schema.Minimum = cloneBound(schema.Minimum)
 	// The accessor's own fallback (`c.DefaultQuery("page", "1")`) is text; the
 	// parameter's default is what that text parses to.
 	if text, isText := fallback.(string); isText {
-		if value, converted := convertScalarDefault(defaultKind(parse, typ.kind), text); converted {
+		if value, converted := convertScalarDefault(kind, text); converted {
 			schema.Default = value
 		}
 	}
-	param.Schema = &schema
-	param.parsed = true
+	return &schema
 }
 
 // defaultKind is the Go kind an accessor's fallback is read as: the parse's own,

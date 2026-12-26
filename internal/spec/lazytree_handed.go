@@ -251,16 +251,18 @@ func (t *LazyTree) expandable(value *metadata.CallArgument) bool {
 
 // hasBody reports whether the walk finds calls beneath the value key names: its
 // own, or, for a factory that makes none, those of the closure it returns
-// (buildPlan's expandBound). An argument's key carries a position suffix, and
+// (buildPlan's expandBound) or of the function it returns by name
+// (returnedFunctionKeys, which returnsClosure has asked before). An argument's key carries a position suffix, and
 // both maps are keyed by the position-stripped form.
 func (t *LazyTree) hasBody(key string, factory bool) bool {
 	base := metadata.StripToBase(key)
-	return len(t.edgesFor(base)) > 0 || (factory && len(t.meta.ParentFunctions[base]) > 0)
+	return len(t.edgesFor(base)) > 0 ||
+		(factory && (len(t.meta.ParentFunctions[base]) > 0 || len(t.returnedFuncs[returnedResult{fn: base}]) > 0))
 }
 
 // returnsClosure reports whether value is a call to a handler factory: a
 // function that returns a literal it writes (`func (s *srv) list()
-// http.HandlerFunc { return func(…){…} }`). The call's own type cannot say so,
+// http.HandlerFunc { return func(…){…} }`) or a function by name. The call's own type cannot say so,
 // since http.HandlerFunc is declared outside the analyzed set.
 func (t *LazyTree) returnsClosure(value *metadata.CallArgument) bool {
 	if value == nil || value.Edge == nil || value.GetKind() != metadata.KindCall {
@@ -270,7 +272,9 @@ func (t *LazyTree) returnsClosure(value *metadata.CallArgument) bool {
 	if v, ok := t.closureFactories[fn]; ok {
 		return v
 	}
-	v := slices.ContainsFunc(t.calleeBody(value.Edge).returns, func(ret []metadata.CallArgument) bool {
+	// Asked first, and always: hasBody reads what it finds.
+	v := len(t.returnedFunctionKeys(&value.Edge.Callee, 0)) > 0
+	v = v || slices.ContainsFunc(t.calleeBody(value.Edge).returns, func(ret []metadata.CallArgument) bool {
 		return len(ret) > 0 && handlerArgValue(&ret[0]).GetKind() == metadata.KindFuncLit
 	})
 	if t.closureFactories == nil {
