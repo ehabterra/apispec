@@ -1282,6 +1282,14 @@ type MountPattern struct {
 	// path keep the earlier prefix and do not join (issue #1123).
 	JoinEmptyPath bool `yaml:"joinEmptyPath,omitempty" json:"joinEmptyPath,omitempty"`
 
+	// PathCatchAll makes this mount a route of its own when a handler is
+	// registered on its result without a path: gorilla/mux's
+	// `r.PathPrefix("/files/").Handler(h)` serves every path under /files/. It
+	// names the catch-all parameter appended to the prefix, as
+	// RoutePattern.PathCatchAll does. A registration that has a path, and one on
+	// a mount further in (`PathPrefix("/api").Subrouter()`), are not affected.
+	PathCatchAll string `yaml:"pathCatchAll,omitempty" json:"pathCatchAll,omitempty"`
+
 	// StripWrappers make the pattern a STRIPPED mount (issue #696): it matches
 	// only when its router argument is one of these wrapper calls around a
 	// router — inline, or a local the call is assigned to — and the mount path

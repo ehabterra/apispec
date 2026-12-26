@@ -934,6 +934,12 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 
 	routeInfo := NewRouteInfo()
 
+	// A router handed to a prefix unstripped is given the whole request path, so
+	// its routes keep their own (issue #832).
+	if e.servesUnstripped(node) {
+		mountPath, mountDynParams = e.stripBase.path, e.stripBase.dynParams
+	}
+
 	// Check for mount patterns first
 	if mountInfo, isMount := e.executeMountPattern(node); isMount {
 		e.handleMountNode(node, frame, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
@@ -1090,6 +1096,37 @@ func (e *Extractor) pathFromMountReached(node TrackerNodeInterface) bool {
 		}
 	}
 	return false
+}
+
+// servesUnstripped reports whether node registers a router, without a strip
+// wrapper, on a mount that would serve its whole prefix with a handler:
+// `r.PathPrefix("/api").Handler(sub)`.
+func (e *Extractor) servesUnstripped(node TrackerNodeInterface) bool {
+	if node.GetEdge() == nil || node.GetArgument() != nil || e.mountEdge == nil {
+		return false
+	}
+	for _, matcher := range e.routeMatchers {
+		if impl, ok := matcher.(*RoutePatternMatcherImpl); ok && impl.mountsRouter(node.GetEdge()) {
+			if _, stripped := e.executeMountPattern(node); stripped {
+				return false
+			}
+			return e.mountCatchAll(node) != ""
+		}
+	}
+	return false
+}
+
+// mountCatchAll returns the catch-all name of the mount node is registered on
+// (MountPattern.PathCatchAll), and "" when that mount has none.
+func (e *Extractor) mountCatchAll(node TrackerNodeInterface) string {
+	if !e.pathFromMountReached(node) {
+		return ""
+	}
+	info, ok := e.executeMountPattern(newEdgeNode(e.mountEdge))
+	if !ok {
+		return ""
+	}
+	return info.Pattern.PathCatchAll
 }
 
 // calledOnMountVariable reports whether next is a call on the variable that
@@ -2322,6 +2359,16 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 
 	// Apply overrides
 	e.overrideApplier.ApplyOverrides(routeInfo)
+
+	// A handler registered on a mount that serves its whole prefix.
+	if routeInfo.Path == "" && !routeInfo.PathEmpty && !routeInfo.PathFromMount && routeInfo.Handler != "" && routeInfo.MountPath != "" {
+		if name := e.mountCatchAll(node); name != "" {
+			routeInfo.PathUnresolved = pathIsAllPlaceholders(routeInfo.MountPath, routeInfo.DynamicParams)
+			routeInfo.Path = appendCatchAll(routeInfo.MountPath, name)
+			routeInfo.MountPath = ""
+			routeInfo.PathCatchAllAppended = true
+		}
+	}
 
 	// The path of a pathFromMount registration is the mount prefix. Leaving
 	// it only in MountPath makes two calls written on one line share an empty

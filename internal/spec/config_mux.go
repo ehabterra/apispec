@@ -72,17 +72,29 @@ func DefaultMuxConfig() *APISpecConfig {
 					MethodExtraction: DefaultMethodExtractionConfig(),
 				},
 				{
-					CallRegex:        `^Handler$`,
-					HandlerFromArg:   true,
-					HandlerArgIndex:  0,
-					RecvTypeRegex:    `^github\.com/gorilla/mux\.\*?Route$`,
-					MethodExtraction: DefaultMethodExtractionConfig(),
+					CallRegex:              `^Handler$`,
+					HandlerFromArg:         true,
+					HandlerArgIndex:        0,
+					RecvTypeRegex:          `^github\.com/gorilla/mux\.\*?Route$`,
+					RouterHandlerTypeRegex: mountableRouterTypeRegex,
+					MethodExtraction:       DefaultMethodExtractionConfig(),
 				},
 				{
 					CallRegex:        `^Path$`,
 					PathFromArg:      true,
 					PathArgIndex:     0,
 					RecvTypeRegex:    `^github\.com/gorilla/mux\.\*?(Router|Route)$`,
+					MethodExtraction: DefaultMethodExtractionConfig(),
+				},
+				{
+					// `Methods("GET").PathPrefix(p).Handler(h)` serves every path
+					// under p. On a router PathPrefix is a mount, which has the
+					// same setting (issue #832).
+					CallRegex:        `^PathPrefix$`,
+					PathFromArg:      true,
+					PathArgIndex:     0,
+					PathCatchAll:     "wildcard",
+					RecvTypeRegex:    `^github\.com/gorilla/mux\.\*?Route$`,
 					MethodExtraction: DefaultMethodExtractionConfig(),
 				},
 				{
@@ -127,6 +139,7 @@ func DefaultMuxConfig() *APISpecConfig {
 					PathFromArg:   true,
 					PathArgIndex:  0,
 					IsMount:       true,
+					PathCatchAll:  "wildcard",
 					RecvTypeRegex: `^github\.com/gorilla/mux\.\*?Router$`,
 				},
 				{

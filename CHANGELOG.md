@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **gorilla/mux: a handler registered on a path prefix is documented.**
+  `r.PathPrefix("/files/").Handler(h)` and `.HandlerFunc(h)` were missing, with
+  no warning. They are now `/files/{wildcard}`, as a chi `/files/*` route is. A
+  router registered there without `http.StripPrefix` keeps its own paths. A mount
+  pattern has the new `pathCatchAll` setting for this (#832).
 - **`apispecui`: the exported insight report says what the run left out.** The
   Markdown said "the spec resolved cleanly. Nothing to fix." while the page
   reported registrations not documented, even for a project where every one was

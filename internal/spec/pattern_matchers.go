@@ -989,6 +989,13 @@ func (r *RoutePatternMatcherImpl) IsVerbModifier(edge *metadata.CallGraphEdge, n
 // MatchEdge is MatchNode on the call edge alone: a route match reads only edge
 // facts, which is what lets a chain ancestor be tested without a tree node.
 func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
+	// A router passed where the handler goes is mounted, not served (issue
+	// #730).
+	return r.matchesCall(edge) && (r.pattern.RouterHandlerTypeRegex == "" || !r.handlerArgIsRouter(edge))
+}
+
+// matchesCall is MatchEdge without the look at what the call is passed.
+func (r *RoutePatternMatcherImpl) matchesCall(edge *metadata.CallGraphEdge) bool {
 
 	// Where the call is MADE can be as decisive as what is called: an identical
 	// registration in another package may not belong in this spec (issue #238).
@@ -1017,13 +1024,13 @@ func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
 		return false
 	}
 
-	// A router passed where the handler goes is mounted, not served (issue
-	// #730).
-	if r.pattern.RouterHandlerTypeRegex != "" && r.handlerArgIsRouter(edge) {
-		return false
-	}
-
 	return true
+}
+
+// mountsRouter reports whether edge is a registration of this pattern that is
+// passed a router where the handler goes (RouterHandlerTypeRegex).
+func (r *RoutePatternMatcherImpl) mountsRouter(edge *metadata.CallGraphEdge) bool {
+	return r.pattern.RouterHandlerTypeRegex != "" && r.matchesCall(edge) && r.handlerArgIsRouter(edge)
 }
 
 // handlerArgIsRouter reports whether the handler argument holds a router per
