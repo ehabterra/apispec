@@ -24,6 +24,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ehabterra/apispec/spec"
 )
 
 // strictModule is a module with a call graph and no route registration, so a
@@ -274,5 +276,67 @@ func TestGateIsReadThroughGatedCategories(t *testing.T) {
 		if !strings.Contains(string(source), "gatedCategories(s.strict") {
 			t.Errorf("%s does not read the gate through gatedCategories", name)
 		}
+	}
+}
+
+// The Overview carries the unmapped auth middleware of the run it reports on, so
+// a tab that did not start that run does not show its own older list (#1058).
+func TestOverviewCarriesTheRunsUnresolvedSecurity(t *testing.T) {
+	const dir = "../../testdata/middleware_classification"
+	// One server for both runs: the second is the other tab's, with a mapping.
+	s := &UIServer{cfg: &ServerConfig{}, inputDir: dir}
+	for _, tc := range []struct {
+		name     string
+		mappings []spec.SecurityMapping
+		want     bool // authMiddleware is reported
+	}{
+		{name: "not mapped", want: true},
+		{name: "mapped by another tab", mappings: []spec.SecurityMapping{{
+			FunctionNameRegex: "^authMiddleware$",
+			Schemes:           []spec.SecurityRequirement{{"bearerAuth": {}}},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, resp, raw := postGenerate(t, s, GenerateRequest{
+				Dir:              dir,
+				SecuritySchemes:  map[string]spec.SecurityScheme{"bearerAuth": {Type: "http", Scheme: "bearer"}},
+				SecurityMappings: tc.mappings,
+			})
+			if code != http.StatusOK {
+				t.Fatalf("status %d: %s", code, raw)
+			}
+
+			rec := httptest.NewRecorder()
+			s.handleInsightOverview(rec, httptest.NewRequest(http.MethodGet, "/api/insight/overview", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("overview status %d: %s", rec.Code, rec.Body.String())
+			}
+			var rep struct {
+				UnresolvedSecurity []spec.MiddlewareRef `json:"unresolvedSecurity"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.ContainsFunc(rep.UnresolvedSecurity, func(m spec.MiddlewareRef) bool { return m.FunctionName == "authMiddleware" }); got != tc.want {
+				t.Errorf("overview names authMiddleware: %v, want %v (%+v)", got, tc.want, rep.UnresolvedSecurity)
+			}
+			// The fixture has others, which stay unmapped in both runs.
+			if len(rep.UnresolvedSecurity) == 0 || len(rep.UnresolvedSecurity) != len(resp.UnresolvedSecurity) {
+				t.Errorf("overview names %+v, the run's are %+v", rep.UnresolvedSecurity, resp.UnresolvedSecurity)
+			}
+		})
+	}
+}
+
+// The page has to read that list from the report, not from the store, which
+// holds what this tab's own last run said. Shallow on purpose, like
+// TestConfigEditorCoversEveryField.
+func TestOverviewPageReadsUnresolvedSecurityFromTheReport(t *testing.T) {
+	source, err := os.ReadFile("assets/js/insight_overview.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(source), "unresolvedSecurity: rep.unresolvedSecurity") {
+		t.Error("the Overview does not take unresolvedSecurity from the report")
 	}
 }

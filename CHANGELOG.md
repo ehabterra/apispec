@@ -20,6 +20,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   check, and add up the findings of one category instead of showing the last.
   With "redact identifiers" on, source paths inside the project are written
   relative to it (#1065).
+- **Fiber v3 routes registered with `RouteChain` are documented.**
+  `app.RouteChain("/events").Get(list).Post(create)` stored the path on the
+  chain and registered each verb on the `Register` it returns, whose `Get` and
+  `Post` take only the handler. Those calls matched no route pattern.
+  `GET /events` and `POST /events` are found now, including a chain held in a
+  variable, one started on a group, and a `RouteChain` written after a verb.
+  The `pathFromMount` route-pattern field takes the path from the enclosing
+  mount, documents the route only below that mount, and is editable in the
+  config UI. A chain copied to another variable, and `RouteChain("")`, are
+  found too. A `RouteChain` whose path cannot be read is omitted rather than
+  published as a placeholder-only path. Middleware on a `RouteChain` verb is
+  documented, and `All` on the chain guards the verbs after it. The mount
+  field `joinEmptyPath` keeps `RouteChain("")` at the enclosing prefix (#1123).
+- **`apispecui`: the Overview names the unmapped auth middleware of the run it
+  shows.** The "Needs attention" row and the Security card took the list from the
+  tab's own last run, so after another tab generated the project again they could
+  name middleware that is mapped now, or miss new ones. `/api/insight/overview`
+  carries the list as `unresolvedSecurity`, and the page reads it from there
+  (#1058).
+- **Routes registered in one chained statement are documented each on its own.**
+  fiber's and gin's methods return the router, so
+  `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the
+  last was documented, with the first handler's response added; in gin only the
+  first, with the last one's. gin registrations on a `gin.IRouter` or
+  `gin.IRoutes` value are recognised too. A third call with the same verb in one
+  statement is still missed (#871).
 
 ## [0.5.20] - 2026-12-26
 

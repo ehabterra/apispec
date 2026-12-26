@@ -395,12 +395,14 @@ type UIServer struct {
 	// frameworks, the tracker engine, what the entrypoint gate did. None of it is
 	// recoverable from the spec, so the Insight view is served it from here.
 	currentAnalysis insight.AnalysisInfo
-	// currentFindings and currentNotDocumented are what the run that produced
-	// currentSpec left out: every strict finding, and how many registrations
-	// matched but have no operation. The Insight view is served them with the
+	// currentFindings, currentNotDocumented and currentUnresolvedSecurity are what
+	// the run that produced currentSpec left out: every strict finding, how many
+	// registrations matched but have no operation, and the auth middleware that is
+	// not mapped to a scheme. The Insight view is served them with the
 	// report, so a page never shows one run's report beside another's findings.
-	currentFindings      []StrictFindingJSON
-	currentNotDocumented int
+	currentFindings           []StrictFindingJSON
+	currentNotDocumented      int
+	currentUnresolvedSecurity []spec.MiddlewareRef
 	// currentRoot is the module root of that run, which a redacted export makes
 	// source paths relative to.
 	currentRoot string
@@ -1196,6 +1198,7 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		s.currentFindings = findings
 		s.currentRoot = gen.ModuleRoot()
 		s.currentNotDocumented = len(gen.GetUnresolvedPaths())
+		s.currentUnresolvedSecurity = gen.GetUnresolvedSecurity()
 		s.lastGen = now
 		s.lastErr = ""
 		s.genPhase = ""
@@ -1965,13 +1968,19 @@ type overviewResponse struct {
 	// NotDocumented counts the registrations that matched and have no operation.
 	// A run where nothing matched has the same "paths" finding and a zero here.
 	NotDocumented int `json:"notDocumented"`
+	// UnresolvedSecurity lists the auth middleware not mapped to a scheme.
+	UnresolvedSecurity []spec.MiddlewareRef `json:"unresolvedSecurity"`
 }
 
 // leftOut is the response of the current run, still without its report. The
 // overview and the export both start from it, so they cannot disagree. The caller
 // holds s.mu and reads the spec under the same lock.
 func (s *UIServer) leftOut() overviewResponse {
-	return overviewResponse{StrictFindings: s.currentFindings, NotDocumented: s.currentNotDocumented}
+	return overviewResponse{
+		StrictFindings:     s.currentFindings,
+		NotDocumented:      s.currentNotDocumented,
+		UnresolvedSecurity: s.currentUnresolvedSecurity,
+	}
 }
 
 // handleInsightOverview returns the whole-API insight report derived

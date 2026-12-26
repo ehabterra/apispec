@@ -562,7 +562,7 @@ Sub-keys of `framework`:
 | `responsePatterns` | Calls that write a response (status + body type). **Anchor any pattern that extracts a body type** — see below. |
 | `paramPatterns` | Calls that read a parameter, and its `in:` location. |
 | `mountPatterns` | Sub-router mounting (path-prefix composition). |
-| `securityPatterns` | Where/how auth middleware is applied (scope). |
+| `securityPatterns` | Where/how auth middleware is applied (scope). `notChained: true` limits a pattern to calls that are not made on another call's result: `r.Use(mw)` matches, `r.GET("/x", h).Use(mw)` does not. The first pattern that matches a call wins. |
 | `entrypointPatterns` | Struct fields holding a function a library calls back (a CLI `Action`/`RunE`), so routes registered there are reachable. Presets apply from your imports. |
 | `upgradePatterns` | Calls that switch the connection to another protocol (gorilla/websocket `Upgrader.Upgrade`, coder/websocket and nhooyr.io/websocket `Accept`, gofiber's `websocket.New`). See [Connection upgrades](#connection-upgrades). |
 | `handlerInterfaceMethods` | Method names that make a type a handler (`ServeHTTP`), so a route registered with a handler *value* is followed into it. |
@@ -663,6 +663,26 @@ told where the media type comes from. Two pattern fields say so:
   typeArgIndex: 2
   rawBody: true
 ```
+
+### Path from the mount
+
+`pathFromMount: true` marks a registration that takes no path of its own. The
+route's path is the enclosing mount prefix. fiber v3's
+`RouteChain("/events").Get(handler)` stores `/events` on the chain, and `Get`
+takes only the handler.
+
+The setting works only below that mount. A `pathFromMount` call reached with
+no mount has no path, and the route is not documented at `/`. A verb reached
+outside its `RouteChain` is not documented at the prefix around the chain
+either: `api.RouteChain("/events").Get(list)` under `app.Group("/api")` is
+`GET /api/events`, not `GET /api`.
+
+### Join an empty mount path
+
+`joinEmptyPath: true` joins a mount even when its path is empty. fiber v3
+`RouteChain("")` still serves at the enclosing prefix, and at `/` on the
+app. Leave the field off when an empty mount path should keep the prefix
+already in hand, which is what `Group("")` does.
 
 ### Scoping a pattern to where the call is made
 
