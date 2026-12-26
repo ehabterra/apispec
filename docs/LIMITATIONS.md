@@ -119,6 +119,10 @@ right as far as they go, they just say less than your code knows.
   doesn't report either. Use a new variable instead, everywhere the helper is
   called: `g2 := sub(g, "/b")`
   ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
+- **A group a helper makes from one of two groups gets one prefix.** After
+  `if enabled { g = r.Group("/b") }`, routes the helper in `s := sub(g)`
+  registers on `g` are documented under both groups, but routes on `s` only
+  under one, and `--strict` doesn't report it.
 - **A `ServeMux` mounted without `http.StripPrefix` hides its routes.** With
   `root.Handle("/v1/", api())`, where the inner mux registers `GET /v1/users`,
   only one operation at `/v1/` is documented, and `--strict` doesn't report it

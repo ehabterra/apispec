@@ -39,6 +39,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A group chosen under an `if` is documented under each prefix when it nests or
+  is passed to a helper.** With `g := r.Group("/base")` and
+  `if enabled { g = g.Group("/admin") }`, `g.GET("/x", h)` gave only
+  `/base/admin/x`; `/base/x` is now documented too. A helper handed a variable
+  that may hold one of two groups documents its routes under both, also through
+  another helper. A new group with no prefix of its own (`g.Group("", auth)`)
+  still gives one path. Not changed: when the helper returns a group made from
+  that variable, routes on the returned group get one of the prefixes (#1071).
 - **A branch that ends in `log.Fatal` or `os.Exit` is known to end there**, as one
   that ends in `return` or `panic` was. What is written after it no longer counts
   as running after that branch too.
@@ -84,8 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as one write each, so none could be placed. They are `/api/v1/users` and
   `/api/v2/users` now, as are the arms of an else-if chain or a switch, and two
   blocks that each declare a group of the same name no longer mix their
-  prefixes. A plain `if` with no `else` still documents only the group it makes
-  (#1071) (#1116, #1117).
+  prefixes (#1116, #1117).
 - **A helper that indexes the form is followed when its call is an argument.**
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first
