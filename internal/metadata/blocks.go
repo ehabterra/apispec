@@ -17,6 +17,7 @@ package metadata
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
 )
 
 // Control-flow block ranges.
@@ -38,12 +39,13 @@ import (
 // records facts, and the spec layer decides what they mean (golden rule #4).
 
 // collectBlocks returns the control-flow regions of a function body in source
-// order. Nil for a declaration without one.
-func collectBlocks(body *ast.BlockStmt, fset *token.FileSet) []Block {
+// order. Nil for a declaration without one. info tells `log.Fatal` from a method
+// of a variable called log; without it, no such call is taken to end a region.
+func collectBlocks(body *ast.BlockStmt, fset *token.FileSet, info *types.Info) []Block {
 	if body == nil || fset == nil {
 		return nil
 	}
-	c := &blockCollector{fset: fset}
+	c := &blockCollector{fset: fset, info: info}
 	c.stmts(body.List, 0)
 	return c.blocks
 }
@@ -52,6 +54,7 @@ func collectBlocks(body *ast.BlockStmt, fset *token.FileSet) []Block {
 // 1-based (see Block.Parent), so 0 is "the function body itself".
 type blockCollector struct {
 	fset   *token.FileSet
+	info   *types.Info
 	blocks []Block
 	groups int
 
@@ -84,7 +87,7 @@ func (c *blockCollector) add(kind BlockKind, start, end token.Pos, parent, group
 		EndCol:     ep.Column,
 		Parent:     parent,
 		Group:      group,
-		Terminates: terminates(body),
+		Terminates: terminates(body, c.info),
 	})
 	idx := len(c.blocks)
 	c.blocks[idx-1].Leaves = c.leaves(body, idx)
@@ -194,19 +197,17 @@ func (c *blockCollector) loopBody(body *ast.BlockStmt, head ast.Node, parent int
 // terminates reports whether a statement list ends in a way that stops control
 // reaching the code after its conditional.
 //
-// Only `return` and a direct `panic(...)` qualify. A BRANCH statement does not,
+// Only `return`, a direct `panic(...)` and the calls in exitFuncs qualify. A BRANCH statement does not,
 // even though it leaves the region: `break` leaves a switch and lands on the
 // statement after it, `fallthrough` deliberately continues into the next
 // clause, `continue` starts another iteration, and `goto` goes somewhere this
 // cannot know. Counting them would make a body written after a switch an
 // "alternative" of a break-terminated case, which is the opposite of true.
 //
-// A call that never returns by convention (os.Exit, log.Fatal) is not counted
-// either — deciding that needs the type checker and the answer would be a guess
-// for any project-local wrapper. A wrong "terminates" turns sequential
-// statements into alternatives (golden rule #7), so the bar is syntactic
-// certainty.
-func terminates(body []ast.Stmt) bool {
+// A project's own function that never returns (`fail(err)` around os.Exit) is not
+// counted: whether it always exits would be a guess, and a wrong "terminates"
+// turns sequential statements into alternatives (golden rule #7).
+func terminates(body []ast.Stmt, info *types.Info) bool {
 	switch last := finalStmt(body).(type) {
 	case *ast.ReturnStmt:
 		return true
@@ -215,11 +216,42 @@ func terminates(body []ast.Stmt) bool {
 		if !ok {
 			return false
 		}
-		ident, ok := call.Fun.(*ast.Ident)
-		return ok && ident.Name == "panic"
+		if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "panic" {
+			return true
+		}
+		return neverReturns(call, info)
 	default:
 		return false
 	}
+}
+
+// exitFuncs are the standard library's functions that never return.
+var exitFuncs = map[string]bool{
+	"os.Exit":               true,
+	"runtime.Goexit":        true,
+	"log.Fatal":             true,
+	"log.Fatalf":            true,
+	"log.Fatalln":           true,
+	"(*log.Logger).Fatal":   true,
+	"(*log.Logger).Fatalf":  true,
+	"(*log.Logger).Fatalln": true,
+}
+
+func neverReturns(call *ast.CallExpr, info *types.Info) bool {
+	if info == nil {
+		return false
+	}
+	var name *ast.Ident
+	switch fun := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		name = fun
+	case *ast.SelectorExpr:
+		name = fun.Sel
+	default:
+		return false
+	}
+	fn, ok := info.Uses[name].(*types.Func)
+	return ok && exitFuncs[fn.FullName()]
 }
 
 // scope records where the names an initializer declares stop being visible.

@@ -444,7 +444,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 					Filename:      metadata.StringPool.Get(fileName),
 					Dispatch:      detectBodyDispatch(fn.Body, info, fset, metadata),
 					EndLine:       bodyEndLine(fn, fset),
-					Blocks:        collectBlocks(fn.Body, fset),
+					Blocks:        collectBlocks(fn.Body, fset, info),
 				}
 				if names := fn.Recv.List[0].Names; len(names) == 1 && names[0].Name != "_" {
 					m.RecvName = names[0].Name
@@ -1775,7 +1775,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			AssignmentMap:   assignmentsInFunc,
 			MethodDispatch:  detectMethodDispatch(fn.Body, info, fset),
 			EndLine:         bodyEndLine(fn, fset),
-			Blocks:          collectBlocks(fn.Body, fset),
+			Blocks:          collectBlocks(fn.Body, fset, info),
 			AddressedParams: addressedParams(fn, info),
 			AddressedLocals: addressedLocals(fn, info),
 			ShadowedParams:  shadowedParams(fn, info),

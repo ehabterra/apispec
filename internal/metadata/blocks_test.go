@@ -38,7 +38,7 @@ func parseBody(t *testing.T, body string) ([]Block, *token.FileSet, *ast.FuncDec
 	}
 	for _, decl := range file.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "h" {
-			return collectBlocks(fn.Body, fset), fset, fn
+			return collectBlocks(fn.Body, fset, nil), fset, fn
 		}
 	}
 	t.Fatal("function h not found")
@@ -516,13 +516,13 @@ func TestCollectBlocksFallsThrough(t *testing.T) {
 }
 
 func TestCollectBlocksNilSafety(t *testing.T) {
-	if got := collectBlocks(nil, token.NewFileSet()); got != nil {
+	if got := collectBlocks(nil, token.NewFileSet(), nil); got != nil {
 		t.Errorf("nil body: want nil, got %v", got)
 	}
-	if got := collectBlocks(&ast.BlockStmt{}, nil); got != nil {
+	if got := collectBlocks(&ast.BlockStmt{}, nil, nil); got != nil {
 		t.Errorf("nil fileset: want nil, got %v", got)
 	}
-	if got := collectBlocks(&ast.BlockStmt{}, token.NewFileSet()); got != nil {
+	if got := collectBlocks(&ast.BlockStmt{}, token.NewFileSet(), nil); got != nil {
 		t.Errorf("empty body: want nil, got %v", got)
 	}
 	// A synthesized switch with no clause list: the parser never produces one,
@@ -532,7 +532,7 @@ func TestCollectBlocksNilSafety(t *testing.T) {
 		&ast.SwitchStmt{},
 		&ast.SelectStmt{},
 	}}
-	if got := collectBlocks(synthetic, token.NewFileSet()); got != nil {
+	if got := collectBlocks(synthetic, token.NewFileSet(), nil); got != nil {
 		t.Errorf("switch/select without a body: want nil, got %v", got)
 	}
 }
@@ -724,6 +724,58 @@ func TestCollectBlocksScopeOnlyForDefine(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("%s: scope recorded = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// An arm that ends the program ends its region as a return does. The callee is
+// judged by what it is, not by its spelling: a local called log is not the
+// package.
+func TestCollectBlocksCallsThatNeverReturn(t *testing.T) {
+	m := metadataFor(t, `package main
+
+import (
+	"log"
+	"os"
+	stdlog "log"
+)
+
+type quiet struct{}
+
+func (quiet) Fatal(string) {}
+
+func fail() { os.Exit(1) }
+
+func exits(n int, l *log.Logger) {
+	if n == 0 { os.Exit(1) }
+	if n == 1 { stdlog.Fatalf("%d", n) }
+	if n == 2 { l.Fatalln(n) }
+}
+
+func goesOn(n int) {
+	log := quiet{}
+	if n == 0 { log.Fatal("no") }
+	if n == 1 { fail() }
+}
+
+func main() { exits(1, nil); goesOn(1) }
+`)
+	for name, want := range map[string]bool{"exits": true, "goesOn": false} {
+		var fn *Function
+		for _, pkg := range m.Packages {
+			for _, f := range pkg.Files {
+				if f.Functions[name] != nil {
+					fn = f.Functions[name]
+				}
+			}
+		}
+		if fn == nil || len(fn.Blocks) == 0 {
+			t.Fatalf("%s has no blocks", name)
+		}
+		for i, b := range fn.Blocks {
+			if b.Terminates != want {
+				t.Errorf("%s: block %d Terminates = %v, want %v", name, i, b.Terminates, want)
+			}
 		}
 	}
 }
