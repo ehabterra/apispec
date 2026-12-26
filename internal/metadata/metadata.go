@@ -619,7 +619,8 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 // loaded package's types (export data included) alive through the whole spec
 // stage, which is where the run peaks. On a large service that was ~70 MB of
 // live heap, about twice that in RSS, for nothing (issue #742). The first two
-// memos rebuild on demand, so a later call with types in hand still works.
+// memos rebuild on demand, so a later call with types in hand still works. The
+// uses index is keyed by a file's types.Info, which is the same graph.
 func (m *Metadata) releaseGenerationCaches() {
 	m.typeStrMutex.Lock()
 	m.typeStrCache = nil
@@ -629,6 +630,8 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posMutex.Unlock()
 	m.recvTypeParams = nil
 	m.genericRecvVars = nil
+	m.uses = nil
+	m.writes = nil
 }
 
 // BuildAssignmentRelationships builds assignment relationships for all call graph edges
@@ -3382,6 +3385,325 @@ func isTypeSwitchGuard(stmt *ast.AssignStmt) bool {
 	return ok && ta.Type == nil
 }
 
+// callbackHasParams reports whether the call is handed a function that takes
+// parameters, and no function that takes none. A zero-parameter callback is
+// how a house router scopes by nesting; a callback with parameters is given
+// values of its own, as chi's Route and Group are given a router (issue #1124).
+// A call that passes both keeps the nesting reading, which is the one a
+// missing prefix cannot recover.
+func callbackHasParams(call *ast.CallExpr, info *types.Info) bool {
+	if info == nil || call == nil {
+		return false
+	}
+	hasParams, hasZero := false, false
+	for _, arg := range call.Args {
+		t := info.TypeOf(arg)
+		if t == nil {
+			continue
+		}
+		sig, ok := t.Underlying().(*types.Signature)
+		if !ok {
+			continue
+		}
+		if sig.Params().Len() == 0 {
+			hasZero = true
+		} else {
+			hasParams = true
+		}
+	}
+	return hasParams && !hasZero
+}
+
+// capturedVariable says where the variable a function literal's call is made on
+// is declared, when it is not the literal itself: a local or parameter of a
+// function around it. A package variable, a field and anything the literal
+// declares are not captured.
+func (m *Metadata) capturedVariable(edge *CallGraphEdge, id *ast.Ident, call *ast.CallExpr, file *ast.File, info *types.Info, fset *token.FileSet, pkgName string) *Capture {
+	if info == nil {
+		return nil
+	}
+	v, ok := info.Uses[id].(*types.Var)
+	if !ok || v.IsField() || v.Pkg() == nil || v.Parent() == nil || v.Parent() == v.Pkg().Scope() {
+		return nil
+	}
+	lit := findEnclosingFunctionLiteral(file, call.Pos())
+	if lit == nil || (lit.Pos() <= v.Pos() && v.Pos() <= lit.End()) {
+		return nil
+	}
+	name, parts, sig := getEnclosingFunctionName(file, v.Pos(), info, fset, m)
+	if name == "" {
+		return nil
+	}
+	from := edge.NewCall(m.StringPool.Get(name), m.StringPool.Get(pkgName), -1, m.StringPool.Get(parts), m.StringPool.Get(getScope(name)))
+	from.SignatureStr = m.StringPool.Get(sig)
+	late, dead, handedTo, stored, outer := literalRunsLater(file, call.Pos(), v.Pos())
+	if dead {
+		return nil
+	}
+	// A literal kept in a local runs where the local is called, so the calls
+	// that are scoped by an enclosing call there scope what the literal registers.
+	for _, name := range stored {
+		for _, use := range m.usesOf(info, info.ObjectOf(name)) {
+			if use == name.Pos() {
+				continue
+			}
+			_, _, at, _, _ := literalRunsLater(file, use, v.Pos())
+			handedTo = append(handedTo, at...)
+			handedTo = append(handedTo, callTaking(file, use))
+		}
+	}
+	c := &Capture{From: *from, Rewritten: m.writesOf(file, info, v) > 1, Late: late}
+	if outer != nil {
+		c.At = m.positionIndex(outer.Pos(), fset)
+	}
+	for _, h := range handedTo {
+		if h != nil {
+			c.HandedTo = append(c.HandedTo, m.positionIndex(h.Pos(), fset))
+		}
+	}
+	return c
+}
+
+// literalRunsLater reports about the function literals that hold pos and not
+// declared. later: one is written where it is not run, which is any use but
+// calling it on the spot or handing it to a call (`defer` and `go` call it, but
+// not now). handedTo: the calls one is an argument of. dead: one is thrown away (`_ = func() {…}`), so it never runs.
+func literalRunsLater(file *ast.File, pos, declared token.Pos) (later, dead bool, handedTo []*ast.CallExpr, stored []*ast.Ident, outer *ast.FuncLit) {
+	var stack []ast.Node
+	ast.Inspect(file, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if (n.Pos()+1 > pos || pos > n.End()-1) && n.Pos().IsValid() && n.End().IsValid() {
+			return false
+		}
+		if lit, isLit := n.(*ast.FuncLit); isLit && (declared < lit.Pos() || lit.End() < declared) {
+			if outer == nil {
+				outer = lit
+			}
+			switch literalUseOf(lit, stack) {
+			case literalHanded:
+				call, _ := parentOf(stack).(*ast.CallExpr)
+				handedTo = append(handedTo, call)
+				later = later || postponed(call, stack)
+			case literalLater:
+				later = true
+			case literalStored:
+				later = true
+				dead = dead || discarded(lit, stack)
+				if name := storedName(lit, stack); name != nil {
+					stored = append(stored, name)
+				}
+			}
+		}
+		stack = append(stack, n)
+		return true
+	})
+	return later, dead, handedTo, stored, outer
+}
+
+type literalUse int
+
+const (
+	literalNow    literalUse = iota // called on the spot
+	literalHanded                   // handed to a call
+	literalLater                    // deferred, started as a goroutine, or kept somewhere
+	literalStored                   // kept in a local variable
+)
+
+// postponed reports whether a call on stack is the one of a `defer` or `go`, so
+// that a literal it is handed runs later than it is written.
+func postponed(call *ast.CallExpr, stack []ast.Node) bool {
+	return slices.ContainsFunc(stack, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.DeferStmt:
+			return n.Call == call
+		case *ast.GoStmt:
+			return n.Call == call
+		}
+		return false
+	})
+}
+
+// parentOf is what holds a node below stack's last one, past parentheses, or nil.
+func parentOf(stack []ast.Node) ast.Node {
+	for i := len(stack) - 1; i >= 0; i-- {
+		if _, paren := stack[i].(*ast.ParenExpr); !paren {
+			return stack[i]
+		}
+	}
+	return nil
+}
+
+// literalUseOf classifies how a literal, below stack's last node, is used.
+func literalUseOf(lit *ast.FuncLit, stack []ast.Node) literalUse {
+	var child ast.Node = lit
+	i := len(stack) - 1
+	for ; i >= 0; i-- {
+		if _, paren := stack[i].(*ast.ParenExpr); !paren {
+			break
+		}
+		child = stack[i]
+	}
+	if i < 0 {
+		return literalLater
+	}
+	switch parent := stack[i].(type) {
+	case *ast.CallExpr:
+		if parent.Fun != child {
+			return literalHanded
+		}
+		if i > 0 {
+			switch stack[i-1].(type) {
+			case *ast.GoStmt, *ast.DeferStmt:
+				return literalLater
+			}
+		}
+		return literalNow
+	case *ast.AssignStmt, *ast.ValueSpec:
+		return literalStored
+	}
+	return literalLater
+}
+
+// storedName is the local a literal below stack's last node is assigned to.
+func storedName(lit *ast.FuncLit, stack []ast.Node) *ast.Ident {
+	switch parent := parentOf(stack).(type) {
+	case *ast.AssignStmt:
+		if len(parent.Lhs) == len(parent.Rhs) {
+			for i, rhs := range parent.Rhs {
+				if ast.Unparen(rhs) == lit {
+					id, _ := parent.Lhs[i].(*ast.Ident)
+					return id
+				}
+			}
+		}
+	case *ast.ValueSpec:
+		if len(parent.Names) == len(parent.Values) {
+			for i, v := range parent.Values {
+				if ast.Unparen(v) == lit {
+					return parent.Names[i]
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// callTaking is the innermost call that has the identifier at pos as an
+// argument, or nil.
+func callTaking(file *ast.File, pos token.Pos) *ast.CallExpr {
+	var found *ast.CallExpr
+	ast.Inspect(file, func(n ast.Node) bool {
+		if n == nil || n.Pos() > pos || pos > n.End() {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			for _, a := range call.Args {
+				if a.Pos() == pos {
+					found = call
+				}
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// usesOf is the positions that read obj, found in info's file.
+func (m *Metadata) usesOf(info *types.Info, obj types.Object) []token.Pos {
+	if obj == nil {
+		return nil
+	}
+	if m.uses == nil {
+		m.uses = map[*types.Info]map[types.Object][]token.Pos{}
+	}
+	index := m.uses[info]
+	if index == nil {
+		index = map[types.Object][]token.Pos{}
+		for id, o := range info.Uses {
+			index[o] = append(index[o], id.Pos())
+		}
+		for _, at := range index {
+			slices.Sort(at) // info.Uses is a map: what reads this interns in its order
+		}
+		m.uses[info] = index
+	}
+	return index[obj]
+}
+
+// writesOf counts the values a variable is given in its file: where it is
+// declared (a parameter gets one there), by assignment, and by a range clause.
+// Taking its address counts as well, since anything may be written through it.
+func (m *Metadata) writesOf(file *ast.File, info *types.Info, v types.Object) int {
+	if m.writes == nil {
+		m.writes = map[*ast.File]map[types.Object]int{}
+	}
+	counts := m.writes[file]
+	if counts == nil {
+		counts = map[types.Object]int{}
+		note := func(e ast.Expr) {
+			if id, ok := ast.Unparen(e).(*ast.Ident); ok {
+				counts[info.ObjectOf(id)]++
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				for _, lhs := range n.Lhs {
+					note(lhs)
+				}
+			case *ast.ValueSpec:
+				if len(n.Values) > 0 {
+					for _, name := range n.Names {
+						note(name)
+					}
+				}
+			case *ast.RangeStmt:
+				note(n.Key)
+				note(n.Value)
+			case *ast.Field:
+				for _, name := range n.Names {
+					note(name)
+				}
+			case *ast.UnaryExpr:
+				if n.Op == token.AND {
+					note(n.X)
+				}
+			}
+			return true
+		})
+		m.writes[file] = counts
+	}
+	return counts[v]
+}
+
+// discarded reports whether a literal is assigned to the blank identifier, which
+// is how Go lets one that nothing runs be written. A local that holds one must
+// be read, and what reads it is not followed here.
+func discarded(lit *ast.FuncLit, stack []ast.Node) bool {
+	blank := func(e ast.Expr) bool {
+		id, ok := e.(*ast.Ident)
+		return ok && id.Name == "_"
+	}
+	switch parent := parentOf(stack).(type) {
+	case *ast.AssignStmt:
+		for i, rhs := range parent.Rhs {
+			if ast.Unparen(rhs) == lit && len(parent.Lhs) == len(parent.Rhs) && blank(parent.Lhs[i]) {
+				return true
+			}
+		}
+	case *ast.ValueSpec:
+		for i, v := range parent.Values {
+			if ast.Unparen(v) == lit && len(parent.Names) == len(parent.Values) && blank(parent.Names[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // takesAddress reports whether a method selection takes its operand's address
 // implicitly: a pointer method selected on a value that is not a pointer.
 func takesAddress(sel *types.Selection) bool {
@@ -3649,16 +3971,17 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		extractParamsAndTypeParams(call, info, args, paramArgMap, typeParamMap)
 
 		cgEdge := &CallGraphEdge{
-			Args:           args,
-			ArgVars:        argVars,
-			Position:       metadata.positionIndex(call.Pos(), fset),
-			ParamArgMap:    paramArgMap,
-			TypeParamMap:   typeParamMap,
-			ParentFunction: parentFunction,
-			Spread:         call.Ellipsis.IsValid(),
-			ParsedBy:       metadata.parsed.calls[call],
-			ParsedKeys:     metadata.parsed.keys[call],
-			meta:           metadata,
+			Args:              args,
+			ArgVars:           argVars,
+			Position:          metadata.positionIndex(call.Pos(), fset),
+			ParamArgMap:       paramArgMap,
+			TypeParamMap:      typeParamMap,
+			ParentFunction:    parentFunction,
+			Spread:            call.Ellipsis.IsValid(),
+			ParsedBy:          metadata.parsed.calls[call],
+			ParsedKeys:        metadata.parsed.keys[call],
+			CallbackHasParams: callbackHasParams(call, info),
+			meta:              metadata,
 		}
 		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
 			cgEdge.OwnReceiverCall = metadata.isOwnReceiverCall(sel, info)
@@ -3799,6 +4122,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 				calleeVarName = ident.Name
 				chainRoot = ident.Name
 				chainDepth = 0
+				if strings.HasPrefix(callerFunc, FuncLitPrefix) {
+					cgEdge.Capture = metadata.capturedVariable(cgEdge, ident, call, file, info, fset, pkgName)
+				}
 			} else if chainCall, ok := recvExpr.(*ast.CallExpr); ok {
 				// Chained method call (e.g., "app.Group().Use()")
 				// Find the parent call in our current callees. A receiver that

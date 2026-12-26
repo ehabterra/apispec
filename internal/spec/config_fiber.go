@@ -28,8 +28,42 @@ var fiberRequestContext = RequestContextConfig{
 	BodyReaders: stdlibBodyReaders(),
 }
 
-// fiberCtxRecv is fiber's request context, the receiver of its renderers.
-const fiberCtxRecv = `^github\.com/gofiber/fiber(/v\d)?\.\*Ctx$`
+// fiberCtxRecv is fiber's context, the receiver of its renderers. v2 hands a
+// handler the struct pointer `*fiber.Ctx`; v3 hands it the interface
+// `fiber.Ctx`, whose response half is also reachable as `c.Res()` (`fiber.Res`).
+// v3's types cannot appear in a v2 project, so widening the expression leaves
+// v2 output as it was.
+const fiberCtxRecv = `^github\.com/gofiber/fiber(/v\d)?\.(\*Ctx|Ctx|Res)$`
+
+// The two binary encodings v3's MsgPack and CBOR write, under the names fiber
+// gives their media types.
+const (
+	contentTypeMsgPack = "application/vnd.msgpack"
+	contentTypeCBOR    = "application/cbor"
+)
+
+// fiberV2CtxRecv is v2's context alone, for the calls v3 changed the meaning
+// of: v2's `c.Redirect(location, status...)` writes the redirect, while v3's
+// `c.Redirect()` only returns the object whose To/Route/Back do.
+const fiberV2CtxRecv = `^github\.com/gofiber/fiber(/v\d)?\.\*Ctx$`
+
+// fiberV3Pkg is the v3 package path. v3's package functions that take the
+// context (`fiber.Params[int](c, "id")`) have no receiver to match: a plain
+// function's owner in RecvTypeRegex is its package path alone, which is also
+// what keeps them apart from the same-named methods, whose arguments sit one
+// place earlier.
+const fiberV3Pkg = `^github\.com/gofiber/fiber/v3$`
+
+// fiberV3Read is the receiver of v3's request reads: the context itself and
+// its `c.Req()` half.
+const fiberV3Read = `^github\.com/gofiber/fiber/v3\.(Ctx|Req)$`
+
+// fiberV3Bind and fiberV3Redirect are the objects `c.Bind()` and `c.Redirect()`
+// return.
+const (
+	fiberV3Bind     = `^github\.com/gofiber/fiber/v3\.\*Bind$`
+	fiberV3Redirect = `^github\.com/gofiber/fiber/v3\.\*Redirect$`
+)
 
 // DefaultFiberConfig returns a default configuration for the Fiber framework.
 func DefaultFiberConfig() *APISpecConfig {
@@ -38,7 +72,7 @@ func DefaultFiberConfig() *APISpecConfig {
 	// bytes verbatim, and its status is `c.Status`, below (issue #576).
 	// fasthttp does not sniff: undeclared bytes go out as text/plain unless
 	// the app sets DisableDefaultContentType (issue #596).
-	responsePatterns = append(responsePatterns, responseWriterPatterns(fiberCtxRecv, "", `^(Send|Write|WriteString)$`, false,
+	responsePatterns = append(responsePatterns, responseWriterPatterns(fiberCtxRecv, "", `^(Send|Write|Writef|WriteString)$`, false,
 		undeclaredMedia{contentType: contentTypeText})...)
 	responsePatterns = append(responsePatterns,
 		ResponsePattern{
@@ -47,7 +81,7 @@ func DefaultFiberConfig() *APISpecConfig {
 			TypeArgIndex:   0,
 			TypeFromArg:    true,
 			Deref:          true,
-			RecvTypeRegex:  `^github\.com/gofiber/fiber(/v\d)?\.\*Ctx$`,
+			RecvTypeRegex:  fiberCtxRecv,
 			// fasthttp's SetContentType: a Content-Type set before it is
 			// replaced, not adopted (issue #652).
 			SetsContentType: true,
@@ -57,7 +91,7 @@ func DefaultFiberConfig() *APISpecConfig {
 			StatusArgIndex: 0,
 			StatusFromArg:  true,
 			TypeArgIndex:   -1,
-			RecvTypeRegex:  `^github\.com/gofiber/fiber(/v\d)?\.\*Ctx$`,
+			RecvTypeRegex:  fiberCtxRecv,
 			// fasthttp sends the headers when the handler returns.
 			DefersHeaders: true,
 		},
@@ -78,7 +112,7 @@ func DefaultFiberConfig() *APISpecConfig {
 			StatusArgIndex: -1,
 			TypeArgIndex:   0,
 			TypeFromArg:    true,
-			RecvTypeRegex:  `^github\.com/gofiber/fiber(/v\d)?\.\*Ctx$`,
+			RecvTypeRegex:  fiberCtxRecv,
 			// c.SendString writes a string body, which fiber sends as
 			// text/plain; documenting it as JSON says the consumer should parse
 			// it (issue #354). It writes the body alone, so a Content-Type the
@@ -115,10 +149,14 @@ func DefaultFiberConfig() *APISpecConfig {
 		typedRendererCall{call: `^XML$`, typeArg: 0, mediaType: contentTypeXML},
 		typedRendererCall{call: `^JSONP$`, typeArg: 0, mediaType: contentTypeJSONPText},
 		typedRendererCall{call: `^Render$`, text: true, mediaType: contentTypeHTML},
+		// v3 adds two more binary encodings of a value.
+		typedRendererCall{call: `^MsgPack$`, typeArg: 0, mediaType: contentTypeMsgPack},
+		typedRendererCall{call: `^CBOR$`, typeArg: 0, mediaType: contentTypeCBOR},
 	)...)
+	responsePatterns = append(responsePatterns, fiberV3ResponsePatterns()...)
 	// Redirect's status is optional and defaults to 302 (issue #578).
-	responsePatterns = append(responsePatterns, statusOnlyPatterns(fiberCtxRecv,
-		statusOnlyCall{call: `^Redirect$`, statusArg: 1, defaultStatus: http.StatusFound},
+	responsePatterns = append(responsePatterns, statusOnlyPatterns(fiberV2CtxRecv,
+		statusOnlyCall{call: `^Redirect$`, statusArg: 1, defaultStatus: http.StatusFound, defersHeaders: true},
 	)...)
 	// SendStatus never read its argument — the pattern had no StatusFromArg —
 	// so `c.SendStatus(404)` documented nothing (issue #578). Nor is it
@@ -196,7 +234,7 @@ func DefaultFiberConfig() *APISpecConfig {
 				},
 			},
 			RequestContext:  fiberRequestContext,
-			CredentialReads: frameworkCredentialReads(`^github\.com/gofiber/fiber(/v\d+)?\.\*?Ctx$`),
+			CredentialReads: frameworkCredentialReads(`^github\.com/gofiber/fiber(/v\d+)?\.\*?(Ctx|Req)$`),
 			UpgradePatterns: frameworkUpgradePatterns(),
 			// `return fiber.ErrNotFound`: the default ErrorHandler writes the
 			// status the *fiber.Error carries and sends its message — the status
@@ -223,7 +261,7 @@ func DefaultFiberConfig() *APISpecConfig {
 				// the Ctx IS a writer here, unlike gin's and echo's contexts
 				// which merely expose one.
 				WriterTypeRegexes: frameworkWriterTypes(
-					`^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?Ctx$`,
+					`^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?(Ctx|Res)$`,
 					`^\*?(github\.com/valyala/fasthttp\.)?Response$`,
 				),
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
@@ -236,6 +274,17 @@ func DefaultFiberConfig() *APISpecConfig {
 					TypeFromArg:   true,
 					Deref:         true,
 					RecvTypeRegex: `^github\.com/gofiber/fiber(/v\d)?\.\*?Ctx$`,
+				},
+				{
+					// v3: c.Bind().Body(&v) reads by the request's media type and
+					// c.Bind().JSON(&v) as JSON; the body is documented as JSON,
+					// as BodyParser's is. The XML, MsgPack and CBOR binders are
+					// not read: their media type would be documented wrongly.
+					CallRegex:     `^(Body|JSON|All)$`,
+					TypeArgIndex:  0,
+					TypeFromArg:   true,
+					Deref:         true,
+					RecvTypeRegex: fiberV3Bind,
 				},
 				jsonDecodeRequestPattern(".*json(iter)?\\.\\*?Decoder"),
 				jsonUnmarshalRequestPattern("json"),
@@ -303,7 +352,7 @@ func DefaultFiberConfig() *APISpecConfig {
 					StructBindings: []StructBinding{{Tag: "reqHeader", In: "header", UntaggedByName: true}},
 					RecvTypeRegex:  `^github\.com/gofiber/fiber(/v\d)?\.\*Ctx$`,
 				},
-			}, ctxMultipartParamPatterns(`^github\.com/gofiber/fiber(/v\d)?\.\*Ctx$`)...),
+			}, append(fiberV3ParamPatterns(), ctxMultipartParamPatterns(`^github\.com/gofiber/fiber(/v\d)?\.\*Ctx$`)...)...),
 			SecurityPatterns: fiberSecurityPatterns(),
 			MountPatterns: []MountPattern{
 				{
@@ -338,6 +387,19 @@ func DefaultFiberConfig() *APISpecConfig {
 					RecvTypeRegex:  `^github\.com/gofiber/fiber(/v\d)?\.\*?(App|Router|Group)$`,
 				},
 				{
+					// v3 has no Mount: Use(prefix, subApp) mounts, and the same
+					// call with a handler is middleware, so the argument's type
+					// decides.
+					CallRegex:          `^Use$`,
+					PathFromArg:        true,
+					RouterFromArg:      true,
+					PathArgIndex:       0,
+					RouterArgIndex:     1,
+					IsMount:            true,
+					RecvTypeRegex:      `^github\.com/gofiber/fiber/v3\.\*?(App|Router|Group)$`,
+					RouterArgTypeRegex: `^\*?github\.com/gofiber/fiber/v3\.\*?App$`,
+				},
+				{
 					CallRegex:     `^Use$`,
 					PathFromArg:   false,
 					RouterFromArg: false,
@@ -358,6 +420,105 @@ func DefaultFiberConfig() *APISpecConfig {
 	}
 }
 
+// fiberV3ResponsePatterns are the response writes v3 added or changed.
+func fiberV3ResponsePatterns() []ResponsePattern {
+	// Neither call takes a status: the call itself fixes it, which is what
+	// DefaultStatus says with no argument to read.
+	fixed := func(call, recv string, status int) ResponsePattern {
+		return ResponsePattern{
+			CallRegex:      call,
+			RecvTypeRegex:  recv,
+			StatusArgIndex: -1,
+			TypeArgIndex:   -1,
+			DefaultStatus:  status,
+			DefersHeaders:  true,
+		}
+	}
+	// The send is a 302 unless Status(code) on the same object says otherwise.
+	// The two are not paired, so a redirect with a Status documents both codes.
+	redirect := fixed(`^(To|Route|Back)$`, fiberV3Redirect, http.StatusFound)
+	patterns := []ResponsePattern{
+		// c.NoContent() sends 204 and no body.
+		fixed(`^NoContent$`, fiberCtxRecv, http.StatusNoContent),
+		// c.Redirect() returns the object that sends: To, Route and Back.
+		redirect,
+		{
+			// c.Redirect().Status(301) states the code the send then uses.
+			CallRegex:      `^Status$`,
+			RecvTypeRegex:  fiberV3Redirect,
+			StatusArgIndex: 0,
+			StatusFromArg:  true,
+			TypeArgIndex:   -1,
+			DefersHeaders:  true,
+		},
+	}
+	// c.Error(status, message...) builds the *fiber.Error the handler returns,
+	// like fiber.NewError: the default ErrorHandler sends its message as text.
+	return append(patterns, ResponsePattern{
+		CallRegex:          `^Error$`,
+		RecvTypeRegex:      fiberCtxRecv,
+		StatusArgIndex:     0,
+		StatusFromArg:      true,
+		TypeArgIndex:       1,
+		TypeFromArg:        true,
+		DefaultContentType: contentTypeText,
+		DefersHeaders:      true,
+	})
+}
+
+// fiberV3ParamPatterns are the request reads of v3's context, kept apart from
+// v2's: every one of them takes an optional default after the name, and the
+// package functions take the context first.
+func fiberV3ParamPatterns() []ParamPattern {
+	method := func(call, in string) ParamPattern {
+		return ParamPattern{CallRegex: call, ParamIn: in, ParamArgIndex: 0, DefaultArgIndex: 1, RecvTypeRegex: fiberV3Read}
+	}
+	// A package function names its parameter in argument 1 and takes the
+	// default in argument 2. The type argument is not read, so the schema stays
+	// a string rather than a guessed type.
+	function := func(call, in string) ParamPattern {
+		return ParamPattern{CallRegex: call, ParamIn: in, ParamArgIndex: 1, DefaultArgIndex: 2, RecvTypeRegex: fiberV3Pkg}
+	}
+	bind := func(call, tag, in string) ParamPattern {
+		return ParamPattern{
+			CallRegex:      call,
+			TypeArgIndex:   0,
+			StructBindings: []StructBinding{{Tag: tag, In: in, UntaggedByName: true}},
+			RecvTypeRegex:  fiberV3Bind,
+		}
+	}
+	return append([]ParamPattern{
+		method(`^Params$`, "path"),
+		method(`^Query$`, "query"),
+		method(`^FormValue$`, "form"),
+		method(`^Cookies$`, "cookie"),
+		method(`^Get$`, "header"),
+		{CallRegex: `^(GetAll|HasHeader|HasHeaderValue)$`, ParamIn: "header", ParamArgIndex: 0, RecvTypeRegex: fiberV3Read},
+		function(`^Params$`, "path"),
+		function(`^Query$`, "query"),
+		function(`^GetReqHeader$`, "header"),
+		bind(`^Query$`, "query", "query"),
+		bind(`^URI$`, "uri", "path"),
+		bind(`^Header$`, "header", "header"),
+		bind(`^Cookie$`, "cookie", "cookie"),
+		bind(`^Form$`, "form", "form"),
+		{
+			// All fills the struct from every source in turn. A field with no
+			// tag for a source cannot be placed in one, so only the tagged
+			// ones name a parameter.
+			CallRegex:    `^All$`,
+			TypeArgIndex: 0,
+			StructBindings: []StructBinding{
+				{Tag: "uri", In: "path"},
+				{Tag: "query", In: "query"},
+				{Tag: "header", In: "header"},
+				{Tag: "cookie", In: "cookie"},
+			},
+			RecvTypeRegex: fiberV3Bind,
+		},
+	}, ctxMultipartParamPatterns(fiberV3Read)...)
+}
+
 // fiberContentTypeWrites are the ways a fiber handler declares its media type:
 // `c.Set("Content-Type", v)` beside net/http's header map, fasthttp's own
 // `SetContentType(v)` on the request context or the response header, and
@@ -368,7 +529,7 @@ func DefaultFiberConfig() *APISpecConfig {
 // goes out under that type and not under fasthttp's text/plain default (issue
 // #956).
 func fiberContentTypeWrites() []ContentTypeWrite {
-	return append(frameworkContentTypeWrites(`^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?Ctx$`, `^Set$`),
+	return append(frameworkContentTypeWrites(`^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?(Ctx|Res)$`, `^Set$`),
 		ContentTypeWrite{
 			CallRegex:     `^SetContentType$`,
 			RecvTypeRegex: `^\*?(github\.com/valyala/fasthttp\.)?(RequestCtx|ResponseHeader)$`,
@@ -376,7 +537,7 @@ func fiberContentTypeWrites() []ContentTypeWrite {
 		},
 		ContentTypeWrite{
 			CallRegex:      `^Type$`,
-			RecvTypeRegex:  `^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?Ctx$`,
+			RecvTypeRegex:  `^\*?(github\.com/gofiber/fiber(/v\d+)?\.)?(Ctx|Res)$`,
 			ValueOnly:      true,
 			ExtensionValue: true,
 		},

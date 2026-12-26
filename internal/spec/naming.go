@@ -63,6 +63,11 @@ func applyNaming(spec *OpenAPISpec, cfg *APISpecConfig, usedTypes map[string]*Sc
 	}
 }
 
+// simplifyTypeArgNames gives a generic instantiation back the short component
+// name it had before its arguments kept their package (`Page_User`, not
+// `Page_alpha_User`), so existing specs and the clients generated from them do
+// not change. A name stays qualified when two instantiations claim the short
+// one, or when a struct field already spells the same type in full.
 func simplifyTypeArgNames(spec *OpenAPISpec, usedTypes map[string]*Schema) {
 	if spec.Components == nil {
 		return
@@ -111,6 +116,9 @@ func simpleArgKey(ref *typemodel.TypeRef) string {
 	return ref.Pkg + TypeSep + ref.Simple()
 }
 
+// simpleReceiverArgs shortens the type arguments of a generic receiver in a
+// handler's name. operationIds and overrides were written against that spelling
+// (`Handler[User].Get`), so it is what they keep using.
 func simpleReceiverArgs(function string) string {
 	end := strings.LastIndex(function, "]") + 1
 	ref := typemodel.Parse(function[:end])
