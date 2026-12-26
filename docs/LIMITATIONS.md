@@ -212,6 +212,16 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
 `HTTPErrorHandler` you replace, whose output is not the default
 `{"message": …}`; and `echo-jwt` against v5, which is untested.
 
+- **A key copied from the incoming request onto a request the service sends.**
+  After `out, _ := http.NewRequest("GET", target, nil)` and
+  `out.URL.RawQuery = r.URL.RawQuery`, `out.URL.Query().Get("page")` documents no
+  `page` parameter: the request is judged by where it was built, not by what was
+  copied onto it. The same holds when `out` is stored in an unexported struct
+  field first and read as `c.req.URL.Query().Get("page")`. Read the key from `r`
+  to have it documented.
+- **A request returned by a builder's method** keeps the keys read off it as
+  query parameters of the operation
+  ([#1103](https://github.com/ehabterra/apispec/issues/1103)).
 - **Two bodies under one status, unless each branch writes that status
   itself.** Branches that each call `w.WriteHeader(200)` before their body
   compose into an `anyOf`. Branches that leave the status implicit, or send it

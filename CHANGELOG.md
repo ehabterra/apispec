@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A key read off a request the service sends is no longer a parameter when the
+  request is held in a field or taken from a response.** This covers an
+  unexported field whose every write is a request from `http.NewRequest`, and
+  `resp.Request` when the response comes from `http.Get`, `Head`, `Post` or
+  `PostForm`. A request built from the incoming one, or one that cannot be
+  placed, keeps its parameters. As with a local variable, a key copied from the
+  incoming request onto the sent one is not documented (#1103).
 - **A route registered on an outer router inside a chi `Route` or `Group`
   callback keeps that router's prefix.** Inside
   `r.Route("/api", func(api chi.Router) { api.Route("/sub", func(s chi.Router) {
