@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"math"
 	"slices"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -42,6 +43,11 @@ type storedArgs struct {
 	// sites lists the calls of each function, by its BaseID.
 	sites map[string][]*metadata.CallGraphEdge
 	memo  map[*metadata.AssignmentLink][]string
+	// open holds the links being read, and cyclic says a read met one of them:
+	// what a function passes back to itself is what it was given, not another
+	// value.
+	open   map[*metadata.AssignmentLink]bool
+	cyclic bool
 }
 
 func (t *LazyTree) newStoredArgs(rels []*metadata.AssignmentLink) *storedArgs {
@@ -50,6 +56,7 @@ func (t *LazyTree) newStoredArgs(rels []*metadata.AssignmentLink) *storedArgs {
 		rels:  make(map[recvKey]*metadata.AssignmentLink, len(rels)),
 		sites: map[string][]*metadata.CallGraphEdge{},
 		memo:  map[*metadata.AssignmentLink][]string{},
+		open:  map[*metadata.AssignmentLink]bool{},
 	}
 	for _, rel := range rels {
 		s.rels[recvKey{
@@ -90,31 +97,110 @@ func (s *storedArgs) producers(rel *metadata.AssignmentLink) ([]string, bool) {
 	if ids, done := s.memo[rel]; done {
 		return ids, true
 	}
-	s.memo[rel] = []string{} // a parameter passed back to its own function
-	ids := s.passed(rel.Edge, param)
+	if s.open[rel] {
+		s.cyclic = true
+		return []string{}, true
+	}
+	s.open[rel] = true
+	defer delete(s.open, rel)
+	outer := s.cyclic
+	defer func() { s.cyclic = outer }()
+
+	params := s.params(rel)
+	// The link is kept by name. Where a `var` or a range clause declares another
+	// variable of that name, a use of it may be of either, and only what a call
+	// produced can be placed (producerMayReach).
+	name := getString(s.t.meta, rel.Assignment.VariableName)
+	alone := len(bodyOfCall(s.t.meta, &rel.Edge.Callee).varDecls[name]) == 0
+	sites := []*metadata.CallGraphEdge{rel.Edge}
 	if rel.Assignment.Lhs.GetKind() == metadata.KindIdent {
-		for _, site := range s.sites[rel.Edge.Callee.BaseID()] {
-			other := s.passed(site, param)
-			if slices.Equal(ids, other) {
-				continue
+		sites = append(sites, s.sites[rel.Edge.Callee.BaseID()]...)
+	}
+	ids, read := []string{}, false
+	for _, site := range sites {
+		s.cyclic = false
+		var other []string
+		for _, p := range params {
+			for _, id := range s.passed(site, p, alone) {
+				if !slices.Contains(other, id) {
+					other = append(other, id)
+				}
 			}
-			if ids = commonBases(ids, other); len(ids) == 0 {
-				break
-			}
+		}
+		switch {
+		case s.cyclic, read && slices.Equal(ids, other):
+			continue
+		case !read:
+			ids, read = other, true
+			continue
+		}
+		if ids = commonBases(ids, other); len(ids) == 0 {
+			break
 		}
 	}
 	s.memo[rel] = ids
 	return ids, true
 }
 
-// passed returns the producers of what the call at site passes for param.
-func (s *storedArgs) passed(site *metadata.CallGraphEdge, param string) []string {
+// params returns the parameters rel's variable may hold: the one its last write
+// stores, and one an earlier write stores where no later write is certain to
+// replace it (`m := p; if x { m = q }`).
+func (s *storedArgs) params(rel *metadata.AssignmentLink) []string {
+	params := []string{rel.StoredParam}
+	if rel.Assignment.Lhs.GetKind() != metadata.KindIdent {
+		return params
+	}
+	flow := s.t.contextProvider().controlFlow()
+	writes := rel.Edge.AssignmentMap[getString(s.t.meta, rel.Assignment.VariableName)]
+	for i := len(writes) - 1; i >= 0; i-- {
+		value := &writes[i].Value
+		if writes[i].Func != rel.Assignment.Func || writes[i].Pkg != rel.Assignment.Pkg {
+			continue
+		}
+		if name := value.GetName(); value.GetKind() == metadata.KindIdent && !slices.Contains(params, name) {
+			if _, bound := rel.Edge.ParamArgMap[name]; bound {
+				params = append(params, name)
+			}
+		}
+		// A write in no branch replaces everything before it.
+		pos := assignmentPos(s.t.meta, &writes[i])
+		if flow.dominates(pos, codePos{file: pos.file, line: math.MaxInt, col: 1}) {
+			break
+		}
+	}
+	return params
+}
+
+// passed returns the producers of what the call at site passes for param. A
+// function passed by name is its own producer, and is returned when named is set.
+func (s *storedArgs) passed(site *metadata.CallGraphEdge, param string, named bool) []string {
 	arg, bound := site.ParamArgMap[param]
 	if !bound {
 		return []string{}
 	}
 	scope := recvKey{pkg: getString(s.t.meta, site.Caller.Pkg), fn: getString(s.t.meta, site.Caller.Name)}
+	if fn := s.function(&arg, scope); named && fn != "" {
+		return []string{fn}
+	}
 	return appendArgProducers([]string{}, []*metadata.CallArgument{&arg}, scope, s.held)
+}
+
+// function returns the key of a function or method a call passes by name (`two`,
+// `pkg.Two`, `h.Show`). No call produces such a value: its own body is what it
+// does.
+func (s *storedArgs) function(arg *metadata.CallArgument, scope recvKey) string {
+	if pkg, recv, name := selectedMethod(arg); name != "" {
+		return pkg + "." + metadata.DeclaredReceiver(recv) + "." + name
+	}
+	if arg.GetKind() == metadata.KindSelector {
+		arg = arg.Sel
+	}
+	if arg == nil || arg.GetKind() != metadata.KindIdent || arg.Local || arg.Param ||
+		s.rels[recvKey{name: arg.GetName(), pkg: scope.pkg, fn: scope.fn}] != nil ||
+		s.t.meta.FunctionInPackage(arg.GetPkg(), arg.GetName()) == nil {
+		return ""
+	}
+	return arg.GetPkg() + "." + arg.GetName()
 }
 
 // held returns the producers of what the variable k names holds.

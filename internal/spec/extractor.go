@@ -7011,7 +7011,7 @@ func (e *Extractor) mountedCallerArg(routerArg *metadata.CallArgument, node Trac
 	var found *metadata.CallArgument
 	var foundField []string
 	for i := 0; i < paramHopLimit; i++ {
-		next, at := argViaParent(arg, cur)
+		next, at := argViaParent(e.copiedFrom(arg, cur), cur)
 		if next == nil || at == nil {
 			break
 		}
@@ -7034,6 +7034,25 @@ func (e *Extractor) mountedCallerArg(routerArg *metadata.CallArgument, node Trac
 		return nil, nil
 	}
 	return found, foundField
+}
+
+// copiedFrom returns the parameter a local copy stands for at node's call, and
+// arg itself for anything else. The copy is one variable, but every call of its
+// function passes another value for the parameter: `c := child; parent.Mount(at,
+// c)` mounts, for each caller, the router that caller passed (issue #1060).
+func (e *Extractor) copiedFrom(arg *metadata.CallArgument, node TrackerNodeInterface) *metadata.CallArgument {
+	impl, ok := e.contextProvider.(*ContextProviderImpl)
+	if !ok || arg.GetKind() != metadata.KindIdent || node.GetEdge() == nil {
+		return arg
+	}
+	name := impl.identAlias(node.GetEdge(), arg.GetName())
+	if name == arg.GetName() {
+		return arg
+	}
+	source := *arg
+	source.SetName(name)
+	source.Local = false
+	return &source
 }
 
 // paramHopLimit caps how many wrapper calls a parameter is followed up through
