@@ -395,8 +395,11 @@ func TestContextProvider_PackageQualifierRendersImportPath(t *testing.T) {
 	meta := &metadata.Metadata{
 		StringPool: pool,
 		Packages: map[string]*metadata.Package{
-			"example.com/opid/ui":   {Name: pool.Get("uipkg")},
-			"example.com/opid/same": {Name: pool.Get("same")},
+			"example.com/opid/ui":     {Name: pool.Get("uipkg")},
+			"example.com/opid/same":   {Name: pool.Get("same")},
+			"example.com/opid/v2":     {Name: pool.Get("opid")},
+			"example.com/opid/cl/v3":  {Name: pool.Get("client")},
+			"example.com/opid/api/v1": {Name: pool.Get("v1")},
 		},
 	}
 	provider := NewContextProvider(meta)
@@ -418,8 +421,14 @@ func TestContextProvider_PackageQualifierRendersImportPath(t *testing.T) {
 	for _, tc := range []struct{ path, name, want string }{
 		{"example.com/opid/ui", "uipkg", "example.com/opid/ui.Fn"},
 		{"example.com/opid/same", "same", "example.com/opid/same.Fn"},
+		// A major-version segment stays in the path (#940).
+		{"example.com/opid/v2", "opid", "example.com/opid/v2.Fn"},
+		{"example.com/opid/cl/v3", "client", "example.com/opid/cl/v3.Fn"},
+		{"example.com/opid/api/v1", "v1", "example.com/opid/api/v1.Fn"},
 		// Unrecorded package (stdlib/dependency): the path-suffix fallback holds.
 		{"net/http", "http", "net/http.Fn"},
+		{"math/rand/v2", "rand", "math/rand/v2.Fn"},
+		{"k8s.io/api/core/v1", "v1", "k8s.io/api/core/v1.Fn"},
 	} {
 		if got := provider.GetArgumentInfo(sel(tc.path, tc.name, "Fn")); got != tc.want {
 			t.Errorf("%s.Fn rendered %q, want %q", tc.name, got, tc.want)
