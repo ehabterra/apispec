@@ -534,6 +534,7 @@ type Extractor struct {
 	// look-through reach a library call that lives in the closure a middleware
 	// returns — the dominant net/http/echo idiom. Built lazily.
 	parentFnIndex map[string][]*metadata.CallGraphEdge
+	edgesByFile   map[string][]*metadata.CallGraphEdge
 
 	// mountEdge is the call edge of the innermost mount whose prefix the current
 	// walk has joined. Set and restored by handleMountNode around the subtree it
@@ -728,6 +729,11 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 //
 // share every other field of the key and have subsequence mounts too, and the
 // shorter one is a real endpoint. Segments alone cannot tell them apart.
+//
+// Nor is a copy an echo when the two hang under different groups one variable
+// may hold (issue #1071): after `if admin { g = g.Group("/admin") }`, `g.GET`
+// is one registration that serves /base/x on some runs and /base/admin/x on
+// others.
 func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 	type key struct{ site, fn, method, path string }
 	groups := make(map[key][]int)
@@ -739,6 +745,12 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 	}
 
 	drop := make([]bool, len(routes))
+	// echoOf reports whether i's segments are a strictly shorter subsequence of
+	// j's (j is the more-complete mount of the same handler).
+	echoOf := func(i, j int) bool {
+		return len(segs[i]) < len(segs[j]) && isSubsequence(segs[i], segs[j]) &&
+			!alternativeGroups(routes[i], routes[j])
+	}
 	for _, idxs := range groups {
 		if len(idxs) < 2 {
 			continue
@@ -748,9 +760,7 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 				if i == j {
 					continue
 				}
-				// Drop i if its segments are a strictly shorter subsequence
-				// of j's (j is the more-complete mount of the same handler).
-				if len(segs[i]) < len(segs[j]) && isSubsequence(segs[i], segs[j]) {
+				if echoOf(i, j) {
 					drop[i] = true
 					break
 				}
@@ -763,6 +773,9 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 	// bodies, defaults) that the surviving context may not have walked.
 	// Fold each dropped route into its survivors before discarding, so the
 	// output does not depend on which traversal context wins subsumption.
+	// Only a survivor whose prefix holds the dropped one's is the same route:
+	// where a variable may hold /api or /api/private, a copy at /private carries
+	// that group's security, which /api does not have (issue #1071).
 	// (Safe now that fragments are extracted purely and paired by frame —
 	// there is no order-dependent junk left to amplify.)
 	for _, idxs := range groups {
@@ -776,7 +789,9 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 		}
 		for _, di := range dropped {
 			for _, ki := range keep {
-				mergeRouteExtraction(routes[ki], routes[di])
+				if isSubsequence(segs[di], segs[ki]) {
+					mergeRouteExtraction(routes[ki], routes[di])
+				}
 			}
 		}
 	}
@@ -788,6 +803,26 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 		}
 	}
 	return out
+}
+
+// alternativeGroups reports whether a and b, two copies of one registration,
+// hang under different groups a variable may hold, each with everything its
+// group is made from (see LazyNode.groupLineage).
+func alternativeGroups(a, b *RouteInfo) bool {
+	an, ok := a.Node.(*LazyNode)
+	if !ok {
+		return false
+	}
+	bn, ok := b.Node.(*LazyNode)
+	if !ok {
+		return false
+	}
+	al, ok := an.groupLineage()
+	if !ok {
+		return false
+	}
+	bl, ok := bn.groupLineage()
+	return ok && !slices.Equal(al, bl)
 }
 
 // registrationSite identifies the registration call a route was matched at:
@@ -1504,6 +1539,9 @@ func (e *Extractor) recordUnresolved(refs []MiddlewareRef) {
 	meta := e.tree.GetMetadata()
 	for _, r := range refs {
 		key := r.String()
+		if r.literal != "" && e.signalsAuth(r, meta) {
+			key = "literal:" + key + "@" + r.literal
+		}
 		if _, ok := e.securityUnresolvedSet[key]; ok {
 			continue
 		}
@@ -1700,7 +1738,7 @@ func (e *Extractor) expandMiddlewareRefs(refs []MiddlewareRef) []MiddlewareRef {
 			out = append(out, ref)
 			continue
 		}
-		if resolved := e.middlewareMatchesThrough(key, meta); len(resolved) > 0 {
+		if resolved := e.middlewareMatchesThrough(key, "", meta); len(resolved) > 0 {
 			out = append(out, resolved...)
 			continue
 		}
@@ -5167,14 +5205,12 @@ func findFunctionByName(meta *metadata.Metadata, pkg, name string) *metadata.Fun
 // ast.Inspect records the closure's `err := NewX(…, status)` assignment on the
 // *enclosing* declared function or method (via the edge's ParentFunction).
 // Enclosing methods live in Type.Methods keyed by receiver, not in
-// file.Functions, so findFunctionByName alone would miss them.
+// file.Functions, so functionAssignmentMap alone would miss them.
 func callerAssignmentMap(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, varName string) map[string][]metadata.Assignment {
-	if fn := findFunctionByName(impl.meta, impl.GetString(edge.Caller.Pkg), impl.GetString(edge.Caller.Name)); fn != nil {
-		if len(fn.AssignmentMap[varName]) > 0 {
-			return fn.AssignmentMap
-		}
+	if am := functionAssignmentMap(impl, edge.Caller.Pkg, edge.Caller.RecvType, edge.Caller.Name, varName); am != nil {
+		return am
 	}
-	// The caller may itself be a METHOD, which findFunctionByName cannot see:
+	// The caller may itself be a METHOD, which functionAssignmentMap leaves out:
 	// methods are stored per-Type rather than in the file's function table. The
 	// method scope was reached only through ParentFunction, i.e. only for a
 	// closure declared inside one — so for a call written directly in a method
@@ -5193,12 +5229,21 @@ func callerAssignmentMap(impl *ContextProviderImpl, edge *metadata.CallGraphEdge
 	if pf == nil {
 		return nil
 	}
-	if fn := findFunctionByName(impl.meta, impl.GetString(pf.Pkg), impl.GetString(pf.Name)); fn != nil {
-		if len(fn.AssignmentMap[varName]) > 0 {
-			return fn.AssignmentMap
-		}
+	if am := functionAssignmentMap(impl, pf.Pkg, pf.RecvType, pf.Name, varName); am != nil {
+		return am
 	}
 	return methodAssignmentMap(impl.meta, impl.GetString(pf.Pkg), impl.GetString(pf.RecvType), impl.GetString(pf.Name), varName)
+}
+
+func functionAssignmentMap(impl *ContextProviderImpl, pkg, recv, name int, varName string) map[string][]metadata.Assignment {
+	if impl.GetString(recv) != "" {
+		return nil
+	}
+	fn := impl.meta.FunctionInPackage(impl.GetString(pkg), impl.GetString(name))
+	if fn == nil || len(fn.AssignmentMap[varName]) == 0 {
+		return nil
+	}
+	return fn.AssignmentMap
 }
 
 // assignmentsAt returns the assignments to the variable `name` visible at the

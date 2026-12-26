@@ -249,7 +249,7 @@ type Metadata struct {
 	stringLists       map[PackageVar][]string
 	listWrites        map[PackageVar]bool
 	requestIndexReads map[string][]RequestIndexRead
-	sentReads         map[int][]int
+	sentReads         map[int]SentRead
 	// sortedTypeNames caches each FILE's type names in sorted order, with the
 	// type count they were sorted at — the same shape and the same reason as
 	// sortedFiles above, for the inner loop of astFileFromFn.
@@ -1535,8 +1535,8 @@ type Block struct {
 	Parent int `yaml:"parent,omitempty"`
 
 	// Terminates records that control cannot fall out of this region into the
-	// statement after its conditional — the region ends in a `return` or a
-	// `panic`. A branch statement does not count (see Leaves).
+	// statement after its conditional — the region ends in a `return`, a
+	// `panic` or a call that ends the program (`log.Fatal`, `os.Exit`). A branch statement does not count (see Leaves).
 	//
 	// It is what makes Go's dominant idiom legible. In
 	// `if bad { …; return }` followed by the success path, the two are

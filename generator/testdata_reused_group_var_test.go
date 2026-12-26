@@ -16,7 +16,6 @@ package generator
 
 import (
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/ehabterra/apispec/spec"
@@ -37,6 +36,15 @@ func TestTestdata_ReusedGroupVar(t *testing.T) {
 		"/ext/x", "/ext/admin/y", // the new group is made from the old one
 		"/same/x", "/same/s/y", "/either/x", // the choice changes no path
 		"/passed1/r", "/passed2/r", "/passed3/x", // a helper handed the variable
+		// A group chosen under an if, inside the old one (#1071).
+		"/chosen/x", "/chosen/admin/x", "/chosen/s/y", "/chosen/admin/s/y", "/chosen/deep/s/y", "/chosen/admin/deep/s/y",
+		// The same, handed to a helper.
+		"/pick1/r", "/pick2/r", "/pick2/only", "/pick3/x", "/in/r", "/in/sub/r", "/fwd1/r", "/fwd2/r",
+		// Every arm moves the group; with no default, the first one stays too.
+		"/every/v1/x", "/every/v2/x", "/chain/a/r", "/chain/b/r", "/chain/c/r", "/switch/a/x", "/switch/b/x",
+		"/quit/on/x", "/part/x", "/part/a/x", "/part/b/x",
+		// A break or a goto gets to the call on the first group.
+		"/brk/x", "/brknew/x", "/fall/x", "/fallnew/x", "/fatal/on/x", "/jump/x", "/jumpa/x", "/jumpb/x",
 	}
 	cases := []struct {
 		name string
@@ -95,6 +103,8 @@ func TestTestdata_ReusedGroupVar(t *testing.T) {
 			wrong := []string{
 				"/plain1/y", "/plain2/x", "/shadow1/y", "/shadow2/x", "/shadow2/z",
 				"/m4a/y", "/m4b/x", "/ext/y", "/passed3/r", "/passed1/x",
+				"/admin/x", "/deep/s/y", "/sub/r", "/chosen/deep/x", "/pick1/only", "/pick3/r", "/pick3/only",
+				"/every/x", "/chain/r", "/switch/x", "/quit/x", "/fatal/x", // no run gets past the arms on the first group
 			}
 			if tc.name == "chi" {
 				wrong = append(wrong, "/nested1/u/y", "/nested2/t/x", "/nested1/t/y", "/nested2/u/x")
@@ -147,8 +157,8 @@ func TestTestdata_ReusedGroupAuth(t *testing.T) {
 			out := loadTestdata(t, "reused_group_auth_"+tc.name, tc.cfg())
 			noDanglingRefs(t, out)
 			noUnresolvedPlaceholders(t, out)
-			guarded := []string{"/guarded/a", "/guarded2/d", "/cond/in/e"}
-			open := []string{"/open/b", "/open2/c"}
+			guarded := []string{"/guarded/a", "/guarded2/d", "/cond/e", "/cond/in/e", "/member/admin/f", "/team/private/users"}
+			open := []string{"/open/b", "/open2/c", "/member/f", "/team/users"}
 			for _, p := range guarded {
 				item, ok := out.Paths[p]
 				if !ok {
@@ -169,8 +179,8 @@ func TestTestdata_ReusedGroupAuth(t *testing.T) {
 					t.Errorf("%s: the group was open, got security %v", p, *sec)
 				}
 			}
-			for _, p := range []string{"/guarded/b", "/open2/d", "/cond/e", "/in/e"} {
-				if _, ok := out.Paths[p]; ok && !slices.Contains(guarded, p) {
+			for _, p := range []string{"/guarded/b", "/open2/d", "/in/e", "/admin/f", "/private/users"} {
+				if _, ok := out.Paths[p]; ok {
 					t.Errorf("%s documented: the call sits on the other group", p)
 				}
 			}

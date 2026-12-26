@@ -401,23 +401,38 @@ func (w requestOriginWalker) sentOrigin(arg *metadata.CallArgument, hops int) (r
 	if !ok || impl.meta == nil {
 		return requestOriginUnknown, false
 	}
-	positions := impl.meta.SentAt(arg)
-	if len(positions) == 0 {
+	read := impl.meta.SentAt(arg)
+	if len(read.Calls) == 0 {
 		return requestOriginUnknown, false
 	}
-	for _, position := range positions {
-		i := slices.IndexFunc(impl.meta.CallGraph, func(e metadata.CallGraphEdge) bool { return e.Position == position })
-		if i < 0 {
+	if slices.ContainsFunc(read.URLTypes, func(t string) bool { return matchAny(w.requestTypes, t) }) {
+		return requestOriginRequest, true
+	}
+	for _, position := range read.Calls {
+		edges := impl.callsAt(position)
+		if len(edges) == 0 {
 			return requestOriginUnknown, false
 		}
-		edge := &impl.meta.CallGraph[i]
-		for _, a := range edge.Args {
-			if w.valueOrigin(a, callSiteFrame{edge: edge}, hops+1) == requestOriginRequest {
-				return requestOriginRequest, true
+		for _, edge := range edges {
+			for _, a := range edge.Args {
+				if w.valueOrigin(a, callSiteFrame{edge: edge}, hops+1) == requestOriginRequest {
+					return requestOriginRequest, true
+				}
 			}
 		}
 	}
 	return requestOriginElsewhere, true
+}
+
+func (c *ContextProviderImpl) callsAt(position int) []*metadata.CallGraphEdge {
+	if c.edgesAt == nil {
+		c.edgesAt = map[int][]*metadata.CallGraphEdge{}
+		for i := range c.meta.CallGraph {
+			edge := &c.meta.CallGraph[i]
+			c.edgesAt[edge.Position] = append(c.edgesAt[edge.Position], edge)
+		}
+	}
+	return c.edgesAt[position]
 }
 
 func buildsOutboundRequest(arg *metadata.CallArgument) bool {

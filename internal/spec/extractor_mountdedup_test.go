@@ -146,6 +146,23 @@ func TestDropSubsumedMountPrefixesScopedToCallSite(t *testing.T) {
 		}
 	})
 
+	t.Run("an echo folds only into a prefix that holds its own", func(t *testing.T) {
+		edge := site("main.go:10:7")
+		echo := at(edge, "/private/", "401")
+		full := at(edge, "/api/private/", "200")
+		other := at(edge, "/v2/", "200")
+		got := dropSubsumedMountPrefixes([]*RouteInfo{echo, full, other})
+		if len(got) != 2 {
+			t.Fatalf("want /api/private/ and /v2/, got %v", mountsOf(got))
+		}
+		if _, ok := full.Response["401"]; !ok {
+			t.Error("the echo must fold into the copy it is part of")
+		}
+		if _, ok := other.Response["401"]; ok {
+			t.Error("the echo folded into a route under another prefix")
+		}
+	})
+
 	t.Run("different-site extending prefixes both survive", func(t *testing.T) {
 		short := at(site("main.go:10:7"), "/:owner/:repo/", "404")
 		long := at(site("main.go:11:30"), "/:owner/:repo/issues/:index/", "200")

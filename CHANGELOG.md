@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A group chosen under an `if` is documented under each prefix when it nests or
+  is passed to a helper.** With `g := r.Group("/base")` and
+  `if enabled { g = g.Group("/admin") }`, `g.GET("/x", h)` gave only
+  `/base/admin/x`; `/base/x` is now documented too. A helper handed a variable
+  that may hold one of two groups documents its routes under both, also through
+  another helper. A new group with no prefix of its own (`g.Group("", auth)`)
+  still gives one path. Not changed: when the helper returns a group made from
+  that variable, routes on the returned group get one of the prefixes (#1071, thanks
+  @fasyaziyan in #1112).
+- **A branch that ends in `log.Fatal` or `os.Exit` is known to end there**, as one
+  that ends in `return` or `panic` was. What is written after it no longer counts
+  as running after that branch too (#1137).
 - **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
   more arms decoded a body, the last arm in the source kept its `requestBody` and
   the others were documented as taking none. Each verb now has the body its arm
@@ -85,8 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as one write each, so none could be placed. They are `/api/v1/users` and
   `/api/v2/users` now, as are the arms of an else-if chain or a switch, and two
   blocks that each declare a group of the same name no longer mix their
-  prefixes. A plain `if` with no `else` still documents only the group it makes
-  (#1071) (#1116, #1117).
+  prefixes (#1116, #1117).
 - **A helper that indexes the form is followed when its call is an argument.**
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first
@@ -221,11 +232,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (its URL, or `r.Context()`), or one that cannot be placed, keeps its
   parameters, as does every field of a package with a file left out of the
   analysis. `FormValue` and `Cookie` reads are still documented, as they are on
-  a local variable. As with a local variable, a key is lost when
-  the URL handed to `http.NewRequest` is read from a struct field such as
-  `u.base` or joined with `+`, or when the key is copied onto the request
+  a local variable. The keys also stay when the URL handed to `http.NewRequest`
+  comes from the incoming one through a struct field such as `u.base` or joined
+  with `+`, and when something is assigned to the request's `URL` or `Header`
   afterwards (#1103, thanks
   @AbdAlrahmanAlQaroot in #1135).
+- **A middleware written as a function literal is read.** An inline literal
+  gave the route no middleware at all, and one in a local variable was known
+  only by its name, so a guard written this way was documented as public. The
+  calls inside the literal are now followed like those of a named middleware,
+  and a literal that maps to no scheme is reported by its position, or by its
+  variable's name. A mapping with only `pkgRegex` still applies to a literal in
+  a variable, and not to an inline one, or to the calls a literal makes into its
+  own package, directly or through other functions there (#997, thanks
+  @AbdAlrahmanAlQaroot in #1139).
+- **A handler method no longer takes its variables from a same-named function in
+  another package.** `req := r.WithContext(ctx)` in `users.Handler.List` was
+  looked up in `billing.List` when that function also assigned a `req`, so the
+  parameters read off it were lost. The same went for a closure returned by a
+  method. A variable is now looked up only in the function or method that
+  contains the call (#1140, thanks
+  @AbdAlrahmanAlQaroot in #1141).
+- **A query or header key read off a request that a builder returns is no longer
+  a parameter.** This covers a function or method of the same package whose
+  every `return` is `nil` or a request from `http.NewRequest`. A builder handed
+  the incoming request or its URL, or one that cannot be followed, keeps its
+  parameters, and so does a result whose `URL` or `Header` is assigned to
+  afterwards. Keys are also kept now after an overwrite through a generic
+  `*T`, and when the URL variable is written by a `range` clause or has its
+  address taken (#1103, thanks
+  @AbdAlrahmanAlQaroot in #1138).
 
 ## [0.5.19] - 2026-12-25
 
