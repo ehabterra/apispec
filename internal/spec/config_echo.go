@@ -16,11 +16,18 @@ package spec
 
 import "net/http"
 
+// echoContextType matches the handler's context in both major versions: v4
+// declares echo.Context as an interface a handler takes by value, v5 as a
+// struct it takes by pointer (`*echo.Context`), so the pointer is optional. It
+// is spelled in front of the package for a type (`*pkg.Context`) and behind it
+// for a method receiver (`pkg.*Context`), so both places allow it.
+const echoContextType = `^\*?github\.com/labstack/echo(/v\d+)?\.\*?Context$`
+
 // echoRequestContext is the RequestContext preset for the Echo framework:
 // handlers receive an echo.Context whose Request() method yields the body.
 var echoRequestContext = RequestContextConfig{
 	TypeRegexes: []string{
-		`^github\.com/labstack/echo(/v\d+)?\.Context$`,
+		echoContextType,
 		`^\*?net/http\.Request$`,
 	},
 	BodyAccessors: []string{
@@ -30,12 +37,72 @@ var echoRequestContext = RequestContextConfig{
 	BodyReaders: stdlibBodyReaders(),
 }
 
+// echoV5Func scopes a pattern to v5's package functions (BindBody,
+// PathParam[T], ...). A plain function's owner is its package path alone, so a
+// Context method of the same name (`c.QueryParamOr("page", "1")`) is left out:
+// its arguments sit one place earlier, and its default value would be read as
+// the name.
+const echoV5Func = `^github\.com/labstack/echo/v5$`
+
+// echoV5Param reads one parameter from a v5 package function such as
+// `echo.PathParam[int](c, "id")`: the context comes first, so the name is
+// argument 1. The type argument is not read, so the schema stays a string
+// rather than a guessed type.
+func echoV5Param(call, in string, multi bool, def int) ParamPattern {
+	return ParamPattern{
+		CallRegex:       call,
+		ParamIn:         in,
+		ParamArgIndex:   1,
+		Multi:           multi,
+		DefaultArgIndex: def,
+		RecvTypeRegex:   echoV5Func,
+	}
+}
+
+// echoV5ParamPatterns are the parameter readers v5 adds: the package functions,
+// and the Context methods that take a default (`c.QueryParamOr("page", "1")`).
+func echoV5ParamPatterns() []ParamPattern {
+	bind := func(call, tag, in string) ParamPattern {
+		return ParamPattern{
+			CallRegex:      call,
+			TypeArgIndex:   1,
+			StructBindings: []StructBinding{{Tag: tag, In: in}},
+			RecvTypeRegex:  echoV5Func,
+		}
+	}
+	methodOr := func(call, in string) ParamPattern {
+		return ParamPattern{
+			CallRegex:       call,
+			ParamIn:         in,
+			ParamArgIndex:   0,
+			DefaultArgIndex: 1,
+			RecvTypeRegex:   echoContextType,
+		}
+	}
+	return []ParamPattern{
+		echoV5Param(`^PathParam$`, "path", false, 0),
+		echoV5Param(`^PathParamOr$`, "path", false, 2),
+		echoV5Param(`^QueryParam$`, "query", false, 0),
+		echoV5Param(`^QueryParamOr$`, "query", false, 2),
+		echoV5Param(`^QueryParams(Or)?$`, "query", true, 0),
+		echoV5Param(`^FormValue$`, "form", false, 0),
+		echoV5Param(`^FormValueOr$`, "form", false, 2),
+		echoV5Param(`^FormValues(Or)?$`, "form", true, 0),
+		bind(`^BindPathValues$`, "param", "path"),
+		bind(`^BindQueryParams$`, "query", "query"),
+		bind(`^BindHeaders$`, "header", "header"),
+		methodOr(`^ParamOr$`, "path"),
+		methodOr(`^QueryParamOr$`, "query"),
+		methodOr(`^FormValueOr$`, "form"),
+	}
+}
+
 // echoBinderRecv scopes the patterns for echo's DefaultBinder methods.
 const echoBinderRecv = `^github\.com/labstack/echo/v\d\.\*DefaultBinder$`
 
 // DefaultEchoConfig returns a default configuration for the Echo framework.
 func DefaultEchoConfig() *APISpecConfig {
-	const echoContextRecv = "github\\.com/labstack/echo/v\\d\\.Context"
+	const echoContextRecv = echoContextType
 	echoRenderer := ResponsePattern{
 		StatusArgIndex: 0,
 		TypeArgIndex:   1,
@@ -96,7 +163,7 @@ func DefaultEchoConfig() *APISpecConfig {
 			StatusArgIndex: 0,
 			StatusFromArg:  true,
 			TypeArgIndex:   -1,
-			RecvTypeRegex:  "github\\.com/labstack/echo/v\\d\\.Context",
+			RecvTypeRegex:  echoContextType,
 		},
 	)
 	responsePatterns = append(responsePatterns, nonJSONEncodePatterns()...)
@@ -208,7 +275,7 @@ func DefaultEchoConfig() *APISpecConfig {
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
 				SinkVarRegexes:              sinkVars(),
 			},
-			CredentialReads: frameworkCredentialReads(`^github\.com/labstack/echo(/v\d+)?\.Context$`),
+			CredentialReads: frameworkCredentialReads(echoContextType),
 			UpgradePatterns: frameworkUpgradePatterns(),
 			// `return echo.ErrForbidden`: the HTTPErrorHandler writes the
 			// status the sentinel carries and serializes the *HTTPError
@@ -219,6 +286,14 @@ func DefaultEchoConfig() *APISpecConfig {
 				NameRegex:     `^Err(\w+)$`,
 				BodyFromValue: true,
 				Deref:         true,
+			}, {
+				// v5: the same names are a private `*httpError` that carries
+				// only a status, so its type is no body. The error handler
+				// still writes `{"message": …}`, the shape of HTTPError.
+				PkgRegex:  `^github\.com/labstack/echo/v5$`,
+				TypeRegex: `^\*github\.com/labstack/echo/v5\.httpError$`,
+				NameRegex: `^Err(\w+)$`,
+				BodyType:  `github.com/labstack/echo/v5.HTTPError`,
 			}},
 			RequestBodyPatterns: []RequestBodyPattern{
 				{
@@ -226,7 +301,16 @@ func DefaultEchoConfig() *APISpecConfig {
 					TypeArgIndex:  0,
 					TypeFromArg:   true,
 					Deref:         true,
-					RecvTypeRegex: "github\\.com/labstack/echo/v\\d\\.Context",
+					RecvTypeRegex: echoContextType,
+				},
+				{
+					// v5: BindBody(c, &v) is a package function, with the
+					// context first (v4 only has the method).
+					CallRegex:     `^BindBody$`,
+					TypeArgIndex:  1,
+					TypeFromArg:   true,
+					Deref:         true,
+					RecvTypeRegex: echoV5Func,
 				},
 				jsonDecodeRequestPattern(".*json(iter)?\\.\\*Decoder"),
 				jsonUnmarshalRequestPattern("json"),
@@ -237,25 +321,25 @@ func DefaultEchoConfig() *APISpecConfig {
 					CallRegex:     "^Param$",
 					ParamIn:       "path",
 					ParamArgIndex: 0,
-					RecvTypeRegex: "github\\.com/labstack/echo/v\\d\\.Context",
+					RecvTypeRegex: echoContextType,
 				},
 				{
 					CallRegex:     "^QueryParam$",
 					ParamIn:       "query",
 					ParamArgIndex: 0,
-					RecvTypeRegex: "github\\.com/labstack/echo/v\\d\\.Context",
+					RecvTypeRegex: echoContextType,
 				},
 				{
 					CallRegex:     "^FormValue$",
 					ParamIn:       "form",
 					ParamArgIndex: 0,
-					RecvTypeRegex: "github\\.com/labstack/echo/v\\d\\.Context",
+					RecvTypeRegex: echoContextType,
 				},
 				{
 					CallRegex:     "^Cookie$",
 					ParamIn:       "cookie",
 					ParamArgIndex: 0,
-					RecvTypeRegex: "github\\.com/labstack/echo/v\\d\\.Context",
+					RecvTypeRegex: echoContextType,
 				},
 				{
 					// Whole-struct binding (issue #355). echo's Bind fills path
@@ -267,7 +351,7 @@ func DefaultEchoConfig() *APISpecConfig {
 						{Tag: "param", In: "path"},
 						{Tag: "query", In: "query", Methods: []string{"GET", "DELETE", "HEAD"}},
 					},
-					RecvTypeRegex: "github\\.com/labstack/echo/v\\d\\.Context",
+					RecvTypeRegex: echoContextType,
 				},
 				{
 					// The binder's single-source methods, which take the
@@ -289,7 +373,7 @@ func DefaultEchoConfig() *APISpecConfig {
 					StructBindings: []StructBinding{{Tag: "header", In: "header"}},
 					RecvTypeRegex:  echoBinderRecv,
 				},
-			}, ctxMultipartParamPatterns("github\\.com/labstack/echo/v\\d\\.Context")...),
+			}, append(echoV5ParamPatterns(), ctxMultipartParamPatterns(echoContextType)...)...),
 			SecurityPatterns: echoSecurityPatterns(),
 			MountPatterns: []MountPattern{
 				{

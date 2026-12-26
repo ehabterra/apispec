@@ -115,6 +115,31 @@ framework:
 	}
 }
 
+// A list named in replaceDefaults but not given is none, for a nested list and
+// a top-level one. Its siblings keep the built-in entries (issue #1107).
+func TestLayerNamedListWithoutEntriesIsNone(t *testing.T) {
+	preset := DefaultChiConfig().Framework
+	if len(preset.RequestContext.BodyAccessors) == 0 || len(preset.ParamPatterns) == 0 {
+		t.Fatal("the chi preset has no entries to drop")
+	}
+	cfg, err := LoadAPISpecConfigOnto(writeConfig(t, `
+framework:
+  replaceDefaults: [requestContext.bodyAccessors, paramPatterns]
+`), DefaultChiConfig())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := cfg.Framework.RequestContext.BodyAccessors; len(got) != 0 {
+		t.Errorf("bodyAccessors = %v, want none", got)
+	}
+	if got := cfg.Framework.ParamPatterns; len(got) != 0 {
+		t.Errorf("paramPatterns has %d entries, want none", len(got))
+	}
+	if got := cfg.Framework.RequestContext.TypeRegexes; !reflect.DeepEqual(got, preset.RequestContext.TypeRegexes) {
+		t.Errorf("typeRegexes = %v, want the preset's %v", got, preset.RequestContext.TypeRegexes)
+	}
+}
+
 // TestLayerRejectsUnknownReplaceName pins that a misspelt replaceDefaults entry
 // fails the load. Warning would leave the list merged while its author believes
 // it replaced — the same silent divergence the layering exists to end.
@@ -494,5 +519,37 @@ func TestEmptyCredentialReadListsSurviveSerialization(t *testing.T) {
 	}
 	if len(got.NameRegexes) != 0 || len(got.NamedReads) != 0 || len(got.RefusalStatuses) != 0 {
 		t.Errorf("loaded credentialReads = %+v, want explicit empty sibling lists", got)
+	}
+}
+
+// A saved config names a list in replaceDefaults only when it drops an entry of
+// the preset: a list that is absent, complete or only longer adds to it.
+func TestMissingPresetLists(t *testing.T) {
+	preset := DefaultChiConfig().Framework
+
+	if got := MissingPresetLists(preset, preset); len(got) != 0 {
+		t.Errorf("the preset itself lacks %v", got)
+	}
+	if got := MissingPresetLists(preset, FrameworkConfig{}); len(got) != 0 {
+		t.Errorf("lists that were not given are named: %v", got)
+	}
+
+	longer := FrameworkConfig{RoutePatterns: append([]RoutePattern{{CallRegex: "^Mine$"}}, preset.RoutePatterns...)}
+	if got := MissingPresetLists(preset, longer); len(got) != 0 {
+		t.Errorf("a list with an added entry is named: %v", got)
+	}
+
+	shorter := FrameworkConfig{RoutePatterns: preset.RoutePatterns[1:]}
+	shorter.RequestContext.BodyAccessors = []string{}
+	want := []string{"requestContext.bodyAccessors", "routePatterns"}
+	if got := MissingPresetLists(preset, shorter); !reflect.DeepEqual(got, want) {
+		t.Errorf("lists missing an entry = %v, want %v", got, want)
+	}
+
+	// Loaded from a file that emptied it: named, and left out of the JSON.
+	loaded := FrameworkConfig{ReplaceDefaults: []string{"requestContext.bodyAccessors"}}
+	want = []string{"requestContext.bodyAccessors"}
+	if got := MissingPresetLists(preset, loaded); !reflect.DeepEqual(got, want) {
+		t.Errorf("lists named but not given = %v, want %v", got, want)
 	}
 }
