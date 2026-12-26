@@ -664,6 +664,26 @@ told where the media type comes from. Two pattern fields say so:
   rawBody: true
 ```
 
+### Path from the mount
+
+`pathFromMount: true` marks a registration that takes no path of its own. The
+route's path is the enclosing mount prefix. fiber v3's
+`RouteChain("/events").Get(handler)` stores `/events` on the chain, and `Get`
+takes only the handler.
+
+The setting works only below that mount. A `pathFromMount` call reached with
+no mount has no path, and the route is not documented at `/`. A verb reached
+outside its `RouteChain` is not documented at the prefix around the chain
+either: `api.RouteChain("/events").Get(list)` under `app.Group("/api")` is
+`GET /api/events`, not `GET /api`.
+
+### Join an empty mount path
+
+`joinEmptyPath: true` joins a mount even when its path is empty. fiber v3
+`RouteChain("")` still serves at the enclosing prefix, and at `/` on the
+app. Leave the field off when an empty mount path should keep the prefix
+already in hand, which is what `Group("")` does.
+
 ### Scoping a pattern to where the call is made
 
 Every pattern above also accepts four filters, shared by all six pattern types:

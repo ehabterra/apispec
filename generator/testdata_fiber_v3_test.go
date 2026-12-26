@@ -29,6 +29,9 @@ import (
 // The parameter lists and statuses are exact: a method and a package function
 // share names (`c.Query("page", "1")`, `fiber.Query[bool](c, "all")`), and the
 // wrong scope documents the default value as the parameter's name.
+//
+// RouteChain keeps the path and returns a Register whose verb methods take
+// only the handler. Each verb on that chain is its own route.
 func TestTestdata_FiberV3(t *testing.T) {
 	out := loadTestdata(t, "fiber_v3", intspec.DefaultFiberConfig())
 	noDanglingRefs(t, out)
@@ -86,6 +89,20 @@ func TestTestdata_FiberV3(t *testing.T) {
 		{path: "/guarded/ping", method: "GET", statuses: []string{"200"}},
 		// The websocket contrib's upgrade.
 		{path: "/ws", method: "GET", statuses: []string{"101"}},
+		// RouteChain stores the path; Get and Post take only the handler.
+		{path: "/chain", method: "GET", statuses: []string{"200"}},
+		{path: "/chain", method: "POST", statuses: []string{"201", "400"}, body: "application/json"},
+		{path: "/chain/{id}", method: "GET", statuses: []string{"200", "404"},
+			params: []string{"path:id", "query:all", "query:page", "header:X-Tenant", "header:X-Request-Id"}},
+		{path: "/assigned", method: "GET", statuses: []string{"200"}},
+		{path: "/assigned", method: "POST", statuses: []string{"201", "400"}, body: "application/json"},
+		{path: "/api/grouped", method: "GET", statuses: []string{"200"}},
+		// A RouteChain written after a verb keeps the outer path.
+		{path: "/nest", method: "GET", statuses: []string{"200"}},
+		{path: "/nest/inner", method: "GET", statuses: []string{"200"}},
+		{path: "/nestvar/inner", method: "POST", statuses: []string{"201", "400"}, body: "application/json"},
+		{path: "/added", method: "PUT", statuses: []string{"200"}},
+		{path: "/alled", method: "GET", statuses: []string{"200"}},
 	} {
 		op := opFor(out.Paths[w.path], w.method)
 		if op == nil {
@@ -156,15 +173,10 @@ func TestTestdata_FiberV3(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/files", "/guarded", "/open", "/latest", "/orders/latest", "/shop/latest"} {
+	for _, path := range []string{"/", "/files", "/guarded", "/open", "/latest", "/orders/latest", "/shop/latest", "/inner", "/nestvar"} {
 		if _, ok := out.Paths[path]; ok {
 			t.Errorf("%s is documented, and nothing serves it", path)
 		}
 	}
 
-	// Change-detector: RouteChain("/chain").Get(...) registers on the Register it
-	// returns and is not yet followed (see LIMITATIONS.md). When it is, flip this.
-	if _, ok := out.Paths["/chain"]; ok {
-		t.Errorf("/chain is now found: update the fixture test and LIMITATIONS.md")
-	}
 }

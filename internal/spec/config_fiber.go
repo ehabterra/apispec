@@ -65,6 +65,14 @@ const (
 	fiberV3Redirect = `^github\.com/gofiber/fiber/v3\.\*Redirect$`
 )
 
+// fiberV3Register is the value RouteChain returns. Its verb methods take the
+// handler and not the path; the path was given to RouteChain.
+const fiberV3Register = `^github\.com/gofiber/fiber/v3\.\*?(Register|Registering)$`
+
+// fiberV3RouteChainRecv is every receiver RouteChain is declared on, including
+// the Register a nested chain returns.
+const fiberV3RouteChainRecv = `^github\.com/gofiber/fiber/v3\.\*?(App|Router|Group|Register|Registering)$`
+
 // DefaultFiberConfig returns a default configuration for the Fiber framework.
 func DefaultFiberConfig() *APISpecConfig {
 	responsePatterns := netHTTPResponsePatterns()
@@ -232,6 +240,42 @@ func DefaultFiberConfig() *APISpecConfig {
 					HandlerArgFromEnd: true,
 					RecvTypeRegex:     `^github\.com/gofiber/fiber(/v\d)?\.\*?(App|Router|Group)$`,
 				},
+				{
+					// fiber v3: RouteChain(path).Get(handler) registers on the
+					// Register the chain returns. The verb call has no path
+					// argument; the path is the RouteChain mount (issue #1123).
+					CallRegex:         `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)$`,
+					MethodFromCall:    true,
+					HandlerFromArg:    true,
+					HandlerArgIndex:   0,
+					HandlerArgFromEnd: true,
+					PathFromMount:     true,
+					RecvTypeRegex:     fiberV3Register,
+				},
+				{
+					// Register.Add(methods, handler, handlers...) — the verb
+					// list is the first argument and there is no path.
+					CallRegex:         `^Add$`,
+					MethodFromArg:     true,
+					HandlerFromArg:    true,
+					MethodArgIndex:    0,
+					HandlerArgIndex:   1,
+					HandlerArgFromEnd: true,
+					PathFromMount:     true,
+					RecvTypeRegex:     fiberV3Register,
+				},
+				{
+					// Register.All(handler, handlers...) serves every verb,
+					// like App.All.
+					CallRegex:         `^All$`,
+					HandlerFromArg:    true,
+					MethodFromHandler: true,
+					MethodArgIndex:    -1,
+					HandlerArgIndex:   0,
+					HandlerArgFromEnd: true,
+					PathFromMount:     true,
+					RecvTypeRegex:     fiberV3Register,
+				},
 			},
 			RequestContext:  fiberRequestContext,
 			CredentialReads: frameworkCredentialReads(`^github\.com/gofiber/fiber(/v\d+)?\.\*?(Ctx|Req)$`),
@@ -385,6 +429,19 @@ func DefaultFiberConfig() *APISpecConfig {
 					RouterArgIndex: 1,
 					IsMount:        true,
 					RecvTypeRegex:  `^github\.com/gofiber/fiber(/v\d)?\.\*?(App|Router|Group)$`,
+				},
+				{
+					// v3 RouteChain(path) returns a Register scoped to path.
+					// There is no router argument: the verb calls hang under
+					// the chain, and under a variable the chain was assigned to.
+					CallRegex:      `^RouteChain$`,
+					PathFromArg:    true,
+					PathArgIndex:   0,
+					RouterFromArg:  false,
+					RouterArgIndex: -1,
+					IsMount:        true,
+					JoinEmptyPath:  true,
+					RecvTypeRegex:  fiberV3RouteChainRecv,
 				},
 				{
 					// v3 has no Mount: Use(prefix, subApp) mounts, and the same

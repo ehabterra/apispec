@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fiber v3 routes registered with `RouteChain` are documented.**
+  `app.RouteChain("/events").Get(list).Post(create)` stored the path on the
+  chain and registered each verb on the `Register` it returns, whose `Get` and
+  `Post` take only the handler. Those calls matched no route pattern.
+  `GET /events` and `POST /events` are found now, including a chain held in a
+  variable, one started on a group, and a `RouteChain` written after a verb.
+  The `pathFromMount` route-pattern field takes the path from the enclosing
+  mount, documents the route only below that mount, and is editable in the
+  config UI. A chain copied to another variable, and `RouteChain("")`, are
+  found too. A `RouteChain` whose path cannot be read is omitted rather than
+  published as a placeholder-only path. Middleware on a `RouteChain` verb is
+  documented, and `All` on the chain guards the verbs after it. The mount
+  field `joinEmptyPath` keeps `RouteChain("")` at the enclosing prefix (#1123).
 - **`apispecui`: the Overview names the unmapped auth middleware of the run it
   shows.** The "Needs attention" row and the Security card took the list from the
   tab's own last run, so after another tab generated the project again they could
