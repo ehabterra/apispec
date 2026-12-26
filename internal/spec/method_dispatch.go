@@ -275,14 +275,21 @@ func (a armScope) inAnyArm(line int) bool {
 
 // inOpenArm reports whether a line is in a verb-less arm method can reach:
 // an arm whose condition names no verb runs for the verbs no arm above it
-// took, so a header written there may well be method's.
+// took, so a header written there may well be method's. Arms nest
+// (`if r.Method != GET { switch … default: }`), and one that keeps method out
+// decides, whatever the ones around it allow.
 func (a armScope) inOpenArm(line int) bool {
+	inside := false
 	for _, o := range a.open {
-		if line >= o.start && line <= o.end && !slices.Contains(o.excludes, a.method) {
-			return true
+		if line < o.start || line > o.end {
+			continue
 		}
+		if slices.Contains(o.excludes, a.method) {
+			return false
+		}
+		inside = true
 	}
-	return false
+	return inside
 }
 
 // belongsTo reports whether a body reached through these call sites belongs

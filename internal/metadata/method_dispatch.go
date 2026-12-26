@@ -123,14 +123,8 @@ func methodGuardArms(stmt *ast.IfStmt, info *types.Info, fset *token.FileSet) []
 		return nil
 	}
 	arm := func(block ast.Stmt, outcome bool) MethodBranch {
-		var excludes []string
-		for _, verb := range allVerbs() {
-			if !methodCondMay(stmt.Cond, info, verb, outcome) {
-				excludes = append(excludes, verb)
-			}
-		}
 		return MethodBranch{
-			Excludes:  excludes,
+			Excludes:  verbsWithout(stmt.Cond, info, outcome),
 			StartLine: fset.Position(block.Pos()).Line,
 			EndLine:   fset.Position(block.End()).Line,
 		}
@@ -151,6 +145,17 @@ func testsRequestMethod(cond ast.Expr, info *types.Info) bool {
 		return !found
 	})
 	return found
+}
+
+// verbsWithout returns the verbs for which cond cannot have the given outcome.
+func verbsWithout(cond ast.Expr, info *types.Info, outcome bool) []string {
+	var out []string
+	for _, verb := range allVerbs() {
+		if !methodCondMay(cond, info, verb, outcome) {
+			out = append(out, verb)
+		}
+	}
+	return out
 }
 
 // methodCondMay reports whether cond can have the given outcome for a request
@@ -314,14 +319,14 @@ func methodIfBranches(ifStmt *ast.IfStmt, info *types.Info, fset *token.FileSet)
 				ok = true
 				arms = append(arms, armOf(cur.Body, []string{verb}, nil))
 				named = appendVerbs(named, []string{verb})
-			} else if verb := ifMethodNeVerb(cur.Cond, info); verb != "" {
-				// `r.Method != GET` keeps GET out of the arm.
-				arms = append(arms, armOf(cur.Body, nil, appendVerbs(slices.Clone(named), []string{verb})))
 			} else {
-				// Any other condition is open to every verb the arms above
-				// did not take: `if r.URL.Path == "/a"` ahead of the verb
-				// tests runs for GET too.
-				arms = append(arms, armOf(cur.Body, nil, named))
+				// Any other condition is open to the verbs that can meet it
+				// and that no arm above took: `if r.URL.Path == "/a"` ahead of
+				// the verb tests runs for GET too, `r.Method == POST ||
+				// r.Method == PUT` does not. The arms below get the verbs that
+				// can fail it.
+				arms = append(arms, armOf(cur.Body, nil, appendVerbs(slices.Clone(named), verbsWithout(cur.Cond, info, true))))
+				named = appendVerbs(named, verbsWithout(cur.Cond, info, false))
 			}
 		}
 		switch els := cur.Else.(type) {

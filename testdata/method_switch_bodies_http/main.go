@@ -115,6 +115,32 @@ func notForGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// eitherVerbArm is eitherVerb with the two verbs as the first arm of the chain.
+func eitherVerbArm(w http.ResponseWriter, r *http.Request) {
+	var q CreateReq
+	if r.Method == http.MethodPost || r.Method == http.MethodPut {
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		w.WriteHeader(http.StatusCreated)
+	} else if r.Method == http.MethodGet {
+		w.WriteHeader(http.StatusOK)
+	} else if r.Method == http.MethodDelete {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// guardedDefault sets a header in a default arm inside a guard POST passes.
+func guardedDefault(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		switch r.Method {
+		case http.MethodPost:
+			create(w, r)
+		default:
+			w.Header().Set("X-Default", "1")
+			w.WriteHeader(http.StatusCreated)
+		}
+	}
+}
+
 // eitherVerb decodes for two verbs in one block, ahead of the switch.
 func eitherVerb(w http.ResponseWriter, r *http.Request) {
 	var q CreateReq
@@ -189,6 +215,8 @@ func main() {
 	mux.HandleFunc("/ahead", ahead)
 	mux.HandleFunc("/not-for-get", notForGet)
 	mux.HandleFunc("/either-verb", eitherVerb)
+	mux.HandleFunc("/either-verb-arm", eitherVerbArm)
+	mux.HandleFunc("/guarded-default", guardedDefault)
 	mux.HandleFunc("/refuse-others", refuseOthers)
 	mux.HandleFunc("/default", inDefault)
 	mux.HandleFunc("/after-get", afterGet)

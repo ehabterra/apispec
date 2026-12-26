@@ -34,19 +34,21 @@ func TestTestdata_MethodSwitchBodies(t *testing.T) {
 		want    map[string]bodies
 	}{
 		{"method_switch_bodies_http", spec.DefaultHTTPConfig(), map[string]bodies{
-			"/helpers":       {"POST": create, "PUT": update, "GET": none},
-			"/inline":        {"POST": create, "PUT": update},
-			"/shared-helper": {"POST": create, "PUT": update},
-			"/same-helper":   {"POST": create, "PUT": create, "DELETE": none},
-			"/ahead":         {"POST": create, "PUT": create},
-			"/not-for-get":   {"GET": none, "POST": create},
-			"/either-verb":   {"POST": create, "PUT": create, "DELETE": none},
-			"/refuse-others": {"POST": create, "PUT": create},
-			"/default":       {"GET": none, "POST": create},
-			"/after-get":     {"GET": none},
-			"/method":        {"POST": create, "PUT": update},
-			"/closure":       {"POST": create, "PUT": update},
-			"/explicit":      {"POST": create, "PUT": update, "GET": none},
+			"/helpers":         {"POST": create, "PUT": update, "GET": none},
+			"/inline":          {"POST": create, "PUT": update},
+			"/shared-helper":   {"POST": create, "PUT": update},
+			"/same-helper":     {"POST": create, "PUT": create, "DELETE": none},
+			"/ahead":           {"POST": create, "PUT": create},
+			"/not-for-get":     {"GET": none, "POST": create},
+			"/either-verb":     {"POST": create, "PUT": create, "DELETE": none},
+			"/either-verb-arm": {"GET": none, "DELETE": none},
+			"/guarded-default": {"POST": create},
+			"/refuse-others":   {"POST": create, "PUT": create},
+			"/default":         {"GET": none, "POST": create},
+			"/after-get":       {"GET": none},
+			"/method":          {"POST": create, "PUT": update},
+			"/closure":         {"POST": create, "PUT": update},
+			"/explicit":        {"POST": create, "PUT": update, "GET": none},
 		}},
 		{"method_switch_bodies_gin", spec.DefaultGinConfig(), map[string]bodies{
 			"/items":    {"POST": create, "PUT": update},
@@ -83,5 +85,21 @@ func TestTestdata_MethodSwitchBodies(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A guard around the dispatch lets POST in; the default arm inside it does not,
+// so the header that arm sets is not POST's.
+func TestTestdata_MethodSwitchBodies_GuardedDefaultHeader(t *testing.T) {
+	out := loadTestdata(t, "method_switch_bodies_http", spec.DefaultHTTPConfig())
+	item := out.Paths["/guarded-default"]
+	op := operationFor(&item, "POST")
+	if op == nil {
+		t.Fatal("/guarded-default has no POST operation")
+	}
+	for status, resp := range op.Responses {
+		if _, ok := resp.Headers["X-Default"]; ok {
+			t.Errorf("POST %s has the default arm's X-Default header", status)
+		}
 	}
 }
