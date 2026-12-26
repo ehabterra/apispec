@@ -303,6 +303,11 @@ type Metadata struct {
 	// parsed is what parsedResultsOf found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	parsed parsedResults
+	// uses is the positions each object is read at, by the info of the file
+	// they are in; built when a literal kept in a local asks (usesOf).
+	uses map[*types.Info]map[types.Object][]token.Pos
+	// writes counts the values each variable of a file is given (writesOf).
+	writes map[*ast.File]map[types.Object]int
 
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
@@ -388,7 +393,6 @@ func (m *Metadata) BuildCallGraphMaps() {
 	m.Callers = make(map[string][]*CallGraphEdge)
 	m.Callees = make(map[string][]*CallGraphEdge)
 	m.Args = make(map[string][]*CallGraphEdge)
-	m.calleeByNamePkg = make(map[calleeNamePkg][]*CallGraphEdge)
 
 	for i := range m.CallGraph {
 		edge := &m.CallGraph[i]
@@ -398,18 +402,29 @@ func (m *Metadata) BuildCallGraphMaps() {
 
 		m.Callers[callerBase] = append(m.Callers[callerBase], edge)
 		m.Callees[calleeBase] = append(m.Callees[calleeBase], edge)
-		// Buckets are appended in CallGraph order, so iterating one yields the
-		// matching edges in exactly the order a linear scan would visit them.
-		// That is what lets the index replace the scan without changing which
-		// edge wins (see calleeEdgesByNamePkg).
-		nk := calleeNamePkg{name: edge.Callee.Name, pkg: edge.Callee.Pkg}
-		m.calleeByNamePkg[nk] = append(m.calleeByNamePkg[nk], edge)
-
 		// Index arguments by their base IDs
 		for _, arg := range edge.Args {
 			argBase := StripToBase(arg.ID())
 			m.Args[argBase] = append(m.Args[argBase], edge)
 		}
+	}
+	m.indexCalleesByNamePkg()
+}
+
+// indexCalleesByNamePkg builds the index calleeEdgesByNamePkg answers from. It
+// is apart from the other maps because generation appends edges after they are
+// built, the copies of generic calls, and an index of the shorter graph answers
+// nothing.
+//
+// Buckets are appended in CallGraph order, so iterating one yields the matching
+// edges in exactly the order a linear scan would visit them. That is what lets
+// the index replace the scan without changing which edge wins.
+func (m *Metadata) indexCalleesByNamePkg() {
+	m.calleeByNamePkg = make(map[calleeNamePkg][]*CallGraphEdge)
+	for i := range m.CallGraph {
+		edge := &m.CallGraph[i]
+		nk := calleeNamePkg{name: edge.Callee.Name, pkg: edge.Callee.Pkg}
+		m.calleeByNamePkg[nk] = append(m.calleeByNamePkg[nk], edge)
 	}
 	m.calleeIndexEdges = len(m.CallGraph)
 }
@@ -1864,12 +1879,6 @@ type CallArgument struct {
 	// same padding.
 	Local bool `yaml:"-"`
 
-	// Known lists the integers the argument can be where the call is written:
-	// under `case 401, 403:` of `switch code`, an argument `code` is one of the
-	// two. Nil when no switch says. Set on a call's own arguments only (issue
-	// #933).
-	Known *KnownInts `yaml:"-"`
-
 	// Param records, for an identifier, that it names a parameter or a
 	// receiver, a function literal's included. Name and Pkg are then those of a
 	// declared function the parameter happens to share a name with, which is not
@@ -1899,6 +1908,12 @@ type CallArgument struct {
 	// type alone cannot tell one from a parameter that shadows it. Not
 	// serialized: an in-memory fact for the spec layer.
 	Var *PackageVar `yaml:"-"`
+
+	// Known lists the integers the argument can be where the call is written:
+	// under `case 401, 403:` of `switch code`, an argument `code` is one of the
+	// two. Nil when no switch says. Set on a call's own arguments only (issue
+	// #933).
+	Known *KnownInts `yaml:"-"`
 }
 
 // Helper methods to get string values from StringPool indices
@@ -2352,6 +2367,30 @@ func (c *Call) buildIdentifier() {
 	)
 }
 
+// Capture says where a variable that a function literal reads is declared.
+type Capture struct {
+	// From is the function that declares the variable, named as the Caller of the
+	// calls written there is: a declared function, or the literal that holds the
+	// declaration. The variable's writes are made in it.
+	From Call
+	// Late is set when a literal between the call and From is not run where it is
+	// written: stored, deferred or started as a goroutine. The variable then holds
+	// what it holds when that literal is called, which the writes above the
+	// literal do not say.
+	Late bool
+	// At is the position of the outermost literal between the call and From: where
+	// the variable is read when that literal runs where it is written.
+	At int
+	// Rewritten is set when the variable is given more than one value, or its
+	// address is taken, so what a Late literal reads is not known.
+	Rewritten bool
+	// HandedTo are the positions (as Position of a CallGraphEdge) of the calls a
+	// literal between the call and From is an argument of. Such a call may give
+	// what runs inside it a scope of its own
+	// (`r.Group("/api", func() { r.Get("/x", h) })`).
+	HandedTo []int
+}
+
 // CallGraphEdge represents an edge in the call graph
 type CallGraphEdge struct {
 	Caller        Call                    `yaml:"caller,omitempty"`
@@ -2367,6 +2406,18 @@ type CallGraphEdge struct {
 	CalleeVarName     string `yaml:"callee_var_name,omitempty"`
 	CalleeRecvVarName string `yaml:"callee_recv_var_name,omitempty"`
 	OwnReceiverCall   bool   `yaml:"-"`
+
+	// Capture is set when the receiver `g` of `g.GET(…)` is a variable the call's
+	// function literal takes from a function around it, not one it declares
+	// (issue #1061). Not serialized, like Receiver.
+	Capture *Capture `yaml:"-"`
+
+	// CallbackHasParams is set when an argument of the call is a function that
+	// takes at least one parameter, and no function argument takes none. chi's
+	// Route and Group hand the callback a router; a house router whose Group
+	// callback is `func()` scopes by nesting instead (issue #1124). Not
+	// serialized, like Capture.
+	CallbackHasParams bool `yaml:"-"`
 
 	// Receiver is the expression a METHOD call is made on when that is not
 	// itself a call: `w` in `w.Header()`, `req.Header` in `req.Header.Set(…)`,
@@ -3054,19 +3105,6 @@ func (m *Metadata) GetInterfaceResolution(interfaceType, structType, pkg string)
 	}
 
 	return "", false
-}
-
-// GetAllInterfaceResolutions returns all interface resolutions for debugging purposes
-func (m *Metadata) GetAllInterfaceResolutions() map[InterfaceResolutionKey]*InterfaceResolution {
-	if m.interfaceResolutions == nil {
-		return make(map[InterfaceResolutionKey]*InterfaceResolution)
-	}
-
-	result := make(map[InterfaceResolutionKey]*InterfaceResolution)
-	for k, v := range m.interfaceResolutions {
-		result[k] = v
-	}
-	return result
 }
 
 // HandlerParamKind says whether a called function takes an HTTP handler.

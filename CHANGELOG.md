@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Fiber v3 is supported.** Handlers taking the interface `fiber.Ctx`, which is
+  `*fiber.Ctx` in v2, were found as routes with every operation empty: no body,
+  no parameters, only `default`. They are now read like v2's, including the
+  `c.Req()` and `c.Res()` halves, `c.Bind()` (`Body`, `JSON`, `Query`, `URI`,
+  `Header`, `Cookie`, `Form`, `All`), the package functions `fiber.Params[T]`,
+  `fiber.Query[T]` and `fiber.GetReqHeader[T]`, the methods' default values
+  (`c.Query("page", "1")`), `c.NoContent()`, `c.Redirect().To(...)`,
+  `c.Error(...)`, sub-apps mounted with `app.Use("/users", sub)` and the
+  websocket contrib's upgrade. Generic helpers are typed as strings. v2 output is
+  unchanged (#1078).
+- **Echo v5 is supported.** Handlers taking `*echo.Context`, which is a struct in
+  v5 where v4's `echo.Context` is an interface, were found as routes with every
+  operation empty: no body, no parameters, only `default`. They are now read like
+  v4's, including v5's package functions (`echo.BindBody`, `echo.BindQueryParams`,
+  `echo.BindPathValues`, `echo.BindHeaders`), the generic `echo.PathParam[T]`,
+  `QueryParam[T]` and `FormValue[T]` helpers, the methods with a default
+  (`c.QueryParamOr("page", "1")`), writes through `c.Response()` (an
+  `http.ResponseWriter` in v5) and the returned `echo.ErrNotFound` family, which
+  answer `{"message": string}`. Generic helpers are typed as strings. v4 output
+  is unchanged (#1077).
+
+### Performance
+
+- **Projects with generic calls are analysed faster.** Tracing where a variable
+  comes from uses an index of the call graph, but the copies made of generic calls
+  were added after it was built, and from then on every trace read the whole
+  graph. On gitea a run takes 16% fewer instructions, with the same output.
+
 ### Fixed
 
 - **A group chosen under an `if` is documented under each prefix when it nests or
@@ -17,6 +47,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another helper. A new group with no prefix of its own (`g.Group("", auth)`)
   still gives one path. Not changed: when the helper returns a group made from
   that variable, routes on the returned group get one of the prefixes (#1071).
+- **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
+  more arms decoded a body, the last arm in the source kept its `requestBody` and
+  the others were documented as taking none. Each verb now has the body its arm
+  reads, for `switch` and `if` chains, in functions, methods and closures, and for
+  a route registered with an explicit verb. A body read before the dispatch, which
+  was dropped, is documented for every verb that reaches it: one inside
+  `if r.Method != http.MethodGet { … }` is not a `GET`'s (#834).
+- **A route registered on an outer router inside a chi `Route` or `Group`
+  callback keeps that router's prefix.** Inside
+  `r.Route("/api", func(api chi.Router) { api.Route("/sub", func(s chi.Router) {
+  api.Get("/five", h); r.Get("/six", h) }) })`, `/five` was documented as
+  `/api/sub/five` and `/six` as `/api/sub/six`, and `--strict` said nothing.
+  The callback is handed a router of its own, so only a registration on that
+  router takes the callback's prefix. A house router whose callback takes no
+  router (`m.Group("/p", func() { m.Get("/x", h) })`) still keeps the prefix
+  the nesting gives it (#1124).
+- **A list emptied inside `requestContext` or `responseContext` in the UI stays
+  empty after Save config and Load config.** The saved file named the list in
+  `replaceDefaults` but left the empty list out, so loading it, in the UI or with
+  `--config`, brought the framework's entries back. A list named in
+  `replaceDefaults` and not given now means none; before, the name was ignored
+  (#1107).
+- **A route registered in a function literal on a group it captures keeps the
+  group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
+  the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,
+  with the group's middleware (a `Use` the literal makes guards the group's routes
+  wherever they are written), for a group that is a local, a parameter or a
+  package variable, in `main` and in other functions, in literals nested in
+  literals, and in a literal handed to a function that runs it. The write that
+  reaches the literal where it is written decides, so a group given another value
+  under an `if` documents both. A literal that is stored, deferred or started as a
+  goroutine, on a group written more than once, may run after the variable
+  changed: its route is not documented, and it is reported (`--strict`) where the
+  analysis reaches the call, as it does for `defer` and `go` (#1061).
+- **A group reassigned in the branches of `main` no longer gives paths that
+  nothing serves.** With `g = g.Group("/v2")` in one arm of an `if` and
+  `g = g.Group("/v1")` in the other, `main` documented `/api/v1/v2/users` and
+  `/api/v2/v1/users`, and `--strict` said nothing; the same code in a function
+  `main` calls was right. The writes a variable has in `main` or `init` were read
+  as one write each, so none could be placed. They are `/api/v1/users` and
+  `/api/v2/users` now, as are the arms of an else-if chain or a switch, and two
+  blocks that each declare a group of the same name no longer mix their
+  prefixes (#1116, #1117).
 - **A helper that indexes the form is followed when its call is an argument.**
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first
@@ -49,6 +122,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no parameter, and neither does one that returns either that or a request's
   `Header`. A helper that returns a request's headers, or anything else, is read
   as before (#1050).
+- **A handler built by a library call and held in a variable is linked to its
+  route.** `h := websocket.New(echo)` followed by `app.Get("/ws", h)` documented
+  the route with the placeholder response, while `app.Get("/ws", websocket.New(echo))`
+  documented the WebSocket upgrade: the variable's producer has no body in the
+  module, so the call never sat beneath the route. A route argument naming a
+  variable now carries an external producer call itself, so
+  `h := http.TimeoutHandler(http.HandlerFunc(list), …)` and `w := gin.WrapF(list)`
+  document what their inline forms do. A variable overwritten before the
+  registration, or built by a function that returns something other than the
+  call it was given, documents only the handler it holds. Not changed: a
+  handler passed on through a helper's parameter, or initialized in a `var`
+  declaration (#581) (#895).
 - **The UI's validator tag keys, returned error sentinels and credential reads
   now reach the run.** The editor offered all three, but `apispecui` never copied
   them into the configuration it generates with, so Generate, the YAML view and
@@ -83,6 +168,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gets a valid component key too: `Étage` is `-u00C9-tage-Param`. These
   placeholder names, and the tags and generated operation IDs built from them,
   change on regeneration (#692).
+- **Config `overrides` match short handler names and apply `description`,
+  `responseStatus` and `responseType`.** `functionName` matched only the full
+  import path, `description` was ignored, `responseStatus` never added a
+  response, and `responseType` set `BodyType` without building the response
+  schema. `functionName` now matches a bare handler or method name (`GetUser`),
+  `Type.Method` (the method's receiver type, also for a handler read from a
+  struct field), `pkg.GetUser` (by path suffix or declared package name) and the
+  full import path; `description` sets the operation description;
+  `responseStatus` adds or updates that response; and `responseType` sets the
+  schema of the response `responseStatus` names, or of the 2xx response(s) when
+  no status is given. A handler held in a local variable or a parameter
+  (`fv := api.GetUser; r.Get("/x", fv)`) now matches no override, not even by
+  the variable's full name (`example.com/app.fv`), which used to match: that
+  name is also the name of any package function the variable shadows, so the
+  function's override would land on a route it is not registered on (#874).
+  Name the function in the registration to override it (#892).
+- **Generic instantiations over same-named types of different packages are
+  separate components.** `Page[alpha.User]` and `Page[beta.User]` were both
+  `crud_Page_User`, with `Items` pointing at `crud.User`. A type argument from
+  another package now keeps its package while the fields are resolved, so they
+  point at the right type. The component keeps its short `Page_User` name unless
+  two instantiations claim it, or a struct field already names the same one in
+  full; then the arguments are qualified (#1098). `typeMapping`, `externalTypes`
+  and `overrides` entries written with the short arguments (`Box[Time]`) still
+  match, and apply to every instantiation that spells that way. A field
+  whose argument is declared next to the struct (`Users crud.Page[User]`, with
+  `User` from the struct's own package) still loses that package.
+- **A handler returned by a library no longer borrows another type's
+  responses.** With one `ServeHTTP` type in the module,
+  `http.TimeoutHandler`, `http.StripPrefix` and other functions outside the
+  module were taken to return it, so a route documented that type's responses
+  even when nothing registered it. This covers a call written in the
+  registration or held in a local variable. A handler passed into such a call is
+  still documented, also when a call returns it beside an error
+  (`lo.Must(newItems())`) or a literal holds it
+  (`lib.New(lib.Options{Handler: newItems()})`), and a value that may also
+  come from outside documents none of the type's responses (#1100).
 
 ## [0.5.19] - 2026-12-25
 
@@ -147,7 +269,6 @@ install `@v0.5.18`.
   it was handed to (`g = sub(g, "/a")`), whose routes are missing or lack the
   helper's prefix (#1089), and a router held in a struct field, which is still
   documented without its group's prefix (#676) (#1053).
-
 - **A router built by a chained call is mounted under its prefix outside `main`
   too.** `users := NewUsers().Routes()` followed by `m.Mount("/users", users)` in
   another function left the mounted routes out of the spec (#1075, thanks

@@ -44,6 +44,7 @@ func applyNaming(spec *OpenAPISpec, cfg *APISpecConfig, usedTypes map[string]*Sc
 	if spec == nil || cfg == nil {
 		return
 	}
+	simplifyTypeArgNames(spec, usedTypes)
 	switch cfg.Naming.SchemaNames {
 	case "", NamingFull:
 	case NamingShort:
@@ -60,6 +61,71 @@ func applyNaming(spec *OpenAPISpec, cfg *APISpecConfig, usedTypes map[string]*Sc
 		log.Printf("[naming] unknown operationId %q, keeping %q", cfg.Naming.OperationID, NamingFull)
 		repairOperationIDs(spec)
 	}
+}
+
+// simplifyTypeArgNames gives a generic instantiation back the short component
+// name it had before its arguments kept their package (`Page_User`, not
+// `Page_alpha_User`), so existing specs and the clients generated from them do
+// not change. A name stays qualified when two instantiations claim the short
+// one, or when a struct field already spells the same type in full.
+func simplifyTypeArgNames(spec *OpenAPISpec, usedTypes map[string]*Schema) {
+	if spec.Components == nil {
+		return
+	}
+	claims := map[string]map[string]string{}
+	spelledDotted := map[string]bool{}
+	for _, goType := range slices.Sorted(maps.Keys(usedTypes)) {
+		key := schemaComponentNameReplacer.Replace(goType)
+		if _, ok := spec.Components.Schemas[key]; !ok {
+			continue
+		}
+		if !strings.Contains(goType, TypeSep) {
+			spelledDotted[key] = true
+			continue
+		}
+		ref := typemodel.Parse(goType)
+		if ref.Kind != typemodel.KindNamed || len(ref.Args) == 0 {
+			continue
+		}
+		name := schemaComponentNameReplacer.Replace(simpleArgKey(ref))
+		if claims[name] == nil {
+			claims[name] = map[string]string{}
+		}
+		claims[name][key] = goType
+	}
+
+	renames := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(claims)) {
+		if len(claims[name]) != 1 {
+			continue
+		}
+		for key, goType := range claims[name] {
+			if _, taken := spec.Components.Schemas[name]; taken || spelledDotted[key] {
+				continue
+			}
+			renames[key] = name
+			simple := simpleArgKey(typemodel.Parse(goType))
+			usedTypes[simple] = usedTypes[goType]
+			delete(usedTypes, goType)
+		}
+	}
+	applySchemaRenames(spec, renames)
+}
+
+func simpleArgKey(ref *typemodel.TypeRef) string {
+	return ref.Pkg + TypeSep + ref.Simple()
+}
+
+// simpleReceiverArgs shortens the type arguments of a generic receiver in a
+// handler's name. operationIds and overrides were written against that spelling
+// (`Handler[User].Get`), so it is what they keep using.
+func simpleReceiverArgs(function string) string {
+	end := strings.LastIndex(function, "]") + 1
+	ref := typemodel.Parse(function[:end])
+	if ref.Pkg == "" || ref.Internal() != function[:end] {
+		return function
+	}
+	return simpleArgKey(ref) + function[end:]
 }
 
 // repairOperationIDs replaces the operationIds that cannot serve as one, and
