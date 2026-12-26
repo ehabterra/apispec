@@ -9,6 +9,8 @@ import (
 	"sentrequestfield/excluded"
 	"sentrequestfield/latest"
 	"sentrequestfield/mocked"
+	"sentrequestfield/overwritten"
+	"sentrequestfield/swapped"
 )
 
 type direct struct{ req *http.Request }
@@ -81,9 +83,9 @@ type aliasing = struct{ kept *http.Request }
 
 type renamed struct{ kept *http.Request }
 
-type overwritten struct{ req *http.Request }
-
 type exported struct{ Req *http.Request }
+
+type reassigned struct{ req *http.Request }
 
 func incoming(w http.ResponseWriter, r *http.Request) {
 	_ = newForwarded(r).req.URL.Query().Get("forwarded")
@@ -115,14 +117,23 @@ func incoming(w http.ResponseWriter, r *http.Request) {
 	named.kept, _ = http.NewRequest("GET", "http://billing.internal/invoices", nil)
 	_ = named.kept.URL.Query().Get("aliased")
 
-	o := &overwritten{}
-	o.req, _ = http.NewRequest("GET", "http://billing.internal/invoices", nil)
-	*o.req = *r
-	_ = o.req.URL.Query().Get("overwritten")
-
 	e := &exported{}
 	e.Req, _ = http.NewRequest("GET", "http://billing.internal/invoices", nil)
 	_ = e.Req.URL.Query().Get("exported")
+
+	target := r.URL.String()
+	late := &reassigned{}
+	late.req, _ = http.NewRequest("GET", target, nil)
+	target = "https://example.org"
+	_ = late.req.URL.Query().Get("reassigned")
+
+	origin := r.URL.String()
+	handed := origin
+	far := &reassigned{}
+	far.req, _ = http.NewRequest("GET", handed, nil)
+	origin = "https://example.org"
+	_ = far.req.URL.Query().Get("chained")
+	_, _ = target, origin
 	w.WriteHeader(204)
 }
 
@@ -151,6 +162,14 @@ func answered(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = again.Request.URL.Query().Get("reused")
+	page := r.URL.String()
+	refetched, err := http.Get(page)
+	if err != nil {
+		return
+	}
+	page = "https://example.org"
+	_ = refetched.Request.URL.Query().Get("refetched")
+	_ = page
 	w.WriteHeader(204)
 }
 
@@ -175,5 +194,7 @@ func main() {
 	http.HandleFunc("GET /latest", latest.Handle)
 	http.HandleFunc("GET /mocked", mocked.Handle)
 	http.HandleFunc("GET /excluded", excluded.Handle)
+	http.HandleFunc("GET /overwritten", overwritten.Handle)
+	http.HandleFunc("GET /swapped", swapped.Handle)
 	_ = http.ListenAndServe(":0", nil)
 }

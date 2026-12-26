@@ -228,6 +228,15 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   not seen, because that file is not part of the analyzed build. A file left out
   by the test and mock filters or `--exclude-file` keeps the keys of every field
   in its package.
+- **Keys kept on a field or `resp.Request` that could be dropped.** A package
+  that assigns a whole request or response through a pointer, such as
+  `*r = *r.WithContext(ctx)`, keeps the keys of every field and response in it.
+  A request or response whose builder is handed a variable assigned more than
+  once keeps its keys too.
+- **A request or response overwritten in another package, or through a generic
+  helper.** `*req = *r` in another package is not seen, and neither is
+  `set(req, *r)` where `set` assigns through a `*T`, so keys read off the field
+  afterwards are not documented.
 - **A request returned by a builder's method** keeps the keys read off it as
   query parameters of the operation
   ([#1103](https://github.com/ehabterra/apispec/issues/1103)).

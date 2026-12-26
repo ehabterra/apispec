@@ -28,14 +28,16 @@ func TestTestdata_SentRequestField(t *testing.T) {
 	noDanglingRefs(t, out)
 
 	want := map[string][]string{
-		"/sent":      nil,
-		"/responses": nil,
-		"/copies":    nil,
-		"/incoming":  {"addressed", "aliased", "anonymous", "both", "converted", "exported", "forwarded", "overwritten", "wrapped"},
-		"/answered":  {"done", "fetched", "read", "reused"},
-		"/latest":    {"latest"},
-		"/mocked":    {"mocked"},
-		"/excluded":  {"excluded"},
+		"/sent":        nil,
+		"/responses":   nil,
+		"/copies":      nil,
+		"/incoming":    {"addressed", "aliased", "anonymous", "both", "chained", "converted", "exported", "forwarded", "reassigned", "wrapped"},
+		"/answered":    {"done", "fetched", "read", "refetched", "reused"},
+		"/latest":      {"latest"},
+		"/mocked":      {"mocked"},
+		"/excluded":    {"excluded"},
+		"/overwritten": {"field", "pointer", "response"},
+		"/swapped":     {"swapped"},
 	}
 	for path, names := range want {
 		op := opFor(out.Paths[path], "GET")

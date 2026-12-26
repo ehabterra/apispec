@@ -33,6 +33,7 @@ type sentScan struct {
 	reads           []*ast.SelectorExpr
 	anonymous       map[string]bool
 	responseWritten bool
+	overwritten     bool
 }
 
 func (m *Metadata) recordSentRequests(files map[string]*ast.File, infos map[*ast.File]*types.Info, fset *token.FileSet) {
@@ -45,7 +46,7 @@ func (m *Metadata) recordSentRequests(files map[string]*ast.File, infos map[*ast
 		}
 		ast.Inspect(file, s.visit)
 	}
-	if s.info != nil && checkedFiles(s.info) > len(files) {
+	if s.overwritten || s.info != nil && checkedFiles(s.info) > len(files) {
 		return
 	}
 	for _, sel := range s.reads {
@@ -59,7 +60,7 @@ func (m *Metadata) recordSentRequests(files map[string]*ast.File, infos map[*ast
 		case isResponseRequest(field) && !s.responseWritten:
 			calls, ok = s.origins(s.local(sel.X), responseClients, 0)
 		}
-		if !ok {
+		if !ok || slices.ContainsFunc(calls, s.handsReassigned) {
 			continue
 		}
 		if m.sentReads == nil {
@@ -164,15 +165,16 @@ func (s *sentScan) write(target, value ast.Expr) {
 		}
 	case *ast.SelectorExpr:
 		if field := s.field(target); field != nil {
-			s.responseWritten = s.responseWritten || isResponseRequest(field)
 			s.add(field, value)
 		}
 	case *ast.StarExpr:
+		s.overwritten = s.overwritten || isHTTPType(s.info.TypeOf(target), "Request", "Response")
 		s.write(target.X, nil)
 	}
 }
 
 func (s *sentScan) add(v *types.Var, value ast.Expr) {
+	s.responseWritten = s.responseWritten || isResponseRequest(v)
 	s.writes[v.Origin()] = append(s.writes[v.Origin()], value)
 }
 
@@ -223,6 +225,27 @@ func (s *sentScan) callsHTTP(call *ast.CallExpr, names []string) bool {
 	return ok && fn.Pkg() != nil && fn.Pkg().Path() == "net/http" && fn.Signature().Recv() == nil && slices.Contains(names, fn.Name())
 }
 
+func (s *sentScan) handsReassigned(call *ast.CallExpr) bool {
+	return slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return s.reassigned(arg, 0) })
+}
+
+func (s *sentScan) reassigned(expr ast.Expr, depth int) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return !found
+		}
+		if v, ok := s.info.Uses[id].(*types.Var); ok && !v.IsField() {
+			writes := s.writes[v.Origin()]
+			found = found || len(writes) > 1 ||
+				len(writes) == 1 && writes[0] != nil && (depth == 3 || s.reassigned(writes[0], depth+1))
+		}
+		return !found
+	})
+	return found
+}
+
 func checkedFiles(info *types.Info) int {
 	count := 0
 	for node := range info.Scopes {
@@ -260,6 +283,10 @@ func isRequestPointer(t types.Type) bool {
 	if !ok {
 		return false
 	}
-	named, ok := types.Unalias(ptr.Elem()).(*types.Named)
-	return ok && named.Obj().Name() == "Request" && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "net/http"
+	return isHTTPType(ptr.Elem(), "Request")
+}
+
+func isHTTPType(t types.Type, names ...string) bool {
+	named, ok := types.Unalias(t).(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "net/http" && slices.Contains(names, named.Obj().Name())
 }
