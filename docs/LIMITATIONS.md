@@ -217,8 +217,10 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   `out.URL.RawQuery = r.URL.RawQuery`, `out.URL.Query().Get("page")` documents no
   `page` parameter: the request is judged by where it was built, not by what was
   copied onto it. The same holds when `out` is stored in an unexported struct
-  field first and read as `c.req.URL.Query().Get("page")`. Read the key from `r`
-  to have it documented.
+  field first and read as `c.req.URL.Query().Get("page")`, and when a builder
+  makes the copy before it returns `out`. Read the key from `r` to have it
+  documented. A local that holds a builder's result keeps its keys once
+  something is assigned to a part of it, such as `out.URL` or `out.Header`.
 - **A URL taken off the incoming request and handed on to `http.NewRequest`
   indirectly.** After `u.base = r.URL.String()`,
   `http.NewRequest("GET", u.base, nil)` documents none of the keys read off the

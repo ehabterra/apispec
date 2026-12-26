@@ -34,12 +34,13 @@ type sentScan struct {
 	anonymous       map[string]bool
 	decls           map[*types.Func]*ast.FuncDecl
 	loose           map[*types.Var]bool
+	altered         map[*types.Var]bool
 	responseWritten bool
 	overwritten     bool
 }
 
 func (m *Metadata) recordSentRequests(files map[string]*ast.File, infos map[*ast.File]*types.Info, fset *token.FileSet) {
-	s := &sentScan{writes: map[*types.Var][]ast.Expr{}, anonymous: map[string]bool{}, decls: map[*types.Func]*ast.FuncDecl{}, loose: map[*types.Var]bool{}}
+	s := &sentScan{writes: map[*types.Var][]ast.Expr{}, anonymous: map[string]bool{}, decls: map[*types.Func]*ast.FuncDecl{}, loose: map[*types.Var]bool{}, altered: map[*types.Var]bool{}}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		file := files[name]
 		unsafe := slices.ContainsFunc(file.Imports, func(i *ast.ImportSpec) bool { return i.Path.Value == `"unsafe"` })
@@ -178,6 +179,9 @@ func (s *sentScan) write(target, value ast.Expr) {
 		if field := s.field(target); field != nil {
 			s.add(field, value)
 		}
+		s.alter(target)
+	case *ast.IndexExpr:
+		s.alter(target)
 	case *ast.StarExpr:
 		written := s.info.TypeOf(target)
 		_, generic := types.Unalias(written).(*types.TypeParam)
@@ -190,6 +194,24 @@ func (s *sentScan) loosen(target ast.Expr) {
 	if id, ok := ast.Unparen(target).(*ast.Ident); ok {
 		if v, ok := s.info.ObjectOf(id).(*types.Var); ok {
 			s.loose[v.Origin()] = true
+		}
+	}
+}
+
+func (s *sentScan) alter(member ast.Expr) {
+	for {
+		switch m := ast.Unparen(member).(type) {
+		case *ast.SelectorExpr:
+			member = m.X
+		case *ast.StarExpr:
+			member = m.X
+		case *ast.IndexExpr:
+			member = m.X
+		default:
+			if v := s.local(m); v != nil {
+				s.altered[v] = true
+			}
+			return
 		}
 	}
 }
@@ -258,7 +280,11 @@ func (s *sentScan) fromBuilder(expr ast.Expr) ([]*ast.CallExpr, bool) {
 	if call, ok := ast.Unparen(expr).(*ast.CallExpr); ok {
 		return s.built(call, 0)
 	}
-	calls, ok := s.origins(s.local(expr), requestBuilders, 0)
+	held := s.local(expr)
+	if s.altered[held] {
+		return nil, false
+	}
+	calls, ok := s.origins(held, requestBuilders, 0)
 	builder := slices.ContainsFunc(calls, func(c *ast.CallExpr) bool { return !s.callsHTTP(c, requestBuilders) })
 	return calls, ok && builder
 }

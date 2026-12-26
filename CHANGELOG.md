@@ -214,7 +214,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a parameter.** This covers a function or method of the same package whose
   every `return` is `nil` or a request from `http.NewRequest`. A builder handed
   the incoming request or its URL, or one that cannot be followed, keeps its
-  parameters. Keys are also kept now after an overwrite through a generic
+  parameters, and so does a result whose `URL` or `Header` is assigned to
+  afterwards. Keys are also kept now after an overwrite through a generic
   `*T`, and when the URL variable is written by a `range` clause or has its
   address taken (#1103).
 

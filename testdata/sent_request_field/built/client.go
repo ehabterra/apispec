@@ -118,5 +118,17 @@ func (s *Server) Incoming(w http.ResponseWriter, r *http.Request) {
 		i = s.plain()
 	}
 	_ = i.URL.Query().Get("swappedin")
+	j := s.plain()
+	j.URL = r.URL
+	_ = j.URL.Query().Get("replaced")
+	k := s.plain()
+	k.URL.RawQuery = r.URL.RawQuery
+	_ = k.URL.Query().Get("copied")
+	l := s.plain()
+	*l.URL = *r.URL
+	_ = l.URL.Query().Get("pointed")
+	m := s.plain()
+	m.Header["X-Kept"] = r.Header["X-Kept"]
+	_ = m.Header.Get("X-Kept")
 	w.WriteHeader(204)
 }

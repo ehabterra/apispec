@@ -40,7 +40,7 @@ func TestTestdata_SentRequestField(t *testing.T) {
 		"/swapped":     {"swapped"},
 		"/generic":     {"generic"},
 		"/built":       nil,
-		"/unbuilt":     {"abstract", "either", "foreign", "handed", "nested", "ranged", "swappedin", "through", "traced", "valued"},
+		"/unbuilt":     {"X-Kept", "abstract", "copied", "either", "foreign", "handed", "nested", "pointed", "ranged", "replaced", "swappedin", "through", "traced", "valued"},
 	}
 	for path, names := range want {
 		op := opFor(out.Paths[path], "GET")
