@@ -28,6 +28,7 @@ import (
 func TestTestdata_OperationIDPackageName(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "operationid_package_name", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	want := map[string]string{
 		"/fn":         "example.com/opid/ui.Fn",
