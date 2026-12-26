@@ -22,15 +22,20 @@ import (
 )
 
 func TestTestdata_SentRequestField(t *testing.T) {
-	out := loadTestdata(t, "sent_request_field", spec.DefaultHTTPConfig())
+	cfg := spec.DefaultHTTPConfig()
+	cfg.Exclude.Files = []string{"excluded/skipped.go"}
+	out := loadTestdata(t, "sent_request_field", cfg)
 	noDanglingRefs(t, out)
 
 	want := map[string][]string{
 		"/sent":      nil,
 		"/responses": nil,
 		"/copies":    nil,
-		"/incoming":  {"addressed", "anonymous", "both", "converted", "exported", "forwarded", "overwritten", "wrapped"},
+		"/incoming":  {"addressed", "aliased", "anonymous", "both", "converted", "exported", "forwarded", "overwritten", "wrapped"},
 		"/answered":  {"done", "fetched", "read", "reused"},
+		"/latest":    {"latest"},
+		"/mocked":    {"mocked"},
+		"/excluded":  {"excluded"},
 	}
 	for path, names := range want {
 		op := opFor(out.Paths[path], "GET")

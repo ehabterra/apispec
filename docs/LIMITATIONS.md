@@ -219,6 +219,15 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   copied onto it. The same holds when `out` is stored in an unexported struct
   field first and read as `c.req.URL.Query().Get("page")`. Read the key from `r`
   to have it documented.
+- **A URL taken off the incoming request and handed on to `http.NewRequest`
+  indirectly.** After `u.base = r.URL.String()`,
+  `http.NewRequest("GET", u.base, nil)` documents none of the keys read off the
+  result, and neither does `http.NewRequest("GET", r.URL.String()+"&v=1", nil)`.
+  Pass `r.URL.String()` itself, or read the key from `r`.
+- **A write to an unexported field in a file left out by build constraints** is
+  not seen, because that file is not part of the analyzed build. A file left out
+  by the test and mock filters or `--exclude-file` keeps the keys of every field
+  in its package.
 - **A request returned by a builder's method** keeps the keys read off it as
   query parameters of the operation
   ([#1103](https://github.com/ehabterra/apispec/issues/1103)).

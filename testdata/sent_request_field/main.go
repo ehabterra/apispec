@@ -5,6 +5,10 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+
+	"sentrequestfield/excluded"
+	"sentrequestfield/latest"
+	"sentrequestfield/mocked"
 )
 
 type direct struct{ req *http.Request }
@@ -73,6 +77,10 @@ type source struct{ req *http.Request }
 
 type anonymous struct{ held *http.Request }
 
+type aliasing = struct{ kept *http.Request }
+
+type renamed struct{ kept *http.Request }
+
 type overwritten struct{ req *http.Request }
 
 type exported struct{ Req *http.Request }
@@ -102,6 +110,10 @@ func incoming(w http.ResponseWriter, r *http.Request) {
 	var n anonymous = loose
 	n.held, _ = http.NewRequest("GET", "http://billing.internal/invoices", nil)
 	_ = n.held.URL.Query().Get("anonymous")
+
+	var named renamed = aliasing{r}
+	named.kept, _ = http.NewRequest("GET", "http://billing.internal/invoices", nil)
+	_ = named.kept.URL.Query().Get("aliased")
 
 	o := &overwritten{}
 	o.req, _ = http.NewRequest("GET", "http://billing.internal/invoices", nil)
@@ -160,5 +172,8 @@ func main() {
 	http.HandleFunc("GET /incoming", incoming)
 	http.HandleFunc("GET /answered", answered)
 	http.HandleFunc("GET /copies", copies)
+	http.HandleFunc("GET /latest", latest.Handle)
+	http.HandleFunc("GET /mocked", mocked.Handle)
+	http.HandleFunc("GET /excluded", excluded.Handle)
 	_ = http.ListenAndServe(":0", nil)
 }

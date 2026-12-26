@@ -45,6 +45,9 @@ func (m *Metadata) recordSentRequests(files map[string]*ast.File, infos map[*ast
 		}
 		ast.Inspect(file, s.visit)
 	}
+	if s.info != nil && checkedFiles(s.info) > len(files) {
+		return
+	}
 	for _, sel := range s.reads {
 		var calls []*ast.CallExpr
 		var ok bool
@@ -119,7 +122,7 @@ func (s *sentScan) visit(n ast.Node) bool {
 			}
 		}
 	case *ast.TypeSpec:
-		if st, ok := n.Type.(*ast.StructType); ok {
+		if st, ok := n.Type.(*ast.StructType); ok && !n.Assign.IsValid() {
 			ast.Inspect(st.Fields, s.visit)
 			return false
 		}
@@ -218,6 +221,16 @@ func (s *sentScan) callsHTTP(call *ast.CallExpr, names []string) bool {
 	}
 	fn, ok := s.info.Uses[sel.Sel].(*types.Func)
 	return ok && fn.Pkg() != nil && fn.Pkg().Path() == "net/http" && fn.Signature().Recv() == nil && slices.Contains(names, fn.Name())
+}
+
+func checkedFiles(info *types.Info) int {
+	count := 0
+	for node := range info.Scopes {
+		if _, ok := node.(*ast.File); ok {
+			count++
+		}
+	}
+	return count
 }
 
 func assigned(values []ast.Expr, targets, i int) ast.Expr {
