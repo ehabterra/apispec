@@ -58,9 +58,9 @@ type RouteInfo struct {
 	// mayServeRouter records a handler that is a router on some path to the
 	// registration: what is served below the prefix is then not known.
 	mayServeRouter bool
-	MountPath     string
-	Method        string
-	Handler       string
+	MountPath      string
+	Method         string
+	Handler        string
 	// HandlerNone marks a registration that serves without a handler function
 	// (httprouter's ServeFiles takes a file system). It stands in for the
 	// handler in IsValid, and the operation carries no handler-derived summary,
