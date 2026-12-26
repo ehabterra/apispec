@@ -19,7 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mount, documents the route only below that mount, and is editable in the
   config UI. A chain copied to another variable, and `RouteChain("")`, are
   found too. A `RouteChain` whose path cannot be read is omitted rather than
-  published as a placeholder-only path (#1123).
+  published as a placeholder-only path. Middleware on a `RouteChain` verb is
+  documented, and `All` on the chain guards the verbs after it. The mount
+  field `joinEmptyPath` keeps `RouteChain("")` at the enclosing prefix (#1123).
 - **Routes registered in one chained statement are documented each on its own.**
   fiber's and gin's methods return the router, so
   `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the

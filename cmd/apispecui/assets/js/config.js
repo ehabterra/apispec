@@ -739,6 +739,7 @@ const PATTERN_FIELDS = {
     ["pathFromArg", "Path from arg", "bool", "Read the prefix from the path argument and prepend it to nested routes."],
     ["routerFromArg", "Router from arg", "bool", "Follow the sub-router argument so its routes are attached under the prefix."],
     ["isMount", "Is mount", "bool", "Treat this call as a router mount/group (e.g. Chi Mount/Route, Gin Group)."],
+    ["joinEmptyPath", "Join empty path", "bool", "Join this mount even when its path is empty. fiber v3 RouteChain('') still serves at the enclosing prefix, and at / on the app. Leave off for a mount whose empty path should keep the prefix already in hand."],
     ["routerArgTypeRegex", "Router arg type regex", "text", "Only treat the router argument as a mounted ROUTER when its type matches. mux.Handle('/api', x) mounts a sub-router when x is a *chi.Mux but serves one handler when x is an http.Handler; without this every handler registration looks like a mount and its routes are emitted under every prefix."],
     ...SCOPE_FILTERS,
   ],

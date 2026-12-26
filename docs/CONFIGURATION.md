@@ -677,6 +677,13 @@ outside its `RouteChain` is not documented at the prefix around the chain
 either: `api.RouteChain("/events").Get(list)` under `app.Group("/api")` is
 `GET /api/events`, not `GET /api`.
 
+### Join an empty mount path
+
+`joinEmptyPath: true` joins a mount even when its path is empty. fiber v3
+`RouteChain("")` still serves at the enclosing prefix, and at `/` on the
+app. Leave the field off when an empty mount path should keep the prefix
+already in hand, which is what `Group("")` does.
+
 ### Scoping a pattern to where the call is made
 
 Every pattern above also accepts four filters, shared by all six pattern types:

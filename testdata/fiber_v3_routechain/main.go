@@ -6,6 +6,7 @@ import "github.com/gofiber/fiber/v3"
 
 func list(c fiber.Ctx) error   { return c.JSON([]string{"a"}) }
 func create(c fiber.Ctx) error { return c.SendStatus(201) }
+func guard(c fiber.Ctx) error  { return c.Next() }
 
 func main() {
 	app := fiber.New()
@@ -35,6 +36,12 @@ func main() {
 
 	app.Group("").Group("/x").Get("/", list)
 	app.Group("/api").Group("").RouteChain("/nested").Get(list)
+
+	app.Get("/plain", guard, list)
+	app.RouteChain("/direct").Get(guard, list)
+	app.RouteChain("/add").Add([]string{"GET", "PUT"}, guard, list)
+	app.RouteChain("/open").Get(list).Delete(guard, list)
+	app.RouteChain("/allguard").All(guard).Get(list)
 
 	app.Listen(":3000")
 }

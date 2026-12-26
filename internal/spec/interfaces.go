@@ -63,6 +63,11 @@ type SecurityPatternMatcher interface {
 	// (router|subtree|route|wrapper).
 	Scope() string
 
+	// GuardsChain reports whether every handler of the matched call is
+	// middleware, so a call that also registers a route still guards the
+	// calls chained after it.
+	GuardsChain() bool
+
 	// ExtractMiddleware returns the resolved identity of each middleware value
 	// applied by the matched call.
 	ExtractMiddleware(node TrackerNodeInterface) []MiddlewareRef

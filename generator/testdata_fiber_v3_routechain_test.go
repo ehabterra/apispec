@@ -26,37 +26,57 @@ import (
 // around the chain, or a path composed from the wrong RouteChain, fails it.
 // PUT /a/b/c is still missing; see LIMITATIONS.md.
 func TestTestdata_FiberV3RouteChain(t *testing.T) {
-	out := loadTestdata(t, "fiber_v3_routechain", intspec.DefaultFiberConfig())
+	cfg := intspec.DefaultFiberConfig()
+	cfg.SecurityMappings = append(cfg.SecurityMappings, intspec.SecurityMapping{
+		FunctionNameRegex: `^guard$`,
+		Schemes:           []intspec.SecurityRequirement{{"bearerAuth": {}}},
+	})
+	out := loadTestdata(t, "fiber_v3_routechain", cfg)
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 
-	type route struct{ method, path string }
+	type route struct {
+		method, path string
+		secured      bool
+	}
 	want := []route{
-		{"GET", "/api/events"},
-		{"POST", "/api/events"},
-		{"GET", "/admin/users"},
-		{"POST", "/admin/users"},
-		{"GET", "/a"},
-		{"GET", "/a/b"},
-		{"POST", "/a/b"},
-		{"GET", "/held"},
-		{"GET", "/held/in"},
-		{"GET", "/alias"},
-		{"GET", "/api"},
-		{"GET", "/"},
-		{"POST", "/api/{runtimePath}"},
-		{"GET", "/x/"},
-		{"GET", "/api/nested"},
+		{"GET", "/api/events", false},
+		{"POST", "/api/events", false},
+		{"GET", "/admin/users", false},
+		{"POST", "/admin/users", false},
+		{"GET", "/a", false},
+		{"GET", "/a/b", false},
+		{"POST", "/a/b", false},
+		{"GET", "/held", false},
+		{"GET", "/held/in", false},
+		{"GET", "/alias", false},
+		{"GET", "/api", false},
+		{"GET", "/", false},
+		{"POST", "/api/{runtimePath}", false},
+		{"GET", "/x/", false},
+		{"GET", "/api/nested", false},
+		{"GET", "/plain", true},
+		{"GET", "/direct", true},
+		{"GET", "/add", true},
+		{"PUT", "/add", true},
+		{"GET", "/open", false},
+		{"DELETE", "/open", true},
+		{"GET", "/allguard", true},
 	}
 	havePaths := mapPathKeys(out.Paths)
 	slices.Sort(havePaths)
-	wantPaths := []string{"/", "/a", "/a/b", "/admin/users", "/alias", "/api", "/api/events", "/api/nested", "/api/{runtimePath}", "/held", "/held/in", "/x/"}
+	wantPaths := []string{"/", "/a", "/a/b", "/add", "/admin/users", "/alias", "/allguard", "/api", "/api/events", "/api/nested", "/api/{runtimePath}", "/direct", "/held", "/held/in", "/open", "/plain", "/x/"}
 	if !slices.Equal(havePaths, wantPaths) {
 		t.Fatalf("paths\n have %v\n want %v", havePaths, wantPaths)
 	}
 	for _, w := range want {
-		if opFor(out.Paths[w.path], w.method) == nil {
+		op := opFor(out.Paths[w.path], w.method)
+		if op == nil {
 			t.Errorf("%s %s missing", w.method, w.path)
+			continue
+		}
+		if got := hasSecurityScheme(op.Security, "bearerAuth"); got != w.secured {
+			t.Errorf("%s %s secured = %v, want %v", w.method, w.path, got, w.secured)
 		}
 	}
 	for path, item := range out.Paths {
@@ -64,7 +84,7 @@ func TestTestdata_FiberV3RouteChain(t *testing.T) {
 			if opFor(item, method) == nil {
 				continue
 			}
-			if !slices.Contains(want, route{method, path}) {
+			if !slices.ContainsFunc(want, func(w route) bool { return w.method == method && w.path == path }) {
 				t.Errorf("%s %s is documented, and nothing in the fixture serves it", method, path)
 			}
 		}

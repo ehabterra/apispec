@@ -2087,6 +2087,11 @@ func (s *SecurityPatternMatcherImpl) Scope() string {
 	return s.pattern.Scope
 }
 
+// GuardsChain is false when the last argument is the call's own handler.
+func (s *SecurityPatternMatcherImpl) GuardsChain() bool {
+	return !s.pattern.MiddlewareExcludeLast
+}
+
 // ExtractMiddleware resolves the identity of each middleware value applied by
 // the matched call.
 //

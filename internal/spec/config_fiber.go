@@ -440,6 +440,7 @@ func DefaultFiberConfig() *APISpecConfig {
 					RouterFromArg:  false,
 					RouterArgIndex: -1,
 					IsMount:        true,
+					JoinEmptyPath:  true,
 					RecvTypeRegex:  fiberV3RouteChainRecv,
 				},
 				{

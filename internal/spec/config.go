@@ -1276,6 +1276,12 @@ type MountPattern struct {
 	// Empty means the pattern does not discriminate on the argument type.
 	RouterArgTypeRegex string `yaml:"routerArgTypeRegex,omitempty" json:"routerArgTypeRegex,omitempty"`
 
+	// JoinEmptyPath keeps a mount whose path is empty. fiber v3
+	// `RouteChain("")` still serves at the enclosing prefix, and at `/` on
+	// the app, so the empty path has to join. Other mounts with an empty
+	// path keep the earlier prefix and do not join (issue #1123).
+	JoinEmptyPath bool `yaml:"joinEmptyPath,omitempty" json:"joinEmptyPath,omitempty"`
+
 	// StripWrappers make the pattern a STRIPPED mount (issue #696): it matches
 	// only when its router argument is one of these wrapper calls around a
 	// router — inline, or a local the call is assigned to — and the mount path

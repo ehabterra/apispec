@@ -1297,15 +1297,14 @@ func (e *Extractor) collectChainSecurity(node TrackerNodeInterface) []Middleware
 	var refs []MiddlewareRef
 	for parent := edge.ChainParent; parent != nil; parent = parent.ChainParent {
 		// Middleware given to another route in the statement guards that one. A
-		// Use further up the chain still guards this one.
-		if slices.ContainsFunc(e.routeMatchers, func(m RoutePatternMatcher) bool { return m.RegistersRoute(parent) }) {
-			continue
-		}
+		// Use further up the chain still guards this one, and so does a call
+		// that is both, such as fiber v3 RouteChain("/x").All(mw).Get(h).
+		registers := slices.ContainsFunc(e.routeMatchers, func(m RoutePatternMatcher) bool { return m.RegistersRoute(parent) })
 		var bestPriority int
 		var bestRefs []MiddlewareRef
 		var found bool
 		for _, m := range e.securityMatchers {
-			if m.Scope() != SecurityScopeRoute || !m.MatchEdge(parent) {
+			if m.Scope() != SecurityScopeRoute || registers && !m.GuardsChain() || !m.MatchEdge(parent) {
 				continue
 			}
 			if p := m.GetPriority(); !found || p > bestPriority {
@@ -2033,14 +2032,10 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 		mountPath, mountDynParams = disambiguateDynamicNames(
 			mountPath, mountDynParams, realParamNames(mountInfo.Path, mountInfo.DynamicParams))
 	}
-	// An empty RouteChain path is still a mount: fiber serves
-	// `RouteChain("")` at the enclosing prefix, and at `/` on the app.
-	// Other mounts with an empty path keep the earlier rule and do not join.
-	edge := node.GetEdge()
-	emptyRouteChain := mountInfo.Path == "" && edge != nil &&
-		e.calleeMiddlewareRef(edge).FunctionName == "RouteChain" &&
-		matchesRecvType(e.contextProvider, &edge.Callee, "", fiberV3RouteChainRecv)
-	if !stripped && (mountInfo.Path != "" || emptyRouteChain) {
+	// A mount whose pattern sets joinEmptyPath still joins when the path is
+	// empty. fiber v3 `RouteChain("")` serves at the enclosing prefix, and at
+	// `/` on the app. Other mounts with an empty path keep the earlier rule.
+	if !stripped && (mountInfo.Path != "" || mountInfo.Pattern.JoinEmptyPath) {
 		// A mount is reached again, with its own prefix already applied, through
 		// the argument nodes of its own call (chi Route's FuncLit, a Group's
 		// prefix argument, a Mount's sub-router): the tracker hangs them under the

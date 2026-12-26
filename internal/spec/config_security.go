@@ -107,6 +107,12 @@ func fiberSecurityPatterns() []SecurityPattern {
 		// one argument later.
 		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|All)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 1, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
 		{CallRegex: `^Add$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
+		// v3's app.RouteChain("/x").Get(mw..., handler): the path is on the
+		// chain, so the middleware starts one argument earlier. All on a chain
+		// guards the verbs after it.
+		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 0, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: fiberV3Register},
+		{CallRegex: `^Add$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 1, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: fiberV3Register},
+		{CallRegex: `^All$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: fiberV3Register},
 	}
 }
 

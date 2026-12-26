@@ -213,6 +213,8 @@ parameters), the package functions `fiber.Params[T]`, `fiber.Query[T]` and
   documents `GET /a`, `GET /a/b` and `POST /a/b`, and `PUT /a/b/c` is not found;
 - a root `RouteChain` whose path is a runtime value, such as
   `app.RouteChain(path()).Get(list)`, because no part of the path can be read;
+- `Get(list).All(guard)` on a `RouteChain`: the `Get` is written before the
+  `All`, and the spec shows that `Get` as guarded;
 - a custom context (`fiber.CustomCtx`) and the `middleware/openapi` typed
   routes;
 - `gofiber/contrib/v3` JWT, which is untested.
