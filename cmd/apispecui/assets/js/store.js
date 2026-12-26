@@ -69,6 +69,7 @@ const state = {
   specView: "swagger", // swagger | redoc | scalar
   panelCollapsed: false,
   suggestedConfigPath: "", // apispec.yaml found in the project — offer to load it
+  configLoading: false, // a config load is in flight; block edits until it settles
 };
 
 // View prefs persisted across refreshes so a reload lands the user back where

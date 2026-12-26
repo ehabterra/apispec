@@ -178,6 +178,9 @@ type paramBind struct {
 	edge  *metadata.CallGraphEdge
 	param string // the callee's parameter arg was passed for
 	key   string
+	// write is set when arg may hold one of several groups: the write this
+	// binding is for (see LazyTree.argWrites).
+	write *metadata.AssignmentLink
 	// tops is set for a forwarded binding (arg is a parameter of edge's
 	// caller): every producer an invocation can pass. framed says the edges
 	// hang beneath invocation frames rather than beneath those producers.
@@ -591,7 +594,7 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 			if b.tops != nil {
 				return r.forwardedPath(b, f, hops)
 			}
-			p, ok := r.argPlace(b.arg, b.edge, hops+1)
+			p, ok := r.bindPlace(b, hops+1)
 			if !ok {
 				p = returnPlace{key: b.key}
 			}
@@ -664,7 +667,7 @@ func (r *returnResolver) movedFramePath(b paramBind, e *metadata.CallGraphEdge, 
 	if b.tops != nil {
 		return nil, false
 	}
-	p, ok := r.argPlace(b.arg, b.edge, hops+1)
+	p, ok := r.bindPlace(b, hops+1)
 	if !ok {
 		p = returnPlace{key: b.key}
 	}
@@ -1006,6 +1009,23 @@ func (r *returnResolver) forget() {
 	clear(r.placesMemo)
 }
 
+// writePlace resolves the value one write gives a variable.
+func (r *returnResolver) writePlace(rel *metadata.AssignmentLink, hops int) (returnPlace, bool) {
+	if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+		return p, ok
+	}
+	return returnPlace{key: producerKeyOf(rel)}, true
+}
+
+// bindPlace is argPlace for the argument of a parameter binding, read from the
+// write the binding is for when the argument may hold one of several groups.
+func (r *returnResolver) bindPlace(b paramBind, hops int) (returnPlace, bool) {
+	if b.write != nil {
+		return r.writePlace(b.write, hops)
+	}
+	return r.argPlace(b.arg, b.edge, hops)
+}
+
 // argPlace resolves the value passed as arg at the call edge, following it
 // through a helper's return when it was produced by one, else to the producer
 // argProducerKey names.
@@ -1024,10 +1044,11 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 		name := arg.GetName()
 		if rel := r.t.argWrite[argSite{edge, name}]; rel != nil {
 			// A variable reused for several values is the one it holds here.
-			if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
-				return p, ok
-			}
-			return returnPlace{key: producerKeyOf(rel)}, true
+			return r.writePlace(rel, hops)
+		}
+		if rels := r.t.argWrites[argSite{edge, name}]; len(rels) > 0 {
+			// One of several: the one its binding is read as (see buildRelations).
+			return r.writePlace(rels[0], hops)
 		}
 	local:
 		for aliases := 0; ; aliases++ {
@@ -1704,7 +1725,7 @@ func (t *LazyTree) claimPlaces(res *returnResolver, claims []paramClaim) []retur
 		if c.forward != nil {
 			continue
 		}
-		place, ok := res.argPlace(c.bind.arg, c.bind.edge, 0)
+		place, ok := res.bindPlace(c.bind, 0)
 		if !ok {
 			place = returnPlace{key: c.bind.key}
 		}

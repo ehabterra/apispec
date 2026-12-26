@@ -90,7 +90,7 @@ jobs:
             const holder = (await claims(issue)).find(c => c.live && c.author !== who);
             if (assigned.length > 0 || holder) {
               const where = holder && holder.kind === 'pr' ? `is already being worked on in #${holder.pr}` : 'is already assigned';
-              await reply(`Thanks @${who}! This issue ${where}, so please pick another one or ask here first. See [Claiming an issue](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#claiming-an-issue).`);
+              await reply(`Thanks @${who}! This issue ${where}, so please pick another one or ask here first. Claims have [time limits](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#how-long-a-claim-lasts), so it may become free again.`);
               return;
             }
 
@@ -101,7 +101,21 @@ jobs:
               core.warning(`GitHub did not assign ${who}.`);
               return;
             }
-            await reply(`${takeTag(who)}@${who} this issue is yours. Comment \`/release\` if you can't continue.`);
+            // The numbers are the first row of each table under "How long a claim
+            // lasts" in CONTRIBUTING.md: change them together.
+            const urgent = (updated.labels || []).some(l => (l.name || l) === 'P0');
+            const [remind, release] = urgent ? ['2 days', '1 day'] : ['7 days', '3 days'];
+            const docs = `https://github.com/${owner}/${repo}/blob/main`;
+            await reply([
+              takeTag(who),
+              `@${who} this issue is yours, thank you!${urgent ? ' It is urgent (`P0`), so its time limits are shorter.' : ''}`,
+              '',
+              `- **Time limit:** without a pull request or an update from you, there is a reminder after ${remind}, and the issue is free for others ${release} later. One sentence here or a draft pull request is enough. See [all limits](${docs}/CONTRIBUTING.md#how-long-a-claim-lasts).`,
+              `- **Need more time?** Comment here with a date, for example "I need more time, until 15 January".${urgent ? ' For a `P0` issue a maintainer has to agree first.' : ''} See [asking for more time](${docs}/CONTRIBUTING.md#asking-for-more-time).`,
+              `- **Can't continue?** Comment \`/release\`.`,
+              '',
+              `Please also read our [Code of Conduct](${docs}/CODE_OF_CONDUCT.md).`,
+            ].join('\n'));
 
             // Two /take comments (or a /take and a pull request) can race. The
             // earliest live claim wins; a later one steps back and says so.

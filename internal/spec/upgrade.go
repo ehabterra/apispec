@@ -46,7 +46,7 @@ func frameworkUpgradePatterns() UpgradePatternList {
 		// IsWebSocketUpgrade is deliberately absent: it only asks whether the
 		// request wants an upgrade, and the middleware that asks may still
 		// answer with an ordinary response.
-		{CallRegex: `^New$`, PkgRegex: `^github\.com/gofiber/(contrib/websocket|websocket/v\d+)$`},
+		{CallRegex: `^New$`, PkgRegex: `^github\.com/gofiber/(contrib(/v\d+)?/websocket|websocket/v\d+)$`},
 	}
 }
 
@@ -187,7 +187,7 @@ func mergeSettledDuplicates(routes []*RouteInfo) []*RouteInfo {
 	for _, r := range routes {
 		var kept *RouteInfo
 		for _, o := range out {
-			if r.Connection == ConnectionWebSocket && o.Connection == ConnectionWebSocket && o.Function == r.Function && o.MountPath == r.MountPath && o.Path == r.Path && o.Method == r.Method {
+			if r.Connection == ConnectionWebSocket && o.Connection == ConnectionWebSocket && o.Function == r.Function && o.MountPath == r.MountPath && o.Path == r.Path && o.Method == r.Method && o.verbsUnread() == r.verbsUnread() {
 				kept = o
 				break
 			}
