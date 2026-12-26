@@ -21,6 +21,7 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 ## Routing & handlers
 
 - Route groups, sub-routers, mounts and prefixes, including dependency-injected groups.
+- A group variable used for more than one group — with `g := r.Group("/v1")` and later `g = r.Group("/v2")`, each route gets the prefix and middleware of the group `g` held where the route is written. When an `if` may have changed it, the route is documented under each group it can be on.
 - Function literals (anonymous handlers) and handler factories — a route registered as a *call* that returns the framework's handler type (`g.POST("/users", h.Create())`), including when dispatched through an interface implemented in another package.
 - **House routers and house contexts, detected automatically** — a project that puts its own type in front of the framework is documented with no configuration. See [Automatic wrapper detection](CONFIGURATION.md#automatic-wrapper-detection).
 - Go 1.22 `net/http.ServeMux` method-aware routing — `mux.HandleFunc("GET /users/{id}", …)` splits into method + path, `{id}` wildcards become path parameters, and ServeMux-only syntax (`{path...}`, `{$}`) is normalised to OpenAPI templating.
@@ -43,6 +44,8 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 ## Responses
 
 - Conditional status codes — when a status variable is reassigned across branches with distinct HTTP codes, one response per status is emitted, sharing the body schema.
+- Your own `http.ResponseWriter` type — a struct that embeds the writer (`rw := &recorder{ResponseWriter: w}`) is followed, so a body written through it lands on the status sent through it.
+- `HEAD` operations document their statuses and headers without a body.
 - Wrapper/envelope specialisation — when a payload flows through a shared helper whose field is `interface{}`/`any`, the concrete per-route type is recovered from the call site and emitted as an `allOf` of the base envelope plus a `data` override.
 - Map-literal envelopes — a response written as a map composite literal with constant string keys is documented as an object with those `properties`, each value resolved to its own type instead of collapsing to `additionalProperties`.
 - Interface-typed bodies resolved to the concrete type statically assigned, returned, or bound at the call site — including embedded-interface handler dispatch. When several concrete types are possible on different branches the interface is kept rather than guessed.

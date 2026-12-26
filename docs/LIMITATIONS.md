@@ -119,6 +119,12 @@ right as far as they go, they just say less than your code knows.
   doesn't report either. Use a new variable instead, everywhere the helper is
   called: `g2 := sub(g, "/b")`
   ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
+- **chi: a route on a function's own router parameter, inside a nested
+  callback, gets the nested prefix.** In `func api(r chi.Router)` with
+  `r.Route("/sub", func(s chi.Router) { r.Get("/x", h) })`, `/x` is documented
+  under `/sub`, and in a `Group` callback it gets that group's middleware. A
+  callback written where it is passed is read correctly
+  ([#1133](https://github.com/ehabterra/apispec/issues/1133)).
 - **A group a helper makes from one of two groups gets one prefix.** After
   `if enabled { g = r.Group("/b") }`, routes the helper in `s := sub(g)`
   registers on `g` are documented under both groups, but routes on `s` only
