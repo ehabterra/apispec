@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variable, one started on a group, and a `RouteChain` written after a verb.
   The `pathFromMount` route-pattern field takes the path from the enclosing
   mount, documents the route only below that mount, and is editable in the
-  config UI (#1123).
+  config UI. A chain copied to another variable, and `RouteChain("")`, are
+  found too. A `RouteChain` whose path cannot be read is omitted rather than
+  published as a placeholder-only path (#1123).
 - **Routes registered in one chained statement are documented each on its own.**
   fiber's and gin's methods return the router, so
   `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the

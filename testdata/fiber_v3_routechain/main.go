@@ -23,5 +23,19 @@ func main() {
 	in := ch.RouteChain("/in")
 	in.Get(list)
 
+	aliasChain := app.RouteChain("/alias")
+	alias := aliasChain
+	alias.Get(list)
+
+	api.RouteChain("").Get(list)
+	app.RouteChain("").Get(list)
+
+	app.RouteChain(runtimePath()).Get(list)
+	api.RouteChain(runtimePath()).Post(create)
+
+	app.Group("").Group("/x").Get("/", list)
+
 	app.Listen(":3000")
 }
+
+func runtimePath() string { return "/runtime" }

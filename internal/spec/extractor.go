@@ -1084,11 +1084,31 @@ func (e *Extractor) pathFromMountReached(node TrackerNodeInterface) bool {
 		// Only a call made on the variable is on the mount's result. A later
 		// call in the same chain can still name that variable, and treating
 		// it as the mount documents the verb at the prefix around the chain.
-		if cur.ChainParent == nil && calledOnResultVariable(e.mountEdge, cur) {
+		// A copy of that variable is the same receiver (issue #718).
+		if cur.ChainParent == nil && e.calledOnMountVariable(e.mountEdge, cur) {
 			return true
 		}
 	}
 	return false
+}
+
+// calledOnMountVariable reports whether next is a call on the variable that
+// holds on's result, or on a local copy of that variable.
+func (e *Extractor) calledOnMountVariable(on, next *metadata.CallGraphEdge) bool {
+	if calledOnResultVariable(on, next) {
+		return true
+	}
+	if on == nil || next == nil || on.CalleeRecvVarName == "" || next.CalleeVarName == "" {
+		return false
+	}
+	if next.Caller.BaseID() != on.Caller.BaseID() {
+		return false
+	}
+	impl, _ := e.contextProvider.(*ContextProviderImpl)
+	if impl == nil {
+		return false
+	}
+	return impl.identAlias(next, next.CalleeVarName) == on.CalleeRecvVarName
 }
 
 // sameMountCall reports whether two edges are the same mount call. Callee.ID
@@ -1137,8 +1157,11 @@ func (e *Extractor) chainedMountMissingPrefix(node TrackerNodeInterface, mountPa
 			return true
 		}
 	}
-	_, parentMount := e.executeMountPattern(newEdgeNode(parent))
-	return parentMount
+	parentInfo, parentMount := e.executeMountPattern(newEdgeNode(parent))
+	// An empty parent prefix contributes nothing. The visit with no prefix is
+	// the real visit, not a duplicate: `app.Group("").Group("/x")` is served
+	// under `/x`.
+	return parentMount && parentInfo.Path != ""
 }
 
 // startsNextRegistration reports whether next begins another route, or another
@@ -2002,7 +2025,11 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 		mountPath, mountDynParams = disambiguateDynamicNames(
 			mountPath, mountDynParams, realParamNames(mountInfo.Path, mountInfo.DynamicParams))
 	}
-	if !stripped && mountInfo.Path != "" {
+	// An empty RouteChain path is still a mount: fiber serves
+	// `RouteChain("")` at the enclosing prefix, and at `/` on the app.
+	// Other mounts with an empty path keep the earlier rule and do not join.
+	emptyRouteChain := mountInfo.Path == "" && e.calleeMiddlewareRef(node.GetEdge()).FunctionName == "RouteChain"
+	if !stripped && (mountInfo.Path != "" || emptyRouteChain) {
 		// A mount is reached again, with its own prefix already applied, through
 		// the argument nodes of its own call (chi Route's FuncLit, a Group's
 		// prefix argument, a Mount's sub-router): the tracker hangs them under the
@@ -2297,6 +2324,11 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 		routeInfo.Path = routeInfo.MountPath
 		routeInfo.MountPath = ""
 		routeInfo.PathEmpty = false
+		// The path came from the mount. If that mount path is only a
+		// placeholder, the route has no established URL (issue #428).
+		if pathIsAllPlaceholders(routeInfo.Path, routeInfo.DynamicParams) {
+			routeInfo.PathUnresolved = true
+		}
 	}
 
 	if routeInfo.IsValid() && routes != nil {
