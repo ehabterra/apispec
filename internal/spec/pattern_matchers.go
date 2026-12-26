@@ -2297,11 +2297,37 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		}
 	}
 
-	reqInfo := &RequestInfo{
-		ContentType: r.cfg.Defaults.RequestContentType,
+	edge := node.GetEdge()
+	// On GET Gin reads query parameters for automatic binding and binding.Form.
+	// Explicit fixed formats, including binding.FormPost, still read a body.
+	ginGet := r.pattern.RecvTypeRegex == ginContextRecv && route.Method == "GET"
+	if ginGet && r.pattern.CallRegex == ginAutoBindRegex {
+		return nil
+	}
+	contentType := r.pattern.DefaultContentType
+	if ct, nonBody, matched := resolveMediaTypeBinding(r.contextProvider, r.pattern, edge, node); matched {
+		if nonBody {
+			return nil
+		}
+		if ginGet && ct == contentTypeFormURLEncoded {
+			_, name := resolveSymbolArg(r.contextProvider, edge.Args[r.pattern.MediaTypeArgIndex], node)
+			if name == "Form" {
+				return nil
+			}
+		}
+		if ct != "" {
+			contentType = ct
+		}
+	}
+	def := r.cfg.Defaults.RequestContentType
+	if contentType == "" || (contentType == contentTypeJSON && isJSONMediaType(def)) {
+		contentType = def
 	}
 
-	edge := node.GetEdge()
+	reqInfo := &RequestInfo{
+		ContentType: contentType,
+	}
+
 	if r.pattern.TypeFromArg && len(edge.Args) > r.pattern.TypeArgIndex {
 		arg := edge.Args[r.pattern.TypeArgIndex]
 		// Parameter tracing through a binding wrapper: when the bound value is a
@@ -2383,7 +2409,12 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		if schema != nil {
 			reqInfo.OneOfTypes = oneOfTypes
 		} else {
-			schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
+			if r.pattern.DefaultContentType != "" || len(r.pattern.MediaTypeBindings) > 0 {
+				schema = boundRequestSchema(route, bodyType, contentType, r.cfg)
+			}
+			if schema == nil {
+				schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
+			}
 		}
 		reqInfo.Schema = schema
 	}
@@ -2393,6 +2424,111 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 	}
 
 	return reqInfo
+}
+
+// Look up each alias at its own use site. A later write to the source
+// variable does not change the value saved by an earlier assignment.
+func bindingAssignment(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metadata.CallArgument) *metadata.CallArgument {
+	assigns := assignmentsAt(cp, edge, arg.GetName())
+	var use codePos
+	if arg.Meta != nil {
+		use = argumentPos(arg)
+	}
+	for i := len(assigns) - 1; i >= 0; i-- {
+		pos := assignmentPos(arg.Meta, &assigns[i])
+		if use.valid() && pos.valid() && pos.file == use.file {
+			if !pos.beforeOrAt(use) {
+				continue
+			}
+			if impl, ok := cp.(*ContextProviderImpl); ok {
+				flow := impl.controlFlow()
+				if assigns[i].Decl && flow.declaredAway(pos, use) || flow.exclusive(pos, use) {
+					continue
+				}
+				// A conditional write can change the binder, so an earlier assignment
+				// cannot establish the value at the call either.
+				if !flow.dominates(pos, use) {
+					return nil
+				}
+			}
+		}
+		return &assigns[i].Value
+	}
+	return nil
+}
+
+// resolveSymbolArg follows a binder/symbol argument (e.g. gin's `binding.JSON`,
+// `binding.Query`) through local assignments and wrapper parameters and returns
+// its declaring package path and symbol name.
+func resolveSymbolArg(cp ContextProvider, arg *metadata.CallArgument, node TrackerNodeInterface) (pkg, name string) {
+	at := node
+	var edge *metadata.CallGraphEdge
+	if at != nil {
+		edge = at.GetEdge()
+	}
+	for hops := 0; arg != nil && hops < maxRequestOriginHops; hops++ {
+		for arg != nil && (arg.GetKind() == metadata.KindParen || arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar) {
+			arg = arg.X
+		}
+		if arg == nil || arg.GetKind() != metadata.KindIdent {
+			break
+		}
+		if rhs := bindingAssignment(cp, edge, arg); rhs != nil {
+			arg = rhs
+			continue
+		}
+		if at != nil {
+			resolved, rnode := resolveArgThroughParams(arg, at)
+			if resolved != nil && resolved != arg && rnode != nil {
+				arg, at, edge = resolved, rnode, rnode.GetEdge()
+				continue
+			}
+		}
+		break
+	}
+	if arg == nil {
+		return "", ""
+	}
+	switch arg.GetKind() {
+	case metadata.KindSelector:
+		if arg.Sel == nil {
+			return "", ""
+		}
+		name = arg.Sel.GetName()
+		pkg = arg.Sel.GetPkg()
+		if pkg == "" {
+			pkg = arg.GetPkg()
+		}
+		if pkg == "" && arg.X != nil {
+			pkg = arg.X.GetPkg()
+		}
+		return pkg, name
+	case metadata.KindIdent:
+		return arg.GetPkg(), arg.GetName()
+	}
+	return "", ""
+}
+
+// resolveMediaTypeBinding evaluates a RequestBodyPattern's MediaTypeBindings
+// against the call's binder argument at MediaTypeArgIndex.
+func resolveMediaTypeBinding(cp ContextProvider, pattern RequestBodyPattern, edge *metadata.CallGraphEdge, node TrackerNodeInterface) (contentType string, nonBody, matched bool) {
+	if len(pattern.MediaTypeBindings) == 0 || edge == nil || pattern.MediaTypeArgIndex < 0 || pattern.MediaTypeArgIndex >= len(edge.Args) {
+		return "", false, false
+	}
+	pkg, name := resolveSymbolArg(cp, edge.Args[pattern.MediaTypeArgIndex], node)
+	if name == "" {
+		return "", false, false
+	}
+	for _, b := range pattern.MediaTypeBindings {
+		if b.PkgRegex != "" && !regexMatches(b.PkgRegex, pkg) {
+			continue
+		}
+		if !regexMatches(b.NameRegex, name) {
+			continue
+		}
+		return b.ContentType, b.NonBody, true
+	}
+	return "", false, false
 }
 
 // Helper methods for BasePatternMatcher

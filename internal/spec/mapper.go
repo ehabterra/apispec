@@ -765,13 +765,22 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		// decodes it, so it is required (issue #167) — an OpenAPI requestBody
 		// defaults to optional otherwise.
 		if route.Request != nil {
+			content := map[string]MediaType{
+				route.Request.ContentType: {
+					Schema: route.Request.Schema,
+				},
+			}
+			for _, ct := range sortedKeys(route.Request.Alternates) {
+				if _, taken := content[ct]; taken {
+					continue
+				}
+				content[ct] = MediaType{
+					Schema: route.Request.Alternates[ct],
+				}
+			}
 			operation.RequestBody = &RequestBody{
 				Required: true,
-				Content: map[string]MediaType{
-					route.Request.ContentType: {
-						Schema: route.Request.Schema,
-					},
-				},
+				Content:  content,
 			}
 		}
 
@@ -2476,6 +2485,55 @@ func isNamedInstantiation(ref *typemodel.TypeRef) bool {
 
 // generateStructSchema generates a schema for a struct type
 func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
+	return structSchemaForBinding(usedTypes, key, typ, meta, cfg, visitedTypes, StructBinding{})
+}
+
+// A request with non-JSON field names needs its own schema. Keep it inline
+// so a JSON response using the same Go type still has its original component.
+// Leave containers and explicit type overrides to the regular mapper.
+func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *APISpecConfig) *Schema {
+	binding := StructBinding{UntaggedByName: true}
+	switch contentType {
+	case contentTypeFormURLEncoded, contentTypeMultipartForm:
+		binding.Tag = "form"
+	case contentTypeXML:
+		binding.Tag = "xml"
+	default:
+		return nil
+	}
+	key := stripPointer(bodyType)
+	ref := typemodel.Parse(key)
+	if route.Metadata == nil || !ref.IsNamed() || (cfg != nil && lookupConfigSchema(cfg, key) != nil) ||
+		lookupExternalType(cfg, strings.ReplaceAll(key, TypeSep, ".")) != nil {
+		return nil
+	}
+	typ := typeByName(ref.Pkg, ref.Name, route.Metadata)
+	if typ == nil || !isStructType(route.Metadata, typ) {
+		return nil
+	}
+	// A named embed is not a promoted field. Preserve its regular layout.
+	for _, idx := range typ.EmbedTags {
+		if _, ok := reflect.StructTag(getStringFromPool(route.Metadata, idx)).Lookup(binding.Tag); ok {
+			return nil
+		}
+	}
+	differs := len(typ.Embeds) > 0 || slices.ContainsFunc(typ.Fields, func(field metadata.Field) bool {
+		return boundFieldName(route.Metadata, field, binding) != jsonFieldName(route.Metadata, field) ||
+			(binding.Tag == "xml" && jsonTagHasStringOption(getStringFromPool(route.Metadata, field.Tag)))
+	})
+	if !differs {
+		return nil
+	}
+	schema, nested := structSchemaForBinding(route.UsedTypes, key, typ, route.Metadata, cfg, map[string]bool{key: true}, binding)
+	for name, s := range nested {
+		if s != nil && route.UsedTypes[name] == nil {
+			route.UsedTypes[name] = s
+		}
+	}
+	return withDeprecated(schema, deprecatedDoc(route.Metadata, typ.Comments))
+}
+
+func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool, binding StructBinding) (*Schema, map[string]*Schema) {
 	schemas := map[string]*Schema{}
 
 	keyCore := typemodel.Parse(key).Core()
@@ -2538,9 +2596,17 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 	// so nothing about those fields' tags is a statement about the document —
 	// including whether they are always present (issues #516, #361). Computed
 	// once: it is a property of the struct, not of each field.
-	selfMarshaling := typeMarshalsItself(meta, typ)
+	selfMarshaling := binding.Tag != "" || typeMarshalsItself(meta, typ)
 
-	for _, ef := range effectiveJSONFields(meta, typ) {
+	var fields []effectiveField
+	if binding.Tag == "" {
+		fields = effectiveJSONFields(meta, typ)
+	} else {
+		for _, f := range boundFields(meta, typ, binding) {
+			fields = append(fields, effectiveField{field: f.field, owner: f.owner, depth: f.depth})
+		}
+	}
+	for _, ef := range fields {
 		field := ef.field
 		fieldName := getStringFromPool(meta, field.Name)
 		fieldType := getStringFromPool(meta, field.Type)
@@ -2587,9 +2653,9 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			}
 		}
 
-		// Extract JSON tag if present
-		jsonName := extractJSONName(getStringFromPool(meta, field.Tag))
-		if jsonName != "" {
+		if binding.Tag != "" {
+			fieldName = boundFieldName(meta, field, binding)
+		} else if jsonName := extractJSONName(getStringFromPool(meta, field.Tag)); jsonName != "" {
 			fieldName = jsonName
 		}
 

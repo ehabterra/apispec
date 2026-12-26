@@ -681,6 +681,8 @@ const PATTERN_FIELDS = {
     ["typeFromArg", "Type from arg", "bool", "Use the matched argument's type as the body schema. e.g. c.ShouldBindJSON(&req) → uses *req's type."],
     ["typeFromReturn", "Type from return", "bool", "Use the call's RETURN type as the body type instead of an argument."],
     ["deref", "Dereference pointer", "bool", "Strip a leading * from the resolved type, so *CreateUserRequest becomes CreateUserRequest. Usually on for &req decoders."],
+    ["defaultContentType", "Default content-type", "text", "Request media type for this pattern when it names a specific format (e.g. application/xml for BindXML). Empty uses Defaults → Request content-type."],
+    ["mediaTypeArgIndex", "Media-type arg index", "int", "Index of the argument holding the binder/format symbol when Media-type bindings (YAML mode) are configured — e.g. gin's c.MustBindWith(&in, binding.XML) → 1."],
     ["requireRequestSource", "Require request source", "bool", "Only classify as a request body when the value traces back to the HTTP request — prevents config/file decoders (json.Unmarshal of a file) from being mistaken for body decoders. Pair with Request context below."],
     ["bodyFromReceiver", "Body from receiver", "bool", "The body comes from the call RECEIVER, not an argument — e.g. a json.Decoder bound to r.Body: dec.Decode(&req)."],
     ["bodySourceArgIndex", "Body source arg index", "int", "Index of the argument carrying the request-body source (the io.Reader/request), used with Require request source."],

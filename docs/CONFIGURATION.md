@@ -546,7 +546,7 @@ Sub-keys of `framework`:
 | Key | Purpose |
 |-----|---------|
 | `routePatterns` | How routes are registered (method/path/handler extraction). |
-| `requestBodyPatterns` | Calls that bind a request body to a Go type. |
+| `requestBodyPatterns` | Calls that bind a request body to a Go type. For calls such as Gin’s `ShouldBindWith(&v, binding.XML)`, `mediaTypeArgIndex` selects the binder argument (zero-based). Entries in `mediaTypeBindings` match its `pkgRegex` and `nameRegex`, then set `contentType` or mark a parameter-only binder with `nonBody: true`. A fixed-format shortcut can set `defaultContentType` directly. |
 | `responsePatterns` | Calls that write a response (status + body type). **Anchor any pattern that extracts a body type** — see below. |
 | `paramPatterns` | Calls that read a parameter, and its `in:` location. |
 | `mountPatterns` | Sub-router mounting (path-prefix composition). |

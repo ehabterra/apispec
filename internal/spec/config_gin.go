@@ -33,7 +33,6 @@ var ginRequestContext = RequestContextConfig{
 // DefaultGinConfig returns a default configuration for the Gin framework.
 func DefaultGinConfig() *APISpecConfig {
 	// gin's request context, the receiver of its param/bind/response helpers.
-	const ginContextRecv = "^github\\.com/gin-gonic/gin\\.\\*Context$"
 
 	responsePatterns := netHTTPResponsePatterns()
 	// gin's own writer, `c.Writer` (issue #576). Its WriteHeader only records
@@ -241,17 +240,10 @@ func DefaultGinConfig() *APISpecConfig {
 			},
 			CredentialReads: frameworkCredentialReads(`^github\.com/gin-gonic/gin\.\*?Context$`),
 			UpgradePatterns: frameworkUpgradePatterns(),
-			RequestBodyPatterns: []RequestBodyPattern{
-				{
-					CallRegex:     `^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm|ShouldBind)$`,
-					TypeArgIndex:  0,
-					TypeFromArg:   true,
-					Deref:         true,
-					RecvTypeRegex: ginContextRecv,
-				},
+			RequestBodyPatterns: append(ginRequestBodyPatterns(ginContextRecv),
 				jsonDecodeRequestPattern(""),
 				jsonUnmarshalRequestPattern(""),
-			},
+			),
 			ResponsePatterns: responsePatterns,
 			// Receiver-scoped so they survive SecondaryView when gin is not the
 			// primary framework: unscoped, every one of these was dropped and a
@@ -365,6 +357,31 @@ func DefaultGinConfig() *APISpecConfig {
 					StructBindings: []StructBinding{{Tag: "header", In: "header", UntaggedByName: true}},
 					RecvTypeRegex:  ginContextRecv,
 				},
+				{
+					// Explicit-binder variants: binding.Query and binding.Header
+					// read parameters rather than a request body (issue #1080).
+					CallRegex:    "^(BindWith|MustBindWith|ShouldBindWith)$",
+					TypeArgIndex: 0,
+					StructBindings: []StructBinding{
+						{
+							Tag:            "form",
+							In:             "query",
+							UntaggedByName: true,
+							SourcePkgRegex: ginBindingPkgRegex,
+							SourceRegex:    `^Query$`,
+							SourceArgIndex: 1,
+						},
+						{
+							Tag:            "header",
+							In:             "header",
+							UntaggedByName: true,
+							SourcePkgRegex: ginBindingPkgRegex,
+							SourceRegex:    `^Header$`,
+							SourceArgIndex: 1,
+						},
+					},
+					RecvTypeRegex: ginContextRecv,
+				},
 			}, ctxMultipartParamPatterns(ginContextRecv)...),
 			SecurityPatterns: ginSecurityPatterns(),
 			// gin validates with `binding:"required,min=3"`, not `validate:`.
@@ -389,6 +406,59 @@ func DefaultGinConfig() *APISpecConfig {
 					Type:                 "object",
 					AdditionalProperties: &Schema{},
 				},
+			},
+		},
+	}
+}
+
+const ginAutoBindRegex = `^(?i)(Bind|ShouldBind)$`
+
+const ginContextRecv = "^github\\.com/gin-gonic/gin\\.\\*Context$"
+
+const ginBindingPkgRegex = `^github\.com/gin-gonic/gin/binding$`
+
+// ginRequestBodyPatterns lists gin's body-binding helpers on *gin.Context:
+// the fixed-format shortcuts (including ShouldBindBodyWith* and Bind*) plus
+// the explicit-binder calls (MustBindWith, ShouldBindWith, BindWith,
+// ShouldBindBodyWith) whose second argument selects the media type or marks a
+// parameter-only binder such as binding.Query / binding.Header (issue #1080).
+func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
+	body := func(callRegex, contentType string) RequestBodyPattern {
+		return RequestBodyPattern{
+			CallRegex:          callRegex,
+			TypeArgIndex:       0,
+			TypeFromArg:        true,
+			Deref:              true,
+			DefaultContentType: contentType,
+			RecvTypeRegex:      recvTypeRegex,
+		}
+	}
+	return []RequestBodyPattern{
+		body(ginAutoBindRegex, ""),
+		body(`^(?i)(BindJSON|ShouldBindJSON|ShouldBindBodyWithJSON)$`, contentTypeJSON),
+		body(`^(?i)(BindXML|ShouldBindXML|ShouldBindBodyWithXML)$`, contentTypeXML),
+		body(`^(?i)(BindYAML|ShouldBindYAML|ShouldBindBodyWithYAML)$`, contentTypeYAML),
+		body(`^(?i)(BindTOML|ShouldBindTOML|ShouldBindBodyWithTOML)$`, contentTypeTOML),
+		body(`^(?i)(BindForm)$`, contentTypeFormURLEncoded),
+		body(`^(?i)(BindPlain|ShouldBindPlain|ShouldBindBodyWithPlain)$`, contentTypePlain),
+		{
+			CallRegex:         `^(BindWith|MustBindWith|ShouldBindWith|ShouldBindBodyWith)$`,
+			TypeArgIndex:      0,
+			TypeFromArg:       true,
+			Deref:             true,
+			RecvTypeRegex:     recvTypeRegex,
+			MediaTypeArgIndex: 1,
+			MediaTypeBindings: []MediaTypeBinding{
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^JSON$`, ContentType: contentTypeJSON},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^XML$`, ContentType: contentTypeXML},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^YAML$`, ContentType: contentTypeYAML},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^TOML$`, ContentType: contentTypeTOML},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^ProtoBuf$`, ContentType: contentTypeProtobuf},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^MsgPack$`, ContentType: contentTypeGinMsgPack},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^Plain$`, ContentType: contentTypePlain},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^(Form|FormPost)$`, ContentType: contentTypeFormURLEncoded},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^FormMultipart$`, ContentType: contentTypeMultipartForm},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^(Query|Header|Uri)$`, NonBody: true},
 			},
 		},
 	}

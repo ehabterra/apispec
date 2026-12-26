@@ -259,6 +259,16 @@ type RequestInfo struct {
 	ContentType string
 	BodyType    string
 
+	// Alternates holds additional media types this operation accepts when a
+	// handler binds more than one representation (e.g. a gin helper switching
+	// between binding.JSON and binding.Form, issue #1080). Mirrors
+	// ResponseInfo.Alternates.
+	Alternates map[string]*Schema
+
+	// Preserve the original binds for per-method selection before applying
+	// the same-media tie rule.
+	binds []*RequestInfo
+
 	// File and Line locate the call site that produced this request body, used
 	// to attribute it to an r.Method dispatch branch (see splitMethodDispatchRoutes).
 	File string
@@ -4567,11 +4577,8 @@ func positionOfInstanceID(id string) (string, int, int) {
 	return rest[:midColon], line, col
 }
 
-// preferRequestInfo chooses the more specific of two request bodies for the
-// same route. A concrete schema (a named-type $ref, an object with properties,
-// a composed allOf, or an array) beats a generic placeholder (`{type: object}`
-// from an unresolved `interface{}`). On a tie the newer one wins, preserving
-// the previous last-write-wins behaviour.
+// preferRequestInfo keeps every distinct media type. Within one media type
+// a concrete schema beats a generic one and the last equally specific bind wins.
 func preferRequestInfo(cur, next *RequestInfo) *RequestInfo {
 	if cur == nil {
 		return next
@@ -4579,14 +4586,53 @@ func preferRequestInfo(cur, next *RequestInfo) *RequestInfo {
 	if next == nil {
 		return cur
 	}
-	curConcrete, nextConcrete := requestIsConcrete(cur), requestIsConcrete(next)
-	if nextConcrete && !curConcrete {
+	if cur.ContentType == "" || next.ContentType == "" {
+		if requestIsConcrete(cur) && !requestIsConcrete(next) {
+			return cur
+		}
 		return next
 	}
-	if curConcrete && !nextConcrete {
-		return cur
+	binds := slices.Concat(cur.requestBinds(), next.requestBinds())
+	// Preserve first-seen media order while selecting each schema independently.
+	var order []string
+	winners := make(map[string]*RequestInfo)
+	for _, b := range binds {
+		if prev := winners[b.ContentType]; prev == nil {
+			order = append(order, b.ContentType)
+		} else if requestIsConcrete(prev) && !requestIsConcrete(b) {
+			continue
+		}
+		winners[b.ContentType] = b
 	}
-	return next
+	merged := *winners[order[0]]
+	merged.binds = binds
+	if len(order) == 1 {
+		return &merged
+	}
+	merged.Alternates = make(map[string]*Schema, len(order)-1)
+	merged.OneOfTypes = nil
+	for _, ct := range order {
+		b := winners[ct]
+		if ct != merged.ContentType {
+			merged.Alternates[ct] = b.Schema
+		}
+		if len(b.OneOfTypes) > 0 {
+			merged.OneOfTypes = appendUniqueStrings(merged.OneOfTypes, b.OneOfTypes...)
+		} else if b.BodyType != "" {
+			merged.OneOfTypes = appendUniqueStrings(merged.OneOfTypes, b.BodyType)
+		}
+	}
+	return &merged
+}
+
+func (r *RequestInfo) requestBinds() []*RequestInfo {
+	if r == nil {
+		return nil
+	}
+	if len(r.binds) > 0 {
+		return r.binds
+	}
+	return []*RequestInfo{r}
 }
 
 // requestIsConcrete reports whether a request body carries a resolved type
