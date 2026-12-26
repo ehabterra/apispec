@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A copied parameter no longer brings in what belongs to other routes.** With
+  `mw := p` in a function that gets the router and the middleware,
+  `r.GET("/x", mw, h)` documented the header and the `401` of the middleware on
+  the router's other routes, and those routes could go missing or get a wrong
+  prefix. The same went for a parameter stored in a struct field, and `c :=
+  child; parent.Mount("/sub", c)` mounted the parent's own routes under `/sub`.
+  Only the value passed for that parameter is read now. A function called with
+  different middleware documents neither on its copy, and a parameter used
+  without a copy is still not followed (#1044) (#1060).
 - **Fiber v3 routes registered with `RouteChain` are documented.**
   `app.RouteChain("/events").Get(list).Post(create)` stored the path on the
   chain and registered each verb on the `Register` it returns, whose `Get` and
