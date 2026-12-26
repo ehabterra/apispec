@@ -332,4 +332,12 @@ func (e *Extractor) enableBarrenPruning() {
 		memo[edge] = v
 		return v
 	})
+	lazy.SetMountPrefix(e.addsMountPrefix)
+}
+
+// addsMountPrefix reports whether the call is a mount or group whose path is not
+// empty. A path only a caller knows reads as a placeholder here, and counts.
+func (e *Extractor) addsMountPrefix(edge *metadata.CallGraphEdge) bool {
+	mount, ok := e.executeMountPattern(edgeOnlyNode{edge: edge})
+	return ok && len(mountSegments(mount.Path)) > 0
 }

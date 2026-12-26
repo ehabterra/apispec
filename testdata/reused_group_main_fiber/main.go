@@ -47,8 +47,8 @@ func main() {
 	}
 	s.Get("/x", h)
 
-	// A plain if: the group made from the old one is documented, the old one is
-	// not yet (#1112); no path may be invented.
+	// A plain if: the route is served by the old group or by the one made from it,
+	// so both are documented (#1071).
 	p := r.Group("/pi")
 	if on {
 		p = p.Group("/admin")
