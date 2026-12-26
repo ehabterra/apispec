@@ -34,6 +34,14 @@ const (
 
 // ExprToCallArgument returns a structured CallArgument for an expression.
 func ExprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *token.FileSet, meta *Metadata) *CallArgument {
+	arg := exprToCallArgument(expr, info, pkgName, fset, meta)
+	if meta != nil {
+		meta.noteReceiverTemplate(arg, expr, info)
+	}
+	return arg
+}
+
+func exprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *token.FileSet, meta *Metadata) *CallArgument {
 	if expr == nil {
 		arg := NewCallArgument(meta)
 		arg.SetKind(KindRaw)
@@ -278,6 +286,9 @@ func handleSelector(e *ast.SelectorExpr, info *types.Info, pkgName string, fset 
 	arg.SetType(typeStr)
 	arg.SetPosition(meta.positionString(e.Pos(), fset))
 	arg.ReceiverType = receiverArg
+	if typeArgs := methodValueTypeArgs(e, info); typeArgs != nil {
+		arg.ReceiverGeneric = &ReceiverGeneric{TypeArgs: typeArgs}
+	}
 	setConstStringValue(arg, e, info)
 
 	return arg

@@ -69,6 +69,7 @@ const (
 	// locations: the mapper consumes them (resolveFormParams) and turns them
 	// into a request body, so none of them can reach the output as an `in:`.
 	paramInForm      = "form"
+	paramInPostForm  = "postForm"
 	paramInFormFile  = "formFile"
 	paramInMultipart = "multipart"
 )
@@ -126,7 +127,7 @@ type FrameworkConfig struct {
 	// recovery, CORS and rate-limiting ones that share its slot. Used to decide
 	// whether an unmapped middleware is reported as a missing security scheme
 	// (issue #520) — never to decide what a scheme IS.
-	CredentialReads CredentialReadConfig `yaml:"credentialReads,omitempty" json:"credentialReads,omitempty"`
+	CredentialReads CredentialReadConfig `yaml:"credentialReads,omitempty" json:"credentialReads,omitzero"`
 
 	RequestContext RequestContextConfig `yaml:"requestContext,omitempty" json:"requestContext,omitempty"`
 
@@ -141,7 +142,7 @@ type FrameworkConfig struct {
 	// `validate` key. gin spells it `binding`. Both the body schemas and the
 	// struct-bound parameters read it: a schema serves its type wherever it
 	// appears, so the key cannot belong to any one pattern (issue #600).
-	ValidateTags []string `yaml:"validateTags,omitempty" json:"validateTags,omitempty"`
+	ValidateTags ValidateTagList `yaml:"validateTags,omitempty" json:"validateTags,omitzero"`
 
 	// IgnoredHeaders names the request headers that are NOT documented as
 	// header parameters, compared without case. A proxy sets the well-known
@@ -163,7 +164,7 @@ type FrameworkConfig struct {
 	// `return echo.ErrForbidden`, fiber's `return fiber.ErrNotFound` (issue
 	// #556). A returned sentinel is a package variable, not a call, so no
 	// ResponsePattern can see it.
-	ErrorSentinels []ErrorSentinel `yaml:"errorSentinels,omitempty" json:"errorSentinels,omitempty"`
+	ErrorSentinels ErrorSentinelList `yaml:"errorSentinels,omitempty" json:"errorSentinels,omitzero"`
 
 	// UpgradePatterns name the calls that take a request's connection over for
 	// another protocol: gorilla/websocket's Upgrader.Upgrade, coder/websocket's
@@ -223,6 +224,24 @@ type ConnectionKind string
 // ConnectionWebSocket marks a route whose handler upgrades the connection to
 // the WebSocket protocol.
 const ConnectionWebSocket ConnectionKind = "websocket"
+
+// ValidateTagList is FrameworkConfig.ValidateTags. Like UpgradePatternList,
+// nil means the framework's preset stays and an explicit empty list means no
+// extra validator tag keys. IsZero makes yaml.v3's omitempty and
+// encoding/json's omitzero leave out only nil, so an empty list is written as
+// [] and survives Save config and Load config.
+type ValidateTagList []string
+
+// IsZero reports whether the list is absent rather than empty.
+func (l ValidateTagList) IsZero() bool { return l == nil }
+
+// ErrorSentinelList is FrameworkConfig.ErrorSentinels with the same
+// omitted-versus-empty rule as UpgradePatternList: nil leaves the framework's
+// sentinels in place, while an explicit empty list writes [].
+type ErrorSentinelList []ErrorSentinel
+
+// IsZero reports whether the list is absent rather than empty.
+func (l ErrorSentinelList) IsZero() bool { return l == nil }
 
 // UpgradePatternList is FrameworkConfig.UpgradePatterns. A nil list and an
 // empty one mean different things there: nil leaves the framework's seed in
@@ -542,12 +561,12 @@ type BodyReader struct {
 type CredentialReadConfig struct {
 	// Accessors are calls that ARE a credential read whatever they are passed:
 	// `r.BasicAuth()`, `c.Cookie(name)`, a library's token extractor.
-	Accessors []CredentialAccessor `yaml:"accessors,omitempty" json:"accessors,omitempty"`
+	Accessors CredentialAccessorList `yaml:"accessors,omitempty" json:"accessors,omitzero"`
 
 	// NameRegexes are matched against the string LITERALS a call is given, so
 	// `r.Header.Get("Authorization")` counts and `r.Header.Get("X-Request-Id")`
 	// does not. The header read is not the signal; the header it names is.
-	NameRegexes []string `yaml:"nameRegexes,omitempty" json:"nameRegexes,omitempty"`
+	NameRegexes CredentialNameRegexList `yaml:"nameRegexes,omitempty" json:"nameRegexes,omitzero"`
 
 	// NamedReads are the calls that READ something out of the request by name —
 	// `r.Header.Get(x)`, `c.GetHeader(x)`, `c.QueryParam(x)`. A credential name
@@ -557,7 +576,7 @@ type CredentialReadConfig struct {
 	// `log.Debug("Authorization")` or a proxy middleware SETTING an outbound
 	// `Authorization` header read as authentication. The name is evidence about
 	// what is being read; it says nothing on its own.
-	NamedReads []CredentialAccessor `yaml:"namedReads,omitempty" json:"namedReads,omitempty"`
+	NamedReads CredentialAccessorList `yaml:"namedReads,omitempty" json:"namedReads,omitzero"`
 
 	// RefusalStatuses are the statuses whose meaning IS "this request is not
 	// authenticated" — a second, independent signal, sufficient on its own.
@@ -573,7 +592,39 @@ type CredentialReadConfig struct {
 	// render decides the status outside its own call graph. Either signal alone
 	// leaves real auth middleware unreported, and an unreported one means its
 	// routes are documented as public.
-	RefusalStatuses []int `yaml:"refusalStatuses,omitempty" json:"refusalStatuses,omitempty"`
+	RefusalStatuses CredentialRefusalStatusList `yaml:"refusalStatuses,omitempty" json:"refusalStatuses,omitzero"`
+}
+
+// CredentialAccessorList is the accessor list type for both credential
+// accessors and named reads. Nil means the list was omitted; a non-nil empty
+// list means it was explicitly cleared. IsZero makes yaml.v3's omitempty and
+// encoding/json's omitzero leave out only nil, so an empty list is written as
+// [] and survives Save config and Load config.
+type CredentialAccessorList []CredentialAccessor
+
+// IsZero reports whether the list is absent rather than empty.
+func (l CredentialAccessorList) IsZero() bool { return l == nil }
+
+// CredentialNameRegexList is the credential name-regex list type with the same
+// omitted-versus-empty rule as CredentialAccessorList.
+type CredentialNameRegexList []string
+
+// IsZero reports whether the list is absent rather than empty.
+func (l CredentialNameRegexList) IsZero() bool { return l == nil }
+
+// CredentialRefusalStatusList is the refusal-status list type with the same
+// omitted-versus-empty rule as CredentialAccessorList.
+type CredentialRefusalStatusList []int
+
+// IsZero reports whether the list is absent rather than empty.
+func (l CredentialRefusalStatusList) IsZero() bool { return l == nil }
+
+// IsZero reports whether the whole credential-read block is absent. A block
+// with any explicitly empty list is not zero, so it is written instead of
+// being dropped as an omitted block.
+func (c CredentialReadConfig) IsZero() bool {
+	return c.Accessors == nil && c.NameRegexes == nil &&
+		c.NamedReads == nil && c.RefusalStatuses == nil
 }
 
 func (c CredentialReadConfig) empty() bool {
@@ -778,7 +829,7 @@ type RoutePattern struct {
 	// would lose every overlap to a more specific built-in and have its
 	// extraction overwritten. Set by layerFrameworkLists; never read from or
 	// written to a file.
-	configLayer int
+	ConfigLayer int `yaml:"-" json:"configLayer,omitempty"`
 }
 
 // HandlerArgIndexFor resolves which argument of a registration call holds the
@@ -1064,6 +1115,8 @@ type ParamPattern struct {
 	// body rather than a parameter (see resolveFormParams):
 	//   paramInForm      — a form value, ambiguous between query and body until
 	//                      the HTTP method is known (issue #171)
+	//   paramInPostForm  — a form value read from the body only, dropped when the
+	//                      operation has no form body
 	//   paramInFormFile  — a file part; contributes a binary property and makes
 	//                      the body multipart (issue #207)
 	//   paramInMultipart — a marker call (ParseMultipartForm/MultipartForm) that
@@ -1241,7 +1294,7 @@ type MountPattern struct {
 	CalleeRecvTypePatterns []string `yaml:"calleeRecvTypePatterns,omitempty" json:"calleeRecvTypePatterns,omitempty"`
 
 	// configLayer: see RoutePattern.configLayer.
-	configLayer int
+	ConfigLayer int `yaml:"-" json:"configLayer,omitempty"`
 
 	// argsOnly scopes the prefix to the call's ARGUMENTS. A project router's
 	// own Mount method (detectForwardingMounts, #611) is expanded into its body
@@ -1326,7 +1379,7 @@ type SecurityPattern struct {
 	CalleeRecvTypePatterns []string `yaml:"calleeRecvTypePatterns,omitempty" json:"calleeRecvTypePatterns,omitempty"`
 
 	// configLayer: see RoutePattern.configLayer.
-	configLayer int
+	ConfigLayer int `yaml:"-" json:"configLayer,omitempty"`
 }
 
 // SecurityMapping resolves a middleware *identity* (the function, constructor,

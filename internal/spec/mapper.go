@@ -297,6 +297,12 @@ func LoadAPISpecConfigOnto(path string, base *APISpecConfig) (*APISpecConfig, er
 	if err != nil {
 		return nil, err
 	}
+	return ApplyAPISpecConfigYAML(data, base)
+}
+
+// ApplyAPISpecConfigYAML is LoadAPISpecConfigOnto for YAML already in memory:
+// the same layering over base, used by the UI's YAML editor.
+func ApplyAPISpecConfigYAML(data []byte, base *APISpecConfig) (*APISpecConfig, error) {
 	if base == nil {
 		base = &APISpecConfig{}
 	}
@@ -720,7 +726,7 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		}
 
 		// Create operation
-		operationID := pkg + strings.Replace(strings.Replace(route.Function, TypeSep, ".", 1), pkg, "", 1)
+		operationID := pkg + strings.Replace(strings.Replace(simpleReceiverArgs(route.Function), TypeSep, ".", 1), pkg, "", 1)
 		if route.OperationIDSuffix != "" {
 			operationID += "_" + route.OperationIDSuffix
 		}
@@ -1103,14 +1109,43 @@ func addDynamicPathParamComponents(components *Components, routes []*RouteInfo) 
 	}
 }
 
-// dynamicParamComponentName returns the PascalCase + "Param" suffix used as
-// the key under components.parameters for a synthesized placeholder.
+// exactParamSuffix ends the component key of a placeholder whose name the key
+// spells exactly, instead of capitalizing it: a name that is already
+// capitalized, or one with a character OpenAPI does not allow in a key. The
+// hyphen cannot occur in a Go identifier, so `{Path}` (Path-Param) and `{path}`
+// (PathParam) never share a key, and refTargetName can tell which of the two a
+// key stands for (issue #692).
+const exactParamSuffix = "-Param"
+
+// dynamicParamComponentName returns the key under components.parameters for a
+// synthesized placeholder: PascalCase + "Param", or the exact name +
+// exactParamSuffix. OpenAPI allows only [a-zA-Z0-9._-] in a key while a Go
+// identifier may hold any Unicode letter, so every other character is written
+// as `-uXXXX-`, its code point in hex (`Étage` is `-u00C9-tage-Param`).
 func dynamicParamComponentName(name string) string {
 	if name == "" {
 		return "PathParam"
 	}
-	first := strings.ToUpper(name[:1])
-	return first + name[1:] + "Param"
+	var b strings.Builder
+	for _, r := range name {
+		if isParamKeyRune(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "-u%04X-", r)
+		}
+	}
+	key := b.String()
+	if key != name || (name[0] >= 'A' && name[0] <= 'Z') {
+		return key + exactParamSuffix
+	}
+	return strings.ToUpper(name[:1]) + name[1:] + "Param"
+}
+
+// isParamKeyRune reports whether r stands for itself in a component key. The
+// hyphen and the dot are legal there but are not in a Go identifier; leaving
+// them out keeps `-uXXXX-` unambiguous.
+func isParamKeyRune(r rune) bool {
+	return r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 }
 
 // dynamicParamRef returns the $ref string pointing at the component
@@ -1120,14 +1155,23 @@ func dynamicParamRef(name string) string {
 }
 
 // refTargetName extracts the trailing segment of a #/components/parameters/<X>
-// ref and reverses the PascalCase + "Param" mangling so callers can match
-// against placeholder names found in a path.
+// ref and reverses dynamicParamComponentName so callers can match against
+// placeholder names found in a path.
 func refTargetName(ref string) string {
 	const prefix = "#/components/parameters/"
 	if !strings.HasPrefix(ref, prefix) {
 		return ""
 	}
 	key := strings.TrimPrefix(ref, prefix)
+	if name, ok := strings.CutSuffix(key, exactParamSuffix); ok {
+		return mustCachedRegex(`-u[0-9A-F]{4,6}-`).ReplaceAllStringFunc(name, func(esc string) string {
+			r, err := strconv.ParseInt(esc[2:len(esc)-1], 16, 32)
+			if err != nil {
+				return esc
+			}
+			return string(rune(r))
+		})
+	}
 	key = strings.TrimSuffix(key, "Param")
 	if key == "" {
 		return ""
@@ -1255,6 +1299,9 @@ func methodTakesRequestBody(method string) bool {
 //     multipart/form-data, otherwise application/x-www-form-urlencoded.
 //   - otherwise: each form param is rewritten to `in: query`, a valid location.
 //
+// A PostForm read never sees the URL query, so on the fallback path it is
+// dropped.
+//
 // A file part has no query form, so on the fallback path file params are dropped
 // rather than mislabelled — a GET handler reading FormFile is describing a body
 // the method does not carry, and inventing `in: query, format: binary` for it
@@ -1310,6 +1357,9 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 			if schema.Properties == nil {
 				schema.Properties = make(map[string]*Schema, len(formParams))
 			}
+			if schema.Properties[fp.Name] != nil && fp.In == paramInPostForm {
+				continue
+			}
 			schema.Properties[fp.Name] = s
 			if fp.Required {
 				schema.Required = append(schema.Required, fp.Name)
@@ -1330,7 +1380,7 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 
 	// Query-param fallback (non-body methods, or a body already exists).
 	for _, fp := range formParams {
-		if fp.In == paramInFormFile {
+		if fp.In == paramInFormFile || fp.In == paramInPostForm {
 			continue
 		}
 		fp.In = "query"
@@ -1342,7 +1392,7 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 // isFormSentinel reports whether a parameter location is one of the form
 // sentinels the mapper consumes rather than emits.
 func isFormSentinel(in string) bool {
-	return in == paramInForm || in == paramInFormFile
+	return in == paramInForm || in == paramInPostForm || in == paramInFormFile
 }
 
 // fileServerResponses is the response of a registration that serves files with
@@ -2418,6 +2468,10 @@ func namedLeaf(t *typemodel.TypeRef) *typemodel.TypeRef {
 		}
 	}
 	return nil
+}
+
+func isNamedInstantiation(ref *typemodel.TypeRef) bool {
+	return ref.Kind == typemodel.KindNamed && len(ref.Args) > 0 && ref.Name != "map"
 }
 
 // generateStructSchema generates a schema for a struct type
@@ -4344,7 +4398,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	}
 
 	// Handle map types
-	if strings.Contains(goType, "map[") {
+	if strings.Contains(goType, "map[") && !isNamedInstantiation(goTypeRef) {
 		startIdx := strings.Index(goType, "map[")
 		endIdx := strings.Index(goType, "]")
 		if endIdx > startIdx+4 {

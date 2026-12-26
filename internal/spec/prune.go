@@ -309,7 +309,10 @@ func (e *Extractor) edgeMatchesAnyFamily(edge *metadata.CallGraphEdge) bool {
 		}
 	}
 	// The upgrade patterns are read off the same walk (issue #371).
-	return e.upgradeKind(node) != ""
+	if e.upgradeKind(node) != "" {
+		return true
+	}
+	return len(e.tree.GetMetadata().RequestIndexReads(edge.Callee.BaseID())) > 0
 }
 
 // enableBarrenPruning hands the tree the matcher-derived predicate, memoized per
@@ -329,4 +332,12 @@ func (e *Extractor) enableBarrenPruning() {
 		memo[edge] = v
 		return v
 	})
+	lazy.SetMountPrefix(e.addsMountPrefix)
+}
+
+// addsMountPrefix reports whether the call is a mount or group whose path is not
+// empty. A path only a caller knows reads as a placeholder here, and counts.
+func (e *Extractor) addsMountPrefix(edge *metadata.CallGraphEdge) bool {
+	mount, ok := e.executeMountPattern(edgeOnlyNode{edge: edge})
+	return ok && len(mountSegments(mount.Path)) > 0
 }
