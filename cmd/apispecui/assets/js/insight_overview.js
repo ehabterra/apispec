@@ -13,7 +13,7 @@
 // in the same place, one click away, and ←/→ step between facets without going
 // back to the grid. The grid stays put behind it.
 import { html, useState, useEffect, useRef } from "/assets/js/preact.js";
-import { useStore } from "/assets/js/store.js";
+import { useStore, gatedCategories } from "/assets/js/store.js";
 import { openConfigGroup } from "/assets/js/actions.js";
 import { Donut, Info } from "/assets/js/components/charts.js";
 import { Bars, shortName, statusColor, KIND_LABEL, INFO, ExportModal } from "/assets/js/insight_common.js";
@@ -117,6 +117,11 @@ const TODO_META = {
   },
 };
 
+// strictCats lists the strict categories to show. The server's list arrives with
+// the project; until it does, the ones with a finding are all there is to go by.
+const strictCats = (s) =>
+  (s.strictCategories || []).length ? s.strictCategories : (s.strictFindings || []).map((f) => f.category);
+
 // buildTodo merges everything actionable into one list: the per-route issues
 // grouped by cause (counted by distinct operation, not by occurrence),
 // unmapped auth middleware, and gated strict categories that failed.
@@ -140,7 +145,7 @@ function buildTodo(rep, s) {
     return { ...g, routes, count: routes.length, unit: "operation", units: "operations" };
   });
 
-  const gated = new Set(s.strict || []);
+  const gated = gatedCategories(s.strict, strictCats(s));
   const unmapped = s.unresolvedSecurity || [];
   if (unmapped.length) {
     // The gated `security` category counts this same cause, so a failing gate
@@ -490,10 +495,16 @@ function securityTile(rep, ctx) {
 
 function gateTile(rep, ctx) {
   const s = ctx.s;
-  const cats = (s.strictCategories || []).length ? s.strictCategories : (s.strictFindings || []).map((f) => f.category);
+  const cats = strictCats(s);
   const byCat = {};
-  for (const f of s.strictFindings || []) byCat[f.category] = f;
-  const gated = new Set(s.strict || []);
+  // A category can have several findings, one for each condition behind it.
+  for (const f of s.strictFindings || []) {
+    const prev = byCat[f.category];
+    byCat[f.category] = prev
+      ? { ...prev, count: prev.count + f.count, detail: `${prev.detail} · ${f.detail}` }
+      : f;
+  }
+  const gated = gatedCategories(s.strict, cats);
   const found = cats.filter((c) => byCat[c]);
   const failing = found.filter((c) => gated.has(c));
   const count = found.reduce((a, c) => a + byCat[c].count, 0);
