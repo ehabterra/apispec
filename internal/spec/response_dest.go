@@ -136,13 +136,56 @@ func (r *responseDestResolver) possibleWriter(arg *metadata.CallArgument, edge *
 // checker's answer, so a parameter or a field called Discard is never taken for
 // io.Discard.
 func (r *responseDestResolver) isSinkVar(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
-	return r.holdsOnlySinks(arg, edge, make(map[string]bool, 4))
+	return r.holdsOnlySinks(arg, edge, make(map[string]bool, 4), make(map[string]bool, 4))
+}
+
+// reachingAssignments drops assignments unconditionally overwritten before edge
+// by a later assignment that dominates edge and is dominated by the earlier one.
+func reachingAssignments(cp ContextProvider, edge *metadata.CallGraphEdge, name string) []metadata.Assignment {
+	assigns := assignmentsAt(cp, edge, name)
+	if len(assigns) <= 1 {
+		return assigns
+	}
+	impl, ok := cp.(*ContextProviderImpl)
+	if !ok || impl.meta == nil {
+		return assigns
+	}
+	at := callPoint(edge)
+	if !at.pos.valid() {
+		return assigns
+	}
+	flow := impl.controlFlow()
+	positions := make([]codePos, len(assigns))
+	lastIdx := -1
+	var lastPos codePos
+	for i := range assigns {
+		pos := assignmentPos(impl.meta, &assigns[i])
+		positions[i] = pos
+		if !pos.valid() || pos.file != at.pos.file || !at.above(pos) || !flow.dominates(pos, at.pos) || !flow.inScope(pos, at.pos) {
+			continue
+		}
+		if lastIdx < 0 || (lastPos != pos && lastPos.beforeOrAt(pos)) {
+			lastIdx, lastPos = i, pos
+		}
+	}
+	if lastIdx < 0 {
+		return assigns
+	}
+	out := make([]metadata.Assignment, 0, len(assigns))
+	for i := range assigns {
+		pos := positions[i]
+		if i != lastIdx && pos.valid() && pos.file == lastPos.file && pos != lastPos && pos.beforeOrAt(lastPos) && flow.dominates(pos, lastPos) {
+			continue
+		}
+		out = append(out, assigns[i])
+	}
+	return out
 }
 
 // holdsOnlySinks reports whether everything arg may hold is a sink. A local
 // that is given the response writer on one path (`dst := w; if quiet { dst =
 // sink }`) sends its body on that path.
-func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, seen map[string]bool) bool {
+func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, seen, knownSink map[string]bool) bool {
 	for arg != nil {
 		if arg.Var != nil {
 			return r.holdsSink(arg.Var)
@@ -152,6 +195,9 @@ func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *
 			arg = arg.X
 		case metadata.KindIdent:
 			name := arg.GetName()
+			if knownSink[name] {
+				return true
+			}
 			if seen[name] {
 				return false
 			}
@@ -161,13 +207,17 @@ func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *
 			if addressedLocal(edge, name) {
 				return false // `replace(&dst, w)` stores what no assignment shows
 			}
-			assigns := assignmentsAt(r.contextProvider, edge, name)
+			assigns := reachingAssignments(r.contextProvider, edge, name)
 			for i := range assigns {
-				if !r.holdsOnlySinks(&assigns[i].Value, edge, seen) {
+				if !r.holdsOnlySinks(&assigns[i].Value, edge, seen, knownSink) {
 					return false
 				}
 			}
-			return len(assigns) > 0
+			if len(assigns) > 0 {
+				knownSink[name] = true
+				return true
+			}
+			return false
 		case metadata.KindSelector:
 			// Metadata read back from YAML names no variable; a selector on a
 			// package still says which one it is.
