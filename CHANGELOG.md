@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A branch that ends in `log.Fatal` or `os.Exit` is known to end there**, as one
+  that ends in `return` or `panic` was. What is written after it no longer counts
+  as running after that branch too.
 - **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
   more arms decoded a body, the last arm in the source kept its `requestBody` and
   the others were documented as taking none. Each verb now has the body its arm

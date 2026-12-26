@@ -1535,8 +1535,8 @@ type Block struct {
 	Parent int `yaml:"parent,omitempty"`
 
 	// Terminates records that control cannot fall out of this region into the
-	// statement after its conditional — the region ends in a `return` or a
-	// `panic`. A branch statement does not count (see Leaves).
+	// statement after its conditional — the region ends in a `return`, a
+	// `panic` or a call that ends the program (`log.Fatal`, `os.Exit`). A branch statement does not count (see Leaves).
 	//
 	// It is what makes Go's dominant idiom legible. In
 	// `if bad { …; return }` followed by the success path, the two are
