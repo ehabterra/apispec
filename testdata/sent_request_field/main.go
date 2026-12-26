@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"sentrequestfield/across"
+	"sentrequestfield/bound"
 	"sentrequestfield/built"
 	"sentrequestfield/derived"
 	"sentrequestfield/excluded"
@@ -266,6 +267,8 @@ func main() {
 	http.HandleFunc("GET /swapped", swapped.Handle)
 	http.HandleFunc("GET /across", acrossPackages)
 	http.HandleFunc("GET /settled", settled)
+	http.HandleFunc("GET /bound", bound.Bound)
+	http.HandleFunc("GET /unbound", bound.Unbound)
 	http.HandleFunc("GET /remote", remote)
 	http.HandleFunc("GET /fixed", fixed)
 	http.HandleFunc("GET /derived", derived.Forward)

@@ -36,6 +36,8 @@ func TestTestdata_SentRequestField(t *testing.T) {
 		"/remote":      {"remote"},
 		"/across":      {"called", "filled", "literal", "opened", "overwritten", "written"},
 		"/settled":     nil,
+		"/bound":       {"expr", "generic", "receiver"},
+		"/unbound":     nil,
 		"/fixed":       nil,
 		"/incoming":    {"addressed", "aliased", "anonymous", "both", "chained", "converted", "exported", "filled", "forwarded", "ranged", "reassigned", "wrapped"},
 		"/answered":    {"done", "fetched", "read", "refetched", "reused"},

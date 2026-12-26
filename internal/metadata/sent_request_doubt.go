@@ -43,6 +43,8 @@ type sentCall struct {
 	call *ast.CallExpr
 }
 
+const receiverIndex = -1
+
 type sentParam struct {
 	fn    *types.Func
 	index int
@@ -144,8 +146,13 @@ func (p *sentProgram) arguments(v *types.Var) []sourceExpr {
 		if !answersFor(param.fn, at.scan.callee(at.call)) {
 			continue
 		}
-		for i, arg := range at.call.Args {
-			if i == param.index || i > param.index && param.fn.Signature().Variadic() {
+		on, args := at.scan.receiver(at.call)
+		if param.index == receiverIndex && on != nil {
+			out = append(out, sourceExpr{scan: at.scan, expr: on})
+			continue
+		}
+		for i, arg := range args {
+			if i == param.index || param.index != receiverIndex && i > param.index && param.fn.Signature().Variadic() {
 				out = append(out, sourceExpr{scan: at.scan, expr: arg})
 			}
 		}
@@ -388,16 +395,41 @@ func (s *sentScan) hand(call *ast.CallExpr) {
 	if recv != nil && types.IsInterface(recv.Type()) {
 		s.program.abstract[fn.Name()] = append(s.program.abstract[fn.Name()], sentCall{s, call})
 	}
+	args := call.Args
+	if recv != nil {
+		var on ast.Expr
+		if on, args = s.receiver(call); on != nil {
+			s.pass(recv, on)
+		}
+	}
 	params := fn.Signature().Params()
-	for i, arg := range call.Args {
+	for i, arg := range args {
 		if at := min(i, params.Len()-1); at >= 0 {
-			s.touch(params.At(at))
-			s.passed[params.At(at)] = append(s.passed[params.At(at)], arg)
+			s.pass(params.At(at), arg)
 		}
 	}
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && fn.Pkg() != s.pkg && recv != nil {
 		s.handTo(sel.X, call.Args...)
 	}
+}
+
+func (s *sentScan) receiver(call *ast.CallExpr) (ast.Expr, []ast.Expr) {
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return nil, call.Args
+	}
+	if selection := s.info.Selections[sel]; selection != nil && selection.Kind() == types.MethodExpr {
+		if len(call.Args) == 0 {
+			return nil, nil
+		}
+		return call.Args[0], call.Args[1:]
+	}
+	return sel.X, call.Args
+}
+
+func (s *sentScan) pass(param *types.Var, value ast.Expr) {
+	s.touch(param)
+	s.passed[param] = append(s.passed[param], value)
 }
 
 func (s *sentScan) handTo(target ast.Expr, values ...ast.Expr) {
@@ -439,6 +471,7 @@ func (s *sentScan) declare(fn *types.Func, decl *ast.FuncDecl) {
 	s.program.bodies[fn] = sentBody{s, decl}
 	if fn.Signature().Recv() != nil {
 		s.program.methods[fn.Name()] = append(s.program.methods[fn.Name()], fn)
+		s.program.params[fn.Signature().Recv()] = sentParam{fn: fn, index: receiverIndex}
 	}
 	index := 0
 	for param := range fn.Signature().Params().Variables() {

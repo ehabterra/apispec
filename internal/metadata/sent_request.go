@@ -327,7 +327,14 @@ func (s *sentScan) returned(value ast.Expr, depth int) ([]*ast.CallExpr, bool) {
 
 func (s *sentScan) callee(call *ast.CallExpr) *types.Func {
 	var id *ast.Ident
-	switch fun := ast.Unparen(call.Fun).(type) {
+	called := ast.Unparen(call.Fun)
+	switch fun := called.(type) {
+	case *ast.IndexExpr:
+		called = ast.Unparen(fun.X)
+	case *ast.IndexListExpr:
+		called = ast.Unparen(fun.X)
+	}
+	switch fun := called.(type) {
 	case *ast.Ident:
 		id = fun
 	case *ast.SelectorExpr:

@@ -240,8 +240,9 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   function or method of the same package and every `return` gives `nil` or a
   request from `http.NewRequest`, directly, through a local, through an
   unexported field or from another such builder. A builder in another package,
-  one reached through an interface or a function value, and one that returns
-  `req.WithContext(ctx)` are not followed.
+  one reached through an interface or a function value, one that returns
+  `req.WithContext(ctx)`, one whose results are named, and a chain of more than
+  four builders are not followed.
 - **Two bodies under one status, unless each branch writes that status
   itself.** Branches that each call `w.WriteHeader(200)` before their body
   compose into an `anyOf`. Branches that leave the status implicit, or send it
