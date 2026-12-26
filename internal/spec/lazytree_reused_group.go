@@ -377,9 +377,17 @@ func reachingLinks(meta *metadata.Metadata, flow *blockIndex, edge *metadata.Cal
 	if none || !placed {
 		return nil
 	}
+	writes := make([]codePos, len(chosen))
+	for i, w := range chosen {
+		writes[i] = assignmentPos(meta, w)
+	}
 	reach := make([]*metadata.AssignmentLink, 0, len(chosen))
-	for _, w := range chosen {
-		pos := assignmentPos(meta, w)
+	for _, pos := range writes {
+		// An `if` with an `else` that moves the group in both arms leaves no run
+		// where the call is made on the one before it.
+		if len(writes) > 1 && flow.rewrittenBefore(pos, writes, at.pos) {
+			continue
+		}
 		i := slices.IndexFunc(rels, func(rel *metadata.AssignmentLink) bool {
 			return assignmentPos(meta, rel.Assignment) == pos
 		})

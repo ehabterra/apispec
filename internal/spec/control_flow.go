@@ -349,6 +349,90 @@ func literalEnds(blocks []indexedBlock, arm metadata.Block, pos codePos) bool {
 	return false
 }
 
+// rewrittenBefore reports whether the value a variable holds at from is gone by
+// the time control reaches read, because a conditional between the two leaves no
+// path that keeps it: it has an `else` or a `default`, and each of its arms
+// writes the variable again or does not go on to read.
+//
+//	g := r.Group("/api")                                        // from
+//	if beta { g = g.Group("/v2") } else { g = g.Group("/v1") }  // writes
+//	g.GET("/users", list)                                       // read
+//
+// No single write dominates read there, so dominance alone keeps the first one.
+// Missing facts, and any path that may miss the conditional, answer false: the
+// value is then still one the variable can hold. A `select` without a `default`
+// is recorded as a switch without one is, and answers false too.
+func (idx *blockIndex) rewrittenBefore(from codePos, writes []codePos, read codePos) bool {
+	if idx == nil || !from.valid() || !read.valid() || from.file != read.file {
+		return false
+	}
+	return idx.armsRewrite(from, writes, read, read)
+}
+
+// armsRewrite is rewrittenBefore for the stretch from one position to another
+// on the way to read: the whole way, or one arm of a conditional on it.
+func (idx *blockIndex) armsRewrite(from codePos, writes []codePos, to, read codePos) bool {
+	blocks := idx.byFile[from.file]
+	for _, last := range blocks {
+		if last.Kind != metadata.BlockElse && last.Kind != metadata.BlockDefault {
+			continue
+		}
+		var arms []indexedBlock // in source order, as recorded
+		for _, b := range blocks {
+			if b.Group == last.Group {
+				arms = append(arms, b)
+			}
+		}
+		// Just ahead of the first arm: the conditional itself, which is in none.
+		start, end := blockStart(from.file, arms[0].Block), arms[len(arms)-1].Block
+		start.col--
+		if start.beforeOrAt(from) || !afterBlock(end, to) || !idx.onEveryPath(from, start, to, read) {
+			continue
+		}
+		rewrites := true
+		for i := len(arms) - 1; i >= 0 && rewrites; i-- {
+			arm := arms[i]
+			if arm.Terminates || arm.skips(read) || (arm.FallsThrough && i+1 < len(arms)) {
+				continue // it never gets to read, or gets there by the next arm
+			}
+			armFrom := blockStart(from.file, arm.Block)
+			armTo := codePos{file: from.file, line: arm.EndLine, col: arm.EndCol + 1}
+			rewrites = slices.ContainsFunc(writes, func(w codePos) bool {
+				return w.file == from.file && blockContains(arm.Block, w) && idx.onEveryPath(armFrom, w, armTo, read)
+			}) || idx.armsRewrite(armFrom, writes, armTo, read)
+		}
+		if rewrites {
+			return true
+		}
+	}
+	return false
+}
+
+// onEveryPath reports whether control going from one position to another passes
+// mid, written between them, unless it never gets to read: mid is in no branch,
+// loop or literal that holds neither end, and no `break` or `continue` jumps
+// over it to a place read can still be reached from.
+func (idx *blockIndex) onEveryPath(from, mid, to, read codePos) bool {
+	for _, b := range idx.byFile[from.file] {
+		if b.Kind == metadata.BlockScope {
+			continue
+		}
+		if blockContains(b.Block, mid) && !blockContains(b.Block, to) &&
+			(b.Kind == metadata.BlockFuncLit || (b.Kind != metadata.BlockPlain && !blockContains(b.Block, from))) {
+			return false
+		}
+		if b.skips(mid) && !afterBlock(b.Block, from) && !blockContains(*b.leaves, read) {
+			return false
+		}
+	}
+	return true
+}
+
+// blockStart is the position a block starts at.
+func blockStart(file string, b metadata.Block) codePos {
+	return codePos{file: file, line: b.StartLine, col: b.StartCol}
+}
+
 // inScope reports whether a name bound at earlier is still visible at later: no
 // initializer scope holds earlier without also holding later.
 //

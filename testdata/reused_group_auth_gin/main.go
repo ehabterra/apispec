@@ -64,11 +64,29 @@ func guardedNested(r *gin.Engine, on bool) {
 	g.GET("/f", h)
 }
 
+func routes(g *gin.RouterGroup) { g.GET("/users", h) }
+
+func files(g *gin.RouterGroup) *gin.RouterGroup { return g.Group("/files") }
+
+// guardedHelper hands the variable to a helper that registers on it and to one
+// that returns a group made from it. The open group's route takes no guard from
+// the group inside it.
+func guardedHelper(r *gin.Engine, on bool) {
+	g := r.Group("/team")
+	if on {
+		g = g.Group("/private", jwtAuth())
+	}
+	routes(g)
+	f := files(g)
+	f.GET("/list", h)
+}
+
 func main() {
 	r := gin.New()
 	guardedFirst(r)
 	guardedLast(r)
 	guardedIf(r, true)
 	guardedNested(r, true)
+	guardedHelper(r, true)
 	_ = r.Run()
 }

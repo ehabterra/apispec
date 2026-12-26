@@ -158,6 +158,55 @@ func passedChosen(r *mux.Router) {
 	forward(f)
 }
 
+// Every way to the call moves the group, so no run serves a route on the first
+// one: an else, an else-if chain that ends in one, a switch with a default, and
+// an arm that returns. A switch without a default may leave it as it was.
+func everyArm(r *mux.Router) {
+	g := r.PathPrefix("/every").Subrouter()
+	if cond() {
+		g = g.PathPrefix("/v2").Subrouter()
+	} else {
+		g = g.PathPrefix("/v1").Subrouter()
+	}
+	g.HandleFunc("/x", h)
+
+	c := r.PathPrefix("/chain").Subrouter()
+	if cond() {
+		c = c.PathPrefix("/a").Subrouter()
+	} else if cond() {
+		c = c.PathPrefix("/b").Subrouter()
+	} else {
+		c = c.PathPrefix("/c").Subrouter()
+	}
+	register(c)
+
+	s := r.PathPrefix("/switch").Subrouter()
+	switch os.Getenv("Y") {
+	case "a":
+		s = s.PathPrefix("/a").Subrouter()
+	default:
+		s = s.PathPrefix("/b").Subrouter()
+	}
+	s.HandleFunc("/x", h)
+
+	p := r.PathPrefix("/part").Subrouter()
+	switch os.Getenv("Y") {
+	case "a":
+		p = p.PathPrefix("/a").Subrouter()
+	case "b":
+		p = p.PathPrefix("/b").Subrouter()
+	}
+	p.HandleFunc("/x", h)
+
+	q := r.PathPrefix("/quit").Subrouter()
+	if cond() {
+		q = q.PathPrefix("/on").Subrouter()
+	} else {
+		return
+	}
+	q.HandleFunc("/x", h)
+}
+
 func main() {
 	r := mux.NewRouter()
 	plain(r)
@@ -172,6 +221,7 @@ func main() {
 	passed(r)
 	chosen(r)
 	passedChosen(r)
+	everyArm(r)
 	// The variable is reassigned in main itself, the entry function.
 	g := r.PathPrefix("/m4a").Subrouter()
 	g.HandleFunc("/x", h)

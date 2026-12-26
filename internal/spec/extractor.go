@@ -760,6 +760,9 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 	// bodies, defaults) that the surviving context may not have walked.
 	// Fold each dropped route into its survivors before discarding, so the
 	// output does not depend on which traversal context wins subsumption.
+	// Only a survivor whose prefix holds the dropped one's is the same route:
+	// where a variable may hold /api or /api/private, a copy at /private carries
+	// that group's security, which /api does not have (issue #1071).
 	// (Safe now that fragments are extracted purely and paired by frame —
 	// there is no order-dependent junk left to amplify.)
 	for _, idxs := range groups {
@@ -773,7 +776,9 @@ func dropSubsumedMountPrefixes(routes []*RouteInfo) []*RouteInfo {
 		}
 		for _, di := range dropped {
 			for _, ki := range keep {
-				mergeRouteExtraction(routes[ki], routes[di])
+				if isSubsequence(segs[di], segs[ki]) {
+					mergeRouteExtraction(routes[ki], routes[di])
+				}
 			}
 		}
 	}

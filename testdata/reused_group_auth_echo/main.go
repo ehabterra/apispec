@@ -50,11 +50,29 @@ func guardedNested(e *echo.Echo, on bool) {
 	g.GET("/f", h)
 }
 
+func routes(g *echo.Group) { g.GET("/users", h) }
+
+func files(g *echo.Group) *echo.Group { return g.Group("/files") }
+
+// guardedHelper hands the variable to a helper that registers on it and to one
+// that returns a group made from it. The open group's route takes no guard from
+// the group inside it.
+func guardedHelper(e *echo.Echo, on bool) {
+	g := e.Group("/team")
+	if on {
+		g = g.Group("/private", echojwt.JWT([]byte("secret")))
+	}
+	routes(g)
+	f := files(g)
+	f.GET("/list", h)
+}
+
 func main() {
 	e := echo.New()
 	guardedFirst(e)
 	guardedLast(e)
 	guardedIf(e, true)
 	guardedNested(e, true)
+	guardedHelper(e, true)
 	_ = e.Start(":8080")
 }

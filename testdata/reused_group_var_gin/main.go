@@ -158,6 +158,55 @@ func passedChosen(r *gin.Engine) {
 	forward(f)
 }
 
+// Every way to the call moves the group, so no run serves a route on the first
+// one: an else, an else-if chain that ends in one, a switch with a default, and
+// an arm that returns. A switch without a default may leave it as it was.
+func everyArm(r *gin.Engine) {
+	g := r.Group("/every")
+	if cond() {
+		g = g.Group("/v2")
+	} else {
+		g = g.Group("/v1")
+	}
+	g.GET("/x", h)
+
+	c := r.Group("/chain")
+	if cond() {
+		c = c.Group("/a")
+	} else if cond() {
+		c = c.Group("/b")
+	} else {
+		c = c.Group("/c")
+	}
+	register(c)
+
+	s := r.Group("/switch")
+	switch os.Getenv("Y") {
+	case "a":
+		s = s.Group("/a")
+	default:
+		s = s.Group("/b")
+	}
+	s.GET("/x", h)
+
+	p := r.Group("/part")
+	switch os.Getenv("Y") {
+	case "a":
+		p = p.Group("/a")
+	case "b":
+		p = p.Group("/b")
+	}
+	p.GET("/x", h)
+
+	q := r.Group("/quit")
+	if cond() {
+		q = q.Group("/on")
+	} else {
+		return
+	}
+	q.GET("/x", h)
+}
+
 func main() {
 	r := gin.New()
 	plain(r)
@@ -172,6 +221,7 @@ func main() {
 	passed(r)
 	chosen(r)
 	passedChosen(r)
+	everyArm(r)
 	// The variable is reassigned in main itself, the entry function.
 	g := r.Group("/m4a")
 	g.GET("/x", h)
