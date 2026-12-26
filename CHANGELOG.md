@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer `{"message": string}`. Generic helpers are typed as strings. v4 output
   is unchanged (#1077).
 
+### Performance
+
+- **Projects with generic calls are analysed faster.** Tracing where a variable
+  comes from uses an index of the call graph, but the copies made of generic calls
+  were added after it was built, and from then on every trace read the whole
+  graph. On gitea a run takes 16% fewer instructions, with the same output.
+
 ### Fixed
 
 - **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
