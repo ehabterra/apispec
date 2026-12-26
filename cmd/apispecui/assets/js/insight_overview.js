@@ -733,9 +733,9 @@ function Drawer({ tiles, openId, setOpenId }) {
 /* ---- overview ------------------------------------------------------- */
 
 export function Overview({ rep, onTag, onRoute }) {
-  // The findings are the report's own: the store holds those of this tab's last
-  // run, and another tab may have generated since.
-  const s = { ...useStore(), strictFindings: rep.strictFindings };
+  // The findings and the unmapped middleware are the report's own: the store
+  // holds those of this tab's last run, and another tab may have generated since.
+  const s = { ...useStore(), strictFindings: rep.strictFindings, unresolvedSecurity: rep.unresolvedSecurity };
   const [openId, setOpenId] = useState("");
   const [exportOpen, setExportOpen] = useState(false);
   const ctx = { s, onTag, onRoute };
