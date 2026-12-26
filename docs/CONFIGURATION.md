@@ -92,6 +92,17 @@ framework:
       pathArgIndex: 1
       handlerFromArg: true
       handlerArgIndex: 2
+    # Verbs as the last, variadic argument: `Handle("/search", h, "GET", "POST")`.
+    # Every argument from methodArgIndex on is a verb.
+    - callRegex: ^Handle$
+      recvTypeRegex: ^example\.com/app\.\*?Router$
+      methodFromArg: true
+      methodArgVariadic: true
+      methodArgIndex: 2
+      pathFromArg: true
+      pathArgIndex: 0
+      handlerFromArg: true
+      handlerArgIndex: 1
   requestBodyPatterns:
     - callRegex: ^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm|ShouldBind)$
       typeFromArg: true
@@ -382,8 +393,9 @@ schema:
   marked, since a nil embedded pointer contributes no fields at all.
 - **`nullableWhenNil`** widens a field to `anyOf: [<schema>, {type: "null"}]`
   when its zero value is written as `null`: a pointer, slice, map or interface
-  with neither `omitempty` nor `omitzero`. Strings and fixed-size arrays are
-  never widened. Use it
+  with neither `omitempty` nor `omitzero`, named types (`type Tags []string`)
+  included. Strings, fixed-size arrays and named types with their own
+  `MarshalJSON` or `MarshalText` are not widened; a pointer to one is. Use it
   together with `requiredFromJSONTags`. The same field is then always *present*
   and sometimes *null*, and `required` without `nullable` claims more than the
   server guarantees.
@@ -557,7 +569,7 @@ Sub-keys of `framework`:
 | `validateTags` | Struct-tag keys the framework validates with, read with `go-playground/validator` rule syntax beside `validate`. Their rules set `required` and constraints on request bodies and struct-bound parameters. The gin preset sets `binding`; add a key if your project validates under another one. |
 | `ignoredHeaders` | Request headers that are **not** documented as header parameters. Holds the headers a proxy sets by default; see [Ignored request headers](#ignored-request-headers). |
 | `requestContext` | Which receivers/accessors mark a "request body" source. Its `typeRegexes` are also what a param pattern with `requireRequestOrigin` checks against: a query key is read off the request only when its `url.Values` traces to a value of one of these types, so `u.Query().Get(k)` on a URL parsed from configuration is not a parameter. |
-| `responseContext` | Which types are the response *writer*, for response patterns gated on write destination (`requireResponseDestination`). An **empty `writerTypeRegexes` disables that gate**, and with it every streamed body — the `Content-Type` declaration is then unplaceable, so nothing is claimed. Parameter reads state their own exclusion per pattern (`excludeRecvOriginRegex`). |
+| `responseContext` | Which types are the response *writer*, for response patterns gated on write destination (`requireResponseDestination`). An **empty `writerTypeRegexes` disables that gate**, and with it every streamed body — the `Content-Type` declaration is then unplaceable, so nothing is claimed. `sinkVarRegexes` names package variables, as `pkgpath.Name`, that hold a writer which is never the response: JSON encoded into one documents no body. Left unset, the standard library's (`io.Discard`, `os.Stderr`, …) apply. Parameter reads state their own exclusion per pattern (`excludeRecvOriginRegex`). |
 
 ### Ignored request headers
 

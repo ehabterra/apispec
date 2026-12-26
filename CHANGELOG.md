@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Routes registered in one chained statement are documented each on its own.**
+  fiber's and gin's methods return the router, so
+  `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the
+  last was documented, with the first handler's response added; in gin only the
+  first, with the last one's. gin registrations on a `gin.IRouter` or
+  `gin.IRoutes` value are recognised too. A third call with the same verb in one
+  statement is still missed (#871).
+
+## [0.5.20] - 2026-12-26
+
+echo v5 and fiber v3 are supported. Routes on a group that changes under an
+`if`, in `main` or before it is passed to a helper, and routes registered inside
+a function literal, are documented at the paths they are served at, with the
+security of their own group, and middleware written as a function literal is
+read. Projects with generic calls are analysed faster. Paths, security,
+parameters and request bodies can change on regeneration; see Fixed. To stay on
+the earlier output for now, install `@v0.5.19`.
+
 ### Added
 
 - **Fiber v3 is supported.** Handlers taking the interface `fiber.Ctx`, which is
@@ -35,7 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Projects with generic calls are analysed faster.** Tracing where a variable
   comes from uses an index of the call graph, but the copies made of generic calls
   were added after it was built, and from then on every trace read the whole
-  graph. On gitea a run takes 16% fewer instructions, with the same output.
+  graph. On gitea a run takes 16% fewer instructions, with the same output
+  (#1134).
 
 ### Fixed
 
@@ -46,17 +67,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that may hold one of two groups documents its routes under both, also through
   another helper. A new group with no prefix of its own (`g.Group("", auth)`)
   still gives one path. Not changed: when the helper returns a group made from
-  that variable, routes on the returned group get one of the prefixes (#1071).
+  that variable, routes on the returned group get one of the prefixes (#1071, thanks
+  @fasyaziyan in #1112).
 - **A branch that ends in `log.Fatal` or `os.Exit` is known to end there**, as one
   that ends in `return` or `panic` was. What is written after it no longer counts
-  as running after that branch too.
+  as running after that branch too (#1137).
 - **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
   more arms decoded a body, the last arm in the source kept its `requestBody` and
   the others were documented as taking none. Each verb now has the body its arm
   reads, for `switch` and `if` chains, in functions, methods and closures, and for
   a route registered with an explicit verb. A body read before the dispatch, which
   was dropped, is documented for every verb that reaches it: one inside
-  `if r.Method != http.MethodGet { … }` is not a `GET`'s (#834).
+  `if r.Method != http.MethodGet { … }` is not a `GET`'s (#834, thanks
+  @lunoxd in #1130).
 - **A route registered on an outer router inside a chi `Route` or `Group`
   callback keeps that router's prefix.** Inside
   `r.Route("/api", func(api chi.Router) { api.Route("/sub", func(s chi.Router) {
@@ -65,13 +88,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The callback is handed a router of its own, so only a registration on that
   router takes the callback's prefix. A house router whose callback takes no
   router (`m.Group("/p", func() { m.Get("/x", h) })`) still keeps the prefix
-  the nesting gives it (#1124).
+  the nesting gives it (#1124, thanks
+  @JayChauhan2 in #1132).
 - **A list emptied inside `requestContext` or `responseContext` in the UI stays
   empty after Save config and Load config.** The saved file named the list in
   `replaceDefaults` but left the empty list out, so loading it, in the UI or with
   `--config`, brought the framework's entries back. A list named in
   `replaceDefaults` and not given now means none; before, the name was ignored
-  (#1107).
+  (#1107, thanks
+  @lunoxd in #1131).
 - **A route registered in a function literal on a group it captures keeps the
   group's prefix.** With `g := r.Group("/v1")` and `func() { g.GET("/x", h) }()`,
   the route was documented as `/x`, and `--strict` said nothing; it is `/v1/x`,
@@ -97,7 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With `func index(r *http.Request, k string) []string { return r.Form[k] }`,
   `ints(index(r, "labels"))` gave no parameter, while assigning the result first
   did. `r.PostForm[k]` and `r.URL.Query()[k]` helpers are followed there too
-  (#1104).
+  (#1104, thanks
+  @AbdAlrahmanAlQaroot in #1105).
 - **A parameter read by indexing the request's form or query is documented.**
   `r.Form[k]`, `r.PostForm[k]` and `r.URL.Query()[k]` gave no parameter. They
   are now arrays of strings, when the key is a constant or a helper's parameter
@@ -109,14 +135,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`b.Req.Form[k]`) or reached through the framework's context, as with Gin's
   `c.Request.Form[k]` and Echo's `c.Request().Form[k]`. As `FormValue` does,
   such a read counts as the incoming request whatever the field holds or the method
-  returns (#1051).
+  returns (#1051, thanks
+  @AbdAlrahmanAlQaroot in #1073 and #1102).
 - **A gorilla/mux verb list in a package variable is read.**
   `Methods(verbs...)` in the expression that names the path and the handler,
   with no `Subrouter` in it, documents the constants `verbs` was initialised
   with instead of `POST`. When the module changes the variable directly, the
   route is left out and reported as unresolved. A write made through a copy or
   inside a function it is passed to is missed, see `docs/LIMITATIONS.md`
-  (#1035).
+  (#1035, thanks
+  @AbdAlrahmanAlQaroot in #1064).
 - **A response header read through a helper is no longer a request parameter.**
   With `func (b *Base) RespHeader() http.Header { return b.Resp.Header() }`,
   `b.RespHeader().Get(k)` documented `k` as a request header. A function or
@@ -124,14 +152,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Header()`, directly or through another such helper (four at most), now adds
   no parameter, and neither does one that returns either that or a request's
   `Header`. A helper that returns a request's headers, or anything else, is read
-  as before (#1050).
-- **Routes registered in one chained statement are documented each on its own.**
-  fiber's and gin's methods return the router, so
-  `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the
-  last was documented, with the first handler's response added; in gin only the
-  first, with the last one's. gin registrations on a `gin.IRouter` or
-  `gin.IRoutes` value are recognised too. A third call with the same verb in one
-  statement is still missed (#871).
+  as before (#1050, thanks
+  @AbdAlrahmanAlQaroot in #1072).
 - **A handler built by a library call and held in a variable is linked to its
   route.** `h := websocket.New(echo)` followed by `app.Get("/ws", h)` documented
   the route with the placeholder response, while `app.Get("/ws", websocket.New(echo))`
@@ -143,13 +165,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registration, or built by a function that returns something other than the
   call it was given, documents only the handler it holds. Not changed: a
   handler passed on through a helper's parameter, or initialized in a `var`
-  declaration (#581) (#895).
+  declaration (#581) (#895, thanks
+  @JayChauhan2 in #1093).
 - **The UI's validator tag keys, returned error sentinels and credential reads
   now reach the run.** The editor offered all three, but `apispecui` never copied
   them into the configuration it generates with, so Generate, the YAML view and
   Save config always used the framework's own. A list from the editor is now the
   whole list, an emptied validator tag or error sentinel list switches the
-  extras off, and an omitted one keeps the framework's (#1063). Saved configs
+  extras off, and an omitted one keeps the framework's (#1063, thanks
+  @Beehtrix in #1074). Saved configs
   mark the validator and sentinel lists as replacements and keep explicit empty
   lists. Loading a config file layers its framework block over the project's
   preset on the server, as the CLI does, and choosing a framework in the UI
@@ -168,7 +192,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose type argument is an anonymous struct. A type argument that is a
   declared alias keeps its name, so a `typeMapping` for it applies, except where
   the alias is the item of a slice, as in a body written `[]Mapped` directly
-  (#1032).
+  (#1032, thanks
+  @AbdAlrahmanAlQaroot in #1068).
 - **An unresolved path segment built by a method or another package's function is
   named after it.** `r.Group(conf.BaseUri("/c"))` whose result can't be read gave
   `/{path}/leaf`; it is now `/{BaseUri}/leaf`, as a plain function call already
@@ -177,7 +202,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so `{Path}` and `{path}` no longer share one. A name with a non-ASCII letter
   gets a valid component key too: `Étage` is `-u00C9-tage-Param`. These
   placeholder names, and the tags and generated operation IDs built from them,
-  change on regeneration (#692).
+  change on regeneration (#692, thanks
+  @fasyaziyan in #1106).
 - **Config `overrides` match short handler names and apply `description`,
   `responseStatus` and `responseType`.** `functionName` matched only the full
   import path, `description` was ignored, `responseStatus` never added a
@@ -193,14 +219,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the variable's full name (`example.com/app.fv`), which used to match: that
   name is also the name of any package function the variable shadows, so the
   function's override would land on a route it is not registered on (#874).
-  Name the function in the registration to override it (#892).
+  Name the function in the registration to override it (#892, thanks
+  @JayChauhan2 in #1094).
 - **Generic instantiations over same-named types of different packages are
   separate components.** `Page[alpha.User]` and `Page[beta.User]` were both
   `crud_Page_User`, with `Items` pointing at `crud.User`. A type argument from
   another package now keeps its package while the fields are resolved, so they
   point at the right type. The component keeps its short `Page_User` name unless
   two instantiations claim it, or a struct field already names the same one in
-  full; then the arguments are qualified (#1098). `typeMapping`, `externalTypes`
+  full; then the arguments are qualified (#1098, thanks
+  @AbdAlrahmanAlQaroot in #1113). `typeMapping`, `externalTypes`
   and `overrides` entries written with the short arguments (`Box[Time]`) still
   match, and apply to every instantiation that spells that way. A field
   whose argument is declared next to the struct (`Users crud.Page[User]`, with
@@ -214,7 +242,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still documented, also when a call returns it beside an error
   (`lo.Must(newItems())`) or a literal holds it
   (`lib.New(lib.Options{Handler: newItems()})`), and a value that may also
-  come from outside documents none of the type's responses (#1100).
+  come from outside documents none of the type's responses (#1100, thanks
+  @AbdAlrahmanAlQaroot in #1114).
 - **A query or header key read off a request the service sends is no longer a
   parameter when the request is held in a field or taken from a response.**
   This covers an unexported field whose every write is a request from
@@ -226,7 +255,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a local variable. The keys also stay when the URL handed to `http.NewRequest`
   comes from the incoming one through a struct field such as `u.base` or joined
   with `+`, and when something is assigned to the request's `URL` or `Header`
-  afterwards (#1103).
+  afterwards (#1103, thanks
+  @AbdAlrahmanAlQaroot in #1135).
 - **A middleware written as a function literal is read.** An inline literal
   gave the route no middleware at all, and one in a local variable was known
   only by its name, so a guard written this way was documented as public. The
@@ -234,13 +264,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a literal that maps to no scheme is reported by its position, or by its
   variable's name. A mapping with only `pkgRegex` still applies to a literal in
   a variable, and not to an inline one, or to the calls a literal makes into its
-  own package, directly or through other functions there (#997).
+  own package, directly or through other functions there (#997, thanks
+  @AbdAlrahmanAlQaroot in #1139).
 - **A handler method no longer takes its variables from a same-named function in
   another package.** `req := r.WithContext(ctx)` in `users.Handler.List` was
   looked up in `billing.List` when that function also assigned a `req`, so the
   parameters read off it were lost. The same went for a closure returned by a
   method. A variable is now looked up only in the function or method that
-  contains the call (#1140).
+  contains the call (#1140, thanks
+  @AbdAlrahmanAlQaroot in #1141).
 - **A query or header key read off a request that a builder returns is no longer
   a parameter.** This covers a function or method of the same package whose
   every `return` is `nil` or a request from `http.NewRequest`. A builder handed
@@ -248,7 +280,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameters, and so does a result whose `URL` or `Header` is assigned to
   afterwards. Keys are also kept now after an overwrite through a generic
   `*T`, and when the URL variable is written by a `range` clause or has its
-  address taken (#1103).
+  address taken (#1103, thanks
+  @AbdAlrahmanAlQaroot in #1138).
 
 ## [0.5.19] - 2026-12-25
 
@@ -2836,7 +2869,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.19...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.20...HEAD
+[0.5.20]: https://github.com/ehabterra/apispec/compare/v0.5.19...v0.5.20
 [0.5.19]: https://github.com/ehabterra/apispec/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/ehabterra/apispec/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/ehabterra/apispec/compare/v0.5.16...v0.5.17
