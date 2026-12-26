@@ -31,11 +31,19 @@ func TestTestdata_LibraryWrappedHandler(t *testing.T) {
 	})
 }
 
+func TestTestdata_LibraryWrappedMiddleware(t *testing.T) {
+	checkGetResponses(t, loadTestdata(t, "library_wrapped_middleware", nil), map[string][]string{
+		"/plain":      {"202"},
+		"/wrapper":    {"202", "418"},
+		"/local-func": {"default"},
+	})
+}
+
 func checkLibraryWrappedHandler(t *testing.T, out *spec.OpenAPISpec) {
 	t.Helper()
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
-	for path, want := range map[string][]string{
+	checkGetResponses(t, out, map[string][]string{
 		"/inline":          {"201"},
 		"/var":             {"201"},
 		"/strip":           {"201"},
@@ -66,7 +74,12 @@ func checkLibraryWrappedHandler(t *testing.T, out *spec.OpenAPISpec) {
 		"/literal-var":     {"202"},
 		"/literal-func":    {"default"},
 		"/literal-empty":   {"default"},
-	} {
+	})
+}
+
+func checkGetResponses(t *testing.T, out *spec.OpenAPISpec, wants map[string][]string) {
+	t.Helper()
+	for path, want := range wants {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {
 			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))

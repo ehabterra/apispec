@@ -413,11 +413,12 @@ func (s *handlerValueSet) addCall(call *metadata.CallArgument, idx int, frame *h
 func (s *handlerValueSet) addWrapped(call *metadata.CallArgument, frame *handlerFrame, at readPoint) (wrapped, readable bool) {
 	readable = true
 	body, found := s.calledBody(call, frame)
+	outside := !found && s.outsideAnalysis(call)
 	for i, arg := range call.Args {
 		if arg == nil || unreadArgument(body, call, i) {
 			continue
 		}
-		inner, innerReadable := s.addPassed(arg, !found, frame, at)
+		inner, innerReadable := s.addPassed(arg, outside, frame, at)
 		wrapped, readable = wrapped || inner, readable && innerReadable
 	}
 	return wrapped, readable || !wrapped
@@ -443,8 +444,10 @@ func (s *handlerValueSet) addPassed(arg *metadata.CallArgument, outside bool, fr
 		return true, true
 	}
 	if arg.GetKind() == metadata.KindCall {
-		if outside && s.addReturned(arg, frame, at) {
-			return true, true
+		if outside {
+			if added, addedReadable := s.addReturned(arg, frame, at); added {
+				return true, addedReadable
+			}
 		}
 		return s.addWrapped(arg, frame, at)
 	}
@@ -461,17 +464,17 @@ func (s *handlerValueSet) addPassed(arg *metadata.CallArgument, outside bool, fr
 	return wrapped, readable
 }
 
-func (s *handlerValueSet) addReturned(call *metadata.CallArgument, frame *handlerFrame, at readPoint) bool {
-	body, found := s.calledBody(call, frame)
-	if !found {
-		return false
+func (s *handlerValueSet) addReturned(call *metadata.CallArgument, frame *handlerFrame, at readPoint) (added, readable bool) {
+	if _, found := s.calledBody(call, frame); !found {
+		return false, false
 	}
 	before := s.handlerTally
-	if known, _ := s.addResult(call, body, 0, frame, at); known && len(s.keys) > len(before.keys) {
-		return true
+	readable = s.addCall(call, 0, frame, at)
+	if len(s.keys) > len(before.keys) {
+		return true, readable
 	}
 	s.handlerTally = before
-	return false
+	return false, false
 }
 
 func literalValues(arg *metadata.CallArgument) []*metadata.CallArgument {
