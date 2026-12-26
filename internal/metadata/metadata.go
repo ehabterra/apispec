@@ -344,10 +344,10 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	sortedPkgNames := slices.Sorted(maps.Keys(pkgs))
 	metadata.initNames = buildInitNames(pkgs)
 	metadata.indexGenericReceivers(pkgs, fileToInfo)
+	metadata.recordSentRequests(pkgs, fileToInfo, fset)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
-		metadata.recordSentRequests(files, fileToInfo, fset)
 		pkg := &Package{
 			Files: make(map[string]*File),
 		}

@@ -216,9 +216,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (its URL, or `r.Context()`), or one that cannot be placed, keeps its
   parameters, as does every field of a package with a file left out of the
   analysis. `FormValue` and `Cookie` reads are still documented, as they are on
-  a local variable. As with a local variable, a key is lost when
-  the URL handed to `http.NewRequest` is read from a struct field such as
-  `u.base` or joined with `+`, or when the key is copied onto the request
+  a local variable. The keys also stay when the URL handed to `http.NewRequest`
+  comes from the incoming one through a struct field such as `u.base` or joined
+  with `+`, and when something is assigned to the request's `URL` or `Header`
   afterwards (#1103).
 - **A middleware written as a function literal is read.** An inline literal
   gave the route no middleware at all, and one in a local variable was known
@@ -234,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameters read off it were lost. The same went for a closure returned by a
   method. A variable is now looked up only in the function or method that
   contains the call (#1140).
+- **A query or header key read off a request that a builder returns is no longer
+  a parameter.** This covers a function or method of the same package whose
+  every `return` is `nil` or a request from `http.NewRequest`. A builder handed
+  the incoming request or its URL, or one that cannot be followed, keeps its
+  parameters, and so does a result whose `URL` or `Header` is assigned to
+  afterwards. Keys are also kept now after an overwrite through a generic
+  `*T`, and when the URL variable is written by a `range` clause or has its
+  address taken (#1103).
 
 ## [0.5.19] - 2026-12-25
 

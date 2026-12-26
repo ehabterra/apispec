@@ -45,3 +45,9 @@ func Handle(w http.ResponseWriter, r *http.Request) {
 	_ = resp.Request.URL.Query().Get("response")
 	w.WriteHeader(204)
 }
+
+type holder interface{ Req() *http.Request }
+
+func Restore(to holder, r *http.Request) {
+	*to.Req() = *r
+}
