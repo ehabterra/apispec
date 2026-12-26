@@ -220,3 +220,145 @@ func TestTestdata_GenericStructs(t *testing.T) {
 		}
 	}
 }
+
+func TestTestdata_GenericSameNamedArgs(t *testing.T) {
+	out := loadTestdataWithFixtureConfig(t, "generic_same_named_args", spec.DefaultHTTPConfig())
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+
+	deref := func(s *intspec.Schema) *intspec.Schema {
+		if s != nil && s.Ref != "" {
+			return out.Components.Schemas[strings.TrimPrefix(s.Ref, "#/components/schemas/")]
+		}
+		return s
+	}
+	response := func(path string) *intspec.Schema {
+		return pathItem(t, out, path).Get.Responses["200"].Content["application/json"].Schema
+	}
+
+	cases := []struct {
+		path  string
+		steps []string
+		field string
+	}{
+		{"/alpha", []string{"Items", "[]"}, "AlphaName"},
+		{"/beta", []string{"Items", "[]"}, "BetaAge"},
+		{"/own-user", nil, "CrudID"},
+		{"/own-page", []string{"Items", "[]"}, "CrudID"},
+		{"/orders", []string{"Items", "[]"}, "Total"},
+		{"/events", []string{"Data"}, "Kind"},
+		{"/pair", []string{"Key"}, "AlphaName"},
+		{"/pair", []string{"Val"}, "BetaAge"},
+		{"/nested", []string{"Data", "Data"}, "AlphaName"},
+		{"/slice", []string{"Data", "[]"}, "BetaAge"},
+		{"/dict", []string{"Data", "{}"}, "BetaAge"},
+		{"/wrapper", []string{"Other", "Data", "Items", "[]"}, "BetaAge"},
+	}
+	for _, c := range cases {
+		s := deref(response(c.path))
+		for _, step := range c.steps {
+			if s == nil {
+				break
+			}
+			switch step {
+			case "[]":
+				s = deref(s.Items)
+			case "{}":
+				s = deref(s.AdditionalProperties)
+			default:
+				s = deref(s.Properties[step])
+			}
+		}
+		if s == nil || len(s.Properties) != 1 || s.Properties[c.field] == nil {
+			t.Errorf("%s %v: want a schema with only %q, got %+v", c.path, c.steps, c.field, s)
+		}
+	}
+
+	for path, suffix := range map[string]string{
+		"/own-page": "_crud_Page_User",
+		"/orders":   "_crud_Page_Order",
+		"/events":   "_crud_Box_Event",
+		"/pair":     "_crud_Pair_User-User",
+	} {
+		if ref := response(path).Ref; !strings.HasSuffix(ref, suffix) {
+			t.Errorf("%s: component %q, want suffix %q", path, ref, suffix)
+		}
+	}
+}
+
+func TestTestdata_GenericSimpleSpellingInConfig(t *testing.T) {
+	const pkg = "github.com/ehabterra/apispec/testdata/generic_same_named_args/crud"
+	mapped := &intspec.Schema{Type: "string", Format: "mapped"}
+	generate := func(t *testing.T, set func(*spec.APISpecConfig)) *spec.OpenAPISpec {
+		t.Helper()
+		cfg := spec.DefaultHTTPConfig()
+		set(cfg)
+		return loadTestdataWithFixtureConfig(t, "generic_same_named_args", cfg)
+	}
+	schemaAt := func(t *testing.T, out *spec.OpenAPISpec, path string) *intspec.Schema {
+		t.Helper()
+		s := pathItem(t, out, path).Get.Responses["200"].Content["application/json"].Schema
+		if s != nil && s.Ref != "" {
+			return out.Components.Schemas[strings.TrimPrefix(s.Ref, "#/components/schemas/")]
+		}
+		return s
+	}
+	wantMapped := func(t *testing.T, out *spec.OpenAPISpec, paths ...string) {
+		t.Helper()
+		noDanglingRefs(t, out)
+		for _, path := range paths {
+			if s := schemaAt(t, out, path); s == nil || s.Format != "mapped" {
+				t.Errorf("%s: want the configured schema, got %+v", path, s)
+			}
+		}
+	}
+
+	for name, goType := range map[string]string{
+		"typeMapping":            pkg + "-->Box[Event]",
+		"typeMapping short path": "crud-->Box[Event]",
+		"typeMapping qualified":  pkg + "-->Box[github.com/ehabterra/apispec/testdata/generic_same_named_args/wire/v2.Event]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantMapped(t, generate(t, func(cfg *spec.APISpecConfig) {
+				cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{GoType: goType, OpenAPIType: mapped})
+			}), "/events")
+		})
+	}
+	t.Run("typeMapping several instantiations", func(t *testing.T) {
+		wantMapped(t, generate(t, func(cfg *spec.APISpecConfig) {
+			cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{GoType: pkg + "-->Page[User]", OpenAPIType: mapped})
+		}), "/alpha", "/beta", "/own-page")
+	})
+	t.Run("typeMapping qualified leaves other generics alone", func(t *testing.T) {
+		out := generate(t, func(cfg *spec.APISpecConfig) {
+			cfg.TypeMapping = append(cfg.TypeMapping, intspec.TypeMapping{
+				GoType: pkg + "-->Page[github.com/ehabterra/apispec/testdata/generic_same_named_args/beta.User]", OpenAPIType: mapped})
+		})
+		wantMapped(t, out, "/beta")
+		for _, path := range []string{"/alpha", "/slice", "/pair", "/dict"} {
+			if s := schemaAt(t, out, path); s == nil || s.Format == "mapped" || len(s.Properties) == 0 {
+				t.Errorf("%s: want its own schema, got %+v", path, s)
+			}
+		}
+	})
+	t.Run("externalTypes", func(t *testing.T) {
+		wantMapped(t, generate(t, func(cfg *spec.APISpecConfig) {
+			cfg.ExternalTypes = append(cfg.ExternalTypes, intspec.ExternalType{Name: pkg + ".Box[Event]", OpenAPIType: mapped})
+		}), "/events")
+	})
+	t.Run("externalTypes several instantiations", func(t *testing.T) {
+		wantMapped(t, generate(t, func(cfg *spec.APISpecConfig) {
+			cfg.ExternalTypes = append(cfg.ExternalTypes, intspec.ExternalType{Name: pkg + ".Page[User]", OpenAPIType: mapped})
+		}), "/alpha", "/beta", "/own-page")
+	})
+	t.Run("overrides", func(t *testing.T) {
+		out := generate(t, func(cfg *spec.APISpecConfig) {
+			cfg.Overrides = append(cfg.Overrides, intspec.Override{FunctionName: pkg + "-->Crud[User].Create", Summary: "configured"})
+		})
+		for _, path := range []string{"/alpha-crud", "/beta-crud"} {
+			if op := pathItem(t, out, path).Post; op == nil || op.Summary != "configured" {
+				t.Errorf("%s: override not applied, got %+v", path, op)
+			}
+		}
+	})
+}
