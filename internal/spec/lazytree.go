@@ -373,8 +373,11 @@ type LazyTree struct {
 	routeArgs map[*metadata.CallArgument]bool
 	// closureFactories memoizes returnsClosure by callee.
 	closureFactories map[string]bool
-	// returnedFuncs memoizes returnedFunctionKeys by the constructor's BaseID.
-	returnedFuncs map[string][]string
+	// returnedFuncs memoizes returnedFunctionKeys by the constructor and result.
+	returnedFuncs map[returnedResult][]string
+	// producerSlot is which result of the producing call a variable was given,
+	// for producerLink, which keeps one variable of a call that has several.
+	producerSlot map[producerVar]int
 
 	// spreadElems memoizes the children a spread chain is replaced by, per
 	// (invocation, call), and where they are written — see spreadElementsFor.
@@ -1216,6 +1219,7 @@ func (t *LazyTree) buildRelations() {
 	t.assignSlot = map[assignmentKey]int{}
 	t.producerArgs = map[string][]string{}
 	t.producerLink = map[string]*metadata.AssignmentLink{}
+	t.producerSlot = map[producerVar]int{}
 	for _, rel := range t.argWrite {
 		t.producerLink[producerKeyOf(rel)] = rel
 	}
@@ -1243,6 +1247,7 @@ func (t *LazyTree) buildRelations() {
 		// CartAPIs' result, not WithCartRouter's).
 		edge := rel.Edge
 		t.producerLink[producerID] = rel
+		t.producerSlot[producerVar{producerID, getString(meta, rel.Assignment.VariableName)}] = rel.Assignment.ReturnIndex
 		t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], edge.Args,
 			recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, producerByVar)
 	}
@@ -2451,7 +2456,7 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// Function a constructor returns by name (`func newShow() http.HandlerFunc {
 	// return show }`): the constructor's body does not lead to it (issue #1148).
 	if n.isArgument && n.arg != nil && n.arg.GetKind() == metadata.KindCall && n.arg.Edge != nil {
-		for _, key := range t.returnedFunctionKeys(&n.arg.Edge.Callee) {
+		for _, key := range t.returnedFunctionKeys(&n.arg.Edge.Callee, 0) {
 			expandKey(key)
 		}
 	}
@@ -2509,9 +2514,13 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 			if edge := n.externalProducerEdge(producerID); edge != nil {
 				appendCallee(edge, false)
 			}
-			if rel := t.producerLink[producerID]; rel != nil && rel.Edge != nil &&
+			if rel := t.producerLink[producerID]; n.arg != nil && rel != nil && rel.Edge != nil &&
 				producedByOwnWrite(meta, rel) && n.producerMayReach(rel) {
-				for _, key := range t.returnedFunctionKeys(&rel.Edge.Callee) {
+				slot := rel.Assignment.ReturnIndex
+				if at, known := t.producerSlot[producerVar{producerID, n.arg.GetName()}]; known {
+					slot = at // `first, second := pair()`: one call, two variables
+				}
+				for _, key := range t.returnedFunctionKeys(&rel.Edge.Callee, slot) {
 					expandKey(key)
 				}
 			}

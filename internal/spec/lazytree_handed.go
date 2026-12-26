@@ -257,7 +257,7 @@ func (t *LazyTree) expandable(value *metadata.CallArgument) bool {
 func (t *LazyTree) hasBody(key string, factory bool) bool {
 	base := metadata.StripToBase(key)
 	return len(t.edgesFor(base)) > 0 ||
-		(factory && (len(t.meta.ParentFunctions[base]) > 0 || len(t.returnedFuncs[base]) > 0))
+		(factory && (len(t.meta.ParentFunctions[base]) > 0 || len(t.returnedFuncs[returnedResult{fn: base}]) > 0))
 }
 
 // returnsClosure reports whether value is a call to a handler factory: a
@@ -272,9 +272,11 @@ func (t *LazyTree) returnsClosure(value *metadata.CallArgument) bool {
 	if v, ok := t.closureFactories[fn]; ok {
 		return v
 	}
-	v := slices.ContainsFunc(t.calleeBody(value.Edge).returns, func(ret []metadata.CallArgument) bool {
+	// Asked first, and always: hasBody reads what it finds.
+	v := len(t.returnedFunctionKeys(&value.Edge.Callee, 0)) > 0
+	v = v || slices.ContainsFunc(t.calleeBody(value.Edge).returns, func(ret []metadata.CallArgument) bool {
 		return len(ret) > 0 && handlerArgValue(&ret[0]).GetKind() == metadata.KindFuncLit
-	}) || len(t.returnedFunctionKeys(&value.Edge.Callee)) > 0
+	})
 	if t.closureFactories == nil {
 		t.closureFactories = map[string]bool{}
 	}

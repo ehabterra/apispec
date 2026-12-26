@@ -46,10 +46,16 @@ func TestTestdata_ReturnedHandlerName(t *testing.T) {
 			"/helper-other": "[other] [201]",
 			"/either":       "[other show] [201 202]",
 			"/passed":       "[other] [201]",
-			// Not known: the variable was given another handler, or holds one of
-			// two results. Never the constructor's first handler.
+			"/second":       "[other] [201]",
+			"/one":          "[show] [202]",
+			"/two":          "[other] [201]",
+			"/twice":        "[show] [202]",
+			"/recursive":    "[show] [202]",
+			"/mixed":        "[show] [202]",
+			// Not known: the variable was given another handler, or holds a
+			// library's. Never the constructor's own handler.
 			"/replaced": "[] [default]",
-			"/second":   "[] [default]",
+			"/library":  "[] [default]",
 		}},
 		{"returned_handler_name_gin", spec.DefaultGinConfig(), map[string]string{
 			"/handler":    "[show] [202]",

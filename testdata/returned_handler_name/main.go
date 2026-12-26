@@ -62,8 +62,34 @@ func either() http.HandlerFunc {
 	return show
 }
 
-// pair returns two: which one a variable holds is not read.
+// pair returns two, and a variable holds one of them.
 func pair() (http.HandlerFunc, http.HandlerFunc) { return show, other }
+
+// passedOn returns what pair does.
+func passedOn() (http.HandlerFunc, http.HandlerFunc) { return pair() }
+
+// foreign returns a library's handler second.
+func foreign() (http.HandlerFunc, http.Handler) { return show, http.NotFoundHandler() }
+
+func twice() http.Handler { return http.HandlerFunc(http.HandlerFunc(show)) }
+
+// mixed returns an empty literal or a handler by name.
+func mixed() http.HandlerFunc {
+	if os.Getenv("OTHER") != "" {
+		return func(http.ResponseWriter, *http.Request) {}
+	}
+	return show
+}
+
+// ping and pong return each other's result, or a handler.
+func ping(n int) http.HandlerFunc {
+	if n > 0 {
+		return pong(n - 1)
+	}
+	return show
+}
+
+func pong(n int) http.HandlerFunc { return ping(n) }
 
 // passed returns what it is given, not the function that has the parameter's
 // name.
@@ -97,6 +123,14 @@ func main() {
 	m.HandleFunc("GET /replaced", replaced)
 	_, second := pair()
 	m.HandleFunc("GET /second", second)
+	one, two := passedOn()
+	m.HandleFunc("GET /one", one)
+	m.HandleFunc("GET /two", two)
+	_, library := foreign()
+	m.Handle("GET /library", library)
+	m.Handle("GET /twice", twice())
+	m.HandleFunc("GET /recursive", pong(1))
+	register(m, "GET /mixed", mixed())
 
 	register(m, "GET /helper", newShow())
 	register(m, "GET /helper-other", other)

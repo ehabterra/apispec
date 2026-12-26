@@ -15,17 +15,20 @@
 package spec
 
 import (
-	"slices"
-
 	"github.com/ehabterra/apispec/internal/metadata"
 )
 
-// maxReturnedHops caps how many constructors a returned function is followed
-// through (`func a() H { return b() }`).
-const maxReturnedHops = 8
+// returnedResult is one result of a function.
+type returnedResult struct {
+	fn   string // the function's BaseID
+	slot int
+}
+
+// producerVar is a variable given a result of the producer producer.
+type producerVar struct{ producer, name string }
 
 // returnedFunctionKeys lists the functions and methods the function c names
-// returns by name (issue #1148):
+// returns by name as its result number slot (issue #1148):
 //
 //	func newShow() http.HandlerFunc          { return show }
 //	func (a *api) Show() http.HandlerFunc    { return a.show }
@@ -33,59 +36,62 @@ const maxReturnedHops = 8
 // Their bodies are what the returned value does. A returned literal needs no
 // key: it is written in the constructor, whose own body leads to it
 // (ParentFunctions). A constructor that returns one of several functions lists
-// them all, as one that returns one of several literals does. Where two of its
-// results are functions, which one the value is cannot be said here, and none
-// is listed.
-func (t *LazyTree) returnedFunctionKeys(c *metadata.Call) []string {
+// them all, as one that returns one of several literals does. One that returns
+// another constructor's result is followed into that one. Each is read once, so
+// the work is bounded by the constructors there are, however they call each
+// other.
+func (t *LazyTree) returnedFunctionKeys(c *metadata.Call, slot int) []string {
 	if c == nil {
 		return nil
 	}
-	fn := c.BaseID()
-	if keys, ok := t.returnedFuncs[fn]; ok {
+	first := returnedResult{fn: c.BaseID(), slot: slot}
+	if keys, ok := t.returnedFuncs[first]; ok {
 		return keys
 	}
-	if t.returnedFuncs == nil {
-		t.returnedFuncs = map[string][]string{}
-	}
-	keys := t.collectReturned(c, 0)
-	t.returnedFuncs[fn] = keys
-	return keys
-}
-
-func (t *LazyTree) collectReturned(c *metadata.Call, hops int) []string {
 	var keys []string
-	slot := -1
-	for _, ret := range t.bodyOf(c).returns {
-		for i := range ret {
-			for _, key := range t.functionValueKeys(c, &ret[i], hops) {
-				if slot >= 0 && slot != i {
-					return nil
-				}
-				slot = i
-				if !slices.Contains(keys, key) {
-					keys = append(keys, key)
-				}
+	calls := []*metadata.Call{c}
+	results := []returnedResult{first}
+	seen := map[returnedResult]bool{first: true}
+	for i := 0; i < len(results); i++ {
+		for _, ret := range t.bodyOf(calls[i]).returns {
+			at := results[i].slot
+			// `return pair()` passes every result on.
+			passedOn := len(ret) == 1 && ret[0].GetKind() == metadata.KindCall
+			if at >= len(ret) && !passedOn {
+				continue
+			}
+			value := &ret[min(at, len(ret)-1)]
+			for value.GetKind() == metadata.KindTypeConversion && len(value.Args) == 1 && value.Args[0] != nil {
+				value = value.Args[0]
+			}
+			if value.GetKind() != metadata.KindCall {
+				keys = appendUniqueStrings(keys, t.functionValueKeys(value)...)
+				continue
+			}
+			edge := t.bodyEdge(calls[i], *value)
+			if edge == nil {
+				continue
+			}
+			next := returnedResult{fn: edge.Callee.BaseID()}
+			if len(ret) == 1 {
+				next.slot = at
+			}
+			if !seen[next] {
+				seen[next] = true
+				calls, results = append(calls, &edge.Callee), append(results, next)
 			}
 		}
 	}
+	if t.returnedFuncs == nil {
+		t.returnedFuncs = map[returnedResult][]string{}
+	}
+	t.returnedFuncs[first] = keys
 	return keys
 }
 
-// functionValueKeys returns the base IDs of the function or method value names,
-// through a conversion (`http.HandlerFunc(show)`) and through a constructor that
-// returns it. value is written in the body of the function c names. A variable
-// names no function: what it holds is another question.
-func (t *LazyTree) functionValueKeys(c *metadata.Call, value *metadata.CallArgument, hops int) []string {
-	if value.GetKind() == metadata.KindTypeConversion && len(value.Args) == 1 && value.Args[0] != nil {
-		value = value.Args[0]
-	}
-	if value.GetKind() == metadata.KindCall {
-		edge := t.bodyEdge(c, *value)
-		if edge == nil || hops >= maxReturnedHops {
-			return nil
-		}
-		return t.collectReturned(&edge.Callee, hops+1)
-	}
+// functionValueKeys returns the base IDs of the function or method value names.
+// A variable names no function: what it holds is another question.
+func (t *LazyTree) functionValueKeys(value *metadata.CallArgument) []string {
 	if pkg, recv, name := selectedMethod(value); name != "" {
 		key := pkg + "." + metadata.DeclaredReceiver(recv) + "." + name
 		keys := t.implementerKeys(pkg, recv, name)
