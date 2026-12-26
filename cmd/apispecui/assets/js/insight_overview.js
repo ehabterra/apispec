@@ -497,7 +497,13 @@ function gateTile(rep, ctx) {
   const s = ctx.s;
   const cats = strictCats(s);
   const byCat = {};
-  for (const f of s.strictFindings || []) byCat[f.category] = f;
+  // A category can have several findings, one for each condition behind it.
+  for (const f of s.strictFindings || []) {
+    const prev = byCat[f.category];
+    byCat[f.category] = prev
+      ? { ...prev, count: prev.count + f.count, detail: `${prev.detail} · ${f.detail}` }
+      : f;
+  }
   const gated = gatedCategories(s.strict, cats);
   const found = cats.filter((c) => byCat[c]);
   const failing = found.filter((c) => gated.has(c));

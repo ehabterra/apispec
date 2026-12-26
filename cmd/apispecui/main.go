@@ -401,8 +401,11 @@ type UIServer struct {
 	// report, so a page never shows one run's report beside another's findings.
 	currentFindings      []StrictFindingJSON
 	currentNotDocumented int
-	lastGen              time.Time
-	lastErr              string
+	// currentRoot is the module root of that run, which a redacted export makes
+	// source paths relative to.
+	currentRoot string
+	lastGen     time.Time
+	lastErr     string
 
 	// metaCache is keyed by absolute input dir. Cleared on project switch.
 	metaCache map[string]*MetadataSummary
@@ -1191,6 +1194,7 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		s.currentMeta = genMeta
 		s.currentAnalysis = analysisInfo(req.Framework, detectedFrameworks, gen.GetEntrypointStats(), expansion)
 		s.currentFindings = findings
+		s.currentRoot = gen.ModuleRoot()
 		s.currentNotDocumented = len(gen.GetUnresolvedPaths())
 		s.lastGen = now
 		s.lastErr = ""
@@ -2157,7 +2161,7 @@ func queryInt(r *http.Request, key string, def int) int {
 // handleInsightExport returns the "Export to AI" bundle. scope=all
 // (default) bundles every issue; scope=endpoint&method=&path= bundles one
 // route with its trace and handler source. format=md (default) | json;
-// redact=1 replaces the module path.
+// redact=1 replaces the module path and makes paths inside the project relative.
 func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	sp := s.currentSpec
@@ -2168,6 +2172,7 @@ func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 	// what the run left out. Read with the spec, so they are of one run.
 	analysis := s.currentAnalysis
 	resp := s.leftOut()
+	root := s.currentRoot
 	s.mu.RUnlock()
 	if sp == nil {
 		writeError(w, http.StatusConflict, "no spec yet — generate first")
@@ -2187,6 +2192,7 @@ func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 	opts := insight.ExportOptions{
 		ConfigYAML: cfgYAML,
 		ModulePath: modulePath,
+		ProjectDir: root,
 		Redact:     r.URL.Query().Get("redact") == "1",
 	}
 	jsonFmt := r.URL.Query().Get("format") == "json"

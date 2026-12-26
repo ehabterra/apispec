@@ -389,6 +389,43 @@ func TestBuildExportMarkdown_Redact(t *testing.T) {
 	}
 }
 
+// A redacted export is pasted into issues, so a source position in it must not
+// name the directories the project lives in (#1065).
+func TestExportMarkdown_RedactsProjectPaths(t *testing.T) {
+	const module = "github.com/me/app"
+	for _, tc := range []struct{ name, dir, detail, want string }{
+		{"position", "/home/me/shop", "net/http.ServeMux.HandleFunc@/home/me/shop/api/main.go:68:3 (operation not attributed)",
+			"net/http.ServeMux.HandleFunc@api/main.go:68:3 (operation not attributed)"},
+		{"two positions", "/home/me/shop", "a@/home/me/shop/a.go:1:2, b@/home/me/shop/b/b.go:3:4", "a@a.go:1:2, b@b/b.go:3:4"},
+		{"root holding the module path", "/home/me/go/src/" + module, "f@/home/me/go/src/" + module + "/main.go:6:2", "f@main.go:6:2"},
+		{"windows", `C:\Users\me\shop`, `f@C:\Users\me\shop\api\main.go:6:2`, `f@api\main.go:6:2`},
+		{"sibling directory", "/srv/shop", "f@/srv/shop-two/main.go:6:2", "f@/srv/shop-two/main.go:6:2"},
+		{"route under a root of the same name", "/app", "GET /app/items, f@/app/main.go:6:2", "GET /app/items, f@main.go:6:2"},
+		{"root inside another path", "/app", "f@/go/pkg/mod/x/app/main.go:6:2", "f@/go/pkg/mod/x/app/main.go:6:2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := ExportOptions{
+				ModulePath: module,
+				ProjectDir: tc.dir,
+				Shortfalls: []Shortfall{{Category: "truncation", Count: 1, Detail: tc.detail}},
+			}
+			if md := BuildExportMarkdown(&OverviewReport{}, opts); !strings.Contains(md, "(1): "+tc.detail+"\n") {
+				t.Errorf("export without redaction changed %q\n%s", tc.detail, md)
+			}
+			opts.Redact = true
+			if md := BuildExportMarkdown(&OverviewReport{}, opts); !strings.Contains(md, "(1): "+tc.want+"\n") {
+				t.Errorf("redacted export is missing %q\n%s", tc.want, md)
+			}
+		})
+	}
+
+	ep := BuildEndpointExportMarkdown(&EndpointReport{Method: "GET", Path: "/x", HandlerPos: "/home/me/shop/api/main.go:12:1"},
+		ExportOptions{ProjectDir: "/home/me/shop", Redact: true})
+	if !strings.Contains(ep, "- Source: api/main.go:12:1\n") {
+		t.Errorf("endpoint export keeps the full source path:\n%s", ep)
+	}
+}
+
 // helpers
 func countOf(cs []Count, name string) int {
 	for _, c := range cs {

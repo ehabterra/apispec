@@ -47,7 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `strictFindings` and `notDocumented`, as `/api/insight/overview` does. The
   Quality gate card and the Strict mode checkboxes also read a gate of `all` as
   every category, so the card no longer says "passing" beside a failed strict
-  check (#1065).
+  check, and add up the findings of one category instead of showing the last.
+  With "redact identifiers" on, source paths inside the project are written
+  relative to it (#1065).
 
 - **A group chosen under an `if` is documented under each prefix when it nests or
   is passed to a helper.** With `g := r.Group("/base")` and

@@ -18,6 +18,8 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -26,7 +28,8 @@ import (
 type ExportOptions struct {
 	ConfigYAML string // current effective config, included so the AI can suggest config fixes
 	ModulePath string // used for redaction
-	Redact     bool   // replace the module path with a placeholder
+	ProjectDir string // module root on disk, used for redaction
+	Redact     bool   // replace the module path with a placeholder, and make paths inside ProjectDir relative
 
 	// Shortfalls and NotDocumented are what the run left out of the spec. The
 	// report is built from the spec, so it cannot know them: without these an
@@ -42,6 +45,33 @@ type Shortfall struct {
 	Detail   string
 }
 
+// redactor returns what every identifier written to an export goes through. It
+// changes nothing unless redaction was asked for.
+func (opts ExportOptions) redactor() func(string) string {
+	if !opts.Redact {
+		return func(s string) string { return s }
+	}
+	// A source position is absolute, so it names the user's directories. Only a
+	// Go file with a line number is taken for one: in a container the root can be
+	// "/app", which is also how a route may start.
+	var projectPos *regexp.Regexp
+	if opts.ProjectDir != "" {
+		root := strings.TrimRight(filepath.ToSlash(opts.ProjectDir), "/")
+		root = strings.ReplaceAll(regexp.QuoteMeta(root), "/", `[/\\]`)
+		projectPos = regexp.MustCompile(`(^|[^\w.-])` + root + `[/\\]([^\s:,@]*\.go:\d)`)
+	}
+	return func(s string) string {
+		// Before the module path, which a checkout under GOPATH has in its root.
+		if projectPos != nil {
+			s = projectPos.ReplaceAllString(s, "$1$2")
+		}
+		if opts.ModulePath != "" {
+			s = strings.ReplaceAll(s, opts.ModulePath, "example.com/app")
+		}
+		return s
+	}
+}
+
 // BuildExportMarkdown turns the open issues into a self-contained,
 // fix-ready prompt for an AI assistant. The same data that explains an
 // issue is what makes it exportable: route, problem, the component
@@ -51,12 +81,7 @@ type Shortfall struct {
 // Phase 3 is the whole-API bundle (every open issue). Per-endpoint
 // source snippets and the resolution trace are added in Phase 4.
 func BuildExportMarkdown(rep *OverviewReport, opts ExportOptions) string {
-	red := func(s string) string {
-		if opts.Redact && opts.ModulePath != "" {
-			return strings.ReplaceAll(s, opts.ModulePath, "example.com/app")
-		}
-		return s
-	}
+	red := opts.redactor()
 
 	var warns []Issue
 	for _, i := range rep.Issues {
@@ -162,12 +187,7 @@ func moduleRefPrefix(modulePath string) string {
 // trace, a window of the handler's source (pulled from its position),
 // and the config — so an AI can propose a code or config fix.
 func BuildEndpointExportMarkdown(rep *EndpointReport, opts ExportOptions) string {
-	red := func(s string) string {
-		if opts.Redact && opts.ModulePath != "" {
-			return strings.ReplaceAll(s, opts.ModulePath, "example.com/app")
-		}
-		return s
-	}
+	red := opts.redactor()
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# apispec — endpoint report\n\n")

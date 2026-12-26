@@ -228,6 +228,36 @@ func main() {
 	}
 }
 
+// An operation cut short that matches no route is named by where it is
+// registered, a full path. A redacted export is pasted into issues, so it names
+// the file from the module root (#1065).
+func TestRedactedExportHasNoLocalPath(t *testing.T) {
+	dir, err := filepath.Abs("../../testdata/route_table")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &UIServer{cfg: &ServerConfig{}, inputDir: dir}
+	if code, _, raw := postGenerate(t, s, GenerateRequest{Dir: dir, Limits: TrackerLimits{MaxNodesPerRoute: 1}}); code != http.StatusOK {
+		t.Fatalf("status %d: %s", code, raw)
+	}
+	export := func(query string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.handleInsightExport(rec, httptest.NewRequest(http.MethodGet, "/api/insight/export"+query, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("export status %d: %s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	if md := export(""); !strings.Contains(md, dir) {
+		t.Fatalf("the run names no source position, so this test checks nothing:\n%s", md)
+	}
+	md := export("?redact=1")
+	if strings.Contains(md, dir) || !strings.Contains(md, "HandleFunc@main.go:") {
+		t.Errorf("redacted export does not name the file from %s:\n%s", dir, md)
+	}
+}
+
 // A gate of "all" is every category to the server, so the page must expand it
 // before asking what is gated: a card that looked "paths" up in ["all"] said
 // "passing" beside a failed strict check (#1065). The check is shallow, like
