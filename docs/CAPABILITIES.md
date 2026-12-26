@@ -21,7 +21,7 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 ## Routing & handlers
 
 - Route groups, sub-routers, mounts and prefixes, including dependency-injected groups.
-- A group variable used for more than one group — with `g := r.Group("/v1")` and later `g = r.Group("/v2")`, each route gets the prefix and middleware of the group `g` held where the route is written. After an `if`/`else` that sets it both ways, the route is documented under each.
+- A group variable used for more than one group — with `g := r.Group("/v1")` and later `g = r.Group("/v2")`, each route gets the prefix and middleware of the group `g` held where the route is written. When an `if` may have changed it, the route is documented under each group it can be on.
 - Function literals (anonymous handlers) and handler factories — a route registered as a *call* that returns the framework's handler type (`g.POST("/users", h.Create())`), including when dispatched through an interface implemented in another package.
 - **House routers and house contexts, detected automatically** — a project that puts its own type in front of the framework is documented with no configuration. See [Automatic wrapper detection](CONFIGURATION.md#automatic-wrapper-detection).
 - Go 1.22 `net/http.ServeMux` method-aware routing — `mux.HandleFunc("GET /users/{id}", …)` splits into method + path, `{id}` wildcards become path parameters, and ServeMux-only syntax (`{path...}`, `{$}`) is normalised to OpenAPI templating.

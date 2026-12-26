@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.20] - 2026-12-26
+
+echo v5 and fiber v3 are supported. Routes on a group that changes under an
+`if`, in `main` or before it is passed to a helper, and routes registered inside
+a function literal, are documented at the paths they are served at, with the
+security of their own group, and middleware written as a function literal is
+read. Projects with generic calls are analysed faster. Paths, security,
+parameters and request bodies can change on regeneration; see Fixed. To stay on
+the earlier output for now, install `@v0.5.19`.
+
 ### Added
 
 - **Fiber v3 is supported.** Handlers taking the interface `fiber.Ctx`, which is
@@ -2849,7 +2859,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.19...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.20...HEAD
+[0.5.20]: https://github.com/ehabterra/apispec/compare/v0.5.19...v0.5.20
 [0.5.19]: https://github.com/ehabterra/apispec/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/ehabterra/apispec/compare/v0.5.17...v0.5.18
 [0.5.17]: https://github.com/ehabterra/apispec/compare/v0.5.16...v0.5.17
