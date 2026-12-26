@@ -34,6 +34,7 @@ func main() {
 	api.RouteChain(runtimePath()).Post(create)
 
 	app.Group("").Group("/x").Get("/", list)
+	app.Group("/api").Group("").RouteChain("/nested").Get(list)
 
 	app.Listen(":3000")
 }

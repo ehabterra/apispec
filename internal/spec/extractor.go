@@ -1150,18 +1150,26 @@ func (e *Extractor) chainedMountMissingPrefix(node TrackerNodeInterface, mountPa
 	if _, isMount := e.executeMountPattern(node); !isMount {
 		return false
 	}
-	parent := edge.ChainParent
-	for _, matcher := range e.routeMatchers {
-		impl, ok := matcher.(*RoutePatternMatcherImpl)
-		if ok && impl.pattern.PathFromMount && impl.MatchEdge(parent) {
+	// Walk past empty parent mounts. `Group("").Group("/x")` has no earlier
+	// prefix, so the visit with no prefix is the real one.
+	// `Group("/api").Group("").RouteChain("/events")` does: the unprefixed
+	// visit would document `/events` beside `/api/events`.
+	for parent := edge.ChainParent; parent != nil; parent = parent.ChainParent {
+		for _, matcher := range e.routeMatchers {
+			impl, ok := matcher.(*RoutePatternMatcherImpl)
+			if ok && impl.pattern.PathFromMount && impl.MatchEdge(parent) {
+				return true
+			}
+		}
+		parentInfo, parentMount := e.executeMountPattern(newEdgeNode(parent))
+		if !parentMount {
+			return false
+		}
+		if parentInfo.Path != "" {
 			return true
 		}
 	}
-	parentInfo, parentMount := e.executeMountPattern(newEdgeNode(parent))
-	// An empty parent prefix contributes nothing. The visit with no prefix is
-	// the real visit, not a duplicate: `app.Group("").Group("/x")` is served
-	// under `/x`.
-	return parentMount && parentInfo.Path != ""
+	return false
 }
 
 // startsNextRegistration reports whether next begins another route, or another
@@ -2028,7 +2036,10 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 	// An empty RouteChain path is still a mount: fiber serves
 	// `RouteChain("")` at the enclosing prefix, and at `/` on the app.
 	// Other mounts with an empty path keep the earlier rule and do not join.
-	emptyRouteChain := mountInfo.Path == "" && e.calleeMiddlewareRef(node.GetEdge()).FunctionName == "RouteChain"
+	edge := node.GetEdge()
+	emptyRouteChain := mountInfo.Path == "" && edge != nil &&
+		e.calleeMiddlewareRef(edge).FunctionName == "RouteChain" &&
+		matchesRecvType(e.contextProvider, &edge.Callee, "", fiberV3RouteChainRecv)
 	if !stripped && (mountInfo.Path != "" || emptyRouteChain) {
 		// A mount is reached again, with its own prefix already applied, through
 		// the argument nodes of its own call (chi Route's FuncLit, a Group's
