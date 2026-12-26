@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`apispecui`: the Overview names the unmapped auth middleware of the run it
+  shows.** The "Needs attention" row and the Security card took the list from the
+  tab's own last run, so after another tab generated the project again they could
+  name middleware that is mapped now, or miss new ones. `/api/insight/overview`
+  carries the list as `unresolvedSecurity`, and the page reads it from there
+  (#1058).
 - **Routes registered in one chained statement are documented each on its own.**
   fiber's and gin's methods return the router, so
   `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the
