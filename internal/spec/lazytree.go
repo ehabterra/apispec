@@ -373,6 +373,8 @@ type LazyTree struct {
 	routeArgs map[*metadata.CallArgument]bool
 	// closureFactories memoizes returnsClosure by callee.
 	closureFactories map[string]bool
+	// returnedFuncs memoizes returnedFunctionKeys by the constructor's BaseID.
+	returnedFuncs map[string][]string
 
 	// spreadElems memoizes the children a spread chain is replaced by, per
 	// (invocation, call), and where they are written — see spreadElementsFor.
@@ -2446,6 +2448,13 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	for _, methodKey := range n.methodBaseKeys() {
 		expandKey(methodKey)
 	}
+	// Function a constructor returns by name (`func newShow() http.HandlerFunc {
+	// return show }`): the constructor's body does not lead to it (issue #1148).
+	if n.isArgument && n.arg != nil && n.arg.GetKind() == metadata.KindCall && n.arg.Edge != nil {
+		for _, key := range t.returnedFunctionKeys(&n.arg.Edge.Callee) {
+			expandKey(key)
+		}
+	}
 	// Converted function (`http.HandlerFunc(getItem)`): the conversion names a
 	// TYPE, which has no body, so without this the function it converts is a dead
 	// end — its parameters, request body and responses never reach the route.
@@ -2499,6 +2508,12 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 		if i == 0 {
 			if edge := n.externalProducerEdge(producerID); edge != nil {
 				appendCallee(edge, false)
+			}
+			if rel := t.producerLink[producerID]; rel != nil && rel.Edge != nil &&
+				producedByOwnWrite(meta, rel) && n.producerMayReach(rel) {
+				for _, key := range t.returnedFunctionKeys(&rel.Edge.Callee) {
+					expandKey(key)
+				}
 			}
 		}
 		if !ownFrame {

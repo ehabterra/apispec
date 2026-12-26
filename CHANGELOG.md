@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A handler or middleware that a constructor returns by name is documented.**
+  With `func newShow() http.HandlerFunc { return show }`, the route in
+  `mux.HandleFunc("GET /x", newShow())` had no parameters and only a `default`
+  response, while a constructor that returns a function literal was read. A
+  returned method (`return a.show`), a conversion (`return
+  http.HandlerFunc(show)`) and a constructor that returns another one's result
+  are read too, for every framework. One that returns different functions on
+  different paths documents all of them (#1148).
 - **`apispecui`: the exported insight report says what the run left out.** The
   Markdown said "the spec resolved cleanly. Nothing to fix." while the page
   reported registrations not documented, even for a project where every one was
