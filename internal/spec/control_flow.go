@@ -392,11 +392,15 @@ func (idx *blockIndex) armsRewrite(from codePos, writes []codePos, to, read code
 		rewrites := true
 		for i := len(arms) - 1; i >= 0 && rewrites; i-- {
 			arm := arms[i]
-			if arm.Terminates || arm.skips(read) || (arm.FallsThrough && i+1 < len(arms)) {
-				continue // it never gets to read, or gets there by the next arm
-			}
 			armFrom := blockStart(from.file, arm.Block)
 			armTo := codePos{file: from.file, line: arm.EndLine, col: arm.EndCol + 1}
+			if arm.Terminates || arm.skips(read) || (arm.FallsThrough && i+1 < len(arms)) {
+				// It never gets to read, or gets there by the next arm, unless
+				// a `break` ahead of its last statement goes there first.
+				last := codePos{file: from.file, line: arm.EndLine, col: arm.EndCol}
+				rewrites = idx.onEveryPath(armFrom, last, armTo, read)
+				continue
+			}
 			rewrites = slices.ContainsFunc(writes, func(w codePos) bool {
 				return w.file == from.file && blockContains(arm.Block, w) && idx.onEveryPath(armFrom, w, armTo, read)
 			}) || idx.armsRewrite(armFrom, writes, armTo, read)

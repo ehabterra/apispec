@@ -43,6 +43,8 @@ func TestTestdata_ReusedGroupVar(t *testing.T) {
 		// Every arm moves the group; with no default, the first one stays too.
 		"/every/v1/x", "/every/v2/x", "/chain/a/r", "/chain/b/r", "/chain/c/r", "/switch/a/x", "/switch/b/x",
 		"/quit/on/x", "/part/x", "/part/a/x", "/part/b/x",
+		// A break or a goto gets to the call on the first group.
+		"/brk/x", "/brknew/x", "/fall/x", "/fallnew/x", "/fatal/on/x", "/jump/x", "/jumpa/x", "/jumpb/x",
 	}
 	cases := []struct {
 		name string
@@ -102,7 +104,7 @@ func TestTestdata_ReusedGroupVar(t *testing.T) {
 				"/plain1/y", "/plain2/x", "/shadow1/y", "/shadow2/x", "/shadow2/z",
 				"/m4a/y", "/m4b/x", "/ext/y", "/passed3/r", "/passed1/x",
 				"/admin/x", "/deep/s/y", "/sub/r", "/chosen/deep/x", "/pick1/only", "/pick3/r", "/pick3/only",
-				"/every/x", "/chain/r", "/switch/x", "/quit/x", // no run gets past the arms on the first group
+				"/every/x", "/chain/r", "/switch/x", "/quit/x", "/fatal/x", // no run gets past the arms on the first group
 			}
 			if tc.name == "chi" {
 				wrong = append(wrong, "/nested1/u/y", "/nested2/t/x", "/nested1/t/y", "/nested2/u/x")

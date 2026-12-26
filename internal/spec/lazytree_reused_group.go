@@ -403,10 +403,11 @@ func reachingLinks(meta *metadata.Metadata, flow *blockIndex, edge *metadata.Cal
 		writes[i] = assignmentPos(meta, w)
 	}
 	reach := make([]*metadata.AssignmentLink, 0, len(chosen))
+	ordered := body.vars == nil || !body.vars.Jumps // a goto may jump over both arms
 	for _, pos := range writes {
 		// An `if` with an `else` that moves the group in both arms leaves no run
 		// where the call is made on the one before it.
-		if len(writes) > 1 && flow.rewrittenBefore(pos, writes, at.pos) {
+		if ordered && len(writes) > 1 && flow.rewrittenBefore(pos, writes, at.pos) {
 			continue
 		}
 		i := slices.IndexFunc(rels, func(rel *metadata.AssignmentLink) bool {

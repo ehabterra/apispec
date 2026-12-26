@@ -10,6 +10,7 @@
 package main
 
 import (
+	"log"
 	"os"
 
 	"github.com/gofiber/fiber/v2"
@@ -206,6 +207,58 @@ func everyArm(r *fiber.App) {
 	q.Get("/x", h)
 }
 
+// A `break` ahead of an arm's last statement gets to the call before the arm can
+// return or fall through, so the first group is served too. An arm that ends the
+// program never gets there (#1071).
+func leavesEarly(r *fiber.App) {
+	g := r.Group("/brk")
+	switch {
+	case cond():
+		if cond() {
+			break
+		}
+		return
+	default:
+		g = r.Group("/brknew")
+	}
+	g.Get("/x", h)
+
+	f := r.Group("/fall")
+	switch {
+	case cond():
+		if cond() {
+			break
+		}
+		fallthrough
+	default:
+		f = r.Group("/fallnew")
+	}
+	f.Get("/x", h)
+
+	e := r.Group("/fatal")
+	if cond() {
+		e = e.Group("/on")
+	} else {
+		log.Fatal("no")
+	}
+	e.Get("/x", h)
+}
+
+// A `goto` over the conditional leaves the variable on its first group (#1071).
+func jumpsOver(r *fiber.App) {
+	g := r.Group("/jump")
+	if cond() {
+		goto routes
+	}
+	if cond() {
+		g = r.Group("/jumpa")
+	} else {
+		g = r.Group("/jumpb")
+	}
+routes:
+	g.Get("/x", h)
+}
+
 func main() {
 	r := fiber.New()
 	plain(r)
@@ -221,6 +274,8 @@ func main() {
 	chosen(r)
 	passedChosen(r)
 	everyArm(r)
+	leavesEarly(r)
+	jumpsOver(r)
 	// The variable is reassigned in main itself, the entry function.
 	g := r.Group("/m4a")
 	g.Get("/x", h)

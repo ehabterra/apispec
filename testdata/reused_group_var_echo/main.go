@@ -10,6 +10,7 @@
 package main
 
 import (
+	"log"
 	"net/http"
 	"os"
 
@@ -207,6 +208,58 @@ func everyArm(r *echo.Echo) {
 	q.GET("/x", h)
 }
 
+// A `break` ahead of an arm's last statement gets to the call before the arm can
+// return or fall through, so the first group is served too. An arm that ends the
+// program never gets there (#1071).
+func leavesEarly(r *echo.Echo) {
+	g := r.Group("/brk")
+	switch {
+	case cond():
+		if cond() {
+			break
+		}
+		return
+	default:
+		g = r.Group("/brknew")
+	}
+	g.GET("/x", h)
+
+	f := r.Group("/fall")
+	switch {
+	case cond():
+		if cond() {
+			break
+		}
+		fallthrough
+	default:
+		f = r.Group("/fallnew")
+	}
+	f.GET("/x", h)
+
+	e := r.Group("/fatal")
+	if cond() {
+		e = e.Group("/on")
+	} else {
+		log.Fatal("no")
+	}
+	e.GET("/x", h)
+}
+
+// A `goto` over the conditional leaves the variable on its first group (#1071).
+func jumpsOver(r *echo.Echo) {
+	g := r.Group("/jump")
+	if cond() {
+		goto routes
+	}
+	if cond() {
+		g = r.Group("/jumpa")
+	} else {
+		g = r.Group("/jumpb")
+	}
+routes:
+	g.GET("/x", h)
+}
+
 func main() {
 	r := echo.New()
 	plain(r)
@@ -222,6 +275,8 @@ func main() {
 	chosen(r)
 	passedChosen(r)
 	everyArm(r)
+	leavesEarly(r)
+	jumpsOver(r)
 	// The variable is reassigned in main itself, the entry function.
 	g := r.Group("/m4a")
 	g.GET("/x", h)

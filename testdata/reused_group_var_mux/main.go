@@ -10,6 +10,7 @@
 package main
 
 import (
+	"log"
 	"net/http"
 	"os"
 
@@ -207,6 +208,58 @@ func everyArm(r *mux.Router) {
 	q.HandleFunc("/x", h)
 }
 
+// A `break` ahead of an arm's last statement gets to the call before the arm can
+// return or fall through, so the first group is served too. An arm that ends the
+// program never gets there (#1071).
+func leavesEarly(r *mux.Router) {
+	g := r.PathPrefix("/brk").Subrouter()
+	switch {
+	case cond():
+		if cond() {
+			break
+		}
+		return
+	default:
+		g = r.PathPrefix("/brknew").Subrouter()
+	}
+	g.HandleFunc("/x", h)
+
+	f := r.PathPrefix("/fall").Subrouter()
+	switch {
+	case cond():
+		if cond() {
+			break
+		}
+		fallthrough
+	default:
+		f = r.PathPrefix("/fallnew").Subrouter()
+	}
+	f.HandleFunc("/x", h)
+
+	e := r.PathPrefix("/fatal").Subrouter()
+	if cond() {
+		e = e.PathPrefix("/on").Subrouter()
+	} else {
+		log.Fatal("no")
+	}
+	e.HandleFunc("/x", h)
+}
+
+// A `goto` over the conditional leaves the variable on its first group (#1071).
+func jumpsOver(r *mux.Router) {
+	g := r.PathPrefix("/jump").Subrouter()
+	if cond() {
+		goto routes
+	}
+	if cond() {
+		g = r.PathPrefix("/jumpa").Subrouter()
+	} else {
+		g = r.PathPrefix("/jumpb").Subrouter()
+	}
+routes:
+	g.HandleFunc("/x", h)
+}
+
 func main() {
 	r := mux.NewRouter()
 	plain(r)
@@ -222,6 +275,8 @@ func main() {
 	chosen(r)
 	passedChosen(r)
 	everyArm(r)
+	leavesEarly(r)
+	jumpsOver(r)
 	// The variable is reassigned in main itself, the entry function.
 	g := r.PathPrefix("/m4a").Subrouter()
 	g.HandleFunc("/x", h)
