@@ -198,3 +198,37 @@ func TestTestdata_GinBindWith(t *testing.T) {
 		"application/x-www-form-urlencoded": "_FormPayload",
 	})
 }
+
+func TestGinBinderSelection(t *testing.T) {
+	cfg := spec.DefaultGinConfig()
+	const jsonType = "application/vnd.api+json"
+	cfg.Defaults.RequestContentType = jsonType
+	out := loadTestdata(t, "gin_bind_with", cfg)
+	for _, path := range []string{"/auto-get", "/should-get", "/form-get"} {
+		if op := out.Paths[path].Get; op == nil || op.RequestBody != nil {
+			t.Errorf("%s: expected GET without a body", path)
+		}
+	}
+	check := func(path, media string) *spec.Schema {
+		t.Helper()
+		op := out.Paths[path].Post
+		if op == nil || op.RequestBody == nil || op.RequestBody.Content[media].Schema == nil {
+			t.Errorf("%s: missing %s", path, media)
+			return &spec.Schema{}
+		}
+		return op.RequestBody.Content[media].Schema
+	}
+	for _, path := range []string{"/dynamic-binder", "/conditional-binder", "/body-with-json", "/legacy-bind-with", "/map-or-struct"} {
+		check(path, jsonType)
+	}
+	check("/map-or-struct", "application/xml")
+	for path, ct := range map[string]string{"/scalar-xml": "application/xml", "/scalar-form": "application/x-www-form-urlencoded"} {
+		schema := check(path, ct)
+		if schema.Properties["Code"] == nil || schema.Properties["name"] == nil {
+			t.Errorf("%s: want Code and name, got %v", path, schema.Properties)
+		}
+	}
+	if !check("/old-input", "application/xml").Deprecated {
+		t.Error("deprecated flag lost on XML input")
+	}
+}

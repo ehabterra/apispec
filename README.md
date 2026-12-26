@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -98,7 +98,7 @@ than after an afternoon:
 | **Document an existing service** that has no spec at all | ✅ Nothing to annotate — point it at the module and read the result. Set [`naming`](docs/CONFIGURATION.md#naming) for readable operation ids. |
 | Publish a **contract for partners or third-party SDKs** | ⚠️ **Review it first.** The error contract, field optionality and some media types are under-stated — see [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state). Treat the output as a draft to curate. |
 | Work **spec-first** — the spec is the source of truth, the code follows | ❌ Wrong tool by design. APISpec derives the spec *from* the code. Use oapi-codegen or ogen; APISpec can still document the server they generate. |
-| Document routes assembled at **runtime** (route tables, config files, plugins) | ❌ Statically unknowable. APISpec reports these rather than guessing — [`UnresolvedPaths()`](docs/LIMITATIONS.md#what-apispec-cannot-see) names each one. |
+| Document routes assembled at **runtime** (route tables, config files, plugins) | ❌ Statically unknowable. APISpec reports these rather than guessing — [`UnresolvedPaths()`](docs/LIMITATIONS.md#what-apispec-cannot-see) names each one, except a route table on a router with a prefix ([#1085](https://github.com/ehabterra/apispec/issues/1085)). |
 
 > [!IMPORTANT]
 > **By default APISpec exits `0` even when it could not resolve everything.**
@@ -116,8 +116,7 @@ than guessing one option. Where it stops:
 
 - **Responses written by middleware** — an auth middleware's `401`, a rate
   limiter's `429` — happen outside the handler, so they are not on the
-  operations they protect, and [`overrides`](docs/CONFIGURATION.md#overrides)
-  cannot add a response today.
+  operations they protect. Add them with [`overrides`](docs/CONFIGURATION.md#overrides).
 - **A route registered behind a runtime condition** (an env var, a feature
   flag) is documented as always present.
 - **Routes built from a runtime table** (`for _, r := range routes`) are
@@ -275,8 +274,8 @@ handler was reached by following `r.GET`'s handler argument, not by matching a
 comment. `gin.H` is a map, so `H` is an open object. `c.Param` returns a
 string, but this handler refuses an `id` that `strconv.Atoi` cannot read, so `id`
 is documented as `integer`. If it fell back to a value of its own instead, `id`
-would stay `string`. (This is on `main` and comes with the next release; v0.5.18
-and earlier give `string` here.) (By
+would stay `string`. (From v0.5.19; earlier
+versions give `string` here.) (By
 default operation ids and schema names are fully-qualified Go symbols; see the
 next section.)
 
@@ -310,12 +309,16 @@ for a reason you cannot see.
 | Framework | Routes & methods | Path params | Groups / mounting | Request body | Responses | Auth |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | **[Gin](https://apispec.ehabterra.com/gin-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **[Echo](https://apispec.ehabterra.com/echo-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **[Echo](https://apispec.ehabterra.com/echo-openapi-generator/)** (v4 and v5) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Chi](https://apispec.ehabterra.com/chi-openapi-generator/)** | ✅ | ✅ | ✅ (incl. `render`) | ✅ | ✅ | ✅ |
-| **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** (v2 and v3) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Gorilla Mux](https://apispec.ehabterra.com/gorilla-mux-openapi-generator/)** | ✅ | ✅ | ✅ (`PathPrefix`, `Subrouter`) | ✅ | ✅ | ✅ |
 | **[httprouter](https://apispec.ehabterra.com/httprouter-openapi-generator/)** (julienschmidt; from v0.5.14) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
 | **[`net/http`](https://apispec.ehabterra.com/net-http-openapi-generator/)** | ✅ (Go 1.22 method patterns) | ✅ (`{id}`, `r.PathValue`) | basic | ✅ | ✅ | ✅ |
+
+Echo v5, where the context is `*echo.Context`, and fiber v3, where it is the
+interface `fiber.Ctx`, are read like v4 and v2. What their newer parts leave out
+is in [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-cannot-see).
 
 Beyond the matrix, and with no configuration: **your own router and context
 types** (`func (r *Router) Get(...)`, `ctx.JSON/Bind/Query`), **mixed
@@ -422,7 +425,7 @@ patterns. Reach for a config file when you want to:
 | Pin how a Go type renders (`uuid.UUID`, `time.Time`, a house enum) | [`typeMapping`](docs/CONFIGURATION.md#typemapping) / [`externalTypes`](docs/CONFIGURATION.md#externaltypes) |
 | Keep internal packages or ops endpoints out of the spec | [`include` / `exclude`](docs/CONFIGURATION.md#include--exclude) |
 | Map a house auth middleware to a security scheme | [`securityMappings`](docs/CONFIGURATION.md#security-security-securityschemes-securitymappings) |
-| Fix a summary or tags by hand | [`overrides`](docs/CONFIGURATION.md#overrides) |
+| Fix a summary, description or response by hand | [`overrides`](docs/CONFIGURATION.md#overrides) |
 | Teach it a bespoke router, wrapper or decoder | [`framework`](docs/CONFIGURATION.md#framework-advanced) |
 
 A config is layered over the detected defaults, so write only what you want to
@@ -549,6 +552,7 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AMhDTam"><img src="https://github.com/MhDTam.png?size=96" width="48" height="48" alt="@MhDTam" title="@MhDTam"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Amedlabib"><img src="https://github.com/medlabib.png?size=96" width="48" height="48" alt="@medlabib" title="@medlabib"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aabdelrahmanwesamgad"><img src="https://github.com/abdelrahmanwesamgad.png?size=96" width="48" height="48" alt="@abdelrahmanwesamgad" title="@abdelrahmanwesamgad"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAws-Abdulsattar"><img src="https://github.com/Aws-Abdulsattar.png?size=96" width="48" height="48" alt="@Aws-Abdulsattar" title="@Aws-Abdulsattar"></a>
 </p>
 <!-- markdownlint-enable MD033 -->
 

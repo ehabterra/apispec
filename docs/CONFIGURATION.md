@@ -39,7 +39,8 @@ example](#minimal-example-gin) below, or from the effective config that
     ```
 
     A misspelt name fails the run and lists the valid ones. An empty list
-    (`routePatterns: []`) still means *none*.
+    (`routePatterns: []`) still means *none*, and so does a list that is named in
+    `replaceDefaults` but not written at all.
 - **Presets still apply on top of your config.** Import-gated security/auth
   mappings, CLI entrypoint fields and derived router-wrapper patterns are added
   to whatever you supply; your own entries take precedence.
@@ -126,7 +127,7 @@ framework:
 | `externalDocs` | object | OpenAPI `externalDocs` block. |
 | `typeMapping` | list | Map a Go type to a fixed OpenAPI schema. |
 | `externalTypes` | list | Give a package/external type a custom schema. |
-| `overrides` | list | Per-handler summary and tags. |
+| `overrides` | list | Per-handler summary, description, tags and response overrides. |
 | `include` / `exclude` | object | Filter which files/packages/functions/types are analysed. |
 | `defaults` | object | Fallback content types and response status. |
 | `naming` | object | How operationIds and component names are spelled. |
@@ -235,24 +236,28 @@ externalTypes:
 
 ## `overrides`
 
-Manual, per-handler overrides applied by function name. Today they set an
-operation's summary and tags; they cannot add, remove or retype a response.
+Manual, per-handler overrides applied by function name. Useful when static
+analysis cannot recover a summary or description, when middleware adds a status
+outside the handler, or when a response's body type needs to be set by hand;
+they do not remove statuses already detected on the route.
 
 ```yaml
 overrides:
-  - functionName: github.com/your-org/service/internal/api.GetUser
+  - functionName: GetUser
     summary: Fetch a user by ID
+    description: Returns the user record for the given ID.
+    responseStatus: 401
     tags: [users]
 ```
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `functionName` | string | The handler's package-qualified name, as the default `full` operationId shows it for a function handler. A bare `GetUser` matches nothing. |
-| `summary` | string | Operation summary. |
+| `functionName` | string | Bare function or method name (`GetUser`), receiver and method (`Handler.GetUser`), package-qualified name (`api.GetUser`), or full import path (`github.com/your-org/service/internal/api.GetUser`). A bare name matches every handler of that name across packages; qualify with `pkg.Func` or `Type.Method` to target one. For a handler read from a struct field (`deps.Handler.List`), `Type.Method` names the method's receiver type (`UserHandler.List`), not the field; the field path matches only in full (`Deps.Handler.List`, or with its package). A handler held in a local variable or a parameter (`fv := api.GetUser`), or written as a function literal, matches no override. |
+| `summary` | string | Operation summary (replaces any Go doc-comment summary). |
+| `description` | string | Operation description (replaces any Go doc-comment description). |
 | `tags` | list | Operation tags. |
-| `description` | string | Accepted, but not used. |
-| `responseStatus` | int | Accepted, but adds no response and changes none. |
-| `responseType` | string | Does not change a typed response's body. A response with no body, such as a redirect or a status-only write, gets a `content` entry without a schema. |
+| `responseStatus` | int | Adds that status response if absent, or selects the existing one; other statuses on the operation stay. |
+| `responseType` | string | Go type for the body of the response `responseStatus` names. When `responseStatus` is omitted, sets the body of the 2xx response(s) (or existing responses when none is 2xx, or creates a response at `defaults.responseStatus` when the route has none). Write generic type arguments with their import path (`common.Page[github.com/your-org/service/internal/api.User]`): a bare argument, the `User` in `common.Page[User]`, can resolve to a `User` declared in the generic type's package rather than the handler's. |
 
 ## `include` / `exclude`
 
@@ -541,7 +546,7 @@ Sub-keys of `framework`:
 | Key | Purpose |
 |-----|---------|
 | `routePatterns` | How routes are registered (method/path/handler extraction). |
-| `requestBodyPatterns` | Calls that bind a request body to a Go type. |
+| `requestBodyPatterns` | Calls that bind a request body to a Go type. For calls such as Gin’s `ShouldBindWith(&v, binding.XML)`, `mediaTypeArgIndex` selects the binder argument (zero-based). Entries in `mediaTypeBindings` match its `pkgRegex` and `nameRegex`, then set `contentType` or mark a parameter-only binder with `nonBody: true`. A fixed-format shortcut can set `defaultContentType` directly. |
 | `responsePatterns` | Calls that write a response (status + body type). **Anchor any pattern that extracts a body type** — see below. |
 | `paramPatterns` | Calls that read a parameter, and its `in:` location. |
 | `mountPatterns` | Sub-router mounting (path-prefix composition). |

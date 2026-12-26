@@ -227,6 +227,9 @@ export function openProject() {
 export async function pickProject(dir) {
   closeBrowse();
   if (!dir) return;
+  // A config load still pending belongs to the previous project; drop it so it
+  // cannot overwrite the settings the new project is about to apply.
+  cancelConfigLoad();
   setStatus("loading project…");
   try {
     applyDetect(await api.project(dir));
@@ -284,7 +287,12 @@ const STUCK_STOP_MS = 4000;
 let activeRun = 0;
 
 export async function generate(opts = {}) {
+  // A config load that has read its file but still waits for the framework
+  // preset is part of the configuration Generate must use. Wait for it so a
+  // run cannot publish the old security sections while the load commits.
+  if (pendingConfigLoad) await pendingConfigLoad;
   const s = getState();
+  if (s.configLoading) return;
   const force = !!opts.force;
   // Force bypasses the in-progress guard so it can supersede a run that's
   // already being tracked (e.g. a stuck-stopping attached run).
@@ -467,19 +475,82 @@ export function openSaveConfig() {
   });
 }
 
+// Each config load gets a sequence number so a slower earlier load cannot
+// overwrite the result of a newer one that already committed.
+let configLoadSeq = 0;
+// A load settles when its file read finishes (or fails); a Generate started
+// meanwhile waits for it instead of using the older config.
+let pendingConfigLoad = null;
+
+// cancelConfigLoad discards any config load still in flight (its result is
+// ignored when it arrives) and releases the editors it locked.
+function cancelConfigLoad() {
+  configLoadSeq++;
+  pendingConfigLoad = null;
+  setState({ configLoading: false });
+}
+
+// getJSONWithTimeout bounds a preset lookup and other load requests, so a
+// pending request can always be recovered from.
+async function getJSONWithTimeout(url, ms) {
+  if (typeof AbortController === "undefined") return getJSON(url);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { signal: ctl.signal });
+    if (!r.ok) throw new Error((await r.text()) || r.status);
+    return await r.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadConfigNow(path, seq) {
+  const project = getState().project;
+  try {
+    // The server layers the file's framework block over the project's preset
+    // for the framework that is selected now. If the selector changes while a
+    // request is pending, ask again for the new selection before committing.
+    for (;;) {
+      const fw = getState().framework || "net/http";
+      const d = await getJSONWithTimeout(
+        "/api/load-config?path=" + encodeURIComponent(path) + "&framework=" + encodeURIComponent(fw),
+        15000,
+      );
+      if (seq !== configLoadSeq || getState().project !== project) return false;
+      if ((getState().framework || "net/http") !== fw) continue;
+      applyConfigSections(d.config);
+      if (d.config && d.config.framework) {
+        setState({ frameworkConfig: d.config.framework });
+      }
+      setStatus("config loaded from " + path, "ok");
+      return true;
+    }
+  } catch (e) {
+    if (seq !== configLoadSeq || getState().project !== project) return false;
+    setStatus("load failed: " + e.message, "err");
+    return false;
+  }
+}
+
 async function loadConfigFile(path) {
   closeBrowse();
-  if (!path) return;
+  if (!path) return false;
+  const seq = ++configLoadSeq;
+  // Stop any focused editor from accepting changes while the load is pending;
+  // ConfigMode also marks the editor inert until configLoading clears.
+  if (typeof document !== "undefined" && document.activeElement && document.activeElement.blur) {
+    document.activeElement.blur();
+  }
+  setState({ configLoading: true });
   setStatus("loading config…");
+  const run = loadConfigNow(path, seq);
+  pendingConfigLoad = run;
   try {
-    const d = await getJSON("/api/load-config?path=" + encodeURIComponent(path));
-    applyConfigSections(d.config);
-    if (d.config && d.config.framework) {
-      setState({ frameworkConfig: d.config.framework });
-    }
-    setStatus("config loaded from " + path, "ok");
-  } catch (e) {
-    setStatus("load failed: " + e.message, "err");
+    return await run;
+  } finally {
+    if (pendingConfigLoad === run) pendingConfigLoad = null;
+    if (seq === configLoadSeq) setState({ configLoading: false });
   }
 }
 
@@ -490,12 +561,45 @@ async function saveConfigFile(path) {
 }
 
 // useSuggestedConfig loads the apispec.yaml the server found in the project and
-// clears the suggestion. dismissSuggestedConfig just hides it for the session.
+// clears the suggestion only when the load succeeded, so a failed load leaves
+// the banner available for a retry. dismissSuggestedConfig hides it for the session.
 export async function useSuggestedConfig() {
   const path = getState().suggestedConfigPath;
+  const project = getState().project;
   if (!path) return;
-  await loadConfigFile(path);
-  setState({ suggestedConfigPath: "" });
+  const ok = await loadConfigFile(path);
+  // Clear only the suggestion this load was started for; a successor project's
+  // suggestion must survive a superseded load.
+  if (ok && getState().project === project && getState().suggestedConfigPath === path) {
+    setState({ suggestedConfigPath: "" });
+  }
+}
+
+// selectFramework switches the framework and refreshes the detection block so
+// Generate never sends a frameworkConfig inherited from the previous framework.
+// The old block is dropped at once; the new framework's preset arrives from
+// the server and is applied only if that framework is still selected.
+export async function selectFramework(fw) {
+  if (!fw || fw === (getState().framework || "net/http")) return;
+  const loadSeq = configLoadSeq;
+  setState({ framework: fw, frameworkConfig: null });
+  setStatus("loading " + fw + " defaults…");
+  try {
+    const d = await getJSONWithTimeout(
+      "/api/default-framework?framework=" + encodeURIComponent(fw),
+      15000,
+    );
+    if ((getState().framework || "net/http") !== fw) return;
+    // A config file loaded while this preset was in flight already put its
+    // lists in place; do not overwrite them with the preset reply.
+    if (configLoadSeq !== loadSeq) return;
+    setState({ frameworkConfig: d.frameworkConfig || null });
+    setStatus("loaded " + fw + " detection defaults", "ok");
+  } catch (e) {
+    if ((getState().framework || "net/http") !== fw) return;
+    if (configLoadSeq !== loadSeq) return;
+    setStatus(e.message, "err");
+  }
 }
 
 export function dismissSuggestedConfig() {

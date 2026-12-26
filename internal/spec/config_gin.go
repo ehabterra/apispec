@@ -33,7 +33,6 @@ var ginRequestContext = RequestContextConfig{
 // DefaultGinConfig returns a default configuration for the Gin framework.
 func DefaultGinConfig() *APISpecConfig {
 	// gin's request context, the receiver of its param/bind/response helpers.
-	const ginContextRecv = "^github\\.com/gin-gonic/gin\\.\\*Context$"
 
 	responsePatterns := netHTTPResponsePatterns()
 	// gin's own writer, `c.Writer` (issue #576). Its WriteHeader only records
@@ -412,6 +411,10 @@ func DefaultGinConfig() *APISpecConfig {
 	}
 }
 
+const ginAutoBindRegex = `^(?i)(Bind|ShouldBind)$`
+
+const ginContextRecv = "^github\\.com/gin-gonic/gin\\.\\*Context$"
+
 const ginBindingPkgRegex = `^github\.com/gin-gonic/gin/binding$`
 
 // ginRequestBodyPatterns lists gin's body-binding helpers on *gin.Context:
@@ -431,7 +434,7 @@ func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
 		}
 	}
 	return []RequestBodyPattern{
-		body(`^(?i)(Bind|ShouldBind)$`, ""),
+		body(ginAutoBindRegex, ""),
 		body(`^(?i)(BindJSON|ShouldBindJSON|ShouldBindBodyWithJSON)$`, contentTypeJSON),
 		body(`^(?i)(BindXML|ShouldBindXML|ShouldBindBodyWithXML)$`, contentTypeXML),
 		body(`^(?i)(BindYAML|ShouldBindYAML|ShouldBindBodyWithYAML)$`, contentTypeYAML),
@@ -451,7 +454,7 @@ func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^YAML$`, ContentType: contentTypeYAML},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^TOML$`, ContentType: contentTypeTOML},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^ProtoBuf$`, ContentType: contentTypeProtobuf},
-				{PkgRegex: ginBindingPkgRegex, NameRegex: `^MsgPack$`, ContentType: contentTypeMsgPack},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^MsgPack$`, ContentType: contentTypeGinMsgPack},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^Plain$`, ContentType: contentTypePlain},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^(Form|FormPost)$`, ContentType: contentTypeFormURLEncoded},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^FormMultipart$`, ContentType: contentTypeMultipartForm},

@@ -155,10 +155,14 @@ func TestPreferRequestInfoAlternates(t *testing.T) {
 		t.Errorf("unexpected XML alternate or component types: %+v", got)
 	}
 
-	// A generic body must not pollute a concrete body's alternates.
-	kept := preferRequestInfo(merged, genericReq)
-	if kept != merged {
-		t.Errorf("generic body overwrote or altered concrete body: %+v", kept)
+	// Prefer a concrete schema only among binds of the same media type.
+	if got := preferRequestInfo(merged, genericReq); got.Alternates[contentTypeXML] != genericReq.Schema {
+		t.Error("lost generic XML alongside JSON and form")
+	}
+	for _, got := range []*RequestInfo{preferRequestInfo(xmlReq, genericReq), preferRequestInfo(genericReq, xmlReq)} {
+		if got.Schema != xmlReq.Schema {
+			t.Error("generic XML displaced concrete XML")
+		}
 	}
 
 	// Third distinct media type composes cleanly.
@@ -187,7 +191,7 @@ func TestGinBindWithMethodScope(t *testing.T) {
 	arms := armScope{scope: handlerScope{file: "handler.go", start: pos(1), end: pos(30)}, ranges: map[string][]lineRange{"POST": {{start: 5, end: 9}}, "PUT": {{start: 15, end: 19}}}}
 	post := &RequestInfo{ContentType: contentTypeJSON, Schema: &Schema{Ref: "A"}, EntrySites: []codePos{pos(6)}}
 	put := &RequestInfo{ContentType: contentTypeXML, Schema: &Schema{Ref: "B"}, File: "handler.go", Line: 16}
-	route := &RouteInfo{Request: preferRequestInfo(post, put)}
+	route := &RouteInfo{Request: preferRequestInfo(post, put), requestReads: []*RequestInfo{post, put}}
 	for method, want := range map[string]*RequestInfo{"POST": post, "PUT": put} {
 		arms.method = method
 		got := routeScopedToArm(route, arms, "").Request

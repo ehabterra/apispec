@@ -162,6 +162,16 @@ func collectBoundFields(meta *metadata.Metadata, typ *metadata.Type, binding Str
 			embedded := embeddedType(meta, getStringFromPool(meta, typ.Embeds[next]), pkg)
 			if embedded != nil && isStructType(meta, embedded) {
 				collectBoundFields(meta, embedded, binding, depth+1, visited, out)
+			} else if embedded != nil && binding.In == "" {
+				// Inline request bodies also bind an exported scalar embed by its type name.
+				name := embeddedFieldName(getStringFromPool(meta, typ.Embeds[next]))
+				if ast.IsExported(name) {
+					f := metadata.Field{Name: meta.StringPool.Get(name), Type: typ.Embeds[next], Comments: metadata.NoString}
+					if next < len(typ.EmbedComments) {
+						f.Comments = typ.EmbedComments[next]
+					}
+					*out = append(*out, boundField{name: name, field: f, pkg: pkg, depth: depth, owner: typ})
+				}
 			}
 		}
 	}

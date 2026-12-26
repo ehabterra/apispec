@@ -126,8 +126,10 @@ func dynamicNameList(name string) []string {
 // route stays addressable instead of losing the segment (issue #34).
 func placeholderFor(arg *metadata.CallArgument) (path, dynamicName string) {
 	name := arg.GetName()
-	if name == "" && arg.Fun != nil {
-		name = arg.Fun.GetName()
+	if name == "" {
+		// A selector callee (`conf.BaseUri(...)`, `pkg.Fn(...)`) keeps its name
+		// in Fun.Sel, so Fun.GetName() alone would miss it (issue #692).
+		name = calleeNameOf(arg.Fun)
 	}
 	if name == "" && arg.Sel != nil {
 		name = arg.Sel.GetName()
@@ -1038,7 +1040,7 @@ func (r *RoutePatternMatcherImpl) GetPriority() int {
 	if r.pattern.RecvTypeRegex != "" || r.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += r.pattern.configLayer * configPatternPriority
+	priority += r.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -1873,7 +1875,7 @@ func (m *MountPatternMatcherImpl) GetPriority() int {
 	if m.pattern.RecvTypeRegex != "" || m.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += m.pattern.configLayer * configPatternPriority
+	priority += m.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -2041,7 +2043,7 @@ func (s *SecurityPatternMatcherImpl) GetPriority() int {
 	if s.pattern.RecvTypeRegex != "" || s.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += s.pattern.configLayer * configPatternPriority
+	priority += s.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -2296,17 +2298,30 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 	}
 
 	edge := node.GetEdge()
-	contentType := r.cfg.Defaults.RequestContentType
-	if r.pattern.DefaultContentType != "" {
-		contentType = r.pattern.DefaultContentType
+	// On GET Gin reads query parameters for automatic binding and binding.Form.
+	// Explicit fixed formats, including binding.FormPost, still read a body.
+	ginGet := r.pattern.RecvTypeRegex == ginContextRecv && route.Method == "GET"
+	if ginGet && r.pattern.CallRegex == ginAutoBindRegex {
+		return nil
 	}
+	contentType := r.pattern.DefaultContentType
 	if ct, nonBody, matched := resolveMediaTypeBinding(r.contextProvider, r.pattern, edge, node); matched {
 		if nonBody {
 			return nil
 		}
+		if ginGet && ct == contentTypeFormURLEncoded {
+			_, name := resolveSymbolArg(r.contextProvider, edge.Args[r.pattern.MediaTypeArgIndex], node)
+			if name == "Form" {
+				return nil
+			}
+		}
 		if ct != "" {
 			contentType = ct
 		}
+	}
+	def := r.cfg.Defaults.RequestContentType
+	if contentType == "" || (contentType == contentTypeJSON && isJSONMediaType(def)) {
+		contentType = def
 	}
 
 	reqInfo := &RequestInfo{
@@ -2373,6 +2388,13 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 			}
 		}
 
+		if instance, ok := receiverInstance(arg, typeNode, route); ok {
+			bodyType, oneOfTypes = instance, nil
+			if r.pattern.Deref {
+				bodyType = strings.TrimPrefix(bodyType, "*")
+			}
+		}
+
 		// Fold a generic instantiation into the internal form so a generic
 		// request body keys to the same clean component as the equivalent
 		// response body (no duplicate schema). Mirrors the response matcher.
@@ -2418,8 +2440,16 @@ func bindingAssignment(cp ContextProvider, edge *metadata.CallGraphEdge, arg *me
 			if !pos.beforeOrAt(use) {
 				continue
 			}
-			if impl, ok := cp.(*ContextProviderImpl); ok && assigns[i].Decl && impl.controlFlow().declaredAway(pos, use) {
-				continue
+			if impl, ok := cp.(*ContextProviderImpl); ok {
+				flow := impl.controlFlow()
+				if assigns[i].Decl && flow.declaredAway(pos, use) || flow.exclusive(pos, use) {
+					continue
+				}
+				// A conditional write can change the binder, so an earlier assignment
+				// cannot establish the value at the call either.
+				if !flow.dominates(pos, use) {
+					return nil
+				}
 			}
 		}
 		return &assigns[i].Value
@@ -2813,6 +2843,9 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 					verbs = append(verbs, verb)
 				}
 			}
+		}
+		if len(verbs) == 0 {
+			return r.packageListVerbs(edge)
 		}
 		return verbs
 	}

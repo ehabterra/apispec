@@ -29,7 +29,10 @@
 // See docs/TYPE_MODEL.md for the migration history and remaining work.
 package typemodel
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Sep separates a package path from a type or function name in the internal
 // string encoding (`pkg-->Type`). This is the single source of truth;
@@ -339,6 +342,7 @@ const (
 	renderDotted renderMode = iota
 	renderInternal
 	renderSimple
+	renderShortArgs
 )
 
 // String renders the go/types-style dotted form (pkg.Type[pkg.Arg]) with all
@@ -354,6 +358,10 @@ func (t *TypeRef) Internal() string { return t.render(renderInternal) }
 // Simple renders the fully unqualified form (Page[User]), normalizing the
 // empty interface to "any" (braces are illegal in an OpenAPI component name).
 func (t *TypeRef) Simple() string { return t.render(renderSimple) }
+
+// ShortArgs renders like Internal but keeps every generic argument simple,
+// wherever it is declared. This is the spelling a config entry may use.
+func (t *TypeRef) ShortArgs() string { return t.render(renderShortArgs) }
 
 func (t *TypeRef) render(m renderMode) string {
 	if t == nil {
@@ -387,7 +395,7 @@ func (t *TypeRef) render(m renderMode) string {
 	}
 	base := name
 	if t.Pkg != "" && m != renderSimple {
-		if m == renderInternal {
+		if m != renderDotted {
 			base = t.Pkg + Sep + name
 		} else {
 			base = t.Pkg + "." + name
@@ -397,8 +405,9 @@ func (t *TypeRef) render(m renderMode) string {
 		return base
 	}
 	args := make([]string, len(t.Args))
+	dotted := m == renderDotted || m == renderInternal && slices.ContainsFunc(t.Args, func(a *TypeRef) bool { return a.outside(t.Pkg) })
 	for i, a := range t.Args {
-		if m == renderDotted {
+		if dotted {
 			args[i] = a.render(renderDotted)
 		} else {
 			// Internal and simple forms keep arguments simple so the
@@ -408,6 +417,17 @@ func (t *TypeRef) render(m renderMode) string {
 		}
 	}
 	return base + "[" + strings.Join(args, ", ") + "]"
+}
+
+func (t *TypeRef) outside(pkg string) bool {
+	if t == nil {
+		return false
+	}
+	if t.Pkg != "" && t.Pkg != pkg {
+		return true
+	}
+	return t.Key.outside(pkg) || t.Elem.outside(pkg) ||
+		slices.ContainsFunc(t.Args, func(a *TypeRef) bool { return a.outside(pkg) })
 }
 
 // Canonicalize renders a generic instantiation in the canonical internal

@@ -9,7 +9,8 @@ import (
 
 type Config struct{ base string }
 
-func (c *Config) BaseUri(res string) string { return c.base + res }
+// path names the placeholder, so it clashes with the routes' own param.
+func (c *Config) path(res string) string { return c.base + res }
 
 func h(w http.ResponseWriter, r *http.Request) {}
 
@@ -23,26 +24,26 @@ func main() {
 	r := mux.NewRouter()
 	conf := &Config{}
 
-	a := r.PathPrefix(conf.BaseUri("/a")).Subrouter()
+	a := r.PathPrefix(conf.path("/a")).Subrouter()
 	a.HandleFunc("/item/{path}", h).Methods("GET")
 
 	e := r.PathPrefix("/e/{path}").Subrouter()
-	e.HandleFunc(conf.BaseUri("/x"), h).Methods("GET")
+	e.HandleFunc(conf.path("/x"), h).Methods("GET")
 
-	f := r.PathPrefix(conf.BaseUri("/f")).Subrouter()
+	f := r.PathPrefix(conf.path("/f")).Subrouter()
 	f2 := f.PathPrefix("/{path}").Subrouter()
 	f2.HandleFunc("/y", h).Methods("GET")
 
 	// Receiver-style Path(): resolved at entry.
-	g := r.PathPrefix(conf.BaseUri("/g")).Subrouter()
+	g := r.PathPrefix(conf.path("/g")).Subrouter()
 	g.Path("/{path}").HandlerFunc(h).Methods("GET")
 
 	// Late-resolved Path(): the verb comes first, so the route enters with an
 	// empty path and its own {path} resolves after the prefix was joined.
-	k := r.PathPrefix(conf.BaseUri("/k")).Subrouter()
+	k := r.PathPrefix(conf.path("/k")).Subrouter()
 	k.Methods("DELETE").Path("/{path}").HandlerFunc(h)
 
-	m := r.PathPrefix(conf.BaseUri("/m")).Subrouter()
+	m := r.PathPrefix(conf.path("/m")).Subrouter()
 	m.Methods("POST").Path("/zz/{path}").HandlerFunc(h)
 
 	// Verb-first chains (#691) on a resolved prefix and on the root router: the
@@ -57,13 +58,13 @@ func main() {
 	registerVerb(r, "GET")
 
 	// Nested unresolved prefixes are one segment each (#690).
-	c1 := r.PathPrefix(conf.BaseUri("/c")).Subrouter()
-	c2 := c1.PathPrefix(conf.BaseUri("/inner")).Subrouter()
+	c1 := r.PathPrefix(conf.path("/c")).Subrouter()
+	c2 := c1.PathPrefix(conf.path("/inner")).Subrouter()
 	c2.HandleFunc("/leaf", h).Methods("GET")
 
-	g1 := r.PathPrefix(conf.BaseUri("/g")).Subrouter()
-	g2 := g1.PathPrefix(conf.BaseUri("/g2")).Subrouter()
-	g3 := g2.PathPrefix(conf.BaseUri("/g3")).Subrouter()
+	g1 := r.PathPrefix(conf.path("/g")).Subrouter()
+	g2 := g1.PathPrefix(conf.path("/g2")).Subrouter()
+	g3 := g2.PathPrefix(conf.path("/g3")).Subrouter()
 	g3.HandleFunc("/deep", h).Methods("GET")
 
 	v1 := r.PathPrefix("/v1").Subrouter()

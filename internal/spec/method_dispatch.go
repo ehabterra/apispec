@@ -37,7 +37,8 @@ import (
 // belongs to the arms containing such a site; one whose sites are all outside
 // the handler (a shared helper with no recoverable chain) is attached to every
 // method; one written inside the handler but in no verb's arm (the `default:` case's
-// 405) is dropped. Two branches that return the *same* status with different
+// 405) is dropped. A request body is also every method's when it is read ahead of
+// the arms (see requestBelongs). Two branches that return the *same* status with different
 // bodies are a known limitation — the earlier status-slot pairing keeps one, so
 // they don't split.
 //
@@ -274,14 +275,21 @@ func (a armScope) inAnyArm(line int) bool {
 
 // inOpenArm reports whether a line is in a verb-less arm method can reach:
 // an arm whose condition names no verb runs for the verbs no arm above it
-// took, so a header written there may well be method's.
+// took, so a header written there may well be method's. Arms nest
+// (`if r.Method != GET { switch … default: }`), and one that keeps method out
+// decides, whatever the ones around it allow.
 func (a armScope) inOpenArm(line int) bool {
+	inside := false
 	for _, o := range a.open {
-		if line >= o.start && line <= o.end && !slices.Contains(o.excludes, a.method) {
-			return true
+		if line < o.start || line > o.end {
+			continue
 		}
+		if slices.Contains(o.excludes, a.method) {
+			return false
+		}
+		inside = true
 	}
-	return false
+	return inside
 }
 
 // belongsTo reports whether a body reached through these call sites belongs
@@ -306,6 +314,45 @@ func (a armScope) belongsTo(sites []codePos) bool {
 		}
 	}
 	return !insideHandler
+}
+
+// requestBelongs reports whether method's requests have the body read through
+// these call sites. It is belongsTo, plus a body read ahead of every arm: that
+// one is read whatever the verb, unless the block it is in keeps method out
+// (`if r.Method != http.MethodGet { … }`). Code after an arm is not the same
+// case. It often runs only for the verbs that arm did not return for, so a body
+// read there is still given to no verb.
+func (a armScope) requestBelongs(sites []codePos) bool {
+	if a.belongsTo(sites) {
+		return true
+	}
+	for _, s := range sites {
+		if a.scope.contains(s) && !a.aheadOfArms(s.line) {
+			return false
+		}
+	}
+	return true
+}
+
+// aheadOfArms reports whether a line comes before the first arm that names a
+// verb, in code method reaches.
+func (a armScope) aheadOfArms(line int) bool {
+	for verb, rs := range a.ranges {
+		if verb == verblessArms {
+			continue
+		}
+		for _, r := range rs {
+			if line >= r.start {
+				return false
+			}
+		}
+	}
+	for _, o := range a.open {
+		if line >= o.start && line <= o.end && slices.Contains(o.excludes, a.method) {
+			return false
+		}
+	}
+	return true
 }
 
 // chainBelongs reports whether one upgrade call's chain is made for method.
@@ -359,6 +406,7 @@ func routeScopedToArm(route *RouteInfo, arms armScope, idSuffix string) *RouteIn
 	nr := *route // shallow copy; Method/Request/Response are per-arm below
 	nr.Method = arms.method
 	nr.MethodGuessed = false
+	nr.VerbsUnknown = false
 	nr.OperationIDSuffix = idSuffix
 	nr.Response = map[string]*ResponseInfo{}
 	nr.Request = nil
@@ -400,9 +448,10 @@ func routeScopedToArm(route *RouteInfo, arms armScope, idSuffix string) *RouteIn
 		}
 		nr.Response[slot] = resp
 	}
-	for _, bind := range route.Request.requestBinds() {
-		if arms.belongsTo(sitesOf(bind.EntrySites, bind.File, bind.Line)) {
-			nr.Request = preferRequestInfo(nr.Request, bind)
+	nr.requestReads = nil
+	for _, req := range route.requestReads {
+		if arms.requestBelongs(sitesOf(req.EntrySites, req.File, req.Line)) {
+			nr.Request = preferRequestInfo(nr.Request, req)
 		}
 	}
 	if route.Connection != "" && !arms.connectionBelongs(route.ConnectionSites) {

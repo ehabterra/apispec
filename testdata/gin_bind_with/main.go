@@ -357,6 +357,49 @@ func normalizedBinder(c *gin.Context) {
 	_ = (&Binder{}).BindNormalized(c, &in, binding.XML)
 }
 
+type Code string
+
+type WithCode struct {
+	Code
+	Name string `json:"item_name" xml:"name" form:"name"`
+}
+
+// Deprecated: use WithCode instead.
+type LegacyInput struct {
+	Count int `json:"count,string" xml:"count"`
+}
+
+func dynamicBinding(c *gin.Context) {
+	var in Item
+	var b binding.Binding
+	switch c.ContentType() {
+	case binding.MIMEJSON:
+		b = binding.JSON
+	default:
+		b = binding.Form
+	}
+	_ = c.ShouldBindWith(&in, b)
+}
+
+func conditionalBinding(c *gin.Context) {
+	var in Item
+	var b binding.Binding = binding.JSON
+	if c.Request.ContentLength == 0 {
+		b = binding.Query
+	}
+	_ = c.ShouldBindWith(&in, b)
+}
+
+func mapOrStruct(c *gin.Context) {
+	if c.ContentType() == binding.MIMEJSON {
+		var m map[string]string
+		_ = c.ShouldBindJSON(&m)
+	} else {
+		var in Item
+		_ = c.ShouldBindXML(&in)
+	}
+}
+
 func main() {
 	r := gin.Default()
 	r.POST("/tagged", tagged)
@@ -389,5 +432,14 @@ func main() {
 	r.POST("/method-either", methodEither)
 	r.POST("/local-var-binder", localVarBinder)
 	r.POST("/distinct-multi", distinctMultiFormat)
+	r.GET("/auto-get", func(c *gin.Context) { var q SearchQuery; _ = c.Bind(&q) })
+	r.GET("/should-get", func(c *gin.Context) { var q SearchQuery; _ = c.ShouldBind(&q) })
+	r.GET("/form-get", func(c *gin.Context) { var q SearchQuery; _ = c.ShouldBindWith(&q, binding.Form) })
+	r.POST("/dynamic-binder", dynamicBinding)
+	r.POST("/conditional-binder", conditionalBinding)
+	r.POST("/map-or-struct", mapOrStruct)
+	r.POST("/scalar-xml", func(c *gin.Context) { var in WithCode; _ = c.ShouldBindXML(&in) })
+	r.POST("/scalar-form", func(c *gin.Context) { var in WithCode; _ = c.ShouldBindWith(&in, binding.Form) })
+	r.POST("/old-input", func(c *gin.Context) { var in LegacyInput; _ = c.ShouldBindXML(&in) })
 	_ = r.Run()
 }
