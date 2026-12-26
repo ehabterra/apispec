@@ -17,11 +17,6 @@
     <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
     <img src="logo.png" alt="apispec" width="360">
   </picture>
-  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAarpit688"><img src="https://github.com/Aarpit688.png?size=96" width="48" height="48" alt="@Aarpit688" title="@Aarpit688"></a>
-  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ABeehtrix"><img src="https://github.com/Beehtrix.png?size=96" width="48" height="48" alt="@Beehtrix" title="@Beehtrix"></a>
-  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Afasyaziyan"><img src="https://github.com/fasyaziyan.png?size=96" width="48" height="48" alt="@fasyaziyan" title="@fasyaziyan"></a>
-  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AJayChauhan2"><img src="https://github.com/JayChauhan2.png?size=96" width="48" height="48" alt="@JayChauhan2" title="@JayChauhan2"></a>
-  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alunoxd"><img src="https://github.com/lunoxd.png?size=96" width="48" height="48" alt="@lunoxd" title="@lunoxd"></a>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -558,6 +553,11 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Amedlabib"><img src="https://github.com/medlabib.png?size=96" width="48" height="48" alt="@medlabib" title="@medlabib"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aabdelrahmanwesamgad"><img src="https://github.com/abdelrahmanwesamgad.png?size=96" width="48" height="48" alt="@abdelrahmanwesamgad" title="@abdelrahmanwesamgad"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAws-Abdulsattar"><img src="https://github.com/Aws-Abdulsattar.png?size=96" width="48" height="48" alt="@Aws-Abdulsattar" title="@Aws-Abdulsattar"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAarpit688"><img src="https://github.com/Aarpit688.png?size=96" width="48" height="48" alt="@Aarpit688" title="@Aarpit688"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ABeehtrix"><img src="https://github.com/Beehtrix.png?size=96" width="48" height="48" alt="@Beehtrix" title="@Beehtrix"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Afasyaziyan"><img src="https://github.com/fasyaziyan.png?size=96" width="48" height="48" alt="@fasyaziyan" title="@fasyaziyan"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AJayChauhan2"><img src="https://github.com/JayChauhan2.png?size=96" width="48" height="48" alt="@JayChauhan2" title="@JayChauhan2"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alunoxd"><img src="https://github.com/lunoxd.png?size=96" width="48" height="48" alt="@lunoxd" title="@lunoxd"></a>
 </p>
 <!-- markdownlint-enable MD033 -->
 
