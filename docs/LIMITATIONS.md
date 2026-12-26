@@ -212,6 +212,34 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
 `HTTPErrorHandler` you replace, whose output is not the default
 `{"message": …}`; and `echo-jwt` against v5, which is untested.
 
+- **A key copied from the incoming request onto a request the service sends.**
+  After `out, _ := http.NewRequest("GET", target, nil)` and
+  `out.URL.RawQuery = r.URL.RawQuery`, `out.URL.Query().Get("page")` documents no
+  `page` parameter: the request is judged by where it was built, not by what was
+  copied onto it. The same holds when `out` is stored in an unexported struct
+  field first and read as `c.req.URL.Query().Get("page")`. Read the key from `r`
+  to have it documented.
+- **A URL taken off the incoming request and handed on to `http.NewRequest`
+  indirectly.** After `u.base = r.URL.String()`,
+  `http.NewRequest("GET", u.base, nil)` documents none of the keys read off the
+  result, and neither does `http.NewRequest("GET", r.URL.String()+"&v=1", nil)`.
+  Pass `r.URL.String()` itself, or read the key from `r`.
+- **A write to an unexported field in a file left out by build constraints** is
+  not seen, because that file is not part of the analyzed build. A file left out
+  by the test and mock filters or `--exclude-file` keeps the keys of every field
+  in its package.
+- **Keys kept on a field or `resp.Request` that could be dropped.** A package
+  that assigns a whole request or response through a pointer, such as
+  `*r = *r.WithContext(ctx)`, keeps the keys of every field and response in it.
+  A request or response whose builder is handed a variable assigned more than
+  once keeps its keys too.
+- **A request or response overwritten in another package, or through a generic
+  helper.** `*req = *r` in another package is not seen, and neither is
+  `set(req, *r)` where `set` assigns through a `*T`, so keys read off the field
+  afterwards are not documented.
+- **A request returned by a builder's method** keeps the keys read off it as
+  query parameters of the operation
+  ([#1103](https://github.com/ehabterra/apispec/issues/1103)).
 - **Two bodies under one status, unless each branch writes that status
   itself.** Branches that each call `w.WriteHeader(200)` before their body
   compose into an `anyOf`. Branches that leave the status implicit, or send it
