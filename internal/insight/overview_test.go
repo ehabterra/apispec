@@ -399,6 +399,7 @@ func TestExportMarkdown_RedactsProjectPaths(t *testing.T) {
 		{"two positions", "/home/me/shop", "a@/home/me/shop/a.go:1:2, b@/home/me/shop/b/b.go:3:4", "a@a.go:1:2, b@b/b.go:3:4"},
 		{"root holding the module path", "/home/me/go/src/" + module, "f@/home/me/go/src/" + module + "/main.go:6:2", "f@main.go:6:2"},
 		{"windows", `C:\Users\me\shop`, `f@C:\Users\me\shop\api\main.go:6:2`, `f@api\main.go:6:2`},
+		{"file name with a space", "/home/me/shop", "HandleFunc@/home/me/shop/my handler.go:68:3", "HandleFunc@my handler.go:68:3"},
 		{"sibling directory", "/srv/shop", "f@/srv/shop-two/main.go:6:2", "f@/srv/shop-two/main.go:6:2"},
 		{"route under a root of the same name", "/app", "GET /app/items, f@/app/main.go:6:2", "GET /app/items, f@main.go:6:2"},
 		{"root inside another path", "/app", "f@/go/pkg/mod/x/app/main.go:6:2", "f@/go/pkg/mod/x/app/main.go:6:2"},

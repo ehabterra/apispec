@@ -58,7 +58,7 @@ func (opts ExportOptions) redactor() func(string) string {
 	if opts.ProjectDir != "" {
 		root := strings.TrimRight(filepath.ToSlash(opts.ProjectDir), "/")
 		root = strings.ReplaceAll(regexp.QuoteMeta(root), "/", `[/\\]`)
-		projectPos = regexp.MustCompile(`(^|[^\w.-])` + root + `[/\\]([^\s:,@]*\.go:\d)`)
+		projectPos = regexp.MustCompile(`(^|[^\w.-])` + root + `[/\\]([^\n:,@]*\.go:\d)`)
 	}
 	return func(s string) string {
 		// Before the module path, which a checkout under GOPATH has in its root.
