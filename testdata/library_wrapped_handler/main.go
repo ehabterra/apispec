@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"time"
+
+	"example.com/lib"
 )
 
 func one(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusCreated) }
@@ -14,6 +16,10 @@ func (items) ServeHTTP(w http.ResponseWriter, r *http.Request) { w.WriteHeader(h
 type deps struct{ handler http.Handler }
 
 func newItems() http.Handler { return items{} }
+
+func newItemsOrError() (http.Handler, error) { return items{}, nil }
+
+func newMissingOrError() (http.Handler, error) { return http.NotFoundHandler(), nil }
 
 func limited() http.Handler { return http.TimeoutHandler(http.HandlerFunc(one), time.Second, "") }
 
@@ -69,6 +75,18 @@ func main() {
 		eitherWrapped = http.StripPrefix("/a", http.NotFoundHandler())
 	}
 	mux.Handle("GET /either-wrapped", eitherWrapped)
+
+	mux.Handle("GET /must", lib.Must(newItemsOrError()))
+	must := lib.Must(newItemsOrError())
+	mux.Handle("GET /must-var", must)
+	mux.Handle("GET /must-missing", lib.Must(newMissingOrError()))
+
+	mux.Handle("GET /literal", lib.New(lib.Options{Handler: newItems()}))
+	mux.Handle("GET /literal-pointer", lib.NewFrom(&lib.Options{Handler: items{}}))
+	literal := lib.New(lib.Options{Handler: newItems()})
+	mux.Handle("GET /literal-var", literal)
+	mux.Handle("GET /literal-func", lib.New(lib.Options{Handler: http.HandlerFunc(one)}))
+	mux.Handle("GET /literal-empty", lib.New(lib.Options{}))
 
 	served := http.NewServeMux()
 	found, _ := served.Handler(nil)

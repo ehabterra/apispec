@@ -317,7 +317,9 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   operation summary may still be taken from the type's `ServeHTTP` comment. An
   outside result stored in a package variable or a struct field, or returned by
   a function held in a variable or itself returned by a call, is not met, so the
-  type is still documented there.
+  type is still documented there. A func converted inside a literal passed to
+  such a function (`lib.New(lib.Options{Handler: http.HandlerFunc(get)})`) is
+  not followed, so that route documents `default`.
 - **A call to `ServeHTTP` on an interface your module declares** (`type Server
   interface { ServeHTTP(…) }`), made by a handler or by a middleware around it.
   What the value holds is not looked up at that call, so the route also

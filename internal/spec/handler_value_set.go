@@ -412,36 +412,90 @@ func (s *handlerValueSet) addCall(call *metadata.CallArgument, idx int, frame *h
 // the result holds, it is not that.
 func (s *handlerValueSet) addWrapped(call *metadata.CallArgument, frame *handlerFrame, at readPoint) (wrapped, readable bool) {
 	readable = true
-	body, _ := s.calledBody(call, frame)
+	body, found := s.calledBody(call, frame)
 	for i, arg := range call.Args {
 		if arg == nil || unreadArgument(body, call, i) {
 			continue
 		}
-		pkg, name, pointer := handlerValueTypeOf(arg)
-		keys := handlerMethodKeys(s.meta, s.methods, pkg, name, pointer)
-		switch {
-		case len(keys) > 0:
-			wrapped = true
-			before, foreign := s.handlerTally, s.foreign
-			if s.add(arg, 0, frame, at) {
-				continue
-			}
-			s.handlerTally = before
-			if s.foreign != foreign || ambiguousHandlerValue(s.meta, keys, pkg, name) {
-				s.unknown = true
-			} else {
-				s.keys = append(s.keys, keys...)
-			}
-		case arg.GetKind() == metadata.KindCall:
-			inner, innerReadable := s.addWrapped(arg, frame, at)
-			wrapped, readable = wrapped || inner, readable && innerReadable
-		case convertsFunc(arg):
-			readable = false
-		}
+		inner, innerReadable := s.addPassed(arg, !found, frame, at)
+		wrapped, readable = wrapped || inner, readable && innerReadable
 	}
 	return wrapped, readable || !wrapped
 }
 
+// addPassed is addWrapped for one argument. A callee outside the module
+// (outside) also serves through the handler a call returns beside an error
+// (`lo.Must(newItems())`) and through those a literal holds
+// (`lib.New(lib.Options{Handler: h})`): it has no body to say otherwise.
+func (s *handlerValueSet) addPassed(arg *metadata.CallArgument, outside bool, frame *handlerFrame, at readPoint) (wrapped, readable bool) {
+	pkg, name, pointer := handlerValueTypeOf(arg)
+	if keys := handlerMethodKeys(s.meta, s.methods, pkg, name, pointer); len(keys) > 0 {
+		before, foreign := s.handlerTally, s.foreign
+		if s.add(arg, 0, frame, at) {
+			return true, true
+		}
+		s.handlerTally = before
+		if s.foreign != foreign || ambiguousHandlerValue(s.meta, keys, pkg, name) {
+			s.unknown = true
+		} else {
+			s.keys = append(s.keys, keys...)
+		}
+		return true, true
+	}
+	if arg.GetKind() == metadata.KindCall {
+		if outside && s.addReturned(arg, frame, at) {
+			return true, true
+		}
+		return s.addWrapped(arg, frame, at)
+	}
+	if convertsFunc(arg) {
+		return false, false
+	}
+	readable = true
+	if outside {
+		for _, value := range literalValues(arg) {
+			inner, innerReadable := s.addPassed(value, true, frame, at)
+			wrapped, readable = wrapped || inner, readable && innerReadable
+		}
+	}
+	return wrapped, readable
+}
+
+func (s *handlerValueSet) addReturned(call *metadata.CallArgument, frame *handlerFrame, at readPoint) bool {
+	body, found := s.calledBody(call, frame)
+	if !found {
+		return false
+	}
+	before := s.handlerTally
+	if known, _ := s.addResult(call, body, 0, frame, at); known && len(s.keys) > len(before.keys) {
+		return true
+	}
+	s.handlerTally = before
+	return false
+}
+
+func literalValues(arg *metadata.CallArgument) []*metadata.CallArgument {
+	if arg.GetKind() == metadata.KindUnary && arg.X != nil {
+		arg = arg.X
+	}
+	if arg.GetKind() != metadata.KindCompositeLit {
+		return nil
+	}
+	var values []*metadata.CallArgument
+	for _, elt := range arg.Args {
+		if elt != nil && elt.GetKind() == metadata.KindKeyValue {
+			elt = elt.Fun
+		}
+		if elt != nil {
+			values = append(values, elt)
+		}
+	}
+	return values
+}
+
+// outsideAnalysis reports whether a call names a function of a package that is
+// not analysed. Such a call may return a handler of its own, so the module's
+// only implementer is no longer the answer by elimination.
 func (s *handlerValueSet) outsideAnalysis(call *metadata.CallArgument) bool {
 	pkg := calleePkgOf(call.Fun)
 	if pkg == "" {
