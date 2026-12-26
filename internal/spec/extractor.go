@@ -54,6 +54,10 @@ type RouteInfo struct {
 	// PathFromMount records a registration whose path is the enclosing mount
 	// (fiber v3 RouteChain). Without that mount the route is not documented.
 	PathFromMount bool `json:"-"`
+
+	// mayServeRouter records a handler that is a router on some path to the
+	// registration: what is served below the prefix is then not known.
+	mayServeRouter bool
 	MountPath     string
 	Method        string
 	Handler       string
@@ -937,7 +941,10 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 	// A router handed to a prefix unstripped is given the whole request path, so
 	// its routes keep their own (issue #832).
 	if e.servesUnstripped(node) {
-		mountPath, mountDynParams = e.stripBase.path, e.stripBase.dynParams
+		mountPath, mountDynParams, mountTags = e.stripBase.path, e.stripBase.dynParams, nil
+		if mountPath != "" {
+			mountTags = []string{mountPath}
+		}
 	}
 
 	// Check for mount patterns first
@@ -2361,7 +2368,7 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	e.overrideApplier.ApplyOverrides(routeInfo)
 
 	// A handler registered on a mount that serves its whole prefix.
-	if routeInfo.Path == "" && !routeInfo.PathEmpty && !routeInfo.PathFromMount && routeInfo.Handler != "" && routeInfo.MountPath != "" {
+	if routeInfo.Path == "" && !routeInfo.PathEmpty && !routeInfo.PathFromMount && routeInfo.Handler != "" && !routeInfo.mayServeRouter && routeInfo.MountPath != "" {
 		if name := e.mountCatchAll(node); name != "" {
 			routeInfo.PathUnresolved = pathIsAllPlaceholders(routeInfo.MountPath, routeInfo.DynamicParams)
 			routeInfo.Path = appendCatchAll(routeInfo.MountPath, name)
