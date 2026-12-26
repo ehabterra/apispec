@@ -8081,8 +8081,8 @@ func (p *ParamPatternMatcherImpl) ExtractParam(node TrackerNodeInterface, route 
 
 	// A fallback the handler supplies is both a `default` and the reason the
 	// parameter is not required: the code has said what it does when the client
-	// omits it (issue #365).
-	if idx := p.pattern.DefaultArgIndex; idx > 0 && idx < len(edge.Args) {
+	// omits it (issue #365). One value is no default for a list of them.
+	if idx := p.pattern.DefaultArgIndex; idx > 0 && idx < len(edge.Args) && !p.pattern.Multi {
 		if value, ok := p.contextProvider.ConstantValue(edge.Args[idx]); ok {
 			param.Schema.Default = strings.Trim(value, "\"`")
 		}
@@ -8103,6 +8103,9 @@ func (p *ParamPatternMatcherImpl) ExtractParam(node TrackerNodeInterface, route 
 	if parse := edge.ParsedBy; parse != nil &&
 		(!parse.ReturnsError || route != nil && handlerMakes(route, edge)) {
 		applyParsedType(param, parse)
+	}
+	if p.pattern.TypeParam != "" {
+		applyTypeArgument(param, edge.TypeParamMap[p.pattern.TypeParam])
 	}
 
 	return param

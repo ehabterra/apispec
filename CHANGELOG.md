@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Generic parameter helpers are documented with their type.**
+  `echo.PathParam[int](c, "id")` (echo v5) and `fiber.Query[int](c, "page")`
+  (fiber v3) were documented as strings. They now have the integer, number or
+  boolean type they are asked for, and so does a default:
+  `echo.QueryParamOr(c, "page", 1)` has the default `1`, not `"1"`. Any other
+  type stays a string. For a helper of your own, name its type parameter with the
+  new `typeParam` setting of a parameter pattern (#1119).
+
 ### Fixed
 
 - **A handler or middleware that a constructor returns by name is documented.**
