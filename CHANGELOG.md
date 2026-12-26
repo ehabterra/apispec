@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A branch that ends in `log.Fatal` or `os.Exit` is known to end there**, as one
+  that ends in `return` or `panic` was. What is written after it no longer counts
+  as running after that branch too.
 - **Every verb of an `r.Method` dispatch keeps its own request body.** When two or
   more arms decoded a body, the last arm in the source kept its `requestBody` and
   the others were documented as taking none. Each verb now has the body its arm
@@ -210,6 +213,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the URL handed to `http.NewRequest` is read from a struct field such as
   `u.base` or joined with `+`, or when the key is copied onto the request
   afterwards (#1103).
+- **A middleware written as a function literal is read.** An inline literal
+  gave the route no middleware at all, and one in a local variable was known
+  only by its name, so a guard written this way was documented as public. The
+  calls inside the literal are now followed like those of a named middleware,
+  and a literal that maps to no scheme is reported by its position, or by its
+  variable's name. A mapping with only `pkgRegex` still applies to a literal in
+  a variable, and not to an inline one, or to the calls a literal makes into its
+  own package, directly or through other functions there (#997).
 - **A query or header key read off a request that a builder returns is no longer
   a parameter.** This covers a function or method of the same package whose
   every `return` is `nil` or a request from `http.NewRequest`. A builder handed
