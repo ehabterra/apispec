@@ -211,7 +211,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still documented, also when a call returns it beside an error
   (`lo.Must(newItems())`) or a literal holds it
   (`lib.New(lib.Options{Handler: newItems()})`), and a value that may also
-  come from outside documents none of the type's responses (#1100).
+  come from outside documents none of the type's responses (#1100, thanks
+  @AbdAlrahmanAlQaroot in #1114).
 - **A query or header key read off a request the service sends is no longer a
   parameter when the request is held in a field or taken from a response.**
   This covers an unexported field whose every write is a request from
@@ -223,7 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a local variable. As with a local variable, a key is lost when
   the URL handed to `http.NewRequest` is read from a struct field such as
   `u.base` or joined with `+`, or when the key is copied onto the request
-  afterwards (#1103).
+  afterwards (#1103, thanks
+  @AbdAlrahmanAlQaroot in #1135).
 
 ## [0.5.19] - 2026-12-25
 
