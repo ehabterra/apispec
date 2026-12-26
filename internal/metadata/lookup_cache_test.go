@@ -23,9 +23,11 @@ import (
 	"io/fs"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 )
 
 // cacheTestMeta builds metadata with three edges, two of which share a callee
@@ -746,5 +748,18 @@ func TestFunctionAnywhereIsSpecLayerOnly(t *testing.T) {
 	}
 	if scanned == 0 {
 		t.Fatal("scanned no source files — the check would pass vacuously")
+	}
+}
+
+// TestCallArgumentSize: metadata holds one CallArgument per expression it
+// records, so the struct's size class sets the floor on its memory. 240 bytes is
+// a class; one more word goes to 256. A field that needs more must pay for it in
+// a measurement on large projects.
+func TestCallArgumentSize(t *testing.T) {
+	if strconv.IntSize != 64 {
+		t.Skip("the size is for 64-bit platforms")
+	}
+	if got := unsafe.Sizeof(CallArgument{}); got > 240 {
+		t.Errorf("CallArgument is %d bytes, want at most 240", got)
 	}
 }
