@@ -80,6 +80,12 @@ type RouteInfo struct {
 
 	indexParams []Parameter
 
+	// requestReads holds every body the walk met, in walk order, where Request
+	// is the one preferred among them. A handler dispatching on r.Method can
+	// read a different body in each arm, and which of them a verb keeps is only
+	// known once the route is split (see routeScopedToArm, issue #834).
+	requestReads []*RequestInfo
+
 	// OperationIDSuffix disambiguates the operationId when one handler yields
 	// several operations (e.g. an r.Method dispatch split into GET/POST). Empty
 	// for ordinary routes. Appended as "_<suffix>" to the computed operationId.
@@ -2129,6 +2135,9 @@ func mergeRouteExtraction(existing, next *RouteInfo) {
 		existing.Response[slot] = preferResponseInfo(existing.Response[slot], resp)
 	}
 	existing.Request = preferRequestInfo(existing.Request, next.Request)
+	for _, req := range next.requestReads {
+		existing.addRequestRead(req)
+	}
 	if len(existing.Params) == 0 {
 		existing.Params = next.Params
 	}
@@ -2145,6 +2154,19 @@ func mergeRouteExtraction(existing, next *RouteInfo) {
 		existing.addVerb(verb)
 	}
 	existing.addVerb(next.Method)
+}
+
+// addRequestRead records one more body the handler reads. The walk meets the
+// same decode once per path that reaches it, so a read already recorded through
+// the same call sites is folded into it rather than kept again.
+func (r *RouteInfo) addRequestRead(req *RequestInfo) {
+	for i, have := range r.requestReads {
+		if have.File == req.File && have.Line == req.Line && slices.Equal(have.EntrySites, req.EntrySites) {
+			r.requestReads[i] = preferRequestInfo(have, req)
+			return
+		}
+	}
+	r.requestReads = append(r.requestReads, req)
 }
 
 func (r *RouteInfo) verbsUnread() bool {
@@ -2630,6 +2652,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 				req.EntrySites = append(chainSites(*chain), codePos{file: f, line: l, col: c})
 			}
 			route.Request = preferRequestInfo(route.Request, req)
+			route.addRequestRead(req)
 		}
 
 		// Collect response candidates with their call-site chain; resolution
@@ -7882,8 +7905,10 @@ func (o *OverrideApplierImpl) ApplyOverrides(routeInfo *RouteInfo) {
 	if o == nil || o.cfg == nil || routeInfo == nil {
 		return
 	}
+	short := *routeInfo
+	short.Function = simpleReceiverArgs(routeInfo.Function)
 	for _, override := range o.cfg.Overrides {
-		if !overrideMatchesRoute(override.FunctionName, routeInfo) {
+		if !overrideMatchesRoute(override.FunctionName, routeInfo) && !overrideMatchesRoute(override.FunctionName, &short) {
 			continue
 		}
 		if override.Summary != "" {
@@ -7925,8 +7950,9 @@ func (o *OverrideApplierImpl) HasOverride(functionName string) bool {
 		return false
 	}
 	norm := strings.ReplaceAll(functionName, TypeSep, ".")
+	short := strings.ReplaceAll(simpleReceiverArgs(functionName), TypeSep, ".")
 	for _, override := range o.cfg.Overrides {
-		if matchQualifiedName(norm, override.FunctionName) {
+		if matchQualifiedName(norm, override.FunctionName) || matchQualifiedName(short, override.FunctionName) {
 			return true
 		}
 	}

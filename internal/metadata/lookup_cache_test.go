@@ -127,6 +127,38 @@ func TestCalleeEdgesByNamePkg(t *testing.T) {
 	})
 }
 
+// TestCalleeIndexCoversGenericCopies: generation appends copies of generic calls
+// to the graph after the index is built. An index left short of them answers
+// nothing for the rest of the run, and every traced variable scans all edges.
+func TestCalleeIndexCoversGenericCopies(t *testing.T) {
+	m := metadataFor(t, `package main
+
+func leaf[K any](v K) {}
+
+func visit[K any](v K) { leaf[K](v) }
+
+func walk[T any](v T) { visit[string]("x") }
+
+func main() { walk[int](1) }
+`)
+	seen := map[calleeNamePkg]int{}
+	for i := range m.CallGraph {
+		c := &m.CallGraph[i].Callee
+		seen[calleeNamePkg{c.Name, c.Pkg}]++
+	}
+	copied := false
+	for key, n := range seen {
+		copied = copied || n > 1
+		edges, ok := m.calleeEdgesByNamePkg(key.name, key.pkg)
+		if !ok || len(edges) != n {
+			t.Errorf("%s: index answered %v with %d edges, the graph has %d", m.StringPool.GetString(key.name), ok, len(edges), n)
+		}
+	}
+	if !copied {
+		t.Fatal("no call was copied, so this program no longer covers the case")
+	}
+}
+
 // TestTypeStringOf covers the memoized type renderer, including the paths a
 // caller can hit before metadata exists.
 func TestTypeStringOf(t *testing.T) {

@@ -229,12 +229,12 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   different statuses are told apart, and so are separate handler functions
   registered one per verb (`mux.HandleFunc("PUT /x", putX)`). One handler
   registered under several verbs still shares its schema across them.
-- **Request bodies on more than one verb of an `r.Method` split.** When two or
-  more arms decode a request body, only one verb keeps its `requestBody`: the
-  one with a resolved type over an `interface{}`, otherwise the last in source
-  order. The others are documented without one, also when each arm calls its
-  own function. One body-reading arm beside arms that read none is
-  documented correctly, and so are handlers registered one per verb.
+- **A request body read after an arm of an `r.Method` split.** Each verb has the
+  body its own arm reads, and one read ahead of the first arm is every verb's, except
+  those its block keeps out (`if r.Method != http.MethodGet { … }`). A
+  body read below an arm (`if r.Method == http.MethodGet { …; return }`, then a
+  decode) is given to none of the split's verbs, because whether they reach it
+  depends on how the arm ends.
 - **A verb list in a package variable.** `Methods(verbs...)` is read when
   `verbs` is a package-level `[]string` initialised with a literal of
   constants, and the same expression names the path and the handler, with no
@@ -305,9 +305,14 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
   A plain `any`/`interface{}` **parameter** is not affected: that resolves, and
   keeps resolving when one helper serves several routes with different types.
-  A cross-package type used as a **type argument** also loses its package in the
-  component name (`app_Page_Product`, where the same type returned directly is
-  `app_inner_Product`).
+  A **type argument** from another package keeps its package while the fields are
+  resolved, but the component name stays short (`app_Page_Product`, where the
+  same type returned directly is `app_inner_Product`) unless two instantiations
+  claim it or a struct field already names the same one in full. A config entry
+  with the short argument (`Page[Product]`) applies to every instantiation that
+  spells that way. A struct field whose argument is declared next to the
+  struct (`Users crud.Page[User]`, with `User` from the struct's own package)
+  still loses that package: its items point at `crud.User`.
 - **An `http.Handler` value read from somewhere the code's assignments do not
   show**, when several types in the module implement the interface. A variable,
   a helper's parameter and a function's result are followed, a handler wrapped
