@@ -375,15 +375,19 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 		// records, its declared name is the fact and alone decides. The
 		// path-suffix guess survives only for packages outside the loaded set
 		// (stdlib, dependencies), whose names metadata does not record.
+		// A /vN segment is dropped only for that guess, never from what is
+		// rendered: the path is what the mapper and the handler lookups compare
+		// with (#940).
 		declared := c.meta.PackageDeclaredName(arg.GetPkg())
 		isQualifier := declared == arg.GetName() ||
-			(declared == "" && strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName()))
+			(declared == "" && (strings.HasSuffix(arg.GetPkg(), arg.GetName()) ||
+				strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName())))
 		if arg.GetType() == "" && isQualifier {
-			argName = DefaultPackageName(arg.GetPkg())
+			argName = arg.GetPkg()
 		} else if arg.GetType() != "" {
-			argName = DefaultPackageName(arg.GetPkg()) + "." + arg.GetName()
+			argName = arg.GetPkg() + "." + arg.GetName()
 		} else {
-			argName = DefaultPackageName(arg.GetPkg()) + "/" + arg.GetName()
+			argName = arg.GetPkg() + "/" + arg.GetName()
 		}
 
 		// Fallback to variable name
@@ -399,10 +403,9 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 			}
 			// A type written in place (`lib.T{}`, `lib.Num(1)`) carries its package's
 			// full path on the selector. Rendering the qualifier from the ident
-			// goes through DefaultPackageName, which drops a /vN suffix and, for a
-			// path whose last element is not the package name (`foo.v4`), guesses
-			// the name wrong, so the component was named for another package than
-			// the one the same type reaches through a variable (#982).
+			// guesses the name wrong for a path whose last element is not the
+			// package name (`foo.v4`), so the component was named for another
+			// package than the one the same type reaches through a variable (#982).
 			if arg.X.GetKind() == metadata.KindIdent && arg.X.GetType() == "" &&
 				arg.Sel != nil && arg.Sel.GetPkg() != "" && arg.Sel.GetPkg() == arg.X.GetPkg() &&
 				arg.Sel.GetType() == arg.Sel.GetName() {

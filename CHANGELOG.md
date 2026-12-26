@@ -35,6 +35,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first, with the last one's. gin registrations on a `gin.IRouter` or
   `gin.IRoutes` value are recognised too. A third call with the same verb in one
   statement is still missed (#871).
+- **A handler function in a versioned package is named by its import path.** For
+  a package whose path ends in a version (`package opid` in `v2/`, `package v1`
+  in `api/v1`, the root of a `/v2` module), the operationId was
+  `example.com/m/v2.example.com/m.Show`; it is now `example.com/m/v2.Show`. The
+  handler's declaration is found by that name too, so its doc comment, the verbs
+  of its `switch r.Method` and the errors it returns are documented. An
+  `overrides` entry written against the old name must be updated. A generic type
+  of such a package written in place (`opid.Page[T]{}`) gets the same component
+  as through a variable, not an empty one named without the version (#940).
 
 ## [0.5.20] - 2026-12-26
 
