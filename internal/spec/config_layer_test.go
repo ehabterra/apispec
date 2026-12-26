@@ -16,6 +16,7 @@ package spec
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
@@ -111,6 +112,31 @@ framework:
 	}
 	if got := cfg.Framework.ResponseContext.WriterTypeRegexes; len(got) != 1 {
 		t.Errorf("writerTypeRegexes = %v, want only the user's entry under replaceDefaults", got)
+	}
+}
+
+// A list named in replaceDefaults but not given is none, for a nested list and
+// a top-level one. Its siblings keep the built-in entries (issue #1107).
+func TestLayerNamedListWithoutEntriesIsNone(t *testing.T) {
+	preset := DefaultChiConfig().Framework
+	if len(preset.RequestContext.BodyAccessors) == 0 || len(preset.ParamPatterns) == 0 {
+		t.Fatal("the chi preset has no entries to drop")
+	}
+	cfg, err := LoadAPISpecConfigOnto(writeConfig(t, `
+framework:
+  replaceDefaults: [requestContext.bodyAccessors, paramPatterns]
+`), DefaultChiConfig())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := cfg.Framework.RequestContext.BodyAccessors; len(got) != 0 {
+		t.Errorf("bodyAccessors = %v, want none", got)
+	}
+	if got := cfg.Framework.ParamPatterns; len(got) != 0 {
+		t.Errorf("paramPatterns has %d entries, want none", len(got))
+	}
+	if got := cfg.Framework.RequestContext.TypeRegexes; !reflect.DeepEqual(got, preset.RequestContext.TypeRegexes) {
+		t.Errorf("typeRegexes = %v, want the preset's %v", got, preset.RequestContext.TypeRegexes)
 	}
 }
 
@@ -235,13 +261,13 @@ func TestLayerFlagsSpecificityChosenLists(t *testing.T) {
 		t.Helper()
 		for i := 0; i < n; i++ {
 			if flag(i) != (i == 0) {
-				t.Errorf("%s[%d].configLayer != 0 = %v, want only the added entry flagged", name, i, flag(i))
+				t.Errorf("%s[%d].ConfigLayer != 0 = %v, want only the added entry flagged", name, i, flag(i))
 			}
 		}
 	}
-	flagged("routePatterns", len(fw.RoutePatterns), func(i int) bool { return fw.RoutePatterns[i].configLayer != 0 })
-	flagged("mountPatterns", len(fw.MountPatterns), func(i int) bool { return fw.MountPatterns[i].configLayer != 0 })
-	flagged("securityPatterns", len(fw.SecurityPatterns), func(i int) bool { return fw.SecurityPatterns[i].configLayer != 0 })
+	flagged("routePatterns", len(fw.RoutePatterns), func(i int) bool { return fw.RoutePatterns[i].ConfigLayer != 0 })
+	flagged("mountPatterns", len(fw.MountPatterns), func(i int) bool { return fw.MountPatterns[i].ConfigLayer != 0 })
+	flagged("securityPatterns", len(fw.SecurityPatterns), func(i int) bool { return fw.SecurityPatterns[i].ConfigLayer != 0 })
 
 	// The flagged entry is the LEAST specific of its list, and still ranks first.
 	userRoute := NewRoutePatternMatcher(fw.RoutePatterns[0], cfg, nil)
@@ -326,5 +352,204 @@ framework:
 		if priority(i) >= priority(1) {
 			t.Errorf("built-in route pattern %d (%d) outranks the first file's (%d)", i, priority(i), priority(1))
 		}
+	}
+}
+
+// TestEmptyValidatorAndSentinelListsSurviveSerialization guards the
+// omitted-versus-empty rule for validator tag keys and returned error
+// sentinels. An omitted list keeps the framework preset; an explicitly empty
+// one turns it off and must be written as [] by both YAML and JSON, so Save
+// config and Load config do not bring the preset back.
+func TestEmptyValidatorAndSentinelListsSurviveSerialization(t *testing.T) {
+	empty := APISpecConfig{Framework: FrameworkConfig{
+		ValidateTags:   ValidateTagList{},
+		ErrorSentinels: ErrorSentinelList{},
+	}}
+	y, err := yaml.Marshal(empty)
+	if err != nil {
+		t.Fatalf("yaml marshal: %v", err)
+	}
+	for _, want := range []string{"validateTags: []", "errorSentinels: []"} {
+		if !strings.Contains(string(y), want) {
+			t.Errorf("YAML of explicit empty lists lacks %q:\n%s", want, y)
+		}
+	}
+	j, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatalf("json marshal: %v", err)
+	}
+	for _, want := range []string{`"validateTags":[]`, `"errorSentinels":[]`} {
+		if !strings.Contains(string(j), want) {
+			t.Errorf("JSON of explicit empty lists lacks %q: %s", want, j)
+		}
+	}
+
+	var omitted APISpecConfig
+	yOmitted, _ := yaml.Marshal(omitted)
+	jOmitted, _ := json.Marshal(omitted)
+	for _, text := range []string{string(yOmitted), string(jOmitted)} {
+		if strings.Contains(text, "validateTags") || strings.Contains(text, "errorSentinels") {
+			t.Errorf("omitted lists were written instead of left absent: %s", text)
+		}
+	}
+
+	// Explicit empty lists decode over the framework presets as empty, while an
+	// omitted field leaves the preset in place.
+	gin := DefaultGinConfig().Framework
+	if err := yaml.Unmarshal([]byte("validateTags: []\n"), &gin); err != nil {
+		t.Fatalf("yaml decode: %v", err)
+	}
+	if len(gin.ValidateTags) != 0 {
+		t.Errorf("explicit empty validateTags decoded onto gin gave %v, want none", gin.ValidateTags)
+	}
+	echo := DefaultEchoConfig().Framework
+	if err := yaml.Unmarshal([]byte("errorSentinels: []\n"), &echo); err != nil {
+		t.Fatalf("yaml decode: %v", err)
+	}
+	if len(echo.ErrorSentinels) != 0 {
+		t.Errorf("explicit empty errorSentinels decoded onto echo gave %d, want none", len(echo.ErrorSentinels))
+	}
+	ginJSON := *DefaultGinConfig()
+	if err := json.Unmarshal([]byte(`{"framework":{"validateTags":[]}}`), &ginJSON); err != nil {
+		t.Fatalf("json decode: %v", err)
+	}
+	if len(ginJSON.Framework.ValidateTags) != 0 {
+		t.Errorf("explicit empty validateTags decoded from JSON gave %v, want none", ginJSON.Framework.ValidateTags)
+	}
+	if got := DefaultGinConfig().Framework.ValidateTags; len(got) == 0 {
+		t.Error("gin preset lost its binding tag key")
+	}
+
+	// The CLI loader over a framework preset must also keep the saved empty
+	// lists empty rather than restoring the preset.
+	path := writeConfig(t, string(y))
+	loaded, err := LoadAPISpecConfigOnto(path, DefaultGinConfig())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(loaded.Framework.ValidateTags) != 0 {
+		t.Errorf("loaded empty validateTags gave %v, want none", loaded.Framework.ValidateTags)
+	}
+	loadedEcho, err := LoadAPISpecConfigOnto(path, DefaultEchoConfig())
+	if err != nil {
+		t.Fatalf("load echo: %v", err)
+	}
+	if len(loadedEcho.Framework.ErrorSentinels) != 0 {
+		t.Errorf("loaded empty errorSentinels gave %d, want none", len(loadedEcho.Framework.ErrorSentinels))
+	}
+}
+
+// TestEmptyCredentialReadListsSurviveSerialization guards the same
+// omitted-versus-empty rule for all four credential-read lists. An omitted
+// block keeps the framework preset; explicitly cleared lists are written as []
+// by YAML and JSON, survive LoadAPISpecConfigOnto, and do not bring the preset
+// lists back.
+func TestEmptyCredentialReadListsSurviveSerialization(t *testing.T) {
+	empty := APISpecConfig{Framework: FrameworkConfig{
+		CredentialReads: CredentialReadConfig{
+			Accessors:       CredentialAccessorList{},
+			NameRegexes:     CredentialNameRegexList{},
+			NamedReads:      CredentialAccessorList{},
+			RefusalStatuses: CredentialRefusalStatusList{},
+		},
+	}}
+	y, err := yaml.Marshal(empty)
+	if err != nil {
+		t.Fatalf("yaml marshal: %v", err)
+	}
+	for _, want := range []string{"accessors: []", "nameRegexes: []", "namedReads: []", "refusalStatuses: []"} {
+		if !strings.Contains(string(y), want) {
+			t.Errorf("YAML of explicit empty credential lists lacks %q:\n%s", want, y)
+		}
+	}
+	j, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatalf("json marshal: %v", err)
+	}
+	for _, want := range []string{`"accessors":[]`, `"nameRegexes":[]`, `"namedReads":[]`, `"refusalStatuses":[]`} {
+		if !strings.Contains(string(j), want) {
+			t.Errorf("JSON of explicit empty credential lists lacks %q: %s", want, j)
+		}
+	}
+
+	var omitted APISpecConfig
+	yOmitted, _ := yaml.Marshal(omitted)
+	jOmitted, _ := json.Marshal(omitted)
+	for _, text := range []string{string(yOmitted), string(jOmitted)} {
+		if strings.Contains(text, "credentialReads") {
+			t.Errorf("an omitted credentialReads block was written instead of left absent: %s", text)
+		}
+	}
+
+	// An explicitly empty field inside a credentialReads block decodes onto the
+	// preset as empty while omitted sibling lists keep their preset values.
+	gin := DefaultGinConfig().Framework
+	if err := yaml.Unmarshal([]byte("credentialReads:\n  nameRegexes: []\n"), &gin); err != nil {
+		t.Fatalf("yaml decode: %v", err)
+	}
+	if len(gin.CredentialReads.NameRegexes) != 0 {
+		t.Errorf("explicit empty nameRegexes decoded onto gin gave %v, want none", gin.CredentialReads.NameRegexes)
+	}
+	if len(gin.CredentialReads.Accessors) == 0 {
+		t.Error("an omitted accessors list lost gin's preset")
+	}
+
+	// The saved block replaces the whole preset with one custom accessor and
+	// explicit empty sibling lists.
+	path := writeConfig(t, `framework:
+  replaceDefaults:
+    - credentialReads.accessors
+    - credentialReads.nameRegexes
+    - credentialReads.namedReads
+    - credentialReads.refusalStatuses
+  credentialReads:
+    accessors:
+      - callRegex: ^HouseAuth$
+    nameRegexes: []
+    namedReads: []
+    refusalStatuses: []
+`)
+	loaded, err := LoadAPISpecConfigOnto(path, DefaultGinConfig())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	got := loaded.Framework.CredentialReads
+	if len(got.Accessors) != 1 || got.Accessors[0].CallRegex != "^HouseAuth$" {
+		t.Errorf("loaded accessors = %+v, want only the custom one", got.Accessors)
+	}
+	if len(got.NameRegexes) != 0 || len(got.NamedReads) != 0 || len(got.RefusalStatuses) != 0 {
+		t.Errorf("loaded credentialReads = %+v, want explicit empty sibling lists", got)
+	}
+}
+
+// A saved config names a list in replaceDefaults only when it drops an entry of
+// the preset: a list that is absent, complete or only longer adds to it.
+func TestMissingPresetLists(t *testing.T) {
+	preset := DefaultChiConfig().Framework
+
+	if got := MissingPresetLists(preset, preset); len(got) != 0 {
+		t.Errorf("the preset itself lacks %v", got)
+	}
+	if got := MissingPresetLists(preset, FrameworkConfig{}); len(got) != 0 {
+		t.Errorf("lists that were not given are named: %v", got)
+	}
+
+	longer := FrameworkConfig{RoutePatterns: append([]RoutePattern{{CallRegex: "^Mine$"}}, preset.RoutePatterns...)}
+	if got := MissingPresetLists(preset, longer); len(got) != 0 {
+		t.Errorf("a list with an added entry is named: %v", got)
+	}
+
+	shorter := FrameworkConfig{RoutePatterns: preset.RoutePatterns[1:]}
+	shorter.RequestContext.BodyAccessors = []string{}
+	want := []string{"requestContext.bodyAccessors", "routePatterns"}
+	if got := MissingPresetLists(preset, shorter); !reflect.DeepEqual(got, want) {
+		t.Errorf("lists missing an entry = %v, want %v", got, want)
+	}
+
+	// Loaded from a file that emptied it: named, and left out of the JSON.
+	loaded := FrameworkConfig{ReplaceDefaults: []string{"requestContext.bodyAccessors"}}
+	want = []string{"requestContext.bodyAccessors"}
+	if got := MissingPresetLists(preset, loaded); !reflect.DeepEqual(got, want) {
+		t.Errorf("lists named but not given = %v, want %v", got, want)
 	}
 }

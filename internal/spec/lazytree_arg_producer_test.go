@@ -359,3 +359,85 @@ func TestWithArgProducersFollowsLocals(t *testing.T) {
 		t.Errorf("withArgProducers without arguments = %v, want the producer alone", got)
 	}
 }
+
+// TestExternalProducerEdge covers issue #895 at the tracker layer: a route's
+// variable argument carries the producing call itself when that call is outside
+// the analysed packages (so matchers see fiber's websocket.New), while an
+// in-module producer — whose body already supplies the subtree — a variable
+// outside a registration's arguments, and a link whose call belongs to an
+// earlier write than the one it holds add nothing.
+func TestExternalProducerEdge(t *testing.T) {
+	pool := metadata.NewStringPool()
+	meta := &metadata.Metadata{
+		StringPool: pool,
+		Packages:   map[string]*metadata.Package{"example.com/app": {}},
+	}
+	call := func(pkg, name, pos string) metadata.Call {
+		return metadata.Call{
+			Meta: meta, Name: pool.Get(name), Pkg: pool.Get(pkg), Position: pool.Get(pos),
+			RecvType: -1, Scope: -1, SignatureStr: -1,
+		}
+	}
+	edgeAt := func(pkg, name, pos string) *metadata.CallGraphEdge {
+		return &metadata.CallGraphEdge{
+			Caller:   call("example.com/app", "main", "1"),
+			Callee:   call(pkg, name, pos),
+			Position: pool.Get(pos),
+		}
+	}
+	// write is an assignment whose value is a call or a conversion at pos.
+	write := func(kind, pos string) *metadata.Assignment {
+		v := metadata.NewCallArgument(meta)
+		v.SetKind(kind)
+		v.SetPosition(pos)
+		return &metadata.Assignment{Value: *v}
+	}
+	extEdge := edgeAt("github.com/gofiber/contrib/websocket", "New", "11")
+	ownEdge := edgeAt("example.com/app", "makeHandler", "13")
+	// `h := http.TimeoutHandler(…)` at 15, then `h = http.HandlerFunc(two)` at
+	// 16: the link holds the second write and the first write's call.
+	staleEdge := edgeAt("net/http", "TimeoutHandler", "15")
+	extKey := strings.TrimPrefix(extEdge.Callee.ID(), "*")
+	ownKey := strings.TrimPrefix(ownEdge.Callee.ID(), "*")
+	staleKey := strings.TrimPrefix(staleEdge.Callee.ID(), "*")
+	bareKey := "github.com/gofiber/contrib/websocket.New@bare"
+
+	routeArg := sweepIdent(meta, "wsHandler")
+	otherArg := sweepIdent(meta, "db")
+	tree := &LazyTree{
+		meta:      meta,
+		routeArgs: map[*metadata.CallArgument]bool{routeArg: true},
+		producerLink: map[string]*metadata.AssignmentLink{
+			extKey:   {Edge: extEdge, Assignment: write(metadata.KindCall, "11")},
+			ownKey:   {Edge: ownEdge, Assignment: write(metadata.KindCall, "13")},
+			staleKey: {Edge: staleEdge, Assignment: write(metadata.KindTypeConversion, "16")},
+			bareKey:  {Edge: extEdge},
+		},
+	}
+
+	onRoute := &LazyNode{tree: tree, arg: routeArg, isArgument: true}
+	if got := onRoute.externalProducerEdge(extKey); got != extEdge {
+		t.Errorf("external producer on route argument = %v, want %v", got, extEdge)
+	}
+	if got := onRoute.externalProducerEdge(ownKey); got != nil {
+		t.Errorf("in-module producer on route argument = %v, want nil (its body is the subtree)", got)
+	}
+	if got := onRoute.externalProducerEdge("missing"); got != nil {
+		t.Errorf("unknown producer = %v, want nil", got)
+	}
+	if got := onRoute.externalProducerEdge(staleKey); got != nil {
+		t.Errorf("call of an earlier write = %v, want nil (the write the link holds is a conversion)", got)
+	}
+	if got := onRoute.externalProducerEdge(bareKey); got != nil {
+		t.Errorf("link without a write = %v, want nil", got)
+	}
+
+	offRoute := &LazyNode{tree: tree, arg: otherArg, isArgument: true}
+	if got := offRoute.externalProducerEdge(extKey); got != nil {
+		t.Errorf("external producer outside route arguments = %v, want nil", got)
+	}
+	callNode := &LazyNode{tree: tree, arg: routeArg, isArgument: false}
+	if got := callNode.externalProducerEdge(extKey); got != nil {
+		t.Errorf("external producer on a call node = %v, want nil", got)
+	}
+}

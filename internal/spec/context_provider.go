@@ -47,6 +47,8 @@ type ContextProviderImpl struct {
 	// -> the package-level variables some function body assigns.
 	reassigned map[string]map[string]bool
 
+	verbChains map[string]*verbListChain
+
 	// sliceEnds backs sliceEndAt: one answer per call that spreads a slice and
 	// way of reading it, whichever invocation and however many tree nodes ask.
 	sliceEnds map[sliceEndKey]*sliceEnd
@@ -54,6 +56,8 @@ type ContextProviderImpl struct {
 	// storesIn backs sliceReader.stores: whether a function stores in a
 	// slice it is passed.
 	storesIn map[metadata.HandedSlice]bool
+
+	edgesAt map[int][]*metadata.CallGraphEdge
 }
 
 // NewContextProvider creates a new context provider

@@ -112,6 +112,11 @@ and `metadata-call-graph.yaml` there instead.
 | `--verbose`                 | `-vb`     | Verbose output (derived patterns, entrypoints, skips)  | `false`                         |
 | `--version`                 | `-V`      | Print version and exit                                 | `false`                         |
 
+### Output
+
+Without `--output` the spec goes to stdout and every message to stderr, so
+`apispec . > openapi.json` writes a valid file.
+
 ### `--strict`
 
 Fails a run whose spec came out incomplete, for CI — mostly by promoting

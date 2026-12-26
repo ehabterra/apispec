@@ -30,6 +30,7 @@ import (
 
 	"github.com/ehabterra/apispec/internal/insight"
 	"github.com/ehabterra/apispec/internal/spec"
+	"gopkg.in/yaml.v3"
 )
 
 // TestAnalysisInfo covers what the Insight view is told about the run. The one
@@ -189,6 +190,99 @@ func TestBuildAPISpecConfigIgnoredHeaders(t *testing.T) {
 	}
 	if got := build([]string{}); len(got) != 0 {
 		t.Errorf("an emptied list kept %v, want none", got)
+	}
+}
+
+// TestBuildAPISpecConfigValidateTags pins what the editor's validator tag keys
+// do (issue #1063): omitted keeps the framework's keys, a list is the whole
+// list, and an empty one switches the extra keys off. gin is the framework
+// whose preset sets one (binding).
+func TestBuildAPISpecConfigValidateTags(t *testing.T) {
+	build := func(keys []string) []string {
+		t.Helper()
+		cfg, _, err := buildAPISpecConfig(&GenerateRequest{Framework: "gin", FrameworkConfig: &spec.FrameworkConfig{ValidateTags: keys}}, t.TempDir())
+		if err != nil {
+			t.Fatalf("buildAPISpecConfig: %v", err)
+		}
+		return cfg.Framework.ValidateTags
+	}
+	if got := build(nil); !slices.Equal(got, []string{"binding"}) {
+		t.Errorf("an omitted list gave %v, want the framework's [binding]", got)
+	}
+	if got := build([]string{"check"}); !slices.Equal(got, []string{"check"}) {
+		t.Errorf("a list from the editor gave %v, want it as sent", got)
+	}
+	if got := build([]string{}); len(got) != 0 {
+		t.Errorf("an emptied list kept %v, want none", got)
+	}
+}
+
+// sampleValue fills v with a non-zero value of its type: every string is "x",
+// every number 1, every bool true, and a slice or map holds one element.
+func sampleValue(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		v.SetInt(1)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		v.SetUint(1)
+	case reflect.Float32, reflect.Float64:
+		v.SetFloat(1)
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		sampleValue(v.Elem())
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		sampleValue(v.Index(0))
+	case reflect.Map:
+		v.Set(reflect.MakeMap(v.Type()))
+		k, e := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		sampleValue(k)
+		sampleValue(e)
+		v.SetMapIndex(k, e)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				sampleValue(v.Field(i))
+			}
+		}
+	}
+}
+
+// TestBuildAPISpecConfigCopiesEveryEditorField sends each field of the
+// editor's framework payload on its own and requires it to reach the
+// configuration Generate runs with (issue #1063). A field added to
+// spec.FrameworkConfig and offered by the editor but never copied in
+// buildAPISpecConfig fails here, as validateTags did.
+func TestBuildAPISpecConfigCopiesEveryEditorField(t *testing.T) {
+	typ := reflect.TypeFor[spec.FrameworkConfig]()
+	for i := range typ.NumField() {
+		name := typ.Field(i).Name
+		// replaceDefaults is read from a config file only, and the editor
+		// does not offer it.
+		if name == "ReplaceDefaults" {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			sent := &spec.FrameworkConfig{}
+			sampleValue(reflect.ValueOf(sent).Elem().Field(i))
+			// The one value in the payload that is validated, not just copied.
+			if name == "SecurityPatterns" {
+				sent.SecurityPatterns[0].Scope = "router"
+			}
+			cfg, _, err := buildAPISpecConfig(&GenerateRequest{Framework: "chi", FrameworkConfig: sent}, t.TempDir())
+			if err != nil {
+				t.Fatalf("buildAPISpecConfig: %v", err)
+			}
+			want := reflect.ValueOf(sent).Elem().Field(i).Interface()
+			got := reflect.ValueOf(&cfg.Framework).Elem().Field(i).Interface()
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s sent by the editor did not reach the config:\n got  %+v\n want %+v", name, got, want)
+			}
+		})
 	}
 }
 
@@ -373,5 +467,297 @@ func TestAnalysisInfoReportsTruncation(t *testing.T) {
 	}
 	if !cut.Expansion.Truncated || cut.Expansion.Limit != 50000 || cut.Expansion.NodesBuilt != 50000 {
 		t.Errorf("expansion = %+v, want the truncation and its budget", *cut.Expansion)
+	}
+}
+
+// saveFramework writes the editor's framework state through the real Save
+// config handler and returns the file path and bytes.
+func saveFramework(t *testing.T, fw string, fc *spec.FrameworkConfig) (string, []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	s := &UIServer{inputDir: dir}
+	savePath := filepath.Join(dir, "apispec.yaml")
+	req := saveConfigRequest{GenerateRequest: GenerateRequest{Framework: fw, FrameworkConfig: fc}, SavePath: savePath}
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	s.handleSaveConfig(rec, httptest.NewRequest(http.MethodPost, "/api/save-config", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save-config: %d %s", rec.Code, rec.Body.String())
+	}
+	saved, err := os.ReadFile(savePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return savePath, saved
+}
+
+// TestValidatorAndSentinelListsSurviveSaveAndLoad follows explicit empty and
+// replacement lists through Save config, the YAML editor and the CLI loader.
+// Empty lists must stay written as [], and a list the editor chose must be
+// named in replaceDefaults so the CLI does not add the framework's preset back.
+func TestValidatorAndSentinelListsSurviveSaveAndLoad(t *testing.T) {
+	t.Run("explicit empty validateTags on gin", func(t *testing.T) {
+		path, saved := saveFramework(t, "gin", &spec.FrameworkConfig{ValidateTags: spec.ValidateTagList{}})
+		if !strings.Contains(string(saved), "validateTags: []") {
+			t.Fatalf("saved config lost the empty validator list:\n%s", saved)
+		}
+		var onDisk spec.APISpecConfig
+		if err := yaml.Unmarshal(saved, &onDisk); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(onDisk.Framework.ReplaceDefaults, "validateTags") {
+			t.Errorf("saved replaceDefaults = %v, want validateTags", onDisk.Framework.ReplaceDefaults)
+		}
+		loaded, err := spec.LoadAPISpecConfigOnto(path, spec.DefaultGinConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(loaded.Framework.ValidateTags) != 0 {
+			t.Errorf("CLI load of saved empty validateTags gave %v, want none", loaded.Framework.ValidateTags)
+		}
+		rec := httptest.NewRecorder()
+		(&UIServer{inputDir: filepath.Dir(path)}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path), nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"validateTags":[]`) {
+			t.Errorf("load-config JSON lost the empty validator list: %d %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("explicit empty errorSentinels on echo", func(t *testing.T) {
+		path, saved := saveFramework(t, "echo", &spec.FrameworkConfig{ErrorSentinels: spec.ErrorSentinelList{}})
+		if !strings.Contains(string(saved), "errorSentinels: []") {
+			t.Fatalf("saved config lost the empty sentinel list:\n%s", saved)
+		}
+		var onDisk spec.APISpecConfig
+		if err := yaml.Unmarshal(saved, &onDisk); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(onDisk.Framework.ReplaceDefaults, "errorSentinels") {
+			t.Errorf("saved replaceDefaults = %v, want errorSentinels", onDisk.Framework.ReplaceDefaults)
+		}
+		loaded, err := spec.LoadAPISpecConfigOnto(path, spec.DefaultEchoConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(loaded.Framework.ErrorSentinels) != 0 {
+			t.Errorf("CLI load of saved empty errorSentinels gave %d, want none", len(loaded.Framework.ErrorSentinels))
+		}
+		rec := httptest.NewRecorder()
+		(&UIServer{inputDir: filepath.Dir(path)}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path), nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"errorSentinels":[]`) {
+			t.Errorf("load-config JSON lost the empty sentinel list: %d %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("nonempty validateTags replace the gin preset", func(t *testing.T) {
+		path, saved := saveFramework(t, "gin", &spec.FrameworkConfig{ValidateTags: spec.ValidateTagList{"check"}})
+		var onDisk spec.APISpecConfig
+		if err := yaml.Unmarshal(saved, &onDisk); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(onDisk.Framework.ReplaceDefaults, "validateTags") {
+			t.Fatalf("saved replaceDefaults = %v, want validateTags", onDisk.Framework.ReplaceDefaults)
+		}
+		loaded, err := spec.LoadAPISpecConfigOnto(path, spec.DefaultGinConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := []string(loaded.Framework.ValidateTags); !slices.Equal(got, []string{"check"}) {
+			t.Errorf("CLI load of replaced validateTags = %v, want [check]", got)
+		}
+	})
+
+	t.Run("nonempty errorSentinels replace the echo preset", func(t *testing.T) {
+		custom := spec.ErrorSentinelList{{PkgRegex: `^example\.com/app$`, NameRegex: `^Err(\w+)$`, TypeRegex: `^error$`}}
+		path, saved := saveFramework(t, "echo", &spec.FrameworkConfig{ErrorSentinels: custom})
+		var onDisk spec.APISpecConfig
+		if err := yaml.Unmarshal(saved, &onDisk); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(onDisk.Framework.ReplaceDefaults, "errorSentinels") {
+			t.Fatalf("saved replaceDefaults = %v, want errorSentinels", onDisk.Framework.ReplaceDefaults)
+		}
+		loaded, err := spec.LoadAPISpecConfigOnto(path, spec.DefaultEchoConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(loaded.Framework.ErrorSentinels) != 1 || loaded.Framework.ErrorSentinels[0].PkgRegex != `^example\.com/app$` {
+			t.Errorf("CLI load of replaced errorSentinels = %+v, want only the custom sentinel", loaded.Framework.ErrorSentinels)
+		}
+	})
+}
+
+// TestCredentialReadListsSurviveSaveAndLoad follows explicit empty credential
+// lists beside a nonempty sibling through Save config, the CLI loader and the
+// load-config JSON response. Empty lists must stay written as [], and all four
+// copied lists must be replacement lists so the CLI does not add presets back.
+func TestCredentialReadListsSurviveSaveAndLoad(t *testing.T) {
+	t.Run("explicit empty nameRegexes beside custom accessors on gin", func(t *testing.T) {
+		fc := &spec.FrameworkConfig{CredentialReads: spec.CredentialReadConfig{
+			Accessors:   spec.CredentialAccessorList{{CallRegex: `^HouseAuth$`}},
+			NameRegexes: spec.CredentialNameRegexList{},
+		}}
+		path, saved := saveFramework(t, "gin", fc)
+		for _, want := range []string{
+			"credentialReads:", "accessors:", "nameRegexes: []", "namedReads: []", "refusalStatuses: []",
+		} {
+			if !strings.Contains(string(saved), want) {
+				t.Errorf("saved config lacks %q:\n%s", want, saved)
+			}
+		}
+		var onDisk spec.APISpecConfig
+		if err := yaml.Unmarshal(saved, &onDisk); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{
+			"credentialReads.accessors",
+			"credentialReads.nameRegexes",
+			"credentialReads.namedReads",
+			"credentialReads.refusalStatuses",
+		} {
+			if !slices.Contains(onDisk.Framework.ReplaceDefaults, name) {
+				t.Errorf("saved replaceDefaults = %v, want %s", onDisk.Framework.ReplaceDefaults, name)
+			}
+		}
+		loaded, err := spec.LoadAPISpecConfigOnto(path, spec.DefaultGinConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := loaded.Framework.CredentialReads
+		if len(got.Accessors) != 1 || got.Accessors[0].CallRegex != `^HouseAuth$` {
+			t.Errorf("CLI load of replaced accessors = %+v, want only the custom one", got.Accessors)
+		}
+		if len(got.NameRegexes) != 0 || len(got.NamedReads) != 0 || len(got.RefusalStatuses) != 0 {
+			t.Errorf("CLI load of saved credentialReads = %+v, want explicit empty sibling lists", got)
+		}
+	})
+
+	t.Run("all four credential lists explicitly empty on gin", func(t *testing.T) {
+		fc := &spec.FrameworkConfig{CredentialReads: spec.CredentialReadConfig{
+			Accessors:       spec.CredentialAccessorList{},
+			NameRegexes:     spec.CredentialNameRegexList{},
+			NamedReads:      spec.CredentialAccessorList{},
+			RefusalStatuses: spec.CredentialRefusalStatusList{},
+		}}
+		path, saved := saveFramework(t, "gin", fc)
+		for _, want := range []string{
+			"credentialReads:", "accessors: []", "nameRegexes: []", "namedReads: []", "refusalStatuses: []",
+		} {
+			if !strings.Contains(string(saved), want) {
+				t.Errorf("saved config lacks %q:\n%s", want, saved)
+			}
+		}
+		var onDisk spec.APISpecConfig
+		if err := yaml.Unmarshal(saved, &onDisk); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{
+			"credentialReads.accessors",
+			"credentialReads.nameRegexes",
+			"credentialReads.namedReads",
+			"credentialReads.refusalStatuses",
+		} {
+			if !slices.Contains(onDisk.Framework.ReplaceDefaults, name) {
+				t.Errorf("saved replaceDefaults = %v, want %s", onDisk.Framework.ReplaceDefaults, name)
+			}
+		}
+		loaded, err := spec.LoadAPISpecConfigOnto(path, spec.DefaultGinConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := loaded.Framework.CredentialReads
+		if len(got.Accessors) != 0 || len(got.NameRegexes) != 0 || len(got.NamedReads) != 0 || len(got.RefusalStatuses) != 0 {
+			t.Errorf("CLI load of explicitly empty credentialReads = %+v, want all four empty", got)
+		}
+		rec := httptest.NewRecorder()
+		(&UIServer{inputDir: filepath.Dir(path)}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path), nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("load-config: %d %s", rec.Code, rec.Body.String())
+		}
+		for _, want := range []string{`"accessors":[]`, `"nameRegexes":[]`, `"namedReads":[]`, `"refusalStatuses":[]`} {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("load-config JSON lacks %q: %s", want, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("load-config JSON keeps an explicit empty nameRegexes list", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "apispec.yaml")
+		doc := "framework:\n  replaceDefaults: [credentialReads.nameRegexes]\n  credentialReads:\n    nameRegexes: []\n"
+		if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		(&UIServer{inputDir: dir}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path)+"&framework=gin", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("load-config: %d %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"nameRegexes":[]`) {
+			t.Errorf("load-config JSON lost the explicit empty nameRegexes list: %s", rec.Body.String())
+		}
+	})
+
+	// A short list in a config file must add to the framework's preset, as it
+	// does for the CLI, not replace the whole credentialReads block: requireUser
+	// in the chi example reads Authorization through the preset's accessors.
+	t.Run("load-config layers a short list over the chi preset", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "apispec.yaml")
+		doc := "framework:\n  credentialReads:\n    nameRegexes: [\"^X-House-Key$\"]\n"
+		if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		(&UIServer{inputDir: dir}).handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path)+"&framework=chi", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("load-config: %d %s", rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Config struct {
+				Framework spec.FrameworkConfig `json:"framework"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		cr := payload.Config.Framework.CredentialReads
+		if len(cr.Accessors) == 0 {
+			t.Errorf("load-config dropped the chi preset's credential accessors: %+v", cr)
+		}
+		if !slices.Contains([]string(cr.NameRegexes), `^X-House-Key$`) {
+			t.Errorf("load-config lost the file's nameRegexes entry: %+v", cr.NameRegexes)
+		}
+		if len(cr.NameRegexes) < 2 {
+			t.Errorf("load-config replaced the preset nameRegexes instead of adding to them: %+v", cr.NameRegexes)
+		}
+	})
+}
+
+// TestFrameworkChangeKeepsDetectedFrameworkRoutes checks the mixed chi+gin
+// fixture: choosing gin in the UI must keep the chi routes too, so Generate
+// still documents all 5 paths (issue #1063).
+func TestFrameworkChangeKeepsDetectedFrameworkRoutes(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata", "secondary_framework_params")
+	s := &UIServer{cfg: &ServerConfig{}, inputDir: dir}
+	rec := httptest.NewRecorder()
+	s.handleDefaultFramework(rec, httptest.NewRequest(http.MethodGet, "/api/default-framework?framework=gin", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default-framework: %d %s", rec.Code, rec.Body.String())
+	}
+	var d struct {
+		FrameworkConfig spec.FrameworkConfig `json:"frameworkConfig"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	code, resp, raw := postGenerate(t, s, GenerateRequest{Dir: dir, Framework: "gin", FrameworkConfig: &d.FrameworkConfig})
+	if code != http.StatusOK {
+		t.Fatalf("generate after framework change: %d %s", code, raw)
+	}
+	if resp.PathCount != 5 {
+		t.Errorf("paths after selecting gin = %d, want 5 (both frameworks): %s", resp.PathCount, raw)
 	}
 }

@@ -49,6 +49,15 @@ func TestTestdata_OutboundResponseHeader(t *testing.T) {
 			want:    []string{"X-Request-Id", "X-Trace"},
 			reject:  []string{"X-Rate-Remaining", "Retry-After"},
 		},
+		{
+			fixture: "helper_response_header",
+			cfg:     spec.DefaultHTTPConfig(),
+			want:    []string{"X-Req-Method", "X-Req-Function", "X-Req-Same", "X-Func-Field", "X-Method-Expression", "X-Shadowed", "X-Shadowed-Variable", "X-Deferred-Function", "X-Deferred-Method"},
+			reject: []string{
+				"X-Method", "X-Values", "X-Two-Hops", "X-Own-Interface", "X-Promoted",
+				"X-Function", "X-Either", "X-Variable", "X-Passed", "X-Typed", "X-Typed-Pair",
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fixture, func(t *testing.T) {
