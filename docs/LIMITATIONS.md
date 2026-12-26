@@ -237,8 +237,9 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   whose `URL` or `Header` is assigned to keeps them whatever is assigned. A
   builder's parameter is judged by all of its callers, and a struct field by all
   of its writes: one that brings in the incoming request keeps the keys for the
-  others too. The URL is followed across packages for up to 16 steps; an
-  incoming URL further away than that loses its keys.
+  others too. A URL whose sources go on for more than 16 steps
+  keeps its keys, and so does a request handed to a function value, or together
+  with a value that is not a constant to a function outside the module.
 - **A request from a builder that cannot be followed** keeps the keys read off
   it as query parameters of the operation. A builder is followed when it is a
   function or method of the same package and every `return` gives `nil` or a

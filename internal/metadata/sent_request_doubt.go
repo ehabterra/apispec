@@ -33,6 +33,11 @@ type sentProgram struct {
 	urls     map[*ast.CallExpr]map[string]bool
 }
 
+type sentHandOver struct {
+	fn   *types.Func
+	part ast.Expr
+}
+
 type sentBody struct {
 	scan *sentScan
 	decl *ast.FuncDecl
@@ -127,6 +132,26 @@ func (p *sentProgram) held(v *types.Var) []sourceExpr {
 	return p.gather(v, func(s *sentScan) []ast.Expr { return slices.Concat(s.writes[v], s.passed[v]) }, p.arguments(v))
 }
 
+func (p *sentProgram) understood(fn *types.Func) bool {
+	if fn.Pkg() == nil || fn.Pkg().Path() == "net/http" {
+		return true
+	}
+	return slices.ContainsFunc(p.implementations(fn), func(f *types.Func) bool { return p.bodies[f].decl != nil })
+}
+
+func (p *sentProgram) implementations(fn *types.Func) []*types.Func {
+	if recv := fn.Signature().Recv(); recv == nil || !types.IsInterface(recv.Type()) {
+		return []*types.Func{fn}
+	}
+	var out []*types.Func
+	for _, method := range p.methods[fn.Name()] {
+		if answersFor(method, fn) {
+			out = append(out, method)
+		}
+	}
+	return out
+}
+
 func (p *sentProgram) gather(v *types.Var, values func(*sentScan) []ast.Expr, out []sourceExpr) []sourceExpr {
 	for _, s := range p.touched[v] {
 		for _, value := range values(s) {
@@ -161,14 +186,10 @@ func (p *sentProgram) arguments(v *types.Var) []sourceExpr {
 }
 
 func (p *sentProgram) returned(fn *types.Func) []sourceExpr {
-	implementations := []*types.Func{fn}
-	if recv := fn.Signature().Recv(); recv != nil && types.IsInterface(recv.Type()) {
-		implementations = p.methods[fn.Name()]
-	}
 	var out []sourceExpr
-	for _, candidate := range implementations {
+	for _, candidate := range p.implementations(fn) {
 		body := p.bodies[candidate]
-		if body.decl == nil || body.decl.Body == nil || candidate != fn && !answersFor(candidate, fn) {
+		if body.decl == nil || body.decl.Body == nil {
 			continue
 		}
 		ast.Inspect(body.decl.Body, func(n ast.Node) bool {
@@ -202,6 +223,11 @@ func (p *sentProgram) spreadAltered() {
 		for _, expr := range s.changed {
 			pending = append(pending, item{sourceExpr{scan: s, expr: expr}, false})
 		}
+		for _, over := range s.handedOn {
+			if !p.understood(over.fn) {
+				pending = append(pending, item{sourceExpr{scan: s, expr: over.part}, false})
+			}
+		}
 	}
 	for len(pending) > 0 {
 		next := pending[len(pending)-1]
@@ -233,15 +259,18 @@ func (p *sentProgram) spreadAltered() {
 	}
 }
 
-func (p *sentProgram) urlTypes(s *sentScan, calls []*ast.CallExpr) []string {
+func (p *sentProgram) urlTypes(s *sentScan, calls []*ast.CallExpr) ([]string, bool) {
 	found := map[string]bool{}
 	for _, call := range calls {
 		if _, ok := p.urls[call]; !ok {
 			p.urls[call] = p.typesBehind(s, call)
 		}
+		if p.urls[call] == nil {
+			return nil, false
+		}
 		maps.Copy(found, p.urls[call])
 	}
-	return slices.Sorted(maps.Keys(found))
+	return slices.Sorted(maps.Keys(found)), true
 }
 
 func (p *sentProgram) typesBehind(s *sentScan, call *ast.CallExpr) map[string]bool {
@@ -255,6 +284,9 @@ func (p *sentProgram) typesBehind(s *sentScan, call *ast.CallExpr) map[string]bo
 		for _, source := range current {
 			w.expr(source)
 		}
+	}
+	if len(w.next) > 0 {
+		return nil
 	}
 	return w.found
 }
@@ -307,17 +339,7 @@ func (w *urlSources) expr(source sourceExpr) {
 }
 
 func holdsText(t types.Type) bool {
-	if t == nil {
-		return true
-	}
-	if named, ok := types.Unalias(t).(*types.Named); ok {
-		obj := named.Obj()
-		if obj.Pkg() == nil && obj.Name() == "error" || obj.Pkg() != nil && obj.Pkg().Path() == "context" && obj.Name() == "Context" {
-			return false
-		}
-	}
-	basic, ok := t.Underlying().(*types.Basic)
-	return !ok || basic.Info()&(types.IsNumeric|types.IsBoolean) == 0
+	return t == nil || !types.Identical(t, types.Universe.Lookup("error").Type()) && !types.Identical(t.Underlying(), types.Typ[types.Bool])
 }
 
 func (w *urlSources) typed(s *sentScan, expr ast.Expr) {
@@ -389,7 +411,13 @@ func (s *sentScan) hand(call *ast.CallExpr) {
 	}
 	fn := s.callee(call)
 	if fn == nil {
+		if !s.info.Types[call.Fun].IsType() && !s.info.Types[call.Fun].IsBuiltin() {
+			s.changed = append(s.changed, parts...)
+		}
 		return
+	}
+	if len(parts) == 1 && slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return arg != parts[0] && s.info.Types[arg].Value == nil }) {
+		s.handedOn = append(s.handedOn, sentHandOver{fn: fn, part: parts[0]})
 	}
 	recv := fn.Signature().Recv()
 	if recv != nil && types.IsInterface(recv.Type()) {

@@ -39,6 +39,7 @@ type sentScan struct {
 	handed          map[*types.Var][]ast.Expr
 	passed          map[*types.Var][]ast.Expr
 	changed         []ast.Expr
+	handedOn        []sentHandOver
 	partial         bool
 	responseWritten bool
 	overwritten     bool
@@ -72,7 +73,11 @@ func (p *sentProgram) recordReads(m *Metadata, s *sentScan, fset *token.FileSet)
 		if m.sentReads == nil {
 			m.sentReads = map[int]SentRead{}
 		}
-		read := SentRead{URLTypes: p.urlTypes(s, calls)}
+		urlTypes, placed := p.urlTypes(s, calls)
+		if !placed {
+			continue
+		}
+		read := SentRead{URLTypes: urlTypes}
 		for _, call := range calls {
 			read.Calls = append(read.Calls, m.positionIndex(call.Pos(), fset))
 		}

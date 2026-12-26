@@ -269,6 +269,8 @@ func main() {
 	http.HandleFunc("GET /settled", settled)
 	http.HandleFunc("GET /bound", bound.Bound)
 	http.HandleFunc("GET /unbound", bound.Unbound)
+	http.HandleFunc("GET /unmatched", bound.Unmatched)
+	http.HandleFunc("GET /logged", bound.Logged)
 	http.HandleFunc("GET /remote", remote)
 	http.HandleFunc("GET /fixed", fixed)
 	http.HandleFunc("GET /derived", derived.Forward)
