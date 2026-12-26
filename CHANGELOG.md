@@ -210,6 +210,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the URL handed to `http.NewRequest` is read from a struct field such as
   `u.base` or joined with `+`, or when the key is copied onto the request
   afterwards (#1103).
+- **A query or header key read off a request that a builder returns is no longer
+  a parameter.** This covers a function or method of the same package whose
+  every `return` is `nil` or a request from `http.NewRequest`. A builder handed
+  the incoming request or its URL, or one that cannot be followed, keeps its
+  parameters. Keys are also kept now after an overwrite through a generic
+  `*T`, and when the URL variable is written by a `range` clause or has its
+  address taken (#1103).
 
 ## [0.5.19] - 2026-12-25
 

@@ -31,13 +31,16 @@ func TestTestdata_SentRequestField(t *testing.T) {
 		"/sent":        nil,
 		"/responses":   nil,
 		"/copies":      nil,
-		"/incoming":    {"addressed", "aliased", "anonymous", "both", "chained", "converted", "exported", "forwarded", "reassigned", "wrapped"},
+		"/incoming":    {"addressed", "aliased", "anonymous", "both", "chained", "converted", "exported", "filled", "forwarded", "ranged", "reassigned", "wrapped"},
 		"/answered":    {"done", "fetched", "read", "refetched", "reused"},
 		"/latest":      {"latest"},
 		"/mocked":      {"mocked"},
 		"/excluded":    {"excluded"},
 		"/overwritten": {"field", "pointer", "response"},
 		"/swapped":     {"swapped"},
+		"/generic":     {"generic"},
+		"/built":       nil,
+		"/unbuilt":     {"abstract", "either", "foreign", "handed", "nested", "ranged", "swappedin", "through", "traced", "valued"},
 	}
 	for path, names := range want {
 		op := opFor(out.Paths[path], "GET")

@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/url"
 
+	"sentrequestfield/built"
 	"sentrequestfield/excluded"
+	"sentrequestfield/generic"
 	"sentrequestfield/latest"
 	"sentrequestfield/mocked"
 	"sentrequestfield/overwritten"
@@ -87,6 +89,12 @@ type exported struct{ Req *http.Request }
 
 type reassigned struct{ req *http.Request }
 
+type looped struct{ req *http.Request }
+
+type filled struct{ req *http.Request }
+
+func fill(target *string, value string) { *target = value }
+
 func incoming(w http.ResponseWriter, r *http.Request) {
 	_ = newForwarded(r).req.URL.Query().Get("forwarded")
 
@@ -134,6 +142,18 @@ func incoming(w http.ResponseWriter, r *http.Request) {
 	origin = "https://example.org"
 	_ = far.req.URL.Query().Get("chained")
 	_, _ = target, origin
+
+	l := &looped{}
+	for _, target := range []string{r.URL.String()} {
+		l.req, _ = http.NewRequest("GET", target, nil)
+		_ = l.req.URL.Query().Get("ranged")
+	}
+
+	f := &filled{}
+	var built string
+	fill(&built, r.URL.String())
+	f.req, _ = http.NewRequest("GET", built, nil)
+	_ = f.req.URL.Query().Get("filled")
 	w.WriteHeader(204)
 }
 
@@ -186,6 +206,10 @@ func copies(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	server := &built.Server{}
+	http.HandleFunc("GET /built", server.Sent)
+	http.HandleFunc("GET /unbuilt", server.Incoming)
+	http.HandleFunc("GET /generic", generic.Handle)
 	http.HandleFunc("GET /sent", sent)
 	http.HandleFunc("GET /responses", responses)
 	http.HandleFunc("GET /incoming", incoming)

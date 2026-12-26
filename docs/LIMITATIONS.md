@@ -222,24 +222,31 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
 - **A URL taken off the incoming request and handed on to `http.NewRequest`
   indirectly.** After `u.base = r.URL.String()`,
   `http.NewRequest("GET", u.base, nil)` documents none of the keys read off the
-  result, and neither does `http.NewRequest("GET", r.URL.String()+"&v=1", nil)`.
-  Pass `r.URL.String()` itself, or read the key from `r`.
+  result, also when a builder does it, and neither does
+  `http.NewRequest("GET", r.URL.String()+"&v=1", nil)`. Pass `r.URL.String()`
+  itself, or read the key from `r`.
 - **A write to an unexported field in a file left out by build constraints** is
   not seen, because that file is not part of the analyzed build. A file left out
   by the test and mock filters or `--exclude-file` keeps the keys of every field
   in its package.
-- **Keys kept on a field or `resp.Request` that could be dropped.** A package
-  that assigns a whole request or response through a pointer, such as
-  `*r = *r.WithContext(ctx)`, keeps the keys of every field and response in it.
-  A request or response whose builder is handed a variable assigned more than
-  once keeps its keys too.
-- **A request or response overwritten in another package, or through a generic
-  helper.** `*req = *r` in another package is not seen, and neither is
-  `set(req, *r)` where `set` assigns through a `*T`, so keys read off the field
-  afterwards are not documented.
-- **A request returned by a builder's method** keeps the keys read off it as
-  query parameters of the operation
-  ([#1103](https://github.com/ehabterra/apispec/issues/1103)).
+- **Keys kept on a sent request that could be dropped.** A package that
+  assigns a whole request or response through a pointer, such as
+  `*r = *r.WithContext(ctx)`, or assigns through a `*T` in a generic function,
+  keeps the keys of every field, response and builder result in it. So does, for
+  one read, a builder handed a variable assigned more than once, or a URL
+  variable that a `range` clause writes or whose address is taken. A builder's
+  parameter is judged by all of its callers: one that passes the incoming URL
+  keeps the keys for the others too.
+- **A request or response overwritten in another package.** `*req = *r`, or a
+  helper that does it, in another package is not seen, so keys read off the
+  field afterwards are not documented.
+- **A request from a builder that cannot be followed** keeps the keys read off
+  it as query parameters of the operation. A builder is followed when it is a
+  function or method of the same package and every `return` gives `nil` or a
+  request from `http.NewRequest`, directly, through a local, through an
+  unexported field or from another such builder. A builder in another package,
+  one reached through an interface or a function value, and one that returns
+  `req.WithContext(ctx)` are not followed.
 - **Two bodies under one status, unless each branch writes that status
   itself.** Branches that each call `w.WriteHeader(200)` before their body
   compose into an `anyOf`. Branches that leave the status implicit, or send it
