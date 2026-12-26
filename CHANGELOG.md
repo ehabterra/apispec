@@ -198,6 +198,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`lo.Must(newItems())`) or a literal holds it
   (`lib.New(lib.Options{Handler: newItems()})`), and a value that may also
   come from outside documents none of the type's responses (#1100).
+- **A middleware written as a function literal is read.** An inline literal
+  gave the route no middleware at all, and one in a variable was known only by
+  its name, so a guard written this way was documented as public. The calls
+  inside the literal are now followed like those of a named middleware, and a
+  literal that maps to no scheme is reported by its position. A mapping that
+  only names a package still applies to a literal in a variable, and not to an
+  inline one (#997).
 
 ## [0.5.19] - 2026-12-25
 

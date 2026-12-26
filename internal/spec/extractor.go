@@ -534,6 +534,7 @@ type Extractor struct {
 	// look-through reach a library call that lives in the closure a middleware
 	// returns — the dominant net/http/echo idiom. Built lazily.
 	parentFnIndex map[string][]*metadata.CallGraphEdge
+	edgesByFile   map[string][]*metadata.CallGraphEdge
 
 	// mountEdge is the call edge of the innermost mount whose prefix the current
 	// walk has joined. Set and restored by handleMountNode around the subtree it
@@ -1504,6 +1505,9 @@ func (e *Extractor) recordUnresolved(refs []MiddlewareRef) {
 	meta := e.tree.GetMetadata()
 	for _, r := range refs {
 		key := r.String()
+		if r.literal != "" && e.signalsAuth(r, meta) {
+			key = "literal:" + key + "@" + r.literal
+		}
 		if _, ok := e.securityUnresolvedSet[key]; ok {
 			continue
 		}

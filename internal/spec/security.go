@@ -67,6 +67,9 @@ type MiddlewareRef struct {
 	// that holds it here. A mapping on one of those names decides the variable
 	// itself, so it decides a copy of it too.
 	through *copiedThrough
+
+	literal string
+	inline  bool
 }
 
 // copiedThrough is a chain of variables a value was copied through, the one
@@ -169,6 +172,10 @@ func middlewareRefFromArg(arg *metadata.CallArgument) (MiddlewareRef, bool) {
 	if arg == nil {
 		return MiddlewareRef{}, false
 	}
+	if lit := peelValue(arg); lit.GetKind() == metadata.KindFuncLit {
+		ref := MiddlewareRef{FunctionName: lit.GetName(), Pkg: lit.GetPkg(), Position: lit.GetPosition(), literal: lit.GetPosition(), inline: true}
+		return ref, !ref.empty()
+	}
 	ref := MiddlewareRef{Position: arg.GetPosition()}
 
 	switch arg.GetKind() {
@@ -211,6 +218,9 @@ func middlewareRefFromArg(arg *metadata.CallArgument) (MiddlewareRef, bool) {
 		default:
 			ref.FunctionName = fn.GetName()
 			ref.Pkg = fn.GetPkg()
+			if fn.GetKind() == metadata.KindFuncLit {
+				ref.literal = fn.GetPosition()
+			}
 		}
 
 	default:
@@ -471,7 +481,7 @@ func middlewareWriteRef(assign *metadata.Assignment, arg *metadata.CallArgument)
 	// written in this package. It stands as the variable, so a mapping on the
 	// package, or on the variable's name, applies to it.
 	if value.GetKind() == metadata.KindFuncLit {
-		return MiddlewareRef{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: arg.GetPosition(), Opaque: true}, true
+		return MiddlewareRef{FunctionName: arg.GetName(), Pkg: arg.GetPkg(), Position: arg.GetPosition(), Opaque: true, literal: value.GetPosition()}, true
 	}
 	// Otherwise try to read the identity off the RHS expression (selector/call).
 	// A plain function (`mw = plain`) is a value too, unless it is a local that
@@ -624,6 +634,9 @@ func anyMappingMatches(ref MiddlewareRef, mappings []SecurityMapping) bool {
 // to look up the function's body edges in Metadata.Callers ("pkg.name" or
 // "pkg.RecvType.name"). Returns "" when the identity is incomplete.
 func middlewareBaseID(ref MiddlewareRef) string {
+	if ref.literal != "" {
+		return literalKeyPrefix + ref.literal
+	}
 	if ref.Opaque || ref.Pkg == "" || ref.FunctionName == "" {
 		return ""
 	}
@@ -639,6 +652,9 @@ func middlewareBaseID(ref MiddlewareRef) string {
 // one least of all: that would document a route that may need a login as open.
 func (m SecurityMapping) matchesRef(ref MiddlewareRef) bool {
 	if ref.Alts != nil && ref.Alts.ByName && m.FunctionNameRegex == "" {
+		return false
+	}
+	if ref.inline && !strings.HasPrefix(strings.TrimPrefix(m.FunctionNameRegex, "^"), metadata.FuncLitPrefix) {
 		return false
 	}
 	return m.matches(ref)

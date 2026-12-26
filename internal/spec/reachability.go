@@ -121,7 +121,7 @@ func (e *Extractor) middlewareMatchesThrough(key string, meta *metadata.Metadata
 			if callee.empty() {
 				continue
 			}
-			if anyMappingMatches(callee, e.cfg.SecurityMappings) {
+			if e.guardsInside(key, edge, callee) {
 				found = append(found, callee)
 				continue
 			}
@@ -132,8 +132,7 @@ func (e *Extractor) middlewareMatchesThrough(key string, meta *metadata.Metadata
 			found = append(found, e.middlewareMatchesThrough(calleeKey, meta)...)
 		}
 	}
-	scan(meta.Callers[key])
-	scan(e.parentFnIndex[key])
+	scan(e.middlewareEdges(key, meta))
 
 	found = dedupMiddlewareRefs(found)
 	if e.mwResolved == nil {
