@@ -188,6 +188,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   match, and apply to every instantiation that spells that way. A field
   whose argument is declared next to the struct (`Users crud.Page[User]`, with
   `User` from the struct's own package) still loses that package.
+- **A handler returned by a library no longer borrows another type's
+  responses.** With one `ServeHTTP` type in the module,
+  `http.TimeoutHandler`, `http.StripPrefix` and other functions outside the
+  module were taken to return it, so a route documented that type's responses
+  even when nothing registered it. This covers a call written in the
+  registration or held in a local variable. A handler passed into such a call is
+  still documented, also when a call returns it beside an error
+  (`lo.Must(newItems())`) or a literal holds it
+  (`lib.New(lib.Options{Handler: newItems()})`), and a value that may also
+  come from outside documents none of the type's responses (#1100).
 
 ## [0.5.19] - 2026-12-25
 
