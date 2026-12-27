@@ -113,7 +113,7 @@ func (c *ContextProviderImpl) ConstantValue(arg *metadata.CallArgument) (string,
 		if arg.X == nil || arg.Sel == nil {
 			return "", false
 		}
-		return c.constantInPackage(selectorPackageKey(arg.X), arg)
+		return c.constantInPackage(c.selectorPackageKey(arg.X), arg)
 	case metadata.KindIdent:
 		return c.constantInPackage(arg.GetPkg(), arg)
 	}
@@ -229,14 +229,29 @@ func (c *ContextProviderImpl) reassignedPackageVar(pkgKey, name string) bool {
 
 // selectorPackageKey derives the package a selector's base refers to, matching
 // how the renderer composes it.
-func selectorPackageKey(x *metadata.CallArgument) string {
+func (c *ContextProviderImpl) selectorPackageKey(x *metadata.CallArgument) string {
 	if x == nil {
 		return ""
 	}
-	if x.Type == -1 && !strings.HasSuffix(x.GetPkg(), x.GetName()) {
+	if x.Type == -1 && !c.isPackageQualifier(x) {
 		return x.GetPkg() + "/" + x.GetName()
 	}
 	return x.GetPkg()
+}
+
+// isPackageQualifier reports whether an untyped identifier names the package it
+// carries. Guessing the package's name from its directory is wrong whenever
+// they differ (`package uipkg` in `ui/`, a `go-foo` directory). For a package
+// metadata records, its declared name is the fact and alone decides. The
+// path-suffix guess survives only for packages outside the loaded set (stdlib,
+// dependencies), whose names metadata does not record. A /vN segment is dropped
+// only for that guess.
+func (c *ContextProviderImpl) isPackageQualifier(arg *metadata.CallArgument) bool {
+	if declared := c.meta.PackageDeclaredName(arg.GetPkg()); declared != "" {
+		return declared == arg.GetName()
+	}
+	return strings.HasSuffix(arg.GetPkg(), arg.GetName()) ||
+		strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName())
 }
 
 // callArgToString converts a call argument to a string representation
@@ -367,22 +382,11 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 
 		var argName string
 
-		// A package qualifier renders as its import path. Guessing the
-		// package's name from its directory is wrong whenever they differ
-		// (`package uipkg` in `ui/`, a `go-foo` directory): the
-		// qualifier then rendered as `path/name`, and every symbol selected
-		// from it carried the import path twice (#909). For a package metadata
-		// records, its declared name is the fact and alone decides. The
-		// path-suffix guess survives only for packages outside the loaded set
-		// (stdlib, dependencies), whose names metadata does not record.
-		// A /vN segment is dropped only for that guess, never from what is
-		// rendered: the path is what the mapper and the handler lookups compare
-		// with (#940).
-		declared := c.meta.PackageDeclaredName(arg.GetPkg())
-		isQualifier := declared == arg.GetName() ||
-			(declared == "" && (strings.HasSuffix(arg.GetPkg(), arg.GetName()) ||
-				strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName())))
-		if arg.GetType() == "" && isQualifier {
+		// A package qualifier renders as its import path. Rendered as `path/name`,
+		// every symbol selected from it carried the import path twice (#909).
+		// A /vN segment stays: the path is what the mapper and the handler
+		// lookups compare with (#940).
+		if arg.GetType() == "" && c.isPackageQualifier(arg) {
 			argName = arg.GetPkg()
 		} else if arg.GetType() != "" {
 			argName = arg.GetPkg() + "." + arg.GetName()
@@ -396,7 +400,7 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 	case metadata.KindSelector:
 		// Handle selector expressions (e.g., pkg.X.Sel)
 		if arg.X != nil {
-			pkgKey := selectorPackageKey(arg.X)
+			pkgKey := c.selectorPackageKey(arg.X)
 
 			if value, ok := c.constantInPackage(pkgKey, arg); ok {
 				return value
