@@ -36,6 +36,11 @@ func configured(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+func replaced(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query().Get(opid.Replaced.Key)
+	w.WriteHeader(http.StatusOK)
+}
+
 func problem(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", opid.ProblemType)
 	_ = json.NewEncoder(w).Encode("problem")
@@ -49,6 +54,7 @@ func main() {
 	mux.HandleFunc("POST /reset", reset)
 	mux.HandleFunc(opid.TraceRoute, traced)
 	mux.HandleFunc("GET /configured", configured)
+	mux.HandleFunc("GET /replaced", replaced)
 	mux.HandleFunc("GET /problem", problem)
 	_ = http.ListenAndServe(":8080", mux)
 }

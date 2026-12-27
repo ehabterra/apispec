@@ -18,3 +18,10 @@ type settings struct {
 
 // Config is read through one of its fields.
 var Config = settings{Key: "page"}
+
+// Replaced starts with a value that init assigns over.
+var Replaced = settings{Key: "initial"}
+
+func init() {
+	Replaced = settings{Key: "limit"}
+}

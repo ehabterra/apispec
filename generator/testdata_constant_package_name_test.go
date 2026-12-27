@@ -61,6 +61,13 @@ func TestTestdata_ConstantPackageName(t *testing.T) {
 		}
 	}
 
+	// init assigns over the declared value, so it names no parameter.
+	if op := opFor(out.Paths["/replaced"], "GET"); op == nil {
+		t.Error("GET /replaced missing")
+	} else if len(op.Parameters) != 0 {
+		t.Errorf("GET /replaced parameters = %+v, want none", op.Parameters)
+	}
+
 	op := opFor(out.Paths["/problem"], "GET")
 	if op == nil {
 		t.Fatal("GET /problem missing")

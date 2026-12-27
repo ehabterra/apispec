@@ -52,7 +52,7 @@ func (b *BasePatternMatcher) packageValueField(arg *metadata.CallArgument, field
 		return "", false
 	}
 	valueName := arg.Sel.GetName()
-	if valueName == "" {
+	if valueName == "" || impl.reassignedPackageVar(pkgKey, valueName) {
 		return "", false
 	}
 
