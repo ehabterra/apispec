@@ -30,6 +30,29 @@ func unstripped() *mux.Router {
 	return sub
 }
 
+// area is a sub-router that carries what its handlers need.
+type area struct {
+	*mux.Router
+	name string
+}
+
+func newArea(name string) *area {
+	a := &area{Router: mux.NewRouter(), name: name}
+	a.HandleFunc("/area/item", item).Methods("GET")
+	return a
+}
+
+// front serves its routes through a router it keeps in a field.
+type front struct{ routes *mux.Router }
+
+func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) { f.routes.ServeHTTP(w, r) }
+
+func newFront() *front {
+	f := &front{routes: mux.NewRouter()}
+	f.routes.HandleFunc("/front/item", item).Methods("GET")
+	return f
+}
+
 func main() {
 	r := mux.NewRouter()
 	r.HandleFunc("/ok", h).Methods("GET")
@@ -55,6 +78,12 @@ func main() {
 	// Mounted routers are their routes, and no operation of their own.
 	r.PathPrefix("/mounted").Handler(http.StripPrefix("/mounted", stripped()))
 	r.PathPrefix("/plain").Handler(unstripped())
+
+	// So is a value that embeds a router, wrapped or not.
+	first := newArea("first")
+	r.PathPrefix("/area").Handler(first)
+	r.PathPrefix("/logged-area").Handler(logged(newArea("second")))
+	r.PathPrefix("/front").Handler(newFront())
 
 	_ = http.ListenAndServe(":3000", r)
 }

@@ -1050,15 +1050,24 @@ func (r *RoutePatternMatcherImpl) handlerArgIsRouter(edge *metadata.CallGraphEdg
 	return argHoldsRouter(r.contextProvider, edge, edge.Args[hi], re)
 }
 
-// mayServeRouter reports whether arg is a local that holds a router on some
-// path to the registration and is not certain to: `h := http.StripPrefix("/a",
-// a); if alt { h = http.StripPrefix("/b", b) }`.
+// mayServeRouter reports whether arg may be a router though its type does not
+// say so: a value whose own type holds one (`type api struct{ *mux.Router }`),
+// or a local that holds a router on some path to the registration and is not
+// certain to (`h := http.StripPrefix("/a", a); if alt { h =
+// http.StripPrefix("/b", b) }`).
 func (r *RoutePatternMatcherImpl) mayServeRouter(edge *metadata.CallGraphEdge, arg *metadata.CallArgument) bool {
-	if r.pattern.RouterHandlerTypeRegex == "" || arg == nil || arg.GetKind() != metadata.KindIdent {
+	if r.pattern.RouterHandlerTypeRegex == "" || arg == nil {
 		return false
 	}
 	re, err := cachedRegex(r.pattern.RouterHandlerTypeRegex)
 	if err != nil {
+		return false
+	}
+	holders, _ := handlerWalk{cp: r.contextProvider, edge: edge, router: re, holders: true}.routers(arg, callPoint(edge), nil)
+	if len(holders) > 0 {
+		return true
+	}
+	if arg.GetKind() != metadata.KindIdent {
 		return false
 	}
 	if value, _ := localAt(r.contextProvider, edge, arg.GetName(), callPoint(edge)); value != nil {
@@ -1835,6 +1844,9 @@ type handlerWalk struct {
 	router *regexp.Regexp
 	// strip, when set, names the calls that are strip wrappers.
 	strip func(*metadata.CallArgument) *StripWrapper
+	// holders takes a value whose declared type embeds a router, or has one in a
+	// field, for a router too.
+	holders bool
 }
 
 // resolve returns the value e stands for at the point: a local is the
@@ -1852,7 +1864,31 @@ func (w handlerWalk) resolve(e *metadata.CallArgument, at readPoint) (*metadata.
 
 // isRouter reports whether e has a router type.
 func (w handlerWalk) isRouter(e *metadata.CallArgument) bool {
-	return w.router != nil && w.router.MatchString(e.GetType())
+	return w.router != nil && (w.router.MatchString(e.GetType()) || w.holders && w.holdsRouter(e))
+}
+
+// holdsRouter reports whether e's declared type embeds a router or has one in a
+// field.
+func (w handlerWalk) holdsRouter(e *metadata.CallArgument) bool {
+	if w.edge == nil {
+		return false
+	}
+	meta := w.edge.Caller.Meta
+	typ := embeddedType(meta, e.GetType(), e.GetPkg())
+	if typ == nil {
+		return false
+	}
+	for _, name := range typ.Embeds {
+		if w.router.MatchString(getString(meta, name)) {
+			return true
+		}
+	}
+	for i := range typ.Fields {
+		if w.router.MatchString(getString(meta, typ.Fields[i].Type)) {
+			return true
+		}
+	}
+	return false
 }
 
 // routers appends to out every router e serves: e itself when it is one,
