@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A router group declared with `var` keeps its prefix in a function.**
+  `var g = r.Group("/a")` (also typed, and `var a, b = …`) was read as nothing
+  inside a function or method, so its routes were documented at the root and
+  without the group's middleware. It is now read as `g := r.Group("/a")` is. A
+  name that another variable of the function shares (a block that declares it
+  again, the parameter's own name), or that the function returns or builds its
+  returned value from, is left as it was, and so are its routes (#767).
 - **gorilla/mux: a handler registered on a path prefix is documented.**
   `r.PathPrefix("/files/").Handler(h)` and `.HandlerFunc(h)` were missing, with
   no warning. They are now `/files/{wildcard}`, as a chi `/files/*` route is. A
