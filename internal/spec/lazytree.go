@@ -2421,7 +2421,15 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 		}
 	}
 	expandKey := func(key string) { expandBound(key, boundHere) }
-	if (!n.isArgument || !namesVariable(n.arg)) && (n.isArgument || n.edge == nil || !n.edge.CalleeVariable) {
+	callEdge := n.edge
+	if n.isArgument && n.arg != nil && n.arg.GetKind() == metadata.KindCall {
+		callEdge = n.arg.Edge
+	}
+	if callEdge != nil && callEdge.CalleeVariable {
+		if targetKey := t.calleeVariableTargetKey(callEdge); targetKey != "" {
+			expandKey(targetKey)
+		}
+	} else if !n.isArgument || !namesVariable(n.arg) {
 		expandKey(metadata.StripToBase(t.keyString(n.key)))
 	}
 	// Interface-method callee (module.RegisterRoutes(...) where module is an
@@ -2456,8 +2464,10 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// Function a constructor returns by name (`func newShow() http.HandlerFunc {
 	// return show }`): the constructor's body does not lead to it (issue #1148).
 	if n.isArgument && n.arg != nil && n.arg.GetKind() == metadata.KindCall && n.arg.Edge != nil {
-		for _, key := range t.returnedFunctionKeys(&n.arg.Edge.Callee, 0) {
-			expandKey(key)
+		if !n.arg.Edge.CalleeVariable || t.calleeVariableTargetKey(n.arg.Edge) == metadata.StripToBase(n.arg.Edge.Callee.ID()) {
+			for _, key := range t.returnedFunctionKeys(&n.arg.Edge.Callee, 0) {
+				expandKey(key)
+			}
 		}
 	}
 	// Converted function (`http.HandlerFunc(getItem)`): the conversion names a
@@ -2697,6 +2707,26 @@ func (n *LazyNode) handlerValueKeys() []string {
 // convertedValueKeys does for a named function: the conversion's own key names
 // a type and the ident's names a variable, and neither has a body (CodeRabbit
 // review on PR #616). The route identity already peels it (handlerArgValue).
+// calleeVariableTargetKey resolves a call through a local variable or parameter
+// (CalleeVariable) when the variable's dominating assignment at the call site
+// pins down a single declared function (e.g. create := create; create(w, r)).
+// Unknown targets (map lookups, parameters, branched writes) return "" so a
+// same-named package function is not expanded by accident.
+func (t *LazyTree) calleeVariableTargetKey(edge *metadata.CallGraphEdge) string {
+	if edge == nil || !edge.CalleeVariable {
+		return ""
+	}
+	name := getString(t.meta, edge.Callee.Name)
+	val, _ := localAt(t.contextProvider(), edge, name, callPoint(edge))
+	if val == nil {
+		return ""
+	}
+	if val.GetKind() == metadata.KindIdent && !namesVariable(val) {
+		return metadata.StripToBase(strings.TrimPrefix(val.ID(), "*"))
+	}
+	return ""
+}
+
 func (n *LazyNode) closureValueKey() string {
 	if !n.isArgument || n.arg == nil {
 		return ""
