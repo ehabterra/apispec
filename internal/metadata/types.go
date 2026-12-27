@@ -2457,6 +2457,12 @@ type CallGraphEdge struct {
 
 	StaticCallee bool `yaml:"-"`
 
+	// CalleeVariable marks a call whose callee expression is a local variable or
+	// parameter (not a declared function). Callee.ID() still carries pkg.name,
+	// so the spec layer must not expand a package function that merely shares
+	// the name (issue #1038). Not serialized, like StaticCallee.
+	CalleeVariable bool `yaml:"-"`
+
 	// Spread records that the call's final argument is spread with `...`:
 	// `r.Get(pattern, h...)` passes the slice h as the variadic elements
 	// themselves, where `r.Get(pattern, h)` passes h as ONE element. The two are

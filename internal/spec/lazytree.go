@@ -2421,7 +2421,7 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 		}
 	}
 	expandKey := func(key string) { expandBound(key, boundHere) }
-	if !n.isArgument || !namesVariable(n.arg) {
+	if (!n.isArgument || !namesVariable(n.arg)) && (n.isArgument || n.edge == nil || !n.edge.CalleeVariable) {
 		expandKey(metadata.StripToBase(t.keyString(n.key)))
 	}
 	// Interface-method callee (module.RegisterRoutes(...) where module is an
