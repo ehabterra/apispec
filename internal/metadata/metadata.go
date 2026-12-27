@@ -3956,6 +3956,17 @@ func argCallKey(arg *CallArgument) string {
 		return ""
 	}
 	fun := arg.Fun
+	if fun.GetKind() == KindCall {
+		// factory()(7): key the outer invocation by its Lparen.
+		if lp := arg.Meta.directInvocPos[fun]; lp != "" {
+			id := arg.ID()
+			pos := arg.GetPosition()
+			if pos != "" && lp != pos && strings.HasSuffix(id, "@"+pos) {
+				return strings.TrimSuffix(id, "@"+pos) + "@" + lp
+			}
+		}
+		return ""
+	}
 	if fun.GetKind() != KindSelector || fun.Sel == nil || fun.Sel.Position < 0 {
 		return ""
 	}
@@ -3988,6 +3999,36 @@ func argCallKey(arg *CallArgument) string {
 	return strings.TrimSuffix(id, "@"+pos) + "@" + sel
 }
 
+// chainRepeatsName reports whether call, or a call it is chained on, is a
+// method call named name.
+func chainRepeatsName(call *ast.CallExpr, name string) bool {
+	for call != nil {
+		switch fn := ast.Unparen(call.Fun).(type) {
+		case *ast.SelectorExpr:
+			if fn.Sel.Name == name {
+				return true
+			}
+			switch x := ast.Unparen(fn.X).(type) {
+			case *ast.CallExpr:
+				call = x
+			case *ast.IndexExpr:
+				c, _ := ast.Unparen(x.X).(*ast.CallExpr)
+				call = c
+			case *ast.IndexListExpr:
+				c, _ := ast.Unparen(x.X).(*ast.CallExpr)
+				call = c
+			default:
+				return false
+			}
+		case *ast.CallExpr:
+			call = fn
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // callPosition returns a source position that distinguishes chained calls in
 // one statement (e.g. app.Get("/a", h).Get("/b", h)). Every call in a chain
 // shares the root receiver's call.Pos(), so using call.Pos() gave two same-verb
@@ -3999,7 +4040,16 @@ func callPosition(call *ast.CallExpr) token.Pos {
 		for x := ast.Unparen(fn.X); x != nil; {
 			switch inner := x.(type) {
 			case *ast.CallExpr:
-				return fn.Sel.Pos()
+				// Only a chain that calls the same method again needs the
+				// selector to tell the calls apart. A chain of different
+				// methods already has distinct IDs at call.Pos(), and moving
+				// the outer call off that position loses the mount prefix of
+				// the calls it is chained on when the chain is passed as an
+				// argument (CodeRabbit review on PR #1159).
+				if chainRepeatsName(inner, fn.Sel.Name) {
+					return fn.Sel.Pos()
+				}
+				return call.Pos()
 			case *ast.SelectorExpr:
 				x = ast.Unparen(inner.X)
 			case *ast.IndexExpr:
