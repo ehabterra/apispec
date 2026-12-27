@@ -228,6 +228,13 @@ func splitMapKey(s string) (key, elem string, ok bool) {
 // simple name (internal Sep form or dotted form).
 func parseNamed(s string, t *TypeRef) {
 	t.Kind = KindNamed
+	// Keep an interface literal opaque. Qualifiers inside its methods belong
+	// to the signature, and the method set distinguishes it from interface{}.
+	if body, ok := strings.CutPrefix(s, "interface"); ok && strings.HasSuffix(s, "}") &&
+		strings.HasPrefix(strings.TrimSpace(body), "{") {
+		t.Name = s
+		return
+	}
 	base := s
 	if open := strings.Index(s, "["); open > 0 && strings.HasSuffix(s, "]") {
 		base = s[:open]
