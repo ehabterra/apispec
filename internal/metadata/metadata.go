@@ -3851,8 +3851,31 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 			return true
 		})
 
+		// Chained callees key calleeMap by callPosition(call) while handleCallExpr
+		// keeps arg.Position at call.Pos() for assignment matching. Index chained
+		// edges by their call.Pos() as a fallback so inline chained arguments like
+		// newBuilder().Handler() still link to their CallGraphEdge.
+		calleeByCallPos := make(map[string]*CallGraphEdge)
+		for _, edge := range calleeMap {
+			if edge.Callee.Position != edge.Position && edge.Position >= 0 {
+				if id := edge.Callee.InstanceID(); id != "" {
+					if at := strings.IndexByte(id, '@'); at >= 0 {
+						alt := id[:at] + "@" + metadata.StringPool.GetString(edge.Position)
+						if _, exists := calleeByCallPos[alt]; !exists {
+							calleeByCallPos[alt] = edge
+						}
+					}
+				}
+			}
+		}
+		lookupCallee := func(id string) *CallGraphEdge {
+			if edge, ok := calleeMap[id]; ok {
+				return edge
+			}
+			return calleeByCallPos[id]
+		}
 		for argID, arg := range argMap {
-			if edge, ok := calleeMap[argID]; ok {
+			if edge := lookupCallee(argID); edge != nil {
 				arg.Edge = edge
 			}
 		}
@@ -3865,7 +3888,7 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				if arg.Edge != nil || arg.GetKind() != KindCall {
 					continue
 				}
-				if linked, ok := calleeMap[arg.ID()]; ok {
+				if linked := lookupCallee(arg.ID()); linked != nil {
 					arg.Edge = linked
 					edge.ParamArgMap[param] = arg
 				}

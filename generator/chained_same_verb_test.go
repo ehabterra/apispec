@@ -92,3 +92,56 @@ func main() {
 		}
 	}
 }
+
+// TestChainedInlineHandlerFactory guards linking an inline chained call argument
+// (newBuilder().Handler()) back to its call-graph edge so the returned handler's
+// response is still documented.
+func TestChainedInlineHandlerFactory(t *testing.T) {
+	dir := t.TempDir()
+	goMod := "module example.com/chainedfactory\n\ngo 1.24\n"
+	mainGo := `package main
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+type Item struct {
+	ID string
+}
+
+type builder struct{}
+
+func newBuilder() *builder { return &builder{} }
+
+func showItem(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(Item{})
+}
+
+func (b *builder) Handler() http.HandlerFunc {
+	return showItem
+}
+
+func main() {
+	http.HandleFunc("GET /items", newBuilder().Handler())
+	_ = http.ListenAndServe(":8080", nil)
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(mainGo), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := NewGenerator(spec.DefaultHTTPConfig()).GenerateFromDirectory(dir)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+
+	if op := opFor(pathItem(t, out, "/items"), "GET"); op == nil || !responseRefsType(op.Responses, "Item") {
+		t.Errorf("GET /items: want Item response from newBuilder().Handler(), got %+v", op)
+	}
+}
