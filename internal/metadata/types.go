@@ -2537,6 +2537,10 @@ type AssignmentLink struct {
 	Assignment    *Assignment
 	Edge          *CallGraphEdge
 	AssignmentKey AssignmentKey
+	// StoredParam names the parameter the assignment stores, when no call in the
+	// function's body produces the value: Edge is then the invocation of that
+	// function, and the value is the one argument it passed for the parameter.
+	StoredParam string
 }
 
 // VariableLink represents a link between a variable and a call graph edge
