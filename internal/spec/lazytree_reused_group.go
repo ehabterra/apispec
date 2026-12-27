@@ -521,7 +521,7 @@ func (t *LazyTree) placeCapturedParams() {
 		if edge.Capture == nil || t.claimed[edge] || bound[edge] {
 			continue
 		}
-		if !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) {
+		if !edge.Capture.Param {
 			continue
 		}
 		t.claimed[edge] = true

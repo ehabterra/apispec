@@ -1,7 +1,7 @@
 // Package main registers routes on a router from outside a chi Route or Group
 // callback. The callback is given a router of its own, so a registration on
 // that router takes the callback's prefix and a registration on an outer
-// router keeps the prefix that router already has (#1124).
+// router keeps the prefix that router already has (#1124, #1133).
 package main
 
 import (
@@ -11,6 +11,27 @@ import (
 )
 
 func h(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) }
+
+func guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+	})
+}
+
+func named(n chi.Router) {
+	n.Route("/sub", func(s chi.Router) {
+		s.Get("/in", h)
+		n.Get("/outer", h) // on named's own router (#1133)
+	})
+}
+
+func helper(p chi.Router) {
+	p.Group(func(g chi.Router) {
+		g.Use(guard)
+		g.Get("/guarded", h)
+		p.Get("/open", h) // not behind guard (#1133)
+	})
+}
 
 func main() {
 	r := chi.NewRouter()
@@ -27,5 +48,7 @@ func main() {
 			r.Get("/groot", h)
 		})
 	})
+	r.Route("/named", named)
+	r.Route("/h", func(q chi.Router) { helper(q) })
 	_ = http.ListenAndServe(":8080", r)
 }
