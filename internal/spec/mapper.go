@@ -611,6 +611,12 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		diag.TruncatedOperations = truncatedOperations(routes, reporter.TruncatedScopes(), reporter.ScopeRegistration)
 	}
 	diag.ThinOperations = thinOperations(spec)
+
+	// After everything that reads or compares schemas: those know null in its
+	// 3.1 form only.
+	if isOpenAPI30(spec.OpenAPI) {
+		lowerNullTypes(spec)
+	}
 	return spec, diag, nil
 }
 
@@ -4595,11 +4601,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		// the empty schema, which claims the response may be an object, an
 		// array, a string or anything else (issue #404).
 		//
-		// `type: "null"` is JSON Schema 2020-12, which is what OpenAPI 3.1 is,
-		// and 3.1 is the default target. Under a 3.0 target the equivalent
-		// spelling is `nullable: true` — the type mapper cannot tell the two
-		// apart yet, and #368 needs the same fact for pointer fields, so
-		// whichever lands first should thread the target version down here.
+		// `type: "null"` is the 3.1 spelling. A 3.0 target has another, which
+		// lowerNullTypes writes once the document is finished.
 		return &Schema{Type: "null"}, schemas
 	default:
 		// For custom types, check if it's a struct in metadata
@@ -5237,6 +5240,9 @@ func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag, pkgName s
 // admitNull wraps a schema in `anyOf: [schema, {type: null}]` — the union step
 // shared by a field (nullableWhenNil) and a response body (nullableBody), so a
 // generated client sees one shape for both.
+//
+// Always the 3.1 form, whatever the target: the merges that compare schemas
+// then recognise one shape, and lowerNullTypes rewrites it for a 3.0 document.
 func admitNull(prop *Schema) *Schema {
 	// Already a union admitting null: leave it rather than nesting one inside
 	// another.
