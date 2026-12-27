@@ -117,6 +117,24 @@ func assigned(r *gin.Engine, p gin.HandlerFunc) {
 	r.GET("/assigned", mw, ok)
 }
 
+// replaced copies the parameter where it may hold either of two values.
+func replaced(r *gin.Engine, p gin.HandlerFunc) {
+	p = newLimited()
+	if os.Getenv("LIMIT") == "" {
+		p = newLocked()
+	}
+	mw := p
+	r.GET("/replaced", mw, ok)
+}
+
+func newLocked() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetHeader("X-Lock") == "" {
+			c.AbortWithStatus(http.StatusLocked)
+		}
+	}
+}
+
 func newLimited() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.GetHeader("X-Client") == "" {
@@ -136,5 +154,6 @@ func main() {
 	literal(r, tenant)
 	shadowed(r, tenant)
 	assigned(r, tenant)
+	replaced(r, tenant)
 	_ = r.Run()
 }

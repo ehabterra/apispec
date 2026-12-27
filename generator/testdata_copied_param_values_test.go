@@ -50,6 +50,7 @@ func TestTestdata_CopiedParameterValues(t *testing.T) {
 			"/declared":   {"204", "429"},
 			"/unshadowed": {"204", "403"},
 			"/assigned":   {"204", "429"},
+			"/replaced":   {"204", "423", "429"},
 		}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
