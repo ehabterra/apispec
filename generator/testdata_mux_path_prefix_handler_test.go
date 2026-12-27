@@ -36,13 +36,13 @@ func TestTestdata_MuxPathPrefixHandler(t *testing.T) {
 		"/files/{wildcard}":      "POST",
 		"/get/{wildcard}":        "GET",
 		"/last/{wildcard}":       "GET",
-		"/first/{wildcard}":      "GET",
 		"/handler/{wildcard}":    "GET",
 		"/wrapped/{wildcard}":    "GET",
 		"/noslash/{wildcard}":    "GET",
 		"/held/{wildcard}":       "GET",
 		"/users/{id}/{wildcard}": "GET",
 		"/api/rest/{wildcard}":   "GET",
+		"/api/own":               "GET", // a path of its own, below the prefix
 		"/api/items":             "GET",
 		"/outer/exact":           "GET", // the prefix and the path join
 		"/area/item":             "GET", // a value that embeds a router

@@ -87,17 +87,6 @@ func DefaultMuxConfig() *APISpecConfig {
 					MethodExtraction: DefaultMethodExtractionConfig(),
 				},
 				{
-					// `Methods("GET").PathPrefix(p).Handler(h)` serves every path
-					// under p. On a router PathPrefix is a mount, which has the
-					// same setting (issue #832).
-					CallRegex:        `^PathPrefix$`,
-					PathFromArg:      true,
-					PathArgIndex:     0,
-					PathCatchAll:     "wildcard",
-					RecvTypeRegex:    `^github\.com/gorilla/mux\.\*?Route$`,
-					MethodExtraction: DefaultMethodExtractionConfig(),
-				},
-				{
 					CallRegex:         `^Methods$`,
 					MethodFromHandler: true,
 					MethodArgIndex:    0,

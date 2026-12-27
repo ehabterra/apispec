@@ -1124,10 +1124,19 @@ func (e *Extractor) servesUnstripped(node TrackerNodeInterface) bool {
 }
 
 // mountCatchAll returns the catch-all name of the mount node is registered on
-// (MountPattern.PathCatchAll), and "" when that mount has none.
+// (MountPattern.PathCatchAll), and "" when that mount has none. A path given
+// earlier in the same statement is the route's own: the Handler call of
+// `api.Methods("GET").Path("/x").Handler(h)`, met alone, serves no prefix.
 func (e *Extractor) mountCatchAll(node TrackerNodeInterface) string {
 	if !e.pathFromMountReached(node) {
 		return ""
+	}
+	for on := node.GetEdge().ChainParent; on != nil; on = on.ChainParent {
+		for _, matcher := range e.routeMatchers {
+			if impl, ok := matcher.(*RoutePatternMatcherImpl); ok && impl.pattern.PathFromArg && impl.MatchEdge(on) {
+				return ""
+			}
+		}
 	}
 	info, ok := e.executeMountPattern(newEdgeNode(e.mountEdge))
 	if !ok {

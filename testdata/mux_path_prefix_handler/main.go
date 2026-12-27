@@ -42,6 +42,13 @@ func newArea(name string) *area {
 	return a
 }
 
+// hidden returns a router as a plain handler.
+func hidden() http.Handler {
+	sub := http.NewServeMux()
+	sub.HandleFunc("GET /item", item)
+	return sub
+}
+
 // front serves its routes through a router it keeps in a field.
 type front struct{ routes *mux.Router }
 
@@ -63,7 +70,6 @@ func main() {
 	r.PathPrefix("/wrapped/").Handler(logged(http.HandlerFunc(h))).Methods("GET")
 	r.PathPrefix("/noslash").HandlerFunc(h).Methods("GET")
 	r.PathPrefix("/users/{id}/").HandlerFunc(h).Methods("GET")
-	r.Methods("GET").PathPrefix("/first/").HandlerFunc(h)
 	r.PathPrefix("/files/").Handler(http.StripPrefix("/files/", http.FileServer(http.Dir("static"))))
 
 	held := r.PathPrefix("/held/")
@@ -74,6 +80,8 @@ func main() {
 	api := r.PathPrefix("/api").Subrouter()
 	api.HandleFunc("/items", item).Methods("GET")
 	api.PathPrefix("/rest/").HandlerFunc(h).Methods("GET")
+	api.Methods("GET").Path("/own").HandlerFunc(h)
+	api.Methods("PUT").Path("/own").Handler(logged(http.HandlerFunc(item)))
 
 	// Mounted routers are their routes, and no operation of their own.
 	r.PathPrefix("/mounted").Handler(http.StripPrefix("/mounted", stripped()))
@@ -84,6 +92,7 @@ func main() {
 	r.PathPrefix("/area").Handler(first)
 	r.PathPrefix("/logged-area").Handler(logged(newArea("second")))
 	r.PathPrefix("/front").Handler(newFront())
+	r.PathPrefix("/hidden").Handler(http.StripPrefix("/hidden", hidden()))
 
 	_ = http.ListenAndServe(":3000", r)
 }

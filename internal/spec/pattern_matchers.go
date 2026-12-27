@@ -1868,12 +1868,21 @@ func (w handlerWalk) isRouter(e *metadata.CallArgument) bool {
 }
 
 // holdsRouter reports whether e's declared type embeds a router or has one in a
-// field.
+// field, or e is a call that returns one as something else (`func routes()
+// http.Handler { m := http.NewServeMux(); …; return m }`).
 func (w handlerWalk) holdsRouter(e *metadata.CallArgument) bool {
 	if w.edge == nil {
 		return false
 	}
 	meta := w.edge.Caller.Meta
+	if e.GetKind() == metadata.KindCall && e.Fun != nil {
+		_, recv, _ := selectedMethod(e.Fun)
+		for _, ret := range bodyOfNamed(meta, calleePkgOf(e.Fun), recv, calleeNameOf(e.Fun)).returns {
+			if len(ret) > 0 && w.router.MatchString(ret[0].GetType()) {
+				return true
+			}
+		}
+	}
 	typ := embeddedType(meta, e.GetType(), e.GetPkg())
 	if typ == nil {
 		return false
