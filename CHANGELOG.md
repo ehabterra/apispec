@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **gorilla/mux: a handler registered on a path prefix is documented.**
+  `r.PathPrefix("/files/").Handler(h)` and `.HandlerFunc(h)` were missing, with
+  no warning. They are now `/files/{wildcard}`, as a chi `/files/*` route is. A
+  router registered there without `http.StripPrefix` keeps its own paths. A mount
+  pattern has the new `pathCatchAll` setting for this (#832).
 - **A handler or middleware that a constructor returns by name is documented.**
   With `func newShow() http.HandlerFunc { return show }`, the route in
   `mux.HandleFunc("GET /x", newShow())` had no parameters and only a `default`
