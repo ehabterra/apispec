@@ -1875,7 +1875,7 @@ func (w handlerWalk) holdsRouter(e *metadata.CallArgument) bool {
 		return false
 	}
 	meta := w.edge.Caller.Meta
-	if e.GetKind() == metadata.KindCall && e.Fun != nil {
+	if e.GetKind() == metadata.KindCall && e.Fun != nil && !namesVariable(e.Fun) {
 		_, recv, _ := selectedMethod(e.Fun)
 		for _, ret := range bodyOfNamed(meta, calleePkgOf(e.Fun), recv, calleeNameOf(e.Fun)).returns {
 			if len(ret) > 0 && w.router.MatchString(ret[0].GetType()) {

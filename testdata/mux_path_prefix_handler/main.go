@@ -60,6 +60,17 @@ func newFront() *front {
 	return f
 }
 
+func again() *mux.Router {
+	sub := mux.NewRouter()
+	sub.HandleFunc("/plain/again", item).Methods("GET")
+	return sub
+}
+
+// passed calls its parameter, not the function of that name.
+func passed(r *mux.Router, again func() http.Handler) {
+	r.PathPrefix("/passed/").Handler(again()).Methods("GET")
+}
+
 func main() {
 	r := mux.NewRouter()
 	r.HandleFunc("/ok", h).Methods("GET")
@@ -86,6 +97,8 @@ func main() {
 	// Mounted routers are their routes, and no operation of their own.
 	r.PathPrefix("/mounted").Handler(http.StripPrefix("/mounted", stripped()))
 	r.PathPrefix("/plain").Handler(unstripped())
+	r.PathPrefix("/plain").Path("/again").Handler(again())
+	passed(r, func() http.Handler { return http.HandlerFunc(h) })
 
 	// So is a value that embeds a router, wrapped or not.
 	first := newArea("first")

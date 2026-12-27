@@ -47,6 +47,8 @@ func TestTestdata_MuxPathPrefixHandler(t *testing.T) {
 		"/outer/exact":           "GET", // the prefix and the path join
 		"/area/item":             "GET", // a value that embeds a router
 		"/mounted/item":          "GET",
+		"/plain/again":           "GET",
+		"/passed/{wildcard}":     "GET",
 		"/plain/item":            "GET", // the router is given the whole path
 	}
 	have := mapPathKeys(out.Paths)
