@@ -46,8 +46,7 @@ const echoV5Func = `^github\.com/labstack/echo/v5$`
 
 // echoV5Param reads one parameter from a v5 package function such as
 // `echo.PathParam[int](c, "id")`: the context comes first, so the name is
-// argument 1. The type argument is not read, so the schema stays a string
-// rather than a guessed type.
+// argument 1 and the type argument its schema.
 func echoV5Param(call, in string, multi bool, def int) ParamPattern {
 	return ParamPattern{
 		CallRegex:       call,
@@ -55,6 +54,7 @@ func echoV5Param(call, in string, multi bool, def int) ParamPattern {
 		ParamArgIndex:   1,
 		Multi:           multi,
 		DefaultArgIndex: def,
+		TypeParam:       "T",
 		RecvTypeRegex:   echoV5Func,
 	}
 }

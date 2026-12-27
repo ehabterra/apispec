@@ -54,9 +54,13 @@ type RouteInfo struct {
 	// PathFromMount records a registration whose path is the enclosing mount
 	// (fiber v3 RouteChain). Without that mount the route is not documented.
 	PathFromMount bool `json:"-"`
-	MountPath     string
-	Method        string
-	Handler       string
+
+	// mayServeRouter records a handler that is a router on some path to the
+	// registration: what is served below the prefix is then not known.
+	mayServeRouter bool
+	MountPath      string
+	Method         string
+	Handler        string
 	// HandlerNone marks a registration that serves without a handler function
 	// (httprouter's ServeFiles takes a file system). It stands in for the
 	// handler in IsValid, and the operation carries no handler-derived summary,
@@ -934,6 +938,15 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 
 	routeInfo := NewRouteInfo()
 
+	// A router handed to a prefix unstripped is given the whole request path, so
+	// its routes keep their own (issue #832).
+	if e.servesUnstripped(node) {
+		mountPath, mountDynParams, mountTags = e.stripBase.path, e.stripBase.dynParams, nil
+		if mountPath != "" {
+			mountTags = []string{mountPath}
+		}
+	}
+
 	// Check for mount patterns first
 	if mountInfo, isMount := e.executeMountPattern(node); isMount {
 		e.handleMountNode(node, frame, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
@@ -1090,6 +1103,56 @@ func (e *Extractor) pathFromMountReached(node TrackerNodeInterface) bool {
 		}
 	}
 	return false
+}
+
+// servesUnstripped reports whether node registers a router, without a strip
+// wrapper, on a mount that would serve its whole prefix with a handler:
+// `r.PathPrefix("/api").Handler(sub)`.
+func (e *Extractor) servesUnstripped(node TrackerNodeInterface) bool {
+	if node.GetEdge() == nil || node.GetArgument() != nil || e.mountEdge == nil {
+		return false
+	}
+	for _, matcher := range e.routeMatchers {
+		if impl, ok := matcher.(*RoutePatternMatcherImpl); ok && impl.mountsRouter(node.GetEdge()) {
+			if _, stripped := e.executeMountPattern(node); stripped {
+				return false
+			}
+			return e.catchAllOfMount(node) != ""
+		}
+	}
+	return false
+}
+
+// mountCatchAll returns the catch-all name of the mount node is registered on
+// with no path of its own, and "" when there is none. A path given earlier in
+// the same statement is the route's own: the Handler call of
+// `api.Methods("GET").Path("/x").Handler(h)`, met alone, serves no prefix.
+func (e *Extractor) mountCatchAll(node TrackerNodeInterface) string {
+	name := e.catchAllOfMount(node)
+	if name == "" {
+		return ""
+	}
+	for on := node.GetEdge().ChainParent; on != nil; on = on.ChainParent {
+		for _, matcher := range e.routeMatchers {
+			if impl, ok := matcher.(*RoutePatternMatcherImpl); ok && impl.pattern.PathFromArg && impl.MatchEdge(on) {
+				return ""
+			}
+		}
+	}
+	return name
+}
+
+// catchAllOfMount returns MountPattern.PathCatchAll of the mount node is
+// registered on.
+func (e *Extractor) catchAllOfMount(node TrackerNodeInterface) string {
+	if !e.pathFromMountReached(node) {
+		return ""
+	}
+	info, ok := e.executeMountPattern(newEdgeNode(e.mountEdge))
+	if !ok {
+		return ""
+	}
+	return info.Pattern.PathCatchAll
 }
 
 // calledOnMountVariable reports whether next is a call on the variable that
@@ -2322,6 +2385,16 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 
 	// Apply overrides
 	e.overrideApplier.ApplyOverrides(routeInfo)
+
+	// A handler registered on a mount that serves its whole prefix.
+	if routeInfo.Path == "" && !routeInfo.PathEmpty && !routeInfo.PathFromMount && routeInfo.Handler != "" && !routeInfo.mayServeRouter && routeInfo.MountPath != "" {
+		if name := e.mountCatchAll(node); name != "" {
+			routeInfo.PathUnresolved = pathIsAllPlaceholders(routeInfo.MountPath, routeInfo.DynamicParams)
+			routeInfo.Path = appendCatchAll(routeInfo.MountPath, name)
+			routeInfo.MountPath = ""
+			routeInfo.PathCatchAllAppended = true
+		}
+	}
 
 	// The path of a pathFromMount registration is the mount prefix. Leaving
 	// it only in MountPath makes two calls written on one line share an empty
@@ -8100,8 +8173,8 @@ func (p *ParamPatternMatcherImpl) ExtractParam(node TrackerNodeInterface, route 
 
 	// A fallback the handler supplies is both a `default` and the reason the
 	// parameter is not required: the code has said what it does when the client
-	// omits it (issue #365).
-	if idx := p.pattern.DefaultArgIndex; idx > 0 && idx < len(edge.Args) {
+	// omits it (issue #365). One value is no default for a list of them.
+	if idx := p.pattern.DefaultArgIndex; idx > 0 && idx < len(edge.Args) && !p.pattern.Multi {
 		if value, ok := p.contextProvider.ConstantValue(edge.Args[idx]); ok {
 			param.Schema.Default = strings.Trim(value, "\"`")
 		}
@@ -8122,6 +8195,9 @@ func (p *ParamPatternMatcherImpl) ExtractParam(node TrackerNodeInterface, route 
 	if parse := edge.ParsedBy; parse != nil &&
 		(!parse.ReturnsError || route != nil && handlerMakes(route, edge)) {
 		applyParsedType(param, parse)
+	}
+	if p.pattern.TypeParam != "" {
+		applyTypeArgument(param, edge.TypeParamMap[p.pattern.TypeParam])
 	}
 
 	return param

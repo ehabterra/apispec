@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Generic parameter helpers are documented with their type.**
+  `echo.PathParam[int](c, "id")` (echo v5) and `fiber.Query[int](c, "page")`
+  (fiber v3) were documented as strings. They now have the integer, number or
+  boolean type they are asked for, and so does a default:
+  `echo.QueryParamOr(c, "page", 1)` has the default `1`, not `"1"`. Any other
+  type stays a string. For a helper of your own, name its type parameter with the
+  new `typeParam` setting of a parameter pattern (#1119).
+
 ### Fixed
 
 - **A copied parameter no longer brings in what belongs to other routes.** With
@@ -18,6 +28,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Only the value passed for that parameter is read now. A function called with
   different middleware documents neither on its copy, and a parameter used
   without a copy is still not followed (#1044) (#1060).
+- **gorilla/mux: a handler registered on a path prefix is documented.**
+  `r.PathPrefix("/files/").Handler(h)` and `.HandlerFunc(h)` were missing, with
+  no warning. They are now `/files/{wildcard}`, as a chi `/files/*` route is. A
+  router registered there without `http.StripPrefix` keeps its own paths. A mount
+  pattern has the new `pathCatchAll` setting for this (#832).
+- **A handler or middleware that a constructor returns by name is documented.**
+  With `func newShow() http.HandlerFunc { return show }`, the route in
+  `mux.HandleFunc("GET /x", newShow())` had no parameters and only a `default`
+  response, while a constructor that returns a function literal was read. A
+  returned method (`return a.show`), a conversion (`return
+  http.HandlerFunc(show)`) and a constructor that returns another one's result
+  are read too, for every framework. One that returns different functions on
+  different paths documents all of them (#1148).
+- **`apispecui`: the exported insight report says what the run left out.** The
+  Markdown said "the spec resolved cleanly. Nothing to fix." while the page
+  reported registrations not documented, even for a project where every one was
+  left out. It now lists the strict findings of its run and the number of
+  registrations not documented, and the JSON export carries both as
+  `strictFindings` and `notDocumented`, as `/api/insight/overview` does. The
+  Quality gate card and the Strict mode checkboxes also read a gate of `all` as
+  every category, so the card no longer says "passing" beside a failed strict
+  check, and add up the findings of one category instead of showing the last.
+  With "redact identifiers" on, the Markdown writes source paths inside the
+  project relative to it. The JSON export is not redacted (#1065).
 - **Fiber v3 routes registered with `RouteChain` are documented.**
   `app.RouteChain("/events").Get(list).Post(create)` stored the path on the
   chain and registered each verb on the `Register` it returns, whose `Get` and
@@ -44,6 +78,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first, with the last one's. gin registrations on a `gin.IRouter` or
   `gin.IRoutes` value are recognised too. A third call with the same verb in one
   statement is still missed (#871).
+- **A handler function in a versioned package is named by its import path.** For
+  a package whose path ends in a version (`package opid` in `v2/`, `package v1`
+  in `api/v1`, the root of a `/v2` module), the operationId was
+  `example.com/m/v2.example.com/m.Show`; it is now `example.com/m/v2.Show`. The
+  handler's declaration is found by that name too, so its doc comment, the verbs
+  of its `switch r.Method` and the errors it returns are documented. An
+  `overrides` entry written against the old name must be updated. A generic type
+  of such a package written in place (`opid.Page[T]{}`) gets the same component
+  as through a variable, not an empty one named without the version (#940).
 
 ## [0.5.20] - 2026-12-26
 

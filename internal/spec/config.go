@@ -1153,6 +1153,13 @@ type ParamPattern struct {
 	// the parameter NAME; a fallback can never be the first argument.
 	DefaultArgIndex int `yaml:"defaultArgIndex,omitempty" json:"defaultArgIndex,omitempty"`
 
+	// TypeParam names the type parameter of a generic accessor that is the type
+	// it parses the value to: the "T" of `func QueryParam[T any](…) (T, error)`,
+	// so `echo.QueryParam[int](c, "page")` is an integer. Only integers, floats
+	// and booleans are read: any other type is parsed from text by rules of its
+	// own (a time layout, UnmarshalText), and the parameter stays a string.
+	TypeParam string `yaml:"typeParam,omitempty" json:"typeParam,omitempty"`
+
 	// NameFromMapKey extracts parameter names from the string-literal keys used
 	// to index this call's map result inside the handler, rather than from a
 	// call argument. This is the gorilla/mux idiom `mux.Vars(r)["id"]`, where
@@ -1281,6 +1288,14 @@ type MountPattern struct {
 	// the app, so the empty path has to join. Other mounts with an empty
 	// path keep the earlier prefix and do not join (issue #1123).
 	JoinEmptyPath bool `yaml:"joinEmptyPath,omitempty" json:"joinEmptyPath,omitempty"`
+
+	// PathCatchAll makes this mount a route of its own when a handler is
+	// registered on its result without a path: gorilla/mux's
+	// `r.PathPrefix("/files/").Handler(h)` serves every path under /files/. It
+	// names the catch-all parameter appended to the prefix, as
+	// RoutePattern.PathCatchAll does. A registration that has a path, and one on
+	// a mount further in (`PathPrefix("/api").Subrouter()`), are not affected.
+	PathCatchAll string `yaml:"pathCatchAll,omitempty" json:"pathCatchAll,omitempty"`
 
 	// StripWrappers make the pattern a STRIPPED mount (issue #696): it matches
 	// only when its router argument is one of these wrapper calls around a

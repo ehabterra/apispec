@@ -989,6 +989,13 @@ func (r *RoutePatternMatcherImpl) IsVerbModifier(edge *metadata.CallGraphEdge, n
 // MatchEdge is MatchNode on the call edge alone: a route match reads only edge
 // facts, which is what lets a chain ancestor be tested without a tree node.
 func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
+	// A router passed where the handler goes is mounted, not served (issue
+	// #730).
+	return r.matchesCall(edge) && (r.pattern.RouterHandlerTypeRegex == "" || !r.handlerArgIsRouter(edge))
+}
+
+// matchesCall is MatchEdge without the look at what the call is passed.
+func (r *RoutePatternMatcherImpl) matchesCall(edge *metadata.CallGraphEdge) bool {
 
 	// Where the call is MADE can be as decisive as what is called: an identical
 	// registration in another package may not belong in this spec (issue #238).
@@ -1017,13 +1024,13 @@ func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
 		return false
 	}
 
-	// A router passed where the handler goes is mounted, not served (issue
-	// #730).
-	if r.pattern.RouterHandlerTypeRegex != "" && r.handlerArgIsRouter(edge) {
-		return false
-	}
-
 	return true
+}
+
+// mountsRouter reports whether edge is a registration of this pattern that is
+// passed a router where the handler goes (RouterHandlerTypeRegex).
+func (r *RoutePatternMatcherImpl) mountsRouter(edge *metadata.CallGraphEdge) bool {
+	return r.pattern.RouterHandlerTypeRegex != "" && r.matchesCall(edge) && r.handlerArgIsRouter(edge)
 }
 
 // handlerArgIsRouter reports whether the handler argument holds a router per
@@ -1041,6 +1048,38 @@ func (r *RoutePatternMatcherImpl) handlerArgIsRouter(edge *metadata.CallGraphEdg
 		return false
 	}
 	return argHoldsRouter(r.contextProvider, edge, edge.Args[hi], re)
+}
+
+// mayServeRouter reports whether arg may be a router though its type does not
+// say so: a value whose own type holds one (`type api struct{ *mux.Router }`),
+// or a local that holds a router on some path to the registration and is not
+// certain to (`h := http.StripPrefix("/a", a); if alt { h =
+// http.StripPrefix("/b", b) }`).
+func (r *RoutePatternMatcherImpl) mayServeRouter(edge *metadata.CallGraphEdge, arg *metadata.CallArgument) bool {
+	if r.pattern.RouterHandlerTypeRegex == "" || arg == nil {
+		return false
+	}
+	re, err := cachedRegex(r.pattern.RouterHandlerTypeRegex)
+	if err != nil {
+		return false
+	}
+	holders, _ := handlerWalk{cp: r.contextProvider, edge: edge, router: re, holders: true}.routers(arg, callPoint(edge), nil)
+	if len(holders) > 0 {
+		return true
+	}
+	if arg.GetKind() != metadata.KindIdent {
+		return false
+	}
+	if value, _ := localAt(r.contextProvider, edge, arg.GetName(), callPoint(edge)); value != nil {
+		return false
+	}
+	writes := assignmentsAt(r.contextProvider, edge, arg.GetName())
+	for i := range writes {
+		if argHoldsRouter(r.contextProvider, edge, &writes[i].Value, re) {
+			return true
+		}
+	}
+	return false
 }
 
 // GetPattern returns the route pattern
@@ -1300,6 +1339,8 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.HandlerVariable = namesVariable(handlerArg)
+		routeInfo.mayServeRouter = r.mayServeRouter(edge, raw) ||
+			handlerNode != nil && r.mayServeRouter(handlerNode.GetEdge(), resolveHandlerArg(r.contextProvider, raw, handlerNode))
 		// A spread chain whose end is not known may have no name at all
 		// (`ms[:1]...`, `*hs...`). What it is made from is no handler, so the
 		// route says nothing of one, and is kept all the same (IsValid). So is one
@@ -1804,6 +1845,9 @@ type handlerWalk struct {
 	router *regexp.Regexp
 	// strip, when set, names the calls that are strip wrappers.
 	strip func(*metadata.CallArgument) *StripWrapper
+	// holders takes a value whose declared type embeds a router, or has one in a
+	// field, for a router too.
+	holders bool
 }
 
 // resolve returns the value e stands for at the point: a local is the
@@ -1821,7 +1865,40 @@ func (w handlerWalk) resolve(e *metadata.CallArgument, at readPoint) (*metadata.
 
 // isRouter reports whether e has a router type.
 func (w handlerWalk) isRouter(e *metadata.CallArgument) bool {
-	return w.router != nil && w.router.MatchString(e.GetType())
+	return w.router != nil && (w.router.MatchString(e.GetType()) || w.holders && w.holdsRouter(e))
+}
+
+// holdsRouter reports whether e's declared type embeds a router or has one in a
+// field, or e is a call that returns one as something else (`func routes()
+// http.Handler { m := http.NewServeMux(); …; return m }`).
+func (w handlerWalk) holdsRouter(e *metadata.CallArgument) bool {
+	if w.edge == nil {
+		return false
+	}
+	meta := w.edge.Caller.Meta
+	if e.GetKind() == metadata.KindCall && e.Fun != nil && !namesVariable(e.Fun) {
+		_, recv, _ := selectedMethod(e.Fun)
+		for _, ret := range bodyOfNamed(meta, calleePkgOf(e.Fun), recv, calleeNameOf(e.Fun)).returns {
+			if len(ret) > 0 && w.router.MatchString(ret[0].GetType()) {
+				return true
+			}
+		}
+	}
+	typ := embeddedType(meta, e.GetType(), e.GetPkg())
+	if typ == nil {
+		return false
+	}
+	for _, name := range typ.Embeds {
+		if w.router.MatchString(getString(meta, name)) {
+			return true
+		}
+	}
+	for i := range typ.Fields {
+		if w.router.MatchString(getString(meta, typ.Fields[i].Type)) {
+			return true
+		}
+	}
+	return false
 }
 
 // routers appends to out every router e serves: e itself when it is one,

@@ -68,6 +68,7 @@ func TestTestdata_MuxStripPrefixMount(t *testing.T) {
 		{"/plain/p", "unstripped mux mount prefixed: mux does not strip"},
 		{"/kb/kb2", "wrapper assigned on a branch taken as the one in effect"},
 		{"/k/kb2", "branch wrapper's router documented under the other wrapper's prefix"},
+		{"/k/{wildcard}", "one of two routers documented as a handler of the prefix"},
 		{"/kb/ka", "unconditional wrapper's router documented under the branch prefix"},
 		{"/old/dd2", "overwritten wrapper's prefix kept"},
 		{"/dd2", "overwritten-local stripped mount dropped its prefix"},

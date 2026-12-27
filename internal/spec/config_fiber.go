@@ -531,10 +531,9 @@ func fiberV3ParamPatterns() []ParamPattern {
 		return ParamPattern{CallRegex: call, ParamIn: in, ParamArgIndex: 0, DefaultArgIndex: 1, RecvTypeRegex: fiberV3Read}
 	}
 	// A package function names its parameter in argument 1 and takes the
-	// default in argument 2. The type argument is not read, so the schema stays
-	// a string rather than a guessed type.
+	// default in argument 2. Its type argument is the parameter's schema.
 	function := func(call, in string) ParamPattern {
-		return ParamPattern{CallRegex: call, ParamIn: in, ParamArgIndex: 1, DefaultArgIndex: 2, RecvTypeRegex: fiberV3Pkg}
+		return ParamPattern{CallRegex: call, ParamIn: in, ParamArgIndex: 1, DefaultArgIndex: 2, TypeParam: "V", RecvTypeRegex: fiberV3Pkg}
 	}
 	bind := func(call, tag, in string) ParamPattern {
 		return ParamPattern{
