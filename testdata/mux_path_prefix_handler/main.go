@@ -66,6 +66,17 @@ func again() *mux.Router {
 	return sub
 }
 
+// serve is given handlers and routers alike.
+func serve(r *mux.Router, prefix string, h http.Handler) {
+	r.PathPrefix(prefix).Handler(h).Methods("GET")
+}
+
+func handed() *mux.Router {
+	sub := mux.NewRouter()
+	sub.HandleFunc("/handed-router/item", item).Methods("GET")
+	return sub
+}
+
 // passed calls its parameter, not the function of that name.
 func passed(r *mux.Router, again func() http.Handler) {
 	r.PathPrefix("/passed/").Handler(again()).Methods("GET")
@@ -98,6 +109,12 @@ func main() {
 	r.PathPrefix("/mounted").Handler(http.StripPrefix("/mounted", stripped()))
 	r.PathPrefix("/plain").Handler(unstripped())
 	r.PathPrefix("/plain").Path("/again").Handler(again())
+	serve(r, "/handed", http.HandlerFunc(h))
+	serve(r, "/handed-router", handed())
+	serve(r, "/handed-area", newArea("third"))
+	local := handed()
+	serve(r, "/handed-local", local)
+	serve(r, "/handed-strip", http.StripPrefix("/handed-strip", handed()))
 	passed(r, func() http.Handler { return http.HandlerFunc(h) })
 
 	// So is a value that embeds a router, wrapped or not.

@@ -1339,7 +1339,8 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.HandlerVariable = namesVariable(handlerArg)
-		routeInfo.mayServeRouter = r.mayServeRouter(edge, raw)
+		routeInfo.mayServeRouter = r.mayServeRouter(edge, raw) ||
+			handlerNode != nil && r.mayServeRouter(handlerNode.GetEdge(), resolveHandlerArg(r.contextProvider, raw, handlerNode))
 		// A spread chain whose end is not known may have no name at all
 		// (`ms[:1]...`, `*hs...`). What it is made from is no handler, so the
 		// route says nothing of one, and is kept all the same (IsValid). So is one
