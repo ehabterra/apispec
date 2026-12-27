@@ -4,8 +4,8 @@ import "net/http"
 
 type App struct{}
 
-func (a *App) Step(p string) *App { return a }
-func (a *App) Sub(p string) *App  { return a }
+func (a *App) Step(p string) *App               { return a }
+func (a *App) Sub(p string) *App                { return a }
 func (a *App) Get(p string, h http.HandlerFunc) {}
 
 func h(w http.ResponseWriter, r *http.Request) {}

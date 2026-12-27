@@ -4008,7 +4008,17 @@ func chainRepeatsName(call *ast.CallExpr, name string) bool {
 			if fn.Sel.Name == name {
 				return true
 			}
-			switch x := ast.Unparen(fn.X).(type) {
+			// A field selection between calls (b.Step("a").Field.Step("b"))
+			// does not end the chain.
+			recv := ast.Unparen(fn.X)
+			for {
+				sel, ok := recv.(*ast.SelectorExpr)
+				if !ok {
+					break
+				}
+				recv = ast.Unparen(sel.X)
+			}
+			switch x := recv.(type) {
 			case *ast.CallExpr:
 				call = x
 			case *ast.IndexExpr:
