@@ -3868,14 +3868,20 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				}
 			}
 		}
-		lookupCallee := func(id string) *CallGraphEdge {
+		lookupCallee := func(arg *CallArgument) *CallGraphEdge {
+			if key := argCallKey(arg); key != "" {
+				if edge, ok := calleeMap[key]; ok {
+					return edge
+				}
+			}
+			id := arg.ID()
 			if edge, ok := calleeMap[id]; ok {
 				return edge
 			}
 			return calleeByCallPos[id]
 		}
-		for argID, arg := range argMap {
-			if edge := lookupCallee(argID); edge != nil {
+		for _, arg := range argMap {
+			if edge := lookupCallee(arg); edge != nil {
 				arg.Edge = edge
 			}
 		}
@@ -3888,7 +3894,7 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				if arg.Edge != nil || arg.GetKind() != KindCall {
 					continue
 				}
-				if linked := lookupCallee(arg.ID()); linked != nil {
+				if linked := lookupCallee(&arg); linked != nil {
 					arg.Edge = linked
 					edge.ParamArgMap[param] = arg
 				}
@@ -3939,6 +3945,49 @@ func getTypeWithGenerics(expr ast.Expr, info *types.Info) types.Type {
 // that could not be named). A chained call's ChainParent is read from this
 // result, never from the end of CallGraph: the receiver may record no edge at
 // all (`(Router(r)).GET(…)`) or have recorded one earlier.
+// argCallKey returns the call-graph key of a call argument that is chained on
+// another call, built from the position of its method selector, or "" when the
+// argument is not such a call. Every call of one chain shares call.Pos(), which
+// is the argument's Position, so looking a chained argument up by ID() finds
+// the first call of a chain that repeats a method name, while the chained
+// callee is keyed by its selector (callPosition; CodeRabbit review on PR #1159).
+func argCallKey(arg *CallArgument) string {
+	if arg == nil || arg.GetKind() != KindCall || arg.Fun == nil || arg.Meta == nil {
+		return ""
+	}
+	fun := arg.Fun
+	if fun.GetKind() != KindSelector || fun.Sel == nil || fun.Sel.Position < 0 {
+		return ""
+	}
+	chained := false
+	for x := fun.X; x != nil; {
+		switch x.GetKind() {
+		case KindCall:
+			chained = true
+			x = nil
+		case KindSelector:
+			x = x.X
+		default:
+			// An instantiation (recv.Step[int]()) is recorded as its own kind;
+			// look through it to the selector or call it instantiates.
+			if x.X == nil || (x.GetKind() != KindIndex && x.GetKind() != KindIndexList) {
+				return ""
+			}
+			x = x.X
+		}
+	}
+	if !chained {
+		return ""
+	}
+	id := arg.ID()
+	pos := arg.GetPosition()
+	sel := arg.Meta.StringPool.GetString(fun.Sel.Position)
+	if pos == "" || sel == "" || sel == pos || !strings.HasSuffix(id, "@"+pos) {
+		return ""
+	}
+	return strings.TrimSuffix(id, "@"+pos) + "@" + sel
+}
+
 // callPosition returns a source position that distinguishes chained calls in
 // one statement (e.g. app.Get("/a", h).Get("/b", h)). Every call in a chain
 // shares the root receiver's call.Pos(), so using call.Pos() gave two same-verb
