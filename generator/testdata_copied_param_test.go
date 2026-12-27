@@ -23,12 +23,12 @@ import (
 	"github.com/ehabterra/apispec/spec"
 )
 
-// documented renders what each path's operation documents: its parameter names,
+// documented renders what each path's GET documents: its parameter names,
 // then its statuses.
 func documented(out *spec.OpenAPISpec) map[string]string {
 	got := map[string]string{}
 	for path, item := range out.Paths {
-		op := firstOperation(&item)
+		op := opFor(item, "GET")
 		if op == nil {
 			continue
 		}
@@ -83,7 +83,10 @@ func TestTestdata_CopiedParameter(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := documented(loadTestdata(t, tc.name, tc.cfg))
+			out := loadTestdata(t, tc.name, tc.cfg)
+			noDanglingRefs(t, out)
+			noUnresolvedPlaceholders(t, out)
+			got := documented(out)
 			for _, path := range slices.Sorted(maps.Keys(tc.want)) {
 				if doc, ok := got[path]; !ok {
 					t.Errorf("%s is missing", path)

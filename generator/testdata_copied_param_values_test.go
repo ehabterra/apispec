@@ -37,9 +37,19 @@ func TestTestdata_CopiedParameterValues(t *testing.T) {
 			"/items/i":  {"204"},
 		}},
 		{"copied_param_values_gin", spec.DefaultGinConfig(), map[string][]string{
-			"/recursive": {"204", "403"},
-			"/either":    {"204", "403", "429"},
-			"/rewritten": {"204", "429"},
+			"/recursive":  {"204", "403"},
+			"/either":     {"204", "403", "429"},
+			"/rewritten":  {"204", "429"},
+			"/self":       {"204", "403"},
+			"/ping":       {"204", "403"},
+			"/pong":       {"204", "403"},
+			"/forwarded":  {"204", "403"},
+			"/own":        {"204"}, // not known, and not literal's 403
+			"/literal":    {"204", "403"},
+			"/shadowed":   {"204", "429"},
+			"/declared":   {"204", "429"},
+			"/unshadowed": {"204", "403"},
+			"/assigned":   {"204", "429"},
 		}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
