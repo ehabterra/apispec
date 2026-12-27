@@ -208,9 +208,6 @@ parameters), the package functions `fiber.Params[T]`, `fiber.Query[T]` and
 - `app.Trace`, `app.Connect` and `app.Query` routes, and the same verbs on
   the `Register` returned by `RouteChain`, `c.AutoFormat`, `c.Format`,
   `c.SendStream` and `c.SendStreamWriter`;
-- a later `RouteChain` in the same statement, after an earlier `RouteChain`
-  in that statement: `app.RouteChain("/a").Get(list).RouteChain("/b").Get(list).Post(create).RouteChain("/c").Put(create)`
-  documents `GET /a`, `GET /a/b` and `POST /a/b`, and `PUT /a/b/c` is not found;
 - a root `RouteChain` whose path is a runtime value, such as
   `app.RouteChain(path()).Get(list)`, because no part of the path can be read;
 - `Get(list).All(guard)` on a `RouteChain`: the `Get` is written before the
@@ -398,30 +395,3 @@ catches what it cannot know. A useful set:
 1. **Run with `--strict`.** It exits `3` when auth middleware matched no
    security mapping, no part of a path could be read, a registration's verb
    could not be read (`method + " /hello"` leaves a space in the path, so the
-   route is dropped), a schema came out empty, an expansion budget cut the walk
-   short, or a package failed to load. A path that is only partly built at
-   runtime (`/{dynamicBase}/dyn`) is documented with its placeholder and does
-   not trip `--strict`. Gate on a subset with
-   `--strict=security,paths`. The spec is written either way, so the job can
-   still publish and diff it. From the library,
-   `Generator.UnresolvedPaths()` returns the unresolved paths themselves.
-2. **Count the operations.** Assert the number of operations (method and path
-   pairs, not paths: a dropped `POST` on a path that keeps its `GET` leaves the
-   path count unchanged) against a floor you ratchet upward. A route `--strict`
-   never saw (registered in code the walk does not reach) only shows up as a
-   lower count. A count cannot see one route replaced by another; the diff
-   below does.
-3. **Diff the spec in CI.** Regenerate and `git diff --exit-code` the committed
-   spec: output is deterministic, so any diff is a real change.
-4. **Read the Insight report** (`apispecui`, the ◷ tab) after a version bump. It
-   splits responses per status into *described*, *free-form object*, *unresolved
-   type* and *no body*, which is the fastest way to see whether a release moved
-   anything.
-5. **Pin the version.** Defaults (naming, patterns, limits) change between
-   releases; pin APISpec in CI and review the spec diff when you upgrade.
-
-## Something missing that should not be?
-
-Open an issue with a minimal reproduction — a `main.go` showing the wiring is
-usually enough, and it becomes a test fixture:
-<https://github.com/ehabterra/apispec/issues>.

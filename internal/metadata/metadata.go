@@ -3916,6 +3916,34 @@ func getTypeWithGenerics(expr ast.Expr, info *types.Info) types.Type {
 // that could not be named). A chained call's ChainParent is read from this
 // result, never from the end of CallGraph: the receiver may record no edge at
 // all (`(Router(r)).GET(…)`) or have recorded one earlier.
+// callPosition returns a source position that distinguishes chained calls in
+// one statement (e.g. app.Get("/a", h).Get("/b", h)). Every call in a chain
+// shares the root receiver's call.Pos(), so using call.Pos() gave two same-verb
+// calls the same InstanceID and dropped the rest from calleeMap (issue #1037).
+// Unchained calls keep call.Pos() so existing position records stay unchanged.
+func callPosition(call *ast.CallExpr) token.Pos {
+	switch fn := ast.Unparen(call.Fun).(type) {
+	case *ast.SelectorExpr:
+		for x := ast.Unparen(fn.X); x != nil; {
+			switch inner := x.(type) {
+			case *ast.CallExpr:
+				return fn.Sel.Pos()
+			case *ast.SelectorExpr:
+				x = ast.Unparen(inner.X)
+			case *ast.IndexExpr:
+				x = ast.Unparen(inner.X)
+			case *ast.IndexListExpr:
+				x = ast.Unparen(inner.X)
+			default:
+				return call.Pos()
+			}
+		}
+	case *ast.CallExpr:
+		return call.Lparen
+	}
+	return call.Pos()
+}
+
 func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]map[string]*ast.File, pkgName string, parentAssign *ast.AssignStmt, fileToInfo map[*ast.File]*types.Info, funcMap map[string]*ast.FuncDecl, fset *token.FileSet, metadata *Metadata, info *types.Info, calleeMap map[string]*CallGraphEdge, argMap map[string]*CallArgument) *CallGraphEdge {
 	// Skip type conversions as they are not function calls
 	if isTypeConversion(call, info) {
@@ -3979,6 +4007,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		// This is crucial for getting the *declared* generic type parameters
 		extractParamsAndTypeParams(call, info, args, paramArgMap, typeParamMap)
 
+		callPos := metadata.positionIndex(callPosition(call), fset)
 		cgEdge := &CallGraphEdge{
 			Args:              args,
 			ArgVars:           argVars,
@@ -4018,7 +4047,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		cgEdge.Callee = *cgEdge.NewCall(
 			metadata.StringPool.Get(calleeFunc),
 			metadata.StringPool.Get(calleePkg),
-			metadata.positionIndex(call.Pos(), fset),
+			callPos,
 			metadata.StringPool.Get(calleeParts),
 			metadata.StringPool.Get(calleeScope),
 		)
