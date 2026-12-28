@@ -706,7 +706,7 @@ func (m *Metadata) BuildAssignmentRelationships() map[AssignmentKey]*AssignmentL
 					Type:      m.StringPool.GetString(assignment.ConcreteType),
 					Container: m.StringPool.GetString(assignment.Func),
 				}
-				assignmentEdge := m.assignmentProducer(edge, recvVarName, &assignment, idx == callerIdx)
+				assignmentEdge, storedParam := m.assignmentProducer(edge, recvVarName, &assignment, idx == callerIdx)
 				if assignmentEdge == nil {
 					continue
 				}
@@ -714,6 +714,7 @@ func (m *Metadata) BuildAssignmentRelationships() map[AssignmentKey]*AssignmentL
 					AssignmentKey: akey,
 					Assignment:    &assignment,
 					Edge:          assignmentEdge,
+					StoredParam:   storedParam,
 				}
 			}
 		}
@@ -751,6 +752,10 @@ func (m *Metadata) inCallerScope(edge *CallGraphEdge, a *Assignment) bool {
 // mounted from the variable no routes beneath it, so they lost the mount
 // prefix (issue #628).
 //
+// An assignment that stores one of the callee's own parameters is linked to edge
+// as the invocation that passed the value, and storedParam names the parameter:
+// of everything the call was given, only that argument is the value (#1060).
+//
 // Anything else has no producer and is left out. A variable assigned inside
 // the callee with no call behind it (`x := &T{…}`, `folder := frm.Folder`,
 // `counts[k] += 1`) used to fall back to edge too, which is the invocation of
@@ -759,23 +764,22 @@ func (m *Metadata) inCallerScope(edge *CallGraphEdge, a *Assignment) bool {
 // variable expanded every route it registers beneath itself — other handlers'
 // redirects, rate limiters and query parameters documented as this one's
 // (issue #550).
-func (m *Metadata) assignmentProducer(edge *CallGraphEdge, name string, a *Assignment, callerScope bool) *CallGraphEdge {
+func (m *Metadata) assignmentProducer(edge *CallGraphEdge, name string, a *Assignment, callerScope bool) (producer *CallGraphEdge, storedParam string) {
 	if callerScope {
-		return edge
+		return edge, ""
 	}
-	var producer *CallGraphEdge
 	for _, nested := range m.Callers[edge.Callee.BaseID()] {
 		if nested.CalleeRecvVarName == name && (producer == nil || m.continuesChain(producer, nested)) {
 			producer = nested
 		}
 	}
 	if producer != nil {
-		return producer
+		return producer, ""
 	}
 	if m.storesBoundParameter(edge, a) {
-		return edge
+		return edge, a.Value.GetName()
 	}
-	return nil
+	return nil, ""
 }
 
 // storesBoundParameter reports whether an assignment in the body of the
