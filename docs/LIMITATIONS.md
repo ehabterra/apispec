@@ -99,6 +99,28 @@ right as far as they go, they just say less than your code knows.
   (`g.Use(mws...)`): that one is not read, so its routes can be documented as
   open and `--strict` does not report them. Tracked in #1044, and #797 for
   spread lists.
+- **A chi router made by `With` does not carry its middleware to a variable.**
+  Only a `With` written directly in front of a registration
+  (`r.With(auth).Get("/x", h)`) is read. Routes registered on the router any other
+  way are documented without `auth`, as if they were open. Put `r.With(auth)`
+  directly in front of each route, or use
+  `r.Group(func(r chi.Router) { r.Use(auth); … })`.
+  - *Reported*, by position, and `--strict` fails (category `security`): a variable
+    (`a := r.With(auth)`, `var a = …`, `r = r.With(auth)`, also with a type
+    assertion); the router passed to a function (`reg(r.With(auth))`, `reg(a)`), also
+    through an interface, a function value or a literal called on the spot; and
+    `.Route`, `.Group` or `.Mount` called on it. Only when the middleware maps to a
+    scheme or looks like authentication, and a documented route on that router lacks
+    it.
+  - *Silent*, so check these yourself: a router kept in a struct field or a slice;
+    a copy of the variable (`b := a`) and a second router made from it
+    (`b := a.With(logger)`); a variable that holds what a function returned
+    (`a := guarded(r)`); a variable used inside a function literal, such as the
+    callback of another router's `Route`; a subrouter kept in a variable and mounted
+    on it (`a.Mount("/m", sub)`); a method value (`get := r.With(auth).Get`); and
+    `With(mws...)`. Some of these are reported in `main` but not in other functions.
+
+  Tracked in #1169 to #1172, and #797 for spread lists.
 - **A router kept in a struct field loses its group's prefix.**
   `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
   ([#676](https://github.com/ehabterra/apispec/issues/676)).

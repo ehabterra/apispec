@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A chi router from `With` that is kept in a variable is reported.** Routes on
+  it are still shown as open: the document does not change in this release. Before,
+  the run said nothing about `a := r.With(auth); a.Get("/x", h)`, where `/x` is
+  documented without `auth`. Now it names each such `With` call and its position,
+  so `--strict` can fail on a chi project that passed before. The same goes for
+  `reg(r.With(auth))`, for `r.With(auth).Route`, `.Group` or `.Mount`, and for a
+  guarded router handed to a method called through an interface, to a function
+  value or to a literal called on the spot, or taken through a type assertion.
+  Write `r.With(auth)` directly in front of each route, or use
+  `r.Group(func(r chi.Router) { r.Use(auth); … })`. Documenting these routes with
+  their security is tracked in #1169 to #1172 (#1169, thanks
+  @AbdAlrahmanAlQaroot in #1175).
 - **A struct that gets `MarshalJSON` or `MarshalText` by embedding is no longer
   documented as an object.** A promoted `MarshalText` is a string, and a promoted
   `MarshalJSON` is what the embedded type is documented as, or an open schema for

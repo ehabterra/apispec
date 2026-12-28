@@ -145,6 +145,10 @@ func (r MiddlewareRef) String() string {
 // scheme to map, and a mapping on its name decides it.
 const VariableMiddlewareAdvice = " A variable listed holds different middleware where it is used; a securityMappings entry for its name decides it."
 
+// UnguardedWithAdvice is the remedy for a router from chi's With held in a
+// variable, whose routes are documented without the middleware it carries.
+const UnguardedWithAdvice = " Call With directly in front of each route (r.With(auth).Get(...)), or use r.Group(func(r chi.Router) { r.Use(auth); ... })."
+
 // Label is String for a report to a person. A variable that holds several
 // middleware is told by where it is read, since the name alone repeats for every
 // function that calls its variable `mw`.
