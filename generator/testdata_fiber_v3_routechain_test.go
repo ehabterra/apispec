@@ -24,7 +24,6 @@ import (
 // TestTestdata_FiberV3RouteChain locks the RouteChain shapes from the review of
 // #1126. The path set is exact: a verb documented at the group or Route prefix
 // around the chain, or a path composed from the wrong RouteChain, fails it.
-// PUT /a/b/c is still missing; see LIMITATIONS.md.
 func TestTestdata_FiberV3RouteChain(t *testing.T) {
 	cfg := intspec.DefaultFiberConfig()
 	cfg.SecurityMappings = append(cfg.SecurityMappings, intspec.SecurityMapping{
@@ -47,6 +46,7 @@ func TestTestdata_FiberV3RouteChain(t *testing.T) {
 		{"GET", "/a", false},
 		{"GET", "/a/b", false},
 		{"POST", "/a/b", false},
+		{"PUT", "/a/b/c", false},
 		{"GET", "/held", false},
 		{"GET", "/held/in", false},
 		{"GET", "/alias", false},
@@ -65,7 +65,7 @@ func TestTestdata_FiberV3RouteChain(t *testing.T) {
 	}
 	havePaths := mapPathKeys(out.Paths)
 	slices.Sort(havePaths)
-	wantPaths := []string{"/", "/a", "/a/b", "/add", "/admin/users", "/alias", "/allguard", "/api", "/api/events", "/api/nested", "/api/{runtimePath}", "/direct", "/held", "/held/in", "/open", "/plain", "/x/"}
+	wantPaths := []string{"/", "/a", "/a/b", "/a/b/c", "/add", "/admin/users", "/alias", "/allguard", "/api", "/api/events", "/api/nested", "/api/{runtimePath}", "/direct", "/held", "/held/in", "/open", "/plain", "/x/"}
 	if !slices.Equal(havePaths, wantPaths) {
 		t.Fatalf("paths\n have %v\n want %v", havePaths, wantPaths)
 	}

@@ -100,5 +100,8 @@ func main() {
 	e.GET("/st", get).StaticFile("/asset", "a.txt")
 	e.GET("/st/dir", get).Static("/files", "./files").DELETE("/st/gone", del)
 	e.GET("/st/fs", get).StaticFS("/tree", http.Dir("."))
+
+	// Every group of a chain counts, in an argument list too.
+	register(e.Group("/outer", jwtAuth()).Group("/inner"))
 	_ = e.Run()
 }
