@@ -81,6 +81,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first, with the last one's. gin registrations on a `gin.IRouter` or
   `gin.IRoutes` value are recognised too. A third call with the same verb in one
   statement is still missed (#871).
+- **A response writer passed through an inline interface is recognised.**
+  With `interface{ Reset(http.ResponseWriter) }` and a dynamic status code,
+  the documented `default` response no longer includes a guessed JSON body
+  (#847).
 - **A handler function in a versioned package is named by its import path.** For
   a package whose path ends in a version (`package opid` in `v2/`, `package v1`
   in `api/v1`, the root of a `/v2` module), the operationId was

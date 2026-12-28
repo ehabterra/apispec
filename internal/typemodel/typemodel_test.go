@@ -46,6 +46,9 @@ func TestParse_Structure(t *testing.T) {
 		{"pkg-->Type-->T", KindNamed, "pkg", "Type", 1}, // legacy arg encoding
 		{"Page[T any]", KindNamed, "", "Page", 1},
 		{"interface{}", KindNamed, "", "interface{}", 0},
+		{"interface{Reset(net/http.ResponseWriter)}", KindNamed, "", "interface{Reset(net/http.ResponseWriter)}", 0},
+		{"[]interface { Write(pkg.Value) }", KindSlice, "", "interface { Write(pkg.Value) }", 0},
+		{"interfaces.Writer", KindNamed, "interfaces", "Writer", 0},
 		{"Container[T]", KindNamed, "", "Container", 1},
 	}
 	for _, tt := range tests {
