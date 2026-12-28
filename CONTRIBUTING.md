@@ -168,6 +168,9 @@ until when, for example:
 - **Missed the limit?** Ask on the issue anyway. If nobody else has started, you
   get it back.
 
+These limits apply from 26 December 2026. For an issue claimed before that, they
+count from that day.
+
 #### When a maintainer offers to finish your work
 
 Your work is yours to finish, and it can go into a later release. A maintainer
@@ -183,9 +186,6 @@ conflict or a changelog line, you may get a ready patch to apply instead.
 
 If we finish it, your commits stay under your name, you get the credit in the
 changelog, and the pull request says what we added.
-
-These limits apply from 26 December 2026. For an issue claimed before that, they
-count from that day.
 
 ## Making Changes
 
