@@ -71,6 +71,18 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 	return admitNull(schema)
 }
 
+// writesNilAsNull reports whether the call's encoder writes a nil slice, map or
+// pointer as JSON null: encoding/json does, and so does every renderer that
+// goes through it, JSONP's callback argument included. encoding/xml writes
+// nothing for one, and a YAML nil slice is `[]` (issue #947).
+//
+// Read off the pattern, which names the encoder, and not off the response's
+// media type, which a header write can set to anything.
+func (p *ResponsePattern) writesNilAsNull() bool {
+	ct := p.DefaultContentType
+	return ct == "" || isJSONMediaType(ct) || sameMediaType(ct, contentTypeJSONP) || sameMediaType(ct, contentTypeJSONPText)
+}
+
 // declWritesOf returns what the declaration whose body holds a call site
 // writes to the local `name`: its assignments, in source order, and what its
 // declarations of the name say (Function.LocalDecls). It also returns that

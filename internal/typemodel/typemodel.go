@@ -223,11 +223,29 @@ func splitMapKey(s string) (key, elem string, ok bool) {
 	return "", "", false
 }
 
+// isInterfaceLiteral reports whether s spells an interface type in place.
+func isInterfaceLiteral(s string) bool {
+	body, ok := strings.CutPrefix(s, "interface")
+	return ok && strings.HasSuffix(s, "}") && strings.HasPrefix(strings.TrimSpace(body), "{")
+}
+
+// IsInterfaceLiteral reports whether t is an interface type written in place
+// (`interface{ Get() T }`). It has no name, so it belongs to no package.
+func (t *TypeRef) IsInterfaceLiteral() bool {
+	return t != nil && t.Kind == KindNamed && t.Pkg == "" && isInterfaceLiteral(t.Name)
+}
+
 // parseNamed fills t as a named type: an optional bracketed generic argument
 // list peeled off the end, then the base split into package qualifier and
 // simple name (internal Sep form or dotted form).
 func parseNamed(s string, t *TypeRef) {
 	t.Kind = KindNamed
+	// Keep an interface literal opaque. Qualifiers inside its methods belong
+	// to the signature, and the method set distinguishes it from interface{}.
+	if isInterfaceLiteral(s) {
+		t.Name = s
+		return
+	}
 	base := s
 	if open := strings.Index(s, "["); open > 0 && strings.HasSuffix(s, "]") {
 		base = s[:open]

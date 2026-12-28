@@ -195,6 +195,10 @@ type Metadata struct {
 	Packages  map[string]*Package `yaml:"packages,omitempty"`
 	CallGraph []CallGraphEdge     `yaml:"call_graph,omitempty"`
 
+	// recordable caches recordableVars per function. Not serialised.
+	recordableMu sync.Mutex
+	recordable   map[*ast.FuncDecl]map[string]bool
+
 	Callers         map[string][]*CallGraphEdge `yaml:"-"`
 	ParentFunctions map[string][]*CallGraphEdge `yaml:"-"`
 	Callees         map[string][]*CallGraphEdge `yaml:"-"`
@@ -1160,6 +1164,9 @@ type Type struct {
 	// many types that embed nothing tagged.
 	EmbedTags []int `yaml:"embed_tags,omitempty"`
 
+	PromotedMarshaler MarshalerKind `yaml:"promoted_marshaler,omitempty"`
+	MarshalerEmbed    int           `yaml:"marshaler_embed,omitempty"`
+
 	// EmbedAt records where each embed sat among the DECLARED fields: the
 	// number of named fields that preceded it, positionally aligned with
 	// Embeds.
@@ -1598,6 +1605,9 @@ type Block struct {
 	// loop repeats from Head to the body's end, not over the body alone. Not
 	// serialized: an in-memory fact for the spec layer.
 	Head SourcePoint `yaml:"-"`
+
+	SkipFrom SourcePoint `yaml:"-"`
+	SkipTo   SourcePoint `yaml:"-"`
 }
 
 // BlockKind names what opened a Block. A string rather than a packed enum
@@ -2460,6 +2470,12 @@ type CallGraphEdge struct {
 	ResultType string `yaml:"-"`
 
 	StaticCallee bool `yaml:"-"`
+
+	// CalleeVariable marks a call whose callee expression is a local variable or
+	// parameter (not a declared function). Callee.ID() still carries pkg.name,
+	// so the spec layer must not expand a package function that merely shares
+	// the name (issue #1038). Not serialized, like StaticCallee.
+	CalleeVariable bool `yaml:"-"`
 
 	// Spread records that the call's final argument is spread with `...`:
 	// `r.Get(pattern, h...)` passes the slice h as the variadic elements

@@ -127,6 +127,17 @@ func replaced(r *gin.Engine, p gin.HandlerFunc) {
 	r.GET("/replaced", mw, ok)
 }
 
+// redeclared copies the parameter below a block that declares another p.
+func redeclared(r *gin.Engine, p gin.HandlerFunc) {
+	p = newLimited()
+	if os.Getenv("LIMIT") == "" {
+		p := newLocked()
+		r.GET("/redeclared/inner", p, ok)
+	}
+	mw := p
+	r.GET("/redeclared", mw, ok)
+}
+
 func newLocked() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.GetHeader("X-Lock") == "" {
@@ -155,5 +166,6 @@ func main() {
 	shadowed(r, tenant)
 	assigned(r, tenant)
 	replaced(r, tenant)
+	redeclared(r, tenant)
 	_ = r.Run()
 }

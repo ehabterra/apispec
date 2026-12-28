@@ -340,7 +340,10 @@ func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
 		// `for mw := range xs` declares mw for the loop only; with `=` it writes
 		// a variable that outlives it, so it declares nothing.
 		if s.Tok == token.DEFINE && s.Key != nil {
-			c.add(BlockScope, s.Key.Pos(), s.End(), parent, 0, nil)
+			idx := c.add(BlockScope, s.Key.Pos(), s.End(), parent, 0, nil)
+			from, to := c.fset.Position(s.X.Pos()), c.fset.Position(s.X.End())
+			c.blocks[idx-1].SkipFrom = SourcePoint{Line: from.Line, Col: from.Column}
+			c.blocks[idx-1].SkipTo = SourcePoint{Line: to.Line, Col: to.Column}
 		}
 		c.exprs(parent, s.Key, s.Value, s.X)
 		c.loopBody(s.Body, nil, parent, label)

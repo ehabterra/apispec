@@ -5097,6 +5097,11 @@ func preferResponseInfo(cur, next *ResponseInfo) *ResponseInfo {
 	if !schemaAdmitsNull(dropped.Schema) || schemaAdmitsNull(kept.Schema) {
 		return kept
 	}
+	// The null is one representation's: a JSON body's says nothing about the XML
+	// one, whose encoder never writes it (issue #947).
+	if baseMediaType(kept.ContentType) != baseMediaType(dropped.ContentType) {
+		return kept
+	}
 	widened := *kept
 	widened.Schema = admitNull(kept.Schema)
 	return &widened
@@ -6444,7 +6449,10 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			schema = specialiseWrapperSchema(schema, overrides, bodyType, route.UsedTypes, route.Metadata, r.cfg)
 		}
 
-		respInfo.Schema = r.nullableBody(schema, arg, typeNode)
+		if r.pattern.writesNilAsNull() {
+			schema = r.nullableBody(schema, arg, typeNode)
+		}
+		respInfo.Schema = schema
 	}
 
 	// The body is the value the call RETURNS, which the framework's error

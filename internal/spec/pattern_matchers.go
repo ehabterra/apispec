@@ -2670,23 +2670,22 @@ func (r *RequestPatternMatcherImpl) resolveTypeOrigin(arg *metadata.CallArgument
 // concrete instantiation, following chained mappings.
 func traceGenericOrigin(node TrackerNodeInterface, typeName string) string {
 	typeParams := node.GetTypeParamMap()
-
-	if len(typeParams) > 0 && typeName != "" {
-		searchType := typeName
-		foundMapping := false
-
-		for {
-			concreteType, exists := typeParams[searchType]
-			if !exists || concreteType == "" {
-				break
+	if len(typeParams) == 0 || typeName == "" {
+		return ""
+	}
+	origin := typeName
+	// Each step reads another parameter, so a walk longer than the map is a
+	// cycle (`T` given as `T` by a method that forwards its own parameter): the
+	// type is not known there (issue #1165).
+	for range len(typeParams) + 1 {
+		next := typeParams[origin]
+		if next == "" {
+			if origin == typeName {
+				return ""
 			}
-			searchType = concreteType
-			foundMapping = true
+			return origin
 		}
-		// Only return the concrete type if we found a mapping
-		if foundMapping {
-			return searchType
-		}
+		origin = next
 	}
 	return ""
 }
