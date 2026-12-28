@@ -152,6 +152,7 @@ func TestWritesNilAsNull(t *testing.T) {
 	for ct, want := range map[string]bool{
 		"": true, contentTypeJSON: true, "application/problem+json; charset=utf-8": true,
 		contentTypeJSONP: true, contentTypeJSONPText: true,
+		"application/javascript": true, "text/javascript; charset=UTF-8": true,
 		contentTypeXML: false, contentTypeYAML: false, contentTypeText: false, contentTypeMsgPack: false,
 	} {
 		p := ResponsePattern{DefaultContentType: ct}

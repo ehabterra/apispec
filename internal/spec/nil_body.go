@@ -80,7 +80,7 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 // media type, which a header write can set to anything.
 func (p *ResponsePattern) writesNilAsNull() bool {
 	ct := p.DefaultContentType
-	return ct == "" || isJSONMediaType(ct) || ct == contentTypeJSONP || ct == contentTypeJSONPText
+	return ct == "" || isJSONMediaType(ct) || sameMediaType(ct, contentTypeJSONP) || sameMediaType(ct, contentTypeJSONPText)
 }
 
 // declWritesOf returns what the declaration whose body holds a call site

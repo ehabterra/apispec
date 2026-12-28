@@ -402,7 +402,10 @@ schema:
 
   With an OpenAPI 3.0 target (`--openapi-version 3.0.3`), which has no
   `type: "null"`, the schema gets `nullable: true` instead, and a `$ref` becomes
-  `allOf: [<$ref>]` with `nullable: true` beside it.
+  `allOf: [<$ref>]` with `nullable: true` beside it. That is the usual
+  way to write a nullable reference in 3.0, but a strict 3.0.3 validator may
+  still refuse a `null` there, because `nullable` only applies beside a `type`.
+  A 3.1 target has no such gap.
 
   A **response body** that is itself a nilable value is widened too, but only
   when the handler's own variable can still be nil where it is written: it was
