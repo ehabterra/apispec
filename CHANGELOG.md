@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A generic handler factory called with written type arguments is documented.**
+  `handle[Item, User](fn)` documented no request body and no response, while
+  `handle(fn)` was complete. Both are now documented the same, and so is a call
+  that writes only some of its type arguments. The operationId of such a route
+  changes: it no longer starts with `*` or consists of the type arguments alone
+  (#1176).
 - **A struct that gets `MarshalJSON` or `MarshalText` by embedding is no longer
   documented as an object.** A promoted `MarshalText` is a string, and a promoted
   `MarshalJSON` is what the embedded type is documented as, or an open schema for
