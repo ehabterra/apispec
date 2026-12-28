@@ -246,7 +246,8 @@ labels:
 
 A limit on a field of a named list or map (`type Names []string`, then
 `Names Names` with `validate:"max=5"`) belongs to that field: it is written beside
-`allOf: [$ref]`, and the shared `Names` component keeps no limit. Limits on maps,
+`allOf: [$ref]`, and the shared `Names` component keeps no limit. Rules after `dive` do the
+same for elements of a named type (`[]Names`). Limits on maps,
 `gte`/`lte` on lists, and limits on named types are documented from v0.5.18.
 
 Struct-level (cross-field) rules on a blank marker field (`` _ struct{} `validate:"gtefield=Min"` ``) surface as a schema `description` note.
