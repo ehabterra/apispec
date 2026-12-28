@@ -46,6 +46,75 @@ type App struct {
 
 func (a *App) Run() { a.f(a.g) }
 
+// Route is this program's own helper: it shares a name with chi's method only.
+func Route(g *gin.RouterGroup, f func(*gin.RouterGroup)) { f(g) }
+
+// also hands g on, so a call of another method may be chained on it.
+func also(g *gin.RouterGroup, f func(*gin.RouterGroup)) *gin.RouterGroup { f(g); return g }
+
+func helper(g *gin.RouterGroup) {
+	reg := func() { g.GET("/helper", h) }
+	reg()
+}
+
+func chained(g *gin.RouterGroup) {
+	reg := func() { g.GET("/chained", h) }
+	reg()
+}
+
+// outer is used as a value, so the router it hands inner is not known either.
+func outer(g *gin.RouterGroup) { inner(g) }
+
+func inner(g *gin.RouterGroup) {
+	reg := func() { g.GET("/inner", h) }
+	reg()
+}
+
+func leaf(g *gin.RouterGroup) {
+	reg := func() { g.GET("/leaf", h) }
+	reg()
+}
+
+// Module's Install is called through the interface, which binds no parameter.
+type Module interface{ Install(g *gin.RouterGroup) }
+
+type Users struct{}
+
+func (Users) Install(g *gin.RouterGroup) {
+	reg := func() { g.GET("/iface", h) }
+	reg()
+}
+
+// Page is generic: the value use names Page[int], the declaration Page[T].
+type Page[T any] struct{}
+
+func (*Page[T]) Setup(g *gin.RouterGroup) {
+	reg := func() { g.GET("/generic", h) }
+	reg()
+}
+
+// Setup hands on a router read from a field, directly and through a copy.
+func (a *App) Setup() {
+	fromField(a.g)
+	g := a.g
+	fromCopy(g)
+}
+
+func fromField(g *gin.RouterGroup) {
+	reg := func() { g.GET("/fromfield", h) }
+	reg()
+}
+
+func fromCopy(g *gin.RouterGroup) {
+	reg := func() { g.GET("/fromcopy", h) }
+	reg()
+}
+
+func embedded(g *gin.RouterGroup) {
+	reg := func() { g.GET("/embedded", h) }
+	reg()
+}
+
 func main() {
 	r := gin.New()
 	called(r.Group("/ctl"))
@@ -58,6 +127,17 @@ func main() {
 	(&App{g: r.Group("/s"), f: viaField}).Run()
 
 	withG(r.Group("/w"), func(x *gin.RouterGroup) { apply(x, viaLit) })
+
+	Route(g, helper)
+	apply(g, outer)
+	withG(g, func(x *gin.RouterGroup) { leaf(x) })
+	var m Module = Users{}
+	m.Install(g)
+	page := &Page[int]{}
+	apply(g, page.Setup)
+	(&App{g: g}).Setup()
+	also(g, chained).Group("/z").GET("/z", h)
+	embedded(&r.RouterGroup)
 
 	r.GET("/top", h)
 	_ = r.Run()

@@ -124,7 +124,7 @@ type LazyTree struct {
 	// router of its own (Route, Group, Mount). Installed by the extractor; nil
 	// means no call does.
 	scopesCallback func(*metadata.CallGraphEdge) bool
-	// reachMemo is reachKnown's answers by function.
+	// reachMemo is reachKnown's answers by function and parameter.
 	reachMemo map[string]bool
 	// calleeKeyAt maps a call site (position + callee name) to the node key of
 	// the edge written there; see argProducerKey.

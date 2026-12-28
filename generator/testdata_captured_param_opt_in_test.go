@@ -25,11 +25,16 @@ import (
 // on its function's router parameter is placed under that parameter (#1133).
 // The placement is right only where every way the function is reached is known:
 // it is called, or it is a Route or Group callback. A function also used as a
-// value (an argument of an ordinary call, a struct field, a literal's call) is
-// run on a router no call binds, and placing its routes under the parameter
-// documented them at the root, a wrong path, so they stay where they were: left
-// out in gin, under the callback's own prefix in chi.
+// value (an argument of an ordinary call, a struct field, a literal's call),
+// called by such a function, called through an interface, or handed a router read
+// from a field is run on a router no call binds. Placing its routes under the
+// parameter documented them at the root, a wrong path, so they stay where they
+// were: left out in gin, under the callback's own prefix in chi.
 func TestTestdata_CapturedParamOptIn(t *testing.T) {
+	unknown := []string{
+		"/inline", "/var", "/field", "/lit", "/helper", "/chained", "/inner",
+		"/leaf", "/iface", "/generic", "/fromfield", "/fromcopy",
+	}
 	for _, tc := range []struct {
 		name string
 		cfg  func() *spec.APISpecConfig
@@ -38,18 +43,21 @@ func TestTestdata_CapturedParamOptIn(t *testing.T) {
 	}{
 		{
 			"gin", spec.DefaultGinConfig,
-			[]string{"/ctl/called", "/top"},
-			[]string{"/inline", "/var", "/field", "/lit"},
+			[]string{"/ctl/called", "/embedded", "/b/z/z", "/top"},
+			unknown,
 		},
 		{
 			"chi", spec.DefaultChiConfig,
 			// Route and Group callbacks, also through a conversion, are placed
 			// under their router; the value-passed ones keep the callback's prefix.
 			[]string{
-				"/c/cb", "/grp", "/v/conv", "/x/in/called", "/top",
+				"/c/cb", "/grp", "/v/conv", "/x/in/called", "/b/z/z", "/top",
+				"/p/in/generic", // a callback and a value: where v0.5.20 had it
 				"/in/inline", "/in/var", "/in/field", "/in/lit",
+				"/in/helper", "/in/chained", "/in/inner", "/in/leaf",
+				"/in/iface", "/in/fromfield", "/in/fromcopy",
 			},
-			[]string{"/inline", "/var", "/field", "/lit"},
+			unknown,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

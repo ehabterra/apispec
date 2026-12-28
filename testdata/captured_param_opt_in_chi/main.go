@@ -39,6 +39,62 @@ type App struct {
 
 func (a *App) Run() { a.f(a.g) }
 
+// Route is this program's own helper: it shares a name with chi's method only.
+func Route(g chi.Router, f func(chi.Router)) { f(g) }
+
+// also hands g on, so a call of another method may be chained on it.
+func also(g chi.Router, f func(chi.Router)) chi.Router { f(g); return g }
+
+func helper(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/helper", h) })
+}
+
+func chained(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/chained", h) })
+}
+
+// outer is used as a value, so the router it hands inner is not known either.
+func outer(g chi.Router) { inner(g) }
+
+func inner(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/inner", h) })
+}
+
+func leaf(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/leaf", h) })
+}
+
+// Module's Install is called through the interface, which binds no parameter.
+type Module interface{ Install(g chi.Router) }
+
+type Users struct{}
+
+func (Users) Install(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/iface", h) })
+}
+
+// Page is generic: the value use names Page[int], the declaration Page[T].
+type Page[T any] struct{}
+
+func (*Page[T]) Setup(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/generic", h) })
+}
+
+// Setup hands on a router read from a field, directly and through a copy.
+func (a *App) Setup() {
+	fromField(a.g)
+	g := a.g
+	fromCopy(g)
+}
+
+func fromField(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/fromfield", h) })
+}
+
+func fromCopy(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/fromcopy", h) })
+}
+
 func main() {
 	r := chi.NewRouter()
 	r.Route("/c", cbRoute)
@@ -57,6 +113,17 @@ func main() {
 	(&App{g: g, f: viaField}).Run()
 
 	withG(g, func(x chi.Router) { apply(x, viaLit) })
+
+	Route(g, helper)
+	apply(g, outer)
+	withG(g, func(x chi.Router) { leaf(x) })
+	var m Module = Users{}
+	m.Install(g)
+	page := &Page[int]{}
+	apply(g, page.Setup)
+	(&App{g: g}).Setup()
+	also(g, chained).Route("/z", func(q chi.Router) { q.Get("/z", h) })
+	r.Route("/p", page.Setup)
 
 	r.Get("/top", h)
 	_ = http.ListenAndServe("", r)

@@ -321,12 +321,15 @@ type Metadata struct {
 	writes map[*ast.File]map[types.Object]int
 
 	// FuncValueUses are the places a declared function is used as a value rather
-	// than called, by the function's types.Func.FullName: each use is the
-	// position (as a call graph edge's Position renders) of the call it is an
-	// argument of, or empty when it is used
-	// any other way (stored in a field, slice, map or variable, returned). A function with
+	// than called, by the function's types.Func.FullName. Each use is the call
+	// it is an argument of (FuncUseSite), or empty when it is used any other way
+	// (stored in a field, slice, map or variable, or returned). A function with
 	// no entry is only ever called. See Capture.FromFunc.
-	FuncValueUses map[string][]string `yaml:"-"`
+	FuncValueUses map[string]map[string]bool `yaml:"-"`
+	// FuncCallers are the keys of the declared functions that may hand a function
+	// a value they were given themselves, by the parameter that takes it
+	// (FuncParamKey). The function is reached in every way they are.
+	FuncCallers map[string]map[string]bool `yaml:"-"`
 
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
