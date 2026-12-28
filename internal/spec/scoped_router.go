@@ -59,12 +59,36 @@ type scopedRead struct {
 type undecidedRouter struct {
 	name, position string
 	cands          []MiddlewareRef
+	seen           map[string]bool // the String of each of cands, while it is built
 	forced         bool
 }
 
 func (r *scopedRead) add(o scopedRead) {
 	r.refs = append(r.refs, o.refs...)
-	r.lost = append(r.lost, o.lost...)
+	for _, l := range o.lost {
+		if !slices.ContainsFunc(r.lost, func(h undecidedRouter) bool { return h.name == l.name && h.position == l.position }) {
+			r.lost = append(r.lost, l)
+		}
+	}
+}
+
+// addCandidates appends to u what it does not list yet. Variables that are
+// written from each other reach one middleware on many paths, and listing it
+// for each doubles the list at every step.
+func (u *undecidedRouter) addCandidates(refs []MiddlewareRef) {
+	if u.seen == nil {
+		u.seen = make(map[string]bool, len(refs))
+	}
+	for _, ref := range refs {
+		key := ref.String()
+		if ref.FunctionName == "" {
+			key += "@" + ref.Position // every literal is <anonymous>
+		}
+		if !u.seen[key] {
+			u.seen[key] = true
+			u.cands = append(u.cands, ref)
+		}
+	}
 }
 
 // scopedEdgeAt returns the outermost scope-only call written at a position:
@@ -211,13 +235,9 @@ func (e *Extractor) readVarOnce(decl int, use *metadata.CallGraphEdge, at int, d
 		if edge := e.scopedEdgeAt(e.contextProvider.GetString(c)); edge != nil {
 			own = e.ownRefs(edge)
 			// What the router the write is called on holds is a candidate too.
-			sub := e.readEdge(edge, at, depth+1)
-			u.cands = append(u.cands, sub.refs...)
-			for _, l := range sub.lost {
-				u.cands = append(u.cands, l.cands...)
-			}
+			u.addCandidates(e.readEdge(edge, at, depth+1).candidates())
 		}
-		u.cands = append(u.cands, own...)
+		u.addCandidates(own)
 		if i == 0 {
 			common = own
 		} else {
@@ -226,10 +246,10 @@ func (e *Extractor) readVarOnce(decl int, use *metadata.CallGraphEdge, at int, d
 	}
 	// A copy, and the value a parameter came in with, may be what it holds too.
 	for _, a := range f.Aliases {
-		u.cands = append(u.cands, e.readVar(a, use, at, depth+1).candidates()...)
+		u.addCandidates(e.readVar(a, use, at, depth+1).candidates())
 	}
 	if f.Param && !f.Lit {
-		u.cands = append(u.cands, e.readIncoming(f, use, at, depth).candidates()...)
+		u.addCandidates(e.readIncoming(f, use, at, depth).candidates())
 	}
 	// What every write applies is carried whichever one ran, provided every write
 	// is a call (a write of anything else leaves the router as it was).

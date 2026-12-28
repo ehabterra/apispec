@@ -66,7 +66,12 @@ func TestTestdata_ChiWithVariableCycles(t *testing.T) {
 	}
 	// c_copy: the copy of a guarded router is one candidate (an alias list, not
 	// the last copy); c_alias: what an undecided router passes on is not lost.
-	for _, name := range []string{"r", "a", "b"} {
+	for _, path := range []string{"/e_ladder", "/e_ladder2"} {
+		if res.out.Paths[path].Get == nil {
+			t.Errorf("GET %s missing", path)
+		}
+	}
+	for _, name := range []string{"r", "a", "b", "v24a", "v24b"} {
 		if !named[name] {
 			t.Errorf("router variable %q not reported; reported: %v", name, named)
 		}
