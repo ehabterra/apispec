@@ -289,6 +289,7 @@ type Engine struct {
 	// left without a scheme that are no auth finding — see their getters.
 	unreadMiddleware        []intspec.MiddlewareRef
 	packageMappedMiddleware []intspec.MiddlewareRef
+	unguardedWith           []string
 
 	// unresolvedRefs lists $refs the generated document could not satisfy and
 	// that were repaired with a placeholder, from the most recent generation.
@@ -965,6 +966,7 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		e.unclassifiedMiddleware = secDiag.UnclassifiedMiddleware
 		e.unreadMiddleware = secDiag.UnreadMiddleware
 		e.packageMappedMiddleware = secDiag.PackageMappedMiddleware
+		e.unguardedWith = secDiag.UnguardedWith
 		e.pathParamMismatches = secDiag.PathParamMismatches
 		e.unresolvedRefs = secDiag.UnresolvedRefs
 		e.unresolvedPaths = secDiag.UnresolvedPaths
