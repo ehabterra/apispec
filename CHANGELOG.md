@@ -93,6 +93,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could not be determined"; it is now `201`. A route path, a content type or a
   parameter name held in a package variable of such a package is read too, and
   so is a parameter name in a field of a package struct (#1153).
+- **chi: registrations on an outer router keep their own prefix and middleware.**
+  Inside a nested callback, calling a router captured from the outer callback
+  (including a router passed to a named helper or method, or copied to a local
+  variable) no longer places its routes under the inner prefix or gives them
+  the inner group's middleware (#1133).
 
 ## [0.5.20] - 2026-12-26
 

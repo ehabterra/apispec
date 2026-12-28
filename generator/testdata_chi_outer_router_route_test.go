@@ -48,6 +48,10 @@ func TestTestdata_ChiOuterRouterRoute(t *testing.T) {
 		"/groot",
 		"/h/guarded",
 		"/h/open",
+		"/local/guarded",
+		"/local/open",
+		"/local/outer",
+		"/local/sub/in",
 		"/named/outer",
 		"/named/sub/in",
 		"/six",
@@ -60,10 +64,12 @@ func TestTestdata_ChiOuterRouterRoute(t *testing.T) {
 			t.Errorf("GET %s: expected operation, missing", p)
 		}
 	}
-	if op := opFor(out.Paths["/h/guarded"], "GET"); op == nil || !hasSecurityScheme(op.Security, "bearerAuth") {
-		t.Errorf("GET /h/guarded: expected bearerAuth security, got %+v", op)
-	}
-	if op := opFor(out.Paths["/h/open"], "GET"); op != nil && hasSecurityScheme(op.Security, "bearerAuth") {
-		t.Errorf("GET /h/open: must not inherit guard security from inner Group, got %v", *op.Security)
+	for _, p := range []string{"/h", "/local"} {
+		if op := opFor(out.Paths[p+"/guarded"], "GET"); op == nil || !hasSecurityScheme(op.Security, "bearerAuth") {
+			t.Errorf("GET %s/guarded: expected bearerAuth security, got %+v", p, op)
+		}
+		if op := opFor(out.Paths[p+"/open"], "GET"); op != nil && hasSecurityScheme(op.Security, "bearerAuth") {
+			t.Errorf("GET %s/open: must not inherit guard security from inner Group, got %v", p, *op.Security)
+		}
 	}
 }

@@ -500,12 +500,13 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 	}
 }
 
-// placeCapturedParams puts a joined registration with the calls of the literal
-// that declares the variable, when that variable is the literal's parameter and
-// no assignment or call site claimed the call. chi calls the Route callback
-// itself, so the parameter is bound by no analysed call, and a registration
-// left in the inner callback would keep that callback's prefix (issue #1124).
-// A parameter a call site does bind stays with that binding.
+// placeCapturedParams puts a joined registration with the calls of the function
+// that declares the variable when that variable is a parameter or a literal's
+// own local, and no assignment or call site claimed the call. chi calls the
+// Route callback itself, so the parameter is bound by no analysed call, and a
+// registration left in the inner callback would keep that callback's prefix
+// (issues #1124 and #1133). A parameter a call site does bind stays with that
+// binding.
 func (t *LazyTree) placeCapturedParams() {
 	if len(t.capturedJoined) == 0 {
 		return
@@ -521,7 +522,8 @@ func (t *LazyTree) placeCapturedParams() {
 		if edge.Capture == nil || t.claimed[edge] || bound[edge] {
 			continue
 		}
-		if !edge.Capture.Param {
+		// A literal's own locals are placed too: `q2 := q` in a Route callback.
+		if !edge.Capture.Param && !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) {
 			continue
 		}
 		t.claimed[edge] = true

@@ -48,6 +48,18 @@ func main() {
 			r.Get("/groot", h)
 		})
 	})
+	r.Route("/local", func(q chi.Router) {
+		q2 := q
+		q2.Route("/sub", func(s chi.Router) {
+			s.Get("/in", h)
+			q2.Get("/outer", h) // on the callback's own router, by another name
+		})
+		q2.Group(func(g chi.Router) {
+			g.Use(guard)
+			g.Get("/guarded", h)
+			q2.Get("/open", h) // not behind guard
+		})
+	})
 	r.Route("/named", named)
 	r.Route("/h", func(q chi.Router) { helper(q) })
 	_ = http.ListenAndServe(":8080", r)
