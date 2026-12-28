@@ -1188,6 +1188,7 @@ func processTypeKind(tspec *ast.TypeSpec, info *types.Info, pkgName string, fset
 	case *ast.StructType:
 		t.Kind = metadata.StringPool.Get("struct")
 		processStructFields(ut, pkgName, metadata, t, info)
+		recordPromotedMarshaler(tspec, info, t)
 		allTypes[tspec.Name.Name] = t
 
 	case *ast.InterfaceType:
@@ -1340,6 +1341,68 @@ func hasMarshalerMethod(n *types.Named, name string) bool {
 			continue
 		}
 		if sig, ok := m.Obj().Type().(*types.Signature); ok && isMarshalerSignature(sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func recordPromotedMarshaler(tspec *ast.TypeSpec, info *types.Info, t *Type) {
+	if info == nil || tspec.TypeParams != nil {
+		return
+	}
+	obj, ok := info.Defs[tspec.Name].(*types.TypeName)
+	if !ok {
+		return
+	}
+	st, ok := obj.Type().Underlying().(*types.Struct)
+	if !ok {
+		return
+	}
+	ms := types.NewMethodSet(obj.Type())
+	for _, candidate := range []struct {
+		name string
+		kind MarshalerKind
+	}{{"MarshalJSON", MarshalerJSON}, {"MarshalText", MarshalerText}} {
+		member, path, _ := types.LookupFieldOrMethod(obj.Type(), true, obj.Pkg(), candidate.name)
+		if fn, ok := member.(*types.Func); ok && len(path) == 1 && isMarshalerSignature(fn.Signature()) {
+			return
+		}
+		sel := ms.Lookup(obj.Pkg(), candidate.name)
+		if sel == nil {
+			continue
+		}
+		if sig, ok := sel.Type().(*types.Signature); !ok || !isMarshalerSignature(sig) {
+			continue
+		}
+		// A type that only encodes this way is still read from its fields in a
+		// request body, and one component serves both. The fields say more.
+		if st.NumFields() > 1 && !decodesItself(obj) {
+			return
+		}
+		embed := 0
+		for i := 0; i < sel.Index()[0]; i++ {
+			if st.Field(i).Embedded() {
+				embed++
+			}
+		}
+		if embed < len(t.Embeds) {
+			t.PromotedMarshaler = candidate.kind
+			t.MarshalerEmbed = t.Embeds[embed]
+			if types.IsInterface(st.Field(sel.Index()[0]).Type()) {
+				t.MarshalerEmbed = -1
+			}
+		}
+		return
+	}
+}
+
+// decodesItself reports whether encoding/json hands a value of obj's type to a
+// method, its own or a promoted one, instead of filling the fields.
+func decodesItself(obj *types.TypeName) bool {
+	for _, name := range []string{"UnmarshalJSON", "UnmarshalText"} {
+		member, _, _ := types.LookupFieldOrMethod(obj.Type(), true, obj.Pkg(), name)
+		if _, ok := member.(*types.Func); ok {
 			return true
 		}
 	}
