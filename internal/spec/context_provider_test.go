@@ -403,6 +403,26 @@ func TestBuiltinPassThrough_InterfaceLiteral(t *testing.T) {
 	}
 }
 
+// Deeper wrappers take the normal argument path, which strips one pointer.
+// The remaining type still has no package if it wraps a literal (#847).
+func TestContextProvider_NestedInterfaceLiteral(t *testing.T) {
+	meta := &metadata.Metadata{StringPool: metadata.NewStringPool()}
+	provider := NewContextProvider(meta)
+	for typ, want := range map[string]string{
+		"**interface{At() time.Time}":   "*interface{At() time.Time}",
+		"[]**interface{At() time.Time}": "[]*interface{At() time.Time}",
+		"**Clock":                       "main" + TypeSep + "*Clock",
+	} {
+		arg := metadata.NewCallArgument(meta)
+		arg.SetKind(metadata.KindIdent)
+		arg.SetPkg("main")
+		arg.SetType(typ)
+		if got := provider.GetArgumentInfo(arg); got != want {
+			t.Errorf("GetArgumentInfo(%q) = %q, want %q", typ, got, want)
+		}
+	}
+}
+
 // A selector through a package qualifier renders as `<import path>.<Sym>` even
 // when the package's declared name is not its directory name (#909). The
 // qualifier used to render as `path/name` unless the path ended in the name.

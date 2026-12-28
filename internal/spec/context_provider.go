@@ -348,7 +348,9 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 					// re-qualified with the package the argument appears in,
 					// producing names like `<caller pkg>-->time.Time` that match
 					// no metadata entry and no externalTypes key (issue #329).
-					if core := typemodel.Parse(argType).Core(); core == nil || core.Pkg == "" {
+					// Deeper wrappers can still enclose a nameless interface (#847).
+					core := typemodel.Parse(argType).Core()
+					if core == nil || (core.Pkg == "" && !core.IsInterfaceLiteral()) {
 						// Re-add package prefix
 						argType = arg.GetPkg() + TypeSep + argType
 					}
