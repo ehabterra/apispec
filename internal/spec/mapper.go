@@ -2311,6 +2311,10 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 
 	switch kind {
 	case "struct":
+		if typ.PromotedMarshaler != metadata.MarshalerNone {
+			schema, newSchemas = generatePromotedMarshalerSchema(usedTypes, typ, meta, cfg, visitedTypes)
+			break
+		}
 		schema, newSchemas = generateStructSchema(usedTypes, key, typ, meta, cfg, visitedTypes)
 	case "interface":
 		schema = generateInterfaceSchema()
@@ -2473,6 +2477,27 @@ func namedLeaf(t *typemodel.TypeRef) *typemodel.TypeRef {
 
 func isNamedInstantiation(ref *typemodel.TypeRef) bool {
 	return ref.Kind == typemodel.KindNamed && len(ref.Args) > 0 && ref.Name != "map"
+}
+
+func generatePromotedMarshalerSchema(usedTypes map[string]*Schema, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
+	if typ.PromotedMarshaler == metadata.MarshalerText {
+		return &Schema{Type: "string"}, nil
+	}
+	embed := getStringFromPool(meta, typ.MarshalerEmbed)
+	if embed == "" {
+		return &Schema{}, nil
+	}
+	embed = strings.TrimPrefix(qualifyFieldType(embed, getStringFromPool(meta, typ.Pkg)), "*")
+	schema, extra := mapGoTypeToOpenAPISchema(usedTypes, embed, meta, cfg, visitedTypes)
+	if schema == nil {
+		return &Schema{}, extra
+	}
+	if doc := docComment(cfg, meta, typ.Comments); doc != "" && schema.Description != "" {
+		documented := *schema
+		documented.Description = doc + "\n\n" + schema.Description
+		schema = &documented
+	}
+	return schema, extra
 }
 
 // generateStructSchema generates a schema for a struct type

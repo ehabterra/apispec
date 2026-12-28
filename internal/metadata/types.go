@@ -1160,6 +1160,9 @@ type Type struct {
 	// many types that embed nothing tagged.
 	EmbedTags []int `yaml:"embed_tags,omitempty"`
 
+	PromotedMarshaler MarshalerKind `yaml:"promoted_marshaler,omitempty"`
+	MarshalerEmbed    int           `yaml:"marshaler_embed,omitempty"`
+
 	// EmbedAt records where each embed sat among the DECLARED fields: the
 	// number of named fields that preceded it, positionally aligned with
 	// Embeds.

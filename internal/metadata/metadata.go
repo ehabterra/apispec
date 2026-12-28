@@ -1187,6 +1187,7 @@ func processTypeKind(tspec *ast.TypeSpec, info *types.Info, pkgName string, fset
 	case *ast.StructType:
 		t.Kind = metadata.StringPool.Get("struct")
 		processStructFields(ut, pkgName, metadata, t, info)
+		recordPromotedMarshaler(tspec, info, t)
 		allTypes[tspec.Name.Name] = t
 
 	case *ast.InterfaceType:
@@ -1343,6 +1344,51 @@ func hasMarshalerMethod(n *types.Named, name string) bool {
 		}
 	}
 	return false
+}
+
+func recordPromotedMarshaler(tspec *ast.TypeSpec, info *types.Info, t *Type) {
+	if info == nil || tspec.TypeParams != nil {
+		return
+	}
+	obj, ok := info.Defs[tspec.Name].(*types.TypeName)
+	if !ok {
+		return
+	}
+	st, ok := obj.Type().Underlying().(*types.Struct)
+	if !ok {
+		return
+	}
+	ms := types.NewMethodSet(obj.Type())
+	for _, candidate := range []struct {
+		name string
+		kind MarshalerKind
+	}{{"MarshalJSON", MarshalerJSON}, {"MarshalText", MarshalerText}} {
+		member, path, _ := types.LookupFieldOrMethod(obj.Type(), true, obj.Pkg(), candidate.name)
+		if fn, ok := member.(*types.Func); ok && len(path) == 1 && isMarshalerSignature(fn.Signature()) {
+			return
+		}
+		sel := ms.Lookup(obj.Pkg(), candidate.name)
+		if sel == nil {
+			continue
+		}
+		if sig, ok := sel.Type().(*types.Signature); !ok || !isMarshalerSignature(sig) {
+			continue
+		}
+		embed := 0
+		for i := 0; i < sel.Index()[0]; i++ {
+			if st.Field(i).Embedded() {
+				embed++
+			}
+		}
+		if embed < len(t.Embeds) {
+			t.PromotedMarshaler = candidate.kind
+			t.MarshalerEmbed = t.Embeds[embed]
+			if types.IsInterface(st.Field(sel.Index()[0]).Type()) {
+				t.MarshalerEmbed = -1
+			}
+		}
+		return
+	}
 }
 
 // isMarshalerSignature reports whether sig is `func() ([]byte, error)`.

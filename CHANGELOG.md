@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A struct that gets `MarshalJSON` or `MarshalText` by embedding is no longer
+  documented as an object.** A promoted `MarshalText` is a string, and a promoted
+  `MarshalJSON` is what the embedded type is documented as, or an open schema for
+  an embedded interface (#1009).
 - **`validate` rules after `dive` reach elements of a named list or map.** With
   `type Row []string`, `Rows []Row` tagged `validate:"dive,max=3"` documented its
   items as a bare `$ref`. The items are now `allOf: [$ref]` with `maxItems: 3`, as
