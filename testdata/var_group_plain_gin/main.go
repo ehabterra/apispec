@@ -255,6 +255,24 @@ func nilReturned(r *gin.RouterGroup) error {
 	return nil
 }
 
+// A store through a type assertion puts the group into the returned value.
+type holder struct{ G *gin.RouterGroup }
+
+func viaAssert(r *gin.RouterGroup) any {
+	var g = r.Group("/as")
+	var out any = &holder{}
+	out.(*holder).G = g
+	return out
+}
+
+func useViaAssert(r *gin.RouterGroup) {
+	{
+		r := viaAssert(r).(*holder).G
+		r.GET("/as-x", H)
+	}
+	r.GET("/as-b", H)
+}
+
 // A return inside a function literal is not one of the function.
 func literalReturn(r *gin.RouterGroup) {
 	var g = r.Group("/lr")
@@ -331,6 +349,7 @@ func main() {
 	_ = nilReturned(v)
 	literalReturn(v)
 	useViaLiteral(v)
+	useViaAssert(v)
 	_ = newA()
 	_ = newB()
 	_, _ = newC()

@@ -4956,8 +4956,8 @@ func registerEmbeddedInterfaceResolution(kv *ast.KeyValueExpr, structTypeName, p
 	}
 }
 
-// lhsRoot strips selectors, indexes, dereferences and parentheses off the left
-// side of an assignment: `t.g[i] = v` writes into t.
+// lhsRoot strips selectors, indexes, dereferences, type assertions and
+// parentheses off the left side of an assignment: `t.g[i] = v` writes into t.
 func lhsRoot(e ast.Expr) ast.Expr {
 	for {
 		switch x := e.(type) {
@@ -4968,6 +4968,8 @@ func lhsRoot(e ast.Expr) ast.Expr {
 		case *ast.StarExpr:
 			e = x.X
 		case *ast.ParenExpr:
+			e = x.X
+		case *ast.TypeAssertExpr:
 			e = x.X
 		default:
 			return e

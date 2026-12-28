@@ -76,7 +76,7 @@ func TestTestdata_VarGroupPlainGin(t *testing.T) {
 		"/v/re1/x", "/v/re1/y", "/v/re2/y", "/v/se1/x", "/v/se1/y", "/v/se2/y",
 		// a variable the returned value is built from keeps the output from
 		// before `var` was read (the caller's name, not the callee's)
-		"/v/vcx", "/v/vgx", "/v/vpx", "/v/viab", "/v/vl-x", "/v/vl-b",
+		"/v/vcx", "/v/vgx", "/v/vpx", "/v/viab", "/v/vl-x", "/v/vl-b", "/v/as-x", "/v/as-b",
 		// a flow into an error does not hold the group back
 		"/v/ea/ea-d", "/v/ea/ea-x", "/v/eb/eb-d", "/v/eb/eb-x",
 		// neither does a nil the return shares with a call, or a literal's return
@@ -110,7 +110,7 @@ func TestTestdata_VarGroupPlainMux(t *testing.T) {
 		"/v/re1/x", "/v/re1/y", "/v/re2/y", "/v/se1/x", "/v/se1/y", "/v/se2/y",
 		// a variable the returned value is built from keeps the output from
 		// before `var` was read (the caller's name, not the callee's)
-		"/v/vcx", "/v/vgx", "/v/vpx", "/v/viab", "/v/vl-x", "/v/vl-b",
+		"/v/vcx", "/v/vgx", "/v/vpx", "/v/viab", "/v/vl-x", "/v/vl-b", "/v/as-x", "/v/as-b",
 		// a flow into an error does not hold the group back
 		"/v/ea/ea-d", "/v/ea/ea-x", "/v/eb/eb-d", "/v/eb/eb-x",
 		// neither does a nil the return shares with a call, or a literal's return

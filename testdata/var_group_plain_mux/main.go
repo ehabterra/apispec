@@ -238,6 +238,24 @@ func nilReturned(r *mux.Router) error {
 	return nil
 }
 
+// A store through a type assertion puts the group into the returned value.
+type holder struct{ G *mux.Router }
+
+func viaAssert(r *mux.Router) any {
+	var g = r.PathPrefix("/as").Subrouter()
+	var out any = &holder{}
+	out.(*holder).G = g
+	return out
+}
+
+func useViaAssert(r *mux.Router) {
+	{
+		r := viaAssert(r).(*holder).G
+		r.HandleFunc("/as-x", H).Methods("GET")
+	}
+	r.HandleFunc("/as-b", H).Methods("GET")
+}
+
 // A return inside a function literal is not one of the function.
 func literalReturn(r *mux.Router) {
 	var g = r.PathPrefix("/lr").Subrouter()
@@ -311,6 +329,7 @@ func main() {
 	_ = nilReturned(v)
 	literalReturn(v)
 	useViaLiteral(v)
+	useViaAssert(v)
 	_ = newA()
 	_ = newB()
 	_, _ = newC()
