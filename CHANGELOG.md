@@ -126,6 +126,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `nullable: true`, with a `$ref` wrapped in `allOf`. A 3.1 document is
   unchanged. With either version, `nullableWhenNil` no longer says that an XML
   body, or any other body that is not JSON, can be `null` (#947).
+- **chi: registrations on an outer router keep their own prefix and middleware.**
+  Inside a nested callback, calling a router captured from an outer callback's
+  parameter (including in a named helper or method), or calling a local router
+  copied within a function-literal callback, no longer places its routes under
+  the inner prefix or gives them the inner group's middleware (#1133).
 
 ## [0.5.20] - 2026-12-26
 

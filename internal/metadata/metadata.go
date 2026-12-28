@@ -3525,7 +3525,7 @@ func (m *Metadata) capturedVariable(edge *CallGraphEdge, id *ast.Ident, call *as
 			handedTo = append(handedTo, callTaking(file, use))
 		}
 	}
-	c := &Capture{From: *from, Rewritten: m.writesOf(file, info, v) > 1, Late: late}
+	c := &Capture{From: *from, Rewritten: m.writesOf(file, info, v) > 1, Late: late, Param: isParamVar(v)}
 	if outer != nil {
 		c.At = m.positionIndex(outer.Pos(), fset)
 	}

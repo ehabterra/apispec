@@ -2406,6 +2406,10 @@ type Capture struct {
 	// what runs inside it a scope of its own
 	// (`r.Group("/api", func() { r.Get("/x", h) })`).
 	HandedTo []int
+	// Param is set when the captured variable is a parameter of From (whether
+	// From is a function literal or a declared function/method), rather than a
+	// local variable declared in its body (issue #1133).
+	Param bool `yaml:"-"`
 }
 
 // CallGraphEdge represents an edge in the call graph
