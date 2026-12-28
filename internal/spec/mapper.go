@@ -2658,10 +2658,13 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			if hasTypeMapping {
 				fieldSchema = cloneSchema(fieldSchema)
 			}
-			applyValidationConstraints(fieldSchema, validationConstraints)
+			component := func(ref string) *Schema {
+				return cmp.Or(schemaOfReference(schemas, ref), schemaOfReference(usedTypes, ref))
+			}
+			applyConstraints(fieldSchema, validationConstraints, component)
 			if fieldSchema != nil && fieldSchema.Ref != "" {
 				named := strings.TrimPrefix(fieldType, "*")
-				fieldSchema = limitReference(fieldSchema, cmp.Or(schemas[named], usedTypes[named]), validationConstraints)
+				fieldSchema = limitReference(fieldSchema, cmp.Or(schemas[named], usedTypes[named]), validationConstraints, component)
 			}
 
 			// Add to required fields if marked as required
@@ -3747,12 +3750,12 @@ func (c *ValidationConstraints) elementCounts() (minCount, maxCount *int) {
 // field of the type, so the limits wrap the reference instead:
 // `allOf: [$ref]` with `maxItems` next to it. It returns ref itself when the
 // rules set no such limit, or when target, the component, is something else.
-func limitReference(ref, target *Schema, constraints *ValidationConstraints) *Schema {
+func limitReference(ref, target *Schema, constraints *ValidationConstraints, component func(ref string) *Schema) *Schema {
 	if target == nil {
 		return ref
 	}
 	scratch := &Schema{Type: target.Type, Items: target.Items, AdditionalProperties: target.AdditionalProperties}
-	applyValidationConstraints(scratch, constraints)
+	applyConstraints(scratch, constraints, component)
 	limited := &Schema{
 		MinItems:      scratch.MinItems,
 		MaxItems:      scratch.MaxItems,
@@ -3776,8 +3779,39 @@ func limitReference(ref, target *Schema, constraints *ValidationConstraints) *Sc
 	return limited
 }
 
+// schemaOfReference returns the schema among schemas, keyed by Go type, that ref
+// points to, or nil. Two spellings of a type can share a component name, so the
+// first key in order decides.
+func schemaOfReference(schemas map[string]*Schema, ref string) *Schema {
+	var found string
+	for goType, schema := range schemas {
+		if schema != nil && (found == "" || goType < found) && addRefSchemaForType(goType).Ref == ref {
+			found = goType
+		}
+	}
+	return schemas[found]
+}
+
+// constrainElement applies the rules after `dive` to a copy of a list's items or
+// a map's values, which may be shared. An element of a named list or map is a
+// $ref, so its limits go beside it, as a field's own do (issue #992).
+func constrainElement(elem *Schema, constraints *ValidationConstraints, component func(ref string) *Schema) *Schema {
+	elem = cloneSchema(elem)
+	applyConstraints(elem, constraints, component)
+	if elem.Ref != "" && component != nil {
+		return limitReference(elem, component(elem.Ref), constraints, component)
+	}
+	return elem
+}
+
 // applyValidationConstraints applies validation constraints to an OpenAPI schema
 func applyValidationConstraints(schema *Schema, constraints *ValidationConstraints) {
+	applyConstraints(schema, constraints, nil)
+}
+
+// applyConstraints is applyValidationConstraints for a schema whose elements may
+// be references: component returns what one points to, and may be nil.
+func applyConstraints(schema *Schema, constraints *ValidationConstraints, component func(ref string) *Schema) {
 	if schema == nil || constraints == nil {
 		return
 	}
@@ -3829,14 +3863,9 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		if maxCount != nil && schema.MaxItems == nil {
 			schema.MaxItems = maxCount
 		}
-		// Post-`dive` constraints apply to each element (issue #165). Clone the
-		// item schema before mutating it: even though promoted element types
-		// currently resolve to a fresh $ref (making this a no-op there), the
-		// codebase treats component schemas as shared/immutable — cloning keeps
-		// per-field dive rules from ever leaking into a shared component.
+		// Post-`dive` constraints apply to each element (issue #165).
 		if constraints.Dive != nil && schema.Items != nil {
-			schema.Items = cloneSchema(schema.Items)
-			applyValidationConstraints(schema.Items, constraints.Dive)
+			schema.Items = constrainElement(schema.Items, constraints.Dive, component)
 		}
 	}
 
@@ -3849,10 +3878,9 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		if maxCount != nil {
 			schema.MaxProperties = maxCount
 		}
-		// Rules after `dive` constrain each value, on a copy as for a list's items.
+		// Rules after `dive` constrain each value, as a list's items.
 		if constraints.Dive != nil {
-			schema.AdditionalProperties = cloneSchema(schema.AdditionalProperties)
-			applyValidationConstraints(schema.AdditionalProperties, constraints.Dive)
+			schema.AdditionalProperties = constrainElement(schema.AdditionalProperties, constraints.Dive, component)
 		}
 	}
 
