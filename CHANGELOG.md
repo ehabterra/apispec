@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`validate` rules after `dive` reach elements of a named list or map.** With
+  `type Row []string`, `Rows []Row` tagged `validate:"dive,max=3"` documented its
+  items as a bare `$ref`. The items are now `allOf: [$ref]` with `maxItems: 3`, as
+  a field of type `Row` is, and the shared `Row` component keeps no limit. The
+  same goes for the values of a map (#992).
 - **A copied parameter no longer brings in what belongs to other routes.** With
   `mw := p` in a function that gets the router and the middleware,
   `r.GET("/x", mw, h)` documented the header and the `401` of the middleware on
@@ -35,11 +40,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name that another variable of the function shares (a block that declares it
   again, the parameter's own name), or that the function returns or builds its
   returned value from, is left as it was, and so are its routes (#767).
-- **`validate` rules after `dive` reach elements of a named list or map.** With
-  `type Row []string`, `Rows []Row` tagged `validate:"dive,max=3"` documented its
-  items as a bare `$ref`. The items are now `allOf: [$ref]` with `maxItems: 3`, as
-  a field of type `Row` is, and the shared `Row` component keeps no limit. The
-  same goes for the values of a map (#992).
 - **A run no longer hangs on a method that forwards its type parameter.** With
   `func (b Box[T]) Via(r *http.Request) T { return b.Get(r) }`, where `Get`
   calls a generic function with `T`, apispec never finished (#1165).
