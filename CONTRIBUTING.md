@@ -168,6 +168,22 @@ until when, for example:
 - **Missed the limit?** Ask on the issue anyway. If nobody else has started, you
   get it back.
 
+#### When a maintainer offers to finish your work
+
+Your work is yours to finish, and it can go into a later release. A maintainer
+does the last steps only when one of these is true:
+
+- you agreed to it;
+- the time limit above has passed;
+- it is urgent, such as a `P0` issue or something that holds up a release.
+
+We ask you first, and saying "I'll do it" is always fine. For an urgent issue we
+may not be able to wait long for the answer. For small things, such as a
+conflict or a changelog line, you may get a ready patch to apply instead.
+
+If we finish it, your commits stay under your name, you get the credit in the
+changelog, and the pull request says what we added.
+
 These limits apply from 26 December 2026. For an issue claimed before that, they
 count from that day.
 
