@@ -708,6 +708,14 @@ func wrappedInterfaceVar(w http.ResponseWriter, r *http.Request) {
 	relayStatus(x, r)
 }
 
+// The package in an inline interface's method belongs to the argument type.
+func wrappedInlineInterface(w http.ResponseWriter, r *http.Request) {
+	x := &statusWriter{}
+	var y interface{ Reset(http.ResponseWriter) } = x
+	y.Reset(w)
+	relayStatus(x, r)
+}
+
 // recorderInterface has it store a recorder.
 func recorderInterface(w http.ResponseWriter, r *http.Request) {
 	x := &statusWriter{}
@@ -934,6 +942,7 @@ func main() {
 	mux.HandleFunc("GET /recorder-value", recorderValue)
 	mux.HandleFunc("GET /wrapped-interface", wrappedInterface)
 	mux.HandleFunc("GET /wrapped-interface-var", wrappedInterfaceVar)
+	mux.HandleFunc("GET /wrapped-inline-interface", wrappedInlineInterface)
 	mux.HandleFunc("GET /recorder-interface", recorderInterface)
 	mux.HandleFunc("GET /recorder-replayed", recorderReplayed)
 	mux.HandleFunc("GET /recorder-attached", recorderAttached)
