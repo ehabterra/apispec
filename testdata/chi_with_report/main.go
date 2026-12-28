@@ -34,6 +34,9 @@ func skipped(next http.Handler) http.Handler {
 	})
 }
 
+// anyone marks what it guards as public, by a mapping.
+func anyone(next http.Handler) http.Handler { return next }
+
 func reg(x chi.Router) { x.Get("/arg", h) }
 
 func sub() chi.Router {
@@ -106,6 +109,12 @@ func quiet(open, used chi.Router) {
 
 	s := open.With(skipped)
 	s.Get("/skipped", h)
+	// Declared public, which a With in front of the route would not change.
+	open.Group(func(o chi.Router) {
+		o.Use(anyone)
+		v := o.With(guard)
+		v.Get("/public", h)
+	})
 	// The path cannot be read, so the document has no such route.
 	u := open.With(guard)
 	u.Get(os.Getenv("ROUTE"), h)
@@ -115,6 +124,14 @@ func quiet(open, used chi.Router) {
 	idle(n)
 	f := idle
 	f(n)
+}
+
+// copied is guarded by a mapping on the name of the variable.
+func copied(r chi.Router) {
+	src := logger
+	mapped := src
+	a := r.With(mapped) // reported
+	a.Get("/copied", h)
 }
 
 func main() {
@@ -158,6 +175,7 @@ func main() {
 	guarded(r).Get("/returned", h)
 
 	r.Route("/handed", handed)
+	copied(r)
 	usedAPI := chi.NewRouter()
 	usedAPI.Use(guard)
 	quiet(r, usedAPI)

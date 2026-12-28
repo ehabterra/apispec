@@ -208,7 +208,11 @@ func (e *Extractor) reportWithRouters(routes []*RouteInfo) {
 	registers := func(edge *metadata.CallGraphEdge) bool {
 		return slices.ContainsFunc(e.routeMatchers, func(m RoutePatternMatcher) bool { return m.RegistersRoute(edge) })
 	}
-	isWith := func(edge *metadata.CallGraphEdge) bool { return guardsRoute(edge) && !registers(edge) }
+	// By name: gin's chained Use has the same scope, and neither the report's
+	// words nor its remedy fit it.
+	isWith := func(edge *metadata.CallGraphEdge) bool {
+		return getString(meta, edge.Callee.Name) == "With" && guardsRoute(edge) && !registers(edge)
+	}
 
 	// Every edge is tested on its own: a pattern may name the function it is
 	// called in, so one edge of a callee does not speak for the others.
@@ -373,6 +377,12 @@ func (e *Extractor) withGuards(w *metadata.CallGraphEdge, matchers []SecurityPat
 			alts := []MiddlewareRef{ref}
 			if ref.Alts != nil {
 				alts = ref.Alts.Refs
+				// As settledCopy does for a direct With: a mapping on the
+				// variable's own name counts where its value has none.
+				if named := ref.byName(); (ref.Alts.Copy || ref.Alts.Every) &&
+					!slices.ContainsFunc(alts, e.hasMapping) && anyMappingMatches(named, e.cfg.SecurityMappings) {
+					alts = []MiddlewareRef{named}
+				}
 			}
 			guards := false
 			for _, alt := range alts {
@@ -390,7 +400,7 @@ func (e *Extractor) withGuards(w *metadata.CallGraphEdge, matchers []SecurityPat
 			}
 			if guards {
 				label := ref.FunctionName
-				if label == "" || ref.Alts != nil {
+				if label == "" {
 					label = ref.Label()
 				}
 				c.labels = append(c.labels, label)
@@ -413,7 +423,7 @@ func (e *Extractor) mapped(ref MiddlewareRef) bool {
 // carries reports whether the route's documented security holds every scheme the
 // call's middleware maps to, or any security at all for middleware that maps to
 // none. A route with none of its own has the document's; an empty list that is
-// not nil is a route declared public.
+// not nil is a route declared public, which a With in front of it leaves public.
 //
 // A scheme counts where it is one of several alternatives: a With directly in
 // front of the route adds nothing to them either, so the document is the same.
@@ -421,6 +431,8 @@ func (e *Extractor) carries(route *RouteInfo, c *withCall) bool {
 	security := route.Security
 	if security == nil {
 		security = e.cfg.Security
+	} else if len(security) == 0 {
+		return true
 	}
 	have := map[string]bool{}
 	for _, req := range security {

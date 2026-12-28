@@ -36,9 +36,10 @@ import (
 func TestTestdata_ChiWithReport(t *testing.T) {
 	cfg := intspec.DefaultChiConfig()
 	cfg.SecurityMappings = append(cfg.SecurityMappings, intspec.SecurityMapping{
-		FunctionNameRegex: `^guard$`,
+		FunctionNameRegex: `^(guard|mapped)$`,
 		Schemes:           []intspec.SecurityRequirement{{"bearerAuth": {}}},
-	}, intspec.SecurityMapping{FunctionNameRegex: `^skipped$`, Skip: true})
+	}, intspec.SecurityMapping{FunctionNameRegex: `^skipped$`, Skip: true},
+		intspec.SecurityMapping{FunctionNameRegex: `^anyone$`, Public: true})
 	documentWide := *cfg
 	g := NewGenerator(cfg)
 	dir := filepath.Join("..", "testdata", "chi_with_report")
@@ -51,7 +52,7 @@ func TestTestdata_ChiWithReport(t *testing.T) {
 
 	// The routes are all there, and none of the held ones gained security.
 	open := []string{"/var", "/decl", "/arg", "/rt/in", "/grp", "/m/in", "/reassign", "/two", "/logged", "/returned",
-		"/handed/iface", "/handed/value", "/handed/spot", "/handed/asserted", "/pub", "/second", "/fourth", "/skipped"}
+		"/handed/iface", "/handed/value", "/handed/spot", "/handed/asserted", "/pub", "/second", "/fourth", "/skipped", "/public", "/copied"}
 	guarded := []string{"/direct", "/chain", "/covered", "/inside", "/used/plain", "/quiet/first", "/quiet/third", "/quiet/priv"}
 	for _, p := range slices.Concat(open, guarded) {
 		if opFor(out.Paths[p], "GET") == nil {
@@ -88,7 +89,7 @@ func TestTestdata_ChiWithReport(t *testing.T) {
 	var got []string
 	for _, m := range regexp.MustCompile(`With\(([^)]*)\) at chi_with_report/main\.go:(\d+):\d+`).FindAllStringSubmatch(detail, -1) {
 		got = append(got, m[2])
-		if !strings.Contains(m[1], "guard") {
+		if !strings.Contains(m[1], "guard") && !strings.Contains(m[1], "mapped") {
 			t.Errorf("%s: the report should name the guarding middleware, got %q", m[0], m[1])
 		}
 	}
@@ -104,8 +105,9 @@ func TestTestdata_ChiWithReport(t *testing.T) {
 	// Security of the whole document covers a route that has none of its own.
 	documentWide.Security = []intspec.SecurityRequirement{{"bearerAuth": {}}}
 	g = NewGenerator(&documentWide)
-	if _, err := g.GenerateFromDirectory(dir); err != nil {
-		t.Fatal(err)
+	out, err = g.GenerateFromDirectory(dir)
+	if err != nil || out == nil || opFor(out.Paths["/var"], "GET") == nil {
+		t.Fatalf("expected the same document, got %v, %v", out, err)
 	}
 	if findings := g.engine.StrictFindings([]engine.StrictCategory{engine.StrictSecurity}); len(findings) != 0 {
 		t.Errorf("document-level security already guards every route, got %+v", findings)
