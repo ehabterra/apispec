@@ -18,6 +18,8 @@
 //	L  a callback's captured routers        Route/Group/Mount are not guarded: reported
 //	M  a parameter read inside a literal    read for the function that declares it
 //	N  written twice on a guarded base      reported
+//	O  one operation, a guarded and an open both orders, a field or a local, a
+//	   router, however it is wired           router written twice: open, reported
 package main
 
 import (
@@ -244,8 +246,66 @@ func multiBase(r chi.Router, on bool) {
 	a.Get("/n_multi", h)
 }
 
+// O: one helper reached with a guarded and with an open router.
+type pubHolder struct{ pub chi.Router }
+
+func oGuardFirst(r chi.Router, s *pubHolder, on bool) {
+	if on {
+		oLeaf1(r.With(auth))
+	} else {
+		oLeaf1(s.pub)
+	}
+}
+func oOpenFirst(r chi.Router, s *pubHolder, on bool) {
+	if on {
+		oLeaf2(s.pub)
+	} else {
+		oLeaf2(r.With(auth))
+	}
+}
+func oLeaf1(x chi.Router) { x.Get("/o_field_guard_first", h) }
+func oLeaf2(x chi.Router) { x.Get("/o_field_open_first", h) }
+
+func oLocal(r chi.Router, on bool) {
+	pub := chi.NewRouter()
+	if on {
+		oLeaf3(r.With(auth))
+	} else {
+		oLeaf3(pub)
+	}
+}
+func oLeaf3(x chi.Router) { x.Get("/o_local", h) }
+
+// A router written more than once: it may hold the admin guard.
+func oWritten(a, b chi.Router, on bool) {
+	if on {
+		b = a.With(admin)
+	}
+	oLeaf4(a.With(auth))
+	oLeaf4(b)
+}
+func oLeaf4(x chi.Router) { x.Get("/o_written", h) }
+
+// Controls: every invocation guarded, one invocation only.
+func oControls(r chi.Router, on bool) {
+	if on {
+		oLeaf5(r.With(auth))
+	} else {
+		oLeaf5(r.With(auth))
+	}
+	oLeaf6(r.With(auth))
+}
+func oLeaf5(x chi.Router) { x.Get("/o_both_guarded", h) }
+func oLeaf6(x chi.Router) { x.Get("/o_single_guarded", h) }
+
 func main() {
 	r := chi.NewRouter()
+	oh := &pubHolder{pub: r}
+	oGuardFirst(r, oh, true)
+	oOpenFirst(r, oh, true)
+	oLocal(r, true)
+	oWritten(r, r, true)
+	oControls(r, true)
 	r.Get("/public", h)
 
 	// A: the forms of the variable.

@@ -56,6 +56,8 @@ func TestTestdata_ChiWithVariable(t *testing.T) {
 		"/i_direct", "/i_deep", "/m_cap/guard",
 		// K: already guarded another way, or the same either way.
 		"/k2/k_covered",
+		// O: every invocation guarded, or the only one.
+		"/o_both_guarded", "/o_single_guarded",
 	}
 	both := []string{"/i_param2", "/m_cap/both"}
 	open := []string{
@@ -68,6 +70,9 @@ func TestTestdata_ChiWithVariable(t *testing.T) {
 		"/maybe", "/h1/h_before/open", "/h1/h_before/later", "/h_early/guard", "/h_early/open", "/h_cond",
 		// One operation reached with a guarded and an open router.
 		"/j_same",
+		// O: the same, whichever branch comes first, through a field, a local,
+		// and a router written more than once.
+		"/o_field_guard_first", "/o_field_open_first", "/o_local", "/o_written",
 		// Below a Route, Group or Mount on a router from With: not guarded, the
 		// router is reported (a callback also registers on captured routers).
 		"/sub/x", "/grp", "/mnt/x", "/i_group", "/i_route/x", "/i_param2_sub/x", "/i1/i_param_sub/x",
@@ -116,8 +121,8 @@ func TestTestdata_ChiWithVariable(t *testing.T) {
 	for _, v := range g.engine.GetUndecidedRouters() {
 		undecided = append(undecided, v.FunctionName)
 	}
-	if len(undecided) != 10 {
-		t.Errorf("undecided router variables = %v, want 10: the routers written more than once or mounted below", undecided)
+	if len(undecided) != 11 {
+		t.Errorf("undecided router variables = %v, want 11: the routers written more than once or mounted below", undecided)
 	}
 	for _, name := range undecided {
 		if name == "login" {
@@ -125,7 +130,13 @@ func TestTestdata_ChiWithVariable(t *testing.T) {
 		}
 	}
 	mixed := g.engine.GetMixedOperations()
-	if len(mixed) != 1 || mixed[0].FunctionName != "GET /j_same" {
-		t.Errorf("mixed operations = %v, want [GET /j_same]", mixed)
+	want := map[string]bool{"GET /j_same": true, "GET /o_field_guard_first": true, "GET /o_field_open_first": true, "GET /o_local": true, "GET /o_written": true}
+	if len(mixed) != len(want) {
+		t.Errorf("mixed operations = %v, want %d: %v", mixed, len(want), want)
+	}
+	for _, m := range mixed {
+		if !want[m.FunctionName] {
+			t.Errorf("unexpected mixed operation %q", m.FunctionName)
+		}
 	}
 }

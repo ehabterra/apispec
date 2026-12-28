@@ -49,9 +49,15 @@ const maxScopedDepth = 64
 
 // scopedRead is what a router variable holds: the middleware it certainly
 // carries, and the variables that could not be decided.
+//
+// unread says the walk could not read the router at all (a literal's parameter,
+// a cut cycle, an argument it cannot follow). That is not the same as a router
+// known to carry nothing: an unread invocation of an operation must not outvote
+// a guard another invocation read.
 type scopedRead struct {
-	refs []MiddlewareRef
-	lost []undecidedRouter
+	refs   []MiddlewareRef
+	lost   []undecidedRouter
+	unread bool
 }
 
 // undecidedRouter is a router variable with more than one possible value, or
@@ -64,6 +70,7 @@ type undecidedRouter struct {
 }
 
 func (r *scopedRead) add(o scopedRead) {
+	r.unread = r.unread || o.unread
 	r.refs = append(r.refs, o.refs...)
 	for _, l := range o.lost {
 		if !slices.ContainsFunc(r.lost, func(h undecidedRouter) bool { return h.name == l.name && h.position == l.position }) {
@@ -88,6 +95,15 @@ func (u *undecidedRouter) addCandidates(refs []MiddlewareRef) {
 			u.seen[key] = true
 			u.cands = append(u.cands, ref)
 		}
+	}
+}
+
+// take adds what a read of one write holds as candidates. A write that was cut
+// at maxScopedDepth stays reported: its candidates are unknown.
+func (u *undecidedRouter) take(r scopedRead) {
+	u.addCandidates(r.candidates())
+	for _, l := range r.lost {
+		u.forced = u.forced || l.forced
 	}
 }
 
@@ -171,7 +187,7 @@ func (e *Extractor) readVar(decl int, use *metadata.CallGraphEdge, at int, depth
 		return r.clone()
 	}
 	if e.readStack[key] {
-		return scopedRead{}
+		return scopedRead{unread: true}
 	}
 	if e.readStack == nil {
 		e.readStack = map[[2]int]bool{}
@@ -187,7 +203,7 @@ func (e *Extractor) readVar(decl int, use *metadata.CallGraphEdge, at int, depth
 }
 
 func (r scopedRead) clone() scopedRead {
-	return scopedRead{refs: slices.Clone(r.refs), lost: slices.Clone(r.lost)}
+	return scopedRead{refs: slices.Clone(r.refs), lost: slices.Clone(r.lost), unread: r.unread}
 }
 
 // candidates is every middleware the read holds or may hold.
@@ -203,17 +219,17 @@ func (e *Extractor) readVarOnce(decl int, use *metadata.CallGraphEdge, at int, d
 	meta := e.tree.GetMetadata()
 	f := meta.Facts(decl)
 	if f == nil {
-		return read
+		return scopedRead{unread: true}
 	}
 	if depth > maxScopedDepth {
-		return scopedRead{lost: []undecidedRouter{{name: f.Name, position: f.Position, forced: true}}}
+		return scopedRead{unread: true, lost: []undecidedRouter{{name: f.Name, position: f.Position, forced: true}}}
 	}
 	switch {
 	case f.Param && f.Writes == 0:
 		// A literal's parameter is the router of the Route/Group/Mount call it is
 		// handed to; the middleware of that router is not added (see above).
 		if f.Lit {
-			return read
+			return scopedRead{unread: true}
 		}
 		return e.readIncoming(f, use, at, depth)
 	case !f.Param && f.Writes == 1 && len(f.Calls) == 1:
@@ -235,7 +251,7 @@ func (e *Extractor) readVarOnce(decl int, use *metadata.CallGraphEdge, at int, d
 		if edge := e.scopedEdgeAt(e.contextProvider.GetString(c)); edge != nil {
 			own = e.ownRefs(edge)
 			// What the router the write is called on holds is a candidate too.
-			u.addCandidates(e.readEdge(edge, at, depth+1).candidates())
+			u.take(e.readEdge(edge, at, depth+1))
 		}
 		u.addCandidates(own)
 		if i == 0 {
@@ -246,10 +262,10 @@ func (e *Extractor) readVarOnce(decl int, use *metadata.CallGraphEdge, at int, d
 	}
 	// A copy, and the value a parameter came in with, may be what it holds too.
 	for _, a := range f.Aliases {
-		u.addCandidates(e.readVar(a, use, at, depth+1).candidates())
+		u.take(e.readVar(a, use, at, depth+1))
 	}
 	if f.Param && !f.Lit {
-		u.addCandidates(e.readIncoming(f, use, at, depth).candidates())
+		u.take(e.readIncoming(f, use, at, depth))
 	}
 	// What every write applies is carried whichever one ran, provided every write
 	// is a call (a write of anything else leaves the router as it was).
@@ -268,7 +284,7 @@ func (e *Extractor) readIncoming(f *metadata.VarFacts, use *metadata.CallGraphEd
 	fn := use.Caller.BaseID()
 	if strings.Contains(fn, metadata.FuncLitPrefix) {
 		if use.ParentFunction == nil || strings.Contains(use.ParentFunction.BaseID(), metadata.FuncLitPrefix) {
-			return scopedRead{}
+			return scopedRead{unread: true}
 		}
 		fn = use.ParentFunction.BaseID()
 	}
@@ -331,13 +347,14 @@ func (e *Extractor) readParam(name, fn string, at int, depth int) (read scopedRe
 			}
 			arg, ok := call.ParamArgMap[name]
 			if !ok {
-				return read
+				return scopedRead{unread: true}
 			}
 			switch arg.GetKind() {
 			case metadata.KindIdent:
 				if decl := e.tree.GetMetadata().ArgDecl(&arg); decl != 0 {
 					return e.readVar(decl, call, i, depth+1)
 				}
+				// Not a router-like variable: nothing scope-only is held in it.
 			case metadata.KindCall:
 				if with := e.scopedEdgeAt(e.contextProvider.GetString(arg.Position)); with != nil {
 					return e.readEdge(with, i, depth+1)
@@ -346,7 +363,7 @@ func (e *Extractor) readParam(name, fn string, at int, depth int) (read scopedRe
 			return read
 		}
 	}
-	return read
+	return scopedRead{unread: true}
 }
 
 // invocationOf returns the call to function fn that an ancestor edge is: the

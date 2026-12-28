@@ -135,7 +135,7 @@ right as far as they go, they just say less than your code knows.
   `r.With(auth)` directly) are documented without the middleware, because the
   callback also registers on routers captured from outside it; this is reported
   unless every route below carries the middleware another way (a `Use(auth)` in
-  the callback, say).
+  the callback, say) ([#1170](https://github.com/ehabterra/apispec/issues/1170)).
   A router written more than once (`a := r; if on { a = r.With(auth) }`, a
   parameter reassigned with `r = r.With(auth)`, its address taken) is not read
   as guarded: its routes get no security of its own, except what every write
@@ -146,9 +146,13 @@ right as far as they go, they just say less than your code knows.
   middleware, or none is registered).
   One operation reached through a guarded and an open router (a helper called
   with `r.With(auth)` and with `r`, on one path) is documented with only what
-  both carry, so it may be open although one call is guarded, and is reported.
-  Not read and not reported: a package-level `var api = root.With(auth)`, a
-  router from `With` kept in a struct field or returned from a function,
+  both carry, so it may be open although one call is guarded, and is reported;
+  an invocation whose router could not be read at all does not outvote a guard
+  another invocation read.
+  Not read and not reported: a package-level `var api = root.With(auth)`
+  ([#1172](https://github.com/ehabterra/apispec/issues/1172)), a
+  router from `With` kept in a struct field or returned from a function
+  ([#1171](https://github.com/ehabterra/apispec/issues/1171)),
   `With(mws...)` with a list spread ([#797](https://github.com/ehabterra/apispec/issues/797);
   pass the middleware explicitly, `With(auth)`), and a parameter used inside a
   function literal that sits in another literal (a literal called on the spot in

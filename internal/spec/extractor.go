@@ -133,6 +133,10 @@ type RouteInfo struct {
 	// had. Neither is serialized.
 	scoped, mixed bool
 
+	// scopeUnread says the router the registration was made on could not be
+	// read at all, as opposed to read and found to carry nothing.
+	scopeUnread bool
+
 	// Security holds the per-operation OpenAPI security requirements resolved
 	// from auth middleware detected in scope. Semantics:
 	//   nil          -> no per-operation security; the operation inherits the
@@ -600,7 +604,7 @@ type Extractor struct {
 	// already run in this extraction. Fragment extraction is pure, so a
 	// re-visit of the same (function, mount, path, method) through another
 	// traversal context reproduces byte-identical results — skip the walk.
-	extractedRouteIDs map[string]bool
+	extractedRouteIDs map[string]*RouteInfo
 
 	// Per-edge matcher-verdict memos. The MatchNode implementations of the
 	// response/request/param matcher families are pure functions of the call
@@ -1996,6 +2000,7 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 	read := e.scopedReceiver(node)
 	definite = append(definite, read.refs...)
 	routeInfo.scoped = len(read.refs) > 0
+	routeInfo.scopeUnread = read.unread
 	e.recordUndecidedRouters(read.lost, definite)
 
 	var reqs []SecurityRequirement
@@ -2404,6 +2409,7 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	// first: `Methods("GET,POST", p, h)` beside `Methods("GET,DELETE", p, h)`
 	// share Method GET, and the second was skipped with its DELETE. Keyed apart,
 	// it reaches the merge below, which folds its verbs into the first route.
+	recordID := ""
 	if edge := node.GetEdge(); edge != nil {
 		routeID := routeInfo.MountPath + chainSep + edge.Callee.ID() +
 			chainSep + routeInfo.Path + chainSep + routeInfo.Method +
@@ -2414,13 +2420,20 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 		if read.at != nil {
 			routeID += chainSep + "^" + read.identity()
 		}
-		if e.extractedRouteIDs[routeID] {
+		if owner, seen := e.extractedRouteIDs[routeID]; seen {
+			// The walk below this registration is not repeated, but what this
+			// invocation's router carries is: an operation reached by a guarded
+			// and by an open router must not be documented as guarded.
+			if owner != nil && (owner.scoped || routeInfo.scoped) {
+				owner.mergeScopedSecurity(routeInfo)
+			}
 			return
 		}
 		if e.extractedRouteIDs == nil {
-			e.extractedRouteIDs = map[string]bool{}
+			e.extractedRouteIDs = map[string]*RouteInfo{}
 		}
-		e.extractedRouteIDs[routeID] = true
+		e.extractedRouteIDs[routeID] = nil
+		recordID = routeID
 	}
 
 	// Extract route/request/response/params from children. Response
@@ -2484,15 +2497,30 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 		// on a group b both pass through `DELETE /y`, and merging those would
 		// carry b's middleware to a's route. mergeSameRoutes joins the sites
 		// that still name one operation once the echoes are gone.
-		*routes = addRoute(*routes, routeInfo, func(have *RouteInfo) bool {
-			return registrationSite(have) == registrationSite(routeInfo)
-		})
+		sameSite := func(have *RouteInfo) bool { return registrationSite(have) == registrationSite(routeInfo) }
+		owner := matchRoute(*routes, routeInfo, sameSite)
+		if owner == nil {
+			owner = routeInfo
+		}
+		if recordID != "" {
+			e.extractedRouteIDs[recordID] = owner
+		}
+		*routes = addRoute(*routes, routeInfo, sameSite)
 	}
 }
 
 // addRoute appends next, or folds it into the first route it repeats: the one
 // with the same operation (mount, path, method and handler) that same accepts.
 func addRoute(routes []*RouteInfo, next *RouteInfo, same func(have *RouteInfo) bool) []*RouteInfo {
+	if have := matchRoute(routes, next, same); have != nil {
+		mergeRouteExtraction(have, next)
+		return routes
+	}
+	return append(routes, next)
+}
+
+// matchRoute is the route addRoute folds next into, or nil.
+func matchRoute(routes []*RouteInfo, next *RouteInfo, same func(have *RouteInfo) bool) *RouteInfo {
 	for _, have := range routes {
 		if have.Function == next.Function &&
 			have.MountPath == next.MountPath &&
@@ -2501,11 +2529,10 @@ func addRoute(routes []*RouteInfo, next *RouteInfo, same func(have *RouteInfo) b
 			have.verbsUnread() == next.verbsUnread() &&
 			have.GroupUnknown == next.GroupUnknown &&
 			sameUpgradeProvenance(have, next) && same(have) {
-			mergeRouteExtraction(have, next)
-			return routes
+			return have
 		}
 	}
-	return append(routes, next)
+	return nil
 }
 
 // mergeSameRoutes folds registrations of one operation written at different
@@ -2595,6 +2622,24 @@ func mergeRouteExtraction(existing, next *RouteInfo) {
 // shapes of one scheme: those are not picked between. Equal security is left
 // alone.
 func (r *RouteInfo) mergeScopedSecurity(next *RouteInfo) {
+	// An invocation whose router could not be read says nothing about it; it
+	// does not outvote a guard the other invocation read. The guard stays, and
+	// the operation is reported.
+	if r.scoped != next.scoped {
+		unread := r
+		if r.scoped {
+			unread = next
+		}
+		if unread.scopeUnread {
+			r.mixed = r.mixed || next.mixed
+			if next.scoped {
+				r.Security, r.SecuritySchemeShapes = next.Security, next.SecuritySchemeShapes
+			}
+			r.scoped, r.scopeUnread, r.mixed = true, false, true
+			return
+		}
+	}
+	r.mixed = r.mixed || next.mixed
 	r.scoped = r.scoped || next.scoped
 	if sameSecurity(r.Security, next.Security) && sameShapes(r.SecuritySchemeShapes, next.SecuritySchemeShapes) {
 		return
