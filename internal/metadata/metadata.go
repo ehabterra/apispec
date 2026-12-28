@@ -4573,6 +4573,9 @@ func extractRootVariable(expr ast.Expr) string {
 }
 
 func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*CallArgument, paramArgMap map[string]CallArgument, typeParamMap map[string]string) {
+	if info == nil {
+		return
+	}
 	var funcObj types.Object
 	switch fun := call.Fun.(type) {
 	case *ast.FuncLit:
