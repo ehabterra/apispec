@@ -727,6 +727,10 @@ func bodyResolution(sc *spec.Schema, comps map[string]*spec.Schema) string {
 	if len(sc.AnyOf) == 2 && sc.AnyOf[1] != nil && sc.AnyOf[1].Type == "null" {
 		return bodyResolution(sc.AnyOf[0], comps)
 	}
+	// The same body in an OpenAPI 3.0 document, where a $ref takes the wrapper.
+	if sc.Nullable && len(sc.AllOf) == 1 {
+		return bodyResolution(sc.AllOf[0], comps)
+	}
 	if name := strings.TrimPrefix(sc.Ref, refPrefix); name != "" && name != sc.Ref {
 		target, ok := comps[name]
 		if !ok || strings.Contains(target.Description, placeholderMarker) {

@@ -400,6 +400,13 @@ schema:
   and sometimes *null*, and `required` without `nullable` claims more than the
   server guarantees.
 
+  With an OpenAPI 3.0 target (`--openapi-version 3.0.3`), which has no
+  `type: "null"`, the schema gets `nullable: true` instead, and a `$ref` becomes
+  `allOf: [<$ref>]` with `nullable: true` beside it. That is the usual
+  way to write a nullable reference in 3.0, but a strict 3.0.3 validator may
+  still refuse a `null` there, because `nullable` only applies beside a `type`.
+  A 3.1 target has no such gap.
+
   A **response body** that is itself a nilable value is widened too, but only
   when the handler's own variable can still be nil where it is written: it was
   declared with no value (`var items []Item`), assigned `nil`, or only appended
@@ -407,7 +414,8 @@ schema:
   literal (`[]Item{}`, `&Item{}`), `make` or `new`, one whose address is taken
   (`Decode(&items)`), and one whose origin is not visible — a call result, a
   parameter, a package variable — keeps its plain schema. A struct body is not
-  widened; its fields follow the rule above.
+  widened; its fields follow the rule above. Neither is a body whose encoder does
+  not write JSON: `encoding/xml` sends nothing for a nil slice, never `null`.
 
 A type that declares `MarshalJSON` is skipped by both: its declared fields are
 not what reaches the wire.

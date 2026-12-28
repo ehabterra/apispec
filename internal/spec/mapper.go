@@ -611,6 +611,12 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		diag.TruncatedOperations = truncatedOperations(routes, reporter.TruncatedScopes(), reporter.ScopeRegistration)
 	}
 	diag.ThinOperations = thinOperations(spec)
+
+	// After everything that reads or compares schemas: those know null in its
+	// 3.1 form only.
+	if isOpenAPI30(spec.OpenAPI) {
+		lowerNullTypes(spec)
+	}
 	return spec, diag, nil
 }
 
@@ -2311,6 +2317,10 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 
 	switch kind {
 	case "struct":
+		if typ.PromotedMarshaler != metadata.MarshalerNone {
+			schema, newSchemas = generatePromotedMarshalerSchema(usedTypes, typ, meta, cfg, visitedTypes)
+			break
+		}
 		schema, newSchemas = generateStructSchema(usedTypes, key, typ, meta, cfg, visitedTypes)
 	case "interface":
 		schema = generateInterfaceSchema()
@@ -2446,7 +2456,8 @@ func qualifyFieldType(fieldType, pkgName string) string {
 // duplicate component under an unqualified name.
 func qualifyTypeRef(ref *typemodel.TypeRef, pkgName string) bool {
 	leaf := namedLeaf(ref)
-	if leaf == nil || leaf.Name == "" || leaf.Pkg != "" || metadata.IsPrimitiveType(leaf.Name) {
+	if leaf == nil || leaf.Name == "" || leaf.Pkg != "" ||
+		metadata.IsPrimitiveType(leaf.Name) || leaf.IsInterfaceLiteral() {
 		return false
 	}
 	leaf.Pkg = pkgName
@@ -2472,6 +2483,27 @@ func namedLeaf(t *typemodel.TypeRef) *typemodel.TypeRef {
 
 func isNamedInstantiation(ref *typemodel.TypeRef) bool {
 	return ref.Kind == typemodel.KindNamed && len(ref.Args) > 0 && ref.Name != "map"
+}
+
+func generatePromotedMarshalerSchema(usedTypes map[string]*Schema, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
+	if typ.PromotedMarshaler == metadata.MarshalerText {
+		return &Schema{Type: "string"}, nil
+	}
+	embed := getStringFromPool(meta, typ.MarshalerEmbed)
+	if embed == "" {
+		return &Schema{}, nil
+	}
+	embed = strings.TrimPrefix(qualifyFieldType(embed, getStringFromPool(meta, typ.Pkg)), "*")
+	schema, extra := mapGoTypeToOpenAPISchema(usedTypes, embed, meta, cfg, visitedTypes)
+	if schema == nil {
+		return &Schema{}, extra
+	}
+	if doc := docComment(cfg, meta, typ.Comments); doc != "" && schema.Description != "" {
+		documented := *schema
+		documented.Description = doc + "\n\n" + schema.Description
+		schema = &documented
+	}
+	return schema, extra
 }
 
 // generateStructSchema generates a schema for a struct type
@@ -2657,10 +2689,13 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			if hasTypeMapping {
 				fieldSchema = cloneSchema(fieldSchema)
 			}
-			applyValidationConstraints(fieldSchema, validationConstraints)
+			component := func(ref string) *Schema {
+				return cmp.Or(schemaOfReference(schemas, ref), schemaOfReference(usedTypes, ref))
+			}
+			applyConstraints(fieldSchema, validationConstraints, component)
 			if fieldSchema != nil && fieldSchema.Ref != "" {
 				named := strings.TrimPrefix(fieldType, "*")
-				fieldSchema = limitReference(fieldSchema, cmp.Or(schemas[named], usedTypes[named]), validationConstraints)
+				fieldSchema = limitReference(fieldSchema, cmp.Or(schemas[named], usedTypes[named]), validationConstraints, component)
 			}
 
 			// Add to required fields if marked as required
@@ -3746,12 +3781,12 @@ func (c *ValidationConstraints) elementCounts() (minCount, maxCount *int) {
 // field of the type, so the limits wrap the reference instead:
 // `allOf: [$ref]` with `maxItems` next to it. It returns ref itself when the
 // rules set no such limit, or when target, the component, is something else.
-func limitReference(ref, target *Schema, constraints *ValidationConstraints) *Schema {
+func limitReference(ref, target *Schema, constraints *ValidationConstraints, component func(ref string) *Schema) *Schema {
 	if target == nil {
 		return ref
 	}
 	scratch := &Schema{Type: target.Type, Items: target.Items, AdditionalProperties: target.AdditionalProperties}
-	applyValidationConstraints(scratch, constraints)
+	applyConstraints(scratch, constraints, component)
 	limited := &Schema{
 		MinItems:      scratch.MinItems,
 		MaxItems:      scratch.MaxItems,
@@ -3775,8 +3810,39 @@ func limitReference(ref, target *Schema, constraints *ValidationConstraints) *Sc
 	return limited
 }
 
+// schemaOfReference returns the schema among schemas, keyed by Go type, that ref
+// points to, or nil. Two spellings of a type can share a component name, so the
+// first key in order decides.
+func schemaOfReference(schemas map[string]*Schema, ref string) *Schema {
+	var found string
+	for goType, schema := range schemas {
+		if schema != nil && (found == "" || goType < found) && addRefSchemaForType(goType).Ref == ref {
+			found = goType
+		}
+	}
+	return schemas[found]
+}
+
+// constrainElement applies the rules after `dive` to a copy of a list's items or
+// a map's values, which may be shared. An element of a named list or map is a
+// $ref, so its limits go beside it, as a field's own do (issue #992).
+func constrainElement(elem *Schema, constraints *ValidationConstraints, component func(ref string) *Schema) *Schema {
+	elem = cloneSchema(elem)
+	applyConstraints(elem, constraints, component)
+	if elem.Ref != "" && component != nil {
+		return limitReference(elem, component(elem.Ref), constraints, component)
+	}
+	return elem
+}
+
 // applyValidationConstraints applies validation constraints to an OpenAPI schema
 func applyValidationConstraints(schema *Schema, constraints *ValidationConstraints) {
+	applyConstraints(schema, constraints, nil)
+}
+
+// applyConstraints is applyValidationConstraints for a schema whose elements may
+// be references: component returns what one points to, and may be nil.
+func applyConstraints(schema *Schema, constraints *ValidationConstraints, component func(ref string) *Schema) {
 	if schema == nil || constraints == nil {
 		return
 	}
@@ -3828,14 +3894,9 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		if maxCount != nil && schema.MaxItems == nil {
 			schema.MaxItems = maxCount
 		}
-		// Post-`dive` constraints apply to each element (issue #165). Clone the
-		// item schema before mutating it: even though promoted element types
-		// currently resolve to a fresh $ref (making this a no-op there), the
-		// codebase treats component schemas as shared/immutable — cloning keeps
-		// per-field dive rules from ever leaking into a shared component.
+		// Post-`dive` constraints apply to each element (issue #165).
 		if constraints.Dive != nil && schema.Items != nil {
-			schema.Items = cloneSchema(schema.Items)
-			applyValidationConstraints(schema.Items, constraints.Dive)
+			schema.Items = constrainElement(schema.Items, constraints.Dive, component)
 		}
 	}
 
@@ -3848,10 +3909,9 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		if maxCount != nil {
 			schema.MaxProperties = maxCount
 		}
-		// Rules after `dive` constrain each value, on a copy as for a list's items.
+		// Rules after `dive` constrain each value, as a list's items.
 		if constraints.Dive != nil {
-			schema.AdditionalProperties = cloneSchema(schema.AdditionalProperties)
-			applyValidationConstraints(schema.AdditionalProperties, constraints.Dive)
+			schema.AdditionalProperties = constrainElement(schema.AdditionalProperties, constraints.Dive, component)
 		}
 	}
 
@@ -4595,11 +4655,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		// the empty schema, which claims the response may be an object, an
 		// array, a string or anything else (issue #404).
 		//
-		// `type: "null"` is JSON Schema 2020-12, which is what OpenAPI 3.1 is,
-		// and 3.1 is the default target. Under a 3.0 target the equivalent
-		// spelling is `nullable: true` — the type mapper cannot tell the two
-		// apart yet, and #368 needs the same fact for pointer fields, so
-		// whichever lands first should thread the target version down here.
+		// `type: "null"` is the 3.1 spelling. A 3.0 target has another, which
+		// lowerNullTypes writes once the document is finished.
 		return &Schema{Type: "null"}, schemas
 	default:
 		// For custom types, check if it's a struct in metadata
@@ -5237,6 +5294,9 @@ func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag, pkgName s
 // admitNull wraps a schema in `anyOf: [schema, {type: null}]` — the union step
 // shared by a field (nullableWhenNil) and a response body (nullableBody), so a
 // generated client sees one shape for both.
+//
+// Always the 3.1 form, whatever the target: the merges that compare schemas
+// then recognise one shape, and lowerNullTypes rewrites it for a 3.0 document.
 func admitNull(prop *Schema) *Schema {
 	// Already a union admitting null: leave it rather than nesting one inside
 	// another.

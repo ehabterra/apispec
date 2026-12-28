@@ -238,7 +238,7 @@ func (r *returnResolver) frame(in invocation) (invocationFrame, bool) {
 // that is not a variable or a call, or returns different values on different
 // paths — then the call node itself is the honest producer.
 func (r *returnResolver) returned(pe *metadata.CallGraphEdge, idx int, in invocation, hops int) (returnPlace, bool) {
-	if pe == nil {
+	if pe == nil || pe.CalleeVariable {
 		return returnPlace{}, false
 	}
 	if hops > maxReturnHops {
@@ -434,6 +434,9 @@ type placesMemo struct {
 // listed once. ok is false when some invocation has no place, or the answer
 // waited on a pending binding.
 func (r *returnResolver) places(pe *metadata.CallGraphEdge, idx int, hops int) ([]returnPlace, bool) {
+	if pe == nil || pe.CalleeVariable {
+		return nil, false
+	}
 	before := r.defers
 	if p, ok := r.returned(pe, idx, noInvocation, hops); ok {
 		return []returnPlace{p}, true

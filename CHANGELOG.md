@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A struct that gets `MarshalJSON` or `MarshalText` by embedding is no longer
+  documented as an object.** A promoted `MarshalText` is a string, and a promoted
+  `MarshalJSON` is what the embedded type is documented as, or an open schema for
+  an embedded interface (#1009).
+- **`validate` rules after `dive` reach elements of a named list or map.** With
+  `type Row []string`, `Rows []Row` tagged `validate:"dive,max=3"` documented its
+  items as a bare `$ref`. The items are now `allOf: [$ref]` with `maxItems: 3`, as
+  a field of type `Row` is, and the shared `Row` component keeps no limit. The
+  same goes for the values of a map (#992).
 - **A copied parameter no longer brings in what belongs to other routes.** With
   `mw := p` in a function that gets the router and the middleware,
   `r.GET("/x", mw, h)` documented the header and the `401` of the middleware on
@@ -28,6 +37,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Only the value passed for that parameter is read now. A function called with
   different middleware documents neither on its copy, and a parameter used
   without a copy is still not followed (#1044) (#1060).
+- **A router group declared with `var` keeps its prefix in a function.**
+  `var g = r.Group("/a")` (also typed, and `var a, b = …`) was read as nothing
+  inside a function or method, so its routes were documented at the root and
+  without the group's middleware. It is now read as `g := r.Group("/a")` is. A
+  name that another variable of the function shares (a block that declares it
+  again, the parameter's own name), or that the function returns or builds its
+  returned value from, is left as it was, and so are its routes (#767).
+- **A run no longer hangs on a method that forwards its type parameter.** With
+  `func (b Box[T]) Via(r *http.Request) T { return b.Get(r) }`, where `Get`
+  calls a generic function with `T`, apispec never finished (#1165).
+- **A write inside a range clause's header is no longer taken for the loop's own
+  variable.** A function called in the ranged expression that changes a
+  middleware variable now leaves a later route undecided instead of keeping the
+  old value's security (#1007).
 - **gorilla/mux: a handler registered on a path prefix is documented.**
   `r.PathPrefix("/files/").Handler(h)` and `.HandlerFunc(h)` were missing, with
   no warning. They are now `/files/{wildcard}`, as a chi `/files/*` route is. A
@@ -78,6 +101,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first, with the last one's. gin registrations on a `gin.IRouter` or
   `gin.IRoutes` value are recognised too. A third call with the same verb in one
   statement is still missed (#871).
+- **A response writer passed through an inline interface is recognised.**
+  With `interface{ Reset(http.ResponseWriter) }` and a dynamic status code,
+  the documented `default` response no longer includes a guessed JSON body
+  (#847).
 - **A handler function in a versioned package is named by its import path.** For
   a package whose path ends in a version (`package opid` in `v2/`, `package v1`
   in `api/v1`, the root of a `/v2` module), the operationId was
@@ -93,6 +120,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could not be determined"; it is now `201`. A route path, a content type or a
   parameter name held in a package variable of such a package is read too, and
   so is a parameter name in a field of a package struct (#1153).
+- **`null` is written the way the target OpenAPI version writes it.** With
+  `--openapi-version 3.0.3`, `schema.nullableWhenNil` and a literal `nil` body
+  gave `type: "null"`, which OpenAPI 3.0 does not have. They now give
+  `nullable: true`, with a `$ref` wrapped in `allOf`. A 3.1 document is
+  unchanged. With either version, `nullableWhenNil` no longer says that an XML
+  body, or any other body that is not JSON, can be `null` (#947).
 
 ## [0.5.20] - 2026-12-26
 
