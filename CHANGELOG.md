@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A write inside a range clause's header is no longer taken for the loop's own
+  variable.** A function called in the ranged expression that changes a
+  middleware variable now leaves a later route undecided instead of keeping the
+  old value's security (#1007).
 - **A copied parameter no longer brings in what belongs to other routes.** With
   `mw := p` in a function that gets the router and the middleware,
   `r.GET("/x", mw, h)` documented the header and the `401` of the middleware on
