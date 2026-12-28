@@ -208,9 +208,6 @@ parameters), the package functions `fiber.Params[T]`, `fiber.Query[T]` and
 - `app.Trace`, `app.Connect` and `app.Query` routes, and the same verbs on
   the `Register` returned by `RouteChain`, `c.AutoFormat`, `c.Format`,
   `c.SendStream` and `c.SendStreamWriter`;
-- a later `RouteChain` in the same statement, after an earlier `RouteChain`
-  in that statement: `app.RouteChain("/a").Get(list).RouteChain("/b").Get(list).Post(create).RouteChain("/c").Put(create)`
-  documents `GET /a`, `GET /a/b` and `POST /a/b`, and `PUT /a/b/c` is not found;
 - a root `RouteChain` whose path is a runtime value, such as
   `app.RouteChain(path()).Get(list)`, because no part of the path can be read;
 - `Get(list).All(guard)` on a `RouteChain`: the `Get` is written before the

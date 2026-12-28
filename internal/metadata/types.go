@@ -192,8 +192,14 @@ type Metadata struct {
 	// identity (see declName). Not serialised; built before any function is
 	// recorded.
 	initNames map[*ast.FuncDecl]string
-	Packages  map[string]*Package `yaml:"packages,omitempty"`
-	CallGraph []CallGraphEdge     `yaml:"call_graph,omitempty"`
+
+	// directInvocPos maps the Fun of a direct invocation, factory()(7), to the
+	// position that keys the outer invocation's edge (its Lparen). Both calls
+	// share call.Pos(), so the argument's own ID names the inner call. Keyed by
+	// the Fun pointer, which a ParamArgMap copy shares. Not serialised.
+	directInvocPos map[*CallArgument]string
+	Packages       map[string]*Package `yaml:"packages,omitempty"`
+	CallGraph      []CallGraphEdge     `yaml:"call_graph,omitempty"`
 
 	// recordable caches recordableVars per function. Not serialised.
 	recordableMu sync.Mutex
