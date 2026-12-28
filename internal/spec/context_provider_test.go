@@ -387,6 +387,22 @@ func TestBuiltinPassThrough(t *testing.T) {
 	}
 }
 
+// An interface written in place has no package, so a value of one is not given
+// the package it appears in (#847).
+func TestBuiltinPassThrough_InterfaceLiteral(t *testing.T) {
+	for typ, want := range map[string]bool{
+		"interface{Get() example.com/shop.Item}":    true,
+		"[]interface{Get() example.com/shop.Item}":  true,
+		"*interface { Get() example.com/shop.Item}": true,
+		"interfaces.Writer":                         false,
+		"Item":                                      false,
+	} {
+		if got := builtinPassThrough(typemodel.Parse(typ)); got != want {
+			t.Errorf("builtinPassThrough(%q) = %v, want %v", typ, got, want)
+		}
+	}
+}
+
 // A selector through a package qualifier renders as `<import path>.<Sym>` even
 // when the package's declared name is not its directory name (#909). The
 // qualifier used to render as `path/name` unless the path ended in the name.

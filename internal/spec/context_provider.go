@@ -615,7 +615,8 @@ func DefaultPackageName(pkgPath string) string {
 
 // builtinPassThrough reports whether ref is a builtin type shape the argument
 // renderer returns verbatim: a map, or a builtin name that is bare, one
-// pointer deep, or a slice of either ([]byte, []*int, *string, error, any).
+// pointer deep, or a slice of either ([]byte, []*int, *string, error, any). An
+// interface written in place has no package either.
 // Deeper wrappers (**T, [][]T) and package-qualified names are not builtins.
 func builtinPassThrough(ref *typemodel.TypeRef) bool {
 	if ref == nil {
@@ -641,7 +642,7 @@ func builtinPassThrough(ref *typemodel.TypeRef) bool {
 		"error", "interface{}", "any":
 		return true
 	}
-	return false
+	return inner.IsInterfaceLiteral()
 }
 
 // strPtr returns a pointer to the given string (helper for separator passing)
