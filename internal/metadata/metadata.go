@@ -1374,6 +1374,11 @@ func recordPromotedMarshaler(tspec *ast.TypeSpec, info *types.Info, t *Type) {
 		if sig, ok := sel.Type().(*types.Signature); !ok || !isMarshalerSignature(sig) {
 			continue
 		}
+		// A type that only encodes this way is still read from its fields in a
+		// request body, and one component serves both. The fields say more.
+		if st.NumFields() > 1 && !decodesItself(obj) {
+			return
+		}
 		embed := 0
 		for i := 0; i < sel.Index()[0]; i++ {
 			if st.Field(i).Embedded() {
@@ -1389,6 +1394,18 @@ func recordPromotedMarshaler(tspec *ast.TypeSpec, info *types.Info, t *Type) {
 		}
 		return
 	}
+}
+
+// decodesItself reports whether encoding/json hands a value of obj's type to a
+// method, its own or a promoted one, instead of filling the fields.
+func decodesItself(obj *types.TypeName) bool {
+	for _, name := range []string{"UnmarshalJSON", "UnmarshalText"} {
+		member, _, _ := types.LookupFieldOrMethod(obj.Type(), true, obj.Pkg(), name)
+		if _, ok := member.(*types.Func); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // isMarshalerSignature reports whether sig is `func() ([]byte, error)`.

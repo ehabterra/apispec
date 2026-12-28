@@ -71,6 +71,19 @@ type Both struct {
 	Name string `json:"name"`
 }
 
+// Public writes itself, but is read from its fields.
+type Public struct {
+	ID int `json:"id"`
+}
+
+func (p Public) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
+
+// Create is a request body: Name is read although Create would not write it.
+type Create struct {
+	Public
+	Name string `json:"name"`
+}
+
 type Holder struct {
 	Price        Price        `json:"price"`
 	Stamp        Stamp        `json:"stamp"`
@@ -90,7 +103,13 @@ func holder(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(Holder{})
 }
 
+func create(w http.ResponseWriter, r *http.Request) {
+	var in Create
+	_ = json.NewDecoder(r.Body).Decode(&in)
+}
+
 func main() {
+	http.HandleFunc("POST /create", create)
 	http.HandleFunc("GET /holder", holder)
 	http.ListenAndServe(":8080", nil)
 }

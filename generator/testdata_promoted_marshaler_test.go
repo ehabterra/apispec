@@ -59,6 +59,10 @@ func TestTestdata_PromotedMarshaler(t *testing.T) {
 		}
 	}
 
+	if got := componentEndingWith(t, out, "_Create"); got.Properties["name"] == nil || got.Properties["id"] == nil {
+		t.Errorf("_Create = %+v, want the fields the request body is read from", got)
+	}
+
 	want := "Envelope carries an event body.\n\nArbitrary JSON, copied verbatim (encoding/json.RawMessage)."
 	if got := componentEndingWith(t, out, "_Envelope"); got.Description != want {
 		t.Errorf("_Envelope description = %q, want %q", got.Description, want)
