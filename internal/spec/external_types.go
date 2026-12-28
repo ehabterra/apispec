@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
 // This file owns the *policy* for mapping external (third-party) named types to
@@ -73,7 +74,7 @@ var wellKnownExternalSchemas = map[string]*Schema{
 	// type path carries it.
 	"github.com/labstack/echo.HTTPError":    echoHTTPErrorSchema(),
 	"github.com/labstack/echo/v4.HTTPError": echoHTTPErrorSchema(),
-	"github.com/labstack/echo/v5.HTTPError": echoHTTPErrorSchema(),
+	"github.com/labstack/echo/v5.HTTPError": echoV5HTTPErrorSchema(),
 	"encoding/json.RawMessage":              {Description: rawJSONNote},
 	// An alias of encoding/json's, which a field typed by it is named for.
 	"github.com/segmentio/encoding/json.RawMessage": {Description: rawJSONNote},
@@ -87,9 +88,12 @@ var wellKnownExternalSchemas = map[string]*Schema{
 
 // shortTypeName reduces a full import-path-qualified name
 // ("github.com/google/uuid.UUID") to its short pkg-qualified form
-// ("uuid.UUID"). Names without a slash are returned unchanged.
+// ("uuid.UUID"). Names without a slash are returned unchanged. The type
+// arguments of a generic are left as they are: cutting inside them would drop
+// the generic's own name.
 func shortTypeName(s string) string {
-	if i := strings.LastIndex(s, "/"); i >= 0 {
+	base, _, _ := strings.Cut(s, "[")
+	if i := strings.LastIndex(base, "/"); i >= 0 {
 		return s[i+1:]
 	}
 	return s
@@ -125,8 +129,12 @@ func shortNameMatchesBare(entryName, goType string) bool {
 // withoutMajorVersion drops the /vN major-version segment of a type's package
 // path ("github.com/gofrs/uuid/v5.UUID" -> "github.com/gofrs/uuid.UUID"). Only
 // a real one, v2 or above after a path element: "a/v1.Items" is a package
-// named v1, and a name with no slash has no path to strip.
+// named v1, and a name with no slash has no path to strip. The type arguments
+// of a generic keep their paths: another version there is another type.
 func withoutMajorVersion(name string) string {
+	if i := strings.Index(name, "["); i > 0 && isBareTypeName(name) {
+		return withoutMajorVersion(name[:i]) + name[i:]
+	}
 	slash, dot := strings.LastIndex(name, "/"), strings.LastIndex(name, ".")
 	if slash < 0 || dot < slash {
 		return name
@@ -163,19 +171,38 @@ func lookupExternalType(cfg *APISpecConfig, name string) *ExternalType {
 	if cfg == nil {
 		return nil
 	}
-	for i := range cfg.ExternalTypes {
-		if cfg.ExternalTypes[i].Name == name {
-			return &cfg.ExternalTypes[i]
-		}
-	}
-	if bare := withoutMajorVersion(name); bare != name {
+	for _, spelling := range configSpellings(name) {
 		for i := range cfg.ExternalTypes {
-			if cfg.ExternalTypes[i].Name == bare {
+			if cfg.ExternalTypes[i].Name == spelling {
 				return &cfg.ExternalTypes[i]
+			}
+		}
+		if bare := withoutMajorVersion(spelling); bare != spelling {
+			for i := range cfg.ExternalTypes {
+				if cfg.ExternalTypes[i].Name == bare {
+					return &cfg.ExternalTypes[i]
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// configSpellings lists the names a config entry may give goType: the name
+// itself, then, for a generic instantiation, the one with simple type
+// arguments, which names every instantiation that shares them.
+func configSpellings(goType string) []string {
+	if !strings.Contains(goType, "[") {
+		return []string{goType}
+	}
+	short := typemodel.Parse(goType).ShortArgs()
+	if !strings.Contains(goType, TypeSep) {
+		short = strings.ReplaceAll(short, TypeSep, ".")
+	}
+	if short == goType {
+		return []string{goType}
+	}
+	return []string{goType, short}
 }
 
 // lookupConfigSchema returns the user-configured typeMapping schema for goType.
@@ -188,14 +215,19 @@ func lookupConfigSchema(cfg *APISpecConfig, goType string) *Schema {
 	if cfg == nil {
 		return nil
 	}
-	for _, m := range cfg.TypeMapping { // exact first
-		if m.GoType == goType {
-			return m.OpenAPIType
+	spellings := configSpellings(goType)
+	for _, spelling := range spellings { // exact first
+		for _, m := range cfg.TypeMapping {
+			if m.GoType == spelling {
+				return m.OpenAPIType
+			}
 		}
 	}
-	for _, m := range cfg.TypeMapping { // then short-name fallback
-		if shortNameMatchesBare(m.GoType, goType) {
-			return m.OpenAPIType
+	for _, spelling := range spellings { // then short-name fallback
+		for _, m := range cfg.TypeMapping {
+			if shortNameMatchesBare(m.GoType, spelling) {
+				return m.OpenAPIType
+			}
 		}
 	}
 	return nil
@@ -215,9 +247,11 @@ func configHasExternalType(cfg *APISpecConfig, goType string) bool {
 	// The short-name fallback keeps its original width, which is all the
 	// lookups above and in the mapper can honour: a wider test here defers the
 	// registry for a type no entry then supplies, leaving a placeholder.
-	for _, e := range cfg.ExternalTypes {
-		if isBareTypeName(e.Name) && isBareTypeName(goType) && shortTypeName(e.Name) == shortTypeName(goType) {
-			return true
+	for _, spelling := range configSpellings(goType) {
+		for _, e := range cfg.ExternalTypes {
+			if isBareTypeName(e.Name) && isBareTypeName(spelling) && shortTypeName(e.Name) == shortTypeName(spelling) {
+				return true
+			}
 		}
 	}
 	return false
@@ -237,6 +271,14 @@ func echoHTTPErrorSchema() *Schema {
 		Description: "The error echo's default HTTPErrorHandler renders.",
 		Properties:  map[string]*Schema{"message": {}},
 	}
+}
+
+// echoV5HTTPErrorSchema is the same body with v5's typed message: HTTPError.Message
+// is a string there, where v4 holds any value (`Message interface{}`).
+func echoV5HTTPErrorSchema() *Schema {
+	s := echoHTTPErrorSchema()
+	s.Properties = map[string]*Schema{"message": {Type: "string"}}
+	return s
 }
 
 // rawJSONNote documents a schema that is deliberately unconstrained. Unlike

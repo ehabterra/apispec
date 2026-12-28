@@ -168,13 +168,16 @@ func TestTestdata_EmbeddedContextResponder(t *testing.T) {
 
 	// A responder writing through a local copy of its receiver's writer
 	// (`dst := b.Resp`) still writes where its caller pointed it: the encoded
-	// body is documented, not ruled out as a write into a buffer of its own.
-	//
-	// NOT FIXED, asserted so the day it changes: the body is at 200, not the
-	// 201 the call writes — ctx.JSON on this Context pairs the same way.
+	// body is documented, not ruled out as a write into a buffer of its own. The
+	// writer is the project's own type, which forwards WriteHeader, so the status
+	// it is given is the write and the body is at the 201 beside it (#657); it
+	// used to sit at 200, with a bare 201 next to it.
 	if op := opAt(t, out, "GET", "/options"); op != nil {
-		if ref := schemaRefAt(op, "200"); !strings.HasSuffix(ref, "_Options") {
-			t.Errorf("GET /options 200 $ref = %q, want the Options component", ref)
+		if ref := schemaRefAt(op, "201"); !strings.HasSuffix(ref, "_Options") {
+			t.Errorf("GET /options 201 $ref = %q, want the Options component", ref)
+		}
+		if _, ok := op.Responses["200"]; ok {
+			t.Errorf("GET /options still documents a 200 beside the 201")
 		}
 	}
 }

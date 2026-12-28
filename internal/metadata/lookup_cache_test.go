@@ -23,9 +23,11 @@ import (
 	"io/fs"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 )
 
 // cacheTestMeta builds metadata with three edges, two of which share a callee
@@ -127,6 +129,38 @@ func TestCalleeEdgesByNamePkg(t *testing.T) {
 	})
 }
 
+// TestCalleeIndexCoversGenericCopies: generation appends copies of generic calls
+// to the graph after the index is built. An index left short of them answers
+// nothing for the rest of the run, and every traced variable scans all edges.
+func TestCalleeIndexCoversGenericCopies(t *testing.T) {
+	m := metadataFor(t, `package main
+
+func leaf[K any](v K) {}
+
+func visit[K any](v K) { leaf[K](v) }
+
+func walk[T any](v T) { visit[string]("x") }
+
+func main() { walk[int](1) }
+`)
+	seen := map[calleeNamePkg]int{}
+	for i := range m.CallGraph {
+		c := &m.CallGraph[i].Callee
+		seen[calleeNamePkg{c.Name, c.Pkg}]++
+	}
+	copied := false
+	for key, n := range seen {
+		copied = copied || n > 1
+		edges, ok := m.calleeEdgesByNamePkg(key.name, key.pkg)
+		if !ok || len(edges) != n {
+			t.Errorf("%s: index answered %v with %d edges, the graph has %d", m.StringPool.GetString(key.name), ok, len(edges), n)
+		}
+	}
+	if !copied {
+		t.Fatal("no call was copied, so this program no longer covers the case")
+	}
+}
+
 // TestTypeStringOf covers the memoized type renderer, including the paths a
 // caller can hit before metadata exists.
 func TestTypeStringOf(t *testing.T) {
@@ -171,6 +205,10 @@ type Item struct{ Name string }
 func Make(n string) *Item { return &Item{Name: n} }
 
 func use() { _ = Make("x") }
+
+type Box[T any] struct{ v T }
+
+func (b *Box[T]) Get() T { return b.v }
 `)
 	meta := GenerateMetadata(
 		map[string]map[string]*ast.File{"p": {"sweep.go": file}},
@@ -180,6 +218,10 @@ func use() { _ = Make("x") }
 	)
 	if meta.typeStrCache != nil || meta.posCache != nil {
 		t.Fatalf("generation kept its memos: %d types, %d positions", len(meta.typeStrCache), len(meta.posCache))
+	}
+
+	if meta.recvTypeParams != nil || meta.genericRecvVars != nil {
+		t.Fatalf("generation kept its receiver indexes: %d type parameters, %d receivers", len(meta.recvTypeParams), len(meta.genericRecvVars))
 	}
 
 	// A position generation already interned resolves to the same pool slot:
@@ -706,5 +748,18 @@ func TestFunctionAnywhereIsSpecLayerOnly(t *testing.T) {
 	}
 	if scanned == 0 {
 		t.Fatal("scanned no source files — the check would pass vacuously")
+	}
+}
+
+// TestCallArgumentSize: metadata holds one CallArgument per expression it
+// records, so the struct's size class sets the floor on its memory. 240 bytes is
+// a class; one more word goes to 256. A field that needs more must pay for it in
+// a measurement on large projects.
+func TestCallArgumentSize(t *testing.T) {
+	if strconv.IntSize != 64 {
+		t.Skip("the size is for 64-bit platforms")
+	}
+	if got := unsafe.Sizeof(CallArgument{}); got > 240 {
+		t.Errorf("CallArgument is %d bytes, want at most 240", got)
 	}
 }

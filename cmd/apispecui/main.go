@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -394,8 +395,19 @@ type UIServer struct {
 	// frameworks, the tracker engine, what the entrypoint gate did. None of it is
 	// recoverable from the spec, so the Insight view is served it from here.
 	currentAnalysis insight.AnalysisInfo
-	lastGen         time.Time
-	lastErr         string
+	// currentFindings, currentNotDocumented and currentUnresolvedSecurity are what
+	// the run that produced currentSpec left out: every strict finding, how many
+	// registrations matched but have no operation, and the auth middleware that is
+	// not mapped to a scheme. The Insight view is served them with the
+	// report, so a page never shows one run's report beside another's findings.
+	currentFindings           []StrictFindingJSON
+	currentNotDocumented      int
+	currentUnresolvedSecurity []spec.MiddlewareRef
+	// currentRoot is the module root of that run, which a redacted export makes
+	// source paths relative to.
+	currentRoot string
+	lastGen     time.Time
+	lastErr     string
 
 	// metaCache is keyed by absolute input dir. Cleared on project switch.
 	metaCache map[string]*MetadataSummary
@@ -747,19 +759,28 @@ func (s *UIServer) buildDetectResponse(dir string) DetectResponse {
 		framework = frameworks[0]
 	}
 
-	var base *spec.APISpecConfig
-	if s.cfg.ConfigFile != "" {
-		if loaded, lerr := spec.LoadAPISpecConfig(s.cfg.ConfigFile); lerr == nil {
-			base = loaded
-		} else if s.cfg.Verbose {
-			log.Printf("could not load --config %s: %v", s.cfg.ConfigFile, lerr)
-		}
-	}
+	base := composed
 	if base == nil {
-		if composed != nil {
-			base = composed
+		base = defaultConfigForFramework(framework)
+	}
+	// Layer the file over the composed preset, as the CLI does, so the file's
+	// framework block adds to the framework's lists unless it names them in
+	// replaceDefaults (issue #1063).
+	if s.cfg.ConfigFile != "" {
+		if loaded, lerr := spec.LoadAPISpecConfigOnto(s.cfg.ConfigFile, base); lerr == nil {
+			base = loaded
 		} else {
-			base = defaultConfigForFramework(framework)
+			if s.cfg.Verbose {
+				log.Printf("could not load --config %s: %v", s.cfg.ConfigFile, lerr)
+			}
+			// Loading modifies base in place before validation can fail, so a
+			// rejected file would still seed part of its config. Re-compose an
+			// untouched preset for the response.
+			if fresh, _, ferr := engine.ComposeFrameworkConfig(root); ferr == nil && fresh != nil {
+				base = fresh
+			} else {
+				base = defaultConfigForFramework(framework)
+			}
 		}
 	}
 
@@ -913,12 +934,18 @@ func (s *UIServer) handleProject(w http.ResponseWriter, r *http.Request) {
 // handleDefaultFramework returns just the FrameworkConfig (route/request/
 // response/param/mount patterns) for a named framework. Used by the UI to
 // reload the pattern editors when the user changes the framework selector.
+// The named framework leads, but every framework detected in the project still
+// merges in as a scoped view, so picking one does not drop the routes of the
+// others (issue #1063).
 func (s *UIServer) handleDefaultFramework(w http.ResponseWriter, r *http.Request) {
 	fw := r.URL.Query().Get("framework")
 	if fw == "" {
 		fw = "net/http"
 	}
 	cfg := defaultConfigForFramework(fw)
+	if composed, _, err := engine.ComposeFrameworkConfigWithPrimary(s.currentDir(), fw); err == nil && composed != nil {
+		cfg = composed
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"framework":       fw,
 		"frameworkConfig": cfg.Framework,
@@ -1161,12 +1188,17 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 
 		expansion := gen.GetExpansionStats()
+		findings, strictFailed := strictReport(gen, strictGated)
 		now := time.Now()
 		s.mu.Lock()
 		s.currentSpec = out
 		s.currentCfg = apiCfg
 		s.currentMeta = genMeta
 		s.currentAnalysis = analysisInfo(req.Framework, detectedFrameworks, gen.GetEntrypointStats(), expansion)
+		s.currentFindings = findings
+		s.currentRoot = gen.ModuleRoot()
+		s.currentNotDocumented = len(gen.GetUnresolvedPaths())
+		s.currentUnresolvedSecurity = gen.GetUnresolvedSecurity()
 		s.lastGen = now
 		s.lastErr = ""
 		s.genPhase = ""
@@ -1205,7 +1237,7 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 			if where == "" {
 				where = unresolved[0].Handler
 			}
-			line := fmt.Sprintf("%d registration(s) build their path at runtime and are not documented (first at %s). Register those paths statically to include them.",
+			line := fmt.Sprintf("%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are not documented (first at %s). Register those paths and verbs statically to include them.",
 				len(unresolved), where)
 			if msg != "" {
 				msg += " "
@@ -1227,7 +1259,7 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		if expansion.Truncated {
 			resp.NodeLimit = expansion.Limit
 		}
-		resp.StrictFindings, resp.StrictFailed = strictReport(gen, strictGated)
+		resp.StrictFindings, resp.StrictFailed = findings, strictFailed
 		for _, c := range strictGated {
 			resp.StrictGated = append(resp.StrictGated, string(c))
 		}
@@ -1715,6 +1747,7 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 	cfg.ExcludeTypeComments = req.ExcludeTypeComments
 	cfg.Schema = req.Schema
 
+	presetFramework := cfg.Framework
 	if req.FrameworkConfig != nil {
 		fc := req.FrameworkConfig
 		if fc.RoutePatterns != nil {
@@ -1746,6 +1779,56 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 		if fc.UpgradePatterns != nil {
 			cfg.Framework.UpgradePatterns = fc.UpgradePatterns
 		}
+		// The same goes for the ignored headers: an emptied list documents every
+		// request header (issue #1056).
+		if fc.IgnoredHeaders != nil {
+			cfg.Framework.IgnoredHeaders = fc.IgnoredHeaders
+		}
+		// The validator tag keys follow the same rule: an emptied list switches
+		// the extra keys off, an omitted one keeps the framework's (issue #1063).
+		if fc.ValidateTags != nil {
+			cfg.Framework.ValidateTags = fc.ValidateTags
+			if !slices.Contains(cfg.Framework.ReplaceDefaults, "validateTags") {
+				cfg.Framework.ReplaceDefaults = append(cfg.Framework.ReplaceDefaults, "validateTags")
+			}
+		}
+		if fc.ErrorSentinels != nil {
+			cfg.Framework.ErrorSentinels = fc.ErrorSentinels
+			if !slices.Contains(cfg.Framework.ReplaceDefaults, "errorSentinels") {
+				cfg.Framework.ReplaceDefaults = append(cfg.Framework.ReplaceDefaults, "errorSentinels")
+			}
+		}
+		// Credential reads is a block of lists. Like the request and response
+		// context below, it replaces the framework's block only when the UI
+		// submitted something. A non-nil empty list counts as submitted: it is a
+		// deliberate "none". Missing siblings in a submitted block become
+		// explicit empty lists too, so the whole block is self-contained.
+		if cr := fc.CredentialReads; cr.Accessors != nil || cr.NameRegexes != nil ||
+			cr.NamedReads != nil || cr.RefusalStatuses != nil {
+			if cr.Accessors == nil {
+				cr.Accessors = spec.CredentialAccessorList{}
+			}
+			if cr.NameRegexes == nil {
+				cr.NameRegexes = spec.CredentialNameRegexList{}
+			}
+			if cr.NamedReads == nil {
+				cr.NamedReads = spec.CredentialAccessorList{}
+			}
+			if cr.RefusalStatuses == nil {
+				cr.RefusalStatuses = spec.CredentialRefusalStatusList{}
+			}
+			cfg.Framework.CredentialReads = cr
+			for _, name := range []string{
+				"credentialReads.accessors",
+				"credentialReads.nameRegexes",
+				"credentialReads.namedReads",
+				"credentialReads.refusalStatuses",
+			} {
+				if !slices.Contains(cfg.Framework.ReplaceDefaults, name) {
+					cfg.Framework.ReplaceDefaults = append(cfg.Framework.ReplaceDefaults, name)
+				}
+			}
+		}
 		// Request-context describes how to detect the request body source
 		// for generic decoders (json.Decode / Unmarshal / render.DecodeJSON).
 		// Only override defaults when the UI submitted something.
@@ -1756,6 +1839,15 @@ func buildAPISpecConfig(req *GenerateRequest, dir string) (*spec.APISpecConfig, 
 		// for patterns gated on write destination.
 		if len(fc.ResponseContext.WriterTypeRegexes) > 0 || len(fc.ResponseContext.WriterCompatibleTypeRegexes) > 0 {
 			cfg.Framework.ResponseContext = fc.ResponseContext
+		}
+		// A list the editor sent without one of the preset's entries is a
+		// deliberate replacement: name it in replaceDefaults so Save and Load
+		// does not bring the removed entries back. Lists that keep every preset
+		// entry are not named, so their added entries keep the configLayer mark.
+		for _, name := range spec.MissingPresetLists(presetFramework, *fc) {
+			if !slices.Contains(cfg.Framework.ReplaceDefaults, name) {
+				cfg.Framework.ReplaceDefaults = append(cfg.Framework.ReplaceDefaults, name)
+			}
 		}
 	}
 	// Enforce the same security-config checks LoadAPISpecConfig applies, so
@@ -1849,32 +1941,67 @@ func (s *UIServer) handleParseConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	cfg := &spec.APISpecConfig{}
-	if err := yaml.Unmarshal([]byte(body.YAML), cfg); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid YAML: "+err.Error())
+	// Layer the YAML over the project's composed preset, exactly as
+	// /api/load-config does, so "Apply YAML to form" keeps the framework's
+	// lists when the document is short (issue #1063).
+	fw := strings.TrimSpace(r.URL.Query().Get("framework"))
+	base, _, cerr := engine.ComposeFrameworkConfigWithPrimary(s.currentDir(), fw)
+	if cerr != nil || base == nil {
+		if fw == "" {
+			fw = "net/http"
+		}
+		base = defaultConfigForFramework(fw)
+	}
+	cfg, err := spec.ApplyAPISpecConfigYAML([]byte(body.YAML), base)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid config: "+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, cfg)
 }
 
+// overviewResponse is the overview report with what its run left out of the
+// spec, which the report cannot see: it is built from the spec.
+type overviewResponse struct {
+	*insight.OverviewReport
+	StrictFindings []StrictFindingJSON `json:"strictFindings"`
+	// NotDocumented counts the registrations that matched and have no operation.
+	// A run where nothing matched has the same "paths" finding and a zero here.
+	NotDocumented int `json:"notDocumented"`
+	// UnresolvedSecurity lists the auth middleware not mapped to a scheme.
+	UnresolvedSecurity []spec.MiddlewareRef `json:"unresolvedSecurity"`
+}
+
+// leftOut is the response of the current run, still without its report. The
+// overview and the export both start from it, so they cannot disagree. The caller
+// holds s.mu and reads the spec under the same lock.
+func (s *UIServer) leftOut() overviewResponse {
+	return overviewResponse{
+		StrictFindings:     s.currentFindings,
+		NotDocumented:      s.currentNotDocumented,
+		UnresolvedSecurity: s.currentUnresolvedSecurity,
+	}
+}
+
 // handleInsightOverview returns the whole-API insight report derived
 // from the last-generated spec and metadata.
 func (s *UIServer) handleInsightOverview(w http.ResponseWriter, r *http.Request) {
+	// One snapshot: a generation finishing in between must not mix two runs.
 	s.mu.RLock()
 	sp := s.currentSpec
 	mt := s.currentMeta
+	analysis := s.currentAnalysis
+	resp := s.leftOut()
 	s.mu.RUnlock()
 	if sp == nil {
 		writeError(w, http.StatusConflict, "no spec yet — generate first")
 		return
 	}
-	rep := insight.BuildOverview(sp, mt)
+	resp.OverviewReport = insight.BuildOverview(sp, mt)
 	// Supplied rather than derived: the spec does not record which frameworks
 	// were detected or what the entrypoint gate did.
-	s.mu.RLock()
-	rep.Analysis = s.currentAnalysis
-	s.mu.RUnlock()
-	writeJSON(w, http.StatusOK, rep)
+	resp.Analysis = analysis
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleInsightEndpoint returns the per-route insight report for
@@ -2043,12 +2170,18 @@ func queryInt(r *http.Request, key string, def int) int {
 // handleInsightExport returns the "Export to AI" bundle. scope=all
 // (default) bundles every issue; scope=endpoint&method=&path= bundles one
 // route with its trace and handler source. format=md (default) | json;
-// redact=1 replaces the module path.
+// redact=1 replaces the module path and makes paths inside the project relative.
 func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	sp := s.currentSpec
 	mt := s.currentMeta
 	cfg := s.currentCfg
+	// The export is what gets handed to an AI or pasted into an issue, so it
+	// carries the same analysis context the view shows, and the same account of
+	// what the run left out. Read with the spec, so they are of one run.
+	analysis := s.currentAnalysis
+	resp := s.leftOut()
+	root := s.currentRoot
 	s.mu.RUnlock()
 	if sp == nil {
 		writeError(w, http.StatusConflict, "no spec yet — generate first")
@@ -2068,6 +2201,7 @@ func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 	opts := insight.ExportOptions{
 		ConfigYAML: cfgYAML,
 		ModulePath: modulePath,
+		ProjectDir: root,
 		Redact:     r.URL.Query().Get("redact") == "1",
 	}
 	jsonFmt := r.URL.Query().Get("format") == "json"
@@ -2083,18 +2217,18 @@ func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rep := insight.BuildOverview(sp, mt)
-	// The export is what gets handed to an AI or pasted into an issue, so it
-	// carries the same analysis context the view shows.
-	s.mu.RLock()
-	rep.Analysis = s.currentAnalysis
-	s.mu.RUnlock()
+	resp.OverviewReport = insight.BuildOverview(sp, mt)
+	resp.Analysis = analysis
 	if jsonFmt {
-		writeJSON(w, http.StatusOK, rep)
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
+	opts.NotDocumented = resp.NotDocumented
+	for _, f := range resp.StrictFindings {
+		opts.Shortfalls = append(opts.Shortfalls, insight.Shortfall(f))
+	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	_, _ = w.Write([]byte(insight.BuildExportMarkdown(rep, opts)))
+	_, _ = w.Write([]byte(insight.BuildExportMarkdown(resp.OverviewReport, opts)))
 }
 
 // handleLoadConfig reads an APISpec config YAML file from an absolute
@@ -2124,14 +2258,20 @@ func (s *UIServer) handleLoadConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "not a file: "+abs)
 		return
 	}
-	data, err := os.ReadFile(abs)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "read failed: "+err.Error())
-		return
+	fw := strings.TrimSpace(r.URL.Query().Get("framework"))
+	// Layer the file's framework block over the project's composed preset, as
+	// the CLI does, so the page gets complete lists and a list written in the
+	// file adds to the framework's unless replaceDefaults names it (issue #1063).
+	base, _, cerr := engine.ComposeFrameworkConfigWithPrimary(s.currentDir(), fw)
+	if cerr != nil || base == nil {
+		if fw == "" {
+			fw = "net/http"
+		}
+		base = defaultConfigForFramework(fw)
 	}
-	cfg := &spec.APISpecConfig{}
-	if err := yaml.Unmarshal(data, cfg); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid YAML: "+err.Error())
+	cfg, err := spec.LoadAPISpecConfigOnto(abs, base)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid config: "+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"path": abs, "config": cfg})

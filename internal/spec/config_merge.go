@@ -42,6 +42,7 @@ func HTTPSecondaryConfig() *APISpecConfig {
 	serveMuxRecv := "^net/http(\\.\\*ServeMux)?$"
 	return &APISpecConfig{
 		Framework: FrameworkConfig{
+			IgnoredHeaders: proxyHeaders(),
 			RoutePatterns: []RoutePattern{
 				{
 					CallRegex:       `^HandleFunc$`,

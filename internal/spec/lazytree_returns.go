@@ -178,6 +178,9 @@ type paramBind struct {
 	edge  *metadata.CallGraphEdge
 	param string // the callee's parameter arg was passed for
 	key   string
+	// write is set when arg may hold one of several groups: the write this
+	// binding is for (see LazyTree.argWrites).
+	write *metadata.AssignmentLink
 	// tops is set for a forwarded binding (arg is a parameter of edge's
 	// caller): every producer an invocation can pass. framed says the edges
 	// hang beneath invocation frames rather than beneath those producers.
@@ -235,7 +238,7 @@ func (r *returnResolver) frame(in invocation) (invocationFrame, bool) {
 // that is not a variable or a call, or returns different values on different
 // paths — then the call node itself is the honest producer.
 func (r *returnResolver) returned(pe *metadata.CallGraphEdge, idx int, in invocation, hops int) (returnPlace, bool) {
-	if pe == nil {
+	if pe == nil || pe.CalleeVariable {
 		return returnPlace{}, false
 	}
 	if hops > maxReturnHops {
@@ -431,6 +434,9 @@ type placesMemo struct {
 // listed once. ok is false when some invocation has no place, or the answer
 // waited on a pending binding.
 func (r *returnResolver) places(pe *metadata.CallGraphEdge, idx int, hops int) ([]returnPlace, bool) {
+	if pe == nil || pe.CalleeVariable {
+		return nil, false
+	}
 	before := r.defers
 	if p, ok := r.returned(pe, idx, noInvocation, hops); ok {
 		return []returnPlace{p}, true
@@ -591,7 +597,7 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 			if b.tops != nil {
 				return r.forwardedPath(b, f, hops)
 			}
-			p, ok := r.argPlace(b.arg, b.edge, hops+1)
+			p, ok := r.bindPlace(b, hops+1)
 			if !ok {
 				p = returnPlace{key: b.key}
 			}
@@ -664,7 +670,7 @@ func (r *returnResolver) movedFramePath(b paramBind, e *metadata.CallGraphEdge, 
 	if b.tops != nil {
 		return nil, false
 	}
-	p, ok := r.argPlace(b.arg, b.edge, hops+1)
+	p, ok := r.bindPlace(b, hops+1)
 	if !ok {
 		p = returnPlace{key: b.key}
 	}
@@ -1006,6 +1012,23 @@ func (r *returnResolver) forget() {
 	clear(r.placesMemo)
 }
 
+// writePlace resolves the value one write gives a variable.
+func (r *returnResolver) writePlace(rel *metadata.AssignmentLink, hops int) (returnPlace, bool) {
+	if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+		return p, ok
+	}
+	return returnPlace{key: producerKeyOf(rel)}, true
+}
+
+// bindPlace is argPlace for the argument of a parameter binding, read from the
+// write the binding is for when the argument may hold one of several groups.
+func (r *returnResolver) bindPlace(b paramBind, hops int) (returnPlace, bool) {
+	if b.write != nil {
+		return r.writePlace(b.write, hops)
+	}
+	return r.argPlace(b.arg, b.edge, hops)
+}
+
 // argPlace resolves the value passed as arg at the call edge, following it
 // through a helper's return when it was produced by one, else to the producer
 // argProducerKey names.
@@ -1022,6 +1045,14 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 		// receiver — the router the group was made from, not the group. An
 		// alias (`alias := g`) is resolved as the local it copies.
 		name := arg.GetName()
+		if rel := r.t.argWrite[argSite{edge, name}]; rel != nil {
+			// A variable reused for several values is the one it holds here.
+			return r.writePlace(rel, hops)
+		}
+		if rels := r.t.argWrites[argSite{edge, name}]; len(rels) > 0 {
+			// One of several: the one its binding is read as (see buildRelations).
+			return r.writePlace(rels[0], hops)
+		}
 	local:
 		for aliases := 0; ; aliases++ {
 			rels := r.localRels[name+"\x00"+edge.Caller.BaseID()]
@@ -1277,6 +1308,8 @@ type calleeBody struct {
 	// clauses of variables that hold a function, which a method's assigns leave
 	// out.
 	varDecls map[string][]metadata.Assignment
+	// shared is the body's SharedElements.
+	shared map[string]bool
 	// found reports that a declaration was recorded at all.
 	found bool
 }
@@ -1316,13 +1349,13 @@ func bodyOfNamed(meta *metadata.Metadata, pkg, recv, name string) calleeBody {
 		}
 		for i := range typ.Methods {
 			if m := &typ.Methods[i]; getString(meta, m.Name) == name {
-				return calleeBody{recv: m.RecvName, returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn, vars: m.InterfaceVars, locals: m.LocalDecls, varDecls: m.ShadowDecls, found: true}
+				return calleeBody{recv: m.RecvName, returns: m.Returns, assigns: m.AssignmentMap, params: m.Signature.Args, addressed: m.AddressedParams, shadowed: m.ShadowedParams, naked: m.NakedReturn, vars: m.InterfaceVars, locals: m.LocalDecls, varDecls: m.ShadowDecls, shared: m.SharedElements, found: true}
 			}
 		}
 		return calleeBody{}
 	}
 	if fn := meta.FunctionInPackage(pkg, name); fn != nil {
-		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, shadowed: fn.ShadowedParams, naked: fn.NakedReturn, vars: fn.InterfaceVars, locals: fn.LocalDecls, varDecls: fn.ShadowDecls, found: true}
+		return calleeBody{returns: fn.Returns, assigns: fn.AssignmentMap, params: fn.Signature.Args, addressed: fn.AddressedParams, shadowed: fn.ShadowedParams, naked: fn.NakedReturn, vars: fn.InterfaceVars, locals: fn.LocalDecls, varDecls: fn.ShadowDecls, shared: fn.SharedElements, found: true}
 	}
 	return calleeBody{}
 }
@@ -1695,7 +1728,7 @@ func (t *LazyTree) claimPlaces(res *returnResolver, claims []paramClaim) []retur
 		if c.forward != nil {
 			continue
 		}
-		place, ok := res.argPlace(c.bind.arg, c.bind.edge, 0)
+		place, ok := res.bindPlace(c.bind, 0)
 		if !ok {
 			place = returnPlace{key: c.bind.key}
 		}

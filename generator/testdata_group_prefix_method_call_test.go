@@ -38,7 +38,8 @@ import (
 // where the call is made, so a variable written again before the group is
 // registered does not change the prefix.
 //
-// The negative shapes must stay placeholders: a method returning two different
+// The negative shapes must stay placeholders, each named after the method that
+// builds the prefix (issue #692): a method returning two different
 // literals, one returning a runtime value unrelated to its argument, one that
 // always prepends a runtime value, and one that prepends a constant in one
 // branch, bare or parenthesized. So must a method whose parameter's address
@@ -59,16 +60,16 @@ func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 		"/helper/h":            "GET", // the call is passed to a helper that groups on it
 		"/api/v2/albums/{uid}": "GET", // package-level group, registered on elsewhere
 		"/old/o":               "GET", // the argument as it was when the call was made
-		"/{path}/p":            "GET", // negative: two different literals
-		"/{path}/f":            "GET", // negative: a runtime value unrelated to the argument
-		"/{path}/d":            "GET", // negative: no branch returns the bare argument
-		"/{path}/c":            "GET", // negative: a constant prefix in one branch
-		"/{path}/q":            "GET", // negative: the same, in parentheses
-		"/{path}/e":            "GET", // negative: the parameter's address escapes
-		"/{path}/m":            "GET", // negative: a pointer method takes its address
-		"/{path}/r":            "GET", // negative: string(rune(47)) is "/", not "47"
-		"/{path}/sh":           "GET", // negative: a local shadows the parameter
-		"/{path}/rg":           "GET", // negative: a range variable shadows the parameter
+		"/{Pick}/p":            "GET", // negative: two different literals
+		"/{Prefix}/f":          "GET", // negative: a runtime value unrelated to the argument
+		"/{OnlyDyn}/d":         "GET", // negative: no branch returns the bare argument
+		"/{Fixed}/c":           "GET", // negative: a constant prefix in one branch
+		"/{Paren}/q":           "GET", // negative: the same, in parentheses
+		"/{Escaped}/e":         "GET", // negative: the parameter's address escapes
+		"/{Method}/m":          "GET", // negative: a pointer method takes its address
+		"/{Rune}/r":            "GET", // negative: string(rune(47)) is "/", not "47"
+		"/{Shadow}/sh":         "GET", // negative: a local shadows the parameter
+		"/{Ranged}/rg":         "GET", // negative: a range variable shadows the parameter
 	}
 	for path, method := range want {
 		item, ok := out.Paths[path]
@@ -106,7 +107,7 @@ func TestTestdata_GroupPrefixMethodCallChi(t *testing.T) {
 	want := map[string]string{
 		"/api/v1/l": "GET", // Route prefix from a cross-package method and const
 		"/sub/m":    "GET", // Mount prefix from the call assigned to a variable
-		"/{path}/p": "GET", // negative: two different literals
+		"/{Pick}/p": "GET", // negative: two different literals
 	}
 	for path, method := range want {
 		item, ok := out.Paths[path]

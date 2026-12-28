@@ -126,8 +126,10 @@ func dynamicNameList(name string) []string {
 // route stays addressable instead of losing the segment (issue #34).
 func placeholderFor(arg *metadata.CallArgument) (path, dynamicName string) {
 	name := arg.GetName()
-	if name == "" && arg.Fun != nil {
-		name = arg.Fun.GetName()
+	if name == "" {
+		// A selector callee (`conf.BaseUri(...)`, `pkg.Fn(...)`) keeps its name
+		// in Fun.Sel, so Fun.GetName() alone would miss it (issue #692).
+		name = calleeNameOf(arg.Fun)
 	}
 	if name == "" && arg.Sel != nil {
 		name = arg.Sel.GetName()
@@ -932,6 +934,34 @@ func (r *RoutePatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	return r.MatchEdge(node.GetEdge())
 }
 
+// RegistersRoute reports whether the pattern matches edge and reads both the
+// path and the handler from its arguments, like fiber's `Get(path, h)`. A
+// pathFromMount registration is complete the same way: the path is the
+// enclosing mount, and the handler is still on the call. A file server (gin's
+// `StaticFile(path, file)`) has no handler to read and is complete without one.
+// mux's `Path(p)` or `HandlerFunc(h)` is a part of a registration.
+func (r *RoutePatternMatcherImpl) RegistersRoute(edge *metadata.CallGraphEdge) bool {
+	p := r.pattern
+	if edge == nil {
+		return false
+	}
+	// A pathFromMount registration is complete without a path argument: the
+	// path is the enclosing mount, and the handler is still on the call.
+	if p.PathFromMount {
+		if _, ok := r.handlerArgIndex(edge); !ok && !p.FileServer {
+			return false
+		}
+		return r.MatchEdge(edge)
+	}
+	if !p.PathFromArg || p.PathArgIndex >= len(edge.Args) {
+		return false
+	}
+	if _, ok := r.handlerArgIndex(edge); !ok && !p.FileServer {
+		return false
+	}
+	return r.MatchEdge(edge)
+}
+
 // IsVerbModifier reports whether the pattern matches edge and only qualifies
 // a registration with its verb — no path, no handler of its own, like mux's
 // `.Methods("GET")`. A call chained after one inherits that verb, so it cannot
@@ -959,6 +989,13 @@ func (r *RoutePatternMatcherImpl) IsVerbModifier(edge *metadata.CallGraphEdge, n
 // MatchEdge is MatchNode on the call edge alone: a route match reads only edge
 // facts, which is what lets a chain ancestor be tested without a tree node.
 func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
+	// A router passed where the handler goes is mounted, not served (issue
+	// #730).
+	return r.matchesCall(edge) && (r.pattern.RouterHandlerTypeRegex == "" || !r.handlerArgIsRouter(edge))
+}
+
+// matchesCall is MatchEdge without the look at what the call is passed.
+func (r *RoutePatternMatcherImpl) matchesCall(edge *metadata.CallGraphEdge) bool {
 
 	// Where the call is MADE can be as decisive as what is called: an identical
 	// registration in another package may not belong in this spec (issue #238).
@@ -987,13 +1024,13 @@ func (r *RoutePatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) bool {
 		return false
 	}
 
-	// A router passed where the handler goes is mounted, not served (issue
-	// #730).
-	if r.pattern.RouterHandlerTypeRegex != "" && r.handlerArgIsRouter(edge) {
-		return false
-	}
-
 	return true
+}
+
+// mountsRouter reports whether edge is a registration of this pattern that is
+// passed a router where the handler goes (RouterHandlerTypeRegex).
+func (r *RoutePatternMatcherImpl) mountsRouter(edge *metadata.CallGraphEdge) bool {
+	return r.pattern.RouterHandlerTypeRegex != "" && r.matchesCall(edge) && r.handlerArgIsRouter(edge)
 }
 
 // handlerArgIsRouter reports whether the handler argument holds a router per
@@ -1011,6 +1048,38 @@ func (r *RoutePatternMatcherImpl) handlerArgIsRouter(edge *metadata.CallGraphEdg
 		return false
 	}
 	return argHoldsRouter(r.contextProvider, edge, edge.Args[hi], re)
+}
+
+// mayServeRouter reports whether arg may be a router though its type does not
+// say so: a value whose own type holds one (`type api struct{ *mux.Router }`),
+// or a local that holds a router on some path to the registration and is not
+// certain to (`h := http.StripPrefix("/a", a); if alt { h =
+// http.StripPrefix("/b", b) }`).
+func (r *RoutePatternMatcherImpl) mayServeRouter(edge *metadata.CallGraphEdge, arg *metadata.CallArgument) bool {
+	if r.pattern.RouterHandlerTypeRegex == "" || arg == nil {
+		return false
+	}
+	re, err := cachedRegex(r.pattern.RouterHandlerTypeRegex)
+	if err != nil {
+		return false
+	}
+	holders, _ := handlerWalk{cp: r.contextProvider, edge: edge, router: re, holders: true}.routers(arg, callPoint(edge), nil)
+	if len(holders) > 0 {
+		return true
+	}
+	if arg.GetKind() != metadata.KindIdent {
+		return false
+	}
+	if value, _ := localAt(r.contextProvider, edge, arg.GetName(), callPoint(edge)); value != nil {
+		return false
+	}
+	writes := assignmentsAt(r.contextProvider, edge, arg.GetName())
+	for i := range writes {
+		if argHoldsRouter(r.contextProvider, edge, &writes[i].Value, re) {
+			return true
+		}
+	}
+	return false
 }
 
 // GetPattern returns the route pattern
@@ -1038,7 +1107,7 @@ func (r *RoutePatternMatcherImpl) GetPriority() int {
 	if r.pattern.RecvTypeRegex != "" || r.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += r.pattern.configLayer * configPatternPriority
+	priority += r.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -1173,7 +1242,14 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		found = true
 	}
 
-	if r.pattern.PathFromArg && len(edge.Args) > r.pattern.PathArgIndex {
+	if r.pattern.PathFromMount {
+		// The path lives on the mount this call hangs under. PathEmpty stays
+		// false until that mount is known: without one the route must not be
+		// documented at "/".
+		routeInfo.Path = ""
+		routeInfo.PathFromMount = true
+		found = true
+	} else if r.pattern.PathFromArg && len(edge.Args) > r.pattern.PathArgIndex {
 		path, dynNames := r.resolvePathArg(edge.Args[r.pattern.PathArgIndex], node)
 		// Go 1.22's net/http.ServeMux carries the HTTP method on the
 		// registration pattern itself: mux.HandleFunc("GET /users/{id}", h).
@@ -1262,6 +1338,9 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		handlerArg = resolveHandlerArg(r.contextProvider, handlerArg, handlerNode)
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
+		routeInfo.HandlerVariable = namesVariable(handlerArg)
+		routeInfo.mayServeRouter = r.mayServeRouter(edge, raw) ||
+			handlerNode != nil && r.mayServeRouter(handlerNode.GetEdge(), resolveHandlerArg(r.contextProvider, raw, handlerNode))
 		// A spread chain whose end is not known may have no name at all
 		// (`ms[:1]...`, `*hs...`). What it is made from is no handler, so the
 		// route says nothing of one, and is kept all the same (IsValid). So is one
@@ -1333,6 +1412,9 @@ func resolveHandlerArg(cp ContextProvider, arg *metadata.CallArgument, node Trac
 				next, curNode = resolved, resolvedNode
 			}
 			next = handlerArgValue(next)
+			if p := wrappedParam(cp, next, curNode, 0); p != nil {
+				next = p
+			}
 			// A local holding a closure (`h := func(…){…}; r.GET("/x", h)`): the
 			// value is the literal, which is what an inline registration names.
 			// The resolved node's edge is the call made in the scope the ident
@@ -1376,12 +1458,17 @@ func handlerUnbound(arg *metadata.CallArgument, handlerMethods []string) bool {
 		return false
 	}
 	pkg, name := arg.GetPkg(), arg.GetName()
-	if name == "" || arg.Meta.FunctionInPackage(pkg, name) != nil {
+	if name == "" {
 		return false
 	}
-	for _, file := range arg.Meta.SortedFiles(pkg) {
-		if _, ok := file.Variables[name]; ok {
+	if !namesVariable(arg) {
+		if arg.Meta.FunctionInPackage(pkg, name) != nil {
 			return false
+		}
+		for _, file := range arg.Meta.SortedFiles(pkg) {
+			if _, ok := file.Variables[name]; ok {
+				return false
+			}
 		}
 	}
 	tpkg, tname, pointer := handlerValueTypeOf(arg)
@@ -1758,6 +1845,9 @@ type handlerWalk struct {
 	router *regexp.Regexp
 	// strip, when set, names the calls that are strip wrappers.
 	strip func(*metadata.CallArgument) *StripWrapper
+	// holders takes a value whose declared type embeds a router, or has one in a
+	// field, for a router too.
+	holders bool
 }
 
 // resolve returns the value e stands for at the point: a local is the
@@ -1775,7 +1865,40 @@ func (w handlerWalk) resolve(e *metadata.CallArgument, at readPoint) (*metadata.
 
 // isRouter reports whether e has a router type.
 func (w handlerWalk) isRouter(e *metadata.CallArgument) bool {
-	return w.router != nil && w.router.MatchString(e.GetType())
+	return w.router != nil && (w.router.MatchString(e.GetType()) || w.holders && w.holdsRouter(e))
+}
+
+// holdsRouter reports whether e's declared type embeds a router or has one in a
+// field, or e is a call that returns one as something else (`func routes()
+// http.Handler { m := http.NewServeMux(); …; return m }`).
+func (w handlerWalk) holdsRouter(e *metadata.CallArgument) bool {
+	if w.edge == nil {
+		return false
+	}
+	meta := w.edge.Caller.Meta
+	if e.GetKind() == metadata.KindCall && e.Fun != nil && !namesVariable(e.Fun) {
+		_, recv, _ := selectedMethod(e.Fun)
+		for _, ret := range bodyOfNamed(meta, calleePkgOf(e.Fun), recv, calleeNameOf(e.Fun)).returns {
+			if len(ret) > 0 && w.router.MatchString(ret[0].GetType()) {
+				return true
+			}
+		}
+	}
+	typ := embeddedType(meta, e.GetType(), e.GetPkg())
+	if typ == nil {
+		return false
+	}
+	for _, name := range typ.Embeds {
+		if w.router.MatchString(getString(meta, name)) {
+			return true
+		}
+	}
+	for i := range typ.Fields {
+		if w.router.MatchString(getString(meta, typ.Fields[i].Type)) {
+			return true
+		}
+	}
+	return false
 }
 
 // routers appends to out every router e serves: e itself when it is one,
@@ -1864,7 +1987,7 @@ func (m *MountPatternMatcherImpl) GetPriority() int {
 	if m.pattern.RecvTypeRegex != "" || m.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += m.pattern.configLayer * configPatternPriority
+	priority += m.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
@@ -2012,7 +2135,7 @@ func (s *SecurityPatternMatcherImpl) MatchEdge(edge *metadata.CallGraphEdge) boo
 		return false
 	}
 
-	return true
+	return !s.pattern.NotChained || edge.ChainParent == nil
 }
 
 // GetPattern returns the security pattern
@@ -2032,13 +2155,18 @@ func (s *SecurityPatternMatcherImpl) GetPriority() int {
 	if s.pattern.RecvTypeRegex != "" || s.pattern.RecvType != "" {
 		priority += 3
 	}
-	priority += s.pattern.configLayer * configPatternPriority
+	priority += s.pattern.ConfigLayer * configPatternPriority
 	return priority
 }
 
 // Scope returns the scope over which the matched middleware applies.
 func (s *SecurityPatternMatcherImpl) Scope() string {
 	return s.pattern.Scope
+}
+
+// GuardsChain is false when the last argument is the call's own handler.
+func (s *SecurityPatternMatcherImpl) GuardsChain() bool {
+	return !s.pattern.MiddlewareExcludeLast
 }
 
 // ExtractMiddleware resolves the identity of each middleware value applied by
@@ -2056,6 +2184,16 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddleware(node TrackerNodeInterface
 	return s.ExtractMiddlewareFromEdge(node.GetEdge())
 }
 
+// isPathArgument reports whether a registration's argument is a path or a list
+// of paths: a string, or a []string.
+func isPathArgument(arg *metadata.CallArgument) bool {
+	t := arg.TypeRef()
+	if t != nil && t.Kind == typemodel.KindSlice {
+		t = t.Elem
+	}
+	return t.IsNamed() && t.Pkg == "" && t.Name == "string"
+}
+
 // ExtractMiddlewareFromEdge is the edge-level form of ExtractMiddleware.
 func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.CallGraphEdge) []MiddlewareRef {
 	if edge == nil {
@@ -2069,6 +2207,29 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 			// Only a wrapping call (e.g. Auth(h)) is middleware; a bare handler
 			// ident/func-lit is the handler itself, not auth.
 			if h := edge.Args[idx]; h.GetKind() == metadata.KindCall {
+				// The wrapper may be a variable (`mw(h)` with `mw := auth`): its value
+				// where it is called is the middleware. A call is a wrapper when the
+				// function it calls takes a handler, which its signature says; one
+				// that takes none (`factory(db)`) is a handler factory, and one whose
+				// signature is not known is left alone, so the variable is not read
+				// as a guard.
+				if fun := h.Fun; h.HandlerParam == metadata.HandlerParamTaken && fun.GetKind() == metadata.KindIdent && (fun.Local || fun.Param) {
+					var meta *metadata.Metadata
+					var flow *blockIndex
+					if ctxImpl, ok := s.contextProvider.(*ContextProviderImpl); ok {
+						meta = ctxImpl.meta
+						flow = ctxImpl.controlFlow()
+					}
+					if ref, ok := resolveMiddlewareRef(edge, fun, meta, flow, false); ok {
+						if ref.Alts == nil {
+							// Held as the variable, so a mapping on the variable's own
+							// name and one that covers only its package are seen.
+							ref = MiddlewareRef{FunctionName: fun.GetName(), Pkg: fun.GetPkg(), Position: fun.GetPosition(),
+								Alts: &MiddlewareAlternatives{Refs: []MiddlewareRef{ref}, Copy: true}}
+						}
+						return append(refs, ref)
+					}
+				}
 				if ref, ok := middlewareRefFromArg(h); ok {
 					refs = append(refs, ref)
 				}
@@ -2098,9 +2259,16 @@ func (s *SecurityPatternMatcherImpl) ExtractMiddlewareFromEdge(edge *metadata.Ca
 	}
 	for i := start; i < end && i < len(edge.Args); i++ {
 		arg := edge.Args[i]
+		// fiber's Use takes the path first (`app.Use(path, mw)`): a string is where
+		// the middleware applies, never one, whatever the variable holds.
+		if isPathArgument(arg) {
+			continue
+		}
 		// A middleware passed as a local variable (mw := pkg.New(...)) resolves to
 		// the underlying constructor so look-through / mappings can match it.
-		if ref, ok := resolveMiddlewareIdentRef(edge, arg, meta, flow); ok {
+		// `Use` applies each middleware it is given, so a variable that takes every
+		// element of a list is all of them.
+		if ref, ok := resolveMiddlewareRef(edge, arg, meta, flow, s.pattern.Scope == SecurityScopeRouter); ok {
 			refs = append(refs, ref)
 			continue
 		}
@@ -2311,6 +2479,13 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 			}
 		}
 
+		if instance, ok := receiverInstance(arg, typeNode, route); ok {
+			bodyType, oneOfTypes = instance, nil
+			if r.pattern.Deref {
+				bodyType = strings.TrimPrefix(bodyType, "*")
+			}
+		}
+
 		// Fold a generic instantiation into the internal form so a generic
 		// request body keys to the same clean component as the equivalent
 		// response body (no duplicate schema). Mirrors the response matcher.
@@ -2495,23 +2670,22 @@ func (r *RequestPatternMatcherImpl) resolveTypeOrigin(arg *metadata.CallArgument
 // concrete instantiation, following chained mappings.
 func traceGenericOrigin(node TrackerNodeInterface, typeName string) string {
 	typeParams := node.GetTypeParamMap()
-
-	if len(typeParams) > 0 && typeName != "" {
-		searchType := typeName
-		foundMapping := false
-
-		for {
-			concreteType, exists := typeParams[searchType]
-			if !exists || concreteType == "" {
-				break
+	if len(typeParams) == 0 || typeName == "" {
+		return ""
+	}
+	origin := typeName
+	// Each step reads another parameter, so a walk longer than the map is a
+	// cycle (`T` given as `T` by a method that forwards its own parameter): the
+	// type is not known there (issue #1165).
+	for range len(typeParams) + 1 {
+		next := typeParams[origin]
+		if next == "" {
+			if origin == typeName {
+				return ""
 			}
-			searchType = concreteType
-			foundMapping = true
+			return origin
 		}
-		// Only return the concrete type if we found a mapping
-		if foundMapping {
-			return searchType
-		}
+		origin = next
 	}
 	return ""
 }
@@ -2649,6 +2823,9 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 					verbs = append(verbs, verb)
 				}
 			}
+		}
+		if len(verbs) == 0 {
+			return r.packageListVerbs(edge)
 		}
 		return verbs
 	}
@@ -3230,6 +3407,77 @@ func wrappedHandlerDepth(call *metadata.CallArgument, depth int) *metadata.CallA
 	return found
 }
 
+// wrappedParam returns the parameter a middleware call wraps, or nil when the
+// call wraps none that is known to hold a handler:
+//
+//	func plainWrap(r chi.Router, p string, h http.HandlerFunc) { r.Post(p, wrapped(h)) }
+//
+// wrappedHandler peels an argument that names a function, which a parameter does
+// not (issue #874). What says that h is the handler is the argument its caller
+// passed, so that is asked here, where the call's frame is known. The parameter
+// itself is returned, and resolveHandlerArg follows it on its next pass.
+//
+// The arguments are judged as wrappedHandlerDepth judges them, and more than one
+// that could be the handler is as ambiguous here as it is there.
+func wrappedParam(cp ContextProvider, call *metadata.CallArgument, node TrackerNodeInterface, depth int) *metadata.CallArgument {
+	if call == nil || call.GetKind() != metadata.KindCall || depth >= maxHandlerUnwraps {
+		return nil
+	}
+	shaped := middlewareShaped(call)
+	var found *metadata.CallArgument
+	for _, arg := range call.Args {
+		candidate := arg
+		switch arg.GetKind() {
+		case metadata.KindTypeConversion:
+			candidate = convertedHandler(arg)
+		case metadata.KindCall:
+			if wrappedHandlerDepth(arg, depth+1) != nil {
+				return nil // a function is wrapped beside whatever else there is
+			}
+			candidate = wrappedParam(cp, arg, node, depth+1)
+		default:
+			if !shaped {
+				continue
+			}
+		}
+		if namesAFunction(candidate) {
+			return nil
+		}
+		if !paramHoldsHandler(cp, candidate, node, depth) {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = candidate
+	}
+	return found
+}
+
+// paramHoldsHandler reports whether arg is a parameter whose caller passed a
+// handler that is known: a function, a closure, inline or in a local of the
+// caller's, or a middleware call around one of these.
+func paramHoldsHandler(cp ContextProvider, arg *metadata.CallArgument, node TrackerNodeInterface, depth int) bool {
+	if arg == nil || !arg.Param {
+		return false
+	}
+	held, heldNode := arg, node
+	for hop := 0; hop < paramHopLimit; hop++ {
+		// The value role: a parameter the function overwrites no longer holds
+		// what the caller passed.
+		held, heldNode = paramViaParent(held, heldNode, true)
+		if held == nil {
+			return false
+		}
+		held = handlerArgValue(held)
+		if namesAFunction(held) || closureAt(cp, heldNode, held) != nil ||
+			wrappedParam(cp, held, heldNode, depth+1) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // middlewareShaped reports whether a call's callee takes and returns the same
 // type — the middleware shape in every framework (`func(http.Handler)
 // http.Handler`, `func(echo.HandlerFunc) echo.HandlerFunc`, and a
@@ -3324,6 +3572,9 @@ func calleeFunctionOf(call *metadata.CallArgument) *metadata.Function {
 // `h.Create(db)` the `db` ident names a value, not a function, so the factory
 // call stays the handler.
 func namesAFunction(arg *metadata.CallArgument) bool {
+	if namesVariable(arg) {
+		return false // whatever function shares its name (issue #874)
+	}
 	if arg == nil {
 		return false
 	}

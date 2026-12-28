@@ -49,6 +49,9 @@ func TestQualifyFieldType(t *testing.T) {
 		// alone so it stays inline all the way down.
 		{"nested slice of primitives", "[][]string", "[][]string"},
 		{"map of nested primitive slices", "map[string][][]int", "map[string][][]int"},
+		// The package in the method result does not qualify the interface (#847).
+		{"inline interface", "interface{M() time.Time}", "interface{M() time.Time}"},
+		{"nested inline interface", "map[string][]interface{M() time.Time}", "map[string][]interface{M() time.Time}"},
 		// Already-qualified leaves and empty input are untouched.
 		{"already qualified", "[][]other.Item", "[][]other.Item"},
 		{"stdlib qualified", "map[string]time.Duration", "map[string]time.Duration"},

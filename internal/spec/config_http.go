@@ -132,6 +132,7 @@ func stdlibHandlerResponsePatterns() []ResponsePattern {
 func DefaultHTTPConfig() *APISpecConfig {
 	return &APISpecConfig{
 		Framework: FrameworkConfig{
+			IgnoredHeaders: proxyHeaders(),
 			// A handler passed as a value (r.Handle("/x", h)) is invoked through
 			// http.Handler; without this its body is unreachable (issue #204).
 			HandlerInterfaceMethods: []string{"ServeHTTP"},
@@ -426,6 +427,24 @@ func sinkVars() []string {
 	return []string{
 		`^io(/ioutil)?\.Discard$`,
 		`^os\.Std(out|err)$`,
+	}
+}
+
+// proxyHeaders are the request headers a proxy or load balancer sets, which an
+// API client never sends (issue #1056). Names are compared without case.
+func proxyHeaders() []string {
+	return []string{
+		"X-Forwarded-For",
+		"X-Forwarded-Host",
+		"X-Forwarded-Proto",
+		"X-Forwarded-Protocol",
+		"X-Forwarded-Ssl",
+		"X-Forwarded-Port",
+		"X-Real-IP",
+		"X-Url-Scheme",
+		"Front-End-Https",
+		"Forwarded",
+		"Via",
 	}
 }
 

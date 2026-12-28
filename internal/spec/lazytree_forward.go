@@ -163,30 +163,37 @@ func (r *returnResolver) forwardParamOf(name string, fn *metadata.Call, hops int
 				fp.tops = appendPlace(fp.tops, t)
 			}
 		} else {
-			place, ok := r.argPlace(arg, c, hops+1)
-			if !ok {
-				fp.full = false
-				continue
-			}
-			link.top = place
-			if len(place.path) > 0 {
-				// A value a helper returned (`sa := Suffixed(mk, "/sa")`) is
-				// placed at a copy of a call inside the helper, and its argument
-				// node still stands for the producers its variable traces to —
-				// mk, whose other calls (`mk.Group("/sb")`) a frame there would
-				// nest under /mk/sa. A direct binding hangs no frame beneath such
-				// a place either: the level below hangs beneath the place itself.
-				link.hasFrame = false
-			}
-			if !link.hasFrame && len(place.path) == 0 && place.key == arg.ID() {
-				// Listed twice, the call has no one argument node to hang
-				// beneath, and its callee copy carries no invocation.
-				if link.inline = argOf(c, arg); link.inline == nil {
+			// One link per group the argument may hold: usually one, several
+			// where a variable was handed on after an `if` (#1071).
+			for _, write := range r.t.argWritesOf(arg, c) {
+				l := link
+				place, ok := r.bindPlace(paramBind{arg: arg, edge: c, write: write}, hops+1)
+				if !ok {
 					fp.full = false
 					continue
 				}
+				l.top = place
+				if len(place.path) > 0 {
+					// A value a helper returned (`sa := Suffixed(mk, "/sa")`) is
+					// placed at a copy of a call inside the helper, and its argument
+					// node still stands for the producers its variable traces to —
+					// mk, whose other calls (`mk.Group("/sb")`) a frame there would
+					// nest under /mk/sa. A direct binding hangs no frame beneath such
+					// a place either: the level below hangs beneath the place itself.
+					l.hasFrame = false
+				}
+				if !l.hasFrame && len(place.path) == 0 && place.key == arg.ID() {
+					// Listed twice, the call has no one argument node to hang
+					// beneath, and its callee copy carries no invocation.
+					if l.inline = argOf(c, arg); l.inline == nil {
+						fp.full = false
+						continue
+					}
+				}
+				fp.tops = appendPlace(fp.tops, place)
+				fp.links = append(fp.links, l)
 			}
-			fp.tops = appendPlace(fp.tops, place)
+			continue
 		}
 		fp.links = append(fp.links, link)
 	}
@@ -250,7 +257,10 @@ func (h *forwardHanger) attachments(fp *forwardParam) []forwardAttach {
 				h.hangFrame(a, link.frame)
 			}
 		}
-		out = append(out, forwardAttach{frame: &link.frame})
+		// An argument that may hold several groups has one frame, hung under each.
+		if !slices.ContainsFunc(out, func(a forwardAttach) bool { return a.frame != nil && a.frame.arg == link.frame.arg }) {
+			out = append(out, forwardAttach{frame: &link.frame})
+		}
 	}
 	h.attaches[fp] = out
 	return out

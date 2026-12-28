@@ -47,6 +47,8 @@ type ContextProviderImpl struct {
 	// -> the package-level variables some function body assigns.
 	reassigned map[string]map[string]bool
 
+	verbChains map[string]*verbListChain
+
 	// sliceEnds backs sliceEndAt: one answer per call that spreads a slice and
 	// way of reading it, whichever invocation and however many tree nodes ask.
 	sliceEnds map[sliceEndKey]*sliceEnd
@@ -54,6 +56,8 @@ type ContextProviderImpl struct {
 	// storesIn backs sliceReader.stores: whether a function stores in a
 	// slice it is passed.
 	storesIn map[metadata.HandedSlice]bool
+
+	edgesAt map[int][]*metadata.CallGraphEdge
 }
 
 // NewContextProvider creates a new context provider
@@ -109,7 +113,7 @@ func (c *ContextProviderImpl) ConstantValue(arg *metadata.CallArgument) (string,
 		if arg.X == nil || arg.Sel == nil {
 			return "", false
 		}
-		return c.constantInPackage(selectorPackageKey(arg.X), arg)
+		return c.constantInPackage(c.selectorPackageKey(arg.X), arg)
 	case metadata.KindIdent:
 		return c.constantInPackage(arg.GetPkg(), arg)
 	}
@@ -225,14 +229,29 @@ func (c *ContextProviderImpl) reassignedPackageVar(pkgKey, name string) bool {
 
 // selectorPackageKey derives the package a selector's base refers to, matching
 // how the renderer composes it.
-func selectorPackageKey(x *metadata.CallArgument) string {
+func (c *ContextProviderImpl) selectorPackageKey(x *metadata.CallArgument) string {
 	if x == nil {
 		return ""
 	}
-	if x.Type == -1 && !strings.HasSuffix(x.GetPkg(), x.GetName()) {
+	if x.Type == -1 && !c.isPackageQualifier(x) {
 		return x.GetPkg() + "/" + x.GetName()
 	}
 	return x.GetPkg()
+}
+
+// isPackageQualifier reports whether an untyped identifier names the package it
+// carries. Guessing the package's name from its directory is wrong whenever
+// they differ (`package uipkg` in `ui/`, a `go-foo` directory). For a package
+// metadata records, its declared name is the fact and alone decides. The
+// path-suffix guess survives only for packages outside the loaded set (stdlib,
+// dependencies), whose names metadata does not record. A /vN segment is dropped
+// only for that guess.
+func (c *ContextProviderImpl) isPackageQualifier(arg *metadata.CallArgument) bool {
+	if declared := c.meta.PackageDeclaredName(arg.GetPkg()); declared != "" {
+		return declared == arg.GetName()
+	}
+	return strings.HasSuffix(arg.GetPkg(), arg.GetName()) ||
+		strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName())
 }
 
 // callArgToString converts a call argument to a string representation
@@ -344,7 +363,9 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 					// re-qualified with the package the argument appears in,
 					// producing names like `<caller pkg>-->time.Time` that match
 					// no metadata entry and no externalTypes key (issue #329).
-					if core := typemodel.Parse(argType).Core(); core == nil || core.Pkg == "" {
+					// Deeper wrappers can still enclose a nameless interface (#847).
+					core := typemodel.Parse(argType).Core()
+					if core == nil || (core.Pkg == "" && !core.IsInterfaceLiteral()) {
 						// Re-add package prefix
 						argType = arg.GetPkg() + TypeSep + argType
 					}
@@ -363,23 +384,16 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 
 		var argName string
 
-		// A package qualifier renders as its import path. Guessing the
-		// package's name from its directory is wrong whenever they differ
-		// (`package uipkg` in `ui/`, a `go-foo` directory): the
-		// qualifier then rendered as `path/name`, and every symbol selected
-		// from it carried the import path twice (#909). For a package metadata
-		// records, its declared name is the fact and alone decides. The
-		// path-suffix guess survives only for packages outside the loaded set
-		// (stdlib, dependencies), whose names metadata does not record.
-		declared := c.meta.PackageDeclaredName(arg.GetPkg())
-		isQualifier := declared == arg.GetName() ||
-			(declared == "" && strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName()))
-		if arg.GetType() == "" && isQualifier {
-			argName = DefaultPackageName(arg.GetPkg())
+		// A package qualifier renders as its import path. Rendered as `path/name`,
+		// every symbol selected from it carried the import path twice (#909).
+		// A /vN segment stays: the path is what the mapper and the handler
+		// lookups compare with (#940).
+		if arg.GetType() == "" && c.isPackageQualifier(arg) {
+			argName = arg.GetPkg()
 		} else if arg.GetType() != "" {
-			argName = DefaultPackageName(arg.GetPkg()) + "." + arg.GetName()
+			argName = arg.GetPkg() + "." + arg.GetName()
 		} else {
-			argName = DefaultPackageName(arg.GetPkg()) + "/" + arg.GetName()
+			argName = arg.GetPkg() + "/" + arg.GetName()
 		}
 
 		// Fallback to variable name
@@ -388,17 +402,16 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 	case metadata.KindSelector:
 		// Handle selector expressions (e.g., pkg.X.Sel)
 		if arg.X != nil {
-			pkgKey := selectorPackageKey(arg.X)
+			pkgKey := c.selectorPackageKey(arg.X)
 
 			if value, ok := c.constantInPackage(pkgKey, arg); ok {
 				return value
 			}
 			// A type written in place (`lib.T{}`, `lib.Num(1)`) carries its package's
 			// full path on the selector. Rendering the qualifier from the ident
-			// goes through DefaultPackageName, which drops a /vN suffix and, for a
-			// path whose last element is not the package name (`foo.v4`), guesses
-			// the name wrong, so the component was named for another package than
-			// the one the same type reaches through a variable (#982).
+			// guesses the name wrong for a path whose last element is not the
+			// package name (`foo.v4`), so the component was named for another
+			// package than the one the same type reaches through a variable (#982).
 			if arg.X.GetKind() == metadata.KindIdent && arg.X.GetType() == "" &&
 				arg.Sel != nil && arg.Sel.GetPkg() != "" && arg.Sel.GetPkg() == arg.X.GetPkg() &&
 				arg.Sel.GetType() == arg.Sel.GetName() {
@@ -608,7 +621,8 @@ func DefaultPackageName(pkgPath string) string {
 
 // builtinPassThrough reports whether ref is a builtin type shape the argument
 // renderer returns verbatim: a map, or a builtin name that is bare, one
-// pointer deep, or a slice of either ([]byte, []*int, *string, error, any).
+// pointer deep, or a slice of either ([]byte, []*int, *string, error, any). An
+// interface written in place has no package either.
 // Deeper wrappers (**T, [][]T) and package-qualified names are not builtins.
 func builtinPassThrough(ref *typemodel.TypeRef) bool {
 	if ref == nil {
@@ -634,7 +648,7 @@ func builtinPassThrough(ref *typemodel.TypeRef) bool {
 		"error", "interface{}", "any":
 		return true
 	}
-	return false
+	return inner.IsInterfaceLiteral()
 }
 
 // strPtr returns a pointer to the given string (helper for separator passing)

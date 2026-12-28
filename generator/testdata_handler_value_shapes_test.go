@@ -529,7 +529,7 @@ func checkWrappedHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 
 // responseRefTargets returns the components a response's content references,
 // directly or as anyOf/oneOf members — defined or not, so a caller can fail on
-// a member that dangles (noDanglingRefs walks component schemas only).
+// a member that dangles.
 func responseRefTargets(out *spec.OpenAPISpec, resp intspec.Response) []string {
 	const prefix = "#/components/schemas/"
 	var refs []string
@@ -565,9 +565,7 @@ func hasSuffixIn(refs []string, suffix string) bool {
 
 // responseRefsComponent reports whether the response at status has a content
 // schema whose $ref names a component ending in name AND that component is
-// defined. noDanglingRefs only walks component schemas, so without the second
-// check a route could pass while pointing at a component that was never
-// registered.
+// defined.
 func responseRefsComponent(out *spec.OpenAPISpec, responses map[string]intspec.Response, status, name string) bool {
 	const prefix = "#/components/schemas/"
 	resp, ok := responses[status]

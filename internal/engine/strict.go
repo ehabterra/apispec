@@ -188,13 +188,24 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 		len(e.unresolvedSecurity), plural(len(e.unresolvedSecurity), "it", "them"),
 		namedMiddleware(e.unresolvedSecurity), variableAdvice(e.unresolvedSecurity))
 
+	// Variables the security walk could not settle, which are no auth finding but
+	// leave a route that may be guarded without security. Counted with the
+	// security category, and told apart because the remedy of each is a mapping
+	// on the variable's name.
+	add(StrictSecurity, len(e.unreadMiddleware),
+		"%d middleware variable(s) hold a value that could not be read, so the operations behind them may be guarded and are documented without security: %s.%s",
+		len(e.unreadMiddleware), namedMiddleware(e.unreadMiddleware), intspec.VariableMiddlewareAdvice)
+	add(StrictSecurity, len(e.packageMappedMiddleware),
+		"%d middleware variable(s) are covered only by a mapping on a package or receiver, which says nothing about what they hold, so the operations behind them are documented without its scheme: %s.%s",
+		len(e.packageMappedMiddleware), namedMiddleware(e.packageMappedMiddleware), intspec.VariableMiddlewareAdvice)
+
 	// Two shapes of "the endpoint is missing entirely", reported apart because
 	// the remedies are different and a run can only be in one of them: nothing
 	// matched at all, or registrations matched and lost their path. Ordered the
 	// way reportNoRoutes orders them, for the same reason (issue #428).
 	if len(e.unresolvedPaths) > 0 {
 		add(StrictPaths, len(e.unresolvedPaths),
-			"%d registration(s) build their path at runtime and are not documented",
+			"%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are not documented",
 			len(e.unresolvedPaths))
 	} else if e.routeDiscovery.NothingMatched() {
 		add(StrictPaths, 1,
