@@ -333,6 +333,7 @@ func (e *Extractor) enableBarrenPruning() {
 		return v
 	})
 	lazy.SetMountPrefix(e.addsMountPrefix)
+	lazy.SetScopesCallback(e.scopesCallback)
 }
 
 // addsMountPrefix reports whether the call is a mount or group whose path is not
@@ -340,4 +341,18 @@ func (e *Extractor) enableBarrenPruning() {
 func (e *Extractor) addsMountPrefix(edge *metadata.CallGraphEdge) bool {
 	mount, ok := e.executeMountPattern(edgeOnlyNode{edge: edge})
 	return ok && len(mountSegments(mount.Path)) > 0
+}
+
+// scopesCallback reports whether the call runs the function it is handed on a
+// router it makes: a mount, or a group or route callback whose router comes with
+// no path to mount (chi's `r.Group(fn)`).
+func (e *Extractor) scopesCallback(edge *metadata.CallGraphEdge) bool {
+	if _, ok := e.executeMountPattern(edgeOnlyNode{edge: edge}); ok {
+		return true
+	}
+	switch getString(e.metadata(), edge.Callee.Name) {
+	case "Group", "Route", "Mount":
+		return true
+	}
+	return false
 }

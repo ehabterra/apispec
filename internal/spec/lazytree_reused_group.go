@@ -526,6 +526,11 @@ func (t *LazyTree) placeCapturedParams() {
 		if !edge.Capture.Param && !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) {
 			continue
 		}
+		// A declared function is placed only where every way it is reached is
+		// known; otherwise the registration stays where v0.5.20 left it.
+		if !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) && !t.reachKnown(edge.Capture) {
+			continue
+		}
 		t.claimed[edge] = true
 		key := edge.Capture.From.BaseID()
 		t.capturedUnder[key] = append(t.capturedUnder[key], edge)
@@ -536,6 +541,50 @@ func (t *LazyTree) placeCapturedParams() {
 		})
 		t.capturedUnder[key] = edges
 	}
+}
+
+// reachKnown reports whether every way the declared function a capture belongs
+// to is reached is known: it is called, or it is the callback a Route, Group or
+// Mount call runs on a router of its own. A function that is also used as a
+// value anywhere else (an argument of an ordinary call, a field, a slice, a map,
+// a variable, a return) may run on any router, and its parameter is not the one
+// its own registrations are placed under (issue #1133).
+func (t *LazyTree) reachKnown(c *metadata.Capture) bool {
+	if c.FromFunc == "" || t.scopesCallback == nil {
+		return false
+	}
+	if known, asked := t.reachMemo[c.FromFunc]; asked {
+		return known
+	}
+	known := t.reachFor(c.FromFunc)
+	if t.reachMemo == nil {
+		t.reachMemo = map[string]bool{}
+	}
+	t.reachMemo[c.FromFunc] = known
+	return known
+}
+
+// reachFor answers reachKnown for the function with the FuncValueUses key fn.
+func (t *LazyTree) reachFor(fn string) bool {
+	uses := t.meta.FuncValueUses[fn]
+	if len(uses) == 0 {
+		return true
+	}
+	if slices.Contains(uses, "") {
+		return false
+	}
+	need := map[string]bool{}
+	for _, at := range uses {
+		need[at] = true
+	}
+	for i := range t.meta.CallGraph {
+		edge := &t.meta.CallGraph[i]
+		at := getString(t.meta, edge.Position)
+		if need[at] && t.scopesCallback(edge) {
+			delete(need, at)
+		}
+	}
+	return len(need) == 0
 }
 
 // registersOrLeads reports whether a call is a registration, leads to one, or has
