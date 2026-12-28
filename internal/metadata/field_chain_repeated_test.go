@@ -34,13 +34,40 @@ func main() {
 	reg(b.Step("a").Field.Sub("b").Step("c"))
 }
 `)
-	steps := 0
+	var reg *CallGraphEdge
+	var steps []*CallGraphEdge
 	for i := range meta.CallGraph {
-		if meta.StringPool.GetString(meta.CallGraph[i].Callee.Name) == "Step" {
-			steps++
+		e := &meta.CallGraph[i]
+		switch meta.StringPool.GetString(e.Callee.Name) {
+		case "reg":
+			reg = e
+		case "Step":
+			steps = append(steps, e)
 		}
 	}
-	if steps != 2 {
-		t.Errorf("Step edges = %d, want 2", steps)
+	if len(steps) != 2 {
+		t.Fatalf("Step edges = %d, want 2", len(steps))
+	}
+	if reg == nil || len(reg.Args) != 1 {
+		t.Fatal("reg edge or its argument missing")
+	}
+	var outer *CallGraphEdge
+	for _, step := range steps {
+		if step.Callee.Position != step.Position {
+			outer = step
+		}
+	}
+	if outer == nil {
+		t.Fatal("no outer Step edge keyed by its selector position")
+	}
+	if got := reg.Args[0].Edge; got == nil || got.Callee.Position != outer.Callee.Position {
+		t.Errorf("reg's argument links to %s, want the outer Step of the chain", describeEdge(meta, got))
+	}
+	x, ok := reg.ParamArgMap["x"]
+	if !ok {
+		t.Fatalf("reg has no argument for x: %v", reg.ParamArgMap)
+	}
+	if x.Edge == nil || x.Edge.Callee.Position != outer.Callee.Position {
+		t.Errorf("reg's parameter x links to %s, want the outer Step of the chain", describeEdge(meta, x.Edge))
 	}
 }
