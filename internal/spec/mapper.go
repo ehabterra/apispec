@@ -2446,7 +2446,8 @@ func qualifyFieldType(fieldType, pkgName string) string {
 // duplicate component under an unqualified name.
 func qualifyTypeRef(ref *typemodel.TypeRef, pkgName string) bool {
 	leaf := namedLeaf(ref)
-	if leaf == nil || leaf.Name == "" || leaf.Pkg != "" || metadata.IsPrimitiveType(leaf.Name) {
+	if leaf == nil || leaf.Name == "" || leaf.Pkg != "" ||
+		metadata.IsPrimitiveType(leaf.Name) || leaf.IsInterfaceLiteral() {
 		return false
 	}
 	leaf.Pkg = pkgName
