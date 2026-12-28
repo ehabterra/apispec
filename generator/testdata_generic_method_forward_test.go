@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/spec"
@@ -27,6 +28,11 @@ import (
 func TestTestdata_GenericMethodForward(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "generic_method_forward", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	for name, schema := range out.Components.Schemas {
+		if name != "generic-method-forward_T" && strings.Contains(schema.Description, "unresolved type") {
+			t.Errorf("component %s is unresolved: %s", name, schema.Description)
+		}
+	}
 
 	for _, path := range []string{"/via", "/direct"} {
 		op := opFor(out.Paths[path], "POST")
