@@ -210,13 +210,10 @@ func (e *Extractor) reportWithRouters(routes []*RouteInfo) {
 	}
 	isWith := func(edge *metadata.CallGraphEdge) bool { return guardsRoute(edge) && !registers(edge) }
 
-	// Which callees can be a With at all is decided on the first edge of each
-	// callee, then every edge of the ones that can is tested on its own.
+	// Every edge is tested on its own: a pattern may name the function it is
+	// called in, so one edge of a callee does not speak for the others.
 	var withs []*metadata.CallGraphEdge
 	for _, bucket := range meta.Callees {
-		if len(bucket) == 0 || !guardsRoute(bucket[0]) {
-			continue
-		}
 		for _, edge := range bucket {
 			if isWith(edge) {
 				withs = append(withs, edge)
@@ -270,12 +267,15 @@ func (e *Extractor) reportWithRouters(routes []*RouteInfo) {
 
 	attach := func(c *withCall, route *RouteInfo) {
 		c.seen = true
-		if !c.lacking && !routeCarries(route, c) {
+		if !c.lacking && !e.carries(route, c) {
 			c.lacking = true
 		}
 	}
 	reads := map[string]variableRead{}
 	for _, route := range routes {
+		if _, dropped := undocumentablePath(route); dropped {
+			continue // reported for its path, and not in the document at all
+		}
 		var below *metadata.CallGraphEdge
 		on := "" // the variable the route goes through in below's function
 		for n := route.Node; n != nil; n = n.GetParent() {
@@ -330,10 +330,15 @@ func (e *Extractor) reportWithRouters(routes []*RouteInfo) {
 		}
 		file, line, col := positionOfInstanceID(c.edge.Callee.ID())
 		e.withUnguarded = append(e.withUnguarded,
-			fmt.Sprintf("With(%s) at %s:%d:%d", strings.Join(c.labels, ", "), filepath.Base(file), line, col))
+			fmt.Sprintf("With(%s) at %s:%d:%d", strings.Join(c.labels, ", "), shortFile(file), line, col))
 	}
 	slices.Sort(e.withUnguarded)
-	e.withUnguarded = slices.Compact(e.withUnguarded)
+}
+
+// shortFile is the file with the directory it is in, which tells the
+// `routes.go` of one package from that of another.
+func shortFile(file string) string {
+	return filepath.ToSlash(filepath.Join(filepath.Base(filepath.Dir(file)), filepath.Base(file)))
 }
 
 // callersOf lists the distinct functions the calls are made in.
@@ -378,7 +383,8 @@ func (e *Extractor) withGuards(w *metadata.CallGraphEdge, matchers []SecurityPat
 						guards = true
 					}
 				}
-				if len(sec.reqs) == 0 && !sec.public && e.signalsAuth(alt, meta) {
+				// Middleware a mapping decides (Skip) is not asked what its body reads.
+				if len(sec.reqs) == 0 && !sec.public && !e.mapped(alt) && e.signalsAuth(alt, meta) {
 					guards = true
 				}
 			}
@@ -397,12 +403,27 @@ func (e *Extractor) withGuards(w *metadata.CallGraphEdge, matchers []SecurityPat
 	return c
 }
 
-// routeCarries reports whether the route's documented security holds every
-// scheme the call's middleware maps to, or any security at all for middleware
-// that maps to none.
-func routeCarries(route *RouteInfo, c *withCall) bool {
+// mapped reports whether a securityMappings entry decides the middleware,
+// itself or what it calls.
+func (e *Extractor) mapped(ref MiddlewareRef) bool {
+	_, _, unresolved, _ := resolveSecurityWithShapes(e.expandMiddlewareRefs([]MiddlewareRef{ref}), e.cfg.SecurityMappings)
+	return len(unresolved) == 0
+}
+
+// carries reports whether the route's documented security holds every scheme the
+// call's middleware maps to, or any security at all for middleware that maps to
+// none. A route with none of its own has the document's; an empty list that is
+// not nil is a route declared public.
+//
+// A scheme counts where it is one of several alternatives: a With directly in
+// front of the route adds nothing to them either, so the document is the same.
+func (e *Extractor) carries(route *RouteInfo, c *withCall) bool {
+	security := route.Security
+	if security == nil {
+		security = e.cfg.Security
+	}
 	have := map[string]bool{}
-	for _, req := range route.Security {
+	for _, req := range security {
 		for name := range req {
 			have[name] = true
 		}

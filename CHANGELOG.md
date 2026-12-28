@@ -28,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guarded router handed to a method called through an interface, to a function
   value or to a literal called on the spot, or taken through a type assertion.
   Write `r.With(auth)` directly in front of each route, or use
-  `r.Group(func(r chi.Router) { r.Use(auth); … })`. Documenting these routes with
+  `r.Group(func(r chi.Router) { r.Use(auth); … })`. A few forms stay silent, such
+  as a copy of the variable; `docs/LIMITATIONS.md` lists them. Documenting these routes with
   their security is tracked in #1169 to #1172 (#1169, thanks
   @AbdAlrahmanAlQaroot in #1175).
 - **A struct that gets `MarshalJSON` or `MarshalText` by embedding is no longer

@@ -7,6 +7,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -21,6 +22,14 @@ func guard(next http.Handler) http.Handler {
 
 func logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+	})
+}
+
+// skipped reads a credential, and a mapping says it is no security.
+func skipped(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Seen", r.Header.Get("Authorization"))
 		next.ServeHTTP(w, r)
 	})
 }
@@ -94,6 +103,12 @@ func quiet(open, used chi.Router) {
 	var m module2 = users{}
 	m.Two(open, p)
 	two(open, used.With(guard))
+
+	s := open.With(skipped)
+	s.Get("/skipped", h)
+	// The path cannot be read, so the document has no such route.
+	u := open.With(guard)
+	u.Get(os.Getenv("ROUTE"), h)
 
 	// Nothing is registered on this one.
 	n := open.With(guard)
