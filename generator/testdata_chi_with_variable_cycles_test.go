@@ -71,10 +71,14 @@ func TestTestdata_ChiWithVariableCycles(t *testing.T) {
 			t.Errorf("GET %s missing", path)
 		}
 	}
-	for _, name := range []string{"r", "a", "b", "v24a", "v24b"} {
+	// v24a is With(auth) whichever write ran, so only v24b is undecided.
+	for _, name := range []string{"r", "a", "b", "v24b"} {
 		if !named[name] {
 			t.Errorf("router variable %q not reported; reported: %v", name, named)
 		}
+	}
+	if named["v24a"] {
+		t.Error("v24a reported, though every write of it applies auth")
 	}
 	// The mount's route carries auth with admin beside it: nothing to report.
 	for _, v := range res.g.engine.GetUndecidedRouters() {
