@@ -211,7 +211,10 @@ func sortedFunctionNames(file *metadata.File) []string {
 func blockContains(b metadata.Block, pos codePos) bool {
 	afterStart := pos.line > b.StartLine || (pos.line == b.StartLine && pos.col >= b.StartCol)
 	beforeEnd := pos.line < b.EndLine || (pos.line == b.EndLine && pos.col <= b.EndCol)
-	return afterStart && beforeEnd
+	skipped := b.SkipFrom.Line > 0 &&
+		(pos.line > b.SkipFrom.Line || (pos.line == b.SkipFrom.Line && pos.col >= b.SkipFrom.Col)) &&
+		(pos.line < b.SkipTo.Line || (pos.line == b.SkipTo.Line && pos.col < b.SkipTo.Col))
+	return afterStart && beforeEnd && !skipped
 }
 
 // dominates reports whether every execution that reaches later must first have

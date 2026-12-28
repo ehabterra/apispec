@@ -1598,6 +1598,9 @@ type Block struct {
 	// loop repeats from Head to the body's end, not over the body alone. Not
 	// serialized: an in-memory fact for the spec layer.
 	Head SourcePoint `yaml:"-"`
+
+	SkipFrom SourcePoint `yaml:"-"`
+	SkipTo   SourcePoint `yaml:"-"`
 }
 
 // BlockKind names what opened a Block. A string rather than a packed enum
