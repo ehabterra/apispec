@@ -549,6 +549,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	}
 
 	metadata.BuildCallGraphMaps()
+	metadata.dropRecordable()
 
 	roots := metadata.CallGraphRoots()
 	walked := make(map[*CallGraphEdge]bool, len(metadata.CallGraph))
@@ -4079,8 +4080,22 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 
 					addLiteralFieldStores(nd, seenLiterals, assignmentsInFunc, fnInfo, calleePkg, fset, metadata)
 
+					var stmts []*ast.AssignStmt
 					switch expr := nd.(type) {
 					case *ast.AssignStmt:
+						stmts = append(stmts, expr)
+					case *ast.DeclStmt:
+						// A local `var` makes the same assignment `:=` does, but
+						// only for a name no other variable shares: the tracker
+						// binds router names per function, not per variable, so
+						// a shadowed or reused name stays unrecorded, as before.
+						for _, d := range declAssigns(expr) {
+							if declIsRecordable(metadata.recordableVars(fn, fnInfo), d) {
+								stmts = append(stmts, d)
+							}
+						}
+					}
+					for _, expr := range stmts {
 						// IMPORTANT: The `file` argument in processAssignment should be the file of the *callee*,
 						// not the caller. Otherwise, info.ObjectOf might return nil for objects not in the caller's file.
 						// We need to find the correct `*ast.File` object for the callee's declaration.
@@ -4949,4 +4964,196 @@ func registerEmbeddedInterfaceResolution(kv *ast.KeyValueExpr, structTypeName, p
 		position := metadata.positionString(kv.Pos(), fset)
 		metadata.RegisterInterfaceResolution(fieldName, structTypeName, pkgName, concreteType, position)
 	}
+}
+
+// lhsRoot strips selectors, indexes, dereferences, type assertions and
+// parentheses off the left side of an assignment: `t.g[i] = v` writes into t.
+func lhsRoot(e ast.Expr) ast.Expr {
+	for {
+		switch x := e.(type) {
+		case *ast.SelectorExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.TypeAssertExpr:
+			e = x.X
+		default:
+			return e
+		}
+	}
+}
+
+// returnedNames collects the names a function hands back: those in its return
+// statements and named results, plus, to a fixpoint, every name such a value
+// is built from (assignments and `var` declarations rooted at a returned name,
+// including stores through a field or element, and calls that take a returned
+// name, such as a setter or append). A flow into an error-typed value does not
+// count, decided by the go/types type: an error carries no router, and
+// `if err := reg(g); err != nil { return err }` must not hold g back.
+//
+// A call that mentions a returned name counts all its names, so a group may be
+// held back without need; its output is then that of a variable that is not
+// recorded. Flows through a range clause, a channel, a pointer alias or a
+// closure that stores are not followed: the tracker does not follow them either.
+func returnedNames(fn *ast.FuncDecl, info *types.Info) map[string]bool {
+	returned := map[string]bool{}
+	// Only a variable carries a value: not nil, a function, a method or a field.
+	mark := func(e ast.Node) (grew bool) {
+		ast.Inspect(e, func(x ast.Node) bool {
+			id, ok := x.(*ast.Ident)
+			if !ok || returned[id.Name] {
+				return true
+			}
+			if v, isVar := info.ObjectOf(id).(*types.Var); isVar && !v.IsField() {
+				returned[id.Name] = true
+				grew = true
+			}
+			return true
+		})
+		return grew
+	}
+	isReturned := func(e ast.Node) (hit bool) {
+		ast.Inspect(e, func(x ast.Node) bool {
+			if id, ok := x.(*ast.Ident); ok && returned[id.Name] && !isErrorType(info.TypeOf(id)) {
+				hit = true
+			}
+			return !hit
+		})
+		return hit
+	}
+	if fn.Type.Results != nil {
+		for _, f := range fn.Type.Results.List {
+			for _, n := range f.Names {
+				returned[n.Name] = true
+			}
+		}
+	}
+	var stmts []*ast.AssignStmt
+	var calls []*ast.CallExpr
+	// A return in a function literal hands its value to whoever calls the
+	// literal. It reaches fn's caller only with the literal itself, which mark
+	// reads whole.
+	var collect func(root ast.Node, own bool)
+	collect = func(root ast.Node, own bool) {
+		ast.Inspect(root, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.FuncLit:
+				collect(n.Body, false)
+				return false
+			case *ast.ReturnStmt:
+				for _, e := range n.Results {
+					if own && !isErrorType(info.TypeOf(e)) {
+						mark(e)
+					}
+				}
+			case *ast.AssignStmt:
+				stmts = append(stmts, n)
+			case *ast.DeclStmt:
+				stmts = append(stmts, declAssigns(n)...)
+			case *ast.CallExpr:
+				calls = append(calls, n)
+			}
+			return true
+		})
+	}
+	collect(fn.Body, true)
+	for grew := true; grew; {
+		grew = false
+		for _, st := range stmts {
+			for i, l := range st.Lhs {
+				id, ok := lhsRoot(l).(*ast.Ident)
+				if !ok || !returned[id.Name] || isErrorType(info.TypeOf(l)) {
+					continue
+				}
+				if len(st.Rhs) == len(st.Lhs) {
+					grew = mark(st.Rhs[i]) || grew
+				} else {
+					for _, r := range st.Rhs {
+						grew = mark(r) || grew
+					}
+				}
+			}
+		}
+		for _, c := range calls {
+			if isReturned(c) {
+				grew = mark(c) || grew
+			}
+		}
+	}
+	return returned
+}
+
+// dropRecordable releases the per-function cache, which keeps syntax trees
+// alive, once nothing reads it any more.
+func (m *Metadata) dropRecordable() {
+	m.recordableMu.Lock()
+	m.recordable = nil
+	m.recordableMu.Unlock()
+}
+
+// declIsRecordable reports whether every name d declares is in the recordable
+// set of its function.
+func declIsRecordable(ok map[string]bool, d *ast.AssignStmt) bool {
+	for _, l := range d.Lhs {
+		id, isID := l.(*ast.Ident)
+		if !isID {
+			return false
+		}
+		if id.Name != "_" && !ok[id.Name] {
+			return false
+		}
+	}
+	return true
+}
+
+// recordableVars returns the names of fn's local `var` declarations that may be
+// recorded as assignments: a name that no other variable of fn, and nothing
+// visible around it, has (go/types scopes), and that fn does not return. The
+// tracker binds router names per function rather than per variable, so a
+// shared name could not say which variable a route belongs to. A returned
+// variable stays out because its caller binds the result to its own name, and
+// the callee's name would then be read at every use of a same-named variable
+// there. Computed once per function; the cache is dropped once the call graph
+// is built, since it keys on syntax trees.
+func (m *Metadata) recordableVars(fn *ast.FuncDecl, info *types.Info) map[string]bool {
+	m.recordableMu.Lock()
+	defer m.recordableMu.Unlock()
+	if out, ok := m.recordable[fn]; ok {
+		return out
+	}
+	out := map[string]bool{}
+	if m.recordable == nil {
+		m.recordable = map[*ast.FuncDecl]map[string]bool{}
+	}
+	m.recordable[fn] = out
+	if info == nil || fn.Body == nil || info.Scopes[fn.Type] == nil {
+		return out
+	}
+	top := info.Scopes[fn.Type]
+	count := map[string]int{}
+	var walk func(*types.Scope)
+	walk = func(sc *types.Scope) {
+		for _, n := range sc.Names() {
+			count[n]++
+		}
+		for i := 0; i < sc.NumChildren(); i++ {
+			walk(sc.Child(i))
+		}
+	}
+	walk(top)
+	returned := returnedNames(fn, info)
+	for name, n := range count {
+		if n != 1 || returned[name] {
+			continue
+		}
+		if _, o := top.Parent().LookupParent(name, token.NoPos); o != nil {
+			continue
+		}
+		out[name] = true
+	}
+	return out
 }

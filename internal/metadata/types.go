@@ -195,6 +195,10 @@ type Metadata struct {
 	Packages  map[string]*Package `yaml:"packages,omitempty"`
 	CallGraph []CallGraphEdge     `yaml:"call_graph,omitempty"`
 
+	// recordable caches recordableVars per function. Not serialised.
+	recordableMu sync.Mutex
+	recordable   map[*ast.FuncDecl]map[string]bool
+
 	Callers         map[string][]*CallGraphEdge `yaml:"-"`
 	ParentFunctions map[string][]*CallGraphEdge `yaml:"-"`
 	Callees         map[string][]*CallGraphEdge `yaml:"-"`

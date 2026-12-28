@@ -33,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Only the value passed for that parameter is read now. A function called with
   different middleware documents neither on its copy, and a parameter used
   without a copy is still not followed (#1044) (#1060).
+- **A router group declared with `var` keeps its prefix in a function.**
+  `var g = r.Group("/a")` (also typed, and `var a, b = …`) was read as nothing
+  inside a function or method, so its routes were documented at the root and
+  without the group's middleware. It is now read as `g := r.Group("/a")` is. A
+  name that another variable of the function shares (a block that declares it
+  again, the parameter's own name), or that the function returns or builds its
+  returned value from, is left as it was, and so are its routes (#767).
 - **A run no longer hangs on a method that forwards its type parameter.** With
   `func (b Box[T]) Via(r *http.Request) T { return b.Get(r) }`, where `Get`
   calls a generic function with `T`, apispec never finished (#1165).
