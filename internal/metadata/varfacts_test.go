@@ -97,7 +97,7 @@ func TestRecordVarFacts(t *testing.T) {
 			t.Errorf("the parameter r is not marked as one")
 		}
 	}
-	if len(byName["b"]) == 1 && byName["b"][0].Alias == 0 {
+	if len(byName["b"]) == 1 && len(byName["b"][0].Aliases) != 1 {
 		t.Error("b := a is a copy of a, but no alias is recorded")
 	}
 	if len(byName["on"]) != 0 || len(byName["p"]) != 0 {

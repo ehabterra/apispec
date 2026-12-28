@@ -48,9 +48,9 @@ type VarFacts struct {
 	// for a write whose right side is a call (conversions looked through).
 	Calls []int
 
-	// Alias is the declaration mark (see DeclMark) of the variable the write
-	// copies, when it is a plain copy `a := b`; zero otherwise.
-	Alias int
+	// Aliases are the declaration marks (see DeclMark) of the variables the
+	// writes copy, for each write that is a plain copy `a := b`.
+	Aliases []int
 }
 
 // DeclMark identifies the variable an identifier names: the file-set offset of
@@ -184,7 +184,9 @@ func (m *Metadata) factsOfFile(file *ast.File, info *types.Info, fset *token.Fil
 		case *ast.CallExpr:
 			f.Calls = append(f.Calls, m.positionIndex(e.Pos(), fset))
 		case *ast.Ident:
-			f.Alias = DeclMark(info, e)
+			if mark := DeclMark(info, e); mark != 0 {
+				f.Aliases = append(f.Aliases, mark)
+			}
 		}
 	}
 	ast.Inspect(file, func(n ast.Node) bool {

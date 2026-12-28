@@ -131,12 +131,51 @@ func (e *Extractor) scopedReceiver(node TrackerNodeInterface) (read scopedRead) 
 			break
 		}
 	}
+	e.readMemo, e.readStack = nil, nil
 	return e.readVar(head.RecvDecl, head, at, 0)
 }
 
 // readVar is what the variable with declaration mark decl holds, as read by a
 // call use, reached by the walk through the nodes of e.walk below index at.
-func (e *Extractor) readVar(decl int, use *metadata.CallGraphEdge, at int, depth int) (read scopedRead) {
+func (e *Extractor) readVar(decl int, use *metadata.CallGraphEdge, at int, depth int) scopedRead {
+	// A declaration read again at the same place while it is being read is a cycle (`r = r.With(a)`
+	// reads r): the read in progress already lists every write's candidates, so
+	// the inner one adds nothing. A read of one declaration at one place is made
+	// once per route, so the walk over writes stays linear.
+	key := [2]int{decl, at}
+	if r, ok := e.readMemo[key]; ok {
+		return r.clone()
+	}
+	if e.readStack[key] {
+		return scopedRead{}
+	}
+	if e.readStack == nil {
+		e.readStack = map[[2]int]bool{}
+	}
+	e.readStack[key] = true
+	r := e.readVarOnce(decl, use, at, depth)
+	delete(e.readStack, key)
+	if e.readMemo == nil {
+		e.readMemo = map[[2]int]scopedRead{}
+	}
+	e.readMemo[key] = r.clone()
+	return r
+}
+
+func (r scopedRead) clone() scopedRead {
+	return scopedRead{refs: slices.Clone(r.refs), lost: slices.Clone(r.lost)}
+}
+
+// candidates is every middleware the read holds or may hold.
+func (r scopedRead) candidates() []MiddlewareRef {
+	out := slices.Clone(r.refs)
+	for _, l := range r.lost {
+		out = append(out, l.cands...)
+	}
+	return out
+}
+
+func (e *Extractor) readVarOnce(decl int, use *metadata.CallGraphEdge, at int, depth int) (read scopedRead) {
 	meta := e.tree.GetMetadata()
 	f := meta.Facts(decl)
 	if f == nil {
@@ -158,8 +197,8 @@ func (e *Extractor) readVar(decl int, use *metadata.CallGraphEdge, at int, depth
 			return e.readEdge(edge, at, depth+1)
 		}
 		return read
-	case !f.Param && f.Writes == 1 && f.Alias != 0:
-		return e.readVar(f.Alias, use, at, depth+1)
+	case !f.Param && f.Writes == 1 && len(f.Aliases) == 1:
+		return e.readVar(f.Aliases[0], use, at, depth+1)
 	case !f.Param && f.Writes == 1:
 		return read
 	}
@@ -186,11 +225,11 @@ func (e *Extractor) readVar(decl int, use *metadata.CallGraphEdge, at int, depth
 		}
 	}
 	// A copy, and the value a parameter came in with, may be what it holds too.
-	if f.Alias != 0 {
-		u.cands = append(u.cands, e.readVar(f.Alias, use, at, depth+1).refs...)
+	for _, a := range f.Aliases {
+		u.cands = append(u.cands, e.readVar(a, use, at, depth+1).candidates()...)
 	}
 	if f.Param && !f.Lit {
-		u.cands = append(u.cands, e.readIncoming(f, use, at, depth).refs...)
+		u.cands = append(u.cands, e.readIncoming(f, use, at, depth).candidates()...)
 	}
 	// What every write applies is carried whichever one ran, provided every write
 	// is a call (a write of anything else leaves the router as it was).
@@ -450,12 +489,8 @@ func (e *Extractor) noteRouteBelowMounts(routeInfo *RouteInfo, definite []Middle
 			sec := e.securityOfRef(c)
 			switch {
 			case len(sec.reqs) > 0:
-				have := map[string]bool{}
-				for _, q := range routeInfo.Security {
-					have[securityRequirementKey(q)] = true
-				}
 				for _, q := range sec.reqs {
-					if !have[securityRequirementKey(q)] {
+					if !satisfies(routeInfo.Security, q) {
 						p.lacking = true
 					}
 				}
@@ -466,4 +501,26 @@ func (e *Extractor) noteRouteBelowMounts(routeInfo *RouteInfo, definite []Middle
 			}
 		}
 	}
+}
+
+// satisfies reports whether one of the requirement objects holds every scheme of
+// q, with at least its scopes: a route guarded by {A, B} satisfies {A}.
+func satisfies(have []SecurityRequirement, q SecurityRequirement) bool {
+	return slices.ContainsFunc(have, func(h SecurityRequirement) bool { return requirementWithin(q, h) })
+}
+
+// requirementWithin reports whether every scheme of x is in y with its scopes.
+func requirementWithin(x, y SecurityRequirement) bool {
+	for k, scopes := range x {
+		got, ok := y[k]
+		if !ok {
+			return false
+		}
+		for _, sc := range scopes {
+			if !slices.Contains(got, sc) {
+				return false
+			}
+		}
+	}
+	return true
 }

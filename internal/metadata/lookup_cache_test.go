@@ -220,6 +220,10 @@ func (b *Box[T]) Get() T { return b.v }
 		t.Fatalf("generation kept its memos: %d types, %d positions", len(meta.typeStrCache), len(meta.posCache))
 	}
 
+	if meta.routerLikeMemo != nil {
+		t.Fatalf("generation kept its router-like type memo: %d types", len(meta.routerLikeMemo))
+	}
+
 	if meta.recvTypeParams != nil || meta.genericRecvVars != nil {
 		t.Fatalf("generation kept its receiver indexes: %d type parameters, %d receivers", len(meta.recvTypeParams), len(meta.genericRecvVars))
 	}

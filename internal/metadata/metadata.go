@@ -639,6 +639,7 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.genericRecvVars = nil
 	m.uses = nil
 	m.writes = nil
+	m.routerLikeMemo = nil
 }
 
 // BuildAssignmentRelationships builds assignment relationships for all call graph edges

@@ -634,6 +634,8 @@ type Extractor struct {
 	walk           []TrackerNodeInterface
 	pendingMounts  []*pendingMount
 	mountTotals    map[string]*pendingMount
+	readMemo       map[[2]int]scopedRead
+	readStack      map[[2]int]bool
 	hasScopeOnly   bool
 	// securityUndecided collects router variables a scope-only call may or may
 	// not have produced (see scoped_router.go).
@@ -2587,31 +2589,55 @@ func mergeRouteExtraction(existing, next *RouteInfo) {
 // can reach one operation with different routers (`reg(r.With(auth))` and
 // `reg(r)`), and an operation shows one security: it keeps what both carry,
 // so the open invocation is never documented as guarded, and is marked for the
-// report. Equal security is left alone.
+// report. A requirement object stays when the other side has one holding all of
+// its schemes ({A} against {A, B} keeps {A}). Inherited security (nil) and an
+// explicit public override ([]) are different, and so are different credential
+// shapes of one scheme: those are not picked between. Equal security is left
+// alone.
 func (r *RouteInfo) mergeScopedSecurity(next *RouteInfo) {
-	keys := func(reqs []SecurityRequirement) map[string]SecurityRequirement {
-		m := make(map[string]SecurityRequirement, len(reqs))
-		for _, q := range reqs {
-			m[securityRequirementKey(q)] = q
-		}
-		return m
-	}
-	a, b := keys(r.Security), keys(next.Security)
 	r.scoped = r.scoped || next.scoped
-	if len(a) == len(b) && len(a) == len(keys(append(slices.Clone(r.Security), next.Security...))) {
+	if sameSecurity(r.Security, next.Security) && sameShapes(r.SecuritySchemeShapes, next.SecuritySchemeShapes) {
 		return
 	}
+	r.mixed = true
 	var common []SecurityRequirement
 	for _, q := range r.Security {
-		if _, ok := b[securityRequirementKey(q)]; ok {
+		if satisfies(next.Security, q) {
 			common = append(common, q)
 		}
 	}
-	r.mixed = true
+	for _, q := range next.Security {
+		if satisfies(r.Security, q) {
+			common = append(common, q)
+		}
+	}
+	common = dedupSecurityRequirements(common)
+	public := func(reqs []SecurityRequirement) bool { return reqs != nil && len(reqs) == 0 }
+	if len(common) == 0 && (public(r.Security) || public(next.Security)) {
+		common = []SecurityRequirement{}
+	}
 	r.Security = common
-	if len(common) == 0 {
+	if len(common) == 0 || !sameShapes(r.SecuritySchemeShapes, next.SecuritySchemeShapes) {
 		r.SecuritySchemeShapes = nil
 	}
+}
+
+// sameSecurity reports whether two security lists name the same requirement
+// objects, nil (inherited) and empty (explicitly public) counting apart.
+func sameSecurity(a, b []SecurityRequirement) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	for _, q := range a {
+		if !slices.ContainsFunc(b, func(o SecurityRequirement) bool { return securityRequirementKey(q) == securityRequirementKey(o) }) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameShapes(a, b map[string][]apiKeyShape) bool {
+	return len(a) == 0 && len(b) == 0 || reflect.DeepEqual(a, b)
 }
 
 // addRequestRead records one more body the handler reads. The walk meets the

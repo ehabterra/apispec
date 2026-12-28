@@ -135,18 +135,25 @@ right as far as they go, they just say less than your code knows.
   `r.With(auth)` directly) are documented without the middleware, because the
   callback also registers on routers captured from outside it; this is reported
   unless every route below carries the middleware another way (a `Use(auth)` in
-  the callback, say). A router
-  written more than once (`a := r; if on { a = r.With(auth) }`, a parameter
-  reassigned with `r = r.With(auth)`, its address taken) gets no security of
-  its own. Both are reported, with the variable and its position, when the
-  middleware maps to a scheme or looks like authentication, so `--strict` fails
-  (for a mount, only when a route below it lacks the middleware, or none is registered).
+  the callback, say).
+  A router written more than once (`a := r; if on { a = r.With(auth) }`, a
+  parameter reassigned with `r = r.With(auth)`, its address taken) is not read
+  as guarded: its routes get no security of its own, except what every write
+  applies (`a := r.With(auth); a = r.With(auth)` stays guarded). The router is
+  reported, with the variable and its position, when a middleware it may carry
+  maps to a scheme or looks like authentication and is not applied otherwise,
+  so `--strict` fails (for a mount, only when a route below it lacks the
+  middleware, or none is registered).
+  One operation reached through a guarded and an open router (a helper called
+  with `r.With(auth)` and with `r`, on one path) is documented with only what
+  both carry, so it may be open although one call is guarded, and is reported.
   Not read and not reported: a package-level `var api = root.With(auth)`, a
   router from `With` kept in a struct field or returned from a function,
-  `With(mws...)` with a list spread ([#797](https://github.com/ehabterra/apispec/issues/797)),
-  and a parameter used inside a function literal that sits in another literal
-  (a literal called on the spot in a function is read). Assign the router to a local
-  variable and register on it directly.
+  `With(mws...)` with a list spread ([#797](https://github.com/ehabterra/apispec/issues/797);
+  pass the middleware explicitly, `With(auth)`), and a parameter used inside a
+  function literal that sits in another literal (a literal called on the spot in
+  a function is read). For the others, assign the router to a local variable and
+  register on it directly.
 - **A group a helper makes from one of two groups gets one prefix.** After
   `if enabled { g = r.Group("/b") }`, routes the helper in `s := sub(g)`
   registers on `g` are documented under both groups, but routes on `s` only
