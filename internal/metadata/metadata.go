@@ -3992,8 +3992,15 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			CallbackHasParams: callbackHasParams(call, info),
 			meta:              metadata,
 		}
-		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
-			cgEdge.OwnReceiverCall = metadata.isOwnReceiverCall(sel, info)
+		switch fnExpr := ast.Unparen(call.Fun).(type) {
+		case *ast.SelectorExpr:
+			cgEdge.OwnReceiverCall = metadata.isOwnReceiverCall(fnExpr, info)
+		case *ast.Ident:
+			if info != nil {
+				if obj := info.Uses[fnExpr]; obj != nil && (isLocalVar(obj) || isParamVar(obj)) {
+					cgEdge.CalleeVariable = true
+				}
+			}
 		}
 
 		if parentFunction != nil {
@@ -4046,7 +4053,10 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		// Use funcMap to get callee function declaration
 		var assignmentsInFunc = make(map[string][]Assignment)
 
-		calleeAstFile := astFileFromFn(calleePkg, calleeFunc, calleeParts, pkgs, metadata)
+		var calleeAstFile *ast.File
+		if !cgEdge.CalleeVariable {
+			calleeAstFile = astFileFromFn(calleePkg, calleeFunc, calleeParts, pkgs, metadata)
+		}
 
 		if calleeAstFile != nil {
 			fnInfo := fileToInfo[calleeAstFile]
