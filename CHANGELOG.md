@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A run no longer hangs on a method that forwards its type parameter.** With
+  `func (b Box[T]) Via(r *http.Request) T { return b.Get(r) }`, where `Get`
+  calls a generic function with `T`, apispec never finished (#1165).
 - **A copied parameter no longer brings in what belongs to other routes.** With
   `mw := p` in a function that gets the router and the middleware,
   `r.GET("/x", mw, h)` documented the header and the `401` of the middleware on
