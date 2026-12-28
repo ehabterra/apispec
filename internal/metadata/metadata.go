@@ -3861,7 +3861,8 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				if id := edge.Callee.InstanceID(); id != "" {
 					if at := strings.IndexByte(id, '@'); at >= 0 {
 						alt := id[:at] + "@" + metadata.StringPool.GetString(edge.Position)
-						if _, exists := calleeByCallPos[alt]; !exists {
+						// Several links of a chain share the key: the first one written.
+						if first := calleeByCallPos[alt]; first == nil || edge.Callee.Position < first.Callee.Position {
 							calleeByCallPos[alt] = edge
 						}
 					}
@@ -3871,6 +3872,10 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 		lookupCallee := func(arg *CallArgument) *CallGraphEdge {
 			if key := argCallKey(arg); key != "" {
 				if edge, ok := calleeMap[key]; ok {
+					// The argument is this call, so it takes the call's ID: its own
+					// names the first call of the chain, and what is registered on
+					// `reg(r.Group("/a").Group("/b"))` hung beside the group.
+					arg.idstr = strings.TrimPrefix(edge.Callee.InstanceID(), "*")
 					return edge
 				}
 			}

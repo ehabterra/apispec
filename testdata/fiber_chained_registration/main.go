@@ -60,5 +60,9 @@ func main() {
 	v1 := e.Group("/v1")
 	ch := v1.Get("/a", get)
 	ch.Post("/b", create)
+
+	// Every group of a chain is a prefix, in an argument list too.
+	e.Group("/one").Group("/two").Get("/x", get).Get("/y", get).Get("/z", get)
+	register(e.Group("/passed").Group("/on"))
 	_ = e.Listen(":8080")
 }

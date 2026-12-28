@@ -76,8 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the
   last was documented, with the first handler's response added; in gin only the
   first, with the last one's. gin registrations on a `gin.IRouter` or
-  `gin.IRoutes` value are recognised too. A third call with the same verb in one
-  statement is still missed (#871).
+  `gin.IRoutes` value are recognised too (#871).
+- **A chain that calls the same method again is read in full.** In
+  `app.Get("/a", h).Get("/b", h).Get("/c", h)` only two routes were documented,
+  and `r.Group("/a").Group("/b")` gave its routes one of the two prefixes. The
+  same went for `log.Str("a", c.Query("a")).Str("b", c.Query("b"))`, whose second
+  parameter was missed (#1037).
 - **A handler function in a versioned package is named by its import path.** For
   a package whose path ends in a version (`package opid` in `v2/`, `package v1`
   in `api/v1`, the root of a `/v2` module), the operationId was
