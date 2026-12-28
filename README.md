@@ -114,9 +114,11 @@ A spec that claims more than the code shows is worse than one with gaps. Where
 resolution is ambiguous, APISpec keeps the general type and says so rather
 than guessing one option. Where it stops:
 
-- **Responses written by middleware** — an auth middleware's `401`, a rate
-  limiter's `429` — happen outside the handler, so they are not on the
-  operations they protect. Add them with [`overrides`](docs/CONFIGURATION.md#overrides).
+- **Responses written by middleware on a group or a router** (`Use`,
+  `Group(p, mw)`, chi's `With`) — an auth middleware's `401`, a rate limiter's
+  `429` — are not on the operations they protect. Add them with
+  [`overrides`](docs/CONFIGURATION.md#overrides). A middleware passed in the
+  route's own call (`r.GET("/x", auth, h)`) is read.
 - **A route registered behind a runtime condition** (an env var, a feature
   flag) is documented as always present.
 - **Routes built from a runtime table** (`for _, r := range routes`) are
@@ -190,7 +192,7 @@ Why that diff is worth reviewing:
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security` | auth middleware matched no `securityMappings` entry, or a middleware variable holds a value that could not be read, or only a mapping on its package covers it | the endpoints behind it are documented as **public** |
+| `security` | auth middleware matched no `securityMappings` entry, or a middleware variable holds a value that could not be read, or only a mapping on its package covers it, or a chi router from `With` is kept in a variable or has a `Route`, `Group` or `Mount` on it, so its middleware is not read | the endpoints behind it are documented as **public** |
 | `paths` | no part of a registration's path could be read, its verb could not be read (`method + " /hello"` leaves a space in the path), or nothing matched | the endpoint is **missing entirely** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`) cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |

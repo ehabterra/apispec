@@ -692,6 +692,36 @@ either: `api.RouteChain("/events").Get(list)` under `app.Group("/api")` is
 app. Leave the field off when an empty mount path should keep the prefix
 already in hand, which is what `Group("")` does.
 
+### Catch-all path of a prefix
+
+`pathCatchAll: wildcard` names the parameter that stands for the rest of the path
+when a call names only a prefix. On a route pattern it is appended to the path
+(gin's `Static("/assets", dir)` serves `/assets/{filepath}`). On a mount pattern
+it makes the mount a route of its own when a handler is registered on it with no
+path: gorilla/mux's `r.PathPrefix("/files/").Handler(h)` is
+`/files/{wildcard}`.
+
+### Type from a type argument
+
+`typeParam: T` on a parameter pattern takes the parameter's type from the call's
+type argument. `T` is the name in the helper's declaration, so for
+`func Query[T any](r *http.Request, key string) T` the call `Query[int](r, "page")`
+is documented as an integer. Integers, floats and booleans are read, and any other
+type stays a string.
+
+```yaml
+# example.com/lib: func Query[T any](r *http.Request, key string) T
+- callRegex: ^Query$
+  recvTypeRegex: ^example\.com/lib$
+  paramIn: query
+  paramArgIndex: 1
+  typeParam: T
+```
+
+It works for a helper from another module. When the helper is in the module
+APISpec analyses, the read inside it (`r.URL.Query().Get(key)`) is documented
+first, and the parameter stays a string.
+
 ### Scoping a pattern to where the call is made
 
 Every pattern above also accepts four filters, shared by all six pattern types:
