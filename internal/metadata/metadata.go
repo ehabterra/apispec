@@ -344,6 +344,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	sortedPkgNames := slices.Sorted(maps.Keys(pkgs))
 	metadata.initNames = buildInitNames(pkgs)
 	metadata.indexGenericReceivers(pkgs, fileToInfo)
+	metadata.recordVarFacts(pkgs, fileToInfo, fset)
 	metadata.recordSentRequests(pkgs, fileToInfo, fset)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
@@ -4027,6 +4028,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		for i, arg := range call.Args {
 			args[i] = ExprToCallArgument(arg, info, pkgName, fset, metadata)
 			args[i].Known = metadata.tagValues[arg]
+			if id, ok := ast.Unparen(arg).(*ast.Ident); ok {
+				metadata.noteArgDecl(args[i], id, info)
+			}
 			if pv := packageVarOf(arg, info, metadata); pv != nil {
 				if argVars == nil {
 					argVars = make([]*PackageVar, len(call.Args))
@@ -4217,6 +4221,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			if ident, ok := recvExpr.(*ast.Ident); ok && ident.Obj != nil {
 				// Simple method call on a variable (e.g., "app.Method()")
 				calleeVarName = ident.Name
+				cgEdge.RecvDecl = DeclMark(info, ident)
 				chainRoot = ident.Name
 				chainDepth = 0
 				if strings.HasPrefix(callerFunc, FuncLitPrefix) {
@@ -4230,6 +4235,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 				chainParent = processCallExpression(chainCall, file, pkgs, pkgName, parentAssign, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
 				if chainParent != nil {
 					chainRoot = chainParent.CalleeVarName
+					cgEdge.RecvDecl = chainParent.RecvDecl
 					chainDepth = chainParent.ChainDepth + 1
 				}
 
@@ -4237,6 +4243,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 				if chainRoot == "" {
 					if rootVar := extractRootVariable(recvExpr); rootVar != "" {
 						calleeVarName = rootVar
+						cgEdge.RecvDecl = DeclMark(info, rootIdent(recvExpr))
 						chainRoot = rootVar
 						chainDepth = 1
 					}
@@ -4541,6 +4548,21 @@ func astFileFromFn(pkgName, fnName, recvType string, pkgs map[string]map[string]
 		return methodFallback
 	}
 	return funcFallback
+}
+
+// rootIdent is the identifier a chained expression starts at, or nil.
+func rootIdent(expr ast.Expr) *ast.Ident {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e
+	case *ast.SelectorExpr:
+		return rootIdent(e.X)
+	case *ast.CallExpr:
+		if sel, ok := e.Fun.(*ast.SelectorExpr); ok {
+			return rootIdent(sel.X)
+		}
+	}
+	return nil
 }
 
 // extractRootVariable recursively extracts the root variable from a chained expression

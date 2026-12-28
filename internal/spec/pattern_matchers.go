@@ -2169,6 +2169,12 @@ func (s *SecurityPatternMatcherImpl) GuardsChain() bool {
 	return !s.pattern.MiddlewareExcludeLast
 }
 
+// ScopeOnly reports whether the pattern is a scope-only call (see
+// SecurityPattern.ScopeOnly).
+func (s *SecurityPatternMatcherImpl) ScopeOnly() bool {
+	return s.pattern.ScopeOnly
+}
+
 // ExtractMiddleware resolves the identity of each middleware value applied by
 // the matched call.
 //

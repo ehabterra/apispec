@@ -41,10 +41,10 @@ func chiSecurityPatterns() []SecurityPattern {
 	recv := `^github\.com/go-chi/chi(/v\d)?\.\*?(Router|Mux)$`
 	return []SecurityPattern{
 		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: recv},
-		// r.With(mw...).Get(...): With returns an inline router carrying the
-		// middleware; it is resolved via the route's chain parent, so it guards
-		// only the chained route (route scope).
-		{CallRegex: `^With$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: recv},
+		// r.With(mw...) returns a router carrying the middleware and adding no
+		// path. Chained, it guards the one route chained on it; held in a variable,
+		// the routes registered directly on the variable (issue #1169).
+		{CallRegex: `^With$`, Scope: SecurityScopeRoute, ScopeOnly: true, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: recv},
 	}
 }
 

@@ -68,6 +68,10 @@ type SecurityPatternMatcher interface {
 	// calls chained after it.
 	GuardsChain() bool
 
+	// ScopeOnly reports whether the call adds no path and returns a router
+	// carrying the middleware (see SecurityPattern.ScopeOnly).
+	ScopeOnly() bool
+
 	// ExtractMiddleware returns the resolved identity of each middleware value
 	// applied by the matched call.
 	ExtractMiddleware(node TrackerNodeInterface) []MiddlewareRef

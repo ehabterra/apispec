@@ -1396,6 +1396,13 @@ type SecurityPattern struct {
 	// SecurityScope* constants (router|subtree|route|wrapper).
 	Scope string `yaml:"scope,omitempty" json:"scope,omitempty"`
 
+	// ScopeOnly marks a call that adds no path and returns a router carrying
+	// the middleware (chi `r.With(mw)`). The routes registered directly on the
+	// router it is held in, or handed to a helper as, carry the middleware, so
+	// the variable's declaration is read as its producer; what is registered
+	// below a Route, Group or Mount made on it does not (see scoped_router.go).
+	ScopeOnly bool `yaml:"scopeOnly,omitempty" json:"scopeOnly,omitempty"`
+
 	// Argument extraction hints — where the middleware value(s) live on the call.
 	MiddlewareArgIndex    int  `yaml:"middlewareArgIndex,omitempty" json:"middlewareArgIndex,omitempty"`       // index of the first middleware arg
 	MiddlewareVariadic    bool `yaml:"middlewareVariadic,omitempty" json:"middlewareVariadic,omitempty"`       // collect args from MiddlewareArgIndex..end

@@ -125,6 +125,28 @@ right as far as they go, they just say less than your code knows.
   under `/sub`, and in a `Group` callback it gets that group's middleware. A
   callback written where it is passed is read correctly
   ([#1133](https://github.com/ehabterra/apispec/issues/1133)).
+- **chi: a router from `With` guards only the routes registered directly on it.**
+  `a := r.With(auth); a.Get("/x", h)` is guarded, in a function, a method or a
+  literal, and so is a route a helper registers directly on its parameter when it
+  is called as `reg(a)` or `reg(r.With(auth))`. A variable counts when its only
+  write in the program is its declaration (or the one assignment after
+  `var a R`) and that write is a `With` call or a copy of such a variable.
+  Routes registered below a `Route`, `Group` or `Mount` made on it (or on
+  `r.With(auth)` directly) are documented without the middleware, because the
+  callback also registers on routers captured from outside it; this is reported
+  unless every route below carries the middleware another way (a `Use(auth)` in
+  the callback, say). A router
+  written more than once (`a := r; if on { a = r.With(auth) }`, a parameter
+  reassigned with `r = r.With(auth)`, its address taken) gets no security of
+  its own. Both are reported, with the variable and its position, when the
+  middleware maps to a scheme or looks like authentication, so `--strict` fails
+  (for a mount, only when a route below it lacks the middleware, or none is registered).
+  Not read and not reported: a package-level `var api = root.With(auth)`, a
+  router from `With` kept in a struct field or returned from a function,
+  `With(mws...)` with a list spread ([#797](https://github.com/ehabterra/apispec/issues/797)),
+  and a parameter used inside a function literal that sits in another literal
+  (a literal called on the spot in a function is read). Assign the router to a local
+  variable and register on it directly.
 - **A group a helper makes from one of two groups gets one prefix.** After
   `if enabled { g = r.Group("/b") }`, routes the helper in `s := sub(g)`
   registers on `g` are documented under both groups, but routes on `s` only

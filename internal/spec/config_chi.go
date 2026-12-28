@@ -171,6 +171,14 @@ func DefaultChiConfig() *APISpecConfig {
 					RecvTypeRegex:  chiRouterRecv,
 				},
 				{
+					// r.Group(func(r){...}) adds no path: it only scopes what is
+					// registered below it (issue #1169).
+					CallRegex:      `^Group$`,
+					RouterArgIndex: -1,
+					IsMount:        true,
+					RecvTypeRegex:  chiRouterRecv,
+				},
+				{
 					CallRegex:      `^Route$`,
 					PathFromArg:    true,
 					RouterFromArg:  true,

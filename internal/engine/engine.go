@@ -289,6 +289,10 @@ type Engine struct {
 	// left without a scheme that are no auth finding — see their getters.
 	unreadMiddleware        []intspec.MiddlewareRef
 	packageMappedMiddleware []intspec.MiddlewareRef
+	// undecidedRouters are router variables that may or may not carry
+	// authentication middleware (see intspec.UndecidedRoutersMessage).
+	undecidedRouters []intspec.MiddlewareRef
+	mixedOperations  []intspec.MiddlewareRef
 
 	// unresolvedRefs lists $refs the generated document could not satisfy and
 	// that were repaired with a placeholder, from the most recent generation.
@@ -965,6 +969,8 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		e.unclassifiedMiddleware = secDiag.UnclassifiedMiddleware
 		e.unreadMiddleware = secDiag.UnreadMiddleware
 		e.packageMappedMiddleware = secDiag.PackageMappedMiddleware
+		e.undecidedRouters = secDiag.UndecidedRouters
+		e.mixedOperations = secDiag.MixedOperations
 		e.pathParamMismatches = secDiag.PathParamMismatches
 		e.unresolvedRefs = secDiag.UnresolvedRefs
 		e.unresolvedPaths = secDiag.UnresolvedPaths
@@ -1437,6 +1443,18 @@ func (e *Engine) GetUnclassifiedMiddleware() []intspec.MiddlewareRef {
 // documented without security.
 func (e *Engine) GetUnreadMiddleware() []intspec.MiddlewareRef {
 	return e.unreadMiddleware
+}
+
+// GetUndecidedRouters returns the router variables of the most recent
+// generation that may or may not carry authentication middleware.
+func (e *Engine) GetUndecidedRouters() []intspec.MiddlewareRef {
+	return e.undecidedRouters
+}
+
+// GetMixedOperations returns the operations of the most recent generation that
+// are reached through routers with different authentication middleware.
+func (e *Engine) GetMixedOperations() []intspec.MiddlewareRef {
+	return e.mixedOperations
 }
 
 // GetPackageMappedMiddleware returns the middleware variables of the most

@@ -199,6 +199,13 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 		"%d middleware variable(s) are covered only by a mapping on a package or receiver, which says nothing about what they hold, so the operations behind them are documented without its scheme: %s.%s",
 		len(e.packageMappedMiddleware), namedMiddleware(e.packageMappedMiddleware), intspec.VariableMiddlewareAdvice)
 
+	if len(e.undecidedRouters) > 0 {
+		add(StrictSecurity, len(e.undecidedRouters), "%s", intspec.UndecidedRoutersMessage(e.undecidedRouters))
+	}
+	if len(e.mixedOperations) > 0 {
+		add(StrictSecurity, len(e.mixedOperations), "%s", intspec.MixedOperationsMessage(e.mixedOperations))
+	}
+
 	// Two shapes of "the endpoint is missing entirely", reported apart because
 	// the remedies are different and a run can only be in one of them: nothing
 	// matched at all, or registrations matched and lost their path. Ordered the

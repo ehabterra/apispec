@@ -212,6 +212,12 @@ type Metadata struct {
 	typeStrCache map[types.Type]string
 	typeStrMutex sync.RWMutex
 
+	// varFacts, argDecls and routerLikeMemo hold what the program text says about
+	// router-like variables (see VarFacts). Not serialised.
+	varFacts       map[int]*VarFacts
+	argDecls       map[int]int
+	routerLikeMemo map[types.Type]bool
+
 	// posCache memoizes position rendering — see positionIndex.
 	posCache map[token.Pos]int
 	posMutex sync.RWMutex
@@ -2449,6 +2455,10 @@ type CallGraphEdge struct {
 	// package, where the parser's per-file object resolution leaves the ident
 	// unresolved. Not serialized, like Receiver.
 	ReceiverVar *PackageVar `yaml:"-"`
+	// RecvDecl is the declaration mark (DeclMark) of the variable the call, or
+	// the chain it is made on, starts at; zero when it starts at none. Not
+	// serialized.
+	RecvDecl int `yaml:"-"`
 	// ArgVars parallels Args with the package-level variable each argument
 	// names (`r.Mount("/api", API)`), nil where it names none and nil as a
 	// whole for a call passing none. An argument's recorded type is the

@@ -382,6 +382,15 @@ type SecurityDiagnostics struct {
 	// they hold.
 	PackageMappedMiddleware []MiddlewareRef
 
+	// UndecidedRouters lists router variables that may or may not carry
+	// authentication middleware (a `With` result written conditionally), whose
+	// routes are documented without it.
+	UndecidedRouters []MiddlewareRef
+
+	// MixedOperations lists operations reached through routers with different
+	// authentication middleware; each is documented with what all carry.
+	MixedOperations []MiddlewareRef
+
 	// PathParamMismatches lists handlers that read a map-key path variable
 	// (mux.Vars(r)["userId"]) whose key matches no route placeholder — a likely
 	// typo, since the read is always empty.
@@ -502,6 +511,14 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		}
 	}
 
+	// Not gated on mappings: the middleware is what a mapping would have matched.
+	if undecided := extractor.UndecidedRouters(); len(undecided) > 0 {
+		log.Printf("[security] %s", UndecidedRoutersMessage(undecided))
+	}
+	if mixed := extractor.MixedOperations(); len(mixed) > 0 {
+		log.Printf("[security] %s", MixedOperationsMessage(mixed))
+	}
+
 	// Warn about handlers that read a path variable by a key with no matching
 	// path placeholder (e.g. mux.Vars(r)["userId"] on a /users/{id} route) — a
 	// likely typo, since the read is always empty.
@@ -596,6 +613,8 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		UnclassifiedMiddleware:  extractor.UnclassifiedMiddleware(),
 		UnreadMiddleware:        extractor.UnreadMiddleware(),
 		PackageMappedMiddleware: extractor.PackageMappedMiddleware(),
+		UndecidedRouters:        extractor.UndecidedRouters(),
+		MixedOperations:         extractor.MixedOperations(),
 		PathParamMismatches:     extractor.PathParamMismatches(),
 		UnresolvedRefs:          unresolvedRefs,
 		UnresolvedPaths:         unresolvedPaths,
@@ -5488,4 +5507,30 @@ func labels(refs []MiddlewareRef) string {
 		names[i] = r.Label()
 	}
 	return strings.Join(names, ", ")
+}
+
+// UndecidedRoutersMessage says which routers carry or may carry authentication
+// middleware that some of the routes registered through them are documented
+// without.
+func UndecidedRoutersMessage(refs []MiddlewareRef) string {
+	names := make([]string, len(refs))
+	for i, r := range refs {
+		pos := r.Position
+		if i := strings.LastIndex(pos, string(os.PathSeparator)); i >= 0 {
+			pos = pos[i+1:]
+		}
+		if parts := strings.Split(pos, ":"); len(parts) >= 2 {
+			pos = parts[0] + ":" + parts[1]
+		}
+		names[i] = r.FunctionName + " (" + pos + ")"
+	}
+	return fmt.Sprintf("%d router(s) carry, or may carry, authentication middleware that is not applied to every route registered through them (a router written more than once, or the callback of a Route, Group or Mount on it), so those routes are documented without it: %s. Register the guarded routes directly on a router variable that is written once.",
+		len(refs), strings.Join(names, ", "))
+}
+
+// MixedOperationsMessage says which operations are reached through routers with
+// different authentication middleware, which one operation cannot show.
+func MixedOperationsMessage(refs []MiddlewareRef) string {
+	return fmt.Sprintf("%d operation(s) are reached through routers with different authentication middleware, so each is documented with only what all of them carry: %s. Register them on separate routers or helpers.",
+		len(refs), labels(refs))
 }

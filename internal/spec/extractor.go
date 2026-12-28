@@ -127,6 +127,12 @@ type RouteInfo struct {
 	// one shape per name documented the first and silently dropped the second.
 	SecuritySchemeShapes map[string][]apiKeyShape
 
+	// scoped says part of Security was read from a router held in a variable
+	// (see scoped_router.go); mixed says the route was reached with different
+	// security through two invocations of one helper, so it keeps only what both
+	// had. Neither is serialized.
+	scoped, mixed bool
+
 	// Security holds the per-operation OpenAPI security requirements resolved
 	// from auth middleware detected in scope. Semantics:
 	//   nil          -> no per-operation security; the operation inherits the
@@ -621,6 +627,20 @@ type Extractor struct {
 	// middleware refs transitively reachable through it. See reachability.go.
 	mwResolved map[string][]MiddlewareRef
 	mwOnStack  map[string]bool
+	// scopedEdges indexes the scope-only security calls by position; hasScopeOnly
+	// says whether any pattern has one (see scoped_router.go).
+	scopedEdges    map[string][]*metadata.CallGraphEdge
+	scopedArgUsers map[string][]*metadata.CallGraphEdge
+	walk           []TrackerNodeInterface
+	pendingMounts  []*pendingMount
+	mountTotals    map[string]*pendingMount
+	hasScopeOnly   bool
+	// securityUndecided collects router variables a scope-only call may or may
+	// not have produced (see scoped_router.go).
+	securityUndecided []MiddlewareRef
+	// securityMixed collects operations reached through routers with different
+	// authentication middleware.
+	securityMixed []MiddlewareRef
 }
 
 // NewExtractor creates a new refactored extractor
@@ -661,6 +681,7 @@ func (e *Extractor) initializePatternMatchers() {
 	for _, pattern := range e.cfg.Framework.SecurityPatterns {
 		matcher := NewSecurityPatternMatcher(pattern, e.cfg, e.contextProvider)
 		e.securityMatchers = append(e.securityMatchers, matcher)
+		e.hasScopeOnly = e.hasScopeOnly || pattern.ScopeOnly
 	}
 
 	// Initialize request matchers
@@ -693,6 +714,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	for _, root := range e.tree.GetRoots() {
 		e.traverseForRoutes(root, "", nil, nil, nil, &routes)
 	}
+	e.reportScopedMounts()
 	routes = mergeSameRoutes(dropSubsumedMountPrefixes(routes))
 
 	// One registration naming several verbs becomes one route per verb. Done
@@ -706,6 +728,12 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 
 	// Between dispatch splitting and the guesses (golden rule #8).
 	routes = mergeSettledDuplicates(applyUpgradeMethod(routes))
+
+	for _, r := range routes {
+		if r.mixed {
+			e.recordVariable(&e.securityMixed, MiddlewareRef{FunctionName: r.Method + " " + r.MountPath + r.Path})
+		}
+	}
 
 	// Diagnose map-key path-variable reads whose key matches no path placeholder.
 	// Done over the finalised route set so method/path are settled (handleRouteNode
@@ -935,6 +963,11 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 		return
 	}
 	visited[nodeKey] = true
+
+	// The walk's own path to this node, which is what tells two invocations of a
+	// shared helper apart: a node reached through both has one tree parent.
+	e.walk = append(e.walk, node)
+	defer func() { e.walk = e.walk[:len(e.walk)-1] }()
 
 	routeInfo := NewRouteInfo()
 
@@ -1857,6 +1890,19 @@ func (e *Extractor) UnreadMiddleware() []MiddlewareRef {
 	return sortedVariables(e.securityUnread)
 }
 
+// UndecidedRouters returns the router variables that may or may not hold a
+// router a scope-only call produced, and so may or may not carry authentication
+// middleware their routes are documented without. Sorted like UnreadMiddleware.
+func (e *Extractor) UndecidedRouters() []MiddlewareRef {
+	return sortedVariables(e.securityUndecided)
+}
+
+// MixedOperations returns the operations reached through routers with different
+// authentication middleware, documented with what all of them carry.
+func (e *Extractor) MixedOperations() []MiddlewareRef {
+	return sortedVariables(e.securityMixed)
+}
+
 // PackageMappedMiddleware returns the middleware variables only a mapping on a
 // package or receiver covers: it says nothing about what they hold, and a route
 // they guard is documented without the scheme the mapping names.
@@ -1944,6 +1990,12 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 	// on the route's chain-parent edge, which guards only this route.
 	definite = append(definite, e.collectChainSecurity(node)...)
 
+	// A router held in a variable that a scope-only call produced.
+	read := e.scopedReceiver(node)
+	definite = append(definite, read.refs...)
+	routeInfo.scoped = len(read.refs) > 0
+	e.recordUndecidedRouters(read.lost, definite)
+
 	var reqs []SecurityRequirement
 	public := false
 
@@ -1984,6 +2036,7 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 		routeInfo.Security = reqs
 		routeInfo.SecuritySchemeShapes = shapes
 	}
+	e.noteRouteBelowMounts(routeInfo, definite)
 }
 
 // expandMiddlewareRefs replaces custom-wrapper middleware with the library
@@ -2136,6 +2189,13 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 	if refs, scope, ok := e.collectNodeSecurity(node); ok && scope == SecurityScopeSubtree {
 		subtreeMW = mergeMW(mountMW, refs)
 	}
+	// What a scope-only call put on the router the mount is made on (`r.With(a)
+	// .Route(...)`, or a variable holding it) is not applied to the routes below:
+	// a callback also registers on routers captured from outside it, and the
+	// walk cannot tell which router a route belongs to, so applying it would
+	// document an outer route as guarded. Those routes keep what they have, and
+	// the router is reported (see scoped_router.go).
+	defer e.popScopedMount(e.pushScopedMount(node, subtreeMW))
 	// Router-scope middleware among the mount's children (e.g. a `Use` inside a
 	// chi Group(func(r){ r.Use(...); ... }) closure) is correlated per caller.
 	routerByCaller := e.collectRouterSecurityByCaller(node.GetChildren())
@@ -2508,7 +2568,9 @@ func mergeRouteExtraction(existing, next *RouteInfo) {
 	if len(existing.Tags) == 0 {
 		existing.Tags = next.Tags
 	}
-	if len(existing.Security) == 0 {
+	if existing.scoped || next.scoped {
+		existing.mergeScopedSecurity(next)
+	} else if len(existing.Security) == 0 {
 		existing.Security = next.Security
 	}
 	// The match is on Method alone, so a re-extraction can name verbs the
@@ -2518,6 +2580,38 @@ func mergeRouteExtraction(existing, next *RouteInfo) {
 		existing.addVerb(verb)
 	}
 	existing.addVerb(next.Method)
+}
+
+// mergeScopedSecurity folds the security of a route reached again, when either
+// side read it from a router held in a variable. Two invocations of one helper
+// can reach one operation with different routers (`reg(r.With(auth))` and
+// `reg(r)`), and an operation shows one security: it keeps what both carry,
+// so the open invocation is never documented as guarded, and is marked for the
+// report. Equal security is left alone.
+func (r *RouteInfo) mergeScopedSecurity(next *RouteInfo) {
+	keys := func(reqs []SecurityRequirement) map[string]SecurityRequirement {
+		m := make(map[string]SecurityRequirement, len(reqs))
+		for _, q := range reqs {
+			m[securityRequirementKey(q)] = q
+		}
+		return m
+	}
+	a, b := keys(r.Security), keys(next.Security)
+	r.scoped = r.scoped || next.scoped
+	if len(a) == len(b) && len(a) == len(keys(append(slices.Clone(r.Security), next.Security...))) {
+		return
+	}
+	var common []SecurityRequirement
+	for _, q := range r.Security {
+		if _, ok := b[securityRequirementKey(q)]; ok {
+			common = append(common, q)
+		}
+	}
+	r.mixed = true
+	r.Security = common
+	if len(common) == 0 {
+		r.SecuritySchemeShapes = nil
+	}
 }
 
 // addRequestRead records one more body the handler reads. The walk meets the

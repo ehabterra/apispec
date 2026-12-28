@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documented as an object.** A promoted `MarshalText` is a string, and a promoted
   `MarshalJSON` is what the embedded type is documented as, or an open schema for
   an embedded interface (#1009).
+- **chi: routes on a variable that holds `r.With(auth)` are no longer documented
+  as public.** Only `r.With(auth).Get(...)` was read, so with `a := r.With(auth)`
+  the routes on `a` had no security, and nothing was reported. They have it now,
+  and so do routes that a helper registers directly on its parameter when it is
+  called as `reg(r.With(auth))`. The variable must be written once.
+  **`--strict` can now fail on a chi project it passed before:** routes below a
+  `Route`, `Group` or `Mount` on such a router, or on one that is written more than
+  once, are still documented as open, and that is now reported. See
+  [LIMITATIONS.md](docs/LIMITATIONS.md) for the forms that are not read (#1169).
 - **`validate` rules after `dive` reach elements of a named list or map.** With
   `type Row []string`, `Rows []Row` tagged `validate:"dive,max=3"` documented its
   items as a bare `$ref`. The items are now `allOf: [$ref]` with `maxItems: 3`, as
