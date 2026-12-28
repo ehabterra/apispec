@@ -126,7 +126,8 @@ func (s *storedArgs) stored(rel *metadata.AssignmentLink) (params, ids []string)
 	}
 	flow := s.t.contextProvider().controlFlow()
 	body := bodyOfCall(s.t.meta, &rel.Edge.Callee)
-	_, blocks := frameAssignments(rel.Edge.Callee)
+	// The function's own record says which writes declare; the edge's does not.
+	own, blocks := frameAssignments(rel.Edge.Callee)
 	writes := rel.Edge.AssignmentMap[getString(s.t.meta, rel.Assignment.VariableName)]
 	add := func(w *metadata.Assignment) {
 		value := &w.Value
@@ -136,21 +137,26 @@ func (s *storedArgs) stored(rel *metadata.AssignmentLink) (params, ids []string)
 		}
 		if value.Local || overwritesParam(rel.Edge.Callee, name, assignmentPos(s.t.meta, w)) {
 			scope := recvKey{pkg: getString(s.t.meta, rel.Assignment.Pkg), fn: getString(s.t.meta, rel.Assignment.Func)}
-			ids = appendNew(ids, s.held(recvKey{name: name, pkg: scope.pkg, fn: scope.fn}))
-			// The link is of one write. Where a branch may have replaced it
-			// (`p = f(); if x { p = g() }`), the copy holds either.
+			// Every write the copy may see counts: in `p = f(); if x { p = g() }`
+			// it holds either, and a p declared in a block above it is another
+			// variable.
 			copied := assignmentPos(s.t.meta, w)
-			sources := rel.Edge.AssignmentMap[name]
+			sources := own[name]
+			var held []string
 			for i := len(sources) - 1; i >= 0; i-- {
 				src := &sources[i]
-				if src.Value.GetKind() != metadata.KindCall || !writeReachesUse(s.t.meta, src, []codePos{copied}, blocks) {
+				if !writeReachesUse(s.t.meta, src, []codePos{copied}, blocks) || declaredOutOfReach(s.t.meta, src, copied, blocks) {
 					continue
 				}
-				ids = appendNew(ids, appendArgProducers(nil, []*metadata.CallArgument{&src.Value}, scope, s.held))
+				held = appendNew(held, appendArgProducers(nil, []*metadata.CallArgument{&src.Value}, scope, s.held))
 				if flow.dominates(assignmentPos(s.t.meta, src), copied) {
 					break
 				}
 			}
+			if len(held) == 0 {
+				held = s.held(recvKey{name: name, pkg: scope.pkg, fn: scope.fn})
+			}
+			ids = appendNew(ids, held)
 			// `var p = f()` is recorded with the declarations, not the writes.
 			decls := body.varDecls[name]
 			for i := range decls {
