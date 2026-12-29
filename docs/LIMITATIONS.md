@@ -231,7 +231,7 @@ right as far as they go, they just say less than your code knows.
   the router is made count together, so splitting that function alone is not
   always enough). Below a route, calls of a handler beyond 500 are left out
   without a report: a response or parameter that only appears after them can be
-  missing ([#1214](https://github.com/ehabterra/apispec/issues/1214)). A route registered through a function that is itself called through a variable, two levels deep, is not recognised as a route when it is left out, so it is not reported.
+  missing ([#1214](https://github.com/ehabterra/apispec/issues/1214)). A left-out route that is registered through a function value, a variable or a parameter that holds the function, is not always reported ([#1218](https://github.com/ehabterra/apispec/issues/1218)).
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
@@ -397,9 +397,7 @@ documented as a string; `echo.QueryParamsBinder`,
   ([#833](https://github.com/ehabterra/apispec/issues/833)). A chain that starts
   with its only `PathPrefix` is read, whether it leads to a `Subrouter()` or to a
   handler. Of two `PathPrefix` calls in one chain only the first is documented
-  ([#1194](https://github.com/ehabterra/apispec/issues/1194)). In v0.5.21 that also
-  happens with a `Subrouter()` between them, when the result is kept in a variable
-  outside `main` ([#1184](https://github.com/ehabterra/apispec/issues/1184)). So give each
+  ([#1194](https://github.com/ehabterra/apispec/issues/1194)). So give each
   subrouter its own variable: `p := r.PathPrefix("/p").Subrouter()`, then
   `q := p.PathPrefix("/q").Subrouter()`.
 - **Static files outside gin, echo and httprouter.** fiber's `app.Static`
@@ -457,6 +455,16 @@ documented as a string; `echo.QueryParamsBinder`,
   response, and nothing reports it. `handle(create)` is read, so leave the type
   arguments out where Go can infer them
   ([#1176](https://github.com/ehabterra/apispec/issues/1176)).
+- **A generic envelope behind a stored handler.** `Env[T]{Data: v}` in a handler
+  factory is documented with the factory's type arguments when the call is where
+  the route is registered, directly or inside middleware. Stored in a variable
+  first (`h := list(load)`), passed to a registration helper, or written by a
+  generic function that another one hands its parameter to, the arguments are not
+  known and `data` is the unconstrained schema `{}`. A closure returned by a
+  method of a generic type (`srv.Handle()`) still documents a component named
+  after the parameter. A parameter named like a type of its own package
+  (`[User any]` beside `type User`) is not filled either: `Env[User]` documents
+  the declared `User`.
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
   value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).

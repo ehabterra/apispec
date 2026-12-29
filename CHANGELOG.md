@@ -18,6 +18,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branch or through a pointer method, or when the method value's receiver name
   means another variable at the call or the receiver is a field, the call is
   left as before (#999).
+- **A subrouter or group chained in one statement and kept in a variable keeps
+  every prefix.** A mistake of v0.5.21: in any function other than `main`,
+  `s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()` documented
+  `s`'s routes at `/p/a` instead of `/p/q/a`, and `g := r.Group("/p").Group("/q")`
+  did the same on gin, echo and fiber, with nothing reported. The same forms
+  with a method, a builder that returns the router, `StrictSlash` between the
+  links, or the variable passed to a helper were wrong too. The variable now
+  holds the last call of the chain. Several routes on one
+  `r.PathPrefix("/p").Methods("POST").Subrouter()` are all documented.
+  Chains that start with a function of
+  your own, such as `v1(r).Group("/q")`, are not changed by this: they are
+  documented as in v0.5.21, without the second prefix (#1215)
+  (#1184, #1070).
+- **A generic handler factory called with written type arguments is documented.**
+  `handle[Item, User](fn)` documented no request body and no response, while
+  `handle(fn)` was complete. Both are now documented the same, and so is a call
+  that writes only some of its type arguments. The operationId of such a route
+  changes: it no longer starts with `*` or consists of the type arguments alone.
+  A route whose call leaves the type arguments out can get a new operationId too,
+  when it shares its factory with such a call (#1176).
+- **Component names no longer hold characters OpenAPI refuses.** A type argument
+  such as `*User` gave `Env_*User`, which made the document invalid. A pointer
+  is now written `ptr--` (`Env_ptr--User`, beside `Env_User`), and any other such
+  character as `-0` and its code point. Names that were valid are unchanged.
+- **A generic envelope written by a generic function is documented with its type
+  arguments.** `Env[T]{Data: v}` in a handler factory or a generic helper, as a
+  request body or a response, documented a component named after the parameter
+  (`Env_T`), shared by every route. It is now `Env_User`, one for each type
+  argument. Where the argument cannot be known, `data` is the unconstrained
+  schema
+  ([#1192](https://github.com/ehabterra/apispec/issues/1192)).
 - **Auth middleware without a mapping is now reported on gin, fiber and echo.**
   Middleware that reads `c.GetHeader("Authorization")`, a cookie or a query
   value such as `c.QueryParam("api_key")`, or answers 401, was reported only on

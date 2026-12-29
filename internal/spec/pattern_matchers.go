@@ -2472,6 +2472,11 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 				oneOfTypes = r.ambiguousConcreteSet(arg, typeNode, bodyType)
 			}
 			bodyType = resolved
+			if ref := paramOccurrence(typemodel.Parse(bodyType)); ref != nil && len(ref.Args) > 0 {
+				if filled, ok := resolveTypeParam(bodyType, typeNode, r.metadata()); ok {
+					bodyType = filled
+				}
+			}
 
 			// Apply dereferencing if needed
 			if r.pattern.Deref && strings.HasPrefix(bodyType, "*") {
