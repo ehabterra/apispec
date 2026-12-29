@@ -359,7 +359,7 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 		t.Fatalf("raised limit has %d paths, want 60", raised.paths)
 	}
 	// What a raised limit documents for every route. Only the first group of
-	// each one-statement chain is kept (a separate gap, see findings.md), which
+	// each one-statement chain is kept (a separate gap that also shows at the raised limit), which
 	// is why the expected path has one prefix; the point here is that all 60
 	// exist and none sits at the bare /v/yN.
 	for i := 0; i < 60; i++ {
