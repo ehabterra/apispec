@@ -506,6 +506,14 @@ documented as a string; `echo.QueryParamsBinder`,
   `hashicorp/cli`) or **reflection-invoked methods** (`alecthomas/kong`) — the
   command body is never reached from your code, so nothing it registers is
   documented.
+- A router that a `Group` or `Route` callback receives as its **own** parameter
+  and hands on, `r.Group(func(r chi.Router) { mountEach(r, "/each") })`, is not
+  followed into the helper: its routes are missing, not documented at a wrong
+  path. A router captured from the enclosing function, the usual way, is
+  followed.
+- On a very large project the **instance cap** can drop the mount that gives a
+  route its prefix. The route is then documented without it, and nothing says
+  so (#1227). `--max-instances-per-key` with a higher value restores it.
 
 Unresolved paths are *reported*, not silently dropped: each names its
 registration site on stderr and comes back from `Generator.UnresolvedPaths()`.

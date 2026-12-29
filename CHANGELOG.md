@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A router mounted inside a `Group` callback, and a server started by a
+  closure, are documented.** A helper such as `func (s *Server) MountRouter(p
+  string, h http.Handler) { s.router.Group(func(r chi.Router) { r.Mount(p, h) }) }`
+  documented the mounted routes at the root, or dropped them: the call in the
+  callback could not read the parameters it captured from the helper. And a
+  cobra command whose `Run` starts the server through a function that returns
+  a closure was judged to register no routes, so everything under it was
+  missing, with nothing reported. On navidrome 137 operations became 367: 103 of
+  the old ones moved under their `/rest` prefix and 230 are new (the Native API,
+  Jellyfin, the public share pages). The 34 Subsonic operations that stay at the
+  root there are the instance cap (#1227); paths built from `path.Join` with a
+  configuration value are still wrong (#1228) (#1086).
 - **A subrouter or group chained in one statement and kept in a variable keeps
   every prefix.** A mistake of v0.5.21: in any function other than `main`,
   `s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()` documented
