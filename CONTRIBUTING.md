@@ -237,6 +237,25 @@ changelog, and the pull request says what we added.
 - Add test cases in `testdata/` for framework-specific features
 - Refresh the coverage badge if coverage moves: `make update-badge`
 
+### Routes the gin fixtures serve
+
+`generator/testdata/gin_runtime_routes.txt` lists what each gin fixture really
+serves, as gin prints it. `go test ./generator` fails when a fixture's spec lacks
+one of those routes, or when a gin fixture was added or changed since its lines
+were saved; CI only reads the file and runs no fixture. After adding or changing
+a gin fixture, refresh its lines and commit them:
+
+```bash
+scripts/runtime-routes.py <fixture>   # no argument: all of them
+```
+
+The script runs each fixture from a copy, without network access (macOS
+`sandbox-exec`, which also limits writes to a temporary directory, or Linux
+`unshare`); add `--download` if modules are missing. On Windows, or without a
+sandbox, say so in your pull request and a maintainer will refresh the file. A route that is rightly or knowingly not
+documented goes in `knownRouteGaps` (`generator/runtime_routes_gaps_test.go`)
+with its issue and reason. The test says when to remove it.
+
 ### Required: compare the fixtures before you submit
 
 `make test` proves the pipeline still *works*. It does not prove the output did

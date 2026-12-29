@@ -8,6 +8,7 @@ on:
       - '**/go.mod'
       - '**/go.sum'
       - 'scripts/**'
+      - 'generator/testdata/**'
       - '.github/workflows/test.yml'
   pull_request:
     branches: [ main, develop ]
@@ -16,6 +17,7 @@ on:
       - '**/go.mod'
       - '**/go.sum'
       - 'scripts/**'
+      - 'generator/testdata/**'
       - '.github/workflows/test.yml'
   workflow_dispatch:
 
