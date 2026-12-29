@@ -219,8 +219,8 @@ func copyModule(t *testing.T, dir, fixture, oldName, newName string) {
 	}
 }
 
-// The wrong-path form: a dropped Group call leaves its routes without the
-// prefix. reg makes 30 Group calls on one engine, so at a limit of 25 the last
+// A dropped Group call loses the routes registered on it (the wrong-path form
+// is covered by TestChildLimitGinMountedUnderHTTP). reg makes 30 Group calls on one engine, so at a limit of 25 the last
 // five Group calls are the ones left out; main itself makes three calls and
 // loses nothing.
 func TestChildLimitDroppedGroupIsReported(t *testing.T) {
@@ -311,11 +311,11 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("package main\n\nimport (\n\t\"net/http\"\n\n\t\"github.com/gin-gonic/gin\"\n)\n\nfunc h(c *gin.Context) {}\n\n")
 	for i := 0; i < 60; i++ {
-		fmt.Fprintf(&b, "func f%d(r *gin.Engine) *gin.RouterGroup {\n\treturn r.Group(\"/k%d_0\")", i, i)
+		fmt.Fprintf(&b, "func f%d(r *gin.Engine) *gin.RouterGroup {\n\tg := r.Group(\"/k%d_0\")", i, i)
 		for j := 1; j < 20; j++ {
 			fmt.Fprintf(&b, ".Group(\"/k%d_%d\")", i, j)
 		}
-		b.WriteString("\n}\n\n")
+		b.WriteString("\n\treturn g\n}\n\n")
 	}
 	b.WriteString("func eng() *gin.Engine {\n\tr := gin.New()\n")
 	for i := 0; i < 60; i++ {
@@ -327,6 +327,7 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 	}
 	cut := runChildLimit(t, dir, 0)
 	raised := runChildLimit(t, dir, 5000)
+
 	if raised.count != 0 {
 		t.Fatalf("raised limit still reports: %+v", raised)
 	}
@@ -335,6 +336,20 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 	}
 	if hasTruncationFinding(cut.findings) == nil {
 		t.Errorf("cut but not reported as a truncation finding: %+v", cut)
+	}
+	// The wrong-path form itself: some route lost its group prefixes and is
+	// documented at the bare /v/yN, which the raised limit never produces.
+	wrong := 0
+	for p := range cut.pathSet {
+		if strings.HasPrefix(p, "/v/y") {
+			wrong++
+			if raised.pathSet[p] {
+				t.Errorf("%s exists at the raised limit too", p)
+			}
+		}
+	}
+	if wrong == 0 {
+		t.Errorf("no route at a bare /v/yN at the default limit; the case does not show the wrong-path form: %v", cut.pathSet)
 	}
 }
 
