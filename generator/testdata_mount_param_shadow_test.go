@@ -47,6 +47,7 @@ func TestTestdata_MountParamShadow(t *testing.T) {
 		"/assert/a": true, // sub, ok := sub.(chi.Router)
 		"/again/g":  true, // c := sub; sub := c
 		"/chain/d":  true, // c := sub; d := c; sub := d
+		"/made/w":   true, // c := sub.With(); sub := c
 	}
 	for path := range want {
 		if _, ok := out.Paths[path]; !ok {
