@@ -457,6 +457,16 @@ documented as a string; `echo.QueryParamsBinder`,
   response, and nothing reports it. `handle(create)` is read, so leave the type
   arguments out where Go can infer them
   ([#1176](https://github.com/ehabterra/apispec/issues/1176)).
+- **A generic envelope behind a stored handler.** `Env[T]{Data: v}` in a handler
+  factory is documented with the factory's type arguments when the call is where
+  the route is registered, directly or inside middleware. Stored in a variable
+  first (`h := list(load)`), passed to a registration helper, or written by a
+  generic function that another one hands its parameter to, the arguments are not
+  known and `data` is the unconstrained schema `{}`. A closure returned by a
+  method of a generic type (`srv.Handle()`) still documents a component named
+  after the parameter. A parameter named like a type of its own package
+  (`[User any]` beside `type User`) is not filled either: `Env[User]` documents
+  the declared `User`.
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
   value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
