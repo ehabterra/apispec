@@ -517,9 +517,17 @@ func (t *LazyTree) placeCapturedParams() {
 			bound[edge] = true
 		}
 	}
+	values := t.valueNames()
 	t.capturedUnder = map[string][]*metadata.CallGraphEdge{}
 	for _, edge := range t.capturedJoined {
-		if edge.Capture == nil || t.claimed[edge] || bound[edge] {
+		if edge.Capture == nil || t.claimed[edge] {
+			continue
+		}
+		if bound[edge] {
+			// Every call site moved it under the group it passes. The literal
+			// itself can be reached too, through the variable holding it, and
+			// there the registration would have neither prefix nor middleware.
+			t.claimed[edge] = t.boundAtEverySite(edge, values)
 			continue
 		}
 		// A literal's own locals are placed too: `q2 := q` in a Route callback.
@@ -536,6 +544,38 @@ func (t *LazyTree) placeCapturedParams() {
 		})
 		t.capturedUnder[key] = edges
 	}
+}
+
+// boundAtEverySite reports whether every use of the function that declares the
+// variable edge captures moved edge out to the argument it passes. A function
+// that is also handed over as a value (`r.Route("/b", setup)`) has a use no
+// call site binds; values are matched by name alone, which can only keep edge
+// where it is.
+func (t *LazyTree) boundAtEverySite(edge *metadata.CallGraphEdge, values map[int]bool) bool {
+	from := &edge.Capture.From
+	if values[from.Name] {
+		return false
+	}
+	return !slices.ContainsFunc(t.meta.Callees[from.BaseID()], func(site *metadata.CallGraphEdge) bool {
+		return !t.boundAt[strings.TrimPrefix(site.Callee.ID(), "*")][edge]
+	})
+}
+
+// valueNames are the names of the variables, functions and methods the calls of
+// the program pass as arguments, by their string pool index.
+func (t *LazyTree) valueNames() map[int]bool {
+	names := map[int]bool{}
+	for i := range t.meta.CallGraph {
+		for _, arg := range t.meta.CallGraph[i].Args {
+			switch {
+			case arg.GetKind() == metadata.KindIdent:
+				names[arg.Name] = true
+			case arg.GetKind() == metadata.KindSelector && arg.Sel != nil:
+				names[arg.Sel.Name] = true
+			}
+		}
+	}
+	return names
 }
 
 // registersOrLeads reports whether a call is a registration, leads to one, or has

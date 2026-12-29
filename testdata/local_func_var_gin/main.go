@@ -181,6 +181,28 @@ func pointerReset(r *gin.Engine) {
 	f(r.Group("/ptr"))
 }
 
+// The receiver holds another group by the time the method value is called.
+func methodValueReassigned(r *gin.Engine) {
+	g := r.Group("/old")
+	get := g.GET
+	g = r.Group("/new")
+	get("/moved", h)
+}
+
+// The literal registers on the group its function was given: the routes belong
+// under that group, and never beside it without prefix or middleware.
+func onParameter(g *gin.RouterGroup) {
+	reg := func(path string, handler gin.HandlerFunc) { g.GET(path, handler) }
+	reg("/p1", h)
+	reg("/p2", h)
+}
+
+// The same with a path of the literal's own.
+func onParameterFixed(g *gin.RouterGroup) {
+	reg := func() { g.GET("/fixed", h) }
+	reg()
+}
+
 func main() {
 	r := gin.New()
 	literal(r)
@@ -203,6 +225,9 @@ func main() {
 	methodValueMade(r)
 	methodValueField(r)
 	pointerReset(r)
+	methodValueReassigned(r)
+	onParameter(r.Group("/param"))
+	onParameterFixed(r.Group("/param"))
 
 	inMain := func(g *gin.RouterGroup) { g.GET("/direct", h) }
 	inMain(r.Group("/main"))

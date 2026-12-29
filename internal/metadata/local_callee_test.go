@@ -64,6 +64,7 @@ func test(param func(int), s S, i I) {
 		{"address taken", `f := A; set(&f); f(1)`, "-"},
 		{"method value", `f := s.M; f(1)`, "s.M"},
 		{"method value, receiver name shadowed", `f := s.M; func(s S) { f(1) }(S{})`, "-"},
+		{"method value, receiver reassigned", `r := s; f := r.M; r = S{}; f(1); g := r.M; g(1)`, "- r.M"},
 		{"method value of a field", `f := s.in.M; f(1)`, "-"},
 		{"method value of a call's result", `f := mk().M; f(1)`, "mk().M"},
 		{"interface method value", `f := i.M; f(1)`, "-"},

@@ -60,7 +60,7 @@ func recordLocalCallees(file *ast.File, info *types.Info, m *Metadata) {
 	// Resolved after the walk: a write further down can reach a call in a loop
 	// or in a literal.
 	for _, call := range flow.collect(file) {
-		if fn := flow.valueAt(ast.Unparen(call.Fun).(*ast.Ident)); fn != nil && receiverHolds(info, file, fn, call.Pos()) {
+		if fn := flow.valueAt(ast.Unparen(call.Fun).(*ast.Ident)); fn != nil && flow.receiverHolds(file, fn, call.Pos()) {
 			if m.localCallees == nil {
 				m.localCallees = map[*ast.CallExpr]ast.Expr{}
 			}
@@ -71,9 +71,11 @@ func recordLocalCallees(file *ast.File, info *types.Info, m *Metadata) {
 
 // receiverHolds reports whether the variable a method value was taken from is
 // still the one its name finds at pos: a name declared in between, such as a
-// literal's parameter, would make the call read another receiver. A receiver
+// literal's parameter, would make the call read another receiver, and so would
+// a value the variable is given after the method was taken from it. A receiver
 // that is no name holds only when it is made by a call.
-func receiverHolds(info *types.Info, file *ast.File, fn ast.Expr, pos token.Pos) bool {
+func (f *localFlow) receiverHolds(file *ast.File, fn ast.Expr, pos token.Pos) bool {
+	info := f.info
 	sel, ok := fn.(*ast.SelectorExpr)
 	if !ok {
 		return true
@@ -87,6 +89,13 @@ func receiverHolds(info *types.Info, file *ast.File, fn ast.Expr, pos token.Pos)
 	obj, ok := info.Uses[id].(*types.Var)
 	if !ok {
 		return true
+	}
+	if v := f.vars[obj]; v != nil {
+		for _, w := range v.writes {
+			if w.end > fn.Pos() {
+				return false
+			}
+		}
 	}
 	scope := info.Scopes[file]
 	if scope == nil {
