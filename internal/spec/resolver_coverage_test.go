@@ -341,6 +341,41 @@ func TestCovspecGenericInstantiation(t *testing.T) {
 		}
 	})
 
+	// A pointer inside a type argument is kept, alone or under a slice (#1223).
+	ident := func(name string) *metadata.CallArgument {
+		return covspecArg(meta, metadata.KindIdent, name, name, "")
+	}
+	wrap := func(kind string, x *metadata.CallArgument) *metadata.CallArgument {
+		a := covspecArg(meta, kind, "", "", "")
+		a.X = x
+		return a
+	}
+	index := func(base string, arg *metadata.CallArgument) *metadata.CallArgument {
+		a := wrap(metadata.KindIndex, ident(base))
+		a.Fun = arg
+		return a
+	}
+	for _, tc := range []struct {
+		name string
+		arg  *metadata.CallArgument
+		want string
+	}{
+		{"pointer arg", wrap(metadata.KindStar, ident("User")), "Envelope[*User]"},
+		{"slice of pointers arg", wrap(metadata.KindArrayType, wrap(metadata.KindStar, ident("User"))), "Envelope[[]*User]"},
+		{"pointer to nested generic arg", wrap(metadata.KindStar, index("Page", ident("User"))), "Envelope[*Page[User]]"},
+		{"slice of nested generic arg", wrap(metadata.KindArrayType, index("Page", ident("User"))), "Envelope[[]Page[User]]"},
+		// An element with no rendering keeps what the renderer gave before.
+		{"unrenderable pointer arg", wrap(metadata.KindStar, wrap(metadata.KindStructType, nil)), "Envelope"},
+		{"unrenderable slice arg", wrap(metadata.KindArrayType, wrap(metadata.KindStructType, nil)), "Envelope[[]]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := wrap(metadata.KindCompositeLit, index("Envelope", tc.arg))
+			if got := cp.callArgToString(comp, nil); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
 	// Envelope[Pair[K,V]]: nested generic argument via KindIndexList.
 	t.Run("nested index-list arg", func(t *testing.T) {
 		innerList := covspecArg(meta, metadata.KindIndexList, "", "", "")

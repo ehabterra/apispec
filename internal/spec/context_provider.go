@@ -581,6 +581,24 @@ func (c *ContextProviderImpl) genericArgRef(a *metadata.CallArgument) *typemodel
 				}
 			}
 		}
+	case metadata.KindStar:
+		// In a type argument a star is a pointer type. The renderer below
+		// reads it as a dereference and returns "", which dropped the
+		// argument and left the bare declaration (issue #1223).
+		if a.X != nil {
+			if elem := c.genericArgRef(a.X); elem != nil {
+				return &typemodel.TypeRef{Kind: typemodel.KindPointer, Elem: elem}
+			}
+		}
+	case metadata.KindArrayType:
+		// Recurse so a pointer or a nested instantiation under the slice
+		// ([]*User, []Page[User]) is built the same way. A fixed-size array
+		// stays a slice, as the renderer writes it.
+		if a.X != nil {
+			if elem := c.genericArgRef(a.X); elem != nil {
+				return &typemodel.TypeRef{Kind: typemodel.KindSlice, Elem: elem}
+			}
+		}
 	}
 	s := c.callArgToString(a, nil)
 	if s == "" {
