@@ -26,37 +26,53 @@ import (
 // and report every middleware as auth — the bug inverted.
 func TestMatchesCall(t *testing.T) {
 	cases := []struct {
-		name            string
-		acc             CredentialAccessor
-		call, pkg, recv string
-		want            bool
+		name      string
+		acc       CredentialAccessor
+		call, pkg string
+		recvs     []string
+		want      bool
 	}{
 		{
 			name: "call, package and receiver all match",
 			acc:  CredentialAccessor{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
-			call: "BasicAuth", pkg: "net/http", recv: "*Request", want: true,
+			call: "BasicAuth", pkg: "net/http", recvs: []string{"*Request"}, want: true,
 		},
 		{
 			name: "the qualified receiver spelling",
 			// Metadata renders a receiver either way depending on the call;
 			// pinning one made r.BasicAuth() invisible.
 			acc:  CredentialAccessor{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
-			call: "BasicAuth", pkg: "net/http", recv: "*net/http.Request", want: true,
+			call: "BasicAuth", pkg: "net/http", recvs: []string{"*net/http.Request"}, want: true,
+		},
+		{
+			name: "the qualified form a framework pattern names",
+			acc:  CredentialAccessor{CallRegex: `^Cookie$`, RecvTypeRegex: `^github\.com/gin-gonic/gin\.\*?Context$`},
+			call: "Cookie", pkg: "github.com/gin-gonic/gin", recvs: []string{"github.com/gin-gonic/gin.*Context", "*Context"}, want: true,
+		},
+		{
+			name: "the bare form alone does not satisfy a pattern that names a package",
+			acc:  CredentialAccessor{CallRegex: `^Cookie$`, RecvTypeRegex: `^github\.com/gin-gonic/gin\.\*?Context$`},
+			call: "Cookie", pkg: "example.com/app", recvs: []string{"example.com/app.*Context", "*Context"}, want: false,
+		},
+		{
+			name: "a pattern written against the bare form still matches it",
+			acc:  CredentialAccessor{CallRegex: `^BasicAuth$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
+			call: "BasicAuth", pkg: "net/http", recvs: []string{"net/http.*Request", "*Request"}, want: true,
 		},
 		{
 			name: "right name, wrong package",
 			acc:  CredentialAccessor{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`},
-			call: "BasicAuth", pkg: "example.com/x", recv: "", want: false,
+			call: "BasicAuth", pkg: "example.com/x", recvs: []string{""}, want: false,
 		},
 		{
 			name: "right name, wrong receiver",
 			acc:  CredentialAccessor{CallRegex: `^Cookie$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
-			call: "Cookie", pkg: "net/http", recv: "*Response", want: false,
+			call: "Cookie", pkg: "net/http", recvs: []string{"*Response"}, want: false,
 		},
 		{
 			name: "an accessor that constrains nothing matches nothing",
 			acc:  CredentialAccessor{},
-			call: "Anything", pkg: "any/pkg", recv: "*Any", want: false,
+			call: "Anything", pkg: "any/pkg", recvs: []string{"*Any"}, want: false,
 		},
 		{
 			name: "an unparseable regex does not match",
@@ -66,7 +82,7 @@ func TestMatchesCall(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := matchesCall(tc.acc, tc.call, tc.pkg, tc.recv); got != tc.want {
+			if got := matchesCall(tc.acc, tc.call, tc.pkg, tc.recvs...); got != tc.want {
 				t.Errorf("matchesCall = %v, want %v", got, tc.want)
 			}
 		})
@@ -218,12 +234,12 @@ func TestCallNamesCredentialNeedsARead(t *testing.T) {
 	}{
 		{
 			name: "a header read naming a credential",
-			call: "Get", pkg: "net/http", recv: "Header", args: []*metadata.CallArgument{lit("Authorization")},
+			call: "Get", pkg: "net/http", recv: "net/http.Header", args: []*metadata.CallArgument{lit("Authorization")},
 			want: true, why: "this is the shape the signal is about",
 		},
 		{
 			name: "a header read naming an ordinary header",
-			call: "Get", pkg: "net/http", recv: "Header", args: []*metadata.CallArgument{lit("X-Request-Id")},
+			call: "Get", pkg: "net/http", recv: "net/http.Header", args: []*metadata.CallArgument{lit("X-Request-Id")},
 			want: false, why: "every service reads this one",
 		},
 		{
@@ -233,19 +249,19 @@ func TestCallNamesCredentialNeedsARead(t *testing.T) {
 		},
 		{
 			name: "an outbound header being SET",
-			call: "Set", pkg: "net/http", recv: "Header", args: []*metadata.CallArgument{lit("Authorization"), lit("Bearer x")},
+			call: "Set", pkg: "net/http", recv: "net/http.Header", args: []*metadata.CallArgument{lit("Authorization"), lit("Bearer x")},
 			want: false, why: "setting a credential is the opposite of reading one",
 		},
 		{
 			name: "a read with no credential in it",
-			call: "Get", pkg: "net/http", recv: "Header", args: nil,
+			call: "Get", pkg: "net/http", recv: "net/http.Header", args: nil,
 			want: false, why: "a read alone says nothing",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := e.callNamesCredential(edge(tc.args...), cred, tc.call, tc.pkg, tc.recv)
+			got := e.callNamesCredential(edge(tc.args...), cred, tc.call, tc.pkg, []string{tc.recv})
 			if got != tc.want {
 				t.Errorf("callNamesCredential = %v, want %v — %s", got, tc.want, tc.why)
 			}
@@ -253,7 +269,7 @@ func TestCallNamesCredentialNeedsARead(t *testing.T) {
 	}
 
 	t.Run("no names configured", func(t *testing.T) {
-		if e.callNamesCredential(edge(lit("Authorization")), CredentialReadConfig{}, "Get", "net/http", "Header") {
+		if e.callNamesCredential(edge(lit("Authorization")), CredentialReadConfig{}, "Get", "net/http", []string{"net/http.Header"}) {
 			t.Error("matched with an empty configuration")
 		}
 	})

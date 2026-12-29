@@ -302,25 +302,23 @@ func stdlibCredentialReads() CredentialReadConfig {
 		Accessors: []CredentialAccessor{
 			// The whole credential, with no name given.
 			//
-			// The receiver is matched in BOTH spellings metadata uses for it:
-			// a method call on *http.Request records RecvType as the bare
-			// `*Request` with the path in Pkg, while a pattern elsewhere in
-			// this file sees the qualified form. Pinning one of them made
-			// `r.BasicAuth()` invisible to the classifier.
-			{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
+			// The receiver is written in full, as every other pattern here
+			// writes it: the classifier matches the qualified form
+			// (`net/http.*Request`) first, so a project type that is also
+			// called Request cannot be mistaken for the stdlib one.
+			{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^net/http\.\*?Request$`},
 			// A session cookie is a credential, and the read names it.
-			{CallRegex: `^Cookie$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
+			{CallRegex: `^Cookie$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^net/http\.\*?Request$`},
 		},
 		// Where a name has to appear to mean anything. The receiver is what
 		// makes these narrow: `Get` alone would match `cache.Get("…")`.
 		NamedReads: []CredentialAccessor{
-			// r.Header.Get(name) — metadata renders the receiver bare or
-			// qualified depending on the call, so both are accepted.
-			{CallRegex: `^Get$`, RecvTypeRegex: `^\*?(net/http\.)?Header$`},
+			// r.Header.Get(name)
+			{CallRegex: `^Get$`, RecvTypeRegex: `^net/http\.\*?Header$`},
 			// r.URL.Query().Get(name)
-			{CallRegex: `^Get$`, RecvTypeRegex: `^\*?(net/url\.)?Values$`},
+			{CallRegex: `^Get$`, RecvTypeRegex: `^net/url\.\*?Values$`},
 			// r.FormValue(name) / r.PostFormValue(name)
-			{CallRegex: `^(FormValue|PostFormValue)$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
+			{CallRegex: `^(FormValue|PostFormValue)$`, RecvTypeRegex: `^net/http\.\*?Request$`},
 		},
 		NameRegexes: []string{
 			`(?i)^authorization$`,

@@ -1,0 +1,126 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ehabterra/apispec/internal/engine"
+	"github.com/ehabterra/apispec/spec"
+)
+
+// TestTestdata_AuthUnmappedReported guards #1202: auth middleware with no
+// securityMappings entry has to be reported, and --strict has to fail on it, on
+// every framework. gin, fiber and echo reported almost nothing because the
+// credential patterns name the receiver in full (`gin\.\*?Context`) and the
+// classifier was handed the bare `*Context`.
+//
+// chi and gorilla/mux are the controls: their forms were already reported, and
+// must stay so. The middleware that is not auth (a logger, a request id, CORS,
+// a rate limiter's 429, a role check's 403, a plain header or query read, and a
+// project type that shares a name with the framework's own) must stay quiet.
+func TestTestdata_AuthUnmappedReported(t *testing.T) {
+	// The fixtures use the same names for the same forms, so the framework
+	// decides only which of them exist.
+	common := []string{"cookieAuth", "headerAuth", "jsonAuth", "queryAuth", "statusAuth"}
+	ginLike := slices.Concat(common, []string{"groupAuth", "requireKey", "routeAuth"})
+	std := slices.Concat(common, []string{"basicAuth"})
+	quiet := []string{"cors", "logger", "rateLimit", "requestID", "roleCheck", "sameName", "traceHeader"}
+
+	fixtures := []struct {
+		name string
+		cfg  func() *spec.APISpecConfig
+		want []string
+	}{
+		{"auth_unmapped_gin", spec.DefaultGinConfig, slices.Concat(ginLike, []string{"rawHeaderAuth"})},
+		{"auth_unmapped_fiber", spec.DefaultFiberConfig, ginLike},
+		{"auth_unmapped_fiber3", spec.DefaultFiberConfig, ginLike},
+		{"auth_unmapped_echo", spec.DefaultEchoConfig, ginLike},
+		{"auth_unmapped_echo5", spec.DefaultEchoConfig, ginLike},
+		{"auth_unmapped_chi", spec.DefaultChiConfig, std},
+		{"auth_unmapped_mux", spec.DefaultMuxConfig, std},
+	}
+	for _, f := range fixtures {
+		t.Run(f.name, func(t *testing.T) {
+			want := slices.Clone(f.want)
+			slices.Sort(want)
+
+			generate := func(mapped string) (*Generator, *spec.OpenAPISpec) {
+				cfg := f.cfg()
+				// mappedAuth is the control for "already mapped": it is never
+				// reported, and its routes carry the scheme.
+				cfg.SecurityMappings = append(cfg.SecurityMappings, spec.SecurityMapping{
+					FunctionNameRegex: `^(mappedAuth` + mapped + `)$`,
+					Schemes:           []spec.SecurityRequirement{{"bearerAuth": {}}},
+				})
+				g := NewGenerator(cfg)
+				out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", f.name))
+				if err != nil || out == nil || out.Paths == nil {
+					t.Fatalf("GenerateFromDirectory(%s): %v", f.name, err)
+				}
+				noDanglingRefs(t, out)
+				noUnresolvedPlaceholders(t, out)
+				return g, out
+			}
+
+			g, out := generate("")
+			var got []string
+			for _, r := range g.engine.GetUnresolvedSecurity() {
+				got = append(got, r.FunctionName)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Errorf("reported as auth without a mapping:\n got %v\nwant %v", got, want)
+			}
+			for _, q := range quiet {
+				if slices.Contains(got, q) {
+					t.Errorf("%s is not authentication and must not be reported", q)
+				}
+			}
+
+			findings := g.engine.StrictFindings([]engine.StrictCategory{engine.StrictSecurity})
+			if len(findings) != 1 {
+				t.Fatalf("--strict findings: %d, want 1: %v", len(findings), findings)
+			}
+			for _, name := range want {
+				if !strings.Contains(findings[0].Detail, "."+name) {
+					t.Errorf("--strict does not name %s: %s", name, findings[0].Detail)
+				}
+			}
+
+			// Reporting changes the exit code and the warning, never the
+			// document: the mapped routes carry the scheme, the rest stay open.
+			run := copiedRun{out: out}
+			if got := run.security(t, "/mapped/x"); got != "bearerAuth" {
+				t.Errorf("/mapped/x security %q, want bearerAuth", got)
+			}
+			if got := run.security(t, "/quiet/x"); got != "" {
+				t.Errorf("/quiet/x security %q, want none", got)
+			}
+
+			// Mapping every reported name leaves nothing for --strict to fail on.
+			g, _ = generate("|" + strings.Join(want, "|"))
+			if left := g.engine.StrictFindings([]engine.StrictCategory{engine.StrictSecurity}); len(left) != 0 {
+				t.Errorf("--strict still fails with every name mapped: %v", left)
+			}
+			if rest := g.engine.GetUnresolvedSecurity(); len(rest) != 0 {
+				t.Errorf("still reported with every name mapped: %v", rest)
+			}
+		})
+	}
+}
