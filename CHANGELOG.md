@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.21] - 2026-12-29
+
+A run that could go on for ever now ends. Router groups declared with `var`,
+routes registered in one chained statement and handlers that a constructor
+returns by name are documented, and a middleware copied from a parameter no
+longer moves the routes of other functions. On chi projects `--strict` can now
+fail where it passed before: a router from `With` that is kept in a variable is
+still documented without its middleware, and that is now reported. Paths,
+security, operation ids and request headers can change on regeneration; see
+Fixed. To stay on the earlier output for now, install `@v0.5.20`.
+
 ### Added
 
 - **Generic parameter helpers are documented with their type.**
@@ -14,8 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (fiber v3) were documented as strings. They now have the integer, number or
   boolean type they are asked for, and so does a default:
   `echo.QueryParamOr(c, "page", 1)` has the default `1`, not `"1"`. Any other
-  type stays a string. For a helper of your own, name its type parameter with the
-  new `typeParam` setting of a parameter pattern (#1119).
+  type stays a string. This works for a helper of another module: name its type
+  parameter with the new `typeParam` setting of a parameter pattern. A helper in
+  the module apispec reads keeps a string, because the read inside it is
+  documented first (#1119).
 
 ### Fixed
 
@@ -35,21 +48,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A struct that gets `MarshalJSON` or `MarshalText` by embedding is no longer
   documented as an object.** A promoted `MarshalText` is a string, and a promoted
   `MarshalJSON` is what the embedded type is documented as, or an open schema for
-  an embedded interface (#1009).
+  an embedded interface (#1009, thanks
+  @AbdAlrahmanAlQaroot in #1163).
 - **`validate` rules after `dive` reach elements of a named list or map.** With
   `type Row []string`, `Rows []Row` tagged `validate:"dive,max=3"` documented its
   items as a bare `$ref`. The items are now `allOf: [$ref]` with `maxItems: 3`, as
   a field of type `Row` is, and the shared `Row` component keeps no limit. The
-  same goes for the values of a map (#992).
+  same goes for the values of a map (#992, thanks
+  @shihabulminhaz in #1164).
 - **A copied parameter no longer brings in what belongs to other routes.** With
   `mw := p` in a function that gets the router and the middleware,
   `r.GET("/x", mw, h)` documented the header and the `401` of the middleware on
   the router's other routes, and those routes could go missing or get a wrong
   prefix. The same went for a parameter stored in a struct field, and `c :=
   child; parent.Mount("/sub", c)` mounted the parent's own routes under `/sub`.
-  Only the value passed for that parameter is read now. A function called with
-  different middleware documents neither on its copy, and a parameter used
-  without a copy is still not followed (#1044) (#1060).
+  Only the value passed for that parameter is read now. A variable of the same
+  name that is declared in a block above the copy is not read for it either. A
+  function called with different middleware documents neither on its copy, and a
+  parameter used without a copy is still not followed (#1044) (#1060, thanks
+  @shihabulminhaz in #1097).
+  Wrong request headers go away with it: a project could list one that it only
+  reads from another server's answer, or sets on a request of its own.
 - **A router group declared with `var` keeps its prefix in a function.**
   `var g = r.Group("/a")` (also typed, and `var a, b = …`) was read as nothing
   inside a function or method, so its routes were documented at the root and
@@ -59,11 +78,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returned value from, is left as it was, and so are its routes (#767).
 - **A run no longer hangs on a method that forwards its type parameter.** With
   `func (b Box[T]) Via(r *http.Request) T { return b.Get(r) }`, where `Get`
-  calls a generic function with `T`, apispec never finished (#1165).
+  calls a generic function with `T`, apispec never finished. The type that such a
+  method reads is not resolved yet: the body is a component named `T` (#1165).
+- **A call to a local variable is no longer read as the package function of the
+  same name.** With `func passed(create func()) http.HandlerFunc`, a handler that
+  calls its parameter `create` documented the responses of the package's own
+  `create`. The same goes for a local variable. When the function passed is
+  known, that one is read (#1038, thanks
+  @namanraii in #1158).
 - **A write inside a range clause's header is no longer taken for the loop's own
   variable.** A function called in the ranged expression that changes a
   middleware variable now leaves a later route undecided instead of keeping the
-  old value's security (#1007).
+  old value's security (#1007, thanks
+  @AbdAlrahmanAlQaroot in #1162).
 - **gorilla/mux: a handler registered on a path prefix is documented.**
   `r.PathPrefix("/files/").Handler(h)` and `.HandlerFunc(h)` were missing, with
   no warning. They are now `/files/{wildcard}`, as a chi `/files/*` route is. A
@@ -87,7 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every category, so the card no longer says "passing" beside a failed strict
   check, and add up the findings of one category instead of showing the last.
   With "redact identifiers" on, the Markdown writes source paths inside the
-  project relative to it. The JSON export is not redacted (#1065).
+  project relative to it. The JSON export is not redacted (#1065, thanks
+  @shihabulminhaz in #1095).
 - **Fiber v3 routes registered with `RouteChain` are documented.**
   `app.RouteChain("/events").Get(list).Post(create)` stored the path on the
   chain and registered each verb on the `Register` it returns, whose `Get` and
@@ -100,24 +128,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   found too. A `RouteChain` whose path cannot be read is omitted rather than
   published as a placeholder-only path. Middleware on a `RouteChain` verb is
   documented, and `All` on the chain guards the verbs after it. The mount
-  field `joinEmptyPath` keeps `RouteChain("")` at the enclosing prefix (#1123).
+  field `joinEmptyPath` keeps `RouteChain("")` at the enclosing prefix (#1123, thanks
+  @JayChauhan2 in #1126).
 - **`apispecui`: the Overview names the unmapped auth middleware of the run it
   shows.** The "Needs attention" row and the Security card took the list from the
   tab's own last run, so after another tab generated the project again they could
   name middleware that is mapped now, or miss new ones. `/api/insight/overview`
   carries the list as `unresolvedSecurity`, and the page reads it from there
-  (#1058).
+  (#1058, thanks
+  @shihabulminhaz in #1096).
 - **Routes registered in one chained statement are documented each on its own.**
   fiber's and gin's methods return the router, so
   `app.Get("/x", get).Delete("/y", del)` registers two routes. In fiber only the
   last was documented, with the first handler's response added; in gin only the
   first, with the last one's. gin registrations on a `gin.IRouter` or
-  `gin.IRoutes` value are recognised too. A third call with the same verb in one
-  statement is still missed (#871).
+  `gin.IRoutes` value are recognised too (#871, thanks
+  @shihabulminhaz in #1033).
+- **A chain that calls the same method again is read in full.** In
+  `app.Get("/a", h).Get("/b", h).Get("/c", h)` only two routes were documented,
+  and `r.Group("/a").Group("/b")` gave its routes one of the two prefixes. The
+  same went for `log.Str("a", c.Query("a")).Str("b", c.Query("b"))`, whose second
+  parameter was missed (#1037, thanks
+  @namanraii in #1159).
 - **A response writer passed through an inline interface is recognised.**
   With `interface{ Reset(http.ResponseWriter) }` and a dynamic status code,
   the documented `default` response no longer includes a guessed JSON body
-  (#847).
+  (#847, thanks
+  @cxh1145147 in #1155).
 - **A handler function in a versioned package is named by its import path.** For
   a package whose path ends in a version (`package opid` in `v2/`, `package v1`
   in `api/v1`, the root of a `/v2` module), the operationId was
@@ -126,27 +163,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of its `switch r.Method` and the errors it returns are documented. An
   `overrides` entry written against the old name must be updated. A generic type
   of such a package written in place (`opid.Page[T]{}`) gets the same component
-  as through a variable, not an empty one named without the version (#940).
+  as through a variable, not an empty one named without the version (#940, thanks
+  @TheGuyDangerous in #1147).
 - **A constant from a package whose name differs from its directory is read.**
   For `const Created = 201` in `package opid` under `v2/`,
   `w.WriteHeader(opid.Created)` was documented under `default` as "Status code
   could not be determined"; it is now `201`. A route path, a content type or a
   parameter name held in a package variable of such a package is read too, and
-  so is a parameter name in a field of a package struct (#1153).
+  so is a parameter name in a field of a package struct (#1153, thanks
+  @TheGuyDangerous in #1154).
 - **`null` is written the way the target OpenAPI version writes it.** With
   `--openapi-version 3.0.3`, `schema.nullableWhenNil` and a literal `nil` body
   gave `type: "null"`, which OpenAPI 3.0 does not have. They now give
   `nullable: true`, with a `$ref` wrapped in `allOf`. A 3.1 document is
   unchanged. With either version, `nullableWhenNil` no longer says that an XML
-  body, or any other body that is not JSON, can be `null` (#947).
+  body, or any other body that is not JSON, can be `null` (#947, thanks
+  @fasyaziyan in #1161).
 - **chi: registrations on an outer router keep their own prefix and middleware.**
   Inside a nested callback, calling a router captured from an outer callback's
   parameter (including in a named helper or method), or calling a local router
   copied within a function-literal callback, no longer places its routes under
-  the inner prefix or gives them the inner group's middleware (#1133). A named
-  function or method keeps its earlier result when it is also used as a value
-  (`apply(r, setup)`), called through an interface, or handed a router read from
-  a struct field: which router it runs on is not known there.
+  the inner prefix or gives them the inner group's middleware. A router function
+  that is only passed on as a value (`apply(r, setup)`, `f := setup; f(r)`),
+  called through an interface, or handed a router read from a struct field keeps
+  the result of v0.5.20: which router it runs on is not known there (#1133, thanks
+  @namanraii in #1160; #1179, #1180).
 
 ## [0.5.20] - 2026-12-26
 
@@ -3000,7 +3041,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.20...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.21...HEAD
+[0.5.21]: https://github.com/ehabterra/apispec/compare/v0.5.20...v0.5.21
 [0.5.20]: https://github.com/ehabterra/apispec/compare/v0.5.19...v0.5.20
 [0.5.19]: https://github.com/ehabterra/apispec/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/ehabterra/apispec/compare/v0.5.17...v0.5.18

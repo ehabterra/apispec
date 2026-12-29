@@ -73,11 +73,15 @@ right as far as they go, they just say less than your code knows.
   consequence: a generated client's response union is wider than reality, never
   narrower. [`overrides`](CONFIGURATION.md#overrides) cannot narrow it today:
   they add or retype responses, not remove statuses already on the route.
-- **Responses written by middleware are not attributed to the route.** An auth
-  middleware's `401`, a rate limiter's `429` or a recovery handler's `500` are
-  written outside the handler, so they do not appear on the operations they
-  protect. Add them per handler with [`overrides`](CONFIGURATION.md#overrides) or
-  describe them as a document-level convention.
+- **Responses written by middleware on a group or a router are not attributed to
+  the route.** An auth middleware's `401`, a rate limiter's `429` or a recovery
+  handler's `500` do not appear on the operations they protect when the
+  middleware is added with `Use`, given to a group (`r.Group("/g", mw)`) or
+  chained with chi's `With`. Add them per handler with
+  [`overrides`](CONFIGURATION.md#overrides) or describe them as a document-level
+  convention. A middleware passed in the route's own call (`r.GET("/x", mw, h)`
+  in gin and fiber, `e.GET("/x", h, mw)` in echo, `mux.Handle("GET /x", mw(h))`
+  in `net/http`) is read, and its statuses and parameters are on that route.
 - **A runtime skip on auth middleware is not read.** A `Skipper` predicate,
   such as echo-jwt's `Config.Skipper`, is a function the middleware calls on
   each request, and APISpec does not evaluate it, so the routes it skips are
@@ -112,7 +116,8 @@ right as far as they go, they just say less than your code knows.
     `.Route`, `.Group` or `.Mount` called on it. Only when the middleware maps to a
     scheme or looks like authentication, and a documented route on that router lacks
     it.
-  - *Silent*, so check these yourself: a router kept in a struct field or a slice;
+  - *Silent*, so check these yourself: a router kept in a struct field or a slice,
+    or in a package-level variable (`var api = root.With(auth)`);
     a copy of the variable (`b := a`) and a second router made from it
     (`b := a.With(logger)`); a variable that holds what a function returned
     (`a := guarded(r)`); a variable used inside a function literal, such as the
@@ -124,6 +129,14 @@ right as far as they go, they just say less than your code knows.
 - **A router kept in a struct field loses its group's prefix.**
   `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
   ([#676](https://github.com/ehabterra/apispec/issues/676)).
+- **chi: a route on a function's own router parameter, inside a nested callback,
+  can still get the nested prefix.** In `func direct(r chi.Router)` with
+  `r.Route("/d", func(s chi.Router) { r.Get("/x", h) })`, `/x` is documented
+  as `/d/x` when `direct(r)` is called on the root router, as a statement. When
+  the function is itself the callback of a `Route` or `Group`
+  (`r.Route("/m", viaRoute)`), or a literal calls it, `r.Get` keeps the prefix
+  of `r`
+  ([#1133](https://github.com/ehabterra/apispec/issues/1133)).
 - **A router handed to a function held in a variable is not followed.** With
   `f := setup; f(r.Group("/api"))`, the routes `setup` registers are left out.
   Call `setup(r.Group("/api"))` by its name.
@@ -144,12 +157,10 @@ right as far as they go, they just say less than your code knows.
   doesn't report either. Use a new variable instead, everywhere the helper is
   called: `g2 := sub(g, "/b")`
   ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
-- **chi: a route on a function's own router parameter, inside a nested
-  callback, gets the nested prefix.** In `func api(r chi.Router)` with
-  `r.Route("/sub", func(s chi.Router) { r.Get("/x", h) })`, `/x` is documented
-  under `/sub`, and in a `Group` callback it gets that group's middleware. A
-  callback written where it is passed is read correctly
-  ([#1133](https://github.com/ehabterra/apispec/issues/1133)).
+- **Routes registered through a function in a local variable are missing.** With
+  `reg := func(g *gin.RouterGroup) { g.GET("/x", h) }` and `reg(r.Group("/v1"))`,
+  `/v1/x` is not documented, and `--strict` doesn't report it. Declare the function
+  at package level ([#999](https://github.com/ehabterra/apispec/issues/999)).
 - **A group a helper makes from one of two groups gets one prefix.** After
   `if enabled { g = r.Group("/b") }`, routes the helper in `s := sub(g)`
   registers on `g` are documented under both groups, but routes on `s` only
@@ -223,7 +234,8 @@ parameters), the package functions `fiber.Params[T]`, `fiber.Query[T]` and
 `fiber.GetReqHeader[T]`, the methods that take a default (`c.Query("page",
 "1")`), `c.NoContent()`, `c.Redirect().To(...)` and `c.Error(...)`. Not read:
 
-- the type argument of a generic helper, so such a parameter is a string;
+- the type argument of a generic helper when it is not an integer, a float or a
+  boolean, so such a parameter is a string;
 - `c.Bind().XML`, `MsgPack`, `CBOR` and `Custom`, whose request media type
   would be documented wrongly as JSON;
 - a media type passed as `c.JSON(v, "application/problem+json")`'s second
@@ -245,8 +257,9 @@ parameters), the package functions `fiber.Params[T]`, `fiber.Query[T]` and
 v5's package functions (`echo.BindBody`, `echo.BindQueryParams`,
 `echo.BindPathValues`, `echo.BindHeaders`), generic helpers (`echo.PathParam[T]`,
 `QueryParam[T]`, `FormValue[T]` and their `Or` and plural forms) and sentinels
-(`return echo.ErrForbidden`). Not read: the type argument of a generic helper,
-so such a parameter is documented as a string; `echo.QueryParamsBinder`,
+(`return echo.ErrForbidden`). Not read: the type argument of a generic helper
+when it is not an integer, a float or a boolean, so such a parameter is
+documented as a string; `echo.QueryParamsBinder`,
 `PathValuesBinder` and `FormFieldBinder` chains (v4 has them too); an
 `HTTPErrorHandler` you replace, whose output is not the default
 `{"message": …}`; and `echo-jwt` against v5, which is untested.
@@ -314,19 +327,18 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   result, a struct field, a map, an index or a reslice, a list with no literal
   initialiser) is not read and is documented as `POST` unless something else
   names the verb.
-- **A gorilla/mux handler registered straight on a prefix.**
-  `r.PathPrefix("/files/").Handler(h)`, or the same chain ending in
-  `HandlerFunc`, documents no operation, with or without `.Methods(...)`. A
-  chain that starts with `PathPrefix` and leads to a `Subrouter()` is
-  followed, and so are a router mounted under a prefix and a handler
-  registered with `r.Path("/x")`. When another call comes first, as in
-  `r.Host(h).PathPrefix("/v1").Subrouter()`, the subrouter's routes are
-  documented without the `/v1`.
+- **A gorilla/mux `PathPrefix` that follows another call.** In
+  `r.Host(h).PathPrefix("/v1").Subrouter()` the subrouter's routes are documented
+  without the `/v1`, and `r.Host(h).PathPrefix("/v2").HandlerFunc(f)` documents
+  no operation; `--strict` reports neither
+  ([#833](https://github.com/ehabterra/apispec/issues/833)). A chain that starts
+  with `PathPrefix` is read, whether it leads to a `Subrouter()` or to a handler.
 - **Static files outside gin, echo and httprouter.** fiber's `app.Static`
   documents no operation, and neither does an `http.FileServer` mounted with
-  chi's `Mount`. One passed to chi's or `net/http`'s `Handle` is documented
-  with a placeholder response instead of a file download, and as a `POST` when
-  a `net/http` pattern names no verb.
+  chi's `Mount`. One passed to chi's or `net/http`'s `Handle`, or to gorilla/mux's
+  `PathPrefix(p).Handler`, is documented with a placeholder response instead of a
+  file download, and as a `POST` when a `net/http` pattern or a gorilla/mux chain
+  names no verb.
 - Validator tags are read with `go-playground/validator` rule syntax, under
   `validate:` and the framework's own key (gin's `binding:`, or any key listed
   in `framework.validateTags`). Of the comparison validators, `gte`/`lte` are
@@ -365,6 +377,17 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   A loop over a route table on a router with a prefix gets the same treatment
   and shouldn't: it leaves a single `/api/{Pattern}` for the whole table, and
   nothing is reported ([#1085](https://github.com/ehabterra/apispec/issues/1085)).
+- **A generic helper that calls another generic function.** With
+  `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that
+  calls `body[Item](r)` documents no request body and none of the parameters read
+  below it, and nothing reports it. Call `decode[Item](r)` in the handler
+  ([#1150](https://github.com/ehabterra/apispec/issues/1150)). Through a method of
+  a generic type (`return b.Read(r)`) the body is a component named `T`.
+- **A generic handler factory called with written type arguments.**
+  `handle[Item, User](create)` documents no request body and only a `default`
+  response, and nothing reports it. `handle(create)` is read, so leave the type
+  arguments out where Go can infer them
+  ([#1176](https://github.com/ehabterra/apispec/issues/1176)).
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
   value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
