@@ -423,14 +423,58 @@ func namesParam(value *metadata.CallArgument, frame metadata.Call) bool {
 	if !value.Local {
 		return true
 	}
-	var assigns, decls []metadata.Assignment
 	name := value.GetName()
+	return madeFromParam(frameWrites(frame, name), name)
+}
+
+// frameWrites returns the writes frame's function records under name, with the
+// declarations that shadow a parameter (Function.ShadowDecls).
+func frameWrites(frame metadata.Call, name string) []metadata.Assignment {
 	if fn, m := frameDecl(frame); fn != nil {
-		assigns, decls = fn.AssignmentMap[name], fn.ShadowDecls[name]
+		return slices.Concat(fn.AssignmentMap[name], fn.ShadowDecls[name])
 	} else if m != nil {
-		assigns, decls = m.AssignmentMap[name], m.ShadowDecls[name]
+		return slices.Concat(m.AssignmentMap[name], m.ShadowDecls[name])
 	}
-	return madeFromParam(slices.Concat(assigns, decls), name)
+	return nil
+}
+
+// routerIsParam reports whether root, the variable a mounted router is part
+// of, holds what the caller passed for the parameter it is named like. A local
+// of that name is another router (issue #877) unless it was made from the
+// parameter (madeFromParam) or copies a local that is a copy of it:
+//
+//	if sub := other(); sub != nil { r.Mount(p, sub) }   // another router
+//	c := sub; { sub := c; r.Mount(p, sub) }             // the caller's
+//
+// writesOf returns the writes the function records under a name.
+func routerIsParam(root *metadata.CallArgument, writesOf func(name string) []metadata.Assignment) bool {
+	name := root.GetName()
+	if !root.Local {
+		return true
+	}
+	writes := writesOf(name)
+	if madeFromParam(writes, name) {
+		return true
+	}
+	isIdent := func(v *metadata.CallArgument) bool { return v.GetKind() == metadata.KindIdent }
+	found := false
+	for i := range writes {
+		if !writes[i].Shadow {
+			continue
+		}
+		from := &writes[i].Value
+		if !isIdent(from) || !from.Local || from.GetName() == name {
+			return false
+		}
+		copies := writesOf(from.GetName())
+		if len(copies) == 0 || slices.ContainsFunc(copies, func(c metadata.Assignment) bool {
+			return !isIdent(&c.Value) || !c.Value.Param || c.Value.GetName() != name
+		}) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // identsIn collects the identifier names an expression mentions, outermost

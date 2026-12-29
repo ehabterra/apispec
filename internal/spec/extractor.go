@@ -7074,7 +7074,10 @@ func dispatchesInto(into *metadata.CallGraphEdge, frame string) bool {
 // is followed. A router computed from the parameter (`e.Build()`) has no root:
 // it is a new value no caller produced. Neither is a mount of the function's
 // own local linked: its root is no parameter, so it resolves to itself; a
-// field of one is linked to the local's producer instead (localFieldLink).
+// field of one is linked to the local's producer instead (localFieldLink). A
+// local that shares the parameter's name resolves to the caller's argument only
+// when it was made from the parameter (routerIsParam): `if sub := other(); sub !=
+// nil { r.Mount(p, sub) }` mounts what other returns (issue #877).
 //
 // The walk stops, linking nothing, at a call that is itself a mount of the very
 // argument it binds — a project router's forwarding Mount method (#611):
@@ -7096,7 +7099,13 @@ func (e *Extractor) mountedCallerArg(routerArg *metadata.CallArgument, node Trac
 	var found *metadata.CallArgument
 	var foundField []string
 	for i := 0; i < paramHopLimit; i++ {
-		next, at := argViaParent(e.copiedFrom(arg, cur), cur)
+		source := e.copiedFrom(arg, cur)
+		if edge := cur.GetEdge(); edge != nil && !routerIsParam(source, func(name string) []metadata.Assignment {
+			return frameWrites(edge.Caller, name)
+		}) {
+			break
+		}
+		next, at := argViaParent(source, cur)
 		if next == nil || at == nil {
 			break
 		}

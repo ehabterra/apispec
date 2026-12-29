@@ -1,0 +1,105 @@
+// Fixture: a helper that mounts a router declares a local named like its router
+// parameter (issue #877).
+//
+//	func (a *app) mount(p string, sub chi.Router) {
+//		if sub := other(); sub != nil {
+//			a.r.Mount(p, sub)
+//		}
+//	}
+//
+// The local is another router, so the one the caller passed is not mounted and
+// its routes stay at the root, as those of any router nothing mounts do. A
+// local made from the parameter still is the caller's router.
+//
+//	/method/local, /func/local, /nested/local   another router is mounted
+//	/m, /f, /n, /fields                         the callers' routers, not mounted
+//	/copy/c, /assert/a, /again/g                made from the parameter: mounted
+package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func h(http.ResponseWriter, *http.Request) {}
+
+func methodRoutes() chi.Router { r := chi.NewRouter(); r.Get("/m", h); return r }
+func funcRoutes() chi.Router   { r := chi.NewRouter(); r.Get("/f", h); return r }
+func nestedRoutes() chi.Router { r := chi.NewRouter(); r.Get("/n", h); return r }
+func copyRoutes() chi.Router   { r := chi.NewRouter(); r.Get("/c", h); return r }
+func assertRoutes() chi.Router { r := chi.NewRouter(); r.Get("/a", h); return r }
+func againRoutes() chi.Router  { r := chi.NewRouter(); r.Get("/g", h); return r }
+func other() chi.Router        { r := chi.NewRouter(); r.Get("/local", h); return r }
+
+type holder struct{ Routes chi.Router }
+
+func fieldRoutes() *holder {
+	v := &holder{Routes: chi.NewRouter()}
+	v.Routes.Get("/fields", h)
+	return v
+}
+
+type app struct{ r chi.Router }
+
+func (a *app) mountMethod(p string, sub chi.Router) {
+	if sub := other(); sub != nil {
+		a.r.Mount(p, sub)
+	}
+}
+
+func mountFunc(r chi.Router, p string, sub chi.Router) {
+	if sub := other(); sub != nil {
+		r.Mount(p, sub)
+	}
+}
+
+func mount(r chi.Router, p string, sub chi.Router) { r.Mount(p, sub) }
+
+// mountNested hands its local to a helper whose parameter has the same name.
+func mountNested(r chi.Router, p string, sub chi.Router) {
+	if sub := other(); sub != nil {
+		mount(r, p, sub)
+	}
+}
+
+// mountField mounts a field of a local named like the parameter.
+func mountField(r chi.Router, p string, v *holder) {
+	if v := (&holder{Routes: other()}); v != nil {
+		r.Mount(p, v.Routes)
+	}
+}
+
+func (a *app) mountCopy(p string, sub chi.Router) {
+	if sub := sub; sub != nil {
+		a.r.Mount(p, sub)
+	}
+}
+
+func (a *app) mountAssert(p string, sub http.Handler) {
+	if sub, ok := sub.(chi.Router); ok {
+		a.r.Mount(p, sub)
+	}
+}
+
+// mountAgain copies the parameter and then the copy, back to the first name.
+func (a *app) mountAgain(p string, sub chi.Router) {
+	c := sub
+	{
+		sub := c
+		a.r.Mount(p, sub)
+	}
+}
+
+func main() {
+	r := chi.NewRouter()
+	a := &app{r}
+	a.mountMethod("/method", methodRoutes())
+	mountFunc(r, "/func", funcRoutes())
+	mountNested(r, "/nested", nestedRoutes())
+	mountField(r, "/field", fieldRoutes())
+	a.mountCopy("/copy", copyRoutes())
+	a.mountAssert("/assert", assertRoutes())
+	a.mountAgain("/again", againRoutes())
+	_ = http.ListenAndServe(":8080", r)
+}
