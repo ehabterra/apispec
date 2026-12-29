@@ -50,18 +50,23 @@ func TestTestdata_AuthUnmappedReported(t *testing.T) {
 	std := slices.Concat(common, []string{"basicAuth", "OwnHeaderAuth", "OwnRequestAuth", "IfaceHeaderAuth", "sameName"})
 	quiet := []string{"cors", "logger", "rateLimit", "requestID", "roleCheck", "sameName", "traceHeader"}
 
+	// Every route is a GET; the set is asserted whole, so a dropped route fails.
+	ginRoutes := []string{"/use/x", "/cookie/x", "/query/x", "/status/x", "/json/x", "/factory/x", "/group/x", "/route", "/mapped/x", "/quiet/x"}
+	stdRoutes := []string{"/use/x", "/cookie/x", "/query/x", "/basic/x", "/status/x", "/json/x", "/wrapped/x", "/mapped/x", "/quiet/x"}
+
 	fixtures := []struct {
-		name string
-		cfg  func() *spec.APISpecConfig
-		want []string
+		name   string
+		cfg    func() *spec.APISpecConfig
+		want   []string
+		routes []string
 	}{
-		{"auth_unmapped_gin", spec.DefaultGinConfig, slices.Concat(ginLike, []string{"rawHeaderAuth"})},
-		{"auth_unmapped_fiber", spec.DefaultFiberConfig, ginLike},
-		{"auth_unmapped_fiber3", spec.DefaultFiberConfig, ginLike},
-		{"auth_unmapped_echo", spec.DefaultEchoConfig, ginLike},
-		{"auth_unmapped_echo5", spec.DefaultEchoConfig, ginLike},
-		{"auth_unmapped_chi", spec.DefaultChiConfig, std},
-		{"auth_unmapped_mux", spec.DefaultMuxConfig, std},
+		{"auth_unmapped_gin", spec.DefaultGinConfig, slices.Concat(ginLike, []string{"rawHeaderAuth"}), slices.Concat(ginRoutes, []string{"/raw/x"})},
+		{"auth_unmapped_fiber", spec.DefaultFiberConfig, ginLike, ginRoutes},
+		{"auth_unmapped_fiber3", spec.DefaultFiberConfig, ginLike, ginRoutes},
+		{"auth_unmapped_echo", spec.DefaultEchoConfig, ginLike, ginRoutes},
+		{"auth_unmapped_echo5", spec.DefaultEchoConfig, ginLike, ginRoutes},
+		{"auth_unmapped_chi", spec.DefaultChiConfig, std, slices.Concat(stdRoutes, []string{"/route"})},
+		{"auth_unmapped_mux", spec.DefaultMuxConfig, std, stdRoutes},
 	}
 	for _, f := range fixtures {
 		t.Run(f.name, func(t *testing.T) {
@@ -112,6 +117,22 @@ func TestTestdata_AuthUnmappedReported(t *testing.T) {
 				if !strings.Contains(findings[0].Detail, "."+name) {
 					t.Errorf("--strict does not name %s: %s", name, findings[0].Detail)
 				}
+			}
+
+			var routes, others []string
+			for path, item := range out.Paths {
+				if opFor(item, "GET") != nil {
+					routes = append(routes, path)
+				}
+				for _, m := range []string{"POST", "PUT", "DELETE", "PATCH"} {
+					if opFor(item, m) != nil {
+						others = append(others, m+" "+path)
+					}
+				}
+			}
+			slices.Sort(routes)
+			if want := slices.Sorted(slices.Values(f.routes)); !slices.Equal(routes, want) || len(others) != 0 {
+				t.Errorf("routes:\n got GET %v and %v\nwant GET %v", routes, others, want)
 			}
 
 			// Reporting changes the exit code and the warning, never the

@@ -122,7 +122,8 @@ func sameName(c *gin.Context) {
 }
 
 func traceHeader(c *gin.Context) {
-	if c.GetHeader("X-Trace") != "" || c.Query("page") != "" {
+	// c.Get reads a value an earlier handler stored, not the request.
+	if _, ok := c.Get("access_token"); ok || c.GetHeader("X-Trace") != "" || c.Query("page") != "" {
 		c.Next()
 	}
 }

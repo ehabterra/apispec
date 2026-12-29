@@ -157,7 +157,8 @@ func sameName(next echo.HandlerFunc) echo.HandlerFunc {
 
 func traceHeader(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		if c.Request().Header.Get("X-Trace") != "" || c.QueryParam("page") != "" {
+		// c.Get reads a value an earlier handler stored, not the request.
+		if c.Get("access_token") != nil || c.Request().Header.Get("X-Trace") != "" || c.QueryParam("page") != "" {
 			return next(c)
 		}
 		return next(c)

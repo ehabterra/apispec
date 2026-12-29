@@ -50,6 +50,11 @@ func TestMatchesCall(t *testing.T) {
 			call: "Cookie", pkg: "github.com/gin-gonic/gin", recvs: []string{"github.com/gin-gonic/gin.*Context", "*Context"}, want: true,
 		},
 		{
+			name: "the bare form alone satisfies a pattern written against it",
+			acc:  CredentialAccessor{CallRegex: `^BasicAuth$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
+			call: "BasicAuth", pkg: "net/http", recvs: []string{"*Request"}, want: true,
+		},
+		{
 			name: "the bare form alone does not satisfy a pattern that names a package",
 			acc:  CredentialAccessor{CallRegex: `^Cookie$`, RecvTypeRegex: `^github\.com/gin-gonic/gin\.\*?Context$`},
 			call: "Cookie", pkg: "example.com/app", recvs: []string{"example.com/app.*Context", "*Context"}, want: false,
@@ -236,6 +241,11 @@ func TestCallNamesCredentialNeedsARead(t *testing.T) {
 			name: "a header read naming a credential",
 			call: "Get", pkg: "net/http", recv: "net/http.Header", args: []*metadata.CallArgument{lit("Authorization")},
 			want: true, why: "this is the shape the signal is about",
+		},
+		{
+			name: "a header read naming a credential, receiver in its bare form only",
+			call: "Get", pkg: "net/http", recv: "Header", args: []*metadata.CallArgument{lit("Authorization")},
+			want: true, why: "the net/http patterns accept the bare type, which is how an own Header type is read",
 		},
 		{
 			name: "a header read naming an ordinary header",
