@@ -164,6 +164,10 @@ type ExpansionInfo struct {
 	// own allowance. Unlike Truncated, it costs those routes some detail and
 	// leaves every other route intact, so it is a much milder statement about
 	// the spec (issue #264). RoutesScoped gives it a denominator.
+	ChildLimit      int      `json:"childLimit,omitempty"`
+	ChildLimitCount int      `json:"childLimitCount,omitempty"`
+	ChildLimitNames []string `json:"childLimitNames,omitempty"`
+
 	RouteTruncations    int    `json:"routeTruncations,omitempty"`
 	RouteLimit          int    `json:"routeLimit,omitempty"`
 	RouteFirstTruncated string `json:"routeFirstTruncated,omitempty"`

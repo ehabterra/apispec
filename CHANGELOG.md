@@ -23,6 +23,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documented as in v0.5.21, without the second prefix (#1215)
   (#1184, #1070).
 
+- **Auth middleware without a mapping is now reported on gin, fiber and echo.**
+  Middleware that reads `c.GetHeader("Authorization")`, a cookie or a query
+  value such as `c.QueryParam("api_key")`, or answers 401, was reported only on
+  chi and gorilla/mux, so on gin, fiber and echo the routes behind it looked
+  open and `--strict` passed. `--strict` can now fail on projects where it
+  passed before. For each name it lists, add a `securityMappings` entry: with its
+  scheme if it is authentication, or with `skip: true` if it is not. Some will
+  not be: a role check, a proxy that passes on a 401, or middleware that calls a
+  shared error helper
+  ([#1210](https://github.com/ehabterra/apispec/issues/1210)). Choosing
+  the categories `--strict` gates on also works, but hides real findings. The
+  spec itself does not change.
+
+- **A function that registers more than 500 routes is reported, and `--strict`
+  fails.** Past the 500th registration (or helper call) in one function, or
+  written together where one router is made, routes went missing or were
+  documented at a wrong path, with no message. The run now names the function
+  and the flag (`--max-children`), and `--strict` fails in the `truncation`
+  category, so a CI job can fail now where it passed. The generated document is
+  unchanged.
+
 ## [0.5.21] - 2026-12-29
 
 A run that could go on for ever now ends. Router groups declared with `var`,

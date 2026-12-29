@@ -34,7 +34,7 @@ Expansion is bounded by node budgets plus an internal per-scope instance cap:
 |----------------------|----------|-------------------------|----------------------------------------------------------------------------|
 | Max nodes / tree     | 50,000   | `--max-nodes`           | distinct callees materialized by the walk that *finds* route registrations |
 | Max nodes / route    | 1,000,000 | `--max-nodes-per-route` | nodes expanded *below* one registration                                   |
-| Max children / node  | 500      | `--max-children`        | children materialized per node; the ones after it are left out without a warning |
+| Max children / node  | 500      | `--max-children`        | children materialized per node; route registrations after it are left out, and the run logs it and `--strict` fails |
 | Max args / function  | 100      | `--max-args`            | arguments read per call; the ones after it are ignored without a warning  |
 | Max nested arg depth | 100      | `--max-nested-args`     | nothing on the lazy engine: the flag is accepted and not used              |
 | Max recursion depth  | 10       | `--max-recursion-depth` | nothing on the lazy engine: the flag is accepted and not used              |
@@ -163,10 +163,15 @@ Warning: MaxNodesPerTree limit (50000) reached, truncating the walk that finds r
 Warning: MaxNodesPerRoute limit (1000000) reached, truncating one route's detail (first at …)
 ```
 
-`--max-children` and `--max-args` give no warning. A function that registers more
-than 500 routes itself loses the rest at the default setting; a call to a helper
-that registers routes counts as one. Raise `--max-children`, or
-split the function.
+```text
+Warning: MaxChildrenPerNode limit (500) reached: more calls on one router, or in one function, than are read. First call left out: pkg.setup at main.go:207. Routes may be missing or at a wrong path (raise --max-children)
+```
+
+A function that registers more than 500 routes (routes written where the router
+is made count together) loses the rest at the default setting, or documents them
+at a wrong path when a group call was left out; a call to a helper that registers
+routes counts as one. Raise `--max-children`, or move the routes into helpers
+with fewer than 500 each. `--max-args` still gives no warning ([#1212](https://github.com/ehabterra/apispec/issues/1212)). Below a route, calls of a handler beyond 500 are left out without a report ([#1214](https://github.com/ehabterra/apispec/issues/1214)).
 
 ## Profiling
 

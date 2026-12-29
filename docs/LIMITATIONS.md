@@ -106,24 +106,26 @@ right as far as they go, they just say less than your code knows.
   (`r.With(g.Wrap)`) is not read either
   ([#1200](https://github.com/ehabterra/apispec/issues/1200)).
 - **Your own auth middleware is not always noticed.** Middleware without a
-  `securityMappings` entry is reported, and fails `--strict`, only when APISpec
-  sees it read a credential or answer 401. That works for middleware added with
-  `Use` or `With` that takes the credential from the `*http.Request`
-  (`r.Header.Get("Authorization")`) in chi, gorilla/mux and echo, and in gin
-  through `c.Request`. In a project without any `securityMappings`, only `--strict`
-  reports it. It is **not** noticed when
-  ([#1202](https://github.com/ehabterra/apispec/issues/1202)):
-  - gin middleware uses gin's own methods (`c.GetHeader`, `c.Cookie`,
-    `c.AbortWithStatus(401)`, `c.JSON(401, …)`), or echo middleware uses
-    `c.QueryParam`;
-  - it is fiber middleware;
-  - it is a function wrapped around a handler (`mux.Handle("GET /x", auth(h))`),
-    with any router.
-
-  The routes are then documented as open, and the run passes. Add a mapping for
-  each of your auth middlewares: with one, the routes get their security in all of
-  these cases but the next one. With gin and fiber, `--verbose` lists the
-  middleware that was seen and not taken for authentication.
+  `securityMappings` entry is reported, and fails `--strict`, when APISpec sees it
+  read a credential (a header, a cookie or a query value with a credential name)
+  or answer 401. In a project without any `securityMappings`, only `--strict`
+  reports it. It is not noticed in some shapes, for example a function wrapped
+  around a handler (`mux.Handle("GET /x", auth(h))`), a project's own context type
+  with its own `GetHeader`, a method value (`get := r.Header.Get`), and a helper
+  that takes an alias of `http.Request`. The routes are then documented as open,
+  and the run passes. Add a mapping for each of your auth middlewares: with one,
+  the routes get their security, except for a wrapped handler on chi, gin, echo
+  and fiber (next entry). `--verbose` lists the middleware that was seen and not
+  taken for authentication.
+- **Middleware that is not authentication can be listed as such.** The report asks
+  whether a middleware reads a credential or can answer 401, not why. So it also
+  names a role check that answers 401 when nobody is logged in, a proxy that
+  passes on a 401 from the service behind it, any middleware that reads a cookie
+  (a language or a CSRF token), and one that calls a shared error helper with a 401
+  branch it never reaches
+  ([#1210](https://github.com/ehabterra/apispec/issues/1210)). `--strict` then
+  fails on it. Add a `securityMappings` entry for its name with `skip: true`. The
+  document is the same with and without the report.
 - **An auth function wrapped around a handler is not read as auth in chi, gin, echo
   and fiber**, also with a mapping: `r.Get("/x", auth(h))` is documented as open,
   with `Authorization` as an ordinary header parameter and the `401` it answers.
@@ -221,11 +223,15 @@ right as far as they go, they just say less than your code knows.
   `root.Handle("/v1/", logging(api()))` is read
   ([#1091](https://github.com/ehabterra/apispec/issues/1091),
   and [#1187](https://github.com/ehabterra/apispec/issues/1187) with `http.StripPrefix`).
-- **One function is read up to 500 route registrations.** What it registers beyond
-  that is missing, and neither the run nor `--strict` says so. A call to a helper
-  that registers routes counts as one, and all routes of a helper that is left out
-  are missing. Raise `--max-children`, or split the function in two
-  ([#1204](https://github.com/ehabterra/apispec/issues/1204)).
+- **One function is read up to 500 route registrations.** What it
+  registers beyond that is missing, or documented at a wrong path when a group call
+  was left out. The run logs the function and `--strict` fails. A call to a helper
+  that registers routes counts as one. Raise `--max-children`, or move the routes
+  into helper functions with fewer than 500 each (routes written directly where
+  the router is made count together, so splitting that function alone is not
+  always enough). Below a route, calls of a handler beyond 500 are left out
+  without a report: a response or parameter that only appears after them can be
+  missing ([#1214](https://github.com/ehabterra/apispec/issues/1214)). A left-out route that is registered through a function value, a variable or a parameter that holds the function, is not always reported ([#1218](https://github.com/ehabterra/apispec/issues/1218)).
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
