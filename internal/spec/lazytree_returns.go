@@ -554,8 +554,9 @@ func (r *returnResolver) holder(e *metadata.CallGraphEdge, idx int, in invocatio
 func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, hops int) ([]string, bool) {
 	if e.ChainParent != nil {
 		// A chained call is listed under its chain parent but parented at the
-		// call-site scope (chainChildren), so its ancestry is the parent's. The parent is found by identity:
-		// ChainParent is taken while the call graph is still being built.
+		// call-site scope (chainChildren), so its ancestry is the parent's. The
+		// parent is found by identity: ChainParent is taken while the call graph
+		// is still being built.
 		parent := r.t.chainParentOf(e)
 		if parent == nil {
 			return nil, false

@@ -238,8 +238,8 @@ func TestTestdata_ChainedMultiRoute(t *testing.T) {
 			"POST /sib",
 			"POST /g/x", "POST /g/y",
 		}, []string{
-			// leaf(g), where g is passed to a helper, also lists its registrations
-			// bare, as v0.5.21 does; the routes exist only under /c
+			// leaf(g), where g is passed to a helper: two wrong operations, as many
+			// as v0.5.21 has, now beside the right /c/x and /c/y
 			"POST /x", "POST /y",
 		}},
 		{"chained_multi_route_gin", spec.DefaultGinConfig(), []string{

@@ -1020,7 +1020,7 @@ func (m *Metadata) callWritingTo(edge *CallGraphEdge, name string, a *Assignment
 // same router (`other().With(mw)`) or a new one (`v1(r).Group("/q")`), which
 // the metadata cannot tell apart. Those chains keep the older rule, which
 // moves on only to a call that has a body of its own, and are left as they
-// were (#1184 follow-up).
+// were (#1215).
 //
 // Links are matched by the callee's instance identity, which carries the
 // selector's position and so tells two calls of one method on one chain apart.
@@ -1039,13 +1039,19 @@ func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
 	if m.declaredInProject(root) {
 		return len(m.Callers[next.Callee.BaseID()]) > 0
 	}
-	id := producer.Callee.InstanceID()
+	id, own := producer.Callee.InstanceID(), next.Callee.InstanceID()
+	continues := false
 	for p := next.ChainParent; p != nil; p = p.ChainParent {
-		if p.Callee.InstanceID() == id {
-			return true
+		link := p.Callee.InstanceID()
+		// Generated code can report a whole chain at one position (//line), and
+		// two calls of one method then share an identity. Which of them the
+		// variable is linked to could not be told later, so the older link stays.
+		if link == own {
+			return false
 		}
+		continues = continues || link == id
 	}
-	return false
+	return continues
 }
 
 // declaredInProject reports whether the function or method edge invokes has a

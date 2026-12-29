@@ -18,34 +18,49 @@ import "testing"
 
 // TestChainedVariableLinksLastCall checks that a variable assigned a chain of
 // calls is linked to the LAST call of it (#1184). Every call of
-// `s := template.New("a").Delims(...).Option(...)` names s as its variable, and the value s holds is
-// the last call; the others are only its receivers. Linking the first lost
+// `s := b.Add(1).Add(2).Add(3)` names s as its variable, and the value s holds is
+// the third Add; the others are only its receivers. Linking the first lost
 // the second prefix of every router built this way in a function other than main.
 //
-// Only chains made of library calls move the link: one that starts with a
-// function of the project keeps the first call (#1215).
-//
-// The call in an argument is the other half: `s := base.Lookup(template.New("x").Name())` has
-// two chains too, but the inner one is not on the receiver chain and must
+// The call in an argument is the other half: `s := b.Add(c.Sub(b))` has
+// two calls too, but the inner one is not on the receiver chain and must
 // not take the link from the outer one.
 func TestChainedVariableLinksLastCall(t *testing.T) {
 	meta := metadataFor(t, `package p
 
-import "text/template"
+import "time"
 
-func three() *template.Template {
-	s := template.New("a").Delims("{", "}").Option("x")
+type B struct{}
+
+func (b *B) Step(s string) *B { return b }
+
+func three(b time.Time) time.Time {
+	s := b.Add(1).Add(2).Add(3)
 	return s
 }
 
-func arg(base *template.Template) *template.Template {
-	s := base.Lookup(template.New("x").Name())
+func arg(b, c time.Time) time.Time {
+	s := b.Add(c.Sub(b))
+	return s
+}
+
+func own(b *B) *B {
+	s := b.Step("a").Step("b").Step("c")
+	return s
+}
+
+func oneLine(b time.Time) time.Time {
+//line gen.go:5
+	s := b.Add(1).Add(2).Add(3)
 	return s
 }
 
 func main() {
-	three()
-	arg(nil)
+	b := &B{}
+	three(time.Time{})
+	arg(time.Time{}, time.Time{})
+	own(b)
+	oneLine(time.Time{})
 }
 `)
 	var checked int
@@ -62,17 +77,24 @@ func main() {
 			for p := link.Edge.ChainParent; p != nil; p = p.ChainParent {
 				depth++
 			}
-			if callee != "Option" || depth != 2 {
-				t.Errorf("three: s is linked to %s with %d chain parents; want the third call, which has two", callee, depth)
+			if callee != "Add" || depth != 2 {
+				t.Errorf("three: s is linked to %s with %d chain parents; want the third Add, which has two", callee, depth)
+			}
+		case "own", "oneLine":
+			// a chain that starts in the project (#1215), and one whose links
+			// share a position, keep the link to the first call
+			checked++
+			if link.Edge.ChainParent != nil {
+				t.Errorf("%s: s is linked to a later %s; want the first call", fn, callee)
 			}
 		case "arg":
 			checked++
-			if callee != "Lookup" {
-				t.Errorf("arg: s is linked to %s; want the outer Lookup, the call in its argument is not on the receiver chain", callee)
+			if callee != "Add" {
+				t.Errorf("arg: s is linked to %s; want the outer Add, the call in its argument is not on the receiver chain", callee)
 			}
 		}
 	}
-	if checked != 2 {
-		t.Fatalf("expected links for s in three and arg, checked %d", checked)
+	if checked != 4 {
+		t.Fatalf("expected links for s in all four functions, checked %d", checked)
 	}
 }
