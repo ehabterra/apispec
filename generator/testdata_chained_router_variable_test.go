@@ -152,6 +152,7 @@ func TestTestdata_ChainedHelperFirst(t *testing.T) {
 func TestTestdata_ChainedLibraryHandler(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "chained_library_handler", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 	for _, p := range []string{"/a", "/b", "/c", "/g"} {
 		item, ok := out.Paths[p]
 		if !ok {
@@ -229,7 +230,7 @@ func TestTestdata_ChainedMultiRoute(t *testing.T) {
 	}{
 		{"chained_multi_route_mux", spec.DefaultMuxConfig(), []string{
 			"POST /a/x", "POST /a/y",
-			"POST /b/x", "PUT /b/y", "GET /b/z",
+			"POST /b/x",
 			"GET /c/x", "GET /c/y",
 			"POST /e/x", "PUT /e2/y",
 			"GET /f/x", "GET /f/y", "GET /f/w",
@@ -241,6 +242,9 @@ func TestTestdata_ChainedMultiRoute(t *testing.T) {
 			// leaf(g), where g is passed to a helper: two wrong operations, as many
 			// as v0.5.21 has, now beside the right /c/x and /c/y
 			"POST /x", "POST /y",
+			// the sub-router takes only POST, so gorilla never serves these two;
+			// v0.5.21 documents them too
+			"PUT /b/y", "GET /b/z",
 		}},
 		{"chained_multi_route_gin", spec.DefaultGinConfig(), []string{
 			"GET /a/q/x", "POST /a/q/y", "PUT /a/q/z",

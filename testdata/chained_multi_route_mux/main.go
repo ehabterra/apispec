@@ -23,7 +23,8 @@ func inFunc(r *mux.Router) {
 	g.HandleFunc("/y", h)
 }
 
-// a route's own verb wins: POST /b/x, PUT /b/y, and three routes: GET /b/z
+// POST /b/x. The other two name a verb the sub-router does not take: gorilla
+// never serves them, and they are documented with their own verb
 func ownVerb(r *mux.Router) {
 	g := r.PathPrefix("/b").Methods("POST").Subrouter()
 	g.HandleFunc("/x", h)

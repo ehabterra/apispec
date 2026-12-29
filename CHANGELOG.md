@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with a method, a builder that returns the router, `StrictSlash` between the
   links, or the variable passed to a helper were wrong too. The variable now
   holds the last call of the chain. Several routes on one
-  `r.PathPrefix("/p").Methods("POST").Subrouter()` are all documented, and a
-  route that sets its own verb keeps it. Chains that start with a function of
+  `r.PathPrefix("/p").Methods("POST").Subrouter()` are all documented.
+  Chains that start with a function of
   your own, such as `v1(r).Group("/q")`, are not changed by this: they are
   documented as in v0.5.21, without the second prefix (#1215)
   (#1184, #1070).
