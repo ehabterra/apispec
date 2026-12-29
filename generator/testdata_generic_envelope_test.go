@@ -35,17 +35,18 @@ func TestTestdata_GenericEnvelope(t *testing.T) {
 	// Every component, so that one named after a parameter (T, A, B, lib.T)
 	// cannot appear unnoticed.
 	want := []string{
-		"Env_Account", "Env_Order", "Env_Page_User", "Env_User", "Env__Order",
+		"Account", "Env_Account", "Env_Order", "Env_Page_User", "Env_User", "Env__Order",
 		"Env__User", "Env_any", "Env_map_stringUser", "Env_string", "Order",
 		"Page_User", "Pair_Order-User", "User",
 	}
 	// Account is declared beside the routes, not in dto.
+	const account = "github_com_ehabterra_apispec_testdata_generic_envelope_Account"
 	var got []string
 	for _, name := range slices.Sorted(maps.Keys(out.Components.Schemas)) {
-		name = strings.TrimPrefix(name, "github_com_ehabterra_apispec_testdata_generic_envelope_Account")
-		if name != "" {
-			got = append(got, strings.TrimPrefix(name, prefix))
+		if name == account {
+			name = "Account"
 		}
+		got = append(got, strings.TrimPrefix(name, prefix))
 	}
 	slices.Sort(want)
 	slices.Sort(got)
@@ -72,6 +73,7 @@ func TestTestdata_GenericEnvelope(t *testing.T) {
 			t.Errorf("component %s.%s = %s, want %s", component, name, got, want)
 		}
 	}
+	property("Env_Account", "data", `{"$ref":"#/components/schemas/`+account+`"}`)
 	property("Env_User", "data", ref("User"))
 	property("Env_Order", "data", ref("Order"))
 	property("Env_Page_User", "data", ref("Page_User"))
