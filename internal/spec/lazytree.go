@@ -1807,6 +1807,10 @@ type childSpec struct {
 	// call-site scope (processChainRelationships' rule), so chained-call
 	// arguments trace through the enclosing call's ParamArgMap.
 	chainParented bool
+	// viaVariable children are the calls of a function the node's call names
+	// only through a variable (`pf := setup; pf(g)`). The call binds none of that
+	// function's parameters, so they are followed below a route only.
+	viaVariable bool
 }
 
 // planKey is a node's content identity — everything except its parent. Two
@@ -2207,6 +2211,14 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
 			continue
 		}
+		if spec.viaVariable && childScope == 0 && n.tree.terminalRouteMatch != nil {
+			// Wiring: a route registered here on a router parameter would lose
+			// the router's prefix, `/x` for `/pf/x`. Left out instead (golden
+			// rule 7). A handler's body registers nothing, and is followed.
+			// A tree that is only drawn is given no matcher and has no routes
+			// to tell a handler by: it shows every call.
+			continue
+		}
 		if spec.arg == nil && framed[spec.edge] {
 			continue // listed beneath the variable's producer instead
 		}
@@ -2450,7 +2462,14 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	}
 	if callEdge != nil && callEdge.CalleeVariable {
 		if targetKey := t.calleeVariableTargetKey(callEdge); targetKey != "" {
+			from := len(plan)
 			expandKey(targetKey)
+			// `create := create` names the function it holds, and binds it.
+			if targetKey != metadata.StripToBase(callEdge.Callee.ID()) {
+				for i := range plan[from:] {
+					plan[from+i].viaVariable = true
+				}
+			}
 		}
 	} else if !n.isArgument || !namesVariable(n.arg) {
 		expandKey(metadata.StripToBase(t.keyString(n.key)))

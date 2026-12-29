@@ -108,7 +108,7 @@ right as far as they go, they just say less than your code knows.
   - *Reported*, by position, and `--strict` fails (category `security`): a variable
     (`a := r.With(auth)`, `var a = …`, `r = r.With(auth)`, also with a type
     assertion); the router passed to a function (`reg(r.With(auth))`, `reg(a)`), also
-    through an interface, a function value or a literal called on the spot; and
+    through an interface or a literal called on the spot; and
     `.Route`, `.Group` or `.Mount` called on it. Only when the middleware maps to a
     scheme or looks like authentication, and a documented route on that router lacks
     it.
@@ -124,6 +124,9 @@ right as far as they go, they just say less than your code knows.
 - **A router kept in a struct field loses its group's prefix.**
   `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
   ([#676](https://github.com/ehabterra/apispec/issues/676)).
+- **A router handed to a function held in a variable is not followed.** With
+  `f := setup; f(r.Group("/api"))`, the routes `setup` registers are left out.
+  Call `setup(r.Group("/api"))` by its name.
 - **A group made inside a function literal loses its prefix.**
   `func() { g := r.Group("/v1"); g.GET("/x", h) }()` documents `/x`, and so does
   a literal that takes the group as a parameter
