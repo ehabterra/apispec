@@ -220,10 +220,17 @@ type LazyTree struct {
 	// (a group closure, where one route's expansion is eating another's budget)
 	// is exactly the distinction the number alone cannot make.
 	instanceTruncations int
-	instanceFirstScope  string
-	instanceFirstLimit  int
-	instanceFirstKey    string
-	instanceWarned      bool
+
+	// childLimitKeys is the set of functions that had a call dropped by
+	// MaxChildrenPerNode, keyed by the function the dropped call sits in, so one function
+	// is one finding however many copies of its node the tree holds. Nothing is
+	// rendered until the first drop (issue #1204).
+	childLimitKeys map[childLimitFunc]struct{}
+
+	instanceFirstScope string
+	instanceFirstLimit int
+	instanceFirstKey   string
+	instanceWarned     bool
 
 	// assignIndex mirrors the eager tree's assignmentIndex byte-for-byte: the
 	// SAME assignmentKey composition (name, pkg, concrete type, container —
@@ -637,6 +644,61 @@ func (t *LazyTree) noteInstanceTruncation(scope, route int32, key string, budget
 	fmt.Fprintf(os.Stderr,
 		"Warning: %s limit (%d) reached, dropping repeated call copies (first: key %s in scope %s)\n",
 		name, budget, key, t.instanceFirstScope)
+}
+
+// noteChildLimit records a call MaxChildrenPerNode refused to build, after the
+// checks that decide it would have been built. The cap used to say nothing, so
+// routes registered past it were missing, or documented without the prefix of a
+// group call that was left out, and --strict passed (issue #1204).
+//
+// Keyed by function so a shared helper is one finding. The name is rendered for
+// the first drop only: this runs per refused call.
+func (t *LazyTree) noteChildLimit(edge *metadata.CallGraphEdge) {
+	if edge == nil {
+		return
+	}
+	fn := childLimitFunc{edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType}
+	if _, ok := t.childLimitKeys[fn]; ok {
+		return
+	}
+	if t.childLimitKeys == nil {
+		t.childLimitKeys = map[childLimitFunc]struct{}{}
+	}
+	t.childLimitKeys[fn] = struct{}{}
+	if len(t.childLimitKeys) > 1 {
+		return
+	}
+	fmt.Fprintf(os.Stderr,
+		"Warning: MaxChildrenPerNode limit (%d) reached in %s (first call left out: %s), so routes may be missing or at a wrong path (raise --max-children)\n",
+		t.limits.MaxChildrenPerNode, t.childLimitName(fn), getString(t.meta, edge.Position))
+}
+
+// childLimitFunc identifies a function by its pooled name parts, so recording
+// a drop renders nothing.
+type childLimitFunc struct{ pkg, name, recv int }
+
+func (t *LazyTree) childLimitName(fn childLimitFunc) string {
+	name := getString(t.meta, fn.name)
+	if recv := getString(t.meta, fn.recv); recv != "" {
+		name = "(" + recv + ")." + name
+	}
+	if pkg := getString(t.meta, fn.pkg); pkg != "" {
+		name = pkg + "." + name
+	}
+	return name
+}
+
+// childLimitNames lists the functions the limit cut, sorted, at most max.
+func (t *LazyTree) childLimitNames(max int) []string {
+	names := make([]string, 0, len(t.childLimitKeys))
+	for k := range t.childLimitKeys {
+		names = append(names, t.childLimitName(k))
+	}
+	sort.Strings(names)
+	if len(names) > max {
+		names = names[:max]
+	}
+	return names
 }
 
 // scopeLabelText renders an instance scope for a human. The empty scope is the
@@ -1592,6 +1654,9 @@ func (t *LazyTree) ExpansionStats() ExpansionStats {
 		InstanceLimit:       t.instanceFirstLimit,
 		InstanceFirstScope:  t.instanceFirstScope,
 		InstanceFirstKey:    t.instanceFirstKey,
+		ChildLimit:          t.limits.MaxChildrenPerNode,
+		ChildLimitCount:     len(t.childLimitKeys),
+		ChildLimitNames:     t.childLimitNames(5),
 		RouteTruncations:    t.routeTruncations,
 		RouteLimit:          t.routeBudget(),
 		RouteFirstTruncated: t.routeFirstTruncated,
@@ -2230,9 +2295,9 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		if i < spreadFrom {
 			spec = n.boundSpec(spec)
 		}
-		if spec.arg == nil && childCount >= n.tree.limits.MaxChildrenPerNode {
-			continue
-		}
+		// Decided here, acted on once the child is known to be wanted: a function
+		// with 600 calls that cannot reach a pattern has lost nothing (issue #1204).
+		capped := spec.arg == nil && childCount >= n.tree.limits.MaxChildrenPerNode
 		if n.onPath(spec.keyID) {
 			continue // cycle: this call is already on the current path
 		}
@@ -2252,7 +2317,13 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			// Reusing an existing instance instead would make the tree cyclic
 			// (consumers of a memoized subtree could reach themselves), so the
 			// bound is a skip — the role the eager per-ID recursion cap plays.
-			n.tree.noteInstanceTruncation(scope, childScope, spec.key, budget)
+			if !capped {
+				n.tree.noteInstanceTruncation(scope, childScope, spec.key, budget)
+			}
+			continue
+		}
+		if capped {
+			n.tree.noteChildLimit(spec.edge)
 			continue
 		}
 		child := n.tree.newNode()

@@ -211,7 +211,7 @@ Why that diff is worth reviewing:
 | `security` | middleware that looks like authentication has no `securityMappings` entry, a middleware variable could not be read, or a chi router from `With` is used in a way that loses its middleware ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)) | the endpoints behind it are documented as **public** |
 | `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, or nothing matched | the endpoint is **missing entirely** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
-| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`) cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
+| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`) cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
 
 A green `--strict` run means APISpec found no gap it can recognise, not that
@@ -362,7 +362,7 @@ APISpec logs a per-stage summary on every run, so start there. The common cases:
 | **0 paths**, "no route registrations matched" | unsupported router, an unmatched wiring style, or an over-eager `--exclude-*` | [DEBUGGING.md step 1](docs/DEBUGGING.md) |
 | A whole package's routes missing | package not loaded or filtered out | check `--include-*`/`--exclude-*`, `--skip-cgo`, module root |
 | Some routes missing **+ a truncation warning** | the walk's node budget is spent | raise `--max-nodes` |
-| Routes missing from **one very long setup function**, no warning | one function is read up to 500 registrations, calls to helpers that register routes included | raise `--max-children`, or split the function |
+| Routes missing or at a wrong path **+ a `MaxChildrenPerNode` warning** | one router or function is read up to 500 registrations, calls to helpers that register routes included | raise `--max-children`, or split the function |
 | Routes at the **wrong path**, or missing, no warning | a wiring style whose prefix is not followed | look it up in [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state) |
 | Route present, **body/params empty** | the handler was located but the binding style wasn't recognised | insight report ([step 4](docs/DEBUGGING.md)) |
 | Path contains `{someVar}` / `{someFunc}` | part of the path is built at runtime | statically unknowable — the rest of the path is real |
@@ -499,12 +499,11 @@ large ones need the node budgets raised.
 |---|---|---|---|
 | Max nodes / tree | 50,000 | `--max-nodes` | routes go **missing** — raise it |
 | Max nodes / route | 1,000,000 | `--max-nodes-per-route` | one named route is **less detailed** |
-| Max children / node | 500 | `--max-children` | what one function registers beyond 500 goes **missing, without a warning**; a call to a helper that registers routes counts too |
+| Max children / node | 500 | `--max-children` | what one router or function registers beyond 500 is **missing or at a wrong path**; a call to a helper that registers routes counts too. The run logs the function and `--strict` fails |
 | Max instances / key | 75 | `--max-instances-per-key` | a shared helper's copies are capped, so some response bodies may be empty |
 
-When one of the two node budgets runs out, the run logs where it happened and
-`--strict` fails. `--max-children` is the exception to watch: 600 routes
-registered in one function give 500 in the spec and no message. The engine is
+When one of these budgets runs out, the run logs where it happened and
+`--strict` fails. Only `--max-args` is silent. The engine is
 lazy — subtrees are expanded only along the paths a query actually touches.
 
 📖 The reasoning behind each limit, measured trade-offs and profiling:
