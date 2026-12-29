@@ -156,19 +156,23 @@ func TestChildLimitIsReported(t *testing.T) {
 // A helper that registers routes takes a slot too; left out, all its routes go.
 func TestChildLimitHelperCall(t *testing.T) {
 	body := "func reg(mux *http.ServeMux) {\n\tmux.HandleFunc(\"GET /helper\", h)\n}\n\n" +
-		mainWith(routeLines("r", 0, 499)+"\treg(mux)\n"+routeLines("z", 0, 1))
+		mainWith(routeLines("r", 0, 500)+"\treg(mux)\n")
 	dir := childLimitProgram(t, body)
 	r := runChildLimit(t, dir, 0)
 	if r.count != 1 || hasTruncationFinding(r.findings) == nil {
 		t.Fatalf("not reported: count=%d findings=%v", r.count, r.findings)
 	}
-	if r.paths != 500 {
-		t.Errorf("paths = %d, want 500 (the last route is left out)", r.paths)
+	// reg(mux) is the 501st call: it is the one left out, with all its routes.
+	if r.paths != 500 || r.pathSet["/helper"] {
+		t.Errorf("paths = %d, /helper present = %v; want 500 and no /helper", r.paths, r.pathSet["/helper"])
+	}
+	if f := hasTruncationFinding(r.findings); f == nil || !strings.Contains(f.Detail, "reg") {
+		t.Errorf("finding must name reg, where the left-out registration is: %v", f)
 	}
 	// Raised, nothing is lost and nothing is said.
 	r = runChildLimit(t, dir, 1000)
-	if r.paths != 501 || r.count != 0 || hasTruncationFinding(r.findings) != nil {
-		t.Errorf("raised limit: paths=%d count=%d", r.paths, r.count)
+	if r.paths != 501 || !r.pathSet["/helper"] || r.count != 0 || hasTruncationFinding(r.findings) != nil {
+		t.Errorf("raised limit: paths=%d count=%d /helper=%v", r.paths, r.count, r.pathSet["/helper"])
 	}
 }
 
@@ -282,6 +286,26 @@ func TestChildLimitSubRouterBelowHandle(t *testing.T) {
 	}
 }
 
+// The sub-router reached through a function VALUE (a local variable, or a
+// parameter) is reported too.
+func TestChildLimitSubRouterViaFunctionValue(t *testing.T) {
+	sub := "func sub() *http.ServeMux {\n\tmux := http.NewServeMux()\n" + routeLines("r", 0, 600) + "\treturn mux\n}\n\n"
+	for name, main := range map[string]string{
+		"variable":  "func main() {\n\troot := http.NewServeMux()\n\tmk := sub\n\troot.Handle(\"/v/\", http.StripPrefix(\"/v\", mk()))\n\t_ = http.ListenAndServe(\":8080\", root)\n}\n",
+		"parameter": "func mount(root *http.ServeMux, f func() *http.ServeMux) {\n\troot.Handle(\"/v/\", http.StripPrefix(\"/v\", f()))\n}\n\nfunc main() {\n\troot := http.NewServeMux()\n\tmount(root, sub)\n\t_ = http.ListenAndServe(\":8080\", root)\n}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := childLimitProgram(t, sub+main)
+			if r := runChildLimit(t, dir, 0); r.count == 0 || r.paths != 500 || hasTruncationFinding(r.findings) == nil {
+				t.Errorf("not reported: %+v", r)
+			}
+			if r := runChildLimit(t, dir, 1000); r.count != 0 || r.paths != 600 {
+				t.Errorf("raised limit: count=%d paths=%d, want 0 and 600", r.count, r.paths)
+			}
+		})
+	}
+}
+
 // The same under gorilla/mux's PathPrefix(p).Handler.
 func TestChildLimitGorillaPathPrefixHandler(t *testing.T) {
 	dir := t.TempDir()
@@ -330,6 +354,19 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 
 	if raised.count != 0 {
 		t.Fatalf("raised limit still reports: %+v", raised)
+	}
+	if raised.paths != 60 {
+		t.Fatalf("raised limit has %d paths, want 60", raised.paths)
+	}
+	// What a raised limit documents for every route. Only the first group of
+	// each one-statement chain is kept (a separate gap, see findings.md), which
+	// is why the expected path has one prefix; the point here is that all 60
+	// exist and none sits at the bare /v/yN.
+	for i := 0; i < 60; i++ {
+		want := fmt.Sprintf("/v/k%d_0/y%d", i, i)
+		if !raised.pathSet[want] {
+			t.Fatalf("raised limit lost %s; have %v", want, raised.pathSet)
+		}
 	}
 	if cut.count == 0 {
 		t.Fatalf("the default limit does not cut this program (paths %d vs %d), the case tests nothing", cut.paths, raised.paths)
