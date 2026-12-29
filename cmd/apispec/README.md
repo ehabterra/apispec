@@ -7,8 +7,8 @@ The APISpec CLI tool is the main command-line interface for generating OpenAPI s
 - **Automated OpenAPI Generation**: Generate OpenAPI 3.1 specs from real Go code
 - **Framework Detection**: Automatically detects Gin, Echo, Chi, Fiber, Gorilla Mux, httprouter, and net/http
 - **Call Graph Analysis**: Builds call graphs to resolve handlers, parameters, and responses
-- **Smart Type Resolution**: Resolves aliases, enums, and generic types
-- **Validator Tag Support**: Comprehensive support for go-playground/validator tags
+- **Type Resolution**: Resolves aliases, enums, and generic types
+- **Validator Tag Support**: Reads the common go-playground/validator tags ([the list](../../docs/CAPABILITIES.md#examples))
 - **Performance Profiling**: Built-in CPU, memory, and trace profiling
 - **Configurable Limits**: Fine-tune analysis for large codebases
 
@@ -17,7 +17,10 @@ The APISpec CLI tool is the main command-line interface for generating OpenAPI s
 ### Installation
 
 ```bash
-# Install via Go
+# Homebrew (macOS and Linux)
+brew install ehabterra/tap/apispec
+
+# Or via Go
 go install github.com/ehabterra/apispec/cmd/apispec@latest
 
 # Or build from source
@@ -26,7 +29,12 @@ cd apispec
 make build
 ```
 
+More ways to install: [docs/INSTALLATION.md](../../docs/INSTALLATION.md).
+
 ### Basic Usage
+
+The examples run `./apispec`, the binary that `make build` leaves in the
+repository. An installed one is just `apispec`.
 
 ```bash
 # Generate OpenAPI spec from current directory
@@ -49,7 +57,7 @@ make build
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--output`, `-o` | Output file for OpenAPI spec | `openapi.json` |
+| `--output`, `-o` | Output file for the OpenAPI spec; the extension decides the format (`.yaml`, `.yml` or `.json`) | standard output, as JSON |
 | `--dir`, `-d` | Directory to parse for Go files | `.` (current dir) |
 | `--config`, `-c` | Path to custom config YAML | `""` |
 | `--diagram`, `-g` | Save call graph as HTML | `""` |
@@ -59,6 +67,8 @@ make build
 | `--mem-profile` | Enable memory profiling | `false` |
 | `--skip-cgo` | Skip CGO packages during analysis | `true` |
 | `--strict[=categories]` | Fail the run (exit `3`) on a quality shortfall instead of exiting `0`. Categories: `security`, `paths`, `schemas`, `truncation`, `packages` — see [docs/TOOLS.md](../../docs/TOOLS.md) | off |
+
+This is a selection. Every flag is in [docs/TOOLS.md](../../docs/TOOLS.md#full-flag-reference).
 
 ## Examples
 
@@ -78,27 +88,26 @@ make build
 # Show version information
 ./apispec --version
 
-# CI: fail the build if any endpoint lost its documented auth or its path
+# CI: fail the build when apispec reports unread auth or an unread path
 ./apispec --output openapi.yaml --strict=security,paths
 ```
 
 ## Configuration
 
-APISpec uses YAML configuration files to define framework patterns and behavior. See the main project documentation for detailed configuration examples.
+Most projects need none. A YAML file passed with `--config` is merged over the
+detected defaults; [docs/CONFIGURATION.md](../../docs/CONFIGURATION.md) describes every key.
 
 ## Framework Support
 
-- **Gin**: Full support for route registration and parameter handling
-- **Chi**: Full support for route mounting, grouping, and parameter extraction
-- **Echo**: Full support for route registration, grouping, and parameter handling
-- **Fiber**: Full support for route registration, grouping, and parameter handling
-- **Gorilla Mux**: Route registration and handler detection
-- **Standard net/http**: Basic support for HandleFunc and Handle calls
+Gin, Echo (v4 and v5), Chi, Fiber (v2 and v3), Gorilla Mux, httprouter and
+`net/http`. The [support matrix](../../README.md#framework-support) says what is read
+for each, [CAPABILITIES.md](../../docs/CAPABILITIES.md) gives the details, and
+[LIMITATIONS.md](../../docs/LIMITATIONS.md) lists what is not read.
 
 ## Output Formats
 
-- **JSON**: `openapi.json` (default)
-- **YAML**: `openapi.yaml`
+- **JSON**: with an `--output` file ending in `.json`, and on standard output
+- **YAML**: with an `--output` file ending in `.yaml`
 - **HTML Diagram**: Interactive call graph visualization
 - **Metadata**: Detailed analysis data in YAML format
 
@@ -106,19 +115,20 @@ APISpec uses YAML configuration files to define framework patterns and behavior.
 
 For large codebases, consider these optimizations:
 
-- Use `--max-nodes` to limit call graph size
-- Use `--max-recursion-depth` to prevent infinite loops
-- Enable `--skip-cgo` to avoid CGO build issues
+- The analysis is bounded by default. A lower limit does not only save time: it
+  can remove routes or their details from the spec. See
+  [docs/PERFORMANCE.md](../../docs/PERFORMANCE.md) before you change one
+- Raise `--max-nodes` when the run warns that the walk was truncated
+- `--exclude-package` leaves out code that registers no routes
 - Use profiling flags to identify bottlenecks
 
 ## Troubleshooting
 
 ### Common Issues
 
-1. **Build errors**: Use `--skip-cgo` to skip problematic CGO packages
-2. **Memory issues**: Reduce `--max-nodes` and `--max-children` limits
-3. **Slow performance**: Enable profiling to identify bottlenecks
-4. **Empty output**: Check that your project contains web framework code
+1. **Build errors**: packages that use CGO are skipped by default (`--skip-cgo`)
+2. **Slow runs or high memory**: see [docs/PERFORMANCE.md](../../docs/PERFORMANCE.md)
+3. **Empty output or a missing route**: see [docs/DEBUGGING.md](../../docs/DEBUGGING.md)
 
 ### Debug Mode
 

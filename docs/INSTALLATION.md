@@ -128,7 +128,7 @@ Move-Item -Force $asset "$env:LOCALAPPDATA\Programs\apispec\$tool.exe"
 & $tool --version
 ```
 
-To pin a version, swap `latest/download` for `download/v0.5.6` (any tag).
+To pin a version, swap `latest/download` for `download/v0.5.21` (any tag).
 
 **Pros:**
 - Nothing compiles — installs in seconds
@@ -149,12 +149,11 @@ go install github.com/ehabterra/apispec/cmd/apispecui@latest
 
 **Pros:**
 - Simple one-liner
-- Automatically updates when you run it again
-- No need to manage build artifacts
+- The same command updates it
 
 **Cons:**
-- Requires Go to be installed
-- Binary is stored in Go's module cache
+- Compiles from source, so the first install takes longer
+- The binary goes to `$(go env GOPATH)/bin`, which must be on your PATH
 
 ### 4. From Source
 
@@ -271,32 +270,29 @@ apispec --version
 
 You should see output like:
 
-**When installed from a tagged release:**
+**When installed with Homebrew or from a release binary:**
 ```
 apispec - Copyright 2026 Ehab Terra
-apispec version: 0.5.6
-Commit: 37ef463
-Build date: 2026-08-08T05:10:14Z
-Go version: go1.26.0
+apispec version: 0.5.21
+Commit: 03bd7709
+Build date: 2026-12-29T01:52:59Z
+Go version: go1.26.12
+Licensed under the Apache License 2.0. See LICENSE and NOTICE.
 ```
 
-**When installed via `go install` from latest main:**
+**When installed via `go install …@latest`:**
 ```
-apispec version: v1.0.1-0.20240101120000-abc123def456
-Commit: abc123d
-Build date: 2024-01-01T12:00:00Z
-Go version: go1.21.0
-```
-
-**When installed via `go install` without VCS info:**
-```
-apispec version: latest (go install)
+apispec - Copyright 2026 Ehab Terra
+apispec version: v0.5.21
 Commit: unknown
 Build date: unknown
-Go version: go1.21.0
+Go version: go1.27.4
+Licensed under the Apache License 2.0. See LICENSE and NOTICE.
 ```
 
-> **Note:** Version information depends on how `apispec` was built. When using `go install`, Go automatically embeds VCS information when available, providing accurate version details.
+> **Note:** with `go install`, the commit and build date are `unknown` because Go
+> builds from the module download, which carries no git history. The version is
+> the one that was installed, and the Go version is your own.
 
 ## Which apispec am I running?
 
@@ -421,10 +417,10 @@ apispec` first, or the manual binary will be the one that gets shadowed.
    - Check file permissions
    - Ensure you have write access to the target directory
 
-4. **Go version compatibility** (source / `go install` only)
-   - Ensure you have Go 1.26 or later — the module declares `go 1.26.0`
-   - Run `go version` to check
-   - Not applicable to the pre-built binaries, which bundle their runtime
+4. **"go command required, not found", or a Go version error**
+   - apispec runs the Go toolchain to load your packages, whichever way you
+     installed it — see [Prerequisites](#prerequisites)
+   - Run `go version` to check for Go 1.26 or later
 
 5. **Build failures**
    - Ensure all dependencies are installed
