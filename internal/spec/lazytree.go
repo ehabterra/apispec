@@ -2211,10 +2211,12 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
 			continue
 		}
-		if spec.viaVariable && childScope == 0 {
+		if spec.viaVariable && childScope == 0 && n.tree.terminalRouteMatch != nil {
 			// Wiring: a route registered here on a router parameter would lose
 			// the router's prefix, `/x` for `/pf/x`. Left out instead (golden
 			// rule 7). A handler's body registers nothing, and is followed.
+			// A tree that is only drawn is given no matcher and has no routes
+			// to tell a handler by: it shows every call.
 			continue
 		}
 		if spec.arg == nil && framed[spec.edge] {
