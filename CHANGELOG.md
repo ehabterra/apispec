@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A generic handler factory called with written type arguments is documented.**
+  `handle[Item, User](fn)` documented no request body and no response, while
+  `handle(fn)` was complete. Both are now documented the same, and so is a call
+  that writes only some of its type arguments. The operationId of such a route
+  changes: it no longer starts with `*` or consists of the type arguments alone
+  (#1176).
 - **Component names no longer hold characters OpenAPI refuses.** A type argument
   such as `*User` gave `Env_*User`, which made the document invalid. A pointer
   is now written `ptr--` (`Env_ptr--User`, beside `Env_User`), and any other such

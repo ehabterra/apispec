@@ -323,7 +323,7 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 		arg := ExprToCallArgument(a, info, pkgName, fset, meta)
 		args[i] = arg
 	}
-	fun := ExprToCallArgument(e.Fun, info, pkgName, fset, meta)
+	fun := ExprToCallArgument(calledFuncExpr(e.Fun, info), info, pkgName, fset, meta)
 
 	arg := NewCallArgument(meta)
 	arg.Fun = fun
@@ -373,6 +373,40 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 		}
 	}
 	return arg
+}
+
+// calledFuncExpr drops the written type arguments of a generic function call, so
+// `handle[Item](fn)` records the same callee as `handle(fn)`. The type arguments
+// are kept in the call's TypeParamMap. An index that is not an instantiation,
+// such as `handlers[i](fn)`, is returned as it is.
+func calledFuncExpr(fun ast.Expr, info *types.Info) ast.Expr {
+	var x ast.Expr
+	switch e := fun.(type) {
+	case *ast.IndexExpr:
+		x = e.X
+	case *ast.IndexListExpr:
+		x = e.X
+	default:
+		return fun
+	}
+	if ident := calleeIdent(x); ident != nil && info != nil {
+		if _, isFunc := info.Uses[ident].(*types.Func); isFunc {
+			return x
+		}
+	}
+	return fun
+}
+
+// calleeIdent returns the identifier that names a called function, with or
+// without a package qualifier, or nil when the expression is neither.
+func calleeIdent(expr ast.Expr) *ast.Ident {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e
+	case *ast.SelectorExpr:
+		return e.Sel
+	}
+	return nil
 }
 
 // handlerParamOf reads, from the type checker, whether the function a call
