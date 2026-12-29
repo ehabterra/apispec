@@ -18,36 +18,34 @@ import "testing"
 
 // TestChainedVariableLinksLastCall checks that a variable assigned a chain of
 // calls is linked to the LAST call of it (#1184). Every call of
-// `s := b.Step("a").Step("b").Step("c")` names s as its variable, and the value s holds is
-// the third Step; the others are only its receivers. Linking the first lost
+// `s := template.New("a").Delims(...).Option(...)` names s as its variable, and the value s holds is
+// the last call; the others are only its receivers. Linking the first lost
 // the second prefix of every router built this way in a function other than main.
 //
-// The call in an argument is the other half: `s := b.Step(arg.Step("x"))` has
-// two Step calls too, but the inner one is not on the receiver chain and must
+// Only chains made of library calls move the link: one that starts with a
+// function of the project keeps the first call (#1215).
+//
+// The call in an argument is the other half: `s := base.Lookup(template.New("x").Name())` has
+// two chains too, but the inner one is not on the receiver chain and must
 // not take the link from the outer one.
 func TestChainedVariableLinksLastCall(t *testing.T) {
 	meta := metadataFor(t, `package p
 
-type B struct{}
+import "text/template"
 
-func (b *B) Step(s string) *B { return b }
-
-func (b *B) Wrap(x *B) *B { return b }
-
-func three(b *B) *B {
-	s := b.Step("a").Step("b").Step("c")
+func three() *template.Template {
+	s := template.New("a").Delims("{", "}").Option("x")
 	return s
 }
 
-func arg(b, c *B) *B {
-	s := b.Wrap(c.Step("x"))
+func arg(base *template.Template) *template.Template {
+	s := base.Lookup(template.New("x").Name())
 	return s
 }
 
 func main() {
-	b := &B{}
-	three(b)
-	arg(b, b)
+	three()
+	arg(nil)
 }
 `)
 	var checked int
@@ -64,13 +62,13 @@ func main() {
 			for p := link.Edge.ChainParent; p != nil; p = p.ChainParent {
 				depth++
 			}
-			if callee != "Step" || depth != 2 {
-				t.Errorf("three: s is linked to %s with %d chain parents; want the third Step, which has two", callee, depth)
+			if callee != "Option" || depth != 2 {
+				t.Errorf("three: s is linked to %s with %d chain parents; want the third call, which has two", callee, depth)
 			}
 		case "arg":
 			checked++
-			if callee != "Wrap" {
-				t.Errorf("arg: s is linked to %s; want the outer Wrap, the call in its argument is not on the receiver chain", callee)
+			if callee != "Lookup" {
+				t.Errorf("arg: s is linked to %s; want the outer Lookup, the call in its argument is not on the receiver chain", callee)
 			}
 		}
 	}
