@@ -1,0 +1,150 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+// routeGap is a set of served routes that are not documented, and why.
+type routeGap struct {
+	issue  int // 0: none filed
+	reason string
+	routes []string // as missedRoutes writes them
+}
+
+// knownRouteGaps is every difference TestTestdata_ValidOpenAPIDocument accepts.
+// Remove a route once it is documented; the test says when.
+var knownRouteGaps = map[string][]routeGap{
+	"captured_group_gin": {
+		{1061, "on purpose: the captured group is written again before the literal runs, or in a loop", []string{
+			"GET /cp2/copied", "GET /df2/stale", "GET /loop/n/n/x", "GET /re2/stale",
+		}},
+	},
+	"captured_param_opt_in_gin": {
+		{1133, "left out on purpose: the router these literals get is not known from any call", []string{
+			"GET /a/inline", "GET /b/chained", "GET /b/fromcopy", "GET /b/fromfield",
+			"GET /b/generic", "GET /b/helper", "GET /b/iface", "GET /b/inner", "GET /b/leaf",
+			"GET /b/var", "GET /s/field", "GET /w/lit",
+		}},
+	},
+	"chained_group_variable": {
+		{0, "a prefix from a call becomes a placeholder; the run shows its value (pinned)", []string{
+			"GET /dyn/q11/a",
+		}},
+		{1215, "a chain that starts with a project function loses the second prefix (pinned)", []string{
+			"GET /p15/q15/a",
+		}},
+	},
+	"chained_helper_first": {
+		{1215, "a chain that starts with a project function loses the second prefix (pinned)", []string{
+			"GET /m/w/s/a", "GET /n/w/s/b", "GET /o/q/b", "GET /v1/n/a", "GET /v1/q/a",
+		}},
+	},
+	"dynamic_prefix_name_collision": {
+		{687, "a prefix from a method returning base+arg becomes a placeholder, which drops the literal part too", []string{
+			"GET /a/folders/import/{}", "GET /b/items/{}", "GET /c/inner/leaf", "GET /d/things/{}",
+			"GET /e/{}/x", "GET /f/{}/y", "GET /g/g2/g3/deep",
+		}},
+	},
+	"forwarded_helper_reinvoked": {
+		{676, "a router group held in a struct field loses its prefix (pinned on purpose)", []string{
+			"GET /cd/c3", "GET /cd/c4", "GET /cd/m1", "GET /cd/m2", "GET /td/t3", "GET /td/t4",
+			"GET /ud/b1", "GET /ud/b2", "GET /ud/b3", "GET /ud/g3/x", "GET /ud/g4/x", "GET /ud/na/n1",
+			"GET /ud/na/n2", "GET /ud/nb/n1", "GET /ud/nb/n2", "GET /ud/o1/z", "GET /ud/o2/z",
+			"GET /ud/u1", "GET /ud/u2",
+		}},
+	},
+	"forwarded_param_binding": {
+		{676, "a router group held in a struct field loses its prefix", []string{
+			"GET /pd/p2",
+		}},
+		{1199, "a parameter replaced under an if before it is forwarded: no prefix is chosen (pinned)", []string{
+			"GET /sa/swapin",
+		}},
+	},
+	"func_variable_router_gin": {
+		{999, "routes of a function held in a variable are left out", []string{
+			"GET /mo/iface", "GET /ou/inner", "GET /pf/plain", "GET /re/second", "GET /rn/renamed",
+			"GET /ru/handed", "GET /srv/field", "GET /ty/typed",
+		}},
+	},
+	"gin_chained_registration": {
+		{0, "on purpose: Static is documented as GET only, gin also serves HEAD", []string{
+			"HEAD /asset", "HEAD /files/{}", "HEAD /tree/{}",
+		}},
+	},
+	"group_prefix_method_call": {
+		{0, "truth: the prefix is a run-time value and one run shows one; we document a placeholder", []string{
+			"GET /a/p", "GET /f",
+		}},
+	},
+	"mount_prefix_param_sites_gin": {
+		{0, "truth: the run had an empty environment variable; we document a placeholder segment", []string{
+			"GET /k/more", "GET /k/own", "GET /rt/also", "GET /rt/own",
+		}},
+		{1199, "a parameter replaced under an if loses the prefix", []string{
+			"GET /st/c/smore",
+		}},
+	},
+	"package_var_group": {
+		{582, "on purpose: the package variable is written more than once, so no prefix is chosen", []string{
+			"GET /api/recur", "GET /b/ambig", "GET /pb/paren", "GET /reassigned/inited",
+			"GET /t2/twice", "GET /tuple-reassigned/tuple-inited",
+		}},
+		{676, "a router group held in a struct field loses its prefix", []string{
+			"GET /fld/at-field", "GET /fld/field",
+		}},
+	},
+	"returned_group": {
+		{1199, "a helper returning one of two groups: no prefix is chosen (pinned)", []string{
+			"GET /alt/pick", "GET /second/reassigned",
+		}},
+	},
+	"reused_group_auth_gin": {
+		{1199, "a group replaced under an if loses its other path", []string{
+			"GET /team/private/files/list",
+		}},
+	},
+	"reused_group_var_gin": {
+		{676, "a router group held in a struct field loses its prefix (pinned on purpose)", []string{
+			"GET /field1/x", "GET /field2/y",
+		}},
+	},
+	"router_security_receiver_gin": {
+		{676, "a router group held in a struct field loses its prefix", []string{
+			"GET /ac/c/adm", "GET /ad/d/adm", "GET /pc/c/pub", "GET /pd/d/pub",
+		}},
+		{0, "a copy of a parameter that is reassigned later loses the prefix (pinned)", []string{
+			"GET /am/m/loc",
+		}},
+	},
+	"static_routes_gin": {
+		{0, "on purpose: Static is documented as GET only, gin also serves HEAD", []string{
+			"HEAD /assets/{}", "HEAD /docs/{}", "HEAD /favicon.ico", "HEAD /manifest.json",
+			"HEAD /media/{}", "HEAD /uploads/{}", "HEAD /v1/assets/{}", "HEAD /v1/docs/{}",
+			"HEAD /v1/favicon.ico",
+		}},
+	},
+	"subsumed_prefix_registrations": {
+		{0, "one call site with prefixes /a and /a/b: the shorter route is dropped as an echo (pinned as wrong)", []string{
+			"GET /a/items",
+		}},
+	},
+	"var_group_plain_gin": {
+		{1191, "a group name two variables share is not read (pinned on purpose)", []string{
+			"GET /v/as/as-x", "GET /v/cshort/cshort-x", "GET /v/cvar/cvar-x", "GET /v/cvar2/cvar2-x",
+			"GET /v/inner/x", "GET /v/outer/y", "GET /v/prm/x", "GET /v/ret/x", "GET /v/rets/x",
+			"GET /v/tv/sx", "GET /v/tv/vx", "GET /v/vc/W/vcx", "GET /v/vg/S/vgx", "GET /v/vl/vl-x",
+			"GET /v/vp/P/vpx",
+		}},
+	},
+}
