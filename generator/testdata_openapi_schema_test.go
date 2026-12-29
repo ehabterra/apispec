@@ -62,7 +62,7 @@ func TestTestdata_ValidOpenAPIDocument(t *testing.T) {
 	if len(dirs) == 0 {
 		t.Fatal("no fixtures found under ../testdata")
 	}
-	served := runtimeRoutes(t)
+	served, _ := runtimeRoutes(t)
 	for _, modFile := range dirs {
 		dir := filepath.Dir(modFile)
 		t.Run(filepath.Base(dir), func(t *testing.T) {

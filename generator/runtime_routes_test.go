@@ -16,7 +16,11 @@ package generator
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,28 +36,40 @@ import (
 // scripts/runtime-routes.py, which runs each one; tests only read it.
 const runtimeRoutesFile = "testdata/gin_runtime_routes.txt"
 
+// refreshHelp is what every failure that needs a new file says.
+func refreshHelp(fixture string) string {
+	return "From the repository root run\n" +
+		"\tscripts/runtime-routes.py " + fixture + "\n" +
+		"and commit generator/" + runtimeRoutesFile + " (never edit it by hand).\n" +
+		"The script needs macOS (sandbox-exec) or Linux (unshare). On Windows, or if neither works,\n" +
+		"say so in your pull request and a maintainer will refresh the file."
+}
+
 // pathParam matches a path parameter or wildcard as either side writes it: gin's
 // :name and *name, and OpenAPI's {name}.
 var pathParam = regexp.MustCompile(`:[^/]+|\*[^/]*|\{[^}]*\}`)
 
 // routeShape is the one rule for comparing a path: parameter names and the
-// parameter/wildcard distinction are ignored, and so is a trailing slash.
+// parameter/wildcard distinction are ignored. A trailing slash is not: gin
+// routes /a and /a/ apart, and only redirects from one to the other.
 func routeShape(path string) string {
-	path = pathParam.ReplaceAllString(path, "{}")
-	if len(path) > 1 {
-		path = strings.TrimSuffix(path, "/")
-	}
-	return path
+	return pathParam.ReplaceAllString(path, "{}")
 }
 
-// runtimeRoutes reads the file as fixture -> path shape -> verbs.
-func runtimeRoutes(t *testing.T) map[string]map[string][]string {
+// sourceVerb marks the line that records which sources a fixture's routes were
+// taken from.
+const sourceVerb = "SOURCE"
+
+// runtimeRoutes reads the file as fixture -> path shape -> verbs, and fixture ->
+// source hash.
+func runtimeRoutes(t *testing.T) (map[string]map[string][]string, map[string]string) {
 	t.Helper()
 	raw, err := os.ReadFile(runtimeRoutesFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	routes := map[string]map[string][]string{}
+	sources := map[string]string{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSuffix(line, "\r") // a Windows checkout may add it
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -63,6 +79,10 @@ func runtimeRoutes(t *testing.T) map[string]map[string][]string {
 		if len(f) != 3 {
 			t.Fatalf("%s: malformed line %q", runtimeRoutesFile, line)
 		}
+		if f[1] == sourceVerb {
+			sources[f[0]] = f[2]
+			continue
+		}
 		if routes[f[0]] == nil {
 			routes[f[0]] = map[string][]string{}
 		}
@@ -71,7 +91,7 @@ func runtimeRoutes(t *testing.T) map[string]map[string][]string {
 			routes[f[0]][shape] = append(routes[f[0]][shape], f[1])
 		}
 	}
-	return routes
+	return routes, sources
 }
 
 // documentedRoutes lists a spec's operations as path shape -> verbs.
@@ -144,7 +164,9 @@ func checkRuntimeRoutes(t *testing.T, fixture string, served map[string][]string
 	}
 	for _, m := range missedRoutes(served, documented) {
 		if _, ok := known[m]; !ok {
-			t.Errorf("served but not documented: %s", m)
+			t.Errorf("served but not documented: %s\n"+
+				"Fix the detection, or list the route with its reason in knownRouteGaps (runtime_routes_gaps_test.go).\n"+
+				"If the fixture no longer serves it, the saved routes are old. %s", m, refreshHelp(fixture))
 			continue
 		}
 		known[m] = true
@@ -169,53 +191,71 @@ func checkRuntimeRoutes(t *testing.T, fixture string, served map[string][]string
 	}
 }
 
-// TestRuntimeRoutesFileIsCurrent catches a gin fixture with no lines in the file,
-// which would go unchecked, and entries left behind by a fixture that was
-// renamed or removed.
+// TestRuntimeRoutesFileIsCurrent catches a gin fixture that was added or changed
+// without refreshing the file, which would go unchecked or be checked against
+// old routes, and entries left behind by a fixture that was renamed or removed.
 func TestRuntimeRoutesFileIsCurrent(t *testing.T) {
-	routes := runtimeRoutes(t)
-	for fixture := range routes {
-		if _, err := os.Stat(filepath.Join("..", "testdata", fixture, "go.mod")); err != nil {
-			t.Errorf("%s lists %q, which is not a fixture: run scripts/runtime-routes.py", runtimeRoutesFile, fixture)
+	routes, sources := runtimeRoutes(t)
+	fixtures := ginFixtures(t)
+	for fixture, hash := range fixtures {
+		switch sources[fixture] {
+		case hash:
+		case "":
+			t.Errorf("%s is a new gin fixture with no saved routes. %s", fixture, refreshHelp(fixture))
+		default:
+			t.Errorf("%s changed since its routes were saved. %s", fixture, refreshHelp(fixture))
 		}
 	}
-	for _, fixture := range ginFixtures(t) {
-		if routes[fixture] == nil {
-			t.Errorf("%s has no routes in %s: run scripts/runtime-routes.py %s", fixture, runtimeRoutesFile, fixture)
+	for fixture := range sources {
+		if _, ok := fixtures[fixture]; !ok {
+			t.Errorf("%s lists %q, which is not a gin fixture. %s", runtimeRoutesFile, fixture, refreshHelp(""))
 		}
 	}
 	for fixture := range knownRouteGaps {
 		if routes[fixture] == nil {
-			t.Errorf("knownRouteGaps lists %q, which %s does not", fixture, runtimeRoutesFile)
+			t.Errorf("knownRouteGaps lists %q, which has no routes in %s", fixture, runtimeRoutesFile)
 		}
 	}
 }
 
-// ginFixtures lists the fixtures that import gin, as the script selects them.
-func ginFixtures(t *testing.T) []string {
+// ginFixtures maps each fixture that imports gin, as the script selects them, to
+// the hash of its Go sources. The script computes the same hash.
+func ginFixtures(t *testing.T) map[string]string {
 	t.Helper()
 	mods, err := filepath.Glob(filepath.Join("..", "testdata", "*", "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	fixtures := map[string]string{}
 	for _, mod := range mods {
 		dir := filepath.Dir(mod)
+		files := map[string][]byte{}
 		usesGin := false
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || usesGin || !strings.HasSuffix(path, ".go") {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
 				return err
 			}
 			src, err := os.ReadFile(path)
-			usesGin = bytes.Contains(src, []byte(`"github.com/gin-gonic/gin"`))
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(dir, path)
+			// A Windows checkout may end lines with \r\n.
+			files[filepath.ToSlash(rel)] = bytes.ReplaceAll(src, []byte("\r"), nil)
+			usesGin = usesGin || bytes.Contains(src, []byte(`"github.com/gin-gonic/gin"`))
 			return err
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if usesGin {
-			names = append(names, filepath.Base(dir))
+		if !usesGin {
+			continue
 		}
+		hash := sha256.New()
+		for _, name := range slices.Sorted(maps.Keys(files)) {
+			fmt.Fprintf(hash, "%s\x00%s\x00", name, files[name])
+		}
+		fixtures[filepath.Base(dir)] = hex.EncodeToString(hash.Sum(nil))[:12]
 	}
-	return names
+	return fixtures
 }

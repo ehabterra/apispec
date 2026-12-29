@@ -3,7 +3,8 @@
 
 Builds every fixture under testdata/ that imports gin, runs it, and writes the
 routes gin prints as it registers them to
-generator/testdata/gin_runtime_routes.txt, one "fixture VERB path" per line.
+generator/testdata/gin_runtime_routes.txt, one "fixture VERB path" per line,
+with a "fixture SOURCE hash" line so the test can tell a changed fixture.
 The Go test compares apispec's output with that file, so nothing but this
 script ever runs a fixture.
 
@@ -18,6 +19,7 @@ usage: scripts/runtime-routes.py [--download] [fixture ...]
 only their lines.
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -32,8 +34,12 @@ TESTDATA = ROOT / "testdata"
 OUTPUT = ROOT / "generator" / "testdata" / "gin_runtime_routes.txt"
 GIN = '"github.com/gin-gonic/gin"'
 ROUTE = re.compile(r"^\[GIN-debug\] ([A-Z]+)\s+(\S+)\s+--> ", re.M)
-RUN_SECONDS = 5
+RUN_SECONDS = 30
 BUILD_SECONDS = 300
+NO_SANDBOX = (
+    "no working sandbox (needs macOS sandbox-exec or Linux unshare); no fixture was run.\n"
+    "Say so in your pull request and a maintainer will refresh the file."
+)
 
 HEADER = """\
 # Routes the gin fixtures serve, as gin prints them when each one runs.
@@ -51,7 +57,16 @@ def sandbox(tmp):
         return ["sandbox-exec", "-p", profile]
     if sys.platform.startswith("linux") and shutil.which("unshare"):
         return ["unshare", "--map-root-user", "--net"]
-    sys.exit("no sandbox available (needs sandbox-exec or unshare); not running fixtures")
+    sys.exit(NO_SANDBOX)
+
+
+def check_sandbox():
+    """Stop before any fixture runs if the sandbox cannot start one."""
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d).resolve()
+        cmd = sandbox(tmp) + ["true"]
+        if subprocess.run(cmd, capture_output=True).returncode != 0:
+            sys.exit(NO_SANDBOX)
 
 
 def run(cmd, cwd, env, seconds):
@@ -75,8 +90,24 @@ def run(cmd, cwd, env, seconds):
         return proc.returncode, out.read()
 
 
+def go_files(fixture):
+    """The fixture's Go files as path -> content, without carriage returns."""
+    return {
+        f.relative_to(fixture).as_posix(): f.read_bytes().replace(b"\r", b"")
+        for f in fixture.rglob("*.go")
+    }
+
+
 def imports_gin(fixture):
-    return any(GIN in f.read_text(errors="replace") for f in fixture.rglob("*.go"))
+    return any(GIN.encode() in src for src in go_files(fixture).values())
+
+
+def source_hash(fixture):
+    """The same hash ginFixtures computes in generator/runtime_routes_test.go."""
+    digest = hashlib.sha256()
+    for name, src in sorted(go_files(fixture).items()):
+        digest.update(name.encode() + b"\0" + src + b"\0")
+    return digest.hexdigest()[:12]
 
 
 def routes_of(fixture, tmp, download):
@@ -127,18 +158,21 @@ def main():
         sys.exit(f"no such fixture: {', '.join(sorted(unknown))}")
     selected = [f for f in fixtures if (not names or f.name in names) and imports_gin(f)]
 
+    check_sandbox()
     found = {r for r in read_output() if names and r[0] not in names}
     problems = []
     for fixture in selected:
         with tempfile.TemporaryDirectory() as d:
             routes, problem = routes_of(fixture, Path(d).resolve(), download)
         found.update((fixture.name, verb, path) for verb, path in routes)
+        if routes and not problem:
+            found.add((fixture.name, "SOURCE", source_hash(fixture)))
         if problem:
             problems.append(f"{fixture.name}: {problem}")
 
     body = "".join(f"{' '.join(r)}\n" for r in sorted(found))
     OUTPUT.write_text(HEADER + body)
-    print(f"{len(selected)} gin fixtures run, {len(found)} routes in {OUTPUT.relative_to(ROOT)}")
+    print(f"{len(selected)} gin fixtures run, {sum(r[1] != 'SOURCE' for r in found)} routes in {OUTPUT.relative_to(ROOT)}")
     for problem in problems:
         print("  " + problem)
     sys.exit(1 if problems else 0)

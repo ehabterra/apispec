@@ -36,6 +36,19 @@ var knownRouteGaps = map[string][]routeGap{
 			"GET /b/var", "GET /s/field", "GET /w/lit",
 		}},
 	},
+	"chained_group_variable": {
+		{0, "a prefix from a call becomes a placeholder; the run shows its value (pinned)", []string{
+			"GET /dyn/q11/a",
+		}},
+		{1215, "a chain that starts with a project function loses the second prefix (pinned)", []string{
+			"GET /p15/q15/a",
+		}},
+	},
+	"chained_helper_first": {
+		{1215, "a chain that starts with a project function loses the second prefix (pinned)", []string{
+			"GET /m/w/s/a", "GET /n/w/s/b", "GET /o/q/b", "GET /v1/n/a", "GET /v1/q/a",
+		}},
+	},
 	"dynamic_prefix_name_collision": {
 		{687, "a prefix from a method returning base+arg becomes a placeholder, which drops the literal part too", []string{
 			"GET /a/folders/import/{}", "GET /b/items/{}", "GET /c/inner/leaf", "GET /d/things/{}",
