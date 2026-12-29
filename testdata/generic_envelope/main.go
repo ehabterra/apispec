@@ -86,6 +86,26 @@ func shadow[User any](f func() User) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { inner(w) }
 }
 
+func keyed[K comparable, T any](k func() K, f func() T) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(dto.Env[map[K]T]{})
+	}
+}
+
+type Account struct {
+	Owner string `json:"owner"`
+}
+
+func account() dto.Env[Account] { return dto.Env[Account]{} }
+
+// returned encodes what account returns: its Account is the declared type,
+// although the parameter here is called Account too.
+func returned[Account any](f func() Account) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(account())
+	}
+}
+
 func run[T any](f func()) { f() }
 
 // between calls a generic helper, whose own T is Order, around the write.
@@ -112,6 +132,8 @@ func main() {
 	http.HandleFunc("GET /helper", func(w http.ResponseWriter, r *http.Request) { respond(w, dto.User{}) })
 	http.HandleFunc("GET /shadow", shadow(getOrder))
 	http.HandleFunc("GET /between", between(getUser))
+	http.HandleFunc("GET /keyed", keyed(getName, getUser))
+	http.HandleFunc("GET /returned", returned(getOrder))
 
 	// The variable breaks the way back to the factory's type arguments.
 	stored := envelope(getUser)

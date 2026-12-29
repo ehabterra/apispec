@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -34,12 +35,17 @@ func TestTestdata_GenericEnvelope(t *testing.T) {
 	// Every component, so that one named after a parameter (T, A, B, lib.T)
 	// cannot appear unnoticed.
 	want := []string{
-		"Env_Order", "Env_Page_User", "Env_User", "Env__Order", "Env__User",
-		"Env_any", "Env_string", "Order", "Page_User", "Pair_Order-User", "User",
+		"Env_Account", "Env_Order", "Env_Page_User", "Env_User", "Env__Order",
+		"Env__User", "Env_any", "Env_map_stringUser", "Env_string", "Order",
+		"Page_User", "Pair_Order-User", "User",
 	}
+	// Account is declared beside the routes, not in dto.
 	var got []string
 	for _, name := range slices.Sorted(maps.Keys(out.Components.Schemas)) {
-		got = append(got, strings.TrimPrefix(name, prefix))
+		name = strings.TrimPrefix(name, "github_com_ehabterra_apispec_testdata_generic_envelope_Account")
+		if name != "" {
+			got = append(got, strings.TrimPrefix(name, prefix))
+		}
 	}
 	slices.Sort(want)
 	slices.Sort(got)
@@ -49,6 +55,34 @@ func TestTestdata_GenericEnvelope(t *testing.T) {
 
 	ref := func(name string) string { return `{"$ref":"#/components/schemas/` + prefix + name + `"}` }
 	array := func(items string) string { return `{"type":"array","items":` + items + `}` }
+
+	// The names alone would not show two payloads that had changed places.
+	property := func(component, name, want string) {
+		t.Helper()
+		schema := out.Components.Schemas[prefix+component]
+		if schema == nil || schema.Properties[name] == nil {
+			t.Errorf("component %s: no property %s", component, name)
+			return
+		}
+		got, err := json.Marshal(schema.Properties[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("component %s.%s = %s, want %s", component, name, got, want)
+		}
+	}
+	property("Env_User", "data", ref("User"))
+	property("Env_Order", "data", ref("Order"))
+	property("Env_Page_User", "data", ref("Page_User"))
+	property("Page_User", "items", array(ref("User")))
+	property("Env__Order", "data", array(ref("Order")))
+	property("Env_map_stringUser", "data", `{"type":"object","additionalProperties":`+ref("User")+`}`)
+	property("Env_any", "data", `{}`)
+	property("Env_string", "data", `{"type":"string"}`)
+	property("Pair_Order-User", "a", ref("Order"))
+	property("Pair_Order-User", "b", ref("User"))
+
 	var (
 		user  = ref("Env_User")
 		order = ref("Env_Order")
@@ -72,6 +106,9 @@ func TestTestdata_GenericEnvelope(t *testing.T) {
 		{"GET", "/helper", "", "200", user},
 		{"GET", "/shadow", "", "200", user},
 		{"GET", "/between", "", "200", user},
+		// A map argument is written in place, as for a written Env[map[K]V].
+		{"GET", "/keyed", "", "200", `{"type":"object","properties":{"data":{"type":"object","additionalProperties":` + ref("User") + `}}}`},
+		{"GET", "/returned", "", "200", ref("Env_Account")},
 		{"GET", "/stored", "", "200", unknown},
 		{"GET", "/lib/user", "", "200", user},
 		{"GET", "/lib/order", "", "200", order},

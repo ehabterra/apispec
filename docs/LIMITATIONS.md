@@ -460,7 +460,9 @@ documented as a string; `echo.QueryParamsBinder`,
   generic function that another one hands its parameter to, the arguments are not
   known and `data` is the unconstrained schema `{}`. A closure returned by a
   method of a generic type (`srv.Handle()`) still documents a component named
-  after the parameter.
+  after the parameter. A parameter named like a type of its own package
+  (`[User any]` beside `type User`) is not filled either: `Env[User]` documents
+  the declared `User`.
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
   value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
