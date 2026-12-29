@@ -16,8 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   callback could not read the parameters it captured from the helper. And a
   cobra command whose `Run` starts the server through a function that returns
   a closure was judged to register no routes, so everything under it was
-  missing, with nothing reported. On navidrome 137 operations became 367: 103 of
-  the old ones moved under their `/rest` prefix and 230 are new (the Native API,
+  missing, with nothing reported. On navidrome 137 operations became 374: 103 of
+  the old ones moved under their `/rest` prefix and 237 are new (the Native API,
   Jellyfin, the public share pages). The 34 Subsonic operations that stay at the
   root there are the instance cap (#1227); paths built from `path.Join` with a
   configuration value are still wrong (#1228) (#1086).
