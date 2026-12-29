@@ -223,9 +223,13 @@ right as far as they go, they just say less than your code knows.
   and [#1187](https://github.com/ehabterra/apispec/issues/1187) with `http.StripPrefix`).
 - **One router or function is read up to 500 route registrations.** What it
   registers beyond that is missing, or documented at a wrong path when a group call
-  was left out. Since v0.5.22 the run logs the function and `--strict` fails. A call
-  to a helper that registers routes counts as one. Raise `--max-children`, or split
-  the function in two.
+  was left out. The run logs the function and `--strict` fails. A call to a helper
+  that registers routes counts as one. Raise `--max-children`, or move the routes
+  into helper functions with fewer than 500 each (routes written directly where
+  the router is made count together, so splitting that function alone is not
+  always enough). Below a route, calls of a handler beyond 500 are left out
+  without a report: a response or parameter that only appears after them can be
+  missing.
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a

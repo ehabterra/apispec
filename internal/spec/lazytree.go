@@ -223,7 +223,7 @@ type LazyTree struct {
 
 	// childLimitKeys is the set of functions that had a call dropped by
 	// MaxChildrenPerNode, keyed by the function the dropped call sits in, so one function
-	// is one finding however many copies of its node the tree holds. Nothing is
+	// is one finding; only wiring (outside any route) is recorded however many copies of its node the tree holds. Nothing is
 	// rendered until the first drop (issue #1204).
 	childLimitKeys map[childLimitFunc]struct{}
 
@@ -669,7 +669,7 @@ func (t *LazyTree) noteChildLimit(edge *metadata.CallGraphEdge) {
 		return
 	}
 	fmt.Fprintf(os.Stderr,
-		"Warning: MaxChildrenPerNode limit (%d) reached in %s (first call left out: %s), so routes may be missing or at a wrong path (raise --max-children)\n",
+		"Warning: MaxChildrenPerNode limit (%d) reached: more calls on one router, or in one function, than are read. First call left out: %s at %s. Routes may be missing or at a wrong path (raise --max-children)\n",
 		t.limits.MaxChildrenPerNode, t.childLimitName(fn), getString(t.meta, edge.Position))
 }
 
@@ -2323,7 +2323,11 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			continue
 		}
 		if capped {
-			n.tree.noteChildLimit(spec.edge)
+			// Below a route, what is left out is a detail that the calls before
+			// it have most often given already: 600 writes are one response.
+			if childScope == 0 {
+				n.tree.noteChildLimit(spec.edge)
+			}
 			continue
 		}
 		child := n.tree.newNode()

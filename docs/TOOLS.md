@@ -77,7 +77,7 @@ and `metadata-call-graph.yaml` there instead.
 | `--diagram-page-size`       | `-dps`    | Nodes per page in paginated diagram (50–500)           | `100`                           |
 | `--max-nodes`               | `-mn`     | Max nodes in the walk that finds route registrations   | `50000`                         |
 | `--max-nodes-per-route`     |           | Max nodes expanded below one route registration (lazy engine) | `1000000`                |
-| `--max-children`            | `-mc`     | Max children per node. What one router or function registers beyond this number is missing or at a wrong path; the run logs it and `--strict` fails. A call to a helper that registers routes counts too | `500`                           |
+| `--max-children`            | `-mc`     | Max children per node. What one router or function registers beyond this number is missing or at a wrong path; the run logs it and `--strict` fails. A call to a helper that registers routes counts too. `--max-args` (arguments per call) is still silent ([#1212](https://github.com/ehabterra/apispec/issues/1212)) | `500`                           |
 | `--max-args`                | `-ma`     | Max arguments per function                             | `100`                           |
 | `--max-nested-args`         | `-md`     | Max depth for nested arguments; no effect on the current engine | `100`                           |
 | `--max-recursion-depth`     | `-mrd`    | Max recursion depth; no effect on the current engine | `10`                            |

@@ -111,6 +111,15 @@ func TestChildLimitIsReported(t *testing.T) {
 		// Two routers of 300 each: the limit is per router or function, not per file.
 		{"two functions under it", "func a() {\n\tmux := http.NewServeMux()\n" + routeLines("a", 0, 300) + "}\n" +
 			mainWith("\ta()\n"+routeLines("b", 0, 300)), 0, 600, 0},
+		// The control: the same 600 routes through two helpers are complete.
+		{"two helpers", "func a(mux *http.ServeMux) {\n" + routeLines("a", 0, 300) + "}\n\nfunc b(mux *http.ServeMux) {\n" + routeLines("b", 0, 300) + "}\n" +
+			mainWith("\ta(mux)\n\tb(mux)\n"), 0, 600, 0},
+		// Handler bodies with very many calls lose no route and fail nothing.
+		{"600 writes in a handler", "func big(w http.ResponseWriter, r *http.Request) {\n" + strings.Repeat("\tw.Write([]byte(\"x\"))\n", 600) + "}\n\n" +
+			mainWith("\tmux.HandleFunc(\"GET /big\", big)\n"), 0, 1, 0},
+		{"600 error branches in a handler", "func bad(w http.ResponseWriter, m string) { http.Error(w, m, 400) }\n\nfunc big(w http.ResponseWriter, r *http.Request) {\n" +
+			strings.Repeat("\tif r.URL.Path == \"x\" {\n\t\tbad(w, \"no\")\n\t\treturn\n\t}\n", 600) + "}\n\n" +
+			mainWith("\tmux.HandleFunc(\"GET /big\", big)\n"), 0, 1, 0},
 		// One router fed by two functions counts together: 300 + 300 on one mux
 		// drops 100 routes, and that is reported.
 		{"one router, two functions", "func a(mux *http.ServeMux) {\n" + routeLines("a", 0, 300) + "}\n" +
@@ -231,5 +240,39 @@ func TestChildLimitDroppedGroupIsReported(t *testing.T) {
 	}
 	if r = runChildLimit(t, dir, 5000); r.count != 0 || r.paths != 60 {
 		t.Errorf("raised limit: count=%d paths=%d, want 0 and 60", r.count, r.paths)
+	}
+}
+
+// A chi Route callback is wiring too: 501 routes inside it are reported, and
+// the same program at a raised limit is complete.
+func TestChildLimitChiRouteCallback(t *testing.T) {
+	dir := t.TempDir()
+	fixture := filepath.Join("..", "testdata", "another_chi_router")
+	for _, f := range []string{"go.mod", "go.sum"} {
+		b, err := os.ReadFile(filepath.Join(fixture, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f == "go.mod" {
+			b = []byte(strings.Replace(string(b), "module another-chi-router", "module chicb", 1))
+		}
+		if err := os.WriteFile(filepath.Join(dir, f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var b strings.Builder
+	b.WriteString("package main\n\nimport (\n\t\"net/http\"\n\n\t\"github.com/go-chi/chi/v5\"\n)\n\nfunc h(w http.ResponseWriter, r *http.Request) {}\n\nfunc main() {\n\tr := chi.NewRouter()\n\tr.Route(\"/api\", func(r chi.Router) {\n")
+	for i := 0; i < 501; i++ {
+		fmt.Fprintf(&b, "\t\tr.Get(\"/r%d\", h)\n", i)
+	}
+	b.WriteString("\t})\n\t_ = http.ListenAndServe(\":8080\", r)\n}\n")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runChildLimit(t, dir, 0); r.count == 0 || hasTruncationFinding(r.findings) == nil {
+		t.Errorf("chi callback over the limit not reported: %+v", r)
+	}
+	if r := runChildLimit(t, dir, 1000); r.count != 0 || r.paths != 501 {
+		t.Errorf("raised limit: count=%d paths=%d, want 0 and 501", r.count, r.paths)
 	}
 }

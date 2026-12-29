@@ -502,8 +502,9 @@ large ones need the node budgets raised.
 | Max children / node | 500 | `--max-children` | what one router or function registers beyond 500 is **missing or at a wrong path**; a call to a helper that registers routes counts too. The run logs the function and `--strict` fails |
 | Max instances / key | 75 | `--max-instances-per-key` | a shared helper's copies are capped, so some response bodies may be empty |
 
-When one of these budgets runs out, the run logs where it happened and
-`--strict` fails. Only `--max-args` is silent. The engine is
+When max nodes, max nodes per route or max children runs out, the run logs where
+it happened and `--strict` fails. Max instances is logged and does not fail
+`--strict` by itself; `--max-args` is silent ([#1212](https://github.com/ehabterra/apispec/issues/1212)). The engine is
 lazy — subtrees are expanded only along the paths a query actually touches.
 
 📖 The reasoning behind each limit, measured trade-offs and profiling:
