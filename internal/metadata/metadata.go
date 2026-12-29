@@ -4400,12 +4400,17 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 					chainDepth = chainParent.ChainDepth + 1
 				}
 
-				// Fallback: try to extract root variable from the chain
+				// Fallback: try to extract root variable from the chain. Only
+				// the first call of a chain has a CalleeVarName of its own, so
+				// from the third call on the root comes from here, while the
+				// depth keeps counting from the parent (issue #1213).
 				if chainRoot == "" {
 					if rootVar := extractRootVariable(recvExpr); rootVar != "" {
 						calleeVarName = rootVar
 						chainRoot = rootVar
-						chainDepth = 1
+						if chainParent == nil {
+							chainDepth = 1
+						}
 					}
 				}
 			}

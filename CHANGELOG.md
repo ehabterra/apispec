@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   category, so a CI job can fail now where it passed. The generated document is
   unchanged.
 
+- **`chain_depth` counts every call of a chain.** In a chain of three or more
+  calls, such as `r.Group("/a").Group("/b").Group("/c")`, the depth in
+  `--write-metadata` output and in the insight report started again at 1 on
+  every other call. It is now the position of the call in the chain. The
+  generated document is unchanged
+  ([#1213](https://github.com/ehabterra/apispec/issues/1213)).
+
 ## [0.5.21] - 2026-12-29
 
 A run that could go on for ever now ends. Router groups declared with `var`,
