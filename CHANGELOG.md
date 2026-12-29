@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A generic envelope written by a generic function is documented with its type
+  arguments.** `Env[T]{Data: v}` in a handler factory or a generic helper, as a
+  request body or a response, documented a component named after the parameter
+  (`Env_T`), shared by every route. It is now `Env_User`, one for each type
+  argument. Where the argument cannot be known, `data` is the unconstrained
+  schema
+  ([#1192](https://github.com/ehabterra/apispec/issues/1192)).
 - **Auth middleware without a mapping is now reported on gin, fiber and echo.**
   Middleware that reads `c.GetHeader("Authorization")`, a cookie or a query
   value such as `c.QueryParam("api_key")`, or answers 401, was reported only on
