@@ -2515,6 +2515,18 @@ type CallGraphEdge struct {
 	// the name (issue #1038). Not serialized, like StaticCallee.
 	CalleeVariable bool `yaml:"-"`
 
+	// ThroughVariable marks a call through a local variable that was pinned to
+	// the function it holds (see recordLocalCallees), and so has that function
+	// as its callee. Not serialized, like StaticCallee.
+	ThroughVariable bool `yaml:"-"`
+
+	// OnLocal marks a method call on a parameter or another local variable of the
+	// function it is written in (`g.GET(…)` in `func reg(g *gin.RouterGroup)`),
+	// or on a field of one or of the method's receiver (`s.g.GET(…)`). A variable
+	// a literal captures is described by Capture instead. Not serialized, like
+	// StaticCallee.
+	OnLocal bool `yaml:"-"`
+
 	// Spread records that the call's final argument is spread with `...`:
 	// `r.Get(pattern, h...)` passes the slice h as the variadic elements
 	// themselves, where `r.Get(pattern, h)` passes h as ONE element. The two are

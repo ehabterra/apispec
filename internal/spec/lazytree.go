@@ -287,6 +287,12 @@ type LazyTree struct {
 	// later router wiring. Nested by scope to avoid a key concatenation per
 	// child instantiation (visible in profiles).
 	instanceCount map[int32]map[int32]int
+	// instanceCountVar is instanceCount for the nodes reached through a function
+	// variable. A closure called five times in one handler spent the copies the
+	// handler's own calls need, and a later answer lost its media type
+	// (issue #999). With their own count the two cannot starve each other, and
+	// each stays bounded.
+	instanceCountVar map[int32]map[int32]int
 
 	// keyStrings / keyIDs intern node keys to int32 handles.
 	//
@@ -351,6 +357,9 @@ type LazyTree struct {
 	// registration). Slice rather than map: ids are dense and handed out in
 	// order, and this is read on every materialised node.
 	routeScopeNodes []int
+	// routeScopeVarNodes is routeScopeNodes for the nodes reached through a
+	// function variable: see instanceCountVar.
+	routeScopeVarNodes map[int32]int
 	// routeScopeKeys names the registration each id stands for, for reporting.
 	routeScopeKeys []string
 	// routeScopeCut marks scopes already counted as truncated, so the report
@@ -584,6 +593,19 @@ const (
 // its `sort` and `template` query parameters. Confirmed by re-running at 100
 // with a 5x per-route budget, which restores them.
 const DefaultMaxInstancesPerKey = 75
+
+// countsIn returns the node counts of one instance scope, made on first use.
+func countsIn(all *map[int32]map[int32]int, scope int32) map[int32]int {
+	if *all == nil {
+		*all = map[int32]map[int32]int{}
+	}
+	counts := (*all)[scope]
+	if counts == nil {
+		counts = map[int32]int{}
+		(*all)[scope] = counts
+	}
+	return counts
+}
 
 // instanceBudget is the cap in force for this tree: the configured value, or the
 // default. It is configurable because the right number depends on a project's
@@ -888,7 +910,10 @@ func (t *LazyTree) countKey(key string, scope int32) {
 
 // routeBudgetExhausted reports whether this node's route has spent its own
 // allowance. Scope 0 — the wiring walk — is bounded by budgetExhausted instead.
-func (t *LazyTree) routeBudgetExhausted(scope int32) bool {
+func (t *LazyTree) routeBudgetExhausted(scope int32, viaVar bool) bool {
+	if viaVar {
+		return scope > 0 && t.routeScopeVarNodes[scope] >= t.routeBudget()
+	}
 	return scope > 0 && int(scope) < len(t.routeScopeNodes) && t.routeScopeNodes[scope] >= t.routeBudget()
 }
 
@@ -1811,6 +1836,10 @@ type LazyNode struct {
 	argType    ArgumentType
 	isArgument bool
 	expanded   bool
+
+	// viaVar marks a node reached through a function variable (issue #999):
+	// inherited, like routeScope, and in the same word, so it costs nothing.
+	viaVar bool
 }
 
 // GetKey implements TrackerNodeInterface.
@@ -2264,7 +2293,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		}
 		return nil // budget spent: further expansion yields leaves (cheap unwind)
 	}
-	if n.tree.routeBudgetExhausted(n.routeScope) {
+	if n.tree.routeBudgetExhausted(n.routeScope, n.viaVar) {
 		n.tree.noteRouteTruncation(n.routeScope)
 		return nil // this route is documented in less detail; the others are not affected
 	}
@@ -2275,14 +2304,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	childScope := n.tree.scopeOf(n)
 
 	scope := n.instanceScope()
-	if n.tree.instanceCount == nil {
-		n.tree.instanceCount = map[int32]map[int32]int{}
-	}
-	scopeCounts := n.tree.instanceCount[scope]
-	if scopeCounts == nil {
-		scopeCounts = map[int32]int{}
-		n.tree.instanceCount[scope] = scopeCounts
-	}
+	scopeCounts := countsIn(&n.tree.instanceCount, scope)
 	plan := n.tree.planFor(n)
 	// Per-path too: edges bound beneath this copy of a returned producer only
 	// when its ancestry is the invocation that returned it (issue #633).
@@ -2353,11 +2375,15 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			// of the nodes on a real service.
 			continue
 		}
+		counts, viaVar := scopeCounts, n.viaVar || spec.arg == nil && spec.edge != nil && spec.edge.ThroughVariable
+		if viaVar {
+			counts = countsIn(&n.tree.instanceCountVar, scope)
+		}
 		budget := n.tree.instanceBudget()
 		if n.tree.isResponseCall(spec) {
 			budget = n.tree.responseInstanceBudget()
 		}
-		if scopeCounts[spec.keyID] >= budget {
+		if counts[spec.keyID] >= budget {
 			// Diamond inside this scope: stop materializing further copies.
 			// Reusing an existing instance instead would make the tree cyclic
 			// (consumers of a memoized subtree could reach themselves), so the
@@ -2383,6 +2409,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		child.parent = n
 		child.edge = spec.edge
 		child.routeScope = childScope
+		child.viaVar = viaVar
 		if spec.arg != nil {
 			child.edge = spec.argEdge
 			child.arg = spec.arg
@@ -2394,7 +2421,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			}
 			childCount++
 		}
-		scopeCounts[spec.keyID]++
+		counts[spec.keyID]++
 		// Two different quantities, deliberately kept apart (issue #247).
 		//
 		// nodesMaterialized is the WORK: one node per path a call is reached along,
@@ -2411,7 +2438,12 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		// #224; what this counter can honestly do meanwhile is report the work
 		// instead of hiding it.
 		n.tree.nodesMaterialized++
-		if childScope > 0 && int(childScope) < len(n.tree.routeScopeNodes) {
+		if childScope > 0 && viaVar {
+			if n.tree.routeScopeVarNodes == nil {
+				n.tree.routeScopeVarNodes = map[int32]int{}
+			}
+			n.tree.routeScopeVarNodes[childScope]++
+		} else if childScope > 0 && int(childScope) < len(n.tree.routeScopeNodes) {
 			n.tree.routeScopeNodes[childScope]++
 		}
 		n.tree.countKey(spec.key, childScope)

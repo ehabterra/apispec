@@ -17,7 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more than one function can reach the call, as after a reassignment on a
   branch or through a pointer method, or when the method value's receiver name
   means another variable at the call or the receiver is a field, the call is
-  left as before (#999).
+  left as before. When the call doesn't tell which router the function is given,
+  the route is documented at the path that is known and reported as one that may
+  lack its prefix: `--strict` fails on it, and `Generator.UnknownPrefixes()`
+  lists it. When the call doesn't tell the path itself, the route is left out
+  and reported (#999).
 - **A subrouter or group chained in one statement and kept in a variable keeps
   every prefix.** A mistake of v0.5.21: in any function other than `main`,
   `s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()` documented

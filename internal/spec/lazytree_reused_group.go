@@ -488,10 +488,7 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 		}
 		for _, edge := range byVar[local] {
 			if edge.Capture.Late && edge.Capture.Rewritten {
-				if t.groupUnknown == nil {
-					t.groupUnknown = map[string]bool{}
-				}
-				t.groupUnknown[edge.Callee.ID()] = true
+				t.markGroupUnknown(edge)
 				continue
 			}
 			edgesByRecvVar[local] = append(edgesByRecvVar[local], edge)
@@ -537,6 +534,13 @@ func (t *LazyTree) placeCapturedParams() {
 		// A declared function is placed only where every way it is reached is
 		// known; otherwise the registration stays where v0.5.20 left it.
 		if !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) && !t.reachKnown(edge) {
+			// A stored literal (`reg := func() { g.GET("/x", h) }; reg()`) is
+			// entered through its variable now (issue #999). With the router g
+			// holds unknown, the route has no known prefix: it is left out and
+			// reported, not documented at the root.
+			if edge.Capture.Late {
+				t.markGroupUnknown(edge)
+			}
 			continue
 		}
 		t.claimed[edge] = true
@@ -682,6 +686,14 @@ func (t *LazyTree) handingCalls(captured []*metadata.CallGraphEdge) map[int][]*m
 	return handing
 }
 
+// markGroupUnknown leaves the registration at edge out of the document.
+func (t *LazyTree) markGroupUnknown(edge *metadata.CallGraphEdge) {
+	if t.groupUnknown == nil {
+		t.groupUnknown = map[string]bool{}
+	}
+	t.groupUnknown[edge.Callee.ID()] = true
+}
+
 // groupUnknownAt reports whether the registration at edge, or the call it is
 // chained on, is one whose group is not known (see joinCaptured). The marks are
 // by call site: a ChainParent points at the edge as it was before it was stored
@@ -692,6 +704,171 @@ func (t *LazyTree) groupUnknownAt(edge *metadata.CallGraphEdge) bool {
 	}
 	for ; edge != nil; edge = edge.ChainParent {
 		if t.groupUnknown[edge.Callee.ID()] {
+			return true
+		}
+	}
+	return false
+}
+
+// routerUnknown reports whether the registration at n was reached through a
+// function variable (issue #999) and is made on a parameter, another local or a
+// field whose router was not found: it is read from a field, or given through a
+// function value or an interface. A registration whose router is known hangs
+// beneath that router and not in the body of its function. Left in the body it
+// has no known prefix, so its path is reported as perhaps incomplete.
+func (n *LazyNode) routerUnknown() bool {
+	for ; n != nil && n.viaVar; n = n.parent {
+		if !n.isArgument && onLocal(n.edge) && n.inUnboundBody() && !n.scopedByNesting() {
+			return true
+		}
+	}
+	return false
+}
+
+// scopedByNesting reports whether the router the call at n is made on is a
+// struct of the program itself, given in a way that adds no prefix. Such a
+// router scopes by nesting (`m.Group("/x", func() { … })` on the same m), and
+// the prefix is that of the callbacks around the call, which the tree has. Read
+// from a field, a router may be any other one: that is only known when its
+// holder is built where the method is called, `m.Combo("/x").Get(h)`.
+func (n *LazyNode) scopedByNesting() bool {
+	edge := n.edge
+	for edge.ChainParent != nil && !edge.OnLocal {
+		edge = edge.ChainParent
+	}
+	if !n.tree.declaresStruct(edge.Callee) {
+		return false
+	}
+	call := n.callOf(edge.Caller.BaseID())
+	if edge.Receiver == nil || edge.Receiver.GetKind() != metadata.KindIdent {
+		return call != nil && call.ChainParent != nil
+	}
+	if call == nil {
+		return true
+	}
+	arg, ok := call.ParamArgMap[edge.Receiver.GetName()]
+	return !ok || arg.GetKind() == metadata.KindIdent
+}
+
+// callOf is the nearest call above n of the function fn.
+func (n *LazyNode) callOf(fn string) *metadata.CallGraphEdge {
+	for p := n.parent; p != nil && p.viaVar; p = p.parent {
+		if !p.isArgument && p.edge != nil && p.edge.Callee.BaseID() == fn {
+			return p.edge
+		}
+	}
+	return nil
+}
+
+// declaresStruct reports whether the method c belongs to a struct declared in
+// the analysed packages.
+func (t *LazyTree) declaresStruct(c metadata.Call) bool {
+	pkg := t.meta.Packages[getString(t.meta, c.Pkg)]
+	if pkg == nil {
+		return false
+	}
+	name := strings.TrimPrefix(getString(t.meta, c.RecvType), "*")
+	for _, file := range pkg.Files {
+		if typ := file.Types[name]; typ != nil {
+			return getString(t.meta, typ.Kind) == "struct"
+		}
+	}
+	return false
+}
+
+// onLocal reports whether the call, or the one its chain starts with, is made on
+// a local variable that is not a captured one (metadata.CallGraphEdge.OnLocal).
+func onLocal(edge *metadata.CallGraphEdge) bool {
+	for ; edge != nil; edge = edge.ChainParent {
+		if edge.OnLocal {
+			return edge.Capture == nil
+		}
+	}
+	return false
+}
+
+// inUnboundBody reports whether n is listed among the calls of its function's
+// body, and the function is not a callback that a Route or Group call hands a
+// router of its own (`r.Route("/x", func(q chi.Router) { q.Get(…) })`).
+func (n *LazyNode) inUnboundBody() bool {
+	p := n.parent
+	if p == nil {
+		return true
+	}
+	if p.isArgument && p.edge != nil && n.tree.scopesCallback != nil && n.tree.scopesCallback(p.edge) {
+		return false
+	}
+	if metadata.StripToBase(p.GetKey()) == n.edge.Caller.BaseID() {
+		return true
+	}
+	// Called through an interface, whose method stands above the body.
+	return p.edge != nil && p.edge.Callee.Name == n.edge.Caller.Name && getString(n.tree.meta, n.edge.Caller.RecvType) != ""
+}
+
+// pathUnknown reports whether the registration at n was reached through a
+// function variable and shows a parameter of its own function as a placeholder,
+// because no single argument gives it: `for _, p := range paths { f(g, p) }`.
+func (n *LazyNode) pathUnknown(path string) bool {
+	if n.edge == nil || n.edge.Capture != nil ||
+		!slices.ContainsFunc(n.edge.Args, func(a *metadata.CallArgument) bool { return readsPathParam(a, path) }) {
+		return false
+	}
+	// Placed beneath the group it is given, the registration no longer hangs
+	// beneath the call: then the calls of its function tell.
+	calls := n.tree.meta.Callees[n.edge.Caller.BaseID()]
+	return n.viaVar || len(calls) > 0 && !slices.ContainsFunc(calls, func(c *metadata.CallGraphEdge) bool { return !c.ThroughVariable })
+}
+
+// dropPathlessCopies removes a copy of a registration that cannot know its path.
+// The group made in the call `f(r.Group("/p"), "/a")` is also listed beneath r,
+// and there no call of f says what its path parameter is: that copy reads
+// `/p/{p}`. It goes only when the copy beneath the call of f has the path, for
+// the same registration and prefix.
+func dropPathlessCopies(routes []*RouteInfo) []*RouteInfo {
+	type key struct{ site, mount string }
+	known := map[key]bool{}
+	pathless := make([]bool, len(routes))
+	for i, r := range routes {
+		n, ok := r.Node.(*LazyNode)
+		if !ok || n.edge == nil {
+			continue
+		}
+		pathless[i] = slices.ContainsFunc(n.edge.Args, func(a *metadata.CallArgument) bool {
+			return readsPathParam(a, r.Path)
+		})
+		if !pathless[i] && n.beneathCallOf(&n.edge.Caller) {
+			known[key{registrationSite(r), r.MountPath}] = true
+		}
+	}
+	if len(known) == 0 {
+		return routes
+	}
+	out := make([]*RouteInfo, 0, len(routes))
+	for i, r := range routes {
+		if pathless[i] && known[key{registrationSite(r), r.MountPath}] && !r.Node.(*LazyNode).beneathCallOf(&r.Node.GetEdge().Caller) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// readsPathParam reports whether arg, or an operand of it (`"/z"+p`), is a
+// parameter that path shows as a placeholder.
+func readsPathParam(arg *metadata.CallArgument, path string) bool {
+	if arg == nil {
+		return false
+	}
+	if arg.GetKind() == metadata.KindBinary {
+		return readsPathParam(arg.X, path) || readsPathParam(arg.Fun, path)
+	}
+	return arg.Param && strings.Contains(path, "{"+arg.GetName()+"}")
+}
+
+// beneathCallOf reports whether a call of fn is among n's ancestors.
+func (n *LazyNode) beneathCallOf(fn *metadata.Call) bool {
+	for p := n.parent; p != nil; p = p.parent {
+		if !p.isArgument && p.edge != nil && p.edge.Callee.BaseID() == fn.BaseID() {
 			return true
 		}
 	}

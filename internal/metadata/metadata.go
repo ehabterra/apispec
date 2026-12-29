@@ -4310,6 +4310,10 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			CallbackHasParams: callbackHasParams(call, info),
 			meta:              metadata,
 		}
+		cgEdge.ThroughVariable = called != call
+		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && info != nil {
+			cgEdge.OnLocal = onLocal(sel.X, info)
+		}
 		// Only an unresolved variable needs the shadowed-function guard.
 		switch fnExpr := ast.Unparen(called.Fun).(type) {
 		case *ast.SelectorExpr:
@@ -4984,6 +4988,24 @@ func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*Ca
 				// Handle regular parameters
 				bindParams(sig, args, paramArgMap, typeParamMap)
 			}
+		}
+	}
+}
+
+// onLocal reports whether e is a variable declared in a function, or a field of
+// one or of a method's receiver.
+func onLocal(e ast.Expr, info *types.Info) bool {
+	field := false
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.SelectorExpr:
+			field = true
+			e = x.X
+		case *ast.Ident:
+			v, ok := info.Uses[x].(*types.Var)
+			return ok && (v.Kind() == types.ParamVar || v.Kind() == types.LocalVar || field && v.Kind() == types.RecvVar)
+		default:
+			return false
 		}
 	}
 }
