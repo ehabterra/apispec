@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A subrouter or group chained in one statement and kept in a variable keeps
+  every prefix.** A mistake of v0.5.21: in any function other than `main`,
+  `s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()` documented
+  `s`'s routes at `/p/a` instead of `/p/q/a`, and `g := r.Group("/p").Group("/q")`
+  did the same on gin, echo and fiber, with nothing reported. The same forms
+  with a method, a builder that returns the router, `StrictSlash` between the
+  links, or the variable passed to a helper were wrong too. The variable now
+  holds the last call of the chain (#1184, #1070).
+
 ## [0.5.21] - 2026-12-29
 
 A run that could go on for ever now ends. Router groups declared with `var`,

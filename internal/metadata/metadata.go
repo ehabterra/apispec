@@ -1004,8 +1004,32 @@ func (m *Metadata) callWritingTo(edge *CallGraphEdge, name string, a *Assignment
 	return producer
 }
 
+// continuesChain reports whether next is a later link of the chain producer
+// belongs to: next is called on the result of a call that is itself called on
+// the result of producer, down to producer. A statement such as
+//
+//	s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()
+//
+// records one edge per call, and every one of them names s as the variable it
+// is assigned to; the value s holds is the LAST link, not the first (#1184).
+//
+// Links are matched by the callee's instance identity, which carries the
+// selector's position and so tells two calls of one method on one chain apart.
+// A pointer comparison would not do: ChainParent is read while the call graph
+// is still being built, and the edges the metadata indexes are copies of it.
+// Only the receiver chain counts; a call in an ARGUMENT (`wrap(r.Group("/a")).Group("/b")`)
+// is not an ancestor of the outer call and so never continues it.
 func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
-	return next.Position == producer.Position && len(m.Callers[next.Callee.BaseID()]) > 0
+	if next.Position != producer.Position {
+		return false
+	}
+	id := producer.Callee.InstanceID()
+	for p := next.ChainParent; p != nil; p = p.ChainParent {
+		if p.Callee.InstanceID() == id {
+			return true
+		}
+	}
+	return false
 }
 
 // BuildFuncMap creates a map of function names to their declarations.

@@ -523,6 +523,13 @@ func (r *returnResolver) invocationPlaces(pe *metadata.CallGraphEdge, idx int, h
 // expansion stops at the recursive call, so a node keyed by it, beneath a copy
 // of itself, never materialises, and edges bound there would vanish.
 func (r *returnResolver) holder(e *metadata.CallGraphEdge, idx int, in invocation, hops int) (returnPlace, bool) {
+	if e.ChainParent != nil {
+		// The value of a chain is held by its root: a link made to the last
+		// call of one (`s := r.PathPrefix("/a").Subrouter()`) is followed there.
+		if root := r.t.chainRoot(e, r.t.meta.Callers[e.Caller.BaseID()]); root != nil {
+			e = root
+		}
+	}
 	before := r.dead
 	if p, ok, wait := r.follow(e, idx, in, hops); ok || wait {
 		return p, ok
@@ -1398,6 +1405,20 @@ func (t *LazyTree) bodyEdge(c *metadata.Call, rv metadata.CallArgument) *metadat
 	// ChainParent is followed by identity, not by pointer: it is taken while the
 	// call graph is still being appended to, so it can point into a superseded
 	// backing array, and an index keyed by edge pointer would not recognise it.
+	return t.chainRoot(found, bucket)
+}
+
+// chainRoot returns the root call of the chain e ends, found in bucket (the
+// calls of one function body), or e itself when it is not chained. A variable
+// assigned a chain is linked to its LAST call (#1184), and the node the rest of
+// the return resolution works with is the chain's root, so a place is asked for
+// the root's.
+//
+// ChainParent is followed by identity, not by pointer: it is taken while the
+// call graph is still being appended to, so it can point into a superseded
+// backing array, and an index keyed by edge pointer would not recognise it.
+func (t *LazyTree) chainRoot(e *metadata.CallGraphEdge, bucket []*metadata.CallGraphEdge) *metadata.CallGraphEdge {
+	found := e
 	for i := 0; found != nil && found.ChainParent != nil; i++ {
 		if i >= maxReturnHops {
 			return nil
