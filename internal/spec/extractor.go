@@ -6757,7 +6757,7 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 	if parent := node.GetParent(); parent != nil {
 		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil {
 			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !madeFromSameFrame(pe, node.GetEdge()) &&
-				!enteredAbove(parent, node.GetEdge()) {
+				!enteredAbove(parent, node.GetEdge()) && !shadowedInLiteral(arg, pe, node.GetEdge()) {
 				if e := node.GetEdge(); value && e != nil && overwritesParam(e.Caller, arg.GetName(), callPoint(e).pos) {
 					return nil, nil
 				}
@@ -6796,6 +6796,27 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 		return &callerArg, p
 	}
 	return nil, nil
+}
+
+// capturesParam reports whether name, read by a call written in a function
+// literal, is a parameter of the function that defines the literal. A name that
+// is the literal's own parameter, or another literal's between the two, is a
+// different variable; binding it to the defining function's argument of the
+// same name would be an invented fact: a wrong status, schema or mount path. A
+// call outside a literal has nothing to capture and is not restricted.
+func capturesParam(edge *metadata.CallGraphEdge, name string) bool {
+	return edge == nil || edge.ParentFunction == nil || slices.Contains(edge.CapturedParams, name)
+}
+
+// shadowedInLiteral reports whether arg, read in the frame of the function that
+// defines the literal the call is written in, is not that function's parameter
+// (see capturesParam). A frame for the literal itself, called directly, binds
+// its own parameters and is not restricted.
+func shadowedInLiteral(arg *metadata.CallArgument, pe, edge *metadata.CallGraphEdge) bool {
+	if edge == nil || edge.ParentFunction == nil || pe.Callee.BaseID() != edge.ParentFunction.BaseID() {
+		return false
+	}
+	return !capturesParam(edge, arg.GetName())
 }
 
 // capturedParamViaParent reads a parameter a function literal captures from the

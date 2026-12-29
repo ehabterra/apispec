@@ -512,6 +512,7 @@ func TestConcatPathHelpers(t *testing.T) {
 
 		inner := edgeBetween(meta, "app", "FuncLit:main.go:10:9", "chi", "Post")
 		inner.ParentFunction = &metadata.Call{Meta: meta, Name: meta.StringPool.Get("Register"), Pkg: meta.StringPool.Get("app"), RecvType: -1}
+		inner.CapturedParams = []string{"options"}
 
 		node := &pathNode{edge: inner, parent: &pathNode{edge: defining}}
 		arg := concatOf(meta, concatSelector(meta, "options", "BaseURL"), concatLit(meta, "/things"))

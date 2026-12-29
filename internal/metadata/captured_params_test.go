@@ -51,3 +51,35 @@ func main() { helper("/a", "b") }
 		t.Errorf("captured params of the two use calls = %v; want %v (sub is the literal's own, local is declared in it)", got, want)
 	}
 }
+
+// TestCapturedParamsShadowedByOuterLiteral: a name declared by a literal
+// between the call and the helper is not the helper's parameter, however many
+// literal levels there are (#1086 review).
+func TestCapturedParamsShadowedByOuterLiteral(t *testing.T) {
+	meta := metadataFor(t, `package p
+
+func use(a ...any) {}
+
+func each(f func(prefix string)) { f("") }
+
+func helper(prefix string, keep int) {
+	each(func(prefix string) {
+		each(func(string) {
+			use(prefix, keep)
+		})
+	})
+}
+
+func main() { helper("/a", 1) }
+`)
+	for i := range meta.CallGraph {
+		edge := &meta.CallGraph[i]
+		if meta.StringPool.GetString(edge.Callee.Name) == "use" {
+			if want := []string{"keep"}; !slices.Equal(edge.CapturedParams, want) {
+				t.Errorf("captured params = %v; want %v (prefix belongs to the outer literal)", edge.CapturedParams, want)
+			}
+			return
+		}
+	}
+	t.Fatal("no use call found")
+}

@@ -4236,15 +4236,33 @@ func capturedParams(call *ast.CallExpr, file *ast.File, info *types.Info) []stri
 	if lit == nil {
 		return nil
 	}
+	// The binding is made through the call into the declared function, so only
+	// a name declared in that function's own signature can be bound. A parameter
+	// of another literal between the two (a shadowing name) belongs to that
+	// literal's caller, which is not the helper.
+	var decl *ast.FuncDecl
+	for _, d := range file.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Pos() <= lit.Pos() && lit.End() <= fn.End() {
+			decl = fn
+			break
+		}
+	}
+	if decl == nil {
+		return nil
+	}
+	inSignature := func(v *types.Var) bool {
+		end := decl.Type.End()
+		return v.Pos() >= decl.Pos() && v.Pos() < end
+	}
 	var names []string
-	for _, arg := range call.Args {
+	for _, arg := range append([]ast.Expr{call.Fun}, call.Args...) {
 		ast.Inspect(arg, func(n ast.Node) bool {
 			id, ok := n.(*ast.Ident)
 			if !ok {
 				return true
 			}
 			if v, isVar := info.Uses[id].(*types.Var); isVar && isParamVar(v) && !v.IsField() &&
-				(v.Pos() < lit.Pos() || lit.End() < v.Pos()) && !slices.Contains(names, id.Name) {
+				inSignature(v) && !slices.Contains(names, id.Name) {
 				names = append(names, id.Name)
 			}
 			return true

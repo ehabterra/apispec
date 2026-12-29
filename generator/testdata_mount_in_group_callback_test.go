@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -45,6 +46,11 @@ func TestTestdata_MountInGroupCallback(t *testing.T) {
 	// Not what the program serves, and the same on v0.5.21: `stray` is a router
 	// the helper is handed and never mounts, found at the root.
 	wrong := []string{"GET /stray"}
+	// shadowMount: the callback's own parameter shadows the helper's `prefix`,
+	// two literal levels below the helper, so the prefix is unknown here. It is
+	// shown as the placeholder it is; the helper's "/helper" is not it (the
+	// program serves /from-each).
+	want = append(want, "GET /{prefix}/ping", "POST /{prefix}/items", "GET /shadow-status", "GET /shadow-body")
 	want = append(want, wrong...)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
@@ -55,7 +61,16 @@ func TestTestdata_MountInGroupCallback(t *testing.T) {
 	// The router mounted is the callback's argument, which is not known here,
 	// so nothing may be documented under /each; the helper's `sub` must not
 	// be taken for it (that was /each/stray).
+	raw, _ := json.Marshal(out)
+	for _, bad := range []string{"418", "Wrong"} {
+		if strings.Contains(string(raw), bad) {
+			t.Errorf("document contains %q: a status or schema taken from the helper's argument for a parameter the literal shadows", bad)
+		}
+	}
 	for _, op := range got {
+		if strings.Contains(op, "/helper") {
+			t.Errorf("%s: /helper is the helper's argument; the literal's own parameter of the same name is what is mounted", op)
+		}
 		if strings.Contains(op, "/each") {
 			t.Errorf("%s: the router mounted under /each is the callback's own parameter; it is not the helper's", op)
 		}

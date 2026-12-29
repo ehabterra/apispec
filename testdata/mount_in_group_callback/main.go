@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path"
@@ -112,6 +113,40 @@ func (s *Server) mountEach(prefix string, sub http.Handler, subs []http.Handler)
 	})
 }
 
+type Right struct {
+	R int `json:"right"`
+}
+
+type Wrong struct {
+	W int `json:"wrong"`
+}
+
+func eachPrefix(f func(string)) { f("/from-each") }
+func eachInt(f func(int))       { f(http.StatusCreated) }
+func eachAny(f func(any))       { f(Right{}) }
+
+// The middle literal's own parameter shares the helper's name, two literal
+// levels below it: the helper's argument must not be taken for it.
+func (s *Server) shadowMount(prefix string, sub http.Handler) {
+	eachPrefix(func(prefix string) {
+		s.router.Group(func(r chi.Router) {
+			r.Mount(prefix, sub)
+		})
+	})
+}
+
+func (s *Server) shadowStatus(code int) {
+	eachInt(func(code int) {
+		s.router.Get("/shadow-status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) })
+	})
+}
+
+func (s *Server) shadowBody(v any) {
+	eachAny(func(v any) {
+		s.router.Get("/shadow-body", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(v) })
+	})
+}
+
 func startServer() func() error {
 	return func() error {
 		s := CreateServer()
@@ -121,6 +156,9 @@ func startServer() func() error {
 		mountOn(s.router, "/param", New("param"))
 		s.MountDirect("/direct", New("direct"))
 		s.mountEach("/each", stray(), []http.Handler{New("each")})
+		s.shadowMount("/helper", New("helper"))
+		s.shadowStatus(http.StatusTeapot)
+		s.shadowBody(Wrong{})
 		return http.ListenAndServe(":8080", s)
 	}
 }
