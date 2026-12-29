@@ -4855,6 +4855,10 @@ func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*Ca
 
 					// If explicit type arguments are provided, use them
 					if len(explicitTypeArgExprs) > 0 {
+						var inferred *types.TypeList
+						if ident := calleeIdent(calledFuncExpr(call.Fun, info)); ident != nil {
+							inferred = info.Instances[ident].TypeArgs
+						}
 						for i := 0; i < sig.TypeParams().Len(); i++ {
 							tparam := sig.TypeParams().At(i)
 							name := tparam.Obj().Name()
@@ -4866,6 +4870,10 @@ func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*Ca
 								} else {
 									typeParamMap[name] = getTypeName(typeArgExpr, info)
 								}
+							} else if i < inferred.Len() {
+								// Only the leading arguments are written; the
+								// rest are inferred.
+								typeParamMap[name] = inferred.At(i).String()
 							}
 						}
 					} else {

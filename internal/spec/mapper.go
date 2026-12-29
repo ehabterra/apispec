@@ -44,13 +44,18 @@ const (
 )
 
 // schemaComponentNameReplacer sanitizes a Go-flavoured type identifier into a
-// safe OpenAPI component schema name. Dots are deliberately collapsed to
-// underscores: Redoc's JSON-pointer resolver splits on '.' when looking up
-// `$ref` targets and rejects any component name containing one (see
-// https://github.com/Redocly/redoc/issues/1816). Swagger UI and Scalar
-// tolerate dots, but the underscore form works everywhere, so we normalise
-// to it.
-var schemaComponentNameReplacer = strings.NewReplacer(
+// safe OpenAPI component schema name. Every component key and every $ref to one
+// is named here, so the two cannot disagree.
+var schemaComponentNameReplacer componentNameReplacer
+
+type componentNameReplacer struct{}
+
+// Dots are deliberately collapsed to underscores: Redoc's JSON-pointer resolver
+// splits on '.' when looking up `$ref` targets and rejects any component name
+// containing one (see https://github.com/Redocly/redoc/issues/1816). Swagger UI
+// and Scalar tolerate dots, but the underscore form works everywhere, so we
+// normalise to it.
+var goNameSeparators = strings.NewReplacer(
 	"/", "_",
 	"-->", "_", // internal type separator → safe word break
 	".", "_", // dotted package paths (github.com/...) → safe word break
@@ -59,6 +64,43 @@ var schemaComponentNameReplacer = strings.NewReplacer(
 	"]", "",
 	", ", "-",
 )
+
+// Replace names goType. A component name may hold only letters, digits, '.',
+// '_' and '-', and a type argument can bring other characters (`Env[*User]`).
+// They are spelled out rather than dropped, so that `Env[*User]` and
+// `Env[User]` stay two components: a pointer is written `ptr--`, anything else
+// `-0` and its code point. Neither can be read as a type name, so a type called
+// `ptr` or `dc` cannot collide with them. A name that was already valid is
+// returned unchanged.
+func (componentNameReplacer) Replace(goType string) string {
+	name := goNameSeparators.Replace(goType)
+	if strings.IndexFunc(name, invalidInComponentName) < 0 {
+		return name
+	}
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '*':
+			b.WriteString("ptr--")
+		case invalidInComponentName(r):
+			fmt.Fprintf(&b, "-0%x-", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// invalidInComponentName reports whether OpenAPI refuses r in a component name
+// (`^[a-zA-Z0-9._-]+$`).
+func invalidInComponentName(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+		r == '.', r == '_', r == '-':
+		return false
+	}
+	return true
+}
 
 // unresolvedExternalPlaceholder returns the schema we register when a
 // referenced type can't be resolved through metadata, typeMapping,
