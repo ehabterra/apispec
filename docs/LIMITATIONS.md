@@ -102,7 +102,35 @@ right as far as they go, they just say less than your code knows.
   local variable is read, copies included, except a list spread into `Use`
   (`g.Use(mws...)`): that one is not read, so its routes can be documented as
   open and `--strict` does not report them. Tracked in #1044, and #797 for
-  spread lists.
+  spread lists. A middleware method called through an interface value
+  (`r.With(g.Wrap)`) is not read either
+  ([#1200](https://github.com/ehabterra/apispec/issues/1200)).
+- **Your own auth middleware is not always noticed.** Middleware without a
+  `securityMappings` entry is reported, and fails `--strict`, only when APISpec
+  sees it read a credential or answer 401. That works for middleware added with
+  `Use` or `With` that takes the credential from the `*http.Request`
+  (`r.Header.Get("Authorization")`) in chi, gorilla/mux and echo, and in gin
+  through `c.Request`. In a project without any `securityMappings`, only `--strict`
+  reports it. It is **not** noticed when
+  ([#1202](https://github.com/ehabterra/apispec/issues/1202)):
+  - gin middleware uses gin's own methods (`c.GetHeader`, `c.Cookie`,
+    `c.AbortWithStatus(401)`, `c.JSON(401, …)`), or echo middleware uses
+    `c.QueryParam`;
+  - it is fiber middleware;
+  - it is a function wrapped around a handler (`mux.Handle("GET /x", auth(h))`),
+    with any router.
+
+  The routes are then documented as open, and the run passes. Add a mapping for
+  each of your auth middlewares: with one, the routes get their security in all of
+  these cases but the next one. With gin and fiber, `--verbose` lists the
+  middleware that was seen and not taken for authentication.
+- **An auth function wrapped around a handler is not read as auth in chi, gin, echo
+  and fiber**, also with a mapping: `r.Get("/x", auth(h))` is documented as open,
+  with `Authorization` as an ordinary header parameter and the `401` it answers.
+  Give it to the router as middleware there (`Use`, chi's `r.With(auth).Get`, the
+  extra argument of gin, echo and fiber). In `net/http`, gorilla/mux and httprouter
+  the wrapper is read when it has a mapping
+  ([#1203](https://github.com/ehabterra/apispec/issues/1203)).
 - **A chi router made by `With` does not carry its middleware to a variable.**
   Only a `With` written directly in front of a registration
   (`r.With(auth).Get("/x", h)`) is read. Routes registered on the router any other
@@ -116,14 +144,16 @@ right as far as they go, they just say less than your code knows.
     `.Route`, `.Group` or `.Mount` called on it. Only when the middleware maps to a
     scheme or looks like authentication, and a documented route on that router lacks
     it.
-  - *Silent*, so check these yourself: a router kept in a struct field or a slice,
-    or in a package-level variable (`var api = root.With(auth)`);
-    a copy of the variable (`b := a`) and a second router made from it
-    (`b := a.With(logger)`); a variable that holds what a function returned
-    (`a := guarded(r)`); a variable used inside a function literal, such as the
-    callback of another router's `Route`; a subrouter kept in a variable and mounted
-    on it (`a.Mount("/m", sub)`); a method value (`get := r.With(auth).Get`); and
-    `With(mws...)`. Some of these are reported in `main` but not in other functions.
+  - *Reported in an ordinary function or method, silent inside a `Route` or `Group`
+    callback* (a literal, or a function passed by name): a copy of the variable
+    (`b := a`); a second router made from it (`b := a.With(logger)`); a variable
+    that holds what a function returned (`a := guarded(r)`); a variable used inside
+    another router's callback; and a subrouter kept in a variable and mounted on it
+    (`a.Mount("/m", sub)`).
+  - *Silent everywhere*, so check these yourself: a router kept in a struct field or
+    a slice, or in a package-level variable (`var api = root.With(auth)`), and
+    `With(mws...)`. A method value (`get := r.With(auth).Get`) leaves its routes out
+    of the document, also without the `With`.
 
   Tracked in #1169 to #1172, and #797 for spread lists.
 - **A router kept in a struct field loses its group's prefix.**
@@ -137,6 +167,18 @@ right as far as they go, they just say less than your code knows.
   (`r.Route("/m", viaRoute)`), or a literal calls it, `r.Get` keeps the prefix
   of `r`
   ([#1133](https://github.com/ehabterra/apispec/issues/1133)).
+  A helper that is called inside a callback with the outer router has the same
+  problem, and gets the callback's middleware too
+  ([#1185](https://github.com/ehabterra/apispec/issues/1185)).
+- **chi: a sub-router kept in a variable and mounted inside a callback loses its
+  mount prefix.** In `r.Route("/api", func(r chi.Router) { … })` or a `Group`
+  callback, `sub := chi.NewRouter(); sub.Get("/x", h); r.Mount("/m", sub)`
+  documents `/api/x`, not `/api/m/x`, and `--strict` doesn't report it
+  ([#1205](https://github.com/ehabterra/apispec/issues/1205)). Mount the
+  result of a function instead (`r.Mount("/m", newSub())`), or mount it outside
+  the callback; both keep the prefix. Declare it with `sub := chi.NewRouter()`:
+  as `var sub chi.Router = chi.NewRouter()` it loses the prefix everywhere
+  ([#1188](https://github.com/ehabterra/apispec/issues/1188)).
 - **A router handed to a function held in a variable is not followed.** With
   `f := setup; f(r.Group("/api"))`, the routes `setup` registers are left out.
   Call `setup(r.Group("/api"))` by its name.
@@ -157,6 +199,10 @@ right as far as they go, they just say less than your code knows.
   doesn't report either. Use a new variable instead, everywhere the helper is
   called: `g2 := sub(g, "/b")`
   ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
+  Don't call the helper on its own result: with `a := sub(g, "/a")` and
+  `b := sub(a, "/b")`, the routes on both groups lose their prefixes or are
+  missing. Write `b := a.Group("/b")` there
+  ([#1198](https://github.com/ehabterra/apispec/issues/1198)).
 - **Routes registered through a function in a local variable are missing.** With
   `reg := func(g *gin.RouterGroup) { g.GET("/x", h) }` and `reg(r.Group("/v1"))`,
   `/v1/x` is not documented, and `--strict` doesn't report it. Declare the function
@@ -165,10 +211,21 @@ right as far as they go, they just say less than your code knows.
   `if enabled { g = r.Group("/b") }`, routes the helper in `s := sub(g)`
   registers on `g` are documented under both groups, but routes on `s` only
   under one, and `--strict` doesn't report it.
-- **A `ServeMux` mounted without `http.StripPrefix` hides its routes.** With
-  `root.Handle("/v1/", api())`, where the inner mux registers `GET /v1/users`,
-  only one operation at `/v1/` is documented, and `--strict` doesn't report it
-  ([#1091](https://github.com/ehabterra/apispec/issues/1091)).
+- **A router that a function returns as `http.Handler` hides its routes when a
+  `ServeMux` mounts it.** With `func api() http.Handler` and
+  `root.Handle("/v1/", api())`, only one operation at `/v1/` is documented, and
+  `--strict` doesn't report it. The same goes with `http.StripPrefix` around it,
+  and for a chi router inside. Return the router's own type (`*http.ServeMux`,
+  `chi.Router`), or register on a variable in the same function: both are read.
+  Middleware around the router (`return logging(mux)`) belongs at the mount then:
+  `root.Handle("/v1/", logging(api()))` is read
+  ([#1091](https://github.com/ehabterra/apispec/issues/1091),
+  and [#1187](https://github.com/ehabterra/apispec/issues/1187) with `http.StripPrefix`).
+- **One function is read up to 500 route registrations.** What it registers beyond
+  that is missing, and neither the run nor `--strict` says so. A call to a helper
+  that registers routes counts as one, and all routes of a helper that is left out
+  are missing. Raise `--max-children`, or split the function in two
+  ([#1204](https://github.com/ehabterra/apispec/issues/1204)).
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
@@ -332,7 +389,13 @@ documented as a string; `echo.QueryParamsBinder`,
   without the `/v1`, and `r.Host(h).PathPrefix("/v2").HandlerFunc(f)` documents
   no operation; `--strict` reports neither
   ([#833](https://github.com/ehabterra/apispec/issues/833)). A chain that starts
-  with `PathPrefix` is read, whether it leads to a `Subrouter()` or to a handler.
+  with its only `PathPrefix` is read, whether it leads to a `Subrouter()` or to a
+  handler. Of two `PathPrefix` calls in one chain only the first is documented
+  ([#1194](https://github.com/ehabterra/apispec/issues/1194)). In v0.5.21 that also
+  happens with a `Subrouter()` between them, when the result is kept in a variable
+  outside `main` ([#1184](https://github.com/ehabterra/apispec/issues/1184)). So give each
+  subrouter its own variable: `p := r.PathPrefix("/p").Subrouter()`, then
+  `q := p.PathPrefix("/q").Subrouter()`.
 - **Static files outside gin, echo and httprouter.** fiber's `app.Static`
   documents no operation, and neither does an `http.FileServer` mounted with
   chi's `Mount`. One passed to chi's or `net/http`'s `Handle`, or to gorilla/mux's
@@ -432,18 +495,19 @@ documented as a string; `echo.QueryParamsBinder`,
 
 Unresolved paths are *reported*, not silently dropped: each names its
 registration site on stderr and comes back from `Generator.UnresolvedPaths()`.
-None of the gaps in the first four items is reported, and `--strict` does not
-catch them.
+For the other gaps on this page, assume that nothing reports them and `--strict`
+passes, unless the item says otherwise.
 
 ## Guardrails worth having
 
 `--strict` catches what APISpec itself knows it missed; the rest of this list
 catches what it cannot know. A useful set:
 
-1. **Run with `--strict`.** It exits `3` when auth middleware matched no
-   security mapping, no part of a path could be read, a registration's verb
-   could not be read (`method + " /hello"` leaves a space in the path, so the
-   route is dropped), a schema came out empty, an expansion budget cut the walk
+1. **Run with `--strict`.** It exits `3` when middleware that it takes for
+   authentication matched no security mapping, no part of a path could be read,
+   a registration's verb could not be read (`os.Getenv("M") + " /hello"`, so
+   the route is dropped), a function literal registers a route on a router whose
+   group is not known, a schema came out empty, an expansion budget cut the walk
    short, or a package failed to load. A path that is only partly built at
    runtime (`/{dynamicBase}/dyn`) is documented with its placeholder and does
    not trip `--strict`. Gate on a subset with
