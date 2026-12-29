@@ -42,10 +42,13 @@ type Req struct {
 
 // Tree is used by itself, and names a type another body used first.
 type Tree struct {
-	Kids  []Tree    `json:"kids"`
-	Again MoreNames `json:"again" validate:"max=9"`
-	Two   *Names    `json:"two" validate:"lte=1"`
+	Children Trees     `json:"children" validate:"max=5"`
+	Kids     []Tree    `json:"kids"`
+	Again    MoreNames `json:"again" validate:"max=9"`
+	Two      *Names    `json:"two" validate:"lte=1"`
 }
+
+type Trees []Tree
 
 func create(w http.ResponseWriter, r *http.Request) {
 	var req Req

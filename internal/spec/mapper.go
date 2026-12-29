@@ -2707,7 +2707,14 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			applyConstraints(fieldSchema, validationConstraints, component)
 			if fieldSchema != nil && fieldSchema.Ref != "" {
 				named := strings.TrimPrefix(fieldType, "*")
-				fieldSchema = limitReference(fieldSchema, cmp.Or(schemas[named], usedTypes[named]), validationConstraints, component)
+				target := cmp.Or(schemas[named], usedTypes[named])
+				// While building a recursive list (#991), only the declaration
+				// is available. Its shape suffices for count limits without
+				// expanding the item type again.
+				if target == nil && visitedTypes[named+generateSchemaFromTypeKey] && declaresSlice(meta, named) {
+					target = &Schema{Type: "array"}
+				}
+				fieldSchema = limitReference(fieldSchema, target, validationConstraints, component)
 			}
 
 			// Add to required fields if marked as required
@@ -3786,6 +3793,15 @@ func (c *ValidationConstraints) elementCounts() (minCount, maxCount *int) {
 		maxCount = nil
 	}
 	return minCount, maxCount
+}
+
+func declaresSlice(meta *metadata.Metadata, name string) bool {
+	decl := findTypesInMetadata(meta, name)[name]
+	if decl == nil {
+		return false
+	}
+	ref := meta.TypeRefOf(decl.Target)
+	return ref != nil && ref.Kind == typemodel.KindSlice
 }
 
 // limitReference puts a field's own element limits beside a $ref to a named

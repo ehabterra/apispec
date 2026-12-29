@@ -47,6 +47,7 @@ func TestTestdata_NamedContainerLimits(t *testing.T) {
 	}
 
 	for component, want := range map[string]string{
+		"_Trees":  `{"type":"array","items":{"$ref":"#/components/schemas/Tree"}}`,
 		"_Names":  `{"type":"array","items":{"type":"string"}}`,
 		"_Labels": `{"type":"object","additionalProperties":{"type":"string"}}`,
 		"_Items":  `{"type":"array","items":{"$ref":"#/components/schemas/Item"}}`,
@@ -78,8 +79,9 @@ func TestTestdata_NamedContainerLimits(t *testing.T) {
 			"code":     `{"type":"string","maxLength":8}`,
 		},
 		"_Tree": {
-			"again": `{` + names + `,"maxItems":9}`,
-			"two":   `{` + names + `,"maxItems":1}`,
+			"children": `{"allOf":[{"$ref":"#/components/schemas/Trees"}],"maxItems":5}`,
+			"again":    `{` + names + `,"maxItems":9}`,
+			"two":      `{` + names + `,"maxItems":1}`,
 		},
 	} {
 		schema := schemaBySuffix(out.Components.Schemas, component)
