@@ -289,7 +289,6 @@ func (r *returnResolver) resolveReturned(pe *metadata.CallGraphEdge, idx int, in
 				return returnPlace{}, false // reassigned on some path: no one producer
 			}
 			inner, ok = r.holder(rels[0].Edge, rels[0].Assignment.ReturnIndex, self, hops+1)
-			println("DBG", name, ok, inner.key, len(inner.path), rels[0].Edge.Callee.Name)
 			break
 		}
 		arg, isParam := pe.ParamArgMap[name]
@@ -559,6 +558,14 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 		// ChainParent is taken while the call graph is still being built.
 		parent := r.t.chainParentOf(e)
 		if parent == nil {
+			return nil, false
+		}
+		// A parent that is a helper returning a router hands the chain over: its
+		// links hang beneath the call that made the returned value, as
+		// bindChainedReturns binds them.
+		if p, ok, wait := r.follow(parent, 0, in, hops+1); ok {
+			return append([]string{p.key}, p.path...), true
+		} else if wait {
 			return nil, false
 		}
 		return r.parentPath(parent, in, hops+1)
@@ -1420,7 +1427,10 @@ func (t *LazyTree) chainParentOf(e *metadata.CallGraphEdge) *metadata.CallGraphE
 	}
 	id := e.ChainParent.Callee.ID()
 	for _, c := range t.meta.Callers[e.Caller.BaseID()] {
-		if c.Callee.ID() == id {
+		// A parent never has e's own identity: were two links to share one, the
+		// walk up the chain would meet itself and never end. (ChainDepth cannot
+		// tell them apart: past the second link it restarts at 1.)
+		if c.Callee.ID() == id && id != e.Callee.ID() {
 			return c
 		}
 	}

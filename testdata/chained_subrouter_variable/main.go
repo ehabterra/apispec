@@ -103,6 +103,14 @@ func retTwo(r *mux.Router) *mux.Router {
 	return s
 }
 
+// the first call of the chain is a helper that returns a subrouter
+func base(r *mux.Router) *mux.Router { return r.PathPrefix("/p18").Subrouter() }
+
+func retHelperFirst(r *mux.Router) *mux.Router {
+	s := base(r).PathPrefix("/q18").Subrouter()
+	return s
+}
+
 // a tangle: the chained variable is handed around a cycle
 func ping(x *mux.Router, n int) {
 	if n > 0 {
@@ -137,6 +145,8 @@ func main() {
 	inline(r)
 	split(r)
 	cyclic(r)
+	hf := retHelperFirst(r)
+	hf.HandleFunc("/a", h).Methods("GET") // /p18/q18/a
 	rt := retTwo(r)
 	rt.HandleFunc("/a", h).Methods("GET") // /p16/q16/a
 	_ = http.ListenAndServe(":8080", r)

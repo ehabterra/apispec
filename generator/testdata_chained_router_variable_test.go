@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -56,6 +57,7 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 			"/p13/q13/a",   // one variable per link
 			"/p14/q14/a",   // passed around a cycle
 			"/p16/q16/a",   // returned from the function that chains it
+			"/p18/q18/a",   // the first call is a helper returning a subrouter
 			"/pm/qm/a",     // the same chain in main
 		}},
 		{"chained_group_variable", spec.DefaultGinConfig(), []string{
@@ -89,5 +91,70 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTestdata_ChainedHelperFirst locks in the first call of a chain being a
+// helper that returns a group: `guarded(r).Group("/q")`. The group made inside
+// the helper is part of the value, with its prefix and its guard, so the route
+// is /v1/q/a and guarded. Reading the helper's call instead gave /q/a, open.
+func TestTestdata_ChainedHelperFirst(t *testing.T) {
+	cfg := spec.DefaultGinConfig()
+	cfg.SecurityMappings = append(cfg.SecurityMappings,
+		spec.SecurityMapping{FunctionNameRegex: `^auth$`, Schemes: []spec.SecurityRequirement{{"bearerAuth": {}}}})
+	g := NewGenerator(cfg)
+	out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", "chained_helper_first"))
+	if err != nil || out == nil {
+		t.Fatalf("GenerateFromDirectory: %v", err)
+	}
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+	run := copiedRun{out: out}
+	want := map[string]string{
+		"/v1/q/a":  "bearerAuth", // returned, helper's group guarded
+		"/v1/n/a":  "bearerAuth", // not returned
+		"/o/q/b":   "",           // returned, helper's group open
+		"/m/w/s/a": "",           // two callers, two prefixes
+		"/n/w/s/b": "",
+		"/open":    "",
+	}
+	got := mapPathKeys(out.Paths)
+	slices.Sort(got)
+	var wantPaths []string
+	for p := range want {
+		wantPaths = append(wantPaths, p)
+	}
+	slices.Sort(wantPaths)
+	if !slices.Equal(got, wantPaths) {
+		t.Fatalf("paths differ\n got  %v\n want %v", got, wantPaths)
+	}
+	for p, sec := range want {
+		if s := run.security(t, p); s != sec {
+			t.Errorf("%s: security %q, want %q", p, s, sec)
+		}
+	}
+}
+
+// TestTestdata_ChainedLibraryHandler locks in a library chain keeping what its
+// first call was given: `lib.New(h).Build()` holds the handler h, so the route
+// it is registered with documents h's response. With the link made to the last
+// call of the chain the first call's arguments were no longer read and the
+// operation had none.
+func TestTestdata_ChainedLibraryHandler(t *testing.T) {
+	out := loadTestdataWithFixtureConfig(t, "chained_library_handler", spec.DefaultHTTPConfig())
+	noDanglingRefs(t, out)
+	for _, p := range []string{"/a", "/b", "/c", "/g"} {
+		item, ok := out.Paths[p]
+		if !ok {
+			t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
+			continue
+		}
+		op := opFor(item, "GET")
+		if op == nil || len(op.Responses["200"].Content) == 0 {
+			t.Errorf("GET %s: no 200 response body; the handler the library chain was given is lost", p)
+		}
+	}
+	if op := opFor(out.Paths["/g"], "GET"); op != nil && func() bool { _, ok := op.Responses["418"]; return !ok }() {
+		t.Errorf("GET /g: the 418 of the handler the chain starts with is lost")
 	}
 }
