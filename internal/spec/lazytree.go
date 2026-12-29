@@ -1120,6 +1120,24 @@ func (t *LazyTree) buildRelations() {
 	// receiverChildren lists and assignIndex winners are independent of the
 	// source map's iteration order (see sortedAssignmentRelationships).
 	rels := sortedAssignmentRelationships(meta)
+	// The call a variable holds is the LAST of its chain, and the chain is
+	// listed beneath its first call (chainChildren), where the registrations
+	// made on the variable hang beneath it. Neither it nor the links between it
+	// and the first call are also calls of the function's own, or calls on the
+	// chain's root variable: listed that way too, they hung a second copy of
+	// those registrations beneath no prefix and no verb, found as a bare route
+	// with the POST default. The first call stays where it is.
+	for _, rel := range slices.Concat(rels, meta.GetWriteLinks()) {
+		for link, up := rel.Edge, t.chainParentOf(rel.Edge); up != nil; link, up = up, t.chainParentOf(up) {
+			t.claimed[link] = true
+			if link.CalleeVarName != "" {
+				k := recvEdgeKey(cp.identAlias(link, link.CalleeVarName), &link.Caller)
+				if i := slices.Index(edgesByRecvVar[k], link); i >= 0 {
+					edgesByRecvVar[k] = slices.Delete(slices.Clone(edgesByRecvVar[k]), i, i+1)
+				}
+			}
+		}
+	}
 	producerByVar := map[recvKey]string{}
 	res := &returnResolver{
 		t:             t,
@@ -1349,8 +1367,12 @@ func (t *LazyTree) buildRelations() {
 		edge := rel.Edge
 		t.producerLink[producerID] = rel
 		t.producerSlot[producerVar{producerID, getString(meta, rel.Assignment.VariableName)}] = rel.Assignment.ReturnIndex
-		t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], edge.Args,
-			recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, stored.held)
+		// Every link of a chain was given values: `lib.New(h).Build()` holds h,
+		// which its first call took.
+		for link := edge; link != nil; link = link.ChainParent {
+			t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], link.Args,
+				recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, stored.held)
+		}
 	}
 
 	hanger := &forwardHanger{t: t, attaches: map[*forwardParam][]forwardAttach{}, hung: map[hungKey]bool{}}
@@ -2938,6 +2960,11 @@ func (n *LazyNode) externalProducerEdge(producerID string) *metadata.CallGraphEd
 	}
 	if !producedByOwnWrite(n.tree.meta, rel) || !n.producerMayReach(rel) {
 		return nil
+	}
+	// The call that made the value is a whole chain, listed beneath its first
+	// call: `lib.New(h).Build()` holds the handler New was given.
+	if root := n.tree.chainRoot(rel.Edge, n.tree.meta.Callers[rel.Edge.Caller.BaseID()]); root != nil {
+		return root
 	}
 	return rel.Edge
 }

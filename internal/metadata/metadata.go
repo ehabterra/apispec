@@ -1004,8 +1004,86 @@ func (m *Metadata) callWritingTo(edge *CallGraphEdge, name string, a *Assignment
 	return producer
 }
 
+// continuesChain reports whether next goes on with the value producer holds.
+//
+// A statement such as
+//
+//	s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()
+//
+// records one edge per call, and every one of them names s as the variable it
+// is assigned to; the value s holds is the LAST link, not the first (#1184).
+// That holds for a chain of library calls, where each call returns a router
+// made from the last.
+//
+// A chain that STARTS with a project function is another matter: the routes
+// live in that function's body, and a library call after it may return the
+// same router (`other().With(mw)`) or a new one (`v1(r).Group("/q")`), which
+// the metadata cannot tell apart. Those chains keep the older rule, which
+// moves on only to a call that has a body of its own, and are left as they
+// were (#1215).
+//
+// Links are matched by the callee's instance identity, which carries the
+// selector's position and so tells two calls of one method on one chain apart.
+// A pointer comparison would not do: ChainParent is read while the call graph
+// is still being built, and the edges the metadata indexes are copies of it.
+// Only the receiver chain counts; a call in an ARGUMENT
+// (`wrap(r.Group("/a")).Group("/b")`) is not an ancestor of the outer call.
 func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
-	return next.Position == producer.Position && len(m.Callers[next.Callee.BaseID()]) > 0
+	if next.Position != producer.Position {
+		return false
+	}
+	root := next
+	for root.ChainParent != nil {
+		root = root.ChainParent
+	}
+	if m.declaredInProject(root) {
+		return len(m.Callers[next.Callee.BaseID()]) > 0
+	}
+	id, own := producer.Callee.InstanceID(), next.Callee.InstanceID()
+	continues := false
+	for p := next.ChainParent; p != nil; p = p.ChainParent {
+		link := p.Callee.InstanceID()
+		// Generated code can report a whole chain at one position (//line), and
+		// two calls of one method then share an identity. Which of them the
+		// variable is linked to could not be told later, so the older link stays.
+		if link == own {
+			return false
+		}
+		continues = continues || link == id
+	}
+	return continues
+}
+
+// declaredInProject reports whether the function or method edge invokes has a
+// declaration in the analysed packages, whatever its body calls: `func id(g) G
+// { return g }` makes no call and has none of its own edges, yet it is the
+// project's code and not a library's.
+func (m *Metadata) declaredInProject(edge *CallGraphEdge) bool {
+	pkg := m.StringPool.GetString(edge.Callee.Pkg)
+	name := m.StringPool.GetString(edge.Callee.Name)
+	if len(m.Callers[edge.Callee.BaseID()]) > 0 {
+		return true
+	}
+	if edge.Callee.RecvType <= 0 || m.StringPool.GetString(edge.Callee.RecvType) == "" {
+		return m.FunctionInPackage(pkg, name) != nil
+	}
+	recv := m.TypeRefOf(edge.Callee.RecvType)
+	for recv != nil && recv.Kind == typemodel.KindPointer {
+		recv = recv.Elem
+	}
+	if recv == nil {
+		return false
+	}
+	t := m.TypeInPackage(pkg, recv.Name)
+	if t == nil {
+		return false
+	}
+	for i := range t.Methods {
+		if m.StringPool.GetString(t.Methods[i].Name) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // BuildFuncMap creates a map of function names to their declarations.

@@ -563,6 +563,10 @@ type Extractor struct {
 	// #696). Set and restored by handleMountNode, like mountEdge.
 	stripBase stripBase
 
+	// scope is the innermost enclosing sub-router a verb-only call narrows
+	// (`g := r.Methods("GET").Subrouter()`).
+	scope verbScope
+
 	// fieldScope narrows the walk of a linked producer subtree to the routes
 	// registered on the one field a mount selected (issue #631); nil outside
 	// such a walk. Set and restored by handleMountNode, like mountEdge.
@@ -935,12 +939,19 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 		// entered once per field, or the second field's routes are lost.
 		nodeKey += s.key
 	}
+	if len(e.scope.verbs) > 0 {
+		nodeKey += "|" + strings.Join(e.scope.verbs, ",")
+	}
 	if visited[nodeKey] {
 		return
 	}
 	visited[nodeKey] = true
 
 	routeInfo := NewRouteInfo()
+	if len(e.scope.verbs) > 0 {
+		routeInfo.Method, routeInfo.ExtraMethods = e.scope.verbs[0], slices.Clone(e.scope.verbs[1:])
+		routeInfo.MethodExplicit = true
+	}
 
 	// A router handed to a prefix unstripped is given the whole request path, so
 	// its routes keep their own (issue #832).
@@ -954,6 +965,15 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 	// Check for mount patterns first
 	if mountInfo, isMount := e.executeMountPattern(node); isMount {
 		e.handleMountNode(node, frame, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+	} else if scope := e.subRouterScope(node); scope.router != "" {
+		// Not a route: the routes are the ones registered on the sub-router.
+		// Its verbs replace an enclosing sub-router's.
+		outer := e.scope
+		e.scope = scope
+		for _, child := range node.GetChildren() {
+			e.traverseForRoutesWithVisited(child, frame, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+		}
+		e.scope = outer
 	} else if isRoute := !e.continuesVerbModifier(node) && e.executeRoutePattern(node, routeInfo); isRoute {
 		// A pathFromMount registration belongs to the mount that holds its
 		// path. Reached from the function, or from an outer group, the same
@@ -978,6 +998,53 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 			e.traverseForRoutesWithVisited(child, frame, mountPath, mountTags, mountDynParams, childMW, routes, visited)
 		}
 	}
+}
+
+// verbScope is a sub-router that serves only some verbs: every route registered
+// on it is served for those, unless it names its own. router is the identity of
+// the call that makes it.
+type verbScope struct {
+	verbs  []string
+	router string
+}
+
+// subRouterScope returns the scope a verb-only call opens when a sub-router is
+// made further down its chain (`r.Methods("GET").Schemes("https").Subrouter()`),
+// and the zero scope when the call qualifies one registration.
+func (e *Extractor) subRouterScope(node TrackerNodeInterface) verbScope {
+	if node.GetArgument() != nil || node.GetEdge() == nil {
+		return verbScope{}
+	}
+	for _, i := range e.routeMatchersFor(node) {
+		if !e.routeMatchers[i].IsVerbModifier(node.GetEdge(), node) {
+			continue
+		}
+		info := NewRouteInfo()
+		if router := e.chainedSubRouter(node); router != "" && e.routeMatchers[i].ExtractRoute(node, info) {
+			return verbScope{verbs: append([]string{info.Method}, info.ExtraMethods...), router: router}
+		}
+	}
+	return verbScope{}
+}
+
+// chainedSubRouter returns the identity of the call chained after node's that
+// makes a router of its own, as opposed to mounting one it is given.
+func (e *Extractor) chainedSubRouter(node TrackerNodeInterface) string {
+	for _, next := range node.GetChildren() {
+		if !chainedOn(node, next) {
+			continue
+		}
+		if info, ok := e.executeMountPattern(next); ok {
+			if info.RouterArg == nil {
+				return next.GetEdge().Callee.ID()
+			}
+			continue
+		}
+		if router := e.chainedSubRouter(next); router != "" {
+			return router
+		}
+	}
+	return ""
 }
 
 // executeMountPattern executes mount pattern matching
@@ -1014,6 +1081,11 @@ func (e *Extractor) continuesVerbModifier(node TrackerNodeInterface) bool {
 		return false
 	}
 	for parent := node.GetEdge().ChainParent; parent != nil; parent = parent.ChainParent {
+		// What is called on the sub-router registers by itself, with the verb
+		// as its scope. Matched by identity, as in chainedOn.
+		if e.scope.router != "" && parent.Callee.ID() == e.scope.router {
+			return false
+		}
 		for _, m := range e.routeMatchers {
 			if m.IsVerbModifier(parent, node) {
 				return true

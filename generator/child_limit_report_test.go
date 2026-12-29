@@ -334,15 +334,15 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 	copyModule(t, dir, "group_arg_inline", "github.com/ehabterra/apispec/testdata/group_arg_inline", "childginmount")
 	var b strings.Builder
 	b.WriteString("package main\n\nimport (\n\t\"net/http\"\n\n\t\"github.com/gin-gonic/gin\"\n)\n\nfunc h(c *gin.Context) {}\n\n")
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 600; i++ {
 		fmt.Fprintf(&b, "func f%d(r *gin.Engine) *gin.RouterGroup {\n\tg := r.Group(\"/k%d_0\")", i, i)
-		for j := 1; j < 20; j++ {
+		for j := 1; j < 2; j++ {
 			fmt.Fprintf(&b, ".Group(\"/k%d_%d\")", i, j)
 		}
 		b.WriteString("\n\treturn g\n}\n\n")
 	}
 	b.WriteString("func eng() *gin.Engine {\n\tr := gin.New()\n")
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 600; i++ {
 		fmt.Fprintf(&b, "\tf%d(r).GET(\"/y%d\", h)\n", i, i)
 	}
 	b.WriteString("\treturn r\n}\n\nfunc main() {\n\tm := http.NewServeMux()\n\tm.Handle(\"/v/\", http.StripPrefix(\"/v\", eng()))\n\t_ = http.ListenAndServe(\":8080\", m)\n}\n")
@@ -355,17 +355,16 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 	if raised.count != 0 {
 		t.Fatalf("raised limit still reports: %+v", raised)
 	}
-	if raised.paths != 60 {
-		t.Fatalf("raised limit has %d paths, want 60", raised.paths)
+	if raised.paths != 600 {
+		t.Fatalf("raised limit has %d paths, want 600", raised.paths)
 	}
-	// What a raised limit documents for every route. Only the first group of
-	// each one-statement chain is kept (a separate gap that also shows at the raised limit), which
-	// is why the expected path has one prefix; the point here is that all 60
-	// exist and none sits at the bare /v/yN.
-	for i := 0; i < 60; i++ {
-		want := fmt.Sprintf("/v/k%d_0/y%d", i, i)
-		if !raised.pathSet[want] {
-			t.Fatalf("raised limit lost %s; have %v", want, raised.pathSet)
+	want := map[string]bool{}
+	for i := 0; i < 600; i++ {
+		want[fmt.Sprintf("/v/k%d_0/k%d_1/y%d", i, i, i)] = true
+	}
+	for p := range want {
+		if !raised.pathSet[p] {
+			t.Errorf("raised limit lost %s", p)
 		}
 	}
 	if cut.count == 0 {
@@ -374,19 +373,11 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 	if hasTruncationFinding(cut.findings) == nil {
 		t.Errorf("cut but not reported as a truncation finding: %+v", cut)
 	}
-	// The wrong-path form itself: some route lost its group prefixes and is
-	// documented at the bare /v/yN, which the raised limit never produces.
-	wrong := 0
+	// A cut leaves routes out; it must not document one without its groups.
 	for p := range cut.pathSet {
-		if strings.HasPrefix(p, "/v/y") {
-			wrong++
-			if raised.pathSet[p] {
-				t.Errorf("%s exists at the raised limit too", p)
-			}
+		if !want[p] {
+			t.Errorf("%s is documented at the default limit, and is not a route", p)
 		}
-	}
-	if wrong == 0 {
-		t.Errorf("no route at a bare /v/yN at the default limit; the case does not show the wrong-path form: %v", cut.pathSet)
 	}
 }
 
