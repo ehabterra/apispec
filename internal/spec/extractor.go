@@ -7075,9 +7075,9 @@ func dispatchesInto(into *metadata.CallGraphEdge, frame string) bool {
 // it is a new value no caller produced. Neither is a mount of the function's
 // own local linked: its root is no parameter, so it resolves to itself; a
 // field of one is linked to the local's producer instead (localFieldLink). A
-// local that shares the parameter's name resolves to the caller's argument only
-// when it was made from the parameter (routerIsParam): `if sub := other(); sub !=
-// nil { r.Mount(p, sub) }` mounts what other returns (issue #877).
+// local that shares the parameter's name resolves to the caller's argument
+// unless it is known to hold another router (routerIsParam): `if sub := other();
+// sub != nil { r.Mount(p, sub) }` mounts what other returns (issue #877).
 //
 // The walk stops, linking nothing, at a call that is itself a mount of the very
 // argument it binds — a project router's forwarding Mount method (#611):

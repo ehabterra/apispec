@@ -13,7 +13,9 @@
 //
 //	/method/local, /func/local, /nested/local   another router is mounted
 //	/m, /f, /n, /y, /fields                     the callers' routers, not mounted
-//	/copy/c, /assert/a, /again/g, /chain/d, /made/w   made from the parameter: mounted
+//	/copy/c, /assert/a, /again/g, /chain/d      made from the parameter: mounted
+//	/made/w, /var/v, /with/t, /type/x           the same
+//	/either/e, /either/local, /default/z        may be the parameter: mounted
 package main
 
 import (
@@ -32,6 +34,12 @@ func assertRoutes() chi.Router { r := chi.NewRouter(); r.Get("/a", h); return r 
 func againRoutes() chi.Router  { r := chi.NewRouter(); r.Get("/g", h); return r }
 func chainRoutes() chi.Router  { r := chi.NewRouter(); r.Get("/d", h); return r }
 func madeRoutes() chi.Router   { r := chi.NewRouter(); r.Get("/w", h); return r }
+func varRoutes() chi.Router    { r := chi.NewRouter(); r.Get("/v", h); return r }
+func withRoutes() chi.Router   { r := chi.NewRouter(); r.Get("/t", h); return r }
+func typeRoutes() chi.Router   { r := chi.NewRouter(); r.Get("/x", h); return r }
+func eitherRoutes() chi.Router { r := chi.NewRouter(); r.Get("/e", h); return r }
+func nilRoutes() chi.Router    { r := chi.NewRouter(); r.Get("/z", h); return r }
+func spare() chi.Router        { r := chi.NewRouter(); r.Get("/spare", h); return r }
 func cycleRoutes() chi.Router  { r := chi.NewRouter(); r.Get("/y", h); return r }
 func other() chi.Router        { r := chi.NewRouter(); r.Get("/local", h); return r }
 
@@ -113,6 +121,56 @@ func (a *app) mountMade(p string, sub chi.Router) {
 	}
 }
 
+// mountVar copies the parameter with a var declaration.
+func (a *app) mountVar(p string, sub chi.Router) {
+	var c = sub
+	{
+		sub := c
+		a.r.Mount(p, sub)
+	}
+}
+
+// mountWith makes the local from a copy of the parameter.
+func (a *app) mountWith(p string, sub chi.Router) {
+	c := sub
+	{
+		sub := c.With()
+		a.r.Mount(p, sub)
+	}
+}
+
+// mountType asserts the type of a copy of the parameter.
+func (a *app) mountType(p string, sub chi.Router) {
+	c := sub
+	if sub, ok := c.(*chi.Mux); ok {
+		a.r.Mount(p, sub)
+	}
+}
+
+// mountEither may mount another router: both are documented.
+func (a *app) mountEither(p string, sub chi.Router) {
+	{
+		sub := sub
+		if sub == nil {
+			sub = other()
+		}
+		a.r.Mount(p, sub)
+	}
+}
+
+// mountDefault does the same through a copy. The caller's router keeps its
+// prefix; the other one is not followed to the mount, and stays at the root.
+func (a *app) mountDefault(p string, sub chi.Router) {
+	c := sub
+	if c == nil {
+		c = spare()
+	}
+	{
+		sub := c
+		a.r.Mount(p, sub)
+	}
+}
+
 // mountCycle copies two locals from each other, and neither from the parameter.
 func (a *app) mountCycle(p string, sub chi.Router) {
 	var c = other()
@@ -136,6 +194,11 @@ func main() {
 	a.mountAgain("/again", againRoutes())
 	a.mountChain("/chain", chainRoutes())
 	a.mountMade("/made", madeRoutes())
+	a.mountVar("/var", varRoutes())
+	a.mountWith("/with", withRoutes())
+	a.mountType("/type", typeRoutes())
+	a.mountEither("/either", eitherRoutes())
+	a.mountDefault("/default", nilRoutes())
 	a.mountCycle("/cycle", cycleRoutes())
 	_ = http.ListenAndServe(":8080", r)
 }

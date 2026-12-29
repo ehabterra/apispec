@@ -439,12 +439,17 @@ func frameWrites(frame metadata.Call, name string) []metadata.Assignment {
 }
 
 // routerIsParam reports whether root, the variable a mounted router is part
-// of, holds what the caller passed for the parameter it is named like. A local
-// of that name is another router (issue #877) unless it was made from the
-// parameter (madeFromParam) or copies it through other locals (copyOfParam):
+// of, can hold what the caller passed for the parameter it is named like. A
+// local of that name is another router (issue #877) when every value it is
+// known to take is one:
 //
-//	if sub := other(); sub != nil { r.Mount(p, sub) }   // another router
-//	c := sub; { sub := c; r.Mount(p, sub) }             // the caller's
+//	if sub := other(); sub != nil { r.Mount(p, sub) }              // another router
+//	c := sub; { sub := c; r.Mount(p, sub) }                        // the caller's
+//	c := sub; if c == nil { c = other() }; { sub := c; … }         // may be either
+//	c := sub; { sub := c.With(); r.Mount(p, sub) }                 // made from the caller's
+//
+// The caller's router is dropped only where it is certain not to be mounted:
+// dropping it where it may be loses the prefix its routes are served at.
 //
 // writesOf returns the writes the function records under a name.
 func routerIsParam(root *metadata.CallArgument, writesOf func(name string) []metadata.Assignment) bool {
@@ -452,69 +457,36 @@ func routerIsParam(root *metadata.CallArgument, writesOf func(name string) []met
 	if !root.Local {
 		return true
 	}
+	var pending []*metadata.CallArgument
 	writes := writesOf(name)
-	if madeFromParam(writes, name) {
-		return true
-	}
-	found := false
 	for i := range writes {
-		if !writes[i].Shadow {
-			continue
+		if writes[i].Shadow {
+			pending = append(pending, &writes[i].Value)
 		}
-		if !copyOfParam(&writes[i].Value, name, writesOf) {
-			return false
-		}
-		found = true
 	}
-	return found
-}
-
-// copyOfParam reports whether value is the parameter name, a value made from it,
-// or a local copied from one through any number of plain copies. Every recorded
-// write of every local on the way has to be one of these: a local that holds
-// anything else as well leaves two candidates and answers false. A local met
-// again adds nothing, so a cycle ends, and one that never reaches the parameter
-// answers false.
-func copyOfParam(value *metadata.CallArgument, name string, writesOf func(string) []metadata.Assignment) bool {
-	found := false
-	seen := map[string]bool{}
-	for pending := []*metadata.CallArgument{value}; len(pending) > 0; {
-		value, pending = pending[0], pending[1:]
-		if value.GetKind() != metadata.KindIdent {
-			if !mentionsParam(value, name) {
-				return false
+	seen := map[string]bool{name: true}
+	for len(pending) > 0 {
+		value := pending[0]
+		pending = pending[1:]
+		for _, ident := range namedIn(value, wrapperExprDepth) {
+			from := ident.GetName()
+			if ident.Param && from == name {
+				return true
 			}
-			found = true // `c := wrap(sub)`, as madeFromParam takes `sub := wrap(sub)`
-			continue
-		}
-		from := value.GetName()
-		if value.Param && from == name {
-			found = true
-			continue
-		}
-		if value.Param || !value.Local || from == name {
-			return false
-		}
-		if seen[from] {
-			continue
-		}
-		seen[from] = true
-		copies := writesOf(from)
-		if len(copies) == 0 {
-			return false
-		}
-		for i := range copies {
-			pending = append(pending, &copies[i].Value)
+			if !ident.Local || seen[from] {
+				continue
+			}
+			seen[from] = true
+			copies := writesOf(from)
+			if len(copies) == 0 {
+				return true // no write recorded: what it holds is not known
+			}
+			for i := range copies {
+				pending = append(pending, &copies[i].Value)
+			}
 		}
 	}
-	return found
-}
-
-// mentionsParam reports whether value is computed from the parameter name.
-func mentionsParam(value *metadata.CallArgument, name string) bool {
-	return slices.ContainsFunc(namedIn(value, wrapperExprDepth), func(ident *metadata.CallArgument) bool {
-		return ident.Param && ident.GetName() == name
-	})
+	return false
 }
 
 // identsIn collects the identifier names an expression mentions, outermost

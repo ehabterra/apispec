@@ -48,6 +48,14 @@ func TestTestdata_MountParamShadow(t *testing.T) {
 		"/again/g":  true, // c := sub; sub := c
 		"/chain/d":  true, // c := sub; d := c; sub := d
 		"/made/w":   true, // c := sub.With(); sub := c
+		"/var/v":    true, // var c = sub; sub := c
+		"/with/t":   true, // c := sub; sub := c.With()
+		"/type/x":   true, // c := sub; sub, ok := c.(*chi.Mux)
+		// One that may be the caller's router keeps its prefix too.
+		"/either/e":     true,
+		"/either/local": true,
+		"/default/z":    true,
+		"/spare":        true, // the default is not followed to its mount
 	}
 	for path := range want {
 		if _, ok := out.Paths[path]; !ok {
