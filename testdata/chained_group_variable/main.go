@@ -70,10 +70,11 @@ func dynamic(r *gin.Engine) {
 
 func wrap(g *gin.RouterGroup) *gin.RouterGroup { return g }
 
-// the first link is the argument of a call
+// the first call is a function of the project, as for helper-first chains (#1215)
+// /p15/q15/a is served
 func wrapped(r *gin.Engine) {
 	x := wrap(r.Group("/p15")).Group("/q15")
-	x.GET("/a", h) // /p15/q15/a
+	x.GET("/a", h)
 }
 
 func inline(r *gin.Engine) {

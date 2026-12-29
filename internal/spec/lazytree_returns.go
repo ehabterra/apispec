@@ -560,14 +560,6 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 		if parent == nil {
 			return nil, false
 		}
-		// A parent that is a helper returning a router hands the chain over: its
-		// links hang beneath the call that made the returned value, as
-		// bindChainedReturns binds them.
-		if p, ok, wait := r.follow(parent, 0, in, hops+1); ok {
-			return append([]string{p.key}, p.path...), true
-		} else if wait {
-			return nil, false
-		}
 		return r.parentPath(parent, in, hops+1)
 	}
 	f, inside := r.frame(in)

@@ -40,6 +40,9 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 		fixture string
 		cfg     *spec.APISpecConfig
 		want    []string
+		// wrong lists operations the tool documents although the program has no
+		// such route; they are asserted so the test flips when they go away.
+		wrong []string
 	}{
 		{"chained_subrouter_variable", spec.DefaultMuxConfig(), []string{
 			"/p1/q1/a",     // two links in a variable
@@ -57,21 +60,24 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 			"/p13/q13/a",   // one variable per link
 			"/p14/q14/a",   // passed around a cycle
 			"/p16/q16/a",   // returned from the function that chains it
-			"/p18/q18/a",   // the first call is a helper returning a subrouter
 			"/pm/qm/a",     // the same chain in main
+		}, []string{
+			"/p18/a", // a project function first: served at /p18/q18/a, see #1215
 		}},
 		{"chained_group_variable", spec.DefaultGinConfig(), []string{
 			"/p1/q1/a", "/p2/q2/s2/a", "/p4/q4/a", "/p5/q5/a", "/p6/q6/a",
 			"/p7/q7/a", "/p8/q8/b", "/p9/q9/a", "/p10/q10/b", "/{pfx}/q11/a",
-			"/p12/q12/a", "/p13/q13/a", "/p14/q14/a", "/p15/q15/a", "/p16/q16/a", "/m/p17/q17/a", "/n/p17/q17/b",
+			"/p12/q12/a", "/p13/q13/a", "/p14/q14/a", "/p16/q16/a", "/m/p17/q17/a", "/n/p17/q17/b",
 			"/p20/a", "/v18/a", "/v19/a", "/pm/qm/a",
+		}, []string{
+			"/p15/a", // wrap(...) is a function of the project: served at /p15/q15/a, see #1215
 		}},
 		{"chained_group_variable_echo", spec.DefaultEchoConfig(), []string{
 			"/p1/q1/a", "/p2/q2/a", "/p3/q3/s3/a", "/pm/qm/a",
-		}},
+		}, nil},
 		{"chained_group_variable_fiber", spec.DefaultFiberConfig(), []string{
 			"/p1/q1/a", "/p2/q2/a", "/p3/q3/s3/a", "/pm/qm/a",
-		}},
+		}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fixture, func(t *testing.T) {
@@ -80,7 +86,7 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 			noUnresolvedPlaceholders(t, out)
 			got := mapPathKeys(out.Paths)
 			slices.Sort(got)
-			want := slices.Clone(tc.want)
+			want := slices.Concat(tc.want, tc.wrong)
 			slices.Sort(want)
 			if !slices.Equal(got, want) {
 				t.Errorf("paths differ\n got  %v\n want %v", got, want)
@@ -94,10 +100,14 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 	}
 }
 
-// TestTestdata_ChainedHelperFirst locks in the first call of a chain being a
-// helper that returns a group: `guarded(r).Group("/q")`. The group made inside
-// the helper is part of the value, with its prefix and its guard, so the route
-// is /v1/q/a and guarded. Reading the helper's call instead gave /q/a, open.
+// TestTestdata_ChainedHelperFirst is a change detector for a chain that STARTS
+// with a project function: `guarded(r).Group("/q")`. The metadata cannot tell
+// a library call that returns the receiver's router (`other().With(mw)`) from
+// one that makes a new group, so such chains keep v0.5.21's link, the helper's
+// own call. The documented paths below are therefore short of the real
+// /v1/q/a, /v1/n/a, /o/q/b, /m/w/s/a and /n/w/s/b, and the guard stays on the
+// route it reaches. The test flips when #1215 (a config-driven check of whether
+// a library call creates a router) lands.
 func TestTestdata_ChainedHelperFirst(t *testing.T) {
 	cfg := spec.DefaultGinConfig()
 	cfg.SecurityMappings = append(cfg.SecurityMappings,
@@ -111,12 +121,11 @@ func TestTestdata_ChainedHelperFirst(t *testing.T) {
 	noUnresolvedPlaceholders(t, out)
 	run := copiedRun{out: out}
 	want := map[string]string{
-		"/v1/q/a":  "bearerAuth", // returned, helper's group guarded
-		"/v1/n/a":  "bearerAuth", // not returned
-		"/o/q/b":   "",           // returned, helper's group open
-		"/m/w/s/a": "",           // two callers, two prefixes
-		"/n/w/s/b": "",
-		"/open":    "",
+		"/v1/a":  "bearerAuth", // really /v1/q/a and /v1/n/a, guarded
+		"/o/b":   "",           // really /o/q/b
+		"/m/w/a": "",           // really /m/w/s/a
+		"/n/w/b": "",           // really /n/w/s/b
+		"/open":  "",
 	}
 	got := mapPathKeys(out.Paths)
 	slices.Sort(got)
@@ -188,5 +197,91 @@ func TestTestdata_ChainedMethodsSubrouter(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("operations differ\n got  %v\n want %v", got, want)
+	}
+}
+
+// operationSet lists "VERB /path" for every operation of the spec, sorted.
+func operationSet(out *spec.OpenAPISpec) []string {
+	var got []string
+	for path, item := range out.Paths {
+		for _, m := range []string{"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"} {
+			if opFor(item, m) != nil {
+				got = append(got, m+" "+path)
+			}
+		}
+	}
+	slices.Sort(got)
+	return got
+}
+
+// TestTestdata_ChainedMultiRoute puts several routes with different verbs on
+// every chained router a variable keeps. One registration per router hid a
+// defect the second showed: the verb-only call of `Methods("POST").Subrouter()`
+// was treated as a route and completed by only the last registration.
+func TestTestdata_ChainedMultiRoute(t *testing.T) {
+	cases := []struct {
+		fixture string
+		cfg     *spec.APISpecConfig
+		want    []string
+		// wrong lists operations the tool documents although the program has no
+		// such route; they are asserted so the test flips when they go away.
+		wrong []string
+	}{
+		{"chained_multi_route_mux", spec.DefaultMuxConfig(), []string{
+			"POST /a/x", "POST /a/y",
+			"POST /b/x", "PUT /b/y", "GET /b/z",
+			"GET /c/x", "GET /c/y",
+			"POST /e/x", "PUT /e2/y",
+			"GET /f/x", "GET /f/y", "GET /f/w",
+			"GET /n1", "GET /n2",
+			"GET /m/x", "GET /m/y",
+			"POST /sib",
+			"POST /g/x", "POST /g/y",
+		}, []string{
+			// leaf(g), where g is passed to a helper, also lists its registrations
+			// bare, as v0.5.21 does; the routes exist only under /c
+			"POST /x", "POST /y",
+		}},
+		{"chained_multi_route_gin", spec.DefaultGinConfig(), []string{
+			"GET /a/q/x", "POST /a/q/y", "PUT /a/q/z",
+			"GET /c/q/x", "DELETE /c/q/y",
+			"GET /e/q/x", "POST /e2/q/y",
+			"GET /f/q/x", "POST /f/q/y",
+			"GET /g/q/x", "POST /g/q/y",
+			"POST /sib",
+		}, nil},
+		{"chained_multi_route_echo", spec.DefaultEchoConfig(), []string{
+			"GET /a/q/x", "POST /a/q/y", "PUT /a/q/z",
+			"GET /c/q/x", "DELETE /c/q/y",
+			"GET /e/q/x", "POST /e2/q/y",
+			"GET /g/q/x", "POST /g/q/y",
+			"POST /sib",
+		}, nil},
+		{"chained_multi_route_fiber", spec.DefaultFiberConfig(), []string{
+			"GET /a/q/x", "POST /a/q/y", "PUT /a/q/z",
+			"GET /c/q/x", "DELETE /c/q/y",
+			"GET /e/q/x", "POST /e2/q/y",
+			"GET /g/q/x", "POST /g/q/y",
+			"POST /sib",
+		}, nil},
+		// chi's With returns the receiver's router, so no prefix is involved: a
+		// control that the routes registered on the variable all survive.
+		{"chained_multi_route_chi", spec.DefaultChiConfig(), []string{
+			"GET /x", "POST /y", "PUT /z", "GET /c1", "DELETE /c2",
+			"POST /sib", "GET /m1", "POST /m2",
+		}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.fixture, func(t *testing.T) {
+			out := loadTestdataWithFixtureConfig(t, tc.fixture, tc.cfg)
+			noDanglingRefs(t, out)
+			noUnresolvedPlaceholders(t, out)
+			got := operationSet(out)
+			want := slices.Concat(tc.want, tc.wrong)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("operations differ\n got  %v\n want %v", got, want)
+			}
+		})
 	}
 }

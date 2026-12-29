@@ -1042,7 +1042,7 @@ func (t *LazyTree) buildRelations() {
 	// chain's root variable: listed that way too, they hung a second copy of
 	// those registrations beneath no prefix and no verb, found as a bare route
 	// with the POST default. The first call stays where it is.
-	for _, rel := range rels {
+	for _, rel := range slices.Concat(rels, meta.GetWriteLinks()) {
 		for link, up := rel.Edge, t.chainParentOf(rel.Edge); up != nil; link, up = up, t.chainParentOf(up) {
 			t.claimed[link] = true
 			if link.CalleeVarName != "" {
