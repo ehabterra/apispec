@@ -78,7 +78,7 @@ and `metadata-call-graph.yaml` there instead.
 | `--max-nodes`               | `-mn`     | Max nodes in the walk that finds route registrations   | `50000`                         |
 | `--max-nodes-per-route`     |           | Max nodes expanded below one route registration (lazy engine) | `1000000`                |
 | `--max-children`            | `-mc`     | Max children per node. What one function registers beyond this number (routes written where the router is made count together) is missing or at a wrong path; the run logs it and `--strict` fails. A call to a helper that registers routes counts too | `500`                           |
-| `--max-args`                | `-ma`     | Max arguments per function; calls beyond it are dropped without a warning ([#1212](https://github.com/ehabterra/apispec/issues/1212)) | `100`                           |
+| `--max-args`                | `-ma`     | Max arguments per function; arguments beyond it are dropped without a warning ([#1212](https://github.com/ehabterra/apispec/issues/1212)) | `100`                           |
 | `--max-nested-args`         | `-md`     | Max depth for nested arguments; no effect on the current engine | `100`                           |
 | `--max-recursion-depth`     | `-mrd`    | Max recursion depth; no effect on the current engine | `10`                            |
 | `--max-instances-per-key`   |           | Max copies of one callee within an instance scope (lazy engine) | `75`                   |
