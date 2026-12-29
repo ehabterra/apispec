@@ -4,7 +4,9 @@
 Builds every fixture under testdata/ that imports gin, runs it, and writes the
 routes gin prints as it registers them to
 generator/testdata/gin_runtime_routes.txt, one "fixture VERB path" per line,
-with a "fixture SOURCE hash" line so the test can tell a changed fixture.
+with a "fixture SOURCE hash" line so the test can tell a changed fixture, and a
+"fixture CRASHED message" line where the program panics while it registers, so
+the routes after that point are not in the list.
 The Go test compares apispec's output with that file, so nothing but this
 script ever runs a fixture.
 
@@ -34,6 +36,9 @@ TESTDATA = ROOT / "testdata"
 OUTPUT = ROOT / "generator" / "testdata" / "gin_runtime_routes.txt"
 GIN = '"github.com/gin-gonic/gin"'
 ROUTE = re.compile(r"^\[GIN-debug\] ([A-Z]+)\s+(\S+)\s+--> ", re.M)
+# A panic while registering leaves the routes after it out. A failed listen, which
+# the sandbox causes, is not one.
+CRASH = re.compile(r"^(?:panic|fatal error): (?!listen ).*", re.M)
 RUN_SECONDS = 30
 BUILD_SECONDS = 300
 NO_SANDBOX = (
@@ -70,11 +75,15 @@ def check_sandbox():
 
 
 def run(cmd, cwd, env, seconds):
-    """Run cmd in its own process group and kill the whole group afterwards."""
-    with tempfile.TemporaryFile("w+", errors="replace") as out:
+    """Run cmd in its own process group and kill the whole group afterwards.
+
+    Returns its exit code, its output, and what it wrote to stderr alone.
+    """
+    with (tempfile.TemporaryFile("w+", errors="replace") as out,
+          tempfile.TemporaryFile("w+", errors="replace") as err):
         proc = subprocess.Popen(
             cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-            stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+            stdout=out, stderr=err, start_new_session=True,
         )
         try:
             proc.wait(timeout=seconds)
@@ -87,7 +96,8 @@ def run(cmd, cwd, env, seconds):
                 pass
             proc.wait()
         out.seek(0)
-        return proc.returncode, out.read()
+        err.seek(0)
+        return proc.returncode, out.read(), err.read()
 
 
 def go_files(fixture):
@@ -118,12 +128,12 @@ def routes_of(fixture, tmp, download):
     env = dict(os.environ, GOFLAGS="-mod=mod", GOWORK="off")
     if not download:
         env.update(GOPROXY="off", GOSUMDB="off")
-    code, out = run(
+    code, out, err = run(
         ["go", "list", "-f", '{{if eq .Name "main"}}{{.ImportPath}}{{end}}', "./..."],
         src, env, BUILD_SECONDS,
     )
     if code != 0:
-        return set(), "go list failed: " + out.strip()[-300:]
+        return set(), "go list failed: " + err.strip()[-300:]
     mains = [line for line in out.split() if line]
     if not mains:
         return set(), "no main package"
@@ -134,11 +144,14 @@ def routes_of(fixture, tmp, download):
                "GIN_MODE": "debug", "PORT": "0"}
     for i, pkg in enumerate(mains):
         binary = tmp / f"bin{i}"
-        code, out = run(["go", "build", "-o", str(binary), pkg], src, env, BUILD_SECONDS)
+        code, out, err = run(["go", "build", "-o", str(binary), pkg], src, env, BUILD_SECONDS)
         if code != 0:
-            return routes, "build failed: " + out.strip()[-300:]
-        _, out = run(sandbox(tmp) + [str(binary)], tmp, run_env, RUN_SECONDS)
+            return routes, "build failed: " + (out + err).strip()[-300:]
+        _, out, err = run(sandbox(tmp) + [str(binary)], tmp, run_env, RUN_SECONDS)
         routes.update(ROUTE.findall(out))
+        crash = CRASH.search(err)
+        if crash:
+            routes.add(("CRASHED", crash.group(0)[:200]))
     return routes, "" if routes else "printed no route"
 
 
@@ -159,20 +172,26 @@ def main():
     selected = [f for f in fixtures if (not names or f.name in names) and imports_gin(f)]
 
     check_sandbox()
-    found = {r for r in read_output() if names and r[0] not in names}
-    problems = []
+    saved = read_output()
+    found = {r for r in saved if names and r[0] not in names}
+    problems, crashed = [], []
     for fixture in selected:
         with tempfile.TemporaryDirectory() as d:
             routes, problem = routes_of(fixture, Path(d).resolve(), download)
-        found.update((fixture.name, verb, path) for verb, path in routes)
-        if routes and not problem:
-            found.add((fixture.name, "SOURCE", source_hash(fixture)))
         if problem:
+            # Keep what was saved: its old hash makes the test ask for a new run.
+            found.update(r for r in saved if r[0] == fixture.name)
             problems.append(f"{fixture.name}: {problem}")
+            continue
+        found.update((fixture.name, verb, path) for verb, path in routes)
+        found.add((fixture.name, "SOURCE", source_hash(fixture)))
+        crashed += [fixture.name for verb, _ in routes if verb == "CRASHED"]
 
     body = "".join(f"{' '.join(r)}\n" for r in sorted(found))
     OUTPUT.write_text(HEADER + body)
-    print(f"{len(selected)} gin fixtures run, {sum(r[1] != 'SOURCE' for r in found)} routes in {OUTPUT.relative_to(ROOT)}")
+    print(f"{len(selected)} gin fixtures run, {sum(r[1] not in ('SOURCE', 'CRASHED') for r in found)} routes in {OUTPUT.relative_to(ROOT)}")
+    if crashed:
+        print("  crashed while registering, the list stops there: " + ", ".join(crashed))
     for problem in problems:
         print("  " + problem)
     sys.exit(1 if problems else 0)

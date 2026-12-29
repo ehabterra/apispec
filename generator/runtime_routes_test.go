@@ -59,6 +59,10 @@ func routeShape(path string) string {
 // taken from.
 const sourceVerb = "SOURCE"
 
+// crashedVerb marks a fixture that panics while it registers, so its routes stop
+// there. It is for the reader: the routes that are listed are still checked.
+const crashedVerb = "CRASHED"
+
 // runtimeRoutes reads the file as fixture -> path shape -> verbs, and fixture ->
 // source hash.
 func runtimeRoutes(t *testing.T) (map[string]map[string][]string, map[string]string) {
@@ -80,6 +84,9 @@ func runtimeRoutes(t *testing.T) (map[string]map[string][]string, map[string]str
 		}
 		if f[1] == sourceVerb {
 			sources[f[0]] = f[2]
+			continue
+		}
+		if f[1] == crashedVerb {
 			continue
 		}
 		if routes[f[0]] == nil {
