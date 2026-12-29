@@ -47,6 +47,9 @@ const (
 // parameter's `x-warning` under a forbidden "Extensions" key, invalid in 75
 // of 163 fixtures (issue #589).
 //
+// Its specs are also the ones checked against the routes the gin fixtures serve
+// (checkRuntimeRoutes), so that check generates nothing of its own.
+//
 // The schema is looser than the prose spec in places: it accepts an empty
 // `license.name`, so TestInfoLicenseNeverEmittedWithoutName guards that one.
 func TestTestdata_ValidOpenAPIDocument(t *testing.T) {
@@ -59,6 +62,7 @@ func TestTestdata_ValidOpenAPIDocument(t *testing.T) {
 	if len(dirs) == 0 {
 		t.Fatal("no fixtures found under ../testdata")
 	}
+	served := runtimeRoutes(t)
 	for _, modFile := range dirs {
 		dir := filepath.Dir(modFile)
 		t.Run(filepath.Base(dir), func(t *testing.T) {
@@ -66,6 +70,8 @@ func TestTestdata_ValidOpenAPIDocument(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GenerateFromDirectory: %v", err)
 			}
+
+			checkRuntimeRoutes(t, filepath.Base(dir), served[filepath.Base(dir)], out)
 
 			jsonDoc, err := json.Marshal(out)
 			if err != nil {
