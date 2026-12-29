@@ -124,6 +124,9 @@ right as far as they go, they just say less than your code knows.
 - **A router kept in a struct field loses its group's prefix.**
   `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
   ([#676](https://github.com/ehabterra/apispec/issues/676)).
+- **A router handed to a function held in a variable is not followed.** With
+  `f := setup; f(r.Group("/api"))`, the routes `setup` registers are left out.
+  Call `setup(r.Group("/api"))` by its name.
 - **A group made inside a function literal loses its prefix.**
   `func() { g := r.Group("/v1"); g.GET("/x", h) }()` documents `/x`, and so does
   a literal that takes the group as a parameter
