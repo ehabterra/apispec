@@ -1015,6 +1015,10 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 				e.expansionStats.RouteLimit, n, e.expansionStats.RoutesScoped,
 				e.truncatedSummary(intspec.TruncatedByRouteBudget, e.expansionStats.RouteFirstTruncated)), 0)
 		}
+		if n := e.expansionStats.ChildLimitCount; n > 0 {
+			e.reportPhase(fmt.Sprintf("child limit (%d) cut calls in %d function(s), so routes may be missing or at a wrong path: %s",
+				e.expansionStats.ChildLimit, n, strings.Join(e.expansionStats.ChildLimitNames, ", ")), 0)
+		}
 		if n := e.expansionStats.InstanceTruncations; n > 0 {
 			// The other, quieter shortfall, reported separately because it is a
 			// different claim: the walk may have finished the node budget fine and

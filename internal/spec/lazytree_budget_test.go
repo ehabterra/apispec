@@ -370,3 +370,30 @@ func TestScopeLabelNamesTheRoute(t *testing.T) {
 		t.Errorf("scopeLabel with an unknown route = %q", got)
 	}
 }
+
+// TestChildLimitIsRecorded: calls past MaxChildrenPerNode were dropped without
+// a trace, so routes went missing and --strict passed (issue #1204). `main`
+// makes six calls; a limit of three drops the rest and must name `main` once,
+// however many roots and copies reach it. A limit above the demand records
+// nothing.
+func TestChildLimitIsRecorded(t *testing.T) {
+	const callers = 6
+	for _, tc := range []struct {
+		limit int
+		want  int
+	}{{3, 1}, {callers, 0}, {100, 0}} {
+		tree := NewLazyTree(sharedHelperGraph(callers), metadata.TrackerLimits{
+			MaxNodesPerTree:    10000,
+			MaxChildrenPerNode: tc.limit,
+			MaxInstancesPerKey: 50,
+		})
+		countKey(tree.GetRoots(), "shared")
+		st := tree.ExpansionStats()
+		if st.ChildLimitCount != tc.want {
+			t.Errorf("limit %d: functions recorded = %d (%v), want %d", tc.limit, st.ChildLimitCount, st.ChildLimitNames, tc.want)
+		}
+		if tc.want == 1 && (len(st.ChildLimitNames) != 1 || st.ChildLimitNames[0] != "example."+metadata.MainFunc || st.ChildLimit != tc.limit) {
+			t.Errorf("limit %d: names = %v limit = %d, want [example.main] and %d", tc.limit, st.ChildLimitNames, st.ChildLimit, tc.limit)
+		}
+	}
+}

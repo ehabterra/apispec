@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the categories `--strict` gates on also works, but hides real findings. The
   spec itself does not change.
 
+- **A function that registers more than 500 routes is reported, and `--strict`
+  fails.** Past the 500th registration (or helper call) in one function, or
+  written together where one router is made, routes went missing or were
+  documented at a wrong path, with no message. The run now names the function
+  and the flag (`--max-children`), and `--strict` fails in the `truncation`
+  category, so a CI job can fail now where it passed. The generated document is
+  unchanged.
+
 ## [0.5.21] - 2026-12-29
 
 A run that could go on for ever now ends. Router groups declared with `var`,

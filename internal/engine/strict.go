@@ -234,6 +234,11 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 			"tree expansion stopped at the node budget (%d) — the spec is incomplete by an unknown amount, raise --max-nodes",
 			e.expansionStats.Limit)
 	}
+	if n := e.expansionStats.ChildLimitCount; n > 0 {
+		add(StrictTruncation, n,
+			"calls past the limit of %d on one router or function were left out, in %d function(s): %s — routes may be missing or at a wrong path, raise --max-children",
+			e.expansionStats.ChildLimit, n, strings.Join(e.expansionStats.ChildLimitNames, ", "))
+	}
 	// One finding per budget rather than one total: the flag to reach for is the
 	// budget's own, so a count that merged two of them would name neither.
 	for _, lim := range truncationLimits(e.truncatedOperations) {
