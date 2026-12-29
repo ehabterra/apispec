@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -125,12 +126,12 @@ func (e *Extractor) callSignalsAuth(edge *metadata.CallGraphEdge) bool {
 	}
 	name := e.contextProvider.GetString(edge.Callee.Name)
 	pkg := e.contextProvider.GetString(edge.Callee.Pkg)
-	recv := e.contextProvider.GetString(edge.Callee.RecvType)
+	recv := e.calleeRecvForms(edge)
 
 	// 1. A call that IS the credential read whatever it is passed:
 	// `r.BasicAuth()`, `c.Cookie(...)`, a JWT extractor.
 	for _, acc := range cred.Accessors {
-		if matchesCall(acc, name, pkg, recv) {
+		if matchesCall(acc, name, pkg, recv...) {
 			return true
 		}
 	}
@@ -153,13 +154,13 @@ func (e *Extractor) callSignalsAuth(edge *metadata.CallGraphEdge) bool {
 
 // callNamesCredential reports whether this call reads something by name and the
 // name is a credential.
-func (e *Extractor) callNamesCredential(edge *metadata.CallGraphEdge, cred CredentialReadConfig, name, pkg, recv string) bool {
+func (e *Extractor) callNamesCredential(edge *metadata.CallGraphEdge, cred CredentialReadConfig, name, pkg string, recv []string) bool {
 	if len(cred.NameRegexes) == 0 || len(cred.NamedReads) == 0 {
 		return false
 	}
 	isRead := false
 	for _, rd := range cred.NamedReads {
-		if matchesCall(rd, name, pkg, recv) {
+		if matchesCall(rd, name, pkg, recv...) {
 			isRead = true
 			break
 		}
@@ -203,9 +204,9 @@ func (e *Extractor) callRefusesWithAuthStatus(edge *metadata.CallGraphEdge, cred
 	// written `RecvTypeRegex: ^net/http$` — and a package-level call records no
 	// receiver. Reading the field literally therefore matched none of them, and
 	// `http.Error(w, msg, 403)` stopped counting as a refusal.
-	scope := e.contextProvider.GetString(edge.Callee.RecvType)
-	if scope == "" {
-		scope = pkg
+	scope := []string{pkg}
+	if e.contextProvider.GetString(edge.Callee.RecvType) != "" {
+		scope = e.calleeRecvForms(edge)
 	}
 
 	for _, p := range e.cfg.Framework.ResponsePatterns {
@@ -217,7 +218,7 @@ func (e *Extractor) callRefusesWithAuthStatus(edge *metadata.CallGraphEdge, cred
 		if !matchesCall(CredentialAccessor{
 			CallRegex:     p.CallRegex,
 			RecvTypeRegex: p.RecvTypeRegex,
-		}, name, pkg, scope) {
+		}, name, pkg, scope...) {
 			continue
 		}
 		if code, ok := statusArgValue(edge.Args[p.StatusArgIndex]); ok && cred.refuses(code) {
@@ -256,9 +257,28 @@ func statusArgValue(arg *metadata.CallArgument) (int, bool) {
 	return 0, false
 }
 
-// matchesCall reports whether a callee matches a CredentialAccessor. An empty
-// field matches anything, as everywhere else in the pattern configuration.
-func matchesCall(acc CredentialAccessor, name, pkg, recv string) bool {
+// calleeRecvForms returns the spellings of a callee's receiver a pattern may be
+// written against. A method call records the package in Callee.Pkg and only the
+// bare type in Callee.RecvType (`*Context`), while every framework pattern
+// names the full type (`^github\.com/gin-gonic/gin\.\*?Context$`), so the
+// qualified form (recvForms, the same one the route and response matchers
+// use) comes first. The bare form follows: the net/http patterns are written
+// against it (`^\*?(net/http\.)?Request$`), and so may a project's own. It
+// is the string the qualified form is built from, so a pattern that names a
+// package in full cannot match a same-named type in another.
+// A call with no receiver yields a single empty form.
+func (e *Extractor) calleeRecvForms(edge *metadata.CallGraphEdge) []string {
+	recv := e.contextProvider.GetString(edge.Callee.RecvType)
+	if recv == "" {
+		return []string{""}
+	}
+	return append(recvForms(e.contextProvider, &edge.Callee), recv)
+}
+
+// matchesCall reports whether a callee matches a CredentialAccessor, the
+// receiver being accepted in any of the given spellings. An empty field matches
+// anything, as everywhere else in the pattern configuration.
+func matchesCall(acc CredentialAccessor, name, pkg string, recvs ...string) bool {
 	if acc.CallRegex != "" {
 		re, err := cachedRegex(acc.CallRegex)
 		if err != nil || !re.MatchString(name) {
@@ -273,7 +293,10 @@ func matchesCall(acc CredentialAccessor, name, pkg, recv string) bool {
 	}
 	if acc.RecvTypeRegex != "" {
 		re, err := cachedRegex(acc.RecvTypeRegex)
-		if err != nil || !re.MatchString(recv) {
+		if err != nil {
+			return false
+		}
+		if !slices.ContainsFunc(recvs, re.MatchString) {
 			return false
 		}
 	}

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Auth middleware without a mapping is now reported on gin, fiber and echo.**
+  Middleware that reads `c.GetHeader("Authorization")`, a cookie or a query
+  value such as `c.QueryParam("api_key")`, or answers 401, was reported only on
+  chi and gorilla/mux, so on gin, fiber and echo the routes behind it looked
+  open and `--strict` passed. `--strict` can now fail on projects where it
+  passed before. For each name it lists, add a `securityMappings` entry: with its
+  scheme if it is authentication, or with `skip: true` if it is not. Some will
+  not be: a role check, a proxy that passes on a 401, or middleware that calls a
+  shared error helper
+  ([#1210](https://github.com/ehabterra/apispec/issues/1210)). Choosing
+  the categories `--strict` gates on also works, but hides real findings. The
+  spec itself does not change.
+
 ## [0.5.21] - 2026-12-29
 
 A run that could go on for ever now ends. Router groups declared with `var`,

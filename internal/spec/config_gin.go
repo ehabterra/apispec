@@ -244,7 +244,7 @@ func DefaultGinConfig() *APISpecConfig {
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
 				SinkVarRegexes:              sinkVars(),
 			},
-			CredentialReads: frameworkCredentialReads(`^github\.com/gin-gonic/gin\.\*?Context$`),
+			CredentialReads: frameworkCredentialReads(`^github\.com/gin-gonic/gin\.\*?Context$`, `^(GetHeader|GetQuery|Query|QueryParam|FormValue|PostForm|Param)$`),
 			UpgradePatterns: frameworkUpgradePatterns(),
 			RequestBodyPatterns: []RequestBodyPattern{
 				{

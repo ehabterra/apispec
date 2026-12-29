@@ -118,9 +118,7 @@ than guessing one option. Where it stops:
 
 - **Some auth is missed without a warning**, and the route then looks public:
   middleware kept in a struct field, a package variable or a parameter
-  ([#1044](https://github.com/ehabterra/apispec/issues/1044)), most forms of
-  your own auth middleware on gin and fiber
-  ([#1202](https://github.com/ehabterra/apispec/issues/1202)), and an auth function
+  ([#1044](https://github.com/ehabterra/apispec/issues/1044)), and an auth function
   wrapped around a handler ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)). Name
   your auth middleware in
   [`securityMappings`](docs/CONFIGURATION.md#security-security-securityschemes-securitymappings),
