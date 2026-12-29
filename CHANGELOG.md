@@ -67,6 +67,8 @@ Fixed. To stay on the earlier output for now, install `@v0.5.20`.
   function called with different middleware documents neither on its copy, and a
   parameter used without a copy is still not followed (#1044) (#1060, thanks
   @shihabulminhaz in #1097).
+  Wrong request headers go away with it: a project could list one that it only
+  reads from another server's answer, or sets on a request of its own.
 - **A router group declared with `var` keeps its prefix in a function.**
   `var g = r.Group("/a")` (also typed, and `var a, b = …`) was read as nothing
   inside a function or method, so its routes were documented at the root and
@@ -84,11 +86,6 @@ Fixed. To stay on the earlier output for now, install `@v0.5.20`.
   `create`. The same goes for a local variable. When the function passed is
   known, that one is read (#1038, thanks
   @namanraii in #1158).
-- **A header that the code only sends is no longer documented as a request
-  header of the route.** A header read from the answer of another server, such as
-  `Content-Length` of an upstream response, or from a request the handler makes
-  itself, such as `User-Agent`, was listed beside the headers the route receives.
-  Only headers read from the request the route handles are documented.
 - **A write inside a range clause's header is no longer taken for the loop's own
   variable.** A function called in the ranged expression that changes a
   middleware variable now leaves a later route undecided instead of keeping the
