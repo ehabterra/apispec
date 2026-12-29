@@ -158,3 +158,35 @@ func TestTestdata_ChainedLibraryHandler(t *testing.T) {
 		t.Errorf("GET /g: the 418 of the handler the chain starts with is lost")
 	}
 }
+
+// TestTestdata_ChainedMethodsSubrouter locks in the exact operation set of a
+// subrouter narrowed by Methods and kept in a variable. A second, bare copy of
+// the registration used to be found as well, with no prefix and the POST
+// default: `POST /a` next to the right `GET /semp/a`. Two things made it: the
+// chain's later calls were also listed as calls of the function itself, and
+// from the third link on a call carried the root variable's name, so it was
+// claimed as a call on that variable.
+func TestTestdata_ChainedMethodsSubrouter(t *testing.T) {
+	out := loadTestdataWithFixtureConfig(t, "chained_methods_subrouter", spec.DefaultMuxConfig())
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+	want := []string{
+		"GET /semp/a", "POST /semp/post",
+		"GET /d/a", "POST /d/p",
+		"GET /two/a", "GET /pp/a", "GET /par/q/a",
+		"GET /m/a", "POST /m/post",
+	}
+	var got []string
+	for path, item := range out.Paths {
+		for _, m := range []string{"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"} {
+			if opFor(item, m) != nil {
+				got = append(got, m+" "+path)
+			}
+		}
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("operations differ\n got  %v\n want %v", got, want)
+	}
+}

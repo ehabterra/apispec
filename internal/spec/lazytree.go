@@ -1035,6 +1035,24 @@ func (t *LazyTree) buildRelations() {
 	// receiverChildren lists and assignIndex winners are independent of the
 	// source map's iteration order (see sortedAssignmentRelationships).
 	rels := sortedAssignmentRelationships(meta)
+	// The call a variable holds is the LAST of its chain, and the chain is
+	// listed beneath its first call (chainChildren), where the registrations
+	// made on the variable hang beneath it. Neither it nor the links between it
+	// and the first call are also calls of the function's own, or calls on the
+	// chain's root variable: listed that way too, they hung a second copy of
+	// those registrations beneath no prefix and no verb, found as a bare route
+	// with the POST default. The first call stays where it is.
+	for _, rel := range rels {
+		for link, up := rel.Edge, t.chainParentOf(rel.Edge); up != nil; link, up = up, t.chainParentOf(up) {
+			t.claimed[link] = true
+			if link.CalleeVarName != "" {
+				k := recvEdgeKey(cp.identAlias(link, link.CalleeVarName), &link.Caller)
+				if i := slices.Index(edgesByRecvVar[k], link); i >= 0 {
+					edgesByRecvVar[k] = slices.Delete(slices.Clone(edgesByRecvVar[k]), i, i+1)
+				}
+			}
+		}
+	}
 	producerByVar := map[recvKey]string{}
 	res := &returnResolver{
 		t:             t,
