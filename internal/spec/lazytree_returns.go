@@ -552,6 +552,17 @@ func (r *returnResolver) holder(e *metadata.CallGraphEdge, idx int, in invocatio
 // chain picks one invocation's copy among those, so it must extend the tree
 // place; when it does not, the tree has no such copy and there is no place.
 func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, hops int) ([]string, bool) {
+	if e.ChainParent != nil {
+		// A chained call is listed under its chain parent but parented at the
+		// call-site scope (chainChildren), so its ancestry is the parent's. The
+		// parent is found by identity: ChainParent is taken while the call graph
+		// is still being built.
+		parent := r.t.chainParentOf(e)
+		if parent == nil {
+			return nil, false
+		}
+		return r.parentPath(parent, in, hops+1)
+	}
 	f, inside := r.frame(in)
 	if inside {
 		if b, ok := r.boundTo[f.site][e]; ok {
@@ -1398,6 +1409,36 @@ func (t *LazyTree) bodyEdge(c *metadata.Call, rv metadata.CallArgument) *metadat
 	// ChainParent is followed by identity, not by pointer: it is taken while the
 	// call graph is still being appended to, so it can point into a superseded
 	// backing array, and an index keyed by edge pointer would not recognise it.
+	return t.chainRoot(found, bucket)
+}
+
+// chainParentOf returns the edge of e's chain parent among the calls of e's
+// function body, or nil when e is not chained or the parent has no edge there.
+func (t *LazyTree) chainParentOf(e *metadata.CallGraphEdge) *metadata.CallGraphEdge {
+	if e.ChainParent == nil {
+		return nil
+	}
+	id := e.ChainParent.Callee.ID()
+	for _, c := range t.meta.Callers[e.Caller.BaseID()] {
+		// A parent never has e's own identity: were two links to share one, the
+		// walk up the chain would meet itself and never end. (ChainDepth cannot
+		// tell them apart: past the second link it restarts at 1.)
+		if c.Callee.ID() == id && id != e.Callee.ID() {
+			return c
+		}
+	}
+	return nil
+}
+
+// chainRoot returns the root call of the chain e ends, found in bucket (the
+// calls of one function body), or e itself when it is not chained. A returned
+// chain expression is one value produced by the chain hanging under its root.
+//
+// ChainParent is followed by identity, not by pointer: it is taken while the
+// call graph is still being appended to, so it can point into a superseded
+// backing array, and an index keyed by edge pointer would not recognise it.
+func (t *LazyTree) chainRoot(e *metadata.CallGraphEdge, bucket []*metadata.CallGraphEdge) *metadata.CallGraphEdge {
+	found := e
 	for i := 0; found != nil && found.ChainParent != nil; i++ {
 		if i >= maxReturnHops {
 			return nil

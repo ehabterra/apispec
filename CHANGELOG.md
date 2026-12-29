@@ -9,12 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A subrouter or group chained in one statement and kept in a variable keeps
+  every prefix.** A mistake of v0.5.21: in any function other than `main`,
+  `s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()` documented
+  `s`'s routes at `/p/a` instead of `/p/q/a`, and `g := r.Group("/p").Group("/q")`
+  did the same on gin, echo and fiber, with nothing reported. The same forms
+  with a method, a builder that returns the router, `StrictSlash` between the
+  links, or the variable passed to a helper were wrong too. The variable now
+  holds the last call of the chain. Several routes on one
+  `r.PathPrefix("/p").Methods("POST").Subrouter()` are all documented.
+  Chains that start with a function of
+  your own, such as `v1(r).Group("/q")`, are not changed by this: they are
+  documented as in v0.5.21, without the second prefix (#1215)
+  (#1184, #1070).
 - **A generic handler factory called with written type arguments is documented.**
   `handle[Item, User](fn)` documented no request body and no response, while
   `handle(fn)` was complete. Both are now documented the same, and so is a call
   that writes only some of its type arguments. The operationId of such a route
-  changes: it no longer starts with `*` or consists of the type arguments alone
-  (#1176).
+  changes: it no longer starts with `*` or consists of the type arguments alone.
+  A route whose call leaves the type arguments out can get a new operationId too,
+  when it shares its factory with such a call (#1176).
 - **Component names no longer hold characters OpenAPI refuses.** A type argument
   such as `*User` gave `Env_*User`, which made the document invalid. A pointer
   is now written `ptr--` (`Env_ptr--User`, beside `Env_User`), and any other such
