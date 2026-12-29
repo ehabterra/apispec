@@ -23,10 +23,13 @@ func TestComponentNames(t *testing.T) {
 		{"app-->Pair[User, []Order]", "app_Pair_User-_Order"},
 		{"app-->Env[map[string]int]", "app_Env_map_stringint"},
 		// What OpenAPI refuses is spelled out.
-		{"app-->Env[*User]", "app_Env_ptr-User"},
-		{"app-->Env[[]**User]", "app_Env__ptr-ptr-User"},
-		{"app-->Env[interface {}]", "app_Env_interface--7b--7d-"},
-		{"app-->Env[<-chan int]", "app_Env_-3c--chan-int"},
+		{"app-->Env[*User]", "app_Env_ptr--User"},
+		{"app-->Env[[]**User]", "app_Env__ptr--ptr--User"},
+		{"app-->Env[interface {}]", "app_Env_interface--07b--07d-"},
+		{"app-->Env[<-chan int]", "app_Env_-03c--chan-int"},
+		// A type called ptr is not read as a pointer.
+		{"app-->Triple[Env[*User], ptr, X]", "app_Triple_Env_ptr--User-ptr-X"},
+		{"app-->Triple[Env[ptr], User, *X]", "app_Triple_Env_ptr-User-ptr--X"},
 	}
 	for _, tc := range cases {
 		if got := schemaComponentNameReplacer.Replace(tc.in); got != tc.want {

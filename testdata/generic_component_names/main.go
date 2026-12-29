@@ -19,6 +19,21 @@ type Page[T any] struct {
 	Items []T `json:"items"`
 }
 
+type Triple[A, B, C any] struct {
+	A A `json:"a"`
+	B B `json:"b"`
+	C C `json:"c"`
+}
+
+// A type called ptr must not read as the spelling of a pointer.
+type ptr struct {
+	P string `json:"p"`
+}
+
+type X struct {
+	N int `json:"n"`
+}
+
 func of[T any]() (v T) { return }
 
 func envelope[T any](f func() T) http.HandlerFunc {
@@ -38,7 +53,21 @@ func writtenNested(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(Env[Page[*User]]{})
 }
 
+func pointerFirst(w http.ResponseWriter, r *http.Request) {
+	var in Triple[Env[*User], ptr, X]
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func pointerLast(w http.ResponseWriter, r *http.Request) {
+	var in Triple[Env[ptr], User, *X]
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func main() {
+	http.HandleFunc("POST /pointer-first", pointerFirst)
+	http.HandleFunc("POST /pointer-last", pointerLast)
 	http.HandleFunc("GET /value", envelope(of[User]))
 	http.HandleFunc("GET /pointer", envelope(of[*User]))
 	http.HandleFunc("GET /slice-of-pointers", envelope(of[[]*User]))

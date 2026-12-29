@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Component names no longer hold characters OpenAPI refuses.** A type argument
   such as `*User` gave `Env_*User`, which made the document invalid. A pointer
-  is now written `ptr-` (`Env_ptr-User`, beside `Env_User`), and any other such
-  character as its code point. Names that were valid are unchanged.
+  is now written `ptr--` (`Env_ptr--User`, beside `Env_User`), and any other such
+  character as `-0` and its code point. Names that were valid are unchanged.
 - **A generic envelope written by a generic function is documented with its type
   arguments.** `Env[T]{Data: v}` in a handler factory or a generic helper, as a
   request body or a response, documented a component named after the parameter

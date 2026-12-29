@@ -68,8 +68,10 @@ var goNameSeparators = strings.NewReplacer(
 // Replace names goType. A component name may hold only letters, digits, '.',
 // '_' and '-', and a type argument can bring other characters (`Env[*User]`).
 // They are spelled out rather than dropped, so that `Env[*User]` and
-// `Env[User]` stay two components: a pointer is written `ptr-`, anything else
-// its code point. A name that was already valid is returned unchanged.
+// `Env[User]` stay two components: a pointer is written `ptr--`, anything else
+// `-0` and its code point. Neither can be read as a type name, so a type called
+// `ptr` or `dc` cannot collide with them. A name that was already valid is
+// returned unchanged.
 func (componentNameReplacer) Replace(goType string) string {
 	name := goNameSeparators.Replace(goType)
 	if strings.IndexFunc(name, invalidInComponentName) < 0 {
@@ -79,9 +81,9 @@ func (componentNameReplacer) Replace(goType string) string {
 	for _, r := range name {
 		switch {
 		case r == '*':
-			b.WriteString("ptr-")
+			b.WriteString("ptr--")
 		case invalidInComponentName(r):
-			fmt.Fprintf(&b, "-%x-", r)
+			fmt.Fprintf(&b, "-0%x-", r)
 		default:
 			b.WriteRune(r)
 		}

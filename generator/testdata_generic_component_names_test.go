@@ -40,10 +40,13 @@ func TestTestdata_GenericComponentNames(t *testing.T) {
 
 	// Env[User] and Env[*User] are two Go types, so two components.
 	assertBodies(t, out, "GET", "/value", "", "200", ref("Env_User"))
-	assertBodies(t, out, "GET", "/pointer", "", "200", ref("Env_ptr-User"))
-	assertBodies(t, out, "GET", "/slice-of-pointers", "", "200", ref("Env__ptr-User"))
-	assertBodies(t, out, "GET", "/nested", "", "200", ref("Env_Page_ptr-User"))
-	assertBodies(t, out, "POST", "/written-request", ref("Env_ptr-User"), "204", "")
+	assertBodies(t, out, "GET", "/pointer", "", "200", ref("Env_ptr--User"))
+	assertBodies(t, out, "GET", "/slice-of-pointers", "", "200", ref("Env__ptr--User"))
+	assertBodies(t, out, "GET", "/nested", "", "200", ref("Env_Page_ptr--User"))
+	assertBodies(t, out, "POST", "/written-request", ref("Env_ptr--User"), "204", "")
+	// Two types that would share a name if a pointer were written `ptr-`.
+	assertBodies(t, out, "POST", "/pointer-first", ref("Triple_Env_ptr--User-ptr-X"), "204", "")
+	assertBodies(t, out, "POST", "/pointer-last", ref("Triple_Env_ptr-User-ptr--X"), "204", "")
 	// An anonymous struct has no name to give the envelope, which is kept.
 	assertBodies(t, out, "GET", "/anonymous", "", "200", ref("Env_any"))
 }
