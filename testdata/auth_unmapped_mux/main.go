@@ -6,10 +6,20 @@ import (
 	"net/http"
 	"time"
 
+	"example.com/shop/ifaceheader"
+	"example.com/shop/ownheader"
+	"example.com/shop/ownrequest"
 	"github.com/gorilla/mux"
 )
 
 // Header and Request are project types that share their names with net/http's.
+// They read nothing from the request, yet sameName is reported on chi and
+// mux: the net/http patterns accept the bare type name, and a type with that
+// name cannot be told from the stdlib one by name alone (rule 7). That is a
+// known false report. It is kept, because the same patterns are what report
+// the wrapper types in ownheader, ownrequest and ifaceheader, whose own
+// Get/FormValue take the credential name as a parameter. An open route with no
+// warning is worse than one report on an unrelated type.
 type Header map[string]string
 
 func (h Header) Get(k string) string { return h[k] }
@@ -188,6 +198,10 @@ func main() {
 	js := r.PathPrefix("/json").Subrouter()
 	js.Use(jsonAuth)
 	js.HandleFunc("/x", h).Methods("GET")
+
+	wrapped := r.PathPrefix("/wrapped").Subrouter()
+	wrapped.Use(ownheader.OwnHeaderAuth, ownrequest.OwnRequestAuth, ifaceheader.IfaceHeaderAuth)
+	wrapped.HandleFunc("/x", h).Methods("GET")
 
 	mapped := r.PathPrefix("/mapped").Subrouter()
 	mapped.Use(mappedAuth)

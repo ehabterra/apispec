@@ -262,9 +262,10 @@ func statusArgValue(arg *metadata.CallArgument) (int, bool) {
 // bare type in Callee.RecvType (`*Context`), while every framework pattern
 // names the full type (`^github\.com/gin-gonic/gin\.\*?Context$`), so the
 // qualified form (recvForms, the same one the route and response matchers
-// use) comes first. The bare form follows, for a pattern that was written
-// against it. It is the same string the qualified one is built from, so a
-// pattern naming a package cannot match a same-named type in another.
+// use) comes first. The bare form follows: the net/http patterns are written
+// against it (`^\*?(net/http\.)?Request$`), and so may a project's own. It
+// is the string the qualified form is built from, so a pattern that names a
+// package in full cannot match a same-named type in another.
 // A call with no receiver yields a single empty form.
 func (e *Extractor) calleeRecvForms(edge *metadata.CallGraphEdge) []string {
 	recv := e.contextProvider.GetString(edge.Callee.RecvType)
@@ -294,9 +295,6 @@ func matchesCall(acc CredentialAccessor, name, pkg string, recvs ...string) bool
 		re, err := cachedRegex(acc.RecvTypeRegex)
 		if err != nil {
 			return false
-		}
-		if len(recvs) == 0 {
-			recvs = []string{""}
 		}
 		if !slices.ContainsFunc(recvs, re.MatchString) {
 			return false

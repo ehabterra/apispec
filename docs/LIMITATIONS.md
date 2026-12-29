@@ -108,13 +108,15 @@ right as far as they go, they just say less than your code knows.
 - **Your own auth middleware is not always noticed.** Middleware without a
   `securityMappings` entry is reported, and fails `--strict`, when APISpec sees it
   read a credential (a header, a cookie or a query value with a credential name)
-  or answer 401, in any of the supported frameworks. In a project without any
-  `securityMappings`, only `--strict` reports it. It is **not** noticed when it is
-  a function wrapped around a handler (`mux.Handle("GET /x", auth(h))`), with any
-  router. The routes are then documented as open, and the run passes. Add a
-  mapping for each of your auth middlewares: with one, the routes get their
-  security there too. `--verbose` lists the middleware that was seen and not taken
-  for authentication.
+  or answer 401. In a project without any `securityMappings`, only `--strict`
+  reports it. It is not noticed in some shapes, for example a function wrapped
+  around a handler (`mux.Handle("GET /x", auth(h))`), a project's own context type
+  with its own `GetHeader`, a method value (`get := r.Header.Get`), and a helper
+  that takes an alias of `http.Request`. The routes are then documented as open,
+  and the run passes. Add a mapping for each of your auth middlewares: with one,
+  the routes get their security, except for a wrapped handler on chi, gin, echo
+  and fiber (next entry). `--verbose` lists the middleware that was seen and not
+  taken for authentication.
 - **An auth function wrapped around a handler is not read as auth in chi, gin, echo
   and fiber**, also with a mapping: `r.Get("/x", auth(h))` is documented as open,
   with `Authorization` as an ordinary header parameter and the `401` it answers.
