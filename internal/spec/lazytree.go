@@ -651,7 +651,21 @@ func (t *LazyTree) noteInstanceTruncation(scope, route int32, key string, budget
 // registers reports whether a call is a route, group or mount registration, or
 // leads to one.
 func (t *LazyTree) registers(edge *metadata.CallGraphEdge) bool {
-	return t.routeMatch != nil && edge != nil && (t.routeMatch(edge) || t.leadsToRoute(edge.Callee.BaseID()))
+	if t.routeMatch == nil || edge == nil {
+		return false
+	}
+	if t.routeMatch(edge) || t.leadsToRoute(edge.Callee.BaseID()) {
+		return true
+	}
+	// `f := regN; f(m)`: the callee is a variable, and the function it holds is
+	// what registers the route. buildPlan expands that target, so the report
+	// must look at it too.
+	if edge.CalleeVariable {
+		if target := t.calleeVariableTargetKey(edge); target != "" {
+			return t.leadsToRoute(target)
+		}
+	}
+	return false
 }
 
 // noteChildLimit records a call MaxChildrenPerNode refused to build, after the

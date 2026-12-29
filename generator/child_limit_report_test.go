@@ -411,3 +411,27 @@ func TestChildLimitChiRouteCallback(t *testing.T) {
 		t.Errorf("raised limit: count=%d paths=%d, want 0 and 501", r.count, r.paths)
 	}
 }
+
+// Registrations written through function values inside the sub-router: each
+// call is `f := regN; f(m)`, so the dropped call is a call of a variable.
+func TestChildLimitRegistrationViaFunctionValues(t *testing.T) {
+	var src strings.Builder
+	for i := 0; i < 501; i++ {
+		fmt.Fprintf(&src, "func reg%d(m *http.ServeMux) { m.HandleFunc(\"GET /r%d\", h) }\n", i, i)
+	}
+	src.WriteString("\nfunc sub() *http.ServeMux {\n\tm := http.NewServeMux()\n")
+	for i := 0; i < 501; i++ {
+		fmt.Fprintf(&src, "\tf%d := reg%d\n\tf%d(m)\n", i, i, i)
+	}
+	src.WriteString("\treturn m\n}\n\nfunc main() {\n\troot := http.NewServeMux()\n\troot.Handle(\"/v/\", sub())\n\t_ = http.ListenAndServe(\":8080\", root)\n}\n")
+	dir := childLimitProgram(t, src.String())
+
+	cut := runChildLimit(t, dir, 500)
+	if cut.paths != 500 || cut.count != 1 || hasTruncationFinding(cut.findings) == nil {
+		t.Errorf("limit 500: %+v", cut)
+	}
+	raised := runChildLimit(t, dir, 1000)
+	if raised.paths != 501 || raised.count != 0 {
+		t.Errorf("limit 1000: %+v", raised)
+	}
+}
