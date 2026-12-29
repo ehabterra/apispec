@@ -117,6 +117,13 @@ type LazyTree struct {
 	// groupWrites is the writes of the variables that hold one of several groups
 	// at some call, by the call that makes the group (see groupLineage).
 	groupWrites map[*metadata.CallGraphEdge]groupWrite
+	// copyWrites is the links addCopyWrites made: writes that copy another router
+	// variable, with no call of their own.
+	copyWrites map[*metadata.AssignmentLink]bool
+	// copyEdges is the calls those links stand for.
+	copyEdges map[*metadata.CallGraphEdge]bool
+	// groupWriteAt names, by producer key, the call of each groupWrites entry.
+	groupWriteAt map[string]*metadata.CallGraphEdge
 	// mountPrefix reports whether a call mounts or groups routes under a prefix
 	// of its own. Installed by the extractor, as edgeMatches is; nil adds none.
 	mountPrefix func(*metadata.CallGraphEdge) bool
@@ -1163,6 +1170,7 @@ func (t *LazyTree) buildRelations() {
 		}
 	}
 	t.joinCaptured(captured, edgesByRecvVar, recvEdgeKey)
+	t.addCopyWrites(writes, recvEdgeKey)
 	reused := t.reusedRouteVars(writes, recvEdgeKey)
 	for _, rel := range rels {
 		producerKey := strings.TrimPrefix(rel.Edge.Callee.ID(), "*")

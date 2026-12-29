@@ -213,6 +213,16 @@ right as far as they go, they just say less than your code knows.
   `if enabled { g = r.Group("/b") }`, routes the helper in `s := sub(g)`
   registers on `g` are documented under both groups, but routes on `s` only
   under one, and `--strict` doesn't report it.
+- **A router copied from another and replaced under an `if` is documented at both
+  paths, in the cases that have one writer.** With `var api fiber.Router = app`
+  and `if base != "" { api = app.Group(base) }`, the routes on `api` and those a
+  helper registers on it are documented without the prefix and with it, as the
+  server serves them. Three things stay as before: a copy of a function
+  parameter (`func mount(app fiber.Router) { api := app; if on { api = app.Group("/x") } }`)
+  has no group to compare with, so only the replacement is documented, and a
+  literal condition (`if true`) is not folded, so both paths are documented.
+  `--strict` doesn't report these
+  ([#1199](https://github.com/ehabterra/apispec/issues/1199)).
 - **A router that a function returns as `http.Handler` hides its routes when a
   `ServeMux` mounts it.** With `func api() http.Handler` and
   `root.Handle("/v1/", api())`, only one operation at `/v1/` is documented, and
