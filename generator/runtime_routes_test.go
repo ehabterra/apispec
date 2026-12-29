@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -253,7 +252,9 @@ func ginFixtures(t *testing.T) map[string]string {
 		}
 		hash := sha256.New()
 		for _, name := range slices.Sorted(maps.Keys(files)) {
-			fmt.Fprintf(hash, "%s\x00%s\x00", name, files[name])
+			hash.Write([]byte(name + "\x00"))
+			hash.Write(files[name])
+			hash.Write([]byte{0})
 		}
 		fixtures[filepath.Base(dir)] = hex.EncodeToString(hash.Sum(nil))[:12]
 	}
