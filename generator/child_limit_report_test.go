@@ -61,6 +61,7 @@ func mainWith(body string) string {
 
 type childLimitRun struct {
 	paths    int
+	pathSet  map[string]bool
 	count    int
 	names    []string
 	findings []engine.StrictFinding
@@ -79,8 +80,13 @@ func runChildLimit(t *testing.T, dir string, maxChildren int) childLimitRun {
 		t.Fatalf("GenerateOpenAPI: %v", err)
 	}
 	st := eng.GetExpansionStats()
+	set := map[string]bool{}
+	for p := range out.Paths {
+		set[p] = true
+	}
 	return childLimitRun{
 		paths:    len(out.Paths),
+		pathSet:  set,
 		count:    st.ChildLimitCount,
 		names:    st.ChildLimitNames,
 		findings: eng.StrictFindings(engine.StrictCategories()),
@@ -195,51 +201,140 @@ func TestChildLimitOnlyInTruncationCategory(t *testing.T) {
 	}
 }
 
-// The wrong-path form: a dropped Group call leaves its routes without the
-// prefix. 60 helpers each return a chain of 20 groups, all called from main.
-func TestChildLimitDroppedGroupIsReported(t *testing.T) {
-	dir := t.TempDir()
-	fixture := filepath.Join("..", "testdata", "group_arg_inline")
+// copyModule copies a fixture's go.mod and go.sum into dir under a new module
+// name, so a generated program can use its dependencies.
+func copyModule(t *testing.T, dir, fixture, oldName, newName string) {
+	t.Helper()
 	for _, f := range []string{"go.mod", "go.sum"} {
-		b, err := os.ReadFile(filepath.Join(fixture, f))
+		b, err := os.ReadFile(filepath.Join("..", "testdata", fixture, f))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if f == "go.mod" {
-			b = []byte(strings.Replace(string(b), "module github.com/ehabterra/apispec/testdata/group_arg_inline", "module childgroups", 1))
+			b = []byte(strings.Replace(string(b), "module "+oldName, "module "+newName, 1))
 		}
 		if err := os.WriteFile(filepath.Join(dir, f), b, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// The wrong-path form: a dropped Group call leaves its routes without the
+// prefix. reg makes 30 Group calls on one engine, so at a limit of 25 the last
+// five Group calls are the ones left out; main itself makes three calls and
+// loses nothing.
+func TestChildLimitDroppedGroupIsReported(t *testing.T) {
+	dir := t.TempDir()
+	copyModule(t, dir, "group_arg_inline", "github.com/ehabterra/apispec/testdata/group_arg_inline", "childgroups")
 	var b strings.Builder
-	b.WriteString("package main\n\nimport \"github.com/gin-gonic/gin\"\n\nfunc h(c *gin.Context) {}\n\n")
-	for i := 0; i < 60; i++ {
-		fmt.Fprintf(&b, "func chain%d(r gin.IRouter) {\n\tg := r.Group(\"/x%d\")\n", i, i)
-		for j := 0; j < 20; j++ {
-			fmt.Fprintf(&b, "\tg = g.Group(\"/g%d\")\n", j)
-		}
-		b.WriteString("\tg.GET(\"/y\", h)\n}\n\n")
+	b.WriteString("package main\n\nimport \"github.com/gin-gonic/gin\"\n\nfunc h(c *gin.Context) {}\n\nfunc reg(r *gin.Engine) {\n")
+	for i := 0; i < 30; i++ {
+		fmt.Fprintf(&b, "\tg%d := r.Group(\"/x%d\")\n\tg%d.GET(\"/y\", h)\n", i, i, i)
 	}
-	b.WriteString("func main() {\n\tr := gin.New()\n")
-	for i := 0; i < 60; i++ {
-		fmt.Fprintf(&b, "\tchain%d(r)\n", i)
-	}
-	b.WriteString("\t_ = r.Run()\n}\n")
+	b.WriteString("}\n\nfunc main() {\n\tr := gin.New()\n\treg(r)\n\t_ = r.Run()\n}\n")
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A low limit stands in for the 500-call program: 60 calls in main, 20
-	// groups per chain, so 25 cuts some of the Group calls.
+
 	r := runChildLimit(t, dir, 25)
-	if r.count == 0 || hasTruncationFinding(r.findings) == nil {
-		t.Fatalf("a cut Group chain was not reported: %+v", r)
+	f := hasTruncationFinding(r.findings)
+	if r.count != 1 || f == nil {
+		t.Fatalf("a cut Group call was not reported once: %+v", r)
 	}
-	if !strings.Contains(hasTruncationFinding(r.findings).Detail, "wrong path") {
-		t.Errorf("finding does not say routes may be at a wrong path")
+	if !strings.Contains(f.Detail, "reg") || strings.Contains(f.Detail, "main") {
+		t.Errorf("finding must name reg only: %s", f.Detail)
 	}
-	if r = runChildLimit(t, dir, 5000); r.count != 0 || r.paths != 60 {
-		t.Errorf("raised limit: count=%d paths=%d, want 0 and 60", r.count, r.paths)
+	if r.pathSet["/x29/y"] {
+		t.Errorf("/x29/y is at its full path although its Group call was left out: %v", r.pathSet)
+	}
+	if !r.pathSet["/x0/y"] {
+		t.Errorf("a Group call under the limit lost its prefix: %v", r.pathSet)
+	}
+	r = runChildLimit(t, dir, 5000)
+	if r.count != 0 || !r.pathSet["/x29/y"] || r.paths != 30 {
+		t.Errorf("raised limit: count=%d paths=%d, want 0 and 30 with /x29/y", r.count, r.paths)
+	}
+}
+
+// A sub-router built below a Handle is wiring too: Handle is a route to the
+// tree, and what the sub-router registers is built beneath it. Left out, the
+// routes were missing without a word. The assigned form (`s := sub()`) was
+// always reported, so it is the control.
+func TestChildLimitSubRouterBelowHandle(t *testing.T) {
+	sub := "func sub() *http.ServeMux {\n\tmux := http.NewServeMux()\n" + routeLines("r", 0, 600) + "\treturn mux\n}\n\n"
+	for name, mount := range map[string]string{
+		"inline":   "\troot.Handle(\"/v/\", http.StripPrefix(\"/v\", sub()))\n",
+		"assigned": "\ts := sub()\n\troot.Handle(\"/v/\", s)\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := childLimitProgram(t, sub+"func main() {\n\troot := http.NewServeMux()\n"+mount+"\t_ = http.ListenAndServe(\":8080\", root)\n}\n")
+			r := runChildLimit(t, dir, 0)
+			if r.count == 0 || hasTruncationFinding(r.findings) == nil {
+				t.Fatalf("not reported: %+v", r)
+			}
+			if r.paths >= 600 {
+				t.Errorf("paths = %d, the limit did not cut anything", r.paths)
+			}
+			if r = runChildLimit(t, dir, 1000); r.count != 0 || r.paths != 600 {
+				t.Errorf("raised limit: count=%d paths=%d, want 0 and 600", r.count, r.paths)
+			}
+		})
+	}
+}
+
+// The same under gorilla/mux's PathPrefix(p).Handler.
+func TestChildLimitGorillaPathPrefixHandler(t *testing.T) {
+	dir := t.TempDir()
+	copyModule(t, dir, "mux_path_prefix_handler", "mux-path-prefix-handler", "childmux")
+	var b strings.Builder
+	b.WriteString("package main\n\nimport (\n\t\"net/http\"\n\n\t\"github.com/gorilla/mux\"\n)\n\nfunc h(w http.ResponseWriter, r *http.Request) {}\n\nfunc sub() *mux.Router {\n\tm := mux.NewRouter()\n")
+	for i := 0; i < 600; i++ {
+		fmt.Fprintf(&b, "\tm.HandleFunc(\"/v/r%d\", h).Methods(\"GET\")\n", i)
+	}
+	b.WriteString("\treturn m\n}\n\nfunc main() {\n\tr := mux.NewRouter()\n\tr.PathPrefix(\"/v\").Handler(sub())\n\t_ = http.ListenAndServe(\":8080\", r)\n}\n")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runChildLimit(t, dir, 0); r.count == 0 || hasTruncationFinding(r.findings) == nil {
+		t.Errorf("not reported: %+v", r)
+	}
+	if r := runChildLimit(t, dir, 1000); r.count != 0 || r.paths != 600 {
+		t.Errorf("raised limit: count=%d paths=%d, want 0 and 600", r.count, r.paths)
+	}
+}
+
+// A gin engine mounted under net/http, whose Group calls are left out: routes
+// at a wrong path, which is why this must be reported.
+func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
+	dir := t.TempDir()
+	copyModule(t, dir, "group_arg_inline", "github.com/ehabterra/apispec/testdata/group_arg_inline", "childginmount")
+	var b strings.Builder
+	b.WriteString("package main\n\nimport (\n\t\"net/http\"\n\n\t\"github.com/gin-gonic/gin\"\n)\n\nfunc h(c *gin.Context) {}\n\n")
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&b, "func f%d(r *gin.Engine) *gin.RouterGroup {\n\treturn r.Group(\"/k%d_0\")", i, i)
+		for j := 1; j < 20; j++ {
+			fmt.Fprintf(&b, ".Group(\"/k%d_%d\")", i, j)
+		}
+		b.WriteString("\n}\n\n")
+	}
+	b.WriteString("func eng() *gin.Engine {\n\tr := gin.New()\n")
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&b, "\tf%d(r).GET(\"/y%d\", h)\n", i, i)
+	}
+	b.WriteString("\treturn r\n}\n\nfunc main() {\n\tm := http.NewServeMux()\n\tm.Handle(\"/v/\", http.StripPrefix(\"/v\", eng()))\n\t_ = http.ListenAndServe(\":8080\", m)\n}\n")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cut := runChildLimit(t, dir, 0)
+	raised := runChildLimit(t, dir, 5000)
+	if raised.count != 0 {
+		t.Fatalf("raised limit still reports: %+v", raised)
+	}
+	if cut.count == 0 {
+		t.Fatalf("the default limit does not cut this program (paths %d vs %d), the case tests nothing", cut.paths, raised.paths)
+	}
+	if hasTruncationFinding(cut.findings) == nil {
+		t.Errorf("cut but not reported as a truncation finding: %+v", cut)
 	}
 }
 
@@ -247,19 +342,7 @@ func TestChildLimitDroppedGroupIsReported(t *testing.T) {
 // the same program at a raised limit is complete.
 func TestChildLimitChiRouteCallback(t *testing.T) {
 	dir := t.TempDir()
-	fixture := filepath.Join("..", "testdata", "another_chi_router")
-	for _, f := range []string{"go.mod", "go.sum"} {
-		b, err := os.ReadFile(filepath.Join(fixture, f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if f == "go.mod" {
-			b = []byte(strings.Replace(string(b), "module another-chi-router", "module chicb", 1))
-		}
-		if err := os.WriteFile(filepath.Join(dir, f), b, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	copyModule(t, dir, "another_chi_router", "another-chi-router", "chicb")
 	var b strings.Builder
 	b.WriteString("package main\n\nimport (\n\t\"net/http\"\n\n\t\"github.com/go-chi/chi/v5\"\n)\n\nfunc h(w http.ResponseWriter, r *http.Request) {}\n\nfunc main() {\n\tr := chi.NewRouter()\n\tr.Route(\"/api\", func(r chi.Router) {\n")
 	for i := 0; i < 501; i++ {

@@ -221,7 +221,7 @@ right as far as they go, they just say less than your code knows.
   `root.Handle("/v1/", logging(api()))` is read
   ([#1091](https://github.com/ehabterra/apispec/issues/1091),
   and [#1187](https://github.com/ehabterra/apispec/issues/1187) with `http.StripPrefix`).
-- **One router or function is read up to 500 route registrations.** What it
+- **One function is read up to 500 route registrations.** What it
   registers beyond that is missing, or documented at a wrong path when a group call
   was left out. The run logs the function and `--strict` fails. A call to a helper
   that registers routes counts as one. Raise `--max-children`, or move the routes
@@ -229,7 +229,7 @@ right as far as they go, they just say less than your code knows.
   the router is made count together, so splitting that function alone is not
   always enough). Below a route, calls of a handler beyond 500 are left out
   without a report: a response or parameter that only appears after them can be
-  missing.
+  missing ([#1214](https://github.com/ehabterra/apispec/issues/1214)).
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a

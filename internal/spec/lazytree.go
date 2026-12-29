@@ -222,9 +222,11 @@ type LazyTree struct {
 	instanceTruncations int
 
 	// childLimitKeys is the set of functions that had a call dropped by
-	// MaxChildrenPerNode, keyed by the function the dropped call sits in, so one function
-	// is one finding; only wiring (outside any route) is recorded however many copies of its node the tree holds. Nothing is
-	// rendered until the first drop (issue #1204).
+	// MaxChildrenPerNode, keyed by the function the dropped call sits in, so one
+	// function is one finding however many copies of its node the tree holds.
+	// Only route wiring is recorded: a drop outside any route, or of a call that
+	// registers a route or leads to one. Nothing is rendered until the first
+	// drop (issue #1204).
 	childLimitKeys map[childLimitFunc]struct{}
 
 	instanceFirstScope string
@@ -644,6 +646,12 @@ func (t *LazyTree) noteInstanceTruncation(scope, route int32, key string, budget
 	fmt.Fprintf(os.Stderr,
 		"Warning: %s limit (%d) reached, dropping repeated call copies (first: key %s in scope %s)\n",
 		name, budget, key, t.instanceFirstScope)
+}
+
+// registers reports whether a call is a route, group or mount registration, or
+// leads to one.
+func (t *LazyTree) registers(edge *metadata.CallGraphEdge) bool {
+	return t.routeMatch != nil && edge != nil && (t.routeMatch(edge) || t.leadsToRoute(edge.Callee.BaseID()))
 }
 
 // noteChildLimit records a call MaxChildrenPerNode refused to build, after the
@@ -2323,9 +2331,11 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			continue
 		}
 		if capped {
-			// Below a route, what is left out is a detail that the calls before
-			// it have most often given already: 600 writes are one response.
-			if childScope == 0 {
+			// Below a route, what is left out is mostly a detail that the calls
+			// before it gave already: 600 writes are one response. Routes can be
+			// registered there too: net/http's Handle is a route, and the
+			// sub-router it mounts is built below it.
+			if childScope == 0 || n.tree.registers(spec.edge) {
 				n.tree.noteChildLimit(spec.edge)
 			}
 			continue
