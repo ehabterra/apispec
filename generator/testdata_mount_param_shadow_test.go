@@ -41,10 +41,12 @@ func TestTestdata_MountParamShadow(t *testing.T) {
 		"/f":      true,
 		"/n":      true,
 		"/fields": true,
+		"/y":      true, // var c = other(); d := c; c = d; sub := d
 		// A local made from the parameter is the caller's router.
 		"/copy/c":   true, // sub := sub
 		"/assert/a": true, // sub, ok := sub.(chi.Router)
 		"/again/g":  true, // c := sub; sub := c
+		"/chain/d":  true, // c := sub; d := c; sub := d
 	}
 	for path := range want {
 		if _, ok := out.Paths[path]; !ok {

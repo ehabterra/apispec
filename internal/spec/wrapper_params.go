@@ -441,7 +441,7 @@ func frameWrites(frame metadata.Call, name string) []metadata.Assignment {
 // routerIsParam reports whether root, the variable a mounted router is part
 // of, holds what the caller passed for the parameter it is named like. A local
 // of that name is another router (issue #877) unless it was made from the
-// parameter (madeFromParam) or copies a local that is a copy of it:
+// parameter (madeFromParam) or copies it through other locals (copyOfParam):
 //
 //	if sub := other(); sub != nil { r.Mount(p, sub) }   // another router
 //	c := sub; { sub := c; r.Mount(p, sub) }             // the caller's
@@ -456,23 +456,51 @@ func routerIsParam(root *metadata.CallArgument, writesOf func(name string) []met
 	if madeFromParam(writes, name) {
 		return true
 	}
-	isIdent := func(v *metadata.CallArgument) bool { return v.GetKind() == metadata.KindIdent }
 	found := false
 	for i := range writes {
 		if !writes[i].Shadow {
 			continue
 		}
-		from := &writes[i].Value
-		if !isIdent(from) || !from.Local || from.GetName() == name {
-			return false
-		}
-		copies := writesOf(from.GetName())
-		if len(copies) == 0 || slices.ContainsFunc(copies, func(c metadata.Assignment) bool {
-			return !isIdent(&c.Value) || !c.Value.Param || c.Value.GetName() != name
-		}) {
+		if !copyOfParam(&writes[i].Value, name, writesOf) {
 			return false
 		}
 		found = true
+	}
+	return found
+}
+
+// copyOfParam reports whether value is the parameter name, or a local copied
+// from it through any number of plain copies. Every recorded write of every
+// local on the way has to be such a copy: one that holds anything else as well
+// leaves two candidates and answers false. A local met again adds nothing, so a
+// cycle ends, and one that never reaches the parameter answers false.
+func copyOfParam(value *metadata.CallArgument, name string, writesOf func(string) []metadata.Assignment) bool {
+	found := false
+	seen := map[string]bool{}
+	for pending := []*metadata.CallArgument{value}; len(pending) > 0; {
+		value, pending = pending[0], pending[1:]
+		if value.GetKind() != metadata.KindIdent {
+			return false
+		}
+		from := value.GetName()
+		if value.Param && from == name {
+			found = true
+			continue
+		}
+		if value.Param || !value.Local || from == name {
+			return false
+		}
+		if seen[from] {
+			continue
+		}
+		seen[from] = true
+		copies := writesOf(from)
+		if len(copies) == 0 {
+			return false
+		}
+		for i := range copies {
+			pending = append(pending, &copies[i].Value)
+		}
 	}
 	return found
 }

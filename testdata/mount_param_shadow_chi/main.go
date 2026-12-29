@@ -12,8 +12,8 @@
 // local made from the parameter still is the caller's router.
 //
 //	/method/local, /func/local, /nested/local   another router is mounted
-//	/m, /f, /n, /fields                         the callers' routers, not mounted
-//	/copy/c, /assert/a, /again/g                made from the parameter: mounted
+//	/m, /f, /n, /y, /fields                     the callers' routers, not mounted
+//	/copy/c, /assert/a, /again/g, /chain/d      made from the parameter: mounted
 package main
 
 import (
@@ -30,6 +30,8 @@ func nestedRoutes() chi.Router { r := chi.NewRouter(); r.Get("/n", h); return r 
 func copyRoutes() chi.Router   { r := chi.NewRouter(); r.Get("/c", h); return r }
 func assertRoutes() chi.Router { r := chi.NewRouter(); r.Get("/a", h); return r }
 func againRoutes() chi.Router  { r := chi.NewRouter(); r.Get("/g", h); return r }
+func chainRoutes() chi.Router  { r := chi.NewRouter(); r.Get("/d", h); return r }
+func cycleRoutes() chi.Router  { r := chi.NewRouter(); r.Get("/y", h); return r }
 func other() chi.Router        { r := chi.NewRouter(); r.Get("/local", h); return r }
 
 type holder struct{ Routes chi.Router }
@@ -91,6 +93,27 @@ func (a *app) mountAgain(p string, sub chi.Router) {
 	}
 }
 
+// mountChain goes through two locals before it is back at the first name.
+func (a *app) mountChain(p string, sub chi.Router) {
+	c := sub
+	d := c
+	{
+		sub := d
+		a.r.Mount(p, sub)
+	}
+}
+
+// mountCycle copies two locals from each other, and neither from the parameter.
+func (a *app) mountCycle(p string, sub chi.Router) {
+	var c = other()
+	d := c
+	c = d
+	{
+		sub := d
+		a.r.Mount(p, sub)
+	}
+}
+
 func main() {
 	r := chi.NewRouter()
 	a := &app{r}
@@ -101,5 +124,7 @@ func main() {
 	a.mountCopy("/copy", copyRoutes())
 	a.mountAssert("/assert", assertRoutes())
 	a.mountAgain("/again", againRoutes())
+	a.mountChain("/chain", chainRoutes())
+	a.mountCycle("/cycle", cycleRoutes())
 	_ = http.ListenAndServe(":8080", r)
 }
