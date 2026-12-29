@@ -3044,7 +3044,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.20...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.21...HEAD
+[0.5.21]: https://github.com/ehabterra/apispec/compare/v0.5.20...v0.5.21
 [0.5.20]: https://github.com/ehabterra/apispec/compare/v0.5.19...v0.5.20
 [0.5.19]: https://github.com/ehabterra/apispec/compare/v0.5.18...v0.5.19
 [0.5.18]: https://github.com/ehabterra/apispec/compare/v0.5.17...v0.5.18

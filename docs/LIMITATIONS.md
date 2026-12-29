@@ -116,7 +116,8 @@ right as far as they go, they just say less than your code knows.
     `.Route`, `.Group` or `.Mount` called on it. Only when the middleware maps to a
     scheme or looks like authentication, and a documented route on that router lacks
     it.
-  - *Silent*, so check these yourself: a router kept in a struct field or a slice;
+  - *Silent*, so check these yourself: a router kept in a struct field or a slice,
+    or in a package-level variable (`var api = root.With(auth)`);
     a copy of the variable (`b := a`) and a second router made from it
     (`b := a.With(logger)`); a variable that holds what a function returned
     (`a := guarded(r)`); a variable used inside a function literal, such as the
@@ -128,6 +129,14 @@ right as far as they go, they just say less than your code knows.
 - **A router kept in a struct field loses its group's prefix.**
   `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
   ([#676](https://github.com/ehabterra/apispec/issues/676)).
+- **chi: a route on a function's own router parameter, inside a nested callback,
+  can still get the nested prefix.** In `func direct(r chi.Router)` with
+  `r.Route("/d", func(s chi.Router) { r.Get("/x", h) })`, `/x` is documented
+  as `/d/x` when `direct(r)` is called on the root router, as a statement. When
+  the function is itself the callback of a `Route` or `Group`
+  (`r.Route("/m", viaRoute)`), or a literal calls it, `r.Get` keeps the prefix
+  of `r`
+  ([#1133](https://github.com/ehabterra/apispec/issues/1133)).
 - **A router handed to a function held in a variable is not followed.** With
   `f := setup; f(r.Group("/api"))`, the routes `setup` registers are left out.
   Call `setup(r.Group("/api"))` by its name.
