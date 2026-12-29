@@ -35,6 +35,12 @@ func TestRecordFuncValueUses(t *testing.T) {
 type R struct{ F *R }
 type Page[T any] struct{}
 type I interface{ Iface(r *R) }
+type J interface{ Iface() }
+type A struct{}
+type B struct{}
+
+func (A) Iface(r *R) {}
+func (B) Iface()     {}
 
 func (Page[T]) Setup(r *R) {}
 func (r *R) Sub() *R { return r }
@@ -48,6 +54,8 @@ func spot(r *R)        {}
 func field(n int, r *R) {}
 
 func outer(r *R, n int) { inner(r.Sub()); called(&R{}) }
+func two(r, s *R)        { second(s) }
+func second(r *R)       {}
 func nested(r *R)       { `+deep+` }
 
 func main() {
@@ -76,7 +84,7 @@ func main() {
 	for key, want := range map[string]string{
 		"p.value":           "apply",
 		"(p.Page[T]).Setup": "apply",
-		"interface Iface":   "",
+		"(p.A).Iface":       "",
 		"p.field r":         "",
 		"p.outer":           "",
 	} {
@@ -84,14 +92,15 @@ func main() {
 			t.Errorf("uses of %q = %q (recorded %v), want %q", key, sites(key), ok, want)
 		}
 	}
-	for _, key := range []string{"p.called", "p.called r", "p.field", "p.field n", "p.inner", "p.inner r", "p.spot"} {
+	for _, key := range []string{"p.called", "p.called r", "p.field", "p.field n", "p.inner", "p.inner r", "p.spot", "(p.B).Iface"} {
 		if uses, ok := m.FuncValueUses[key]; ok {
 			t.Errorf("%q has uses %v, want none", key, uses)
 		}
 	}
 	for key, want := range map[string][]string{
-		"p.inner r": {"p.outer", "p.outer r"},
-		"p.spot r":  {"p.nested", "p.nested r"},
+		"p.inner r":  {"p.outer", "p.outer r"},
+		"p.second r": {"p.two", "p.two s"},
+		"p.spot r":   {"p.nested", "p.nested r"},
 	} {
 		if got := slices.Sorted(maps.Keys(m.FuncCallers[key])); !slices.Equal(got, want) {
 			t.Errorf("callers of %q = %v, want %v", key, got, want)

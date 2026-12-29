@@ -95,6 +95,27 @@ func fromCopy(g chi.Router) {
 	g.Route("/in", func(q chi.Router) { g.Get("/fromcopy", h) })
 }
 
+// Method shares its name with Worker's only: no call through Worker runs it.
+type Worker interface{ Method() }
+
+type job struct{}
+
+func (job) Method() {}
+
+func (Users) Method(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/method", h) })
+}
+
+// forward hands on a only; that b is read from a field says nothing about it.
+func forward(a, b chi.Router) {
+	one(a)
+	_ = b
+}
+
+func one(g chi.Router) {
+	g.Route("/in", func(q chi.Router) { g.Get("/one", h) })
+}
+
 func main() {
 	r := chi.NewRouter()
 	r.Route("/c", cbRoute)
@@ -124,6 +145,11 @@ func main() {
 	(&App{g: g}).Setup()
 	also(g, chained).Route("/z", func(q chi.Router) { q.Get("/z", h) })
 	r.Route("/p", page.Setup)
+	r.Route("/m", Users{}.Method)
+	var w Worker = job{}
+	w.Method()
+	app := &App{g: g}
+	r.Route("/f", func(q chi.Router) { forward(q, app.g) })
 
 	r.Get("/top", h)
 	_ = http.ListenAndServe("", r)

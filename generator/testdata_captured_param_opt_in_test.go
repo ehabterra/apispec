@@ -51,7 +51,7 @@ func TestTestdata_CapturedParamOptIn(t *testing.T) {
 			// Route and Group callbacks, also through a conversion, are placed
 			// under their router; the value-passed ones keep the callback's prefix.
 			[]string{
-				"/c/cb", "/grp", "/v/conv", "/x/in/called", "/b/z/z", "/top",
+				"/c/cb", "/grp", "/v/conv", "/x/in/called", "/m/method", "/f/one", "/b/z/z", "/top",
 				"/p/in/generic", // a callback and a value: where v0.5.20 had it
 				"/in/inline", "/in/var", "/in/field", "/in/lit",
 				"/in/helper", "/in/chained", "/in/inner", "/in/leaf",
@@ -72,6 +72,11 @@ func TestTestdata_CapturedParamOptIn(t *testing.T) {
 			want := slices.Sorted(slices.Values(tc.want))
 			if !slices.Equal(have, want) {
 				t.Fatalf("paths\n have %v\n want %v", have, want)
+			}
+			for _, p := range tc.want {
+				if out.Paths[p].Get == nil {
+					t.Errorf("GET %s is not documented", p)
+				}
 			}
 			for _, p := range tc.not {
 				if _, ok := out.Paths[p]; ok {

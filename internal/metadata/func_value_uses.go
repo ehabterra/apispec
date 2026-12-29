@@ -31,6 +31,8 @@ import (
 func (m *Metadata) recordFuncValueUses(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, fset *token.FileSet) {
 	m.FuncValueUses = map[string]map[string]bool{}
 	m.FuncCallers = map[string]map[string]bool{}
+	methods := map[string][]*types.Func{}  // the declared methods, by name
+	viaInterface := map[*types.Func]bool{} // the interface methods used
 	for _, pkgName := range slices.Sorted(maps.Keys(pkgs)) {
 		files := pkgs[pkgName]
 		for _, fileName := range slices.Sorted(maps.Keys(files)) {
@@ -47,15 +49,56 @@ func (m *Metadata) recordFuncValueUses(pkgs map[string]map[string]*ast.File, fil
 					return true
 				}
 				stack = append(stack, n)
-				if id, ok := n.(*ast.Ident); ok {
-					if fn, ok := info.Uses[id].(*types.Func); ok {
-						r.noteUse(funcUseKey(fn), id, stack[:len(stack)-1])
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if fn, ok := info.Defs[id].(*types.Func); ok && fn.Signature().Recv() != nil && !isInterfaceMethod(fn) {
+					methods[fn.Name()] = append(methods[fn.Name()], fn)
+				}
+				if fn, ok := info.Uses[id].(*types.Func); ok {
+					if isInterfaceMethod(fn) {
+						viaInterface[fn] = true
+						return true
 					}
+					// Origin: a method of Page[int] is declared once, on Page[T].
+					r.noteUse(fn.Origin().FullName(), id, stack[:len(stack)-1])
 				}
 				return true
 			})
 		}
 	}
+	// An interface method may run any declared method that can stand for it.
+	for used := range viaInterface {
+		for _, fn := range methods[used.Name()] {
+			if standsFor(fn, used) {
+				addTo(m.FuncValueUses, fn.FullName(), "")
+			}
+		}
+	}
+}
+
+// isInterfaceMethod reports whether fn is declared by an interface.
+func isInterfaceMethod(fn *types.Func) bool {
+	recv := fn.Signature().Recv()
+	return recv != nil && types.IsInterface(recv.Type())
+}
+
+// standsFor reports whether a declared method has the signature of an interface
+// method of its name. Type parameters are not solved: a signature that may hold
+// one is compared by its number of parameters.
+func standsFor(fn, used *types.Func) bool {
+	a, b := fn.Signature(), used.Signature()
+	if types.Identical(a, b) {
+		return true
+	}
+	return (a.RecvTypeParams().Len() > 0 || isGenericRecv(b)) && a.Params().Len() == b.Params().Len()
+}
+
+// isGenericRecv reports whether a method belongs to an instance of a generic type.
+func isGenericRecv(sig *types.Signature) bool {
+	n, ok := types.Unalias(sig.Recv().Type()).(*types.Named)
+	return ok && n.TypeArgs().Len()+n.TypeParams().Len() > 0
 }
 
 // funcUses records the function uses of one file (recordFuncValueUses).
@@ -107,48 +150,54 @@ func varWrites(file *ast.File, info *types.Info) map[types.Object][]ast.Expr {
 	return writes
 }
 
-// unread reports whether a router comes from a place its calls cannot be
-// followed from: a struct field, an element, a type assertion, directly, through
-// a local variable, or below a group made on it. The router a type embeds
-// (`&engine.RouterGroup`) is that value itself.
-func (r *funcUses) unread(e ast.Expr, seen map[types.Object]bool) bool {
+// origins follows a router to where its value comes from: it adds every variable
+// it passes to from, so that the parameters among them can be told. It reports
+// false for a place its calls cannot be followed from: a struct field, an
+// element or a type assertion, directly, through a local variable, or below a
+// group made on it. The router a type embeds (`&engine.RouterGroup`) is that
+// value itself.
+func (r *funcUses) origins(e ast.Expr, from map[types.Object]bool) bool {
 	switch e := e.(type) {
 	case *ast.ParenExpr:
-		return r.unread(e.X, seen)
+		return r.origins(e.X, from)
 	case *ast.UnaryExpr:
-		return r.unread(e.X, seen)
+		return r.origins(e.X, from)
 	case *ast.StarExpr:
-		return r.unread(e.X, seen)
+		return r.origins(e.X, from)
 	case *ast.SelectorExpr:
 		sel := r.info.Selections[e]
 		if sel == nil {
-			return false // a variable of another package
+			return true // a variable of another package
 		}
-		if v, ok := sel.Obj().(*types.Var); ok && v.Embedded() {
-			return r.unread(e.X, seen)
-		}
-		return true
+		v, ok := sel.Obj().(*types.Var)
+		return ok && v.Embedded() && r.origins(e.X, from)
 	case *ast.CallExpr:
 		if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && r.info.Selections[sel] != nil &&
-			samePackage(r.info.TypeOf(sel.X), r.info.TypeOf(e)) && r.unread(sel.X, seen) {
-			return true
-		}
-		return slices.ContainsFunc(e.Args, func(arg ast.Expr) bool {
-			return samePackage(r.info.TypeOf(arg), r.info.TypeOf(e)) && r.unread(arg, seen)
-		})
-	case *ast.Ident:
-		obj := r.info.ObjectOf(e)
-		if seen[obj] {
+			samePackage(r.info.TypeOf(sel.X), r.info.TypeOf(e)) && !r.origins(sel.X, from) {
 			return false
 		}
-		seen[obj] = true
-		return slices.ContainsFunc(r.writes[obj], func(w ast.Expr) bool {
-			return w == nil || r.unread(w, seen)
-		})
+		for _, arg := range e.Args {
+			if samePackage(r.info.TypeOf(arg), r.info.TypeOf(e)) && !r.origins(arg, from) {
+				return false
+			}
+		}
+		return true
+	case *ast.Ident:
+		obj := r.info.ObjectOf(e)
+		if obj == nil || from[obj] {
+			return true
+		}
+		from[obj] = true
+		for _, w := range r.writes[obj] {
+			if w == nil || !r.origins(w, from) {
+				return false
+			}
+		}
+		return true
 	case *ast.CompositeLit:
-		return false
+		return true
 	}
-	return true
+	return false
 }
 
 // samePackage reports whether both types are declared by one package.
@@ -156,22 +205,6 @@ func samePackage(a, b types.Type) bool {
 	pkg := typePackage(a)
 	return pkg != nil && pkg == typePackage(b)
 }
-
-// funcUseKey is a function's key in FuncValueUses and FuncCallers. A call through
-// an interface may run any method of that name, so all of them share one key.
-func funcUseKey(fn *types.Func) string {
-	if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil && types.IsInterface(sig.Recv().Type()) {
-		return InterfaceMethodKey(fn.Name())
-	}
-	// Origin: a method of Page[int] is declared once, on Page[T].
-	return fn.Origin().FullName()
-}
-
-// InterfaceMethodKey is the FuncValueUses and FuncCallers key of the interface
-// methods called name.
-func InterfaceMethodKey(name string) string { return interfaceMethodPrefix + name }
-
-const interfaceMethodPrefix = "interface "
 
 // FuncParamKey is the FuncValueUses and FuncCallers key of what is known only of
 // the values the function fn is given for its parameter param.
@@ -216,19 +249,13 @@ func (r *funcUses) noteUse(key string, expr ast.Expr, outer []ast.Node) {
 }
 
 // noteCall records, for each parameter of the function key that a call gives
-// a value, who may decide that value: each enclosing function that takes a
-// parameter from the package the argument's type is from (echo's Echo and
-// Group). A literal has no name to be asked by, so where it is used counts as a
-// use of the function it calls. A call through an interface names no function, and
-// some values cannot be followed (unread): both count as a use nothing is known
-// about.
+// a value, who decides that value: the enclosing function whose own parameter
+// it comes from (origins). A literal has no name to be asked by, so where it is
+// used counts as a use of the function it calls. A value that cannot be followed
+// counts as a use nothing is known about.
 func (r *funcUses) noteCall(key string, call *ast.CallExpr, outer []ast.Node) {
 	sig, ok := r.info.TypeOf(call.Fun).(*types.Signature)
 	if !ok {
-		return
-	}
-	if strings.HasPrefix(key, interfaceMethodPrefix) {
-		addTo(r.m.FuncValueUses, key, "")
 		return
 	}
 	if sig.Params().Len() == 0 {
@@ -240,11 +267,11 @@ func (r *funcUses) noteCall(key string, call *ast.CallExpr, outer []ast.Node) {
 		if !onTheSpot {
 			param = FuncParamKey(key, sig.Params().At(min(i, sig.Params().Len()-1)).Name())
 		}
-		pkg := typePackage(r.info.TypeOf(arg))
-		if pkg == nil {
+		if typePackage(r.info.TypeOf(arg)) == nil {
 			continue
 		}
-		if r.unread(arg, map[types.Object]bool{}) {
+		from := map[types.Object]bool{}
+		if !r.origins(arg, from) {
 			addTo(r.m.FuncValueUses, param, "")
 			continue
 		}
@@ -256,14 +283,11 @@ func (r *funcUses) noteCall(key string, call *ast.CallExpr, outer []ast.Node) {
 					continue
 				}
 				for v := range fn.Signature().Params().Variables() {
-					if typePackage(v.Type()) != pkg {
+					if !from[v] {
 						continue
 					}
 					addTo(r.m.FuncCallers, param, fn.FullName())
 					addTo(r.m.FuncCallers, param, FuncParamKey(fn.FullName(), v.Name()))
-					if f.Recv != nil {
-						addTo(r.m.FuncCallers, param, InterfaceMethodKey(fn.Name()))
-					}
 				}
 			case *ast.FuncLit:
 				lit, ok := r.info.TypeOf(f).(*types.Signature)
@@ -271,7 +295,7 @@ func (r *funcUses) noteCall(key string, call *ast.CallExpr, outer []ast.Node) {
 					continue
 				}
 				for v := range lit.Params().Variables() {
-					if typePackage(v.Type()) == pkg {
+					if from[v] {
 						r.noted[litUse{param, f}] = true
 						r.noteUse(param, f, outer[:j])
 						break

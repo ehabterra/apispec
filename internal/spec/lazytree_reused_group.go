@@ -560,11 +560,7 @@ func (t *LazyTree) reachKnown(edge *metadata.CallGraphEdge) bool {
 	if known, asked := t.reachMemo[param]; asked {
 		return known
 	}
-	keys := []string{c.FromFunc, param}
-	if getString(t.meta, c.From.RecvType) != "" {
-		keys = append(keys, metadata.InterfaceMethodKey(getString(t.meta, c.From.Name)))
-	}
-	known := t.reachFor(keys)
+	known := t.reachFor([]string{c.FromFunc, param})
 	if t.reachMemo == nil {
 		t.reachMemo = map[string]bool{}
 	}
