@@ -4963,12 +4963,17 @@ func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*Ca
 				for i := 0; i < tup.Len(); i++ {
 					field := tup.At(i)
 					if i < len(args) {
-						if args[i].TypeParamMap == nil {
-							args[i].TypeParamMap = map[string]string{}
-						}
+						// A call argument carries its own callee's type arguments;
+						// copying the enclosing call's bindings onto it overwrites
+						// same-named parameters and corrupts its call-graph lookup key.
+						if args[i].GetKind() != KindCall {
+							if args[i].TypeParamMap == nil {
+								args[i].TypeParamMap = map[string]string{}
+							}
 
-						// Propagate type mapping to args
-						maps.Copy(args[i].TypeParamMap, typeParamMap)
+							// Propagate type mapping to args
+							maps.Copy(args[i].TypeParamMap, typeParamMap)
+						}
 
 						paramArgMap[field.Name()] = *args[i]
 					}
