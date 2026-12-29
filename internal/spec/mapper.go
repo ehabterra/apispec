@@ -382,6 +382,11 @@ type SecurityDiagnostics struct {
 	// they hold.
 	PackageMappedMiddleware []MiddlewareRef
 
+	// UnguardedWith lists chi With calls whose middleware guards routes the
+	// document shows as open: the router they return is held in a variable or
+	// passed on, and only a With directly in front of a route is read.
+	UnguardedWith []string
+
 	// PathParamMismatches lists handlers that read a map-key path variable
 	// (mux.Vars(r)["userId"]) whose key matches no route placeholder — a likely
 	// typo, since the read is always empty.
@@ -502,6 +507,12 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		}
 	}
 
+	if guarded := extractor.UnguardedWith(); len(guarded) > 0 && cfg != nil && len(cfg.SecurityMappings) > 0 {
+		log.Printf("[security] %d router(s) from With carry authentication middleware, and routes registered on them "+
+			"may be documented WITHOUT it: %s.%s",
+			len(guarded), strings.Join(guarded, ", "), UnguardedWithAdvice)
+	}
+
 	// Warn about handlers that read a path variable by a key with no matching
 	// path placeholder (e.g. mux.Vars(r)["userId"] on a /users/{id} route) — a
 	// likely typo, since the read is always empty.
@@ -596,6 +607,7 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		UnclassifiedMiddleware:  extractor.UnclassifiedMiddleware(),
 		UnreadMiddleware:        extractor.UnreadMiddleware(),
 		PackageMappedMiddleware: extractor.PackageMappedMiddleware(),
+		UnguardedWith:           extractor.UnguardedWith(),
 		PathParamMismatches:     extractor.PathParamMismatches(),
 		UnresolvedRefs:          unresolvedRefs,
 		UnresolvedPaths:         unresolvedPaths,

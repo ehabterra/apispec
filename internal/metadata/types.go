@@ -326,6 +326,18 @@ type Metadata struct {
 	// writes counts the values each variable of a file is given (writesOf).
 	writes map[*ast.File]map[types.Object]int
 
+	// FuncValueUses are the places a declared function is used as a value rather
+	// than called, by the function's types.Func.FullName. Each use is the call
+	// it is an argument of (FuncUseSite), or empty when it is used any other way
+	// (stored in a field, slice, map or variable, returned, or run through an
+	// interface). A function with
+	// no entry is only ever called. See Capture.FromFunc.
+	FuncValueUses map[string]map[string]bool `yaml:"-"`
+	// FuncCallers are the keys of the declared functions that hand a function a
+	// value they were given themselves, by the parameter that takes it
+	// (FuncParamKey). The function is reached in every way they are.
+	FuncCallers map[string]map[string]bool `yaml:"-"`
+
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
 	// writeLinks holds one link per write that is a call, each paired with the
@@ -2427,6 +2439,9 @@ type Capture struct {
 	// From is a function literal or a declared function/method), rather than a
 	// local variable declared in its body (issue #1133).
 	Param bool `yaml:"-"`
+	// FromFunc keys From in Metadata.FuncValueUses when From is a declared
+	// function or method; empty when From is a function literal.
+	FromFunc string `yaml:"-"`
 }
 
 // CallGraphEdge represents an edge in the call graph

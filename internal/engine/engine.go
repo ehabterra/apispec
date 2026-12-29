@@ -289,6 +289,7 @@ type Engine struct {
 	// left without a scheme that are no auth finding — see their getters.
 	unreadMiddleware        []intspec.MiddlewareRef
 	packageMappedMiddleware []intspec.MiddlewareRef
+	unguardedWith           []string
 
 	// unresolvedRefs lists $refs the generated document could not satisfy and
 	// that were repaired with a placeholder, from the most recent generation.
@@ -965,6 +966,7 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		e.unclassifiedMiddleware = secDiag.UnclassifiedMiddleware
 		e.unreadMiddleware = secDiag.UnreadMiddleware
 		e.packageMappedMiddleware = secDiag.PackageMappedMiddleware
+		e.unguardedWith = secDiag.UnguardedWith
 		e.pathParamMismatches = secDiag.PathParamMismatches
 		e.unresolvedRefs = secDiag.UnresolvedRefs
 		e.unresolvedPaths = secDiag.UnresolvedPaths
@@ -1012,6 +1014,10 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 			e.reportPhase(fmt.Sprintf("per-route limit (%d) truncated %d of %d route subtrees — less detail on: %s",
 				e.expansionStats.RouteLimit, n, e.expansionStats.RoutesScoped,
 				e.truncatedSummary(intspec.TruncatedByRouteBudget, e.expansionStats.RouteFirstTruncated)), 0)
+		}
+		if n := e.expansionStats.ChildLimitCount; n > 0 {
+			e.reportPhase(fmt.Sprintf("child limit (%d) cut calls in %d function(s), so routes may be missing or at a wrong path: %s",
+				e.expansionStats.ChildLimit, n, strings.Join(e.expansionStats.ChildLimitNames, ", ")), 0)
 		}
 		if n := e.expansionStats.InstanceTruncations; n > 0 {
 			// The other, quieter shortfall, reported separately because it is a

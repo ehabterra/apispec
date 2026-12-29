@@ -358,6 +358,15 @@ type ExpansionStats struct {
 	InstanceFirstScope string
 	InstanceFirstKey   string
 
+	// ChildLimitCount is how many functions had a call dropped by
+	// MaxChildrenPerNode, and ChildLimitNames the first few, sorted. Past the
+	// limit routes are missing or documented at a wrong path, which used to be
+	// silent (issue #1204). One function is one count however many copies of it
+	// the tree holds.
+	ChildLimit      int
+	ChildLimitCount int
+	ChildLimitNames []string
+
 	// RouteTruncations counts route subtrees cut short by their OWN budget, and
 	// RouteFirstTruncated names the first. This shortfall is local: the route is
 	// documented in less detail and no other route is affected, which is the
