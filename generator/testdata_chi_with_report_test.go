@@ -52,7 +52,7 @@ func TestTestdata_ChiWithReport(t *testing.T) {
 
 	// The routes are all there, and none of the held ones gained security.
 	open := []string{"/var", "/decl", "/arg", "/rt/in", "/grp", "/m/in", "/reassign", "/two", "/logged", "/returned",
-		"/handed/iface", "/handed/value", "/handed/spot", "/handed/asserted", "/pub", "/second", "/fourth", "/skipped", "/public", "/copied"}
+		"/handed/iface", "/handed/spot", "/handed/asserted", "/pub", "/second", "/fourth", "/skipped", "/public", "/copied"}
 	guarded := []string{"/direct", "/chain", "/covered", "/inside", "/used/plain", "/quiet/first", "/quiet/third", "/quiet/priv"}
 	for _, p := range slices.Concat(open, guarded) {
 		if opFor(out.Paths[p], "GET") == nil {

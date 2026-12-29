@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documented without `auth`. Now it names each such `With` call and its position,
   so `--strict` can fail on a chi project that passed before. The same goes for
   `reg(r.With(auth))`, for `r.With(auth).Route`, `.Group` or `.Mount`, and for a
-  guarded router handed to a method called through an interface, to a function
-  value or to a literal called on the spot, or taken through a type assertion.
+  guarded router handed to a method called through an interface or to a literal
+  called on the spot, or taken through a type assertion.
   Write `r.With(auth)` directly in front of each route, or use
   `r.Group(func(r chi.Router) { r.Use(auth); … })`. A few forms stay silent, such
   as a copy of the variable; `docs/LIMITATIONS.md` lists them. Documenting these routes with
