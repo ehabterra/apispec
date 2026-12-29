@@ -53,6 +53,9 @@ func TestTestdata_MountParamShadow(t *testing.T) {
 		"/literal/i": true, // what a function literal returned
 		"/pointer/o": true, // q := &sub; *q = c
 		"/stored/s":  true, // read back from a package variable
+		// The caller stored its router, and a call hands it back.
+		"/kept/k":     true, // a method returns it
+		"/deferred/j": true, // a deferred function sets it as the result
 		// The caller's router is mounted inside the local.
 		"/inside/u": true, // c := chi.NewRouter(); c.Mount("/", sub); sub := c
 		"/within/q": true, // c := sub; sub := chi.NewRouter(); mount(sub, "/", c)

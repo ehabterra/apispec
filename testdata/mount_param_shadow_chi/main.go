@@ -16,6 +16,7 @@
 //	/copy/c, /assert/a, /again/g, /chain/d      made from the parameter: mounted
 //	/made/w, /var/v, /with/t, /type/x           the same
 //	/literal/i, /pointer/o, /stored/s           what the local holds is not known: mounted
+//	/kept/k, /deferred/j                        the caller stored it, a call returns it: mounted
 //	/inside/u, /within/q                        the parameter is mounted inside the local
 //	/field/fields, /cycle/y                     another router, but not certain: mounted
 //	/either/e, /either/local, /default/z        may be the parameter: mounted
@@ -45,6 +46,8 @@ func nilRoutes() chi.Router    { r := chi.NewRouter(); r.Get("/z", h); return r 
 func litRoutes() chi.Router    { r := chi.NewRouter(); r.Get("/i", h); return r }
 func ptrRoutes() chi.Router    { r := chi.NewRouter(); r.Get("/o", h); return r }
 func storedRoutes() chi.Router { r := chi.NewRouter(); r.Get("/s", h); return r }
+func keptRoutes() chi.Router   { r := chi.NewRouter(); r.Get("/k", h); return r }
+func deferRoutes() chi.Router  { r := chi.NewRouter(); r.Get("/j", h); return r }
 func insideRoutes() chi.Router { r := chi.NewRouter(); r.Get("/u", h); return r }
 func withinRoutes() chi.Router { r := chi.NewRouter(); r.Get("/q", h); return r }
 func spare() chi.Router        { r := chi.NewRouter(); r.Get("/spare", h); return r }
@@ -212,6 +215,35 @@ func (a *app) mountStored(p string, sub chi.Router) {
 	}
 }
 
+// kept is where main stores a router it also passes.
+var kept chi.Router
+
+type slot int
+
+func firstSlot() slot { return 0 }
+
+func (slot) router() chi.Router { return kept }
+
+// mountKept gets the caller's router from a method that returns the stored one.
+func (a *app) mountKept(p string, sub chi.Router) {
+	if sub := firstSlot().router(); sub != nil {
+		a.r.Mount(p, sub)
+	}
+}
+
+// replaced returns the stored router: the deferred function sets the result.
+func replaced() (out chi.Router) {
+	defer func() { out = kept }()
+	return chi.NewRouter()
+}
+
+// mountDeferred gets the caller's router from a deferred write to a result.
+func (a *app) mountDeferred(p string, sub chi.Router) {
+	if sub := replaced(); sub != nil {
+		a.r.Mount(p, sub)
+	}
+}
+
 // mountInside mounts the parameter in a new router, which the local copies.
 func (a *app) mountInside(p string, sub chi.Router) {
 	c := chi.NewRouter()
@@ -263,6 +295,10 @@ func main() {
 	a.mountLiteral("/literal", litRoutes())
 	a.mountPointer("/pointer", ptrRoutes())
 	a.mountStored("/stored", storedRoutes())
+	kept = keptRoutes()
+	a.mountKept("/kept", kept)
+	kept = deferRoutes()
+	a.mountDeferred("/deferred", kept)
 	a.mountInside("/inside", insideRoutes())
 	a.mountWithin("/within", withinRoutes())
 	a.mountCycle("/cycle", cycleRoutes())

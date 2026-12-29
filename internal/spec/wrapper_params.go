@@ -483,12 +483,15 @@ type localWrites struct {
 
 // allOther reports whether every value the locals called name hold is known,
 // and none is, or is made from, a value the function was given.
+//
+// seen holds the locals met so far: false while one is being read, true once it
+// is known. The first value that is not known ends the whole question, so each
+// local is read once, however often the others copy it.
 func (l localWrites) allOther(name string, seen map[string]bool) bool {
-	if seen[name] {
-		return false // only copied from each other: no known value
+	if known, met := seen[name]; met {
+		return known // false: only copied from each other, no known value
 	}
-	seen[name] = true
-	defer delete(seen, name)
+	seen[name] = false
 	decl := l.decl(name)
 	if decl.Addressed {
 		return false // a write through the address is not recorded
@@ -504,7 +507,8 @@ func (l localWrites) allOther(name string, seen map[string]bool) bool {
 	}
 	// LocalDecls lists a name only when there is something to say about it.
 	// Without a recorded write for every declaration, a value is missing.
-	return declared >= max(decl.Decls, 1) && !decl.Unset
+	seen[name] = declared >= max(decl.Decls, 1) && !decl.Unset
+	return seen[name]
 }
 
 // isOther reports whether value is known not to be, or hold, anything the
@@ -554,9 +558,21 @@ func (l localWrites) callsDeclared(fun *metadata.CallArgument, seen map[string]b
 			// `chi.NewRouter`: a package has no type, a package variable has.
 			return x.GetType() == "" && l.makesOther(fun.Sel)
 		}
-		return l.isOther(x, seen, true)
+		// A library's method is taken like its functions (makesOther). One that
+		// was analysed can return a package variable, and is not read here.
+		return isLibraryCallee(fun.Sel) && l.isOther(x, seen, true)
 	}
 	return false
+}
+
+// isLibraryCallee reports whether ident names something declared in a package
+// that was not analysed.
+func isLibraryCallee(ident *metadata.CallArgument) bool {
+	if ident == nil || ident.Meta == nil || ident.GetPkg() == "" {
+		return false
+	}
+	_, analysed := ident.Meta.Packages[ident.GetPkg()]
+	return !analysed
 }
 
 // makesOther reports whether ident names a declared function that returns only
@@ -567,11 +583,11 @@ func (l localWrites) makesOther(ident *metadata.CallArgument) bool {
 	if ident == nil || ident.Meta == nil || ident.Local || ident.Param || ident.GetPkg() == "" {
 		return false
 	}
-	if _, analysed := ident.Meta.Packages[ident.GetPkg()]; !analysed {
+	if isLibraryCallee(ident) {
 		return true
 	}
 	fn := ident.Meta.FunctionInPackage(ident.GetPkg(), ident.GetName())
-	if fn == nil || fn.NakedReturn || len(fn.Returns) == 0 || l.calls >= wrapperExprDepth {
+	if fn == nil || fn.NakedReturn || fn.ResultDefer || len(fn.Returns) == 0 || l.calls >= wrapperExprDepth {
 		return false
 	}
 	body := functionLocals(fn)
