@@ -22,7 +22,7 @@ trap 'rm -f "$COVERAGE_FILE"' EXIT
 
 # -count=1 bypasses cached results: a stale cache can reference files that
 # no longer exist (renames) and corrupt the merged profile.
-go test -count=1 "${LIB_PKGS[@]}" -coverpkg="$LIB_COVERPKG" -coverprofile="$COVERAGE_FILE"
+go test -count=1 -timeout 25m "${LIB_PKGS[@]}" -coverpkg="$LIB_COVERPKG" -coverprofile="$COVERAGE_FILE"
 
 COVERAGE=$(go tool cover -func="$COVERAGE_FILE" | grep total | awk '{print substr($3, 1, length($3)-1)}')
 

@@ -120,6 +120,12 @@ type LazyTree struct {
 	// mountPrefix reports whether a call mounts or groups routes under a prefix
 	// of its own. Installed by the extractor, as edgeMatches is; nil adds none.
 	mountPrefix func(*metadata.CallGraphEdge) bool
+	// scopesCallback reports whether a call runs the function it is handed on a
+	// router of its own (Route, Group, Mount). Installed by the extractor; nil
+	// means no call does.
+	scopesCallback func(*metadata.CallGraphEdge) bool
+	// reachMemo is reachKnown's answers by function and parameter.
+	reachMemo map[string]bool
 	// calleeKeyAt maps a call site (position + callee name) to the node key of
 	// the edge written there; see argProducerKey.
 	calleeKeyAt map[string][]string
@@ -214,10 +220,19 @@ type LazyTree struct {
 	// (a group closure, where one route's expansion is eating another's budget)
 	// is exactly the distinction the number alone cannot make.
 	instanceTruncations int
-	instanceFirstScope  string
-	instanceFirstLimit  int
-	instanceFirstKey    string
-	instanceWarned      bool
+
+	// childLimitKeys is the set of functions that had a call dropped by
+	// MaxChildrenPerNode, keyed by the function the dropped call sits in, so one
+	// function is one finding however many copies of its node the tree holds.
+	// Only route wiring is recorded: a drop outside any route, or of a call that
+	// registers a route or leads to one. Nothing is rendered until the first
+	// drop (issue #1204).
+	childLimitKeys map[childLimitFunc]struct{}
+
+	instanceFirstScope string
+	instanceFirstLimit int
+	instanceFirstKey   string
+	instanceWarned     bool
 
 	// assignIndex mirrors the eager tree's assignmentIndex byte-for-byte: the
 	// SAME assignmentKey composition (name, pkg, concrete type, container —
@@ -631,6 +646,82 @@ func (t *LazyTree) noteInstanceTruncation(scope, route int32, key string, budget
 	fmt.Fprintf(os.Stderr,
 		"Warning: %s limit (%d) reached, dropping repeated call copies (first: key %s in scope %s)\n",
 		name, budget, key, t.instanceFirstScope)
+}
+
+// registers reports whether a call is a route, group or mount registration, or
+// leads to one.
+func (t *LazyTree) registers(edge *metadata.CallGraphEdge) bool {
+	if t.routeMatch == nil || edge == nil {
+		return false
+	}
+	if t.routeMatch(edge) {
+		return true
+	}
+	// A call through a variable (`f := regN; f(m)`) is judged by the function the
+	// variable holds, as buildPlan expands it, and never by a package function
+	// that happens to share the variable's name. A target that cannot be pinned
+	// down expands to nothing, so it leads nowhere. Only one level is followed:
+	// a target that registers through yet another variable is not seen.
+	if edge.CalleeVariable {
+		target := t.calleeVariableTargetKey(edge)
+		return target != "" && t.leadsToRoute(target)
+	}
+	return t.leadsToRoute(edge.Callee.BaseID())
+}
+
+// noteChildLimit records a call MaxChildrenPerNode refused to build, after the
+// checks that decide it would have been built. The cap used to say nothing, so
+// routes registered past it were missing, or documented without the prefix of a
+// group call that was left out, and --strict passed (issue #1204).
+//
+// Keyed by function so a shared helper is one finding. The name is rendered for
+// the first drop only: this runs per refused call.
+func (t *LazyTree) noteChildLimit(edge *metadata.CallGraphEdge) {
+	if edge == nil {
+		return
+	}
+	fn := childLimitFunc{edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType}
+	if _, ok := t.childLimitKeys[fn]; ok {
+		return
+	}
+	if t.childLimitKeys == nil {
+		t.childLimitKeys = map[childLimitFunc]struct{}{}
+	}
+	t.childLimitKeys[fn] = struct{}{}
+	if len(t.childLimitKeys) > 1 {
+		return
+	}
+	fmt.Fprintf(os.Stderr,
+		"Warning: MaxChildrenPerNode limit (%d) reached: more calls on one router, or in one function, than are read. First call left out: %s at %s. Routes may be missing or at a wrong path (raise --max-children)\n",
+		t.limits.MaxChildrenPerNode, t.childLimitName(fn), getString(t.meta, edge.Position))
+}
+
+// childLimitFunc identifies a function by its pooled name parts, so recording
+// a drop renders nothing.
+type childLimitFunc struct{ pkg, name, recv int }
+
+func (t *LazyTree) childLimitName(fn childLimitFunc) string {
+	name := getString(t.meta, fn.name)
+	if recv := getString(t.meta, fn.recv); recv != "" {
+		name = "(" + recv + ")." + name
+	}
+	if pkg := getString(t.meta, fn.pkg); pkg != "" {
+		name = pkg + "." + name
+	}
+	return name
+}
+
+// childLimitNames lists the functions the limit cut, sorted, at most max.
+func (t *LazyTree) childLimitNames(max int) []string {
+	names := make([]string, 0, len(t.childLimitKeys))
+	for k := range t.childLimitKeys {
+		names = append(names, t.childLimitName(k))
+	}
+	sort.Strings(names)
+	if len(names) > max {
+		names = names[:max]
+	}
+	return names
 }
 
 // scopeLabelText renders an instance scope for a human. The empty scope is the
@@ -1465,6 +1556,15 @@ func (t *LazyTree) SetMountPrefix(match func(*metadata.CallGraphEdge) bool) {
 	}
 }
 
+// SetScopesCallback supplies the predicate deciding whether a call runs the
+// function it is handed on a router it makes (see reachKnown). Installed by the
+// extractor before it walks, as SetMountPrefix is.
+func (t *LazyTree) SetScopesCallback(match func(*metadata.CallGraphEdge) bool) {
+	if t != nil {
+		t.scopesCallback = match
+	}
+}
+
 // addEntrypointRoots appends a root per qualifying entrypoint. Called from
 // buildRelations (which every expansion path already goes through) rather than
 // from the constructor, because the candidate set comes out of the same walk that
@@ -1577,6 +1677,9 @@ func (t *LazyTree) ExpansionStats() ExpansionStats {
 		InstanceLimit:       t.instanceFirstLimit,
 		InstanceFirstScope:  t.instanceFirstScope,
 		InstanceFirstKey:    t.instanceFirstKey,
+		ChildLimit:          t.limits.MaxChildrenPerNode,
+		ChildLimitCount:     len(t.childLimitKeys),
+		ChildLimitNames:     t.childLimitNames(5),
 		RouteTruncations:    t.routeTruncations,
 		RouteLimit:          t.routeBudget(),
 		RouteFirstTruncated: t.routeFirstTruncated,
@@ -1792,6 +1895,10 @@ type childSpec struct {
 	// call-site scope (processChainRelationships' rule), so chained-call
 	// arguments trace through the enclosing call's ParamArgMap.
 	chainParented bool
+	// viaVariable children are the calls of a function the node's call names
+	// only through a variable (`pf := setup; pf(g)`). The call binds none of that
+	// function's parameters, so they are followed below a route only.
+	viaVariable bool
 }
 
 // planKey is a node's content identity — everything except its parent. Two
@@ -2192,6 +2299,14 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
 			continue
 		}
+		if spec.viaVariable && childScope == 0 && n.tree.terminalRouteMatch != nil {
+			// Wiring: a route registered here on a router parameter would lose
+			// the router's prefix, `/x` for `/pf/x`. Left out instead (golden
+			// rule 7). A handler's body registers nothing, and is followed.
+			// A tree that is only drawn is given no matcher and has no routes
+			// to tell a handler by: it shows every call.
+			continue
+		}
 		if spec.arg == nil && framed[spec.edge] {
 			continue // listed beneath the variable's producer instead
 		}
@@ -2203,9 +2318,9 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		if i < spreadFrom {
 			spec = n.boundSpec(spec)
 		}
-		if spec.arg == nil && childCount >= n.tree.limits.MaxChildrenPerNode {
-			continue
-		}
+		// Decided here, acted on once the child is known to be wanted: a function
+		// with 600 calls that cannot reach a pattern has lost nothing (issue #1204).
+		capped := spec.arg == nil && childCount >= n.tree.limits.MaxChildrenPerNode
 		if n.onPath(spec.keyID) {
 			continue // cycle: this call is already on the current path
 		}
@@ -2225,7 +2340,19 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			// Reusing an existing instance instead would make the tree cyclic
 			// (consumers of a memoized subtree could reach themselves), so the
 			// bound is a skip — the role the eager per-ID recursion cap plays.
-			n.tree.noteInstanceTruncation(scope, childScope, spec.key, budget)
+			if !capped {
+				n.tree.noteInstanceTruncation(scope, childScope, spec.key, budget)
+			}
+			continue
+		}
+		if capped {
+			// Below a route, what is left out is mostly a detail that the calls
+			// before it gave already: 600 writes are one response. Routes can be
+			// registered there too: net/http's Handle is a route, and the
+			// sub-router it mounts is built below it.
+			if childScope == 0 || n.tree.registers(spec.edge) {
+				n.tree.noteChildLimit(spec.edge)
+			}
 			continue
 		}
 		child := n.tree.newNode()
@@ -2435,7 +2562,14 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	}
 	if callEdge != nil && callEdge.CalleeVariable {
 		if targetKey := t.calleeVariableTargetKey(callEdge); targetKey != "" {
+			from := len(plan)
 			expandKey(targetKey)
+			// `create := create` names the function it holds, and binds it.
+			if targetKey != metadata.StripToBase(callEdge.Callee.ID()) {
+				for i := range plan[from:] {
+					plan[from+i].viaVariable = true
+				}
+			}
 		}
 	} else if !n.isArgument || !namesVariable(n.arg) {
 		expandKey(metadata.StripToBase(t.keyString(n.key)))

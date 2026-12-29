@@ -500,12 +500,13 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 	}
 }
 
-// placeCapturedParams puts a joined registration with the calls of the literal
-// that declares the variable, when that variable is the literal's parameter and
-// no assignment or call site claimed the call. chi calls the Route callback
-// itself, so the parameter is bound by no analysed call, and a registration
-// left in the inner callback would keep that callback's prefix (issue #1124).
-// A parameter a call site does bind stays with that binding.
+// placeCapturedParams puts a joined registration with the calls of the function
+// that declares the variable when that variable is a parameter or a literal's
+// own local, and no assignment or call site claimed the call. chi calls the
+// Route callback itself, so the parameter is bound by no analysed call, and a
+// registration left in the inner callback would keep that callback's prefix
+// (issues #1124 and #1133). A parameter a call site does bind stays with that
+// binding.
 func (t *LazyTree) placeCapturedParams() {
 	if len(t.capturedJoined) == 0 {
 		return
@@ -521,7 +522,13 @@ func (t *LazyTree) placeCapturedParams() {
 		if edge.Capture == nil || t.claimed[edge] || bound[edge] {
 			continue
 		}
-		if !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) {
+		// A literal's own locals are placed too: `q2 := q` in a Route callback.
+		if !edge.Capture.Param && !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) {
+			continue
+		}
+		// A declared function is placed only where every way it is reached is
+		// known; otherwise the registration stays where v0.5.20 left it.
+		if !strings.HasPrefix(getString(t.meta, edge.Capture.From.Name), metadata.FuncLitPrefix) && !t.reachKnown(edge) {
 			continue
 		}
 		t.claimed[edge] = true
@@ -534,6 +541,66 @@ func (t *LazyTree) placeCapturedParams() {
 		})
 		t.capturedUnder[key] = edges
 	}
+}
+
+// reachKnown reports whether every way the declared function a capture belongs
+// to is reached is known: it is called, or it is the callback a Route, Group or
+// Mount call runs on a router of its own, and so are the functions that hand it
+// their own router. A function that is also used as a value anywhere else (an
+// argument of an ordinary call, a field, a slice, a map, a variable, a return),
+// called through an interface, or handed a router read from a field or an element
+// may run on any router, and its parameter is not the one its own registrations
+// are placed under (issue #1133).
+func (t *LazyTree) reachKnown(edge *metadata.CallGraphEdge) bool {
+	c := edge.Capture
+	if c.FromFunc == "" || t.scopesCallback == nil {
+		return false
+	}
+	param := metadata.FuncParamKey(c.FromFunc, edge.CalleeVarName)
+	if known, asked := t.reachMemo[param]; asked {
+		return known
+	}
+	known := t.reachFor([]string{c.FromFunc, param})
+	if t.reachMemo == nil {
+		t.reachMemo = map[string]bool{}
+	}
+	t.reachMemo[param] = known
+	return known
+}
+
+// reachFor answers reachKnown for the function with these FuncValueUses keys.
+func (t *LazyTree) reachFor(keys []string) bool {
+	// The answer does not depend on the order the sets are read in.
+	need := map[string]bool{}
+	seen := map[string]bool{}
+	for len(keys) > 0 {
+		fn := keys[0]
+		keys = keys[1:]
+		if seen[fn] {
+			continue
+		}
+		seen[fn] = true
+		for at := range t.meta.FuncValueUses[fn] {
+			if at == "" {
+				return false
+			}
+			need[at] = true
+		}
+		for caller := range t.meta.FuncCallers[fn] {
+			keys = append(keys, caller)
+		}
+	}
+	if len(need) == 0 {
+		return true
+	}
+	for i := range t.meta.CallGraph {
+		edge := &t.meta.CallGraph[i]
+		at := metadata.FuncUseSite(getString(t.meta, edge.Position), getString(t.meta, edge.Callee.Name))
+		if need[at] && t.scopesCallback(edge) {
+			delete(need, at)
+		}
+	}
+	return len(need) == 0
 }
 
 // registersOrLeads reports whether a call is a registration, leads to one, or has

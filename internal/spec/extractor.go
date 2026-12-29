@@ -523,6 +523,9 @@ type Extractor struct {
 	// could not be read at all, so the routes behind them are documented without
 	// any security the variable may carry.
 	securityUnread []MiddlewareRef
+	// withUnguarded lists the With calls whose routes are documented without the
+	// security their middleware carries (with_report.go).
+	withUnguarded []string
 	// securityCovered collects variables a mapping naming only a package or
 	// receiver matches, which decides nothing about what they hold.
 	securityCovered []MiddlewareRef
@@ -713,6 +716,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	for _, r := range routes {
 		e.recordPathVarKeyMismatches(r)
 	}
+	e.reportWithRouters(routes)
 	return routes
 }
 

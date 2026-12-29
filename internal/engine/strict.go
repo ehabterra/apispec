@@ -199,6 +199,10 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 		"%d middleware variable(s) are covered only by a mapping on a package or receiver, which says nothing about what they hold, so the operations behind them are documented without its scheme: %s.%s",
 		len(e.packageMappedMiddleware), namedMiddleware(e.packageMappedMiddleware), intspec.VariableMiddlewareAdvice)
 
+	add(StrictSecurity, len(e.unguardedWith),
+		"%d router(s) from With carry authentication middleware, and routes registered on them may be documented WITHOUT it: %s.%s",
+		len(e.unguardedWith), strings.Join(e.unguardedWith, ", "), intspec.UnguardedWithAdvice)
+
 	// Two shapes of "the endpoint is missing entirely", reported apart because
 	// the remedies are different and a run can only be in one of them: nothing
 	// matched at all, or registrations matched and lost their path. Ordered the
@@ -229,6 +233,11 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 		add(StrictTruncation, 1,
 			"tree expansion stopped at the node budget (%d) — the spec is incomplete by an unknown amount, raise --max-nodes",
 			e.expansionStats.Limit)
+	}
+	if n := e.expansionStats.ChildLimitCount; n > 0 {
+		add(StrictTruncation, n,
+			"calls past the limit of %d on one router or function were left out, in %d function(s): %s — routes may be missing or at a wrong path, raise --max-children",
+			e.expansionStats.ChildLimit, n, strings.Join(e.expansionStats.ChildLimitNames, ", "))
 	}
 	// One finding per budget rather than one total: the flag to reach for is the
 	// budget's own, so a count that merged two of them would name neither.

@@ -14,7 +14,11 @@
 
 package spec
 
-import "github.com/ehabterra/apispec/internal/metadata"
+import (
+	"slices"
+
+	"github.com/ehabterra/apispec/internal/metadata"
+)
 
 // Barren-subtree pruning (issue #318).
 //
@@ -333,6 +337,7 @@ func (e *Extractor) enableBarrenPruning() {
 		return v
 	})
 	lazy.SetMountPrefix(e.addsMountPrefix)
+	lazy.SetScopesCallback(e.scopesCallback)
 }
 
 // addsMountPrefix reports whether the call is a mount or group whose path is not
@@ -340,4 +345,18 @@ func (e *Extractor) enableBarrenPruning() {
 func (e *Extractor) addsMountPrefix(edge *metadata.CallGraphEdge) bool {
 	mount, ok := e.executeMountPattern(edgeOnlyNode{edge: edge})
 	return ok && len(mountSegments(mount.Path)) > 0
+}
+
+// scopesCallback reports whether the call runs the function it is handed on a
+// router it makes: a mount, or any other call on the framework's own router type,
+// as the mount patterns name it. The second is what covers chi's `r.Group(fn)`,
+// which mounts nothing. A project's own helper is neither, whatever its name.
+func (e *Extractor) scopesCallback(edge *metadata.CallGraphEdge) bool {
+	if _, ok := e.executeMountPattern(edgeOnlyNode{edge: edge}); ok {
+		return true
+	}
+	return slices.ContainsFunc(e.cfg.Framework.MountPatterns, func(p MountPattern) bool {
+		return (p.RecvType != "" || p.RecvTypeRegex != "") &&
+			matchesRecvType(e.contextProvider, &edge.Callee, p.RecvType, p.RecvTypeRegex)
+	})
 }

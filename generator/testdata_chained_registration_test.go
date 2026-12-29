@@ -51,6 +51,8 @@ func TestTestdata_ChainedRegistration(t *testing.T) {
 			"GET /helper/x": get, "DELETE /helper/y": del,
 			"GET /held/a": get, "POST /held/b": create,
 			"GET /v1/a": get, "POST /v1/b": create,
+			"GET /one/two/x": get, "GET /one/two/y": get, "GET /one/two/z": get,
+			"GET /passed/on/x": get, "DELETE /passed/on/y": del,
 		}},
 		{"gin_chained_registration", spec.DefaultGinConfig(), map[string]string{
 			"GET /two/x": get, "DELETE /two/y": del,
@@ -61,6 +63,8 @@ func TestTestdata_ChainedRegistration(t *testing.T) {
 			"GET /auth/x": get + " guarded", "DELETE /auth/y": del,
 			"GET /open/x": get, "DELETE /open/y": del + " guarded",
 			"GET /interface/x": get, "POST /interface/y": create, "DELETE /interface/y": del,
+			"GET /outer/inner/x": get + " guarded", "POST /outer/inner/y": create + " guarded",
+			"DELETE /outer/inner/y": del + " guarded",
 
 			// A Use in the statement guards what is chained after it alone.
 			"GET /scoped/x": get, "DELETE /scoped/y": del + " guarded", "POST /scoped/z": create + " guarded",

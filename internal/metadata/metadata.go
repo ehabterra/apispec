@@ -345,6 +345,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	metadata.initNames = buildInitNames(pkgs)
 	metadata.indexGenericReceivers(pkgs, fileToInfo)
 	metadata.recordSentRequests(pkgs, fileToInfo, fset)
+	metadata.recordFuncValueUses(pkgs, fileToInfo, fset)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
@@ -3525,7 +3526,7 @@ func (m *Metadata) capturedVariable(edge *CallGraphEdge, id *ast.Ident, call *as
 			handedTo = append(handedTo, callTaking(file, use))
 		}
 	}
-	c := &Capture{From: *from, Rewritten: m.writesOf(file, info, v) > 1, Late: late}
+	c := &Capture{From: *from, FromFunc: declaredFuncKey(file, info, v.Pos(), name), Rewritten: m.writesOf(file, info, v) > 1, Late: late, Param: isParamVar(v)}
 	if outer != nil {
 		c.At = m.positionIndex(outer.Pos(), fset)
 	}
@@ -3915,8 +3916,42 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 			return true
 		})
 
-		for argID, arg := range argMap {
-			if edge, ok := calleeMap[argID]; ok {
+		// Chained callees key calleeMap by callPosition(call) while handleCallExpr
+		// keeps arg.Position at call.Pos() for assignment matching. Index chained
+		// edges by their call.Pos() as a fallback so inline chained arguments like
+		// newBuilder().Handler() still link to their CallGraphEdge.
+		calleeByCallPos := make(map[string]*CallGraphEdge)
+		for _, edge := range calleeMap {
+			if edge.Callee.Position != edge.Position && edge.Position >= 0 {
+				if id := edge.Callee.InstanceID(); id != "" {
+					if at := strings.IndexByte(id, '@'); at >= 0 {
+						alt := id[:at] + "@" + metadata.StringPool.GetString(edge.Position)
+						// Several links of a chain share the key: the first one written.
+						if first := calleeByCallPos[alt]; first == nil || edge.Callee.Position < first.Callee.Position {
+							calleeByCallPos[alt] = edge
+						}
+					}
+				}
+			}
+		}
+		lookupCallee := func(arg *CallArgument) *CallGraphEdge {
+			if key := argCallKey(arg); key != "" {
+				if edge, ok := calleeMap[key]; ok {
+					// The argument is this call, so it takes the call's ID: its own
+					// names the first call of the chain, and what is registered on
+					// `reg(r.Group("/a").Group("/b"))` hung beside the group.
+					arg.idstr = strings.TrimPrefix(edge.Callee.InstanceID(), "*")
+					return edge
+				}
+			}
+			id := arg.ID()
+			if edge, ok := calleeMap[id]; ok {
+				return edge
+			}
+			return calleeByCallPos[id]
+		}
+		for _, arg := range argMap {
+			if edge := lookupCallee(arg); edge != nil {
 				arg.Edge = edge
 			}
 		}
@@ -3929,7 +3964,7 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 				if arg.Edge != nil || arg.GetKind() != KindCall {
 					continue
 				}
-				if linked, ok := calleeMap[arg.ID()]; ok {
+				if linked := lookupCallee(&arg); linked != nil {
 					arg.Edge = linked
 					edge.ParamArgMap[param] = arg
 				}
@@ -3980,6 +4015,137 @@ func getTypeWithGenerics(expr ast.Expr, info *types.Info) types.Type {
 // that could not be named). A chained call's ChainParent is read from this
 // result, never from the end of CallGraph: the receiver may record no edge at
 // all (`(Router(r)).GET(…)`) or have recorded one earlier.
+// argCallKey returns the call-graph key of a call argument that is chained on
+// another call, built from the position of its method selector, or "" when the
+// argument is not such a call. Every call of one chain shares call.Pos(), which
+// is the argument's Position, so looking a chained argument up by ID() finds
+// the first call of a chain that repeats a method name, while the chained
+// callee is keyed by its selector (callPosition; CodeRabbit review on PR #1159).
+func argCallKey(arg *CallArgument) string {
+	if arg == nil || arg.GetKind() != KindCall || arg.Fun == nil || arg.Meta == nil {
+		return ""
+	}
+	fun := arg.Fun
+	if fun.GetKind() == KindCall {
+		// factory()(7): key the outer invocation by its Lparen.
+		if lp := arg.Meta.directInvocPos[fun]; lp != "" {
+			id := arg.ID()
+			pos := arg.GetPosition()
+			if pos != "" && lp != pos && strings.HasSuffix(id, "@"+pos) {
+				return strings.TrimSuffix(id, "@"+pos) + "@" + lp
+			}
+		}
+		return ""
+	}
+	if fun.GetKind() != KindSelector || fun.Sel == nil || fun.Sel.Position < 0 {
+		return ""
+	}
+	chained := false
+	for x := fun.X; x != nil; {
+		switch x.GetKind() {
+		case KindCall:
+			chained = true
+			x = nil
+		case KindSelector:
+			x = x.X
+		default:
+			// An instantiation (recv.Step[int]()) is recorded as its own kind;
+			// look through it to the selector or call it instantiates.
+			if x.X == nil || (x.GetKind() != KindIndex && x.GetKind() != KindIndexList) {
+				return ""
+			}
+			x = x.X
+		}
+	}
+	if !chained {
+		return ""
+	}
+	id := arg.ID()
+	pos := arg.GetPosition()
+	sel := arg.Meta.StringPool.GetString(fun.Sel.Position)
+	if pos == "" || sel == "" || sel == pos || !strings.HasSuffix(id, "@"+pos) {
+		return ""
+	}
+	return strings.TrimSuffix(id, "@"+pos) + "@" + sel
+}
+
+// chainRepeatsName reports whether call, or a call it is chained on, is a
+// method call named name.
+func chainRepeatsName(call *ast.CallExpr, name string) bool {
+	for call != nil {
+		switch fn := ast.Unparen(call.Fun).(type) {
+		case *ast.SelectorExpr:
+			if fn.Sel.Name == name {
+				return true
+			}
+			// A field selection between calls (b.Step("a").Field.Step("b"))
+			// does not end the chain.
+			recv := ast.Unparen(fn.X)
+			for {
+				sel, ok := recv.(*ast.SelectorExpr)
+				if !ok {
+					break
+				}
+				recv = ast.Unparen(sel.X)
+			}
+			switch x := recv.(type) {
+			case *ast.CallExpr:
+				call = x
+			case *ast.IndexExpr:
+				c, _ := ast.Unparen(x.X).(*ast.CallExpr)
+				call = c
+			case *ast.IndexListExpr:
+				c, _ := ast.Unparen(x.X).(*ast.CallExpr)
+				call = c
+			default:
+				return false
+			}
+		case *ast.CallExpr:
+			call = fn
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// callPosition returns a source position that distinguishes chained calls in
+// one statement (e.g. app.Get("/a", h).Get("/b", h)). Every call in a chain
+// shares the root receiver's call.Pos(), so using call.Pos() gave two same-verb
+// calls the same InstanceID and dropped the rest from calleeMap (issue #1037).
+// Unchained calls keep call.Pos() so existing position records stay unchanged.
+func callPosition(call *ast.CallExpr) token.Pos {
+	switch fn := ast.Unparen(call.Fun).(type) {
+	case *ast.SelectorExpr:
+		for x := ast.Unparen(fn.X); x != nil; {
+			switch inner := x.(type) {
+			case *ast.CallExpr:
+				// Only a chain that calls the same method again needs the
+				// selector to tell the calls apart. A chain of different
+				// methods already has distinct IDs at call.Pos(), and moving
+				// the outer call off that position loses the mount prefix of
+				// the calls it is chained on when the chain is passed as an
+				// argument (CodeRabbit review on PR #1159).
+				if chainRepeatsName(inner, fn.Sel.Name) {
+					return fn.Sel.Pos()
+				}
+				return call.Pos()
+			case *ast.SelectorExpr:
+				x = ast.Unparen(inner.X)
+			case *ast.IndexExpr:
+				x = ast.Unparen(inner.X)
+			case *ast.IndexListExpr:
+				x = ast.Unparen(inner.X)
+			default:
+				return call.Pos()
+			}
+		}
+	case *ast.CallExpr:
+		return call.Lparen
+	}
+	return call.Pos()
+}
+
 func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]map[string]*ast.File, pkgName string, parentAssign *ast.AssignStmt, fileToInfo map[*ast.File]*types.Info, funcMap map[string]*ast.FuncDecl, fset *token.FileSet, metadata *Metadata, info *types.Info, calleeMap map[string]*CallGraphEdge, argMap map[string]*CallArgument) *CallGraphEdge {
 	// Skip type conversions as they are not function calls
 	if isTypeConversion(call, info) {
@@ -4043,6 +4209,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		// This is crucial for getting the *declared* generic type parameters
 		extractParamsAndTypeParams(call, info, args, paramArgMap, typeParamMap)
 
+		callPos := metadata.positionIndex(callPosition(call), fset)
 		cgEdge := &CallGraphEdge{
 			Args:              args,
 			ArgVars:           argVars,
@@ -4089,7 +4256,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		cgEdge.Callee = *cgEdge.NewCall(
 			metadata.StringPool.Get(calleeFunc),
 			metadata.StringPool.Get(calleePkg),
-			metadata.positionIndex(call.Pos(), fset),
+			callPos,
 			metadata.StringPool.Get(calleeParts),
 			metadata.StringPool.Get(calleeScope),
 		)

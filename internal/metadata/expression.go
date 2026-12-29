@@ -329,6 +329,13 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 	arg.Fun = fun
 	arg.Args = args
 	arg.SetPosition(meta.positionString(e.Pos(), fset))
+	// factory()(7): the outer invocation is keyed by its Lparen (callPosition).
+	if _, ok := ast.Unparen(e.Fun).(*ast.CallExpr); ok && meta != nil {
+		if meta.directInvocPos == nil {
+			meta.directInvocPos = map[*CallArgument]string{}
+		}
+		meta.directInvocPos[fun] = meta.positionString(e.Lparen, fset)
+	}
 
 	// Check if this is a type conversion rather than a function call
 	if isTypeConversion(e, info) {

@@ -192,8 +192,14 @@ type Metadata struct {
 	// identity (see declName). Not serialised; built before any function is
 	// recorded.
 	initNames map[*ast.FuncDecl]string
-	Packages  map[string]*Package `yaml:"packages,omitempty"`
-	CallGraph []CallGraphEdge     `yaml:"call_graph,omitempty"`
+
+	// directInvocPos maps the Fun of a direct invocation, factory()(7), to the
+	// position that keys the outer invocation's edge (its Lparen). Both calls
+	// share call.Pos(), so the argument's own ID names the inner call. Keyed by
+	// the Fun pointer, which a ParamArgMap copy shares. Not serialised.
+	directInvocPos map[*CallArgument]string
+	Packages       map[string]*Package `yaml:"packages,omitempty"`
+	CallGraph      []CallGraphEdge     `yaml:"call_graph,omitempty"`
 
 	// recordable caches recordableVars per function. Not serialised.
 	recordableMu sync.Mutex
@@ -313,6 +319,18 @@ type Metadata struct {
 	uses map[*types.Info]map[types.Object][]token.Pos
 	// writes counts the values each variable of a file is given (writesOf).
 	writes map[*ast.File]map[types.Object]int
+
+	// FuncValueUses are the places a declared function is used as a value rather
+	// than called, by the function's types.Func.FullName. Each use is the call
+	// it is an argument of (FuncUseSite), or empty when it is used any other way
+	// (stored in a field, slice, map or variable, returned, or run through an
+	// interface). A function with
+	// no entry is only ever called. See Capture.FromFunc.
+	FuncValueUses map[string]map[string]bool `yaml:"-"`
+	// FuncCallers are the keys of the declared functions that hand a function a
+	// value they were given themselves, by the parameter that takes it
+	// (FuncParamKey). The function is reached in every way they are.
+	FuncCallers map[string]map[string]bool `yaml:"-"`
 
 	// Enhanced fields for tracker tree simplification
 	assignmentRelationships map[AssignmentKey]*AssignmentLink `yaml:"-"`
@@ -2400,6 +2418,13 @@ type Capture struct {
 	// what runs inside it a scope of its own
 	// (`r.Group("/api", func() { r.Get("/x", h) })`).
 	HandedTo []int
+	// Param is set when the captured variable is a parameter of From (whether
+	// From is a function literal or a declared function/method), rather than a
+	// local variable declared in its body (issue #1133).
+	Param bool `yaml:"-"`
+	// FromFunc keys From in Metadata.FuncValueUses when From is a declared
+	// function or method; empty when From is a function literal.
+	FromFunc string `yaml:"-"`
 }
 
 // CallGraphEdge represents an edge in the call graph
