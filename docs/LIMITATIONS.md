@@ -220,7 +220,8 @@ right as far as they go, they just say less than your code knows.
   server serves them. Three things stay as before: a copy of a function
   parameter (`func mount(app fiber.Router) { api := app; if on { api = app.Group("/x") } }`)
   has no group to compare with, so only the replacement is documented, and a
-  literal condition (`if true`) is not folded, so both paths are documented.
+  literal condition (`if true`) is not folded, so both paths are documented. A
+  helper called with the copy and with another router keeps one of the two.
   `--strict` doesn't report these
   ([#1199](https://github.com/ehabterra/apispec/issues/1199)).
 - **A router that a function returns as `http.Handler` hides its routes when a

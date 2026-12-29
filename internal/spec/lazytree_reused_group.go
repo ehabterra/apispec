@@ -297,10 +297,15 @@ func outermost(reach []*metadata.AssignmentLink, madeFrom groupOrigins, addsPref
 // addsPrefix reports whether the calls that make a write's group, the last one
 // and those it is chained on, put a prefix in front of its routes.
 func (t *LazyTree) addsPrefix(rel *metadata.AssignmentLink) bool {
+	return t.edgeAddsPrefix(rel.Edge)
+}
+
+// edgeAddsPrefix is addsPrefix for the call itself.
+func (t *LazyTree) edgeAddsPrefix(call *metadata.CallGraphEdge) bool {
 	if t.mountPrefix == nil {
 		return false
 	}
-	for edge := rel.Edge; edge != nil; edge = edge.ChainParent {
+	for edge := call; edge != nil; edge = edge.ChainParent {
 		if t.mountPrefix(edge) {
 			return true
 		}
@@ -372,21 +377,10 @@ func (n *LazyNode) groupLineage() (lineage []*metadata.CallGraphEdge, ok bool) {
 			// A router handed to a helper is a frame for the node that made it,
 			// and the helper's calls listed there are that node's own (#1199).
 			isWrite = false
-			var copied *metadata.CallGraphEdge
-			held := false
-			for _, id := range cur.argProducerIDs() {
-				e := n.tree.groupWriteAt[id]
-				if e == nil {
-					continue
+			if id := cur.copiedProducerID(); id != "" {
+				if e := n.tree.groupWriteAt[id]; e != nil {
+					edge, w, isWrite = e, writes[e], true
 				}
-				if n.hasAncestorEdge(e) {
-					held = true // already placed by the node it hangs under
-				} else if copied == nil && n.tree.copyEdges[e] {
-					copied = e
-				}
-			}
-			if copied != nil && !held {
-				edge, w, isWrite = copied, writes[copied], true
 			}
 		}
 		if !isWrite || slices.Contains(lineage, edge) {
@@ -421,7 +415,7 @@ func (n *LazyNode) groupLineage() (lineage []*metadata.CallGraphEdge, ok bool) {
 			continue
 		}
 		for _, rel := range rels {
-			if n.tree.copyWrites[rel] {
+			if n.tree.copyWrites[rel] && !n.tree.addsPrefix(rel) {
 				lineage = append(lineage, rel.Edge)
 			}
 		}
@@ -788,4 +782,34 @@ func (n *LazyNode) hasAncestorEdge(edge *metadata.CallGraphEdge) bool {
 		}
 	}
 	return false
+}
+
+// copiedProducerID is the producer of the router a helper's argument stands for
+// where the variable holds a plain copy of it, and "" where it does not. Such
+// an argument hangs where the helper is called, not under that router's node,
+// so what the router carries (its middleware) does not reach it by containment
+// (#1199).
+func (n *LazyNode) copiedProducerID() string {
+	if !n.isArgument || n.arg == nil || n.edge == nil || n.tree.copyWrites == nil {
+		return ""
+	}
+	for _, rel := range n.tree.argWrites[argSite{n.edge, n.arg.GetName()}] {
+		if n.tree.copyWrites[rel] && !n.tree.addsPrefix(rel) && !n.hasAncestorEdge(rel.Edge) {
+			return producerKeyOf(rel)
+		}
+	}
+	var found string
+	for _, id := range n.argProducerIDs() {
+		e := n.tree.groupWriteAt[id]
+		if e == nil {
+			continue
+		}
+		if n.hasAncestorEdge(e) {
+			return "" // already placed by the node it hangs under
+		}
+		if found == "" && n.tree.copyEdges[e] && !n.tree.edgeAddsPrefix(e) {
+			found = id
+		}
+	}
+	return found
 }

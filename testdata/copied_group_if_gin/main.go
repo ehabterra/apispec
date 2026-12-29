@@ -10,6 +10,10 @@ func helper(g gin.IRouter) {
 	g.GET("/helped", ok)
 }
 
+func apiHelper(g gin.IRouter) {
+	g.GET("/api-helped", ok)
+}
+
 func main() {
 	e := gin.New()
 	e.GET("/health", ok)
@@ -29,7 +33,7 @@ func main() {
 		api = e.Group("/base")
 	}
 	api.GET("/direct", ok)
-	helper(api)
+	apiHelper(api)
 	sub := api.Group("/sub")
 	sub.GET("/inner", ok)
 

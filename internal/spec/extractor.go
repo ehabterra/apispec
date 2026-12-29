@@ -992,12 +992,45 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 		// same caller scope, so gather it per-caller and fold it into each
 		// child's carried security.
 		children := e.fieldScopedChildren(node.GetChildren())
+		mountMW = mergeMW(mountMW, e.copiedRouterSecurity(node))
 		routerByCaller := e.collectRouterSecurityByCaller(children)
 		for _, child := range children {
 			childMW := mergeMW(mountMW, e.routerSecurityFor(routerByCaller, child))
 			e.traverseForRoutesWithVisited(child, frame, mountPath, mountTags, mountDynParams, childMW, routes, visited)
 		}
 	}
+}
+
+// copiedRouterSecurity is the router-scope middleware (`Use`) of the router a
+// helper's argument stands for when the variable holds a plain copy of it. The
+// helper's routes hang where it is called, not under that router's node, which
+// is where a direct registration on the variable finds the `Use` as a sibling;
+// without it the copy is documented open while the server guards it (#1199).
+func (e *Extractor) copiedRouterSecurity(node TrackerNodeInterface) []MiddlewareRef {
+	n, ok := node.(*LazyNode)
+	if !ok || len(e.securityMatchers) == 0 {
+		return nil
+	}
+	id := n.copiedProducerID()
+	if id == "" {
+		return nil
+	}
+	var refs []MiddlewareRef
+	for _, edge := range n.tree.receiverChildren[id] {
+		var bestPriority int
+		var best []MiddlewareRef
+		found := false
+		for _, m := range e.securityMatchers {
+			if m.Scope() != SecurityScopeRouter || !m.MatchEdge(edge) {
+				continue
+			}
+			if p := m.GetPriority(); !found || p > bestPriority {
+				best, bestPriority, found = m.ExtractMiddlewareFromEdge(edge), p, true
+			}
+		}
+		refs = append(refs, best...)
+	}
+	return refs
 }
 
 // verbScope is a sub-router that serves only some verbs: every route registered

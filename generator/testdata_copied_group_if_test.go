@@ -62,7 +62,7 @@ func TestTestdata_CopiedGroupIf(t *testing.T) {
 				{"/pub/x", "/pub/priv/x"},
 				{"/pub/helped", "/pub/priv/helped"},
 				{"/direct", "/base/direct"}, // the engine held in a router variable
-				{"/helped", "/base/helped"},
+				{"/api-helped", "/base/api-helped"},
 				{"/sub/inner", "/base/sub/inner"},
 				{"/pub/c", "/pub/a/c"}, {"/pub/c", "/pub/b/c"}, {"/pub/c", "/pub/a/b/c"},
 			},
@@ -139,5 +139,39 @@ func TestTestdata_CopiedGroupIf_Literal(t *testing.T) {
 		if _, ok := out.Paths[p]; !ok {
 			t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
 		}
+	}
+}
+
+// TestTestdata_CopiedGroupGuard locks in the guard of each path of a copied and
+// replaced router (#1199). The unprefixed path is served by the router the copy
+// stands for, so it has that router's middleware, also for a helper handed the
+// variable, where the registration is not written below the router's call. A
+// copy is not guarded by what only the replacement was given.
+func TestTestdata_CopiedGroupGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  func() *spec.APISpecConfig
+	}{
+		{"gin", spec.DefaultGinConfig},
+		{"fiber", spec.DefaultFiberConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := loadTestdata(t, "copied_group_guard_"+tc.name, tc.cfg())
+			guarded := map[string]bool{
+				"/direct": true, "/base/direct": true, "/helped": true, "/base/helped": true,
+				"/pub/x": false, "/pub/open-helped": false,
+				"/pub/priv/x": true, "/pub/priv/open-helped": true,
+			}
+			for path, want := range guarded {
+				item, ok := out.Paths[path]
+				if !ok || item.Get == nil {
+					t.Errorf("%s missing; have %v", path, mapPathKeys(out.Paths))
+					continue
+				}
+				if got := item.Get.Security != nil && len(*item.Get.Security) > 0; got != want {
+					t.Errorf("GET %s: guarded = %v, want %v", path, got, want)
+				}
+			}
+		})
 	}
 }
