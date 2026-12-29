@@ -110,7 +110,7 @@ var knownRouteGaps = map[string][]routeGap{
 		}},
 	},
 	"reused_group_auth_gin": {
-		{1199, "a group replaced under an if loses its other path", []string{
+		{1199, "a group a helper makes from a group replaced under an if keeps one of its two paths", []string{
 			"GET /team/private/files/list",
 		}},
 	},
