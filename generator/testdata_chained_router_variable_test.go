@@ -49,18 +49,20 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 			"/p6/q6/a",     // a builder returning the router
 			"/p7/q7/a",     // one variable written twice
 			"/p8/q8/b",     //
-			"/p9/q9/a",     // two variables on one line
+			"/p9/q9/a",     // two variables
 			"/p10/q10/b",   //
 			"/{pfx}/q11/a", // a call in the first link's argument stays a placeholder
 			"/p12/q12/a",   // no variable
 			"/p13/q13/a",   // one variable per link
 			"/p14/q14/a",   // passed around a cycle
+			"/p16/q16/a",   // returned from the function that chains it
 			"/pm/qm/a",     // the same chain in main
 		}},
 		{"chained_group_variable", spec.DefaultGinConfig(), []string{
 			"/p1/q1/a", "/p2/q2/s2/a", "/p4/q4/a", "/p5/q5/a", "/p6/q6/a",
 			"/p7/q7/a", "/p8/q8/b", "/p9/q9/a", "/p10/q10/b", "/{pfx}/q11/a",
-			"/p12/q12/a", "/p13/q13/a", "/p14/q14/a", "/p15/q15/a", "/pm/qm/a",
+			"/p12/q12/a", "/p13/q13/a", "/p14/q14/a", "/p15/q15/a", "/p16/q16/a", "/m/p17/q17/a", "/n/p17/q17/b",
+			"/p20/a", "/v18/a", "/v19/a", "/pm/qm/a",
 		}},
 		{"chained_group_variable_echo", spec.DefaultEchoConfig(), []string{
 			"/p1/q1/a", "/p2/q2/a", "/p3/q3/s3/a", "/pm/qm/a",
@@ -73,6 +75,7 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			out := loadTestdataWithFixtureConfig(t, tc.fixture, tc.cfg)
 			noDanglingRefs(t, out)
+			noUnresolvedPlaceholders(t, out)
 			got := mapPathKeys(out.Paths)
 			slices.Sort(got)
 			want := slices.Clone(tc.want)

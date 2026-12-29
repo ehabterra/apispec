@@ -289,6 +289,7 @@ func (r *returnResolver) resolveReturned(pe *metadata.CallGraphEdge, idx int, in
 				return returnPlace{}, false // reassigned on some path: no one producer
 			}
 			inner, ok = r.holder(rels[0].Edge, rels[0].Assignment.ReturnIndex, self, hops+1)
+			println("DBG", name, ok, inner.key, len(inner.path), rels[0].Edge.Callee.Name)
 			break
 		}
 		arg, isParam := pe.ParamArgMap[name]
@@ -523,13 +524,6 @@ func (r *returnResolver) invocationPlaces(pe *metadata.CallGraphEdge, idx int, h
 // expansion stops at the recursive call, so a node keyed by it, beneath a copy
 // of itself, never materialises, and edges bound there would vanish.
 func (r *returnResolver) holder(e *metadata.CallGraphEdge, idx int, in invocation, hops int) (returnPlace, bool) {
-	if e.ChainParent != nil {
-		// The value of a chain is held by its root: a link made to the last
-		// call of one (`s := r.PathPrefix("/a").Subrouter()`) is followed there.
-		if root := r.t.chainRoot(e, r.t.meta.Callers[e.Caller.BaseID()]); root != nil {
-			e = root
-		}
-	}
 	before := r.dead
 	if p, ok, wait := r.follow(e, idx, in, hops); ok || wait {
 		return p, ok
@@ -559,6 +553,16 @@ func (r *returnResolver) holder(e *metadata.CallGraphEdge, idx int, in invocatio
 // chain picks one invocation's copy among those, so it must extend the tree
 // place; when it does not, the tree has no such copy and there is no place.
 func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, hops int) ([]string, bool) {
+	if e.ChainParent != nil {
+		// A chained call is listed under its chain parent but parented at the
+		// call-site scope (chainChildren), so its ancestry is the parent's. The parent is found by identity:
+		// ChainParent is taken while the call graph is still being built.
+		parent := r.t.chainParentOf(e)
+		if parent == nil {
+			return nil, false
+		}
+		return r.parentPath(parent, in, hops+1)
+	}
 	f, inside := r.frame(in)
 	if inside {
 		if b, ok := r.boundTo[f.site][e]; ok {
@@ -1408,11 +1412,24 @@ func (t *LazyTree) bodyEdge(c *metadata.Call, rv metadata.CallArgument) *metadat
 	return t.chainRoot(found, bucket)
 }
 
+// chainParentOf returns the edge of e's chain parent among the calls of e's
+// function body, or nil when e is not chained or the parent has no edge there.
+func (t *LazyTree) chainParentOf(e *metadata.CallGraphEdge) *metadata.CallGraphEdge {
+	if e.ChainParent == nil {
+		return nil
+	}
+	id := e.ChainParent.Callee.ID()
+	for _, c := range t.meta.Callers[e.Caller.BaseID()] {
+		if c.Callee.ID() == id {
+			return c
+		}
+	}
+	return nil
+}
+
 // chainRoot returns the root call of the chain e ends, found in bucket (the
-// calls of one function body), or e itself when it is not chained. A variable
-// assigned a chain is linked to its LAST call (#1184), and the node the rest of
-// the return resolution works with is the chain's root, so a place is asked for
-// the root's.
+// calls of one function body), or e itself when it is not chained. A returned
+// chain expression is one value produced by the chain hanging under its root.
 //
 // ChainParent is followed by identity, not by pointer: it is taken while the
 // call graph is still being appended to, so it can point into a superseded

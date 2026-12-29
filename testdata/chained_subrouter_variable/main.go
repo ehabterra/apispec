@@ -71,7 +71,7 @@ func twice(r *mux.Router) {
 	x.HandleFunc("/b", h).Methods("GET") // /p8/q8/b
 }
 
-// two variables with chains on one line
+// two variables, each with a chain
 func pair(r *mux.Router) {
 	x := r.PathPrefix("/p9").Subrouter().PathPrefix("/q9").Subrouter()
 	y := r.PathPrefix("/p10").Subrouter().PathPrefix("/q10").Subrouter()
@@ -95,6 +95,12 @@ func split(r *mux.Router) {
 	b := r.PathPrefix("/p13").Subrouter()
 	s := b.PathPrefix("/q13").Subrouter()
 	s.HandleFunc("/a", h).Methods("GET") // /p13/q13/a
+}
+
+// the chained variable is returned
+func retTwo(r *mux.Router) *mux.Router {
+	s := r.PathPrefix("/p16").Subrouter().PathPrefix("/q16").Subrouter()
+	return s
 }
 
 // a tangle: the chained variable is handed around a cycle
@@ -131,5 +137,7 @@ func main() {
 	inline(r)
 	split(r)
 	cyclic(r)
+	rt := retTwo(r)
+	rt.HandleFunc("/a", h).Methods("GET") // /p16/q16/a
 	_ = http.ListenAndServe(":8080", r)
 }

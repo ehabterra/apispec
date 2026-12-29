@@ -391,9 +391,7 @@ documented as a string; `echo.QueryParamsBinder`,
   ([#833](https://github.com/ehabterra/apispec/issues/833)). A chain that starts
   with its only `PathPrefix` is read, whether it leads to a `Subrouter()` or to a
   handler. Of two `PathPrefix` calls in one chain only the first is documented
-  ([#1194](https://github.com/ehabterra/apispec/issues/1194)). In v0.5.21 that also
-  happens with a `Subrouter()` between them, when the result is kept in a variable
-  outside `main` ([#1184](https://github.com/ehabterra/apispec/issues/1184)). So give each
+  ([#1194](https://github.com/ehabterra/apispec/issues/1194)). So give each
   subrouter its own variable: `p := r.PathPrefix("/p").Subrouter()`, then
   `q := p.PathPrefix("/q").Subrouter()`.
 - **Static files outside gin, echo and httprouter.** fiber's `app.Static`

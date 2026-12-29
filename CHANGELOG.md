@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   did the same on gin, echo and fiber, with nothing reported. The same forms
   with a method, a builder that returns the router, `StrictSlash` between the
   links, or the variable passed to a helper were wrong too. The variable now
-  holds the last call of the chain (#1184, #1070).
+  holds the last call of the chain, also when the function returns it
+  (#1184, #1070).
 
 ## [0.5.21] - 2026-12-29
 

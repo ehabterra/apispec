@@ -86,6 +86,46 @@ func split(r *gin.Engine) {
 	s.GET("/a", h) // /p13/q13/a
 }
 
+// the chained variable is returned, one caller and two callers
+func retTwo(r *gin.Engine) *gin.RouterGroup {
+	g := r.Group("/p16").Group("/q16")
+	return g
+}
+
+func retNested(r *gin.RouterGroup) *gin.RouterGroup {
+	g := r.Group("/p17").Group("/q17")
+	return g
+}
+
+// one link, returned: right before and after the fix
+func retOne(r *gin.Engine) *gin.RouterGroup {
+	g := r.Group("/p20")
+	return g
+}
+
+// the last call of the chain is the project's own method: its return is the value
+type app struct{ r *gin.Engine }
+
+func newApp(r *gin.Engine) *app { return &app{r} }
+
+func (a *app) v1() *gin.RouterGroup { return a.r.Group("/v18") }
+
+func ownRet(r *gin.Engine) *gin.RouterGroup {
+	g := newApp(r).v1()
+	return g
+}
+
+// the same without the chain: right before and after the fix
+type app2 struct{}
+
+func (a *app2) v1(r *gin.Engine) *gin.RouterGroup { return r.Group("/v19") }
+
+func ownCtl(r *gin.Engine) *gin.RouterGroup {
+	a := &app2{}
+	g := a.v1(r)
+	return g
+}
+
 func ping(x *gin.RouterGroup, n int) {
 	if n > 0 {
 		pong(x, n-1)
@@ -117,6 +157,14 @@ func main() {
 	wrapped(r)
 	split(r)
 	cyclic(r)
+	retTwo(r).GET("/a", h) // /p16/q16/a
+	n := retNested(r.Group("/m"))
+	n.GET("/a", h) // /m/p17/q17/a
+	o := retNested(r.Group("/n"))
+	o.GET("/b", h)         // /n/p17/q17/b
+	retOne(r).GET("/a", h) // /p20/a
+	ownRet(r).GET("/a", h) // /v18/a
+	ownCtl(r).GET("/a", h) // /v19/a
 	_ = http.ListenAndServe(":8081", build())
 	_ = r.Run()
 }
