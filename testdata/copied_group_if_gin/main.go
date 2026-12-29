@@ -47,7 +47,7 @@ func main() {
 	if true {
 		t = pub.Group("/taken")
 	}
-	t.GET("/x", ok)
+	t.GET("/tx", ok)
 
 	// Two independent ifs: every combination is served.
 	two := pub

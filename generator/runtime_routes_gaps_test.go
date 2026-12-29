@@ -55,6 +55,11 @@ var knownRouteGaps = map[string][]routeGap{
 			"GET /e/{}/x", "GET /f/{}/y", "GET /g/g2/g3/deep",
 		}},
 	},
+	"copied_group_cut_gin": {
+		{1199, "a router copied from a variable that is written again, or from one slot of a call's results, is not given a second path (on purpose)", []string{
+			"GET /h1", "GET /x1", "GET /second/h2", "GET /second/x2",
+		}},
+	},
 	"forwarded_helper_reinvoked": {
 		{676, "a router group held in a struct field loses its prefix (pinned on purpose)", []string{
 			"GET /cd/c3", "GET /cd/c4", "GET /cd/m1", "GET /cd/m2", "GET /td/t3", "GET /td/t4",

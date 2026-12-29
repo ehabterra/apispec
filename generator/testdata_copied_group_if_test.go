@@ -109,9 +109,17 @@ func TestTestdata_CopiedGroupIf(t *testing.T) {
 		})
 	}
 
+	out := loadTestdata(t, "copied_group_if_fiber", spec.DefaultFiberConfig())
+	// A path registered with two verbs is documented with both at each prefix.
+	for _, p := range []string{"/devices", "/{BasePath}/devices"} {
+		item := out.Paths[p]
+		if item.Get == nil || item.Post == nil {
+			t.Errorf("%s: GET %v, POST %v; both are registered", p, item.Get != nil, item.Post != nil)
+		}
+	}
+
 	// The prefix that is set at run time is a parameter of the paths under it,
 	// and only of those.
-	out := loadTestdata(t, "copied_group_if_fiber", spec.DefaultFiberConfig())
 	has := func(path string) bool {
 		for _, p := range out.Paths[path].Get.Parameters {
 			if p.Ref != "" || p.Name == "BasePath" {
@@ -135,7 +143,7 @@ func TestTestdata_CopiedGroupIf(t *testing.T) {
 // the same condition always was. Flip this when literal conditions are folded.
 func TestTestdata_CopiedGroupIf_Literal(t *testing.T) {
 	out := loadTestdata(t, "copied_group_if_gin", spec.DefaultGinConfig())
-	for _, p := range []string{"/pub/taken/x", "/pub/x"} {
+	for _, p := range []string{"/pub/taken/tx", "/pub/tx"} {
 		if _, ok := out.Paths[p]; !ok {
 			t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
 		}
@@ -173,5 +181,38 @@ func TestTestdata_CopiedGroupGuard(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTestdata_CopiedGroupCut locks in where a copy gets no second path (#1199):
+// the router it copies must have exactly one write, the call that made it. A
+// later plain write (stale), a slot of a call's several results (slot) and a
+// copy of an unguarded router beside a replacement (unrelated) keep the paths
+// they had, and what a copy is given is only what its own router carries.
+func TestTestdata_CopiedGroupCut(t *testing.T) {
+	out := loadTestdata(t, "copied_group_cut_gin", spec.DefaultGinConfig())
+	// guarded[path] is whether GET path is documented with a guard.
+	guarded := map[string]bool{
+		"/new/x1": false, "/new/h1": false, // stale: the later write is not the group
+		"/repl/x2": false, "/repl/h2": false, // slot: which result is not known
+		"/x3": true, "/h3": true, "/priv/x3": true, "/priv/h3": true,
+		"/x4": true, "/h4": true, "/base/x4": false, "/base/h4": false,
+		"/root/x5": true, "/root/h5": true, "/root/priv/x5": true, "/root/priv/h5": true,
+	}
+	for path, want := range guarded {
+		item, ok := out.Paths[path]
+		if !ok || item.Get == nil {
+			t.Errorf("%s missing; have %v", path, mapPathKeys(out.Paths))
+			continue
+		}
+		if got := item.Get.Security != nil && len(*item.Get.Security) > 0; got != want {
+			t.Errorf("GET %s: guarded = %v, want %v", path, got, want)
+		}
+	}
+	// Not invented: the old group and the first result.
+	for _, p := range []string{"/old/x1", "/old/h1", "/first/x2", "/first/h2", "/second/x2"} {
+		if _, ok := out.Paths[p]; ok {
+			t.Errorf("%s documented: the router is not what the copy holds", p)
+		}
 	}
 }

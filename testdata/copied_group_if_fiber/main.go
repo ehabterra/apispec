@@ -39,7 +39,7 @@ func build() *fiber.App {
 	if true {
 		t = app.Group("/taken")
 	}
-	t.Get("/x", ok)
+	t.Get("/tx", ok)
 
 	// Two independent ifs: every combination is served.
 	var two fiber.Router = app

@@ -35,9 +35,16 @@ import (
 // written more than once, gets no link and is read as before.
 func (t *LazyTree) addCopyWrites(writes map[string][]*metadata.AssignmentLink, recvEdgeKey func(string, *metadata.Call) string) {
 	meta := t.meta
+	// Only a variable whose one write, of any kind, is the call that made it
+	// stands for that call: a later plain write, or a slot of a call's several
+	// results, would make the copy hold something else.
 	single := map[string]*metadata.AssignmentLink{}
 	for local, rels := range writes {
-		if len(rels) == 1 {
+		if len(rels) != 1 || rels[0].Assignment.Tuple || rels[0].Assignment.ReturnIndex != 0 {
+			continue
+		}
+		name := getString(meta, rels[0].Assignment.VariableName)
+		if body := enclosingBody(meta, rels[0].Edge); countWrites(body.assigns[name]) == 1 {
 			single[local] = rels[0]
 		}
 	}
@@ -80,6 +87,17 @@ func (t *LazyTree) addCopyWrites(writes map[string][]*metadata.AssignmentLink, r
 			writes[local] = append(slices.Clone(rels), copies...)
 		}
 	}
+}
+
+// countWrites is the number of writes to a variable in a body, shadows left out.
+func countWrites(as []metadata.Assignment) int {
+	n := 0
+	for i := range as {
+		if !as[i].Shadow {
+			n++
+		}
+	}
+	return n
 }
 
 // reusedGroups is the variables of a tree that hold more than one group in turn
@@ -793,7 +811,15 @@ func (n *LazyNode) copiedProducerID() string {
 	if !n.isArgument || n.arg == nil || n.edge == nil || n.tree.copyWrites == nil {
 		return ""
 	}
-	for _, rel := range n.tree.argWrites[argSite{n.edge, n.arg.GetName()}] {
+	rels := n.tree.argWrites[argSite{n.edge, n.arg.GetName()}]
+	// Another write that already places the argument beneath it is the one it
+	// stands for: the copy's router does not carry over, whatever the order.
+	if slices.ContainsFunc(rels, func(rel *metadata.AssignmentLink) bool {
+		return !n.tree.copyWrites[rel] && n.hasAncestorEdge(rel.Edge)
+	}) {
+		return ""
+	}
+	for _, rel := range rels {
 		if n.tree.copyWrites[rel] && !n.tree.addsPrefix(rel) && !n.hasAncestorEdge(rel.Edge) {
 			return producerKeyOf(rel)
 		}
