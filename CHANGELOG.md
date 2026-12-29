@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Routes registered through a local function variable are documented.** A
+  function held in a local variable (`reg := func(g *gin.RouterGroup) { … }`,
+  then `reg(r.Group("/g"))`) registered nothing; its routes are now documented
+  under the prefix of the group it is called with, as for a declared function.
+  A method value keeps its router (`get := g.GET` documents `/mv/get`). When
+  more than one function can reach the call, as after a reassignment on a
+  branch or through a pointer method, or when the method value's receiver name
+  means another variable at the call or the receiver is a field, the call is
+  left as before (#999).
 - **Auth middleware without a mapping is now reported on gin, fiber and echo.**
   Middleware that reads `c.GetHeader("Authorization")`, a cookie or a query
   value such as `c.QueryParam("api_key")`, or answers 401, was reported only on
@@ -55,15 +64,6 @@ Fixed. To stay on the earlier output for now, install `@v0.5.20`.
 
 ### Fixed
 
-- **Routes registered through a local function variable are documented.** A
-  function held in a local variable (`reg := func(g *gin.RouterGroup) { … }`,
-  then `reg(r.Group("/g"))`) registered nothing; its routes are now documented
-  under the prefix of the group it is called with, as for a declared function.
-  A method value keeps its router (`get := g.GET` documents `/mv/get`). When
-  more than one function can reach the call, as after a reassignment on a
-  branch or through a pointer method, or when the method value's receiver name
-  means another variable at the call or the receiver is a field, the call is
-  left as before (#999).
 - **A chi router from `With` that is kept in a variable is reported.** Routes on
   it are still shown as open: the document does not change in this release. Before,
   the run said nothing about `a := r.With(auth); a.Get("/x", h)`, where `/x` is
