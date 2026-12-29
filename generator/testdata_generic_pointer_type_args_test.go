@@ -43,6 +43,7 @@ func TestTestdata_GenericPointerTypeArgs(t *testing.T) {
 		{"/pair", "Pair_string-ptr--User", "value", ref("User")},
 		{"/nested", "Env_ptr--Env_User", "data", ref("Env_User")},
 		{"/slice-of-nested", "Env__Env_User", "data", list("Env_User")},
+		{"/gap-under-pointer", "Env_ptr--Pair_any-User", "data", ref("Pair_any-User")},
 		{"/value", "Env_User", "data", ref("User")},
 		{"/variable", "Env_ptr--User", "data", ref("User")},
 	} {
@@ -58,6 +59,12 @@ func TestTestdata_GenericPointerTypeArgs(t *testing.T) {
 		}
 		if string(got) != tc.want {
 			t.Errorf("%s: %s.%s = %s, want %s", tc.path, tc.component, tc.field, got, tc.want)
+		}
+	}
+	// The anonymous struct has no rendering; User must stay in second place.
+	if pair := out.Components.Schemas[prefix+"Pair_any-User"]; pair != nil {
+		if got, _ := json.Marshal(pair.Properties["value"]); string(got) != ref("User") {
+			t.Errorf("Pair_any-User.value = %s, want %s", got, ref("User"))
 		}
 	}
 	assertBodies(t, out, "POST", "/request", ref("Env_ptr--User"), "204", "")

@@ -57,6 +57,9 @@ func main() {
 	http.HandleFunc("GET /slice-of-nested", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(Env[[]Env[User]]{})
 	})
+	http.HandleFunc("GET /gap-under-pointer", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(Env[*Pair[struct{ A string }, User]]{})
+	})
 	http.HandleFunc("POST /request", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&Env[*User]{})
 		w.WriteHeader(http.StatusNoContent)

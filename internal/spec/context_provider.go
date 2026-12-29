@@ -525,15 +525,7 @@ func (c *ContextProviderImpl) genericInstantiationName(base *metadata.CallArgume
 	}
 	ref := typemodel.Parse(baseStr)
 	core := ref.Core()
-	core.Args = nil
-	for _, a := range typeArgs {
-		if a == nil {
-			continue
-		}
-		if arg := c.genericArgRef(a); arg != nil {
-			core.Args = append(core.Args, arg)
-		}
-	}
+	core.Args = c.genericArgRefs(typeArgs)
 	if len(core.Args) == 0 {
 		// No renderable arguments: fall back to the base with its declared
 		// parameter brackets stripped, preserving its original encoding.
@@ -543,6 +535,29 @@ func (c *ContextProviderImpl) genericInstantiationName(base *metadata.CallArgume
 		return baseStr
 	}
 	return ref.Internal()
+}
+
+// genericArgRefs builds the TypeRefs of a list of type arguments. Arguments
+// bind to parameters by position, so one with no rendering (an anonymous
+// struct, say) ahead of a rendered one holds its place as `any`; skipping it
+// bound every later argument to the wrong parameter. It returns nil when none
+// can be rendered.
+func (c *ContextProviderImpl) genericArgRefs(typeArgs []*metadata.CallArgument) []*typemodel.TypeRef {
+	var refs []*typemodel.TypeRef
+	for i, a := range typeArgs {
+		if a == nil {
+			continue
+		}
+		ref := c.genericArgRef(a)
+		if ref == nil {
+			continue
+		}
+		for len(refs) < i {
+			refs = append(refs, typemodel.Parse("any"))
+		}
+		refs = append(refs, ref)
+	}
+	return refs
 }
 
 // genericArgRef builds the TypeRef of one type argument of a generic
@@ -565,16 +580,7 @@ func (c *ContextProviderImpl) genericArgRef(a *metadata.CallArgument) *typemodel
 		}
 	case metadata.KindIndexList:
 		if a.X != nil && len(a.Args) > 0 {
-			inners := make([]*typemodel.TypeRef, 0, len(a.Args))
-			for _, sub := range a.Args {
-				if sub == nil {
-					continue
-				}
-				if r := c.genericArgRef(sub); r != nil {
-					inners = append(inners, r)
-				}
-			}
-			if len(inners) > 0 {
+			if inners := c.genericArgRefs(a.Args); len(inners) > 0 {
 				if base := c.genericBaseRef(a.X); base != nil {
 					base.Args = inners
 					return base

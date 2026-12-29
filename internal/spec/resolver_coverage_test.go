@@ -376,6 +376,33 @@ func TestCovspecGenericInstantiation(t *testing.T) {
 		})
 	}
 
+	// An argument with no rendering keeps its place, so the next one still
+	// binds to its own parameter.
+	gap := wrap(metadata.KindStructType, nil)
+	pair := func(args ...*metadata.CallArgument) *metadata.CallArgument {
+		a := wrap(metadata.KindIndexList, ident("Pair"))
+		a.Args = args
+		return a
+	}
+	for _, tc := range []struct {
+		name string
+		lit  *metadata.CallArgument
+		want string
+	}{
+		{"gap in list", pair(gap, ident("User")), "Pair[any, User]"},
+		{"gap under pointer", index("Envelope", wrap(metadata.KindStar, pair(gap, ident("User")))), "Envelope[*Pair[any, User]]"},
+		{"gap under slice", index("Envelope", wrap(metadata.KindArrayType, pair(gap, ident("User")))), "Envelope[[]Pair[any, User]]"},
+		{"no renderable args", pair(gap, gap), "Pair"},
+		{"no renderable nested args", index("Envelope", wrap(metadata.KindStar, pair(gap, gap))), "Envelope"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := wrap(metadata.KindCompositeLit, tc.lit)
+			if got := cp.callArgToString(comp, nil); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
 	// Envelope[Pair[K,V]]: nested generic argument via KindIndexList.
 	t.Run("nested index-list arg", func(t *testing.T) {
 		innerList := covspecArg(meta, metadata.KindIndexList, "", "", "")
