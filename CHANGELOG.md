@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Auth middleware without a mapping is now reported on gin, fiber and echo.**
+  Middleware that reads `c.GetHeader("Authorization")`, a cookie or a query
+  value such as `c.QueryParam("api_key")`, or answers 401, was reported only on
+  chi and gorilla/mux, so on gin, fiber and echo the routes behind it looked
+  open and `--strict` passed. `--strict` can now fail on projects where it
+  passed before. Add a `securityMappings` entry for each name it lists, or choose
+  the categories `--strict` gates on. The spec itself does not change. A project type
+  named `Header` or `Request` is no longer taken for the one in `net/http`.
+
 ## [0.5.21] - 2026-12-29
 
 A run that could go on for ever now ends. Router groups declared with `var`,

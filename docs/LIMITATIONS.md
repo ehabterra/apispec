@@ -106,24 +106,15 @@ right as far as they go, they just say less than your code knows.
   (`r.With(g.Wrap)`) is not read either
   ([#1200](https://github.com/ehabterra/apispec/issues/1200)).
 - **Your own auth middleware is not always noticed.** Middleware without a
-  `securityMappings` entry is reported, and fails `--strict`, only when APISpec
-  sees it read a credential or answer 401. That works for middleware added with
-  `Use` or `With` that takes the credential from the `*http.Request`
-  (`r.Header.Get("Authorization")`) in chi, gorilla/mux and echo, and in gin
-  through `c.Request`. In a project without any `securityMappings`, only `--strict`
-  reports it. It is **not** noticed when
-  ([#1202](https://github.com/ehabterra/apispec/issues/1202)):
-  - gin middleware uses gin's own methods (`c.GetHeader`, `c.Cookie`,
-    `c.AbortWithStatus(401)`, `c.JSON(401, …)`), or echo middleware uses
-    `c.QueryParam`;
-  - it is fiber middleware;
-  - it is a function wrapped around a handler (`mux.Handle("GET /x", auth(h))`),
-    with any router.
-
-  The routes are then documented as open, and the run passes. Add a mapping for
-  each of your auth middlewares: with one, the routes get their security in all of
-  these cases but the next one. With gin and fiber, `--verbose` lists the
-  middleware that was seen and not taken for authentication.
+  `securityMappings` entry is reported, and fails `--strict`, when APISpec sees it
+  read a credential (a header, a cookie or a query value with a credential name)
+  or answer 401, in any of the supported frameworks. In a project without any
+  `securityMappings`, only `--strict` reports it. It is **not** noticed when it is
+  a function wrapped around a handler (`mux.Handle("GET /x", auth(h))`), with any
+  router. The routes are then documented as open, and the run passes. Add a
+  mapping for each of your auth middlewares: with one, the routes get their
+  security there too. `--verbose` lists the middleware that was seen and not taken
+  for authentication.
 - **An auth function wrapped around a handler is not read as auth in chi, gin, echo
   and fiber**, also with a mapping: `r.Get("/x", auth(h))` is documented as open,
   with `Authorization` as an ordinary header parameter and the `401` it answers.
