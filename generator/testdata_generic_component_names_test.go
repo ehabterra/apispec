@@ -43,6 +43,7 @@ func TestTestdata_GenericComponentNames(t *testing.T) {
 	assertBodies(t, out, "GET", "/pointer", "", "200", ref("Env_ptr--User"))
 	assertBodies(t, out, "GET", "/slice-of-pointers", "", "200", ref("Env__ptr--User"))
 	assertBodies(t, out, "GET", "/nested", "", "200", ref("Env_Page_ptr--User"))
+	assertBodies(t, out, "GET", "/written-nested", "", "200", ref("Env_Page_ptr--User"))
 	assertBodies(t, out, "POST", "/written-request", ref("Env_ptr--User"), "204", "")
 	// Two types that would share a name if a pointer were written `ptr-`.
 	assertBodies(t, out, "POST", "/pointer-first", ref("Triple_Env_ptr--User-ptr-X"), "204", "")
