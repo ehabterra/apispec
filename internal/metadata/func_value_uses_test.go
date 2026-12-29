@@ -56,6 +56,22 @@ func field(n int, r *R) {}
 func outer(r *R, n int) { inner(r.Sub()); called(&R{}) }
 func two(r, s *R)        { second(s) }
 func second(r *R)       {}
+func away(n int, r *R) {}
+func apart(c chan *R, p **R, v any) {
+	// None of these names the router it hands on.
+	away(1, <-c)
+	switch x := v.(type) {
+	case *R:
+		switched(x)
+	}
+	for k := range map[*R]int{} {
+		ranged(k)
+	}
+	pointed(*p)
+}
+func switched(r *R) {}
+func ranged(r *R)   {}
+func pointed(r *R)  {}
 func nested(r *R)       { `+deep+` }
 
 func main() {
@@ -86,6 +102,10 @@ func main() {
 		"(p.Page[T]).Setup": "apply",
 		"(p.A).Iface":       "",
 		"p.field r":         "",
+		"p.away r":          "",
+		"p.switched r":      "",
+		"p.ranged r":        "",
+		"p.pointed r":       "",
 		"p.outer":           "",
 	} {
 		if _, ok := m.FuncValueUses[key]; !ok || sites(key) != want {

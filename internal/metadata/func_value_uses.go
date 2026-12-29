@@ -120,7 +120,7 @@ type litUse struct {
 }
 
 // varWrites collects the values the variables of a file are given; nil stands
-// for one that has no expression of its own, a range value.
+// for one that has no expression of its own, what a range hands out.
 func varWrites(file *ast.File, info *types.Info) map[types.Object][]ast.Expr {
 	writes := map[types.Object][]ast.Expr{}
 	add := func(lhs, rhs ast.Expr) {
@@ -143,6 +143,7 @@ func varWrites(file *ast.File, info *types.Info) map[types.Object][]ast.Expr {
 				}
 			}
 		case *ast.RangeStmt:
+			add(s.Key, nil)
 			add(s.Value, nil)
 		}
 		return true
@@ -153,28 +154,32 @@ func varWrites(file *ast.File, info *types.Info) map[types.Object][]ast.Expr {
 // origins follows a router to where its value comes from: it adds every variable
 // it passes to from, so that the parameters among them can be told. It reports
 // false for a place its calls cannot be followed from: a struct field, an
-// element or a type assertion, directly, through a local variable, or below a
-// group made on it. The router a type embeds (`&engine.RouterGroup`) is that
-// value itself.
+// element, a pointer, a channel, a range or a type assertion, directly, through
+// a local variable, or below a group made on it. The router the framework's own
+// type embeds (`&engine.RouterGroup`) is that value itself.
 func (r *funcUses) origins(e ast.Expr, from map[types.Object]bool) bool {
 	switch e := e.(type) {
 	case *ast.ParenExpr:
 		return r.origins(e.X, from)
 	case *ast.UnaryExpr:
-		return r.origins(e.X, from)
-	case *ast.StarExpr:
-		return r.origins(e.X, from)
+		return e.Op == token.AND && r.origins(e.X, from)
 	case *ast.SelectorExpr:
 		sel := r.info.Selections[e]
 		if sel == nil {
 			return true // a variable of another package
 		}
 		v, ok := sel.Obj().(*types.Var)
-		return ok && v.Embedded() && r.origins(e.X, from)
+		return ok && v.Embedded() && samePackage(sel.Recv(), v.Type()) && r.origins(e.X, from)
 	case *ast.CallExpr:
-		if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && r.info.Selections[sel] != nil &&
-			samePackage(r.info.TypeOf(sel.X), r.info.TypeOf(e)) && !r.origins(sel.X, from) {
-			return false
+		if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && r.info.Selections[sel] != nil {
+			made := typePackage(r.info.TypeOf(e))
+			if samePackage(r.info.TypeOf(sel.X), r.info.TypeOf(e)) {
+				if !r.origins(sel.X, from) {
+					return false
+				}
+			} else if made != nil && r.info.Selections[sel].Obj().Pkg() == made {
+				return false // a group made on the router a struct of the program embeds
+			}
 		}
 		for _, arg := range e.Args {
 			if samePackage(r.info.TypeOf(arg), r.info.TypeOf(e)) && !r.origins(arg, from) {
@@ -188,6 +193,9 @@ func (r *funcUses) origins(e ast.Expr, from map[types.Object]bool) bool {
 			return true
 		}
 		from[obj] = true
+		if v, ok := obj.(*types.Var); ok && len(r.writes[obj]) == 0 && !isParamVar(v) && v.Parent() != v.Pkg().Scope() {
+			return false // a type switch's variable, or one filled through its address
+		}
 		for _, w := range r.writes[obj] {
 			if w == nil || !r.origins(w, from) {
 				return false
