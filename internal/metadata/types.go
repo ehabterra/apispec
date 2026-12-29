@@ -308,6 +308,14 @@ type Metadata struct {
 	// literalFieldStores.
 	literalFieldCalls map[*ast.CallExpr]string
 
+	// constStatuses holds, by the position of the argument, the value of each
+	// ident or selector that go/types proved to be an integer constant in the
+	// range of HTTP statuses (100 to 599): `http.StatusUnauthorized`, a named
+	// constant of your own. A variable never has an entry, so a reader decides
+	// from the value and never from the spelling of a name (ConstStatusOf). A
+	// side table, not a CallArgument field: that struct is at its size limit.
+	constStatuses map[int]uint16
+
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	tagValues map[ast.Expr]*KnownInts

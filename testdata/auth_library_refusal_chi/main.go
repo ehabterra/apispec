@@ -1,0 +1,160 @@
+// Package main has middleware that refuses with 401/403 through a function of a
+// library whose body is not analysed (#1234), next to middleware that is not auth.
+package main
+
+import (
+	"github.com/go-chi/chi/v5"
+	"log"
+	"net/http"
+
+	"example.com/respond"
+)
+
+// denied is the project's own constant: its VALUE is what counts.
+const denied = 401
+
+// StatusUnauthorized shares its name with net/http's and is not 401: a name that
+// looks like a status is not evidence, the value is.
+const StatusUnauthorized = 200
+
+func h(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }
+
+// ownHandler answers 401 through the library, in a handler, not a middleware:
+// it is not a guard and must not be named.
+func ownHandler(w http.ResponseWriter, r *http.Request) {
+	respond.Fail(w, http.StatusUnauthorized, "no")
+}
+
+func libAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, http.StatusUnauthorized, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libNumber(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// A role check: 403 is not "not authenticated", so it stays quiet.
+func libForbidden(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 403, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libOwnConst(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, denied, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libNote(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Note(http.StatusUnauthorized, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libServerError(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, http.StatusInternalServerError, "boom")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libVariable(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			code := 401
+			respond.Fail(w, code, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libSameName(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, StatusUnauthorized, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			log.Printf("refused %d", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func main() {
+	r := chi.NewRouter()
+	r.Group(func(r chi.Router) {
+		r.Use(libAuth)
+		r.Get("/libAuth", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libNumber)
+		r.Get("/libNumber", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libForbidden)
+		r.Get("/libForbidden", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libOwnConst)
+		r.Get("/libOwnConst", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libNote)
+		r.Get("/libNote", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libServerError)
+		r.Get("/libServerError", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libVariable)
+		r.Get("/libVariable", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libSameName)
+		r.Get("/libSameName", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libLog)
+		r.Get("/libLog", h)
+	})
+	r.Get("/handler", ownHandler)
+	_ = http.ListenAndServe(":8080", r)
+}

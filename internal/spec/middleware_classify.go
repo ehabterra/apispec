@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,7 +87,7 @@ func (e *Extractor) authSignalThrough(key string, meta *metadata.Metadata, seen 
 			if found || edge == nil {
 				continue
 			}
-			if e.callSignalsAuth(edge) {
+			if e.callSignalsAuth(edge) || e.callHandsRefusalToLibrary(edge, meta) {
 				found = true
 				continue
 			}
@@ -226,6 +227,93 @@ func (e *Extractor) callRefusesWithAuthStatus(edge *metadata.CallGraphEdge, cred
 		}
 	}
 	return false
+}
+
+// callHandsRefusalToLibrary reports whether this call gives the response
+// writer and an auth refusal status to a function whose body is not part of the
+// analysed code: `rest.RespondWithError(w, http.StatusUnauthorized, msg)`. The
+// refusal is real, but it is written by code this walk cannot read, so the
+// response patterns (which name the calls that write a status) cannot know it
+// is one. Without this a middleware whose only sign of authentication is such a
+// call is documented public and nothing says so (#1234).
+//
+// It is a report only, never a scheme: the middleware is NAMED so its user can
+// map it. Three things must all hold, so that a call which merely mentions 401
+// is not taken for a refusal: the status is an integer CONSTANT (a value the type
+// checker proved, not a name that looks like one), a response writer or
+// handler context is among the arguments (what the call can write to), and the
+// callee has no declaration in the analysed packages. A callee we CAN read is
+// judged by its own body instead. Only middleware reach this walk, so a handler
+// that answers 401 is never named.
+func (e *Extractor) callHandsRefusalToLibrary(edge *metadata.CallGraphEdge, meta *metadata.Metadata) bool {
+	cred := e.cfg.Framework.CredentialReads
+	if edge == nil || meta == nil || len(cred.RefusalStatuses) == 0 || meta.DeclaredInProject(edge) {
+		return false
+	}
+	refusal, writer := false, false
+	for _, arg := range edge.Args {
+		if arg == nil {
+			continue
+		}
+		if code, ok := constStatus(arg, meta); ok && cred.refuses(code) {
+			refusal = true
+		}
+		if e.argIsResponseWriter(arg) {
+			writer = true
+		}
+	}
+	return refusal && writer
+}
+
+// constStatus reads an argument that is an integer constant, whether it is
+// written as a number or as a named constant.
+func constStatus(arg *metadata.CallArgument, meta *metadata.Metadata) (int, bool) {
+	if code, ok := meta.ConstStatusOf(arg); ok {
+		return code, true
+	}
+	if arg.GetKind() == metadata.KindLiteral {
+		if code, err := strconv.Atoi(arg.GetValue()); err == nil {
+			return code, true
+		}
+	}
+	return 0, false
+}
+
+// argIsResponseWriter reports whether an argument is typed as something a
+// response is written to: the framework's response writer type, or the type
+// its response patterns are written on (gin's and echo's Context, fiber's Ctx).
+func (e *Extractor) argIsResponseWriter(arg *metadata.CallArgument) bool {
+	t := arg.GetResolvedType()
+	if t == "" {
+		t = arg.GetType()
+	}
+	if t == "" {
+		return false
+	}
+	if e.writerTypeREs == nil {
+		e.writerTypeREs = []*regexp.Regexp{}
+		patterns := slices.Clone(e.cfg.Framework.ResponseContext.WriterTypeRegexes)
+		for _, p := range e.cfg.Framework.ResponsePatterns {
+			// A package-level writer (`^net/http$`) matches no argument's type,
+			// so it is harmless here.
+			if p.RecvTypeRegex != "" {
+				patterns = append(patterns, p.RecvTypeRegex)
+			}
+		}
+		for _, p := range patterns {
+			if re, err := cachedRegex(p); err == nil {
+				e.writerTypeREs = append(e.writerTypeREs, re)
+			}
+		}
+	}
+	// The patterns spell a pointer the way the response matchers see a method
+	// receiver, `pkg.*Context`, and the writer types as a plain or starred name.
+	bare := strings.TrimPrefix(t, "*")
+	forms := []string{t, bare}
+	if i := strings.LastIndex(bare, "."); i >= 0 && bare != t {
+		forms = append(forms, bare[:i+1]+"*"+bare[i+1:])
+	}
+	return slices.ContainsFunc(forms, func(f string) bool { return matchAny(e.writerTypeREs, f) })
 }
 
 // statusArgValue reads an HTTP status out of an argument, in the two spellings

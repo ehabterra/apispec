@@ -1,0 +1,151 @@
+// Package main has middleware that refuses with 401/403 through a function of a
+// library whose body is not analysed (#1234), next to middleware that is not auth.
+package main
+
+import (
+	"github.com/gorilla/mux"
+	"log"
+	"net/http"
+
+	"example.com/respond"
+)
+
+// denied is the project's own constant: its VALUE is what counts.
+const denied = 401
+
+// StatusUnauthorized shares its name with net/http's and is not 401: a name that
+// looks like a status is not evidence, the value is.
+const StatusUnauthorized = 200
+
+func h(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }
+
+// ownHandler answers 401 through the library, in a handler, not a middleware:
+// it is not a guard and must not be named.
+func ownHandler(w http.ResponseWriter, r *http.Request) {
+	respond.Fail(w, http.StatusUnauthorized, "no")
+}
+
+func libAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, http.StatusUnauthorized, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libNumber(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// A role check: 403 is not "not authenticated", so it stays quiet.
+func libForbidden(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 403, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libOwnConst(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, denied, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libNote(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Note(http.StatusUnauthorized, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libServerError(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, http.StatusInternalServerError, "boom")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libVariable(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			code := 401
+			respond.Fail(w, code, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libSameName(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, StatusUnauthorized, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			log.Printf("refused %d", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func main() {
+	r := mux.NewRouter()
+	libAuthR := r.PathPrefix("/libAuth").Subrouter()
+	libAuthR.Use(libAuth)
+	libAuthR.HandleFunc("/x", h).Methods("GET")
+	libNumberR := r.PathPrefix("/libNumber").Subrouter()
+	libNumberR.Use(libNumber)
+	libNumberR.HandleFunc("/x", h).Methods("GET")
+	libForbiddenR := r.PathPrefix("/libForbidden").Subrouter()
+	libForbiddenR.Use(libForbidden)
+	libForbiddenR.HandleFunc("/x", h).Methods("GET")
+	libOwnConstR := r.PathPrefix("/libOwnConst").Subrouter()
+	libOwnConstR.Use(libOwnConst)
+	libOwnConstR.HandleFunc("/x", h).Methods("GET")
+	libNoteR := r.PathPrefix("/libNote").Subrouter()
+	libNoteR.Use(libNote)
+	libNoteR.HandleFunc("/x", h).Methods("GET")
+	libServerErrorR := r.PathPrefix("/libServerError").Subrouter()
+	libServerErrorR.Use(libServerError)
+	libServerErrorR.HandleFunc("/x", h).Methods("GET")
+	libVariableR := r.PathPrefix("/libVariable").Subrouter()
+	libVariableR.Use(libVariable)
+	libVariableR.HandleFunc("/x", h).Methods("GET")
+	libSameNameR := r.PathPrefix("/libSameName").Subrouter()
+	libSameNameR.Use(libSameName)
+	libSameNameR.HandleFunc("/x", h).Methods("GET")
+	libLogR := r.PathPrefix("/libLog").Subrouter()
+	libLogR.Use(libLog)
+	libLogR.HandleFunc("/x", h).Methods("GET")
+	r.HandleFunc("/handler", ownHandler).Methods("GET")
+	_ = http.ListenAndServe(":8080", r)
+}

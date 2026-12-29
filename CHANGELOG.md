@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A middleware that answers 401 through a library function is named in the
+  report of guards without a security scheme.** `rest.RespondWithError(w,
+  http.StatusUnauthorized, ...)` and its like hand the response writer and the
+  status to code that is not analysed, so the middleware showed no sign of
+  authentication and the operations behind it were documented as public with
+  nothing said. It is named now when the call gives a response writer (or the
+  framework's context) and a 401 constant to a function outside the analysed
+  packages, on gin, echo, chi, fiber, mux and net/http alike. It is a report
+  only: no scheme is invented, and a handler that answers 401 the same way is
+  not named (#1234, #373).
 - **A subrouter or group chained in one statement and kept in a variable keeps
   every prefix.** A mistake of v0.5.21: in any function other than `main`,
   `s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()` documented

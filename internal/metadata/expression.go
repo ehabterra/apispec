@@ -186,7 +186,7 @@ func handleIdent(e *ast.Ident, info *types.Info, pkgName string, fset *token.Fil
 	arg.SetPkg(pkg)
 	arg.SetType(typeStr)
 	arg.SetPosition(meta.positionString(e.Pos(), fset))
-	setConstStringValue(arg, e, info)
+	setConstStringValue(arg, e, info, meta)
 	arg.Local, arg.Param = local, param
 	return arg
 }
@@ -214,7 +214,7 @@ func isParamVar(obj types.Object) bool {
 // `append(b, newline)` reads like the literal; other numeric idents
 // (http.StatusOK everywhere) keep their existing shape. A variable has no
 // constant value, so it is never recorded.
-func setConstStringValue(arg *CallArgument, e ast.Expr, info *types.Info) {
+func setConstStringValue(arg *CallArgument, e ast.Expr, info *types.Info, meta *Metadata) {
 	if info == nil {
 		return
 	}
@@ -225,6 +225,14 @@ func setConstStringValue(arg *CallArgument, e ast.Expr, info *types.Info) {
 	if tv.Value.Kind() == constant.String {
 		arg.SetValue(tv.Value.ExactString())
 		return
+	}
+	if tv.Value.Kind() == constant.Int {
+		if n, exact := constant.Int64Val(tv.Value); exact && n >= 100 && n <= 599 && meta != nil {
+			if meta.constStatuses == nil {
+				meta.constStatuses = make(map[int]uint16)
+			}
+			meta.constStatuses[arg.Position] = uint16(n)
+		}
 	}
 	if basic, ok := types.Unalias(tv.Type).(*types.Basic); ok && basic.Kind() == types.Uint8 {
 		if n, exact := constant.Int64Val(constant.ToInt(tv.Value)); exact && n >= 0 && n < utf8.RuneSelf {
@@ -289,7 +297,7 @@ func handleSelector(e *ast.SelectorExpr, info *types.Info, pkgName string, fset 
 	if typeArgs := methodValueTypeArgs(e, info); typeArgs != nil {
 		arg.ReceiverGeneric = &ReceiverGeneric{TypeArgs: typeArgs}
 	}
-	setConstStringValue(arg, e, info)
+	setConstStringValue(arg, e, info, meta)
 
 	return arg
 }
@@ -1066,4 +1074,16 @@ func wrapPostfixBase(child, parent *CallArgument) string {
 		return "(" + s + ")"
 	}
 	return s
+}
+
+// ConstStatusOf returns the value of an argument that go/types proved to be an
+// integer constant between 100 and 599 (an HTTP status): written as a number
+// is a literal, whose text the reader already has, so this answers for the
+// named forms only.
+func (m *Metadata) ConstStatusOf(arg *CallArgument) (int, bool) {
+	if m == nil || arg == nil {
+		return 0, false
+	}
+	v, ok := m.constStatuses[arg.Position]
+	return int(v), ok
 }

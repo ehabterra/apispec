@@ -1036,7 +1036,7 @@ func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
 	for root.ChainParent != nil {
 		root = root.ChainParent
 	}
-	if m.declaredInProject(root) {
+	if m.DeclaredInProject(root) {
 		return len(m.Callers[next.Callee.BaseID()]) > 0
 	}
 	id, own := producer.Callee.InstanceID(), next.Callee.InstanceID()
@@ -1054,11 +1054,11 @@ func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
 	return continues
 }
 
-// declaredInProject reports whether the function or method edge invokes has a
+// DeclaredInProject reports whether the function or method edge invokes has a
 // declaration in the analysed packages, whatever its body calls: `func id(g) G
 // { return g }` makes no call and has none of its own edges, yet it is the
 // project's code and not a library's.
-func (m *Metadata) declaredInProject(edge *CallGraphEdge) bool {
+func (m *Metadata) DeclaredInProject(edge *CallGraphEdge) bool {
 	pkg := m.StringPool.GetString(edge.Callee.Pkg)
 	name := m.StringPool.GetString(edge.Callee.Name)
 	if len(m.Callers[edge.Callee.BaseID()]) > 0 {

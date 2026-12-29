@@ -103,6 +103,17 @@ auth_gin_perroute GET /health
 auth_gin_perroute GET /users/:id
 auth_gin_perroute POST /users
 auth_gin_perroute SOURCE 6406e5d02cb8
+auth_library_refusal_gin GET /handler
+auth_library_refusal_gin GET /libAuth/x
+auth_library_refusal_gin GET /libForbidden/x
+auth_library_refusal_gin GET /libLog/x
+auth_library_refusal_gin GET /libNote/x
+auth_library_refusal_gin GET /libNumber/x
+auth_library_refusal_gin GET /libOwnConst/x
+auth_library_refusal_gin GET /libSameName/x
+auth_library_refusal_gin GET /libServerError/x
+auth_library_refusal_gin GET /libVariable/x
+auth_library_refusal_gin SOURCE 19ee97e34ee2
 auth_lists_mw_gin GET /empty-lit-sib
 auth_lists_mw_gin GET /empty-lit/x
 auth_lists_mw_gin GET /empty-make-sib
