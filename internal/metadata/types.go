@@ -1333,6 +1333,8 @@ type Method struct {
 	AddressedLocals []string `yaml:"-"`
 	// ShadowedParams: see Function.ShadowedParams.
 	ShadowedParams []string `yaml:"-"`
+	// ReadParams: see Function.ReadParams.
+	ReadParams []string `yaml:"-"`
 	// InterfaceVars: see Function.InterfaceVars.
 	InterfaceVars *InterfaceVars `yaml:"-"`
 	// ShadowDecls: see Function.ShadowDecls.
@@ -1452,6 +1454,11 @@ type Function struct {
 	// return of `res` may then hand back the local, not what the caller
 	// passed. Not serialized, like AddressedParams.
 	ShadowedParams []string `yaml:"-"`
+	// ReadParams names the parameters the body mentions, its closures'
+	// included. What was passed for one not named here is not used by the body,
+	// whatever a local of the same name holds. Not serialized, like
+	// AddressedParams.
+	ReadParams []string `yaml:"-"`
 	// InterfaceVars says where AssignmentMap is not the whole story of an
 	// interface-typed variable, nil when it is. Not serialized, like
 	// AddressedParams.

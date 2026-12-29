@@ -7100,9 +7100,7 @@ func (e *Extractor) mountedCallerArg(routerArg *metadata.CallArgument, node Trac
 	var foundField []string
 	for i := 0; i < paramHopLimit; i++ {
 		source := e.copiedFrom(arg, cur)
-		if edge := cur.GetEdge(); edge != nil && !routerIsParam(source, func(name string) []metadata.Assignment {
-			return frameWrites(edge.Caller, name)
-		}) {
+		if edge := cur.GetEdge(); edge != nil && !routerIsParam(source, frameLocals(edge.Caller)) {
 			break
 		}
 		next, at := argViaParent(source, cur)

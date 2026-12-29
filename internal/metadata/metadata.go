@@ -453,6 +453,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.AddressedParams = addressedParams(fn, info)
 				m.AddressedLocals = addressedLocals(fn, info)
 				m.ShadowedParams = shadowedParams(fn, info)
+				m.ReadParams = readParams(fn, info)
 				m.InterfaceVars = ifaceVars
 				m.ShadowDecls = shadowDecls(fn, info, params, pkgName, fset, metadata)
 				m.SliceStores = sliceStores(fn, info, params, pkgName, fset, metadata)
@@ -1848,6 +1849,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			AddressedParams: addressedParams(fn, info),
 			AddressedLocals: addressedLocals(fn, info),
 			ShadowedParams:  shadowedParams(fn, info),
+			ReadParams:      readParams(fn, info),
 			InterfaceVars:   interfaceVars(fn, info, fset),
 			ShadowDecls:     shadowDecls(fn, info, params, pkgName, fset, metadata),
 			SliceStores:     sliceStores(fn, info, params, pkgName, fset, metadata),
@@ -2548,6 +2550,28 @@ func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
 					mark(id.Name)
 				}
 			}
+		}
+		return true
+	})
+	return out
+}
+
+// readParams returns the parameters of fn that its body mentions, in the order
+// it first does so. A local named like one is another variable, and does not
+// count.
+func readParams(fn *ast.FuncDecl, info *types.Info) []string {
+	if fn.Body == nil {
+		return nil
+	}
+	params := paramObjects(fn, info)
+	if len(params) == 0 {
+		return nil
+	}
+	var out []string
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && params[id.Name] != nil &&
+			info.Uses[id] == params[id.Name] && !slices.Contains(out, id.Name) {
+			out = append(out, id.Name)
 		}
 		return true
 	})

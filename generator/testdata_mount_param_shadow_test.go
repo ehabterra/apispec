@@ -37,11 +37,9 @@ func TestTestdata_MountParamShadow(t *testing.T) {
 		"/nested/local": true, // the local, handed to a helper that mounts it
 		// The routers those callers passed: nothing mounts them, so they stay
 		// at the root.
-		"/m":      true,
-		"/f":      true,
-		"/n":      true,
-		"/fields": true,
-		"/y":      true, // var c = other(); d := c; c = d; sub := d
+		"/m": true,
+		"/f": true,
+		"/n": true,
 		// A local made from the parameter is the caller's router.
 		"/copy/c":   true, // sub := sub
 		"/assert/a": true, // sub, ok := sub.(chi.Router)
@@ -51,6 +49,17 @@ func TestTestdata_MountParamShadow(t *testing.T) {
 		"/var/v":    true, // var c = sub; sub := c
 		"/with/t":   true, // c := sub; sub := c.With()
 		"/type/x":   true, // c := sub; sub, ok := c.(*chi.Mux)
+		// What the local holds is not known, so the prefix stays.
+		"/literal/i": true, // what a function literal returned
+		"/pointer/o": true, // q := &sub; *q = c
+		"/stored/s":  true, // read back from a package variable
+		// The caller's router is mounted inside the local.
+		"/inside/u": true, // c := chi.NewRouter(); c.Mount("/", sub); sub := c
+		"/within/q": true, // c := sub; sub := chi.NewRouter(); mount(sub, "/", c)
+		// Another router is mounted here, which is not certain enough to say: a
+		// struct can be changed, and the var write is not read (#1207).
+		"/field/fields": true,
+		"/cycle/y":      true,
 		// One that may be the caller's router keeps its prefix too.
 		"/either/e":     true,
 		"/either/local": true,

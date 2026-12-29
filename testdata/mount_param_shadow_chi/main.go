@@ -12,9 +12,12 @@
 // local made from the parameter still is the caller's router.
 //
 //	/method/local, /func/local, /nested/local   another router is mounted
-//	/m, /f, /n, /y, /fields                     the callers' routers, not mounted
+//	/m, /f, /n                                  the callers' routers, not mounted
 //	/copy/c, /assert/a, /again/g, /chain/d      made from the parameter: mounted
 //	/made/w, /var/v, /with/t, /type/x           the same
+//	/literal/i, /pointer/o, /stored/s           what the local holds is not known: mounted
+//	/inside/u, /within/q                        the parameter is mounted inside the local
+//	/field/fields, /cycle/y                     another router, but not certain: mounted
 //	/either/e, /either/local, /default/z        may be the parameter: mounted
 package main
 
@@ -39,6 +42,11 @@ func withRoutes() chi.Router   { r := chi.NewRouter(); r.Get("/t", h); return r 
 func typeRoutes() chi.Router   { r := chi.NewRouter(); r.Get("/x", h); return r }
 func eitherRoutes() chi.Router { r := chi.NewRouter(); r.Get("/e", h); return r }
 func nilRoutes() chi.Router    { r := chi.NewRouter(); r.Get("/z", h); return r }
+func litRoutes() chi.Router    { r := chi.NewRouter(); r.Get("/i", h); return r }
+func ptrRoutes() chi.Router    { r := chi.NewRouter(); r.Get("/o", h); return r }
+func storedRoutes() chi.Router { r := chi.NewRouter(); r.Get("/s", h); return r }
+func insideRoutes() chi.Router { r := chi.NewRouter(); r.Get("/u", h); return r }
+func withinRoutes() chi.Router { r := chi.NewRouter(); r.Get("/q", h); return r }
 func spare() chi.Router        { r := chi.NewRouter(); r.Get("/spare", h); return r }
 func cycleRoutes() chi.Router  { r := chi.NewRouter(); r.Get("/y", h); return r }
 func other() chi.Router        { r := chi.NewRouter(); r.Get("/local", h); return r }
@@ -171,6 +179,59 @@ func (a *app) mountDefault(p string, sub chi.Router) {
 	}
 }
 
+// mountLiteral gets the parameter back from a function literal.
+func (a *app) mountLiteral(p string, sub chi.Router) {
+	f := func() chi.Router { return sub }
+	{
+		sub := f()
+		a.r.Mount(p, sub)
+	}
+}
+
+// mountPointer writes the local through its address.
+func (a *app) mountPointer(p string, sub chi.Router) {
+	c := sub
+	{
+		var sub chi.Router
+		q := &sub
+		*q = c
+		a.r.Mount(p, sub)
+	}
+}
+
+var stored chi.Router
+
+func getStored() chi.Router { return stored }
+
+// mountStored gets the parameter back from a package variable.
+func (a *app) mountStored(p string, sub chi.Router) {
+	stored = sub
+	{
+		sub := getStored()
+		a.r.Mount(p, sub)
+	}
+}
+
+// mountInside mounts the parameter in a new router, which the local copies.
+func (a *app) mountInside(p string, sub chi.Router) {
+	c := chi.NewRouter()
+	c.Mount("/", sub)
+	{
+		sub := c
+		a.r.Mount(p, sub)
+	}
+}
+
+// mountWithin hands the parameter to a helper that mounts it in the local.
+func (a *app) mountWithin(p string, sub chi.Router) {
+	c := sub
+	{
+		sub := chi.NewRouter()
+		mount(sub, "/", c)
+		a.r.Mount(p, sub)
+	}
+}
+
 // mountCycle copies two locals from each other, and neither from the parameter.
 func (a *app) mountCycle(p string, sub chi.Router) {
 	var c = other()
@@ -199,6 +260,11 @@ func main() {
 	a.mountType("/type", typeRoutes())
 	a.mountEither("/either", eitherRoutes())
 	a.mountDefault("/default", nilRoutes())
+	a.mountLiteral("/literal", litRoutes())
+	a.mountPointer("/pointer", ptrRoutes())
+	a.mountStored("/stored", storedRoutes())
+	a.mountInside("/inside", insideRoutes())
+	a.mountWithin("/within", withinRoutes())
 	a.mountCycle("/cycle", cycleRoutes())
 	_ = http.ListenAndServe(":8080", r)
 }

@@ -188,6 +188,36 @@ func (S) None(string) { var res = "c"; _ = res }
 	}
 }
 
+// TestReadParams covers which parameters a body mentions: a local that took a
+// parameter's name is another variable, and a closure's reads count.
+func TestReadParams(t *testing.T) {
+	src := `package p
+func Fn(a, b, c, d string, _ int) {
+	{ a := ""; _ = a }
+	{ b := b; _ = b }
+	func() { _ = c }()
+	func(d string) { _ = d }("")
+}
+type S struct{ d string }
+func (s S) M(a, d string) { _ = s.d; a = "" }
+func (S) None(a string) { var a2 = "c"; _ = a2 }
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset)
+	got := map[string][]string{"Fn": md.FunctionInPackage("p", "Fn").ReadParams}
+	methods := md.TypeInPackage("p", "S").Methods
+	for i := range methods {
+		got[md.StringPool.GetString(methods[i].Name)] = methods[i].ReadParams
+	}
+	want := map[string][]string{"Fn": {"b", "c"}, "M": {"a"}, "None": nil}
+	for name := range want {
+		if !slices.Equal(got[name], want[name]) {
+			t.Errorf("%s: ReadParams = %q, want %q", name, got[name], want[name])
+		}
+	}
+}
+
 // TestSliceWrites covers what is recorded of a slice variable beside its
 // assignments, whatever its name: `var` declarations and range clauses, the
 // variable ranging over a parameter, and the changes made without assigning it.

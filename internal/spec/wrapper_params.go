@@ -348,6 +348,17 @@ func (p *paramIndex) writesOf(w *wrapperMethod, name string) []metadata.Assignme
 	return writes
 }
 
+// localsOf is localWrites for the wrapper w.
+func (p *paramIndex) localsOf(w *wrapperMethod) localWrites {
+	if m := p.methodOf(w); m != nil {
+		return methodLocals(m)
+	}
+	if fn := findFunctionByName(p.meta, w.pkg, w.name); fn != nil {
+		return functionLocals(fn)
+	}
+	return functionLocals(&metadata.Function{})
+}
+
 // methodOf finds the declaration of the wrapper method.
 func (p *paramIndex) methodOf(w *wrapperMethod) *metadata.Method {
 	pkg, ok := p.meta.Packages[w.pkg]
@@ -440,53 +451,170 @@ func frameWrites(frame metadata.Call, name string) []metadata.Assignment {
 
 // routerIsParam reports whether root, the variable a mounted router is part
 // of, can hold what the caller passed for the parameter it is named like. A
-// local of that name is another router (issue #877) when every value it is
-// known to take is one:
+// local of that name is another router (issue #877) only when every value it
+// can hold is known, and each is known to be one, in a function that does not
+// use the parameter:
 //
 //	if sub := other(); sub != nil { r.Mount(p, sub) }              // another router
-//	c := sub; { sub := c; r.Mount(p, sub) }                        // the caller's
 //	c := sub; if c == nil { c = other() }; { sub := c; … }         // may be either
-//	c := sub; { sub := c.With(); r.Mount(p, sub) }                 // made from the caller's
+//	c := sub; { q := &sub; *q = c; r.Mount(p, sub) }               // written unseen
+//	c := sub; { sub := other(); sub.Mount("/", c); r.Mount(p, sub) } // mounted inside it
 //
 // The caller's router is dropped only where it is certain not to be mounted:
-// dropping it where it may be loses the prefix its routes are served at.
-//
-// writesOf returns the writes the function records under a name.
-func routerIsParam(root *metadata.CallArgument, writesOf func(name string) []metadata.Assignment) bool {
+// dropping it where it may be loses the prefix its routes are served at. So
+// this lists what is known to be another router, and never what may be the
+// parameter: that list has no end.
+func routerIsParam(root *metadata.CallArgument, vars localWrites) bool {
 	name := root.GetName()
-	if !root.Local {
+	return !root.Local || slices.Contains(vars.readParams, name) || !vars.allOther(name, map[string]bool{})
+}
+
+// localWrites answers for the local variables of one function body.
+type localWrites struct {
+	// writes returns the writes recorded under a name, and decl what the
+	// body's declarations say about it.
+	writes func(name string) []metadata.Assignment
+	decl   func(name string) metadata.LocalDecl
+	// readParams names the parameters the body uses (Function.ReadParams).
+	readParams []string
+	// calls is how many calls deep this body is read, see makesOther.
+	calls int
+}
+
+// allOther reports whether every value the locals called name hold is known,
+// and none is, or is made from, a value the function was given.
+func (l localWrites) allOther(name string, seen map[string]bool) bool {
+	if seen[name] {
+		return false // only copied from each other: no known value
+	}
+	seen[name] = true
+	defer delete(seen, name)
+	decl := l.decl(name)
+	if decl.Addressed {
+		return false // a write through the address is not recorded
+	}
+	declared := 0
+	for _, w := range l.writes(name) {
+		if w.Decl {
+			declared++
+		}
+		if !l.isOther(&w.Value, seen, false) {
+			return false
+		}
+	}
+	// LocalDecls lists a name only when there is something to say about it.
+	// Without a recorded write for every declaration, a value is missing.
+	return declared >= max(decl.Decls, 1) && !decl.Unset
+}
+
+// isOther reports whether value is known not to be, or hold, anything the
+// function was given: a literal, a local that holds only such values, or what a
+// declared function returns that was handed nothing else. A local counts only as
+// a plain copy, not as an argument or a receiver: what a call can reach through
+// it (`o.R = sub; pick(o)`) is no write to the local.
+func (l localWrites) isOther(value *metadata.CallArgument, seen map[string]bool, inCall bool) bool {
+	if value == nil {
+		return false
+	}
+	switch value.GetKind() {
+	case metadata.KindLiteral, metadata.KindString, metadata.KindInt:
 		return true
-	}
-	var pending []*metadata.CallArgument
-	writes := writesOf(name)
-	for i := range writes {
-		if writes[i].Shadow {
-			pending = append(pending, &writes[i].Value)
+	case metadata.KindIdent:
+		if value.GetName() == "nil" && !value.Local && !value.Param {
+			return true
 		}
-	}
-	seen := map[string]bool{name: true}
-	for len(pending) > 0 {
-		value := pending[0]
-		pending = pending[1:]
-		for _, ident := range namedIn(value, wrapperExprDepth) {
-			from := ident.GetName()
-			if ident.Param && from == name {
-				return true
-			}
-			if !ident.Local || seen[from] {
-				continue
-			}
-			seen[from] = true
-			copies := writesOf(from)
-			if len(copies) == 0 {
-				return true // no write recorded: what it holds is not known
-			}
-			for i := range copies {
-				pending = append(pending, &copies[i].Value)
-			}
-		}
+		return value.Local && !value.Param && !inCall && l.allOther(value.GetName(), seen)
+	case metadata.KindParen:
+		return l.isOther(value.X, seen, inCall)
+	case metadata.KindCall:
+		return l.callsDeclared(value.Fun, seen) && !slices.ContainsFunc(value.Args, func(a *metadata.CallArgument) bool {
+			return !l.isOther(a, seen, true)
+		})
 	}
 	return false
+}
+
+// callsDeclared reports whether fun, what a call calls, is a function that hands
+// back a router of its own, or a method of a value that is known to be one:
+// `chi.NewRouter()`, `other().With()`. A function value or a literal can hand
+// back anything it saw.
+func (l localWrites) callsDeclared(fun *metadata.CallArgument, seen map[string]bool) bool {
+	if fun == nil {
+		return false
+	}
+	switch fun.GetKind() {
+	case metadata.KindIdent:
+		return l.makesOther(fun)
+	case metadata.KindSelector:
+		x := fun.X
+		if x == nil {
+			return false
+		}
+		if x.GetKind() == metadata.KindIdent && !x.Local && !x.Param {
+			// `chi.NewRouter`: a package has no type, a package variable has.
+			return x.GetType() == "" && l.makesOther(fun.Sel)
+		}
+		return l.isOther(x, seen, true)
+	}
+	return false
+}
+
+// makesOther reports whether ident names a declared function that returns only
+// values of its own making. One that returns a package variable (`return reg`)
+// may hand back what the caller stored there. The body of a package that was
+// not analysed is not known, and a constructor is what one offers here.
+func (l localWrites) makesOther(ident *metadata.CallArgument) bool {
+	if ident == nil || ident.Meta == nil || ident.Local || ident.Param || ident.GetPkg() == "" {
+		return false
+	}
+	if _, analysed := ident.Meta.Packages[ident.GetPkg()]; !analysed {
+		return true
+	}
+	fn := ident.Meta.FunctionInPackage(ident.GetPkg(), ident.GetName())
+	if fn == nil || fn.NakedReturn || len(fn.Returns) == 0 || l.calls >= wrapperExprDepth {
+		return false
+	}
+	body := functionLocals(fn)
+	body.calls = l.calls + 1
+	for _, values := range fn.Returns {
+		for i := range values {
+			if !body.isOther(&values[i], map[string]bool{}, false) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func functionLocals(fn *metadata.Function) localWrites {
+	return localWrites{
+		writes: func(name string) []metadata.Assignment {
+			return slices.Concat(fn.AssignmentMap[name], fn.ShadowDecls[name])
+		},
+		decl:       func(name string) metadata.LocalDecl { return fn.LocalDecls[name] },
+		readParams: fn.ReadParams,
+	}
+}
+
+func methodLocals(m *metadata.Method) localWrites {
+	return localWrites{
+		writes: func(name string) []metadata.Assignment {
+			return slices.Concat(m.AssignmentMap[name], m.ShadowDecls[name])
+		},
+		decl:       func(name string) metadata.LocalDecl { return m.LocalDecls[name] },
+		readParams: m.ReadParams,
+	}
+}
+
+// frameLocals is localWrites for the function frame calls from. With no
+// declaration found it knows nothing, and every local may hold anything.
+func frameLocals(frame metadata.Call) localWrites {
+	if fn, m := frameDecl(frame); fn != nil {
+		return functionLocals(fn)
+	} else if m != nil {
+		return methodLocals(m)
+	}
+	return functionLocals(&metadata.Function{})
 }
 
 // identsIn collects the identifier names an expression mentions, outermost

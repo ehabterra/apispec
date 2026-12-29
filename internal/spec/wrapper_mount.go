@@ -143,8 +143,7 @@ func deriveForwardingMount(cp ContextProvider, params *paramIndex, w *wrapperMet
 	}
 	routerOK := false
 	if root := valueRoot(arg(inner.RouterArgIndex)); root != nil {
-		writesOf := func(name string) []metadata.Assignment { return params.writesOf(w, name) }
-		if i := slices.Index(params.paramsOf(w), root.GetName()); i >= 0 && routerIsParam(root, writesOf) {
+		if i := slices.Index(params.paramsOf(w), root.GetName()); i >= 0 && routerIsParam(root, params.localsOf(w)) {
 			mount.RouterArgIndex = i
 			routerOK = true
 		}
