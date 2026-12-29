@@ -212,7 +212,9 @@ func fillTypeArg(c *typemodel.TypeRef, genericPkg string, node TrackerNodeInterf
 		return false
 	}
 	ref := typemodel.Parse(bound)
-	if bound == "" || namesTypeParam(ref) {
+	// An anonymous struct has no component of its own, and the mapper documents
+	// an instance over one as the struct alone, without its envelope.
+	if bound == "" || isAnonStructLiteral(bound) || namesTypeParam(ref) {
 		ref = typemodel.Parse(unresolvedTypeParamType)
 	}
 	*c = *ref.Clone()
