@@ -21,10 +21,11 @@
 <!-- markdownlint-enable MD033 -->
 
 **APISpec writes the OpenAPI 3.1 spec your Go code already implies, read from
-the code itself, and tells you where it can't see.** It detects your router,
-follows the call graph from every route registration into the real handler, and
-reads parameters, request bodies and response schemas from the types the
-compiler already resolved.
+the code itself, and tells you where it can't see.** It is a code-first OpenAPI
+generator for Go (Golang): the code is the source, and the spec comes from it.
+It detects your router, follows the call graph from every route registration
+into the real handler, and reads parameters, request bodies and response schemas
+from the types the compiler already resolved.
 
 No annotations to keep in sync. No code to change. Nothing is executed — it is
 static analysis, so the spec can be regenerated in CI on every commit, and
@@ -40,10 +41,10 @@ binaries that serve several of them, and projects that put their own router type
 in front of one.
 
 📖 **[apispec.ehabterra.com](https://apispec.ehabterra.com)** — installation, CLI
-reference, CI drift checking, and a per-framework walkthrough showing the spec
-APISpec actually produces. Coming from an annotation-based tool? See
+reference and CI drift checking in the [docs](https://apispec.ehabterra.com/docs/),
+and a per-framework walkthrough showing the spec APISpec actually produces. Coming from an annotation-based tool? See
 [APISpec vs swaggo/swag](https://apispec.ehabterra.com/vs/swaggo/), or the
-[comparison of Go OpenAPI tools](https://apispec.ehabterra.com/alternatives/). What changed
+[comparison of code-first OpenAPI tools for Go](https://apispec.ehabterra.com/alternatives/). What changed
 in each release: **[CHANGELOG.md](CHANGELOG.md)**.
 
 Listed on [awesome-go](https://github.com/avelino/awesome-go#generators), under
@@ -97,7 +98,7 @@ than after an afternoon:
 | **Catch drift in CI** — fail the build when code and spec disagree | ✅ Output is deterministic; an unchanged project regenerates byte-identically, so any diff is real. |
 | **Document an existing service** that has no spec at all | ✅ Nothing to annotate — point it at the module and read the result. Set [`naming`](docs/CONFIGURATION.md#naming) for readable operation ids. |
 | Publish a **contract for partners or third-party SDKs** | ⚠️ **Review it first.** The error contract, field optionality and some media types are under-stated — see [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state). Treat the output as a draft to curate. |
-| Work **spec-first** — the spec is the source of truth, the code follows | ❌ Wrong tool by design. APISpec derives the spec *from* the code. Use oapi-codegen or ogen; APISpec can still document the server they generate. |
+| Work **spec-first** — the spec is the source of truth, the code follows | ❌ Wrong tool by design. APISpec derives the spec *from* the code. Use oapi-codegen or ogen ([how APISpec and oapi-codegen differ](https://apispec.ehabterra.com/vs/oapi-codegen/)); APISpec can still document the server they generate. |
 | Document routes assembled at **runtime** (route tables, config files, plugins) | ❌ Statically unknowable. APISpec reports these rather than guessing — [`UnresolvedPaths()`](docs/LIMITATIONS.md#what-apispec-cannot-see) names each one, except a route table on a router with a prefix ([#1085](https://github.com/ehabterra/apispec/issues/1085)). |
 
 > [!IMPORTANT]
