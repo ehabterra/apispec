@@ -4224,6 +4224,36 @@ func callPosition(call *ast.CallExpr) token.Pos {
 	return call.Pos()
 }
 
+// capturedParams lists, sorted, the parameters the arguments of call read that
+// the function literal around it captures from the function that defines it
+// (CallGraphEdge.CapturedParams). The test is where the variable is declared:
+// inside the literal it is the literal's own parameter or local.
+func capturedParams(call *ast.CallExpr, file *ast.File, info *types.Info) []string {
+	if info == nil {
+		return nil
+	}
+	lit := findEnclosingFunctionLiteral(file, call.Pos())
+	if lit == nil {
+		return nil
+	}
+	var names []string
+	for _, arg := range call.Args {
+		ast.Inspect(arg, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if v, isVar := info.Uses[id].(*types.Var); isVar && isParamVar(v) && !v.IsField() &&
+				(v.Pos() < lit.Pos() || lit.End() < v.Pos()) && !slices.Contains(names, id.Name) {
+				names = append(names, id.Name)
+			}
+			return true
+		})
+	}
+	slices.Sort(names)
+	return names
+}
+
 func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]map[string]*ast.File, pkgName string, parentAssign *ast.AssignStmt, fileToInfo map[*ast.File]*types.Info, funcMap map[string]*ast.FuncDecl, fset *token.FileSet, metadata *Metadata, info *types.Info, calleeMap map[string]*CallGraphEdge, argMap map[string]*CallArgument) *CallGraphEdge {
 	// Skip type conversions as they are not function calls
 	if isTypeConversion(call, info) {
@@ -4314,6 +4344,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 
 		if parentFunction != nil {
 			metadata.ParentFunctions[parentFunction.ID()] = append(metadata.ParentFunctions[parentFunction.ID()], cgEdge)
+			cgEdge.CapturedParams = capturedParams(call, file, info)
 		}
 
 		// Determine scope for caller

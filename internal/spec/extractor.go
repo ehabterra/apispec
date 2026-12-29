@@ -6786,13 +6786,39 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 	}
 	p := enclosingFrame(node, enclosing, false)
 	if p == nil {
-		return nil, nil
+		return capturedParamViaParent(arg, node, edge, value)
 	}
 	pe := p.GetEdge()
 	if pe.ParamArgMap == nil {
 		return nil, nil
 	}
 	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(edge.Caller, arg.GetName(), callPoint(edge).pos)) {
+		return &callerArg, p
+	}
+	return nil, nil
+}
+
+// capturedParamViaParent reads a parameter a function literal captures from the
+// function that defines it. No edge calls the literal by name — the router
+// calls it — so the frame for the call written inside it does not exist, and
+// the parameter is bound by the call into the DEFINING function instead
+// (`s.router.Group(func(r chi.Router) { r.Mount(prefix, sub) })` inside
+// `MountRouter(prefix, sub)`, issue #1086). Only a parameter of that function
+// qualifies (CapturedParams): a variable the literal declares for itself, or
+// a parameter of its own that shares the name, is never bound by that call.
+func capturedParamViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, edge *metadata.CallGraphEdge, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
+	if edge.ParentFunction == nil || !slices.Contains(edge.CapturedParams, arg.GetName()) {
+		return nil, nil
+	}
+	outer := edge.ParentFunction.BaseID()
+	if outer == "" || outer == edge.Caller.BaseID() {
+		return nil, nil
+	}
+	p := enclosingFrame(node, outer, true)
+	if p == nil {
+		return nil, nil
+	}
+	if callerArg, ok := p.GetEdge().ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(*edge.ParentFunction, arg.GetName(), callPoint(edge).pos)) {
 		return &callerArg, p
 	}
 	return nil, nil
