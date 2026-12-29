@@ -102,7 +102,9 @@ right as far as they go, they just say less than your code knows.
   local variable is read, copies included, except a list spread into `Use`
   (`g.Use(mws...)`): that one is not read, so its routes can be documented as
   open and `--strict` does not report them. Tracked in #1044, and #797 for
-  spread lists.
+  spread lists. A middleware method called through an interface value
+  (`r.With(g.Wrap)`) is not read either
+  ([#1200](https://github.com/ehabterra/apispec/issues/1200)).
 - **Your own auth middleware is not always noticed.** Middleware without a
   `securityMappings` entry is reported, and fails `--strict`, only when APISpec
   sees it read a credential or answer 401. That works for middleware added with
@@ -162,12 +164,17 @@ right as far as they go, they just say less than your code knows.
   (`r.Route("/m", viaRoute)`), or a literal calls it, `r.Get` keeps the prefix
   of `r`
   ([#1133](https://github.com/ehabterra/apispec/issues/1133)).
+  A helper that is called inside a callback with the outer router has the same
+  problem, and gets the callback's middleware too
+  ([#1185](https://github.com/ehabterra/apispec/issues/1185)).
 - **chi: a sub-router kept in a variable and mounted inside a callback loses its
   mount prefix.** In `r.Route("/api", func(r chi.Router) { … })` or a `Group`
   callback, `sub := chi.NewRouter(); sub.Get("/x", h); r.Mount("/m", sub)`
   documents `/api/x`, not `/api/m/x`, and `--strict` doesn't report it. Mount the
   result of a function instead (`r.Mount("/m", newSub())`), or mount it outside
-  the callback; both keep the prefix.
+  the callback; both keep the prefix. Declare it with `sub := chi.NewRouter()`:
+  as `var sub chi.Router = chi.NewRouter()` it loses the prefix everywhere
+  ([#1188](https://github.com/ehabterra/apispec/issues/1188)).
 - **A router handed to a function held in a variable is not followed.** With
   `f := setup; f(r.Group("/api"))`, the routes `setup` registers are left out.
   Call `setup(r.Group("/api"))` by its name.
@@ -188,6 +195,10 @@ right as far as they go, they just say less than your code knows.
   doesn't report either. Use a new variable instead, everywhere the helper is
   called: `g2 := sub(g, "/b")`
   ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
+  Don't call the helper on its own result: with `a := sub(g, "/a")` and
+  `b := sub(a, "/b")`, the routes on both groups lose their prefixes or are
+  missing. Write `b := a.Group("/b")` there
+  ([#1198](https://github.com/ehabterra/apispec/issues/1198)).
 - **Routes registered through a function in a local variable are missing.** With
   `reg := func(g *gin.RouterGroup) { g.GET("/x", h) }` and `reg(r.Group("/v1"))`,
   `/v1/x` is not documented, and `--strict` doesn't report it. Declare the function
@@ -204,7 +215,8 @@ right as far as they go, they just say less than your code knows.
   `chi.Router`), or register on a variable in the same function: both are read.
   Middleware around the router (`return logging(mux)`) belongs at the mount then:
   `root.Handle("/v1/", logging(api()))` is read
-  ([#1091](https://github.com/ehabterra/apispec/issues/1091)).
+  ([#1091](https://github.com/ehabterra/apispec/issues/1091),
+  and [#1187](https://github.com/ehabterra/apispec/issues/1187) with `http.StripPrefix`).
 - **Only the first 500 registrations in one function are read.** Routes that a
   longer setup function registers after that are missing, and neither the run nor
   `--strict` says so. Raise `--max-children`, or split the function in two.
@@ -371,7 +383,11 @@ documented as a string; `echo.QueryParamsBinder`,
   without the `/v1`, and `r.Host(h).PathPrefix("/v2").HandlerFunc(f)` documents
   no operation; `--strict` reports neither
   ([#833](https://github.com/ehabterra/apispec/issues/833)). A chain that starts
-  with `PathPrefix` is read, whether it leads to a `Subrouter()` or to a handler.
+  with its only `PathPrefix` is read, whether it leads to a `Subrouter()` or to a
+  handler. Of two `PathPrefix` calls in one chain only the first is documented
+  ([#1194](https://github.com/ehabterra/apispec/issues/1194)), so give each
+  subrouter its own variable: `p := r.PathPrefix("/p").Subrouter()`, then
+  `q := p.PathPrefix("/q").Subrouter()`.
 - **Static files outside gin, echo and httprouter.** fiber's `app.Static`
   documents no operation, and neither does an `http.FileServer` mounted with
   chi's `Mount`. One passed to chi's or `net/http`'s `Handle`, or to gorilla/mux's
