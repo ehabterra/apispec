@@ -25,6 +25,7 @@ import (
 func TestTestdata_GenericWrapperShadow(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "generic_wrapper_shadow", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	const schemaPrefix = "github_com_ehabterra_apispec_testdata_generic_wrapper_shadow_"
 	if _, leaked := out.Components.Schemas[schemaPrefix+"User"]; leaked {
