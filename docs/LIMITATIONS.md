@@ -117,6 +117,15 @@ right as far as they go, they just say less than your code knows.
   the routes get their security, except for a wrapped handler on chi, gin, echo
   and fiber (next entry). `--verbose` lists the middleware that was seen and not
   taken for authentication.
+- **Middleware that is not authentication can be listed as such.** The report asks
+  whether a middleware reads a credential or can answer 401, not why. So it also
+  names a role check that answers 401 when nobody is logged in, a proxy that
+  passes on a 401 from the service behind it, any middleware that reads a cookie
+  (a language or a CSRF token), and one that calls a shared error helper with a 401
+  branch it never reaches
+  ([#1210](https://github.com/ehabterra/apispec/issues/1210)). `--strict` then
+  fails on it. Add a `securityMappings` entry for its name with `skip: true`. The
+  document is the same with and without the report.
 - **An auth function wrapped around a handler is not read as auth in chi, gin, echo
   and fiber**, also with a mapping: `r.Get("/x", auth(h))` is documented as open,
   with `Authorization` as an ordinary header parameter and the `401` it answers.
