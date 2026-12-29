@@ -190,9 +190,10 @@ curl "http://localhost:8080/api/diagram/export?format=json" > diagram.json
 
 ## Configuration
 
-`apidiag` has no `--config` flag. To explore the graph with a configuration, use
-[`apispecui`](../../docs/TOOLS.md#apispecui--browser-based-config--preview), which
-shows the same diagram at `/diagram`.
+`apidiag` has no `--config` flag.
+[`apispecui`](../../docs/TOOLS.md#apispecui--browser-based-config--preview) shows the
+same kind of diagram at `/diagram`, with fixed settings that don't follow the
+configuration you edit there.
 
 ## Performance Considerations
 

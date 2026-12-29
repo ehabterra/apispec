@@ -153,7 +153,8 @@ go install github.com/ehabterra/apispec/cmd/apispecui@latest
 
 **Cons:**
 - Compiles from source, so the first install takes longer
-- The binary goes to `$(go env GOPATH)/bin`, which must be on your PATH
+- The binary goes to `$(go env GOPATH)/bin`, or to `GOBIN` when that is set. The
+  directory must be on your PATH, and the uninstall commands below use the first
 
 ### 4. From Source
 

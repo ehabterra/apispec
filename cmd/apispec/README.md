@@ -119,7 +119,8 @@ For large codebases, consider these optimizations:
   can remove routes or their details from the spec. See
   [docs/PERFORMANCE.md](../../docs/PERFORMANCE.md) before you change one
 - Raise `--max-nodes` when the run warns that the walk was truncated
-- `--exclude-package` leaves out code that registers no routes
+- Leave out packages you don't need with `--exclude-package`. Routes registered in
+  an excluded package are missing from the spec, so check that it has none
 - Use profiling flags to identify bottlenecks
 
 ## Troubleshooting

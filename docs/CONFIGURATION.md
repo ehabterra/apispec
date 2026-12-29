@@ -429,10 +429,10 @@ struct tags. A type used as both gets the response's view.
 The common JWT and auth libraries are detected with **no config** (see
 [Security & authentication detection](CAPABILITIES.md#security--authentication-detection)).
 Your own auth middleware needs a `securityMappings` entry, unless it calls one of
-them. APISpec warns about
-unmapped auth middleware when it notices it, but
-[not in every form](LIMITATIONS.md#what-apispec-does-not-state), so don't wait for
-the warning.
+them. Once a project has at least one mapping, APISpec warns about unmapped auth
+middleware that it notices; without any, only `--strict` reports it. It does
+[not notice every form](LIMITATIONS.md#what-apispec-does-not-state), so don't wait
+for the warning.
 
 ```yaml
 # Document-level requirement (applies to all operations unless overridden)

@@ -164,7 +164,8 @@ Warning: MaxNodesPerRoute limit (1000000) reached, truncating one route's detail
 ```
 
 `--max-children` and `--max-args` give no warning. A function that registers more
-than 500 routes itself loses the ones after the 500th: raise `--max-children`, or
+than 500 routes itself loses the rest at the default setting; a call to a helper
+that registers routes counts as one. Raise `--max-children`, or
 split the function.
 
 ## Profiling
