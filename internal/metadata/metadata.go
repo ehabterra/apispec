@@ -345,6 +345,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	metadata.initNames = buildInitNames(pkgs)
 	metadata.indexGenericReceivers(pkgs, fileToInfo)
 	metadata.recordSentRequests(pkgs, fileToInfo, fset)
+	metadata.recordFuncValueUses(pkgs, fileToInfo, fset)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
@@ -3525,7 +3526,7 @@ func (m *Metadata) capturedVariable(edge *CallGraphEdge, id *ast.Ident, call *as
 			handedTo = append(handedTo, callTaking(file, use))
 		}
 	}
-	c := &Capture{From: *from, Rewritten: m.writesOf(file, info, v) > 1, Late: late, Param: isParamVar(v)}
+	c := &Capture{From: *from, FromFunc: declaredFuncKey(file, info, v.Pos(), name), Rewritten: m.writesOf(file, info, v) > 1, Late: late, Param: isParamVar(v)}
 	if outer != nil {
 		c.At = m.positionIndex(outer.Pos(), fset)
 	}

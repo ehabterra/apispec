@@ -143,7 +143,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Inside a nested callback, calling a router captured from an outer callback's
   parameter (including in a named helper or method), or calling a local router
   copied within a function-literal callback, no longer places its routes under
-  the inner prefix or gives them the inner group's middleware (#1133).
+  the inner prefix or gives them the inner group's middleware (#1133). A named
+  function or method keeps its earlier result when it is also used as a value
+  (`apply(r, setup)`), called through an interface, or handed a router read from
+  a struct field: which router it runs on is not known there.
 
 ## [0.5.20] - 2026-12-26
 

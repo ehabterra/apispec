@@ -120,6 +120,12 @@ type LazyTree struct {
 	// mountPrefix reports whether a call mounts or groups routes under a prefix
 	// of its own. Installed by the extractor, as edgeMatches is; nil adds none.
 	mountPrefix func(*metadata.CallGraphEdge) bool
+	// scopesCallback reports whether a call runs the function it is handed on a
+	// router of its own (Route, Group, Mount). Installed by the extractor; nil
+	// means no call does.
+	scopesCallback func(*metadata.CallGraphEdge) bool
+	// reachMemo is reachKnown's answers by function and parameter.
+	reachMemo map[string]bool
 	// calleeKeyAt maps a call site (position + callee name) to the node key of
 	// the edge written there; see argProducerKey.
 	calleeKeyAt map[string][]string
@@ -1462,6 +1468,15 @@ func (t *LazyTree) SetEdgeMatcher(match func(*metadata.CallGraphEdge) bool) {
 func (t *LazyTree) SetMountPrefix(match func(*metadata.CallGraphEdge) bool) {
 	if t != nil {
 		t.mountPrefix = match
+	}
+}
+
+// SetScopesCallback supplies the predicate deciding whether a call runs the
+// function it is handed on a router it makes (see reachKnown). Installed by the
+// extractor before it walks, as SetMountPrefix is.
+func (t *LazyTree) SetScopesCallback(match func(*metadata.CallGraphEdge) bool) {
+	if t != nil {
+		t.scopesCallback = match
 	}
 }
 
