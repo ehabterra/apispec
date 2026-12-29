@@ -798,11 +798,47 @@ func (n *LazyNode) inUnboundBody() bool {
 	if p.isArgument && p.edge != nil && n.tree.scopesCallback != nil && n.tree.scopesCallback(p.edge) {
 		return false
 	}
+	if n.handedByCallback() {
+		return false
+	}
 	if metadata.StripToBase(p.GetKey()) == n.edge.Caller.BaseID() {
 		return true
 	}
 	// Called through an interface, whose method stands above the body.
 	return p.edge != nil && p.edge.Callee.Name == n.edge.Caller.Name && getString(n.tree.meta, n.edge.Caller.RecvType) != ""
+}
+
+// handedByCallback reports whether the router the registration at n is made on
+// is the one a Route or Group call hands the callback around it, passed on
+// through function variables or declared functions that each take it as a
+// parameter: `r.Route("/p", func(s chi.Router) { reg(s) })`. The prefix is then
+// that of the callback, which the tree has. A router read from a field, a
+// package variable, a local or a call (an interface method's result) is not
+// followed: where it comes from is not known.
+func (n *LazyNode) handedByCallback() bool {
+	if n.tree.scopesCallback == nil {
+		return false
+	}
+	var passed []string
+	for hops, cur := 0, n.parent; cur != nil && hops < 16; hops, cur = hops+1, cur.parent {
+		if !cur.isArgument {
+			continue
+		}
+		if cur.edge == nil {
+			return false
+		}
+		if n.tree.scopesCallback(cur.edge) {
+			// A parameter of a function around the callback that shares the
+			// receiver's name is that one's, not the callback's own.
+			recv := cur.edge.Receiver
+			return recv == nil || recv.GetKind() != metadata.KindIdent || !slices.Contains(passed, recv.GetName())
+		}
+		if cur.arg == nil || cur.arg.GetKind() != metadata.KindIdent || !cur.arg.Param || cur.arg.Local {
+			return false
+		}
+		passed = append(passed, cur.arg.GetName())
+	}
+	return false
 }
 
 // pathUnknown reports whether the registration at n was reached through a

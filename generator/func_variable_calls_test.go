@@ -238,3 +238,62 @@ func main() {
 		t.Errorf("reported as without prefix: %v, want %v", unknown, want)
 	}
 }
+
+// TestFuncVariableCallbackRouter: a router handed to a function variable from
+// the callback of a Route or Group call is the callback's own, so its prefix is
+// known and nothing is reported (#999). A router read from a field still is.
+// (A router returned by an interface method is not reported either: not covered.)
+func TestFuncVariableCallbackRouter(t *testing.T) {
+	const src = `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+type P interface{ Grp() chi.Router }
+
+type S struct{ r chi.Router }
+
+func a(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }
+
+func declared(g chi.Router) { g.Get("/declared", a) }
+
+func routes(r chi.Router, p P, s *S) {
+	reg := func(g chi.Router) { g.Get("/a", a) }
+	again := reg
+	r.Route("/p", func(q chi.Router) { reg(q) })
+	r.Route("/q", reg)
+	grouped := func(g chi.Router) { g.Get("/g", a) }
+	r.Group(func(q chi.Router) { grouped(q) })
+	r.Route("/t", func(q chi.Router) { again(q) })
+	r.Route("/d", func(q chi.Router) { declared(q) })
+
+	other := func(g chi.Router) { g.Get("/field", a) }
+	other(s.r)
+}
+
+func main() {
+	r := chi.NewRouter()
+	routes(r, nil, &S{r: r})
+	_ = http.ListenAndServe(":8080", r)
+}
+`
+	gen := NewGenerator(spec.DefaultChiConfig())
+	out := generateSourceWith(t, gen, "func_variable_router_chi", src)
+	got := mapPathKeys(out.Paths)
+	slices.Sort(got)
+	want := []string{"/d/declared", "/field", "/g", "/p/a", "/q/a", "/t/a"}
+	if !slices.Equal(got, want) {
+		t.Errorf("paths\n got  %v\n want %v", got, want)
+	}
+	var unknown []string
+	for _, r := range gen.UnknownPrefixes() {
+		unknown = append(unknown, r.Path)
+	}
+	slices.Sort(unknown)
+	if want := []string{"/field"}; !slices.Equal(unknown, want) {
+		t.Errorf("reported as without prefix: %v, want %v", unknown, want)
+	}
+}
