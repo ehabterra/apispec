@@ -168,6 +168,12 @@ type ExpansionInfo struct {
 	ChildLimitCount int      `json:"childLimitCount,omitempty"`
 	ChildLimitNames []string `json:"childLimitNames,omitempty"`
 
+	// ArgLimitCount is the calls that pass more arguments than are read, where
+	// one of the ignored arguments would have added to the document (issue #1212).
+	ArgLimit      int      `json:"argLimit,omitempty"`
+	ArgLimitCount int      `json:"argLimitCount,omitempty"`
+	ArgLimitNames []string `json:"argLimitNames,omitempty"`
+
 	RouteTruncations    int    `json:"routeTruncations,omitempty"`
 	RouteLimit          int    `json:"routeLimit,omitempty"`
 	RouteFirstTruncated string `json:"routeFirstTruncated,omitempty"`

@@ -35,7 +35,7 @@ Expansion is bounded by node budgets plus an internal per-scope instance cap:
 | Max nodes / tree     | 50,000   | `--max-nodes`           | distinct callees materialized by the walk that *finds* route registrations |
 | Max nodes / route    | 1,000,000 | `--max-nodes-per-route` | nodes expanded *below* one registration                                   |
 | Max children / node  | 500      | `--max-children`        | children materialized per node; route registrations after it are left out, and the run logs it and `--strict` fails |
-| Max args / function  | 100      | `--max-args`            | arguments read per call; the ones after it are ignored without a warning  |
+| Max args / function  | 100      | `--max-args`            | arguments read per call; when one after it would have added to the document, the run logs the call and `--strict` fails |
 | Max nested arg depth | 100      | `--max-nested-args`     | nothing on the lazy engine: the flag is accepted and not used              |
 | Max recursion depth  | 10       | `--max-recursion-depth` | nothing on the lazy engine: the flag is accepted and not used              |
 | Max instances / key  | 75       | `--max-instances-per-key` | copies of one callee within an instance scope                             |
@@ -171,7 +171,16 @@ A function that registers more than 500 routes (routes written where the router
 is made count together) loses the rest at the default setting, or documents them
 at a wrong path when a group call was left out; a call to a helper that registers
 routes counts as one. Raise `--max-children`, or move the routes into helpers
-with fewer than 500 each. `--max-args` still gives no warning ([#1212](https://github.com/ehabterra/apispec/issues/1212)). Below a route, calls of a handler beyond 500 are left out without a report ([#1214](https://github.com/ehabterra/apispec/issues/1214)).
+with fewer than 500 each. Below a route, calls of a handler beyond 500 are left out without a report ([#1214](https://github.com/ehabterra/apispec/issues/1214)).
+
+```text
+Warning: MaxArgsPerFunction limit (100) reached: a call has more arguments than are read. First call cut short: pkg.setup calls GET at main.go:207:2. Responses or parameters may be missing (raise --max-args)
+```
+
+The path counts as an argument too, so a gin or echo route with 99 middleware in
+one call loses its handler. Raise `--max-args`, or put the middleware on a group.
+Ignored arguments that change nothing in the document, such as the values of a
+long `Printf`, are not reported.
 
 ## Profiling
 

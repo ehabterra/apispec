@@ -30,6 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   category, so a CI job can fail now where it passed. The generated document is
   unchanged.
 
+- **A call with more than 100 arguments is reported when an ignored one matters,
+  and `--strict` fails.** Arguments after the 100th are not read, so a gin route
+  with 99 middleware in one call lost its handler and was documented with only the
+  `default` response, with no message. The run now names the call and the flag
+  (`--max-args`), and `--strict` fails in the `truncation` category, so a CI job
+  can fail now where it passed. Arguments that change nothing in the document are
+  not reported, and the document is unchanged
+  ([#1212](https://github.com/ehabterra/apispec/issues/1212)).
+
 ## [0.5.21] - 2026-12-29
 
 A run that could go on for ever now ends. Router groups declared with `var`,

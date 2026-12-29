@@ -1866,7 +1866,7 @@ func analysisInfo(primary string, detected []string, ep spec.EntrypointStats, ex
 	// Either shortfall is worth reporting, and they are independent: the
 	// instance cap can starve response bodies on a run whose node budget was
 	// never reached (issue #224).
-	if expansion.Truncated || expansion.InstanceTruncations > 0 || expansion.RouteTruncations > 0 || expansion.ChildLimitCount > 0 {
+	if expansion.Truncated || expansion.InstanceTruncations > 0 || expansion.RouteTruncations > 0 || expansion.ChildLimitCount > 0 || expansion.ArgLimitCount > 0 {
 		info.Expansion = &insight.ExpansionInfo{
 			NodesBuilt:          expansion.NodesBuilt,
 			NodesMaterialized:   expansion.NodesMaterialized,
@@ -1879,6 +1879,9 @@ func analysisInfo(primary string, detected []string, ep spec.EntrypointStats, ex
 			ChildLimit:          expansion.ChildLimit,
 			ChildLimitCount:     expansion.ChildLimitCount,
 			ChildLimitNames:     expansion.ChildLimitNames,
+			ArgLimit:            expansion.ArgLimit,
+			ArgLimitCount:       expansion.ArgLimitCount,
+			ArgLimitNames:       expansion.ArgLimitNames,
 			RouteTruncations:    expansion.RouteTruncations,
 			RouteLimit:          expansion.RouteLimit,
 			RouteFirstTruncated: expansion.RouteFirstTruncated,

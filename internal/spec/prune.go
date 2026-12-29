@@ -90,6 +90,14 @@ func (t *LazyTree) canReachMatch(spec childSpec) bool {
 	return t.reach[specIdentity(spec)]
 }
 
+// canReachCut reports whether the subtree of the node this spec would create
+// holds a call that lost an argument the document needed. Such a subtree is
+// built even when nothing else in it matches, so that the call is reported if,
+// and only if, the walk gets to it (issue #1212).
+func (t *LazyTree) canReachCut(spec childSpec) bool {
+	return len(t.reachCut) > 0 && t.reachCut[specIdentity(spec)]
+}
+
 // buildReachIndex computes, for every content identity reachable from the roots,
 // whether its subtree can reach a matcher-accepted edge.
 //
@@ -200,6 +208,47 @@ func (t *LazyTree) buildReachIndex() {
 	}
 
 	t.reach = computeReach(roots, childrenOf, matches)
+
+	// The arguments MaxArgsPerFunction left out are nobody's children, so they
+	// are not in the answer above, and a caller must not count as reaching a
+	// match through one. Judging them can plan further calls that are cut.
+	for next := 0; next < len(t.cutArgEdges); next++ {
+		edge := t.cutArgEdges[next]
+		var starts []planKey
+		for _, spec := range t.cutArgs[edge] {
+			id := specIdentity(spec)
+			if _, seen := specOf[id]; !seen {
+				specOf[id] = spec
+			}
+			// A plain argument carries the edge of the call it is passed to, so
+			// it "matches" whenever that call does, a literal included. What
+			// counts is what hangs below it.
+			if spec.argEdge == edge {
+				for _, below := range childrenOf(id) {
+					// The routes a helper registers follow the router it is
+					// passed, wherever in the call that is, so none is lost.
+					if spec.argType == ArgTypeVariable && t.registers(specOf[below].edge) {
+						continue
+					}
+					starts = append(starts, below)
+				}
+			} else {
+				starts = append(starts, id)
+			}
+		}
+		reach := computeReach(starts, childrenOf, matches)
+		if slices.ContainsFunc(starts, func(id planKey) bool { return reach[id] }) {
+			if t.argCutMatters == nil {
+				t.argCutMatters = map[*metadata.CallGraphEdge]bool{}
+			}
+			t.argCutMatters[edge] = true
+		}
+	}
+	if len(t.argCutMatters) > 0 {
+		t.reachCut = computeReach(roots, childrenOf, func(id planKey) bool {
+			return t.argCutMatters[t.specNode(specOf[id]).argOwnerEdge()]
+		})
+	}
 }
 
 // computeReach returns the identities with a path to one that matches.
