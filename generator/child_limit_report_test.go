@@ -435,3 +435,21 @@ func TestChildLimitRegistrationViaFunctionValues(t *testing.T) {
 		t.Errorf("limit 1000: %+v", raised)
 	}
 }
+
+// A call through a function variable is judged by what the variable holds, not
+// by a package function that happens to share its name. `reg` below is a local
+// that holds a writer, while the package-level reg registers a route; 600 calls
+// of the local lose nothing, so nothing is reported.
+func TestChildLimitVariableCalleeShadowsRegistrar(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("func reg(m *http.ServeMux) { m.HandleFunc(\"GET /elsewhere\", h) }\n\n")
+	b.WriteString("func write(w http.ResponseWriter) { w.WriteHeader(200) }\n\n")
+	b.WriteString("func big(w http.ResponseWriter, r *http.Request) {\n\treg := write\n")
+	b.WriteString(strings.Repeat("\treg(w)\n", 600))
+	b.WriteString("}\n\n")
+	b.WriteString(mainWith("\tmux.HandleFunc(\"GET /big\", big)\n\treg(mux)\n"))
+	r := runChildLimit(t, childLimitProgram(t, b.String()), 0)
+	if r.count != 0 || hasTruncationFinding(r.findings) != nil {
+		t.Errorf("a variable holding a writer was reported as registering routes: %+v", r)
+	}
+}

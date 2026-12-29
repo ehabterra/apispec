@@ -654,18 +654,19 @@ func (t *LazyTree) registers(edge *metadata.CallGraphEdge) bool {
 	if t.routeMatch == nil || edge == nil {
 		return false
 	}
-	if t.routeMatch(edge) || t.leadsToRoute(edge.Callee.BaseID()) {
+	if t.routeMatch(edge) {
 		return true
 	}
-	// `f := regN; f(m)`: the callee is a variable, and the function it holds is
-	// what registers the route. buildPlan expands that target, so the report
-	// must look at it too.
+	// A call through a variable (`f := regN; f(m)`) is judged by the function the
+	// variable holds, as buildPlan expands it, and never by a package function
+	// that happens to share the variable's name. A target that cannot be pinned
+	// down expands to nothing, so it leads nowhere. Only one level is followed:
+	// a target that registers through yet another variable is not seen.
 	if edge.CalleeVariable {
-		if target := t.calleeVariableTargetKey(edge); target != "" {
-			return t.leadsToRoute(target)
-		}
+		target := t.calleeVariableTargetKey(edge)
+		return target != "" && t.leadsToRoute(target)
 	}
-	return false
+	return t.leadsToRoute(edge.Callee.BaseID())
 }
 
 // noteChildLimit records a call MaxChildrenPerNode refused to build, after the

@@ -231,7 +231,7 @@ right as far as they go, they just say less than your code knows.
   the router is made count together, so splitting that function alone is not
   always enough). Below a route, calls of a handler beyond 500 are left out
   without a report: a response or parameter that only appears after them can be
-  missing ([#1214](https://github.com/ehabterra/apispec/issues/1214)).
+  missing ([#1214](https://github.com/ehabterra/apispec/issues/1214)). A route registered through a function that is itself called through a variable, two levels deep, is not recognised as a route when it is left out, so it is not reported.
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
