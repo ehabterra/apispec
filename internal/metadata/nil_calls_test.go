@@ -355,6 +355,13 @@ func continuePost() {
 		}
 	}
 }
+func loopExitRefine() {
+	var items []int
+	for items == nil {
+		items = []int{}
+	}
+	CALL(items)
+}
 `
 	fset, file, info := typeCheckWithImplicits(t, src)
 	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
@@ -378,11 +385,12 @@ func continuePost() {
 		})
 	}
 	wantNil := map[string][]bool{
-		"nonNilJoin":    {false},
-		"breakBackedge": {false},
-		"returningLoop": {false, false},
-		"rangeReturn":   {false, false},
-		"continuePost":  {true},
+		"nonNilJoin":     {false},
+		"breakBackedge":  {false},
+		"returningLoop":  {false, false},
+		"rangeReturn":    {false, false},
+		"continuePost":   {true},
+		"loopExitRefine": {false},
 	}
 	for name, want := range wantNil {
 		fn := md.FunctionInPackage("p", name)

@@ -167,6 +167,9 @@ func nilAtCalls(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet, metadat
 		start[v] = nilValue{mayNil: namedResults[v]}
 	}
 	f.block(fn.Body.List, start)
+	if f.unstable {
+		return nil
+	}
 	return f.positions
 }
 
@@ -197,6 +200,7 @@ type nilFlow struct {
 	nameCount map[string]int
 	positions map[string][]string
 	targets   []*nilBranchTarget
+	unstable  bool
 }
 
 func (f *nilFlow) nearestTarget(loopOnly, switchOnly bool) *nilBranchTarget {
@@ -521,11 +525,12 @@ func (f *nilFlow) block(stmts []ast.Stmt, s nilState) (nilState, bool) {
 // it saw (after Post for a for statement); a break leaves after the loop and
 // never flows back into the next iteration. The state only ever grows, so the
 // iteration ends.
-func (f *nilFlow) loop(step func(in nilState) (nilState, bool), pre nilState, conditionless, mergeContinues bool) (nilState, bool) {
+func (f *nilFlow) loop(step func(in nilState) (nilState, bool), pre nilState, cond ast.Expr, conditionless, mergeContinues bool) (nilState, bool) {
 	cur := cloneNilState(pre)
 	target := &nilBranchTarget{isLoop: true}
 	f.targets = append(f.targets, target)
-	for i := 0; i < 16; i++ {
+	stable := false
+	for i := 0; i < 256; i++ {
 		target.breaks = nil
 		target.continues = nil
 		out, falls := step(cloneNilState(cur))
@@ -539,9 +544,13 @@ func (f *nilFlow) loop(step func(in nilState) (nilState, bool), pre nilState, co
 			}
 		}
 		if sameNilState(next, cur) {
+			stable = true
 			break
 		}
 		cur = next
+	}
+	if !stable {
+		f.unstable = true
 	}
 	breaks := target.breaks
 	f.targets = f.targets[:len(f.targets)-1]
@@ -554,10 +563,40 @@ func (f *nilFlow) loop(step func(in nilState) (nilState, bool), pre nilState, co
 		}
 		return out, len(breaks) > 0
 	}
+	exitFeasible := true
 	out := cloneNilState(cur)
+	if cond != nil {
+		var refined nilState
+		refined, exitFeasible = f.refineNilCond(cond, cur, false)
+		if exitFeasible {
+			out = refined
+		} else {
+			out = make(nilState, len(pre))
+		}
+	}
 	for _, b := range breaks {
 		mergeNilState(out, b)
 	}
+	return out, exitFeasible || len(breaks) > 0
+}
+
+// refineNilCond applies the true or false branch of a nil comparison to s and
+// reports whether that branch is feasible.
+func (f *nilFlow) refineNilCond(cond ast.Expr, s nilState, condTrue bool) (nilState, bool) {
+	out := cloneNilState(s)
+	v, equalNil, ok := f.nilComparison(cond)
+	if !ok || v == nil {
+		return out, true
+	}
+	branchIsNil := condTrue == equalNil
+	if branchIsNil {
+		if out[v].nonNil {
+			return out, false
+		}
+		out[v] = nilValue{mayNil: true}
+		return out, true
+	}
+	out[v] = nilValue{nonNil: true}
 	return out, true
 }
 
@@ -649,7 +688,15 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 		s2, _ := f.simpleStmt(st.Init, cloneNilState(s))
 		return f.loop(func(in nilState) (nilState, bool) {
 			f.recordExpr(st.Cond, in)
-			bodyOut, falls := f.block(st.Body.List, cloneNilState(in))
+			entry := cloneNilState(in)
+			bodyFeasible := true
+			if st.Cond != nil {
+				entry, bodyFeasible = f.refineNilCond(st.Cond, in, true)
+			}
+			bodyOut, falls := cloneNilState(in), false
+			if bodyFeasible {
+				bodyOut, falls = f.block(st.Body.List, entry)
+			}
 			out := make(nilState, len(in))
 			reachable := false
 			if falls {
@@ -669,7 +716,7 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 				out, _ = f.simpleStmt(st.Post, out)
 			}
 			return out, true
-		}, s2, st.Cond == nil, false)
+		}, s2, st.Cond, st.Cond == nil, false)
 	case *ast.RangeStmt:
 		f.recordExpr(st.X, s)
 		assignRange := func(in nilState) nilState {
@@ -687,7 +734,7 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 		out, _ := f.loop(func(in nilState) (nilState, bool) {
 			bodyOut, falls := f.block(st.Body.List, assignRange(cloneNilState(in)))
 			return bodyOut, falls
-		}, cloneNilState(s), false, true)
+		}, cloneNilState(s), nil, false, true)
 		return out, true
 	case *ast.SwitchStmt:
 		s2, _ := f.simpleStmt(st.Init, cloneNilState(s))
