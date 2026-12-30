@@ -613,6 +613,9 @@ type Extractor struct {
 	// already run in this extraction. Fragment extraction is pure, so a
 	// re-visit of the same (function, mount, path, method) through another
 	// traversal context reproduces byte-identical results — skip the walk.
+	// underMount counts the calls the walk is inside that say where a router
+	// is served.
+	underMount        int
 	extractedRouteIDs map[string]bool
 
 	// Per-edge matcher-verdict memos. The MatchNode implementations of the
@@ -974,6 +977,11 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 		}
 	}
 
+	if e.placesRouter(node) {
+		e.underMount++
+		defer func() { e.underMount-- }()
+	}
+
 	// Check for mount patterns first
 	if mountInfo, isMount := e.executeMountPattern(node); isMount {
 		e.handleMountNode(node, frame, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
@@ -1220,6 +1228,23 @@ func (e *Extractor) pathFromMountReached(node TrackerNodeInterface) bool {
 		// it as the mount documents the verb at the prefix around the chain.
 		// A copy of that variable is the same receiver (issue #718).
 		if cur.ChainParent == nil && e.calledOnMountVariable(e.mountEdge, cur) {
+			return true
+		}
+	}
+	return false
+}
+
+// placesRouter reports whether node mounts a router, or registers one as a
+// handler, which serves it under the paths it already has.
+func (e *Extractor) placesRouter(node TrackerNodeInterface) bool {
+	if node.GetEdge() == nil {
+		return false
+	}
+	if _, isMount := e.executeMountPattern(node); isMount {
+		return true
+	}
+	for _, matcher := range e.routeMatchers {
+		if impl, ok := matcher.(*RoutePatternMatcherImpl); ok && impl.mountsRouter(node.GetEdge()) {
 			return true
 		}
 	}
@@ -2476,6 +2501,12 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 		}
 		if read.at != nil {
 			routeID += chainSep + "^" + read.identity()
+		}
+		// One invocation can be listed twice: beneath the router it was given,
+		// and in the body of the function, where that router is not seen. Both
+		// are extracted, so that addRoute learns the router is known.
+		if routeInfo.PrefixUnknown && e.underMount > 0 {
+			routeID += chainSep + "?"
 		}
 		if e.extractedRouteIDs[routeID] {
 			return
