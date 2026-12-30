@@ -907,6 +907,10 @@ type RequestBodyPattern struct {
 	// `c.Bind`.
 	NoBodyForGetMethods bool `yaml:"noBodyForGetMethods,omitempty" json:"noBodyForGetMethods,omitempty"`
 
+	// HideUnprovedNames lists no field names in an XML or YAML body, nor in a
+	// form body that lays out unlike its schema (see hidesNames).
+	HideUnprovedNames bool `yaml:"hideUnprovedNames,omitempty" json:"hideUnprovedNames,omitempty"`
+
 	// Body-source verification. When RequireRequestSource is true, the
 	// matcher only accepts the call if its data source can be traced back to
 	// a request-context body accessor (see FrameworkConfig.RequestContext).

@@ -1066,6 +1066,10 @@ func deriveRequestWrapper(byMethod map[string]*DetectedWrapper, key string, w *w
 			derivedMediaBindings = inner.MediaTypeBindings
 		}
 	}
+	noBodyForGet := inner.NoBodyForGetMethods
+	if b := mediaTypeBinding(cp, inner, edge, newEdgeNode(edge)); b != nil {
+		noBodyForGet = noBodyForGet || b.NoBodyForGetMethods
+	}
 	entry := wrapperShell(byMethod, key, w, cp.GetString(edge.Callee.Pkg)+"."+cp.GetString(edge.Callee.Name))
 	entry.Request = &RequestBodyPattern{
 		CallRegex:            "^" + regexp.QuoteMeta(w.name) + "$",
@@ -1074,6 +1078,8 @@ func deriveRequestWrapper(byMethod map[string]*DetectedWrapper, key string, w *w
 		TypeArgIndex:         i,
 		Deref:                inner.Deref,
 		DefaultContentType:   derivedCT,
+		NoBodyForGetMethods:  noBodyForGet,
+		HideUnprovedNames:    inner.HideUnprovedNames,
 		MediaTypeArgIndex:    derivedMediaArg,
 		MediaTypeBindings:    derivedMediaBindings,
 		RequireRequestSource: gate.require,

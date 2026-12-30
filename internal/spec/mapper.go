@@ -2587,8 +2587,6 @@ func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *API
 	switch contentType {
 	case contentTypeFormURLEncoded, contentTypeMultipartForm:
 		binding.Tag = "form"
-	case contentTypeXML:
-		binding.Tag = "xml"
 	default:
 		return nil
 	}
@@ -2609,8 +2607,7 @@ func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *API
 		}
 	}
 	differs := len(typ.Embeds) > 0 || slices.ContainsFunc(typ.Fields, func(field metadata.Field) bool {
-		return boundFieldName(route.Metadata, field, binding) != jsonFieldName(route.Metadata, field) ||
-			(binding.Tag == "xml" && jsonTagHasStringOption(getStringFromPool(route.Metadata, field.Tag)))
+		return boundFieldName(route.Metadata, field, binding) != jsonFieldName(route.Metadata, field)
 	})
 	if !differs {
 		return nil
@@ -2622,6 +2619,93 @@ func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *API
 		}
 	}
 	return withDeprecated(schema, deprecatedDoc(route.Metadata, typ.Comments))
+}
+
+// declaredStruct is the project struct goType names, or nil.
+func declaredStruct(meta *metadata.Metadata, goType, pkg string) *metadata.Type {
+	ref := typemodel.Parse(goType)
+	if !ref.IsNamed() || metadata.IsPrimitiveType(ref.Raw()) {
+		return nil
+	}
+	typ := embeddedType(meta, ref.Raw(), pkg)
+	if ref.Pkg != "" {
+		typ = typeByName(ref.Pkg, ref.Name, meta)
+	}
+	if typ == nil || !isStructType(meta, typ) {
+		return nil
+	}
+	return typ
+}
+
+// formNamesProved reports whether the schema of a form body can list names:
+// whether it lays out as the form decoder reads it. gin flattens a named struct
+// field and a tagged embed, which the schema would nest.
+func formNamesProved(meta *metadata.Metadata, goType, pkg string, cfg *APISpecConfig, seen map[*metadata.Type]bool) bool {
+	ref := typemodel.Parse(goType)
+	for ref.Elem != nil {
+		ref = ref.Elem
+	}
+	typ := declaredStruct(meta, ref.Raw(), pkg)
+	if typ == nil || seen[typ] || (ref.IsNamed() && lookupConfigSchema(cfg, qualifyFieldType(ref.Raw(), pkg)) != nil) {
+		return true
+	}
+	seen[typ] = true
+	pkg = getStringFromPool(meta, typ.Pkg)
+	for i, embed := range typ.Embeds {
+		if i < len(typ.EmbedTags) {
+			if _, tagged := reflect.StructTag(getStringFromPool(meta, typ.EmbedTags[i])).Lookup("form"); tagged {
+				return false
+			}
+		}
+		if !formNamesProved(meta, getStringFromPool(meta, embed), pkg, cfg, seen) {
+			return false
+		}
+	}
+	for _, field := range typ.Fields {
+		if !ast.IsExported(getStringFromPool(meta, field.Name)) ||
+			reflect.StructTag(getStringFromPool(meta, field.Tag)).Get("form") == "-" {
+			continue
+		}
+		if field.NestedType != nil {
+			return false
+		}
+		// A form reads the elements of a list as JSON.
+		inner := typemodel.Parse(getStringFromPool(meta, field.Type))
+		if inner.Kind == typemodel.KindPointer {
+			for inner.Elem != nil {
+				inner = inner.Elem
+			}
+		}
+		if inner.IsNamed() && declaredStruct(meta, inner.Raw(), pkg) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// plainSchema says only what is certain of a body of goType, naming no field:
+// a list, an object for a struct or a YAML map, and otherwise nothing.
+func plainSchema(meta *metadata.Metadata, goType, contentType string) *Schema {
+	ref := typemodel.Parse(stripPointer(goType))
+	switch ref.Kind {
+	case typemodel.KindSlice, typemodel.KindArray:
+		if elem := ref.Elem.Raw(); elem != "byte" && elem != "uint8" {
+			return &Schema{Type: "array", Items: plainSchema(meta, elem, contentType)}
+		}
+	case typemodel.KindMap:
+		if contentType == contentTypeYAML {
+			return &Schema{Type: "object"}
+		}
+	default:
+		typ := declaredStruct(meta, ref.Raw(), "")
+		// A type with its own unmarshaller may read a scalar.
+		if typ != nil && !slices.ContainsFunc(typ.Methods, func(m metadata.Method) bool {
+			return slices.Contains([]string{"UnmarshalXML", "UnmarshalYAML", "UnmarshalText"}, getStringFromPool(meta, m.Name))
+		}) {
+			return withDeprecated(&Schema{Type: "object"}, deprecatedDoc(meta, typ.Comments))
+		}
+	}
+	return &Schema{}
 }
 
 func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool, binding StructBinding) (*Schema, map[string]*Schema) {

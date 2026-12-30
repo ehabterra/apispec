@@ -288,6 +288,9 @@ type RequestInfo struct {
 	// the same-media tie rule.
 	binds []*RequestInfo
 
+	// noBodyOnGet marks a read that takes no body when the request is a GET.
+	noBodyOnGet bool
+
 	// File and Line locate the call site that produced this request body, used
 	// to attribute it to an r.Method dispatch branch (see splitMethodDispatchRoutes).
 	File string
@@ -735,6 +738,9 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 
 	// Between dispatch splitting and the guesses (golden rule #8).
 	routes = mergeSettledDuplicates(applyUpgradeMethod(routes))
+
+	// Last of the verb passes: each route is now one operation.
+	dropNoBodyForGet(routes)
 
 	// Diagnose map-key path-variable reads whose key matches no path placeholder.
 	// Done over the finalised route set so method/path are settled (handleRouteNode

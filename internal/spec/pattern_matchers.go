@@ -2415,17 +2415,23 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 	}
 
 	edge := node.GetEdge()
-	if r.pattern.NoBodyForGetMethods && route.Method == "GET" {
-		return nil
-	}
+	// A registration naming GET alone is settled here. A GET that is one of
+	// several verbs, or a guess, is decided per operation once the verbs are
+	// split (see dropNoBodyForGet).
+	getOnly := route.Method == http.MethodGet && route.MethodExplicit && len(route.ExtraMethods) == 0
+	noBodyOnGet := r.pattern.NoBodyForGetMethods
 	contentType := r.pattern.DefaultContentType
 	if b := mediaTypeBinding(r.contextProvider, r.pattern, edge, node); b != nil {
-		if b.NonBody || b.NoBodyForGetMethods && route.Method == "GET" {
+		if b.NonBody {
 			return nil
 		}
+		noBodyOnGet = noBodyOnGet || b.NoBodyForGetMethods
 		if b.ContentType != "" {
 			contentType = b.ContentType
 		}
+	}
+	if noBodyOnGet && getOnly {
+		return nil
 	}
 	def := r.cfg.Defaults.RequestContentType
 	if contentType == "" || (contentType == contentTypeJSON && isJSONMediaType(def)) {
@@ -2434,7 +2440,9 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 
 	reqInfo := &RequestInfo{
 		ContentType: contentType,
+		noBodyOnGet: noBodyOnGet,
 	}
+	plain := false
 
 	if r.pattern.TypeFromArg && len(edge.Args) > r.pattern.TypeArgIndex {
 		arg := edge.Args[r.pattern.TypeArgIndex]
@@ -2518,8 +2526,11 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		// when it applies: mapping the bare interface would register it as a
 		// component that nothing then references, leaving an orphan
 		// `{type: object}` in the output.
-		schema := oneOfSchemaFor(route.UsedTypes, oneOfTypes, route.Metadata, r.cfg)
-		if schema != nil {
+		var schema *Schema
+		if r.pattern.HideUnprovedNames && route.Metadata != nil && hidesNames(route.Metadata, bodyType, contentType, r.cfg) {
+			// No type name: nothing may register a component nothing refers to.
+			schema, reqInfo.BodyType, plain = plainSchema(route.Metadata, bodyType, contentType), "", true
+		} else if schema = oneOfSchemaFor(route.UsedTypes, oneOfTypes, route.Metadata, r.cfg); schema != nil {
 			reqInfo.OneOfTypes = oneOfTypes
 		} else {
 			if r.pattern.DefaultContentType != "" || len(r.pattern.MediaTypeBindings) > 0 {
@@ -2532,11 +2543,28 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		reqInfo.Schema = schema
 	}
 
-	if reqInfo.BodyType == "" {
+	if reqInfo.BodyType == "" && !plain {
 		return nil
 	}
 
 	return reqInfo
+}
+
+// hidesNames reports whether a body's field names are not to be listed: always
+// for XML and YAML, whose names are not derived, and for a form that does not
+// lay out as its schema. A schema the config gives the type stands.
+func hidesNames(meta *metadata.Metadata, bodyType, contentType string, cfg *APISpecConfig) bool {
+	key := stripPointer(bodyType)
+	if lookupConfigSchema(cfg, key) != nil || lookupExternalType(cfg, strings.ReplaceAll(key, TypeSep, ".")) != nil {
+		return false
+	}
+	switch contentType {
+	case contentTypeXML, contentTypeYAML:
+		return true
+	case contentTypeFormURLEncoded, contentTypeMultipartForm:
+		return !formNamesProved(meta, bodyType, "", cfg, map[*metadata.Type]bool{})
+	}
+	return false
 }
 
 // Look up each alias at its own use site. A later write to the source

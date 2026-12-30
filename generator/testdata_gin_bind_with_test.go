@@ -103,7 +103,11 @@ func TestTestdata_GinBindWith(t *testing.T) {
 				t.Errorf("%s %s: missing schema for %q", method, path, ct)
 				continue
 			}
-			if !strings.HasSuffix(mt.Schema.Ref, suffix) {
+			if suffix == "" { // shape only
+				if !plainObject(mt.Schema) {
+					t.Errorf("%s %s [%s]: want a plain object, got %+v", method, path, ct, mt.Schema)
+				}
+			} else if !strings.HasSuffix(mt.Schema.Ref, suffix) {
 				t.Errorf("%s %s [%s]: schema ref = %q, want suffix %q", method, path, ct, mt.Schema.Ref, suffix)
 			}
 		}
@@ -116,7 +120,6 @@ func TestTestdata_GinBindWith(t *testing.T) {
 	body := op.RequestBody
 	for ct, key := range map[string]string{
 		"application/json":                  "title",
-		"application/xml":                   "entry",
 		"multipart/form-data":               "item",
 		"application/x-www-form-urlencoded": "item",
 	} {
@@ -133,15 +136,18 @@ func TestTestdata_GinBindWith(t *testing.T) {
 		}
 	}
 
-	assertBody("/saved", "POST", map[string]string{"application/xml": "_Item"})
+	if !plainObject(body.Content["application/xml"].Schema) {
+		t.Errorf("XML lists names: %+v", body.Content["application/xml"].Schema)
+	}
+
+	assertBody("/saved", "POST", map[string]string{"application/xml": ""})
 	assertBody("/normalized", "POST", map[string]string{"application/json": "_Item"})
 	shadow := out.Paths["/shadowed"].Post
 	if shadow == nil || shadow.RequestBody == nil {
 		t.Fatal("missing XML bind after inner scope")
 	}
-	count := shadow.RequestBody.Content["application/xml"].Schema
-	if count == nil || count.Properties["value"] == nil || count.Properties["value"].Type != "integer" {
-		t.Errorf("XML count should remain numeric: %+v", count)
+	if count := shadow.RequestBody.Content["application/xml"].Schema; !plainObject(count) {
+		t.Errorf("shadowed XML body = %+v", count)
 	}
 	// Issue #1080 reproduction: helper switching between binding.JSON and binding.Form.
 	assertBody("/items", "POST", map[string]string{
@@ -149,8 +155,8 @@ func TestTestdata_GinBindWith(t *testing.T) {
 		"application/x-www-form-urlencoded": "_Item",
 	})
 
-	assertBody("/xml", "POST", map[string]string{"application/xml": "_Item"})
-	assertBody("/yaml", "POST", map[string]string{"application/yaml": "_Item"})
+	assertBody("/xml", "POST", map[string]string{"application/xml": ""})
+	assertBody("/yaml", "POST", map[string]string{"application/yaml": ""})
 	assertBody("/toml", "POST", map[string]string{"application/toml": "_Item"})
 	assertBody("/multipart", "POST", map[string]string{"multipart/form-data": "_UploadForm"})
 	assertBody("/form-post", "POST", map[string]string{"application/x-www-form-urlencoded": "_Item"})
@@ -158,10 +164,10 @@ func TestTestdata_GinBindWith(t *testing.T) {
 
 	assertBody("/body-with", "POST", map[string]string{"application/json": "_Item"})
 	assertBody("/body-with-json", "POST", map[string]string{"application/json": "_Item"})
-	assertBody("/body-with-xml", "POST", map[string]string{"application/xml": "_Item"})
-	assertBody("/body-with-yaml", "POST", map[string]string{"application/yaml": "_Item"})
+	assertBody("/body-with-xml", "POST", map[string]string{"application/xml": ""})
+	assertBody("/body-with-yaml", "POST", map[string]string{"application/yaml": ""})
 	assertBody("/body-with-toml", "POST", map[string]string{"application/toml": "_Item"})
-	assertBody("/short-xml", "POST", map[string]string{"application/xml": "_Item"})
+	assertBody("/short-xml", "POST", map[string]string{"application/xml": ""})
 	assertBody("/bind", "POST", map[string]string{"application/json": "_Item"})
 
 	// binding.Query and binding.Header bind parameters, never a requestBody.
@@ -188,7 +194,7 @@ func TestTestdata_GinBindWith(t *testing.T) {
 	if rb := out.Paths["/wrapped-query"].Get.RequestBody; rb != nil {
 		t.Errorf("GET /wrapped-query forwards binding.Query, yet documents a requestBody: %+v", rb)
 	}
-	assertBody("/wrapped-xml", "POST", map[string]string{"application/xml": "_Item"})
+	assertBody("/wrapped-xml", "POST", map[string]string{"application/xml": ""})
 
 	// Custom binder falls back honestly to the configured default media type.
 	assertBody("/custom", "POST", map[string]string{"application/json": "_Item"})
@@ -201,7 +207,7 @@ func TestTestdata_GinBindWith(t *testing.T) {
 	if rb := out.Paths["/method-query"].Get.RequestBody; rb != nil {
 		t.Errorf("GET /method-query binds binding.Query via method wrapper, yet documents a requestBody: %+v", rb)
 	}
-	assertBody("/method-xml", "POST", map[string]string{"application/xml": "_Item"})
+	assertBody("/method-xml", "POST", map[string]string{"application/xml": ""})
 
 	assertBoundParams(t, out, "/method-dynamic-query", "GET", []boundParam{
 		{name: "q", in: "query", typ: "string", required: true},
@@ -210,12 +216,12 @@ func TestTestdata_GinBindWith(t *testing.T) {
 	if rb := out.Paths["/method-dynamic-query"].Get.RequestBody; rb != nil {
 		t.Errorf("GET /method-dynamic-query binds binding.Query via dynamic method wrapper, yet documents a requestBody: %+v", rb)
 	}
-	assertBody("/method-dynamic-xml", "POST", map[string]string{"application/xml": "_Item"})
+	assertBody("/method-dynamic-xml", "POST", map[string]string{"application/xml": ""})
 	assertBody("/method-either", "POST", map[string]string{
 		"application/json":                  "_Item",
 		"application/x-www-form-urlencoded": "_Item",
 	})
-	assertBody("/local-var-binder", "POST", map[string]string{"application/xml": "_Item"})
+	assertBody("/local-var-binder", "POST", map[string]string{"application/xml": ""})
 	assertBody("/distinct-multi", "POST", map[string]string{
 		"application/json":                  "_JSONPayload",
 		"application/x-www-form-urlencoded": "_FormPayload",
@@ -245,13 +251,97 @@ func TestGinBinderSelection(t *testing.T) {
 		check(path, jsonType)
 	}
 	check("/map-or-struct", "application/xml")
-	for path, ct := range map[string]string{"/scalar-xml": "application/xml", "/scalar-form": "application/x-www-form-urlencoded"} {
-		schema := check(path, ct)
-		if schema.Properties["Code"] == nil || schema.Properties["name"] == nil {
-			t.Errorf("%s: want Code and name, got %v", path, schema.Properties)
-		}
+	form := check("/scalar-form", "application/x-www-form-urlencoded")
+	if form.Properties["Code"] == nil || form.Properties["name"] == nil {
+		t.Errorf("/scalar-form: want Code and name, got %v", form.Properties)
+	}
+	if !plainObject(check("/scalar-xml", "application/xml")) {
+		t.Error("/scalar-xml lists names")
 	}
 	if !check("/old-input", "application/xml").Deprecated {
 		t.Error("deprecated flag lost on XML input")
+	}
+}
+
+// TestGinBindWithNoBodyPerVerb: a call that takes no body on GET takes none
+// from the GET operation alone, whichever verb the registration names first;
+// the other verbs of the registration keep it. gin's Any is documented as one
+// operation that stands for every verb, so it keeps the body.
+func TestGinBindWithNoBodyPerVerb(t *testing.T) {
+	out := loadTestdata(t, "gin_bind_with", spec.DefaultGinConfig())
+	for path, verb := range map[string]string{
+		"/match-get-post":  "POST",
+		"/match-get-patch": "PATCH",
+		"/match-patch-get": "PATCH",
+		"/wrapped-match":   "PUT",
+	} {
+		item := out.Paths[path]
+		if item.Get == nil || item.Get.RequestBody != nil {
+			t.Errorf("GET %s: want an operation with no body, got %+v", path, item.Get)
+		}
+		if op := operationFor(&item, verb); op == nil || op.RequestBody == nil {
+			t.Errorf("%s %s: lost the request body", verb, path)
+		}
+	}
+	item := out.Paths["/any-body"]
+	if item.Get == nil && item.Post == nil {
+		t.Fatal("no /any-body")
+	}
+	for _, op := range []*spec.Operation{item.Get, item.Post} {
+		if op != nil && op.RequestBody == nil {
+			t.Error("/any-body: lost the request body")
+		}
+	}
+	if op := out.Paths["/wrapped-get"].Get; op == nil || op.RequestBody != nil {
+		t.Errorf("GET /wrapped-get: want no body, got %+v", op)
+	}
+	// gin reads no FormPost body on GET either.
+	if op := out.Paths["/form-post-get"].Get; op == nil || op.RequestBody != nil {
+		t.Errorf("GET /form-post-get: want no body, got %+v", op)
+	}
+}
+
+// plainObject reports a schema that says "an object" and names nothing.
+func plainObject(s *spec.Schema) bool {
+	return s != nil && s.Type == "object" && s.Ref == "" && len(s.Properties) == 0
+}
+
+// TestGinBindWithUnprovedNames: a body no earlier release documented lists no
+// XML or YAML field names, and form names only where the layout is JSON's;
+// BindXML and BindYAML keep the schema they had.
+func TestGinBindWithUnprovedNames(t *testing.T) {
+	out := loadTestdata(t, "gin_bind_with", spec.DefaultGinConfig())
+	noDanglingRefs(t, out)
+	body := func(path, media string) *spec.Schema {
+		t.Helper()
+		op := out.Paths[path].Post
+		if op == nil || op.RequestBody == nil || op.RequestBody.Content[media].Schema == nil {
+			t.Fatalf("%s: no %s body", path, media)
+		}
+		return op.RequestBody.Content[media].Schema
+	}
+	for path, media := range map[string]string{
+		"/nested-xml":  "application/xml",
+		"/nested-form": "application/x-www-form-urlencoded",
+		"/nested-yaml": "application/yaml",
+		"/map-yaml":    "application/yaml",
+	} {
+		if s := body(path, media); !plainObject(s) {
+			t.Errorf("%s: want a plain object, got %+v", path, s)
+		}
+	}
+	if s := body("/list-yaml", "application/yaml"); s.Type != "array" || !plainObject(s.Items) {
+		t.Errorf("/list-yaml: want a list of plain objects, got %+v", s)
+	}
+	// Neither is certainly an object.
+	for _, path := range []string{"/named-list-yaml", "/custom-yaml"} {
+		if s := body(path, "application/yaml"); s.Type != "" || s.Ref != "" {
+			t.Errorf("%s: want an unconstrained schema, got %+v", path, s)
+		}
+	}
+	for path, media := range map[string]string{"/old-yaml": "application/yaml", "/old-xml": "application/xml"} {
+		if ref := body(path, media).Ref; !strings.HasSuffix(ref, "_Nested") {
+			t.Errorf("%s: ref = %q, want _Nested", path, ref)
+		}
 	}
 }

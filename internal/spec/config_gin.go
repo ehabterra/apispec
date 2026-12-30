@@ -438,13 +438,20 @@ func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
 			RecvTypeRegex:      recvTypeRegex,
 		}
 	}
+	// BindXML and BindYAML keep the schema they had before the others were read.
+	unproved := func(p RequestBodyPattern) RequestBodyPattern {
+		p.HideUnprovedNames = true
+		return p
+	}
 	auto := body(ginAutoBindRegex, "")
 	auto.NoBodyForGetMethods = true // reads the query string there
 	return []RequestBodyPattern{
 		auto,
 		body(`^(?i)(BindJSON|ShouldBindJSON|ShouldBindBodyWithJSON)$`, contentTypeJSON),
-		body(`^(?i)(BindXML|ShouldBindXML|ShouldBindBodyWithXML)$`, contentTypeXML),
-		body(`^(?i)(BindYAML|ShouldBindYAML|ShouldBindBodyWithYAML)$`, contentTypeYAML),
+		body(`^(?i)BindXML$`, contentTypeXML),
+		unproved(body(`^(?i)(ShouldBindXML|ShouldBindBodyWithXML)$`, contentTypeXML)),
+		body(`^(?i)BindYAML$`, contentTypeYAML),
+		unproved(body(`^(?i)(ShouldBindYAML|ShouldBindBodyWithYAML)$`, contentTypeYAML)),
 		body(`^(?i)(BindTOML|ShouldBindTOML|ShouldBindBodyWithTOML)$`, contentTypeTOML),
 		body(`^(?i)(BindForm)$`, contentTypeFormURLEncoded),
 		body(`^(?i)(BindPlain|ShouldBindPlain|ShouldBindBodyWithPlain)$`, contentTypePlain),
@@ -455,6 +462,8 @@ func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
 			Deref:             true,
 			RecvTypeRegex:     recvTypeRegex,
 			MediaTypeArgIndex: 1,
+
+			HideUnprovedNames: true,
 			MediaTypeBindings: []MediaTypeBinding{
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^JSON$`, ContentType: contentTypeJSON},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^XML$`, ContentType: contentTypeXML},
@@ -464,7 +473,7 @@ func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^MsgPack$`, ContentType: contentTypeGinMsgPack},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^Plain$`, ContentType: contentTypePlain},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^Form$`, ContentType: contentTypeFormURLEncoded, NoBodyForGetMethods: true},
-				{PkgRegex: ginBindingPkgRegex, NameRegex: `^FormPost$`, ContentType: contentTypeFormURLEncoded},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^FormPost$`, ContentType: contentTypeFormURLEncoded, NoBodyForGetMethods: true},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^FormMultipart$`, ContentType: contentTypeMultipartForm},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^(Query|Header|Uri)$`, NonBody: true},
 			},

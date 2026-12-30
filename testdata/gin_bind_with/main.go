@@ -441,5 +441,59 @@ func main() {
 	r.POST("/scalar-xml", func(c *gin.Context) { var in WithCode; _ = c.ShouldBindXML(&in) })
 	r.POST("/scalar-form", func(c *gin.Context) { var in WithCode; _ = c.ShouldBindWith(&in, binding.Form) })
 	r.POST("/old-input", func(c *gin.Context) { var in LegacyInput; _ = c.ShouldBindXML(&in) })
+
+	// One registration, several verbs: gin reads no body for Bind or ShouldBind
+	// on GET, and does for the others.
+	r.Match([]string{"GET", "POST"}, "/match-get-post", verbsBound)
+	r.Match([]string{http.MethodGet, http.MethodPatch}, "/match-get-patch", verbsShouldBind)
+	r.Match([]string{http.MethodPatch, http.MethodGet}, "/match-patch-get", verbsShouldBind)
+	r.Any("/any-body", verbsAny)
+	// The same through a method that wraps the call.
+	var reader Reader
+	r.Match([]string{"GET", "PUT"}, "/wrapped-match", reader.handle)
+	r.GET("/wrapped-get", reader.get)
+	r.GET("/form-post-get", func(c *gin.Context) { var q SearchQuery; _ = c.ShouldBindWith(&q, binding.FormPost) })
+
+	// XML and YAML bodies list no field names, only their shape, except under
+	// BindXML and BindYAML. A form lists them where it lays out as JSON does.
+	r.POST("/nested-xml", func(c *gin.Context) { var in Nested; _ = c.ShouldBindXML(&in) })
+	r.POST("/nested-form", func(c *gin.Context) { var in Nested; _ = c.ShouldBindWith(&in, binding.Form) })
+	r.POST("/nested-yaml", func(c *gin.Context) { var in Nested; _ = c.ShouldBindYAML(&in) })
+	r.POST("/list-yaml", func(c *gin.Context) { var in []FormPayload; _ = c.ShouldBindYAML(&in) })
+	r.POST("/map-yaml", func(c *gin.Context) { var in map[string]int; _ = c.ShouldBindYAML(&in) })
+	r.POST("/named-list-yaml", func(c *gin.Context) { var in Payloads; _ = c.ShouldBindYAML(&in) })
+	r.POST("/custom-yaml", func(c *gin.Context) { var in Scalar; _ = c.ShouldBindYAML(&in) })
+	r.POST("/old-yaml", func(c *gin.Context) { var in Nested; _ = c.BindYAML(&in) })
+	r.POST("/old-xml", func(c *gin.Context) { var in Nested; _ = c.BindXML(&in) })
 	_ = r.Run()
 }
+
+func verbsBound(c *gin.Context)      { var in FormPayload; _ = c.Bind(&in) }
+func verbsShouldBind(c *gin.Context) { var in FormPayload; _ = c.ShouldBind(&in) }
+func verbsAny(c *gin.Context)        { var in FormPayload; _ = c.ShouldBind(&in) }
+
+type EmbeddedBase struct {
+	ID string `json:"id" form:"base_id" xml:"base_id"`
+}
+
+type Child struct {
+	Value string `json:"json_value" form:"value" xml:"value"`
+}
+
+type Nested struct {
+	EmbeddedBase `form:"base" xml:"base"`
+	Child        Child `json:"child" form:"child" xml:"child"`
+}
+
+type Payloads []FormPayload
+
+// Scalar reads itself from a YAML scalar.
+type Scalar struct{ Value string }
+
+func (s *Scalar) UnmarshalYAML(decode func(any) error) error { return decode(&s.Value) }
+
+type Reader struct{}
+
+func (Reader) read(c *gin.Context, v any) error { return c.ShouldBind(v) }
+func (r Reader) handle(c *gin.Context)          { var in FormPayload; _ = r.read(c, &in) }
+func (r Reader) get(c *gin.Context)             { var in FormPayload; _ = r.read(c, &in) }

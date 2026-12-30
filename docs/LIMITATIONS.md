@@ -428,6 +428,15 @@ documented as a string; `echo.QueryParamsBinder`,
   inside a `ShouldBindQuery`/`Bind`/`QueryParser` target is not documented:
   each binder flattens it by its own naming rules, so it is left out rather
   than published under a name no request could send.
+- **Field names of some gin request bodies.** No field names are listed for
+  `ShouldBindXML`, `ShouldBindYAML`, their `ShouldBindBodyWith` forms, or
+  `binding.XML` and `binding.YAML` passed to `ShouldBindWith` and the like: the
+  body is a plain `object` (a list of them for a slice, an unconstrained schema
+  when even that is not certain). An XML body whose struct embeds a type that
+  reads its own text, such as `time.Time`, is shown as an `object` too, which is
+  wrong. A form body is a plain `object` when it has a field declared with a
+  struct type's own name (`Child Child`) or a tagged embed. `BindXML` and `BindYAML` list the `json`
+  names, which can differ from the `xml` and `yaml` ones.
 - **A path that exists only as a runtime value.** Routes registered from a
   **table** (`for _, r := range routes { adapter.Add(r.Method, r.Path, r.Handler) }`)
   cannot be located, so they are **reported and
