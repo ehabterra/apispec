@@ -741,7 +741,7 @@ func (b *BasePatternMatcher) uniqueCallerArg(arg *metadata.CallArgument, node Tr
 	}
 	name := arg.GetName()
 	enclosing := enclosingFuncID(node)
-	if name == "" || enclosing == "" {
+	if name == "" || enclosing == "" || shadowedParam(node.GetEdge(), name) {
 		return nil, false
 	}
 
@@ -807,7 +807,7 @@ func paramArgOfEnclosingFunc(arg *metadata.CallArgument, node TrackerNodeInterfa
 		return nil, false
 	}
 	enclosing := edge.ParentFunction.BaseID()
-	if enclosing == "" {
+	if enclosing == "" || shadowedParam(edge, arg.GetName()) {
 		return nil, false
 	}
 	p := enclosingFrame(node, enclosing, true)
@@ -3096,13 +3096,53 @@ func (r *RoutePatternMatcherImpl) namesOnlyUnservableVerbs(edge *metadata.CallGr
 	return named
 }
 
+// unservableHTTPMethods lists real HTTP extension methods (WebDAV, versioning,
+// ACL, CalDAV, SEARCH, ordering, binding) that OpenAPI 3.1 has no path-item
+// operation slot for. They are recognised as valid verb tokens so a mixed
+// verb list like "GET,PROPFIND" can drop them without discarding "GET"
+// (issue #775); arbitrary words are still rejected as not understood.
+var unservableHTTPMethods = map[string]bool{
+	"PROPFIND":         true,
+	"PROPPATCH":        true,
+	"MKCOL":            true,
+	"COPY":             true,
+	"MOVE":             true,
+	"LOCK":             true,
+	"UNLOCK":           true,
+	"REPORT":           true,
+	"CHECKOUT":         true,
+	"CHECKIN":          true,
+	"UNCHECKOUT":       true,
+	"MKWORKSPACE":      true,
+	"VERSION-CONTROL":  true,
+	"UPDATE":           true,
+	"LABEL":            true,
+	"MERGE":            true,
+	"BASELINE-CONTROL": true,
+	"MKACTIVITY":       true,
+	"ORDERPATCH":       true,
+	"ACL":              true,
+	"SEARCH":           true,
+	"MKCALENDAR":       true,
+	"BIND":             true,
+	"UNBIND":           true,
+	"REBIND":           true,
+}
+
+func isUnservableHTTPMethod(method string) bool {
+	return unservableHTTPMethods[strings.ToUpper(method)]
+}
+
 // verbsFromArg reads the HTTP verbs an argument names, in order, or nil.
 //
 // A registrar can name several in one call — gitea's `Methods("GET,POST", …)`
 // registers both — so the result is a list. Every element has to be a real verb:
 // a value that is only partly verb-like ("GET,everything") says the argument was
 // not understood, and inventing a route from half of it would be worse than
-// leaving the route with its default (golden rule #7).
+// leaving the route with its default (golden rule #7). Known HTTP methods that
+// OpenAPI has no operation slot for (WebDAV/extension methods such as PROPFIND,
+// issue #775) are skipped without discarding the servable verbs beside them; a
+// list naming only unservable verbs returns nil.
 //
 // The value may be a literal or a constant this project declares
 // (`http.MethodGet` is not resolvable — that package is not analysed — and a
@@ -3125,13 +3165,22 @@ func (r *RoutePatternMatcherImpl) verbsFromArg(arg *metadata.CallArgument) []str
 	seen := make(map[string]bool, len(parts))
 	for _, part := range parts {
 		verb := strings.ToUpper(strings.TrimSpace(strings.Trim(part, "\"'")))
-		if verb == "" || !r.isValidHTTPMethod(verb) {
+		if verb == "" {
+			return nil
+		}
+		if !r.isValidHTTPMethod(verb) {
+			if isUnservableHTTPMethod(verb) {
+				continue
+			}
 			return nil
 		}
 		if !seen[verb] {
 			seen[verb] = true
 			methods = append(methods, verb)
 		}
+	}
+	if len(methods) == 0 {
+		return nil
 	}
 	return methods
 }

@@ -2565,6 +2565,22 @@ type CallGraphEdge struct {
 	// NEW: Parent function tracking for function literals
 	ParentFunction *Call `yaml:"parent_function,omitempty"` // The function that contains this call (for function literals)
 
+	// CapturedParams names the parameters of an enclosing function that the
+	// arguments of a call written in a function literal read: the literal
+	// captures them, and the call into the function that defines it binds
+	// them. A parameter of the literal itself, or a variable it declares, is
+	// not listed, so a name the literal shadows is never taken for the outer
+	// one. Sorted; nil for the many calls that capture none.
+	CapturedParams []string `yaml:"-"`
+
+	// ShadowedParams names the variables the arguments of a call written in a
+	// function literal read that share the name of a parameter of the function
+	// that defines the literal but are another variable (a parameter of the
+	// literal, of a literal between, or a local it declares). Only a proved
+	// shadow of a name the call itself reads is listed. Sorted; nil for the
+	// many calls that shadow nothing.
+	ShadowedParams []string `yaml:"-"`
+
 	// ArgParams is the declared parameter type of each argument, recorded only
 	// for a call that passes an HTTP status constant (see ArgParams).
 	ArgParams *ArgParams `yaml:"-"`

@@ -510,6 +510,23 @@ documented as a string; `echo.QueryParamsBinder`,
   `hashicorp/cli`) or **reflection-invoked methods** (`alecthomas/kong`) — the
   command body is never reached from your code, so nothing it registers is
   documented.
+- **A mount prefix that a `Group` callback hands on to another helper.** In
+  `func outer(r chi.Router, p string, s chi.Router) { r.Group(func(q chi.Router)
+  { mount(q, p, s) }) }` the prefix is not read, so the routes of `s` are
+  documented under a placeholder (`/{p}/x`). Mount in the callback itself
+  (`q.Mount(p, s)`), or call the helper with a constant prefix; both are read.
+- **Values a function literal reads through a parameter of the function around
+  it.** A status, a body, and the name of a query parameter or header are
+  documented as unknown when the literal is the handler and the value is a
+  parameter of the function that registers it. On gin, echo, fiber and
+  gorilla/mux, the prefix of a group made inside a callback
+  (`each(func() { g := r.Group(pre); g.GET(p, h) })`) is left out of the path,
+  and nothing says so; chi's `Route` is read. A prefix kept in a field of the
+  receiver (`s.r.GET(s.pre+path, h)`) becomes a placeholder on every router
+  (#1238).
+- On a very large project the **instance cap** can drop the mount that gives a
+  route its prefix. The route is then documented without it, and nothing says
+  so (#1227). `--max-instances-per-key` with a higher value restores it.
 
 Unresolved paths are *reported*, not silently dropped: each names its
 registration site on stderr and comes back from `Generator.UnresolvedPaths()`.

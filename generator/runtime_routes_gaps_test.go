@@ -24,6 +24,11 @@ type routeGap struct {
 // knownRouteGaps is every difference TestTestdata_ValidOpenAPIDocument accepts.
 // Remove a route once it is documented; the test says when.
 var knownRouteGaps = map[string][]routeGap{
+	"captured_param_shapes_gin": {
+		{1238, "the prefix of a group made inside a literal, and a receiver field, are read through a parameter the literal captures; only the router a literal mounts is bound (same as v0.5.21)", []string{
+			"GET /grp/in", "GET /pre/r3",
+		}},
+	},
 	"captured_group_gin": {
 		{1061, "on purpose: the captured group is written again before the literal runs, or in a loop", []string{
 			"GET /cp2/copied", "GET /df2/stale", "GET /loop/n/n/x", "GET /re2/stale",

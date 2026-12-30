@@ -4233,6 +4233,125 @@ func callPosition(call *ast.CallExpr) token.Pos {
 	return call.Pos()
 }
 
+// capturedParams lists, sorted, the parameters the arguments of call read that
+// the function literal around it captures from the function that defines it
+// (CallGraphEdge.CapturedParams). The test is where the variable is declared:
+// inside the literal it is the literal's own parameter or local.
+func capturedParams(call *ast.CallExpr, file *ast.File, info *types.Info) []string {
+	if info == nil {
+		return nil
+	}
+	lit := findEnclosingFunctionLiteral(file, call.Pos())
+	if lit == nil {
+		return nil
+	}
+	// The binding is made through the call into the declared function, so only
+	// a name declared in that function's own signature can be bound. A parameter
+	// of another literal between the two (a shadowing name) belongs to that
+	// literal's caller, which is not the helper.
+	var decl *ast.FuncDecl
+	for _, d := range file.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Pos() <= lit.Pos() && lit.End() <= fn.End() {
+			decl = fn
+			break
+		}
+	}
+	if decl == nil {
+		return nil
+	}
+	inSignature := func(v *types.Var) bool {
+		end := decl.Type.End()
+		return v.Pos() >= decl.Pos() && v.Pos() < end
+	}
+	var names []string
+	for _, arg := range append([]ast.Expr{call.Fun}, call.Args...) {
+		ast.Inspect(arg, func(n ast.Node) bool {
+			// The body of a literal passed as an argument is read by its own
+			// calls, with its own scope.
+			if _, nested := n.(*ast.FuncLit); nested {
+				return false
+			}
+			id, ok := n.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if v, isVar := info.Uses[id].(*types.Var); isVar && isParamVar(v) && !v.IsField() &&
+				inSignature(v) && !slices.Contains(names, id.Name) {
+				names = append(names, id.Name)
+			}
+			return true
+		})
+	}
+	slices.Sort(names)
+	return names
+}
+
+// shadowedByLiteral lists, sorted, the names the arguments of a call written in
+// a function literal READ that are another variable than the parameter (or
+// receiver) of the declared function around it with the same name: a parameter
+// of the literal or of one between, or a local one declares
+// (CallGraphEdge.ShadowedParams). Only a proved shadow of a name the call itself
+// reads is listed: a parameter read only where the call's value is computed
+// (`path := "/loc"+p` outside the literal, then `r.Get(path, h)` inside) is the
+// helper's, even when the literal's own parameter is also called p.
+func shadowedByLiteral(call *ast.CallExpr, file *ast.File, info *types.Info) []string {
+	if info == nil {
+		return nil
+	}
+	lit := findEnclosingFunctionLiteral(file, call.Pos())
+	if lit == nil {
+		return nil
+	}
+	var decl *ast.FuncDecl
+	for _, d := range file.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Pos() <= lit.Pos() && lit.End() <= fn.End() {
+			decl = fn
+			break
+		}
+	}
+	if decl == nil {
+		return nil
+	}
+	// The function's own parameters, by name.
+	own := map[string]types.Object{}
+	for _, fl := range []*ast.FieldList{decl.Recv, decl.Type.Params} {
+		if fl == nil {
+			continue
+		}
+		for _, f := range fl.List {
+			for _, id := range f.Names {
+				if obj := info.Defs[id]; obj != nil && id.Name != "_" {
+					own[id.Name] = obj
+				}
+			}
+		}
+	}
+	var names []string
+	for _, arg := range append([]ast.Expr{call.Fun}, call.Args...) {
+		ast.Inspect(arg, func(n ast.Node) bool {
+			// The body of a literal passed as an argument is read by its own
+			// calls, with its own scope (a `p := ...` there is not the helper's p).
+			if _, nested := n.(*ast.FuncLit); nested {
+				return false
+			}
+			id, ok := n.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if obj, isParam := own[id.Name]; isParam {
+				if used := info.Uses[id]; used != nil && used != obj && !slices.Contains(names, id.Name) {
+					if v, isVar := used.(*types.Var); isVar && !v.IsField() {
+						names = append(names, id.Name)
+					}
+				}
+			}
+			return true
+		})
+	}
+	slices.Sort(names)
+	return names
+}
+
 // provedStatus is the value of an argument the type checker proved to be an
 // integer constant between 100 and 599, else 0. It reads the value of the whole
 // expression, so a literal in any base, a conversion and constant arithmetic are
@@ -4398,6 +4517,8 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 
 		if parentFunction != nil {
 			metadata.ParentFunctions[parentFunction.ID()] = append(metadata.ParentFunctions[parentFunction.ID()], cgEdge)
+			cgEdge.CapturedParams = capturedParams(call, file, info)
+			cgEdge.ShadowedParams = shadowedByLiteral(call, file, info)
 		}
 
 		// Determine scope for caller
@@ -4572,7 +4693,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 					if rootVar := extractRootVariable(recvExpr); rootVar != "" {
 						calleeVarName = rootVar
 						chainRoot = rootVar
-						chainDepth = 1
+						if chainParent == nil {
+							chainDepth = 1
+						}
 					}
 				}
 			}
