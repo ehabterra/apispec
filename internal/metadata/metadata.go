@@ -17,6 +17,7 @@ package metadata
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"hash/fnv"
@@ -1043,7 +1044,7 @@ func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
 	for root.ChainParent != nil {
 		root = root.ChainParent
 	}
-	if m.declaredInProject(root) {
+	if m.DeclaredInProject(root) {
 		return len(m.Callers[next.Callee.BaseID()]) > 0
 	}
 	id, own := producer.Callee.InstanceID(), next.Callee.InstanceID()
@@ -1061,11 +1062,11 @@ func (m *Metadata) continuesChain(producer, next *CallGraphEdge) bool {
 	return continues
 }
 
-// declaredInProject reports whether the function or method edge invokes has a
+// DeclaredInProject reports whether the function or method edge invokes has a
 // declaration in the analysed packages, whatever its body calls: `func id(g) G
 // { return g }` makes no call and has none of its own edges, yet it is the
 // project's code and not a library's.
-func (m *Metadata) declaredInProject(edge *CallGraphEdge) bool {
+func (m *Metadata) DeclaredInProject(edge *CallGraphEdge) bool {
 	pkg := m.StringPool.GetString(edge.Callee.Pkg)
 	name := m.StringPool.GetString(edge.Callee.Name)
 	if len(m.Callers[edge.Callee.BaseID()]) > 0 {
@@ -4232,6 +4233,69 @@ func callPosition(call *ast.CallExpr) token.Pos {
 	return call.Pos()
 }
 
+// provedStatus is the value of an argument the type checker proved to be an
+// integer constant between 100 and 599, else 0. It reads the value of the whole
+// expression, so a literal in any base, a conversion and constant arithmetic are
+// exact, and an expression that merely starts with a constant is not it.
+func provedStatus(info *types.Info, arg ast.Expr) int {
+	tv, ok := info.Types[arg]
+	if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
+		return 0
+	}
+	if n, exact := constant.Int64Val(tv.Value); exact && n >= 100 && n <= 599 {
+		return int(n)
+	}
+	return 0
+}
+
+// argParamsOf records the declared parameter type of each argument of a call
+// that passes an HTTP status constant (see ArgParams), or nil.
+func argParamsOf(call *ast.CallExpr, info *types.Info, meta *Metadata) *ArgParams {
+	if info == nil || len(call.Args) == 0 {
+		return nil
+	}
+	hasStatus := false
+	for _, a := range call.Args {
+		if provedStatus(info, a) != 0 {
+			hasStatus = true
+			break
+		}
+	}
+	if !hasStatus {
+		return nil
+	}
+	ft := info.TypeOf(call.Fun)
+	if ft == nil {
+		return nil
+	}
+	sig, ok := ft.Underlying().(*types.Signature)
+	if !ok || sig == nil {
+		return nil
+	}
+	params := sig.Params()
+	out := make(ArgParams, len(call.Args))
+	for i := range call.Args {
+		var t types.Type
+		switch {
+		case sig.Variadic() && i >= params.Len()-1 && !call.Ellipsis.IsValid():
+			if sl, ok := params.At(params.Len() - 1).Type().(*types.Slice); ok {
+				t = sl.Elem()
+			}
+		case i < params.Len():
+			t = params.At(i).Type()
+		}
+		if t == nil {
+			continue
+		}
+		pt := ParamType{Type: meta.StringPool.Get(typeStringOf(meta, t)), Status: provedStatus(info, call.Args[i])}
+		if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&types.IsInteger != 0 {
+			pt.Integer = true
+		}
+		out[i] = pt
+	}
+	return &out
+}
+
 func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]map[string]*ast.File, pkgName string, parentAssign *ast.AssignStmt, fileToInfo map[*ast.File]*types.Info, funcMap map[string]*ast.FuncDecl, fset *token.FileSet, metadata *Metadata, info *types.Info, calleeMap map[string]*CallGraphEdge, argMap map[string]*CallArgument) *CallGraphEdge {
 	// Skip type conversions as they are not function calls
 	if isTypeConversion(call, info) {
@@ -4329,6 +4393,8 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 				}
 			}
 		}
+
+		cgEdge.ArgParams = argParamsOf(call, info, metadata)
 
 		if parentFunction != nil {
 			metadata.ParentFunctions[parentFunction.ID()] = append(metadata.ParentFunctions[parentFunction.ID()], cgEdge)
