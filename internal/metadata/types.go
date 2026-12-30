@@ -308,14 +308,6 @@ type Metadata struct {
 	// literalFieldStores.
 	literalFieldCalls map[*ast.CallExpr]string
 
-	// constStatuses holds, by the position of the argument, the value of each
-	// ident or selector that go/types proved to be an integer constant in the
-	// range of HTTP statuses (100 to 599): `http.StatusUnauthorized`, a named
-	// constant of your own. A variable never has an entry, so a reader decides
-	// from the value and never from the spelling of a name (ConstStatusOf). A
-	// side table, not a CallArgument field: that struct is at its size limit.
-	constStatuses map[int]constStatus
-
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	tagValues map[ast.Expr]*KnownInts
@@ -3177,14 +3169,6 @@ const (
 	HandlerParamTaken
 )
 
-// constStatus is a constant recorded by constStatuses: its value, and the kind
-// of expression it was read from, so that an outer expression starting at the
-// same position (a method value `unauth.String`, a call, a sum) never borrows it.
-type constStatus struct {
-	value uint16
-	kind  string
-}
-
 // ParamType is the declared type of the parameter an argument is passed to.
 type ParamType struct {
 	// Type is the pooled type string of the parameter, as the callee declares it
@@ -3194,6 +3178,12 @@ type ParamType struct {
 	// Integer is set when the parameter's type is an integer type, a named one
 	// included (`type Status int`).
 	Integer bool
+	// Status is the integer constant the type checker proved the ARGUMENT to
+	// be (`401`, `http.StatusUnauthorized`, `int(401)`, `200+201`, a constant
+	// of your own), when it is between 100 and 599; 0 for anything else, an
+	// expression that is not a constant included. It is the value of the whole
+	// argument, so `base+n` and `unauth.String()` never borrow `base`'s.
+	Status int
 }
 
 // ArgParams is the declared parameter type of each argument of a call, in

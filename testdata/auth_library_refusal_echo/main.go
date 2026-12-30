@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"github.com/labstack/echo/v4"
 	"log"
@@ -38,6 +40,66 @@ func libNumber(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		if c.Request().URL.Path == "/never" {
 			_ = respond.Fail(c, 401, "no")
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libConv(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_ = respond.Fail(c, int(401), "no")
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libArith(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_ = respond.Fail(c, 200+201, "no")
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libHex(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_ = respond.Fail(c, 0x191, "no")
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libOctal(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_ = respond.Fail(c, 0401, "no")
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libDiff(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_ = respond.Fail(c, base-401, "no")
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libEncoder(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			respond.Enc(json.NewEncoder(&bytes.Buffer{}), http.StatusUnauthorized)
 			return nil
 		}
 		return next(c)
@@ -208,6 +270,24 @@ func main() {
 	libNumberG := e.Group("/libNumber")
 	libNumberG.Use(libNumber)
 	libNumberG.GET("/x", h)
+	libConvG := e.Group("/libConv")
+	libConvG.Use(libConv)
+	libConvG.GET("/x", h)
+	libArithG := e.Group("/libArith")
+	libArithG.Use(libArith)
+	libArithG.GET("/x", h)
+	libHexG := e.Group("/libHex")
+	libHexG.Use(libHex)
+	libHexG.GET("/x", h)
+	libOctalG := e.Group("/libOctal")
+	libOctalG.Use(libOctal)
+	libOctalG.GET("/x", h)
+	libDiffG := e.Group("/libDiff")
+	libDiffG.Use(libDiff)
+	libDiffG.GET("/x", h)
+	libEncoderG := e.Group("/libEncoder")
+	libEncoderG.Use(libEncoder)
+	libEncoderG.GET("/x", h)
 	libSprintG := e.Group("/libSprint")
 	libSprintG.Use(libSprint)
 	libSprintG.GET("/x", h)

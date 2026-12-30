@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"log"
@@ -42,6 +44,66 @@ func libNumber(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/never" {
 			respond.Fail(w, 401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libConv(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, int(401), "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libArith(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 200+201, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libHex(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 0x191, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libOctal(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 0401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libDiff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, base-401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libEncoder(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Enc(json.NewEncoder(&bytes.Buffer{}), http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -213,6 +275,30 @@ func main() {
 	r.Group(func(r chi.Router) {
 		r.Use(libNumber)
 		r.Get("/libNumber", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libConv)
+		r.Get("/libConv", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libArith)
+		r.Get("/libArith", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libHex)
+		r.Get("/libHex", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libOctal)
+		r.Get("/libOctal", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libDiff)
+		r.Get("/libDiff", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libEncoder)
+		r.Get("/libEncoder", h)
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(libSprint)

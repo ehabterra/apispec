@@ -37,7 +37,13 @@ import (
 // the name of net/http's but another value, a call with no writer, a log, and a
 // handler (not a middleware) that answers 401 the same way.
 func TestTestdata_AuthLibraryRefusalReported(t *testing.T) {
-	want := []string{"libAuth", "libNumber", "libOwnConst"}
+	want := []string{"libArith", "libAuth", "libConv", "libHex", "libNumber", "libOwnConst"}
+	// Every middleware of the fixtures has one route, and so does the handler: a route a dropped extraction would
+	// lose without the report changing. Their paths differ by framework: chi serves /<name>, the rest
+	// /<name>/x.
+	routeNames := []string{"libArith", "libAuth", "libConv", "libDiff", "libEncoder", "libFprint", "libFprintf",
+		"libForbidden", "libHex", "libInt64", "libLog", "libNested", "libNote", "libNumber", "libOctal", "libOwnConst",
+		"libServerError", "libSameName", "libSprint", "libSprintNum", "libSum", "libTimes", "libVariable"}
 	cfgs := map[string]func() *spec.APISpecConfig{
 		"chi":   spec.DefaultChiConfig,
 		"mux":   spec.DefaultMuxConfig,
@@ -53,6 +59,19 @@ func TestTestdata_AuthLibraryRefusalReported(t *testing.T) {
 				t.Fatalf("GenerateFromDirectory: %v", err)
 			}
 			noDanglingRefs(t, out)
+			noUnresolvedPlaceholders(t, out)
+			wantOps := []string{"GET /handler"}
+			for _, n := range routeNames {
+				if fw == "chi" {
+					wantOps = append(wantOps, "GET /"+n)
+				} else {
+					wantOps = append(wantOps, "GET /"+n+"/x")
+				}
+			}
+			slices.Sort(wantOps)
+			if gotOps := operationSet(out); !slices.Equal(gotOps, wantOps) {
+				t.Errorf("operations differ\n got  %v\n want %v", gotOps, wantOps)
+			}
 			var got []string
 			for _, r := range g.engine.GetUnresolvedSecurity() {
 				got = append(got, r.FunctionName)

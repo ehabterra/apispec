@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"github.com/gorilla/mux"
 	"log"
@@ -42,6 +44,66 @@ func libNumber(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/never" {
 			respond.Fail(w, 401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libConv(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, int(401), "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libArith(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 200+201, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libHex(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 0x191, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libOctal(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, 0401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libDiff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Fail(w, base-401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libEncoder(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			respond.Enc(json.NewEncoder(&bytes.Buffer{}), http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -212,6 +274,24 @@ func main() {
 	libNumberR := r.PathPrefix("/libNumber").Subrouter()
 	libNumberR.Use(libNumber)
 	libNumberR.HandleFunc("/x", h).Methods("GET")
+	libConvR := r.PathPrefix("/libConv").Subrouter()
+	libConvR.Use(libConv)
+	libConvR.HandleFunc("/x", h).Methods("GET")
+	libArithR := r.PathPrefix("/libArith").Subrouter()
+	libArithR.Use(libArith)
+	libArithR.HandleFunc("/x", h).Methods("GET")
+	libHexR := r.PathPrefix("/libHex").Subrouter()
+	libHexR.Use(libHex)
+	libHexR.HandleFunc("/x", h).Methods("GET")
+	libOctalR := r.PathPrefix("/libOctal").Subrouter()
+	libOctalR.Use(libOctal)
+	libOctalR.HandleFunc("/x", h).Methods("GET")
+	libDiffR := r.PathPrefix("/libDiff").Subrouter()
+	libDiffR.Use(libDiff)
+	libDiffR.HandleFunc("/x", h).Methods("GET")
+	libEncoderR := r.PathPrefix("/libEncoder").Subrouter()
+	libEncoderR.Use(libEncoder)
+	libEncoderR.HandleFunc("/x", h).Methods("GET")
 	libSprintR := r.PathPrefix("/libSprint").Subrouter()
 	libSprintR.Use(libSprint)
 	libSprintR.HandleFunc("/x", h).Methods("GET")

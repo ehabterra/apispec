@@ -265,7 +265,7 @@ func (e *Extractor) callHandsRefusalToLibrary(edge *metadata.CallGraphEdge, meta
 		if arg == nil || i >= len(params) {
 			continue
 		}
-		if code, ok := constStatus(arg, meta); ok && cred.refuses(code) && params[i].Integer {
+		if params[i].Status != 0 && params[i].Integer && cred.refuses(params[i].Status) {
 			refusal = true
 		}
 		if e.paramIsResponseWriter(e.contextProvider.GetString(params[i].Type)) {
@@ -273,20 +273,6 @@ func (e *Extractor) callHandsRefusalToLibrary(edge *metadata.CallGraphEdge, meta
 		}
 	}
 	return refusal && writer
-}
-
-// constStatus reads an argument that is an integer constant, whether it is
-// written as a number or as a named constant.
-func constStatus(arg *metadata.CallArgument, meta *metadata.Metadata) (int, bool) {
-	if code, ok := meta.ConstStatusOf(arg); ok {
-		return code, true
-	}
-	if arg.GetKind() == metadata.KindLiteral {
-		if code, err := strconv.Atoi(arg.GetValue()); err == nil {
-			return code, true
-		}
-	}
-	return 0, false
 }
 
 // paramIsResponseWriter reports whether a declared parameter type is something
@@ -303,9 +289,12 @@ func (e *Extractor) paramIsResponseWriter(t string) bool {
 		e.writerTypeREs = []*regexp.Regexp{}
 		patterns := slices.Clone(e.cfg.Framework.ResponseContext.WriterTypeRegexes)
 		for _, p := range e.cfg.Framework.ResponsePatterns {
-			// A package-level writer (`^net/http$`) matches no parameter's type,
-			// so it is harmless here.
-			if p.RecvTypeRegex != "" {
+			// The context a framework writes responses through (gin's and echo's
+			// Context, fiber's Ctx). A pattern that needs its destination
+			// checked is an ENCODER (json, xml, yaml): its receiver is not a
+			// response writer. A package-level writer (`^net/http$`) matches no
+			// parameter's type, so it is harmless here.
+			if p.RecvTypeRegex != "" && !p.RequireResponseDestination {
 				patterns = append(patterns, p.RecvTypeRegex)
 			}
 		}

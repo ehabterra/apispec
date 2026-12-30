@@ -191,6 +191,8 @@ func TestTestdata_CopiedGroupGuard(t *testing.T) {
 // they had, and what a copy is given is only what its own router carries.
 func TestTestdata_CopiedGroupCut(t *testing.T) {
 	out := loadTestdata(t, "copied_group_cut_gin", spec.DefaultGinConfig())
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 	// guarded[path] is whether GET path is documented with a guard.
 	guarded := map[string]bool{
 		"/new/x1": false, "/new/h1": false, // stale: the later write is not the group

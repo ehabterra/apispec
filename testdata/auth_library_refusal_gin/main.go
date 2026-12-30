@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"log"
@@ -35,6 +37,54 @@ func libAuth(c *gin.Context) {
 func libNumber(c *gin.Context) {
 	if c.Request.URL.Path == "/never" {
 		respond.Fail(c, 401, "no")
+		return
+	}
+	c.Next()
+}
+
+func libConv(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		respond.Fail(c, int(401), "no")
+		return
+	}
+	c.Next()
+}
+
+func libArith(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		respond.Fail(c, 200+201, "no")
+		return
+	}
+	c.Next()
+}
+
+func libHex(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		respond.Fail(c, 0x191, "no")
+		return
+	}
+	c.Next()
+}
+
+func libOctal(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		respond.Fail(c, 0401, "no")
+		return
+	}
+	c.Next()
+}
+
+func libDiff(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		respond.Fail(c, base-401, "no")
+		return
+	}
+	c.Next()
+}
+
+func libEncoder(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		respond.Enc(json.NewEncoder(&bytes.Buffer{}), http.StatusUnauthorized)
 		return
 	}
 	c.Next()
@@ -174,6 +224,24 @@ func main() {
 	libNumberG := r.Group("/libNumber")
 	libNumberG.Use(libNumber)
 	libNumberG.GET("/x", h)
+	libConvG := r.Group("/libConv")
+	libConvG.Use(libConv)
+	libConvG.GET("/x", h)
+	libArithG := r.Group("/libArith")
+	libArithG.Use(libArith)
+	libArithG.GET("/x", h)
+	libHexG := r.Group("/libHex")
+	libHexG.Use(libHex)
+	libHexG.GET("/x", h)
+	libOctalG := r.Group("/libOctal")
+	libOctalG.Use(libOctal)
+	libOctalG.GET("/x", h)
+	libDiffG := r.Group("/libDiff")
+	libDiffG.Use(libDiff)
+	libDiffG.GET("/x", h)
+	libEncoderG := r.Group("/libEncoder")
+	libEncoderG.Use(libEncoder)
+	libEncoderG.GET("/x", h)
 	libSprintG := r.Group("/libSprint")
 	libSprintG.Use(libSprint)
 	libSprintG.GET("/x", h)

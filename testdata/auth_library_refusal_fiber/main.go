@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"github.com/gofiber/fiber/v2"
 	"log"
@@ -35,6 +37,54 @@ func libAuth(c *fiber.Ctx) error {
 func libNumber(c *fiber.Ctx) error {
 	if c.Path() == "/never" {
 		_ = respond.Fail(c, 401, "no")
+		return nil
+	}
+	return c.Next()
+}
+
+func libConv(c *fiber.Ctx) error {
+	if c.Path() == "/never" {
+		_ = respond.Fail(c, int(401), "no")
+		return nil
+	}
+	return c.Next()
+}
+
+func libArith(c *fiber.Ctx) error {
+	if c.Path() == "/never" {
+		_ = respond.Fail(c, 200+201, "no")
+		return nil
+	}
+	return c.Next()
+}
+
+func libHex(c *fiber.Ctx) error {
+	if c.Path() == "/never" {
+		_ = respond.Fail(c, 0x191, "no")
+		return nil
+	}
+	return c.Next()
+}
+
+func libOctal(c *fiber.Ctx) error {
+	if c.Path() == "/never" {
+		_ = respond.Fail(c, 0401, "no")
+		return nil
+	}
+	return c.Next()
+}
+
+func libDiff(c *fiber.Ctx) error {
+	if c.Path() == "/never" {
+		_ = respond.Fail(c, base-401, "no")
+		return nil
+	}
+	return c.Next()
+}
+
+func libEncoder(c *fiber.Ctx) error {
+	if c.Path() == "/never" {
+		respond.Enc(json.NewEncoder(&bytes.Buffer{}), http.StatusUnauthorized)
 		return nil
 	}
 	return c.Next()
@@ -174,6 +224,24 @@ func main() {
 	libNumberG := app.Group("/libNumber")
 	libNumberG.Use(libNumber)
 	libNumberG.Get("/x", h)
+	libConvG := app.Group("/libConv")
+	libConvG.Use(libConv)
+	libConvG.Get("/x", h)
+	libArithG := app.Group("/libArith")
+	libArithG.Use(libArith)
+	libArithG.Get("/x", h)
+	libHexG := app.Group("/libHex")
+	libHexG.Use(libHex)
+	libHexG.Get("/x", h)
+	libOctalG := app.Group("/libOctal")
+	libOctalG.Use(libOctal)
+	libOctalG.Get("/x", h)
+	libDiffG := app.Group("/libDiff")
+	libDiffG.Use(libDiff)
+	libDiffG.Get("/x", h)
+	libEncoderG := app.Group("/libEncoder")
+	libEncoderG.Use(libEncoder)
+	libEncoderG.Get("/x", h)
 	libSprintG := app.Group("/libSprint")
 	libSprintG.Use(libSprint)
 	libSprintG.Get("/x", h)

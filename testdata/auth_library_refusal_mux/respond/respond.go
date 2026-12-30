@@ -3,6 +3,7 @@
 package respond
 
 import (
+	"encoding/json"
 	"net/http"
 )
 
@@ -13,3 +14,6 @@ func Fail(w http.ResponseWriter, status int, msg string) {
 
 // Note records a status and writes nothing.
 func Note(status int, msg string) {}
+
+// Enc takes an encoder and a status: an encoder is not a response writer.
+func Enc(e *json.Encoder, status int) {}

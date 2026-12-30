@@ -4225,6 +4225,21 @@ func callPosition(call *ast.CallExpr) token.Pos {
 	return call.Pos()
 }
 
+// provedStatus is the value of an argument the type checker proved to be an
+// integer constant between 100 and 599, else 0. It reads the value of the whole
+// expression, so a literal in any base, a conversion and constant arithmetic are
+// exact, and an expression that merely starts with a constant is not it.
+func provedStatus(info *types.Info, arg ast.Expr) int {
+	tv, ok := info.Types[arg]
+	if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
+		return 0
+	}
+	if n, exact := constant.Int64Val(tv.Value); exact && n >= 100 && n <= 599 {
+		return int(n)
+	}
+	return 0
+}
+
 // argParamsOf records the declared parameter type of each argument of a call
 // that passes an HTTP status constant (see ArgParams), or nil.
 func argParamsOf(call *ast.CallExpr, info *types.Info, meta *Metadata) *ArgParams {
@@ -4233,11 +4248,9 @@ func argParamsOf(call *ast.CallExpr, info *types.Info, meta *Metadata) *ArgParam
 	}
 	hasStatus := false
 	for _, a := range call.Args {
-		if tv, ok := info.Types[a]; ok && tv.Value != nil && tv.Value.Kind() == constant.Int {
-			if n, exact := constant.Int64Val(tv.Value); exact && n >= 100 && n <= 599 {
-				hasStatus = true
-				break
-			}
+		if provedStatus(info, a) != 0 {
+			hasStatus = true
+			break
 		}
 	}
 	if !hasStatus {
@@ -4266,7 +4279,7 @@ func argParamsOf(call *ast.CallExpr, info *types.Info, meta *Metadata) *ArgParam
 		if t == nil {
 			continue
 		}
-		pt := ParamType{Type: meta.StringPool.Get(typeStringOf(meta, t))}
+		pt := ParamType{Type: meta.StringPool.Get(typeStringOf(meta, t)), Status: provedStatus(info, call.Args[i])}
 		if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&types.IsInteger != 0 {
 			pt.Integer = true
 		}
