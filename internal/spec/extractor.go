@@ -627,8 +627,6 @@ type Extractor struct {
 	paramMatcherByEdge map[*metadata.CallGraphEdge]int16
 	// upgradeByEdge is the same memo for the upgrade patterns (upgradeKind).
 	upgradeByEdge map[*metadata.CallGraphEdge]int16
-	// armsByFile is the r.Method dispatch arms of each file (see deadVerbs).
-	armsByFile map[string][]armScope
 	// Route matching keeps ALL matching indexes (not just the first):
 	// executeRoutePattern arbitrates between them by priority and extraction
 	// success. Multi-framework config merging multiplied the route-matcher
@@ -3184,7 +3182,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 			params := e.extractParamsFromNode(child, route)
 			if n, ok := child.(*LazyNode); ok && len(params) > 0 && n.reachedThroughVariable() {
 				f, l, c := calleePosition(child)
-				dead := e.deadVerbs(route.Metadata, append(chainSites(*chain), codePos{file: f, line: l, col: c}))
+				dead := deadVerbs(route.Metadata, append(chainSites(*chain), codePos{file: f, line: l, col: c}))
 				for i := range params {
 					params[i].deadFor = dead
 				}

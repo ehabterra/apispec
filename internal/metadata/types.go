@@ -372,6 +372,13 @@ type Metadata struct {
 	// dispatch lives there instead (Method.Dispatch).
 	LitDispatch map[string]DispatchScope `yaml:"lit_dispatch,omitempty"`
 
+	// MethodSpans are, by file, the stretches that some verbs never enter, and
+	// RequestMethodWritten that the program rewrites a request's method, which
+	// makes a route's verb say nothing about them. Not serialised, like
+	// ThroughVariable, which their one reader needs too.
+	MethodSpans          map[string][]MethodSpan `yaml:"-"`
+	RequestMethodWritten bool                    `yaml:"-"`
+
 	// ExternalTypes records facts about external (third-party) named types
 	// referenced anywhere in the analyzed code, keyed by full import path
 	// (never by short pkg.Type, which two packages can share). The spec

@@ -32,11 +32,56 @@ func (a *auth) serve(w http.ResponseWriter, r *http.Request, next http.Handler) 
 	default:
 		_ = r.Header.Get("X-Trace")
 	}
+	// Each read below runs on more verbs than the arm beside it names.
+	mixedLabels(r)
+	initializers(r)
+	fallsThrough(r)
 	if token == "" {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	next.ServeHTTP(w, r)
+}
+
+var configured = http.MethodGet
+
+// mixedLabels has a label only the running program knows, so any verb may enter.
+func mixedLabels(r *http.Request) {
+	switch r.Method {
+	case http.MethodPost, configured:
+		_ = r.Header.Get("X-Mixed")
+	}
+}
+
+// initializers reads ahead of the guarded blocks, in initializers and
+// conditions that share a line with a block or precede it.
+func initializers(r *http.Request) {
+	if v := r.Header.Get("X-Init"); r.Method == http.MethodPost {
+		_ = v
+	}
+	if r.Method == http.MethodDelete {
+		return
+	} else if v := r.Header.Get("X-Else-Init"); r.Method == http.MethodPost {
+		_ = v
+	}
+	if r.Method == http.MethodPost &&
+		r.Header.Get("X-Cond") != "" {
+		return
+	}
+	switch v := r.Header.Get("X-Switch-Init"); r.Method {
+	case http.MethodPost:
+		_ = v
+	}
+}
+
+// fallsThrough enters the DELETE case from the POST one as well.
+func fallsThrough(r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		fallthrough
+	case http.MethodDelete:
+		_ = r.Header.Get("X-Fall")
+	}
 }
 
 // confirm is only reached from the DELETE arm, so what it reads is DELETE's.

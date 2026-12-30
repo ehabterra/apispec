@@ -506,6 +506,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			// Function record of their own (issue #382). Whole-file, so a
 			// closure registered inside a method is covered too.
 			detectLitDispatch(file, info, pkgName, fset, metadata)
+			recordMethodSpans(file, info, fset, metadata)
 
 			// Process variables and constants
 			processVariables(file, info, pkgName, fset, f, metadata)

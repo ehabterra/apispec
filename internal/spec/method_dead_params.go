@@ -43,36 +43,6 @@ func verbBit(verb string) uint16 {
 // dispatchVerbs are the verbs an r.Method arm can name.
 var dispatchVerbs = []string{"CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"}
 
-// fileArms indexes every recorded r.Method dispatch by the file it is in.
-func fileArms(meta *metadata.Metadata) map[string][]armScope {
-	out := map[string][]armScope{}
-	add := func(file string, branches []metadata.MethodBranch) {
-		if file == "" || len(branches) == 0 {
-			return
-		}
-		ranges, _, open := dispatchRanges(branches)
-		out[file] = append(out[file], armScope{ranges: ranges, open: open})
-	}
-	for _, ds := range meta.LitDispatch {
-		add(meta.StringPool.GetString(ds.File), ds.Branches)
-	}
-	for _, pkg := range meta.Packages {
-		for _, file := range pkg.Files {
-			for _, fn := range file.Functions {
-				add(fileOfPosition(meta.StringPool.GetString(fn.Position)), fn.MethodDispatch)
-			}
-			for _, typ := range file.Types {
-				for i := range typ.Methods {
-					if ds := typ.Methods[i].Dispatch; ds != nil {
-						add(meta.StringPool.GetString(ds.File), ds.Branches)
-					}
-				}
-			}
-		}
-	}
-	return out
-}
-
 // reachedThroughVariable reports whether a call through a function variable is
 // among the calls that led to n, one written as an argument included
 // (`mux.Handle("GET /x", wrap(h))`).
@@ -86,22 +56,24 @@ func (n *LazyNode) reachedThroughVariable() bool {
 }
 
 // deadVerbs returns the verbs that cannot reach a read made through these call
-// sites: one of them is in an arm that the verb does not enter.
-func (e *Extractor) deadVerbs(meta *metadata.Metadata, sites []codePos) uint16 {
-	if meta == nil {
+// sites: one of them is in a stretch that the verb never enters. A program that
+// rewrites a request's method has none.
+func deadVerbs(meta *metadata.Metadata, sites []codePos) uint16 {
+	if meta == nil || meta.RequestMethodWritten {
 		return 0
-	}
-	if e.armsByFile == nil {
-		e.armsByFile = fileArms(meta)
 	}
 	var dead uint16
 	for _, s := range sites {
-		for _, arms := range e.armsByFile[s.file] {
-			for _, verb := range dispatchVerbs {
-				arms.method = verb
-				if !arms.inArm(s.line) && arms.inAnyArm(s.line) && !arms.inOpenArm(s.line) {
-					dead |= verbBit(verb)
-				}
+		if s.col <= 0 {
+			continue
+		}
+		for _, span := range meta.MethodSpans[s.file] {
+			if s.line < span.StartLine || s.line == span.StartLine && s.col < span.StartCol ||
+				s.line > span.EndLine || s.line == span.EndLine && s.col >= span.EndCol {
+				continue
+			}
+			for _, verb := range span.Excludes {
+				dead |= verbBit(verb)
 			}
 		}
 	}

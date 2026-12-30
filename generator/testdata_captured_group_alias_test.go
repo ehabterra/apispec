@@ -33,4 +33,9 @@ func TestTestdata_CapturedGroupAlias(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(out.Paths)); !slices.Equal(got, want) {
 		t.Errorf("paths = %v, want %v", got, want)
 	}
+	for _, p := range want {
+		if out.Paths[p].Get == nil {
+			t.Errorf("GET %s is not documented", p)
+		}
+	}
 }

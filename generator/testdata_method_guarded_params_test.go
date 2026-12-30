@@ -38,13 +38,22 @@ func TestTestdata_MethodGuardedParams(t *testing.T) {
 		op   *intspec.Operation
 		want []string
 	}{
-		{"GET /items", items.Get, []string{"Authorization", "X-Request-ID", "X-Trace"}},
+		{"GET /items", items.Get, []string{
+			"Authorization", "X-Cond", "X-Else-Init", "X-Init", "X-Mixed", "X-Request-ID", "X-Switch-Init", "X-Trace",
+		}},
 		// The token of a POST is in its form, so no Authorization and no T in the query.
-		{"POST /items", items.Post, []string{"X-Request-ID", "X-Trace"}},
+		{"POST /items", items.Post, []string{
+			"X-Cond", "X-Else-Init", "X-Fall", "X-Init", "X-Mixed", "X-Request-ID", "X-Switch-Init", "X-Trace",
+		}},
 		// X-Confirm is read by a function the DELETE arm calls; X-Trace by the
-		// default arm, which DELETE does not enter.
-		{"DELETE /items", items.Delete, []string{"Authorization", "X-Confirm", "X-Request-ID"}},
-		{"POST /any", anyVerb.Post, []string{"Authorization", "X-Confirm", "X-Request-ID", "X-Trace"}},
+		// default arm, which DELETE does not enter, and X-Else-Init in the
+		// `else` of a DELETE test.
+		{"DELETE /items", items.Delete, []string{
+			"Authorization", "X-Cond", "X-Confirm", "X-Fall", "X-Init", "X-Mixed", "X-Request-ID", "X-Switch-Init",
+		}},
+		{"POST /any", anyVerb.Post, []string{
+			"Authorization", "X-Cond", "X-Confirm", "X-Else-Init", "X-Fall", "X-Init", "X-Mixed", "X-Request-ID", "X-Switch-Init", "X-Trace",
+		}},
 	} {
 		var got []string
 		for _, p := range tc.op.Parameters {
