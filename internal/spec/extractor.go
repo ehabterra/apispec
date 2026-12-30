@@ -201,6 +201,15 @@ type RouteInfo struct {
 	// known, so it is reported instead of documented under none.
 	GroupUnknown bool
 
+	// VariableUnknown marks a route registered in a function that is called
+	// through a variable (issue #999), when that call does not tell its path.
+	// Reported instead of documented under a guess, like GroupUnknown.
+	VariableUnknown bool
+
+	// PrefixUnknown marks one whose call does not tell which router it is given.
+	// It is documented at the path that is known, and reported.
+	PrefixUnknown bool
+
 	// PathCatchAllAppended marks a route whose last segment is the catch-all
 	// RoutePattern.PathCatchAll added, not one the program wrote. It reads as
 	// a template parameter like any other, so without the mark an unreadable
@@ -532,6 +541,9 @@ type Extractor struct {
 
 	// mwReadsCred memoizes readsCredential per function BaseID.
 	mwReadsCred map[string]bool
+	// writerTypeREs are the types an argument may have for the call to be able
+	// to write a response (callHandsRefusalToLibrary), compiled once.
+	writerTypeREs []*regexp.Regexp
 
 	// freshFields memoizes fieldWritesFresh per field name.
 	freshFields map[string]bool
@@ -700,7 +712,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	for _, root := range e.tree.GetRoots() {
 		e.traverseForRoutes(root, "", nil, nil, nil, &routes)
 	}
-	routes = mergeSameRoutes(dropSubsumedMountPrefixes(routes))
+	routes = mergeSameRoutes(dropSubsumedMountPrefixes(dropPathlessCopies(routes)))
 
 	// One registration naming several verbs becomes one route per verb. Done
 	// before dispatch splitting so both passes see a set where a route has exactly
@@ -992,12 +1004,45 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 		// same caller scope, so gather it per-caller and fold it into each
 		// child's carried security.
 		children := e.fieldScopedChildren(node.GetChildren())
+		mountMW = mergeMW(mountMW, e.copiedRouterSecurity(node))
 		routerByCaller := e.collectRouterSecurityByCaller(children)
 		for _, child := range children {
 			childMW := mergeMW(mountMW, e.routerSecurityFor(routerByCaller, child))
 			e.traverseForRoutesWithVisited(child, frame, mountPath, mountTags, mountDynParams, childMW, routes, visited)
 		}
 	}
+}
+
+// copiedRouterSecurity is the router-scope middleware (`Use`) of the router a
+// helper's argument stands for when the variable holds a plain copy of it. The
+// helper's routes hang where it is called, not under that router's node, which
+// is where a direct registration on the variable finds the `Use` as a sibling;
+// without it the copy is documented open while the server guards it (#1199).
+func (e *Extractor) copiedRouterSecurity(node TrackerNodeInterface) []MiddlewareRef {
+	n, ok := node.(*LazyNode)
+	if !ok || len(e.securityMatchers) == 0 {
+		return nil
+	}
+	id := n.copiedProducerID()
+	if id == "" {
+		return nil
+	}
+	var refs []MiddlewareRef
+	for _, edge := range n.tree.receiverChildren[id] {
+		var bestPriority int
+		var best []MiddlewareRef
+		found := false
+		for _, m := range e.securityMatchers {
+			if m.Scope() != SecurityScopeRouter || !m.MatchEdge(edge) {
+				continue
+			}
+			if p := m.GetPriority(); !found || p > bestPriority {
+				best, bestPriority, found = m.ExtractMiddlewareFromEdge(edge), p, true
+			}
+		}
+		refs = append(refs, best...)
+	}
+	return refs
 }
 
 // verbScope is a sub-router that serves only some verbs: every route registered
@@ -1353,6 +1398,10 @@ func (e *Extractor) executeRoutePattern(node TrackerNodeInterface, routeInfo *Ro
 			groupUnknownAt(*metadata.CallGraphEdge) bool
 		}); ok && tree.groupUnknownAt(node.GetEdge()) {
 			routeInfo.GroupUnknown = true
+		}
+		if n, ok := node.(*LazyNode); ok {
+			routeInfo.VariableUnknown = n.pathUnknown(routeInfo.Path)
+			routeInfo.PrefixUnknown = n.routerUnknown()
 		}
 	}
 
@@ -2514,8 +2563,10 @@ func addRoute(routes []*RouteInfo, next *RouteInfo, same func(have *RouteInfo) b
 			have.Method == next.Method &&
 			have.verbsUnread() == next.verbsUnread() &&
 			have.GroupUnknown == next.GroupUnknown &&
+			have.VariableUnknown == next.VariableUnknown &&
 			sameUpgradeProvenance(have, next) && same(have) {
 			mergeRouteExtraction(have, next)
+			have.PrefixUnknown = have.PrefixUnknown && next.PrefixUnknown
 			return routes
 		}
 	}

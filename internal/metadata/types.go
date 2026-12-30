@@ -203,7 +203,7 @@ type Metadata struct {
 
 	// recordable caches recordableVars per function. Not serialised.
 	recordableMu sync.Mutex
-	recordable   map[*ast.FuncDecl]map[string]bool
+	recordable   map[*ast.FuncType]map[string]bool
 
 	Callers         map[string][]*CallGraphEdge `yaml:"-"`
 	ParentFunctions map[string][]*CallGraphEdge `yaml:"-"`
@@ -308,6 +308,12 @@ type Metadata struct {
 	// literalFieldStores.
 	literalFieldCalls map[*ast.CallExpr]string
 
+	// localCallees names the function a call through a local variable runs
+	// (`reg := func…; reg(g)`), where it can be pinned to one. Filled before
+	// anything is recorded and read through calledAs; keyed by syntax nodes, so
+	// it is dropped with the other generation caches.
+	localCallees map[*ast.CallExpr]ast.Expr
+
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	tagValues map[ast.Expr]*KnownInts
@@ -347,6 +353,9 @@ type Metadata struct {
 
 	// Mutex for thread-safe cache access
 	cacheMutex sync.RWMutex `yaml:"-"`
+
+	// funcFactsByFile caches ownParamArgs' reading of each file.
+	funcFactsByFile sync.Map `yaml:"-"`
 
 	// Framework dependency analysis
 	FrameworkDependencyList *FrameworkDependencyList `yaml:"framework_dependency_list,omitempty"`
@@ -1852,7 +1861,8 @@ type PackageVar struct {
 
 // CallArgument represents a function call argument or expression
 type CallArgument struct {
-	idstr    string
+	// Keep the cached string header off arguments whose ID is never requested.
+	idstr    *string
 	Kind     int                    `yaml:"kind"`              // ident, literal, selector, call, raw
 	Name     int                    `yaml:"name,omitempty"`    // for ident
 	Value    int                    `yaml:"value,omitempty"`   // for literal
@@ -1928,6 +1938,12 @@ type CallArgument struct {
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 
 	ReceiverType *CallArgument `yaml:"receiver_type,omitempty"` // The type of the receiver
+
+	// Runs is, for a call through a local variable (`mk()` after `mk := func…`),
+	// the function the variable holds there; nil when Fun names the callee
+	// itself or the variable cannot be pinned to one. Fun stays the call as
+	// written; Runs gives it the identity the call graph records it under.
+	Runs *CallArgument `yaml:"runs,omitempty"`
 
 	// Reference to metadata for StringPool access
 	Meta *Metadata `yaml:"-"`
@@ -2109,8 +2125,8 @@ func (a *CallArgument) TypeParams() map[string]string {
 func (a *CallArgument) ID() string {
 	var pos string
 
-	if a.idstr != "" {
-		return a.idstr
+	if a.idstr != nil {
+		return *a.idstr
 	}
 
 	position := a.GetPosition()
@@ -2120,12 +2136,12 @@ func (a *CallArgument) ID() string {
 
 	id, typeParam := a.id(".")
 
-	a.idstr = id + typeParam + pos
-
-	a.idstr = strings.TrimPrefix(a.idstr, "*")
-	a.idstr = strings.TrimPrefix(a.idstr, "&")
-
-	return a.idstr
+	full := strings.TrimPrefix(id+typeParam+pos, "*")
+	full = strings.TrimPrefix(full, "&")
+	if full != "" {
+		a.idstr = &full
+	}
+	return full
 }
 
 // ID returns a unique identifier for the call argument
@@ -2189,8 +2205,12 @@ func (a *CallArgument) id(sep string) (string, string) {
 		}
 		return a.Sel.GetName(), typeParam
 	case KindCall:
-		if a.Fun != nil {
-			funID, funTypeParam := a.Fun.id(".")
+		fun := a.Fun
+		if a.Runs != nil {
+			fun = a.Runs
+		}
+		if fun != nil {
+			funID, funTypeParam := fun.id(".")
 			if funTypeParam != "" {
 				typeParam = funTypeParam
 			}
@@ -2492,11 +2512,31 @@ type CallGraphEdge struct {
 
 	StaticCallee bool `yaml:"-"`
 
-	// CalleeVariable marks a call whose callee expression is a local variable or
-	// parameter (not a declared function). Callee.ID() still carries pkg.name,
+	// CalleeVariable marks an unresolved call through a local variable or
+	// parameter. Callee.ID() still carries pkg.name,
 	// so the spec layer must not expand a package function that merely shares
 	// the name (issue #1038). Not serialized, like StaticCallee.
 	CalleeVariable bool `yaml:"-"`
+
+	// ThroughVariable marks a call through a local variable that was pinned to
+	// the function it holds (see recordLocalCallees), and so has that function
+	// as its callee. Not serialized, like StaticCallee.
+	ThroughVariable bool `yaml:"-"`
+
+	// OwnParamArgs has a bit for each argument that is, by its go/types object,
+	// a parameter of the function the call is written in and never written (the
+	// function itself, not one around it). Not serialized, like OnLocal.
+	OwnParamArgs uint32 `yaml:"-"`
+	// OwnParamReceiver is the same for the router the call is made on, when that
+	// is a plain identifier.
+	OwnParamReceiver bool `yaml:"-"`
+
+	// OnLocal marks a method call on a parameter or another local variable of the
+	// function it is written in (`g.GET(…)` in `func reg(g *gin.RouterGroup)`),
+	// or on a field of one or of the method's receiver (`s.g.GET(…)`). A variable
+	// a literal captures is described by Capture instead. Not serialized, like
+	// StaticCallee.
+	OnLocal bool `yaml:"-"`
 
 	// Spread records that the call's final argument is spread with `...`:
 	// `r.Get(pattern, h...)` passes the slice h as the variadic elements
@@ -2524,6 +2564,10 @@ type CallGraphEdge struct {
 
 	// NEW: Parent function tracking for function literals
 	ParentFunction *Call `yaml:"parent_function,omitempty"` // The function that contains this call (for function literals)
+
+	// ArgParams is the declared parameter type of each argument, recorded only
+	// for a call that passes an HTTP status constant (see ArgParams).
+	ArgParams *ArgParams `yaml:"-"`
 
 	meta *Metadata
 }
@@ -3164,3 +3208,29 @@ const (
 	// HandlerParamTaken: the signature has a handler parameter.
 	HandlerParamTaken
 )
+
+// ParamType is the declared type of the parameter an argument is passed to.
+type ParamType struct {
+	// Type is the pooled type string of the parameter, as the callee declares it
+	// (`net/http.ResponseWriter`, `int`; for a variadic parameter the element,
+	// `any` for `...any`).
+	Type int
+	// Integer is set when the parameter's type is an integer type, a named one
+	// included (`type Status int`).
+	Integer bool
+	// Status is the integer constant the type checker proved the ARGUMENT to
+	// be (`401`, `http.StatusUnauthorized`, `int(401)`, `200+201`, a constant
+	// of your own), when it is between 100 and 599; 0 for anything else, an
+	// expression that is not a constant included. It is the value of the whole
+	// argument, so `base+n` and `unauth.String()` never borrow `base`'s.
+	Status int
+}
+
+// ArgParams is the declared parameter type of each argument of a call, in
+// order. It is recorded only for a call that passes an HTTP status constant
+// (100 to 599), the one question that reads it: whether the status goes to an
+// integer parameter and the response writer to a writer or context parameter,
+// which is a fact of the callee's signature that go/types gives even for code
+// outside the analysed packages. A call that takes `any` or `...any`
+// (fmt.Sprint, a logger) satisfies neither.
+type ArgParams []ParamType

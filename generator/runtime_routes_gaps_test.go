@@ -55,6 +55,11 @@ var knownRouteGaps = map[string][]routeGap{
 			"GET /e/{}/x", "GET /f/{}/y", "GET /g/g2/g3/deep",
 		}},
 	},
+	"copied_group_cut_gin": {
+		{1199, "a router copied from a variable that is written again, or from one slot of a call's results, is not given a second path (on purpose)", []string{
+			"GET /h1", "GET /x1", "GET /second/h2", "GET /second/x2",
+		}},
+	},
 	"forwarded_helper_reinvoked": {
 		{676, "a router group held in a struct field loses its prefix (pinned on purpose)", []string{
 			"GET /cd/c3", "GET /cd/c4", "GET /cd/m1", "GET /cd/m2", "GET /td/t3", "GET /td/t4",
@@ -72,9 +77,8 @@ var knownRouteGaps = map[string][]routeGap{
 		}},
 	},
 	"func_variable_router_gin": {
-		{999, "routes of a function held in a variable are left out", []string{
-			"GET /mo/iface", "GET /ou/inner", "GET /pf/plain", "GET /re/second", "GET /rn/renamed",
-			"GET /ru/handed", "GET /srv/field", "GET /ty/typed",
+		{999, "the variable is a field, or the router reaches it through another function or an interface", []string{
+			"GET /mo/iface", "GET /ru/handed", "GET /srv/field",
 		}},
 	},
 	"gin_chained_registration": {
@@ -85,6 +89,14 @@ var knownRouteGaps = map[string][]routeGap{
 	"group_prefix_method_call": {
 		{0, "truth: the prefix is a run-time value and one run shows one; we document a placeholder", []string{
 			"GET /a/p", "GET /f",
+		}},
+	},
+	"local_func_var_gin": {
+		{999, "on purpose: which function or router the variable holds at the call is not known", []string{
+			"GET /amb/plain", "GET /fld/field", "GET /old/moved", "GET /ptr/b", "GET /v1/x",
+		}},
+		{0, "reg(\"/p1\") and reg(\"/p2\") pass literals while reg captures the group, so the path is read as the placeholder /param/{path}, as on main", []string{
+			"GET /param/p1", "GET /param/p2",
 		}},
 	},
 	"mount_prefix_param_sites_gin": {
@@ -110,7 +122,7 @@ var knownRouteGaps = map[string][]routeGap{
 		}},
 	},
 	"reused_group_auth_gin": {
-		{1199, "a group replaced under an if loses its other path", []string{
+		{1199, "a group a helper makes from a group replaced under an if keeps one of its two paths", []string{
 			"GET /team/private/files/list",
 		}},
 	},
@@ -141,8 +153,7 @@ var knownRouteGaps = map[string][]routeGap{
 	},
 	"var_group_plain_gin": {
 		{1191, "a group name two variables share is not read (pinned on purpose)", []string{
-			"GET /v/as/as-x", "GET /v/cshort/cshort-x", "GET /v/cvar/cvar-x", "GET /v/cvar2/cvar2-x",
-			"GET /v/inner/x", "GET /v/outer/y", "GET /v/prm/x", "GET /v/ret/x", "GET /v/rets/x",
+			"GET /v/as/as-x", "GET /v/inner/x", "GET /v/outer/y", "GET /v/prm/x", "GET /v/ret/x", "GET /v/rets/x",
 			"GET /v/tv/sx", "GET /v/tv/vx", "GET /v/vc/W/vcx", "GET /v/vg/S/vgx", "GET /v/vl/vl-x",
 			"GET /v/vp/P/vpx",
 		}},

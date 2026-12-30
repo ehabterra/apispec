@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Routes registered through a local function variable are documented.** A
+  function held in a local variable (`reg := func(g *gin.RouterGroup) { … }`,
+  then `reg(r.Group("/g"))`) registered nothing; its routes are now documented
+  under the prefix of the group it is called with, as for a declared function.
+  A method value keeps its router (`get := g.GET` documents `/mv/get`). When
+  more than one function can reach the call, as after a reassignment on a
+  branch or through a pointer method, or when the method value's receiver name
+  means another variable at the call or the receiver is a field, the call is
+  left as before. When the call doesn't tell which router the function is given,
+  the route is documented at the path that is known and reported as one that may
+  lack its prefix: `--strict` fails on it, and `Generator.UnknownPrefixes()`
+  lists it. When the call doesn't tell the path itself, the route is left out
+  and reported (#999).
+- **A middleware that answers 401 through a library function is named in the
+  report of guards without a security scheme.** `rest.RespondWithError(w,
+  http.StatusUnauthorized, ...)` and its like hand the response writer and the
+  status to code that is not analysed, so the middleware showed no sign of
+  authentication and the operations behind it were documented as public with
+  nothing said. It is named now when the call gives a response writer (or the
+  framework's context) and a 401 constant to a function outside the analysed
+  packages, on gin, echo, chi, fiber, mux and net/http alike. It is a report
+  only: no scheme is invented, and a handler that answers 401 the same way is
+  not named (#1234, #373).
+- **A router that is first a copy of another and replaced under an `if` is
+  documented at both paths.** With `var api fiber.Router = app` and
+  `if base != "" { api = app.Group(base) }` (or `g := pub; if on { g = pub.Group("/priv") }`),
+  only the replacement was documented, so the routes served without the prefix
+  were missing, including every route a helper registers on the variable and
+  every group made from it. Both are documented now, and a prefix held in a
+  variable is a declared path parameter on the paths under it. Several
+  independent `if`s give every combination.
 - **A subrouter or group chained in one statement and kept in a variable keeps
   every prefix.** A mistake of v0.5.21: in any function other than `main`,
   `s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()` documented
