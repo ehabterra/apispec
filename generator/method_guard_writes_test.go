@@ -69,4 +69,13 @@ func TestMethodGuardWritesAndSpelling(t *testing.T) {
 		if r.Method == "GET" { `+read+` }`, true)
 	assertGuardedQuery(t, "lower case else", `if r.Method == "post" { } else { `+read+` }`, true)
 	assertGuardedQuery(t, "lower case constant", `if r.Method == "GET" { }; if r.Method != lower { `+read+` }`, true)
+	// A test of any other request, or of one the function may have replaced,
+	// says nothing about the request served.
+	const seed = `other, _ := http.NewRequest("GET", "/", nil); `
+	assertGuardedQuery(t, "another request", seed+`if other.Method == "GET" { `+read+` }`, true)
+	assertGuardedQuery(t, "rebound", `served := r; r = r.Clone(r.Context())
+		if r.Method == "GET" { served.URL.Query().Get("q") }`, true)
+	assertGuardedQuery(t, "literal in an arm", `var keep func()
+		if r.Method == "GET" { keep = func() { `+read+` } }
+		if keep != nil { keep() }`, true)
 }

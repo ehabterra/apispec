@@ -61,15 +61,16 @@ func recordMethodSpans(file *ast.File, info *types.Info, fset *token.FileSet, me
 		return
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
+		var sig *ast.FuncType
 		var body *ast.BlockStmt
 		switch fn := n.(type) {
 		case *ast.FuncDecl:
-			body = fn.Body
+			sig, body = fn.Type, fn.Body
 		case *ast.FuncLit:
-			body = fn.Body
+			sig, body = fn.Type, fn.Body
 		}
 		if body != nil && len(detectMethodDispatch(body, info, fset)) > 0 {
-			addMethodSpans(body, info, fset, meta)
+			addMethodSpans(sig, body, info, fset, meta)
 		}
 		return true
 	})
@@ -100,6 +101,63 @@ func spelledAsSent(cond ast.Expr, info *types.Info) bool {
 	return sent
 }
 
+// servedRequest returns the request a function serves: its only *http.Request
+// parameter, and only while the body never rebinds it. Nil otherwise, as a
+// test of any other request says nothing about what this one can read.
+func servedRequest(sig *ast.FuncType, body *ast.BlockStmt, info *types.Info) types.Object {
+	var served []types.Object
+	for _, field := range sig.Params.List {
+		for _, name := range field.Names {
+			if o := info.Defs[name]; o != nil && o.Type().String() == "*net/http.Request" {
+				served = append(served, o)
+			}
+		}
+	}
+	if len(served) != 1 {
+		return nil
+	}
+	rebound := false
+	is := func(e ast.Expr) { rebound = rebound || isObject(e, served[0], info) }
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range x.Lhs {
+				is(lhs)
+			}
+		case *ast.RangeStmt:
+			is(x.Key)
+			is(x.Value)
+		case *ast.UnaryExpr:
+			if x.Op == token.AND {
+				is(x.X)
+			}
+		}
+		return true
+	})
+	if rebound {
+		return nil
+	}
+	return served[0]
+}
+
+// isObject reports whether expr is the name of obj.
+func isObject(expr ast.Expr, obj types.Object, info *types.Info) bool {
+	id, ok := ast.Unparen(expr).(*ast.Ident)
+	return ok && info.Uses[id] == obj
+}
+
+// testsOnly reports whether every method cond reads is that of served.
+func testsOnly(cond ast.Expr, served types.Object, info *types.Info) bool {
+	only := true
+	ast.Inspect(cond, func(n ast.Node) bool {
+		if e, ok := n.(*ast.SelectorExpr); ok && isRequestMethodExpr(e, info) {
+			only = only && isObject(e.X, served, info)
+		}
+		return only
+	})
+	return only
+}
+
 // isMethodOfRequest reports whether expr is the Method field of an
 // http.Request, held by value or by pointer.
 func isMethodOfRequest(expr ast.Expr, info *types.Info) bool {
@@ -111,11 +169,12 @@ func isMethodOfRequest(expr ast.Expr, info *types.Info) bool {
 	return t != nil && (t.String() == "*net/http.Request" || t.String() == "net/http.Request")
 }
 
-func addMethodSpans(body *ast.BlockStmt, info *types.Info, fset *token.FileSet, meta *Metadata) {
-	add := func(from, to token.Pos, excludes []string) {
-		if len(excludes) == 0 {
-			return
-		}
+func addMethodSpans(sig *ast.FuncType, body *ast.BlockStmt, info *types.Info, fset *token.FileSet, meta *Metadata) {
+	served := servedRequest(sig, body, info)
+	if served == nil {
+		return
+	}
+	record := func(from, to token.Pos, excludes []string) {
 		start, end := fset.Position(from), fset.Position(to)
 		if meta.MethodSpans == nil {
 			meta.MethodSpans = map[string][]MethodSpan{}
@@ -126,10 +185,28 @@ func addMethodSpans(body *ast.BlockStmt, info *types.Info, fset *token.FileSet, 
 			Excludes: excludes,
 		})
 	}
+	// A function literal inside the stretch may run later, or for another
+	// request, so the span goes around it.
+	add := func(from, to token.Pos, excludes []string) {
+		if len(excludes) == 0 {
+			return
+		}
+		ast.Inspect(body, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.FuncLit); ok && lit.Pos() >= from && lit.End() <= to {
+				record(from, lit.Pos(), excludes)
+				from = lit.End()
+				return false
+			}
+			return true
+		})
+		record(from, to, excludes)
+	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch stmt := n.(type) {
+		case *ast.FuncLit:
+			return false // visited for itself, with its own request
 		case *ast.SwitchStmt:
-			if !isRequestMethodExpr(stmt.Tag, info) {
+			if !isRequestMethodExpr(stmt.Tag, info) || !testsOnly(stmt.Tag, served, info) {
 				return true
 			}
 			for i, enter := range caseVerbs(stmt, info) {
@@ -137,7 +214,7 @@ func addMethodSpans(body *ast.BlockStmt, info *types.Info, fset *token.FileSet, 
 				add(cc.Colon, cc.End(), slices.DeleteFunc(allVerbs(), func(v string) bool { return enter[v] }))
 			}
 		case *ast.IfStmt:
-			if !testsRequestMethod(stmt.Cond, info) || !spelledAsSent(stmt.Cond, info) {
+			if !testsRequestMethod(stmt.Cond, info) || !testsOnly(stmt.Cond, served, info) || !spelledAsSent(stmt.Cond, info) {
 				return true
 			}
 			add(stmt.Body.Pos(), stmt.Body.End(), verbsWithout(stmt.Cond, info, true))
