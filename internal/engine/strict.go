@@ -45,7 +45,8 @@ const (
 	StrictSecurity StrictCategory = "security"
 
 	// StrictPaths: registrations that produced no documented operation at all —
-	// a path built at runtime, or a run where nothing matched.
+	// a path built at runtime, or a run where nothing matched — and those
+	// documented at a path that may lack its prefix.
 	StrictPaths StrictCategory = "paths"
 
 	// StrictTruncation: an expansion budget stopped the walk, so an operation is
@@ -216,6 +217,8 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 			"0 paths documented from %d call edge(s) across %d package(s) — no route registration matched",
 			e.routeDiscovery.CallEdges, e.routeDiscovery.Packages)
 	}
+
+	add(StrictPaths, len(e.unknownPrefixes), "%s", e.unknownPrefixSummary())
 
 	// Thin responses are the measured cost of the instance cap, which is the
 	// number issue #296 asked for: the cap's own truncation count runs to

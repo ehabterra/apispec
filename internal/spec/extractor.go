@@ -201,6 +201,15 @@ type RouteInfo struct {
 	// known, so it is reported instead of documented under none.
 	GroupUnknown bool
 
+	// VariableUnknown marks a route registered in a function that is called
+	// through a variable (issue #999), when that call does not tell its path.
+	// Reported instead of documented under a guess, like GroupUnknown.
+	VariableUnknown bool
+
+	// PrefixUnknown marks one whose call does not tell which router it is given.
+	// It is documented at the path that is known, and reported.
+	PrefixUnknown bool
+
 	// PathCatchAllAppended marks a route whose last segment is the catch-all
 	// RoutePattern.PathCatchAll added, not one the program wrote. It reads as
 	// a template parameter like any other, so without the mark an unreadable
@@ -703,7 +712,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	for _, root := range e.tree.GetRoots() {
 		e.traverseForRoutes(root, "", nil, nil, nil, &routes)
 	}
-	routes = mergeSameRoutes(dropSubsumedMountPrefixes(routes))
+	routes = mergeSameRoutes(dropSubsumedMountPrefixes(dropPathlessCopies(routes)))
 
 	// One registration naming several verbs becomes one route per verb. Done
 	// before dispatch splitting so both passes see a set where a route has exactly
@@ -1389,6 +1398,10 @@ func (e *Extractor) executeRoutePattern(node TrackerNodeInterface, routeInfo *Ro
 			groupUnknownAt(*metadata.CallGraphEdge) bool
 		}); ok && tree.groupUnknownAt(node.GetEdge()) {
 			routeInfo.GroupUnknown = true
+		}
+		if n, ok := node.(*LazyNode); ok {
+			routeInfo.VariableUnknown = n.pathUnknown(routeInfo.Path)
+			routeInfo.PrefixUnknown = n.routerUnknown()
 		}
 	}
 
@@ -2550,8 +2563,10 @@ func addRoute(routes []*RouteInfo, next *RouteInfo, same func(have *RouteInfo) b
 			have.Method == next.Method &&
 			have.verbsUnread() == next.verbsUnread() &&
 			have.GroupUnknown == next.GroupUnknown &&
+			have.VariableUnknown == next.VariableUnknown &&
 			sameUpgradeProvenance(have, next) && same(have) {
 			mergeRouteExtraction(have, next)
+			have.PrefixUnknown = have.PrefixUnknown && next.PrefixUnknown
 			return routes
 		}
 	}

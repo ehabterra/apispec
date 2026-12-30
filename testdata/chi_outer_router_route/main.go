@@ -33,6 +33,12 @@ func helper(p chi.Router) {
 	})
 }
 
+// both is called with a router of the caller's and handed to Route as a value:
+// its literal registers under each (#999).
+func both(n chi.Router) {
+	func() { n.Get("/both", h) }()
+}
+
 func main() {
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
@@ -61,6 +67,10 @@ func main() {
 		})
 	})
 	r.Route("/named", named)
+	direct := chi.NewRouter()
+	both(direct)
+	r.Mount("/direct", direct)
+	r.Route("/value", both)
 	r.Route("/h", func(q chi.Router) { helper(q) })
 	_ = http.ListenAndServe(":8080", r)
 }

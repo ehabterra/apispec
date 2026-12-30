@@ -50,9 +50,6 @@ func guardedPaths(out *spec.OpenAPISpec) []string {
 // are fixed:
 //   - a group that comes back as the first of two results loses its prefix in
 //     both spellings (/vx, /sx);
-//   - routes registered inside a function literal are documented at the root
-//     in both spellings (/cvar-x, /cshort-x), and a literal held in a variable
-//     is not followed at all (/cvar2-x);
 //   - a name that another variable shares (a shadowing block, the parameter's
 //     own name, a returned variable) is not read: the tracker binds router
 //     names per function, not per variable, so those programs keep their
@@ -83,8 +80,10 @@ func TestTestdata_VarGroupPlainGin(t *testing.T) {
 		"/v/nr/x", "/v/lr/x",
 		// returning the router does not return its group
 		"/na/x", "/nb/x", "/nc/x",
+		// Both immediate literals and the stored reg run with r rooted at /v.
+		"/v/cvar/cvar-x", "/v/cshort/cshort-x", "/v/cvar2/cvar2-x",
 		// limits, documented as they are (see above)
-		"/vx", "/sx", "/cvar-x", "/cshort-x",
+		"/vx", "/sx",
 		// a shared name, not read: what was documented before
 		"/v/x", "/v/y", "/x", "/y", "/v/b", "/v/rsb",
 	}
@@ -117,8 +116,10 @@ func TestTestdata_VarGroupPlainMux(t *testing.T) {
 		"/v/nr/x", "/v/lr/x",
 		// returning the router does not return its group
 		"/na/x", "/nb/x", "/nc/x",
+		// Both immediate literals create subrouters of /v.
+		"/v/cvar/cvar-x", "/v/cshort/cshort-x",
 		// limits, documented as they are (see the gin test)
-		"/vx", "/sx", "/cvar-x", "/cshort-x",
+		"/vx", "/sx",
 		// shared names, not read: what was documented before
 		"/v/x", "/v/y", "/x", "/y", "/v/b", "/v/rsb", "/v/sx2",
 		"/v/sinner/sx", "/v/souter/sy",

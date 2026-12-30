@@ -77,7 +77,7 @@ func handed(r chi.Router) {
 	a := r.With(guard) // reported
 	var m module = users{}
 	m.Register(a)
-	b := r.With(guard) // no report: viaValue's routes are left out
+	b := r.With(guard) // reported
 	f := viaValue
 	f(b)
 	c := r.With(guard) // reported

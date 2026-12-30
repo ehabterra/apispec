@@ -113,6 +113,7 @@ func setCallArgumentMeta(arg *CallArgument, meta *Metadata) {
 	setCallArgumentMeta(arg.X, meta)
 	setCallArgumentMeta(arg.Sel, meta)
 	setCallArgumentMeta(arg.Fun, meta)
+	setCallArgumentMeta(arg.Runs, meta)
 	// ReceiverType is read by id()/GetName() for selector arguments; without
 	// rewiring its Meta after load, any reloaded metadata carrying a selector
 	// with a receiver type (e.g. the handler-factory call h.Create()) panics
