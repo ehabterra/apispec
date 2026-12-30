@@ -2525,6 +2525,10 @@ type CallGraphEdge struct {
 	// NEW: Parent function tracking for function literals
 	ParentFunction *Call `yaml:"parent_function,omitempty"` // The function that contains this call (for function literals)
 
+	// ArgParams is the declared parameter type of each argument, recorded only
+	// for a call that passes an HTTP status constant (see ArgParams).
+	ArgParams *ArgParams `yaml:"-"`
+
 	meta *Metadata
 }
 
@@ -3164,3 +3168,29 @@ const (
 	// HandlerParamTaken: the signature has a handler parameter.
 	HandlerParamTaken
 )
+
+// ParamType is the declared type of the parameter an argument is passed to.
+type ParamType struct {
+	// Type is the pooled type string of the parameter, as the callee declares it
+	// (`net/http.ResponseWriter`, `int`; for a variadic parameter the element,
+	// `any` for `...any`).
+	Type int
+	// Integer is set when the parameter's type is an integer type, a named one
+	// included (`type Status int`).
+	Integer bool
+	// Status is the integer constant the type checker proved the ARGUMENT to
+	// be (`401`, `http.StatusUnauthorized`, `int(401)`, `200+201`, a constant
+	// of your own), when it is between 100 and 599; 0 for anything else, an
+	// expression that is not a constant included. It is the value of the whole
+	// argument, so `base+n` and `unauth.String()` never borrow `base`'s.
+	Status int
+}
+
+// ArgParams is the declared parameter type of each argument of a call, in
+// order. It is recorded only for a call that passes an HTTP status constant
+// (100 to 599), the one question that reads it: whether the status goes to an
+// integer parameter and the response writer to a writer or context parameter,
+// which is a fact of the callee's signature that go/types gives even for code
+// outside the analysed packages. A call that takes `any` or `...any`
+// (fmt.Sprint, a logger) satisfies neither.
+type ArgParams []ParamType

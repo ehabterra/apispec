@@ -532,6 +532,9 @@ type Extractor struct {
 
 	// mwReadsCred memoizes readsCredential per function BaseID.
 	mwReadsCred map[string]bool
+	// writerTypeREs are the types an argument may have for the call to be able
+	// to write a response (callHandsRefusalToLibrary), compiled once.
+	writerTypeREs []*regexp.Regexp
 
 	// freshFields memoizes fieldWritesFresh per field name.
 	freshFields map[string]bool
