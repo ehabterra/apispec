@@ -219,7 +219,7 @@ func TestTestdata_GenericReceiverConstructors(t *testing.T) {
 				{"GET", "/orders", "", "200", orders},
 				{"POST", "/inferred", order, "200", user},
 				{"POST", "/explicit", order, "200", user},
-				{"GET", "/static", "", "default", `{"type":"object"}`},
+				{"GET", "/static", "", "200", users},
 				{"GET", "/wrapped", "", "200", users},
 				{"GET", "/twice", "", "200", users},
 				{"GET", "/helper", "", "200", users},

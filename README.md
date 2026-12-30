@@ -21,10 +21,11 @@
 <!-- markdownlint-enable MD033 -->
 
 **APISpec writes the OpenAPI 3.1 spec your Go code already implies, read from
-the code itself, and tells you where it can't see.** It detects your router,
-follows the call graph from every route registration into the real handler, and
-reads parameters, request bodies and response schemas from the types the
-compiler already resolved.
+the code itself, and tells you where it can't see.** It is a code-first OpenAPI
+generator for Go (Golang): the code is the source, and the spec comes from it.
+It detects your router, follows the call graph from every route registration
+into the real handler, and reads parameters, request bodies and response schemas
+from the types the compiler already resolved.
 
 No annotations to keep in sync. No code to change. Nothing is executed — it is
 static analysis, so the spec can be regenerated in CI on every commit, and
@@ -37,13 +38,13 @@ cd my-go-service && apispec -o openapi.yaml
 
 **Routers:** Gin · Echo · Chi · Fiber · Gorilla Mux · httprouter · `net/http` — including
 binaries that serve several of them, and projects that put their own router type
-in front of one. (httprouter is supported from v0.5.14.)
+in front of one.
 
 📖 **[apispec.ehabterra.com](https://apispec.ehabterra.com)** — installation, CLI
-reference, CI drift checking, and a per-framework walkthrough showing the spec
-APISpec actually produces. Coming from an annotation-based tool? See
+reference and CI drift checking in the [docs](https://apispec.ehabterra.com/docs/),
+and a per-framework walkthrough showing the spec APISpec actually produces. Coming from an annotation-based tool? See
 [APISpec vs swaggo/swag](https://apispec.ehabterra.com/vs/swaggo/), or the
-[comparison of Go OpenAPI tools](https://apispec.ehabterra.com/alternatives/). What changed
+[comparison of code-first OpenAPI tools for Go](https://apispec.ehabterra.com/alternatives/). What changed
 in each release: **[CHANGELOG.md](CHANGELOG.md)**.
 
 Listed on [awesome-go](https://github.com/avelino/awesome-go#generators), under
@@ -76,8 +77,8 @@ Every number below comes from the release notes; follow the link to the entry.
    dropped endpoints on a ~900-route project, 899 → 988 paths
    ([0.5.9](CHANGELOG.md#059---2026-09-18)). v0.5.10 documents the errors the
    framework itself writes: 21 → 106 of 140 operations on one service
-   ([0.5.10](CHANGELOG.md#0510---2026-09-22)). What a limit costs is reported
-   per endpoint, and `--strict` fails CI on it.
+   ([0.5.10](CHANGELOG.md#0510---2026-09-22)). When a node budget cuts the
+   analysis short, the run says so, and `--strict` fails CI on it.
 3. **The output is valid and repeatable.** Every fixture project (244 at the
    v0.5.13 tag) has its generated spec validated in CI against the official
    OpenAPI 3.1 document schema, as YAML and as JSON
@@ -97,15 +98,17 @@ than after an afternoon:
 | **Catch drift in CI** — fail the build when code and spec disagree | ✅ Output is deterministic; an unchanged project regenerates byte-identically, so any diff is real. |
 | **Document an existing service** that has no spec at all | ✅ Nothing to annotate — point it at the module and read the result. Set [`naming`](docs/CONFIGURATION.md#naming) for readable operation ids. |
 | Publish a **contract for partners or third-party SDKs** | ⚠️ **Review it first.** The error contract, field optionality and some media types are under-stated — see [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state). Treat the output as a draft to curate. |
-| Work **spec-first** — the spec is the source of truth, the code follows | ❌ Wrong tool by design. APISpec derives the spec *from* the code. Use oapi-codegen or ogen; APISpec can still document the server they generate. |
+| Work **spec-first** — the spec is the source of truth, the code follows | ❌ Wrong tool by design. APISpec derives the spec *from* the code. Use oapi-codegen or ogen ([how APISpec and oapi-codegen differ](https://apispec.ehabterra.com/vs/oapi-codegen/)); APISpec can still document the server they generate. |
 | Document routes assembled at **runtime** (route tables, config files, plugins) | ❌ Statically unknowable. APISpec reports these rather than guessing — [`UnresolvedPaths()`](docs/LIMITATIONS.md#what-apispec-cannot-see) names each one, except a route table on a router with a prefix ([#1085](https://github.com/ehabterra/apispec/issues/1085)). |
 
 > [!IMPORTANT]
 > **By default APISpec exits `0` even when it could not resolve everything.**
-> Unresolved paths, truncated expansion and unmapped auth middleware are
-> reported on stderr and through the Go API, but they fail the command only
-> under [`--strict`](#fail-the-build-when-the-spec-comes-out-incomplete). If the
-> spec matters, turn it on in CI and diff the committed spec.
+> Unresolved paths, a walk that was cut short, and auth middleware it noticed
+> but could not map fail the command only under
+> [`--strict`](#fail-the-build-when-the-spec-comes-out-incomplete). If the spec
+> matters, turn it on in CI, diff the committed spec, and read its `security`
+> lines yourself: some gaps are not reported at all (see below). Without any
+> `securityMappings`, unmapped auth middleware is reported only with `--strict`.
 > [Guardrails worth having →](docs/LIMITATIONS.md#guardrails-worth-having)
 
 ### What static analysis can't see
@@ -114,13 +117,28 @@ A spec that claims more than the code shows is worse than one with gaps. Where
 resolution is ambiguous, APISpec keeps the general type and says so rather
 than guessing one option. Where it stops:
 
-- **Responses written by middleware** — an auth middleware's `401`, a rate
-  limiter's `429` — happen outside the handler, so they are not on the
-  operations they protect. Add them with [`overrides`](docs/CONFIGURATION.md#overrides).
+- **Some auth is missed without a warning**, and the route then looks public:
+  middleware kept in a struct field, a package variable or a parameter
+  ([#1044](https://github.com/ehabterra/apispec/issues/1044)), and an auth function
+  wrapped around a handler ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)). Name
+  your auth middleware in
+  [`securityMappings`](docs/CONFIGURATION.md#security-security-securityschemes-securitymappings),
+  and check the routes you expect to be protected.
+- **Some wiring loses a route or its prefix without a warning**, such as routes
+  registered through a function kept in a local variable
+  ([#999](https://github.com/ehabterra/apispec/issues/999)). Compare the number
+  of operations with what you expect on the first run.
+- **Responses written by middleware on a group or a router** (`Use`,
+  `Group(p, mw)`, chi's `With`) — an auth middleware's `401`, a rate limiter's
+  `429` — are not on the operations they protect. Add them with
+  [`overrides`](docs/CONFIGURATION.md#overrides). A middleware passed in the
+  route's own call (`r.GET("/x", auth, h)`) is read.
 - **A route registered behind a runtime condition** (an env var, a feature
   flag) is documented as always present.
 - **Routes built from a runtime table** (`for _, r := range routes`) are
-  reported on stderr and left out, not documented at a guessed path.
+  reported on stderr and left out. On a router with a prefix the whole table
+  leaves one made-up path instead, and no report
+  ([#1085](https://github.com/ehabterra/apispec/issues/1085)).
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
   value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
@@ -143,6 +161,9 @@ brew install ehabterra/tap/apispecui    # the web UI
 # or with Go (make sure $HOME/go/bin is on PATH)
 go install github.com/ehabterra/apispec/cmd/apispec@latest
 ```
+
+However you install it, APISpec needs Go 1.26 or later on your PATH when it
+runs: it loads your packages with the Go toolchain.
 
 Pre-built binaries for six platforms, an install script and build-from-source
 instructions are in [docs/INSTALLATION.md](docs/INSTALLATION.md).
@@ -172,10 +193,6 @@ apispec -o openapi.yaml --strict=security,paths       # only these (attach with 
 apispec ./cmd/api -o openapi.yaml --strict            # with a directory, options on either side
 ```
 
-Before v0.5.18, options written after the directory were ignored, so
-`apispec . --strict` never failed a job. If yours is written that way, expect it
-to start checking when you upgrade.
-
 In CI, combine it with a diff against the committed spec, so the job fails both
 when the spec is incomplete and when the code changed but the spec was not
 regenerated:
@@ -190,11 +207,15 @@ Why that diff is worth reviewing:
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security` | auth middleware matched no `securityMappings` entry, or a middleware variable holds a value that could not be read, or only a mapping on its package covers it | the endpoints behind it are documented as **public** |
-| `paths` | no part of a registration's path could be read, its verb could not be read (`method + " /hello"` leaves a space in the path), or nothing matched | the endpoint is **missing entirely** |
+| `security` | middleware that looks like authentication has no `securityMappings` entry, a middleware variable could not be read, or a chi router from `With` is used in a way that loses its middleware ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)) | the endpoints behind it are documented as **public** |
+| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, or nothing matched | the endpoint is **missing entirely** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
-| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`) cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
+| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`) cut the walk short | a whole operation can be **missing or at a wrong path** (`--max-children`), or read as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
+
+A green `--strict` run means APISpec found no gap it can recognise, not that
+there is none. In particular, it does not notice every auth middleware
+([details](docs/LIMITATIONS.md#what-apispec-does-not-state)).
 
 The spec is written either way, and is byte-identical to a non-strict run —
 `--strict` decides an exit code, never a document — so a failing job can still
@@ -274,10 +295,7 @@ handler was reached by following `r.GET`'s handler argument, not by matching a
 comment. `gin.H` is a map, so `H` is an open object. `c.Param` returns a
 string, but this handler refuses an `id` that `strconv.Atoi` cannot read, so `id`
 is documented as `integer`. If it fell back to a value of its own instead, `id`
-would stay `string`. (From v0.5.19; earlier
-versions give `string` here.) (By
-default operation ids and schema names are fully-qualified Go symbols; see the
-next section.)
+would stay `string`.
 
 ### Make the names readable
 
@@ -310,11 +328,14 @@ for a reason you cannot see.
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | **[Gin](https://apispec.ehabterra.com/gin-openapi-generator/)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Echo](https://apispec.ehabterra.com/echo-openapi-generator/)** (v4 and v5) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **[Chi](https://apispec.ehabterra.com/chi-openapi-generator/)** | ✅ | ✅ | ✅ (incl. `render`) | ✅ | ✅ | ✅ |
+| **[Chi](https://apispec.ehabterra.com/chi-openapi-generator/)** | ✅ | ✅ | ✅ (`Route`, `Group`, `Mount`) | ✅ (incl. `render`) | ✅ (incl. `render`) | ✅ (`Use`, and `With` in front of a route) |
 | **[Fiber](https://apispec.ehabterra.com/fiber-openapi-generator/)** (v2 and v3) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **[Gorilla Mux](https://apispec.ehabterra.com/gorilla-mux-openapi-generator/)** | ✅ | ✅ | ✅ (`PathPrefix`, `Subrouter`) | ✅ | ✅ | ✅ |
-| **[httprouter](https://apispec.ehabterra.com/httprouter-openapi-generator/)** (julienschmidt; from v0.5.14) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
-| **[`net/http`](https://apispec.ehabterra.com/net-http-openapi-generator/)** | ✅ (Go 1.22 method patterns) | ✅ (`{id}`, `r.PathValue`) | basic | ✅ | ✅ | ✅ |
+| **[httprouter](https://apispec.ehabterra.com/httprouter-openapi-generator/)** (julienschmidt) | ✅ | ✅ (`:id`, `*path`, `ps.ByName`) | — (no groups) | ✅ | ✅ | ✅ (handler wrapper) |
+| **[`net/http`](https://apispec.ehabterra.com/net-http-openapi-generator/)** | ✅ (Go 1.22 method patterns) | ✅ (`{id}`, `r.PathValue`) | basic (`http.StripPrefix`) | ✅ | ✅ | ✅ (handler wrapper) |
+
+✅ means the usual ways of writing it are read, not every way:
+[LIMITATIONS.md](docs/LIMITATIONS.md) lists the ones that are not.
 
 Echo v5, where the context is `*echo.Context`, and fiber v3, where it is the
 interface `fiber.Ctx`, are read like v4 and v2. What their newer parts leave out
@@ -340,6 +361,8 @@ APISpec logs a per-stage summary on every run, so start there. The common cases:
 | **0 paths**, "no route registrations matched" | unsupported router, an unmatched wiring style, or an over-eager `--exclude-*` | [DEBUGGING.md step 1](docs/DEBUGGING.md) |
 | A whole package's routes missing | package not loaded or filtered out | check `--include-*`/`--exclude-*`, `--skip-cgo`, module root |
 | Some routes missing **+ a truncation warning** | the walk's node budget is spent | raise `--max-nodes` |
+| Routes missing or at a wrong path **+ a `MaxChildrenPerNode` warning** | one function is read up to 500 registrations (routes written where the router is made count together), calls to helpers that register routes included | raise `--max-children`, or move the routes into helpers with fewer than 500 each |
+| Routes at the **wrong path**, or missing, no warning | a wiring style whose prefix is not followed | look it up in [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state) |
 | Route present, **body/params empty** | the handler was located but the binding style wasn't recognised | insight report ([step 4](docs/DEBUGGING.md)) |
 | Path contains `{someVar}` / `{someFunc}` | part of the path is built at runtime | statically unknowable — the rest of the path is real |
 | Routes from `for … range routeTable` missing | runtime values | named on stderr; register statically or accept the gap |
@@ -446,7 +469,9 @@ import (
 )
 
 func main() {
-    cfg := spec.DefaultGinConfig() // or spec.LoadAPISpecConfig("apispec.yaml")
+    // Your framework's defaults. nil detects the framework instead. To add your own
+    // file on top: spec.LoadAPISpecConfigOnto("apispec.yaml", spec.DefaultGinConfig())
+    cfg := spec.DefaultGinConfig()
     gen := generator.NewGenerator(cfg)
 
     openapi, err := gen.GenerateFromDirectory("./your-project")
@@ -473,12 +498,15 @@ large ones need the node budgets raised.
 |---|---|---|---|
 | Max nodes / tree | 50,000 | `--max-nodes` | routes go **missing** — raise it |
 | Max nodes / route | 1,000,000 | `--max-nodes-per-route` | one named route is **less detailed** |
-| Max children / node | 500 | `--max-children` | a node's children are truncated |
+| Max children / node | 500 | `--max-children` | what one function registers beyond 500 (routes written where the router is made count together) is **missing or at a wrong path**; a call to a helper that registers routes counts too. The run logs the function and `--strict` fails |
 | Max instances / key | 75 | `--max-instances-per-key` | a shared helper's copies are capped, so some response bodies may be empty |
 
-Every truncation is logged with the node it happened at, so a short spec is never
-silent. The engine is lazy — subtrees are expanded only along the paths a query
-actually touches.
+When max nodes or max nodes per route runs out, the run logs where it happened
+and `--strict` fails; so does max children, for route registrations (below a
+route, calls beyond it are left out without a report,
+[#1214](https://github.com/ehabterra/apispec/issues/1214)). Max instances is logged and does not fail
+`--strict` by itself; `--max-args` is silent ([#1212](https://github.com/ehabterra/apispec/issues/1212)). The engine is
+lazy — subtrees are expanded only along the paths a query actually touches.
 
 📖 The reasoning behind each limit, measured trade-offs and profiling:
 **[docs/PERFORMANCE.md](docs/PERFORMANCE.md)**
@@ -530,7 +558,7 @@ project layout, and how to add a framework, plus
 These people have had a pull request merged, in the order of their first one:
 
 <!-- markdownlint-disable MD033 -->
-<!-- Add a person when their first pull request is merged. Names per change are in CHANGELOG.md. -->
+<!-- contributors:start - generated by scripts/update-contributors.sh; do not edit by hand -->
 <p>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Asattellite"><img src="https://github.com/sattellite.png?size=96" width="48" height="48" alt="@sattellite" title="@sattellite"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alautarok"><img src="https://github.com/lautarok.png?size=96" width="48" height="48" alt="@lautarok" title="@lautarok"></a>
@@ -550,10 +578,18 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aezherulutas"><img src="https://github.com/ezherulutas.png?size=96" width="48" height="48" alt="@ezherulutas" title="@ezherulutas"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAbdAlrahmanAlQaroot"><img src="https://github.com/AbdAlrahmanAlQaroot.png?size=96" width="48" height="48" alt="@AbdAlrahmanAlQaroot" title="@AbdAlrahmanAlQaroot"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AMhDTam"><img src="https://github.com/MhDTam.png?size=96" width="48" height="48" alt="@MhDTam" title="@MhDTam"></a>
-  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Amedlabib"><img src="https://github.com/medlabib.png?size=96" width="48" height="48" alt="@medlabib" title="@medlabib"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aabdelrahmanwesamgad"><img src="https://github.com/abdelrahmanwesamgad.png?size=96" width="48" height="48" alt="@abdelrahmanwesamgad" title="@abdelrahmanwesamgad"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Amedlabib"><img src="https://github.com/medlabib.png?size=96" width="48" height="48" alt="@medlabib" title="@medlabib"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAws-Abdulsattar"><img src="https://github.com/Aws-Abdulsattar.png?size=96" width="48" height="48" alt="@Aws-Abdulsattar" title="@Aws-Abdulsattar"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AAarpit688"><img src="https://github.com/Aarpit688.png?size=96" width="48" height="48" alt="@Aarpit688" title="@Aarpit688"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ABeehtrix"><img src="https://github.com/Beehtrix.png?size=96" width="48" height="48" alt="@Beehtrix" title="@Beehtrix"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Afasyaziyan"><img src="https://github.com/fasyaziyan.png?size=96" width="48" height="48" alt="@fasyaziyan" title="@fasyaziyan"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AJayChauhan2"><img src="https://github.com/JayChauhan2.png?size=96" width="48" height="48" alt="@JayChauhan2" title="@JayChauhan2"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alunoxd"><img src="https://github.com/lunoxd.png?size=96" width="48" height="48" alt="@lunoxd" title="@lunoxd"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ATheGuyDangerous"><img src="https://github.com/TheGuyDangerous.png?size=96" width="48" height="48" alt="@TheGuyDangerous" title="@TheGuyDangerous"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Acxh1145147"><img src="https://github.com/cxh1145147.png?size=96" width="48" height="48" alt="@cxh1145147" title="@cxh1145147"></a>
 </p>
+<!-- contributors:end -->
 <!-- markdownlint-enable MD033 -->
 
 Bug reports shape the tool as much as code does. Thanks to @avary, @safaci2000 and @sattellite

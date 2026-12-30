@@ -6,7 +6,12 @@ import (
 	"net/http"
 	"net/url"
 
+	"sentrequestfield/across"
+	"sentrequestfield/bound"
+	"sentrequestfield/built"
+	"sentrequestfield/derived"
 	"sentrequestfield/excluded"
+	"sentrequestfield/generic"
 	"sentrequestfield/latest"
 	"sentrequestfield/mocked"
 	"sentrequestfield/overwritten"
@@ -87,6 +92,12 @@ type exported struct{ Req *http.Request }
 
 type reassigned struct{ req *http.Request }
 
+type looped struct{ req *http.Request }
+
+type filled struct{ req *http.Request }
+
+func fill(target *string, value string) { *target = value }
+
 func incoming(w http.ResponseWriter, r *http.Request) {
 	_ = newForwarded(r).req.URL.Query().Get("forwarded")
 
@@ -134,6 +145,18 @@ func incoming(w http.ResponseWriter, r *http.Request) {
 	origin = "https://example.org"
 	_ = far.req.URL.Query().Get("chained")
 	_, _ = target, origin
+
+	l := &looped{}
+	for _, target := range []string{r.URL.String()} {
+		l.req, _ = http.NewRequest("GET", target, nil)
+		_ = l.req.URL.Query().Get("ranged")
+	}
+
+	f := &filled{}
+	var built string
+	fill(&built, r.URL.String())
+	f.req, _ = http.NewRequest("GET", built, nil)
+	_ = f.req.URL.Query().Get("filled")
 	w.WriteHeader(204)
 }
 
@@ -179,13 +202,59 @@ func copies(w http.ResponseWriter, r *http.Request) {
 	out, _ := http.NewRequest("GET", "http://billing.internal/invoices", nil)
 	out.URL.RawQuery = r.URL.RawQuery
 	c := &copied{req: out}
-	// Accepted limitation: both forward the caller's key, and neither is documented.
+	// Accepted limitation: both forward the caller's key, and only the one read from the field is documented.
 	_ = c.req.URL.Query().Get("field")
 	_ = out.URL.Query().Get("local")
 	w.WriteHeader(204)
 }
 
+type fetcher interface{ Fetch(string) string }
+
+type origin struct{ url string }
+
+type settings struct{ url string }
+
+func acrossPackages(w http.ResponseWriter, r *http.Request) {
+	a := &across.Written{}
+	a.Base = r.URL.String()
+	_ = a.Page()
+	_ = (&across.Literal{Base: r.URL.String() + "&v=1"}).Page()
+	from := origin{url: r.URL.String()}
+	var f fetcher = &across.Fetched{}
+	_ = f.Fetch(from.url)
+	o := across.Open()
+	o.Req().URL.RawQuery = r.URL.RawQuery
+	_ = o.Page()
+	_ = (&across.Filled{}).Page(r.URL.RawQuery)
+	p := across.Replace()
+	overwritten.Restore(p, r)
+	_ = p.Page()
+	w.WriteHeader(204)
+}
+
+func settled(w http.ResponseWriter, r *http.Request) {
+	to := settings{url: "http://billing.internal"}
+	_ = (&across.Configured{Base: to.url}).Page()
+	w.WriteHeader(204)
+}
+
+func remote(w http.ResponseWriter, r *http.Request) {
+	_ = derived.Dial(r.URL.String()).Page()
+	w.WriteHeader(204)
+}
+
+func fixed(w http.ResponseWriter, r *http.Request) {
+	f := &derived.Fixed{}
+	f.Use("http://billing.internal/invoices")
+	_ = f.Page()
+	w.WriteHeader(204)
+}
+
 func main() {
+	server := &built.Server{}
+	http.HandleFunc("GET /built", server.Sent)
+	http.HandleFunc("GET /unbuilt", server.Incoming)
+	http.HandleFunc("GET /generic", generic.Handle)
 	http.HandleFunc("GET /sent", sent)
 	http.HandleFunc("GET /responses", responses)
 	http.HandleFunc("GET /incoming", incoming)
@@ -196,5 +265,16 @@ func main() {
 	http.HandleFunc("GET /excluded", excluded.Handle)
 	http.HandleFunc("GET /overwritten", overwritten.Handle)
 	http.HandleFunc("GET /swapped", swapped.Handle)
+	http.HandleFunc("GET /across", acrossPackages)
+	http.HandleFunc("GET /settled", settled)
+	http.HandleFunc("GET /bound", bound.Bound)
+	http.HandleFunc("GET /unbound", bound.Unbound)
+	http.HandleFunc("GET /unmatched", bound.Unmatched)
+	http.HandleFunc("GET /logged", bound.Logged)
+	http.HandleFunc("GET /unread", bound.Unread)
+	http.HandleFunc("GET /remote", remote)
+	http.HandleFunc("GET /fixed", fixed)
+	http.HandleFunc("GET /derived", derived.Forward)
+	http.HandleFunc("GET /configured", derived.Configured)
 	_ = http.ListenAndServe(":0", nil)
 }

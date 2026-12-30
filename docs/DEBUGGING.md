@@ -1,8 +1,9 @@
 # My route is missing — how to debug
 
-apispec finds routes by statically tracing the call graph from `main()` to a
-route-registration call it recognises, then walking into the handler. When a
-route is missing from the generated spec, one of four things happened:
+apispec finds routes by statically tracing the call graph from `main()` and
+`init()` to a route-registration call it recognises, then walking into the
+handler. When a route is missing from the generated spec, one of four things
+happened:
 
 1. the **registration call never made it into the metadata** (package not
    loaded, file excluded, build tags),
@@ -20,11 +21,11 @@ order — each step tells you which of the four cases you are in.
 Every run prints per-stage progress:
 
 ```
-[engine] loaded 40 packages in 663ms
-[engine] framework dependencies analysed (61 pkgs) in 3ms
-[engine] metadata generated (7933 call edges, 40 pkgs) in 2.3s
-[engine] tracker tree ready (lazy) in 1ms
-[engine] spec mapped (245 paths) in 1.1s
+[engine] loaded 5 packages in 980ms
+[engine] framework dependencies analysed (5 pkgs: 4 direct, 1 indirect) in 0s
+[engine] metadata generated (164 call edges, 5 pkgs) in 14ms
+[engine] tracker tree ready in 1ms
+[engine] spec mapped (13 paths) in 23ms
 ```
 
 - **Suspiciously few packages loaded?** Your route may live in a package that
@@ -118,7 +119,10 @@ issues, and a Markdown export you can attach to a bug report as-is.
 | Whole package of routes missing | package not loaded or excluded | check include/exclude flags, `--skip-cgo`, module root |
 | One wiring style missing (e.g. `r.Method(...)`) | no route pattern for it | extend config (Step 1), report the style |
 | Second framework's routes missing in a mixed binary | should work — all detected frameworks merge in (scoped patterns), and `net/http` is always layered underneath | confirm `used-config.yaml` contains both frameworks' patterns (Step 1); if it doesn't, report it |
-| Framework router mounted under a `net/http` mux: routes present but missing the mount prefix (`/users` instead of `/api/users`) | cross-framework mount composition not implemented yet | tracked in [#138](https://github.com/ehabterra/apispec/issues/138); until then apply the prefix via a config override or mount inside one framework |
+| One operation at the mount path (`POST /v1/`) instead of the routes of a router mounted on a `net/http` mux | a function returns that router as `http.Handler` | return its own type (`*http.ServeMux`, `chi.Router`); see [LIMITATIONS.md](LIMITATIONS.md#what-apispec-does-not-state) |
+| Routes at the wrong path, or missing, and nothing is reported | a wiring style whose prefix or router is not followed: a function kept in a local variable, a group in a struct field, a chi sub-router variable mounted inside a callback | look the shape up in [LIMITATIONS.md](LIMITATIONS.md#what-apispec-does-not-state); most have a small rewrite that is read |
+| Routes missing or at a wrong path, and a `MaxChildrenPerNode` warning | `--max-children` | raise it, or split the function |
+| A protected route has no `security` | the middleware is not mapped, is held where it is not followed, or is wrapped around the handler (`auth(h)`) in chi, gin, echo or fiber | add a [`securityMappings`](CONFIGURATION.md#security-security-securityschemes-securitymappings) entry for its name, and pass a wrapper as middleware instead ([why](LIMITATIONS.md#what-apispec-does-not-state)); `--verbose` lists middleware that was seen and not taken for authentication |
 | Routes behind `for … range routeTable` missing | runtime values, statically unknowable | the registration is named on stderr (`[routes] …: path is not statically resolvable`) and listed by `Generator.UnresolvedPaths()`; register statically, or accept the gap |
 | Verb-less registrations show POST | historic default for unknown method | handlers that `switch r.Method` split automatically; otherwise the default applies |
 | Deep/dense project: some routes missing + truncation warning | the budget for the walk that *finds* registrations is spent | raise `--max-nodes` |

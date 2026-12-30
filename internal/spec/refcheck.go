@@ -206,21 +206,35 @@ func mapSchemaRefs(spec *OpenAPISpec, rewrite func(ref string) string) {
 		}
 	}
 
+	mapSchemaRoots(spec, func(s *Schema) *Schema {
+		walk(s)
+		return s
+	}, rewrite)
+}
+
+// mapSchemaRoots replaces every top-level schema of the document — a
+// parameter's, a header's, a media type's or a component's — with replace(s),
+// and every parameter $ref with rewrite(ref). What is nested inside a schema is
+// left to replace.
+func mapSchemaRoots(spec *OpenAPISpec, replace func(s *Schema) *Schema, rewrite func(ref string) string) {
+	if spec == nil {
+		return
+	}
 	walkParams := func(params []Parameter) {
 		for i := range params {
 			params[i].Ref = rewrite(params[i].Ref)
-			walk(params[i].Schema)
+			params[i].Schema = replace(params[i].Schema)
 		}
 	}
 	walkContent := func(content map[string]MediaType) {
 		for ct, mt := range content {
-			walk(mt.Schema)
+			mt.Schema = replace(mt.Schema)
 			// A multipart part's own headers carry schemas too, and a $ref
 			// there needs a target like any other. Example/Examples hold
 			// values rather than schemas, so they have nothing to visit.
 			for name, enc := range mt.Encoding {
 				for hn, h := range enc.Headers {
-					walk(h.Schema)
+					h.Schema = replace(h.Schema)
 					enc.Headers[hn] = h
 				}
 				mt.Encoding[name] = enc
@@ -232,7 +246,7 @@ func mapSchemaRefs(spec *OpenAPISpec, rewrite func(ref string) string) {
 		for status, r := range responses {
 			walkContent(r.Content)
 			for name, h := range r.Headers {
-				walk(h.Schema)
+				h.Schema = replace(h.Schema)
 				r.Headers[name] = h
 			}
 			responses[status] = r
@@ -257,15 +271,15 @@ func mapSchemaRefs(spec *OpenAPISpec, rewrite func(ref string) string) {
 	if spec.Components == nil {
 		return
 	}
-	for _, s := range spec.Components.Schemas {
-		walk(s)
+	for name, s := range spec.Components.Schemas {
+		spec.Components.Schemas[name] = replace(s)
 	}
 	for _, p := range spec.Components.Parameters {
 		if p == nil {
 			continue
 		}
 		p.Ref = rewrite(p.Ref)
-		walk(p.Schema)
+		p.Schema = replace(p.Schema)
 	}
 	for _, rb := range spec.Components.RequestBodies {
 		if rb == nil {
@@ -279,7 +293,7 @@ func mapSchemaRefs(spec *OpenAPISpec, rewrite func(ref string) string) {
 		}
 		walkContent(r.Content)
 		for name, h := range r.Headers {
-			walk(h.Schema)
+			h.Schema = replace(h.Schema)
 			r.Headers[name] = h
 		}
 	}
@@ -287,7 +301,7 @@ func mapSchemaRefs(spec *OpenAPISpec, rewrite func(ref string) string) {
 		if h == nil {
 			continue
 		}
-		walk(h.Schema)
+		h.Schema = replace(h.Schema)
 	}
 }
 

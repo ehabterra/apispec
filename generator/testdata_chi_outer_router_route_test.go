@@ -18,17 +18,22 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ehabterra/apispec/spec"
+	intspec "github.com/ehabterra/apispec/internal/spec"
 )
 
 // TestTestdata_ChiOuterRouterRoute locks in a route registered on a router from
-// outside a chi Route or Group callback (#1124). The callback is handed a
+// outside a chi Route or Group callback (#1124, #1133). The callback is handed a
 // router of its own, so only registrations on that router take the callback's
-// prefix. A registration on the router the callback was written beside, or on
-// the root, keeps that router's own prefix. The set is exact: the callback's
-// prefix on an outer route, or a dropped callback route, fails it.
+// prefix or middleware guard. A registration on the router the callback was
+// written beside — whether from an outer literal, a named callback, a helper
+// parameter, or the root — keeps that router's own prefix and security.
 func TestTestdata_ChiOuterRouterRoute(t *testing.T) {
-	out := loadTestdataWithFixtureConfig(t, "chi_outer_router_route", spec.DefaultChiConfig())
+	cfg := intspec.DefaultChiConfig()
+	cfg.SecurityMappings = append(cfg.SecurityMappings, intspec.SecurityMapping{
+		FunctionNameRegex: `^guard$`,
+		Schemes:           []intspec.SecurityRequirement{{"bearerAuth": {}}},
+	})
+	out := loadTestdataWithFixtureConfig(t, "chi_outer_router_route", cfg)
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 
@@ -40,8 +45,18 @@ func TestTestdata_ChiOuterRouterRoute(t *testing.T) {
 		"/api/ginner",
 		"/api/own",
 		"/api/sub/four",
+		"/direct/both",
 		"/groot",
+		"/h/guarded",
+		"/h/open",
+		"/local/guarded",
+		"/local/open",
+		"/local/outer",
+		"/local/sub/in",
+		"/named/outer",
+		"/named/sub/in",
 		"/six",
+		"/value/both",
 	}
 	if !slices.Equal(have, want) {
 		t.Fatalf("paths\n have %v\n want %v", have, want)
@@ -49,6 +64,14 @@ func TestTestdata_ChiOuterRouterRoute(t *testing.T) {
 	for _, p := range want {
 		if opFor(out.Paths[p], "GET") == nil {
 			t.Errorf("GET %s: expected operation, missing", p)
+		}
+	}
+	for _, p := range []string{"/h", "/local"} {
+		if op := opFor(out.Paths[p+"/guarded"], "GET"); op == nil || !hasSecurityScheme(op.Security, "bearerAuth") {
+			t.Errorf("GET %s/guarded: expected bearerAuth security, got %+v", p, op)
+		}
+		if op := opFor(out.Paths[p+"/open"], "GET"); op != nil && hasSecurityScheme(op.Security, "bearerAuth") {
+			t.Errorf("GET %s/open: must not inherit guard security from inner Group, got %v", p, *op.Security)
 		}
 	}
 }

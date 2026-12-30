@@ -164,6 +164,10 @@ type ExpansionInfo struct {
 	// own allowance. Unlike Truncated, it costs those routes some detail and
 	// leaves every other route intact, so it is a much milder statement about
 	// the spec (issue #264). RoutesScoped gives it a denominator.
+	ChildLimit      int      `json:"childLimit,omitempty"`
+	ChildLimitCount int      `json:"childLimitCount,omitempty"`
+	ChildLimitNames []string `json:"childLimitNames,omitempty"`
+
 	RouteTruncations    int    `json:"routeTruncations,omitempty"`
 	RouteLimit          int    `json:"routeLimit,omitempty"`
 	RouteFirstTruncated string `json:"routeFirstTruncated,omitempty"`
@@ -726,6 +730,10 @@ func bodyResolution(sc *spec.Schema, comps map[string]*spec.Schema) string {
 	// payload, so it is as resolved as the body itself.
 	if len(sc.AnyOf) == 2 && sc.AnyOf[1] != nil && sc.AnyOf[1].Type == "null" {
 		return bodyResolution(sc.AnyOf[0], comps)
+	}
+	// The same body in an OpenAPI 3.0 document, where a $ref takes the wrapper.
+	if sc.Nullable && len(sc.AllOf) == 1 {
+		return bodyResolution(sc.AllOf[0], comps)
 	}
 	if name := strings.TrimPrefix(sc.Ref, refPrefix); name != "" && name != sc.Ref {
 		target, ok := comps[name]

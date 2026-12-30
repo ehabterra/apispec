@@ -289,6 +289,7 @@ type Engine struct {
 	// left without a scheme that are no auth finding — see their getters.
 	unreadMiddleware        []intspec.MiddlewareRef
 	packageMappedMiddleware []intspec.MiddlewareRef
+	unguardedWith           []string
 
 	// unresolvedRefs lists $refs the generated document could not satisfy and
 	// that were repaired with a placeholder, from the most recent generation.
@@ -307,6 +308,9 @@ type Engine struct {
 	// unresolvedPaths lists registrations left out of the last generation
 	// because their path is built at runtime (issue #428).
 	unresolvedPaths []intspec.UnresolvedPathRoute
+
+	// unknownPrefixes lists the routes documented perhaps without their prefix.
+	unknownPrefixes []intspec.UnresolvedPathRoute
 
 	// routeDiscovery records what the route search had to work with and what it
 	// found during the last generation (issue #379).
@@ -965,13 +969,16 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		e.unclassifiedMiddleware = secDiag.UnclassifiedMiddleware
 		e.unreadMiddleware = secDiag.UnreadMiddleware
 		e.packageMappedMiddleware = secDiag.PackageMappedMiddleware
+		e.unguardedWith = secDiag.UnguardedWith
 		e.pathParamMismatches = secDiag.PathParamMismatches
 		e.unresolvedRefs = secDiag.UnresolvedRefs
 		e.unresolvedPaths = secDiag.UnresolvedPaths
+		e.unknownPrefixes = secDiag.UnknownPrefixes
 		e.truncatedOperations = secDiag.TruncatedOperations
 		e.thinOperations = secDiag.ThinOperations
 		e.reportUnresolvedRefs()
 		e.reportUnresolvedPaths()
+		e.reportUnknownPrefixes()
 		// Middleware that maps to no scheme AND shows no auth signal. Not
 		// a warning — on a normal service this is the logging, recovery, CORS
 		// and rate-limiting middleware, and announcing it as unmapped AUTH is
@@ -1012,6 +1019,10 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 			e.reportPhase(fmt.Sprintf("per-route limit (%d) truncated %d of %d route subtrees — less detail on: %s",
 				e.expansionStats.RouteLimit, n, e.expansionStats.RoutesScoped,
 				e.truncatedSummary(intspec.TruncatedByRouteBudget, e.expansionStats.RouteFirstTruncated)), 0)
+		}
+		if n := e.expansionStats.ChildLimitCount; n > 0 {
+			e.reportPhase(fmt.Sprintf("child limit (%d) cut calls in %d function(s), so routes may be missing or at a wrong path: %s",
+				e.expansionStats.ChildLimit, n, strings.Join(e.expansionStats.ChildLimitNames, ", ")), 0)
 		}
 		if n := e.expansionStats.InstanceTruncations; n > 0 {
 			// The other, quieter shortfall, reported separately because it is a
@@ -1519,6 +1530,28 @@ func (e *Engine) reportUnresolvedPaths() {
 		len(e.unresolvedPaths), where), 0)
 }
 
+// reportUnknownPrefixes names the routes whose path may lack a prefix.
+func (e *Engine) reportUnknownPrefixes() {
+	if len(e.unknownPrefixes) > 0 {
+		e.reportPhase(e.unknownPrefixSummary(), 0)
+	}
+}
+
+func (e *Engine) unknownPrefixSummary() string {
+	const maxNamed = 10
+	var names []string
+	for _, r := range e.unknownPrefixes {
+		if len(names) == maxNamed {
+			names = append(names, fmt.Sprintf("and %d more", len(e.unknownPrefixes)-maxNamed))
+			break
+		}
+		names = append(names, fmt.Sprintf("%s %s (%s)", r.Method, r.Path, r.Position))
+	}
+	return fmt.Sprintf(
+		"%d route(s) are registered in a function called through a variable, on a router that could not be found, and may be documented WITHOUT their prefix: %s",
+		len(e.unknownPrefixes), strings.Join(names, ", "))
+}
+
 // thinSummary says what the document lost, which is the only way to read a
 // refused-copy count. Names the operations when there are few enough to name.
 func (e *Engine) thinSummary() string {
@@ -1713,6 +1746,12 @@ func (e *Engine) reportSkippedPackages() {
 // operation's shape is a placeholder.
 func (e *Engine) GetUnresolvedRefs() []intspec.UnresolvedRef {
 	return e.unresolvedRefs
+}
+
+// GetUnknownPrefixes returns the documented routes whose path may lack a
+// prefix, because the router they are registered on could not be found.
+func (e *Engine) GetUnknownPrefixes() []intspec.UnresolvedPathRoute {
+	return e.unknownPrefixes
 }
 
 // GetUnresolvedPaths returns the registrations the most recent generation left

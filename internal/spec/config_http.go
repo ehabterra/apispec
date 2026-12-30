@@ -352,7 +352,7 @@ func stdlibCredentialReads() CredentialReadConfig {
 // Header and query accessors need no entry: they are ordinary calls, and
 // callReadsCredential judges any call by the literal it is given, so
 // `c.GetHeader("Authorization")` is recognised for every framework without one.
-func frameworkCredentialReads(ctxRecvTypeRegex string) CredentialReadConfig {
+func frameworkCredentialReads(ctxRecvTypeRegex, readRegex string) CredentialReadConfig {
 	cred := stdlibCredentialReads()
 	cred.Accessors = append(cred.Accessors, CredentialAccessor{
 		CallRegex:     `^Cookies?$`,
@@ -362,7 +362,7 @@ func frameworkCredentialReads(ctxRecvTypeRegex string) CredentialReadConfig {
 	// `r.Header.Get`. Scoped to the context type, so a same-named method on
 	// anything else is not one.
 	cred.NamedReads = append(cred.NamedReads, CredentialAccessor{
-		CallRegex:     `^(Get|GetHeader|GetQuery|Query|QueryParam|FormValue|PostForm|Param)$`,
+		CallRegex:     readRegex,
 		RecvTypeRegex: ctxRecvTypeRegex,
 	})
 	return cred

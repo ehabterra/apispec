@@ -28,60 +28,81 @@ var (
 )
 
 type sentScan struct {
+	pkg             *types.Package
 	info            *types.Info
 	writes          map[*types.Var][]ast.Expr
 	reads           []*ast.SelectorExpr
 	anonymous       map[string]bool
+	decls           map[*types.Func]*ast.FuncDecl
+	loose           map[*types.Var]bool
+	program         *sentProgram
+	handed          map[*types.Var][]ast.Expr
+	passed          map[*types.Var][]ast.Expr
+	changed         []ast.Expr
+	handedOn        []sentHandOver
+	partial         bool
 	responseWritten bool
 	overwritten     bool
 }
 
-func (m *Metadata) recordSentRequests(files map[string]*ast.File, infos map[*ast.File]*types.Info, fset *token.FileSet) {
-	s := &sentScan{writes: map[*types.Var][]ast.Expr{}, anonymous: map[string]bool{}}
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		file := files[name]
-		unsafe := slices.ContainsFunc(file.Imports, func(i *ast.ImportSpec) bool { return i.Path.Value == `"unsafe"` })
-		if s.info = infos[file]; s.info == nil || unsafe {
-			return
-		}
-		ast.Inspect(file, s.visit)
+func (m *Metadata) recordSentRequests(pkgs map[string]map[string]*ast.File, infos map[*ast.File]*types.Info, fset *token.FileSet) {
+	p := newSentProgram()
+	for _, name := range slices.Sorted(maps.Keys(pkgs)) {
+		p.scan(pkgs[name], infos)
 	}
-	if s.overwritten || s.info != nil && checkedFiles(s.info) > len(files) {
-		return
-	}
+	p.record(m, fset)
+}
+
+func (p *sentProgram) recordReads(m *Metadata, s *sentScan, fset *token.FileSet) {
 	for _, sel := range s.reads {
 		var calls []*ast.CallExpr
 		var ok bool
 		switch field := s.field(sel); {
 		case field == nil:
 			continue
-		case isRequestPointer(field.Type()) && !field.Exported() && !s.anonymous[field.Name()]:
+		case s.isSentField(field):
 			calls, ok = s.origins(field, requestBuilders, 0)
 		case isResponseRequest(field) && !s.responseWritten:
 			calls, ok = s.origins(s.local(sel.X), responseClients, 0)
+		default:
+			calls, ok = s.fromBuilder(sel.X)
 		}
 		if !ok || slices.ContainsFunc(calls, s.handsReassigned) {
 			continue
 		}
 		if m.sentReads == nil {
-			m.sentReads = map[int][]int{}
+			m.sentReads = map[int]SentRead{}
 		}
-		at := m.positionIndex(sel.Sel.Pos(), fset)
+		urlTypes, placed := p.urlTypes(s, calls)
+		if !placed {
+			continue
+		}
+		read := SentRead{URLTypes: urlTypes}
 		for _, call := range calls {
-			m.sentReads[at] = append(m.sentReads[at], m.positionIndex(call.Pos(), fset))
+			read.Calls = append(read.Calls, m.positionIndex(call.Pos(), fset))
 		}
+		m.sentReads[m.positionIndex(sel.Sel.Pos(), fset)] = read
 	}
 }
 
-func (m *Metadata) SentAt(arg *CallArgument) []int {
+type SentRead struct {
+	Calls    []int
+	URLTypes []string
+}
+
+func (m *Metadata) SentAt(arg *CallArgument) SentRead {
 	if arg.GetKind() != KindSelector || arg.Sel == nil {
-		return nil
+		return SentRead{}
 	}
 	return m.sentReads[arg.Sel.Position]
 }
 
 func (s *sentScan) visit(n ast.Node) bool {
 	switch n := n.(type) {
+	case *ast.FuncDecl:
+		if fn, ok := s.info.Defs[n.Name].(*types.Func); ok {
+			s.declare(fn, n)
+		}
 	case *ast.AssignStmt:
 		for i, lhs := range n.Lhs {
 			s.write(lhs, assigned(n.Rhs, len(n.Lhs), i))
@@ -93,11 +114,14 @@ func (s *sentScan) visit(n ast.Node) bool {
 			}
 		}
 	case *ast.RangeStmt:
-		s.write(n.Key, nil)
-		s.write(n.Value, nil)
+		for _, target := range []ast.Expr{n.Key, n.Value} {
+			s.write(target, nil)
+			s.loosen(target)
+		}
 	case *ast.UnaryExpr:
 		if n.Op == token.AND {
 			s.write(n.X, nil)
+			s.loosen(n.X)
 		}
 	case *ast.FuncType:
 		for _, list := range []*ast.FieldList{n.Params, n.Results} {
@@ -113,6 +137,7 @@ func (s *sentScan) visit(n ast.Node) bool {
 	case *ast.CompositeLit:
 		s.literal(n)
 	case *ast.CallExpr:
+		s.hand(n)
 		if len(n.Args) == 1 && s.info.Types[n.Fun].IsType() {
 			for _, t := range []types.Type{s.info.TypeOf(n.Fun), s.info.TypeOf(n.Args[0])} {
 				if st := structOf(t); st != nil {
@@ -167,14 +192,31 @@ func (s *sentScan) write(target, value ast.Expr) {
 		if field := s.field(target); field != nil {
 			s.add(field, value)
 		}
+		s.alter(target, value)
+	case *ast.IndexExpr:
+		s.alter(target, value)
 	case *ast.StarExpr:
-		s.overwritten = s.overwritten || isHTTPType(s.info.TypeOf(target), "Request", "Response")
+		written := s.info.TypeOf(target)
+		_, generic := types.Unalias(written).(*types.TypeParam)
+		s.overwritten = s.overwritten || generic || isHTTPType(written, "Request", "Response")
+		if generic || isHTTPType(written, "Request", "Response") {
+			s.changed = append(s.changed, target.X)
+		}
 		s.write(target.X, nil)
+	}
+}
+
+func (s *sentScan) loosen(target ast.Expr) {
+	if id, ok := ast.Unparen(target).(*ast.Ident); ok {
+		if v, ok := s.info.ObjectOf(id).(*types.Var); ok {
+			s.loose[v.Origin()] = true
+		}
 	}
 }
 
 func (s *sentScan) add(v *types.Var, value ast.Expr) {
 	s.responseWritten = s.responseWritten || isResponseRequest(v)
+	s.touch(v.Origin())
 	s.writes[v.Origin()] = append(s.writes[v.Origin()], value)
 }
 
@@ -198,14 +240,24 @@ func (s *sentScan) local(expr ast.Expr) *types.Var {
 }
 
 func (s *sentScan) origins(v *types.Var, names []string, depth int) ([]*ast.CallExpr, bool) {
-	if v == nil || depth > 3 || len(s.writes[v]) == 0 {
+	if v == nil || depth > 3 || len(s.writes[v]) == 0 || s.program.altered[v] {
 		return nil, false
 	}
 	var calls []*ast.CallExpr
 	for _, value := range s.writes[v] {
-		if call, ok := ast.Unparen(value).(*ast.CallExpr); ok && s.callsHTTP(call, names) {
-			calls = append(calls, call)
-			continue
+		if call, ok := ast.Unparen(value).(*ast.CallExpr); ok {
+			if s.callsHTTP(call, names) {
+				calls = append(calls, call)
+				continue
+			}
+			if slices.Equal(names, requestBuilders) {
+				from, ok := s.built(call, depth+1)
+				if !ok {
+					return nil, false
+				}
+				calls = append(calls, from...)
+				continue
+			}
 		}
 		from, ok := s.origins(s.local(value), names, depth+1)
 		if !ok {
@@ -214,6 +266,92 @@ func (s *sentScan) origins(v *types.Var, names []string, depth int) ([]*ast.Call
 		calls = append(calls, from...)
 	}
 	return calls, true
+}
+
+func (s *sentScan) isSentField(field *types.Var) bool {
+	return isRequestPointer(field.Type()) && !field.Exported() && !s.anonymous[field.Name()]
+}
+
+func (s *sentScan) fromBuilder(expr ast.Expr) ([]*ast.CallExpr, bool) {
+	if t := s.info.TypeOf(expr); t == nil || !isRequestPointer(t) {
+		return nil, false
+	}
+	if call, ok := ast.Unparen(expr).(*ast.CallExpr); ok {
+		return s.built(call, 0)
+	}
+	calls, ok := s.origins(s.local(expr), requestBuilders, 0)
+	builder := slices.ContainsFunc(calls, func(c *ast.CallExpr) bool { return !s.callsHTTP(c, requestBuilders) })
+	return calls, ok && builder
+}
+
+func (s *sentScan) built(call *ast.CallExpr, depth int) ([]*ast.CallExpr, bool) {
+	decl := s.decls[s.callee(call)]
+	if depth > 3 || decl == nil || decl.Body == nil || decl.Type.Results == nil {
+		return nil, false
+	}
+	results := decl.Type.Results.List
+	if len(results[0].Names) > 0 || !isRequestPointer(s.info.TypeOf(results[0].Type)) {
+		return nil, false
+	}
+	var calls []*ast.CallExpr
+	placed := true
+	ast.Inspect(decl.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			if s.info.Types[n.Results[0]].IsNil() {
+				break
+			}
+			from, ok := s.returned(n.Results[0], depth)
+			placed = placed && ok
+			calls = append(calls, from...)
+		}
+		return placed
+	})
+	if !placed || len(calls) == 0 {
+		return nil, false
+	}
+	return append(calls, call), true
+}
+
+func (s *sentScan) returned(value ast.Expr, depth int) ([]*ast.CallExpr, bool) {
+	switch value := ast.Unparen(value).(type) {
+	case *ast.CallExpr:
+		if s.callsHTTP(value, requestBuilders) {
+			return []*ast.CallExpr{value}, true
+		}
+		return s.built(value, depth+1)
+	case *ast.SelectorExpr:
+		if field := s.field(value); field != nil && s.isSentField(field) {
+			return s.origins(field, requestBuilders, depth)
+		}
+	}
+	return s.origins(s.local(value), requestBuilders, depth)
+}
+
+func (s *sentScan) callee(call *ast.CallExpr) *types.Func {
+	var id *ast.Ident
+	called := ast.Unparen(call.Fun)
+	switch fun := called.(type) {
+	case *ast.IndexExpr:
+		called = ast.Unparen(fun.X)
+	case *ast.IndexListExpr:
+		called = ast.Unparen(fun.X)
+	}
+	switch fun := called.(type) {
+	case *ast.Ident:
+		id = fun
+	case *ast.SelectorExpr:
+		id = fun.Sel
+	default:
+		return nil
+	}
+	fn, ok := s.info.Uses[id].(*types.Func)
+	if !ok {
+		return nil
+	}
+	return fn.Origin()
 }
 
 func (s *sentScan) callsHTTP(call *ast.CallExpr, names []string) bool {
@@ -226,10 +364,28 @@ func (s *sentScan) callsHTTP(call *ast.CallExpr, names []string) bool {
 }
 
 func (s *sentScan) handsReassigned(call *ast.CallExpr) bool {
-	return slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return s.reassigned(arg, 0) })
+	url := s.urlArgument(call)
+	for i, arg := range call.Args {
+		if s.reassigned(arg, url < 0 || i == url, 0) {
+			return true
+		}
+	}
+	return false
 }
 
-func (s *sentScan) reassigned(expr ast.Expr, depth int) bool {
+func (s *sentScan) urlArgument(call *ast.CallExpr) int {
+	switch {
+	case s.callsHTTP(call, responseClients):
+		return 0
+	case s.callsHTTP(call, requestBuilders[:1]):
+		return 1
+	case s.callsHTTP(call, requestBuilders[1:]):
+		return 2
+	}
+	return -1
+}
+
+func (s *sentScan) reassigned(expr ast.Expr, isURL bool, depth int) bool {
 	found := false
 	ast.Inspect(expr, func(n ast.Node) bool {
 		id, ok := n.(*ast.Ident)
@@ -238,8 +394,8 @@ func (s *sentScan) reassigned(expr ast.Expr, depth int) bool {
 		}
 		if v, ok := s.info.Uses[id].(*types.Var); ok && !v.IsField() {
 			writes := s.writes[v.Origin()]
-			found = found || len(writes) > 1 ||
-				len(writes) == 1 && writes[0] != nil && (depth == 3 || s.reassigned(writes[0], depth+1))
+			found = found || isURL && s.loose[v.Origin()] || len(writes) > 1 ||
+				len(writes) == 1 && writes[0] != nil && (depth == 3 || s.reassigned(writes[0], isURL, depth+1))
 		}
 		return !found
 	})

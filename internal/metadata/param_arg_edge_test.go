@@ -172,3 +172,43 @@ func bare() { box.put(box{}, "one") }
 		t.Errorf("no put call recorded in %v", want)
 	}
 }
+
+// TestCallArgKeepsOwnTypeParamMap checks that an outer generic call does not
+// copy its own type-parameter bindings onto a nested call argument, which
+// would both overwrite same-named parameters and break its edge lookup (#1224).
+func TestCallArgKeepsOwnTypeParamMap(t *testing.T) {
+	meta := metadataFor(t, `package p
+
+type User struct{}
+type Item struct{}
+
+func echo[T any]() func() { return nil }
+func wrapT[T any](next func()) func() { return next }
+func wrapA[A any](next func()) func() { return next }
+
+func main() {
+	wrapT[User](echo[Item]())
+	wrapA[User](echo[Item]())
+}
+`)
+	want := map[string]string{"wrapT": "p.Item", "wrapA": "p.Item"}
+	for i := range meta.CallGraph {
+		e := &meta.CallGraph[i]
+		name := meta.StringPool.GetString(e.Callee.Name)
+		wantItem, ok := want[name]
+		if !ok {
+			continue
+		}
+		delete(want, name)
+		arg := e.Args[0]
+		if !maps.Equal(arg.TypeParamMap, map[string]string{"T": wantItem}) {
+			t.Errorf("%s arg[0].TypeParamMap = %v, want map[T:%s]", name, arg.TypeParamMap, wantItem)
+		}
+		if arg.Edge == nil || meta.StringPool.GetString(arg.Edge.Callee.Name) != "echo" {
+			t.Errorf("%s arg[0].Edge = %v, want echo edge", name, arg.Edge)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing wrapper edges: %v", want)
+	}
+}

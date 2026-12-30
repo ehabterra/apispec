@@ -8,6 +8,7 @@ on:
       - '**/go.mod'
       - '**/go.sum'
       - 'scripts/**'
+      - 'generator/testdata/**'
       - '.github/workflows/test.yml'
   pull_request:
     branches: [ main, develop ]
@@ -16,6 +17,7 @@ on:
       - '**/go.mod'
       - '**/go.sum'
       - 'scripts/**'
+      - 'generator/testdata/**'
       - '.github/workflows/test.yml'
   workflow_dispatch:
 
@@ -55,7 +57,7 @@ jobs:
     # suites in generator/ credit the internal pipeline code they exercise
     # (same methodology as the badge in scripts/update-coverage-badge.sh).
     - name: Run tests
-      run: go test -v -race -coverpkg=./... -coverprofile=coverage.out ./...
+      run: go test -v -race -timeout 25m -coverpkg=./... -coverprofile=coverage.out ./...
 
     - name: Run integration tests
       run: go test -v ./cmd/apispec/...

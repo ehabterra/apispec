@@ -73,9 +73,18 @@ func echoSecurityPatterns() []SecurityPattern {
 // and per-route middleware, where the handler is the last variadic argument
 // and is excluded so it is never mistaken for middleware.
 func ginSecurityPatterns() []SecurityPattern {
-	recv := `^github\.com/gin-gonic/gin\.\*(Engine|RouterGroup)$`
+	recv := ginRouterRecv
 	return []SecurityPattern{
-		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: recv},
+		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: `^github\.com/gin-gonic/gin\.(\*(Engine|RouterGroup)|IRouter)$`},
+		// gin.IRoutes is both the type of a router held in a variable or a
+		// parameter and what a chained call returns. A Use on the variable guards
+		// the router, so this comes before the chained one below: the first match
+		// wins.
+		{CallRegex: `^Use$`, Scope: SecurityScopeRouter, NotChained: true, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: `^github\.com/gin-gonic/gin\.IRoutes$`},
+		// A Use chained on another call (`g.GET("/x", h).Use(mw).DELETE("/y", h)`)
+		// is read for the registrations chained after it alone: what it was called
+		// on is not a router whose other routes it could be scoped to.
+		{CallRegex: `^Use$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: `^github\.com/gin-gonic/gin\.IRoutes$`},
 		{CallRegex: `^Group$`, Scope: SecurityScopeSubtree, MiddlewareArgIndex: 1, MiddlewareVariadic: true, RecvTypeRegex: recv},
 		// r.GET("/x", mw..., handler): middleware are the args between the path
 		// and the final handler arg. Any takes the same arguments; Handle puts
@@ -98,6 +107,12 @@ func fiberSecurityPatterns() []SecurityPattern {
 		// one argument later.
 		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|All)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 1, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
 		{CallRegex: `^Add$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 2, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: recv},
+		// v3's app.RouteChain("/x").Get(mw..., handler): the path is on the
+		// chain, so the middleware starts one argument earlier. All on a chain
+		// guards the verbs after it.
+		{CallRegex: `^(?i)(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 0, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: fiberV3Register},
+		{CallRegex: `^Add$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 1, MiddlewareVariadic: true, MiddlewareExcludeLast: true, RecvTypeRegex: fiberV3Register},
+		{CallRegex: `^All$`, Scope: SecurityScopeRoute, MiddlewareArgIndex: 0, MiddlewareVariadic: true, RecvTypeRegex: fiberV3Register},
 	}
 }
 

@@ -3,6 +3,7 @@ package handlers
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/labstack/echo/v5"
 
@@ -99,6 +100,30 @@ func Defaults(c *echo.Context) error {
 	_ = c.ParamOr("id", "none")
 	_ = c.QueryParamOr("page", "1")
 	return c.NoContent(http.StatusNoContent)
+}
+
+// Typed reads parameters of several types. A duration has a text form of its
+// own, so neither its type nor its default is a number.
+func Typed(c *echo.Context) error {
+	_, _ = echo.QueryParam[uint8](c, "level")
+	_, _ = echo.QueryParam[bool](c, "open")
+	_, _ = echo.QueryParam[string](c, "name")
+	_, _ = echo.QueryParams[int64](c, "ids")
+	_, _ = echo.QueryParamOr(c, "limit", 20)
+	_, _ = echo.QueryParamOr[float64](c, "ratio", 0.5)
+	_, _ = echo.QueryParamOr[string](c, "lang", "en")
+	_, _ = echo.QueryParamOr[time.Duration](c, "wait", 5)
+	_, _ = echo.QueryParamOr[int](c, "mask", 0x10)
+	// Read as a number and as text: any text is accepted.
+	_, _ = echo.QueryParam[int](c, "mixed")
+	_, _ = echo.QueryParam[string](c, "mixed")
+	return c.NoContent(http.StatusNoContent)
+}
+
+// TypedForm reads form fields the same way.
+func TypedForm(c *echo.Context) error {
+	_, _ = echo.FormValueOr[int](c, "count", 3)
+	return c.NoContent(http.StatusCreated)
 }
 
 // Upload reads form values, one with a default.
