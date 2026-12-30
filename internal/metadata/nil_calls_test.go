@@ -192,9 +192,14 @@ func defaultSelect() {
 			t.Fatalf("%s: got %d CALL sites, want %d", name, len(sites[name]), len(want))
 		}
 		for i, pos := range sites[name] {
-			got := slices.Contains(fn.NilAtCalls[pos], "items")
+			names, ok := fn.NilAtCalls[pos]
+			if !ok {
+				t.Errorf("%s CALL #%d: missing NilAtCalls entry", name, i)
+				continue
+			}
+			got := slices.Contains(names, "items")
 			if got != want[i] {
-				t.Errorf("%s CALL #%d: NilAtCalls = %v, want items=%v", name, i, fn.NilAtCalls[pos], want[i])
+				t.Errorf("%s CALL #%d: NilAtCalls = %v, want items=%v", name, i, names, want[i])
 			}
 		}
 	}
@@ -278,16 +283,125 @@ func fallthroughCase() {
 		if fn == nil || fn.NilAtCalls == nil {
 			t.Fatalf("%s: NilAtCalls is nil", name)
 		}
-		if names := fn.NilAtCalls[sites[name]]; !slices.Contains(names, "items") {
+		names, ok := fn.NilAtCalls[sites[name]]
+		if !ok {
+			t.Errorf("%s: missing NilAtCalls entry for CALL", name)
+		} else if !slices.Contains(names, "items") {
 			t.Errorf("%s: NilAtCalls[CALL] = %v, want items", name, names)
 		}
 	}
 	if fn := md.FunctionInPackage("p", "compared"); fn == nil || fn.NilAtCalls == nil {
 		t.Fatal("compared: NilAtCalls is nil")
-	} else if names := fn.NilAtCalls[sites["compared"]]; slices.Contains(names, "items") {
+	} else if names, ok := fn.NilAtCalls[sites["compared"]]; !ok {
+		t.Errorf("compared: missing NilAtCalls entry for CALL")
+	} else if slices.Contains(names, "items") {
 		t.Errorf("compared: NilAtCalls[CALL] = %v, want no items", names)
 	}
 	if fn := md.FunctionInPackage("p", "captured"); fn == nil || fn.NilAtCalls != nil {
 		t.Errorf("captured: NilAtCalls = %v, want nil fallback", fn.NilAtCalls)
+	}
+}
+
+// TestNilAtCallsLoopEdges covers joins that must keep the first non-nil fact,
+// breaks that leave the loop instead of flowing to the next iteration,
+// terminating loop bodies, and continue states that reach a for post statement.
+func TestNilAtCallsLoopEdges(t *testing.T) {
+	src := `package p
+func CALL(v []int) { _ = v }
+func fetch() []int { return nil }
+var q bool
+func nonNilJoin() {
+	items := []int{}
+	if q { println() }
+	if items != nil { println() }
+	CALL(items)
+}
+func breakBackedge() {
+	items := []int{}
+	for q {
+		CALL(items)
+		if q {
+			items = nil
+			break
+		}
+	}
+}
+func returningLoop() {
+	items := []int{}
+	for q {
+		CALL(items)
+		items = nil
+		return
+	}
+	items = []int{}
+	CALL(items)
+}
+func rangeReturn() {
+	items := []int{}
+	for range []int{1} {
+		CALL(items)
+		items = nil
+		return
+	}
+	items = []int{}
+	CALL(items)
+}
+func continuePost() {
+	items := []int{}
+	for i := 0; i < 2; CALL(items) {
+		if q {
+			items = nil
+			continue
+		}
+	}
+}
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset,
+	)
+	sites := map[string][]string{}
+	for _, fn := range file.Decls {
+		fd, ok := fn.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "CALL" {
+				sites[fd.Name.Name] = append(sites[fd.Name.Name], formatPosition(fset.Position(call.Pos())))
+			}
+			return true
+		})
+	}
+	wantNil := map[string][]bool{
+		"nonNilJoin":    {false},
+		"breakBackedge": {false},
+		"returningLoop": {false, false},
+		"rangeReturn":   {false, false},
+		"continuePost":  {true},
+	}
+	for name, want := range wantNil {
+		fn := md.FunctionInPackage("p", name)
+		if fn == nil || fn.NilAtCalls == nil {
+			t.Fatalf("%s: NilAtCalls is nil", name)
+		}
+		if len(sites[name]) != len(want) {
+			t.Fatalf("%s: got %d CALL sites, want %d", name, len(sites[name]), len(want))
+		}
+		for i, pos := range sites[name] {
+			names, ok := fn.NilAtCalls[pos]
+			if !ok {
+				t.Errorf("%s CALL #%d: missing NilAtCalls entry", name, i)
+				continue
+			}
+			got := slices.Contains(names, "items")
+			if got != want[i] {
+				t.Errorf("%s CALL #%d: NilAtCalls = %v, want items=%v", name, i, names, want[i])
+			}
+		}
 	}
 }

@@ -225,7 +225,11 @@ func cloneNilState(s nilState) nilState {
 // it may be nil on either path.
 func mergeNilState(dst, src nilState) {
 	for v, b := range src {
-		a := dst[v]
+		a, ok := dst[v]
+		if !ok {
+			dst[v] = b
+			continue
+		}
 		switch {
 		case a.mayNil || b.mayNil:
 			dst[v] = nilValue{mayNil: true}
@@ -513,23 +517,26 @@ func (f *nilFlow) block(stmts []ast.Stmt, s nilState) (nilState, bool) {
 }
 
 // loop runs step to a fixed point: a write late in the body can reach a call
-// early in the next iteration, and a break or continue leaves the loop with
-// the state it saw. The state only ever grows, so the iteration ends.
-func (f *nilFlow) loop(step func(in nilState) nilState, pre nilState, conditionless bool) (nilState, bool) {
+// early in the next iteration. A continue leaves the loop head with the state
+// it saw (after Post for a for statement); a break leaves after the loop and
+// never flows back into the next iteration. The state only ever grows, so the
+// iteration ends.
+func (f *nilFlow) loop(step func(in nilState) (nilState, bool), pre nilState, conditionless, mergeContinues bool) (nilState, bool) {
 	cur := cloneNilState(pre)
 	target := &nilBranchTarget{isLoop: true}
 	f.targets = append(f.targets, target)
 	for i := 0; i < 16; i++ {
 		target.breaks = nil
 		target.continues = nil
-		out := step(cloneNilState(cur))
+		out, falls := step(cloneNilState(cur))
 		next := cloneNilState(cur)
-		mergeNilState(next, out)
-		for _, b := range target.breaks {
-			mergeNilState(next, b)
+		if falls {
+			mergeNilState(next, out)
 		}
-		for _, c := range target.continues {
-			mergeNilState(next, c)
+		if mergeContinues {
+			for _, c := range target.continues {
+				mergeNilState(next, c)
+			}
 		}
 		if sameNilState(next, cur) {
 			break
@@ -547,7 +554,11 @@ func (f *nilFlow) loop(step func(in nilState) nilState, pre nilState, conditionl
 		}
 		return out, len(breaks) > 0
 	}
-	return cur, true
+	out := cloneNilState(cur)
+	for _, b := range breaks {
+		mergeNilState(out, b)
+	}
+	return out, true
 }
 
 func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
@@ -636,14 +647,29 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 		return out, thenFalls || elseFalls
 	case *ast.ForStmt:
 		s2, _ := f.simpleStmt(st.Init, cloneNilState(s))
-		return f.loop(func(in nilState) nilState {
+		return f.loop(func(in nilState) (nilState, bool) {
 			f.recordExpr(st.Cond, in)
-			bodyOut, _ := f.block(st.Body.List, cloneNilState(in))
-			if st.Post != nil {
-				bodyOut, _ = f.simpleStmt(st.Post, bodyOut)
+			bodyOut, falls := f.block(st.Body.List, cloneNilState(in))
+			out := make(nilState, len(in))
+			reachable := false
+			if falls {
+				mergeNilState(out, bodyOut)
+				reachable = true
 			}
-			return bodyOut
-		}, s2, st.Cond == nil)
+			if t := f.targets[len(f.targets)-1]; t != nil {
+				for _, c := range t.continues {
+					mergeNilState(out, c)
+					reachable = true
+				}
+			}
+			if !reachable {
+				return out, false
+			}
+			if st.Post != nil {
+				out, _ = f.simpleStmt(st.Post, out)
+			}
+			return out, true
+		}, s2, st.Cond == nil, false)
 	case *ast.RangeStmt:
 		f.recordExpr(st.X, s)
 		assignRange := func(in nilState) nilState {
@@ -658,10 +684,10 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 			}
 			return in
 		}
-		out, _ := f.loop(func(in nilState) nilState {
-			bodyOut, _ := f.block(st.Body.List, assignRange(cloneNilState(in)))
-			return bodyOut
-		}, cloneNilState(s), false)
+		out, _ := f.loop(func(in nilState) (nilState, bool) {
+			bodyOut, falls := f.block(st.Body.List, assignRange(cloneNilState(in)))
+			return bodyOut, falls
+		}, cloneNilState(s), false, true)
 		return out, true
 	case *ast.SwitchStmt:
 		s2, _ := f.simpleStmt(st.Init, cloneNilState(s))
