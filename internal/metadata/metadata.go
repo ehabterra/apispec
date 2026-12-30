@@ -4266,6 +4266,11 @@ func capturedParams(call *ast.CallExpr, file *ast.File, info *types.Info) []stri
 	var names []string
 	for _, arg := range append([]ast.Expr{call.Fun}, call.Args...) {
 		ast.Inspect(arg, func(n ast.Node) bool {
+			// The body of a literal passed as an argument is read by its own
+			// calls, with its own scope.
+			if _, nested := n.(*ast.FuncLit); nested {
+				return false
+			}
 			id, ok := n.(*ast.Ident)
 			if !ok {
 				return true
@@ -4324,6 +4329,11 @@ func shadowedByLiteral(call *ast.CallExpr, file *ast.File, info *types.Info) []s
 	var names []string
 	for _, arg := range append([]ast.Expr{call.Fun}, call.Args...) {
 		ast.Inspect(arg, func(n ast.Node) bool {
+			// The body of a literal passed as an argument is read by its own
+			// calls, with its own scope (a `p := ...` there is not the helper's p).
+			if _, nested := n.(*ast.FuncLit); nested {
+				return false
+			}
 			id, ok := n.(*ast.Ident)
 			if !ok {
 				return true

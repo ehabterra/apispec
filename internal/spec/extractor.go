@@ -6778,6 +6778,16 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 	return paramViaParent(arg, node, false)
 }
 
+// argViaParentCaptured is argViaParent that also reads a parameter a function
+// literal captures from the function that defines it (capturedParamViaParent).
+// It is for the ROUTER a call mounts: which router a Group callback mounts, and
+// where, is what finds the routes of a server whose mount helper registers its
+// sub-routers in a callback. The values a literal's call reads through a captured
+// parameter (a status, a body, a query or header name) are not read this way.
+func argViaParentCaptured(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+	return paramViaParentFrom(arg, node, false, true)
+}
+
 // paramViaParent is argViaParent for either kind of role. A VALUE role — a
 // body the call writes or decodes into — is whatever the parameter holds when
 // the call runs, so value refuses the hop when the function overwrites the
@@ -6792,6 +6802,12 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 // bindings are keyed by parameter name, and `{ v := map[string]any{"data": v};
 // Encode(v) }` encodes the map, not the caller's argument for the parameter v.
 func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
+	return paramViaParentFrom(arg, node, value, false)
+}
+
+// paramViaParentFrom is paramViaParent that, when captured is set, also reads a
+// parameter a function literal captures (see argViaParentCaptured).
+func paramViaParentFrom(arg *metadata.CallArgument, node TrackerNodeInterface, value, captured bool) (*metadata.CallArgument, TrackerNodeInterface) {
 	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (value && arg.Local) {
 		return nil, nil
 	}
@@ -6837,7 +6853,10 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 	}
 	p := enclosingFrame(node, enclosing, false)
 	if p == nil {
-		return capturedParamViaParent(arg, node, edge, value)
+		if !captured {
+			return nil, nil
+		}
+		return capturedParamViaParent(arg, node, edge)
 	}
 	pe := p.GetEdge()
 	if pe.ParamArgMap == nil {
@@ -6879,7 +6898,7 @@ func shadowedInLiteral(arg *metadata.CallArgument, pe, edge *metadata.CallGraphE
 // `MountRouter(prefix, sub)`, issue #1086). Only a parameter of that function
 // qualifies (CapturedParams): a variable the literal declares for itself, or
 // a parameter of its own that shares the name, is never bound by that call.
-func capturedParamViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, edge *metadata.CallGraphEdge, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
+func capturedParamViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, edge *metadata.CallGraphEdge) (*metadata.CallArgument, TrackerNodeInterface) {
 	if edge.ParentFunction == nil || !slices.Contains(edge.CapturedParams, arg.GetName()) {
 		return nil, nil
 	}
@@ -6891,7 +6910,7 @@ func capturedParamViaParent(arg *metadata.CallArgument, node TrackerNodeInterfac
 	if p == nil {
 		return nil, nil
 	}
-	if callerArg, ok := p.GetEdge().ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(*edge.ParentFunction, arg.GetName(), callPoint(edge).pos)) {
+	if callerArg, ok := p.GetEdge().ParamArgMap[arg.GetName()]; ok {
 		return &callerArg, p
 	}
 	return nil, nil
@@ -7267,7 +7286,7 @@ func (e *Extractor) mountedCallerArg(routerArg *metadata.CallArgument, node Trac
 	var found *metadata.CallArgument
 	var foundField []string
 	for i := 0; i < paramHopLimit; i++ {
-		next, at := argViaParent(e.copiedFrom(arg, cur), cur)
+		next, at := argViaParentCaptured(e.copiedFrom(arg, cur), cur)
 		if next == nil || at == nil {
 			break
 		}

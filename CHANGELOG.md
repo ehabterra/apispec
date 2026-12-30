@@ -13,14 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closure, are documented.** A helper such as `func (s *Server) MountRouter(p
   string, h http.Handler) { s.router.Group(func(r chi.Router) { r.Mount(p, h) }) }`
   documented the mounted routes at the root, or dropped them: the call in the
-  callback could not read the parameters it captured from the helper. And a
-  cobra command whose `Run` starts the server through a function that returns
+  callback could not read the router and prefix it captured from the helper. And
+  a cobra command whose `Run` starts the server through a function that returns
   a closure was judged to register no routes, so everything under it was
   missing, with nothing reported. On navidrome 137 operations became 374: 103 of
   the old ones moved under their `/rest` prefix and 237 are new (the Native API,
   Jellyfin, the public share pages). The 34 Subsonic operations that stay at the
   root there are the instance cap (#1227); paths built from `path.Join` with a
-  configuration value are still wrong (#1228) (#1086).
+  configuration value are still wrong (#1228). Values a literal reads through a
+  captured parameter are left as before (#1238) (#1086).
 
 - **Routes registered through a local function variable are documented.** A
   function held in a local variable (`reg := func(g *gin.RouterGroup) { … }`,

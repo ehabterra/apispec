@@ -515,11 +515,12 @@ documented as a string; `echo.QueryParamsBinder`,
   followed into the helper: its routes are missing, not documented at a wrong
   path. A router captured from the enclosing function, the usual way, is
   followed.
-- A prefix that the callback's own parameter shadows
-  (`each(func(prefix string) { r.Get(prefix+"/b", h) })` inside a helper that
-  also has a `prefix`) is not the helper's argument: the route is documented
-  with the placeholder `/{prefix}/b`, which no run reports, instead of the
-  caller's value it does not have.
+- What a function literal reads through a parameter of the function that
+  defines it, or through a field of its receiver, is not read from the call
+  into that function: a group prefix (`g := r.Group(pre)` inside the literal),
+  the status, the body, and the name of a query parameter or header. They are
+  documented as unknown, as before (#1238). Only the router a literal mounts is
+  bound.
 - On a very large project the **instance cap** can drop the mount that gives a
   route its prefix. The route is then documented without it, and nothing says
   so (#1227). `--max-instances-per-key` with a higher value restores it.
