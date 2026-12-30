@@ -511,6 +511,11 @@ documented as a string; `echo.QueryParamsBinder`,
   followed into the helper: its routes are missing, not documented at a wrong
   path. A router captured from the enclosing function, the usual way, is
   followed.
+- A prefix that the callback's own parameter shadows
+  (`each(func(prefix string) { r.Get(prefix+"/b", h) })` inside a helper that
+  also has a `prefix`) is not the helper's argument: the route is documented
+  with the placeholder `/{prefix}/b`, which no run reports, instead of the
+  caller's value it does not have.
 - On a very large project the **instance cap** can drop the mount that gives a
   route its prefix. The route is then documented without it, and nothing says
   so (#1227). `--max-instances-per-key` with a higher value restores it.

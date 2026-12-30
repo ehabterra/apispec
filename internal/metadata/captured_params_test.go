@@ -83,3 +83,46 @@ func main() { helper("/a", 1) }
 	}
 	t.Fatal("no use call found")
 }
+
+// TestShadowedParamsAreProvedAtTheCall: only a name the call itself reads, that
+// is another variable than the helper's parameter of that name, is listed. A
+// parameter read only where the value is computed (`path := "/loc"+p` outside
+// the literal) stays the helper's even beside a literal parameter called p.
+func TestShadowedParamsAreProvedAtTheCall(t *testing.T) {
+	meta := metadataFor(t, `package p
+
+func use(a ...string) {}
+
+func each(f func(p string)) { f("") }
+
+func helper(prefix, p string) {
+	path := "/loc" + p
+	each(func(p string) {
+		use(path, prefix)
+		use(p, prefix)
+		local := "x"
+		use(local)
+		prefix := "y"
+		use(prefix)
+	})
+}
+
+func main() { helper("/a", "b") }
+`)
+	var got [][]string
+	for i := range meta.CallGraph {
+		edge := &meta.CallGraph[i]
+		if meta.StringPool.GetString(edge.Callee.Name) == "use" {
+			got = append(got, edge.ShadowedParams)
+		}
+	}
+	want := [][]string{nil, {"p"}, nil, {"prefix"}}
+	if len(got) != len(want) {
+		t.Fatalf("got %d use calls: %v", len(got), got)
+	}
+	for i := range want {
+		if !slices.Equal(got[i], want[i]) {
+			t.Errorf("use call %d: shadowed %v, want %v", i, got[i], want[i])
+		}
+	}
+}

@@ -2533,6 +2533,14 @@ type CallGraphEdge struct {
 	// one. Sorted; nil for the many calls that capture none.
 	CapturedParams []string `yaml:"-"`
 
+	// ShadowedParams names the variables the arguments of a call written in a
+	// function literal read that share the name of a parameter of the function
+	// that defines the literal but are another variable (a parameter of the
+	// literal, of a literal between, or a local it declares). Only a proved
+	// shadow of a name the call itself reads is listed. Sorted; nil for the
+	// many calls that shadow nothing.
+	ShadowedParams []string `yaml:"-"`
+
 	meta *Metadata
 }
 

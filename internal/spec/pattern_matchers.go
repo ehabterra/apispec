@@ -741,7 +741,7 @@ func (b *BasePatternMatcher) uniqueCallerArg(arg *metadata.CallArgument, node Tr
 	}
 	name := arg.GetName()
 	enclosing := enclosingFuncID(node)
-	if name == "" || enclosing == "" || !capturesParam(node.GetEdge(), name) {
+	if name == "" || enclosing == "" || shadowedParam(node.GetEdge(), name) {
 		return nil, false
 	}
 
@@ -807,7 +807,7 @@ func paramArgOfEnclosingFunc(arg *metadata.CallArgument, node TrackerNodeInterfa
 		return nil, false
 	}
 	enclosing := edge.ParentFunction.BaseID()
-	if enclosing == "" || !capturesParam(edge, arg.GetName()) {
+	if enclosing == "" || shadowedParam(edge, arg.GetName()) {
 		return nil, false
 	}
 	p := enclosingFrame(node, enclosing, true)
