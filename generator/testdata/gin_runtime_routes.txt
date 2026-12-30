@@ -521,6 +521,17 @@ captured_param_opt_in_gin GET /s/field
 captured_param_opt_in_gin GET /top
 captured_param_opt_in_gin GET /w/lit
 captured_param_opt_in_gin SOURCE cd4d58dfb21b
+captured_param_shapes_gin GET /grp/in
+captured_param_shapes_gin GET /loc/a
+captured_param_shapes_gin GET /pre/r3
+captured_param_shapes_gin GET /r1
+captured_param_shapes_gin GET /r2
+captured_param_shapes_gin GET /rh
+captured_param_shapes_gin GET /rs
+captured_param_shapes_gin GET /rt
+captured_param_shapes_gin GET /rv
+captured_param_shapes_gin GET /shl/b
+captured_param_shapes_gin SOURCE 3369d6e960c3
 chained_group_variable CRASHED panic: handlers are already registered for path '/p14/q14/a'
 chained_group_variable GET /dyn/q11/a
 chained_group_variable GET /p1/q1/a
