@@ -1,0 +1,1361 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package routermodel
+
+import (
+	"fmt"
+	"go/token"
+	"go/types"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"golang.org/x/tools/go/ssa"
+)
+
+// This file is the calls: what a framework, the standard library, a function of
+// the project, or code that is not read does to the state.
+
+type objectKey struct {
+	parent *object
+	cell   *cell
+	path   string
+	pos    token.Pos
+	ctx    int32
+	name   string
+}
+
+type regKey struct {
+	on   *object
+	pos  token.Pos
+	verb string
+}
+
+// registration is one route as it was registered; where it is served follows
+// from the routers above it, which is only known at the end.
+type registration struct {
+	on      *object
+	verbs   []string // nil: read from the route object at the end
+	mw      value    // the router's middleware when the call was made
+	own     value    // middleware written in the call, or wrapped around the handler
+	handler value
+	pos     token.Pos
+}
+
+// link is one place a router is mounted at.
+type link struct {
+	parent *object
+	path   string
+	mw     value
+	// whole: the mounted router sees the whole path, and only gets the requests
+	// below covers.
+	whole  bool
+	covers string
+}
+
+// handed is a router that a handler gives the request to.
+type handed struct {
+	o     *object
+	strip string
+	wraps value
+}
+
+// aList is a list of middleware, outermost first. Lists are never changed.
+type aList struct{ t *tuple }
+
+// aUse is a middleware that covers a path of the app, not a router (fiber).
+type aUse struct {
+	path string
+	v    *tuple
+}
+
+func (in *interp) note(pos token.Pos, text string) {
+	if !pos.IsValid() {
+		pos = in.site()
+	}
+	in.notes[Note{Pos: in.sl.prog.Fset.Position(pos), Text: text}] = true
+}
+
+// site is the innermost call that has a place in the source.
+func (in *interp) site() token.Pos {
+	for i := len(in.sites) - 1; i >= 0; i-- {
+		if in.sites[i].IsValid() {
+			return in.sites[i]
+		}
+	}
+	return token.NoPos
+}
+
+// ---- router objects ----
+
+func (in *interp) object(k objectKey, kind typeKind) *object {
+	o := in.objects[k]
+	if o == nil {
+		o = &object{id: int32(len(in.objects) + 1), fw: kind.fw, kind: kind.kind, parent: k.parent, path: k.path, pos: k.pos}
+		if o.parent != nil {
+			o.depth = o.parent.depth + 1
+		}
+		o.cell = in.baseCell(k.ctx, k.pos, "router "+strconv.Itoa(int(o.id)), nil)
+		in.objects[k] = o
+	}
+	return o
+}
+
+func (in *interp) fresh(o *object, mw, verbs value) {
+	in.born(o.cell)
+	in.st = in.st.set(in.sub(o.cell, "mw", nil).id, mw)
+	in.st = in.st.set(in.sub(o.cell, "verbs", nil).id, verbs)
+}
+
+func (in *interp) stateOf(o *object, what string) value {
+	v, _ := in.st.get(in.sub(o.cell, what, nil).id)
+	return v
+}
+
+func (in *interp) noList() value { return in.one(aList{in.tup()}) }
+
+// objectAt is the router stored by value in a variable or field.
+func (in *interp) objectAt(c *cell, k typeKind) *object {
+	o := in.object(objectKey{cell: c}, k)
+	if _, ok := in.st.get(-o.cell.id); !ok {
+		in.fresh(o, in.noList(), nil)
+	}
+	return o
+}
+
+// unknownObject stands for a router whose origin was not found. What is
+// registered on it is reported with a hole in front.
+func (in *interp) unknownObject(k typeKind, label string, ctx int32) *object {
+	o := in.object(objectKey{ctx: ctx, name: "unknown " + label}, k)
+	o.unknown, o.why = true, label
+	if _, ok := in.st.get(-o.cell.id); !ok {
+		in.fresh(o, in.join(in.noList(), in.unk(label)), nil)
+	}
+	return o
+}
+
+func (in *interp) derive(o *object, p, kind string, pos token.Pos, ctx int32, name string) *object {
+	if o.depth > maxDepth {
+		in.note(pos, "routers nested too deeply; not followed further")
+		return o
+	}
+	n := in.object(objectKey{parent: o, path: p, pos: pos, ctx: ctx, name: name}, typeKind{o.fw, kind})
+	mw := in.noList()
+	if o.fw.Scopes[o.kind] == Snapshot {
+		mw = in.stateOf(o, "mw")
+	}
+	in.fresh(n, mw, in.stateOf(o, "verbs"))
+	// A verb or header rule keeps an open path open; a new path decides anew.
+	n.open = o.open && p == "" && kind == o.kind
+	return n
+}
+
+// addMW puts middleware behind each list; one function is in a list at most once.
+func (in *interp) addMW(lists value, more []value) value {
+	if len(more) == 0 {
+		return lists
+	}
+	var out value
+	for _, id := range lists {
+		l, ok := in.atoms[id].(aList)
+		if !ok {
+			out = in.join(out, value{id})
+			continue
+		}
+		vs := slices.Clone(l.t.vs)
+		for _, m := range more {
+			if len(m) > 0 && !slices.ContainsFunc(vs, func(v value) bool { return slices.Equal(v, m) }) {
+				vs = append(vs, m)
+			}
+		}
+		out = in.join(out, in.one(aList{in.tup(vs...)}))
+	}
+	return out
+}
+
+func (in *interp) use(o *object, p string, more []value, weak bool) {
+	if o.fw.Scopes[o.kind] == ByPath {
+		at := o.fw.join(o.within(), p)
+		for i, m := range more {
+			more[i] = in.one(aUse{at, in.tup(m)})
+		}
+		o = o.root()
+	}
+	old := in.stateOf(o, "mw")
+	now := in.addMW(old, more)
+	if weak {
+		now = in.join(old, now)
+	}
+	in.st = in.st.set(in.sub(o.cell, "mw", nil).id, now)
+}
+
+// covering is the middleware of o for a route at full path p, right now.
+func (in *interp) covering(o *object, p string) value {
+	switch o.fw.Scopes[o.kind] {
+	case Late:
+		return in.noList()
+	case Snapshot:
+		return in.stateOf(o, "mw")
+	}
+	var out value
+	for _, id := range in.stateOf(o.root(), "mw") {
+		l, ok := in.atoms[id].(aList)
+		if !ok {
+			out = in.join(out, value{id})
+			continue
+		}
+		alts := in.noList()
+		for _, e := range l.t.vs {
+			u, ok := in.atoms[e[0]].(aUse)
+			if !ok {
+				continue
+			}
+			switch coversPath(u.path, p) {
+			case 1:
+				alts = in.addMW(alts, u.v.vs)
+			case 0:
+				alts = in.join(alts, in.addMW(alts, u.v.vs))
+			}
+		}
+		out = in.join(out, alts)
+	}
+	return out
+}
+
+// within is the path of a router inside its own root.
+func (o *object) within() string {
+	if o.parent == nil {
+		return o.path
+	}
+	return o.fw.join(o.parent.within(), o.path)
+}
+
+// coversPath compares part by part: 1 yes, -1 no, 0 not known.
+func coversPath(prefix, p string) int {
+	ps, qs := strings.Split(strings.Trim(prefix, "/"), "/"), strings.Split(strings.Trim(p, "/"), "/")
+	if ps[0] == "" || ps[0] == "*" {
+		return 1
+	}
+	for i, x := range ps {
+		if hasHole(x) {
+			if i < len(qs) && qs[i] == x {
+				continue
+			}
+			return 0
+		}
+		if x == "*" {
+			return 1
+		}
+		if i >= len(qs) {
+			return -1
+		}
+		if hasHole(qs[i]) {
+			return 0
+		}
+		if x != qs[i] && !strings.HasPrefix(x, ":") {
+			return -1
+		}
+	}
+	return 1
+}
+
+// ---- calls ----
+
+func pack(in *interp, vs []value) value {
+	switch len(vs) {
+	case 0:
+		return nil
+	case 1:
+		return vs[0]
+	}
+	return in.one(aTup{in.tup(vs...)})
+}
+
+func (in *interp) unknownResults(sig *types.Signature, name string) []value {
+	out := make([]value, sig.Results().Len())
+	for i := range out {
+		out[i] = in.unk(name)
+	}
+	return out
+}
+
+func (in *interp) dispatch(f *frame, ci ssa.CallInstruction) value {
+	args, callee := in.operands(f, ci.Common())
+	return in.call(f.ctx, ci, args, callee)
+}
+
+// prepare reads what a deferred call needs and returns the call.
+func (in *interp) prepare(f *frame, ci ssa.CallInstruction) func() {
+	args, callee := in.operands(f, ci.Common())
+	ctx := f.ctx
+	return func() { in.call(ctx, ci, args, callee) }
+}
+
+func (in *interp) operands(f *frame, c *ssa.CallCommon) (args []value, callee value) {
+	args = make([]value, len(c.Args))
+	for i, a := range c.Args {
+		args[i] = in.val(f, a)
+	}
+	return args, in.val(f, c.Value)
+}
+
+func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee value) value {
+	c := ci.Common()
+	pos := ci.Pos()
+	at := pos
+	if !at.IsValid() {
+		b := ci.Block()
+		at = token.Pos(-1<<20 - b.Index*4096 - slices.Index(b.Instrs, ci.(ssa.Instruction)))
+	}
+	ctx := in.store.ctx(up, at, 0)
+	in.sites = append(in.sites, pos)
+	defer func() { in.sites = in.sites[:len(in.sites)-1] }()
+	if b, ok := c.Value.(*ssa.Builtin); ok {
+		return in.builtin(b.Name(), args, ci, ctx)
+	}
+	if g := c.StaticCallee(); g != nil {
+		var bind *cell
+		if _, ok := c.Value.(*ssa.MakeClosure); ok {
+			if len(callee) == 1 {
+				bind = in.atoms[callee[0]].(aFn).c
+			}
+		}
+		return in.callFn(g, args, c.Args, bind, ctx)
+	}
+	// The callee is a value: try each one from the same state, then join.
+	start := in.st
+	var out value
+	var end *node
+	n, stopped := 0, 0
+	alt := func(do func() value) {
+		in.st = start
+		v := do()
+		if in.dead {
+			in.dead = false
+			stopped++
+			return
+		}
+		out = in.join(out, v)
+		if n == 0 {
+			end = in.st
+		} else {
+			end = in.joinStates(end, in.st)
+		}
+		n++
+	}
+	if c.IsInvoke() {
+		name := c.Method.Name()
+		if k, ok := in.tab.kindOf(c.Value.Type()); ok {
+			var routers, rest value
+			for _, id := range callee {
+				if b, ok := in.atoms[id].(aBox); ok && in.ownMethod(b.t, c.Method) != nil {
+					rest = append(rest, id)
+				} else {
+					routers = append(routers, id)
+				}
+			}
+			if len(routers) > 0 {
+				alt(func() value { return in.router(k, name, routers, args, c.Args, c.Signature(), ctx) })
+			}
+			callee = rest
+		}
+		for _, id := range callee {
+			switch a := in.atoms[id].(type) {
+			case aNull:
+			case aObj:
+				alt(func() value {
+					return in.router(typeKind{a.o.fw, a.o.kind}, name, value{id}, args, c.Args, c.Signature(), ctx)
+				})
+			case aBox:
+				if m := in.ownMethod(a.t, c.Method); m != nil {
+					alt(func() value {
+						return in.callFn(m, append([]value{a.v.vs[0]}, args...), append([]ssa.Value{c.Value}, c.Args...), nil, ctx)
+					})
+				} else {
+					alt(func() value { return in.outside(c.Method, name, value{id}, args, c.Args, c.Signature()) })
+				}
+			default:
+				alt(func() value { return in.outside(c.Method, name, value{id}, args, c.Args, c.Signature()) })
+			}
+		}
+	} else {
+		for _, id := range callee {
+			switch a := in.atoms[id].(type) {
+			case aNull:
+			case aFn:
+				alt(func() value { return in.callFn(a.f, args, c.Args, a.c, ctx) })
+			case aExt:
+				alt(func() value { return in.outside(nil, a.name, value{id}, args, c.Args, c.Signature()) })
+			case aUnk:
+				alt(func() value {
+					return in.outside(nil, in.labelled(a, c.Value), value{id}, args, c.Args, c.Signature())
+				})
+			}
+		}
+	}
+	if n == 0 {
+		in.dead = stopped > 0
+		return pack(in, in.unknownResults(c.Signature(), label(c.Value)))
+	}
+	in.st = end
+	return out
+}
+
+func (in *interp) ownMethod(t types.Type, m *types.Func) *ssa.Function {
+	if _, ok := t.Underlying().(*types.Interface); ok {
+		return nil
+	}
+	sel := in.sl.prog.MethodSets.MethodSet(t).Lookup(m.Pkg(), m.Name())
+	if sel == nil {
+		return nil
+	}
+	return in.sl.prog.MethodValue(sel)
+}
+
+func (in *interp) callFn(g *ssa.Function, args []value, avs []ssa.Value, bind *cell, ctx int32) value {
+	wrapper := g.Synthetic != "" && g.Origin() == nil && len(g.Blocks) > 0
+	o, _ := g.Object().(*types.Func)
+	if o != nil && !wrapper {
+		if fw := in.tab.framework(o.Pkg()); fw != nil {
+			if g.Signature.Recv() == nil {
+				if v, ok := in.frameworkFunc(fw, o, args, avs, ctx); ok {
+					return v
+				}
+			} else if k, ok := in.tab.kindOf(g.Signature.Recv().Type()); ok {
+				return in.router(k, o.Name(), args[0], args[1:], avs[1:], g.Signature, ctx)
+			}
+		}
+	}
+	if !wrapper {
+		p := in.sl.source(g)
+		if p == nil {
+			var recv value
+			if g.Signature.Recv() != nil && len(args) > 0 {
+				recv, args, avs = args[0], args[1:], avs[1:]
+			}
+			return in.outside(o, g.Name(), recv, args, avs, g.Signature)
+		}
+		in.sl.build(p)
+	}
+	if len(g.Blocks) == 0 {
+		return in.skip(g, args)
+	}
+	if !wrapper && !in.sl.routing[g] && !slices.ContainsFunc(args, in.carriesRouting) && (in.collect == nil || !in.sl.handing[g]) {
+		if in.shapeOf(g).size > maxHelperSize || in.helpers >= maxHelperNest || in.collect != nil && !in.givesHandler(g.Signature) {
+			return in.skip(g, args)
+		}
+		in.helpers++
+		defer func() { in.helpers-- }()
+	}
+	return pack(in, in.run(g, args, bind, ctx))
+}
+
+// carriesRouting reports a function value that registers routes, itself or
+// through a function it captured: whoever gets it may run it.
+func (in *interp) carriesRouting(v value) bool { return in.carries(v, 4) }
+
+func (in *interp) carries(v value, depth int) bool {
+	if depth == 0 {
+		return false
+	}
+	for _, id := range v {
+		switch a := in.atoms[id].(type) {
+		case aFn:
+			if in.sl.routing[a.f] {
+				return true
+			}
+			if a.c != nil {
+				for _, k := range a.c.kids {
+					if w, ok := in.st.get(k.id); ok && in.carries(w, depth-1) {
+						return true
+					}
+				}
+			}
+		case aBox:
+			if in.carries(a.v.vs[0], depth-1) {
+				return true
+			}
+		case aRef: // a captured variable
+			if a.c.typ != nil && !aggregate(a.c.typ) {
+				if w, ok := in.st.get(a.c.id); ok && in.carries(w, depth-1) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (in *interp) givesHandler(sig *types.Signature) bool {
+	return sig.Results().Len() > 0 && in.sl.isHandler(sig.Results().At(0).Type())
+}
+
+// skip stands for a function of the project that is not followed. The fields it
+// may write are found by writtenElsewhere; what it was given is marked here.
+func (in *interp) skip(g *ssa.Function, args []value) value {
+	for _, a := range args {
+		in.touch(a, false)
+	}
+	return pack(in, in.unknownResults(g.Signature, g.Name()))
+}
+
+// touch marks memory that code we do not read can write.
+func (in *interp) touch(v value, structs bool) {
+	for _, id := range v {
+		switch a := in.atoms[id].(type) {
+		case aBox:
+			in.touch(a.v.vs[0], structs)
+		case aSeq:
+			if a.n != 0 {
+				in.escape(a.c)
+			}
+		case aRef:
+			if !a.byval && (structs || a.c.typ == nil || !aggregate(a.c.typ)) {
+				in.escape(a.c)
+			}
+		}
+	}
+}
+
+// items lists the elements of a slice value. exact is false when their number or
+// order is not known; then there is one item that stands for all.
+func (in *interp) items(v value) (out []value, exact bool) {
+	if len(v) == 1 {
+		switch a := in.atoms[v[0]].(type) {
+		case aNull:
+			return nil, true
+		case aSeq:
+			if a.n >= 0 && !in.escaped(a.c) {
+				for i := range a.n {
+					out = append(out, in.loadAll([]*cell{in.sub(a.c, index(a.off+i), in.elemType(a.c))}))
+				}
+				return out, true
+			}
+		}
+	}
+	var all value
+	for _, id := range v {
+		switch a := in.atoms[id].(type) {
+		case aSeq:
+			all = in.join(all, in.loadAll(in.elements(a.c, in.elemType(a.c))))
+		case aNull:
+		default:
+			all = in.join(all, in.unk("element"))
+		}
+	}
+	return []value{all}, false
+}
+
+func (in *interp) elemType(c *cell) types.Type {
+	if c.typ != nil {
+		if a, ok := c.typ.Underlying().(*types.Array); ok {
+			return a.Elem()
+		}
+	}
+	for _, k := range c.kids {
+		if k.typ != nil {
+			return k.typ
+		}
+	}
+	return nil
+}
+
+func (in *interp) builtin(name string, args []value, ci ssa.CallInstruction, ctx int32) value {
+	switch name {
+	case "append":
+		return in.appendTo(args, ci, ctx)
+	case "ssa:wrapnilchk":
+		return args[0]
+	case "len":
+		var out value
+		for _, id := range args[0] {
+			switch a := in.atoms[id].(type) {
+			case aSeq:
+				if a.n < 0 {
+					return nil
+				}
+				out = in.join(out, in.one(aNum{int64(a.n)}))
+			case aNull:
+				out = in.join(out, in.one(aNum{0}))
+			case aStr:
+				if hasHole(a.s) {
+					return nil
+				}
+				out = in.join(out, in.one(aNum{int64(len(a.s))}))
+			default:
+				return nil
+			}
+		}
+		return out
+	case "copy", "delete", "clear":
+		in.touch(args[0], true)
+	}
+	return nil
+}
+
+func (in *interp) appendTo(args []value, ci ssa.CallInstruction, ctx int32) value {
+	st, ok := ci.Common().Args[0].Type().Underlying().(*types.Slice)
+	if !ok || len(args) < 2 {
+		return args[0]
+	}
+	if isString(ci.Common().Args[1].Type()) {
+		return nil
+	}
+	a, okA := in.items(args[0])
+	b, okB := in.items(args[1])
+	c := in.baseCell(ctx, ci.Pos(), "append", nil)
+	if okA && okB && len(a)+len(b) <= maxElements {
+		in.born(c)
+		for i, v := range append(a, b...) {
+			d := in.sub(c, index(i), st.Elem())
+			in.assign(d, v, true)
+			in.born(d)
+		}
+		return in.one(aSeq{c, 0, len(a) + len(b)})
+	}
+	in.born(c)
+	d := in.sub(c, anyIndex, st.Elem())
+	for _, v := range append(a, b...) {
+		if len(v) > 0 {
+			in.assign(d, v, false)
+			in.born(d)
+		}
+	}
+	return in.one(aSeq{c, 0, -1})
+}
+
+// ---- framework calls ----
+
+func (in *interp) frameworkFunc(fw *Framework, o *types.Func, args []value, avs []ssa.Value, ctx int32) (value, bool) {
+	row := fw.call("", o.Name())
+	if row == nil {
+		return nil, false
+	}
+	if row.Do == New {
+		n := in.object(objectKey{pos: in.site(), ctx: ctx, name: o.Name()}, typeKind{fw, row.Returns})
+		in.fresh(n, in.noList(), nil)
+		return in.one(aObj{n}), true
+	}
+	// A package function that registers works on the package's own router.
+	k := typeKind{fw, "router"}
+	d := in.defaultRouter(k)
+	return in.apply(row, k, o.Name(), d, args, avs, ctx, false), true
+}
+
+func (in *interp) defaultRouter(k typeKind) *object {
+	d := in.object(objectKey{name: "default " + k.fw.Name}, k)
+	if _, ok := in.st.get(-d.cell.id); !ok {
+		in.fresh(d, in.noList(), nil)
+	}
+	in.served[d] = true
+	return d
+}
+
+// router makes one framework call on every router the receiver can be.
+func (in *interp) router(k typeKind, name string, recv value, args []value, avs []ssa.Value, sig *types.Signature, ctx int32) value {
+	recv = in.unbox(recv)
+	if name == "ServeHTTP" {
+		if in.collect != nil {
+			for _, id := range recv {
+				if a, ok := in.atoms[id].(aObj); ok {
+					*in.collect = append(*in.collect, handed{o: a.o, wraps: in.wrappers()})
+				}
+			}
+		}
+		return nil
+	}
+	var out value
+	for _, id := range recv {
+		var o *object
+		switch a := in.atoms[id].(type) {
+		case aNull:
+			continue
+		case aObj:
+			o = a.o
+		case aUnk:
+			o = in.unknownObject(k, a.label, ctx)
+		default:
+			o = in.unknownObject(k, name, ctx)
+		}
+		row := o.fw.call(o.kind, name)
+		if row == nil {
+			if sig.Results().Len() > 0 {
+				t := sig.Results().At(0).Type()
+				if _, ok := in.tab.kindOf(t); ok || in.sl.isHandler(t) {
+					out = in.join(out, in.one(aObj{o}))
+				} else {
+					out = in.join(out, pack(in, in.unknownResults(sig, name)))
+				}
+			}
+			in.note(token.NoPos, "router method "+name+" is not in the table")
+			continue
+		}
+		out = in.join(out, in.apply(row, k, name, o, args, avs, ctx, len(recv) > 1))
+	}
+	return out
+}
+
+func (in *interp) pathsAt(i int, args []value, avs []ssa.Value) []string {
+	if i == None || i >= len(args) {
+		return []string{""}
+	}
+	return in.texts(avs[i], in.unbox(args[i]))
+}
+
+// flat lists the arguments from i on, with a variadic one opened.
+func (in *interp) flat(i int, args []value, avs []ssa.Value) (out []value) {
+	if i == None {
+		return nil
+	}
+	for ; i < len(args); i++ {
+		if _, ok := avs[i].Type().Underlying().(*types.Slice); ok {
+			vs, _ := in.items(args[i])
+			out = append(out, vs...)
+		} else {
+			out = append(out, args[i])
+		}
+	}
+	return out
+}
+
+func (in *interp) apply(row *Call, k typeKind, name string, o *object, args []value, avs []ssa.Value, ctx int32, weak bool) value {
+	self := in.one(aObj{o})
+	pos := in.site()
+	switch row.Do {
+	case Same:
+		return self
+	case Serve:
+		in.served[o], in.anyServed = true, true
+		return in.unk(name)
+	case Prefix:
+		return in.str(o.fw.join("", o.within()))
+	case Use:
+		return in.applyUse(row, o, self, args, avs, weak)
+	case Narrow:
+		n := o
+		if row.Returns != "" && row.Returns != o.kind {
+			n = in.derive(o, "", row.Returns, pos, ctx, name)
+		}
+		var vs value
+		for _, v := range in.flat(row.VerbArg, args, avs) {
+			vs = in.join(vs, v)
+		}
+		in.st = in.st.set(in.sub(n.cell, "verbs", nil).id, vs)
+		return in.one(aObj{n})
+	case Group:
+		kind := row.Returns
+		if kind == "" {
+			kind = o.kind
+		}
+		var out value
+		for _, p := range in.pathsAt(row.Path, args, avs) {
+			n := in.derive(o, p, kind, pos, ctx, name)
+			n.open = n.open || row.Open
+			if more := in.flat(row.MW, args, avs); len(more) > 0 {
+				in.use(n, "", more, false)
+			}
+			if row.Callback != None && row.Callback < len(args) {
+				in.callback(args[row.Callback], in.one(aObj{n}), ctx, pos)
+			}
+			out = in.join(out, in.one(aObj{n}))
+		}
+		return out
+	case Mount:
+		for _, p := range in.pathsAt(row.Path, args, avs) {
+			in.mount(o, p, args[row.Target], !row.Strips, pos)
+		}
+		return self
+	case Register:
+		return in.register(row, name, o, args, avs, ctx, pos)
+	}
+	return self
+}
+
+func (in *interp) callback(fns, router value, ctx int32, pos token.Pos) {
+	for _, id := range fns {
+		switch a := in.atoms[id].(type) {
+		case aFn:
+			in.callFn(a.f, []value{router}, []ssa.Value{nil}, a.c, ctx)
+		case aNull:
+		default:
+			in.note(pos, "the function that fills this router is not known; its routes are missing")
+		}
+	}
+}
+
+func (in *interp) applyUse(row *Call, o *object, self value, args []value, avs []ssa.Value, weak bool) value {
+	list := in.flat(row.MW, args, avs)
+	paths := []string{""}
+	if row.OptionalPath && len(list) > 0 {
+		first := in.unbox(list[0])
+		if len(first) > 0 {
+			if _, ok := in.atoms[first[0]].(aStr); ok {
+				paths, list = in.texts(nil, first), list[1:]
+			}
+		}
+	}
+	for _, p := range paths {
+		var more []value
+		for _, m := range list {
+			m = in.unbox(m)
+			if row.Strips && slices.ContainsFunc(m, func(id int32) bool { _, ok := in.atoms[id].(aObj); return ok }) {
+				in.mount(o, p, m, false, in.site())
+				continue
+			}
+			more = append(more, m)
+		}
+		in.use(o, p, more, weak || len(paths) > 1)
+	}
+	return self
+}
+
+func (in *interp) mount(o *object, p string, h value, whole bool, pos token.Pos) bool {
+	hs, unknown := in.delegates(h)
+	if unknown {
+		in.note(pos, "a handler that is not known is mounted at "+render(o.fw.join(o.within(), p)))
+	}
+	for _, x := range hs {
+		if x.o.root() == o.root() {
+			continue
+		}
+		l := link{parent: o, path: p, whole: whole, covers: o.fw.join(o.within(), p)}
+		if whole {
+			l.path = x.strip
+		}
+		l.mw = in.covering(o, o.fw.join(o.within(), p))
+		for _, id := range x.wraps {
+			if w, ok := in.atoms[id].(aList); ok {
+				l.mw = in.addMW(l.mw, w.t.vs)
+			}
+		}
+		if !slices.ContainsFunc(in.mounts[x.o], func(m link) bool {
+			return m.parent == l.parent && m.path == l.path && m.whole == l.whole && slices.Equal(m.mw, l.mw)
+		}) {
+			in.mounts[x.o] = append(in.mounts[x.o], l)
+		}
+	}
+	return len(hs) > 0
+}
+
+func (in *interp) register(row *Call, name string, o *object, args []value, avs []ssa.Value, ctx int32, pos token.Pos) value {
+	if in.collect != nil {
+		return in.one(aObj{o})
+	}
+	verbSets := [][]string{row.Verbs}
+	switch row.Verb {
+	case VerbName:
+		verbSets = [][]string{{strings.ToUpper(name)}}
+	case VerbArg:
+		verbSets = [][]string{in.verbs(args[row.VerbArg], avs[row.VerbArg])}
+	}
+	var handler, own value
+	var chain []value
+	if row.Handler != None {
+		chain = in.flat(row.Handler, args, avs)
+		if row.LastIsOne && len(chain) > 0 {
+			handler, chain = chain[len(chain)-1], chain[:len(chain)-1]
+		} else if len(chain) > 0 {
+			handler, chain = chain[0], nil
+		}
+	}
+	if row.MW != None {
+		chain = in.flat(row.MW, args, avs)
+	}
+	for i := range chain {
+		chain[i] = in.unbox(chain[i])
+	}
+	own = in.addMW(in.noList(), chain)
+	inner, wraps := in.unwrap(handler)
+	own = in.addMW(own, wraps)
+
+	var out value
+	for _, p := range in.pathsAt(row.Path, args, avs) {
+		verbs := verbSets[0]
+		if row.Verb == VerbPattern {
+			if i := strings.IndexAny(p, " \t"); i > 0 {
+				verbs, p = []string{p[:i]}, strings.TrimLeft(p[i:], " \t")
+			}
+		}
+		n := o
+		if row.Path != None {
+			n = in.derive(o, p+row.PathSuffix, "route", pos, ctx, name)
+		}
+		if in.mount(o, p, handler, true, pos) {
+			continue
+		}
+		k := regKey{n, pos, strings.Join(verbs, ",")}
+		r := in.regs[k]
+		if r == nil {
+			r = &registration{on: n, verbs: verbs, pos: pos}
+			in.regs[k] = r
+			in.regList = append(in.regList, r)
+		}
+		r.mw = in.join(r.mw, in.covering(o, n.within()))
+		r.own = in.join(r.own, own)
+		r.handler = in.join(r.handler, inner)
+		if row.Returns != "" {
+			out = in.join(out, in.one(aObj{n}))
+		}
+	}
+	if len(out) == 0 {
+		out = in.one(aObj{o})
+	}
+	return out
+}
+
+// verbs reads a verb argument, one text or a list of them.
+func (in *interp) verbs(v value, e ssa.Value) (out []string) {
+	vs := []value{v}
+	if _, ok := e.Type().Underlying().(*types.Slice); ok {
+		vs, _ = in.items(v)
+	}
+	for _, x := range vs {
+		out = append(out, in.texts(nil, x)...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// ---- handlers ----
+
+// wrappers names the functions a request passes before it is handed on.
+func (in *interp) wrappers() value {
+	var vs []value
+	for _, fn := range in.stack[in.collectFrom:] {
+		if in.sl.handing[fn] && fn.Synthetic == "" {
+			vs = append(vs, in.one(aFn{fn, nil}))
+		}
+	}
+	return in.addMW(in.noList(), vs)
+}
+
+// unwrap takes the wrappers off a handler: a closure that captured another
+// handler is a middleware around it.
+func (in *interp) unwrap(h value) (inner value, wraps []value) {
+	h = in.unbox(h)
+	for range 20 {
+		if len(h) != 1 {
+			return h, wraps
+		}
+		var next value
+		switch a := in.atoms[h[0]].(type) {
+		case aFn:
+			if a.c == nil || !in.sl.handing[a.f] {
+				return h, wraps
+			}
+			for i, fv := range a.f.FreeVars {
+				t, load := fv.Type(), false
+				if p, ok := t.(*types.Pointer); ok && in.sl.isHandler(p.Elem()) {
+					t, load = p.Elem(), true
+				}
+				if !in.sl.isHandler(t) {
+					continue
+				}
+				v, _ := in.st.get(in.sub(a.c, index(i), fv.Type()).id)
+				if load {
+					var w value
+					for _, id := range v {
+						if r, ok := in.atoms[id].(aRef); ok {
+							w = in.join(w, in.load(r.c))
+						}
+					}
+					v = w
+				}
+				next = in.join(next, v)
+			}
+		case aExt:
+			next = a.v.vs[0]
+		}
+		if len(next) == 0 {
+			return h, wraps
+		}
+		if fn, ok := in.atoms[h[0]].(aFn); !ok || fn.f.Synthetic == "" { // not the method value h.ServeHTTP
+			wraps = append(wraps, h)
+		}
+		h = in.unbox(next)
+	}
+	return h, wraps
+}
+
+// delegates runs a handler without knowing the request, to see which routers it
+// hands the request to.
+func (in *interp) delegates(h value) (out []handed, unknown bool) {
+	for _, id := range h {
+		switch a := in.atoms[id].(type) {
+		case aObj:
+			out = append(out, handed{o: a.o, wraps: in.noList()})
+		case aExt:
+			hs, u := in.delegates(a.v.vs[0])
+			unknown = unknown || u
+			for _, x := range hs {
+				x.strip = a.strip + x.strip
+				if a.strip == "" {
+					x.wraps = in.join(in.addMW(in.one(aList{in.tup(value{id})}), in.first(x.wraps)))
+				}
+				out = append(out, x)
+			}
+		case aFn:
+			if in.sl.handing[a.f] {
+				out = append(out, in.trace(a.f, nil, a.c)...)
+			}
+		case aBox:
+			if fn, ok := in.atoms[a.v.vs[0][0]].(aFn); ok {
+				hs, u := in.delegates(in.one(fn))
+				out, unknown = append(out, hs...), unknown || u
+				continue
+			}
+			sel := in.sl.prog.MethodSets.MethodSet(a.t).Lookup(nil, "ServeHTTP")
+			if sel == nil {
+				continue
+			}
+			m := in.sl.prog.MethodValue(sel)
+			if m != nil && (in.sl.handing[m] || m.Synthetic != "") {
+				out = append(out, in.trace(m, a.v.vs[0], nil)...)
+			}
+		case aUnk:
+			unknown = true
+		}
+	}
+	return out, unknown
+}
+
+func (in *interp) first(lists value) []value {
+	for _, id := range lists {
+		if l, ok := in.atoms[id].(aList); ok {
+			return l.t.vs
+		}
+	}
+	return nil
+}
+
+func (in *interp) trace(fn *ssa.Function, recv value, bind *cell) []handed {
+	if in.tracing > 4 {
+		return nil
+	}
+	st, from, collect := in.st, in.collectFrom, in.collect
+	var got []handed
+	in.collect, in.collectFrom = &got, len(in.stack)
+	in.tracing++
+	var args []value
+	if recv != nil {
+		args = append(args, recv)
+	}
+	in.callFn(fn, args, make([]ssa.Value, len(args)), bind, in.store.ctx(0, fn.Pos(), 0))
+	in.st, in.collectFrom, in.collect, in.dead = st, from, collect, false
+	in.tracing--
+	var out []handed
+	for _, h := range got {
+		if !slices.ContainsFunc(out, func(x handed) bool { return x.o == h.o && x.strip == h.strip }) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// ---- code that is not read ----
+
+// readers are packages that never write what they are given.
+var readers = map[string]bool{
+	"fmt": true, "log": true, "log/slog": true, "errors": true, "strings": true, "strconv": true, "path": true,
+	"path/filepath": true, "context": true, "time": true, "os": true, "net/http": true, "sync": true, "net": true, "net/url": true,
+}
+
+func (in *interp) outside(fn *types.Func, name string, recv value, args []value, avs []ssa.Value, sig *types.Signature) value {
+	pkg := ""
+	if fn != nil && fn.Pkg() != nil {
+		pkg = fn.Pkg().Path()
+	}
+	if name == "ServeHTTP" {
+		if in.collect != nil {
+			hs, _ := in.delegates(in.unbox(recv))
+			for _, h := range hs {
+				w := in.wrappers()
+				h.wraps = in.addMW(w, in.first(h.wraps))
+				*in.collect = append(*in.collect, h)
+			}
+		}
+		return nil
+	}
+	if pkg == "log" && strings.HasPrefix(name, "Fatal") || pkg == "os" && name == "Exit" {
+		// The arguments were read first: log.Fatal(http.ListenAndServe(...)).
+		in.dead = true
+		return nil
+	}
+	if v, ok := in.pure(pkg, name, args, avs); ok {
+		return v
+	}
+	full := name
+	if pkg != "" {
+		full = pkg + "." + name
+	}
+	var handlers value
+	for i, a := range args {
+		if avs[i] != nil && in.sl.isHandler(avs[i].Type()) {
+			handlers = in.join(handlers, a)
+		}
+	}
+	res := sig.Results()
+	if res.Len() > 0 {
+		t := res.At(0).Type()
+		_, isFunc := t.Underlying().(*types.Signature)
+		if in.sl.isHandler(t) || isFunc {
+			e := aExt{name: full, v: in.tup(handlers)}
+			if pkg == "net/http" && name == "StripPrefix" {
+				e.name = "StripPrefix"
+				var out value
+				for _, p := range in.texts(avs[0], args[0]) {
+					e.strip = p
+					out = in.join(out, in.one(e))
+				}
+				return out
+			}
+			vs := in.unknownResults(sig, name)
+			vs[0] = in.one(e)
+			return pack(in, vs)
+		}
+	}
+	for i, a := range args {
+		if avs[i] == nil {
+			continue
+		}
+		list := []value{a}
+		if _, ok := avs[i].Type().Underlying().(*types.Slice); ok {
+			list, _ = in.items(a)
+		}
+		for _, v := range list {
+			in.passed(v, avs[i].Type(), pkg+"."+name)
+			if !readers[pkg] {
+				in.touch(v, true)
+			}
+		}
+	}
+	return pack(in, in.unknownResults(sig, name))
+}
+
+// passed is a value given to code that is not read: a function is run, a handler
+// is served.
+func (in *interp) passed(v value, t types.Type, to string) {
+	defer func() { in.dead = false }()
+	if in.collect != nil {
+		return
+	}
+	if in.sl.handler != nil && types.Identical(t.Underlying(), in.sl.handler) {
+		in.serve(v)
+		return
+	}
+	for _, id := range v {
+		switch a := in.atoms[id].(type) {
+		case aFn:
+			if in.carriesRouting(value{id}) {
+				in.callFn(a.f, nil, nil, a.c, in.store.ctx(0, a.f.Pos(), 1))
+			}
+		case aBox:
+			in.passed(a.v.vs[0], a.t, to)
+		case aObj:
+			in.anyServed, in.served[a.o] = true, true
+			in.note(token.NoPos, "a router is given to "+to+", which may add routes")
+		}
+	}
+}
+
+func (in *interp) serve(v value) {
+	in.anyServed = true
+	if len(v) == 1 && in.atoms[v[0]] == (aNull{}) {
+		return // the default router, which always counts as served
+	}
+	hs, unknown := in.delegates(v)
+	for _, h := range hs {
+		in.served[h.o] = true
+		if h.strip != "" || len(in.first(h.wraps)) > 0 {
+			in.outer[h.o] = append(in.outer[h.o], h)
+		}
+	}
+	in.hidden = in.hidden || unknown
+}
+
+// handOver is a value stored in a struct of code that is not read. A function is
+// run at the end, when the program has filled what it uses.
+func (in *interp) handOver(v value) {
+	if in.collect != nil {
+		return
+	}
+	for _, id := range v {
+		switch a := in.atoms[id].(type) {
+		case aFn:
+			if in.carriesRouting(value{id}) {
+				if !slices.Contains(in.late, a) {
+					in.late = append(in.late, a)
+				}
+				continue
+			}
+			in.serveIfHandler(id)
+		case aObj, aExt:
+			in.serve(value{id})
+		case aBox:
+			in.serveIfHandler(id)
+		}
+	}
+}
+
+func (in *interp) serveIfHandler(id int32) {
+	if hs, _ := in.delegates(value{id}); len(hs) > 0 {
+		in.serve(value{id})
+	}
+}
+
+// ---- text functions of the standard library ----
+
+func (in *interp) pure(pkg, name string, args []value, avs []ssa.Value) (value, bool) {
+	switch pkg + "." + name {
+	case "path.Join":
+		vs, exact := in.items(args[0])
+		if !exact {
+			return in.unk("Join"), true
+		}
+		return in.text(in.textLists(vs), func(p []string) string { return path.Join(p...) }), true
+	case "net/url.JoinPath":
+		vs, exact := in.items(args[1])
+		if !exact {
+			return nil, false
+		}
+		v := in.text(in.textLists(append([]value{args[0]}, vs...)), func(p []string) string {
+			return strings.TrimRight(p[0], "/") + "/" + strings.TrimLeft(path.Join(p[1:]...), "/")
+		})
+		return in.one(aTup{in.tup(v, in.one(aNull{}))}), true
+	case "fmt.Sprintf":
+		vs, exact := in.items(args[1])
+		if !exact {
+			return in.unk("Sprintf"), true
+		}
+		return in.text(in.textLists(append([]value{args[0]}, vs...)), sprintf), true
+	case "strings.Join":
+		vs, exact := in.items(args[0])
+		if !exact {
+			return in.unk("Join"), true
+		}
+		return in.text(in.textLists(append([]value{args[1]}, vs...)), func(p []string) string { return strings.Join(p[1:], p[0]) }), true
+	case "strings.Split", "strings.Fields", "strings.SplitN":
+		if len(args[0]) != 1 {
+			return nil, false
+		}
+		a, ok := in.atoms[args[0][0]].(aStr)
+		if !ok || hasHole(a.s) {
+			return nil, false
+		}
+		parts := strings.Fields(a.s)
+		if name != "Fields" {
+			sep, ok := in.atoms[append(args[1], 0)[0]].(aStr)
+			if !ok || len(args[1]) != 1 || hasHole(sep.s) {
+				return nil, false
+			}
+			n := int64(-1)
+			if name == "SplitN" {
+				if n, ok = in.number(args[2]); !ok {
+					return nil, false
+				}
+			}
+			parts = strings.SplitN(a.s, sep.s, int(n))
+		}
+		c := in.baseCell(0, token.NoPos, "parts "+strings.Join(parts, "\x01"), nil)
+		in.born(c)
+		for i, p := range parts {
+			in.assign(in.sub(c, index(i), types.Typ[types.String]), in.str(p), true)
+		}
+		return in.one(aSeq{c, 0, len(parts)}), true
+	case "strings.TrimSuffix", "strings.TrimPrefix", "strings.TrimRight", "strings.TrimLeft", "strings.Trim":
+		fns := map[string]func(a, b string) string{
+			"TrimSuffix": strings.TrimSuffix, "TrimPrefix": strings.TrimPrefix, "TrimRight": strings.TrimRight,
+			"TrimLeft": strings.TrimLeft, "Trim": strings.Trim,
+		}
+		return in.text([][]string{in.texts(avs[0], args[0]), in.texts(avs[1], args[1])}, func(p []string) string {
+			return fns[name](p[0], p[1])
+		}), true
+	case "strings.ToLower", "strings.ToUpper", "strings.TrimSpace":
+		fns := map[string]func(string) string{"ToLower": strings.ToLower, "ToUpper": strings.ToUpper, "TrimSpace": strings.TrimSpace}
+		return in.text([][]string{in.texts(avs[0], args[0])}, func(p []string) string {
+			if hasHole(p[0]) {
+				return p[0]
+			}
+			return fns[name](p[0])
+		}), true
+	case "strings.ReplaceAll":
+		return in.text([][]string{in.texts(avs[0], args[0]), in.texts(avs[1], args[1]), in.texts(avs[2], args[2])}, func(p []string) string {
+			if hasHole(p[0]) || hasHole(p[1]) {
+				return hole("ReplaceAll")
+			}
+			return strings.ReplaceAll(p[0], p[1], p[2])
+		}), true
+	case "strings.HasPrefix", "strings.HasSuffix", "strings.Contains":
+		fns := map[string]func(a, b string) bool{"HasPrefix": strings.HasPrefix, "HasSuffix": strings.HasSuffix, "Contains": strings.Contains}
+		var out value
+		for _, a := range in.texts(avs[0], args[0]) {
+			for _, b := range in.texts(avs[1], args[1]) {
+				if hasHole(a) || hasHole(b) {
+					return in.unk(name), true
+				}
+				out = in.join(out, in.one(aBool{fns[name](a, b)}))
+			}
+		}
+		return out, true
+	case "strconv.Itoa":
+		return in.text([][]string{in.texts(avs[0], args[0])}, func(p []string) string { return p[0] }), true
+	}
+	return nil, false
+}
+
+func (in *interp) textLists(vs []value) (out [][]string) {
+	for _, v := range vs {
+		out = append(out, in.texts(nil, v))
+	}
+	return out
+}
+
+// sprintf formats text and numbers only; any other verb leaves a hole.
+func sprintf(p []string) string {
+	var b strings.Builder
+	args := p[1:]
+	f := p[0]
+	for i := 0; i < len(f); i++ {
+		if f[i] != '%' || i+1 == len(f) {
+			b.WriteByte(f[i])
+			continue
+		}
+		i++
+		if f[i] == '%' {
+			b.WriteByte('%')
+			continue
+		}
+		if len(args) == 0 {
+			return hole("Sprintf")
+		}
+		if strings.IndexByte("svd", f[i]) < 0 {
+			return hole("Sprintf")
+		}
+		b.WriteString(args[0])
+		args = args[1:]
+	}
+	return b.String()
+}
+
+func (in *interp) labelled(a aUnk, e ssa.Value) string {
+	if a.label != "" {
+		return a.label
+	}
+	if l := label(e); l != "" {
+		return l
+	}
+	return fmt.Sprintf("call at %v", in.sl.prog.Fset.Position(in.site()))
+}

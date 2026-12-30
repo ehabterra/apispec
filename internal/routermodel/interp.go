@@ -1,0 +1,1458 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package routermodel
+
+import (
+	"go/constant"
+	"go/token"
+	"go/types"
+	"slices"
+	"strings"
+
+	"golang.org/x/tools/go/ssa"
+)
+
+// Limits on the work, all counted in total and not per depth: a chain of calls
+// is short even when the number of chains is not.
+const (
+	maxInstrs     = 30_000_000 // instructions read in one run
+	maxRounds     = 300        // rounds of one loop read one by one
+	maxDepth      = 120        // calls inside calls
+	maxHelperSize = 400        // instructions of a helper that has no routing in it
+	maxHelperNest = 8          // such helpers inside each other
+	maxArms       = 3          // branches followed one arm at a time in a function
+	maxElements   = 1024       // elements of a slice kept apart
+)
+
+type interp struct {
+	*store
+	sl  *slicer
+	tab *table
+
+	st      *node
+	stack   []*ssa.Function
+	helpers int
+	instrs  int
+	seen    map[*types.Func]bool
+	before  map[*types.Func]bool // functions an earlier reading of the program reached
+	waited  bool                 // a value was not known because its writer had not run
+	inited  map[*ssa.Package]bool
+	loops   map[*ssa.Function]*shape
+	smeared map[types.Object]bool // fields written through an address not known
+
+	objects   map[objectKey]*object
+	regs      map[regKey]*registration
+	regList   []*registration
+	mounts    map[*object][]link
+	served    map[*object]bool
+	anyServed bool
+	hidden    bool                 // a server runs a handler that was not read
+	late      []aFn                // functions that code outside the project will call
+	outer     map[*object][]handed // what is wrapped around a served router
+	sites     []token.Pos
+
+	collect     *[]handed // set while a handler is run to see where it goes
+	collectFrom int       // the part of the stack that belongs to that run
+	tracing     int
+	dead        bool // the last call never returns (log.Fatal)
+	notes       map[Note]bool
+	exhausted   bool
+}
+
+type frame struct {
+	fn     *ssa.Function
+	env    map[ssa.Value]value
+	pend   map[ssa.Value]value
+	in     map[*ssa.BasicBlock]*node
+	live   map[*ssa.BasicBlock]bool
+	open   map[*ssa.BasicBlock]bool // its condition was not decided
+	arms   map[ssa.Value]bool
+	bind   *cell
+	ctx    int32
+	rets   []value
+	retSt  *node
+	done   bool     // some path returned
+	defers []func() // deferred calls, run where the function ends
+	shape  *shape
+}
+
+// shape is what the interpreter needs to know about a function's blocks.
+type shape struct {
+	order []*ssa.BasicBlock
+	loops map[*ssa.BasicBlock]*loop
+	split []ssa.Value // conditions worth following one arm at a time
+	size  int
+}
+
+type loop struct {
+	body map[*ssa.BasicBlock]bool
+	out  []ssa.Value // values made inside and read outside
+}
+
+func newInterp(sl *slicer, before map[*types.Func]bool) *interp {
+	return &interp{
+		store: newStore(), sl: sl, tab: sl.tab, before: before,
+		seen: map[*types.Func]bool{}, loops: map[*ssa.Function]*shape{}, inited: map[*ssa.Package]bool{},
+		smeared: map[types.Object]bool{}, objects: map[objectKey]*object{}, regs: map[regKey]*registration{},
+		mounts: map[*object][]link{}, served: map[*object]bool{}, notes: map[Note]bool{}, outer: map[*object][]handed{},
+	}
+}
+
+// ---- functions, blocks, loops ----
+
+func (in *interp) shapeOf(fn *ssa.Function) *shape {
+	if s := in.loops[fn]; s != nil {
+		return s
+	}
+	s := &shape{loops: map[*ssa.BasicBlock]*loop{}}
+	in.loops[fn] = s
+	seen := make([]bool, len(fn.Blocks))
+	var walk func(b *ssa.BasicBlock)
+	walk = func(b *ssa.BasicBlock) {
+		seen[b.Index] = true
+		for i := len(b.Succs) - 1; i >= 0; i-- {
+			if !seen[b.Succs[i].Index] {
+				walk(b.Succs[i])
+			}
+		}
+		s.order = append(s.order, b)
+	}
+	walk(fn.Blocks[0])
+	slices.Reverse(s.order)
+	for _, b := range s.order {
+		s.size += len(b.Instrs)
+		for _, h := range b.Succs {
+			if !h.Dominates(b) {
+				continue
+			}
+			l := s.loops[h]
+			if l == nil {
+				l = &loop{body: map[*ssa.BasicBlock]bool{h: true}}
+				s.loops[h] = l
+			}
+			for work := []*ssa.BasicBlock{b}; len(work) > 0; {
+				x := work[len(work)-1]
+				work = work[:len(work)-1]
+				if !l.body[x] {
+					l.body[x] = true
+					work = append(work, x.Preds...)
+				}
+			}
+		}
+	}
+	for _, l := range s.loops {
+		for _, b := range s.order {
+			if !l.body[b] {
+				continue
+			}
+			for _, ins := range b.Instrs {
+				v, ok := ins.(ssa.Value)
+				if !ok || v.Referrers() == nil {
+					continue
+				}
+				if slices.ContainsFunc(*v.Referrers(), func(r ssa.Instruction) bool { return !l.body[r.Block()] }) {
+					l.out = append(l.out, v)
+				}
+			}
+		}
+	}
+	s.split = in.armsWorthFollowing(s)
+	return s
+}
+
+// armsWorthFollowing lists conditions whose two arms must not be mixed: the same
+// condition is asked twice, or one branch chooses two values that belong
+// together (a prefix and a router). Joining those would invent a path.
+func (in *interp) armsWorthFollowing(s *shape) (out []ssa.Value) {
+	asked := map[ssa.Value]int{}
+	chosen := map[ssa.Value]int{}
+	for _, b := range s.order {
+		if i, ok := b.Instrs[len(b.Instrs)-1].(*ssa.If); ok && s.loops[b] == nil {
+			asked[i.Cond]++
+		}
+		d := b.Idom()
+		if d == nil || s.loops[b] != nil {
+			continue
+		}
+		i, ok := d.Instrs[len(d.Instrs)-1].(*ssa.If)
+		if !ok || s.loops[d] != nil {
+			continue
+		}
+		for _, p := range phis(b) {
+			if in.matters(p.Type()) {
+				chosen[i.Cond]++
+			}
+		}
+	}
+	for _, b := range s.order {
+		i, ok := b.Instrs[len(b.Instrs)-1].(*ssa.If)
+		if !ok || slices.Contains(out, i.Cond) || len(out) == maxArms {
+			continue
+		}
+		if n := chosen[i.Cond]; n > 1 || n == 1 && asked[i.Cond] > 1 {
+			out = append(out, i.Cond)
+		}
+	}
+	return out
+}
+
+// matters reports types that decide where a route is: routers, text, handlers.
+func (in *interp) matters(t types.Type) bool {
+	if _, ok := in.tab.kindOf(t); ok {
+		return true
+	}
+	return isString(t) || in.sl.isHandler(t)
+}
+
+func phis(b *ssa.BasicBlock) (r []*ssa.Phi) {
+	for _, i := range b.Instrs {
+		p, ok := i.(*ssa.Phi)
+		if !ok {
+			break
+		}
+		r = append(r, p)
+	}
+	return r
+}
+
+func outermost(fn *ssa.Function) *types.Func {
+	for fn.Parent() != nil {
+		fn = fn.Parent()
+	}
+	if fn.Origin() != nil {
+		fn = fn.Origin()
+	}
+	o, _ := fn.Object().(*types.Func)
+	return o
+}
+
+// run reads a function once for one call of it.
+func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []value {
+	n := 0
+	for _, s := range in.stack {
+		if s == fn {
+			n++
+		}
+	}
+	if n > 2 || len(in.stack) > maxDepth || in.exhausted {
+		in.note(fn.Pos(), "a function that calls itself, or too many calls inside each other; not followed further")
+		return in.unknownResults(fn.Signature, fn.Name())
+	}
+	in.stack = append(in.stack, fn)
+	defer func() { in.stack = in.stack[:len(in.stack)-1] }()
+	if o := outermost(fn); o != nil {
+		in.seen[o] = true
+	}
+	s := in.shapeOf(fn)
+	start := in.st
+	var rets []value
+	var end *node
+	done := false
+	for bits := 0; bits < 1<<len(s.split); bits++ {
+		in.st = start
+		f := &frame{
+			fn: fn, env: map[ssa.Value]value{}, pend: map[ssa.Value]value{}, in: map[*ssa.BasicBlock]*node{},
+			live: map[*ssa.BasicBlock]bool{}, open: map[*ssa.BasicBlock]bool{}, arms: map[ssa.Value]bool{}, bind: bind, ctx: ctx, shape: s,
+		}
+		for i, c := range s.split {
+			f.arms[c] = bits>>i&1 == 0
+		}
+		for i, p := range fn.Params {
+			if i < len(args) {
+				f.env[p] = args[i]
+			} else {
+				f.env[p] = in.unk(p.Name())
+			}
+		}
+		f.live[fn.Blocks[0]], f.in[fn.Blocks[0]] = true, in.st
+		in.region(f, nil, nil)
+		if !f.done {
+			continue
+		}
+		for i, v := range f.rets {
+			if i >= len(rets) {
+				rets = append(rets, nil)
+			}
+			rets[i] = in.join(rets[i], v)
+		}
+		if done {
+			end = in.joinStates(end, f.retSt)
+		} else {
+			end, done = f.retSt, true
+		}
+	}
+	if !done { // it never returns; keep what it did before it stopped
+		in.dead = true
+		return in.unknownResults(fn.Signature, fn.Name())
+	}
+	in.st = end
+	return rets
+}
+
+func (in *interp) region(f *frame, l *loop, head *ssa.BasicBlock) {
+	for _, b := range f.shape.order {
+		if l != nil && !l.body[b] || !f.live[b] {
+			continue
+		}
+		if inner := f.shape.loops[b]; inner != nil && b != head {
+			in.loop(f, b, inner)
+			continue
+		}
+		in.block(f, b)
+	}
+}
+
+// loop reads each round on its own while the loop's condition is known, so the
+// values of one row stay together. Otherwise it joins until nothing changes.
+func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
+	base := f.ctx
+	at := token.Pos(-1 - h.Index)
+	exits := map[ssa.Value]value{}
+	joined := false
+	var prev *node
+	was := map[ssa.Value]value{}
+	for round := 0; ; round++ {
+		if joined {
+			f.ctx = in.store.ctx(base, at, -1)
+			next := in.joinStates(prev, f.in[h])
+			changed := !sameState(prev, next)
+			f.in[h] = next
+			for _, p := range phis(h) {
+				v := in.widen(in.join(was[p], f.pend[p]))
+				changed = changed || !slices.Equal(v, was[p])
+				f.pend[p] = v
+			}
+			if !changed || round > maxRounds+20 {
+				f.live[h] = false
+				break
+			}
+		} else {
+			f.ctx = in.store.ctx(base, at, round)
+		}
+		prev = f.in[h]
+		for _, p := range phis(h) {
+			was[p] = f.pend[p]
+		}
+		f.open[h] = false
+		in.region(f, l, h)
+		for _, v := range l.out {
+			exits[v] = in.join(exits[v], f.env[v])
+		}
+		if !f.live[h] {
+			if !joined && round > 0 && len(exits) > 0 && !in.leavesEarly(l, h) {
+				exits = map[ssa.Value]value{} // only the last round leaves the loop
+			}
+			break
+		}
+		if !joined && (f.open[h] || round >= maxRounds || in.exhausted) {
+			joined = true
+		}
+	}
+	for v, w := range exits {
+		f.env[v] = w
+	}
+	f.ctx = base
+}
+
+// leavesEarly reports a way out of the loop other than its condition.
+func (in *interp) leavesEarly(l *loop, h *ssa.BasicBlock) bool {
+	for b := range l.body {
+		if b != h && slices.ContainsFunc(b.Succs, func(s *ssa.BasicBlock) bool { return !l.body[s] }) {
+			return true
+		}
+	}
+	return false
+}
+
+func (in *interp) widen(v value) value {
+	n := 0
+	var rest value
+	for _, id := range v {
+		if _, ok := in.atoms[id].(aNum); ok {
+			n++
+		} else {
+			rest = append(rest, id)
+		}
+	}
+	if n < 3 {
+		return v
+	}
+	return in.join(rest, in.unk("number"))
+}
+
+func (in *interp) block(f *frame, b *ssa.BasicBlock) {
+	in.st = f.in[b]
+	f.live[b] = false
+	for _, p := range phis(b) {
+		f.env[p] = f.pend[p]
+		delete(f.pend, p)
+	}
+	in.instrs += len(b.Instrs)
+	if in.instrs > maxInstrs && !in.exhausted {
+		in.exhausted = true
+		in.note(f.fn.Pos(), "the work limit was reached; what follows was not read")
+	}
+	for _, ins := range b.Instrs {
+		switch x := ins.(type) {
+		case *ssa.Phi:
+		case *ssa.Return:
+			for i, r := range x.Results {
+				if i >= len(f.rets) {
+					f.rets = append(f.rets, nil)
+				}
+				f.rets[i] = in.join(f.rets[i], in.val(f, r))
+			}
+			if f.done {
+				f.retSt = in.joinStates(f.retSt, in.st)
+			} else {
+				f.retSt, f.done = in.st, true
+			}
+		case *ssa.If:
+			c := in.val(f, x.Cond)
+			if len(c) == 1 {
+				if k, ok := in.atoms[c[0]].(aBool); ok {
+					in.flow(f, b, b2i(!k.b))
+					continue
+				}
+			}
+			if arm, ok := f.arms[x.Cond]; ok {
+				in.flow(f, b, b2i(!arm))
+				continue
+			}
+			f.open[b] = true
+			in.flow(f, b, 0)
+			in.flow(f, b, 1)
+		case *ssa.Jump:
+			in.flow(f, b, 0)
+		default:
+			in.step(f, ins)
+			if in.dead {
+				in.dead = false
+				if _, ok := ins.(*ssa.Go); !ok {
+					return
+				}
+			}
+		}
+	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (in *interp) flow(f *frame, from *ssa.BasicBlock, arm int) {
+	to := from.Succs[arm]
+	// Both arms may lead to one block; count which of the edges this one is.
+	nth := 0
+	for _, s := range from.Succs[:arm] {
+		if s == to {
+			nth++
+		}
+	}
+	edge := -1
+	for i, p := range to.Preds {
+		if p == from {
+			if nth == 0 {
+				edge = i
+				break
+			}
+			nth--
+		}
+	}
+	ps := phis(to)
+	vs := make([]value, len(ps))
+	for i, p := range ps {
+		vs[i] = in.val(f, p.Edges[edge])
+	}
+	for i, p := range ps {
+		if f.live[to] {
+			vs[i] = in.join(f.pend[p], vs[i])
+		}
+		f.pend[p] = vs[i]
+	}
+	if f.live[to] {
+		f.in[to] = in.joinStates(f.in[to], in.st)
+	} else {
+		f.in[to], f.live[to] = in.st, true
+	}
+}
+
+// ---- memory ----
+
+// joinStates joins two states. A cell only one side wrote still holds its first
+// value on the other, if the variable exists there.
+func (in *interp) joinStates(a, b *node) *node {
+	return merge(a, b, func(x, y value) value { return in.join(x, y) }, func(k int32, v value, left bool) value {
+		if k < 0 {
+			return v
+		}
+		c := in.byID[k]
+		other := b
+		if !left {
+			other = a
+		}
+		if _, born := other.get(-c.base.id); !born {
+			return v
+		}
+		return in.join(v, in.zero(c.typ))
+	})
+}
+
+func (in *interp) born(c *cell) { in.st = in.st.set(-c.id, in.one(aBool{true})) }
+
+func (in *interp) zero(t types.Type) value {
+	if t == nil {
+		return in.unk("")
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		switch {
+		case u.Info()&types.IsString != 0:
+			return in.str("")
+		case u.Info()&types.IsInteger != 0:
+			return in.one(aNum{0})
+		case u.Info()&types.IsBoolean != 0:
+			return in.one(aBool{false})
+		case u.Kind() == types.UntypedNil:
+			return in.one(aNull{})
+		}
+		return in.unk("number")
+	case *types.Struct, *types.Array:
+		return in.one(aRef{in.baseCell(0, token.NoPos, "zero "+t.String(), t), true})
+	}
+	return in.one(aNull{})
+}
+
+func aggregate(t types.Type) bool {
+	switch t.Underlying().(type) {
+	case *types.Struct, *types.Array:
+		return true
+	}
+	return false
+}
+
+// load reads a cell. One that was never written holds its zero value, unless a
+// function that was not read may write it.
+func (in *interp) load(c *cell) value {
+	if k, ok := in.tab.kindOf(c.typ); ok && aggregate(c.typ) {
+		return in.one(aObj{in.objectAt(c, k)})
+	}
+	if in.escaped(c) {
+		v, _ := in.st.get(c.id)
+		return in.join(v, in.unk(c.label()))
+	}
+	if aggregate(c.typ) {
+		return in.one(aRef{c, true})
+	}
+	v, ok := in.st.get(c.id)
+	if !ok {
+		if c.parent != nil && strings.HasPrefix(c.sel, "[") && c.sel != anyIndex {
+			for _, k := range c.parent.kids {
+				if w, any := in.st.get(k.id); any && k.sel == anyIndex {
+					v = in.join(w, in.unk("element"))
+				}
+			}
+		}
+		if len(v) == 0 {
+			v = in.zero(c.typ)
+		}
+	}
+	if in.writtenElsewhere(c) {
+		v = in.join(v, in.unk(c.label()))
+	}
+	return v
+}
+
+func (c *cell) label() string {
+	for d := c; d != nil; d = d.parent {
+		if d.field != nil {
+			return d.field.Name()
+		}
+	}
+	return ""
+}
+
+// escaped reports that code outside the project was handed the address.
+func (in *interp) escaped(c *cell) bool {
+	for d := c; d != nil; d = d.parent {
+		// Another package cannot write a field that is not exported.
+		if d != c && c.field != nil && d.typ != nil && !c.field.Exported() && aggregate(d.typ) {
+			return false
+		}
+		if v, ok := in.st.get(-d.id); ok && len(v) > 0 && in.atoms[v[len(v)-1]] == (aUnk{"escaped"}) {
+			return true
+		}
+	}
+	return false
+}
+
+func (in *interp) escape(c *cell) { in.st = in.st.set(-c.id, in.unk("escaped")) }
+
+func (in *interp) writtenElsewhere(c *cell) bool {
+	if c.field == nil {
+		return false
+	}
+	if in.smeared[c.field] {
+		return true
+	}
+	if in.unread(in.sl.writers[c.field]) {
+		return true
+	}
+	if c.parent != nil && c.parent.typ != nil {
+		if n, ok := types.Unalias(c.parent.typ).(*types.Named); ok {
+			return in.unread(in.sl.extWriters[n.Obj()])
+		}
+	}
+	return false
+}
+
+func (in *interp) unread(fns []*types.Func) bool {
+	for _, fn := range fns {
+		if in.seen[fn] || in.before[fn] {
+			continue
+		}
+		// A function of a package that was read, and that nothing calls, does
+		// not run.
+		if p := in.sl.module[fn.Pkg()]; p != nil && in.sl.scanned[p] {
+			g := in.sl.prog.FuncValue(fn)
+			if g != nil && len(in.sl.callers[g]) == 0 && !in.isMethodOfInterest(fn) {
+				continue
+			}
+		}
+		in.waited = true
+		return true
+	}
+	return false
+}
+
+// isMethodOfInterest keeps methods nobody calls by name: an interface may.
+func (in *interp) isMethodOfInterest(fn *types.Func) bool {
+	if fn.Type().(*types.Signature).Recv() == nil {
+		return fn.Name() == "init" || fn.Name() == "main"
+	}
+	return slices.ContainsFunc(in.sl.invokes, func(i invoke) bool { return i.name == fn.Name() })
+}
+
+// assign writes a cell. strong replaces what it held; otherwise the write may or
+// may not have happened.
+func (in *interp) assign(c *cell, v value, strong bool) {
+	if c.typ != nil && aggregate(c.typ) {
+		if _, ok := in.tab.kindOf(c.typ); ok {
+			return
+		}
+		in.born(c)
+		from := in.st
+		merged := map[*cell]value{}
+		var kids []*cell
+		sources := 0
+		for _, id := range v {
+			a, ok := in.atoms[id].(aRef)
+			if !ok {
+				in.escape(c)
+				continue
+			}
+			if a.c == c {
+				continue
+			}
+			sources++
+			in.copyKids(from, a.c, c, merged, &kids)
+		}
+		for _, k := range kids {
+			w := merged[k]
+			if !strong || sources > 1 {
+				old, ok := from.get(k.id)
+				if !ok {
+					old = in.zero(k.typ)
+				}
+				w = in.join(w, old)
+			}
+			in.st = in.st.set(k.id, w)
+		}
+		return
+	}
+	if !strong {
+		old, ok := in.st.get(c.id)
+		if !ok && c.sel != anyIndex {
+			old = in.zero(c.typ)
+		}
+		v = in.join(v, old)
+	}
+	in.st = in.st.set(c.id, v)
+}
+
+func (in *interp) copyKids(from *node, src, dst *cell, merged map[*cell]value, kids *[]*cell) {
+	for _, k := range slices.Clone(src.kids) {
+		d := in.sub(dst, k.sel, k.typ)
+		d.field = k.field
+		if v, ok := from.get(k.id); ok {
+			if _, had := merged[d]; !had {
+				*kids = append(*kids, d)
+			}
+			merged[d] = in.join(merged[d], v)
+		}
+		if _, ok := from.get(-k.id); ok {
+			in.born(d)
+		}
+		in.copyKids(from, k, d, merged, kids)
+	}
+}
+
+func (in *interp) fieldOf(c *cell, i int) *cell {
+	st, ok := c.typ.Underlying().(*types.Struct)
+	if !ok {
+		return in.sub(c, "field", nil)
+	}
+	f := st.Field(i)
+	d := in.sub(c, "."+f.Name(), f.Type())
+	d.field = f.Origin()
+	return d
+}
+
+// element is one element of a slice, array or map; every element when the index
+// is not known.
+func (in *interp) element(c *cell, el types.Type, idx value, off, n int) []*cell {
+	if len(idx) == 1 {
+		switch i := in.atoms[idx[0]].(type) {
+		case aNum:
+			if i.n >= 0 && i.n < maxElements && (n < 0 || int(i.n) < n) {
+				return []*cell{in.sub(c, index(off+int(i.n)), el)}
+			}
+		case aStr:
+			if !hasHole(i.s) {
+				return []*cell{in.sub(c, "[:"+i.s+"]", el)}
+			}
+		}
+	}
+	return in.elements(c, el)
+}
+
+func (in *interp) elements(c *cell, el types.Type) []*cell {
+	out := []*cell{in.sub(c, anyIndex, el)}
+	for _, k := range c.kids {
+		if strings.HasPrefix(k.sel, "[") && k.sel != anyIndex && in.present(k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// present reports that an element was written on this path.
+func (in *interp) present(c *cell) bool {
+	if _, ok := in.st.get(c.id); ok {
+		return true
+	}
+	_, ok := in.st.get(-c.id)
+	return ok || slices.ContainsFunc(c.kids, in.present)
+}
+
+func (in *interp) loadAll(cs []*cell) (v value) {
+	for _, c := range cs {
+		if c.sel == anyIndex && !in.present(c) {
+			if len(cs) > 1 {
+				continue
+			}
+			return in.join(in.unk("element"), in.zero(c.typ))
+		}
+		v = in.join(v, in.load(c))
+	}
+	return v
+}
+
+// ---- values ----
+
+func (in *interp) val(f *frame, v ssa.Value) value {
+	switch x := v.(type) {
+	case *ssa.Const:
+		return in.constant(x)
+	case *ssa.Function:
+		return in.one(aFn{x, nil})
+	case *ssa.Global:
+		return in.global(x)
+	case *ssa.FreeVar:
+		for i, fv := range f.fn.FreeVars {
+			if fv == x && f.bind != nil {
+				w, _ := in.st.get(in.sub(f.bind, index(i), x.Type()).id)
+				if len(w) > 0 {
+					return w
+				}
+			}
+		}
+		return in.unk(x.Name())
+	case *ssa.Builtin:
+		return nil
+	}
+	return f.env[v]
+}
+
+func (in *interp) constant(x *ssa.Const) value {
+	if x.Value == nil {
+		return in.zero(x.Type())
+	}
+	switch x.Value.Kind() {
+	case constant.String:
+		return in.str(constant.StringVal(x.Value))
+	case constant.Bool:
+		return in.one(aBool{constant.BoolVal(x.Value)})
+	case constant.Int:
+		if n, ok := constant.Int64Val(x.Value); ok {
+			return in.one(aNum{n})
+		}
+	}
+	return in.unk("number")
+}
+
+func (in *interp) global(g *ssa.Global) value {
+	t := g.Type().(*types.Pointer).Elem()
+	if in.sl.module[g.Pkg.Pkg] == nil { // another module's variable
+		return in.unk(g.Name())
+	}
+	in.initialise(g.Pkg)
+	c := in.baseCell(0, g.Pos(), g.Pkg.Pkg.Path()+"."+g.Name(), t)
+	c.field = g.Object()
+	if k, ok := in.tab.kindOf(t); ok && aggregate(t) {
+		return in.one(aObj{in.objectAt(c, k)})
+	}
+	return in.one(aRef{c, false})
+}
+
+// initialise runs a package's variable declarations and init functions, once,
+// before the first use of one of its variables.
+func (in *interp) initialise(p *ssa.Package) {
+	if in.inited[p] || in.sl.module[p.Pkg] == nil {
+		return
+	}
+	in.inited[p] = true
+	in.sl.build(p)
+	if fn := p.Func("init"); fn != nil && len(fn.Blocks) > 0 {
+		for _, ip := range p.Pkg.Imports() {
+			if q := in.sl.module[ip]; q != nil && in.sl.scanned[q] {
+				in.initialise(q)
+			}
+		}
+		in.run(fn, nil, nil, 0)
+	}
+}
+
+func isString(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+func (in *interp) step(f *frame, ins ssa.Instruction) {
+	var out value
+	switch x := ins.(type) {
+	case *ssa.Alloc:
+		t := x.Type().(*types.Pointer).Elem()
+		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name(), t)
+		in.born(c)
+		if k, ok := in.tab.kindOf(t); ok && aggregate(t) {
+			out = in.one(aObj{in.objectAt(c, k)})
+		} else {
+			out = in.one(aRef{c, false})
+		}
+	case *ssa.Store:
+		in.storeTo(f, x)
+		return
+	case *ssa.UnOp:
+		out = in.unary(f, x)
+	case *ssa.FieldAddr:
+		out = in.field(in.val(f, x.X), x.X.Type(), x.Field, true)
+	case *ssa.Field:
+		out = in.field(in.val(f, x.X), x.X.Type(), x.Field, false)
+	case *ssa.IndexAddr:
+		el := x.Type().(*types.Pointer).Elem()
+		for _, id := range in.val(f, x.X) {
+			c, off, n, ok := in.sequence(in.atoms[id])
+			if !ok {
+				out = in.join(out, in.unk("element"))
+				continue
+			}
+			for _, e := range in.element(c, el, in.val(f, x.Index), off, n) {
+				out = in.join(out, in.address(e))
+			}
+		}
+	case *ssa.Index:
+		for _, id := range in.val(f, x.X) {
+			if c, off, n, ok := in.sequence(in.atoms[id]); ok {
+				out = in.join(out, in.loadAll(in.element(c, x.Type(), in.val(f, x.Index), off, n)))
+			}
+		}
+	case *ssa.Slice:
+		out = in.slice(f, x)
+	case *ssa.MakeSlice:
+		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name(), nil)
+		in.born(c)
+		n := -1
+		if k, ok := in.number(in.val(f, x.Len)); ok && k < maxElements {
+			n = int(k)
+		}
+		out = in.one(aSeq{c, 0, n})
+	case *ssa.MakeMap:
+		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name(), nil)
+		in.born(c)
+		out = in.one(aRef{c, false})
+	case *ssa.MapUpdate:
+		in.mapUpdate(f, x)
+		return
+	case *ssa.Lookup:
+		out = in.lookup(f, x)
+	case *ssa.Range:
+		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name(), nil)
+		in.st = in.st.set(c.id, in.one(aNum{0}))
+		out = in.one(aRef{c, false})
+	case *ssa.Next:
+		out = in.next(f, x)
+	case *ssa.MakeInterface:
+		out = in.box(x.X.Type(), in.val(f, x.X))
+	case *ssa.ChangeInterface:
+		out = in.val(f, x.X)
+	case *ssa.ChangeType:
+		out = in.val(f, x.X)
+	case *ssa.Convert:
+		if isString(x.Type()) && isString(x.X.Type()) || !isString(x.Type()) && !isString(x.X.Type()) {
+			out = in.val(f, x.X)
+		}
+	case *ssa.TypeAssert:
+		out = in.assert(f, x)
+	case *ssa.MakeClosure:
+		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name()+x.Fn.Name(), nil)
+		for i, b := range x.Bindings {
+			in.st = in.st.set(in.sub(c, index(i), b.Type()).id, in.val(f, b))
+		}
+		out = in.one(aFn{x.Fn.(*ssa.Function), c})
+	case *ssa.Extract:
+		for _, id := range in.val(f, x.Tuple) {
+			switch t := in.atoms[id].(type) {
+			case aTup:
+				if x.Index < len(t.t.vs) {
+					out = in.join(out, t.t.vs[x.Index])
+				}
+			case aUnk:
+				out = in.join(out, in.one(t))
+			}
+		}
+	case *ssa.BinOp:
+		l, r := in.val(f, x.X), in.val(f, x.Y)
+		if x.Op == token.ADD && isString(x.Type()) {
+			out = in.text([][]string{in.texts(x.X, l), in.texts(x.Y, r)}, func(p []string) string { return p[0] + p[1] })
+		} else {
+			out = in.fold(x.Op, l, r)
+		}
+	case *ssa.Defer: // the arguments are read now, the call is made at the end
+		f.defers = append(f.defers, in.prepare(f, x))
+		return
+	case *ssa.RunDefers:
+		for _, d := range slices.Backward(f.defers) {
+			d()
+		}
+		return
+	case ssa.CallInstruction:
+		out = in.dispatch(f, x)
+	}
+	if v, ok := ins.(ssa.Value); ok {
+		if len(out) == 0 { // never lose "not known"
+			out = in.unk(label(v))
+		}
+		f.env[v] = out
+	}
+}
+
+// address is what a pointer to c is: a router stored by value is the router.
+func (in *interp) address(c *cell) value {
+	if c.typ != nil {
+		if k, ok := in.tab.kindOf(c.typ); ok && aggregate(c.typ) {
+			return in.one(aObj{in.objectAt(c, k)})
+		}
+	}
+	return in.one(aRef{c, false})
+}
+
+func (in *interp) storeTo(f *frame, x *ssa.Store) {
+	v := in.val(f, x.Val)
+	at := in.val(f, x.Addr)
+	if fa, ok := x.Addr.(*ssa.FieldAddr); ok && in.sl.isExternalStruct(fa.X.Type()) {
+		// http.Server{Handler: r}, cobra.Command{Run: serve}: code outside the
+		// project will use it.
+		in.handOver(v)
+	}
+	for _, id := range at {
+		switch a := in.atoms[id].(type) {
+		case aRef:
+			in.assign(a.c, v, len(at) == 1 && a.c.sel != anyIndex)
+		case aUnk:
+			if fa, ok := x.Addr.(*ssa.FieldAddr); ok {
+				st := fa.X.Type().Underlying().(*types.Pointer).Elem().Underlying().(*types.Struct)
+				in.smeared[st.Field(fa.Field).Origin()] = true
+			}
+		}
+	}
+}
+
+func (in *interp) unary(f *frame, x *ssa.UnOp) (out value) {
+	v := in.val(f, x.X)
+	switch x.Op {
+	case token.MUL:
+		for _, id := range v {
+			switch a := in.atoms[id].(type) {
+			case aRef:
+				out = in.join(out, in.load(a.c))
+			case aObj:
+				out = in.join(out, in.one(a))
+			case aUnk:
+				out = in.join(out, in.unk(label(x.X)))
+			}
+		}
+	case token.NOT:
+		for _, id := range v {
+			if b, ok := in.atoms[id].(aBool); ok {
+				out = in.join(out, in.one(aBool{!b.b}))
+			} else {
+				out = in.join(out, in.unk(""))
+			}
+		}
+	case token.SUB:
+		if n, ok := in.number(v); ok {
+			out = in.one(aNum{-n})
+		}
+	}
+	return out
+}
+
+func (in *interp) field(v value, t types.Type, i int, addr bool) (out value) {
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	fld := t.Underlying().(*types.Struct).Field(i)
+	for _, id := range v {
+		switch a := in.atoms[id].(type) {
+		case aRef:
+			if a.c.typ == nil {
+				a.c.typ = t
+			}
+			c := in.fieldOf(a.c, i)
+			if addr {
+				out = in.join(out, in.address(c))
+			} else {
+				out = in.join(out, in.load(c))
+			}
+		case aObj: // the RouterGroup inside a gin Engine is the engine
+			if _, ok := in.tab.kindOf(fld.Type()); ok {
+				out = in.join(out, in.one(a))
+			} else {
+				out = in.join(out, in.unk(fld.Name()))
+			}
+		case aUnk:
+			out = in.join(out, in.unk(fld.Name()))
+		}
+	}
+	return out
+}
+
+// sequence is the storage behind a slice value or an array's address.
+func (in *interp) sequence(a atom) (c *cell, off, n int, ok bool) {
+	switch a := a.(type) {
+	case aSeq:
+		return a.c, a.off, a.n, true
+	case aRef:
+		if a.c.typ != nil {
+			if arr, ok := a.c.typ.Underlying().(*types.Array); ok {
+				return a.c, 0, int(arr.Len()), true
+			}
+		}
+	}
+	return nil, 0, 0, false
+}
+
+func (in *interp) slice(f *frame, x *ssa.Slice) (out value) {
+	if isString(x.X.Type()) {
+		return in.unk(label(x.X))
+	}
+	lo, hi := int64(0), int64(-1)
+	exact := true
+	if x.Low != nil {
+		var ok bool
+		lo, ok = in.number(in.val(f, x.Low))
+		exact = exact && ok
+	}
+	if x.High != nil {
+		var ok bool
+		hi, ok = in.number(in.val(f, x.High))
+		exact = exact && ok
+	}
+	for _, id := range in.val(f, x.X) {
+		a := in.atoms[id]
+		c, off, n, ok := in.sequence(a)
+		switch {
+		case ok && exact && n >= 0:
+			end := int64(n)
+			if hi >= 0 {
+				end = hi
+			}
+			if lo <= end {
+				out = in.join(out, in.one(aSeq{c, off + int(lo), int(end - lo)}))
+			}
+		case ok:
+			out = in.join(out, in.one(aSeq{c, off, -1}))
+		default:
+			out = in.join(out, in.one(a))
+		}
+	}
+	return out
+}
+
+func (in *interp) mapUpdate(f *frame, x *ssa.MapUpdate) {
+	ms, ks := in.val(f, x.Map), in.val(f, x.Key)
+	el := x.Map.Type().Underlying().(*types.Map).Elem()
+	for _, id := range ms {
+		m, ok := in.atoms[id].(aRef)
+		if !ok {
+			continue
+		}
+		for _, kid := range ks {
+			sel, strong := anyIndex, false
+			switch k := in.atoms[kid].(type) {
+			case aStr:
+				if !hasHole(k.s) {
+					sel, strong = "[:"+k.s+"]", len(ks) == 1 && len(ms) == 1
+				}
+			case aNum:
+				sel, strong = index(int(k.n)), len(ks) == 1 && len(ms) == 1
+			}
+			c := in.sub(m.c, sel, el)
+			in.assign(c, in.val(f, x.Value), strong)
+			in.born(c)
+		}
+	}
+}
+
+func (in *interp) lookup(f *frame, x *ssa.Lookup) (out value) {
+	m, ok := x.X.Type().Underlying().(*types.Map)
+	if !ok {
+		return nil
+	}
+	for _, id := range in.val(f, x.X) {
+		if a, ok := in.atoms[id].(aRef); ok && !in.escaped(a.c) {
+			out = in.join(out, in.loadAll(in.element(a.c, m.Elem(), in.val(f, x.Index), 0, -1)))
+		} else {
+			out = in.join(out, in.unk("element"))
+		}
+	}
+	if x.CommaOk {
+		out = in.one(aTup{in.tup(out, in.unk("found"))})
+	}
+	return out
+}
+
+func (in *interp) next(f *frame, x *ssa.Next) value {
+	r := x.Iter.(*ssa.Range)
+	m, ok := r.X.Type().Underlying().(*types.Map)
+	u := in.unk("element")
+	if !ok {
+		return in.one(aTup{in.tup(in.unk("more"), u, u)})
+	}
+	it := in.atoms[in.val(f, r)[0]].(aRef).c
+	at, _ := in.st.get(it.id)
+	n, known := in.number(at)
+	ms := in.val(f, r.X)
+	if len(ms) == 1 && known {
+		switch a := in.atoms[ms[0]].(type) {
+		case aNull:
+			return in.one(aTup{in.tup(in.one(aBool{false}), u, u)})
+		case aRef:
+			var ks []*cell
+			exact := !in.escaped(a.c)
+			for _, k := range a.c.kids {
+				if in.present(k) {
+					ks = append(ks, k)
+					exact = exact && k.sel != anyIndex
+				}
+			}
+			if !exact {
+				break
+			}
+			slices.SortFunc(ks, func(a, b *cell) int { return strings.Compare(a.sel, b.sel) })
+			in.st = in.st.set(it.id, in.one(aNum{n + 1}))
+			if int(n) >= len(ks) {
+				return in.one(aTup{in.tup(in.one(aBool{false}), u, u)})
+			}
+			key := u
+			if strings.HasPrefix(ks[n].sel, "[:") {
+				key = in.str(ks[n].sel[2 : len(ks[n].sel)-1])
+			}
+			return in.one(aTup{in.tup(in.one(aBool{true}), key, in.load(ks[n]))})
+		}
+	}
+	all := u
+	for _, id := range ms {
+		if a, ok := in.atoms[id].(aRef); ok {
+			all = in.join(all, in.loadAll(in.elements(a.c, m.Elem())))
+		}
+	}
+	return in.one(aTup{in.tup(in.unk("more"), u, all)})
+}
+
+// box puts a value into an interface. Routers stay themselves.
+func (in *interp) box(t types.Type, v value) (out value) {
+	for _, id := range v {
+		switch a := in.atoms[id].(type) {
+		case aObj, aBox, aExt:
+			out = in.join(out, in.one(a))
+		default:
+			out = in.join(out, in.one(aBox{in.canon(t), in.tup(value{id})}))
+		}
+	}
+	return out
+}
+
+func (in *interp) unbox(v value) (out value) {
+	for _, id := range v {
+		if b, ok := in.atoms[id].(aBox); ok {
+			out = in.join(out, in.unbox(b.v.vs[0]))
+		} else {
+			out = in.join(out, value{id})
+		}
+	}
+	return out
+}
+
+func (in *interp) assert(f *frame, x *ssa.TypeAssert) value {
+	var out value
+	yes, no := false, false
+	ifc, toIfc := x.AssertedType.Underlying().(*types.Interface)
+	for _, id := range in.val(f, x.X) {
+		switch a := in.atoms[id].(type) {
+		case aBox:
+			switch {
+			case toIfc && types.Implements(a.t, ifc):
+				out, yes = in.join(out, in.one(a)), true
+			case !toIfc && types.Identical(a.t, x.AssertedType):
+				out, yes = in.join(out, a.v.vs[0]), true
+			default:
+				no = true
+			}
+		case aNull:
+			no = true
+		case aObj:
+			_, router := in.tab.kindOf(x.AssertedType)
+			if router || toIfc {
+				out = in.join(out, in.one(a))
+			}
+			yes, no = true, true // which router type it was is not kept
+		default:
+			out, yes, no = in.join(out, in.one(a)), true, true
+		}
+	}
+	if len(out) == 0 {
+		out = in.zero(x.AssertedType)
+	}
+	if !x.CommaOk {
+		return out
+	}
+	ok := in.unk("ok")
+	if yes != no {
+		ok = in.one(aBool{yes})
+	}
+	return in.one(aTup{in.tup(out, ok)})
+}
+
+func (in *interp) number(v value) (int64, bool) {
+	if len(v) != 1 {
+		return 0, false
+	}
+	n, ok := in.atoms[v[0]].(aNum)
+	return n.n, ok
+}
+
+func (in *interp) fold(op token.Token, l, r value) value {
+	if a, ok := in.number(l); ok {
+		if b, ok := in.number(r); ok {
+			switch op {
+			case token.ADD:
+				return in.one(aNum{a + b})
+			case token.SUB:
+				return in.one(aNum{a - b})
+			case token.LSS:
+				return in.one(aBool{a < b})
+			case token.LEQ:
+				return in.one(aBool{a <= b})
+			case token.GTR:
+				return in.one(aBool{a > b})
+			case token.GEQ:
+				return in.one(aBool{a >= b})
+			}
+		}
+	}
+	if op != token.EQL && op != token.NEQ {
+		return nil
+	}
+	eq, ne := false, false
+	for _, i := range l {
+		for _, j := range r {
+			switch in.equal(in.atoms[i], in.atoms[j]) {
+			case 1:
+				eq = true
+			case -1:
+				ne = true
+			default:
+				return nil
+			}
+		}
+	}
+	if eq == ne {
+		return nil
+	}
+	return in.one(aBool{eq == (op == token.EQL)})
+}
+
+// equal is 1 for equal, -1 for different, 0 for not known.
+func (in *interp) equal(a, b atom) int {
+	if x, ok := a.(aBox); ok {
+		a = in.atoms[x.v.vs[0][0]]
+		if _, null := b.(aNull); null {
+			return -1 // an interface with a type in it is not nil
+		}
+	}
+	if x, ok := b.(aBox); ok {
+		b = in.atoms[x.v.vs[0][0]]
+		if _, null := a.(aNull); null {
+			return -1
+		}
+	}
+	switch x := a.(type) {
+	case aStr:
+		y, ok := b.(aStr)
+		if !ok || hasHole(x.s) || hasHole(y.s) {
+			return 0
+		}
+		return sign(x == y)
+	case aNum:
+		if y, ok := b.(aNum); ok {
+			return sign(x == y)
+		}
+	case aBool:
+		if y, ok := b.(aBool); ok {
+			return sign(x == y)
+		}
+	case aNull:
+		switch b.(type) {
+		case aNull:
+			return 1
+		case aObj, aFn, aRef, aSeq, aExt:
+			return -1
+		}
+	case aObj, aFn, aRef, aSeq, aExt:
+		if _, ok := b.(aNull); ok {
+			return -1
+		}
+	}
+	return 0
+}
+
+func sign(b bool) int {
+	if b {
+		return 1
+	}
+	return -1
+}
+
+// ---- text ----
+
+// texts lists every text a value can be. "Not known" is one of the answers,
+// written as a hole named after the expression.
+func (in *interp) texts(e ssa.Value, v value) (out []string) {
+	unknown := len(v) == 0
+	name := ""
+	for _, id := range v {
+		switch a := in.atoms[id].(type) {
+		case aStr:
+			out = append(out, a.s)
+		case aNum:
+			out = append(out, index(int(a.n))[1:len(index(int(a.n)))-1])
+		case aBox:
+			out = append(out, in.texts(e, a.v.vs[0])...)
+		case aUnk:
+			unknown = true
+			if a.label != "element" && a.label != "number" {
+				name = a.label
+			}
+		default:
+			unknown = true
+		}
+	}
+	if unknown {
+		if name == "" && e != nil {
+			name = label(e)
+		}
+		out = append(out, hole(name))
+	}
+	return out
+}
+
+// label names an expression for a hole, or "".
+func label(e ssa.Value) string {
+	switch x := e.(type) {
+	case *ssa.UnOp:
+		return label(x.X)
+	case *ssa.Global, *ssa.Parameter, *ssa.FreeVar:
+		return x.Name()
+	case *ssa.Alloc:
+		return x.Comment
+	case *ssa.FieldAddr:
+		return x.X.Type().Underlying().(*types.Pointer).Elem().Underlying().(*types.Struct).Field(x.Field).Name()
+	case *ssa.Field:
+		return x.X.Type().Underlying().(*types.Struct).Field(x.Field).Name()
+	case *ssa.MakeInterface:
+		return label(x.X)
+	case *ssa.ChangeType:
+		return label(x.X)
+	case *ssa.Phi:
+		return x.Comment
+	case *ssa.Call:
+		if x.Call.IsInvoke() {
+			return x.Call.Method.Name()
+		}
+		if g := x.Call.StaticCallee(); g != nil {
+			return g.Name()
+		}
+	}
+	return ""
+}
+
+// maxTexts bounds how many texts one expression can make.
+const maxTexts = 24
+
+func (in *interp) text(parts [][]string, fn func([]string) string) value {
+	combos := [][]string{nil}
+	for _, p := range parts {
+		var next [][]string
+		for _, c := range combos {
+			for _, x := range p {
+				next = append(next, append(slices.Clone(c), x))
+			}
+		}
+		if len(next) > maxTexts {
+			return in.unk("too many texts")
+		}
+		combos = next
+	}
+	var out value
+	for _, c := range combos {
+		out = in.join(out, in.str(fn(c)))
+	}
+	return out
+}
