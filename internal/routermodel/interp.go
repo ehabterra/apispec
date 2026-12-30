@@ -32,6 +32,8 @@ const (
 	maxDepth      = 120        // calls inside calls
 	maxHelperSize = 400        // instructions of a helper that has no routing in it
 	maxHelperNest = 8          // such helpers inside each other
+	maxHelperCost = 4000       // instructions read for one call of such a helper, with all it calls
+	maxWrappers   = 30         // handlers around each other
 	maxArms       = 3          // branches followed one arm at a time in a function
 	maxElements   = 1024       // elements of a slice kept apart
 )
@@ -49,6 +51,10 @@ type interp struct {
 	before  map[*types.Func]bool // functions an earlier reading of the program reached
 	waited  bool                 // a value was not known because its writer had not run
 	inited  map[*ssa.Package]bool
+	limit   int  // where the helper being read must have ended; 0: no limit
+	over    bool // it did not
+	costly  map[*ssa.Function]bool
+	marked  []*types.Func // the order in which seen was filled
 	loops   map[*ssa.Function]*shape
 	smeared map[types.Object]bool // fields written through an address not known
 
@@ -104,7 +110,7 @@ type loop struct {
 func newInterp(sl *slicer, before map[*types.Func]bool) *interp {
 	return &interp{
 		store: newStore(), sl: sl, tab: sl.tab, before: before,
-		seen: map[*types.Func]bool{}, loops: map[*ssa.Function]*shape{}, inited: map[*ssa.Package]bool{},
+		seen: map[*types.Func]bool{}, loops: map[*ssa.Function]*shape{}, inited: map[*ssa.Package]bool{}, costly: map[*ssa.Function]bool{},
 		smeared: map[types.Object]bool{}, objects: map[objectKey]*object{}, regs: map[regKey]*registration{},
 		mounts: map[*object][]link{}, served: map[*object]bool{}, notes: map[Note]bool{}, outer: map[*object][]handed{},
 	}
@@ -252,21 +258,26 @@ func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []v
 	}
 	in.stack = append(in.stack, fn)
 	defer func() { in.stack = in.stack[:len(in.stack)-1] }()
-	if o := outermost(fn); o != nil {
+	if o := outermost(fn); o != nil && !in.seen[o] {
 		in.seen[o] = true
+		in.marked = append(in.marked, o)
 	}
 	s := in.shapeOf(fn)
+	split := s.split
+	if in.helpers > 0 && !in.givesRouter(fn.Signature) {
+		split = nil // only text, or less: joining is good enough
+	}
 	start := in.st
 	var rets []value
 	var end *node
 	done := false
-	for bits := 0; bits < 1<<len(s.split); bits++ {
+	for bits := 0; bits < 1<<len(split); bits++ {
 		in.st = start
 		f := &frame{
 			fn: fn, env: map[ssa.Value]value{}, pend: map[ssa.Value]value{}, in: map[*ssa.BasicBlock]*node{},
 			live: map[*ssa.BasicBlock]bool{}, open: map[*ssa.BasicBlock]bool{}, arms: map[ssa.Value]bool{}, bind: bind, ctx: ctx, shape: s,
 		}
-		for i, c := range s.split {
+		for i, c := range split {
 			f.arms[c] = bits>>i&1 == 0
 		}
 		for i, p := range fn.Params {
@@ -278,6 +289,9 @@ func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []v
 		}
 		f.live[fn.Blocks[0]], f.in[fn.Blocks[0]] = true, in.st
 		in.region(f, nil, nil)
+		if in.over {
+			return in.unknownResults(fn.Signature, fn.Name())
+		}
 		if !f.done {
 			continue
 		}
@@ -303,6 +317,9 @@ func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []v
 
 func (in *interp) region(f *frame, l *loop, head *ssa.BasicBlock) {
 	for _, b := range f.shape.order {
+		if in.over {
+			return
+		}
 		if l != nil && !l.body[b] || !f.live[b] {
 			continue
 		}
@@ -321,6 +338,8 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 	at := token.Pos(-1 - h.Index)
 	exits := map[ssa.Value]value{}
 	joined := false
+	// for { ... }: nothing says how often it runs.
+	_, counted := h.Instrs[len(h.Instrs)-1].(*ssa.If)
 	var prev *node
 	was := map[ssa.Value]value{}
 	for round := 0; ; round++ {
@@ -347,6 +366,9 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		}
 		f.open[h] = false
 		in.region(f, l, h)
+		if in.over {
+			break
+		}
 		for _, v := range l.out {
 			exits[v] = in.join(exits[v], f.env[v])
 		}
@@ -356,7 +378,7 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 			}
 			break
 		}
-		if !joined && (f.open[h] || round >= maxRounds || in.exhausted) {
+		if !joined && (f.open[h] || !counted || round >= maxRounds || in.exhausted) {
 			joined = true
 		}
 	}
@@ -400,6 +422,10 @@ func (in *interp) block(f *frame, b *ssa.BasicBlock) {
 		delete(f.pend, p)
 	}
 	in.instrs += len(b.Instrs)
+	if in.limit > 0 && in.instrs > in.limit {
+		in.over = true
+		return
+	}
 	if in.instrs > maxInstrs && !in.exhausted {
 		in.exhausted = true
 		in.note(f.fn.Pos(), "the work limit was reached; what follows was not read")
@@ -438,6 +464,9 @@ func (in *interp) block(f *frame, b *ssa.BasicBlock) {
 			in.flow(f, b, 0)
 		default:
 			in.step(f, ins)
+			if in.over {
+				return
+			}
 			if in.dead {
 				in.dead = false
 				if _, ok := ins.(*ssa.Go); !ok {
@@ -539,6 +568,9 @@ func (in *interp) zero(t types.Type) value {
 }
 
 func aggregate(t types.Type) bool {
+	if t == nil {
+		return false
+	}
 	switch t.Underlying().(type) {
 	case *types.Struct, *types.Array:
 		return true
@@ -630,7 +662,7 @@ func (in *interp) unread(fns []*types.Func) bool {
 		// not run.
 		if p := in.sl.module[fn.Pkg()]; p != nil && in.sl.scanned[p] {
 			g := in.sl.prog.FuncValue(fn)
-			if g != nil && len(in.sl.callers[g]) == 0 && !in.isMethodOfInterest(fn) {
+			if g != nil && len(in.sl.callers[g]) == 0 && len(in.sl.through[g]) == 0 && !in.isMethodOfInterest(fn) {
 				continue
 			}
 		}
@@ -712,12 +744,7 @@ func (in *interp) copyKids(from *node, src, dst *cell, merged map[*cell]value, k
 	}
 }
 
-func (in *interp) fieldOf(c *cell, i int) *cell {
-	st, ok := c.typ.Underlying().(*types.Struct)
-	if !ok {
-		return in.sub(c, "field", nil)
-	}
-	f := st.Field(i)
+func (in *interp) fieldOf(c *cell, f *types.Var) *cell {
 	d := in.sub(c, "."+f.Name(), f.Type())
 	d.field = f.Origin()
 	return d
@@ -819,6 +846,12 @@ func (in *interp) constant(x *ssa.Const) value {
 func (in *interp) global(g *ssa.Global) value {
 	t := g.Type().(*types.Pointer).Elem()
 	if in.sl.module[g.Pkg.Pkg] == nil { // another module's variable
+		if _, isFunc := t.Underlying().(*types.Signature); isFunc || in.sl.isHandler(t) {
+			c := in.baseCell(0, g.Pos(), g.Pkg.Pkg.Path()+"."+g.Name(), t)
+			in.born(c)
+			in.st = in.st.set(c.id, in.one(aExt{name: g.Pkg.Pkg.Path() + "." + g.Name(), v: in.tup(nil)}))
+			return in.one(aRef{c, false})
+		}
 		return in.unk(g.Name())
 	}
 	in.initialise(g.Pkg)
@@ -1044,7 +1077,7 @@ func (in *interp) field(v value, t types.Type, i int, addr bool) (out value) {
 			if a.c.typ == nil {
 				a.c.typ = t
 			}
-			c := in.fieldOf(a.c, i)
+			c := in.fieldOf(a.c, fld)
 			if addr {
 				out = in.join(out, in.address(c))
 			} else {

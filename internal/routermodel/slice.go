@@ -18,11 +18,11 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"sort"
 
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
-	"golang.org/x/tools/go/ssa/ssautil"
 )
 
 // slicer finds the part of the program that has to do with routers, so the rest
@@ -38,8 +38,8 @@ type slicer struct {
 
 	funcs   []*ssa.Function
 	known   map[*ssa.Function]bool
-	refs    map[*ssa.Function][]*ssa.Function
 	callers map[*ssa.Function][]*ssa.Function
+	through map[*ssa.Function][]*ssa.Function
 	invokes []invoke
 	methods map[string][]*ssa.Function
 	direct  map[*ssa.Function]bool // makes a framework call itself
@@ -54,6 +54,9 @@ type slicer struct {
 	extWriters map[*types.TypeName][]*types.Func
 	handler    *types.Interface // http.Handler
 	routerIfcs []types.Type     // the framework types that are loaded
+	bearers    []*ssa.Function  // methods in routing
+	bearing    map[*types.TypeName]bool
+	skipped    []Note // source that could not be read
 }
 
 type invoke struct {
@@ -63,14 +66,15 @@ type invoke struct {
 }
 
 func newSlicer(pkgs []*packages.Package, tab *table) *slicer {
-	prog, ssaPkgs := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
 	s := &slicer{
-		prog: prog, tab: tab,
+		tab:    tab,
 		module: map[*types.Package]*ssa.Package{}, info: map[*types.Package]*packages.Package{}, scanned: map[*ssa.Package]bool{},
-		known: map[*ssa.Function]bool{}, refs: map[*ssa.Function][]*ssa.Function{}, callers: map[*ssa.Function][]*ssa.Function{},
+		known: map[*ssa.Function]bool{}, callers: map[*ssa.Function][]*ssa.Function{},
 		methods: map[string][]*ssa.Function{}, direct: map[*ssa.Function]bool{}, serves: map[*ssa.Function]bool{},
-		writers: map[types.Object][]*types.Func{}, extWriters: map[*types.TypeName][]*types.Func{},
+		bearing: map[*types.TypeName]bool{}, writers: map[types.Object][]*types.Func{}, extWriters: map[*types.TypeName][]*types.Func{},
 	}
+	prog, ssaPkgs := s.createPackages(pkgs)
+	s.prog = prog
 	for i, p := range ssaPkgs {
 		if p != nil {
 			s.module[p.Pkg] = p
@@ -101,6 +105,117 @@ func newSlicer(pkgs []*packages.Package, tab *table) *slicer {
 	}
 	s.closeOver()
 	return s
+}
+
+// withoutErrors returns the source of a package without the declarations that
+// have a type error: a function loses the statement or its whole body, a
+// variable loses its first value. Broken says where they are. An error in another package,
+// or a missing embedded file, does not matter here, though go/packages marks
+// everything above it as ill-typed.
+func withoutErrors(p *packages.Package) (files []*ast.File, info *types.Info, broken []token.Pos) {
+	var at []token.Pos
+	for _, e := range p.TypeErrors {
+		if !e.Soft {
+			at = append(at, e.Pos)
+		}
+	}
+	if len(at) == 0 {
+		return p.Syntax, p.TypesInfo, nil
+	}
+	hit := func(n ast.Node) bool {
+		return slices.ContainsFunc(at, func(pos token.Pos) bool { return n.Pos() <= pos && pos < n.End() })
+	}
+	for _, f := range p.Syntax {
+		c := *f
+		c.Decls = slices.Clone(f.Decls)
+		for i, d := range c.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && hit(fd) {
+				g := *fd
+				g.Body = withoutStatements(fd.Body, hit)
+				c.Decls[i] = &g
+				broken = append(broken, fd.Pos())
+			}
+		}
+		files = append(files, &c)
+	}
+	in := *p.TypesInfo
+	in.InitOrder = slices.DeleteFunc(slices.Clone(in.InitOrder), func(v *types.Initializer) bool {
+		if hit(v.Rhs) {
+			broken = append(broken, v.Rhs.Pos())
+			return true
+		}
+		return false
+	})
+	return files, &in, broken
+}
+
+// withoutStatements leaves out the statements that are hit. One that declares a
+// name cannot be left out alone, because later ones use it: then the whole body is.
+func withoutStatements(b *ast.BlockStmt, hit func(ast.Node) bool) *ast.BlockStmt {
+	if b == nil || !hit(b) {
+		return nil
+	}
+	c := *b
+	c.List = nil
+	for _, st := range b.List {
+		if !hit(st) {
+			c.List = append(c.List, st)
+			continue
+		}
+		switch st := st.(type) {
+		case *ast.ExprStmt:
+		case *ast.AssignStmt:
+			if st.Tok == token.DEFINE {
+				return nil
+			}
+		default:
+			return nil
+		}
+	}
+	return &c
+}
+
+// createPackages is ssautil.Packages, but it leaves out only the declarations
+// that have a type error.
+func (s *slicer) createPackages(pkgs []*packages.Package) (*ssa.Program, []*ssa.Package) {
+	var fset *token.FileSet
+	for _, p := range pkgs {
+		if p.Fset != nil {
+			fset = p.Fset
+		}
+	}
+	if fset == nil {
+		fset = token.NewFileSet()
+	}
+	prog := ssa.NewProgram(fset, ssa.InstantiateGenerics)
+	made := map[*types.Package]bool{}
+	out := make([]*ssa.Package, len(pkgs))
+	for i, p := range pkgs {
+		if p.Types != nil && p.TypesInfo != nil && !made[p.Types] {
+			files, info, broken := withoutErrors(p)
+			for _, b := range broken {
+				s.skipped = append(s.skipped, Note{Pos: fset.Position(b), Text: "a declaration with a type error was not read"})
+			}
+			made[p.Types] = true
+			out[i] = prog.CreatePackage(p.Types, files, info, true)
+		}
+	}
+	var imports func(list []*types.Package)
+	imports = func(list []*types.Package) {
+		for _, p := range list {
+			if !made[p] {
+				made[p] = true
+				prog.CreatePackage(p, nil, nil, true)
+				imports(p.Imports())
+			}
+		}
+	}
+	for _, p := range pkgs {
+		if p.Types != nil {
+			imports(p.Types.Imports())
+		}
+	}
+	return prog, out
 }
 
 // routingPackages lists the packages that name a framework call or router type,
@@ -168,7 +283,16 @@ func (s *slicer) build(p *ssa.Package) {
 		return
 	}
 	s.scanned[p] = true
-	p.Build()
+	if !s.buildSSA(p) {
+		return
+	}
+	// A package that is found while the program is read can hold middleware too.
+	marks := len(s.direct) + len(s.serves)
+	defer func() {
+		if s.routing != nil && len(s.direct)+len(s.serves) > marks {
+			s.closeOver()
+		}
+	}()
 	var names []string
 	for n := range p.Members {
 		names = append(names, n)
@@ -188,6 +312,17 @@ func (s *slicer) build(p *ssa.Package) {
 			}
 		}
 	}
+}
+
+// buildSSA survives a package the SSA builder cannot handle.
+func (s *slicer) buildSSA(p *ssa.Package) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.skipped = append(s.skipped, Note{Pos: token.Position{Filename: p.Pkg.Path()}, Text: "the package could not be built and was not read"})
+		}
+	}()
+	p.Build()
+	return true
 }
 
 func (s *slicer) add(fn *ssa.Function) {
@@ -225,7 +360,6 @@ func (s *slicer) add(fn *ssa.Function) {
 }
 
 func (s *slicer) ref(from, to *ssa.Function) {
-	s.refs[from] = append(s.refs[from], to)
 	s.callers[to] = append(s.callers[to], from)
 	// An instance of a generic function, or the wrapper of a method value,
 	// belongs to no package and is only found where it is used.
@@ -284,11 +418,11 @@ func (s *slicer) addCall(fn *ssa.Function, c *ssa.CallCommon) {
 // closeOver finds every function that reaches a framework call, and every one
 // that reaches a call of another handler.
 func (s *slicer) closeOver() {
+	through := map[*ssa.Function][]*ssa.Function{} // callers through an interface
 	for _, iv := range s.invokes {
 		for _, m := range s.methods[iv.name] {
 			if types.Implements(m.Signature.Recv().Type(), iv.ifc) {
-				s.refs[iv.from] = append(s.refs[iv.from], m)
-				s.callers[m] = append(s.callers[m], iv.from)
+				through[m] = append(through[m], iv.from)
 			}
 		}
 	}
@@ -306,10 +440,61 @@ func (s *slicer) closeOver() {
 			}
 			out[f] = true
 			work = append(work, s.callers[f]...)
+			work = append(work, through[f]...)
 		}
 		return out
 	}
 	s.routing, s.handing = up(s.direct), up(s.serves)
+	s.bearers, s.through = nil, through
+	clear(s.bearing)
+	for _, fn := range s.funcs {
+		if s.routing[fn] && fn.Signature.Recv() != nil {
+			s.bearers = append(s.bearers, fn)
+		}
+	}
+}
+
+// bears reports a type with a method that registers routes. What a function of
+// such a type returns decides which routes there are, so it is always read.
+func (s *slicer) bears(t types.Type) bool {
+	if p, ok := types.Unalias(t).(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, ok := types.Unalias(t).(*types.Named)
+	if !ok || n.Obj().Pkg() == nil || s.module[n.Obj().Pkg()] == nil {
+		return false
+	}
+	b, seen := s.bearing[n.Obj()]
+	if !seen {
+		b = len(s.routingMethods(n, "")) > 0
+		s.bearing[n.Obj()] = b
+	}
+	return b
+}
+
+// routingMethods lists the methods that register routes and that a value of type
+// t may have; name "" means any.
+func (s *slicer) routingMethods(t types.Type, name string) (out []*ssa.Function) {
+	ifc, isIfc := t.Underlying().(*types.Interface)
+	for _, m := range s.bearers {
+		if name != "" && m.Name() != name {
+			continue
+		}
+		recv := m.Signature.Recv().Type()
+		if isIfc {
+			if o, _, _ := types.LookupFieldOrMethod(t, false, m.Pkg.Pkg, m.Name()); o != nil && types.Implements(recv, ifc) {
+				out = append(out, m)
+			}
+			continue
+		}
+		if p, ok := types.Unalias(recv).(*types.Pointer); ok {
+			recv = p.Elem()
+		}
+		if types.Identical(recv, t) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // source returns the project package a function is written in, or nil.
@@ -462,7 +647,7 @@ func (s *slicer) handedOut(info *types.Info, c *ast.CallExpr, fn *types.Func) {
 		o = info.Uses[f.Sel]
 	}
 	f, ok := o.(*types.Func)
-	if !ok || s.module[f.Pkg()] != nil {
+	if !ok || f.Pkg() == nil || s.module[f.Pkg()] != nil || readers[f.Pkg().Path()] || s.tab.framework(f.Pkg()) != nil {
 		return
 	}
 	for _, a := range c.Args {

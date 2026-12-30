@@ -82,6 +82,8 @@ type object struct {
 	why     string
 	// open marks a route that takes every path below its own (PathPrefix).
 	open bool
+	// temp marks a router that a handler makes for one request.
+	temp bool
 }
 
 func (o *object) root() *object {

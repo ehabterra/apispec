@@ -109,6 +109,7 @@ func (in *interp) object(k objectKey, kind typeKind) *object {
 			o.depth = o.parent.depth + 1
 		}
 		o.cell = in.baseCell(k.ctx, k.pos, "router "+strconv.Itoa(int(o.id)), nil)
+		o.temp = in.collect != nil
 		in.objects[k] = o
 	}
 	return o
@@ -388,6 +389,16 @@ func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee va
 					alt(func() value { return in.outside(c.Method, name, value{id}, args, c.Args, c.Signature()) })
 				}
 			default:
+				// The object is not known. Its methods that register routes are
+				// still read, for an object of which nothing is known.
+				if _, ok := a.(aUnk); ok && in.collect == nil {
+					for _, m := range in.sl.routingMethods(c.Value.Type(), name) {
+						alt(func() value {
+							in.note(pos, "which object this is called on is not known; "+m.String()+" was read for any")
+							return in.callFn(m, append([]value{value{id}}, args...), append([]ssa.Value{c.Value}, c.Args...), nil, ctx)
+						})
+					}
+				}
 				alt(func() value { return in.outside(c.Method, name, value{id}, args, c.Args, c.Signature()) })
 			}
 		}
@@ -453,14 +464,55 @@ func (in *interp) callFn(g *ssa.Function, args []value, avs []ssa.Value, bind *c
 	if len(g.Blocks) == 0 {
 		return in.skip(g, args)
 	}
-	if !wrapper && !in.sl.routing[g] && !slices.ContainsFunc(args, in.carriesRouting) && (in.collect == nil || !in.sl.handing[g]) {
+	if !wrapper && !in.sl.routing[g] && !in.givesRouting(g.Signature) && !slices.ContainsFunc(args, in.carriesRouting) && (in.collect == nil || !in.sl.handing[g]) {
 		if in.shapeOf(g).size > maxHelperSize || in.helpers >= maxHelperNest || in.collect != nil && !in.givesHandler(g.Signature) {
 			return in.skip(g, args)
 		}
-		in.helpers++
-		defer func() { in.helpers-- }()
+		return in.helper(g, args, bind, ctx)
 	}
-	return pack(in, in.run(g, args, bind, ctx))
+	// Not a helper: whatever limit the caller has does not count here.
+	limit, helpers, before := in.limit, in.helpers, in.instrs
+	in.limit, in.helpers = 0, 0
+	out := in.run(g, args, bind, ctx)
+	in.helpers = helpers
+	if limit > 0 {
+		in.limit = limit + in.instrs - before
+	}
+	return pack(in, out)
+}
+
+// helper reads a function that has no routing in it, for what it returns and
+// writes. One that takes too much work counts as not read at all.
+func (in *interp) helper(g *ssa.Function, args []value, bind *cell, ctx int32) value {
+	if in.costly[g] {
+		return in.skip(g, args)
+	}
+	in.helpers++
+	defer func() { in.helpers-- }()
+	if in.limit > 0 {
+		return pack(in, in.run(g, args, bind, ctx))
+	}
+	st, marked := in.st, len(in.marked)
+	in.limit = in.instrs + maxHelperCost
+	out := in.run(g, args, bind, ctx)
+	in.limit = 0
+	if !in.over {
+		return pack(in, out)
+	}
+	for _, o := range in.marked[marked:] {
+		delete(in.seen, o)
+	}
+	in.st, in.marked, in.over, in.dead, in.costly[g] = st, in.marked[:marked], false, false, true
+	return in.skip(g, args)
+}
+
+func (in *interp) givesRouter(sig *types.Signature) bool {
+	for i := range sig.Results().Len() {
+		if _, ok := in.tab.kindOf(sig.Results().At(i).Type()); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // carriesRouting reports a function value that registers routes, itself or
@@ -494,6 +546,15 @@ func (in *interp) carries(v value, depth int) bool {
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+func (in *interp) givesRouting(sig *types.Signature) bool {
+	for i := range sig.Results().Len() {
+		if in.sl.bears(sig.Results().At(i).Type()) {
+			return true
 		}
 	}
 	return false
@@ -738,7 +799,7 @@ func (in *interp) apply(row *Call, k typeKind, name string, o *object, args []va
 	case Same:
 		return self
 	case Serve:
-		in.served[o], in.anyServed = true, true
+		in.served[o.root()], in.anyServed = true, true
 		return in.unk(name)
 	case Prefix:
 		return in.str(o.fw.join("", o.within()))
@@ -822,15 +883,21 @@ func (in *interp) applyUse(row *Call, o *object, self value, args []value, avs [
 	return self
 }
 
+// mount puts the routers h hands requests to below o. It reports whether there
+// were any: a handler that sends a request back to its own router is an ordinary
+// route.
 func (in *interp) mount(o *object, p string, h value, whole bool, pos token.Pos) bool {
 	hs, unknown := in.delegates(h)
 	if unknown {
 		in.note(pos, "a handler that is not known is mounted at "+render(o.fw.join(o.within(), p)))
 	}
+	mounted := false
 	for _, x := range hs {
-		if x.o.root() == o.root() {
+		x.o = x.o.root()
+		if x.o == o.root() {
 			continue
 		}
+		mounted = true
 		l := link{parent: o, path: p, whole: whole, covers: o.fw.join(o.within(), p)}
 		if whole {
 			l.path = x.strip
@@ -842,12 +909,12 @@ func (in *interp) mount(o *object, p string, h value, whole bool, pos token.Pos)
 			}
 		}
 		if !slices.ContainsFunc(in.mounts[x.o], func(m link) bool {
-			return m.parent == l.parent && m.path == l.path && m.whole == l.whole && slices.Equal(m.mw, l.mw)
+			return m.parent == l.parent && m.path == l.path && m.covers == l.covers && m.whole == l.whole && slices.Equal(m.mw, l.mw)
 		}) {
 			in.mounts[x.o] = append(in.mounts[x.o], l)
 		}
 	}
-	return len(hs) > 0
+	return mounted
 }
 
 func (in *interp) register(row *Call, name string, o *object, args []value, avs []ssa.Value, ctx int32, pos token.Pos) value {
@@ -1042,7 +1109,8 @@ func (in *interp) first(lists value) []value {
 }
 
 func (in *interp) trace(fn *ssa.Function, recv value, bind *cell) []handed {
-	if in.tracing > 4 {
+	if in.tracing > maxWrappers {
+		in.note(fn.Pos(), "too many handlers around each other; not followed further")
 		return nil
 	}
 	st, from, collect := in.st, in.collectFrom, in.collect
@@ -1058,6 +1126,11 @@ func (in *interp) trace(fn *ssa.Function, recv value, bind *cell) []handed {
 	in.tracing--
 	var out []handed
 	for _, h := range got {
+		// A router made while a request is handled is not part of the program's
+		// routes.
+		if h.o.temp {
+			continue
+		}
 		if !slices.ContainsFunc(out, func(x handed) bool { return x.o == h.o && x.strip == h.strip }) {
 			out = append(out, h)
 		}
@@ -1094,8 +1167,10 @@ func (in *interp) outside(fn *types.Func, name string, recv value, args []value,
 		in.dead = true
 		return nil
 	}
-	if v, ok := in.pure(pkg, name, args, avs); ok {
-		return v
+	if recv == nil {
+		if v, ok := in.pure(pkg, name, args, avs); ok {
+			return v
+		}
 	}
 	full := name
 	if pkg != "" {
@@ -1165,22 +1240,26 @@ func (in *interp) passed(v value, t types.Type, to string) {
 		case aBox:
 			in.passed(a.v.vs[0], a.t, to)
 		case aObj:
-			in.anyServed, in.served[a.o] = true, true
+			// Only a parameter that takes requests is a server: chi.Walk is not.
+			if _, ok := t.Underlying().(*types.Signature); ok {
+				in.anyServed, in.served[a.o.root()] = true, true
+			}
 			in.note(token.NoPos, "a router is given to "+to+", which may add routes")
 		}
 	}
 }
 
 func (in *interp) serve(v value) {
-	in.anyServed = true
 	if len(v) == 1 && in.atoms[v[0]] == (aNull{}) {
 		return // the default router, which always counts as served
 	}
 	hs, unknown := in.delegates(v)
+	in.anyServed = in.anyServed || unknown || len(hs) > 0
 	for _, h := range hs {
-		in.served[h.o] = true
+		root := h.o.root() // chi's With gives a view of the same routes
+		in.served[root] = true
 		if h.strip != "" || len(in.first(h.wraps)) > 0 {
-			in.outer[h.o] = append(in.outer[h.o], h)
+			in.outer[root] = append(in.outer[root], h)
 		}
 	}
 	in.hidden = in.hidden || unknown

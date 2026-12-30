@@ -30,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/pprof"
 	"slices"
 	"sort"
 	"strings"
@@ -37,6 +38,8 @@ import (
 	"time"
 
 	"golang.org/x/tools/go/packages"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/ehabterra/apispec/internal/engine"
 	"github.com/ehabterra/apispec/internal/routermodel"
@@ -48,13 +51,25 @@ var (
 	truth   = flag.String("truth", "", "file of served routes")
 	root    = flag.String("root", ".", "directory that holds the projects of the truth file")
 	compare = flag.Bool("compare", false, "compare with the engine")
+	doc     = flag.String("doc", "", "with -compare: an OpenAPI document to compare with, instead of running the engine")
 	verbose = flag.Bool("v", false, "list every difference")
 	guard   = flag.String("guard", "^auth$", "names of the middleware that counts as a guard")
 )
 
 func main() {
 	log.SetFlags(0)
+	prof := flag.String("cpuprofile", "", "write a CPU profile")
 	flag.Parse()
+	if *prof != "" {
+		f, err := os.Create(*prof)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := pprof.StartCPUProfile(f); err != nil {
+			log.Fatal(err)
+		}
+		defer pprof.StopCPUProfile()
+	}
 	switch {
 	case *truth != "":
 		score()
@@ -92,7 +107,7 @@ func printOne(dir string) {
 		for _, l := range r.Middleware {
 			mw = append(mw, "["+strings.Join(l, " ")+"]")
 		}
-		fmt.Printf("%s %s %s %s %s:%d %s\n", verbs, r.Path, strings.Join(mw, "|"), r.Handler, filepath.Base(r.Pos.Filename), r.Pos.Line, r.Unknown)
+		fmt.Printf("%s %s %s %s %s:%d %s\n", verbs, r.Path, strings.Join(mw, "|"), r.Handler, filepath.Base(r.Pos.Filename), r.Pos.Line, strings.TrimSpace(r.Unknown+map[bool]string{true: " UNSERVED"}[r.Unserved]))
 	}
 	if *notes {
 		for _, n := range res.Notes {
@@ -177,7 +192,37 @@ func modelSet(res *routermodel.Result) (known set, unsure map[string]*regexp.Reg
 	return known, unsure
 }
 
+// document reads the routes of an OpenAPI file.
+func document(file string) (set, error) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	var d struct {
+		Paths map[string]map[string]any `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(raw, &d); err != nil {
+		return nil, err
+	}
+	s := set{}
+	for p, ops := range d.Paths {
+		for v, op := range ops {
+			if v = strings.ToUpper(v); slices.Contains(docable, v) {
+				g := "OPEN"
+				if m, ok := op.(map[string]any); ok && m["security"] != nil {
+					g = "GUARD"
+				}
+				s.add(v, p, g)
+			}
+		}
+	}
+	return s, nil
+}
+
 func engineSet(dir string) (set, error) {
+	if *doc != "" {
+		return document(*doc)
+	}
 	cfg := engine.DefaultEngineConfig()
 	cfg.InputDir = dir
 	if _, err := os.Stat(filepath.Join(dir, "c.yaml")); err == nil {
@@ -427,21 +472,28 @@ func scoreOne(name string, served set) (t tally) {
 }
 
 func compareOne(dir string) {
+	start := time.Now()
 	res, err := model(dir)
 	if err != nil {
 		log.Fatal(dir, " ", err)
 	}
+	took := time.Since(start)
 	known, unsure := modelSet(res)
 	doc, err := engineSet(dir)
 	if err != nil {
 		log.Fatal(dir, " ", err)
 	}
-	both := 0
+	both, held := 0, 0
 	var lines []string
 	for _, k := range sorted(doc) {
 		verb, p, _ := strings.Cut(k, " ")
 		if _, ok := known.has(verb, p); ok {
 			both++
+		} else if slices.ContainsFunc(sorted(unsure), func(u string) bool { return unsure[u].MatchString(k) }) {
+			held++
+			if !strings.Contains(p, "{}") || !strings.HasPrefix(p, "/{}") {
+				lines = append(lines, "with a hole: "+k)
+			}
 		} else {
 			lines = append(lines, "main only:  "+k)
 		}
@@ -455,7 +507,13 @@ func compareOne(dir string) {
 	for _, k := range sorted(unsure) {
 		lines = append(lines, "not known:  "+k)
 	}
-	fmt.Printf("== %s: both %d, engine %d, model %d + %d not known\n", filepath.Base(dir), both, len(doc), len(known), len(unsure))
+	log.Printf("%d instructions, %v", res.Instrs, took.Round(time.Millisecond))
+	if *notes {
+		for _, n := range res.Notes {
+			fmt.Printf("note %s:%d %s\n", n.Pos.Filename, n.Pos.Line, n.Text)
+		}
+	}
+	fmt.Printf("== %s: both %d, only with a part not known %d, engine %d, model %d + %d not known\n", filepath.Base(dir), both, held, len(doc), len(known), len(unsure))
 	for _, l := range lines {
 		fmt.Println("  ", l)
 	}

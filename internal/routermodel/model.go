@@ -25,6 +25,7 @@ import (
 	"cmp"
 	"go/token"
 	"go/types"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -71,12 +72,9 @@ func Analyze(pkgs []*packages.Package) *Result {
 	sl := newSlicer(pkgs, newTable())
 	res := &Result{}
 	notes := map[Note]bool{}
-	for _, p := range pkgs {
-		if p.Types == nil || p.IllTyped {
-			notes[Note{Pos: token.Position{Filename: p.PkgPath}, Text: "the package has type errors or uses one that has; it was not read"}] = true
-		}
-	}
+	reached := map[*types.Func]bool{}
 	finish := func(in *interp) {
+		maps.Copy(reached, in.seen)
 		res.Routes = append(res.Routes, in.routes()...)
 		for n := range in.notes {
 			notes[n] = true
@@ -101,7 +99,7 @@ func Analyze(pkgs []*packages.Package) *Result {
 	}
 	mains := 0
 	for _, p := range pkgs {
-		if sp := sl.module[p.Types]; p.Name == "main" && sp != nil && sl.scanned[sp] && sp.Func("main") != nil {
+		if sp := sl.module[p.Types]; p.Name == "main" && sp != nil && sl.scanned[sp] && sp.Func("main") != nil && len(sp.Func("main").Blocks) > 0 {
 			mains++
 			read([]*ssa.Function{sp.Func("main")})
 		}
@@ -109,7 +107,7 @@ func Analyze(pkgs []*packages.Package) *Result {
 	if mains == 0 {
 		var start []*ssa.Function
 		for _, fn := range sl.funcs {
-			if sl.routing[fn] && fn.Parent() == nil && fn.Synthetic == "" && len(sl.callers[fn]) == 0 {
+			if sl.routing[fn] && fn.Parent() == nil && fn.Synthetic == "" && len(sl.callers[fn]) == 0 && len(sl.through[fn]) == 0 {
 				start = append(start, fn)
 			}
 		}
@@ -117,6 +115,21 @@ func Analyze(pkgs []*packages.Package) *Result {
 			read(start)
 		}
 	}
+	for _, n := range sl.skipped {
+		notes[n] = true
+	}
+	for _, fn := range sl.funcs {
+		if o := outermost(fn); o != nil && sl.direct[fn] && !reached[o] {
+			notes[Note{Pos: sl.prog.Fset.Position(fn.Pos()), Text: fn.Name() + " makes router calls, but no program was seen to reach it"}] = true
+		}
+	}
+	// The same line can register on a router that is served and on one that is
+	// not (a test server, a second command); the served one answers for it.
+	served := map[token.Position]bool{}
+	for _, r := range res.Routes {
+		served[r.Pos] = served[r.Pos] || !r.Unserved
+	}
+	res.Routes = slices.DeleteFunc(res.Routes, func(r Route) bool { return r.Unserved && served[r.Pos] })
 	slices.SortStableFunc(res.Routes, compareRoutes)
 	res.Routes = slices.CompactFunc(res.Routes, func(a, b Route) bool { return compareRoutes(a, b) == 0 })
 	for n := range notes {
@@ -245,6 +258,7 @@ func (in *interp) places(o *object, mw value, busy map[*object]bool) (out []plac
 	}
 	for _, l := range links {
 		if l.whole && !below(l.covers, root.fw.join(l.path, at)) {
+			in.note(o.pos, "never served: requests for "+render(l.covers)+" keep that prefix, and the router below it has "+render(at))
 			continue
 		}
 		for _, up := range in.places(l.parent, l.mw, busy) {
