@@ -108,6 +108,98 @@ func appended() {
 // TestNilAtCallsControlFlow covers named results, captured writes in function
 // literals, target-specific break/continue state, nil comparisons, and
 // fallthrough between switch clauses.
+// TestNilAtCallsLoopCompareSelect covers condition-less loop exits, infeasible
+// nil comparisons, and blocking select fallthrough.
+func TestNilAtCallsLoopCompareSelect(t *testing.T) {
+	src := `package p
+func CALL(v []int) { _ = v }
+func fetch() []int { return nil }
+func conditionless() {
+	var items []int
+	for {
+		items = []int{}
+		break
+	}
+	CALL(items)
+}
+func infeasible() {
+	items := []int{}
+	if items != nil {
+		CALL(items)
+	}
+	CALL(items)
+}
+func nullable() {
+	items := fetch()
+	if items == nil {
+		CALL(items)
+	}
+}
+func blockingSelect() {
+	var items []int
+	ch := make(chan int)
+	select {
+	case <-ch:
+		items = []int{}
+	}
+	CALL(items)
+}
+func defaultSelect() {
+	var items []int
+	ch := make(chan int)
+	select {
+	case <-ch:
+		items = []int{}
+	default:
+	}
+	CALL(items)
+}
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset,
+	)
+	sites := map[string][]string{}
+	for _, fn := range file.Decls {
+		fd, ok := fn.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "CALL" {
+				sites[fd.Name.Name] = append(sites[fd.Name.Name], formatPosition(fset.Position(call.Pos())))
+			}
+			return true
+		})
+	}
+	wantNil := map[string][]bool{
+		"conditionless":  {false},
+		"infeasible":     {false, false},
+		"nullable":       {true},
+		"blockingSelect": {false},
+		"defaultSelect":  {true},
+	}
+	for name, want := range wantNil {
+		fn := md.FunctionInPackage("p", name)
+		if fn == nil || fn.NilAtCalls == nil {
+			t.Fatalf("%s: NilAtCalls is nil", name)
+		}
+		if len(sites[name]) != len(want) {
+			t.Fatalf("%s: got %d CALL sites, want %d", name, len(sites[name]), len(want))
+		}
+		for i, pos := range sites[name] {
+			got := slices.Contains(fn.NilAtCalls[pos], "items")
+			if got != want[i] {
+				t.Errorf("%s CALL #%d: NilAtCalls = %v, want items=%v", name, i, fn.NilAtCalls[pos], want[i])
+			}
+		}
+	}
+}
+
 func TestNilAtCallsControlFlow(t *testing.T) {
 	src := `package p
 func CALL(v []int) { _ = v }

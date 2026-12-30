@@ -164,15 +164,23 @@ func nilAtCalls(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet, metadat
 
 	start := make(nilState, len(f.tracked))
 	for v := range f.tracked {
-		start[v] = namedResults[v]
+		start[v] = nilValue{mayNil: namedResults[v]}
 	}
 	f.block(fn.Body.List, start)
 	return f.positions
 }
 
-// nilState says, per tracked variable, whether a value reaching the current
-// point can be nil. The map always holds every tracked variable.
-type nilState map[*types.Var]bool
+// nilValue says how a value reaching the current point relates to nil.
+// mayNil means nil can reach here; nonNil means the value is definitely
+// non-nil; neither means unknown, so a branch that requires nil is feasible.
+type nilValue struct {
+	mayNil bool
+	nonNil bool
+}
+
+// nilState says, per tracked variable, how a value reaching the current
+// point relates to nil. The map always holds every tracked variable.
+type nilState map[*types.Var]nilValue
 
 type nilBranchTarget struct {
 	isLoop       bool
@@ -217,8 +225,14 @@ func cloneNilState(s nilState) nilState {
 // it may be nil on either path.
 func mergeNilState(dst, src nilState) {
 	for v, b := range src {
-		if b {
-			dst[v] = true
+		a := dst[v]
+		switch {
+		case a.mayNil || b.mayNil:
+			dst[v] = nilValue{mayNil: true}
+		case a.nonNil && b.nonNil:
+			dst[v] = nilValue{nonNil: true}
+		default:
+			dst[v] = nilValue{}
 		}
 	}
 }
@@ -245,7 +259,7 @@ func (f *nilFlow) record(pos token.Pos, s nilState) {
 	}
 	names := []string{}
 	for v := range f.tracked {
-		if s[v] && f.nameCount[v.Name()] == 1 {
+		if s[v].mayNil && f.nameCount[v.Name()] == 1 {
 			names = append(names, v.Name())
 		}
 	}
@@ -277,6 +291,25 @@ func (f *nilFlow) isNilExpr(expr ast.Expr) bool {
 	}
 	_, isNil := f.info.ObjectOf(id).(*types.Nil)
 	return isNil
+}
+
+// isDefinitelyNonNil reports whether expr always evaluates to a non-nil
+// value: a composite or function literal, an address, or a make/new call.
+// A call through another function is unknown, not definitely non-nil.
+func (f *nilFlow) isDefinitelyNonNil(expr ast.Expr) bool {
+	switch e := ast.Unparen(expr).(type) {
+	case *ast.CompositeLit, *ast.FuncLit:
+		return true
+	case *ast.UnaryExpr:
+		return e.Op == token.AND
+	case *ast.CallExpr:
+		if id, ok := ast.Unparen(e.Fun).(*ast.Ident); ok && f.info != nil {
+			if b, ok := f.info.ObjectOf(id).(*types.Builtin); ok && (b.Name() == "make" || b.Name() == "new") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // nilComparison recognizes a direct comparison of a tracked variable with nil.
@@ -369,7 +402,7 @@ func (f *nilFlow) assign(st *ast.AssignStmt, s nilState) (nilState, bool) {
 	for _, r := range st.Rhs {
 		f.recordExpr(r, s)
 	}
-	next := map[*types.Var]bool{}
+	next := map[*types.Var]nilValue{}
 	for i, l := range st.Lhs {
 		id, ok := ast.Unparen(l).(*ast.Ident)
 		if !ok {
@@ -380,18 +413,22 @@ func (f *nilFlow) assign(st *ast.AssignStmt, s nilState) (nilState, bool) {
 			continue
 		}
 		// Any value settles the variable as not known to be nil; only the
-		// predeclared nil, and an append to itself, keep or make it nil.
-		nilNow := false
+		// predeclared nil, and an append to itself, keep or make it nil. A
+		// literal or allocation is also definitely non-nil; any other call
+		// result stays unknown.
+		val := nilValue{}
 		if len(st.Rhs) == len(st.Lhs) {
 			rhs := st.Rhs[i]
 			switch {
 			case f.isNilExpr(rhs):
-				nilNow = true
+				val = nilValue{mayNil: true}
 			case f.appendsToItself(rhs, v):
-				nilNow = s[v]
+				val = s[v]
+			case f.isDefinitelyNonNil(rhs):
+				val = nilValue{nonNil: true}
 			}
 		}
-		next[v] = nilNow
+		next[v] = val
 	}
 	for v, b := range next {
 		s[v] = b
@@ -421,11 +458,19 @@ func (f *nilFlow) decl(st *ast.DeclStmt, s nilState) {
 			}
 			switch {
 			case len(vs.Values) == 0:
-				s[v] = true
+				s[v] = nilValue{mayNil: true}
 			case len(vs.Values) == len(vs.Names):
-				s[v] = f.isNilExpr(vs.Values[i])
+				val := vs.Values[i]
+				switch {
+				case f.isNilExpr(val):
+					s[v] = nilValue{mayNil: true}
+				case f.isDefinitelyNonNil(val):
+					s[v] = nilValue{nonNil: true}
+				default:
+					s[v] = nilValue{}
+				}
 			default:
-				s[v] = false
+				s[v] = nilValue{}
 			}
 		}
 	}
@@ -470,7 +515,7 @@ func (f *nilFlow) block(stmts []ast.Stmt, s nilState) (nilState, bool) {
 // loop runs step to a fixed point: a write late in the body can reach a call
 // early in the next iteration, and a break or continue leaves the loop with
 // the state it saw. The state only ever grows, so the iteration ends.
-func (f *nilFlow) loop(step func(in nilState) nilState, pre nilState) nilState {
+func (f *nilFlow) loop(step func(in nilState) nilState, pre nilState, conditionless bool) (nilState, bool) {
 	cur := cloneNilState(pre)
 	target := &nilBranchTarget{isLoop: true}
 	f.targets = append(f.targets, target)
@@ -491,8 +536,18 @@ func (f *nilFlow) loop(step func(in nilState) nilState, pre nilState) nilState {
 		}
 		cur = next
 	}
+	breaks := target.breaks
 	f.targets = f.targets[:len(f.targets)-1]
-	return cur
+	if conditionless {
+		// A `for {}` loop has no zero-iteration exit: only a reachable break
+		// leaves it, and without one the statement after it is unreachable.
+		out := make(nilState, len(pre))
+		for _, b := range breaks {
+			mergeNilState(out, b)
+		}
+		return out, len(breaks) > 0
+	}
+	return cur, true
 }
 
 func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
@@ -543,13 +598,32 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 		f.recordExpr(st.Cond, s2)
 		thenState := cloneNilState(s2)
 		elseState := cloneNilState(s2)
+		thenFeasible := true
+		elseFeasible := true
 		if v, equalNil, ok := f.nilComparison(st.Cond); ok {
-			thenState[v] = equalNil
-			elseState[v] = !equalNil
+			if equalNil {
+				if s2[v].nonNil {
+					// The comparison with nil can never be true.
+					thenFeasible = false
+				} else {
+					thenState[v] = nilValue{mayNil: true}
+					elseState[v] = nilValue{nonNil: true}
+				}
+			} else {
+				if s2[v].nonNil {
+					// The comparison with nil can never be false.
+					elseFeasible = false
+				}
+				thenState[v] = nilValue{nonNil: true}
+				elseState[v] = nilValue{mayNil: true}
+			}
 		}
-		thenOut, thenFalls := f.block(st.Body.List, thenState)
-		elseOut, elseFalls := elseState, true
-		if st.Else != nil {
+		thenOut, thenFalls := thenState, false
+		if thenFeasible {
+			thenOut, thenFalls = f.block(st.Body.List, thenState)
+		}
+		elseOut, elseFalls := elseState, elseFeasible
+		if elseFeasible && st.Else != nil {
 			elseOut, elseFalls = f.stmt(st.Else, cloneNilState(elseState))
 		}
 		out := make(nilState, len(s2))
@@ -562,15 +636,14 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 		return out, thenFalls || elseFalls
 	case *ast.ForStmt:
 		s2, _ := f.simpleStmt(st.Init, cloneNilState(s))
-		out := f.loop(func(in nilState) nilState {
+		return f.loop(func(in nilState) nilState {
 			f.recordExpr(st.Cond, in)
 			bodyOut, _ := f.block(st.Body.List, cloneNilState(in))
 			if st.Post != nil {
 				bodyOut, _ = f.simpleStmt(st.Post, bodyOut)
 			}
 			return bodyOut
-		}, s2)
-		return out, true
+		}, s2, st.Cond == nil)
 	case *ast.RangeStmt:
 		f.recordExpr(st.X, s)
 		assignRange := func(in nilState) nilState {
@@ -580,15 +653,15 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 					continue
 				}
 				if v := f.varOf(id); v != nil {
-					in[v] = false
+					in[v] = nilValue{}
 				}
 			}
 			return in
 		}
-		out := f.loop(func(in nilState) nilState {
+		out, _ := f.loop(func(in nilState) nilState {
 			bodyOut, _ := f.block(st.Body.List, assignRange(cloneNilState(in)))
 			return bodyOut
-		}, cloneNilState(s))
+		}, cloneNilState(s), false)
 		return out, true
 	case *ast.SwitchStmt:
 		s2, _ := f.simpleStmt(st.Init, cloneNilState(s))
@@ -621,16 +694,13 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 		f.targets = append(f.targets, target)
 		out := make(nilState, len(s))
 		falls := false
-		hasDefault := false
 		for _, c := range st.Body.List {
 			cc, ok := c.(*ast.CommClause)
 			if !ok {
 				continue
 			}
 			base := cloneNilState(s)
-			if cc.Comm == nil {
-				hasDefault = true
-			} else {
+			if cc.Comm != nil {
 				base, _ = f.simpleStmt(cc.Comm, base)
 			}
 			co, cf := f.block(cc.Body, base)
@@ -644,10 +714,8 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 			falls = true
 		}
 		f.targets = f.targets[:len(f.targets)-1]
-		if !hasDefault {
-			mergeNilState(out, s)
-			falls = true
-		}
+		// A select without a default blocks until one clause is ready, so the
+		// pre-select state never falls through on its own.
 		return out, falls
 	default:
 		// Unreachable for well-formed Go: every statement type is above.
