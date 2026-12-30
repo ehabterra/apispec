@@ -36,6 +36,11 @@ func TestTestdata_ReturnedRouterVarCall(t *testing.T) {
 	if want := []string{"/lost", "/v/deep"}; !slices.Equal(have, want) {
 		t.Fatalf("paths %v, want %v", have, want)
 	}
+	for _, path := range have {
+		if out.Paths[path].Get == nil {
+			t.Errorf("GET %s is not documented", path)
+		}
+	}
 	var unknown []string
 	for _, r := range gen.UnknownPrefixes() {
 		unknown = append(unknown, r.Path)
