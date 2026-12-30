@@ -741,7 +741,7 @@ func (b *BasePatternMatcher) uniqueCallerArg(arg *metadata.CallArgument, node Tr
 	}
 	name := arg.GetName()
 	enclosing := enclosingFuncID(node)
-	if name == "" || enclosing == "" {
+	if name == "" || enclosing == "" || shadowedParam(node.GetEdge(), name) {
 		return nil, false
 	}
 
@@ -807,7 +807,7 @@ func paramArgOfEnclosingFunc(arg *metadata.CallArgument, node TrackerNodeInterfa
 		return nil, false
 	}
 	enclosing := edge.ParentFunction.BaseID()
-	if enclosing == "" {
+	if enclosing == "" || shadowedParam(edge, arg.GetName()) {
 		return nil, false
 	}
 	p := enclosingFrame(node, enclosing, true)
@@ -2472,6 +2472,11 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 				oneOfTypes = r.ambiguousConcreteSet(arg, typeNode, bodyType)
 			}
 			bodyType = resolved
+			if ref := paramOccurrence(typemodel.Parse(bodyType)); ref != nil && len(ref.Args) > 0 {
+				if filled, ok := resolveTypeParam(bodyType, typeNode, r.metadata()); ok {
+					bodyType = filled
+				}
+			}
 
 			// Apply dereferencing if needed
 			if r.pattern.Deref && strings.HasPrefix(bodyType, "*") {

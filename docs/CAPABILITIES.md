@@ -21,8 +21,8 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 ## Routing & handlers
 
 - Route groups, sub-routers, mounts and prefixes, including dependency-injected groups.
-- A group variable used for more than one group — with `g := r.Group("/v1")` and later `g = r.Group("/v2")`, each route gets the prefix and middleware of the group `g` held where the route is written. When an `if` may have changed it, the route is documented under each group it can be on.
-- Several routes in one statement (`r.GET("/x", get).DELETE("/y", del)`) in gin and fiber, each with its own content.
+- A group variable used for more than one group — with `g := r.Group("/v1")` and later `g = r.Group("/v2")`, each route gets the prefix and middleware of the group `g` held where the route is written. A group declared with `var g = r.Group("/v1")` is read the same way. When an `if` may have changed it, the route is documented under each group it can be on. Two cases are not read that way yet: a group *parameter* that is reassigned ([#1190](https://github.com/ehabterra/apispec/issues/1190)), and a copy of a group that an `if` without `else` replaces ([#1199](https://github.com/ehabterra/apispec/issues/1199)).
+- Several routes in one statement (`r.GET("/x", get).DELETE("/y", del)`) in gin and fiber, each with its own content, however long the chain is.
 - A handler on a gorilla/mux path prefix — `r.PathPrefix("/files/").Handler(h)` is `/files/{wildcard}`, with the rest of the path as a required parameter.
 - Function literals (anonymous handlers) and handler factories — a route registered as a *call* that returns the framework's handler type (`g.POST("/users", h.Create())`), including when dispatched through an interface implemented in another package. The factory may return a function literal, or an existing function or method by name (`return h.create`).
 - **House routers and house contexts, detected automatically** — a project that puts its own type in front of the framework is documented with no configuration. See [Automatic wrapper detection](CONFIGURATION.md#automatic-wrapper-detection).
@@ -63,9 +63,10 @@ no code changes, everything read from the AST, `go/types` and the call graph.
 - Assignment & alias tracking: `:=`, `=`, multi-assign, tuple returns, alias chains, latest-wins shadowing. Registration **paths** are read through the same tracking (`p := "/users"`, an alias chain, a variable prefix with a literal tail), through a type conversion (`r.Mount(string(prefix), sub)`), and — for a prefix a helper takes as a parameter — from the helper's call sites. Always subject to agreement: two branches assigning different paths, or two callers passing different prefixes, is reported as unresolvable rather than documented at one of them. A write that the registration cannot reach — below it in straight-line code — does not count against that agreement, while one below it *inside a loop* does, since a later iteration carries it back.
 - Composite literals, maps, slices, fixed-size and variable-length arrays (`[16]byte`, `[5]int`, `[...]int`), pointers and automatic dereferencing, selectors and nested field access.
 - Maps are objects whose `additionalProperties` is the value's schema, whatever the key, as long as `encoding/json` can write it: a string, an integer, a type named after one of them, or a type with `MarshalText`. `map[int]Item` and `map[string]Item` get the same schema (non-string keys from v0.5.18). A map with a key it cannot write (`map[float64]string`) stays a bare object.
+- A struct that gets `MarshalJSON` or `MarshalText` from an embedded type is documented as what it writes: `struct{ time.Time }` is a `date-time` string, not an object.
 - Struct fields, embedded fields, and tag-based metadata (`json`, `xml`, `form`, `validate`, …).
 - Inline (anonymous) struct types as request/response bodies and as nested fields — captured structurally from `go/types`, so the inline schema shows real properties and resolves named field types to `$ref`s.
-- Generics on functions and parametric types — `Page[User]` and `Page[Product]` get distinct schemas, and written, multi-parameter, nested and compiler-*inferred* instantiations all resolve.
+- Generics on functions and parametric types — `Page[User]` and `Page[Product]` get distinct schemas, and written, multi-parameter, nested and compiler-*inferred* instantiations of a type all resolve. Some generic *functions* don't yet: a helper that calls another generic function ([#1150](https://github.com/ehabterra/apispec/issues/1150)) and a handler factory called with written type arguments ([#1176](https://github.com/ehabterra/apispec/issues/1176)).
 - Function-local named types used as bodies, emitted as real component schemas rather than dangling `$ref`s.
 - External package types resolved to underlying primitives, with `externalTypes` for custom overrides. Well-known types (`uuid.UUID`, `decimal.Decimal`, `json.RawMessage` and others) are recognised by their full import path, so another package's `uuid.UUID` is documented as the type it is (from v0.5.18). For a fork that is written the same way on the wire, add a `typeMapping` entry.
 - `go-playground/validator` tags mapped to OpenAPI constraints, routed by field type (`min` on a string → `minLength`, on a number → `minimum`, on a slice → `minItems`), with `dive` applying post-`dive` rules to elements and map values. A limit of zero is written like any other (`min=0` gives `minimum: 0`).
@@ -117,7 +118,7 @@ would each misparse the other's calls.
 | Framework API + plain `net/http` ServeMux endpoints in one binary | ✅ both documented |
 | Two frameworks side by side (e.g. gin API + mux admin router) | ✅ both documented, correct verbs |
 | Raw `*http.Request` reads (headers, query, `PathValue`) inside framework handlers | ✅ documented as parameters |
-| A framework router **mounted under** a `net/http` mux (`root.Handle("/api/", http.StripPrefix("/api", chiRouter))`) | ✅ the mount prefix composes across the boundary (`/api/users`) |
+| A framework router **mounted under** a `net/http` mux (`root.Handle("/api/", http.StripPrefix("/api", chiRouter))`) | ✅ the mount prefix composes across the boundary (`/api/users`), when `chiRouter` is a variable or a function result of the router's own type. A function that returns it as `http.Handler` hides its routes; see [LIMITATIONS.md](LIMITATIONS.md#what-apispec-does-not-state) |
 | Mounts wired through a *secondary* framework's own `Mount`-style calls | ✅ those patterns are receiver-scoped in their home configs, so they survive the merge |
 | Which framework is *primary* changing the output (it is decided by file-walk order) | ✅ it doesn't — every framework keeps its own patterns and type mappings whichever one leads, pinned by a rename-invariance test that compares the two specs in full |
 | A user-supplied `--config` | framework **patterns** are never auto-augmented — what you write is what matches. Library *presets* still apply on top (auth-scheme mappings by import, and CLI entrypoint fields) |
@@ -350,7 +351,7 @@ dangles.
 
 APISpec detects auth middleware and marks the routes it protects, framework-agnostically. Detection has two halves, both config-driven:
 
-- **Scope** (`framework.securityPatterns`) — recognises *how* middleware is applied and how far it reaches: `router` (chi/echo/gin/mux `Use`), `subtree` (group/route closures), `route` (chi `r.With(mw).Get(...)`, per-route middleware args), and `wrapper` (a handler wrapped by an auth function).
+- **Scope** (`framework.securityPatterns`) — recognises *how* middleware is applied and how far it reaches: `router` (chi/echo/gin/mux `Use`), `subtree` (group/route closures), `route` (chi `r.With(mw).Get(...)`, per-route middleware args), and `wrapper` (a handler wrapped by an auth function, in `net/http`, gorilla/mux and httprouter).
 - **Identity → scheme** (`securityMappings`) — resolves *which middleware* to one or more OpenAPI security requirements, by function name, package, and/or receiver type.
 
 ```go
@@ -380,7 +381,7 @@ r.Route("/orders", func(r chi.Router) {
 
 When the variable may hold middleware with different security at the route, for example after an `if`, the operation gets no `security` and the variable is listed with the unresolved middleware. If every value it may hold documents the same security, that security is kept. **Some places are not read at all**: middleware kept in a struct field or a package variable, received as a function parameter ([#1044](https://github.com/ehabterra/apispec/issues/1044)), or spread from a list ([#797](https://github.com/ehabterra/apispec/issues/797)). Those routes are documented as open, and neither the default output nor `--strict` says so. For a field, a variable or a parameter, a `securityMappings` entry for its name (`functionNameRegex: ^login$`) brings the security back. Check the routes you expect to be protected.
 
-When a custom middleware can't be mapped to a scheme automatically, `apispec` **warns and lists** the unresolved middleware; `apispecui` surfaces the same list with a picker to assign a scheme interactively. To map one yourself:
+Your own middleware is recognised when it calls one of those libraries. Any other needs an entry in `securityMappings`. When APISpec sees that an unmapped one reads a credential or answers 401, it **warns and lists** it (without any `securityMappings` in the project, only `--strict` reports it), and `apispecui` shows the same list with a picker to assign a scheme. It does not notice every one: a function wrapped around a handler passes without a warning ([which ones](LIMITATIONS.md#what-apispec-does-not-state)). So map the auth middleware you know you have:
 
 ```yaml
 securityMappings:

@@ -275,7 +275,7 @@ func DefaultEchoConfig() *APISpecConfig {
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
 				SinkVarRegexes:              sinkVars(),
 			},
-			CredentialReads: frameworkCredentialReads(echoContextType),
+			CredentialReads: frameworkCredentialReads(echoContextType, `^(GetHeader|GetQuery|Query|QueryParam|FormValue|PostForm|Param)$`),
 			UpgradePatterns: frameworkUpgradePatterns(),
 			// `return echo.ErrForbidden`: the HTTPErrorHandler writes the
 			// status the sentinel carries and serializes the *HTTPError

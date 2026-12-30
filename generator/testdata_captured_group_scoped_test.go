@@ -26,9 +26,8 @@ import (
 // `/api/...` because it sits there, and putting it at the router's own place
 // would document `/users` for `/api/v1/users`.
 //
-// The stored literal called inside the groups is not documented while nothing
-// expands a literal held in a local (#1027); the set is exact so that it can
-// only appear under its whole prefix.
+// The set is exact so that the stored literal called inside the groups can only
+// appear under its whole prefix.
 func TestTestdata_CapturedGroupScoped(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "captured_group_scoped", houseRouterConfig("captured_group_scoped"))
 	noDanglingRefs(t, out)
@@ -36,7 +35,7 @@ func TestTestdata_CapturedGroupScoped(t *testing.T) {
 
 	have := mapPathKeys(out.Paths)
 	slices.Sort(have)
-	want := []string{"/direct/d", "/plain"}
+	want := []string{"/api/v1/users", "/direct/d", "/plain"}
 	if !slices.Equal(have, want) {
 		t.Fatalf("paths\n have %v\n want %v", have, want)
 	}

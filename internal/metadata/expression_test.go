@@ -85,6 +85,22 @@ func TestHandleCallExpr_SkipsTupleReturn(t *testing.T) {
 		"tuple-returning calls must not collapse to a single Type")
 }
 
+// TestExprToCallArgument_FuncLitCallWithoutTypesInfo pins that a syntax-only
+// caller (no go/types info) can convert an immediately-invoked function
+// literal without panicking when parameter binding is skipped.
+func TestExprToCallArgument_FuncLitCallWithoutTypesInfo(t *testing.T) {
+	fset := token.NewFileSet()
+	meta := &Metadata{StringPool: NewStringPool()}
+	call, err := parser.ParseExprFrom(fset, "expr.go", "func() {}()", 0)
+	if err != nil {
+		t.Fatalf("ParseExprFrom: %v", err)
+	}
+
+	arg := ExprToCallArgument(call, nil, "pkg", fset, meta)
+	assert.NotNil(t, arg)
+	assert.Equal(t, KindCall, arg.GetKind())
+}
+
 func TestHandleIndexListExpr(t *testing.T) {
 	fset := token.NewFileSet()
 	info := &types.Info{}

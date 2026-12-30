@@ -45,7 +45,8 @@ const (
 	StrictSecurity StrictCategory = "security"
 
 	// StrictPaths: registrations that produced no documented operation at all —
-	// a path built at runtime, or a run where nothing matched.
+	// a path built at runtime, or a run where nothing matched — and those
+	// documented at a path that may lack its prefix.
 	StrictPaths StrictCategory = "paths"
 
 	// StrictTruncation: an expansion budget stopped the walk, so an operation is
@@ -217,6 +218,8 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 			e.routeDiscovery.CallEdges, e.routeDiscovery.Packages)
 	}
 
+	add(StrictPaths, len(e.unknownPrefixes), "%s", e.unknownPrefixSummary())
+
 	// Thin responses are the measured cost of the instance cap, which is the
 	// number issue #296 asked for: the cap's own truncation count runs to
 	// millions on a large project and is almost always harmless, so it cannot be
@@ -233,6 +236,11 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 		add(StrictTruncation, 1,
 			"tree expansion stopped at the node budget (%d) — the spec is incomplete by an unknown amount, raise --max-nodes",
 			e.expansionStats.Limit)
+	}
+	if n := e.expansionStats.ChildLimitCount; n > 0 {
+		add(StrictTruncation, n,
+			"calls past the limit of %d on one router or function were left out, in %d function(s): %s — routes may be missing or at a wrong path, raise --max-children",
+			e.expansionStats.ChildLimit, n, strings.Join(e.expansionStats.ChildLimitNames, ", "))
 	}
 	// One finding per budget rather than one total: the flag to reach for is the
 	// budget's own, so a count that merged two of them would name neither.

@@ -8,95 +8,70 @@ The `generator` package provides a simple, public API to generate OpenAPI specif
 package main
 
 import (
-    "fmt"
-    "github.com/ehabterra/apispec/generator"
-    "github.com/ehabterra/apispec/spec"
+	"fmt"
+
+	"github.com/ehabterra/apispec/generator"
 )
 
 func main() {
-    // Create a generator with default configuration
-    gen := generator.NewGenerator(nil)
-    
-    // Generate OpenAPI spec from a directory
-    spec, err := gen.GenerateFromDirectory("./my-api")
-    if err != nil {
-        panic(err)
-    }
-    
-    fmt.Printf("Generated API with %d paths\n", len(spec.Paths))
+	// nil: detect the framework and use its defaults.
+	gen := generator.NewGenerator(nil)
+
+	openapi, err := gen.GenerateFromDirectory("./my-api")
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Printf("Generated API with %d paths\n", len(openapi.Paths))
 }
 ```
 
 ## Using Custom Configuration
 
-You can pass a custom `APISpecConfig` object to customize the generation:
+Start from the defaults of your framework and layer your own YAML over them, as
+the CLI does with `--config`. The keys are in
+[docs/CONFIGURATION.md](../docs/CONFIGURATION.md).
 
 ```go
 package main
 
 import (
-    "fmt"
-    "github.com/ehabterra/apispec/generator"
-    "github.com/ehabterra/apispec/spec"
-    intspec "github.com/ehabterra/apispec/internal/spec"
+	"fmt"
+
+	"github.com/ehabterra/apispec/generator"
+	"github.com/ehabterra/apispec/spec"
 )
 
 func main() {
-    // Create a custom configuration
-    customConfig := &spec.APISpecConfig{
-        Info: spec.Info{
-            Title:       "My Custom API",
-            Description: "This is a custom API configuration",
-            Version:     "2.0.0",
-        },
-        Framework: intspec.FrameworkConfig{
-            RoutePatterns: []intspec.RoutePattern{
-                {
-                    CallRegex:      "^HandleFunc$",
-                    PathFromArg:    true,
-                    HandlerFromArg: true,
-                    PathArgIndex:   0,
-                    MethodArgIndex: -1,
-                    HandlerArgIndex: 1,
-                    RecvTypeRegex:  "^net/http(\\.\\*ServeMux)?$",
-                },
-            },
-        },
-        Defaults: intspec.Defaults{
-            RequestContentType:  "application/json",
-            ResponseContentType: "application/json",
-            ResponseStatus:      200,
-        },
-    }
-    
-    // Create generator with custom config
-    gen := generator.NewGenerator(customConfig)
-    
-    // Generate OpenAPI spec
-    spec, err := gen.GenerateFromDirectory("./my-api")
-    if err != nil {
-        panic(err)
-    }
-    
-    fmt.Printf("Generated API: %s v%s\n", spec.Info.Title, spec.Info.Version)
+	cfg, err := spec.ApplyAPISpecConfigYAML([]byte(`
+info:
+  title: My Custom API
+  version: 2.0.0
+naming:
+  operationId: method-path
+  schemaNames: short
+`), spec.DefaultChiConfig())
+	if err != nil {
+		panic(err)
+	}
+
+	openapi, err := generator.NewGenerator(cfg).GenerateFromDirectory("./my-api")
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Printf("%s v%s: %d paths\n", openapi.Info.Title, openapi.Info.Version, len(openapi.Paths))
 }
 ```
 
-## Configuration Priority
+Use `spec.LoadAPISpecConfigOnto(path, base)` for a file.
 
-The generator follows this priority order for configuration:
+## What the run could not read
 
-1. **Direct APISpecConfig object** (highest priority) - If passed to `NewGenerator()`
-2. **Config file** - If specified via `ConfigFile` field
-3. **Auto-detected framework defaults** - If no config is provided
-
-## Features
-
-- **Framework Detection**: Automatically detects Gin, Chi, Echo, Fiber, or net/http
-- **Custom Patterns**: Define custom route extraction patterns
-- **Type Mapping**: Map Go types to OpenAPI schemas
-- **External Types**: Handle external types like database primitives
-- **Metadata Generation**: Generate detailed metadata about your codebase
+After a run, the generator says what is missing from the document:
+`UnresolvedPaths()`, `TruncatedOperations()`, `ThinOperations()`, `UnresolvedRefs()`
+and `PathParamMismatches()`. Check them before you publish the result; the shapes
+that nothing reports are in [docs/LIMITATIONS.md](../docs/LIMITATIONS.md).
 
 ## Error Handling
 

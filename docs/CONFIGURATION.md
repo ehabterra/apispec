@@ -426,9 +426,13 @@ struct tags. A type used as both gets the response's view.
 
 ## Security: `security`, `securitySchemes`, `securityMappings`
 
-Most auth setups are detected with **no config** (see the README
-[Security & authentication detection](CAPABILITIES.md#security--authentication-detection)
-section). Add config only for custom middleware.
+The common JWT and auth libraries are detected with **no config** (see
+[Security & authentication detection](CAPABILITIES.md#security--authentication-detection)).
+Your own auth middleware needs a `securityMappings` entry, unless it calls one of
+them. Once a project has at least one mapping, APISpec warns about unmapped auth
+middleware that it notices; without any, only `--strict` reports it. It does
+[not notice every form](LIMITATIONS.md#what-apispec-does-not-state), so don't wait
+for the warning.
 
 ```yaml
 # Document-level requirement (applies to all operations unless overridden)
@@ -574,6 +578,8 @@ Sub-keys of `framework`:
 | `entrypointPatterns` | Struct fields holding a function a library calls back (a CLI `Action`/`RunE`), so routes registered there are reachable. Presets apply from your imports. |
 | `upgradePatterns` | Calls that switch the connection to another protocol (gorilla/websocket `Upgrader.Upgrade`, coder/websocket and nhooyr.io/websocket `Accept`, gofiber's `websocket.New`). See [Connection upgrades](#connection-upgrades). |
 | `handlerInterfaceMethods` | Method names that make a type a handler (`ServeHTTP`), so a route registered with a handler *value* is followed into it. |
+| `credentialReads` | How a middleware without a mapping is recognised as authentication, so that it can be reported: the calls that read a credential (`accessors`, `namedReads` with `nameRegexes`) and the statuses that refuse one (`refusalStatuses`, `401` by default). It only decides what is reported, never what is documented. |
+| `errorSentinels` | Error values a framework turns into a response (`return echo.ErrForbidden`). See [Returned error sentinels](#returned-error-sentinels). |
 | `validateTags` | Struct-tag keys the framework validates with, read with `go-playground/validator` rule syntax beside `validate`. Their rules set `required` and constraints on request bodies and struct-bound parameters. The gin preset sets `binding`; add a key if your project validates under another one. |
 | `ignoredHeaders` | Request headers that are **not** documented as header parameters. Holds the headers a proxy sets by default; see [Ignored request headers](#ignored-request-headers). |
 | `requestContext` | Which receivers/accessors mark a "request body" source. Its `typeRegexes` are also what a param pattern with `requireRequestOrigin` checks against: a query key is read off the request only when its `url.Values` traces to a value of one of these types, so `u.Query().Get(k)` on a URL parsed from configuration is not a parameter. |

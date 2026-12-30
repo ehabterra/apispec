@@ -15,6 +15,11 @@
 package spec
 
 import (
+	"go/token"
+	"go/types"
+	"slices"
+	"strings"
+
 	"github.com/ehabterra/apispec/internal/metadata"
 	"github.com/ehabterra/apispec/internal/typemodel"
 )
@@ -52,6 +57,16 @@ func resolveTypeParam(goType string, node TrackerNodeInterface, meta *metadata.M
 	core := paramOccurrence(ref)
 	if core == nil || core.Name == "" {
 		return goType, false
+	}
+
+	// An instance over the parameters (`Env[T]`) is not one itself: what they
+	// were given goes into its arguments (issue #1192).
+	if len(core.Args) > 0 {
+		out := ref.Clone()
+		if !fillTypeArgs(paramOccurrence(out), node, meta) {
+			return goType, false
+		}
+		return out.String(), true
 	}
 
 	bound, ok := node.GetTypeParamMap()[core.Name]
@@ -149,4 +164,115 @@ func isDeclaredTypeParam(name string, node TrackerNodeInterface, meta *metadata.
 		}
 	}
 	return false
+}
+
+// fillTypeArgs replaces, in the type arguments of t and at any depth, each type
+// parameter of the function that wrote the type with what it was given, and
+// reports whether there was one. All are read from the same bindings, so
+// `Pair[B, A]` does not feed on its own output.
+func fillTypeArgs(t *typemodel.TypeRef, node TrackerNodeInterface, meta *metadata.Metadata) bool {
+	changed := false
+	for _, arg := range t.Args {
+		changed = fillTypeArg(arg, t.Pkg, node, meta) || changed
+	}
+	return changed
+}
+
+// fillTypeArg does that for one argument of a type declared in genericPkg: the
+// names inside its constructors, a map's key as well as its value.
+func fillTypeArg(c *typemodel.TypeRef, genericPkg string, node TrackerNodeInterface, meta *metadata.Metadata) bool {
+	switch {
+	case c == nil:
+		return false
+	case c.Kind == typemodel.KindMap:
+		key := fillTypeArg(c.Key, genericPkg, node, meta)
+		return fillTypeArg(c.Elem, genericPkg, node, meta) || key
+	case c.Kind != typemodel.KindNamed:
+		return fillTypeArg(c.Elem, genericPkg, node, meta)
+	case len(c.Args) > 0:
+		return fillTypeArgs(c, node, meta)
+	}
+
+	// A qualified name that its package declares is left alone. A type string
+	// does not say whether it was written here: `makeEnv()` returning
+	// `Env[User]` means the declared User, also inside a function whose own
+	// parameter is called User.
+	pkg := c.Pkg
+	if pkg != "" && meta != nil && meta.TypeInPackage(pkg, c.Name) != nil {
+		return false
+	}
+	// A type string built from the source (a local's `lib.Env[T]`) writes its
+	// arguments bare. Such a name is read where it was written, unless the
+	// generic type's own package declares a type called that.
+	if pkg == "" && meta != nil && meta.TypeInPackage(genericPkg, c.Name) != nil {
+		pkg = genericPkg
+	}
+	bound, ok := writerBinding(pkg, c.Name, node, meta)
+	if !ok {
+		return false
+	}
+	ref := typemodel.Parse(bound)
+	// An anonymous struct has no component of its own, and the mapper documents
+	// an instance over one as the struct alone, without its envelope.
+	if bound == "" || isAnonStructLiteral(bound) || namesTypeParam(ref) {
+		ref = typemodel.Parse(unresolvedTypeParamType)
+	}
+	*c = *ref.Clone()
+	return true
+}
+
+// writerBinding reports whether pkg.name is a type parameter of the function the
+// node's call is written in, and what the call that entered that function gave
+// it ("" when no such call is above the node).
+//
+// Neither the name nor the node's merged bindings are enough. A caller's
+// parameter called User does not make a helper's `Env[User]` generic, and a
+// generic helper between the function and the write (`run[Order](func() {…})`)
+// has a binding of its own for the same name `T`.
+func writerBinding(pkg, name string, node TrackerNodeInterface, meta *metadata.Metadata) (string, bool) {
+	edge := node.GetEdge()
+	if edge == nil || meta == nil || name == "" {
+		return "", false
+	}
+	writer := bodyOwner(edge)
+	declares := func() bool {
+		// A method has no type parameters of its own, and its receiver's are
+		// filled by receiverInstance.
+		if getString(meta, writer.RecvType) != "" || pkg != "" && pkg != getString(meta, writer.Pkg) {
+			return false
+		}
+		fn := meta.FunctionInPackage(getString(meta, writer.Pkg), getString(meta, writer.Name))
+		return fn != nil && slices.Contains(fn.TypeParams, name)
+	}
+	for cur := node.GetParent(); cur != nil; cur = cur.GetParent() {
+		e := cur.GetEdge()
+		if e == nil || !sameFunction(meta, &e.Callee, writer) {
+			continue
+		}
+		// A literal that is called where it is written is its own callee: the
+		// function is the one around the call.
+		if strings.HasPrefix(getString(meta, writer.Name), metadata.FuncLitPrefix) {
+			writer = bodyOwner(e)
+			continue
+		}
+		if !declares() {
+			return "", false
+		}
+		return e.TypeParamMap[name], true
+	}
+	return "", declares()
+}
+
+// namesTypeParam reports whether t still holds a type parameter. go/types writes
+// every declared type with its package, so a bare name that is not predeclared
+// is a parameter that was handed on (`helper[U]` called with the caller's T).
+func namesTypeParam(t *typemodel.TypeRef) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind == typemodel.KindNamed && t.Pkg == "" && token.IsIdentifier(t.Name) &&
+		types.Universe.Lookup(t.Name) == nil {
+		return true
+	}
+	return namesTypeParam(t.Key) || namesTypeParam(t.Elem) || slices.ContainsFunc(t.Args, namesTypeParam)
 }
