@@ -847,8 +847,9 @@ func (t *LazyTree) groupUnknownAt(edge *metadata.CallGraphEdge) bool {
 // beneath that router and not in the body of its function. Left in the body it
 // has no known prefix, so its path is reported as perhaps incomplete.
 func (n *LazyNode) routerUnknown() bool {
+	reg := n
 	for ; n != nil && n.viaVar; n = n.parent {
-		if !n.isArgument && onLocal(n.edge) && n.inUnboundBody() && !n.scopedByNesting() {
+		if !n.isArgument && onLocal(n.edge) && n.inUnboundBody(n == reg) && !n.scopedByNesting() {
 			return true
 		}
 	}
@@ -920,7 +921,7 @@ func onLocal(edge *metadata.CallGraphEdge) bool {
 // inUnboundBody reports whether n is listed among the calls of its function's
 // body, and the function is not a callback that a Route or Group call hands a
 // router of its own (`r.Route("/x", func(q chi.Router) { q.Get(…) })`).
-func (n *LazyNode) inUnboundBody() bool {
+func (n *LazyNode) inUnboundBody(first bool) bool {
 	p := n.parent
 	if p == nil {
 		return true
@@ -931,10 +932,10 @@ func (n *LazyNode) inUnboundBody() bool {
 	if n.handedByCallback() {
 		return false
 	}
-	// The frame of a router argument that stays under the call it is handed to
-	// found no producer for it: it is replaced, copied from another router or read
+	// The registration's own frame of a router argument that stays under the call
+	// it is handed to found no producer for it: it is replaced, copied from another router or read
 	// from somewhere, and which router it is cannot be said.
-	if p.isArgument && p.arg != nil && p.arg.GetKind() == metadata.KindIdent && p.parent != nil && p.parent.edge == p.edge {
+	if p.isArgument && p.arg != nil && p.arg.GetKind() == metadata.KindIdent && p.parent != nil && p.parent.edge == p.edge && first {
 		return true
 	}
 	if metadata.StripToBase(p.GetKey()) == n.edge.Caller.BaseID() {

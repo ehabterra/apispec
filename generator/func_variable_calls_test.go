@@ -330,3 +330,56 @@ func h(c *gin.Context) { c.Status(204) }
 		})
 	}
 }
+
+// TestFuncVariableMethodValueAndFactory: a method value is pinned to its call
+// only where its receiver certainly holds the same router at the call (a
+// parameter never written, a local with no write another function can make);
+// a group a function variable makes is a known router, while one the function
+// returns on to its caller is not (#999).
+func TestFuncVariableMethodValueAndFactory(t *testing.T) {
+	const head = `package main
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) { c.Status(204) }
+
+func makeGroup(r *gin.Engine) *gin.RouterGroup { return r.Group("/mk") }
+func viaRet(r *gin.Engine) *gin.RouterGroup    { mk := makeGroup; return mk(r) }
+`
+	cases := []struct {
+		name, decl, call string
+		want             []string // documented paths
+		reported         []string // paths reported as without prefix
+	}{
+		{"factory", ``,
+			"mk := makeGroup\n\tbase := mk(r)\n\tbase.GET(\"/base\", h)\n\tviaRet(r).GET(\"/ret\", h)\n\td := makeGroup(r)\n\td.GET(\"/direct\", h)", []string{"/mk/base", "/mk/direct", "/ret"}, nil}, // /ret is served at /mk/ret: not reported, as before (the router is a call result)
+		{"parameter replaced", `func paramRecv(g *gin.RouterGroup) { get := g.GET; g = g.Group("/newp"); get("/orig", h) }`,
+			"paramRecv(r.Group(\"/po\"))", nil, nil},
+		{"literal writes", `func f(r *gin.Engine) { g := r.Group("/lo"); swap := func() { g = r.Group("/ln") }; get := g.GET; swap(); get("/viaLit", h) }`,
+			"f(r)", nil, nil},
+		{"parameter kept", `func paramKept(g *gin.RouterGroup) { get := g.GET; get("/kept", h) }`,
+			"paramKept(r.Group(\"/pk\"))", []string{"/pk/kept"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := head + tc.decl + "\nfunc main() {\n\tr := gin.New()\n\t" + tc.call + "\n\t_ = r.Run()\n}\n"
+			gen := NewGenerator(spec.DefaultGinConfig())
+			out := generateSourceWith(t, gen, "func_variable_router_gin", src)
+			got := mapPathKeys(out.Paths)
+			slices.Sort(got)
+			want := slices.Clone(tc.want)
+			slices.Sort(want)
+			if !slices.Equal(got, want) && (len(want) != 0 || len(got) != 0) {
+				t.Errorf("paths\n got  %v\n want %v", got, want)
+			}
+			var reported []string
+			for _, r := range gen.UnknownPrefixes() {
+				reported = append(reported, r.Path)
+			}
+			slices.Sort(reported)
+			if !slices.Equal(reported, tc.reported) && (len(reported) != 0 || len(tc.reported) != 0) {
+				t.Errorf("reported\n got  %v\n want %v", reported, tc.reported)
+			}
+		})
+	}
+}

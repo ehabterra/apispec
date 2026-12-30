@@ -95,7 +95,7 @@ var knownRouteGaps = map[string][]routeGap{
 		{999, "on purpose: which function or router the variable holds at the call is not known", []string{
 			"GET /amb/plain", "GET /fld/field", "GET /old/moved", "GET /ptr/b", "GET /v1/x",
 		}},
-		{0, "truth: the paths come from a loop; we document the placeholder /param/{path}", []string{
+		{0, "reg(\"/p1\") and reg(\"/p2\") pass literals while reg captures the group, so the path is read as the placeholder /param/{path}, as on main", []string{
 			"GET /param/p1", "GET /param/p2",
 		}},
 	},

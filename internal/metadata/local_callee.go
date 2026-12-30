@@ -49,6 +49,9 @@ type localFlow struct {
 	lits  []*ast.FuncLit // outer before inner
 	loops []localLoop
 	gotos map[ast.Node]bool // functions where source order is not run order
+	// reassigned lists the variables that are not tracked (a parameter, a
+	// package-level variable) and are written, or have their address taken.
+	reassigned map[*types.Var]bool
 }
 
 // recordLocalCallees fills m.localCallees for the calls written in file.
@@ -56,7 +59,7 @@ func recordLocalCallees(file *ast.File, info *types.Info, m *Metadata) {
 	if file == nil || info == nil {
 		return
 	}
-	flow := &localFlow{info: info, vars: map[*types.Var]*localVar{}, gotos: map[ast.Node]bool{}}
+	flow := &localFlow{info: info, vars: map[*types.Var]*localVar{}, gotos: map[ast.Node]bool{}, reassigned: map[*types.Var]bool{}}
 	// Resolved after the walk: a write further down can reach a call in a loop
 	// or in a literal.
 	for _, call := range flow.collect(file) {
@@ -91,11 +94,21 @@ func (f *localFlow) receiverHolds(file *ast.File, fn ast.Expr, pos token.Pos) bo
 		return true
 	}
 	if v := f.vars[obj]; v != nil {
+		// A variable another function can write holds what it holds now only
+		// where the writes show it.
+		if v.opaque {
+			return false
+		}
 		for _, w := range v.writes {
 			if w.end > fn.Pos() {
 				return false
 			}
 		}
+	} else if (obj.Kind() != types.ParamVar && obj.Kind() != types.RecvVar) || f.reassigned[obj] {
+		// Not a local this file tracks: only a parameter that is never written
+		// certainly holds the same router at the call. A package variable may be
+		// written from anywhere.
+		return false
 	}
 	scope := info.Scopes[file]
 	if scope == nil {
@@ -207,6 +220,7 @@ func (f *localFlow) write(id *ast.Ident, value ast.Expr, end token.Pos, scope, f
 	}
 	v := f.vars[obj]
 	if v == nil {
+		f.reassigned[obj] = true
 		return
 	}
 	v.opaque = v.opaque || v.fn != fn
@@ -217,6 +231,8 @@ func (f *localFlow) markOpaque(expr ast.Expr) {
 	if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
 		if v := f.varOf(id); v != nil {
 			v.opaque = true
+		} else if obj, ok := f.info.ObjectOf(id).(*types.Var); ok {
+			f.reassigned[obj] = true
 		}
 	}
 }
