@@ -362,6 +362,15 @@ func loopExitRefine() {
 	}
 	CALL(items)
 }
+func postPanic() {
+	items := []int{}
+	for ; q; panic(items) {
+		CALL(items)
+		items = nil
+	}
+	items = []int{}
+	CALL(items)
+}
 `
 	fset, file, info := typeCheckWithImplicits(t, src)
 	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
@@ -391,6 +400,7 @@ func loopExitRefine() {
 		"rangeReturn":    {false, false},
 		"continuePost":   {true},
 		"loopExitRefine": {false},
+		"postPanic":      {false, false},
 	}
 	for name, want := range wantNil {
 		fn := md.FunctionInPackage("p", name)

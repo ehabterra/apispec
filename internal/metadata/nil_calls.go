@@ -712,10 +712,11 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 			if !reachable {
 				return out, false
 			}
+			postFalls := true
 			if st.Post != nil {
-				out, _ = f.simpleStmt(st.Post, out)
+				out, postFalls = f.simpleStmt(st.Post, out)
 			}
-			return out, true
+			return out, postFalls
 		}, s2, st.Cond, st.Cond == nil, false)
 	case *ast.RangeStmt:
 		f.recordExpr(st.X, s)
