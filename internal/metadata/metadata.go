@@ -4572,7 +4572,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 					if rootVar := extractRootVariable(recvExpr); rootVar != "" {
 						calleeVarName = rootVar
 						chainRoot = rootVar
-						chainDepth = 1
+						if chainParent == nil {
+							chainDepth = 1
+						}
 					}
 				}
 			}
