@@ -340,6 +340,45 @@ func main() {
 	want(t, res, "ANY /metrics")
 }
 
+// The flag package gets the address of one field; the struct is copied later.
+func TestFlagWritesFieldOfCopiedStruct(t *testing.T) {
+	res := analyze(t, "", strings.Replace(netHead, `import "net/http"`, `import (
+	"encoding/json"
+	"flag"
+	"net/http"
+	"os"
+)`, 1)+`
+type options struct {
+	Port, Name string
+	File       struct{ Metrics bool }
+}
+
+var opts options
+
+func init() { flag.StringVar(&opts.Port, "port", "", "") }
+
+func serve(o options) {
+	if o.Port != "" {
+		http.HandleFunc("/ext", h)
+	}
+	if o.Name != "" {
+		http.HandleFunc("/no", h)
+	}
+	if o.File.Metrics {
+		http.HandleFunc("/metrics", h)
+	}
+	http.ListenAndServe(":80", nil)
+}
+
+func main() {
+	flag.Parse()
+	json.NewDecoder(os.Stdin).Decode(&opts.File)
+	serve(opts)
+}
+`)
+	want(t, res, "ANY /ext", "ANY /metrics")
+}
+
 func TestControlFlow(t *testing.T) {
 	res := analyze(t, "", strings.Replace(netHead, `import "net/http"`, `import (
 	"log"

@@ -732,6 +732,9 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 				continue
 			}
 			sources++
+			if in.escaped(a.c) {
+				in.escape(c)
+			}
 			in.copyKids(from, a.c, c, merged, &kids)
 		}
 		for _, k := range kids {
@@ -761,13 +764,24 @@ func (in *interp) copyKids(from *node, src, dst *cell, merged map[*cell]value, k
 	for _, k := range slices.Clone(in.parts(src)) {
 		d := in.sub(dst, k.sel, k.typ)
 		d.field = k.field
-		if v, ok := in.getFrom(from, k.id); ok {
+		v, ok := in.getFrom(from, k.id)
+		mark, born := in.getFrom(from, -k.id)
+		if born && !aggregate(k.typ) && slices.Contains(mark, in.unk("escaped")[0]) {
+			// Code outside the project may have written it before the copy.
+			if !ok {
+				v = in.zero(k.typ)
+			}
+			v, ok = in.join(v, in.unk(k.label())), true
+		}
+		if ok {
 			if _, had := merged[d]; !had {
 				*kids = append(*kids, d)
 			}
 			merged[d] = in.join(merged[d], v)
 		}
-		if _, ok := in.getFrom(from, -k.id); ok {
+		if born && aggregate(k.typ) {
+			in.put(-d.id, mark)
+		} else if born {
 			in.born(d)
 		}
 		in.copyKids(from, k, d, merged, kids)
