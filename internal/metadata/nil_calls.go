@@ -88,6 +88,13 @@ func nilAtCalls(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet, metadat
 		nameCount: map[string]int{},
 		positions: map[string][]string{},
 	}
+	track := func(v *types.Var) {
+		if v == nil || !nilable(v.Type()) {
+			return
+		}
+		f.tracked[v] = true
+		f.nameCount[v.Name()]++
+	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		if _, ok := n.(*ast.FuncLit); ok {
 			return false
@@ -100,17 +107,64 @@ func nilAtCalls(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet, metadat
 		if !ok || v.IsField() || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() {
 			return true
 		}
-		if !nilable(v.Type()) {
-			return true
-		}
-		f.tracked[v] = true
-		f.nameCount[v.Name()]++
+		track(v)
 		return true
 	})
+	// Named results are declared outside the body and start as nil.
+	namedResults := map[*types.Var]bool{}
+	if fn.Type != nil && fn.Type.Results != nil {
+		for _, field := range fn.Type.Results.List {
+			for _, name := range field.Names {
+				if name == nil || name.Name == "_" {
+					continue
+				}
+				v, ok := info.Defs[name].(*types.Var)
+				if !ok {
+					continue
+				}
+				track(v)
+				namedResults[v] = true
+			}
+		}
+	}
+	// A function literal can write a captured local at a time this walk cannot
+	// order. Fall back to the position-free rule for the whole body.
+	capturedWrite := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		lit, ok := n.(*ast.FuncLit)
+		if !ok {
+			return true
+		}
+		ast.Inspect(lit.Body, func(m ast.Node) bool {
+			switch st := m.(type) {
+			case *ast.AssignStmt:
+				for _, l := range st.Lhs {
+					if id, ok := ast.Unparen(l).(*ast.Ident); ok && f.varOf(id) != nil {
+						capturedWrite = true
+					}
+				}
+			case *ast.IncDecStmt:
+				if id, ok := ast.Unparen(st.X).(*ast.Ident); ok && f.varOf(id) != nil {
+					capturedWrite = true
+				}
+			case *ast.RangeStmt:
+				for _, e := range []ast.Expr{st.Key, st.Value} {
+					if id, ok := ast.Unparen(e).(*ast.Ident); ok && f.varOf(id) != nil {
+						capturedWrite = true
+					}
+				}
+			}
+			return !capturedWrite
+		})
+		return false
+	})
+	if capturedWrite {
+		return nil
+	}
 
 	start := make(nilState, len(f.tracked))
 	for v := range f.tracked {
-		start[v] = false
+		start[v] = namedResults[v]
 	}
 	f.block(fn.Body.List, start)
 	return f.positions
@@ -120,13 +174,35 @@ func nilAtCalls(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet, metadat
 // point can be nil. The map always holds every tracked variable.
 type nilState map[*types.Var]bool
 
+type nilBranchTarget struct {
+	isLoop       bool
+	isSwitch     bool
+	breaks       []nilState
+	continues    []nilState
+	fallthroughs []nilState
+}
+
 type nilFlow struct {
 	info      *types.Info
 	fset      *token.FileSet
 	tracked   map[*types.Var]bool
 	nameCount map[string]int
 	positions map[string][]string
-	breaks    []nilState
+	targets   []*nilBranchTarget
+}
+
+func (f *nilFlow) nearestTarget(loopOnly, switchOnly bool) *nilBranchTarget {
+	for i := len(f.targets) - 1; i >= 0; i-- {
+		t := f.targets[i]
+		if loopOnly && !t.isLoop {
+			continue
+		}
+		if switchOnly && !t.isSwitch {
+			continue
+		}
+		return t
+	}
+	return nil
 }
 
 func cloneNilState(s nilState) nilState {
@@ -201,6 +277,32 @@ func (f *nilFlow) isNilExpr(expr ast.Expr) bool {
 	}
 	_, isNil := f.info.ObjectOf(id).(*types.Nil)
 	return isNil
+}
+
+// nilComparison recognizes a direct comparison of a tracked variable with nil.
+func (f *nilFlow) nilComparison(expr ast.Expr) (*types.Var, bool, bool) {
+	bin, ok := ast.Unparen(expr).(*ast.BinaryExpr)
+	if !ok || (bin.Op != token.EQL && bin.Op != token.NEQ) {
+		return nil, false, false
+	}
+	var idExpr ast.Expr
+	switch {
+	case f.isNilExpr(bin.Y):
+		idExpr = bin.X
+	case f.isNilExpr(bin.X):
+		idExpr = bin.Y
+	default:
+		return nil, false, false
+	}
+	id, ok := ast.Unparen(idExpr).(*ast.Ident)
+	if !ok {
+		return nil, false, false
+	}
+	v := f.varOf(id)
+	if v == nil {
+		return nil, false, false
+	}
+	return v, bin.Op == token.EQL, true
 }
 
 func (f *nilFlow) isBuiltinCall(expr ast.Expr, name string) bool {
@@ -366,25 +468,30 @@ func (f *nilFlow) block(stmts []ast.Stmt, s nilState) (nilState, bool) {
 }
 
 // loop runs step to a fixed point: a write late in the body can reach a call
-// early in the next iteration, and a break leaves the loop with the state it
-// saw. The state only ever grows, so the iteration ends.
+// early in the next iteration, and a break or continue leaves the loop with
+// the state it saw. The state only ever grows, so the iteration ends.
 func (f *nilFlow) loop(step func(in nilState) nilState, pre nilState) nilState {
 	cur := cloneNilState(pre)
-	saved := f.breaks
+	target := &nilBranchTarget{isLoop: true}
+	f.targets = append(f.targets, target)
 	for i := 0; i < 16; i++ {
-		f.breaks = nil
+		target.breaks = nil
+		target.continues = nil
 		out := step(cloneNilState(cur))
 		next := cloneNilState(cur)
 		mergeNilState(next, out)
-		for _, b := range f.breaks {
+		for _, b := range target.breaks {
 			mergeNilState(next, b)
+		}
+		for _, c := range target.continues {
+			mergeNilState(next, c)
 		}
 		if sameNilState(next, cur) {
 			break
 		}
 		cur = next
 	}
-	f.breaks = saved
+	f.targets = f.targets[:len(f.targets)-1]
 	return cur
 }
 
@@ -404,11 +511,23 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 		}
 		return s, false
 	case *ast.BranchStmt:
-		// break and continue end this statement list. A break leaves the loop
-		// with the state here; a continue starts the next iteration, which the
-		// loop's fixed point already over-approximates.
-		if f.breaks != nil {
-			f.breaks = append(f.breaks, cloneNilState(s))
+		// break, continue, and fallthrough end this statement list and leave
+		// their state at the branch's actual target: a loop for break and
+		// continue, a switch/select for break, and the next switch clause for
+		// fallthrough.
+		switch st.Tok {
+		case token.BREAK:
+			if t := f.nearestTarget(false, false); t != nil {
+				t.breaks = append(t.breaks, cloneNilState(s))
+			}
+		case token.CONTINUE:
+			if t := f.nearestTarget(true, false); t != nil {
+				t.continues = append(t.continues, cloneNilState(s))
+			}
+		case token.FALLTHROUGH:
+			if t := f.nearestTarget(false, true); t != nil {
+				t.fallthroughs = append(t.fallthroughs, cloneNilState(s))
+			}
 		}
 		return s, false
 	case *ast.DeferStmt:
@@ -422,10 +541,16 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 	case *ast.IfStmt:
 		s2, _ := f.simpleStmt(st.Init, cloneNilState(s))
 		f.recordExpr(st.Cond, s2)
-		thenOut, thenFalls := f.block(st.Body.List, cloneNilState(s2))
-		elseOut, elseFalls := cloneNilState(s2), true
+		thenState := cloneNilState(s2)
+		elseState := cloneNilState(s2)
+		if v, equalNil, ok := f.nilComparison(st.Cond); ok {
+			thenState[v] = equalNil
+			elseState[v] = !equalNil
+		}
+		thenOut, thenFalls := f.block(st.Body.List, thenState)
+		elseOut, elseFalls := elseState, true
 		if st.Else != nil {
-			elseOut, elseFalls = f.stmt(st.Else, cloneNilState(s2))
+			elseOut, elseFalls = f.stmt(st.Else, cloneNilState(elseState))
 		}
 		out := make(nilState, len(s2))
 		if thenFalls {
@@ -492,6 +617,8 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 		}
 		return f.switchCases(st.Body, s2, record)
 	case *ast.SelectStmt:
+		target := &nilBranchTarget{isSwitch: true}
+		f.targets = append(f.targets, target)
 		out := make(nilState, len(s))
 		falls := false
 		hasDefault := false
@@ -512,6 +639,11 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 				falls = true
 			}
 		}
+		for _, b := range target.breaks {
+			mergeNilState(out, b)
+			falls = true
+		}
+		f.targets = f.targets[:len(f.targets)-1]
 		if !hasDefault {
 			mergeNilState(out, s)
 			falls = true
@@ -524,12 +656,16 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 }
 
 // switchCases runs a switch body's clauses from base. An arm that ends the
-// function (return, panic) does not reach the statement after the switch, and
-// a switch without a default can take no arm at all.
+// function (return, panic) does not reach the statement after the switch, a
+// break does reach it with the state it saw, a fallthrough carries its state
+// into the next clause, and a switch without a default can take no arm at all.
 func (f *nilFlow) switchCases(body *ast.BlockStmt, base nilState, record func([]ast.Expr)) (nilState, bool) {
+	target := &nilBranchTarget{isSwitch: true}
+	f.targets = append(f.targets, target)
 	out := make(nilState, len(base))
 	falls := false
 	hasDefault := false
+	var fallState nilState
 	for _, c := range body.List {
 		cc, ok := c.(*ast.CaseClause)
 		if !ok {
@@ -539,11 +675,33 @@ func (f *nilFlow) switchCases(body *ast.BlockStmt, base nilState, record func([]
 			hasDefault = true
 		}
 		record(cc.List)
-		co, cf := f.block(cc.Body, cloneNilState(base))
+		entry := cloneNilState(base)
+		if fallState != nil {
+			mergeNilState(entry, fallState)
+		}
+		target.fallthroughs = nil
+		co, cf := f.block(cc.Body, entry)
+		if len(target.fallthroughs) > 0 {
+			fallState = cloneNilState(target.fallthroughs[0])
+			for _, ft := range target.fallthroughs[1:] {
+				mergeNilState(fallState, ft)
+			}
+			continue
+		}
+		fallState = nil
 		if cf {
 			mergeNilState(out, co)
 			falls = true
 		}
+	}
+	f.targets = f.targets[:len(f.targets)-1]
+	for _, b := range target.breaks {
+		mergeNilState(out, b)
+		falls = true
+	}
+	if fallState != nil {
+		mergeNilState(out, fallState)
+		falls = true
 	}
 	if !hasDefault {
 		mergeNilState(out, base)

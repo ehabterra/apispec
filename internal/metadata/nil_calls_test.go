@@ -104,3 +104,98 @@ func appended() {
 		t.Errorf("loop call position = %q, want a p.go position", sites["loop"])
 	}
 }
+
+// TestNilAtCallsControlFlow covers named results, captured writes in function
+// literals, target-specific break/continue state, nil comparisons, and
+// fallthrough between switch clauses.
+func TestNilAtCallsControlFlow(t *testing.T) {
+	src := `package p
+func CALL(v []int) { _ = v }
+func run(func()) {}
+var q bool
+func named() (items []int) {
+	items = nil
+	CALL(items)
+	return
+}
+func captured() {
+	items := []int{}
+	run(func() { items = nil })
+	CALL(items)
+}
+func loopBreak() {
+	items := []int{}
+	for q {
+		if q {
+			items = nil
+			break
+		}
+	}
+	CALL(items)
+}
+func switchBreak() {
+	items := []int{}
+	switch {
+	case q:
+		items = nil
+		break
+	}
+	CALL(items)
+}
+func compared() {
+	var items []int
+	if items == nil {
+		items = []int{}
+	}
+	CALL(items)
+}
+func fallthroughCase() {
+	items := []int{}
+	switch {
+	case q:
+		items = nil
+		fallthrough
+	default:
+		CALL(items)
+	}
+}
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset,
+	)
+	sites := map[string]string{}
+	for _, fn := range file.Decls {
+		fd, ok := fn.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "CALL" {
+				sites[fd.Name.Name] = formatPosition(fset.Position(call.Pos()))
+			}
+			return true
+		})
+	}
+	for _, name := range []string{"named", "loopBreak", "switchBreak", "fallthroughCase"} {
+		fn := md.FunctionInPackage("p", name)
+		if fn == nil || fn.NilAtCalls == nil {
+			t.Fatalf("%s: NilAtCalls is nil", name)
+		}
+		if names := fn.NilAtCalls[sites[name]]; !slices.Contains(names, "items") {
+			t.Errorf("%s: NilAtCalls[CALL] = %v, want items", name, names)
+		}
+	}
+	if fn := md.FunctionInPackage("p", "compared"); fn == nil || fn.NilAtCalls == nil {
+		t.Fatal("compared: NilAtCalls is nil")
+	} else if names := fn.NilAtCalls[sites["compared"]]; slices.Contains(names, "items") {
+		t.Errorf("compared: NilAtCalls[CALL] = %v, want no items", names)
+	}
+	if fn := md.FunctionInPackage("p", "captured"); fn == nil || fn.NilAtCalls != nil {
+		t.Errorf("captured: NilAtCalls = %v, want nil fallback", fn.NilAtCalls)
+	}
+}
