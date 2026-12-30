@@ -5085,12 +5085,17 @@ func onLocal(e ast.Expr, info *types.Info) bool {
 func bindParams(sig *types.Signature, args []*CallArgument, paramArgMap map[string]CallArgument, typeParamMap map[string]string) {
 	tup := sig.Params()
 	for i := 0; i < tup.Len() && i < len(args); i++ {
-		if args[i].TypeParamMap == nil {
-			args[i].TypeParamMap = map[string]string{}
-		}
+		// A call argument carries its own callee's type arguments;
+		// copying the enclosing call's bindings onto it overwrites
+		// same-named parameters and corrupts its call-graph lookup key.
+		if args[i].GetKind() != KindCall {
+			if args[i].TypeParamMap == nil {
+				args[i].TypeParamMap = map[string]string{}
+			}
 
-		// Propagate type mapping to args
-		maps.Copy(args[i].TypeParamMap, typeParamMap)
+			// Propagate type mapping to args
+			maps.Copy(args[i].TypeParamMap, typeParamMap)
+		}
 
 		paramArgMap[tup.At(i).Name()] = *args[i]
 	}
