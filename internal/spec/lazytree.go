@@ -367,6 +367,9 @@ type LazyTree struct {
 	// routeScopeVarNodes is routeScopeNodes for the nodes reached through a
 	// function variable: see instanceCountVar.
 	routeScopeVarNodes map[int32]int
+	// varMoved are the calls a variable call moves beneath another node: see
+	// noteVarMoved.
+	varMoved map[movedCall]bool
 	// routeScopeKeys names the registration each id stands for, for reporting.
 	routeScopeKeys []string
 	// routeScopeCut marks scopes already counted as truncated, so the report
@@ -1408,6 +1411,8 @@ func (t *LazyTree) buildRelations() {
 		}
 	}
 
+	t.noteVarMoved(paramClaims, paramPlaces)
+
 	hanger := &forwardHanger{t: t, attaches: map[*forwardParam][]forwardAttach{}, hung: map[hungKey]bool{}}
 	for i, c := range paramClaims {
 		if c.forward != nil {
@@ -2345,7 +2350,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	// NO children at all, and each was reserving a slice for a whole plan.
 	// Leaving it nil means they allocate nothing; append sizes the rest to what
 	// they actually hold, and 91% of expansions hold two children or fewer.
-	childCount := 0
+	childCount, varCount := 0, 0
 	framed := n.packageVarFramedHere()
 	for i, spec := range plan {
 		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
@@ -2372,7 +2377,11 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		}
 		// Decided here, acted on once the child is known to be wanted: a function
 		// with 600 calls that cannot reach a pattern has lost nothing (issue #1204).
-		capped := spec.arg == nil && childCount >= n.tree.limits.MaxChildrenPerNode
+		count := &childCount
+		if n.countsAsVariable(spec) {
+			count = &varCount
+		}
+		capped := spec.arg == nil && *count >= n.tree.limits.MaxChildrenPerNode
 		if n.onPath(spec.keyID) {
 			continue // cycle: this call is already on the current path
 		}
@@ -2427,7 +2436,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			if spec.chainParented && n.parent != nil {
 				child.parent = n.parent
 			}
-			childCount++
+			*count++
 		}
 		counts[spec.keyID]++
 		// Two different quantities, deliberately kept apart (issue #247).
