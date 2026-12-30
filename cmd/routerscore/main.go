@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Command scoreboard compares the router model with what the engine documents
+// Command routerscore compares the router model with what the engine documents
 // and with the routes a program really serves.
 //
-//	scoreboard DIR...                 print the model's routes of each project
-//	scoreboard -truth FILE -root DIR  score both against a list of served routes
-//	scoreboard -compare DIR...        list where the model and the engine differ
+//	routerscore DIR...                 print the model's routes of each project
+//	routerscore -truth FILE -root DIR  score both against a list of served routes
+//	routerscore -compare DIR...        list where the model and the engine differ
 //
 // A line of FILE is "PROJECT VERB PATH" with an optional last word GUARD (the
 // auth middleware runs) or OPEN (it does not).

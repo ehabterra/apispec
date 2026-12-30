@@ -446,6 +446,114 @@ func main() {
 	want(t, res, "ANY /p/x", "ANY /changed/x")
 }
 
+func TestTextFunctions(t *testing.T) {
+	res := analyze(t, "", strings.Replace(netHead, `import "net/http"`, `import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+)`, 1)+`
+func main() {
+	add := func(p string) { http.HandleFunc(p, h) }
+	add(path.Join("/join", "a/", "b"))
+	add(fmt.Sprintf("/%s/%d/%v", "fmt", 2, "x"))
+	u, _ := url.JoinPath("/url", "x")
+	add(u)
+	add("/" + strings.Join([]string{"j", "k"}, "/"))
+	add("/" + strconv.Itoa(7))
+	add(strings.ReplaceAll("/r:x", ":", "/"))
+	add(strings.TrimSuffix("/trim/", "/") + strings.ToLower("/LOW"))
+	add("/" + strings.Trim("--mid--", "-"))
+	for _, p := range strings.Fields("/f1 /f2") {
+		add(p)
+	}
+	for _, p := range strings.SplitN("/s1,/s2,x", ",", 3)[:2] {
+		add(p)
+	}
+	for i, p := range slices.All([]string{"/i", "/i"}) {
+		add(p + strconv.Itoa(i))
+	}
+	for p := range slices.Values([]string{"/v1", "/v2", "/v3"}) {
+		if p == "/v3" {
+			break
+		}
+		add(p)
+	}
+	switch {
+	case strings.HasPrefix("/api/x", "/api") && strings.Contains("abc", "b") && !strings.HasSuffix("abc", "b"):
+		add("/yes")
+	default:
+		add("/no")
+	}
+	http.ListenAndServe(":80", nil)
+}
+`)
+	want(t, res, "ANY /join/a/b", "ANY /fmt/2/x", "ANY /url/x", "ANY /j/k", "ANY /7", "ANY /r/x", "ANY /trim/low", "ANY /mid",
+		"ANY /f1", "ANY /f2", "ANY /s1", "ANY /s2", "ANY /i0", "ANY /i1", "ANY /v1", "ANY /v2", "ANY /yes")
+}
+
+// The server gets its handler through a struct, and an interface hides the type
+// that starts it.
+func TestServerInAField(t *testing.T) {
+	res := analyze(t, "append_spread_handler", chiHead+`
+type runner interface{ Start() error }
+
+type app struct {
+	routes map[string]http.HandlerFunc
+	srv    *http.Server
+}
+
+func (a *app) Start() error {
+	r := chi.NewRouter()
+	for p, fn := range a.routes {
+		r.Get(p, fn)
+	}
+	x := chi.NewRouter()
+	x.Get("/lost", h)
+	a.srv = &http.Server{Addr: ":80", Handler: logs(r)}
+	return a.srv.ListenAndServe()
+}
+
+func build() runner { return &app{routes: map[string]http.HandlerFunc{"/a": h, "/b": h}} }
+
+func main() { _ = build().Start() }
+`)
+	want(t, res, "GET /a", "GET /b", "GET /lost")
+	for _, r := range res.Routes {
+		if r.Unserved != (r.Path == "/lost") {
+			t.Errorf("%s: unserved %v", r.Path, r.Unserved)
+		}
+	}
+}
+
+// Nobody knows which object this is, but only one type can register here.
+func TestObjectNotKnown(t *testing.T) {
+	res := analyze(t, "append_spread_handler", strings.Replace(chiHead, `import (`, `import (
+	"plugin"
+`, 1)+`
+type module interface{ Routes(r chi.Router) }
+
+type users struct{ base string }
+
+func (u *users) Routes(r chi.Router) { r.Get("/users"+u.base, h) }
+
+func main() {
+	p, _ := plugin.Open("x")
+	s, _ := p.Lookup("M")
+	r := chi.NewRouter()
+	s.(module).Routes(r)
+	http.ListenAndServe(":80", r)
+}
+`)
+	want(t, res, "GET /users{base} ?")
+	if len(res.Notes) == 0 {
+		t.Error("nothing says that the object is not known")
+	}
+}
+
 func TestSameAnswerEachTime(t *testing.T) {
 	load := func() *Result {
 		pkgs, err := packages.Load(&packages.Config{Dir: filepath.Join("..", "..", "testdata", "mount_param_field"), Mode: packages.LoadSyntax}, "./...")

@@ -338,7 +338,7 @@ func (in *interp) repeat(m *memo, ctx int32) value {
 		c := x.c
 		var d *cell
 		if c.parent == nil {
-			d = in.newCell(cellKey{at: c.at, pos: c.pos, name: c.name, ctx: in.store.ctx(ctx, token.Pos(-2), int(c.ctx))}, c.typ)
+			d = in.newCell(cellKey{at: c.at, pos: c.pos, name: c.name, ctx: in.ctx(ctx, token.Pos(-2), int(c.ctx))}, c.typ)
 		} else {
 			d = in.sub(to[c.parent], c.sel, c.typ)
 		}

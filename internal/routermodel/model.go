@@ -171,11 +171,11 @@ func readOnce(sl *slicer, start []*ssa.Function, before map[*types.Func]bool) *i
 		if fn.Pkg != nil {
 			in.initialise(fn.Pkg)
 		}
-		in.run(fn, nil, nil, in.store.ctx(0, fn.Pos(), 2))
+		in.run(fn, nil, nil, in.ctx(0, fn.Pos(), 2))
 		in.dead = false
 	}
 	for i := 0; i < len(in.late); i++ {
-		in.callFn(in.late[i].f, nil, nil, in.late[i].c, in.store.ctx(0, in.late[i].f.Pos(), 3))
+		in.callFn(in.late[i].f, nil, nil, in.late[i].c, in.ctx(0, in.late[i].f.Pos(), 3))
 		in.dead = false
 	}
 	return in
@@ -225,6 +225,9 @@ func (in *interp) routes() (out []Route) {
 			rt := Route{Framework: r.on.fw.Name, Verbs: verbs, Path: render(p.path), Pos: in.sl.prog.Fset.Position(r.pos), Unknown: p.unknown, Unserved: !p.served && in.anyServed && !in.hidden}
 			if r.on.open && !strings.HasSuffix(rt.Path, "*") {
 				rt.Path = strings.TrimRight(rt.Path, "/") + "/*"
+			}
+			if rt.Path == "" { // the root router, with nothing behind it
+				rt.Path = "/"
 			}
 			rt.Middleware = in.lists(in.chain(p.mw, r.own))
 			rt.Handler = in.nameOf(r.handler)

@@ -371,7 +371,7 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 	was := map[ssa.Value]value{}
 	for round := 0; ; round++ {
 		if joined {
-			f.ctx = in.store.ctx(base, at, -1)
+			f.ctx = in.ctx(base, at, -1)
 			next := in.joinStates(prev, f.in[h])
 			changed := !sameState(prev, next)
 			f.in[h] = next
@@ -385,7 +385,7 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 				break
 			}
 		} else {
-			f.ctx = in.store.ctx(base, at, round)
+			f.ctx = in.ctx(base, at, round)
 		}
 		prev = f.in[h]
 		for _, p := range phis(h) {

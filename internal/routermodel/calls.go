@@ -322,7 +322,7 @@ func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee va
 		b := ci.Block()
 		at = token.Pos(-1<<20 - b.Index*4096 - slices.Index(b.Instrs, ci.(ssa.Instruction)))
 	}
-	ctx := in.store.ctx(up, at, 0)
+	ctx := in.ctx(up, at, 0)
 	in.sites = append(in.sites, pos)
 	defer func() { in.sites = in.sites[:len(in.sites)-1] }()
 	if b, ok := c.Value.(*ssa.Builtin); ok {
@@ -396,7 +396,7 @@ func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee va
 					for _, m := range in.sl.routingMethods(c.Value.Type(), name) {
 						alt(func() value {
 							in.note(pos, "which object this is called on is not known; "+m.String()+" was read for any")
-							return in.callFn(m, append([]value{value{id}}, args...), append([]ssa.Value{c.Value}, c.Args...), nil, ctx)
+							return in.callFn(m, append([]value{{id}}, args...), append([]ssa.Value{c.Value}, c.Args...), nil, ctx)
 						})
 					}
 				}
@@ -457,7 +457,7 @@ func (in *interp) iterate(a aIter, args []value, avs []ssa.Value, ctx int32) val
 		var more value
 		for _, id := range args[0] {
 			if f, ok := in.atoms[id].(aFn); ok {
-				more = in.callFn(f.f, one, []ssa.Value{nil, nil}[:len(one)], f.c, in.store.ctx(ctx, token.NoPos, i+1))
+				more = in.callFn(f.f, one, []ssa.Value{nil, nil}[:len(one)], f.c, in.ctx(ctx, token.NoPos, i+1))
 			}
 		}
 		if in.dead {
@@ -511,7 +511,11 @@ func (in *interp) callFn(g *ssa.Function, args []value, avs []ssa.Value, bind *c
 			if g.Signature.Recv() != nil && len(args) > 0 {
 				recv, args, avs = args[0], args[1:], avs[1:]
 			}
-			return in.outside(o, g.Name(), recv, args, avs, g.Signature)
+			name := g.Name()
+			if o != nil {
+				name = o.Name() // an instance of a generic function has the types in its name
+			}
+			return in.outside(o, name, recv, args, avs, g.Signature)
 		}
 		in.sl.build(p)
 	}
@@ -1180,7 +1184,7 @@ func (in *interp) trace(fn *ssa.Function, recv value, bind *cell) []handed {
 	if recv != nil {
 		args = append(args, recv)
 	}
-	in.callFn(fn, args, make([]ssa.Value, len(args)), bind, in.store.ctx(0, fn.Pos(), 0))
+	in.callFn(fn, args, make([]ssa.Value, len(args)), bind, in.ctx(0, fn.Pos(), 0))
 	in.st, in.collectFrom, in.collect, in.dead = st, from, collect, false
 	in.tracing--
 	var out []handed
@@ -1294,7 +1298,7 @@ func (in *interp) passed(v value, t types.Type, to string) {
 		switch a := in.atoms[id].(type) {
 		case aFn:
 			if in.carriesRouting(value{id}) {
-				in.callFn(a.f, nil, nil, a.c, in.store.ctx(0, a.f.Pos(), 1))
+				in.callFn(a.f, nil, nil, a.c, in.ctx(0, a.f.Pos(), 1))
 			}
 		case aBox:
 			in.passed(a.v.vs[0], a.t, to)

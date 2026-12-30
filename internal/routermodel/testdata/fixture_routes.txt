@@ -1,0 +1,563 @@
+== auth_echo_var_wrapper
+GET /health
+GET /profiles/:name authMiddleware
+GET /user authMiddleware
+== captured_group_auth_chi
+GET /a/lit jwtAuth
+GET /a/outside jwtAuth
+GET /b/other jwtAuth
+GET /c/x jwtAuth
+GET /d/x jwtAuth
+GET /e1/x jwtAuth
+GET /e2/y
+GET /fa/ya jwtAuth
+GET /fb/x
+GET /o/x
+GET /u/x jwtAuth
+== captured_group_auth_echo
+GET /a/lit github.com/labstack/echo-jwt/v4.JWT
+GET /a/outside github.com/labstack/echo-jwt/v4.JWT
+GET /b/other github.com/labstack/echo-jwt/v4.JWT
+GET /c/x github.com/labstack/echo-jwt/v4.JWT
+GET /e1/x github.com/labstack/echo-jwt/v4.JWT
+GET /e2/y
+GET /fa/ya github.com/labstack/echo-jwt/v4.JWT
+GET /fb/x
+GET /o/x
+GET /u/x github.com/labstack/echo-jwt/v4.JWT
+== captured_group_auth_fiber
+GET /a/lit github.com/gofiber/fiber/v2/middleware/basicauth.New
+GET /a/outside github.com/gofiber/fiber/v2/middleware/basicauth.New
+GET /b/other github.com/gofiber/fiber/v2/middleware/basicauth.New
+GET /c/x github.com/gofiber/fiber/v2/middleware/basicauth.New
+GET /d/x github.com/gofiber/fiber/v2/middleware/basicauth.New
+GET /e1/x github.com/gofiber/fiber/v2/middleware/basicauth.New
+GET /e2/y
+GET /fa/ya github.com/gofiber/fiber/v2/middleware/basicauth.New
+GET /fb/x
+GET /o/x
+GET /u/x github.com/gofiber/fiber/v2/middleware/basicauth.New
+== captured_group_chi
+GET /cond/x
+GET /cond2/x
+GET /df2/stale
+GET /loc/direct
+GET /loc/x
+GET /main/direct
+GET /main/x
+GET /nest/x
+GET /par/x
+GET /pkg/x
+GET /re2/stale
+GET /stored/x
+GET /with/x
+== captured_group_echo
+GET /cond/x
+GET /cond2/x
+GET /df2/stale
+GET /loc/direct
+GET /loc/x
+GET /main/direct
+GET /main/x
+GET /nest/x
+GET /open/free
+GET /par/x
+GET /pkg/x
+GET /re2/stale
+GET /sec/direct github.com/labstack/echo-jwt/v4.JWT
+GET /sec/guarded github.com/labstack/echo-jwt/v4.JWT
+GET /stored/x
+GET /with/x
+== captured_group_fiber
+GET /ch2/chained main
+GET /cond/x
+GET /cond2/x
+GET /df2/stale
+GET /loc/direct
+GET /loc/x
+GET /main/direct
+GET /main/x
+GET /nest/x
+GET /par/x
+GET /pkg/x
+GET /re2/stale
+GET /stored/x
+GET /with/x
+== captured_group_mux
+ANY /cond/x
+ANY /cond2/x
+ANY /df2/stale
+ANY /loc/direct
+ANY /loc/x
+ANY /main/direct
+ANY /main/x
+ANY /nest/x
+ANY /par/x
+ANY /pkg/x
+ANY /re2/stale
+ANY /stored/x
+ANY /with/x
+== captured_group_scoped
+GET /api/v1/users
+GET /direct/d
+GET /plain
+== captured_param_opt_in_chi
+GET /b/chained
+GET /b/field
+GET /b/fromcopy
+GET /b/fromfield
+GET /b/generic
+GET /b/helper
+GET /b/iface
+GET /b/inner
+GET /b/leaf
+GET /b/lit
+GET /b/var
+GET /b/z/z
+GET /c/cb
+GET /f/one
+GET /grp
+GET /inline
+GET /m/method
+GET /p/generic
+GET /top
+GET /v/conv
+GET /x/called
+== captured_param_shapes_chi
+GET /grp/in
+GET /loc/a
+GET /pre/r3
+GET /r1
+GET /r2
+GET /rh
+GET /rs
+GET /rt
+GET /rv
+GET /shl/b
+== captured_param_shapes_echo
+GET /grp/in
+GET /loc/a
+GET /pre/r3
+GET /r1
+GET /r2
+GET /rh
+GET /rs
+GET /rt
+GET /rv
+GET /shl/b
+== captured_param_shapes_fiber
+GET /grp/in
+GET /loc/a
+GET /pre/r3
+GET /r1
+GET /r2
+GET /rh
+GET /rs
+GET /rt
+GET /rv
+GET /shl/b
+== captured_param_shapes_mux
+GET /grp/in
+GET /loc/a
+GET /pre/r3
+GET /r1
+GET /r2
+GET /rh
+GET /rs
+GET /rt
+GET /rv
+GET /shl/b
+== chained_wrapper
+GET /health
+GET /items
+POST /items
+== chained_write_mount_chi
+GET /deep/users
+GET /first/users
+GET /main/users
+GET /second/orders
+GET /setup-first/users
+GET /setup-second/orders
+GET /setup/users
+== chi_mount_through_middleware
+GET /api/users logMW
+GET /ls/items logMW
+== copied_param_mount_chi
+GET /copy/a
+GET /direct/b
+GET /top
+== cross_framework_mount
+GET /api/users
+GET /api/users/{id}
+GET /status
+== dynamic_mount_prefix
+DELETE /api/clear
+DELETE /v2/api/clear
+GET /api/
+GET /api/{id}
+GET /v2/api/
+GET /v2/api/{id}
+POST /api/changepassword
+POST /v2/api/changepassword
+== generic_wrapper_shadow
+POST /bare
+POST /double wrap[github.com/ehabterra/apispec/testdata/generic_wrapper_shadow.User],wrapT[github.com/ehabterra/apispec/testdata/generic_wrapper_shadow.Order]
+POST /env wrapT[github.com/ehabterra/apispec/testdata/generic_wrapper_shadow.User]
+POST /inferred wrap[github.com/ehabterra/apispec/testdata/generic_wrapper_shadow.User]
+POST /other-name wrapA[github.com/ehabterra/apispec/testdata/generic_wrapper_shadow.User]
+POST /written wrapT[github.com/ehabterra/apispec/testdata/generic_wrapper_shadow.User]
+== handler_through_wrapper
+GET /conv
+== handler_wrapper_attribution
+GET /chained/items/{id} withAuth,withLogging
+GET /direct/items/{id}
+GET /timed/items/{id} withTiming
+GET /wrapped/items/{id} withLogging
+POST /direct/items
+POST /wrapped/items withLogging
+== handler_wrapper_attribution_chi
+GET /direct/items/{id}
+GET /wrapped/items/{id} withLogging
+POST /direct/items
+POST /wrapped/items withLogging
+== mount_field_producer
+GET /convlit/api/convlit
+GET /convset/api/convset
+GET /direct/api/direct
+GET /lit/api/orders
+GET /local/api/local
+GET /opt/api/items
+GET /set/api/users
+GET /value/api/value
+== mount_in_group_callback
+GET /direct/ping ServeHTTP
+GET /each/ping ServeHTTP
+GET /from-each/ping ServeHTTP
+GET /param/ping ServeHTTP
+GET /plain/ping ServeHTTP
+GET /ready ServeHTTP
+GET /shadow-body ServeHTTP
+GET /shadow-status ServeHTTP
+GET /stray
+GET /{Getenv}/one/ping ServeHTTP ?
+GET /{Getenv}/two/ping ServeHTTP ?
+POST /direct/items ServeHTTP
+POST /each/items ServeHTTP
+POST /from-each/items ServeHTTP
+POST /param/items ServeHTTP
+POST /plain/items ServeHTTP
+POST /{Getenv}/one/items ServeHTTP ?
+POST /{Getenv}/two/items ServeHTTP ?
+== mount_param_field
+GET /a1/y1
+GET /a2/y2
+GET /admin/adm
+GET /admin/av
+GET /admin/cbadm
+GET /admin/cpadm
+GET /admin/sadm
+GET /admin/wb
+GET /alias/ml
+GET /api/aadm
+GET /api/apub
+GET /api/p/p
+GET /cadm/ca
+GET /cpub/cp
+GET /dvnew
+GET /dvsrc
+GET /extra/x
+GET /first
+GET /fv/xv
+GET /fv/xv2
+GET /helper/hreg
+GET /helper/ml
+GET /hop/h
+GET /ladmin/wb
+GET /late/latep
+GET /loc/l
+GET /lpublic/wb
+GET /lv2/v2p
+GET /mainloc/ml
+GET /public/cbpub
+GET /public/cppub
+GET /public/ipub
+GET /public/pub
+GET /public/pv
+GET /public/spub
+GET /public/wb
+GET /q1/z1
+GET /q2/z2
+GET /reassigned/second
+GET /replaced/repnew
+GET /repold
+GET /same/sa
+GET /same/sb
+GET /ta/tw
+GET /ta/twa
+GET /tb/tw
+GET /tb/twb
+GET /twadm
+GET /vadmin/dvold
+GET /vadmin/dvown
+GET /ver1/v1p
+GET /ver2/v2p
+POST /admin/wadm
+POST /ladmin/wadm
+== mount_param_field_fiber
+GET /fv/a
+GET /fv/b
+GET /le/e
+GET /s1/c
+GET /s2/d
+== mount_prefix_param_sites_chi
+GET /a/own
+GET /b/own
+GET /dc/dmore
+GET /dc/own
+GET /dd/own
+GET /e/own
+GET /fa/own
+GET /fb/own
+GET /ga/own
+GET /gb/own
+GET /ha/own
+GET /hb/own
+GET /ic/imore
+GET /ic/own
+GET /id/own
+GET /ka/own
+GET /lit/own
+GET /ma/own
+GET /mb/own
+GET /mc/own
+GET /md/own
+GET /me/own
+GET /one/own
+GET /sa/owna
+GET /sb/ownb
+GET /sc/owna
+GET /{Getenv}/own ?
+== mount_prefix_param_sites_mux
+GET /a/own
+GET /b/own
+GET /d/c/dmore
+GET /d/c/own
+GET /d/e/own
+GET /d/ic/imore
+GET /d/ic/own
+GET /d/id/own
+GET /f/c/own
+GET /f/d/own
+GET /v/sa/owna
+GET /v/sb/ownb
+GET /v/sc/owna
+GET /x/ma/own
+GET /x/mb/own
+GET /y/mc/own
+GET /y/md/own
+GET /y/me/own
+== mount_via_helper
+GET /api/things
+GET /direct/things
+GET /named/things
+GET /param/things
+== mountchain_custom
+
+== multi_value_producers
+GET /m1/c1
+GET /m2/c2
+GET /p1/p
+GET /s1/a
+GET /s2/b
+GET /x1/x
+GET /y1/y
+== multi_value_return
+GET /a/ta
+GET /a/tax
+GET /bb
+GET /built/ba
+GET /declared/v
+GET /direct/d
+GET /direct/dx
+GET /kept/k
+GET /mixed/mc
+GET /mx
+GET /naked/na
+GET /naked/nax
+GET /nb
+GET /pa
+GET /pb/pb
+GET /second/s
+GET /single/one
+GET /tb
+GET /tbx
+GET /unwrap/ux
+GET /varsingle/sv
+== mux_mount_through_middleware
+ANY /static/* logMW,StripPrefix
+GET /api/users logMW
+GET /in/items logMW
+GET /lh/l logMW
+GET /to/t net/http.TimeoutHandler
+== mux_strip_prefix_mount
+ANY /static/* StripPrefix
+GET /a/b/s
+GET /a/x/c/t
+GET /api/docs/dd
+GET /d/dd2
+GET /h/hh
+GET /k/ka
+GET /kb/kb2
+GET /strip/s
+GET /v/vv
+== nethttp_mount_through_middleware
+ANY /plain logMW
+ANY /static/ logMW,StripPrefix
+GET /al/ta logMW
+GET /api/users logMW
+GET /both/b authMW,logMW
+GET /cf/g
+GET /full/c logMW
+GET /in/items logMW
+GET /lh/l logMW
+GET /li/x logMW
+GET /n/m/k
+GET /rh/r logMW
+GET /sl/s logMW
+GET /tc/c net/http.TimeoutHandler
+GET /to/t net/http.TimeoutHandler
+GET /wa/tf logMW
+GET /wb/ts
+== nethttp_unstripped_mount
+ANY /static/ StripPrefix
+GET /api/users
+GET /full/c
+GET /hu/hh
+GET /lp/items
+GET /m/mm
+GET /ml/items logMW
+GET /mw/items logMW
+GET /rp/items
+GET /status
+GET /v/vv
+GET /wrapped logMW
+GET /x/w/q
+GET /x/y/z
+== nethttp_unstripped_mount_mux
+GET /api/users
+GET /full/c
+GET /x/q/late
+GET /x/y/z
+== outbound_decode_wrapper
+PATCH /settings
+POST /contacts/sync
+POST /items
+POST /items/echo
+POST /items/import
+POST /items/remote
+POST /settings
+POST /settings/replace
+PUT /settings
+== router_mount_options
+GET /health
+GET /orders/
+GET /payments/
+GET /products/
+GET /products/{id}
+GET /users/
+GET /users/{id}
+POST /orders/
+POST /payments/
+== router_wrapper_chained_chi
+GET /items/both ServeHTTP
+GET /items/list ServeHTTP
+GET /top ServeHTTP
+POST /items/both ServeHTTP
+== router_wrapper_pattern
+ANY /direct
+ANY /direct-two
+ANY /plain
+ANY /wrapped
+ANY /wrapped-three
+ANY /wrapped-two
+== router_wrapper_variadic
+ANY /loop-direct
+ANY /loop-spread
+ANY /single-direct
+ANY /single-spread
+== variadic_wrapper
+GET /health
+GET /users auth
+== wrapper_handler_verb
+ANY /direct/both
+ANY /direct/create
+ANY /direct/delete
+ANY /direct/item
+ANY /function/both
+ANY /function/create
+ANY /function/delete
+ANY /function/item
+ANY /handle/both
+ANY /handle/create
+ANY /handle/delete
+ANY /handle/item
+ANY /method/both
+ANY /method/create
+ANY /method/delete
+ANY /method/item
+ANY /named
+PATCH /stated
+== wrapper_mount_cross_pkg
+GET /api/h/h
+GET /api/p/p
+GET /api/pv/pv
+GET /api/s/s
+GET /api/same/same
+GET /api/v1/user
+GET /extra/x
+GET /extra/xv
+GET /fixed/v1/f
+GET /health/ping
+GET /status/ping
+== wrapper_mount_field
+GET /api/mux/mux
+GET /api/mx/mux2
+GET /api/plain/repo
+GET /api/pv/repo2
+GET /api/v1/user
+GET /api/v2/user2
+GET /orphan
+== wrapper_nil_payload
+GET /logout
+GET /profile
+== wrapper_route_literal_path
+GET /carts/
+GET /concat%s
+GET /fixed/a
+GET /fixed/c
+GET /fixed/users
+GET /fixed/{Getenv} ?
+GET /helper
+GET /hop/books
+GET /ident
+GET /only
+GET /plain
+GET /v2/orders
+GET /v3/formatted
+GET /x/{Getenv} ?
+== wrapper_router
+DELETE /users/{id}
+GET /api-items
+GET /api/items
+GET /api/items/count
+GET /users
+GET,DELETE /verbs/direct
+GET,DELETE /verbs/helper
+GET,POST /api/items/search
+GET,POST /verbs/direct
+GET,POST /verbs/helper
+GET,PUT /verbs/repeat
+POST /users
+PUT /items
+== wrapper_status_not_body
+GET /items
