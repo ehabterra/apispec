@@ -344,12 +344,6 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	// entire serialized metadata) per run.
 	sortedPkgNames := slices.Sorted(maps.Keys(pkgs))
 	metadata.initNames = buildInitNames(pkgs)
-	// Before anything is recorded: every rendering of a call asks for its callee.
-	for _, files := range pkgs {
-		for _, file := range files {
-			recordLocalCallees(file, fileToInfo[file], metadata)
-		}
-	}
 	metadata.indexGenericReceivers(pkgs, fileToInfo)
 	metadata.recordSentRequests(pkgs, fileToInfo, fset)
 	metadata.recordFuncValueUses(pkgs, fileToInfo, fset)
@@ -627,9 +621,9 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 // releaseGenerationCaches drops the memos that only generation can consult.
 //
 // All are keyed by values that exist only while the packages are loaded — a
-// go/types Type or object, a token.Pos of the FileSet being walked, a syntax
-// node — so no lookup can reach them once generation returns. They are not
-// merely dead weight, either: typeStrCache's keys are the go/types graph itself, so holding it kept every
+// go/types Type or object, a token.Pos of the FileSet being walked — so no lookup can
+// reach them once generation returns. They are not merely dead weight, either:
+// typeStrCache's keys are the go/types graph itself, so holding it kept every
 // loaded package's types (export data included) alive through the whole spec
 // stage, which is where the run peaks. On a large service that was ~70 MB of
 // live heap, about twice that in RSS, for nothing (issue #742). The first two
@@ -642,7 +636,6 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posMutex.Lock()
 	m.posCache = nil
 	m.posMutex.Unlock()
-	m.localCallees = nil
 	m.recvTypeParams = nil
 	m.genericRecvVars = nil
 	m.uses = nil
@@ -4026,8 +4019,7 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 					// The argument is this call, so it takes the call's ID: its own
 					// names the first call of the chain, and what is registered on
 					// `reg(r.Group("/a").Group("/b"))` hung beside the group.
-					calleeID := strings.TrimPrefix(edge.Callee.InstanceID(), "*")
-					arg.idstr = &calleeID
+					arg.idstr = strings.TrimPrefix(edge.Callee.InstanceID(), "*")
 					return edge
 				}
 			}
@@ -4422,11 +4414,10 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 	}
 
 	callerFunc, callerParts, callerSignatureStr := getEnclosingFunctionName(file, call.Pos(), info, fset, metadata)
-	called := metadata.calledAs(call)
-	calleeFunc, calleePkg, calleeParts, calleeWritten := getCalleeFunctionNameAndPackage(called.Fun, file, pkgName, fileToInfo, funcMap, fset, metadata)
+	calleeFunc, calleePkg, calleeParts, calleeWritten := getCalleeFunctionNameAndPackage(call.Fun, file, pkgName, fileToInfo, funcMap, fset, metadata)
 
 	var calleeSignatureStr string
-	calleeType := getTypeWithGenerics(called.Fun, info)
+	calleeType := getTypeWithGenerics(call.Fun, info)
 	if calleeType != nil {
 		calleeSignatureStr = calleeType.String()
 	}
@@ -4477,7 +4468,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 
 		// Get the *types.Object for the function being called
 		// This is crucial for getting the *declared* generic type parameters
-		extractParamsAndTypeParams(called, info, args, paramArgMap, typeParamMap)
+		extractParamsAndTypeParams(call, info, args, paramArgMap, typeParamMap)
 
 		callPos := metadata.positionIndex(callPosition(call), fset)
 		cgEdge := &CallGraphEdge{
@@ -4493,16 +4484,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			CallbackHasParams: callbackHasParams(call, info),
 			meta:              metadata,
 		}
-		cgEdge.ThroughVariable = called != call
-		cgEdge.OwnParamArgs = metadata.ownParamArgs(call, file, info)
-		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
-			cgEdge.OwnParamReceiver = metadata.ownParamIdent(sel.X, call, file, info)
-		}
-		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && info != nil {
-			cgEdge.OnLocal = onLocal(sel.X, info)
-		}
-		// Only an unresolved variable needs the shadowed-function guard.
-		switch fnExpr := ast.Unparen(called.Fun).(type) {
+		switch fnExpr := ast.Unparen(call.Fun).(type) {
 		case *ast.SelectorExpr:
 			cgEdge.OwnReceiverCall = metadata.isOwnReceiverCall(fnExpr, info)
 		case *ast.Ident:
@@ -4567,15 +4549,13 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		// Use funcMap to get callee function declaration
 		var assignmentsInFunc = make(map[string][]Assignment)
 
-		var fnType *ast.FuncType
-		var body *ast.BlockStmt
 		var calleeAstFile *ast.File
-		if lit, ok := called.Fun.(*ast.FuncLit); ok {
-			fnType, body, calleeAstFile = lit.Type, lit.Body, file
-		} else if !cgEdge.CalleeVariable {
+		if !cgEdge.CalleeVariable {
 			calleeAstFile = astFileFromFn(calleePkg, calleeFunc, calleeParts, pkgs, metadata)
 		}
-		if body == nil && calleeAstFile != nil {
+
+		if calleeAstFile != nil {
+			fnInfo := fileToInfo[calleeAstFile]
 			var funcName string
 
 			if calleeParts == "" {
@@ -4587,47 +4567,44 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			}
 
 			if fn, ok := funcMap[funcName]; ok {
-				fnType, body = fn.Type, fn.Body
-			}
-		}
+				seenLiterals := map[*ast.CompositeLit]bool{}
+				ast.Inspect(fn, func(nd ast.Node) bool {
+					if nd == nil {
+						return true
+					}
 
-		if body != nil {
-			fnInfo := fileToInfo[calleeAstFile]
-			seenLiterals := map[*ast.CompositeLit]bool{}
-			ast.Inspect(body, func(nd ast.Node) bool {
-				if nd == nil {
-					return true
-				}
+					addLiteralFieldStores(nd, seenLiterals, assignmentsInFunc, fnInfo, calleePkg, fset, metadata)
 
-				addLiteralFieldStores(nd, seenLiterals, assignmentsInFunc, fnInfo, calleePkg, fset, metadata)
-
-				var stmts []*ast.AssignStmt
-				switch expr := nd.(type) {
-				case *ast.AssignStmt:
-					stmts = append(stmts, expr)
-				case *ast.DeclStmt:
-					// The tracker binds router names per function. Apply the
-					// same shared-name and return checks in a called literal.
-					for _, d := range declAssigns(expr) {
-						if declIsRecordable(metadata.recordableVars(fnType, body, fnInfo), d) {
-							stmts = append(stmts, d)
+					var stmts []*ast.AssignStmt
+					switch expr := nd.(type) {
+					case *ast.AssignStmt:
+						stmts = append(stmts, expr)
+					case *ast.DeclStmt:
+						// A local `var` makes the same assignment `:=` does, but
+						// only for a name no other variable shares: the tracker
+						// binds router names per function, not per variable, so
+						// a shadowed or reused name stays unrecorded, as before.
+						for _, d := range declAssigns(expr) {
+							if declIsRecordable(metadata.recordableVars(fn, fnInfo), d) {
+								stmts = append(stmts, d)
+							}
 						}
 					}
-				}
-				for _, expr := range stmts {
-					// IMPORTANT: The `file` argument in processAssignment should be the file of the *callee*,
-					// not the caller. Otherwise, info.ObjectOf might return nil for objects not in the caller's file.
-					// We need to find the correct `*ast.File` object for the callee's declaration.
-					// This lookup is more complex than just using `pos.Filename` because `pkgs` is keyed by package path,
-					// and `fileToInfo` maps `*ast.File` pointers.
-					assignments := processAssignment(expr, calleeAstFile, fnInfo, calleePkg, fset, fileToInfo, funcMap, metadata)
-					for _, assign := range assignments {
-						varName := CallArgToString(&assign.Lhs)
-						assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
+					for _, expr := range stmts {
+						// IMPORTANT: The `file` argument in processAssignment should be the file of the *callee*,
+						// not the caller. Otherwise, info.ObjectOf might return nil for objects not in the caller's file.
+						// We need to find the correct `*ast.File` object for the callee's declaration.
+						// This lookup is more complex than just using `pos.Filename` because `pkgs` is keyed by package path,
+						// and `fileToInfo` maps `*ast.File` pointers.
+						assignments := processAssignment(expr, calleeAstFile, fnInfo, calleePkg, fset, fileToInfo, funcMap, metadata)
+						for _, assign := range assignments {
+							varName := CallArgToString(&assign.Lhs)
+							assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
+						}
 					}
-				}
-				return true
-			})
+					return true
+				})
+			}
 		}
 
 		var assignVarName string
@@ -4661,7 +4638,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		var chainDepth int
 
 		var receiver *CallArgument
-		if sel, ok := called.Fun.(*ast.SelectorExpr); ok {
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
 			receiver = methodReceiver(sel, info, pkgName, fset, metadata)
 			cgEdge.ReceiverVar = packageVarOf(sel.X, info, metadata)
 			// Parentheses around the receiver — `(g).GET(…)`,
@@ -5016,16 +4993,8 @@ func extractRootVariable(expr ast.Expr) string {
 }
 
 func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*CallArgument, paramArgMap map[string]CallArgument, typeParamMap map[string]string) {
-	if info == nil {
-		return
-	}
 	var funcObj types.Object
 	switch fun := call.Fun.(type) {
-	case *ast.FuncLit:
-		if sig, ok := info.TypeOf(fun).(*types.Signature); ok {
-			bindParams(sig, args, paramArgMap, typeParamMap)
-		}
-		return
 	case *ast.Ident:
 		funcObj = info.ObjectOf(fun)
 	case *ast.SelectorExpr:
@@ -5179,48 +5148,27 @@ func extractParamsAndTypeParams(call *ast.CallExpr, info *types.Info, args []*Ca
 				}
 
 				// Handle regular parameters
-				bindParams(sig, args, paramArgMap, typeParamMap)
+				tup := sig.Params()
+				for i := 0; i < tup.Len(); i++ {
+					field := tup.At(i)
+					if i < len(args) {
+						// A call argument carries its own callee's type arguments;
+						// copying the enclosing call's bindings onto it overwrites
+						// same-named parameters and corrupts its call-graph lookup key.
+						if args[i].GetKind() != KindCall {
+							if args[i].TypeParamMap == nil {
+								args[i].TypeParamMap = map[string]string{}
+							}
+
+							// Propagate type mapping to args
+							maps.Copy(args[i].TypeParamMap, typeParamMap)
+						}
+
+						paramArgMap[field.Name()] = *args[i]
+					}
+				}
 			}
 		}
-	}
-}
-
-// onLocal reports whether e is a variable declared in a function, or a field of
-// one or of a method's receiver.
-func onLocal(e ast.Expr, info *types.Info) bool {
-	field := false
-	for {
-		switch x := ast.Unparen(e).(type) {
-		case *ast.SelectorExpr:
-			field = true
-			e = x.X
-		case *ast.Ident:
-			v, ok := info.Uses[x].(*types.Var)
-			return ok && (v.Kind() == types.ParamVar || v.Kind() == types.LocalVar || field && v.Kind() == types.RecvVar)
-		default:
-			return false
-		}
-	}
-}
-
-// bindParams maps each parameter of a called signature to the argument it is
-// given.
-func bindParams(sig *types.Signature, args []*CallArgument, paramArgMap map[string]CallArgument, typeParamMap map[string]string) {
-	tup := sig.Params()
-	for i := 0; i < tup.Len() && i < len(args); i++ {
-		// A call argument carries its own callee's type arguments;
-		// copying the enclosing call's bindings onto it overwrites
-		// same-named parameters and corrupts its call-graph lookup key.
-		if args[i].GetKind() != KindCall {
-			if args[i].TypeParamMap == nil {
-				args[i].TypeParamMap = map[string]string{}
-			}
-
-			// Propagate type mapping to args
-			maps.Copy(args[i].TypeParamMap, typeParamMap)
-		}
-
-		paramArgMap[tup.At(i).Name()] = *args[i]
 	}
 }
 
@@ -5561,7 +5509,7 @@ func lhsRoot(e ast.Expr) ast.Expr {
 // held back without need; its output is then that of a variable that is not
 // recorded. Flows through a range clause, a channel, a pointer alias or a
 // closure that stores are not followed: the tracker does not follow them either.
-func returnedNames(fn *ast.FuncType, body *ast.BlockStmt, info *types.Info) map[string]bool {
+func returnedNames(fn *ast.FuncDecl, info *types.Info) map[string]bool {
 	returned := map[string]bool{}
 	// Only a variable carries a value: not nil, a function, a method or a field.
 	mark := func(e ast.Node) (grew bool) {
@@ -5587,8 +5535,8 @@ func returnedNames(fn *ast.FuncType, body *ast.BlockStmt, info *types.Info) map[
 		})
 		return hit
 	}
-	if fn.Results != nil {
-		for _, f := range fn.Results.List {
+	if fn.Type.Results != nil {
+		for _, f := range fn.Type.Results.List {
 			for _, n := range f.Names {
 				returned[n.Name] = true
 			}
@@ -5622,7 +5570,7 @@ func returnedNames(fn *ast.FuncType, body *ast.BlockStmt, info *types.Info) map[
 			return true
 		})
 	}
-	collect(body, true)
+	collect(fn.Body, true)
 	for grew := true; grew; {
 		grew = false
 		for _, st := range stmts {
@@ -5681,7 +5629,7 @@ func declIsRecordable(ok map[string]bool, d *ast.AssignStmt) bool {
 // the callee's name would then be read at every use of a same-named variable
 // there. Computed once per function; the cache is dropped once the call graph
 // is built, since it keys on syntax trees.
-func (m *Metadata) recordableVars(fn *ast.FuncType, body *ast.BlockStmt, info *types.Info) map[string]bool {
+func (m *Metadata) recordableVars(fn *ast.FuncDecl, info *types.Info) map[string]bool {
 	m.recordableMu.Lock()
 	defer m.recordableMu.Unlock()
 	if out, ok := m.recordable[fn]; ok {
@@ -5689,13 +5637,13 @@ func (m *Metadata) recordableVars(fn *ast.FuncType, body *ast.BlockStmt, info *t
 	}
 	out := map[string]bool{}
 	if m.recordable == nil {
-		m.recordable = map[*ast.FuncType]map[string]bool{}
+		m.recordable = map[*ast.FuncDecl]map[string]bool{}
 	}
 	m.recordable[fn] = out
-	if info == nil || body == nil || info.Scopes[fn] == nil {
+	if info == nil || fn.Body == nil || info.Scopes[fn.Type] == nil {
 		return out
 	}
-	top := info.Scopes[fn]
+	top := info.Scopes[fn.Type]
 	count := map[string]int{}
 	var walk func(*types.Scope)
 	walk = func(sc *types.Scope) {
@@ -5707,7 +5655,7 @@ func (m *Metadata) recordableVars(fn *ast.FuncType, body *ast.BlockStmt, info *t
 		}
 	}
 	walk(top)
-	returned := returnedNames(fn, body, info)
+	returned := returnedNames(fn, info)
 	for name, n := range count {
 		if n != 1 || returned[name] {
 			continue

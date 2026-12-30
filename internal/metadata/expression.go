@@ -351,11 +351,7 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 
 	// Get the *types.Object for the function being called
 	// This is crucial for getting the *declared* generic type parameters
-	called := meta.calledAs(e)
-	extractParamsAndTypeParams(called, info, args, paramArgMap, typeParamMap)
-	if called != e {
-		arg.Runs = ExprToCallArgument(called.Fun, info, pkgName, fset, meta)
-	}
+	extractParamsAndTypeParams(e, info, args, paramArgMap, typeParamMap)
 
 	arg.SetKind(KindCall)
 	arg.Spread = e.Ellipsis.IsValid()

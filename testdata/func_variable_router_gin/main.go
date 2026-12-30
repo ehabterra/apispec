@@ -1,6 +1,7 @@
-// Package main hands a router group to a function held in a variable. Its
-// routes are documented under the group, as when it is called by its name. A
-// handler called through a variable registers nothing and is followed.
+// Package main hands a router group to a function held in a variable. The call
+// binds no parameter of that function, so the group's prefix is not known in its
+// body: its routes are left out rather than documented at the root. A handler
+// called through a variable registers nothing and is followed.
 package main
 
 import "github.com/gin-gonic/gin"

@@ -1,5 +1,6 @@
-// Package main hands a chi router to a function held in a variable. Its
-// routes are documented under the router, as when it is called by its name.
+// Package main hands a chi router to a function held in a variable. The call
+// binds no parameter of that function, so the router's prefix is not known in
+// its body: its routes are left out rather than documented at the root.
 package main
 
 import (

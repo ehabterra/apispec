@@ -44,7 +44,7 @@ func TestTestdata_CopiedParameterValues(t *testing.T) {
 			"/ping":       {"204", "403"},
 			"/pong":       {"204", "403"},
 			"/forwarded":  {"204", "403"},
-			"/own":        {"204", "429"}, // the inner p holds newLimited(), the outer p holds tenant
+			"/own":        {"204"}, // not known, and not literal's 403
 			"/literal":    {"204", "403"},
 			"/shadowed":   {"204", "429"},
 			"/declared":   {"204", "429"},

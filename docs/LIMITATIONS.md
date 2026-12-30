@@ -181,6 +181,15 @@ right as far as they go, they just say less than your code knows.
   the callback; both keep the prefix. Declare it with `sub := chi.NewRouter()`:
   as `var sub chi.Router = chi.NewRouter()` it loses the prefix everywhere
   ([#1188](https://github.com/ehabterra/apispec/issues/1188)).
+- **A router handed to a function held in a variable is not followed.** With
+  `f := setup; f(r.Group("/api"))`, the routes `setup` registers are left out.
+  Call `setup(r.Group("/api"))` by its name.
+- **A group made inside a function literal loses its prefix.**
+  `func() { g := r.Group("/v1"); g.GET("/x", h) }()` documents `/x`, and so does
+  a literal that takes the group as a parameter
+  (`func(g *gin.RouterGroup) { … }(r.Group("/v1"))`). A literal that only reads a
+  group made outside it is fine
+  ([#1125](https://github.com/ehabterra/apispec/issues/1125)).
 - **A group a literal reads is the one it has where the literal is written.** For
   a literal called on the spot or handed to a call that is the group that runs it.
   For one that is stored or deferred, on a group written more than once, no group
@@ -196,12 +205,10 @@ right as far as they go, they just say less than your code knows.
   `b := sub(a, "/b")`, the routes on both groups lose their prefixes or are
   missing. Write `b := a.Group("/b")` there
   ([#1198](https://github.com/ehabterra/apispec/issues/1198)).
-- **Routes registered through a local variable that may hold one of two functions
-  are missing.** With `reg := public` and `if admin { reg = private }`, nothing
-  that `reg(r.Group("/v1"))` registers is documented, and `--strict` doesn't
-  report it. Call each function by its name on its own branch. A variable that
-  holds one function at the call is read
-  ([#999](https://github.com/ehabterra/apispec/issues/999)).
+- **Routes registered through a function in a local variable are missing.** With
+  `reg := func(g *gin.RouterGroup) { g.GET("/x", h) }` and `reg(r.Group("/v1"))`,
+  `/v1/x` is not documented, and `--strict` doesn't report it. Declare the function
+  at package level ([#999](https://github.com/ehabterra/apispec/issues/999)).
 - **A group a helper makes from one of two groups gets one prefix.** After
   `if enabled { g = r.Group("/b") }`, routes the helper in `s := sub(g)`
   registers on `g` are documented under both groups, but routes on `s` only

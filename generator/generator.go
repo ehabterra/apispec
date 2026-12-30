@@ -91,15 +91,6 @@ func (g *Generator) UnresolvedPaths() []intspec.UnresolvedPathRoute {
 	return g.engine.GetUnresolvedPaths()
 }
 
-// UnknownPrefixes returns the documented routes whose path may lack a prefix,
-// because the router they are registered on could not be found (issue #999).
-func (g *Generator) UnknownPrefixes() []intspec.UnresolvedPathRoute {
-	if g.engine == nil {
-		return nil
-	}
-	return g.engine.GetUnknownPrefixes()
-}
-
 // TruncatedOperations returns the endpoints an expansion limit cut short in the
 // last generation. Non-empty means those operations are documented with less
 // than the code supports — a missing parameter or response rather than a

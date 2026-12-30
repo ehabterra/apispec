@@ -447,10 +447,6 @@ type SecurityDiagnostics struct {
 	// operation to document (issue #428).
 	UnresolvedPaths []UnresolvedPathRoute
 
-	// UnknownPrefixes lists documented routes whose path may lack a prefix,
-	// because the router they are registered on is not known (issue #999).
-	UnknownPrefixes []UnresolvedPathRoute
-
 	// TruncatedOperations names the endpoints the per-route node budget cut
 	// short. A third way the document can be quietly incomplete, and the one
 	// that was hardest to see: the operation IS there and reads as finished, it
@@ -657,7 +653,6 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		PathParamMismatches:     extractor.PathParamMismatches(),
 		UnresolvedRefs:          unresolvedRefs,
 		UnresolvedPaths:         unresolvedPaths,
-		UnknownPrefixes:         unknownPrefixes(routes),
 	}
 	// Joined here because this is the one place both halves exist: the tree
 	// knows which registrations a limit cut short, and `routes` is what those

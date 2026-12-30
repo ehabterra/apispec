@@ -242,13 +242,13 @@ func TestRouteBudgetIsPerRegistrationNotGlobal(t *testing.T) {
 	// walk's.
 	tree.limits.MaxNodesPerRoute = 2
 	tree.routeScopeNodes[a] = 2
-	if !tree.routeBudgetExhausted(a, false) {
+	if !tree.routeBudgetExhausted(a) {
 		t.Error("a route that spent its allowance was not reported as exhausted")
 	}
-	if tree.routeBudgetExhausted(b, false) {
+	if tree.routeBudgetExhausted(b) {
 		t.Error("one route's exhausted budget also exhausted another's — the budgets are not independent")
 	}
-	if tree.routeBudgetExhausted(0, false) {
+	if tree.routeBudgetExhausted(0) {
 		t.Error("the wiring scope must be bounded by MaxNodesPerTree, not by the per-route limit")
 	}
 }

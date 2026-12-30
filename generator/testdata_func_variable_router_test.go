@@ -22,27 +22,16 @@ import (
 )
 
 // TestTestdata_FuncVariableRouter locks in that a function held in a variable
-// (`pf := setup; pf(r.Group("/pf"))`) documents its routes under the group it is
-// given, where that is known (#999). A handler's call through a variable is still followed.
+// (`pf := setup; pf(r.Group("/pf"))`) registers nothing when it is handed a
+// router: the call binds none of its parameters, and following it documented
+// /x for the real /pf/x. A handler's call through a variable is still followed.
 func TestTestdata_FuncVariableRouter(t *testing.T) {
-	wants := map[string][]string{
-		"gin": {
-			"/ctl/direct", "/get", "/ou/inner", "/pf/plain", "/re/second", "/rn/renamed", "/ty/typed",
-			// Really /srv/field, /ru/handed and /mo/iface. Their group is read
-			// from a field, or goes through a function value or an interface, so
-			// the prefix is not known: documented without it, and reported.
-			"/field", "/handed", "/iface",
-		},
-		"chi": {"/ctl/direct", "/get", "/pf/nested", "/pf/plain"},
-	}
-	reported := map[string][]string{"gin": {"/field", "/handed", "/iface"}}
 	for name, cfg := range map[string]func() *spec.APISpecConfig{
 		"gin": spec.DefaultGinConfig,
 		"chi": spec.DefaultChiConfig,
 	} {
 		t.Run(name, func(t *testing.T) {
-			gen := NewGenerator(cfg())
-			out, err := gen.GenerateFromDirectory("../testdata/func_variable_router_" + name)
+			out, err := NewGenerator(cfg()).GenerateFromDirectory("../testdata/func_variable_router_" + name)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -50,16 +39,8 @@ func TestTestdata_FuncVariableRouter(t *testing.T) {
 			noUnresolvedPlaceholders(t, out)
 			have := mapPathKeys(out.Paths)
 			slices.Sort(have)
-			if want := slices.Sorted(slices.Values(wants[name])); !slices.Equal(have, want) {
+			if want := []string{"/ctl/direct", "/get"}; !slices.Equal(have, want) {
 				t.Fatalf("paths\n have %v\n want %v", have, want)
-			}
-			var unknown []string
-			for _, r := range gen.UnknownPrefixes() {
-				unknown = append(unknown, r.Path)
-			}
-			slices.Sort(unknown)
-			if !slices.Equal(unknown, reported[name]) {
-				t.Errorf("reported as without prefix: %v, want %v", unknown, reported[name])
 			}
 			if op := opFor(pathItem(t, out, "/ctl/direct"), "GET"); op == nil {
 				t.Error("GET /ctl/direct is not documented")

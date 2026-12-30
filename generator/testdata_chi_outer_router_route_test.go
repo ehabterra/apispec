@@ -45,7 +45,6 @@ func TestTestdata_ChiOuterRouterRoute(t *testing.T) {
 		"/api/ginner",
 		"/api/own",
 		"/api/sub/four",
-		"/direct/both",
 		"/groot",
 		"/h/guarded",
 		"/h/open",
@@ -56,7 +55,6 @@ func TestTestdata_ChiOuterRouterRoute(t *testing.T) {
 		"/named/outer",
 		"/named/sub/in",
 		"/six",
-		"/value/both",
 	}
 	if !slices.Equal(have, want) {
 		t.Fatalf("paths\n have %v\n want %v", have, want)
