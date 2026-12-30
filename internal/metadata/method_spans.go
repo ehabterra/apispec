@@ -48,7 +48,7 @@ func recordMethodSpans(file *ast.File, info *types.Info, fset *token.FileSet, me
 			read = read || isRequestMethodExpr(x, info)
 		case *ast.AssignStmt:
 			for _, lhs := range x.Lhs {
-				meta.RequestMethodWritten = meta.RequestMethodWritten || isMethodOfRequest(lhs, info)
+				meta.RequestMethodWritten = meta.RequestMethodWritten || isMethodOfRequest(lhs, info) || isWholeRequest(lhs, info)
 			}
 		case *ast.UnaryExpr:
 			if x.Op == token.AND {
@@ -73,6 +73,31 @@ func recordMethodSpans(file *ast.File, info *types.Info, fset *token.FileSet, me
 		}
 		return true
 	})
+}
+
+// isWholeRequest reports whether expr is `*r`, the request a pointer holds: a
+// write to it replaces the method too.
+func isWholeRequest(expr ast.Expr, info *types.Info) bool {
+	star, ok := ast.Unparen(expr).(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	t := info.TypeOf(star)
+	return t != nil && t.String() == "net/http.Request"
+}
+
+// spelledAsSent reports whether every verb cond names is written as a request
+// carries it: `r.Method == "post"` is never true of a POST.
+func spelledAsSent(cond ast.Expr, info *types.Info) bool {
+	sent := true
+	ast.Inspect(cond, func(n ast.Node) bool {
+		if e, ok := n.(ast.Expr); ok {
+			v := constMethodVerb(e, info)
+			sent = sent && (v == "" || constant.StringVal(info.Types[e].Value) == v)
+		}
+		return sent
+	})
+	return sent
 }
 
 // isMethodOfRequest reports whether expr is the Method field of an
@@ -112,7 +137,7 @@ func addMethodSpans(body *ast.BlockStmt, info *types.Info, fset *token.FileSet, 
 				add(cc.Colon, cc.End(), slices.DeleteFunc(allVerbs(), func(v string) bool { return enter[v] }))
 			}
 		case *ast.IfStmt:
-			if !testsRequestMethod(stmt.Cond, info) {
+			if !testsRequestMethod(stmt.Cond, info) || !spelledAsSent(stmt.Cond, info) {
 				return true
 			}
 			add(stmt.Body.Pos(), stmt.Body.End(), verbsWithout(stmt.Cond, info, true))
