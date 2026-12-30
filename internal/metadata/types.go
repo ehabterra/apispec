@@ -354,6 +354,9 @@ type Metadata struct {
 	// Mutex for thread-safe cache access
 	cacheMutex sync.RWMutex `yaml:"-"`
 
+	// funcFactsByFile caches ownParamArgs' reading of each file.
+	funcFactsByFile sync.Map `yaml:"-"`
+
 	// Framework dependency analysis
 	FrameworkDependencyList *FrameworkDependencyList `yaml:"framework_dependency_list,omitempty"`
 
@@ -2519,6 +2522,14 @@ type CallGraphEdge struct {
 	// the function it holds (see recordLocalCallees), and so has that function
 	// as its callee. Not serialized, like StaticCallee.
 	ThroughVariable bool `yaml:"-"`
+
+	// OwnParamArgs has a bit for each argument that is, by its go/types object,
+	// a parameter of the function the call is written in and never written (the
+	// function itself, not one around it). Not serialized, like OnLocal.
+	OwnParamArgs uint32 `yaml:"-"`
+	// OwnParamReceiver is the same for the router the call is made on, when that
+	// is a plain identifier.
+	OwnParamReceiver bool `yaml:"-"`
 
 	// OnLocal marks a method call on a parameter or another local variable of the
 	// function it is written in (`g.GET(…)` in `func reg(g *gin.RouterGroup)`),

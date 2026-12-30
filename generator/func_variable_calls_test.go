@@ -240,11 +240,14 @@ func main() {
 }
 
 // TestFuncVariableCallbackRouter: a router handed to a function variable from
-// the callback of a Route or Group call is the callback's own, so its prefix is
-// known and nothing is reported (#999). A router read from a field still is.
-// (A router returned by an interface method is not reported either: not covered.)
+// the callback of a Route or Group call is the callback's own only where the
+// argument is, by its object, a parameter of the callback literal that the call
+// receives and is never written: then its prefix is known and nothing is
+// reported. Anything else (a parameter of a function around the callback, a
+// local, a field, a call's result, a parameter that is reassigned) may be any
+// router and is reported (#999).
 func TestFuncVariableCallbackRouter(t *testing.T) {
-	const src = `package main
+	const head = `package main
 
 import (
 	"net/http"
@@ -253,47 +256,77 @@ import (
 )
 
 type P interface{ Grp() chi.Router }
+type S struct{ g chi.Router }
 
-type S struct{ r chi.Router }
+func h(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }
 
-func a(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }
-
-func declared(g chi.Router) { g.Get("/declared", a) }
-
-func routes(r chi.Router, p P, s *S) {
-	reg := func(g chi.Router) { g.Get("/a", a) }
-	again := reg
-	r.Route("/p", func(q chi.Router) { reg(q) })
-	r.Route("/q", reg)
-	grouped := func(g chi.Router) { g.Get("/g", a) }
-	r.Group(func(q chi.Router) { grouped(q) })
-	r.Route("/t", func(q chi.Router) { again(q) })
-	r.Route("/d", func(q chi.Router) { declared(q) })
-
-	other := func(g chi.Router) { g.Get("/field", a) }
-	other(s.r)
-}
-
-func main() {
-	r := chi.NewRouter()
-	routes(r, nil, &S{r: r})
-	_ = http.ListenAndServe(":8080", r)
-}
+func declared(g chi.Router) { g.Get("/declared", h) }
 `
-	gen := NewGenerator(spec.DefaultChiConfig())
-	out := generateSourceWith(t, gen, "func_variable_router_chi", src)
-	got := mapPathKeys(out.Paths)
-	slices.Sort(got)
-	want := []string{"/d/declared", "/field", "/g", "/p/a", "/q/a", "/t/a"}
-	if !slices.Equal(got, want) {
-		t.Errorf("paths\n got  %v\n want %v", got, want)
+	cases := []struct {
+		name, decl, call string
+		reported         bool
+		path             string
+	}{
+		{"route", `func f(r chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; r.Route("/p", func(s chi.Router) { reg(s) }) }`, "f(r)", false, "/p/a"},
+		{"group", `func f(r chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; r.Group(func(s chi.Router) { reg(s) }) }`, "f(r)", false, "/a"},
+		{"handed", `func f(r chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; r.Route("/q", reg) }`, "f(r)", false, "/q/a"},
+		{"second variable", `func f(r chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; reg2 := reg; r.Route("/p", func(s chi.Router) { reg2(s) }) }`, "f(r)", false, "/p/a"},
+		{"declared", `func f(r chi.Router) { r.Route("/d", func(s chi.Router) { declared(s) }) }`, "f(r)", false, "/d/declared"},
+		{"same name", `func f(s chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; s.Route("/p", func(s chi.Router) { reg(s) }) }`, "f(r)", false, "/p/a"},
+		{"outer parameter", `func f(g chi.Router, r chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; r.Route("/p", func(s chi.Router) { reg(g) }) }`, "f(chi.NewRouter(), r)", true, ""},
+		{"outer local", `func f(p P, r chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; g := p.Grp(); r.Route("/p", func(s chi.Router) { reg(g) }) }`, "f(nil, r)", true, ""},
+		{"group outer", `func f(g chi.Router, r chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; r.Group(func(s chi.Router) { reg(g) }) }`, "f(chi.NewRouter(), r)", true, ""},
+		{"outer field", `func (x *S) f(r chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; r.Route("/p", func(s chi.Router) { reg(x.g) }) }`, "(&S{}).f(r)", true, ""},
+		{"replaced", `func f(r chi.Router, o chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; r.Route("/p", func(s chi.Router) { s = o; reg(s) }) }`, "f(r, chi.NewRouter())", true, ""},
+		{"local copy", `func f(r chi.Router, o chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; r.Route("/p", func(s chi.Router) { t := o; reg(t) }) }`, "f(r, chi.NewRouter())", true, ""},
+		{"copy of own", `func f(r chi.Router) { reg := func(s chi.Router) { s.Get("/a", h) }; r.Route("/p", func(s chi.Router) { t := s; reg(t) }) }`, "f(r)", true, ""},
+		{"field", `func (x *S) setup() { reg := func(g chi.Router) { g.Get("/fld", h) }; reg(x.g) }`, "(&S{}).setup()", true, ""},
 	}
-	var unknown []string
-	for _, r := range gen.UnknownPrefixes() {
-		unknown = append(unknown, r.Path)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := head + tc.decl + "\nfunc main() {\n\tr := chi.NewRouter()\n\t" + tc.call + "\n\t_ = http.ListenAndServe(\":8080\", r)\n}\n"
+			gen := NewGenerator(spec.DefaultChiConfig())
+			out := generateSourceWith(t, gen, "func_variable_router_chi", src)
+			if got := len(gen.UnknownPrefixes()) > 0; got != tc.reported {
+				t.Errorf("reported = %v, want %v (paths %v)", got, tc.reported, mapPathKeys(out.Paths))
+			}
+			if tc.path != "" {
+				if _, ok := out.Paths[tc.path]; !ok {
+					t.Errorf("%s missing; have %v", tc.path, mapPathKeys(out.Paths))
+				}
+			}
+		})
 	}
-	slices.Sort(unknown)
-	if want := []string{"/field"}; !slices.Equal(unknown, want) {
-		t.Errorf("reported as without prefix: %v, want %v", unknown, want)
+}
+
+// TestFuncVariableCallbackRouterGin: the same rule on gin, where the callback is
+// a literal called with the group it is handed: the group of the outer function
+// is not its own.
+func TestFuncVariableCallbackRouterGin(t *testing.T) {
+	const head = `package main
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) { c.Status(204) }
+`
+	for _, tc := range []struct {
+		name, body string
+		reported   bool
+	}{
+		{"own", `func f(r *gin.Engine) { reg := func(s *gin.RouterGroup) { s.GET("/a", h) }; func(s *gin.RouterGroup) { reg(s) }(r.Group("/p")) }`, false},
+		{"outer", `func f(g *gin.RouterGroup, r *gin.Engine) { reg := func(s *gin.RouterGroup) { s.GET("/a", h) }; func(s *gin.RouterGroup) { reg(g) }(r.Group("/p")) }`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call := "f(r)"
+			if tc.name == "outer" {
+				call = "f(nil, r)"
+			}
+			src := head + tc.body + "\nfunc main() {\n\tr := gin.New()\n\t" + call + "\n\t_ = r.Run()\n}\n"
+			gen := NewGenerator(spec.DefaultGinConfig())
+			generateSourceWith(t, gen, "func_variable_router_gin", src)
+			if got := len(gen.UnknownPrefixes()) > 0; got != tc.reported {
+				t.Errorf("reported = %v, want %v", got, tc.reported)
+			}
+		})
 	}
 }

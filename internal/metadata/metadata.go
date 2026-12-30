@@ -4311,6 +4311,10 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			meta:              metadata,
 		}
 		cgEdge.ThroughVariable = called != call
+		cgEdge.OwnParamArgs = metadata.ownParamArgs(call, file, info)
+		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+			cgEdge.OwnParamReceiver = metadata.ownParamIdent(sel.X, call, file, info)
+		}
 		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && info != nil {
 			cgEdge.OnLocal = onLocal(sel.X, info)
 		}

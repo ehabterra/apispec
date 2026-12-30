@@ -931,6 +931,12 @@ func (n *LazyNode) inUnboundBody() bool {
 	if n.handedByCallback() {
 		return false
 	}
+	// The frame of a router argument that stays under the call it is handed to
+	// found no producer for it: it is replaced, copied from another router or read
+	// from somewhere, and which router it is cannot be said.
+	if p.isArgument && p.arg != nil && p.arg.GetKind() == metadata.KindIdent && p.parent != nil && p.parent.edge == p.edge {
+		return true
+	}
 	if metadata.StripToBase(p.GetKey()) == n.edge.Caller.BaseID() {
 		return true
 	}
@@ -942,31 +948,54 @@ func (n *LazyNode) inUnboundBody() bool {
 // is the one a Route or Group call hands the callback around it, passed on
 // through function variables or declared functions that each take it as a
 // parameter: `r.Route("/p", func(s chi.Router) { reg(s) })`. The prefix is then
-// that of the callback, which the tree has. A router read from a field, a
-// package variable, a local or a call (an interface method's result) is not
-// followed: where it comes from is not known.
+// that of the callback, which the tree has.
+//
+// It is certain only when every hop hands on a parameter of the function it is
+// written in, by its go/types object and never written (OwnParamArgs), the
+// function that call invokes is the one the next hop's parameter belongs to,
+// and the last one is the literal the Route or Group call receives. A router
+// read from a field, a package variable, a local, a call, or a parameter of a
+// function around the callback is not followed: where it comes from is not known.
 func (n *LazyNode) handedByCallback() bool {
 	if n.tree.scopesCallback == nil {
 		return false
 	}
-	var passed []string
+	// The hop below: a call written in the function the router is a parameter of
+	// (the registration itself at first), and the parameter it hands on.
+	below, param := n.edge, ""
+	if recv := n.edge.Receiver; recv != nil && recv.GetKind() == metadata.KindIdent && n.edge.OwnParamReceiver {
+		param = recv.GetName()
+	} else {
+		return false
+	}
 	for hops, cur := 0, n.parent; cur != nil && hops < 16; hops, cur = hops+1, cur.parent {
-		if !cur.isArgument {
-			continue
-		}
 		if cur.edge == nil {
 			return false
 		}
-		if n.tree.scopesCallback(cur.edge) {
-			// A parameter of a function around the callback that shares the
-			// receiver's name is that one's, not the callback's own.
-			recv := cur.edge.Receiver
-			return recv == nil || recv.GetKind() != metadata.KindIdent || !slices.Contains(passed, recv.GetName())
-		}
-		if cur.arg == nil || cur.arg.GetKind() != metadata.KindIdent || !cur.arg.Param || cur.arg.Local {
+		if cur.isArgument {
+			if n.tree.scopesCallback(cur.edge) {
+				// The callback literal is the function the hop below is written in.
+				return cur.arg != nil && cur.arg.GetKind() == metadata.KindFuncLit &&
+					metadata.StripToBase(cur.GetKey()) == below.Caller.BaseID()
+			}
+			if cur.edge == below {
+				continue // the frame of the call already read
+			}
 			return false
 		}
-		passed = append(passed, cur.arg.GetName())
+		// A call of the function the hop below is written in, handing it the router
+		// as that parameter.
+		given, ok := cur.edge.ParamArgMap[param]
+		i := -1
+		if ok && cur.edge.Callee.BaseID() == below.Caller.BaseID() {
+			i = slices.IndexFunc(cur.edge.Args, func(a *metadata.CallArgument) bool {
+				return a != nil && a.GetKind() == metadata.KindIdent && a.GetName() == given.GetName() && a.GetPosition() == given.GetPosition()
+			})
+		}
+		if i < 0 || !cur.edge.OwnParamArg(i) {
+			return false
+		}
+		below, param = cur.edge, given.GetName()
 	}
 	return false
 }
