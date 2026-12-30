@@ -45,11 +45,16 @@ type interp struct {
 
 	st      *node
 	stack   []*ssa.Function
+	own     uint32    // see node
+	rec     *recorder // watches the innermost helper
+	memos   map[memoKey][]*memo
+	memoLog []memoKey // the order in which memos was filled
+	handed  [][]value // the arguments of each call in stack
 	helpers int
 	instrs  int
 	seen    map[*types.Func]bool
 	before  map[*types.Func]bool // functions an earlier reading of the program reached
-	waited  bool                 // a value was not known because its writer had not run
+	waited  map[*types.Func]bool // writers for which a value was not known, because they had not run
 	inited  map[*ssa.Package]bool
 	limit   int  // where the helper being read must have ended; 0: no limit
 	over    bool // it did not
@@ -111,7 +116,7 @@ func newInterp(sl *slicer, before map[*types.Func]bool) *interp {
 	return &interp{
 		store: newStore(), sl: sl, tab: sl.tab, before: before,
 		seen: map[*types.Func]bool{}, loops: map[*ssa.Function]*shape{}, inited: map[*ssa.Package]bool{}, costly: map[*ssa.Function]bool{},
-		smeared: map[types.Object]bool{}, objects: map[objectKey]*object{}, regs: map[regKey]*registration{},
+		smeared: map[types.Object]bool{}, waited: map[*types.Func]bool{}, memos: map[memoKey][]*memo{}, objects: map[objectKey]*object{}, regs: map[regKey]*registration{},
 		mounts: map[*object][]link{}, served: map[*object]bool{}, notes: map[Note]bool{}, outer: map[*object][]handed{},
 	}
 }
@@ -244,20 +249,42 @@ func outermost(fn *ssa.Function) *types.Func {
 	return o
 }
 
+// closures lists the functions among the arguments.
+func (in *interp) closures(args []value) (out []*ssa.Function) {
+	for _, v := range args {
+		for _, id := range v {
+			if a, ok := in.atoms[id].(aFn); ok {
+				out = append(out, a.f)
+			}
+		}
+	}
+	return out
+}
+
 // run reads a function once for one call of it.
 func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []value {
 	n := 0
-	for _, s := range in.stack {
-		if s == fn {
-			n++
+	passed := in.closures(args)
+	fresh := len(passed) > 0
+	for i, s := range in.stack {
+		if s != fn {
+			continue
+		}
+		n++
+		// Group(path, func() { Group(path, func() { ... }) }) is nesting, not a
+		// function that calls itself: each level hands over another closure,
+		// and a program has only so many.
+		if slices.Equal(in.closures(in.handed[i]), passed) {
+			fresh = false
 		}
 	}
-	if n > 2 || len(in.stack) > maxDepth || in.exhausted {
+	if n > 2 && !fresh || len(in.stack) > maxDepth || in.exhausted {
+		in.once()
 		in.note(fn.Pos(), "a function that calls itself, or too many calls inside each other; not followed further")
 		return in.unknownResults(fn.Signature, fn.Name())
 	}
-	in.stack = append(in.stack, fn)
-	defer func() { in.stack = in.stack[:len(in.stack)-1] }()
+	in.stack, in.handed = append(in.stack, fn), append(in.handed, args)
+	defer func() { in.stack, in.handed = in.stack[:len(in.stack)-1], in.handed[:len(in.handed)-1] }()
 	if o := outermost(fn); o != nil && !in.seen[o] {
 		in.seen[o] = true
 		in.marked = append(in.marked, o)
@@ -267,7 +294,7 @@ func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []v
 	if in.helpers > 0 && !in.givesRouter(fn.Signature) {
 		split = nil // only text, or less: joining is good enough
 	}
-	start := in.st
+	start := in.share()
 	var rets []value
 	var end *node
 	done := false
@@ -287,7 +314,7 @@ func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []v
 				f.env[p] = in.unk(p.Name())
 			}
 		}
-		f.live[fn.Blocks[0]], f.in[fn.Blocks[0]] = true, in.st
+		f.live[fn.Blocks[0]], f.in[fn.Blocks[0]] = true, in.share()
 		in.region(f, nil, nil)
 		if in.over {
 			return in.unknownResults(fn.Signature, fn.Name())
@@ -441,9 +468,9 @@ func (in *interp) block(f *frame, b *ssa.BasicBlock) {
 				f.rets[i] = in.join(f.rets[i], in.val(f, r))
 			}
 			if f.done {
-				f.retSt = in.joinStates(f.retSt, in.st)
+				f.retSt = in.joinStates(f.retSt, in.share())
 			} else {
-				f.retSt, f.done = in.st, true
+				f.retSt, f.done = in.share(), true
 			}
 		case *ssa.If:
 			c := in.val(f, x.Cond)
@@ -515,9 +542,9 @@ func (in *interp) flow(f *frame, from *ssa.BasicBlock, arm int) {
 		f.pend[p] = vs[i]
 	}
 	if f.live[to] {
-		f.in[to] = in.joinStates(f.in[to], in.st)
+		f.in[to] = in.joinStates(f.in[to], in.share())
 	} else {
-		f.in[to], f.live[to] = in.st, true
+		f.in[to], f.live[to] = in.share(), true
 	}
 }
 
@@ -542,7 +569,7 @@ func (in *interp) joinStates(a, b *node) *node {
 	})
 }
 
-func (in *interp) born(c *cell) { in.st = in.st.set(-c.id, in.one(aBool{true})) }
+func (in *interp) born(c *cell) { in.put(-c.id, in.one(aBool{true})) }
 
 func (in *interp) zero(t types.Type) value {
 	if t == nil {
@@ -585,17 +612,17 @@ func (in *interp) load(c *cell) value {
 		return in.one(aObj{in.objectAt(c, k)})
 	}
 	if in.escaped(c) {
-		v, _ := in.st.get(c.id)
+		v, _ := in.get(c.id)
 		return in.join(v, in.unk(c.label()))
 	}
 	if aggregate(c.typ) {
 		return in.one(aRef{c, true})
 	}
-	v, ok := in.st.get(c.id)
+	v, ok := in.get(c.id)
 	if !ok {
 		if c.parent != nil && strings.HasPrefix(c.sel, "[") && c.sel != anyIndex {
-			for _, k := range c.parent.kids {
-				if w, any := in.st.get(k.id); any && k.sel == anyIndex {
+			for _, k := range in.parts(c.parent) {
+				if w, any := in.get(k.id); any && k.sel == anyIndex {
 					v = in.join(w, in.unk("element"))
 				}
 			}
@@ -626,14 +653,14 @@ func (in *interp) escaped(c *cell) bool {
 		if d != c && c.field != nil && d.typ != nil && !c.field.Exported() && aggregate(d.typ) {
 			return false
 		}
-		if v, ok := in.st.get(-d.id); ok && len(v) > 0 && in.atoms[v[len(v)-1]] == (aUnk{"escaped"}) {
+		if v, ok := in.get(-d.id); ok && len(v) > 0 && in.atoms[v[len(v)-1]] == (aUnk{"escaped"}) {
 			return true
 		}
 	}
 	return false
 }
 
-func (in *interp) escape(c *cell) { in.st = in.st.set(-c.id, in.unk("escaped")) }
+func (in *interp) escape(c *cell) { in.put(-c.id, in.unk("escaped")) }
 
 func (in *interp) writtenElsewhere(c *cell) bool {
 	if c.field == nil {
@@ -642,8 +669,11 @@ func (in *interp) writtenElsewhere(c *cell) bool {
 	if in.smeared[c.field] {
 		return true
 	}
-	if in.unread(in.sl.writers[c.field]) {
-		return true
+	// Who takes the address of a whole struct can write each part of it.
+	for p := c; p != nil; p = p.parent {
+		if p.field != nil && in.unread(in.sl.writers[p.field]) {
+			return true
+		}
 	}
 	if c.parent != nil && c.parent.typ != nil {
 		if n, ok := types.Unalias(c.parent.typ).(*types.Named); ok {
@@ -666,7 +696,7 @@ func (in *interp) unread(fns []*types.Func) bool {
 				continue
 			}
 		}
-		in.waited = true
+		in.waited[fn] = true
 		return true
 	}
 	return false
@@ -688,7 +718,7 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 			return
 		}
 		in.born(c)
-		from := in.st
+		from := in.share()
 		merged := map[*cell]value{}
 		var kids []*cell
 		sources := 0
@@ -707,37 +737,37 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 		for _, k := range kids {
 			w := merged[k]
 			if !strong || sources > 1 {
-				old, ok := from.get(k.id)
+				old, ok := in.getFrom(from, k.id)
 				if !ok {
 					old = in.zero(k.typ)
 				}
 				w = in.join(w, old)
 			}
-			in.st = in.st.set(k.id, w)
+			in.put(k.id, w)
 		}
 		return
 	}
 	if !strong {
-		old, ok := in.st.get(c.id)
+		old, ok := in.get(c.id)
 		if !ok && c.sel != anyIndex {
 			old = in.zero(c.typ)
 		}
 		v = in.join(v, old)
 	}
-	in.st = in.st.set(c.id, v)
+	in.put(c.id, v)
 }
 
 func (in *interp) copyKids(from *node, src, dst *cell, merged map[*cell]value, kids *[]*cell) {
-	for _, k := range slices.Clone(src.kids) {
+	for _, k := range slices.Clone(in.parts(src)) {
 		d := in.sub(dst, k.sel, k.typ)
 		d.field = k.field
-		if v, ok := from.get(k.id); ok {
+		if v, ok := in.getFrom(from, k.id); ok {
 			if _, had := merged[d]; !had {
 				*kids = append(*kids, d)
 			}
 			merged[d] = in.join(merged[d], v)
 		}
-		if _, ok := from.get(-k.id); ok {
+		if _, ok := in.getFrom(from, -k.id); ok {
 			in.born(d)
 		}
 		in.copyKids(from, k, d, merged, kids)
@@ -770,7 +800,7 @@ func (in *interp) element(c *cell, el types.Type, idx value, off, n int) []*cell
 
 func (in *interp) elements(c *cell, el types.Type) []*cell {
 	out := []*cell{in.sub(c, anyIndex, el)}
-	for _, k := range c.kids {
+	for _, k := range in.parts(c) {
 		if strings.HasPrefix(k.sel, "[") && k.sel != anyIndex && in.present(k) {
 			out = append(out, k)
 		}
@@ -780,11 +810,11 @@ func (in *interp) elements(c *cell, el types.Type) []*cell {
 
 // present reports that an element was written on this path.
 func (in *interp) present(c *cell) bool {
-	if _, ok := in.st.get(c.id); ok {
+	if _, ok := in.get(c.id); ok {
 		return true
 	}
-	_, ok := in.st.get(-c.id)
-	return ok || slices.ContainsFunc(c.kids, in.present)
+	_, ok := in.get(-c.id)
+	return ok || slices.ContainsFunc(in.parts(c), in.present)
 }
 
 func (in *interp) loadAll(cs []*cell) (v value) {
@@ -813,7 +843,7 @@ func (in *interp) val(f *frame, v ssa.Value) value {
 	case *ssa.FreeVar:
 		for i, fv := range f.fn.FreeVars {
 			if fv == x && f.bind != nil {
-				w, _ := in.st.get(in.sub(f.bind, index(i), x.Type()).id)
+				w, _ := in.get(in.sub(f.bind, index(i), x.Type()).id)
 				if len(w) > 0 {
 					return w
 				}
@@ -849,7 +879,7 @@ func (in *interp) global(g *ssa.Global) value {
 		if _, isFunc := t.Underlying().(*types.Signature); isFunc || in.sl.isHandler(t) {
 			c := in.baseCell(0, g.Pos(), g.Pkg.Pkg.Path()+"."+g.Name(), t)
 			in.born(c)
-			in.st = in.st.set(c.id, in.one(aExt{name: g.Pkg.Pkg.Path() + "." + g.Name(), v: in.tup(nil)}))
+			in.put(c.id, in.one(aExt{name: g.Pkg.Pkg.Path() + "." + g.Name(), v: in.tup(nil)}))
 			return in.one(aRef{c, false})
 		}
 		return in.unk(g.Name())
@@ -870,7 +900,11 @@ func (in *interp) initialise(p *ssa.Package) {
 		return
 	}
 	in.inited[p] = true
+	in.once() // it happens in the call that is running now, never again
 	in.sl.build(p)
+	if !in.sl.scanned[p] {
+		return
+	}
 	if fn := p.Func("init"); fn != nil && len(fn.Blocks) > 0 {
 		for _, ip := range p.Pkg.Imports() {
 			if q := in.sl.module[ip]; q != nil && in.sl.scanned[q] {
@@ -891,7 +925,7 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 	switch x := ins.(type) {
 	case *ssa.Alloc:
 		t := x.Type().(*types.Pointer).Elem()
-		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name(), t)
+		c := in.newCell(cellKey{at: x, ctx: f.ctx}, t)
 		in.born(c)
 		if k, ok := in.tab.kindOf(t); ok && aggregate(t) {
 			out = in.one(aObj{in.objectAt(c, k)})
@@ -928,7 +962,7 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 	case *ssa.Slice:
 		out = in.slice(f, x)
 	case *ssa.MakeSlice:
-		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name(), nil)
+		c := in.newCell(cellKey{at: x, ctx: f.ctx}, nil)
 		in.born(c)
 		n := -1
 		if k, ok := in.number(in.val(f, x.Len)); ok && k < maxElements {
@@ -936,7 +970,7 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 		}
 		out = in.one(aSeq{c, 0, n})
 	case *ssa.MakeMap:
-		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name(), nil)
+		c := in.newCell(cellKey{at: x, ctx: f.ctx}, nil)
 		in.born(c)
 		out = in.one(aRef{c, false})
 	case *ssa.MapUpdate:
@@ -945,8 +979,8 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 	case *ssa.Lookup:
 		out = in.lookup(f, x)
 	case *ssa.Range:
-		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name(), nil)
-		in.st = in.st.set(c.id, in.one(aNum{0}))
+		c := in.newCell(cellKey{at: x, ctx: f.ctx}, nil)
+		in.put(c.id, in.one(aNum{0}))
 		out = in.one(aRef{c, false})
 	case *ssa.Next:
 		out = in.next(f, x)
@@ -963,9 +997,9 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 	case *ssa.TypeAssert:
 		out = in.assert(f, x)
 	case *ssa.MakeClosure:
-		c := in.baseCell(f.ctx, x.Pos(), f.fn.Name()+x.Name()+x.Fn.Name(), nil)
+		c := in.newCell(cellKey{at: x, ctx: f.ctx}, nil)
 		for i, b := range x.Bindings {
-			in.st = in.st.set(in.sub(c, index(i), b.Type()).id, in.val(f, b))
+			in.put(in.sub(c, index(i), b.Type()).id, in.val(f, b))
 		}
 		out = in.one(aFn{x.Fn.(*ssa.Function), c})
 	case *ssa.Extract:
@@ -1199,7 +1233,7 @@ func (in *interp) next(f *frame, x *ssa.Next) value {
 		return in.one(aTup{in.tup(in.unk("more"), u, u)})
 	}
 	it := in.atoms[in.val(f, r)[0]].(aRef).c
-	at, _ := in.st.get(it.id)
+	at, _ := in.get(it.id)
 	n, known := in.number(at)
 	ms := in.val(f, r.X)
 	if len(ms) == 1 && known {
@@ -1209,7 +1243,7 @@ func (in *interp) next(f *frame, x *ssa.Next) value {
 		case aRef:
 			var ks []*cell
 			exact := !in.escaped(a.c)
-			for _, k := range a.c.kids {
+			for _, k := range in.parts(a.c) {
 				if in.present(k) {
 					ks = append(ks, k)
 					exact = exact && k.sel != anyIndex
@@ -1219,7 +1253,7 @@ func (in *interp) next(f *frame, x *ssa.Next) value {
 				break
 			}
 			slices.SortFunc(ks, func(a, b *cell) int { return strings.Compare(a.sel, b.sel) })
-			in.st = in.st.set(it.id, in.one(aNum{n + 1}))
+			in.put(it.id, in.one(aNum{n + 1}))
 			if int(n) >= len(ks) {
 				return in.one(aTup{in.tup(in.one(aBool{false}), u, u)})
 			}
@@ -1385,10 +1419,10 @@ func (in *interp) equal(a, b atom) int {
 		switch b.(type) {
 		case aNull:
 			return 1
-		case aObj, aFn, aRef, aSeq, aExt:
+		case aObj, aFn, aRef, aSeq, aExt, aIter:
 			return -1
 		}
-	case aObj, aFn, aRef, aSeq, aExt:
+	case aObj, aFn, aRef, aSeq, aExt, aIter:
 		if _, ok := b.(aNull); ok {
 			return -1
 		}

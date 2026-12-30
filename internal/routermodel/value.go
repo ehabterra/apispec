@@ -15,6 +15,7 @@
 package routermodel
 
 import (
+	"encoding/binary"
 	"go/token"
 	"go/types"
 	"slices"
@@ -61,6 +62,12 @@ type (
 		strip string // the prefix http.StripPrefix takes away
 		v     *tuple
 	}
+	// aIter is a standard iterator over the slices in v, for range loops over a
+	// function. pairs: it also gives the position.
+	aIter struct {
+		v     *tuple
+		pairs bool
+	}
 	aObj struct{ o *object }
 	aTup struct{ t *tuple }
 )
@@ -105,6 +112,13 @@ type cell struct {
 	base   *cell // the variable or allocation it belongs to
 	// field is the declared field or variable, to find its other writers.
 	field types.Object
+	// ctx, pos and name tell which allocation this is.
+	ctx  int32
+	pos  token.Pos
+	name string
+	at   ssa.Value
+	// ref and whole are the numbers, plus one, of this cell's two aRef atoms.
+	ref, whole int32
 }
 
 // anyIndex names the element whose index is not known.
@@ -114,6 +128,7 @@ type cellKey struct {
 	parent *cell
 	pos    token.Pos
 	name   string
+	at     ssa.Value // the instruction that allocates it, if there is one
 	ctx    int32
 }
 
@@ -123,26 +138,53 @@ type value []int32 // sorted atom numbers
 // order the program is read, which is fixed, so results are too.
 type store struct {
 	atoms  []atom
+	ones   []value // the value that is just this atom
 	ids    map[atom]int32
 	cells  map[cellKey]*cell
 	byID   []*cell // by cell number; numbers start at 1
 	tuples map[string]*tuple
+	buf    []byte
 	ctxs   map[[3]int64]int32
 	typs   []types.Type
 }
 
 func newStore() *store {
-	return &store{byID: []*cell{nil}, ids: map[atom]int32{}, cells: map[cellKey]*cell{}, tuples: map[string]*tuple{}, ctxs: map[[3]int64]int32{}}
+	s := &store{byID: []*cell{nil}, ids: map[atom]int32{}, cells: map[cellKey]*cell{}, tuples: map[string]*tuple{}, ctxs: map[[3]int64]int32{}}
+	for _, a := range []atom{aBool{false}, aBool{true}, aNull{}} { // one counts on this order
+		s.number(a)
+	}
+	return s
 }
 
 func (s *store) one(a atom) value {
+	// The two most common kinds have their number at hand.
+	switch a := a.(type) {
+	case aRef:
+		n := &a.c.ref
+		if a.byval {
+			n = &a.c.whole
+		}
+		if *n == 0 {
+			*n = s.number(a) + 1
+		}
+		return s.ones[*n-1]
+	case aBool:
+		return s.ones[b2i(a.b)]
+	case aNull:
+		return s.ones[2]
+	}
+	return s.ones[s.number(a)]
+}
+
+func (s *store) number(a atom) int32 {
 	id, ok := s.ids[a]
 	if !ok {
 		id = int32(len(s.atoms))
 		s.ids[a] = id
 		s.atoms = append(s.atoms, a)
+		s.ones = append(s.ones, value{id})
 	}
-	return value{id}
+	return id
 }
 
 func (s *store) unk(label string) value { return s.one(aUnk{label}) }
@@ -161,7 +203,11 @@ func (s *store) join(vs ...value) value {
 			out = v
 			continue
 		}
-		if slices.Equal(out, v) {
+		if within(v, out) {
+			continue
+		}
+		if within(out, v) {
+			out = v
 			continue
 		}
 		m := make(value, 0, len(out)+len(v))
@@ -187,20 +233,36 @@ func (s *store) join(vs ...value) value {
 	return out
 }
 
-func (s *store) tup(vs ...value) *tuple {
-	var b strings.Builder
-	for _, v := range vs {
-		for _, id := range v {
-			b.WriteString(strconv.Itoa(int(id)))
-			b.WriteByte(',')
-		}
-		b.WriteByte(';')
+// within reports that a holds nothing that b does not.
+func within(a, b value) bool {
+	if len(a) > len(b) {
+		return false
 	}
-	k := b.String()
-	t := s.tuples[k]
+	j := 0
+	for _, x := range a {
+		for j < len(b) && b[j] < x {
+			j++
+		}
+		if j == len(b) || b[j] != x {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *store) tup(vs ...value) *tuple {
+	b := s.buf[:0]
+	for _, v := range vs {
+		b = binary.AppendUvarint(b, uint64(len(v)))
+		for _, id := range v {
+			b = binary.AppendUvarint(b, uint64(id))
+		}
+	}
+	s.buf = b
+	t := s.tuples[string(b)]
 	if t == nil {
 		t = &tuple{vs: slices.Clone(vs)}
-		s.tuples[k] = t
+		s.tuples[string(b)] = t
 	}
 	return t
 }
@@ -217,10 +279,13 @@ func (s *store) ctx(up int32, pos token.Pos, round int) int32 {
 }
 
 func (s *store) baseCell(ctx int32, pos token.Pos, name string, t types.Type) *cell {
-	k := cellKey{pos: pos, name: name, ctx: ctx}
+	return s.newCell(cellKey{pos: pos, name: name, ctx: ctx}, t)
+}
+
+func (s *store) newCell(k cellKey, t types.Type) *cell {
 	c := s.cells[k]
 	if c == nil {
-		c = &cell{id: int32(len(s.byID)), typ: t}
+		c = &cell{id: int32(len(s.byID)), typ: t, ctx: k.ctx, pos: k.pos, name: k.name, at: k.at}
 		c.base = c
 		s.byID = append(s.byID, c)
 		s.cells[k] = c
@@ -278,12 +343,14 @@ func render(s string) string {
 // ---- state: a persistent map from cell to value ----
 //
 // Every branch of the program needs its own copy, so copies must be free: the
-// state is a treap whose nodes never change. Two states made from one share all
+// state is a treap whose shared nodes never change. Two states made from one share all
 // they did not touch, and joining them costs only the difference.
 
+// Between two copies a state has one owner, which may change its nodes in place.
+// own numbers these stretches; a node with another number is shared.
 type node struct {
 	key  int32
-	pri  uint32
+	own  uint32
 	val  value
 	l, r *node
 }
@@ -309,49 +376,62 @@ func (n *node) get(k int32) (value, bool) {
 	return nil, false
 }
 
-func above(a, b *node) bool { return a.pri > b.pri || a.pri == b.pri && a.key < b.key }
+func above(a, b *node) bool {
+	p, q := priority(a.key), priority(b.key)
+	return p > q || p == q && a.key < b.key
+}
 
-func split(n *node, k int32) (l, m, r *node) {
+// with is n with other contents, in place if n belongs to own. Nodes that merge
+// makes have own 0: they are shared from the start.
+func (n *node) with(own uint32, v value, l, r *node) *node {
+	if own == 0 || n.own != own {
+		return &node{n.key, own, v, l, r}
+	}
+	n.val, n.l, n.r = v, l, r
+	return n
+}
+
+func split(n *node, k int32, own uint32) (l, m, r *node) {
 	switch {
 	case n == nil:
 		return nil, nil, nil
 	case k < n.key:
-		l, m, r = split(n.l, k)
-		return l, m, &node{n.key, n.pri, n.val, r, n.r}
+		l, m, r = split(n.l, k, own)
+		return l, m, n.with(own, n.val, r, n.r)
 	case k > n.key:
-		l, m, r = split(n.r, k)
-		return &node{n.key, n.pri, n.val, n.l, l}, m, r
+		l, m, r = split(n.r, k, own)
+		return n.with(own, n.val, n.l, l), m, r
 	}
 	return n.l, n, n.r
 }
 
-func (n *node) set(k int32, v value) *node {
+func (n *node) set(k int32, v value, own uint32) *node {
 	if n == nil {
-		return &node{key: k, pri: priority(k), val: v}
+		return &node{key: k, own: own, val: v}
 	}
 	if k == n.key {
 		if slices.Equal(n.val, v) {
 			return n
 		}
-		return &node{k, n.pri, v, n.l, n.r}
+		return n.with(own, v, n.l, n.r)
 	}
-	x := &node{key: k, pri: priority(k), val: v}
-	if above(x, n) {
-		x.l, _, x.r = split(n, k)
+	if priority(k) > priority(n.key) || priority(k) == priority(n.key) && k < n.key {
+		x := &node{key: k, own: own, val: v}
+		x.l, _, x.r = split(n, k, own)
 		return x
 	}
 	if k < n.key {
-		l := n.l.set(k, v)
+		l := n.l.set(k, v, own)
 		if l == n.l {
 			return n
 		}
-		return &node{n.key, n.pri, n.val, l, n.r}
+		return n.with(own, n.val, l, n.r)
 	}
-	r := n.r.set(k, v)
+	r := n.r.set(k, v, own)
 	if r == n.r {
 		return n
 	}
-	return &node{n.key, n.pri, n.val, n.l, r}
+	return n.with(own, n.val, n.l, r)
 }
 
 // merge joins two states. both joins a key they share; only is asked about a key
@@ -375,7 +455,7 @@ func merge(a, b *node, both func(x, y value) value, only func(k int32, v value, 
 		if l == n.l && r == n.r && slices.Equal(v, n.val) {
 			return n
 		}
-		return &node{n.key, n.pri, v, l, r}
+		return &node{n.key, 0, v, l, r}
 	}
 	if a.key == b.key {
 		v := both(a.val, b.val)
@@ -383,19 +463,19 @@ func merge(a, b *node, both func(x, y value) value, only func(k int32, v value, 
 		if l == a.l && r == a.r && slices.Equal(v, a.val) {
 			return a
 		}
-		return &node{a.key, a.pri, v, l, r}
+		return &node{a.key, 0, v, l, r}
 	}
 	if above(a, b) {
-		bl, _, br := split(b, a.key)
+		bl, _, br := split(b, a.key, 0)
 		v := only(a.key, a.val, true)
 		l, r := merge(a.l, bl, both, only), merge(a.r, br, both, only)
 		if l == a.l && r == a.r && slices.Equal(v, a.val) {
 			return a
 		}
-		return &node{a.key, a.pri, v, l, r}
+		return &node{a.key, 0, v, l, r}
 	}
-	al, _, ar := split(a, b.key)
-	return &node{b.key, b.pri, only(b.key, b.val, false), merge(al, b.l, both, only), merge(ar, b.r, both, only)}
+	al, _, ar := split(a, b.key, 0)
+	return &node{b.key, 0, only(b.key, b.val, false), merge(al, b.l, both, only), merge(ar, b.r, both, only)}
 }
 
 func sameState(a, b *node) bool {

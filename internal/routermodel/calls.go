@@ -102,6 +102,7 @@ func (in *interp) site() token.Pos {
 // ---- router objects ----
 
 func (in *interp) object(k objectKey, kind typeKind) *object {
+	in.once()
 	o := in.objects[k]
 	if o == nil {
 		o = &object{id: int32(len(in.objects) + 1), fw: kind.fw, kind: kind.kind, parent: k.parent, path: k.path, pos: k.pos}
@@ -117,12 +118,12 @@ func (in *interp) object(k objectKey, kind typeKind) *object {
 
 func (in *interp) fresh(o *object, mw, verbs value) {
 	in.born(o.cell)
-	in.st = in.st.set(in.sub(o.cell, "mw", nil).id, mw)
-	in.st = in.st.set(in.sub(o.cell, "verbs", nil).id, verbs)
+	in.put(in.sub(o.cell, "mw", nil).id, mw)
+	in.put(in.sub(o.cell, "verbs", nil).id, verbs)
 }
 
 func (in *interp) stateOf(o *object, what string) value {
-	v, _ := in.st.get(in.sub(o.cell, what, nil).id)
+	v, _ := in.get(in.sub(o.cell, what, nil).id)
 	return v
 }
 
@@ -131,7 +132,7 @@ func (in *interp) noList() value { return in.one(aList{in.tup()}) }
 // objectAt is the router stored by value in a variable or field.
 func (in *interp) objectAt(c *cell, k typeKind) *object {
 	o := in.object(objectKey{cell: c}, k)
-	if _, ok := in.st.get(-o.cell.id); !ok {
+	if _, ok := in.get(-o.cell.id); !ok {
 		in.fresh(o, in.noList(), nil)
 	}
 	return o
@@ -142,7 +143,7 @@ func (in *interp) objectAt(c *cell, k typeKind) *object {
 func (in *interp) unknownObject(k typeKind, label string, ctx int32) *object {
 	o := in.object(objectKey{ctx: ctx, name: "unknown " + label}, k)
 	o.unknown, o.why = true, label
-	if _, ok := in.st.get(-o.cell.id); !ok {
+	if _, ok := in.get(-o.cell.id); !ok {
 		in.fresh(o, in.join(in.noList(), in.unk(label)), nil)
 	}
 	return o
@@ -200,7 +201,7 @@ func (in *interp) use(o *object, p string, more []value, weak bool) {
 	if weak {
 		now = in.join(old, now)
 	}
-	in.st = in.st.set(in.sub(o.cell, "mw", nil).id, now)
+	in.put(in.sub(o.cell, "mw", nil).id, now)
 }
 
 // covering is the middleware of o for a route at full path p, right now.
@@ -337,7 +338,7 @@ func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee va
 		return in.callFn(g, args, c.Args, bind, ctx)
 	}
 	// The callee is a value: try each one from the same state, then join.
-	start := in.st
+	start := in.share()
 	var out value
 	var end *node
 	n, stopped := 0, 0
@@ -351,9 +352,9 @@ func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee va
 		}
 		out = in.join(out, v)
 		if n == 0 {
-			end = in.st
+			end = in.share()
 		} else {
-			end = in.joinStates(end, in.st)
+			end = in.joinStates(end, in.share())
 		}
 		n++
 	}
@@ -408,6 +409,8 @@ func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee va
 			case aNull:
 			case aFn:
 				alt(func() value { return in.callFn(a.f, args, c.Args, a.c, ctx) })
+			case aIter:
+				alt(func() value { return in.iterate(a, args, c.Args, ctx) })
 			case aExt:
 				alt(func() value { return in.outside(nil, a.name, value{id}, args, c.Args, c.Signature()) })
 			case aUnk:
@@ -423,6 +426,57 @@ func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee va
 	}
 	in.st = end
 	return out
+}
+
+// iterate runs the body of a range loop over a standard iterator.
+func (in *interp) iterate(a aIter, args []value, avs []ssa.Value, ctx int32) value {
+	vs, exact := in.items(a.v.vs[0])
+	if !exact {
+		vs = append(vs, vs...) // any element, any number of times
+	}
+	var left *node // the state of the runs that ended early
+	leave := func() {
+		if left == nil {
+			left = in.share()
+		} else {
+			left = in.joinStates(left, in.share())
+		}
+	}
+	for i, v := range vs {
+		if !exact {
+			leave()
+		}
+		one := []value{v}
+		if a.pairs {
+			n := in.unk("index")
+			if exact {
+				n = in.one(aNum{int64(i)})
+			}
+			one = []value{n, v}
+		}
+		var more value
+		for _, id := range args[0] {
+			if f, ok := in.atoms[id].(aFn); ok {
+				more = in.callFn(f.f, one, []ssa.Value{nil, nil}[:len(one)], f.c, in.store.ctx(ctx, token.NoPos, i+1))
+			}
+		}
+		if in.dead {
+			break
+		}
+		if len(more) != 1 || in.atoms[more[0]] != (aBool{true}) {
+			leave()
+			if len(more) == 1 && in.atoms[more[0]] == (aBool{false}) {
+				return nil
+			}
+		}
+	}
+	if left != nil && !in.dead {
+		leave()
+		in.st = left
+	} else if left != nil {
+		in.st, in.dead = left, false
+	}
+	return nil
 }
 
 func (in *interp) ownMethod(t types.Type, m *types.Func) *ssa.Function {
@@ -490,15 +544,19 @@ func (in *interp) helper(g *ssa.Function, args []value, bind *cell, ctx int32) v
 	in.helpers++
 	defer func() { in.helpers-- }()
 	if in.limit > 0 {
-		return pack(in, in.run(g, args, bind, ctx))
+		return in.remember(g, args, bind, ctx)
 	}
-	st, marked := in.st, len(in.marked)
+	st, marked, memos := in.share(), len(in.marked), len(in.memoLog)
 	in.limit = in.instrs + maxHelperCost
-	out := in.run(g, args, bind, ctx)
+	out := in.remember(g, args, bind, ctx)
 	in.limit = 0
 	if !in.over {
-		return pack(in, out)
+		return out
 	}
+	for _, k := range in.memoLog[memos:] {
+		delete(in.memos, k) // they count on functions that now were not read
+	}
+	in.memoLog = in.memoLog[:memos]
 	for _, o := range in.marked[marked:] {
 		delete(in.seen, o)
 	}
@@ -530,8 +588,8 @@ func (in *interp) carries(v value, depth int) bool {
 				return true
 			}
 			if a.c != nil {
-				for _, k := range a.c.kids {
-					if w, ok := in.st.get(k.id); ok && in.carries(w, depth-1) {
+				for _, k := range in.parts(a.c) {
+					if w, ok := in.get(k.id); ok && in.carries(w, depth-1) {
 						return true
 					}
 				}
@@ -542,7 +600,7 @@ func (in *interp) carries(v value, depth int) bool {
 			}
 		case aRef: // a captured variable
 			if a.c.typ != nil && !aggregate(a.c.typ) {
-				if w, ok := in.st.get(a.c.id); ok && in.carries(w, depth-1) {
+				if w, ok := in.get(a.c.id); ok && in.carries(w, depth-1) {
 					return true
 				}
 			}
@@ -626,7 +684,7 @@ func (in *interp) elemType(c *cell) types.Type {
 			return a.Elem()
 		}
 	}
-	for _, k := range c.kids {
+	for _, k := range in.parts(c) {
 		if k.typ != nil {
 			return k.typ
 		}
@@ -718,7 +776,7 @@ func (in *interp) frameworkFunc(fw *Framework, o *types.Func, args []value, avs 
 
 func (in *interp) defaultRouter(k typeKind) *object {
 	d := in.object(objectKey{name: "default " + k.fw.Name}, k)
-	if _, ok := in.st.get(-d.cell.id); !ok {
+	if _, ok := in.get(-d.cell.id); !ok {
 		in.fresh(d, in.noList(), nil)
 	}
 	in.served[d] = true
@@ -727,6 +785,7 @@ func (in *interp) defaultRouter(k typeKind) *object {
 
 // router makes one framework call on every router the receiver can be.
 func (in *interp) router(k typeKind, name string, recv value, args []value, avs []ssa.Value, sig *types.Signature, ctx int32) value {
+	in.once()
 	recv = in.unbox(recv)
 	if name == "ServeHTTP" {
 		if in.collect != nil {
@@ -814,7 +873,7 @@ func (in *interp) apply(row *Call, k typeKind, name string, o *object, args []va
 		for _, v := range in.flat(row.VerbArg, args, avs) {
 			vs = in.join(vs, v)
 		}
-		in.st = in.st.set(in.sub(n.cell, "verbs", nil).id, vs)
+		in.put(in.sub(n.cell, "verbs", nil).id, vs)
 		return in.one(aObj{n})
 	case Group:
 		kind := row.Returns
@@ -1031,7 +1090,7 @@ func (in *interp) unwrap(h value) (inner value, wraps []value) {
 				if !in.sl.isHandler(t) {
 					continue
 				}
-				v, _ := in.st.get(in.sub(a.c, index(i), fv.Type()).id)
+				v, _ := in.get(in.sub(a.c, index(i), fv.Type()).id)
 				if load {
 					var w value
 					for _, id := range v {
@@ -1113,7 +1172,7 @@ func (in *interp) trace(fn *ssa.Function, recv value, bind *cell) []handed {
 		in.note(fn.Pos(), "too many handlers around each other; not followed further")
 		return nil
 	}
-	st, from, collect := in.st, in.collectFrom, in.collect
+	st, from, collect := in.share(), in.collectFrom, in.collect
 	var got []handed
 	in.collect, in.collectFrom = &got, len(in.stack)
 	in.tracing++
@@ -1250,6 +1309,7 @@ func (in *interp) passed(v value, t types.Type, to string) {
 }
 
 func (in *interp) serve(v value) {
+	in.once()
 	if len(v) == 1 && in.atoms[v[0]] == (aNull{}) {
 		return // the default router, which always counts as served
 	}
@@ -1275,6 +1335,7 @@ func (in *interp) handOver(v value) {
 		switch a := in.atoms[id].(type) {
 		case aFn:
 			if in.carriesRouting(value{id}) {
+				in.once()
 				if !slices.Contains(in.late, a) {
 					in.late = append(in.late, a)
 				}
@@ -1326,6 +1387,13 @@ func (in *interp) pure(pkg, name string, args []value, avs []ssa.Value) (value, 
 			return in.unk("Join"), true
 		}
 		return in.text(in.textLists(append([]value{args[1]}, vs...)), func(p []string) string { return strings.Join(p[1:], p[0]) }), true
+	case "strings.SplitSeq", "strings.FieldsSeq":
+		if v, ok := in.pure(pkg, strings.TrimSuffix(name, "Seq"), args, avs); ok {
+			return in.one(aIter{in.tup(v), false}), true
+		}
+		return nil, false
+	case "slices.Values", "slices.All":
+		return in.one(aIter{in.tup(args[0]), name == "All"}), true
 	case "strings.Split", "strings.Fields", "strings.SplitN":
 		if len(args[0]) != 1 {
 			return nil, false

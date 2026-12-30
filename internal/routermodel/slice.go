@@ -35,6 +35,7 @@ type slicer struct {
 	module  map[*types.Package]*ssa.Package
 	info    map[*types.Package]*packages.Package
 	scanned map[*ssa.Package]bool
+	failed  bool // a package could not be built
 
 	funcs   []*ssa.Function
 	known   map[*ssa.Function]bool
@@ -121,6 +122,19 @@ func withoutErrors(p *packages.Package) (files []*ast.File, info *types.Info, br
 	}
 	if len(at) == 0 {
 		return p.Syntax, p.TypesInfo, nil
+	}
+	// After an import that failed (cgo's C), the uses of its names carry no error
+	// of their own; they just mean nothing.
+	for _, f := range p.Syntax {
+		ast.Inspect(f, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Name != "_" {
+				_, def := p.TypesInfo.Defs[id]
+				if _, use := p.TypesInfo.Uses[id]; !def && !use {
+					at = append(at, id.Pos())
+				}
+			}
+			return true
+		})
 	}
 	hit := func(n ast.Node) bool {
 		return slices.ContainsFunc(at, func(pos token.Pos) bool { return n.Pos() <= pos && pos < n.End() })
@@ -279,13 +293,16 @@ func (s *slicer) namesRouter(o types.Object) bool {
 // build makes the SSA form of a package and records its calls. It is also used
 // later, for a package that turns out to hold a small helper.
 func (s *slicer) build(p *ssa.Package) {
-	if p == nil || s.scanned[p] {
+	if p == nil || s.scanned[p] || s.failed {
+		return
+	}
+	if !s.buildSSA(p) {
+		// Packages wait for each other's generic functions while they are built.
+		// After a failure the next one could wait for ever.
+		s.failed = true
 		return
 	}
 	s.scanned[p] = true
-	if !s.buildSSA(p) {
-		return
-	}
 	// A package that is found while the program is read can hold middleware too.
 	marks := len(s.direct) + len(s.serves)
 	defer func() {

@@ -23,6 +23,7 @@ package routermodel
 
 import (
 	"cmp"
+	"fmt"
 	"go/token"
 	"go/types"
 	"maps"
@@ -68,9 +69,15 @@ const maxPlaces = 512
 
 // Analyze reads the programs in pkgs. Without a main package, every function
 // that registers routes and that nothing calls is a start.
-func Analyze(pkgs []*packages.Package) *Result {
+func Analyze(pkgs []*packages.Package) (res *Result) {
+	// The model runs beside the engine and must never be able to stop it.
+	defer func() {
+		if r := recover(); r != nil {
+			res = &Result{Notes: []Note{{Text: fmt.Sprint("the model failed: ", r)}}}
+		}
+	}()
 	sl := newSlicer(pkgs, newTable())
-	res := &Result{}
+	res = &Result{}
 	notes := map[Note]bool{}
 	reached := map[*types.Func]bool{}
 	finish := func(in *interp) {
@@ -87,7 +94,7 @@ func Analyze(pkgs []*packages.Package) *Result {
 		for range maxReadings - 1 {
 			in := readOnce(sl, start, before)
 			res.Instrs += in.instrs
-			if !in.waited || len(in.seen) == len(before) || in.exhausted {
+			if !in.again() || in.exhausted {
 				finish(in)
 				return
 			}
@@ -129,7 +136,13 @@ func Analyze(pkgs []*packages.Package) *Result {
 	for _, r := range res.Routes {
 		served[r.Pos] = served[r.Pos] || !r.Unserved
 	}
-	res.Routes = slices.DeleteFunc(res.Routes, func(r Route) bool { return r.Unserved && served[r.Pos] })
+	res.Routes = slices.DeleteFunc(res.Routes, func(r Route) bool {
+		if r.Unserved && served[r.Pos] {
+			notes[Note{Pos: r.Pos, Text: r.Path + " is also put on a router that no server runs; that one is left out"}] = true
+			return true
+		}
+		return false
+	})
 	slices.SortStableFunc(res.Routes, compareRoutes)
 	res.Routes = slices.CompactFunc(res.Routes, func(a, b Route) bool { return compareRoutes(a, b) == 0 })
 	for n := range notes {
@@ -141,6 +154,16 @@ func Analyze(pkgs []*packages.Package) *Result {
 
 // maxReadings bounds how often a program is read again.
 const maxReadings = 3
+
+// again reports that a function which was waited for did run in the end.
+func (in *interp) again() bool {
+	for fn := range in.waited {
+		if in.seen[fn] {
+			return true
+		}
+	}
+	return false
+}
 
 func readOnce(sl *slicer, start []*ssa.Function, before map[*types.Func]bool) *interp {
 	in := newInterp(sl, before)

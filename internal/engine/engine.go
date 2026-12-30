@@ -32,6 +32,7 @@ import (
 	"github.com/ehabterra/apispec/internal/callgraph"
 	"github.com/ehabterra/apispec/internal/core"
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/routermodel"
 	intspec "github.com/ehabterra/apispec/internal/spec"
 	"github.com/ehabterra/apispec/pkg/patterns"
 	"github.com/ehabterra/apispec/spec"
@@ -167,6 +168,10 @@ type EngineConfig struct {
 	// summary-based analyses consume it; enable to expose it via
 	// GetResolvedCallGraph.
 	ResolveCallGraph bool
+	// RouterModel also runs the prototype router model (internal/routermodel)
+	// on the loaded packages. It changes no output; its answer is only there to
+	// be read through GetRouterModel. Off by default.
+	RouterModel bool
 	// SkipHTTPFramework excludes net/http from framework dependency analysis
 	SkipHTTPFramework bool
 	// Auto-exclude common test files and folders (e.g., *_test.go, tests/)
@@ -266,6 +271,10 @@ type Engine struct {
 	// patterns were derived from the parameter flow (issue #235).
 	detectedWrappers []intspec.DetectedWrapper
 
+	// routerModel is what the prototype router model found, when it ran.
+	routerModel *routermodel.Result
+	unfiltered  []*packages.Package // what it reads; only while a run needs it
+
 	// expansionStats records how far tree expansion got during the last
 	// generation, and whether the node budget cut it short (issue #233).
 	expansionStats intspec.ExpansionStats
@@ -359,6 +368,12 @@ type RouteDiscovery struct {
 // analysed and no route registration in it matched any configured pattern.
 func (d RouteDiscovery) NothingMatched() bool {
 	return d.Paths == 0 && d.CallEdges > 0
+}
+
+// GetRouterModel returns what the prototype router model found in the last
+// generation, or nil when config.RouterModel was off.
+func (e *Engine) GetRouterModel() *routermodel.Result {
+	return e.routerModel
 }
 
 // GetResolvedCallGraph returns the resolved call graph from the last
@@ -579,6 +594,23 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 	}
 	e.reportSkippedPackages()
 
+	// Prototype: the shared router model, beside the engine. It gets the
+	// packages as they were loaded: SSA form needs every file of a package. It
+	// only reads them, so it runs next to the metadata stage.
+	type modelRun struct {
+		res  *routermodel.Result
+		took time.Duration
+	}
+	var modelled chan modelRun
+	if e.config.RouterModel {
+		modelled = make(chan modelRun, 1)
+		go func(pkgs []*packages.Package) {
+			tModel := time.Now()
+			res := routermodel.Analyze(pkgs)
+			modelled <- modelRun{res, time.Since(tModel)}
+		}(e.unfiltered)
+		e.unfiltered = nil
+	}
 	// Use valid packages instead of all filtered packages
 	filteredPkgs = validPkgs
 
@@ -659,6 +691,12 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 		if err := e.ctx().Err(); err != nil {
 			return nil, err
 		}
+	}
+
+	if modelled != nil {
+		run := <-modelled
+		e.routerModel = run.res
+		e.reportPhase(fmt.Sprintf("router model built (%d routes)", len(run.res.Routes)), run.took)
 	}
 
 	// Store metadata in engine
@@ -1380,6 +1418,10 @@ func (e *Engine) loadFilteredPackages(cfg *packages.Config) ([]*packages.Package
 	pkgs, err := packages.Load(cfg, "./...")
 	if err != nil {
 		return nil, err
+	}
+
+	if e.config.RouterModel {
+		e.unfiltered = pkgs
 	}
 
 	// Always apply auto-exclude logic, even if no explicit patterns are specified

@@ -24,6 +24,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"flag"
 	"fmt"
 	"log"
@@ -53,6 +54,7 @@ var (
 	compare = flag.Bool("compare", false, "compare with the engine")
 	doc     = flag.String("doc", "", "with -compare: an OpenAPI document to compare with, instead of running the engine")
 	verbose = flag.Bool("v", false, "list every difference")
+	cost    = flag.String("cost", "", "run only the engine, with the model \"on\" or \"off\", and print its phases and the document's checksum")
 	guard   = flag.String("guard", "^auth$", "names of the middleware that counts as a guard")
 )
 
@@ -71,6 +73,18 @@ func main() {
 		defer pprof.StopCPUProfile()
 	}
 	switch {
+	case *cost != "":
+		for _, dir := range flag.Args() {
+			doc, err := generate(dir, *cost == "on")
+			if err != nil {
+				log.Fatal(dir, " ", err)
+			}
+			b, err := yaml.Marshal(doc)
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Printf("%x %s\n", sha256.Sum256(b), dir)
+		}
 	case *truth != "":
 		score()
 	case *compare:
@@ -123,7 +137,7 @@ func printOne(dir string) {
 type set map[string]string
 
 var (
-	param   = regexp.MustCompile(`:[^/]+|\*[^/]*|\{[^}]*\}`)
+	param   = regexp.MustCompile(`:[^/]+|\*[^/]*|\{\}`)
 	docable = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"}
 )
 
@@ -136,7 +150,25 @@ func shape(p string) string {
 	if n := len(p) - 1; n > 0 && p[n] == '*' && p[n-1] != '/' {
 		p = p[:n] + "/*"
 	}
-	return param.ReplaceAllString(p, "{}")
+	return param.ReplaceAllString(braces(p), "{}")
+}
+
+// braces empties each {name:pattern}; a pattern can hold braces of its own.
+func braces(p string) string {
+	var b strings.Builder
+	depth := 0
+	for _, r := range p {
+		if r == '}' && depth > 0 {
+			depth--
+		}
+		if depth == 0 {
+			b.WriteRune(r)
+		}
+		if r == '{' {
+			depth++
+		}
+	}
+	return b.String()
 }
 
 func (s set) add(verb, p, g string) {
@@ -175,7 +207,7 @@ func modelSet(res *routermodel.Result) (known set, unsure map[string]*regexp.Reg
 		for _, v := range verbs {
 			if r.Unknown != "" || strings.Contains(v, "{") {
 				k := v + " " + r.Path
-				parts := param.Split(r.Path, -1)
+				parts := param.Split(braces(r.Path), -1)
 				for i := range parts {
 					parts[i] = regexp.QuoteMeta(parts[i])
 				}
@@ -219,16 +251,21 @@ func document(file string) (set, error) {
 	return s, nil
 }
 
+func generate(dir string, withModel bool) (*spec.OpenAPISpec, error) {
+	cfg := engine.DefaultEngineConfig()
+	cfg.InputDir = dir
+	cfg.RouterModel = withModel
+	if _, err := os.Stat(filepath.Join(dir, "c.yaml")); err == nil {
+		cfg.ConfigFile = filepath.Join(dir, "c.yaml")
+	}
+	return engine.NewEngine(cfg).GenerateOpenAPI()
+}
+
 func engineSet(dir string) (set, error) {
 	if *doc != "" {
 		return document(*doc)
 	}
-	cfg := engine.DefaultEngineConfig()
-	cfg.InputDir = dir
-	if _, err := os.Stat(filepath.Join(dir, "c.yaml")); err == nil {
-		cfg.ConfigFile = filepath.Join(dir, "c.yaml")
-	}
-	out, err := engine.NewEngine(cfg).GenerateOpenAPI()
+	out, err := generate(dir, false)
 	if err != nil {
 		return nil, err
 	}
