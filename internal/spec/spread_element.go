@@ -47,10 +47,11 @@ func spreadArgOf(edge *metadata.CallGraphEdge) *metadata.CallArgument {
 // `GetNoMW(mw, list)` documented the middleware (issue #612).
 //
 // inv is the invocation of the function call is written in; it may be nil when
-// no frame is known. view is how the chain is read there (chainSiteOf). outer reports where the element is written: in inv's
-// caller (an argument of inv itself) or in the function call is written in. A
-// variadic parameter appended WITHOUT a spread (`append(c.h, h)`) is the slice
-// h as one element, which no handler is, so it is nil too.
+// no frame is known. view is how the chain is read there (chainSiteOf). outer
+// reports where the element is written: in inv's caller (an argument of inv
+// itself) or in the function call is written in. A variadic parameter appended
+// WITHOUT a spread (`append(c.h, h)`) is the slice h as one element, which no
+// handler is, so it is nil too.
 func lastSpreadElement(cp ContextProvider, call, inv *metadata.CallGraphEdge, view chainView) (elem *metadata.CallArgument, outer bool) {
 	elems, outer, _ := spreadTail(cp, call, inv, view)
 	if len(elems) == 0 {

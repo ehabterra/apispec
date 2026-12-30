@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A helper that spreads a struct field's middleware into a gin chain keeps the
+  route when the caller passes no handlers.** `hs := append(r.ms, ms...);
+  r.e.POST(p, hs...)` dropped the path from the spec when `ms` was empty at the
+  call site, and could document the stored middleware as the endpoint handler.
+  The path is kept with no handler body instead (issue #882).
 - **Routes registered through a local function variable are documented.** A
   function held in a local variable (`reg := func(g *gin.RouterGroup) { … }`,
   then `reg(r.Group("/g"))`) registered nothing; its routes are now documented

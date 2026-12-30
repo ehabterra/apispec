@@ -956,10 +956,26 @@ func (r *RoutePatternMatcherImpl) RegistersRoute(edge *metadata.CallGraphEdge) b
 	if !p.PathFromArg || p.PathArgIndex >= len(edge.Args) {
 		return false
 	}
-	if _, ok := r.handlerArgIndex(edge); !ok && !p.FileServer {
+	if _, ok := r.handlerArgIndex(edge); !ok && !p.FileServer && !r.pathOnlyVariadicUnbound(edge) {
 		return false
 	}
 	return r.MatchEdge(edge)
+}
+
+// pathOnlyVariadicUnbound reports a variadic-chain registration called with a
+// path but no handlers yet: `r.post(p, ms...)` with only p. The endpoint
+// handler is unknown and must not fall back to middleware in the spread slice
+// (issues #612, #882).
+func (r *RoutePatternMatcherImpl) pathOnlyVariadicUnbound(edge *metadata.CallGraphEdge) bool {
+	p := r.pattern
+	if !p.HandlerFromArg || !p.HandlerArgFromEnd || !p.PathFromArg {
+		return false
+	}
+	if len(edge.Args) <= p.PathArgIndex {
+		return false
+	}
+	_, ok := r.handlerArgIndex(edge)
+	return !ok
 }
 
 // IsVerbModifier reports whether the pattern matches edge and only qualifies
@@ -1356,6 +1372,9 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 			}
 		}
 		routeInfo.Package = pkg
+		found = true
+	} else if r.pathOnlyVariadicUnbound(edge) {
+		routeInfo.HandlerUnbound = true
 		found = true
 	}
 
@@ -3265,6 +3284,13 @@ func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge,
 	switch {
 	case elem == nil:
 		if frame := frameOf(node); frame != nil && bindsParam(passedName(arg), frame.GetEdge()) {
+			return known(nil, node)
+		}
+		// The spread slice's tail is not known (struct field, an empty variadic
+		// argument with nothing in front, etc.). The chain argument is not the
+		// handler — do not fall back to the parameter's first binding, which
+		// is middleware (issues #612, #882).
+		if r.pattern.HandlerArgFromEnd && spreadArgOf(edge) == arg {
 			return known(nil, node)
 		}
 		return arg, node

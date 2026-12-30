@@ -61,6 +61,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 		bodies := helperRoutes{}
 		summaries := map[string][]string{
 			create: {
+				"POST /held/create",
 				// The caller's handler goes last, with middleware or without.
 				"POST /single", "POST /single/alone",
 				"POST /both", "PUT /both", "POST /both/alone", "PUT /both/alone",
@@ -117,6 +118,7 @@ func TestTestdata_AppendChainHandler(t *testing.T) {
 			},
 			ping: {"POST /pinged"},
 			"": {
+				"POST /held/alone",
 				"POST /branch", "POST /plain/branch", "POST /replaced", "POST /mapped",
 				"POST /called", "POST /patched", "POST /shadowed",
 				"POST /ordered", "POST /rewritten", "POST /capped", "POST /counted",

@@ -26,6 +26,8 @@ append_chain_handler_gin POST /grown
 append_chain_handler_gin POST /guarded
 append_chain_handler_gin POST /guarded/alone
 append_chain_handler_gin POST /handed-on
+append_chain_handler_gin POST /held/alone
+append_chain_handler_gin POST /held/create
 append_chain_handler_gin POST /inline
 append_chain_handler_gin POST /inline-both
 append_chain_handler_gin POST /inline/alone
@@ -55,7 +57,7 @@ append_chain_handler_gin PUT /either-way
 append_chain_handler_gin PUT /grown
 append_chain_handler_gin PUT /inline-both
 append_chain_handler_gin PUT /onward
-append_chain_handler_gin SOURCE 7356e43cb43b
+append_chain_handler_gin SOURCE 5375af30f413
 auth_copied_mw_gin CRASHED panic: handlers are already registered for path '/range-lit'
 auth_copied_mw_gin GET /copies-open
 auth_copied_mw_gin GET /copy
