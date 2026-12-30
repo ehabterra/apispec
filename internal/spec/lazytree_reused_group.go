@@ -15,11 +15,90 @@
 package spec
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
+
+// addCopyWrites gives a variable that is also written with a plain copy of
+// another router (`var g fiber.Router = app`, `g := pub`) a link for that write
+// too. The write has no call of its own, so it had none, and a variable whose
+// only linked write was the replacement read as written once: an `if` that
+// replaces it left the replacement as the only group the routes below belong
+// to, and the group they belong to when the `if` is not taken went undocumented
+// (#1199).
+//
+// The link stands for what the copied variable holds: the call that made it,
+// when that is the one write it has. A copy of a parameter, or of a variable
+// written more than once, gets no link and is read as before.
+func (t *LazyTree) addCopyWrites(writes map[string][]*metadata.AssignmentLink, recvEdgeKey func(string, *metadata.Call) string) {
+	meta := t.meta
+	// Only a variable whose one write, of any kind, is the call that made it
+	// stands for that call: a later plain write, or a slot of a call's several
+	// results, would make the copy hold something else.
+	single := map[string]*metadata.AssignmentLink{}
+	for local, rels := range writes {
+		if len(rels) != 1 || rels[0].Assignment.Tuple || rels[0].Assignment.ReturnIndex != 0 {
+			continue
+		}
+		name := getString(meta, rels[0].Assignment.VariableName)
+		if body := enclosingBody(meta, rels[0].Edge); countWrites(body.assigns[name]) == 1 {
+			single[local] = rels[0]
+		}
+	}
+	for _, local := range slices.Sorted(maps.Keys(writes)) {
+		rels := writes[local]
+		first := rels[0]
+		name := getString(meta, first.Assignment.VariableName)
+		body := enclosingBody(meta, first.Edge)
+		var copies []*metadata.AssignmentLink
+		for j := range body.assigns[name] {
+			a := &body.assigns[name][j]
+			if a.Shadow || a.Value.GetKind() != metadata.KindIdent || a.Value.GetName() == name {
+				continue
+			}
+			if slices.ContainsFunc(rels, func(rel *metadata.AssignmentLink) bool {
+				return assignmentPos(meta, rel.Assignment) == assignmentPos(meta, a)
+			}) {
+				continue
+			}
+			from := single[recvEdgeKey(a.Value.GetName(), &first.Edge.Caller)]
+			if from == nil {
+				continue
+			}
+			link := &metadata.AssignmentLink{
+				Assignment:    a,
+				Edge:          from.Edge,
+				AssignmentKey: first.AssignmentKey,
+			}
+			if t.copyWrites == nil {
+				t.copyWrites = map[*metadata.AssignmentLink]bool{}
+			}
+			t.copyWrites[link] = true
+			if t.copyEdges == nil {
+				t.copyEdges = map[*metadata.CallGraphEdge]bool{}
+			}
+			t.copyEdges[from.Edge] = true
+			copies = append(copies, link)
+		}
+		if len(copies) > 0 {
+			writes[local] = append(slices.Clone(rels), copies...)
+		}
+	}
+}
+
+// countWrites is the number of writes to a variable in a body, shadows left out.
+func countWrites(as []metadata.Assignment) int {
+	n := 0
+	for i := range as {
+		if !as[i].Shadow {
+			n++
+		}
+	}
+	return n
+}
 
 // reusedGroups is the variables of a tree that hold more than one group in turn
 // and that routes hang on, by recvEdgeKey, each with the links of its writes.
@@ -236,10 +315,15 @@ func outermost(reach []*metadata.AssignmentLink, madeFrom groupOrigins, addsPref
 // addsPrefix reports whether the calls that make a write's group, the last one
 // and those it is chained on, put a prefix in front of its routes.
 func (t *LazyTree) addsPrefix(rel *metadata.AssignmentLink) bool {
+	return t.edgeAddsPrefix(rel.Edge)
+}
+
+// edgeAddsPrefix is addsPrefix for the call itself.
+func (t *LazyTree) edgeAddsPrefix(call *metadata.CallGraphEdge) bool {
 	if t.mountPrefix == nil {
 		return false
 	}
-	for edge := rel.Edge; edge != nil; edge = edge.ChainParent {
+	for edge := call; edge != nil; edge = edge.ChainParent {
 		if t.mountPrefix(edge) {
 			return true
 		}
@@ -273,6 +357,10 @@ func (t *LazyTree) noteAlternatives(local string, reach []*metadata.AssignmentLi
 			w.from = append(w.from, from.Edge)
 		}
 		t.groupWrites[rel.Edge] = w
+		if t.groupWriteAt == nil {
+			t.groupWriteAt = map[string]*metadata.CallGraphEdge{}
+		}
+		t.groupWriteAt[producerKeyOf(rel)] = rel.Edge
 		for _, from := range madeFrom[rel] {
 			note(from)
 		}
@@ -292,20 +380,62 @@ func (n *LazyNode) groupLineage() (lineage []*metadata.CallGraphEdge, ok bool) {
 		return nil, false
 	}
 	open := map[string]groupWrite{} // the innermost write of each variable still to be placed
+	// The variables a helper was handed on the way up, with the writes each may
+	// have held there.
+	var handed [][]*metadata.AssignmentLink
 	for cur := n; cur != nil; cur = cur.parent {
-		w, isWrite := writes[cur.edge]
-		if !isWrite || cur.isArgument {
+		if cur.isArgument && cur.arg != nil && cur.edge != nil {
+			if rels := n.tree.argWrites[argSite{cur.edge, cur.arg.GetName()}]; len(rels) > 0 {
+				handed = append(handed, rels)
+			}
+		}
+		edge := cur.edge
+		w, isWrite := writes[edge]
+		if cur.isArgument {
+			// A router handed to a helper is a frame for the node that made it,
+			// and the helper's calls listed there are that node's own (#1199).
+			isWrite = false
+			if id := cur.copiedProducerID(); id != "" {
+				if e := n.tree.groupWriteAt[id]; e != nil {
+					edge, w, isWrite = e, writes[e], true
+				}
+			}
+		}
+		if !isWrite || slices.Contains(lineage, edge) {
 			continue
 		}
-		if inner, seen := open[w.local]; seen && len(inner.from) > 0 && !slices.Contains(inner.from, cur.edge) {
+		if inner, seen := open[w.local]; seen && len(inner.from) > 0 && !slices.Contains(inner.from, edge) {
 			return nil, false
 		}
+		// A call made for one variable can be the router another variable was
+		// copied from, and is then recorded under the first only.
+		for k, o := range open {
+			if k != w.local && slices.Contains(o.from, edge) {
+				open[k] = groupWrite{local: k}
+			}
+		}
 		open[w.local] = w
-		lineage = append(lineage, cur.edge)
+		lineage = append(lineage, edge)
 	}
 	for _, w := range open {
 		if len(w.from) > 0 {
 			return nil, false
+		}
+	}
+	// A copy under no group of the variable is the one where the variable holds
+	// the router it was a copy of: its calls hang where the call is written, not
+	// under that router's node, so the copy it stands for is named here (#1199).
+	for _, rels := range handed {
+		placed := slices.ContainsFunc(rels, func(rel *metadata.AssignmentLink) bool {
+			return slices.Contains(lineage, rel.Edge)
+		})
+		if placed {
+			continue
+		}
+		for _, rel := range rels {
+			if n.tree.copyWrites[rel] && !n.tree.addsPrefix(rel) {
+				lineage = append(lineage, rel.Edge)
+			}
 		}
 	}
 	return lineage, len(lineage) > 0
@@ -661,3 +791,51 @@ func (t *LazyTree) groupUnknownAt(edge *metadata.CallGraphEdge) bool {
 var _ interface {
 	groupUnknownAt(*metadata.CallGraphEdge) bool
 } = (*LazyTree)(nil)
+
+// hasAncestorEdge reports whether a node above n is the call edge.
+func (n *LazyNode) hasAncestorEdge(edge *metadata.CallGraphEdge) bool {
+	for cur := n.parent; cur != nil; cur = cur.parent {
+		if cur.edge == edge && !cur.isArgument {
+			return true
+		}
+	}
+	return false
+}
+
+// copiedProducerID is the producer of the router a helper's argument stands for
+// where the variable holds a plain copy of it, and "" where it does not. Such
+// an argument hangs where the helper is called, not under that router's node,
+// so what the router carries (its middleware) does not reach it by containment
+// (#1199).
+func (n *LazyNode) copiedProducerID() string {
+	if !n.isArgument || n.arg == nil || n.edge == nil || n.tree.copyWrites == nil {
+		return ""
+	}
+	rels := n.tree.argWrites[argSite{n.edge, n.arg.GetName()}]
+	// Another write that already places the argument beneath it is the one it
+	// stands for: the copy's router does not carry over, whatever the order.
+	if slices.ContainsFunc(rels, func(rel *metadata.AssignmentLink) bool {
+		return !n.tree.copyWrites[rel] && n.hasAncestorEdge(rel.Edge)
+	}) {
+		return ""
+	}
+	for _, rel := range rels {
+		if n.tree.copyWrites[rel] && !n.tree.addsPrefix(rel) && !n.hasAncestorEdge(rel.Edge) {
+			return producerKeyOf(rel)
+		}
+	}
+	var found string
+	for _, id := range n.argProducerIDs() {
+		e := n.tree.groupWriteAt[id]
+		if e == nil {
+			continue
+		}
+		if n.hasAncestorEdge(e) {
+			return "" // already placed by the node it hangs under
+		}
+		if found == "" && n.tree.copyEdges[e] && !n.tree.edgeAddsPrefix(e) {
+			found = id
+		}
+	}
+	return found
+}
