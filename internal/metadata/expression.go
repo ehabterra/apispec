@@ -229,9 +229,9 @@ func setConstStringValue(arg *CallArgument, e ast.Expr, info *types.Info, meta *
 	if tv.Value.Kind() == constant.Int {
 		if n, exact := constant.Int64Val(tv.Value); exact && n >= 100 && n <= 599 && meta != nil {
 			if meta.constStatuses == nil {
-				meta.constStatuses = make(map[int]uint16)
+				meta.constStatuses = make(map[int]constStatus)
 			}
-			meta.constStatuses[arg.Position] = uint16(n)
+			meta.constStatuses[arg.Position] = constStatus{value: uint16(n), kind: arg.GetKind()}
 		}
 	}
 	if basic, ok := types.Unalias(tv.Type).(*types.Basic); ok && basic.Kind() == types.Uint8 {
@@ -1085,5 +1085,10 @@ func (m *Metadata) ConstStatusOf(arg *CallArgument) (int, bool) {
 		return 0, false
 	}
 	v, ok := m.constStatuses[arg.Position]
-	return int(v), ok
+	// Only the argument that IS the constant: an outer expression starting at
+	// the same position has another kind, and its own value or none.
+	if !ok || v.kind != arg.GetKind() {
+		return 0, false
+	}
+	return int(v.value), true
 }

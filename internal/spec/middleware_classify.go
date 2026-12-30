@@ -243,22 +243,32 @@ func (e *Extractor) callRefusesWithAuthStatus(edge *metadata.CallGraphEdge, cred
 // checker proved, not a name that looks like one), a response writer or
 // handler context is among the arguments (what the call can write to), and the
 // callee has no declaration in the analysed packages. A callee we CAN read is
-// judged by its own body instead. Only middleware reach this walk, so a handler
+// judged by its own body instead.
+//
+// The two arguments are judged by the callee's DECLARED parameters (a fact the
+// type checker gives even for code outside the analysed packages), not by what
+// is passed: the status has to go to a parameter of an integer type, and the
+// writer to a parameter that is itself a response writer or context type. A call
+// that takes `any` or io.Writer (fmt.Sprint, fmt.Fprintf, a logger) satisfies
+// neither, with no package named. A library call that really takes (context,
+// int), a metrics recorder for one, is still named: the report says "look like
+// authentication", and it is one more name to read, never a scheme. Only middleware reach this walk, so a handler
 // that answers 401 is never named.
 func (e *Extractor) callHandsRefusalToLibrary(edge *metadata.CallGraphEdge, meta *metadata.Metadata) bool {
 	cred := e.cfg.Framework.CredentialReads
-	if edge == nil || meta == nil || len(cred.RefusalStatuses) == 0 || meta.DeclaredInProject(edge) {
+	if edge == nil || meta == nil || edge.ArgParams == nil || len(cred.RefusalStatuses) == 0 || meta.DeclaredInProject(edge) {
 		return false
 	}
 	refusal, writer := false, false
-	for _, arg := range edge.Args {
-		if arg == nil {
+	params := *edge.ArgParams
+	for i, arg := range edge.Args {
+		if arg == nil || i >= len(params) {
 			continue
 		}
-		if code, ok := constStatus(arg, meta); ok && cred.refuses(code) {
+		if code, ok := constStatus(arg, meta); ok && cred.refuses(code) && params[i].Integer {
 			refusal = true
 		}
-		if e.argIsResponseWriter(arg) {
+		if e.paramIsResponseWriter(e.contextProvider.GetString(params[i].Type)) {
 			writer = true
 		}
 	}
@@ -279,14 +289,13 @@ func constStatus(arg *metadata.CallArgument, meta *metadata.Metadata) (int, bool
 	return 0, false
 }
 
-// argIsResponseWriter reports whether an argument is typed as something a
-// response is written to: the framework's response writer type, or the type
+// paramIsResponseWriter reports whether a declared parameter type is something
+// a response is written to: the framework's response writer type, or the type
 // its response patterns are written on (gin's and echo's Context, fiber's Ctx).
-func (e *Extractor) argIsResponseWriter(arg *metadata.CallArgument) bool {
-	t := arg.GetResolvedType()
-	if t == "" {
-		t = arg.GetType()
-	}
+// It is the parameter's type, not the argument's: a call that takes `any`
+// (fmt.Sprint) or io.Writer (fmt.Fprintf) is handed the writer too, and writes
+// nothing to it as a response.
+func (e *Extractor) paramIsResponseWriter(t string) bool {
 	if t == "" {
 		return false
 	}
@@ -294,7 +303,7 @@ func (e *Extractor) argIsResponseWriter(arg *metadata.CallArgument) bool {
 		e.writerTypeREs = []*regexp.Regexp{}
 		patterns := slices.Clone(e.cfg.Framework.ResponseContext.WriterTypeRegexes)
 		for _, p := range e.cfg.Framework.ResponsePatterns {
-			// A package-level writer (`^net/http$`) matches no argument's type,
+			// A package-level writer (`^net/http$`) matches no parameter's type,
 			// so it is harmless here.
 			if p.RecvTypeRegex != "" {
 				patterns = append(patterns, p.RecvTypeRegex)

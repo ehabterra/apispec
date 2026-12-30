@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"github.com/labstack/echo/v4"
 	"log"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 
 // denied is the project's own constant: its VALUE is what counts.
 const denied = 401
+
+const base = 401
 
 // StatusUnauthorized shares its name with net/http's and is not 401: a name that
 // looks like a status is not evidence, the value is.
@@ -35,6 +38,90 @@ func libNumber(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		if c.Request().URL.Path == "/never" {
 			_ = respond.Fail(c, 401, "no")
+			return nil
+		}
+		return next(c)
+	}
+}
+
+// The status and the writer are both passed, to a call that takes neither as such.
+func libSprint(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_ = fmt.Sprint(c, http.StatusUnauthorized)
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libFprintf(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			fmt.Fprintf(c.Response(), "%d", http.StatusUnauthorized)
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libSprintNum(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_ = fmt.Sprint(c, 401)
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libInt64(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_ = fmt.Sprint(c, int64(http.StatusUnauthorized))
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libNested(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_ = fmt.Sprint(fmt.Sprint(c, http.StatusOK), http.StatusUnauthorized)
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libFprint(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			_, _ = fmt.Fprint(c.Response(), 401)
+			return nil
+		}
+		return next(c)
+	}
+}
+
+// An outer expression that starts with the constant is not the constant.
+func libSum(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			n := len(c.Request().URL.Path)
+			_ = respond.Fail(c, base+n, "no")
+			return nil
+		}
+		return next(c)
+	}
+}
+
+func libTimes(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().URL.Path == "/never" {
+			n := len(c.Request().URL.Path)
+			_ = respond.Fail(c, base*n, "no")
 			return nil
 		}
 		return next(c)
@@ -121,6 +208,30 @@ func main() {
 	libNumberG := e.Group("/libNumber")
 	libNumberG.Use(libNumber)
 	libNumberG.GET("/x", h)
+	libSprintG := e.Group("/libSprint")
+	libSprintG.Use(libSprint)
+	libSprintG.GET("/x", h)
+	libFprintfG := e.Group("/libFprintf")
+	libFprintfG.Use(libFprintf)
+	libFprintfG.GET("/x", h)
+	libSprintNumG := e.Group("/libSprintNum")
+	libSprintNumG.Use(libSprintNum)
+	libSprintNumG.GET("/x", h)
+	libInt64G := e.Group("/libInt64")
+	libInt64G.Use(libInt64)
+	libInt64G.GET("/x", h)
+	libNestedG := e.Group("/libNested")
+	libNestedG.Use(libNested)
+	libNestedG.GET("/x", h)
+	libFprintG := e.Group("/libFprint")
+	libFprintG.Use(libFprint)
+	libFprintG.GET("/x", h)
+	libSumG := e.Group("/libSum")
+	libSumG.Use(libSum)
+	libSumG.GET("/x", h)
+	libTimesG := e.Group("/libTimes")
+	libTimesG.Use(libTimes)
+	libTimesG.GET("/x", h)
 	libForbiddenG := e.Group("/libForbidden")
 	libForbiddenG.Use(libForbidden)
 	libForbiddenG.GET("/x", h)

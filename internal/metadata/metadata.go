@@ -17,6 +17,7 @@ package metadata
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"hash/fnv"
@@ -4224,6 +4225,56 @@ func callPosition(call *ast.CallExpr) token.Pos {
 	return call.Pos()
 }
 
+// argParamsOf records the declared parameter type of each argument of a call
+// that passes an HTTP status constant (see ArgParams), or nil.
+func argParamsOf(call *ast.CallExpr, info *types.Info, meta *Metadata) *ArgParams {
+	if info == nil || len(call.Args) == 0 {
+		return nil
+	}
+	hasStatus := false
+	for _, a := range call.Args {
+		if tv, ok := info.Types[a]; ok && tv.Value != nil && tv.Value.Kind() == constant.Int {
+			if n, exact := constant.Int64Val(tv.Value); exact && n >= 100 && n <= 599 {
+				hasStatus = true
+				break
+			}
+		}
+	}
+	if !hasStatus {
+		return nil
+	}
+	ft := info.TypeOf(call.Fun)
+	if ft == nil {
+		return nil
+	}
+	sig, ok := ft.Underlying().(*types.Signature)
+	if !ok || sig == nil {
+		return nil
+	}
+	params := sig.Params()
+	out := make(ArgParams, len(call.Args))
+	for i := range call.Args {
+		var t types.Type
+		switch {
+		case sig.Variadic() && i >= params.Len()-1 && !call.Ellipsis.IsValid():
+			if sl, ok := params.At(params.Len() - 1).Type().(*types.Slice); ok {
+				t = sl.Elem()
+			}
+		case i < params.Len():
+			t = params.At(i).Type()
+		}
+		if t == nil {
+			continue
+		}
+		pt := ParamType{Type: meta.StringPool.Get(typeStringOf(meta, t))}
+		if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&types.IsInteger != 0 {
+			pt.Integer = true
+		}
+		out[i] = pt
+	}
+	return &out
+}
+
 func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]map[string]*ast.File, pkgName string, parentAssign *ast.AssignStmt, fileToInfo map[*ast.File]*types.Info, funcMap map[string]*ast.FuncDecl, fset *token.FileSet, metadata *Metadata, info *types.Info, calleeMap map[string]*CallGraphEdge, argMap map[string]*CallArgument) *CallGraphEdge {
 	// Skip type conversions as they are not function calls
 	if isTypeConversion(call, info) {
@@ -4311,6 +4362,8 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 				}
 			}
 		}
+
+		cgEdge.ArgParams = argParamsOf(call, info, metadata)
 
 		if parentFunction != nil {
 			metadata.ParentFunctions[parentFunction.ID()] = append(metadata.ParentFunctions[parentFunction.ID()], cgEdge)

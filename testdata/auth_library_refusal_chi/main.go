@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"github.com/go-chi/chi/v5"
 	"log"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 
 // denied is the project's own constant: its VALUE is what counts.
 const denied = 401
+
+const base = 401
 
 // StatusUnauthorized shares its name with net/http's and is not 401: a name that
 // looks like a status is not evidence, the value is.
@@ -39,6 +42,90 @@ func libNumber(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/never" {
 			respond.Fail(w, 401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// The status and the writer are both passed, to a call that takes neither as such.
+func libSprint(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_ = fmt.Sprint(w, http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libFprintf(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			fmt.Fprintf(w, "%d", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libSprintNum(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_ = fmt.Sprint(w, 401)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libInt64(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_ = fmt.Sprint(w, int64(http.StatusUnauthorized))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libNested(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_ = fmt.Sprint(fmt.Sprint(w, http.StatusOK), http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libFprint(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_, _ = fmt.Fprint(w, 401)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// An outer expression that starts with the constant is not the constant.
+func libSum(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			n := len(r.URL.Path)
+			respond.Fail(w, base+n, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libTimes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			n := len(r.URL.Path)
+			respond.Fail(w, base*n, "no")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -126,6 +213,38 @@ func main() {
 	r.Group(func(r chi.Router) {
 		r.Use(libNumber)
 		r.Get("/libNumber", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libSprint)
+		r.Get("/libSprint", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libFprintf)
+		r.Get("/libFprintf", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libSprintNum)
+		r.Get("/libSprintNum", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libInt64)
+		r.Get("/libInt64", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libNested)
+		r.Get("/libNested", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libFprint)
+		r.Get("/libFprint", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libSum)
+		r.Get("/libSum", h)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(libTimes)
+		r.Get("/libTimes", h)
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(libForbidden)

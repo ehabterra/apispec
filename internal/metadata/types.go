@@ -314,7 +314,7 @@ type Metadata struct {
 	// constant of your own. A variable never has an entry, so a reader decides
 	// from the value and never from the spelling of a name (ConstStatusOf). A
 	// side table, not a CallArgument field: that struct is at its size limit.
-	constStatuses map[int]uint16
+	constStatuses map[int]constStatus
 
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
@@ -2533,6 +2533,10 @@ type CallGraphEdge struct {
 	// NEW: Parent function tracking for function literals
 	ParentFunction *Call `yaml:"parent_function,omitempty"` // The function that contains this call (for function literals)
 
+	// ArgParams is the declared parameter type of each argument, recorded only
+	// for a call that passes an HTTP status constant (see ArgParams).
+	ArgParams *ArgParams `yaml:"-"`
+
 	meta *Metadata
 }
 
@@ -3172,3 +3176,31 @@ const (
 	// HandlerParamTaken: the signature has a handler parameter.
 	HandlerParamTaken
 )
+
+// constStatus is a constant recorded by constStatuses: its value, and the kind
+// of expression it was read from, so that an outer expression starting at the
+// same position (a method value `unauth.String`, a call, a sum) never borrows it.
+type constStatus struct {
+	value uint16
+	kind  string
+}
+
+// ParamType is the declared type of the parameter an argument is passed to.
+type ParamType struct {
+	// Type is the pooled type string of the parameter, as the callee declares it
+	// (`net/http.ResponseWriter`, `int`; for a variadic parameter the element,
+	// `any` for `...any`).
+	Type int
+	// Integer is set when the parameter's type is an integer type, a named one
+	// included (`type Status int`).
+	Integer bool
+}
+
+// ArgParams is the declared parameter type of each argument of a call, in
+// order. It is recorded only for a call that passes an HTTP status constant
+// (100 to 599), the one question that reads it: whether the status goes to an
+// integer parameter and the response writer to a writer or context parameter,
+// which is a fact of the callee's signature that go/types gives even for code
+// outside the analysed packages. A call that takes `any` or `...any`
+// (fmt.Sprint, a logger) satisfies neither.
+type ArgParams []ParamType

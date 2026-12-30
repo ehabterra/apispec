@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"github.com/gorilla/mux"
 	"log"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 
 // denied is the project's own constant: its VALUE is what counts.
 const denied = 401
+
+const base = 401
 
 // StatusUnauthorized shares its name with net/http's and is not 401: a name that
 // looks like a status is not evidence, the value is.
@@ -39,6 +42,90 @@ func libNumber(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/never" {
 			respond.Fail(w, 401, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// The status and the writer are both passed, to a call that takes neither as such.
+func libSprint(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_ = fmt.Sprint(w, http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libFprintf(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			fmt.Fprintf(w, "%d", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libSprintNum(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_ = fmt.Sprint(w, 401)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libInt64(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_ = fmt.Sprint(w, int64(http.StatusUnauthorized))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libNested(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_ = fmt.Sprint(fmt.Sprint(w, http.StatusOK), http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libFprint(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			_, _ = fmt.Fprint(w, 401)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// An outer expression that starts with the constant is not the constant.
+func libSum(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			n := len(r.URL.Path)
+			respond.Fail(w, base+n, "no")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func libTimes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/never" {
+			n := len(r.URL.Path)
+			respond.Fail(w, base*n, "no")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -125,6 +212,30 @@ func main() {
 	libNumberR := r.PathPrefix("/libNumber").Subrouter()
 	libNumberR.Use(libNumber)
 	libNumberR.HandleFunc("/x", h).Methods("GET")
+	libSprintR := r.PathPrefix("/libSprint").Subrouter()
+	libSprintR.Use(libSprint)
+	libSprintR.HandleFunc("/x", h).Methods("GET")
+	libFprintfR := r.PathPrefix("/libFprintf").Subrouter()
+	libFprintfR.Use(libFprintf)
+	libFprintfR.HandleFunc("/x", h).Methods("GET")
+	libSprintNumR := r.PathPrefix("/libSprintNum").Subrouter()
+	libSprintNumR.Use(libSprintNum)
+	libSprintNumR.HandleFunc("/x", h).Methods("GET")
+	libInt64R := r.PathPrefix("/libInt64").Subrouter()
+	libInt64R.Use(libInt64)
+	libInt64R.HandleFunc("/x", h).Methods("GET")
+	libNestedR := r.PathPrefix("/libNested").Subrouter()
+	libNestedR.Use(libNested)
+	libNestedR.HandleFunc("/x", h).Methods("GET")
+	libFprintR := r.PathPrefix("/libFprint").Subrouter()
+	libFprintR.Use(libFprint)
+	libFprintR.HandleFunc("/x", h).Methods("GET")
+	libSumR := r.PathPrefix("/libSum").Subrouter()
+	libSumR.Use(libSum)
+	libSumR.HandleFunc("/x", h).Methods("GET")
+	libTimesR := r.PathPrefix("/libTimes").Subrouter()
+	libTimesR.Use(libTimes)
+	libTimesR.HandleFunc("/x", h).Methods("GET")
 	libForbiddenR := r.PathPrefix("/libForbidden").Subrouter()
 	libForbiddenR.Use(libForbidden)
 	libForbiddenR.HandleFunc("/x", h).Methods("GET")

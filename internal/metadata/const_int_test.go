@@ -50,3 +50,88 @@ func main() {
 	}
 	t.Fatal("no use call found")
 }
+
+// TestConstStatusIsOnlyTheConstantItself: an outer expression that starts where
+// the constant does (a method on it, a sum, a product, a comparison, a
+// difference) is not a status, and does not borrow the constant's value.
+func TestConstStatusIsOnlyTheConstantItself(t *testing.T) {
+	meta := metadataFor(t, `package p
+
+type Status int
+
+func (s Status) String() string { return "x" }
+
+const unauth Status = 401
+const base = 401
+
+func use(a ...any) {}
+
+func main() {
+	n := 3
+	use(unauth, unauth.String, unauth.String(), base+n, base*n, base == n, base-401, base)
+}
+`)
+	for i := range meta.CallGraph {
+		edge := &meta.CallGraph[i]
+		if meta.StringPool.GetString(edge.Callee.Name) != "use" {
+			continue
+		}
+		// The constant itself answers; every expression around it does not.
+		wants := []int{401, 0, 0, 0, 0, 0, 0, 401}
+		for j, w := range wants {
+			if got, _ := meta.ConstStatusOf(edge.Args[j]); got != w {
+				t.Errorf("arg %d (%s): got %d, want %d", j, edge.Args[j].GetKind(), got, w)
+			}
+		}
+		return
+	}
+	t.Fatal("no use call found")
+}
+
+// TestArgParamsAreTheDeclaredParameters: the type each argument is passed to,
+// read from the callee's signature, so `any` and `...any` can be told from a
+// writer and an integer without naming a package.
+func TestArgParamsAreTheDeclaredParameters(t *testing.T) {
+	meta := metadataFor(t, `package p
+
+import (
+	"fmt"
+	"net/http"
+)
+
+type Code int
+
+func send(w http.ResponseWriter, c Code, msg string) {}
+
+func main() {
+	var w http.ResponseWriter
+	send(w, 401, "x")
+	fmt.Sprint(w, 401)
+	_ = len("no status here")
+}
+`)
+	type got struct {
+		typ     string
+		integer bool
+	}
+	seen := map[string][]got{}
+	for i := range meta.CallGraph {
+		edge := &meta.CallGraph[i]
+		name := meta.StringPool.GetString(edge.Callee.Name)
+		if edge.ArgParams == nil {
+			continue
+		}
+		for _, p := range *edge.ArgParams {
+			seen[name] = append(seen[name], got{meta.StringPool.GetString(p.Type), p.Integer})
+		}
+	}
+	if len(seen["len"]) != 0 {
+		t.Errorf("a call with no status constant records nothing, got %v", seen["len"])
+	}
+	if s := seen["send"]; len(s) != 3 || s[0].typ != "net/http.ResponseWriter" || s[0].integer || !s[1].integer || s[1].typ != "p.Code" && s[1].typ != "Code" {
+		t.Errorf("send: %v", s)
+	}
+	if s := seen["Sprint"]; len(s) != 2 || s[0].integer || s[1].integer || s[0].typ != "any" && s[0].typ != "interface{}" {
+		t.Errorf("Sprint takes any for both: %v", s)
+	}
+}

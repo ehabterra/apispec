@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"log"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 
 // denied is the project's own constant: its VALUE is what counts.
 const denied = 401
+
+const base = 401
 
 // StatusUnauthorized shares its name with net/http's and is not 401: a name that
 // looks like a status is not evidence, the value is.
@@ -32,6 +35,74 @@ func libAuth(c *gin.Context) {
 func libNumber(c *gin.Context) {
 	if c.Request.URL.Path == "/never" {
 		respond.Fail(c, 401, "no")
+		return
+	}
+	c.Next()
+}
+
+// The status and the writer are both passed, to a call that takes neither as such.
+func libSprint(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		_ = fmt.Sprint(c, http.StatusUnauthorized)
+		return
+	}
+	c.Next()
+}
+
+func libFprintf(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		fmt.Fprintf(c.Writer, "%d", http.StatusUnauthorized)
+		return
+	}
+	c.Next()
+}
+
+func libSprintNum(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		_ = fmt.Sprint(c, 401)
+		return
+	}
+	c.Next()
+}
+
+func libInt64(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		_ = fmt.Sprint(c, int64(http.StatusUnauthorized))
+		return
+	}
+	c.Next()
+}
+
+func libNested(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		_ = fmt.Sprint(fmt.Sprint(c, http.StatusOK), http.StatusUnauthorized)
+		return
+	}
+	c.Next()
+}
+
+func libFprint(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		_, _ = fmt.Fprint(c.Writer, 401)
+		return
+	}
+	c.Next()
+}
+
+// An outer expression that starts with the constant is not the constant.
+func libSum(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		n := len(c.Request.URL.Path)
+		respond.Fail(c, base+n, "no")
+		return
+	}
+	c.Next()
+}
+
+func libTimes(c *gin.Context) {
+	if c.Request.URL.Path == "/never" {
+		n := len(c.Request.URL.Path)
+		respond.Fail(c, base*n, "no")
 		return
 	}
 	c.Next()
@@ -103,6 +174,30 @@ func main() {
 	libNumberG := r.Group("/libNumber")
 	libNumberG.Use(libNumber)
 	libNumberG.GET("/x", h)
+	libSprintG := r.Group("/libSprint")
+	libSprintG.Use(libSprint)
+	libSprintG.GET("/x", h)
+	libFprintfG := r.Group("/libFprintf")
+	libFprintfG.Use(libFprintf)
+	libFprintfG.GET("/x", h)
+	libSprintNumG := r.Group("/libSprintNum")
+	libSprintNumG.Use(libSprintNum)
+	libSprintNumG.GET("/x", h)
+	libInt64G := r.Group("/libInt64")
+	libInt64G.Use(libInt64)
+	libInt64G.GET("/x", h)
+	libNestedG := r.Group("/libNested")
+	libNestedG.Use(libNested)
+	libNestedG.GET("/x", h)
+	libFprintG := r.Group("/libFprint")
+	libFprintG.Use(libFprint)
+	libFprintG.GET("/x", h)
+	libSumG := r.Group("/libSum")
+	libSumG.Use(libSum)
+	libSumG.GET("/x", h)
+	libTimesG := r.Group("/libTimes")
+	libTimesG.Use(libTimes)
+	libTimesG.GET("/x", h)
 	libForbiddenG := r.Group("/libForbidden")
 	libForbiddenG.Use(libForbidden)
 	libForbiddenG.GET("/x", h)
