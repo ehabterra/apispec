@@ -51,7 +51,7 @@ func TestTestdata_CapturedParamOptIn(t *testing.T) {
 			// Route and Group callbacks, also through a conversion, are placed
 			// under their router; the value-passed ones keep the callback's prefix.
 			[]string{
-				"/c/cb", "/grp", "/v/conv", "/x/in/called", "/m/method", "/f/one", "/b/z/z", "/top",
+				"/c/cb", "/grp", "/v/conv", "/x/called", "/m/method", "/f/one", "/b/z/z", "/top",
 				"/p/in/generic", // a callback and a value: where v0.5.20 had it
 				"/in/inline", "/in/var", "/in/field", "/in/lit",
 				"/in/helper", "/in/chained", "/in/inner", "/in/leaf",

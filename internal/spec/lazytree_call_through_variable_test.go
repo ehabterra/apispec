@@ -20,7 +20,8 @@ import (
 	"github.com/ehabterra/apispec/internal/metadata"
 )
 
-// A function called through a variable is followed below a route only, when the
+// A function called through a variable that is not pinned to it (its address is
+// taken here) is followed below a route only, when the
 // tree knows which calls register one. A tree that is only drawn does not, and
 // shows the whole graph.
 func TestCallThroughVariableFollowedBelowRoute(t *testing.T) {
@@ -29,11 +30,13 @@ func TestCallThroughVariableFollowedBelowRoute(t *testing.T) {
 func handle(f func()) {}
 func leaf()           {}
 func target()         { leaf() }
-func handler()        { f := target; f() }
+func handler()        { f := target; keep(&f); f() }
+func keep(f *func())  {}
 
 func main() {
 	handle(handler)
 	f := target
+	keep(&f)
 	f()
 }
 `)
