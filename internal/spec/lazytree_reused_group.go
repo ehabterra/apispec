@@ -604,7 +604,7 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 		}) {
 			continue
 		}
-		local := recvEdgeKey(edge.CalleeVarName, &edge.Capture.From)
+		local := recvEdgeKey(t.capturedName(edge), &edge.Capture.From)
 		if byVar[local] == nil {
 			keys = append(keys, local)
 		}
@@ -625,6 +625,19 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 			t.capturedJoined = append(t.capturedJoined, edge)
 		}
 	}
+}
+
+// capturedName is the variable whose calls a captured registration joins. A
+// plain copy made in the declaring function (`r1 := rt1`) is followed there, as
+// identAlias follows one for the calls written beside it: the copy has no
+// producer of its own, and joined to it the routes lost the group's prefix.
+func (t *LazyTree) capturedName(edge *metadata.CallGraphEdge) string {
+	if edge.Capture.Rewritten {
+		return edge.CalleeVarName
+	}
+	outer := *edge
+	outer.Caller = edge.Capture.From
+	return t.contextProvider().identAlias(&outer, edge.CalleeVarName)
 }
 
 // placeCapturedParams puts a joined registration with the calls of the function
