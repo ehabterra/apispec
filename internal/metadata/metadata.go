@@ -643,6 +643,9 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posCache = nil
 	m.posMutex.Unlock()
 	m.localCallees = nil
+	// Keyed by syntax files and holding go/types variables: left in place it kept
+	// every package's syntax and types alive through the spec stage.
+	m.funcFactsByFile.Clear()
 	m.recvTypeParams = nil
 	m.genericRecvVars = nil
 	m.uses = nil
