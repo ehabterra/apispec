@@ -39,6 +39,29 @@ func TestGinBindWithExternalOverride(t *testing.T) {
 	}
 }
 
+// TestGinBindWithNoBodyForGetSetting: a pattern written in a user's own config
+// decides with its setting, not with its text or framework, whether the call
+// reads a body on a GET.
+func TestGinBindWithNoBodyForGetSetting(t *testing.T) {
+	for _, noBody := range []bool{true, false} {
+		cfg := spec.DefaultGinConfig()
+		cfg.Framework.RequestBodyPatterns = []spec.RequestBodyPattern{{
+			CallRegex: "^(ShouldBind|Bind)$", TypeFromArg: true, Deref: true,
+			RecvTypeRegex: `gin\.\*?Context$`, NoBodyForGetMethods: noBody,
+		}}
+		out := loadTestdata(t, "gin_bind_with", cfg)
+		for _, path := range []string{"/auto-get", "/should-get"} {
+			op := out.Paths[path].Get
+			if op == nil {
+				t.Fatalf("no GET %s", path)
+			}
+			if got := op.RequestBody == nil; got != noBody {
+				t.Errorf("noBodyForGetMethods %v: GET %s has no body = %v", noBody, path, got)
+			}
+		}
+	}
+}
+
 // TestTestdata_GinBindWith pins issue #1080: gin's MustBindWith,
 // ShouldBindWith, BindWith, ShouldBindBodyWith and their short forms document
 // the request body under the media type named by the binder (or query/header

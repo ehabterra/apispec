@@ -433,8 +433,10 @@ func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
 			RecvTypeRegex:      recvTypeRegex,
 		}
 	}
+	auto := body(ginAutoBindRegex, "")
+	auto.NoBodyForGetMethods = true // reads the query string there
 	return []RequestBodyPattern{
-		body(ginAutoBindRegex, ""),
+		auto,
 		body(`^(?i)(BindJSON|ShouldBindJSON|ShouldBindBodyWithJSON)$`, contentTypeJSON),
 		body(`^(?i)(BindXML|ShouldBindXML|ShouldBindBodyWithXML)$`, contentTypeXML),
 		body(`^(?i)(BindYAML|ShouldBindYAML|ShouldBindBodyWithYAML)$`, contentTypeYAML),
@@ -456,7 +458,8 @@ func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^ProtoBuf$`, ContentType: contentTypeProtobuf},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^MsgPack$`, ContentType: contentTypeGinMsgPack},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^Plain$`, ContentType: contentTypePlain},
-				{PkgRegex: ginBindingPkgRegex, NameRegex: `^(Form|FormPost)$`, ContentType: contentTypeFormURLEncoded},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^Form$`, ContentType: contentTypeFormURLEncoded, NoBodyForGetMethods: true},
+				{PkgRegex: ginBindingPkgRegex, NameRegex: `^FormPost$`, ContentType: contentTypeFormURLEncoded},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^FormMultipart$`, ContentType: contentTypeMultipartForm},
 				{PkgRegex: ginBindingPkgRegex, NameRegex: `^(Query|Header|Uri)$`, NonBody: true},
 			},

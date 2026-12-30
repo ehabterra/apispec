@@ -895,6 +895,11 @@ type RequestBodyPattern struct {
 	// or dynamic binder), DefaultContentType / Defaults.RequestContentType applies.
 	MediaTypeBindings []MediaTypeBinding `yaml:"mediaTypeBindings,omitempty" json:"mediaTypeBindings,omitempty"`
 
+	// NoBodyForGetMethods makes the pattern decline a GET route: the call reads its
+	// parameters there, and only reads a body on the other methods — gin's
+	// `c.Bind`.
+	NoBodyForGetMethods bool `yaml:"noBodyForGetMethods,omitempty" json:"noBodyForGetMethods,omitempty"`
+
 	// Body-source verification. When RequireRequestSource is true, the
 	// matcher only accepts the call if its data source can be traced back to
 	// a request-context body accessor (see FrameworkConfig.RequestContext).
@@ -933,6 +938,8 @@ type MediaTypeBinding struct {
 	// (gin's binding.Query, binding.Header), so a RequestBodyPattern declines
 	// the call instead of emitting a false requestBody.
 	NonBody bool `yaml:"nonBody,omitempty" json:"nonBody,omitempty"`
+	// NoBodyForGetMethods is NonBody on a GET route only: gin's binding.Form.
+	NoBodyForGetMethods bool `yaml:"noBodyForGetMethods,omitempty" json:"noBodyForGetMethods,omitempty"`
 }
 
 // ResponsePattern defines how to extract response information

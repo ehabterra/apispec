@@ -2298,25 +2298,16 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 	}
 
 	edge := node.GetEdge()
-	// On GET Gin reads query parameters for automatic binding and binding.Form.
-	// Explicit fixed formats, including binding.FormPost, still read a body.
-	ginGet := r.pattern.RecvTypeRegex == ginContextRecv && route.Method == "GET"
-	if ginGet && r.pattern.CallRegex == ginAutoBindRegex {
+	if r.pattern.NoBodyForGetMethods && route.Method == "GET" {
 		return nil
 	}
 	contentType := r.pattern.DefaultContentType
-	if ct, nonBody, matched := resolveMediaTypeBinding(r.contextProvider, r.pattern, edge, node); matched {
-		if nonBody {
+	if b := mediaTypeBinding(r.contextProvider, r.pattern, edge, node); b != nil {
+		if b.NonBody || b.NoBodyForGetMethods && route.Method == "GET" {
 			return nil
 		}
-		if ginGet && ct == contentTypeFormURLEncoded {
-			_, name := resolveSymbolArg(r.contextProvider, edge.Args[r.pattern.MediaTypeArgIndex], node)
-			if name == "Form" {
-				return nil
-			}
-		}
-		if ct != "" {
-			contentType = ct
+		if b.ContentType != "" {
+			contentType = b.ContentType
 		}
 	}
 	def := r.cfg.Defaults.RequestContentType
@@ -2509,26 +2500,31 @@ func resolveSymbolArg(cp ContextProvider, arg *metadata.CallArgument, node Track
 	return "", ""
 }
 
-// resolveMediaTypeBinding evaluates a RequestBodyPattern's MediaTypeBindings
-// against the call's binder argument at MediaTypeArgIndex.
+// resolveMediaTypeBinding is mediaTypeBinding's answer, field by field.
 func resolveMediaTypeBinding(cp ContextProvider, pattern RequestBodyPattern, edge *metadata.CallGraphEdge, node TrackerNodeInterface) (contentType string, nonBody, matched bool) {
-	if len(pattern.MediaTypeBindings) == 0 || edge == nil || pattern.MediaTypeArgIndex < 0 || pattern.MediaTypeArgIndex >= len(edge.Args) {
-		return "", false, false
-	}
-	pkg, name := resolveSymbolArg(cp, edge.Args[pattern.MediaTypeArgIndex], node)
-	if name == "" {
-		return "", false, false
-	}
-	for _, b := range pattern.MediaTypeBindings {
-		if b.PkgRegex != "" && !regexMatches(b.PkgRegex, pkg) {
-			continue
-		}
-		if !regexMatches(b.NameRegex, name) {
-			continue
-		}
+	if b := mediaTypeBinding(cp, pattern, edge, node); b != nil {
 		return b.ContentType, b.NonBody, true
 	}
 	return "", false, false
+}
+
+// mediaTypeBinding returns the entry of a RequestBodyPattern's MediaTypeBindings
+// that the call's binder argument at MediaTypeArgIndex matches, or nil.
+func mediaTypeBinding(cp ContextProvider, pattern RequestBodyPattern, edge *metadata.CallGraphEdge, node TrackerNodeInterface) *MediaTypeBinding {
+	if len(pattern.MediaTypeBindings) == 0 || edge == nil || pattern.MediaTypeArgIndex < 0 || pattern.MediaTypeArgIndex >= len(edge.Args) {
+		return nil
+	}
+	pkg, name := resolveSymbolArg(cp, edge.Args[pattern.MediaTypeArgIndex], node)
+	if name == "" {
+		return nil
+	}
+	for i := range pattern.MediaTypeBindings {
+		b := &pattern.MediaTypeBindings[i]
+		if (b.PkgRegex == "" || regexMatches(b.PkgRegex, pkg)) && regexMatches(b.NameRegex, name) {
+			return b
+		}
+	}
+	return nil
 }
 
 // Helper methods for BasePatternMatcher
