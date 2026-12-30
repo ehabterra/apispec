@@ -1343,6 +1343,8 @@ type Method struct {
 	SharedElements map[string]bool `yaml:"-"`
 	// LocalDecls: see Function.LocalDecls.
 	LocalDecls map[string]LocalDecl `yaml:"-"`
+	// NilAtCalls: see Function.NilAtCalls.
+	NilAtCalls map[string][]string `yaml:"-"`
 	// LiteralVars lists, by the position of a function literal in the method's
 	// body, the variables of the method it reads, and the elements it reads of
 	// its slices (see literalVars, which says for which literals). Not
@@ -1487,6 +1489,13 @@ type Function struct {
 	// may be written through it. See localDecls for which names are listed.
 	// Not serialized, like AddressedParams.
 	LocalDecls map[string]LocalDecl `yaml:"-"`
+	// NilAtCalls holds, by the rendered position of a call in the body, the
+	// names of the local nilable variables that may hold nil when the call
+	// runs; a call entered with none maps to an empty slice. nil when the
+	// body was not analyzed (a goto, or metadata loaded from disk), in which
+	// case a reader falls back to the position-free rule. See nilAtCalls.
+	// Not serialized.
+	NilAtCalls map[string][]string `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function

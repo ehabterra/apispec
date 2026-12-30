@@ -91,6 +91,11 @@ func TestTestdata_NullableNilBody(t *testing.T) {
 		{"/struct", false, "ref"},
 		{"/list-reassigned", false, "array"},
 		{"/list-addressed", false, "array"},
+		// Issue #949: only a nil write that can reach the encode widens it.
+		{"/list-written-after", false, "array"},
+		{"/list-nil-next-iteration", true, "array"},
+		{"/list-nil-then-return", false, "array"},
+		{"/list-maybe-fetched", true, "array"},
 	} {
 		t.Run(c.path, func(t *testing.T) {
 			checkNullBody(t, responseSchemaOf(t, out, c.path, "GET", "200"), c)

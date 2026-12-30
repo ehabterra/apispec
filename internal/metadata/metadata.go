@@ -459,6 +459,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.SliceStores = sliceStores(fn, info, params, pkgName, fset, metadata)
 				m.SharedElements = sharedElements(fn, info)
 				m.LocalDecls = localDecls(fn, info)
+				m.NilAtCalls = nilAtCalls(fn, info, fset, metadata)
 				m.LiteralVars = literalVars(fn, info, params, pkgName, fset, metadata)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
@@ -1932,6 +1933,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			SliceStores:     sliceStores(fn, info, params, pkgName, fset, metadata),
 			SharedElements:  sharedElements(fn, info),
 			LocalDecls:      localDecls(fn, info),
+			NilAtCalls:      nilAtCalls(fn, info, fset, metadata),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))

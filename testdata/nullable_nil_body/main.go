@@ -136,6 +136,43 @@ func (handlers) register(mux *http.ServeMux) {
 	})
 }
 
+// The nil write comes after the encode and cannot reach it (issue #949).
+func listWrittenAfter(w http.ResponseWriter, r *http.Request) {
+	tags := fetch()
+	_ = json.NewEncoder(w).Encode(tags)
+	tags = nil
+	_ = tags
+}
+
+// The nil write is late in a loop body, so it reaches the next iteration's
+// encode.
+func listNilNextIteration(w http.ResponseWriter, r *http.Request) {
+	items := []Item{}
+	for i := 0; i < 2; i++ {
+		_ = json.NewEncoder(w).Encode(items)
+		items = nil
+	}
+}
+
+// The arm that sets nil returns before the encode, so it cannot reach it.
+func listNilThenReturn(w http.ResponseWriter, r *http.Request) {
+	items := []Item{}
+	if r.URL.Query().Get("empty") != "" {
+		items = nil
+		return
+	}
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+// One arm replaces the unset value by a call result; the other keeps nil.
+func listMaybeFetched(w http.ResponseWriter, r *http.Request) {
+	var items []Item
+	if r.URL.Query().Get("b") != "" {
+		items = fetch()
+	}
+	_ = json.NewEncoder(w).Encode(items)
+}
+
 // Overwritten by a call result: of unknown nil-ness.
 func listReassigned(w http.ResponseWriter, r *http.Request) {
 	var items []Item
@@ -199,6 +236,10 @@ func main() {
 	mux.HandleFunc("GET /list-helper", listViaHelper)
 	mux.HandleFunc("GET /list-method", handlers{}.list)
 	mux.HandleFunc("GET /list-reassigned", listReassigned)
+	mux.HandleFunc("GET /list-written-after", listWrittenAfter)
+	mux.HandleFunc("GET /list-nil-next-iteration", listNilNextIteration)
+	mux.HandleFunc("GET /list-nil-then-return", listNilThenReturn)
+	mux.HandleFunc("GET /list-maybe-fetched", listMaybeFetched)
 	mux.HandleFunc("GET /list-addressed", listAddressed)
 	mux.HandleFunc("GET /list-paren", listParen)
 	mux.HandleFunc("GET /list-nil-init", handlers{}.listNilInit)
