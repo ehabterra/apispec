@@ -193,6 +193,15 @@ func checked(mux *http.ServeMux) {
 	mux.Handle("GET /yes/check/refuse", refuseGuard(http.HandlerFunc(ok)))
 	mux.Handle("GET /yes/check/foundUser", foundUserGuard(http.HandlerFunc(ok)))
 	mux.Handle("GET /yes/check/anyOf", anyOfGuard(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/check/countedKeys", countedKeysGuard(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/check/filledLoop", filledLoopGuard(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/check/deferred", deferredGuard(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/check/elseNil", elseNilGuard(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/check/selected", selectedGuard(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/check/allocated", allocatedGuard(http.HandlerFunc(ok)))
+	mux.Handle("GET /yes/check/elseError", elseErrorGuard(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/check/receiverRefuse", receiverRefuse(http.HandlerFunc(ok)))
+	mux.Handle("GET /yes/check/receiverAlways", receiverAlways(http.HandlerFunc(ok)))
 	mux.Handle("GET /no/check/converted", converted(http.HandlerFunc(ok)))
 	mux.Handle("GET /no/check/convertedVar", convertedVar(http.HandlerFunc(ok)))
 	mux.Handle("GET /yes/check/otherMap", otherMap(http.HandlerFunc(ok)))
@@ -408,6 +417,175 @@ func otherMap(next http.Handler) http.Handler {
 		r.URL.Query().Set("X-Key", "guest")
 		if r.Header.Get("X-Key") == "" {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func countedKeys(keys ...string) bool { return len(keys) > 0 }
+
+func countedKeysGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !countedKeys(r.Header.Get("X-Key")) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func filledLoop(k string) bool {
+	for putGuest(&k) {
+	}
+	if k != "" {
+		return true
+	} else {
+		return false
+	}
+}
+
+func putGuest(k *string) bool {
+	*k = "guest"
+	return false
+}
+
+func filledLoopGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !filledLoop(r.Header.Get("X-Key")) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func deferred(k string) (known bool) {
+	defer func() { known = true }()
+	if k == "" {
+		return false
+	}
+	return true
+}
+
+func deferredGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !deferred(r.Header.Get("X-Key")) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func elseNil(k string) error {
+	if err := ping(); err != nil {
+		return err
+	} else if k == "" {
+		return err
+	}
+	return errBad
+}
+
+func elseNilGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := elseNil(r.Header.Get("X-Key")); err != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func selected(k string) bool {
+	guest := make(chan string, 1)
+	guest <- "guest"
+	select {
+	case k = <-guest:
+	default:
+	}
+	if k != "" {
+		return true
+	}
+	return false
+}
+
+func selectedGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !selected(r.Header.Get("X-Key")) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func allocated(k string) *user {
+	if k == "" {
+		return &user{name: k}
+	}
+	return nil
+}
+
+func allocatedGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if allocated(r.Header.Get("X-Key")) == nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func elseError(k string) error {
+	if k != "" {
+		if err := ping(); err != nil {
+			return err
+		}
+	} else {
+		return errBad
+	}
+	return plainCheck(k)
+}
+
+func elseErrorGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := elseError(r.Header.Get("X-Key")); err != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// denier keeps the response in its receiver.
+type denier struct {
+	w      http.ResponseWriter
+	strict bool
+}
+
+func (d denier) maybe() {
+	if d.strict {
+		d.w.WriteHeader(http.StatusUnauthorized)
+	}
+}
+
+func (d denier) always() { d.w.WriteHeader(http.StatusUnauthorized) }
+
+func receiverRefuse(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") == "" {
+			denier{w: w}.maybe()
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func receiverAlways(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") == "" {
+			denier{w: w}.always()
 			return
 		}
 		next.ServeHTTP(w, r)

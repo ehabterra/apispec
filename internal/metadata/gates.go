@@ -115,23 +115,27 @@ func (m *Metadata) recordGates(file *ast.File, info *types.Info, pkgName string,
 	}
 	for _, decl := range file.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-			if obj, ok := info.Defs[fn.Name].(*types.Func); ok && takesOrMakesHandler(obj.Signature()) {
-				key := pkgName + "." + fn.Name.Name
-				if recv := receiverTypeName(obj.Signature()); recv != "" {
-					key = pkgName + "." + recv + "." + fn.Name.Name
+			obj, ok := info.Defs[fn.Name].(*types.Func)
+			if !ok {
+				continue
+			}
+			key := pkgName + "." + fn.Name.Name
+			if recv := receiverTypeName(obj.Signature()); recv != "" {
+				key = pkgName + "." + recv + "." + fn.Name.Name
+			}
+			if branches(fn.Body) {
+				if m.through == nil {
+					m.through = map[string][][]CallRef{}
 				}
+				m.through[key] = waysThrough(fn.Body, fset)
+			}
+			if takesOrMakesHandler(obj.Signature()) {
 				record(key, fn.Body, obj.Signature())
 				if changed := changedInPlace(fn.Body); len(changed) > 0 {
 					if m.changed == nil {
 						m.changed = map[string][]string{}
 					}
 					m.changed[key] = changed
-				}
-				if obj.Signature().Params().Len() > 0 && branches(fn.Body) {
-					if m.through == nil {
-						m.through = map[string][][]CallRef{}
-					}
-					m.through[key] = waysThrough(fn.Body, fset)
 				}
 			}
 		}
@@ -705,11 +709,14 @@ func (s *gateScan) stmt(stmt ast.Stmt, at gateScope) bool {
 				s.store(v, s.derived(s.eval(stmt.X)), true)
 			}
 		}
-		s.rewritten(stmt.Body)
+		s.rewritten(stmt)
 		s.nested(stmt.Body.List, at)
 	case *ast.ForStmt:
 		if stmt.Init != nil {
 			s.stmt(stmt.Init, at)
+		}
+		if stmt.Cond != nil {
+			s.eval(stmt.Cond) // it may fill a variable: for fill(&key) {}
 		}
 		if stmt.Post != nil {
 			// It runs behind the body, so the body sees what it writes too.
@@ -717,7 +724,7 @@ func (s *gateScan) stmt(stmt ast.Stmt, at gateScope) bool {
 			again.nested = true
 			s.stmt(stmt.Post, again)
 		}
-		s.rewritten(stmt.Body)
+		s.rewritten(stmt)
 		s.nested(stmt.Body.List, at)
 	case *ast.SwitchStmt:
 		if stmt.Init != nil {
@@ -737,9 +744,9 @@ func (s *gateScan) stmt(stmt ast.Stmt, at gateScope) bool {
 	return false
 }
 
-// rewritten marks the reads that the body of a loop replaces: every turn but the
-// first sees what the one before left.
-func (s *gateScan) rewritten(body *ast.BlockStmt) {
+// rewritten marks the reads that a loop replaces: every turn but the first sees
+// what the one before left.
+func (s *gateScan) rewritten(loop ast.Stmt) {
 	mark := func(lhs ast.Expr) {
 		if obj := s.info.ObjectOf(rootIdent(lhs)); obj != nil {
 			if value, ok := s.env[obj]; ok && len(value.reads) > 0 {
@@ -748,7 +755,7 @@ func (s *gateScan) rewritten(body *ast.BlockStmt) {
 			}
 		}
 	}
-	ast.Inspect(body, func(n ast.Node) bool {
+	ast.Inspect(loop, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
 			if n.Tok != token.DEFINE {
@@ -841,7 +848,7 @@ func (s *gateScan) clauses(body *ast.BlockStmt, at gateScope) {
 		case *ast.CaseClause:
 			s.nested(clause.Body, at)
 		case *ast.CommClause:
-			s.nested(clause.Body, at)
+			s.nested(communicated(clause), at)
 		}
 	}
 }
@@ -903,16 +910,9 @@ func (s *gateScan) ifStmt(stmt *ast.IfStmt, at gateScope) bool {
 	elseEnds := leaves(other) || at.last && stmt.Else != nil
 
 	if thenEnds {
-		if err := testedError(stmt.Cond, s.info); err != nil && !s.failed[err] {
-			if s.failed == nil {
-				s.failed = map[types.Object]bool{}
-			}
-			s.failed[err] = true
-			defer delete(s.failed, err)
-		}
 		// What follows only runs when the block did not, so an else is the same
 		// as the statements after the if.
-		branch(stmt.Body.List, entered, skipped, true)
+		s.withFailed(stmt.Cond, func() { branch(stmt.Body.List, entered, skipped, true) })
 		if _, chained := stmt.Else.(*ast.IfStmt); chained {
 			return s.stmt(stmt.Else, at)
 		}
@@ -931,6 +931,27 @@ func (s *gateScan) ifStmt(stmt *ast.IfStmt, at gateScope) bool {
 	branch(stmt.Body.List, nil, skipped, false)
 	branch(other, nil, entered, false)
 	return false
+}
+
+// withFailed runs the branch that cond leads to, where the error of `err != nil`
+// is one.
+func (s *gateScan) withFailed(cond ast.Expr, branch func()) {
+	if err := testedError(cond, s.info); err != nil && !s.failed[err] {
+		if s.failed == nil {
+			s.failed = map[types.Object]bool{}
+		}
+		s.failed[err] = true
+		defer delete(s.failed, err)
+	}
+	branch()
+}
+
+// communicated is what a clause of a select runs: `case key = <-keys` first.
+func communicated(clause *ast.CommClause) []ast.Stmt {
+	if clause.Comm == nil {
+		return clause.Body
+	}
+	return append([]ast.Stmt{clause.Comm}, clause.Body...)
 }
 
 // testedError is the error of `err != nil`.
@@ -1339,6 +1360,9 @@ func (s *gateScan) eval(expr ast.Expr) gateValue {
 
 func (s *gateScan) unary(e *ast.UnaryExpr) gateValue {
 	x := s.eval(e.X)
+	if e.Op == token.AND && isComposite(ast.Unparen(e.X)) {
+		return s.unsure(x) // &user{key} is never nil
+	}
 	switch e.Op {
 	case token.NOT:
 		out := s.unsure(x)
