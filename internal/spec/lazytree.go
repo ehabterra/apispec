@@ -378,6 +378,11 @@ type LazyTree struct {
 	routeReach     map[string]bool
 	routeReachOnce bool
 
+	// childLimitRouteReach follows only known callees for child-limit reporting.
+	childLimitRouteReach map[string]bool
+	childLimitSearch     map[string]bool
+	droppedCallResults   map[*metadata.CallGraphEdge]droppedCallResult
+
 	// routeScopeNodes counts nodes materialised under each route registration,
 	// indexed by scope id (0 is the shared wiring walk above every
 	// registration). Slice rather than map: ids are dense and handed out in
@@ -727,12 +732,16 @@ func (t *LazyTree) registers(edge *metadata.CallGraphEdge) bool {
 //
 // Keyed by function so a shared helper is one finding. The name is rendered for
 // the first drop only: this runs per refused call.
-func (t *LazyTree) noteChildLimit(edge *metadata.CallGraphEdge) {
+func (n *LazyNode) noteChildLimit(edge *metadata.CallGraphEdge, belowRoute bool) {
 	if edge == nil {
 		return
 	}
+	t := n.tree
 	fn := childLimitFunc{edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType}
 	if _, ok := t.childLimitKeys[fn]; ok {
+		return
+	}
+	if belowRoute && !n.registersDroppedCall(edge) {
 		return
 	}
 	if t.childLimitKeys == nil {
@@ -2496,9 +2505,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			// before it gave already: 600 writes are one response. Routes can be
 			// registered there too: net/http's Handle is a route, and the
 			// sub-router it mounts is built below it.
-			if childScope == 0 || n.tree.registers(spec.edge) {
-				n.tree.noteChildLimit(spec.edge)
-			}
+			n.noteChildLimit(spec.edge, childScope != 0)
 			continue
 		}
 		child := n.tree.newNode()
