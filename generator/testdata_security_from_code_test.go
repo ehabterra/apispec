@@ -143,6 +143,8 @@ func TestTestdata_SecurityFromCode(t *testing.T) {
 			"/yes/twoDeep":       "header:X-Key",
 			"/yes/validGate":     "header:X-Key",
 			"/yes/setOther":      "header:X-Key",
+			"/yes/setQueryName":  "query:key",
+			"/yes/lookedUp":      "header:X-Key",
 			"/yes/knownGate":     "header:X-Key",
 		}, []string{
 			"/no/addOne",
@@ -179,6 +181,11 @@ func TestTestdata_SecurityFromCode(t *testing.T) {
 			"/no/indexGuest",
 			"/no/anonPass",
 			"/no/countedStatus",
+			"/no/shortRefuse",
+			"/no/switchedOff",
+			"/no/switchedOr",
+			"/no/switchedErr",
+			"/no/switchedUser",
 		}, nil},
 	}
 	for _, f := range fixtures {
