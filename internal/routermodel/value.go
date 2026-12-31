@@ -69,6 +69,11 @@ type (
 		pairs bool
 	}
 	aObj struct{ o *object }
+	// aGuard is one middleware of a router, with the call that put it there.
+	aGuard struct {
+		pos token.Pos
+		v   *tuple
+	}
 	aTup struct{ t *tuple }
 )
 

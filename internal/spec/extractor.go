@@ -753,7 +753,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	for _, root := range e.tree.GetRoots() {
 		e.traverseForRoutes(root, "", nil, nil, nil, &routes)
 	}
-	routes = mergeSameRoutes(placeRoutes(dropSubsumedMountPrefixes(dropPathlessCopies(routes)), e.placed))
+	routes = mergeSameRoutes(e.placeRoutes(dropSubsumedMountPrefixes(dropPathlessCopies(routes)), e.placed))
 
 	// One registration naming several verbs becomes one route per verb. Done
 	// before dispatch splitting so both passes see a set where a route has exactly
@@ -2160,6 +2160,12 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 	// on the route's chain-parent edge, which guards only this route.
 	definite = append(definite, e.collectChainSecurity(node)...)
 
+	e.secure(routeInfo, definite, speculative)
+}
+
+// secure sets the security that middleware gives a route: definite is known to
+// be middleware, speculative may be a function that makes a handler.
+func (e *Extractor) secure(routeInfo *RouteInfo, definite, speculative []MiddlewareRef) {
 	var reqs []SecurityRequirement
 	public := false
 

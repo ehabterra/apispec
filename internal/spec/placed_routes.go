@@ -19,6 +19,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/ehabterra/apispec/internal/metadata"
 )
 
 // PlacedRoute is where a program serves one route: the answer of the router
@@ -33,6 +35,16 @@ type PlacedRoute struct {
 	// Holes names the parts of Path, written {name}, that are not known.
 	Holes   []string
 	Handler string
+	// Guards are the calls that can put middleware in front of the route, one
+	// list for each way the program can go; empty when they are not known.
+	Guards [][]PlacedCall
+}
+
+// PlacedCall is a call by its position and by its place in a chain of calls,
+// which all begin at the same position.
+type PlacedCall struct {
+	At   string
+	Link int
 }
 
 // placeRoutes gives the routes the walk found the addresses the program serves
@@ -40,7 +52,7 @@ type PlacedRoute struct {
 // knows where it is served: they meet at the position of the call.
 //
 // A route the model does not know stays as it is.
-func placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*RouteInfo {
+func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*RouteInfo {
 	if len(placed) == 0 {
 		return routes
 	}
@@ -83,7 +95,7 @@ func placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*RouteInfo {
 	}
 	for _, site := range order {
 		g := groups[site]
-		out = append(out, placeSite(g.routes, g.placed, placed)...)
+		out = append(out, e.placeSite(g.routes, g.placed, placed)...)
 	}
 	return out
 }
@@ -111,7 +123,7 @@ func registrationPosition(r *RouteInfo) string {
 }
 
 // placeSite places the routes found at one call.
-func placeSite(found []*RouteInfo, at []int, placed []PlacedRoute) []*RouteInfo {
+func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute) []*RouteInfo {
 	var out []*RouteInfo
 	for _, i := range at {
 		p := placed[i]
@@ -125,7 +137,9 @@ func placeSite(found []*RouteInfo, at []int, placed []PlacedRoute) []*RouteInfo 
 			// Another handler: what it reads and writes was not walked.
 			continue
 		}
-		out = append(out, placeOne(best, p))
+		one := placeOne(best, p)
+		e.guardPlaced(one, p)
+		out = append(out, one)
 	}
 	if len(out) == 0 {
 		return found
@@ -202,6 +216,65 @@ func placeOne(r *RouteInfo, p PlacedRoute) *RouteInfo {
 		c.MethodExplicit, c.MethodGuessed = true, false
 	}
 	return &c
+}
+
+// guardPlaced sets the security of a route by the calls that guard it where it is
+// served. What each of them adds is read as for any other call.
+func (e *Extractor) guardPlaced(r *RouteInfo, p PlacedRoute) {
+	if len(e.securityMatchers) == 0 || len(p.Guards) == 0 {
+		return
+	}
+	// A guard that is only there under a condition is documented, as everywhere:
+	// the way with every one of them stands for the others.
+	most := p.Guards[0]
+	for _, way := range p.Guards {
+		if len(way) > len(most) {
+			most = way
+		}
+	}
+	for _, way := range p.Guards {
+		if slices.ContainsFunc(way, func(c PlacedCall) bool { return !slices.Contains(most, c) }) {
+			return
+		}
+	}
+	var definite, speculative []MiddlewareRef
+	for _, call := range most {
+		refs, scope := e.middlewareAt(call)
+		if scope == SecurityScopeWrapper {
+			speculative = append(speculative, refs...)
+		} else {
+			definite = append(definite, refs...)
+		}
+	}
+	r.Security, r.SecuritySchemeShapes = nil, nil
+	e.secure(r, definite, speculative)
+}
+
+// middlewareAt is the middleware that a call adds.
+func (e *Extractor) middlewareAt(call PlacedCall) (refs []MiddlewareRef, scope string) {
+	file, _, _ := parsePosition(call.At)
+	for _, edge := range e.fileEdges(e.tree.GetMetadata())[file] {
+		if e.contextProvider.GetString(edge.Position) != call.At || chainLink(edge) != call.Link {
+			continue
+		}
+		best, found := 0, false
+		for _, m := range e.securityMatchers {
+			if p := m.GetPriority(); m.MatchEdge(edge) && (!found || p > best) {
+				refs, scope, best, found = m.ExtractMiddlewareFromEdge(edge), m.Scope(), p, true
+			}
+		}
+		if found {
+			return refs, scope
+		}
+	}
+	return nil, ""
+}
+
+func chainLink(edge *metadata.CallGraphEdge) (n int) {
+	for p := edge.ChainParent; p != nil; p = p.ChainParent {
+		n++
+	}
+	return n
 }
 
 func sameSet(a, b []string) bool {

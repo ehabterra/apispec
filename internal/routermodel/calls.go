@@ -206,6 +206,17 @@ func (in *interp) addMW(lists value, more []value) value {
 	return out
 }
 
+// guards marks middleware with the call that is being read.
+func (in *interp) guards(vs []value) []value {
+	out := make([]value, len(vs))
+	for i, m := range vs {
+		if len(m) > 0 {
+			out[i] = in.one(aGuard{in.site(), in.tup(m)})
+		}
+	}
+	return out
+}
+
 // use puts one of the lists in alts on a router.
 func (in *interp) use(o *object, p string, alts [][]value, weak bool) {
 	byPath, at := o.fw.Scopes[o.kind] == ByPath, o.fw.join(o.within(), p)
@@ -215,8 +226,8 @@ func (in *interp) use(o *object, p string, alts [][]value, weak bool) {
 	old := in.stateOf(o, "mw")
 	var now value
 	for _, more := range alts {
+		more = in.guards(more)
 		if byPath {
-			more = slices.Clone(more)
 			for i, m := range more {
 				more[i] = in.one(aUse{at, in.tup(m)})
 			}
@@ -1088,7 +1099,7 @@ func (in *interp) mount(o *object, p string, h value, whole bool, on *object, ve
 		l.mw = in.covering(o, o.fw.join(o.within(), p))
 		for _, id := range x.wraps {
 			if w, ok := in.atoms[id].(aList); ok {
-				l.mw = in.addMW(l.mw, w.t.vs)
+				l.mw = in.addMW(l.mw, in.guards(w.t.vs))
 			}
 		}
 		if !slices.ContainsFunc(in.mounts[x.o], func(m link) bool {
@@ -1136,10 +1147,10 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 		for i := range chain {
 			chain[i] = in.unbox(chain[i])
 		}
-		own = in.join(own, in.addMW(in.noList(), chain))
+		own = in.join(own, in.addMW(in.noList(), in.guards(chain)))
 	}
 	inner, wraps := in.unwrap(handler)
-	own = in.addMW(own, wraps)
+	own = in.addMW(own, in.guards(wraps))
 
 	var out value
 	for _, p := range in.pathsAt(row.Path, args, avs) {

@@ -57,7 +57,12 @@ type Route struct {
 	// Sites are the calls the registration was reached through, itself included,
 	// each written as the position it starts at.
 	Sites []string
-	from  [][]token.Pos
+	// Guards are the calls that can put middleware in front of the route, the one
+	// that registers it among them: one list for each way the program can go.
+	// Empty when they are not known.
+	Guards [][]CallAt
+
+	from, by [][]token.Pos
 }
 
 // Note is something the model saw and could not follow.
@@ -197,16 +202,17 @@ func settle(routes []Route, pkgs []*packages.Package) []Route {
 	for _, r := range routes {
 		if n := len(out); n > 0 && compareRoutes(out[n-1], r) == 0 {
 			out[n-1].from = append(slices.Clone(out[n-1].from), r.from...)
+			out[n-1].by = append(slices.Clone(out[n-1].by), r.by...)
 			continue
 		}
 		out = append(out, r)
 	}
 	// The form the model reads names a call by its parenthesis.
-	wanted := map[token.Pos]string{}
+	wanted := map[token.Pos]CallAt{}
 	for _, r := range out {
-		for _, way := range r.from {
+		for _, way := range slices.Concat(r.from, r.by) {
 			for _, pos := range way {
-				wanted[pos] = ""
+				wanted[pos] = CallAt{}
 			}
 		}
 	}
@@ -215,7 +221,7 @@ func settle(routes []Route, pkgs []*packages.Package) []Route {
 			ast.Inspect(file, func(n ast.Node) bool {
 				if call, ok := n.(*ast.CallExpr); ok {
 					if _, ok := wanted[call.Lparen]; ok {
-						wanted[call.Lparen] = p.Fset.Position(call.Pos()).String()
+						wanted[call.Lparen] = CallAt{p.Fset.Position(call.Pos()).String(), chainLink(call)}
 					}
 				}
 				return true
@@ -225,14 +231,41 @@ func settle(routes []Route, pkgs []*packages.Package) []Route {
 	for i := range out {
 		for _, way := range out[i].from {
 			for _, pos := range way {
-				if at := wanted[pos]; at != "" && !slices.Contains(out[i].Sites, at) {
+				if at := wanted[pos].At; at != "" && !slices.Contains(out[i].Sites, at) {
 					out[i].Sites = append(out[i].Sites, at)
 				}
 			}
 		}
-		out[i].from = nil
+		for _, way := range out[i].by {
+			calls := make([]CallAt, len(way))
+			for j, pos := range way {
+				calls[j] = wanted[pos]
+			}
+			out[i].Guards = append(out[i].Guards, calls)
+		}
+		out[i].from, out[i].by = nil, nil
 	}
 	return out
+}
+
+// CallAt names a call in the source. The calls of one chain, r.Get(…).Post(…), all
+// begin where the chain does: Link is how many of them come before this one.
+type CallAt struct {
+	At   string
+	Link int
+}
+
+func chainLink(call *ast.CallExpr) (n int) {
+	for {
+		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return n
+		}
+		if call, ok = ast.Unparen(sel.X).(*ast.CallExpr); !ok {
+			return n
+		}
+		n++
+	}
 }
 
 func comparePos(a, b token.Position) int {
@@ -288,7 +321,8 @@ func (in *interp) routes() (out []Route) {
 			}
 			rt.Lost = p.lost
 			rt.Holes, rt.from = holes(p.path), r.from
-			rt.Middleware = in.lists(in.chain(p.mw, r.own))
+			mw := in.chain(p.mw, r.own)
+			rt.Middleware, rt.by = in.lists(mw), in.guardsOf(mw, r.pos)
 			rt.Handler = in.nameOf(r.handler)
 			if rt.Unknown == "" && hasHole(p.path) {
 				rt.Unknown = "a part of the path is not known"
@@ -516,13 +550,45 @@ func (in *interp) lists(v value) (out [][]string) {
 			continue
 		}
 		names := []string{}
+		var seen []value
 		for _, m := range l.t.vs {
+			if g, ok := in.atoms[m[0]].(aGuard); ok {
+				m = g.v.vs[0]
+			}
+			if slices.ContainsFunc(seen, func(v value) bool { return slices.Equal(v, m) }) {
+				continue
+			}
+			seen = append(seen, m)
 			names = append(names, in.nameOf(m))
 		}
 		out = append(out, names)
 	}
 	slices.SortFunc(out, slices.Compare)
 	return slices.CompactFunc(out, func(a, b []string) bool { return slices.Equal(a, b) })
+}
+
+// guardsOf lists the calls that put middleware in front of a route registered at
+// own, one list for each way the program can go. nil when a part is not known.
+func (in *interp) guardsOf(v value, own token.Pos) (out [][]token.Pos) {
+	for _, id := range v {
+		l, ok := in.atoms[id].(aList)
+		if !ok {
+			return nil
+		}
+		calls := []token.Pos{}
+		for _, m := range l.t.vs {
+			if g, ok := in.atoms[m[0]].(aGuard); ok && !slices.Contains(calls, g.pos) {
+				calls = append(calls, g.pos)
+			}
+		}
+		if !slices.Contains(calls, own) {
+			calls = append(calls, own)
+		}
+		if !slices.ContainsFunc(out, func(o []token.Pos) bool { return slices.Equal(o, calls) }) {
+			out = append(out, calls)
+		}
+	}
+	return out
 }
 
 func (in *interp) nameOf(v value) string {
