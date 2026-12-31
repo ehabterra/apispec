@@ -212,6 +212,12 @@ func (t *LazyTree) buildReachIndex() {
 	// The arguments MaxArgsPerFunction left out are nobody's children, so they
 	// are not in the answer above, and a caller must not count as reaching a
 	// match through one. Judging them can plan further calls that are cut.
+	//
+	// Such a call is not expanded when it is only below a cut argument, so what
+	// it loses counts for the call around it: cutAround holds, for each cut call,
+	// the ones it was met below (issue #1262).
+	cutAround := map[*metadata.CallGraphEdge][]*metadata.CallGraphEdge{}
+	var mattering []*metadata.CallGraphEdge
 	for next := 0; next < len(t.cutArgEdges); next++ {
 		edge := t.cutArgEdges[next]
 		var starts []planKey
@@ -242,13 +248,34 @@ func (t *LazyTree) buildReachIndex() {
 				starts = append(starts, id)
 			}
 		}
-		reach := computeReach(starts, childrenOf, matches)
-		if slices.ContainsFunc(starts, func(id planKey) bool { return reach[id] }) {
-			if t.argCutMatters == nil {
-				t.argCutMatters = map[*metadata.CallGraphEdge]bool{}
+		var owners []*metadata.CallGraphEdge
+		reach := computeReach(starts, childrenOf, func(id planKey) bool {
+			if owner := t.specNode(specOf[id]).argOwnerEdge(); owner != nil {
+				owners = append(owners, owner)
 			}
-			t.argCutMatters[edge] = true
+			return matches(id)
+		})
+		// Asked only now: a call is known to be cut once it has been planned.
+		for _, owner := range owners {
+			if _, cut := t.cutArgs[owner]; cut {
+				cutAround[owner] = append(cutAround[owner], edge)
+			}
 		}
+		if slices.ContainsFunc(starts, func(id planKey) bool { return reach[id] }) {
+			mattering = append(mattering, edge)
+		}
+	}
+	for len(mattering) > 0 {
+		edge := mattering[len(mattering)-1]
+		mattering = mattering[:len(mattering)-1]
+		if t.argCutMatters[edge] {
+			continue
+		}
+		if t.argCutMatters == nil {
+			t.argCutMatters = map[*metadata.CallGraphEdge]bool{}
+		}
+		t.argCutMatters[edge] = true
+		mattering = append(mattering, cutAround[edge]...)
 	}
 	if len(t.argCutMatters) > 0 {
 		t.reachCut = computeReach(roots, childrenOf, func(id planKey) bool {

@@ -137,6 +137,25 @@ func TestArgLimitIsReported(t *testing.T) {
 		{"two chained calls", "",
 			"\tr.GET(\"/a\", " + mws(99) + "h).GET(\"/b\", " + mws(99) + "h)\n", 0,
 			[]string{"arglimit.main calls GET", "arglimit.main calls GET"}},
+		// A cut call inside a cut argument is never expanded, so the outer call is
+		// the one that is named (issue #1262).
+		{"cut call in a cut argument",
+			"func wrap(f func(gin.HandlerFunc) gin.HandlerFunc, n gin.HandlerFunc) gin.HandlerFunc { return f(n) }\n\n" +
+				"func id(n gin.HandlerFunc) gin.HandlerFunc { return n }\n\n",
+			"\tr.GET(\"/x\", wrap(id, h))\n", 1, []string{"arglimit.main calls GET"}},
+		{"cut calls three deep",
+			"func wrap(f func(gin.HandlerFunc) gin.HandlerFunc, n gin.HandlerFunc) gin.HandlerFunc { return f(n) }\n\n" +
+				"func id(n gin.HandlerFunc) gin.HandlerFunc { return n }\n\n",
+			"\tr.GET(\"/x\", wrap(id, wrap(id, h)))\n", 1, []string{"arglimit.main calls GET"}},
+		// The inner call is expanded too here, and planned before the outer one.
+		{"cut call in a cut argument and on its own",
+			"func many(args ...any) int { return 0 }\n\nfunc in(c *gin.Context) int {\n\treturn many(" +
+				strings.Repeat("1, ", 100) + "c.Query(\"q\"))\n}\n\nfunc p(c *gin.Context) {\n\tin(c)\n\tmany(" +
+				strings.Repeat("1, ", 100) + "in(c))\n\tc.JSON(200, Item{})\n}\n\n",
+			"\tr.GET(\"/p\", p)\n", 0, []string{"arglimit.in calls many", "arglimit.p calls many"}},
+		{"harmless cut call in a cut argument",
+			"func first(f ...gin.HandlerFunc) gin.HandlerFunc { return f[0] }\n\n",
+			"\tr.Use(" + mws(100) + "first(" + mws(100) + "mw))\n\tr.GET(\"/x\", h)\n", 0, nil},
 	}...)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -181,5 +200,63 @@ func TestArgLimitReportKeepsLaterResponses(t *testing.T) {
 	}
 	if r.finding == nil {
 		t.Error("the cut calls were not reported")
+	}
+}
+
+// Issue #1262: wrap is an argument --max-args leaves out, and so is the handler
+// that wrap is given. Nothing said so, and --strict passed.
+func TestArgLimitNestedCutIsReported(t *testing.T) {
+	dir := t.TempDir()
+	const src = `package main
+
+import "net/http"
+
+func h(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("q"); w.WriteHeader(204) }
+
+func mw(n http.HandlerFunc) http.HandlerFunc { return n }
+
+func wrap(f func(http.HandlerFunc) http.HandlerFunc, n http.HandlerFunc) http.HandlerFunc {
+	return f(n)
+}
+
+func main() {
+	http.HandleFunc("/x", wrap(mw, h))
+	http.ListenAndServe(":0", nil)
+}
+`
+	for name, content := range map[string]string{"go.mod": "module arglimit\n\ngo 1.26\n", "main.go": src} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cut := runArgLimit(t, dir, 1)
+	if cut.finding == nil {
+		t.Error("--strict has no truncation finding for the cut call")
+	}
+	if len(cut.names) != 1 || !strings.HasPrefix(cut.names[0], "arglimit.main calls HandleFunc at ") {
+		t.Errorf("reported %q, want the HandleFunc call alone", cut.names)
+	}
+
+	full := runArgLimit(t, dir, 100)
+	if len(full.findings) != 0 {
+		t.Errorf("strict findings with every argument read: %v", full.findings)
+	}
+	item, ok := full.doc.Paths["/x"]
+	if !ok {
+		t.Fatal("/x is not documented")
+	}
+	op := item.Get
+	if op == nil {
+		op = item.Post
+	}
+	if op == nil {
+		t.Fatal("/x has no operation")
+	}
+	if len(op.Parameters) != 1 || op.Parameters[0].Name != "q" {
+		t.Errorf("parameters = %v, want q", op.Parameters)
+	}
+	if _, ok := op.Responses["204"]; !ok {
+		t.Errorf("responses = %v, want 204", op.Responses)
 	}
 }
