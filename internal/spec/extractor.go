@@ -592,6 +592,12 @@ type Extractor struct {
 	// what hangs under it, is the invocation (issue #1248).
 	mountNode TrackerNodeInterface
 
+	// joinedMounts are the mount nodes whose prefix this walk has joined and
+	// not yet left. Two routers that mount each other through one helper reach
+	// a node already on this list. Joining it again lengthens the path and the
+	// walk does not end.
+	joinedMounts []TrackerNodeInterface
+
 	// applied lists every mount whose prefix the path holds, innermost first.
 	// Set and restored by handleMountNode, with mountEdge.
 	applied *appliedMount
@@ -1345,6 +1351,17 @@ func (e *Extractor) calledOnMountVariable(on, next *metadata.CallGraphEdge) bool
 		return false
 	}
 	return impl.identAlias(next, next.CalleeVarName) == on.CalleeRecvVarName
+}
+
+// mountJoined reports whether node is a mount whose prefix this walk has
+// joined and not yet left.
+func (e *Extractor) mountJoined(node TrackerNodeInterface) bool {
+	for _, joined := range e.joinedMounts {
+		if joined == node {
+			return true
+		}
+	}
+	return false
 }
 
 // revisitOfJoinedMount reports whether node is the mount whose prefix this
@@ -2260,6 +2277,13 @@ type stripBase struct {
 
 // handleMountNode handles a mount node
 func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+	// A mount already joined on this walk is a cycle: two routers mounting
+	// each other. Joining it again grows mountPath, and the visited key grows
+	// with it, so the walk would not stop. The first visit is still walking
+	// this node's children.
+	if e.mountJoined(node) {
+		return
+	}
 	outerPath, outerTags, outerDynParams, outerMW := mountPath, mountTags, mountDynParams, mountMW
 	outerEdge, outerNode, outerBase, outerApplied := e.mountEdge, e.mountNode, e.stripBase, e.applied
 	// A stripped mount's prefix is what the wrapper removes from the request
@@ -2274,7 +2298,9 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 	if stripped && (node.GetEdge() == nil || !e.revisitOfJoinedMount(node)) {
 		e.mountEdge = node.GetEdge()
 		e.mountNode = node
+		e.joinedMounts = append(e.joinedMounts, node)
 		defer func() {
+			e.joinedMounts = e.joinedMounts[:len(e.joinedMounts)-1]
 			e.mountEdge, e.mountNode, e.stripBase, e.applied = outerEdge, outerNode, outerBase, outerApplied
 		}()
 		e.applied = &appliedMount{node.GetEdge(), e.applied}
@@ -2319,7 +2345,11 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 			savedEdge, savedNode := e.mountEdge, e.mountNode
 			e.mountEdge = node.GetEdge()
 			e.mountNode = node
-			defer func() { e.mountEdge, e.mountNode, e.applied = savedEdge, savedNode, outerApplied }()
+			e.joinedMounts = append(e.joinedMounts, node)
+			defer func() {
+				e.joinedMounts = e.joinedMounts[:len(e.joinedMounts)-1]
+				e.mountEdge, e.mountNode, e.applied = savedEdge, savedNode, outerApplied
+			}()
 			e.applied = &appliedMount{node.GetEdge(), e.applied}
 			// A synthesized prefix name must not shadow one the enclosing prefix
 			// already carries (issue #687). Only a mount that really joins is
