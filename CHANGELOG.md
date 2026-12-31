@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Your own auth middleware is documented from its code, without a mapping.** A
+  middleware that reads `r.BasicAuth()`, a `Bearer` token, or a header, query value
+  or cookie with a constant name, and answers 401 to every request without it, gives
+  its routes that security. Before, they were documented as public until you wrote a
+  `securityMappings` entry. A key that may come from two places becomes two
+  alternatives, and a helper that reads it (`user, err := authenticate(r)`) is
+  followed. Nothing is documented when some requests get past without the
+  credential, and such a middleware is still reported. Entries in
+  `securityMappings` win as before, so `skip: true` keeps one out. Works on every
+  supported router (#373).
+
 ### Fixed
 
 - **The Homebrew and release binaries read projects that ask for Go 1.27.** They

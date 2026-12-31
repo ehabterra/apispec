@@ -561,6 +561,11 @@ type Extractor struct {
 
 	// mwReadsCred memoizes readsCredential per function BaseID.
 	mwReadsCred map[string]bool
+	// mwInferred memoizes inferSecurity per function.
+	mwInferred map[string]inferredSecurity
+	// inferred are the credentials the routes' requirements name by their key
+	// until nameInferredSchemes gives them a scheme name.
+	inferred map[string]credential
 	// writerTypeREs are the types an argument may have for the call to be able
 	// to write a response (callHandsRefusalToLibrary), compiled once.
 	writerTypeREs []*regexp.Regexp
@@ -1897,7 +1902,7 @@ type securityOf struct {
 }
 
 func (e *Extractor) securityOfRef(ref MiddlewareRef) securityOf {
-	reqs, public, _, shapes := resolveSecurityWithShapes(e.expandMiddlewareRefs([]MiddlewareRef{ref}), e.cfg.SecurityMappings)
+	reqs, public, _, shapes := e.resolveOrInfer(e.expandMiddlewareRefs([]MiddlewareRef{ref}))
 	return securityOf{dedupSecurityRequirements(reqs), public, shapes}
 }
 
@@ -2175,7 +2180,7 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 		// Look through custom wrappers (e.g. middleware.Protected() that calls
 		// jwtware.New) to the underlying library scheme.
 		d = e.expandMiddlewareRefs(d)
-		r, pub, unresolved, found := resolveSecurityWithShapes(d, e.cfg.SecurityMappings)
+		r, pub, unresolved, found := e.resolveOrInfer(d)
 		reqs = append(reqs, r...)
 		public = public || pub
 		keepShapes(found)
@@ -2183,7 +2188,7 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 	}
 	if sp := dedupMiddlewareRefs(e.settleAlternatives(speculative)); len(sp) > 0 {
 		sp = e.expandMiddlewareRefs(sp)
-		r, pub, _, found := resolveSecurityWithShapes(sp, e.cfg.SecurityMappings) // ignore unresolved (ambiguous slot)
+		r, pub, _, found := e.resolveOrInfer(sp) // ignore unresolved (ambiguous slot)
 		reqs = append(reqs, r...)
 		public = public || pub
 		keepShapes(found)

@@ -62,8 +62,10 @@ func TestMiddlewareClassification(t *testing.T) {
 		for _, want := range []string{
 			"houseAuth",      // reads a header naming an api key
 			"delegatingAuth", // reads it one call down, through a helper
-			"basicGuard",     // r.BasicAuth() — the credential with no name
-			"signatureAuth",  // a house credential name, caught by its 401
+			// A house credential name, caught by its 401. This config is chi's
+			// alone, whose patterns do not say that Header.Get reads a header,
+			// so where the credential travels is not known here.
+			"signatureAuth",
 		} {
 			if !hasName(reported, want) {
 				t.Errorf("%s guards routes that are now documented as PUBLIC and was not reported; reported=%v",
@@ -97,6 +99,18 @@ func TestMiddlewareClassification(t *testing.T) {
 			// to find it.
 			if !hasName(quiet, notWant) {
 				t.Errorf("%s was dropped entirely; it belongs in the verbose list, not nowhere", notWant)
+			}
+		}
+	})
+
+	// Reads one credential and answers 401 to every request without it, so its
+	// code says which scheme it is and no mapping is needed (issue #373).
+	t.Run("documented from its code", func(t *testing.T) {
+		for _, name := range []string{
+			"basicGuard", // r.BasicAuth(): the credential with no name
+		} {
+			if hasName(reported, name) || hasName(quiet, name) {
+				t.Errorf("%s is documented and must not be reported; reported=%v quiet=%v", name, reported, quiet)
 			}
 		}
 	})

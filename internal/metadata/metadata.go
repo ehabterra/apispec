@@ -3950,6 +3950,7 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 		rhsAssign := map[*ast.CallExpr]*ast.AssignStmt{}
 		metadata.tagValues = switchTagValues(file, info)
 		metadata.parsed = parsedResultsOf(file, info)
+		metadata.recordGates(file, info, pkgName, fset)
 		seenLiterals := map[*ast.CompositeLit]bool{}
 
 		ast.Inspect(file, func(n ast.Node) bool {
