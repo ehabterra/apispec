@@ -188,11 +188,12 @@ right as far as they go, they just say less than your code knows.
   For one that is stored or deferred, on a group written more than once, no group
   can be named: the registration is left out, and `--strict` reports it only where
   the literal is run in a place the analysis reaches (`defer`, `go`).
-- **chi: a helper that keeps `With(...)` in a variable documents only its first
-  call.** With `func reg(r chi.Router, p string) { q := r.With(logged); q.Get(p, h) }`,
-  the route of a second `reg` is missing, and `--strict` doesn't report it. Write
-  `r.With(logged).Get(p, h)` in one line
-  ([#1247](https://github.com/ehabterra/apispec/issues/1247)).
+- **A helper that keeps a router returned by another function documents only its
+  first call.** With `func ret(r chi.Router) chi.Router { return r.With(logged) }`
+  and `func reg(r chi.Router, p string) { q := ret(r); q.Get(p, h) }`, the route
+  of a second `reg` is missing, and `--strict` doesn't report it. Call `With` in
+  the helper itself, or write `ret(r).Get(p, h)` in one line
+  ([#1257](https://github.com/ehabterra/apispec/issues/1257)).
 - **gin: a router that a helper takes as `http.Handler`** and mounts behind
   `http.StripPrefix` loses that prefix, without a report. Give the parameter the
   type `*gin.Engine` ([#1249](https://github.com/ehabterra/apispec/issues/1249)).
