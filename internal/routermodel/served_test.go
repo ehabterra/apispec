@@ -81,7 +81,7 @@ func TestServedRoutes(t *testing.T) {
 func TestReadRoutes(t *testing.T) {
 	for name, module := range map[string]string{
 		"unknown_chi": "append_spread_handler", "limits_chi": "append_spread_handler",
-		"lists_chi": "append_spread_handler", "helpers_chi": "append_spread_handler", "groups_gin": "append_chain_handler_gin", "mounts_nethttp": "", "limits_nethttp": "",
+		"lists_chi": "append_spread_handler", "helpers_chi": "append_spread_handler", "groups_gin": "append_chain_handler_gin", "mounts_nethttp": "", "limits_nethttp": "", "helpers_mux": "chained_methods_subrouter", "groups_echo": "echo",
 		"kinds_gin": "append_chain_handler_gin", "use_list_fiber": "append_chain_handler_fiber",
 		"value_nethttp": "", "use_path_fiber": "append_chain_handler_fiber",
 	} {
@@ -93,6 +93,9 @@ func TestReadRoutes(t *testing.T) {
 				t.Fatal(err)
 			}
 			res := analyze(t, module, string(src))
+			if len(res.Routes) == 0 {
+				t.Fatalf("no routes; does the module build it? %v", res.Notes)
+			}
 			if *update {
 				write(t, file+".txt", strings.Join(lines(res), "\n")+"\n")
 				return

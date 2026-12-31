@@ -15,6 +15,8 @@
 package routermodel
 
 import (
+	"go/token"
+	"go/types"
 	"strings"
 	"testing"
 
@@ -146,4 +148,107 @@ func main() {
 	if len(res.Routes) != maxPlaces || len(res.Notes) != 1 {
 		t.Errorf("%d routes, want %d and one note: %v", len(res.Routes), maxPlaces, res.Notes)
 	}
+}
+
+func TestBelow(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, path string
+		want          bool
+	}{
+		{"/v1/", "/v1/users", true},
+		{"/v1/", "/users", false},
+		{"/v1/*any", "/v1/users", true},
+		{hole("Getenv") + "/", "/users", true},
+		{"/v1/", hole("Getenv"), true},
+	} {
+		if got := below(tc.pattern, tc.path); got != tc.want {
+			t.Errorf("below(%q, %q) = %v, want %v", tc.pattern, tc.path, got, tc.want)
+		}
+	}
+}
+
+// TestEqual holds comparing to "not known" unless both sides are.
+func TestEqual(t *testing.T) {
+	in := newInterp(newSlicer(nil, newTable()), nil)
+	box := func(typ types.Type, v value) atom { return aBox{typ, in.tup(v)} }
+	text, number, fault := types.Typ[types.String], types.Typ[types.Int], types.Universe.Lookup("error").Type()
+	for _, tc := range []struct {
+		name string
+		a, b atom
+		want int
+	}{
+		{"texts", aStr{"a"}, aStr{"a"}, 1},
+		{"other texts", aStr{"a"}, aStr{"b"}, -1},
+		{"a text with a hole", aStr{"a" + hole("x")}, aStr{"b"}, 0},
+		{"numbers", aNum{1}, aNum{2}, -1},
+		{"truth values", aBool{true}, aBool{true}, 1},
+		{"nil and nil", aNull{}, aNull{}, 1},
+		{"nil and a function", aNull{}, aFn{}, -1},
+		{"a function and nil", aFn{}, aNull{}, -1},
+		{"a function and a function", aFn{}, aFn{}, 0},
+		{"a filled interface and nil", box(text, in.str("a")), aNull{}, -1},
+		{"nil and a filled interface", aNull{}, box(text, in.str("a")), -1},
+		{"interfaces with one type", box(text, in.str("a")), box(text, in.str("a")), 1},
+		{"interfaces with two types", box(text, in.str("1")), box(number, in.one(aNum{1})), -1},
+		{"an error that is not known", box(fault, in.unk("New")), box(fault, in.unk("New")), 0},
+		{"unknown", aUnk{"x"}, aStr{"a"}, 0},
+	} {
+		if got := in.equal(tc.a, tc.b); got != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	both := in.join(in.str("a"), in.str("b"))
+	if v := in.fold(token.EQL, both, in.str("a")); v != nil {
+		t.Errorf("one of two texts is equal: %v", v)
+	}
+	if v := in.fold(token.NEQ, both, in.str("c")); len(v) != 1 || in.atoms[v[0]] != (aBool{true}) {
+		t.Errorf("neither text is c: %v", v)
+	}
+	many := in.join(in.one(aNum{1}), in.one(aNum{2}), in.one(aNum{3}))
+	if v := in.widen(many); len(v) != 1 || in.atoms[v[0]] != (aUnk{"number"}) {
+		t.Errorf("a number that keeps changing stays known: %v", v)
+	}
+	if v := in.zero(types.Typ[types.UntypedNil]); in.atoms[v[0]] != (aNull{}) {
+		t.Errorf("the zero value of nil: %v", v)
+	}
+	if v := in.zero(types.Typ[types.Float64]); in.atoms[v[0]] != (aUnk{"number"}) {
+		t.Errorf("the zero value of a float: %v", v)
+	}
+}
+
+// TestEveryChoiceStops: what follows a call is not read when each function it can
+// be ends the program, and is read when one returns.
+func TestEveryChoiceStops(t *testing.T) {
+	src := `package main
+
+import (
+	"log"
+	"net/http"
+	"os"
+)
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+type step interface{ run(*http.ServeMux) }
+type a struct{}
+type b struct{}
+
+func (a) run(m *http.ServeMux) { m.HandleFunc("/a", h); log.Fatal("a") }
+func (b) run(m *http.ServeMux) { m.HandleFunc("/b", h); LAST }
+
+func main() {
+	m := http.NewServeMux()
+	http.Handle("/", m)
+	var s step = a{}
+	if len(os.Args) > 1 {
+		s = b{}
+	}
+	go http.ListenAndServe(":0", nil)
+	s.run(m)
+	m.HandleFunc("/after", h)
+}
+`
+	want(t, analyze(t, "", strings.Replace(src, "LAST", `log.Fatal("b")`, 1)), "ANY /a", "ANY /b")
+	want(t, analyze(t, "", strings.Replace(src, "LAST", "", 1)), "ANY /a", "ANY /after", "ANY /b")
 }
