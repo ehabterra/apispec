@@ -158,10 +158,12 @@ func (in *interp) unknownObject(k typeKind, label string, ctx int32) *object {
 	return o
 }
 
+// derive makes the router or route that a call on o returns. It is nil past the
+// limit: o in its place would document the routes that follow at a wrong path.
 func (in *interp) derive(o *object, p, kind string, pos token.Pos, ctx int32, name string) *object {
 	if o.depth > maxDepth {
 		in.note(pos, "routers nested too deeply; not followed further")
-		return o
+		return nil
 	}
 	n := in.object(objectKey{parent: o, path: p, pos: pos, ctx: ctx, name: name}, typeKind{o.fw, kind})
 	mw := in.noList()
@@ -928,7 +930,9 @@ func (in *interp) apply(row *Call, k typeKind, name string, o *object, args []va
 	case Narrow:
 		n := o
 		if row.Returns != "" && row.Returns != o.kind {
-			n = in.derive(o, "", row.Returns, pos, ctx, name)
+			if n = in.derive(o, "", row.Returns, pos, ctx, name); n == nil {
+				return in.unk(name)
+			}
 		}
 		var vs value
 		for _, v := range in.flat(row.VerbArg, args, avs) {
@@ -944,6 +948,10 @@ func (in *interp) apply(row *Call, k typeKind, name string, o *object, args []va
 		var out value
 		for _, p := range in.pathsAt(row.Path, args, avs) {
 			n := in.derive(o, p, kind, pos, ctx, name)
+			if n == nil {
+				out = in.join(out, in.unk(name))
+				continue
+			}
 			n.open = n.open || row.Open
 			if row.MW != None {
 				in.use(n, "", in.flats(row.MW, args, avs), false)
@@ -1124,7 +1132,9 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 		}
 		n := o
 		if row.Path != None {
-			n = in.derive(o, p+row.PathSuffix, "route", pos, ctx, name)
+			if n = in.derive(o, p+row.PathSuffix, "route", pos, ctx, name); n == nil {
+				continue
+			}
 		}
 		if in.mount(o, p, handler, true, pos) {
 			continue

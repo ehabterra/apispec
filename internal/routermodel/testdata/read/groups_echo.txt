@@ -7,6 +7,7 @@ GET /before github.com/labstack/echo/v4/middleware.Recover
 GET /cond github.com/labstack/echo/v4/middleware.Recover|github.com/labstack/echo/v4/middleware.Recover,auth
 GET /empty github.com/labstack/echo/v4/middleware.Recover
 GET /file github.com/labstack/echo/v4/middleware.Recover
+GET /gone github.com/labstack/echo/v4/middleware.Recover
 GET /static* github.com/labstack/echo/v4/middleware.Recover
 GET /wrap github.com/labstack/echo/v4/middleware.Recover,github.com/labstack/echo/v4.WrapHandler
 GET,POST /match github.com/labstack/echo/v4/middleware.Recover

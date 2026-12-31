@@ -61,6 +61,7 @@ func main() {
 	g := e.Group("")
 	g.GET("/empty", h)
 	e.GET("/wrap", echo.WrapHandler(http.NotFoundHandler()))
+	e.GET("/gone", echo.NotFoundHandler)
 	for _, r := range e.Routes() {
 		println("RT", r.Method, r.Path)
 	}

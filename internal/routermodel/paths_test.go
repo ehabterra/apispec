@@ -252,3 +252,55 @@ func main() {
 	want(t, analyze(t, "", strings.Replace(src, "LAST", `log.Fatal("b")`, 1)), "ANY /a", "ANY /b")
 	want(t, analyze(t, "", strings.Replace(src, "LAST", "", 1)), "ANY /a", "ANY /after", "ANY /b")
 }
+
+// TestDepthLimits: a program that goes past a limit says so, what was read before
+// it stays, and no route is documented at a path that nothing serves.
+func TestDepthLimits(t *testing.T) {
+	src := `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+func wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.ServeHTTP(w, r) })
+}
+
+func main() {
+	r := chi.NewRouter()
+	r.Get("/first", h)
+	BODY
+	http.ListenAndServe(":0", r)
+}
+`
+	for _, tc := range []struct{ name, body, routes, note string }{
+		{"routers", `var in chi.Router = r
+	for i := 0; i < 130; i++ {
+		in = in.With(wrap)
+	}
+	in.Get("/deep", h)`, "/first /{With}/deep", "routers nested too deeply"},
+		{"handlers", `var in http.Handler = http.HandlerFunc(h)
+	for i := 0; i < 40; i++ {
+		in = wrap(in)
+	}
+	r.Method("GET", "/deep", in)`, "/deep /first", "too many calls inside each other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := analyze(t, "chi", strings.Replace(src, "BODY", tc.body, 1))
+			var paths []string
+			for _, r := range res.Routes {
+				paths = append(paths, r.Path)
+			}
+			if got := strings.Join(paths, " "); got != tc.routes {
+				t.Errorf("routes %s, want %s", got, tc.routes)
+			}
+			if len(res.Notes) == 0 || !strings.Contains(res.Notes[0].Text, tc.note) {
+				t.Errorf("notes %v, want %q", res.Notes, tc.note)
+			}
+		})
+	}
+}
