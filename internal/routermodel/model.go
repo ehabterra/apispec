@@ -221,7 +221,7 @@ func (in *interp) routes() (out []Route) {
 		}
 		slices.Sort(verbs)
 		verbs = slices.Compact(verbs)
-		for _, p := range in.places(r.on, r.mw, map[*object]bool{}) {
+		for _, p := range in.places(r.on, r.mw, "", map[*object]bool{}) {
 			rt := Route{Framework: r.on.fw.Name, Verbs: verbs, Path: render(p.path), Pos: in.sl.prog.Fset.Position(r.pos), Unknown: p.unknown, Unserved: !p.served && in.anyServed && !in.hidden}
 			if r.on.open && !strings.HasSuffix(rt.Path, "*") {
 				rt.Path = strings.TrimRight(rt.Path, "/") + "/*"
@@ -254,8 +254,9 @@ func (in *interp) chain(a, b value) (out value) {
 
 // places lists where a router is served: its own path below each place its root
 // is mounted at. Middleware that covers a router whenever it was added is read
-// here, from the end of the program.
-func (in *interp) places(o *object, mw value, busy map[*object]bool) (out []place) {
+// here, from the end of the program. rest is what a request has behind the path
+// of the router, when that is not a route but a router mounted on it.
+func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool) (out []place) {
 	root := o.root()
 	if busy[root] {
 		return nil
@@ -283,11 +284,12 @@ func (in *interp) places(o *object, mw value, busy map[*object]bool) (out []plac
 		}
 	}
 	for _, l := range links {
-		if l.whole && !below(l.covers, root.fw.join(l.path, at)) {
-			in.note(o.pos, "never served: requests for "+render(l.covers)+" keep that prefix, and the router below it has "+render(at))
+		full := root.fw.join(l.path, root.fw.join(at, rest))
+		if l.whole && !below(l.covers, full) {
+			in.note(o.pos, "never served: requests for "+render(l.covers)+" keep that prefix, and the router below it has "+render(root.fw.join(at, rest)))
 			continue
 		}
-		for _, up := range in.places(l.parent, l.mw, busy) {
+		for _, up := range in.places(l.parent, l.mw, full, busy) {
 			p := up
 			p.mw = in.chain(up.mw, mw)
 			if l.whole {

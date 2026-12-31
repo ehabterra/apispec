@@ -571,7 +571,8 @@ func (in *interp) flow(f *frame, from *ssa.BasicBlock, arm int) {
 // ---- memory ----
 
 // joinStates joins two states. A cell only one side wrote still holds its first
-// value on the other, if the variable exists there.
+// value on the other, if the variable exists there. In a list that grows, the
+// element is not there at all on the other side.
 func (in *interp) joinStates(a, b *node) *node {
 	return merge(a, b, func(x, y value) value { return in.join(x, y) }, func(k int32, v value, left bool) value {
 		if k < 0 {
@@ -582,7 +583,7 @@ func (in *interp) joinStates(a, b *node) *node {
 		if !left {
 			other = a
 		}
-		if _, born := other.get(-c.base.id); !born {
+		if _, born := other.get(-c.base.id); !born || c.base.name == appended {
 			return v
 		}
 		return in.join(v, in.zero(c.typ))
@@ -985,6 +986,9 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 				out = in.join(out, in.unk("element"))
 				continue
 			}
+			if n == 0 {
+				continue
+			}
 			for _, e := range in.element(c, el, in.val(f, x.Index), off, n) {
 				out = in.join(out, in.address(e))
 			}
@@ -1113,6 +1117,9 @@ func (in *interp) unary(f *frame, x *ssa.UnOp) (out value) {
 		for _, id := range v {
 			switch a := in.atoms[id].(type) {
 			case aRef:
+				if len(v) > 1 && a.c.sel == anyIndex && !in.present(a.c) {
+					continue // it stands for elements that nothing wrote
+				}
 				out = in.join(out, in.load(a.c))
 			case aObj:
 				out = in.join(out, in.one(a))

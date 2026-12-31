@@ -188,16 +188,23 @@ func (in *interp) addMW(lists value, more []value) value {
 	return out
 }
 
-func (in *interp) use(o *object, p string, more []value, weak bool) {
-	if o.fw.Scopes[o.kind] == ByPath {
-		at := o.fw.join(o.within(), p)
-		for i, m := range more {
-			more[i] = in.one(aUse{at, in.tup(m)})
-		}
+// use puts one of the lists in alts on a router.
+func (in *interp) use(o *object, p string, alts [][]value, weak bool) {
+	byPath, at := o.fw.Scopes[o.kind] == ByPath, o.fw.join(o.within(), p)
+	if byPath {
 		o = o.root()
 	}
 	old := in.stateOf(o, "mw")
-	now := in.addMW(old, more)
+	var now value
+	for _, more := range alts {
+		if byPath {
+			more = slices.Clone(more)
+			for i, m := range more {
+				more[i] = in.one(aUse{at, in.tup(m)})
+			}
+		}
+		now = in.join(now, in.addMW(old, more))
+	}
 	if weak {
 		now = in.join(old, now)
 	}
@@ -673,7 +680,9 @@ func (in *interp) items(v value) (out []value, exact bool) {
 	for _, id := range v {
 		switch a := in.atoms[id].(type) {
 		case aSeq:
-			all = in.join(all, in.loadAll(in.elements(a.c, in.elemType(a.c))))
+			if a.n != 0 {
+				all = in.join(all, in.loadAll(in.elements(a.c, in.elemType(a.c))))
+			}
 		case aNull:
 		default:
 			all = in.join(all, in.unk("element"))
@@ -739,7 +748,7 @@ func (in *interp) appendTo(args []value, ci ssa.CallInstruction, ctx int32) valu
 	}
 	a, okA := in.items(args[0])
 	b, okB := in.items(args[1])
-	c := in.baseCell(ctx, ci.Pos(), "append", nil)
+	c := in.baseCell(ctx, ci.Pos(), appended, nil)
 	if okA && okB && len(a)+len(b) <= maxElements {
 		in.born(c)
 		for i, v := range append(a, b...) {
@@ -753,12 +762,15 @@ func (in *interp) appendTo(args []value, ci ssa.CallInstruction, ctx int32) valu
 	d := in.sub(c, anyIndex, st.Elem())
 	for _, v := range append(a, b...) {
 		if len(v) > 0 {
-			in.assign(d, v, false)
+			in.assign(d, v, !in.present(d))
 			in.born(d)
 		}
 	}
 	return in.one(aSeq{c, 0, -1})
 }
+
+// appended names the list an append makes.
+const appended = "append"
 
 // ---- framework calls ----
 
@@ -839,6 +851,42 @@ func (in *interp) pathsAt(i int, args []value, avs []ssa.Value) []string {
 	return in.texts(avs[i], in.unbox(args[i]))
 }
 
+// maxLists bounds the lists one variadic argument can be.
+const maxLists = 16
+
+// flats is flat for a list of middleware, which can be one of several:
+// mws = append(mws, auth) under a condition is a guard that may not be there.
+func (in *interp) flats(i int, args []value, avs []ssa.Value) [][]value {
+	if i == None {
+		return [][]value{nil}
+	}
+	outs := [][]value{nil}
+	for ; i < len(args); i++ {
+		alts := [][]value{{args[i]}}
+		if _, ok := avs[i].Type().Underlying().(*types.Slice); ok {
+			alts = nil
+			for _, id := range args[i] {
+				vs, exact := in.items(value{id})
+				if alts = append(alts, vs); !exact {
+					alts = append(alts, nil)
+				}
+			}
+			if len(alts) == 0 || len(alts)*len(outs) > maxLists {
+				vs, _ := in.items(args[i])
+				alts = [][]value{nil, vs}
+			}
+		}
+		var next [][]value
+		for _, o := range outs {
+			for _, a := range alts {
+				next = append(next, append(slices.Clone(o), a...))
+			}
+		}
+		outs = next
+	}
+	return outs
+}
+
 // flat lists the arguments from i on, with a variadic one opened.
 func (in *interp) flat(i int, args []value, avs []ssa.Value) (out []value) {
 	if i == None {
@@ -888,8 +936,8 @@ func (in *interp) apply(row *Call, k typeKind, name string, o *object, args []va
 		for _, p := range in.pathsAt(row.Path, args, avs) {
 			n := in.derive(o, p, kind, pos, ctx, name)
 			n.open = n.open || row.Open
-			if more := in.flat(row.MW, args, avs); len(more) > 0 {
-				in.use(n, "", more, false)
+			if row.MW != None {
+				in.use(n, "", in.flats(row.MW, args, avs), false)
 			}
 			if row.Callback != None && row.Callback < len(args) {
 				in.callback(args[row.Callback], in.one(aObj{n}), ctx, pos)
@@ -921,27 +969,35 @@ func (in *interp) callback(fns, router value, ctx int32, pos token.Pos) {
 }
 
 func (in *interp) applyUse(row *Call, o *object, self value, args []value, avs []ssa.Value, weak bool) value {
-	list := in.flat(row.MW, args, avs)
+	lists := in.flats(row.MW, args, avs)
+	list := lists[0]
 	paths := []string{""}
 	if row.OptionalPath && len(list) > 0 {
 		first := in.unbox(list[0])
 		if len(first) > 0 {
 			if _, ok := in.atoms[first[0]].(aStr); ok {
-				paths, list = in.texts(nil, first), list[1:]
+				paths = in.texts(nil, first)
+				for i, l := range lists {
+					lists[i] = l[min(1, len(l)):]
+				}
 			}
 		}
 	}
 	for _, p := range paths {
-		var more []value
-		for _, m := range list {
-			m = in.unbox(m)
-			if row.Strips && slices.ContainsFunc(m, func(id int32) bool { _, ok := in.atoms[id].(aObj); return ok }) {
-				in.mount(o, p, m, false, in.site())
-				continue
+		var alts [][]value
+		for _, list := range lists {
+			var more []value
+			for _, m := range list {
+				m = in.unbox(m)
+				if row.Strips && slices.ContainsFunc(m, func(id int32) bool { _, ok := in.atoms[id].(aObj); return ok }) {
+					in.mount(o, p, m, false, in.site())
+					continue
+				}
+				more = append(more, m)
 			}
-			more = append(more, m)
+			alts = append(alts, more)
 		}
-		in.use(o, p, more, weak || len(paths) > 1)
+		in.use(o, p, alts, weak || len(paths) > 1)
 	}
 	return self
 }
@@ -992,22 +1048,32 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 		verbSets = [][]string{in.verbs(args[row.VerbArg], avs[row.VerbArg])}
 	}
 	var handler, own value
-	var chain []value
+	chains := [][]value{nil}
 	if row.Handler != None {
-		chain = in.flat(row.Handler, args, avs)
-		if row.LastIsOne && len(chain) > 0 {
-			handler, chain = chain[len(chain)-1], chain[:len(chain)-1]
-		} else if len(chain) > 0 {
-			handler, chain = chain[0], nil
+		all := in.flats(row.Handler, args, avs)
+		chains = nil
+		for _, chain := range all {
+			switch n := len(chain); {
+			case n == 0 && len(all) > 1: // a list that is not known, taken as empty
+			case row.LastIsOne && n > 0:
+				handler, chains = in.join(handler, chain[n-1]), append(chains, chain[:n-1])
+			case n > 0:
+				handler, chains = in.join(handler, chain[0]), append(chains, nil)
+			default:
+				chains = append(chains, nil)
+			}
 		}
 	}
 	if row.MW != None {
-		chain = in.flat(row.MW, args, avs)
+		chains = in.flats(row.MW, args, avs)
 	}
-	for i := range chain {
-		chain[i] = in.unbox(chain[i])
+	for _, chain := range chains {
+		chain = slices.Clone(chain)
+		for i := range chain {
+			chain[i] = in.unbox(chain[i])
+		}
+		own = in.join(own, in.addMW(in.noList(), chain))
 	}
-	own = in.addMW(in.noList(), chain)
 	inner, wraps := in.unwrap(handler)
 	own = in.addMW(own, wraps)
 
@@ -1017,6 +1083,9 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 		if row.Verb == VerbPattern {
 			if i := strings.IndexAny(p, " \t"); i > 0 {
 				verbs, p = []string{p[:i]}, strings.TrimLeft(p[i:], " \t")
+			}
+			if i := strings.IndexByte(p, '/'); i > 0 && !hasHole(p[:i]) {
+				p = p[i:] // GET example.com/users: the host is not in the path
 			}
 		}
 		n := o
@@ -1464,6 +1533,22 @@ func (in *interp) pure(pkg, name string, args []value, avs []ssa.Value) (value, 
 	case "errors.New", "fmt.Errorf":
 		// Which error it is stays unknown, but it is never nil.
 		return in.one(aBox{types.Universe.Lookup("error").Type(), in.tup(in.unk(name))}), true
+	case "strings.Cut", "strings.CutPrefix", "strings.CutSuffix":
+		if len(args[0]) != 1 || len(args[1]) != 1 {
+			return nil, false
+		}
+		s, ok := in.atoms[args[0][0]].(aStr)
+		sep, known := in.atoms[args[1][0]].(aStr)
+		if !ok || !known || hasHole(s.s) || hasHole(sep.s) {
+			return nil, false
+		}
+		if name == "Cut" {
+			a, b, found := strings.Cut(s.s, sep.s)
+			return in.one(aTup{in.tup(in.str(a), in.str(b), in.one(aBool{found}))}), true
+		}
+		cut := map[string]func(s, sep string) (string, bool){"CutPrefix": strings.CutPrefix, "CutSuffix": strings.CutSuffix}[name]
+		a, found := cut(s.s, sep.s)
+		return in.one(aTup{in.tup(in.str(a), in.one(aBool{found}))}), true
 	case "strconv.Itoa":
 		return in.text([][]string{in.texts(avs[0], args[0])}, func(p []string) string { return p[0] }), true
 	}
