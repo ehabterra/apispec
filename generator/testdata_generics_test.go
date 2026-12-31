@@ -253,6 +253,7 @@ func TestTestdata_GenericSameNamedArgs(t *testing.T) {
 		{"/slice", []string{"Data", "[]"}, "BetaAge"},
 		{"/dict", []string{"Data", "{}"}, "BetaAge"},
 		{"/wrapper", []string{"Other", "Data", "Items", "[]"}, "BetaAge"},
+		{"/wrapper", []string{"Items", "[]"}, "AlphaName"},
 	}
 	for _, c := range cases {
 		s := deref(response(c.path))
@@ -272,6 +273,13 @@ func TestTestdata_GenericSameNamedArgs(t *testing.T) {
 		if s == nil || len(s.Properties) != 1 || s.Properties[c.field] == nil {
 			t.Errorf("%s %v: want a schema with only %q, got %+v", c.path, c.steps, c.field, s)
 		}
+	}
+
+	const prefix = "github_com_ehabterra_apispec_testdata_generic_same_named_args_"
+	nestedData := deref(response("/nested")).Properties["Data"]
+	wantNestedRef := "#/components/schemas/" + prefix + "crud_Box_" + prefix + "alpha_User"
+	if nestedData == nil || nestedData.Ref != wantNestedRef {
+		t.Errorf("/nested Data = %+v, want reference %q", nestedData, wantNestedRef)
 	}
 
 	for path, suffix := range map[string]string{
