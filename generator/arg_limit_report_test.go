@@ -124,6 +124,20 @@ func TestArgLimitIsReported(t *testing.T) {
 			strings.Repeat("1, ", 100) + "c.Query(\"q\"))\n}\n\n", "\tr.GET(\"/x\", h)\n", 0, nil},
 		{"harmless middleware cut off", "", "\tr.Use(" + mws(150) + "mw)\n\tr.GET(\"/x\", h)\n", 0, nil},
 	}
+	cases = append(cases, []struct {
+		name  string
+		decls string
+		body  string
+		max   int
+		want  []string
+	}{
+		{"handler passed through a helper",
+			"func reg(g *gin.Engine, f gin.HandlerFunc) { g.GET(\"/fwd\", " + mws(99) + "f) }\n\n",
+			"\treg(r, h)\n", 0, []string{"arglimit.reg calls GET"}},
+		{"two chained calls", "",
+			"\tr.GET(\"/a\", " + mws(99) + "h).GET(\"/b\", " + mws(99) + "h)\n", 0,
+			[]string{"arglimit.main calls GET", "arglimit.main calls GET"}},
+	}...)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := ginProgram(t, tc.decls, tc.body)
@@ -148,5 +162,24 @@ func TestArgLimitIsReported(t *testing.T) {
 				t.Errorf("reported %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A child that is built only for the report must not use up --max-children: the
+// response written after many such calls stays in the document.
+func TestArgLimitReportKeepsLaterResponses(t *testing.T) {
+	call := "\tmany(" + strings.Repeat("1, ", 100) + "c.Query(\"q\"))\n"
+	decls := "func many(args ...any) {}\n\nfunc p(c *gin.Context) {\n" +
+		strings.Repeat(call, 505) + "\tc.JSON(200, Item{})\n}\n\n"
+	r := runArgLimit(t, ginProgram(t, decls, "\tr.GET(\"/p\", p)\n"), 0)
+	item, ok := r.doc.Paths["/p"]
+	if !ok || item.Get == nil {
+		t.Fatal("GET /p is not documented")
+	}
+	if _, ok := item.Get.Responses["200"]; !ok {
+		t.Errorf("the 200 response is gone; responses = %v", item.Get.Responses)
+	}
+	if r.finding == nil {
+		t.Error("the cut calls were not reported")
 	}
 }

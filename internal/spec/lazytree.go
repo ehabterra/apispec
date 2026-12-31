@@ -238,7 +238,7 @@ type LazyTree struct {
 	cutArgs       map[*metadata.CallGraphEdge][]childSpec
 	cutArgEdges   []*metadata.CallGraphEdge
 	argCutMatters map[*metadata.CallGraphEdge]bool
-	argLimitKeys  map[int]*metadata.CallGraphEdge
+	argLimitKeys  map[argLimitKey]*metadata.CallGraphEdge
 	reachCut      map[planKey]bool // see canReachCut
 
 	instanceFirstScope string
@@ -716,13 +716,14 @@ func (t *LazyTree) noteArgLimit(edge *metadata.CallGraphEdge) {
 	if edge == nil || !t.argCutMatters[edge] {
 		return
 	}
-	if _, ok := t.argLimitKeys[edge.Position]; ok {
+	key := argLimitKey{edge.Position, edge.Callee.Position}
+	if _, ok := t.argLimitKeys[key]; ok {
 		return
 	}
 	if t.argLimitKeys == nil {
-		t.argLimitKeys = map[int]*metadata.CallGraphEdge{}
+		t.argLimitKeys = map[argLimitKey]*metadata.CallGraphEdge{}
 	}
-	t.argLimitKeys[edge.Position] = edge
+	t.argLimitKeys[key] = edge
 	if len(t.argLimitKeys) > 1 {
 		return
 	}
@@ -731,10 +732,18 @@ func (t *LazyTree) noteArgLimit(edge *metadata.CallGraphEdge) {
 		t.limits.MaxArgsPerFunction, t.argLimitName(edge))
 }
 
+// argLimitKey tells the cut calls apart. The calls of one chain begin at the
+// same position, so the position of the callee's name is part of the key.
+type argLimitKey struct{ call, callee int }
+
 // argLimitName renders a cut call as `pkg.caller calls callee at file:line:col`.
 func (t *LazyTree) argLimitName(edge *metadata.CallGraphEdge) string {
 	caller := t.childLimitName(childLimitFunc{edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType})
-	return caller + " calls " + getString(t.meta, edge.Callee.Name) + " at " + getString(t.meta, edge.Position)
+	at := getString(t.meta, edge.Callee.Position)
+	if at == "" {
+		at = getString(t.meta, edge.Position)
+	}
+	return caller + " calls " + getString(t.meta, edge.Callee.Name) + " at " + at
 }
 
 // argLimitNames lists the calls the limit cut, sorted, at most max.
@@ -2385,7 +2394,11 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		if n.onPath(spec.keyID) {
 			continue // cycle: this call is already on the current path
 		}
-		if !n.tree.canReachMatch(spec) && !n.tree.canReachCut(spec) {
+		matches := n.tree.canReachMatch(spec)
+		// A child built only so that a cut call below it can be reported adds
+		// nothing to the document, and must take no other child's place.
+		reportOnly := !matches && n.tree.canReachCut(spec)
+		if !matches && !reportOnly {
 			// Nothing below this child can match any pattern, on any path, so
 			// the whole subtree would be built only to be walked and discarded
 			// (issue #318). Skipped rather than built-and-ignored: it is 97.6%
@@ -2401,12 +2414,12 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			// Reusing an existing instance instead would make the tree cyclic
 			// (consumers of a memoized subtree could reach themselves), so the
 			// bound is a skip — the role the eager per-ID recursion cap plays.
-			if !capped {
+			if !capped && !reportOnly {
 				n.tree.noteInstanceTruncation(scope, childScope, spec.key, budget)
 			}
 			continue
 		}
-		if capped {
+		if capped && !reportOnly {
 			// Below a route, what is left out is mostly a detail that the calls
 			// before it gave already: 600 writes are one response. Routes can be
 			// registered there too: net/http's Handle is a route, and the
@@ -2431,7 +2444,9 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			if spec.chainParented && n.parent != nil {
 				child.parent = n.parent
 			}
-			childCount++
+			if !reportOnly {
+				childCount++
+			}
 		}
 		scopeCounts[spec.keyID]++
 		// Two different quantities, deliberately kept apart (issue #247).

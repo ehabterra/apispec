@@ -174,11 +174,12 @@ routes counts as one. Raise `--max-children`, or move the routes into helpers
 with fewer than 500 each. Below a route, calls of a handler beyond 500 are left out without a report ([#1214](https://github.com/ehabterra/apispec/issues/1214)).
 
 ```text
-Warning: MaxArgsPerFunction limit (100) reached: a call has more arguments than are read. First call cut short: pkg.setup calls GET at main.go:207:2. Responses or parameters may be missing (raise --max-args)
+Warning: MaxArgsPerFunction limit (100) reached: a call has more arguments than are read. First call cut short: pkg.setup calls GET at main.go:207:4. Responses or parameters may be missing (raise --max-args)
 ```
 
-The path counts as an argument too, so a gin or echo route with 99 middleware in
-one call loses its handler. Raise `--max-args`, or put the middleware on a group.
+The path counts as an argument too, so a gin route with 99 middleware in one call
+loses its handler. Look at the call the warning names, and raise `--max-args` or
+shorten that call; for a route's middleware, a group does that.
 Ignored arguments that change nothing in the document, such as the values of a
 long `Printf`, are not reported.
 

@@ -215,7 +215,13 @@ func (t *LazyTree) buildReachIndex() {
 	for next := 0; next < len(t.cutArgEdges); next++ {
 		edge := t.cutArgEdges[next]
 		var starts []planKey
-		for _, spec := range t.cutArgs[edge] {
+		// A parameter is judged with the values it can have too, like an
+		// argument that is read: a handler passed through a helper is one.
+		var specs []childSpec
+		for _, cut := range t.cutArgs[edge] {
+			specs = append(append(specs, cut), t.boundSpecVariants(cut)...)
+		}
+		for _, spec := range specs {
 			id := specIdentity(spec)
 			if _, seen := specOf[id]; !seen {
 				specOf[id] = spec
