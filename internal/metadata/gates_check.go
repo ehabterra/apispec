@@ -41,7 +41,7 @@ func (s *gateScan) mayAccept(given []gateValue, fn *types.Func) bool {
 		return true
 	}
 	results := fn.Signature().Results()
-	check := &checkRun{gateScan: inner, last: results.At(results.Len() - 1).Type()}
+	check := &checkRun{gateScan: inner, last: results.At(results.Len() - 1).Type(), named: results.At(0).Name() != ""}
 	return check.list(body.List, false) || check.accepted
 }
 
@@ -55,9 +55,13 @@ func (s *gateScan) bodyOf(given []gateValue, fn *types.Func) (*gateScan, *ast.Bl
 		return nil, nil
 	}
 	if n := params.Len() - 1; sig.Variadic() && len(given) >= n {
+		// How many there are says nothing of what was read.
 		rest := gateValue{when: isNil}
-		for _, v := range given[n:] {
-			rest = s.together(rest, s.derived(v))
+		for i, v := range given[n:] {
+			if i == 0 {
+				rest = gateValue{}
+			}
+			rest = s.unsure(s.together(rest, v))
 		}
 		given = append(given[:n:n], rest)
 	}
@@ -76,6 +80,7 @@ func (s *gateScan) bodyOf(given []gateValue, fn *types.Func) (*gateScan, *ast.Bl
 type checkRun struct {
 	*gateScan
 	last     types.Type // of the last result, the one that is the answer
+	named    bool       // the results have names
 	accepted bool       // a return was reached that lets the caller go on
 }
 
@@ -118,7 +123,10 @@ func (c *checkRun) run(stmt ast.Stmt, perhaps bool) bool {
 		return c.clauses(stmt.Body)
 	case *ast.ForStmt:
 		c.run(stmt.Init, perhaps)
-		c.rewritten(stmt.Body)
+		if stmt.Cond != nil {
+			c.eval(stmt.Cond)
+		}
+		c.rewritten(stmt)
 		c.branch(stmt.Body, stmt.Post)
 	case *ast.RangeStmt:
 		for _, v := range []ast.Expr{stmt.Key, stmt.Value} {
@@ -126,8 +134,11 @@ func (c *checkRun) run(stmt ast.Stmt, perhaps bool) bool {
 				c.store(v, c.derived(c.eval(stmt.X)), true)
 			}
 		}
-		c.rewritten(stmt.Body)
+		c.rewritten(stmt)
 		c.branch(stmt.Body)
+	case *ast.DeferStmt:
+		// It may change a result that has a name, whatever a return says.
+		c.accepted = c.accepted || c.named
 	case *ast.ExprStmt:
 		c.eval(stmt.X)
 		if call, ok := ast.Unparen(stmt.X).(*ast.CallExpr); ok {
@@ -144,20 +155,15 @@ func (c *checkRun) run(stmt ast.Stmt, perhaps bool) bool {
 // either runs the branches of an if that can be taken.
 func (c *checkRun) either(stmt *ast.IfStmt, perhaps bool) bool {
 	c.run(stmt.Init, perhaps)
-	if err := testedError(stmt.Cond, c.info); err != nil && !c.failed[err] {
-		if c.failed == nil {
-			c.failed = map[types.Object]bool{}
-		}
-		c.failed[err] = true
-		defer delete(c.failed, err)
-	}
+	taken, skipped := false, true
 	switch {
 	case c.is(stmt.Cond, true):
-		return c.run(stmt.Body, perhaps)
+		c.withFailed(stmt.Cond, func() { taken = c.run(stmt.Body, perhaps) })
+		return taken
 	case c.is(stmt.Cond, false):
 		return c.run(stmt.Else, perhaps)
 	}
-	taken, skipped := c.branch(stmt.Body), true
+	c.withFailed(stmt.Cond, func() { taken = c.branch(stmt.Body) })
 	if stmt.Else != nil {
 		skipped = c.branch(stmt.Else)
 	}
@@ -192,7 +198,7 @@ func (c *checkRun) clauses(body *ast.BlockStmt) (goesOn bool) {
 			goesOn = c.branch(clause.Body...) || goesOn
 		case *ast.CommClause:
 			all = true // it waits for one of them
-			goesOn = c.branch(clause.Body...) || goesOn
+			goesOn = c.branch(communicated(clause)...) || goesOn
 		}
 	}
 	return goesOn || !all
@@ -229,6 +235,9 @@ func (c *checkRun) lets(result ast.Expr) bool {
 	v := c.eval(result)
 	fromRead := len(v.reads) > 0 && !v.mixed && v.when != opaque
 	if !isErrorType(c.last) {
+		if isComposite(result) {
+			return true // &user{key} is there, whatever is in it
+		}
 		return !tv.IsNil() && (tv.Value == nil || !isZero(tv.Value)) && !fromRead
 	}
 	return tv.IsNil() || !fromRead && !c.isError(result)
