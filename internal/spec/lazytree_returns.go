@@ -1421,8 +1421,8 @@ func (t *LazyTree) chainParentOf(e *metadata.CallGraphEdge) *metadata.CallGraphE
 	id := e.ChainParent.Callee.ID()
 	for _, c := range t.meta.Callers[e.Caller.BaseID()] {
 		// A parent never has e's own identity: were two links to share one, the
-		// walk up the chain would meet itself and never end. (ChainDepth cannot
-		// tell them apart: past the second link it restarts at 1.)
+		// walk up the chain would meet itself and never end. ChainDepth is not
+		// used for this check.
 		if c.Callee.ID() == id && id != e.Callee.ID() {
 			return c
 		}

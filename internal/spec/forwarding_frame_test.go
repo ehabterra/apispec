@@ -136,8 +136,15 @@ func TestForwardingFrameLeavesOrdinaryCallsAlone(t *testing.T) {
 	sibling.ParamArgMap = map[string]metadata.CallArgument{"p": *sweepLit(meta, `"x"`)}
 	under := &TrackerNode{CallGraphEdge: sibling, Parent: inner}
 	named := &TrackerNode{CallGraphEdge: gets[0].CallGraphEdge, Parent: under}
+	// What binds it is the PartInner call above (#1247).
+	if _, bound := forwardingBinding(named); bound == nil {
+		t.Error("the call that entered the node's function was not read as binding its parameter")
+	} else if p := bound["p"]; p.GetKind() != metadata.KindIdent {
+		t.Errorf("a parent made from the node's own function was read as binding its parameter: %q", p.GetValue())
+	}
+	under.Parent = &TrackerNode{key: "main"} // with no such call above, nothing binds it
 	if forwards, _ := forwardsParam(named); forwards {
-		t.Error("a parent made from the node's own function was read as binding its parameter")
+		t.Error("a parameter was read as bound with no call entering the function")
 	}
 
 	// The root has no parent to bind anything, and a walk root has no frame.
@@ -510,5 +517,36 @@ func TestForwardingFrameCapKeepsNewestCalls(t *testing.T) {
 	alt := chain(append([]string{"other"}, deep[1:]...)...)
 	if got := ext.composeFrame(alt, node("Fwd@a")); got.identity() != a.identity() {
 		t.Errorf("chains differing only past the cap gave %q and %q, want one frame", got.identity(), a.identity())
+	}
+}
+
+// TestVisitKeyNamesTheInvocationOfAHeldValue pins the visit identity of issue
+// #1247: `q := r.With(mw); q.Get(p, h)` in a helper hangs the Get under the
+// helper's one With call, so what tells two calls of the helper apart sits
+// above the Get's parent.
+func TestVisitKeyNamesTheInvocationOfAHeldValue(t *testing.T) {
+	meta := exSweepMeta()
+	with := sweepEdge(meta, "reg", "app", "With", "chi", "Router", "reg.go:2:7", sweepIdent(meta, "mw"))
+	get := sweepEdge(meta, "reg", "app", "Get", "chi", "Router", "reg.go:3:2", sweepIdent(meta, "p"), sweepIdent(meta, "h"))
+
+	root := &TrackerNode{key: "main"}
+	var regs, gets [2]*TrackerNode
+	for i, path := range []string{`"/a"`, `"/b"`} {
+		call := sweepEdge(meta, "main", "app", "reg", "app", "", []string{"main.go:10:2", "main.go:11:2"}[i], sweepLit(meta, path))
+		call.ParamArgMap = map[string]metadata.CallArgument{"p": *sweepLit(meta, path)}
+		regs[i] = &TrackerNode{CallGraphEdge: call, Parent: root}
+		gets[i] = &TrackerNode{CallGraphEdge: get, Parent: &TrackerNode{CallGraphEdge: with, Parent: regs[i]}}
+	}
+
+	for i := range gets {
+		if got := frameEntry(gets[i]); got != TrackerNodeInterface(regs[i]) {
+			t.Errorf("call %d: the Get's function was entered through %v, want the reg call", i, got)
+		}
+		if forwards, _ := forwardsParam(gets[i]); !forwards {
+			t.Errorf("call %d: the Get's p is not read as reg's parameter", i)
+		}
+	}
+	if visitKey(gets[0], fwdFrame{}, "") == visitKey(gets[1], fwdFrame{}, "") {
+		t.Error("two calls of the helper share one visit key for its Get")
 	}
 }

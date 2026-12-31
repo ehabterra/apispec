@@ -572,7 +572,7 @@ func declaringFunc(edge *metadata.CallGraphEdge, name string) *metadata.Call {
 // that is the same unless the literal is stored and run after the variable
 // changed, and then no write can be named, so the registration is left out
 // (and reported) rather than documented under the wrong group or none.
-func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvVar map[string][]*metadata.CallGraphEdge, recvEdgeKey func(string, *metadata.Call) string) {
+func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvVar map[string][]*metadata.CallGraphEdge, writes map[string][]*metadata.AssignmentLink, recvEdgeKey func(string, *metadata.Call) string) {
 	if len(captured) == 0 {
 		return
 	}
@@ -584,6 +584,11 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 	byVar := map[string][]*metadata.CallGraphEdge{}
 	registers := map[string]bool{}
 	var keys []string
+	helpers := t.newRouteHelpers(captured, func(edge *metadata.CallGraphEdge) string {
+		return recvEdgeKey(t.capturedName(edge), &edge.Capture.From)
+	}, func(call *metadata.CallGraphEdge) []*metadata.AssignmentLink {
+		return writes[recvEdgeKey(t.contextProvider().identAlias(call, call.CalleeVarName), &call.Caller)]
+	}, t.routersMade(writes, edgesByRecvVar))
 	for _, edge := range captured {
 		// A literal handed to a call that registers or leads to a registration
 		// may be scoped by it: `m.Group("/p", func() { m.Get("/x", h) })` puts
@@ -604,12 +609,13 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 		}) {
 			continue
 		}
-		local := recvEdgeKey(edge.CalleeVarName, &edge.Capture.From)
+		local := recvEdgeKey(t.capturedName(edge), &edge.Capture.From)
 		if byVar[local] == nil {
 			keys = append(keys, local)
 		}
 		byVar[local] = append(byVar[local], edge)
-		registers[local] = registers[local] || t.registersOrLeads(edge, 0)
+		registers[local] = registers[local] || t.registersOrLeads(edge, 0) ||
+			helpers.makes[edge.Callee.ID()] && helpers.callsFor(edge) != nil
 	}
 	for _, local := range keys {
 		// The routes may all be outside the literal, which only makes the `Use`.
@@ -621,10 +627,34 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 				t.markGroupUnknown(edge)
 				continue
 			}
+			// A helper's route belongs to the group through each call of the
+			// helper, which is where its path and handler are written.
+			if calls := helpers.callsFor(edge); calls != nil {
+				for _, call := range calls {
+					if !slices.Contains(edgesByRecvVar[local], call) {
+						edgesByRecvVar[local] = append(edgesByRecvVar[local], call)
+					}
+				}
+				t.helperRoutes = append(t.helperRoutes, helperRoute{edge, calls})
+				continue
+			}
 			edgesByRecvVar[local] = append(edgesByRecvVar[local], edge)
 			t.capturedJoined = append(t.capturedJoined, edge)
 		}
 	}
+}
+
+// capturedName is the variable whose calls a captured registration joins. A
+// plain copy made in the declaring function (`r1 := rt1`) is followed there, as
+// identAlias follows one for the calls written beside it: the copy has no
+// producer of its own, and joined to it the routes lost the group's prefix.
+func (t *LazyTree) capturedName(edge *metadata.CallGraphEdge) string {
+	if edge.Capture.Rewritten {
+		return edge.CalleeVarName
+	}
+	outer := *edge
+	outer.Caller = edge.Capture.From
+	return t.contextProvider().identAlias(&outer, edge.CalleeVarName)
 }
 
 // placeCapturedParams puts a joined registration with the calls of the function
@@ -635,6 +665,7 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 // (issues #1124 and #1133). A parameter a call site does bind stays with that
 // binding.
 func (t *LazyTree) placeCapturedParams() {
+	t.placeHelperRoutes()
 	if len(t.capturedJoined) == 0 {
 		return
 	}
@@ -846,7 +877,13 @@ func (t *LazyTree) groupUnknownAt(edge *metadata.CallGraphEdge) bool {
 // function value or an interface. A registration whose router is known hangs
 // beneath that router and not in the body of its function. Left in the body it
 // has no known prefix, so its path is reported as perhaps incomplete.
-func (n *LazyNode) routerUnknown() bool {
+//
+// Where the router is a new one that a function makes and hands on, all the
+// places it goes to are known, and they decide alone: see misplaced.
+func (n *LazyNode) routerUnknown(applied *appliedMount) bool {
+	if misplaced, known := n.misplaced(applied); known {
+		return misplaced
+	}
 	reg := n
 	for ; n != nil && n.viaVar; n = n.parent {
 		if !n.isArgument && onLocal(n.edge) && n.inUnboundBody(n == reg) && !n.scopedByNesting() {
@@ -854,6 +891,181 @@ func (n *LazyNode) routerUnknown() bool {
 		}
 	}
 	return false
+}
+
+// misplaced reports whether the router of the registration at n is mounted under
+// a prefix by a call that n is not listed beneath: `s := &S{r: m}` and then
+// `o.Mount("/v", s.r)`. The path then lacks that prefix. A router that is mounted
+// nowhere, or only by calls n is beneath, is where the document says. known is
+// false when the router was not made by the program for this one variable, or
+// not all the places it goes to are found (metadata.ValueUseAt).
+func (n *LazyNode) misplaced(applied *appliedMount) (misplaced, known bool) {
+	if n.tree.mountPrefix == nil {
+		return false, false
+	}
+	arg, from := n.givenRouter()
+	if arg == nil {
+		return false, false
+	}
+	if arg.GetKind() == metadata.KindSelector {
+		// Only the function it is read in is looked at, so nothing there says
+		// that a field's router is mounted nowhere.
+		mounts := n.tree.mountsOfField(arg, from)
+		misplaced = len(mounts) > 0 && !n.beneath(mounts) && !applied.among(mounts, n.tree)
+		return misplaced, misplaced
+	}
+	use, ok := n.tree.meta.ValueUseAt(arg.GetPosition())
+	if !ok {
+		return false, false
+	}
+	if use.Lost {
+		return n.viaVar, n.viaVar
+	}
+	// A group the registration itself is chained on (`r.Group("/v1").GET(…)`)
+	// has to be above it too.
+	for on := n.edge.ChainParent; on != nil; on = on.ChainParent {
+		if n.tree.mountPrefix(on) && !n.beneath(map[string]bool{n.tree.useSite(on): true}) {
+			return false, false
+		}
+	}
+	if mounts := n.tree.mountsAmong(use.Calls); len(mounts) > 0 {
+		return !n.beneath(mounts) && !applied.among(mounts, n.tree), true
+	}
+	// The router another struct holds may be the one mounted there.
+	mounts := n.tree.mountsAmong(use.Shared)
+	return false, len(mounts) == 0 || n.beneath(mounts)
+}
+
+// appliedMount is a mount whose prefix the walk has added to the path, inside
+// the one it was reached through. A mount can add its prefix to routes it does
+// not hang above (MountInfo.RouterArg), which beneath cannot see.
+type appliedMount struct {
+	edge  *metadata.CallGraphEdge
+	outer *appliedMount
+}
+
+// among reports whether one of the calls, named by useSite, was applied.
+func (m *appliedMount) among(sites map[string]bool, t *LazyTree) bool {
+	for ; m != nil; m = m.outer {
+		if m.edge != nil && sites[t.useSite(m.edge)] {
+			return true
+		}
+	}
+	return false
+}
+
+// beneath reports whether n hangs under one of the calls, named by useSite.
+func (n *LazyNode) beneath(sites map[string]bool) bool {
+	for p := n.parent; p != nil; p = p.parent {
+		if p.edge != nil && sites[n.tree.useSite(p.edge)] {
+			return true
+		}
+	}
+	return false
+}
+
+// givenRouter is the argument the router of the registration at n was handed on
+// from, through the parameters of the functions called on the way, and the
+// function that argument is written in: a variable, or the field of one. Nil
+// when it is anything else.
+func (n *LazyNode) givenRouter() (arg *metadata.CallArgument, from string) {
+	made := n.edge
+	for made != nil && made.ChainParent != nil && !made.OwnParamReceiver {
+		made = made.ChainParent
+	}
+	if made == nil || made.Receiver == nil || !made.OwnParamReceiver {
+		return nil, ""
+	}
+	in, param := made.Caller.BaseID(), made.Receiver.GetName()
+	for p := n.parent; p != nil; p = p.parent {
+		if p.isArgument || p.edge == nil || p.edge.Callee.BaseID() != in {
+			continue
+		}
+		given, ok := p.edge.ParamArgMap[param]
+		if !ok || given.GetKind() != metadata.KindIdent && !isFieldOfVar(&given) {
+			return nil, ""
+		}
+		i := slices.IndexFunc(p.edge.Args, func(a *metadata.CallArgument) bool {
+			return a != nil && a.GetKind() == given.GetKind() && a.GetPosition() == given.GetPosition()
+		})
+		if i < 0 {
+			return nil, ""
+		}
+		if given.GetKind() != metadata.KindIdent || !p.edge.OwnParamArg(i) {
+			return p.edge.Args[i], p.edge.Caller.BaseID()
+		}
+		in, param = p.edge.Caller.BaseID(), given.GetName()
+	}
+	return nil, ""
+}
+
+// isFieldOfVar reports whether arg is `v.f` for a plain name v.
+func isFieldOfVar(arg *metadata.CallArgument) bool {
+	return arg.GetKind() == metadata.KindSelector && arg.Sel != nil && arg.X != nil && arg.X.GetKind() == metadata.KindIdent
+}
+
+// mountsOfField returns the calls in function from, by useSite, that mount the
+// router field names (`o.Mount("/v", s.r)`), whatever wraps it in the argument.
+func (t *LazyTree) mountsOfField(field *metadata.CallArgument, from string) map[string]bool {
+	if known, ok := t.fieldMounts[field]; ok {
+		return known
+	}
+	mounts := map[string]bool{}
+	calls := t.meta.Callers[from]
+	if len(calls) > 0 {
+		// Two values, or two variables of the name, may be two routers.
+		if writes, _ := frameAssignments(calls[0].Caller); len(writes[field.X.GetName()]) > 1 {
+			calls = nil
+		}
+	}
+	for _, call := range calls {
+		if t.mountPrefix(call) && slices.ContainsFunc(call.Args, func(a *metadata.CallArgument) bool { return holdsField(a, field, 0) }) {
+			mounts[t.useSite(call)] = true
+		}
+	}
+	if t.fieldMounts == nil {
+		t.fieldMounts = map[*metadata.CallArgument]map[string]bool{}
+	}
+	t.fieldMounts[field] = mounts
+	return mounts
+}
+
+// holdsField reports whether arg is field or a call given it.
+func holdsField(arg, field *metadata.CallArgument, depth int) bool {
+	if arg == nil || depth > maxHelperHops {
+		return false
+	}
+	if isFieldOfVar(arg) {
+		return arg.Sel.GetName() == field.Sel.GetName() && arg.X.GetName() == field.X.GetName()
+	}
+	return arg.GetKind() == metadata.KindCall && slices.ContainsFunc(arg.Args, func(a *metadata.CallArgument) bool { return holdsField(a, field, depth+1) })
+}
+
+// useSite is the name metadata.ValueUse gives the call.
+func (t *LazyTree) useSite(edge *metadata.CallGraphEdge) string {
+	return metadata.FuncUseSite(getString(t.meta, edge.Position), getString(t.meta, edge.Callee.Name))
+}
+
+// mountsAmong returns the calls that mount or group under a prefix.
+func (t *LazyTree) mountsAmong(sites []string) map[string]bool {
+	if len(sites) == 0 {
+		return nil
+	}
+	if t.mountSites == nil {
+		t.mountSites = map[string]bool{}
+		for i := range t.meta.CallGraph {
+			if edge := &t.meta.CallGraph[i]; t.mountPrefix(edge) {
+				t.mountSites[t.useSite(edge)] = true
+			}
+		}
+	}
+	mounts := map[string]bool{}
+	for _, site := range sites {
+		if t.mountSites[site] {
+			mounts[site] = true
+		}
+	}
+	return mounts
 }
 
 // scopedByNesting reports whether the router the call at n is made on is a

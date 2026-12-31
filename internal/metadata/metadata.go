@@ -353,6 +353,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	metadata.indexGenericReceivers(pkgs, fileToInfo)
 	metadata.recordSentRequests(pkgs, fileToInfo, fset)
 	metadata.recordFuncValueUses(pkgs, fileToInfo, fset)
+	metadata.recordValueUses(pkgs, fileToInfo, fset)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
@@ -506,6 +507,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			// Function record of their own (issue #382). Whole-file, so a
 			// closure registered inside a method is covered too.
 			detectLitDispatch(file, info, pkgName, fset, metadata)
+			recordMethodSpans(file, info, fset, metadata)
 
 			// Process variables and constants
 			processVariables(file, info, pkgName, fset, f, metadata)
@@ -643,6 +645,10 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posCache = nil
 	m.posMutex.Unlock()
 	m.localCallees = nil
+	m.onlyCalled = nil
+	// Keyed by syntax files and holding go/types variables: left in place it kept
+	// every package's syntax and types alive through the spec stage.
+	m.funcFactsByFile.Clear()
 	m.recvTypeParams = nil
 	m.genericRecvVars = nil
 	m.uses = nil
@@ -4494,6 +4500,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			meta:              metadata,
 		}
 		cgEdge.ThroughVariable = called != call
+		if lit, ok := called.Fun.(*ast.FuncLit); ok {
+			cgEdge.CalleeOnlyCalled = metadata.onlyCalled[lit]
+		}
 		cgEdge.OwnParamArgs = metadata.ownParamArgs(call, file, info)
 		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
 			cgEdge.OwnParamReceiver = metadata.ownParamIdent(sel.X, call, file, info)
@@ -4693,7 +4702,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 					if rootVar := extractRootVariable(recvExpr); rootVar != "" {
 						calleeVarName = rootVar
 						chainRoot = rootVar
-						chainDepth = 1
+						if chainParent == nil {
+							chainDepth = 1
+						}
 					}
 				}
 			}

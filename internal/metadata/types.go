@@ -314,6 +314,14 @@ type Metadata struct {
 	// it is dropped with the other generation caches.
 	localCallees map[*ast.CallExpr]ast.Expr
 
+	// onlyCalled holds the function literals of local variables that are never
+	// used but to call them, so that every call of the literal is known. Kept
+	// and dropped with localCallees.
+	onlyCalled map[*ast.FuncLit]bool
+
+	// valueUses is what ValueUseAt answers, by the position of the argument.
+	valueUses map[string]ValueUse
+
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	tagValues map[ast.Expr]*KnownInts
@@ -371,6 +379,13 @@ type Metadata struct {
 	// detectLitDispatch (issue #382). A METHOD does have a record, so its
 	// dispatch lives there instead (Method.Dispatch).
 	LitDispatch map[string]DispatchScope `yaml:"lit_dispatch,omitempty"`
+
+	// MethodSpans are, by file, the stretches that some verbs never enter, and
+	// RequestMethodWritten that the program rewrites a request's method, which
+	// makes a route's verb say nothing about them. Not serialised, like
+	// ThroughVariable, which their one reader needs too.
+	MethodSpans          map[string][]MethodSpan `yaml:"-"`
+	RequestMethodWritten bool                    `yaml:"-"`
 
 	// ExternalTypes records facts about external (third-party) named types
 	// referenced anywhere in the analyzed code, keyed by full import path
@@ -2522,6 +2537,10 @@ type CallGraphEdge struct {
 	// the function it holds (see recordLocalCallees), and so has that function
 	// as its callee. Not serialized, like StaticCallee.
 	ThroughVariable bool `yaml:"-"`
+	// CalleeOnlyCalled marks a ThroughVariable call of a function literal that is
+	// used in no other way: not handed on, stored or copied. All its calls are
+	// then in the call graph. Not serialized, like StaticCallee.
+	CalleeOnlyCalled bool `yaml:"-"`
 
 	// OwnParamArgs has a bit for each argument that is, by its go/types object,
 	// a parameter of the function the call is written in and never written (the

@@ -62,12 +62,40 @@ func recordLocalCallees(file *ast.File, info *types.Info, m *Metadata) {
 	flow := &localFlow{info: info, vars: map[*types.Var]*localVar{}, gotos: map[ast.Node]bool{}, reassigned: map[*types.Var]bool{}}
 	// Resolved after the walk: a write further down can reach a call in a loop
 	// or in a literal.
-	for _, call := range flow.collect(file) {
+	calls := flow.collect(file)
+	for _, call := range calls {
 		if fn := flow.valueAt(ast.Unparen(call.Fun).(*ast.Ident)); fn != nil && flow.receiverHolds(file, fn, call.Pos()) {
 			if m.localCallees == nil {
 				m.localCallees = map[*ast.CallExpr]ast.Expr{}
 			}
 			m.localCallees[call] = fn
+		}
+	}
+	flow.recordOnlyCalled(calls, m)
+}
+
+// recordOnlyCalled fills m.onlyCalled: a variable that holds a literal from its
+// declaration on, and that is read nowhere but as the function of a call that
+// was pinned to the literal.
+func (f *localFlow) recordOnlyCalled(calls []*ast.CallExpr, m *Metadata) {
+	pinned := map[*types.Var]int{}
+	for _, call := range calls {
+		if _, ok := m.localCallees[call].(*ast.FuncLit); ok {
+			if obj, ok := f.info.Uses[ast.Unparen(call.Fun).(*ast.Ident)].(*types.Var); ok {
+				pinned[obj]++
+			}
+		}
+	}
+	for obj, n := range pinned {
+		v := f.vars[obj]
+		if v == nil || len(v.writes) != 1 || len(m.usesOf(f.info, obj)) != n {
+			continue
+		}
+		if lit, ok := ast.Unparen(v.writes[0].value).(*ast.FuncLit); ok {
+			if m.onlyCalled == nil {
+				m.onlyCalled = map[*ast.FuncLit]bool{}
+			}
+			m.onlyCalled[lit] = true
 		}
 	}
 }
