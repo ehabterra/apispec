@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can fail now where it passed. Arguments that change nothing in the document are
   not reported, and the document is unchanged
   (#1212, thanks @Aarpit688 in #1243).
+- **A fixed-size array in a struct is an array, and enum values are on its items.**
+  `*[2]Status`, `map[string][2]Status` and `[2]Status` were documented as one
+  string when `Status` is a named string, and a struct that uses `[2]User` twice had
+  an unknown type for the second one. For `map[string][]Status` and `[][]Status`,
+  the enum was on the array, where no value can match it.
 
 ### Security
 

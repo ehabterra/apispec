@@ -2948,17 +2948,7 @@ func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metad
 			// Only detect enums for custom types, not built-in types like string, int, etc.
 			if !metadata.IsPrimitiveType(originalFieldType) {
 				if enumValues := detectEnumFromConstants(originalFieldType, pkgName, meta); len(enumValues) > 0 {
-					switch fieldSchema.Type {
-					case "array":
-						fieldSchema.Items.Enum = enumValues
-					case "object":
-						if fieldSchema.AdditionalProperties != nil {
-							fieldSchema.AdditionalProperties.Enum = enumValues
-						}
-					default:
-						fieldSchema.Enum = enumValues
-					}
-
+					setElementEnum(fieldSchema, enumValues)
 				}
 			}
 		}
@@ -3106,6 +3096,15 @@ func generateAliasSchema(usedTypes map[string]*Schema, typ *metadata.Type, meta 
 func resolveUnderlyingType(typeName string, meta *metadata.Metadata) string {
 	if meta == nil {
 		return ""
+	}
+
+	// The prefixes below don't cover [N]T, and the lookup reads through it: the
+	// array would be taken for its element. The caller has a branch for arrays,
+	// which comes back here with the element.
+	for ref := typemodel.Parse(typeName); ref != nil; ref = ref.Elem {
+		if ref.Kind == typemodel.KindArray {
+			return ""
+		}
 	}
 
 	var hasArrayPrefix, hasMapPrefix, hasSlicePrefix, hasStarPrefix bool
@@ -4164,6 +4163,26 @@ func applyConstraints(schema *Schema, constraints *ValidationConstraints, compon
 	}
 }
 
+// setElementEnum puts the constants of a named type on the schema of that type,
+// which is the innermost element of s: on the array of a map[string][]Status they
+// would say that no array is valid.
+func setElementEnum(s *Schema, values []interface{}) {
+	for s != nil {
+		switch s.Type {
+		case "array":
+			s = s.Items
+		case "object":
+			s = s.AdditionalProperties
+		default:
+			// A []Octet is one base64 string, which none of the numbers match.
+			if len(s.Enum) == 0 && s.Format != "byte" {
+				s.Enum = values
+			}
+			return
+		}
+	}
+}
+
 // detectEnumFromConstants detects if a type has associated constants that form an enum
 // This is a generic implementation using enhanced metadata with types.Info
 //
@@ -4600,6 +4619,11 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		if isPrimitiveElement {
 			items, newSchemas := mapGoTypeToOpenAPISchema(usedTypes, resolvedType, meta, cfg, visitedTypes)
 			maps.Copy(schemas, newSchemas)
+			if !metadata.IsPrimitiveType(elementType) {
+				if enumValues := detectEnumFromConstants(elementType, "", meta); len(enumValues) > 0 {
+					setElementEnum(items, enumValues)
+				}
+			}
 
 			schema = &Schema{
 				Type:  "array",
@@ -4661,7 +4685,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 				if storedSchema, exists := schemas[resolvedType]; exists {
 					storedSchema.Enum = enumValues
 				} else {
-					items.Enum = enumValues
+					setElementEnum(items, enumValues)
 				}
 			}
 		}
@@ -4733,7 +4757,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 						} else if storedSchema, exists := schemas[resolvedType]; exists {
 							storedSchema.Enum = enumValues
 						} else {
-							additionalProperties.Enum = enumValues
+							setElementEnum(additionalProperties, enumValues)
 						}
 					}
 				}
@@ -4820,7 +4844,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 				} else if storedSchema, exists := schemas[resolvedType]; exists {
 					storedSchema.Enum = enumValues
 				} else {
-					items.Enum = enumValues
+					setElementEnum(items, enumValues)
 				}
 			}
 		}
@@ -4945,7 +4969,11 @@ func canAddRefSchemaForType(key string) bool {
 	// defeats: `pkg-->[2]int64` starts with neither "[]" nor "map[". Judge the
 	// parsed core instead — a container or an untyped constant has no name to
 	// register a component under, whatever it is qualified with (issue #326).
-	if core := typemodel.Parse(key).Core(); core != nil {
+	ref := typemodel.Parse(key)
+	if ref.Kind == typemodel.KindArray {
+		return false // [2]User: its core is the element, which has a name
+	}
+	if core := ref.Core(); core != nil {
 		if _, untyped := untypedConstantDefault(core.Name); untyped {
 			return false
 		}
