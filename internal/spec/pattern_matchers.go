@@ -2414,11 +2414,36 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		}
 	}
 
-	reqInfo := &RequestInfo{
-		ContentType: r.cfg.Defaults.RequestContentType,
+	edge := node.GetEdge()
+	// A registration naming GET alone is settled here. A GET that is one of
+	// several verbs, or a guess, is decided per operation once the verbs are
+	// split (see dropNoBodyForGet).
+	getOnly := route.Method == http.MethodGet && route.MethodExplicit && len(route.ExtraMethods) == 0
+	noBodyOnGet := r.pattern.NoBodyForGetMethods
+	contentType := r.pattern.DefaultContentType
+	if b := mediaTypeBinding(r.contextProvider, r.pattern, edge, node); b != nil {
+		if b.NonBody {
+			return nil
+		}
+		noBodyOnGet = noBodyOnGet || b.NoBodyForGetMethods
+		if b.ContentType != "" {
+			contentType = b.ContentType
+		}
+	}
+	if noBodyOnGet && getOnly {
+		return nil
+	}
+	def := r.cfg.Defaults.RequestContentType
+	if contentType == "" || (contentType == contentTypeJSON && isJSONMediaType(def)) {
+		contentType = def
 	}
 
-	edge := node.GetEdge()
+	reqInfo := &RequestInfo{
+		ContentType: contentType,
+		noBodyOnGet: noBodyOnGet,
+	}
+	plain := false
+
 	if r.pattern.TypeFromArg && len(edge.Args) > r.pattern.TypeArgIndex {
 		arg := edge.Args[r.pattern.TypeArgIndex]
 		// Parameter tracing through a binding wrapper: when the bound value is a
@@ -2501,20 +2526,155 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		// when it applies: mapping the bare interface would register it as a
 		// component that nothing then references, leaving an orphan
 		// `{type: object}` in the output.
-		schema := oneOfSchemaFor(route.UsedTypes, oneOfTypes, route.Metadata, r.cfg)
-		if schema != nil {
+		var schema *Schema
+		if r.pattern.HideUnprovedNames && route.Metadata != nil && hidesNames(route.Metadata, bodyType, contentType, r.cfg) {
+			// No type name: nothing may register a component nothing refers to.
+			schema, reqInfo.BodyType, plain = plainSchema(route.Metadata, bodyType, contentType), "", true
+		} else if schema = oneOfSchemaFor(route.UsedTypes, oneOfTypes, route.Metadata, r.cfg); schema != nil {
 			reqInfo.OneOfTypes = oneOfTypes
 		} else {
-			schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
+			if r.pattern.DefaultContentType != "" || len(r.pattern.MediaTypeBindings) > 0 {
+				schema = boundRequestSchema(route, bodyType, contentType, r.cfg)
+			}
+			if schema == nil {
+				schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
+			}
 		}
 		reqInfo.Schema = schema
 	}
 
-	if reqInfo.BodyType == "" {
+	if reqInfo.BodyType == "" && !plain {
 		return nil
 	}
 
 	return reqInfo
+}
+
+// hidesNames reports whether a body's field names are not to be listed: always
+// for XML and YAML, whose names are not derived, and for a form that does not
+// lay out as its schema. A schema the config gives the type stands.
+func hidesNames(meta *metadata.Metadata, bodyType, contentType string, cfg *APISpecConfig) bool {
+	key := stripPointer(bodyType)
+	if lookupConfigSchema(cfg, key) != nil || lookupExternalType(cfg, strings.ReplaceAll(key, TypeSep, ".")) != nil {
+		return false
+	}
+	switch contentType {
+	case contentTypeXML, contentTypeYAML:
+		return true
+	case contentTypeFormURLEncoded, contentTypeMultipartForm:
+		return !formNamesProved(meta, bodyType, "", cfg, map[*metadata.Type]bool{})
+	}
+	return false
+}
+
+// Look up each alias at its own use site. A later write to the source
+// variable does not change the value saved by an earlier assignment.
+func bindingAssignment(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metadata.CallArgument) *metadata.CallArgument {
+	assigns := assignmentsAt(cp, edge, arg.GetName())
+	var use codePos
+	if arg.Meta != nil {
+		use = argumentPos(arg)
+	}
+	for i := len(assigns) - 1; i >= 0; i-- {
+		pos := assignmentPos(arg.Meta, &assigns[i])
+		if use.valid() && pos.valid() && pos.file == use.file {
+			if !pos.beforeOrAt(use) {
+				continue
+			}
+			if impl, ok := cp.(*ContextProviderImpl); ok {
+				flow := impl.controlFlow()
+				if assigns[i].Decl && flow.declaredAway(pos, use) || flow.exclusive(pos, use) {
+					continue
+				}
+				// A conditional write can change the binder, so an earlier assignment
+				// cannot establish the value at the call either.
+				if !flow.dominates(pos, use) {
+					return nil
+				}
+			}
+		}
+		return &assigns[i].Value
+	}
+	return nil
+}
+
+// resolveSymbolArg follows a binder/symbol argument (e.g. gin's `binding.JSON`,
+// `binding.Query`) through local assignments and wrapper parameters and returns
+// its declaring package path and symbol name.
+func resolveSymbolArg(cp ContextProvider, arg *metadata.CallArgument, node TrackerNodeInterface) (pkg, name string) {
+	at := node
+	var edge *metadata.CallGraphEdge
+	if at != nil {
+		edge = at.GetEdge()
+	}
+	for hops := 0; arg != nil && hops < maxRequestOriginHops; hops++ {
+		for arg != nil && (arg.GetKind() == metadata.KindParen || arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar) {
+			arg = arg.X
+		}
+		if arg == nil || arg.GetKind() != metadata.KindIdent {
+			break
+		}
+		if rhs := bindingAssignment(cp, edge, arg); rhs != nil {
+			arg = rhs
+			continue
+		}
+		if at != nil {
+			resolved, rnode := resolveArgThroughParams(arg, at)
+			if resolved != nil && resolved != arg && rnode != nil {
+				arg, at, edge = resolved, rnode, rnode.GetEdge()
+				continue
+			}
+		}
+		break
+	}
+	if arg == nil {
+		return "", ""
+	}
+	switch arg.GetKind() {
+	case metadata.KindSelector:
+		if arg.Sel == nil {
+			return "", ""
+		}
+		name = arg.Sel.GetName()
+		pkg = arg.Sel.GetPkg()
+		if pkg == "" {
+			pkg = arg.GetPkg()
+		}
+		if pkg == "" && arg.X != nil {
+			pkg = arg.X.GetPkg()
+		}
+		return pkg, name
+	case metadata.KindIdent:
+		return arg.GetPkg(), arg.GetName()
+	}
+	return "", ""
+}
+
+// resolveMediaTypeBinding is mediaTypeBinding's answer, field by field.
+func resolveMediaTypeBinding(cp ContextProvider, pattern RequestBodyPattern, edge *metadata.CallGraphEdge, node TrackerNodeInterface) (contentType string, nonBody, matched bool) {
+	if b := mediaTypeBinding(cp, pattern, edge, node); b != nil {
+		return b.ContentType, b.NonBody, true
+	}
+	return "", false, false
+}
+
+// mediaTypeBinding returns the entry of a RequestBodyPattern's MediaTypeBindings
+// that the call's binder argument at MediaTypeArgIndex matches, or nil.
+func mediaTypeBinding(cp ContextProvider, pattern RequestBodyPattern, edge *metadata.CallGraphEdge, node TrackerNodeInterface) *MediaTypeBinding {
+	if len(pattern.MediaTypeBindings) == 0 || edge == nil || pattern.MediaTypeArgIndex < 0 || pattern.MediaTypeArgIndex >= len(edge.Args) {
+		return nil
+	}
+	pkg, name := resolveSymbolArg(cp, edge.Args[pattern.MediaTypeArgIndex], node)
+	if name == "" {
+		return nil
+	}
+	for i := range pattern.MediaTypeBindings {
+		b := &pattern.MediaTypeBindings[i]
+		if (b.PkgRegex == "" || regexMatches(b.PkgRegex, pkg)) && regexMatches(b.NameRegex, name) {
+			return b
+		}
+	}
+	return nil
 }
 
 // Helper methods for BasePatternMatcher

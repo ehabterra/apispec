@@ -16,6 +16,7 @@ package spec
 
 import (
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -452,6 +453,7 @@ func routeScopedToArm(route *RouteInfo, arms armScope, idSuffix string) *RouteIn
 	for _, req := range route.requestReads {
 		if arms.requestBelongs(sitesOf(req.EntrySites, req.File, req.Line)) {
 			nr.Request = preferRequestInfo(nr.Request, req)
+			nr.requestReads = append(nr.requestReads, req)
 		}
 	}
 	if route.Connection != "" && !arms.connectionBelongs(route.ConnectionSites) {
@@ -532,4 +534,24 @@ func expandMultiVerbRoutes(routes []*RouteInfo) []*RouteInfo {
 		}
 	}
 	return out
+}
+
+// dropNoBodyForGet removes from each GET operation the reads that take no body
+// on a GET (gin's `c.Bind`), keeping any other body the handler reads. A route
+// whose GET is a guess (gin's `Any`) stands for the other verbs too, which do
+// read the body, so it keeps it.
+func dropNoBodyForGet(routes []*RouteInfo) {
+	noBody := func(r *RequestInfo) bool { return r.noBodyOnGet }
+	for _, route := range routes {
+		guessed := route.MethodGuessed && !route.MethodExplicit
+		if route.Method != http.MethodGet || guessed || !slices.ContainsFunc(route.requestReads, noBody) {
+			continue
+		}
+		route.Request = nil
+		for _, req := range route.requestReads {
+			if !req.noBodyOnGet {
+				route.Request = preferRequestInfo(route.Request, req)
+			}
+		}
+	}
 }
