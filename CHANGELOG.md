@@ -37,8 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `default` response, with no message. The run now names the call and the flag
   (`--max-args`), and `--strict` fails in the `truncation` category, so a CI job
   can fail now where it passed. Arguments that change nothing in the document are
-  not reported, and the document is unchanged
-  (#1212, thanks @Aarpit688 in #1243).
+  not reported, and the document is unchanged. The report includes a call inside
+  another ignored argument, such as `wrap(mw, h)`
+  (#1212, #1262, thanks @Aarpit688 in #1243 and @JayChauhan2 in #1271).
 - **A fixed-size array in a struct is an array, and enum values are on its items.**
   `*[2]Status`, `map[string][2]Status` and `[2]Status` were documented as one
   string when `Status` is a named string, and a struct that uses `[2]User` twice had
@@ -53,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A `[N]byte` is documented as an array of numbers.** That is what
   `encoding/json` writes for it; only a `[]byte` is a base64 string. A type such
   as `type Hash [32]byte` with its own `MarshalText` or `MarshalJSON` stays a
-  string (#1267).
+  string, with a note that this is a guess for `MarshalJSON` (#1267).
 - **A type argument is read in the package that writes it.** For a field
   `response.Page[Item]`, the `Item` was looked up in package `response`: it was
   documented as an unknown type, or as the `Item` of `response` when there is one.
