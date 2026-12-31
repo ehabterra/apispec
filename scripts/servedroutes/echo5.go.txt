@@ -1,0 +1,17 @@
+package echo
+
+import "net/http"
+
+func init() {
+	http.ApispecDump = append(http.ApispecDump, func(h http.Handler, prefix string) bool {
+		e, ok := h.(*Echo)
+		if ok {
+			for _, r := range e.Router().Routes() {
+				if r.Method != "echo_route_not_found" {
+					http.ApispecRoute(r.Method, prefix+r.Path, "")
+				}
+			}
+		}
+		return ok
+	})
+}

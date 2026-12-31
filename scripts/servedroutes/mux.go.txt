@@ -1,0 +1,32 @@
+package mux
+
+import "net/http"
+
+func init() {
+	http.ApispecDump = append(http.ApispecDump, func(h http.Handler, prefix string) bool {
+		top, ok := h.(*Router)
+		if !ok {
+			return false
+		}
+		_ = top.Walk(func(route *Route, _ *Router, _ []*Route) error {
+			if route.GetHandler() == nil || route.GetError() != nil {
+				return nil
+			}
+			path, err := route.GetPathTemplate()
+			if err != nil {
+				path = "/"
+			}
+			verbs, err := route.GetMethods()
+			if err != nil || len(verbs) == 0 {
+				verbs = []string{"ANY"}
+			}
+			if !http.ApispecWalk(route.GetHandler(), prefix) {
+				for _, verb := range verbs {
+					http.ApispecRoute(verb, prefix+path, "")
+				}
+			}
+			return nil
+		})
+		return true
+	})
+}
