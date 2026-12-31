@@ -903,9 +903,16 @@ func (n *LazyNode) misplaced() (misplaced, known bool) {
 	if n.tree.mountPrefix == nil {
 		return false, false
 	}
-	arg := n.givenRouter()
+	arg, from := n.givenRouter()
 	if arg == nil {
 		return false, false
+	}
+	if arg.GetKind() == metadata.KindSelector {
+		// Only the function it is read in is looked at, so nothing there says
+		// that a field's router is mounted nowhere.
+		mounts := n.tree.mountsOfField(arg, from)
+		misplaced = len(mounts) > 0 && !n.beneath(mounts)
+		return misplaced, misplaced
 	}
 	use, ok := n.tree.meta.ValueUseAt(arg.GetPosition())
 	if !ok {
@@ -940,14 +947,16 @@ func (n *LazyNode) beneath(sites map[string]bool) bool {
 }
 
 // givenRouter is the argument the router of the registration at n was handed on
-// from, through the parameters of the functions called on the way, or nil.
-func (n *LazyNode) givenRouter() *metadata.CallArgument {
+// from, through the parameters of the functions called on the way, and the
+// function that argument is written in: a variable, or the field of one. Nil
+// when it is anything else.
+func (n *LazyNode) givenRouter() (arg *metadata.CallArgument, from string) {
 	made := n.edge
 	for made != nil && made.ChainParent != nil && !made.OwnParamReceiver {
 		made = made.ChainParent
 	}
 	if made == nil || made.Receiver == nil || !made.OwnParamReceiver {
-		return nil
+		return nil, ""
 	}
 	in, param := made.Caller.BaseID(), made.Receiver.GetName()
 	for p := n.parent; p != nil; p = p.parent {
@@ -955,21 +964,56 @@ func (n *LazyNode) givenRouter() *metadata.CallArgument {
 			continue
 		}
 		given, ok := p.edge.ParamArgMap[param]
-		if !ok || given.GetKind() != metadata.KindIdent {
-			return nil
+		if !ok || given.GetKind() != metadata.KindIdent && !isFieldOfVar(&given) {
+			return nil, ""
 		}
 		i := slices.IndexFunc(p.edge.Args, func(a *metadata.CallArgument) bool {
-			return a != nil && a.GetKind() == metadata.KindIdent && a.GetPosition() == given.GetPosition()
+			return a != nil && a.GetKind() == given.GetKind() && a.GetPosition() == given.GetPosition()
 		})
 		if i < 0 {
-			return nil
+			return nil, ""
 		}
-		if !p.edge.OwnParamArg(i) {
-			return p.edge.Args[i]
+		if given.GetKind() != metadata.KindIdent || !p.edge.OwnParamArg(i) {
+			return p.edge.Args[i], p.edge.Caller.BaseID()
 		}
 		in, param = p.edge.Caller.BaseID(), given.GetName()
 	}
-	return nil
+	return nil, ""
+}
+
+// isFieldOfVar reports whether arg is `v.f` for a plain name v.
+func isFieldOfVar(arg *metadata.CallArgument) bool {
+	return arg.GetKind() == metadata.KindSelector && arg.Sel != nil && arg.X != nil && arg.X.GetKind() == metadata.KindIdent
+}
+
+// mountsOfField returns the calls in function from, by useSite, that mount the
+// router field names (`o.Mount("/v", s.r)`), whatever wraps it in the argument.
+func (t *LazyTree) mountsOfField(field *metadata.CallArgument, from string) map[string]bool {
+	if known, ok := t.fieldMounts[field]; ok {
+		return known
+	}
+	mounts := map[string]bool{}
+	for _, call := range t.meta.Callers[from] {
+		if t.mountPrefix(call) && slices.ContainsFunc(call.Args, func(a *metadata.CallArgument) bool { return holdsField(a, field, 0) }) {
+			mounts[t.useSite(call)] = true
+		}
+	}
+	if t.fieldMounts == nil {
+		t.fieldMounts = map[*metadata.CallArgument]map[string]bool{}
+	}
+	t.fieldMounts[field] = mounts
+	return mounts
+}
+
+// holdsField reports whether arg is field or a call given it.
+func holdsField(arg, field *metadata.CallArgument, depth int) bool {
+	if arg == nil || depth > maxHelperHops {
+		return false
+	}
+	if isFieldOfVar(arg) {
+		return arg.Sel.GetName() == field.Sel.GetName() && arg.X.GetName() == field.X.GetName()
+	}
+	return arg.GetKind() == metadata.KindCall && slices.ContainsFunc(arg.Args, func(a *metadata.CallArgument) bool { return holdsField(a, field, depth+1) })
 }
 
 // useSite is the name metadata.ValueUse gives the call.

@@ -110,6 +110,8 @@ type LazyTree struct {
 	// helperRoutes are the registrations placed by the calls of the function
 	// literal they are written in (see routeHelpers).
 	helperRoutes []helperRoute
+	// fieldMounts memoizes mountsOfField.
+	fieldMounts map[*metadata.CallArgument]map[string]bool
 	// argWrite is the producer of a reused variable named as a call's argument,
 	// by the write that certainly reaches the call (#1053). A call that several
 	// writes may reach has no entry.

@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A path a helper joins and passes to another helper is read.** With
   `get := func(p string, h …) { handle("GET "+p, h) }`, or the same as declared
   functions, the routes were left out and reported. They are documented now.
+- **A route that lost the prefix of a router kept in a struct field is
+  reported.** After `lost(s.router)` and `r.Mount("/api", s.router)`, the routes
+  of `lost` are documented without `/api`, as before, but silently. `--strict`
+  now fails on them and `Generator.UnknownPrefixes()` lists them.
 - **gin and echo: a router mounted through `http.StripPrefix` is documented
   under its prefix.** With `r.Any("/v1/*path", gin.WrapH(http.StripPrefix("/v1",
   api)))`, or echo's `WrapHandler`, the routes of `api` were documented without
