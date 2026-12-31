@@ -366,15 +366,18 @@ func (in *interp) region(f *frame, l *loop, head *ssa.BasicBlock) {
 	}
 }
 
-// loop reads each round on its own while the loop's condition is known, so the
+// loop reads each round on its own while what ends the loop is known, so the
 // values of one row stay together. Otherwise it joins until nothing changes.
 func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 	base := f.ctx
 	at := token.Pos(-1 - h.Index)
 	exits := map[ssa.Value]value{}
 	joined := false
-	// for { ... }: nothing says how often it runs.
+	// for { ... } is ended by a break, which can be under any condition in it.
 	_, counted := h.Instrs[len(h.Instrs)-1].(*ssa.If)
+	for b := range l.body {
+		f.open[b] = false
+	}
 	var prev *node
 	was := map[ssa.Value]value{}
 	for n := 0; ; n++ {
@@ -416,7 +419,7 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		if !f.live[h] {
 			break
 		}
-		if !joined && (f.open[h] || !counted || n >= maxRounds || in.exhausted) {
+		if !joined && (f.open[h] || !counted && !f.decides(l) || n >= maxRounds || in.exhausted) {
 			joined = true
 		}
 	}
@@ -424,6 +427,19 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		f.env[v] = w
 	}
 	f.ctx = base
+}
+
+// decides reports that the loop has a way out and that every condition in it was
+// known in the rounds read so far.
+func (f *frame) decides(l *loop) bool {
+	leaves := false
+	for b := range l.body {
+		if f.open[b] {
+			return false
+		}
+		leaves = leaves || slices.ContainsFunc(b.Succs, func(s *ssa.BasicBlock) bool { return !l.body[s] })
+	}
+	return leaves
 }
 
 func (in *interp) widen(v value) value {
