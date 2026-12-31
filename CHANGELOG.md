@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fields of an embedded `Page[T]` were missing. Component names such as
   `Page_T` are replaced by `Page_User` on regeneration
   (#1219, thanks @ANIRUDH-SJ in #1265).
+- **A `[N]byte` is documented as an array of numbers.** That is what
+  `encoding/json` writes for it; only a `[]byte` is a base64 string. A type such
+  as `type Hash [32]byte` with its own `MarshalText` or `MarshalJSON` stays a
+  string (#1267).
 
 ### Security
 

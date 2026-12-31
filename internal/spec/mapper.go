@@ -2203,6 +2203,14 @@ func encodesAsObjectKey(keyType string, cfg *APISpecConfig, meta *metadata.Metad
 	return false
 }
 
+func isByteArray(ref *typemodel.TypeRef) bool {
+	if ref == nil || ref.Kind != typemodel.KindArray {
+		return false
+	}
+	elem := ref.Elem.Raw()
+	return elem == "byte" || elem == "uint8"
+}
+
 // declaresTextMarshaler reports whether typ's values have a MarshalText
 // method. A pointer receiver does not count: a map key is not addressable.
 func declaresTextMarshaler(meta *metadata.Metadata, typ *metadata.Type) bool {
@@ -2400,7 +2408,11 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 		// its target and resolves to its shape, exactly as a named primitive
 		// does. Only a declaration whose underlying type was not recorded falls
 		// through to an opaque object (issue #333).
-		if underlying := getStringFromPool(meta, typ.Target); underlying != "" {
+		if isByteArray(meta.TypeRefOf(typ.Target)) && declaresJSONMarshaler(meta, typ, true) {
+			// type Hash [32]byte with a marshaler writes its own text, hex or
+			// base64, not the numbers of the array.
+			schema = &Schema{Type: "string"}
+		} else if underlying := getStringFromPool(meta, typ.Target); underlying != "" {
 			schema, newSchemas = generateAliasSchema(usedTypes, typ, meta, cfg, visitedTypes)
 		} else {
 			schema = &Schema{Type: "object"}
@@ -4677,19 +4689,10 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		}
 		isPrimitiveElement := metadata.IsPrimitiveType(resolvedType)
 
-		// Special handling for byte arrays - convert to string with maxLength
-		if elementType == "byte" || resolvedType == "byte" {
-			schema = &Schema{
-				Type:   "string",
-				Format: "byte",
-			}
-			if size := parseArraySize(arraySize); size != nil {
-				schema.MaxLength = intBound(*size)
-			}
-			return schema, schemas
-		}
+		// A [N]byte takes the primitive branch: encoding/json writes a []byte as
+		// base64, but a fixed-size array of bytes as an array of numbers.
 
-		// For other primitive types, create array schema
+		// For primitive types, create array schema
 		if isPrimitiveElement {
 			items, newSchemas := mapGoTypeToOpenAPISchema(usedTypes, resolvedType, meta, cfg, visitedTypes)
 			maps.Copy(schemas, newSchemas)

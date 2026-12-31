@@ -52,6 +52,23 @@ func TestTestdata_FixedArrayFields(t *testing.T) {
 		t.Errorf("Scalars.raw = %+v, want an array of byte strings without an enum", raw)
 	}
 
+	field := func(name string) *spec.Schema {
+		p := scalars[name]
+		if p.Ref != "" {
+			p = out.Components.Schemas[strings.TrimPrefix(p.Ref, "#/components/schemas/")]
+		}
+		return p
+	}
+	for name, size := range map[string]int{"sum": 3, "hash": 32} {
+		p := field(name)
+		if p.Type != "array" || p.Items == nil || p.Items.Type != "integer" || p.MaxItems == nil || *p.MaxItems != size {
+			t.Errorf("Scalars.%s = %+v, want an array of %d integers", name, p, size)
+		}
+	}
+	if hex := field("hex"); hex.Type != "string" {
+		t.Errorf("Scalars.hex = %+v, want a string: it has MarshalText", hex)
+	}
+
 	for _, tc := range []struct {
 		schema string
 		isItem func(*spec.Schema) bool
