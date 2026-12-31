@@ -1,0 +1,22 @@
+package fiber
+
+import (
+	"fmt"
+	"os"
+	"time"
+)
+
+func apispecServe(app *App) {
+	app.startupProcess()
+	routes, get := app.GetRoutes(true), map[string]bool{}
+	for _, r := range routes {
+		get[r.Path] = get[r.Path] || r.Method == "GET"
+	}
+	for _, r := range routes {
+		if r.Method == "HEAD" && get[r.Path] {
+			continue // fiber adds it to every GET
+		}
+		fmt.Fprintln(os.Stdout, "APISPEC", r.Method, r.Path)
+	}
+	time.Sleep(2 * time.Second)
+}
