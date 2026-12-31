@@ -38,54 +38,27 @@ func (e *Extractor) walkUnmet(routes []*RouteInfo) []*RouteInfo {
 		return routes
 	}
 	edges := e.fileEdges(e.tree.GetMetadata())
-	read := map[string][]*RouteInfo{}
-	at := func(site string, only bool) []*RouteInfo {
-		if found, ok := read[site]; ok {
-			return found
-		}
-		var found []*RouteInfo
-		file, _, _ := parsePosition(site)
-		for _, edge := range edges[file] {
-			if e.contextProvider.GetString(edge.Position) == site && (!only || e.isRegistration(edge)) {
-				e.traverseForRoutes(tree.CallNode(edge), "", nil, nil, nil, &found)
-			}
-		}
-		read[site] = found
-		return found
-	}
 	taken := map[string]bool{}
-	used := map[*RouteInfo]bool{}
 	for _, p := range unmet {
 		e.takeVerbs(slices.ContainsFunc(p.Verbs, isHTTPMethod))
-		// From the registration outwards, until the handler is known: a helper is
-		// handed the one it registers.
-		var best *RouteInfo
-		for i := len(p.Sites) - 1; i >= 0; i-- {
-			last := i == len(p.Sites)-1
-			for _, r := range at(p.Sites[i], last) {
-				if !slices.Contains(p.Sites, registrationPosition(r)) {
+		for _, site := range p.Sites {
+			if taken[site] {
+				continue
+			}
+			file, _, _ := parsePosition(site)
+			for _, edge := range edges[file] {
+				if e.contextProvider.GetString(edge.Position) != site || !e.isRegistration(edge) {
 					continue
 				}
-				named := p.Handler == "" || handlerName(r) == p.Handler
-				if best == nil || named {
-					best = r
-				}
-				if named {
-					i = 0
-					break
+				var found []*RouteInfo
+				e.traverseForRoutes(tree.CallNode(edge), "", nil, nil, nil, &found)
+				for _, r := range found {
+					if registrationPosition(r) == site {
+						taken[site] = true
+						routes = append(routes, r)
+					}
 				}
 			}
-			if best == nil {
-				break
-			}
-		}
-		if best == nil {
-			continue
-		}
-		taken[registrationPosition(best)] = true
-		if !used[best] {
-			used[best] = true
-			routes = append(routes, best)
 		}
 	}
 	e.takeVerbs(false)

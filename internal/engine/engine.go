@@ -2153,7 +2153,7 @@ func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
 			}
 		}
 		placed = append(placed, intspec.PlacedRoute{
-			Sites: r.Sites, Verbs: verbs, Path: strings.ReplaceAll(r.Path, "{$}", ""), Group: r.Group, Holes: r.Holes, NoPath: r.NoPath, Handler: r.Handler, Guards: guards,
+			Sites: r.Sites, Verbs: verbs, Path: strings.ReplaceAll(r.Path, "{$}", ""), Group: r.Group, Holes: r.Holes, NoPath: r.NoPath, Handler: r.Handler, Guards: guards, Through: r.Through,
 		})
 	}
 	return placed

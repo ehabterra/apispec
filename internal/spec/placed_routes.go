@@ -41,6 +41,8 @@ type PlacedRoute struct {
 	// Guards are the calls that can put middleware in front of the route, one
 	// list for each way the program can go; empty when they are not known.
 	Guards [][]PlacedGuard
+	// Through are the positions of the Mounts that lead to the route.
+	Through []string
 	// Mount marks a call that is no route: it hands its path to a router.
 	Mount bool
 }
@@ -118,8 +120,14 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 		groups[site].routes = append(groups[site].routes, r)
 	}
 	var mounts []*RouteInfo
+	through := map[string]bool{}
 	for _, site := range order {
 		g := groups[site]
+		for _, i := range g.placed {
+			for _, at := range placed[i].Through {
+				through[at] = true
+			}
+		}
 		if slices.ContainsFunc(g.placed, func(i int) bool { return !placed[i].Mount }) {
 			out = append(out, e.placeSite(g.routes, g.placed, placed)...)
 		} else {
@@ -134,6 +142,9 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 		paths[i] = servedPath(r) + "/"
 	}
 	for _, r := range mounts {
+		if through[registrationPosition(r)] {
+			continue
+		}
 		below := strings.TrimSuffix(servedPath(r), "/")
 		if strings.ContainsAny(r.Path, "*") || strings.HasSuffix(r.Path, "...}") {
 			below = strings.TrimSuffix(below, "/{}")

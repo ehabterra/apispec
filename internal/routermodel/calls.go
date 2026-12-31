@@ -71,6 +71,8 @@ type link struct {
 	// call. nil when the router is mounted, which every verb goes through.
 	on    *object
 	verbs []string
+	// at are the calls that mount it so.
+	at []token.Pos
 }
 
 // handed is a router that a handler gives the request to.
@@ -1089,7 +1091,7 @@ func (in *interp) mount(o *object, p string, h value, whole bool, on *object, ve
 		// Other modules add routes to a library's own router (net/http/pprof), so
 		// without any of the project's it stays a handler like another.
 		mounted = mounted || x.o != in.objects[defaultKey(x.o.fw)] || slices.ContainsFunc(in.regList, func(r *registration) bool { return r.on.root() == x.o })
-		l := link{parent: o, path: p, whole: whole, covers: o.fw.join(o.within(), p), on: on, verbs: verbs}
+		l := link{parent: o, path: p, whole: whole, covers: o.fw.join(o.within(), p), on: on, verbs: verbs, at: []token.Pos{pos}}
 		if whole {
 			l.path = x.strip
 			if x.strip == "" && o.fw.Shares && x.o.fw == o.fw {
@@ -1102,9 +1104,13 @@ func (in *interp) mount(o *object, p string, h value, whole bool, on *object, ve
 				l.mw = in.addMW(l.mw, in.guards(w.t.vs))
 			}
 		}
-		if !slices.ContainsFunc(in.mounts[x.o], func(m link) bool {
+		if i := slices.IndexFunc(in.mounts[x.o], func(m link) bool {
 			return m.parent == l.parent && m.path == l.path && m.covers == l.covers && m.whole == l.whole && m.on == l.on && slices.Equal(m.verbs, l.verbs) && slices.Equal(m.mw, l.mw)
-		}) {
+		}); i >= 0 {
+			if m := &in.mounts[x.o][i]; !slices.Contains(m.at, pos) {
+				m.at = append(m.at, pos)
+			}
+		} else {
 			in.mounts[x.o] = append(in.mounts[x.o], l)
 		}
 	}

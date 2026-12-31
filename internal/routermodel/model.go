@@ -65,7 +65,11 @@ type Route struct {
 	// that registers it among them: one list for each way the program can go.
 	// Empty when they are not known.
 	Guards [][]Guard
+	// Through are the calls that mount the router of the route, of those in
+	// Result.Mounts.
+	Through []string
 
+	via  []token.Pos
 	from [][]token.Pos
 	by   [][]guard
 }
@@ -216,6 +220,7 @@ func settle(routes []Route, mounts []token.Pos, pkgs []*packages.Package) ([]Rou
 		if n := len(out); n > 0 && compareRoutes(out[n-1], r) == 0 {
 			out[n-1].from = append(slices.Clone(out[n-1].from), r.from...)
 			out[n-1].by = append(slices.Clone(out[n-1].by), r.by...)
+			out[n-1].via = append(slices.Clone(out[n-1].via), r.via...)
 			continue
 		}
 		out = append(out, r)
@@ -264,7 +269,12 @@ func settle(routes []Route, mounts []token.Pos, pkgs []*packages.Package) ([]Rou
 			}
 			out[i].Guards = append(out[i].Guards, calls)
 		}
-		out[i].from, out[i].by = nil, nil
+		for _, pos := range out[i].via {
+			if at := wanted[pos].At; at != "" && !slices.Contains(out[i].Through, at) {
+				out[i].Through = append(out[i].Through, at)
+			}
+		}
+		out[i].from, out[i].by, out[i].via = nil, nil, nil
 	}
 	var at []string
 	for _, pos := range mounts {
@@ -353,6 +363,7 @@ type place struct {
 	verbs   []string
 	// exact: the path is all there is, even when the route takes more below it.
 	exact bool
+	via   []token.Pos // the calls that mount the routers on the way
 }
 
 func (in *interp) routes() (out []Route) {
@@ -379,7 +390,7 @@ func (in *interp) routes() (out []Route) {
 				on = on.parent
 			}
 			rt.Group = beginning(rt.Path, on.fw.join(p.base, on.within()))
-			rt.Lost = p.lost
+			rt.Lost, rt.via = p.lost, p.via
 			rt.Holes, rt.from = holes(distinct(p.path)), r.from
 			mw := in.chain(p.mw, r.own)
 			rt.Middleware, rt.by = in.lists(mw), in.guardsOf(mw, r.pos)
@@ -413,15 +424,24 @@ func withDefaults(routes []Route, raw []string) []Route {
 		pos           token.Position
 		path, handler string
 	}
-	known := map[place]bool{}
+	known := map[place]int{}
 	for i, r := range routes {
 		if !hasSetting(raw[i]) {
-			known[place{r.Pos, r.Path, r.Handler}] = true
+			known[place{r.Pos, r.Path, r.Handler}] = i + 1
+		}
+	}
+	drop := make([]bool, len(routes))
+	for i, r := range routes {
+		if hasSetting(raw[i]) {
+			if at := known[place{r.Pos, render(distinct(withoutSettings(raw[i]))), r.Handler}]; at > 0 {
+				drop[i] = true
+				routes[at-1].via = append(slices.Clone(routes[at-1].via), r.via...)
+			}
 		}
 	}
 	out := routes[:0]
 	for i, r := range routes {
-		if hasSetting(raw[i]) && known[place{r.Pos, render(distinct(withoutSettings(raw[i]))), r.Handler}] {
+		if drop[i] {
 			continue
 		}
 		out = append(out, r)
@@ -531,6 +551,7 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 				p.limited = true
 			}
 			p.mw = in.chain(up.mw, mw)
+			p.via = append(slices.Clone(up.via), l.at...)
 			if l.whole {
 				p.base = l.parent.fw.join(up.base, l.path)
 			} else {
