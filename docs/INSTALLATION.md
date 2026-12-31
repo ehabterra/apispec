@@ -128,7 +128,7 @@ Move-Item -Force $asset "$env:LOCALAPPDATA\Programs\apispec\$tool.exe"
 & $tool --version
 ```
 
-To pin a version, swap `latest/download` for `download/v0.5.21` (any tag).
+To pin a version, swap `latest/download` for `download/v0.5.22` (any tag).
 
 **Pros:**
 - Nothing compiles — installs in seconds
@@ -274,9 +274,9 @@ You should see output like:
 **When installed with Homebrew or from a release binary:**
 ```
 apispec - Copyright 2026 Ehab Terra
-apispec version: 0.5.21
-Commit: 03bd7709
-Build date: 2026-12-29T01:52:59Z
+apispec version: 0.5.22
+Commit: <commit of the release>
+Build date: <date of the build>
 Go version: go1.26.12
 Licensed under the Apache License 2.0. See LICENSE and NOTICE.
 ```
@@ -284,7 +284,7 @@ Licensed under the Apache License 2.0. See LICENSE and NOTICE.
 **When installed via `go install …@latest`:**
 ```
 apispec - Copyright 2026 Ehab Terra
-apispec version: v0.5.21
+apispec version: v0.5.22
 Commit: unknown
 Build date: unknown
 Go version: go1.27.4
