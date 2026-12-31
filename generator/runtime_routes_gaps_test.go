@@ -37,7 +37,7 @@ var knownRouteGaps = map[string][]routeGap{
 	},
 	"local_func_var_gin": {
 		{999, "on purpose: which function or router the variable holds at the call is not known", []string{
-			"GET /fld/field", "GET /old/moved", "GET /ptr/b", "GET /v1/x",
+			"GET /fld/field", "GET /old/moved", "GET /v1/x",
 		}},
 	},
 	"mount_prefix_param_sites_gin": {
@@ -59,6 +59,9 @@ var knownRouteGaps = map[string][]routeGap{
 			"HEAD /media/{}", "HEAD /uploads/{}", "HEAD /v1/assets/{}", "HEAD /v1/docs/{}",
 			"HEAD /v1/favicon.ico",
 		}},
+	},
+	"router_wiring_gin": {
+		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{"ANY /stripped/{}", "GET /users"}},
 	},
 	"strip_prefix_mount_gin": {
 		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{

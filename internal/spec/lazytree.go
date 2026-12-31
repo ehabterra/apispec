@@ -1728,6 +1728,14 @@ func (t *LazyTree) addEntrypointRoots(candidates []string) {
 	}
 }
 
+// CallNode is the node of a call that no root need lead to, below the function
+// that makes it.
+func (t *LazyTree) CallNode(edge *metadata.CallGraphEdge) TrackerNodeInterface {
+	t.buildRelations()
+	caller := &LazyNode{tree: t, key: t.internKey(metadata.StripToBase(edge.Caller.ID()))}
+	return &LazyNode{tree: t, key: t.internKey(strings.TrimPrefix(edge.Callee.ID(), "*")), edge: edge, parent: caller}
+}
+
 func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ...LazyTreeOption) *LazyTree {
 	t := &LazyTree{
 		meta:        meta,

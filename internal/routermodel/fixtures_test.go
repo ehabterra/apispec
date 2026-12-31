@@ -48,6 +48,7 @@ func anonymous(path string) string {
 // are served under. generator/runtime_routes_gaps_test.go lists the same.
 var mounted = map[string][]string{
 	"nested_mount_helper_gin": {"/a/{}", "/inline/{}", "/once/{}", "/v/{}", "/users"},
+	"router_wiring_gin":       {"/stripped/{}", "/users"},
 	"strip_prefix_mount_gin": {
 		"/api/v1/{}", "/deep/{}", "/first/{}", "/inline/{}", "/named/{}", "/one/users", "/outer/{}",
 		"/outer2/{}", "/std/{}", "/var/{}", "/v/{}", "/items", "/users", "/orders",

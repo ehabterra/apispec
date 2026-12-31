@@ -15,10 +15,10 @@ branch_func_var_chi
   + GET /overwritten/C
   + GET /private
   + GET /rb/other
+  + GET /sub/sub-b
   + GET /var/B
   + POST /args/item/b
   + POST /verb
-  - GET /sub/sub-a
 catchall_routes
   + GET /assets/{}
   - GET /assets{}
@@ -98,7 +98,6 @@ echo_handle_any
   - DELETE /api/items
   - DELETE /ping
   - DELETE /private
-  - GET /constkey
   - HEAD /api/items
   - HEAD /ping
   - HEAD /private
@@ -110,19 +109,14 @@ echo_handle_any
   - PATCH /private
   - POST /api/items
   - POST /ping
-  - POST /pkgheld
   - POST /private
   - PUT /ping
-  - PUT /pkgheld
   - PUT /private
-  - PUT /written
 echo_helper_group_handler
   + GET /api/unbound
 echo_v5
   + GET /assets/{}
   - GET /assets{}
-init_routes_nethttp
-  - ANY /from-var
 local_func_var_echo
   + GET /amb/alt
 local_func_var_mux
@@ -164,9 +158,10 @@ mux_package_verb_slice
   - PUT /sub-literal
 mux_path_prefix_handler
   + GET /area/item
+  + GET /front/item
   + GET /handed/{}
+  + GET /hidden/item
   + GET /noslash/{}
-  - ANY /front
   - ANY /logged-area
   - GET /handed
   - GET /handed-area
@@ -233,6 +228,13 @@ reused_group_main_mux
 router_security_receiver
   + GET /x/adm
   + GET /x/pub
+router_wiring_chi
+  + GET /branch/second
+  + GET /std/as-handler/x
+  + GET /std/as-mux/
+  + GET /std/as-mux/x
+  + GET /switch/second
+  - GET /method-value
 static_routes_echo
   + GET /docs/{}
   + GET /static/{}

@@ -526,6 +526,8 @@ type mountVisit struct {
 // Extractor provides a cleaner, more modular approach to extraction
 type Extractor struct {
 	placed []PlacedRoute // where the program serves its routes (placeRoutes)
+	// unmetRoutes are the ones no registration was found for (walkUnmet).
+	unmetRoutes []PlacedRoute
 
 	tree            TrackerTreeInterface
 	cfg             *APISpecConfig
@@ -768,6 +770,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	for _, root := range e.tree.GetRoots() {
 		e.traverseForRoutes(root, "", nil, nil, nil, &routes)
 	}
+	routes = e.walkUnmet(routes)
 	routes = mergeSameRoutes(e.placeRoutes(dropSubsumedMountPrefixes(dropPathlessCopies(routes)), e.placed))
 
 	// One registration naming several verbs becomes one route per verb. Done

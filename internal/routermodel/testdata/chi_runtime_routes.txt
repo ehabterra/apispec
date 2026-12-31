@@ -704,6 +704,26 @@ router_security_receiver GET /v/adm main.auth
 router_security_receiver GET /v/pub main.auth
 router_security_receiver GET /w/adm main.auth
 router_security_receiver GET /w/pub main.auth
+router_wiring_chi ANY /std/*
+router_wiring_chi GET /branch/first
+router_wiring_chi GET /callback/short/x
+router_wiring_chi GET /callback/typed/x
+router_wiring_chi GET /guarded/helped main.auth
+router_wiring_chi GET /handed/x
+router_wiring_chi GET /helper
+router_wiring_chi GET /method-value main.auth
+router_wiring_chi GET /nested/inner
+router_wiring_chi GET /outer
+router_wiring_chi GET /returned-a main.logged
+router_wiring_chi GET /returned-b main.logged
+router_wiring_chi GET /switch/first
+router_wiring_chi GET /with-callback/copy main.auth,main.logged
+router_wiring_chi GET /with-callback/mounted/x main.auth
+router_wiring_chi GET /with-callback/open
+router_wiring_chi GET /with-mounted/x main.auth
+router_wiring_chi GET /with/field main.auth
+router_wiring_chi GET /with/package main.auth
+router_wiring_chi GET /with/slice main.auth
 runtime_content_type_chi GET /branch-without-return
 runtime_content_type_chi GET /conditional-const-200
 runtime_content_type_chi GET /conditional-const-201

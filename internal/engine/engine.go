@@ -1592,7 +1592,7 @@ func (e *Engine) reportUnresolvedPaths() {
 		where = first.Handler
 	}
 	e.reportPhase(fmt.Sprintf(
-		"%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are NOT documented (first at %s) — "+
+		"%d registration(s) build their path at runtime, take their verbs from a variable that may change, or are made in a way that is not read, and are NOT documented (first at %s) — "+
 			"the routes they register are missing from the spec",
 		len(e.unresolvedPaths), where), 0)
 }
@@ -1713,7 +1713,7 @@ func (e *Engine) reportNoRoutes() {
 	// a different diagnosis, and the advice below would send the reader looking
 	// for an unsupported router they do not have (issue #428).
 	if len(e.unresolvedPaths) > 0 {
-		log.Printf("[engine] 0 paths documented: every registration that matched builds its path at runtime or takes its verbs from a variable that may change — see the %d line(s) above",
+		log.Printf("[engine] 0 paths documented: every registration that matched builds its path at runtime, takes its verbs from a variable that may change, or is made in a way that is not read — see the %d line(s) above",
 			len(e.unresolvedPaths))
 		return
 	}
@@ -2153,7 +2153,7 @@ func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
 			}
 		}
 		placed = append(placed, intspec.PlacedRoute{
-			Sites: r.Sites, Verbs: verbs, Path: r.Path, Group: r.Group, Holes: r.Holes, Handler: r.Handler, Guards: guards,
+			Sites: r.Sites, Verbs: verbs, Path: strings.ReplaceAll(r.Path, "{$}", ""), Group: r.Group, Holes: r.Holes, NoPath: r.NoPath, Handler: r.Handler, Guards: guards,
 		})
 	}
 	return placed

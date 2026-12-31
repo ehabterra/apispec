@@ -52,6 +52,8 @@ type Route struct {
 	Unknown string
 	// Unserved marks a route on a router that no server was seen to run.
 	Unserved bool
+	// NoPath says that the route names no path: it takes what comes to its router.
+	NoPath bool
 	// Lost says that the router is not known, so the path only has its own part.
 	Lost bool
 	// Holes names the parts of Path that are not known.
@@ -370,7 +372,7 @@ func (in *interp) routes() (out []Route) {
 				rt.Path = strings.TrimRight(rt.Path, "/") + "/*"
 			}
 			if rt.Path == "" { // the root router, with nothing behind it
-				rt.Path = "/"
+				rt.Path, rt.NoPath = "/", r.on.kind == "route"
 			}
 			on := r.on
 			for on.kind == "route" && on.parent != nil {

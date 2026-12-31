@@ -35,6 +35,9 @@ var chiOnly = map[string][]string{
 	"multi_value_return":    {"GET /bb", "GET /mx", "GET /nb", "GET /pa", "GET /tb", "GET /tbx"},
 	"package_var_group_chi": {"GET /secret"},
 	"returned_group_chi":    {"GET /notmounted"},
+	"router_wiring_chi": {
+		"GET /branch/second", "GET /switch/second", "GET /std/as-handler/x", "GET /std/as-mux/{}", "GET /std/as-mux/x",
+	},
 	// A wrapper around the mounted router: chi lists it as one handler.
 	"chi_mount_through_middleware": {"GET /api/users", "GET /ls/items"},
 	// The program stops before it registers these.
@@ -42,7 +45,10 @@ var chiOnly = map[string][]string{
 }
 
 // chiUnseen lists what chi gives and the model does not, for the same wrapper.
-var chiUnseen = map[string][]string{"chi_mount_through_middleware": {"ANY /api/{}", "ANY /ls/{}"}}
+var chiUnseen = map[string][]string{
+	"chi_mount_through_middleware": {"ANY /api/{}", "ANY /ls/{}"},
+	"router_wiring_chi":            {"ANY /std/{}"},
+}
 
 // closure is what the compiler puts behind the name of a function literal.
 var closure = regexp.MustCompile(`(\.func\d+|\.\d+|-fm|-range\d+|\[\.\.\.\])+$`)

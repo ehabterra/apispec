@@ -210,7 +210,7 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 	// way reportNoRoutes orders them, for the same reason (issue #428).
 	if len(e.unresolvedPaths) > 0 {
 		add(StrictPaths, len(e.unresolvedPaths),
-			"%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are not documented",
+			"%d registration(s) build their path at runtime, take their verbs from a variable that may change, or are made in a way that is not read, and are not documented",
 			len(e.unresolvedPaths))
 	} else if e.routeDiscovery.NothingMatched() {
 		add(StrictPaths, 1,

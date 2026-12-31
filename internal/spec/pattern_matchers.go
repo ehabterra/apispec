@@ -937,6 +937,9 @@ func isHTTPMethod(s string) bool {
 type RoutePatternMatcherImpl struct {
 	*BasePatternMatcher
 	pattern RoutePattern
+	// verbsPlaced says that the verbs of the route that is read are known from
+	// elsewhere, so a list that cannot be read here is no reason to leave it out.
+	verbsPlaced bool
 }
 
 // NewRoutePatternMatcher creates a new route pattern matcher
@@ -1137,7 +1140,7 @@ func (r *RoutePatternMatcherImpl) ExtractRoute(node TrackerNodeInterface, routeI
 	found := false
 
 	edge := node.GetEdge()
-	if r.namesOnlyUnservableVerbs(edge, node) {
+	if !r.verbsPlaced && r.namesOnlyUnservableVerbs(edge, node) {
 		return false
 	}
 	// FILL what is missing; never replace the struct.

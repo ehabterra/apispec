@@ -45,6 +45,7 @@ func TestTestdata_MuxPathPrefixHandler(t *testing.T) {
 		"/api/own":                         "GET", // a path of its own, below the prefix
 		"/api/items":                       "GET",
 		"/outer/exact":                     "GET", // the prefix and the path join
+		"/front/item":                      "GET", // a router in a field of the handler
 		"/area/item":                       "GET", // a value that embeds a router
 		"/mounted/item":                    "GET",
 		"/handed/{wildcard}":               "GET", // a helper's handler, but not its routers

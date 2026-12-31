@@ -488,6 +488,7 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	// downstream builds an operation out of one. They are reported instead:
 	// a placeholder path is not an endpoint (issue #428).
 	routes, unresolvedPaths := dropUnresolvedPathRoutes(routes)
+	unresolvedPaths = append(unresolvedPaths, extractor.unmetReports()...)
 
 	// Point each apiKey requirement at a scheme that says where the credential
 	// really travels, per the middleware's own configuration (issue #370).

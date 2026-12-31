@@ -29,12 +29,14 @@ type PlacedRoute struct {
 	// included. A route found at any of them is this one: a house router's own
 	// Get is found where the application calls it.
 	Sites []string
-	Verbs []string // empty: every verb
+	Verbs []string // empty: every verb, or not known
 	Path  string   // whole, in the framework's notation
 	// Group is the part of Path that comes from the router the route is on.
 	Group string
 	// Holes names the parts of Path, written {name}, that are not known.
-	Holes   []string
+	Holes []string
+	// NoPath marks a route that names no path.
+	NoPath  bool
 	Handler string
 	// Guards are the calls that can put middleware in front of the route, one
 	// list for each way the program can go; empty when they are not known.
