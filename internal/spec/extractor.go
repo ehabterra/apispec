@@ -587,6 +587,17 @@ type Extractor struct {
 	// read only by that function's re-visit check.
 	mountEdge *metadata.CallGraphEdge
 
+	// mountNode is the node whose prefix mountEdge joined. A helper writes one
+	// Mount call, so two calls of that helper share the edge. The node, and
+	// what hangs under it, is the invocation (issue #1248).
+	mountNode TrackerNodeInterface
+
+	// joinedMounts are the mount nodes whose prefix this walk has joined and
+	// not yet left. Two routers that mount each other through one helper reach
+	// a node already on this list. Joining it again lengthens the path and the
+	// walk does not end.
+	joinedMounts []TrackerNodeInterface
+
 	// applied lists every mount whose prefix the path holds, innermost first.
 	// Set and restored by handleMountNode, with mountEdge.
 	applied *appliedMount
@@ -1340,6 +1351,37 @@ func (e *Extractor) calledOnMountVariable(on, next *metadata.CallGraphEdge) bool
 		return false
 	}
 	return impl.identAlias(next, next.CalleeVarName) == on.CalleeRecvVarName
+}
+
+// mountJoined reports whether node is a mount whose prefix this walk has
+// joined and not yet left.
+func (e *Extractor) mountJoined(node TrackerNodeInterface) bool {
+	for _, joined := range e.joinedMounts {
+		if joined == node {
+			return true
+		}
+	}
+	return false
+}
+
+// revisitOfJoinedMount reports whether node is the mount whose prefix this
+// walk already joined, or an argument node hanging under that mount. Both
+// carry the mount's call edge. A second call of a helper that writes that
+// Mount once carries the same edge and is a different node, under the
+// helper call that entered it (issue #1248).
+func (e *Extractor) revisitOfJoinedMount(node TrackerNodeInterface) bool {
+	if e.mountNode == nil || node == nil || node.GetEdge() == nil || e.mountEdge == nil {
+		return false
+	}
+	if node.GetEdge() != e.mountEdge {
+		return false
+	}
+	for cur := node; cur != nil; cur = cur.GetParent() {
+		if cur == e.mountNode {
+			return true
+		}
+	}
+	return false
 }
 
 // sameMountCall reports whether two edges are the same mount call. Callee.ID
@@ -2235,8 +2277,15 @@ type stripBase struct {
 
 // handleMountNode handles a mount node
 func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+	// A mount already joined on this walk is a cycle: two routers mounting
+	// each other. Joining it again grows mountPath, and the visited key grows
+	// with it, so the walk would not stop. The first visit is still walking
+	// this node's children.
+	if e.mountJoined(node) {
+		return
+	}
 	outerPath, outerTags, outerDynParams, outerMW := mountPath, mountTags, mountDynParams, mountMW
-	outerEdge, outerBase, outerApplied := e.mountEdge, e.stripBase, e.applied
+	outerEdge, outerNode, outerBase, outerApplied := e.mountEdge, e.mountNode, e.stripBase, e.applied
 	// A stripped mount's prefix is what the wrapper removes from the request
 	// path the router received, and a router that never strips received the
 	// whole path matched since the last strip: the prefix already spells out
@@ -2246,9 +2295,14 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 	// argument nodes already carries the result and must not compose again,
 	// told apart by the call as the join below is.
 	stripped := len(mountInfo.Pattern.StripWrappers) > 0
-	if stripped && (node.GetEdge() == nil || node.GetEdge() != e.mountEdge) {
+	if stripped && (node.GetEdge() == nil || !e.revisitOfJoinedMount(node)) {
 		e.mountEdge = node.GetEdge()
-		defer func() { e.mountEdge, e.stripBase, e.applied = outerEdge, outerBase, outerApplied }()
+		e.mountNode = node
+		e.joinedMounts = append(e.joinedMounts, node)
+		defer func() {
+			e.joinedMounts = e.joinedMounts[:len(e.joinedMounts)-1]
+			e.mountEdge, e.mountNode, e.stripBase, e.applied = outerEdge, outerNode, outerBase, outerApplied
+		}()
 		e.applied = &appliedMount{node.GetEdge(), e.applied}
 		if len(mountInfo.DynamicParams) > 0 {
 			mountInfo.Path, mountInfo.DynamicParams = disambiguateDynamicNames(
@@ -2279,11 +2333,23 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 		// apart by the call itself, never by the rendered path: two nested
 		// unresolved groups both render `{path}`, and `/v1` nested in `/v1` is
 		// served at `/v1/v1` (issue #690).
-		join := mountPath == "" || node.GetEdge() == nil || node.GetEdge() != e.mountEdge
+		//
+		// The edge alone is not the invocation. A helper that only calls
+		// r.Mount writes that call once, so the inner mount(v, "/v", users)
+		// reached under mount(r, "/a", v) carries the same edge and was taken
+		// for a re-visit. Its prefix was dropped, and /a/v/users was documented
+		// as /a/users (issue #1248). The node joined for this walk, and the
+		// argument nodes under it, are the re-visit.
+		join := mountPath == "" || node.GetEdge() == nil || !e.revisitOfJoinedMount(node)
 		if join {
-			saved := e.mountEdge
+			savedEdge, savedNode := e.mountEdge, e.mountNode
 			e.mountEdge = node.GetEdge()
-			defer func() { e.mountEdge, e.applied = saved, outerApplied }()
+			e.mountNode = node
+			e.joinedMounts = append(e.joinedMounts, node)
+			defer func() {
+				e.joinedMounts = e.joinedMounts[:len(e.joinedMounts)-1]
+				e.mountEdge, e.mountNode, e.applied = savedEdge, savedNode, outerApplied
+			}()
 			e.applied = &appliedMount{node.GetEdge(), e.applied}
 			// A synthesized prefix name must not shadow one the enclosing prefix
 			// already carries (issue #687). Only a mount that really joins is
@@ -2376,10 +2442,10 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 			// argsOnly). A second router argument the body mounts at a fixed
 			// path of its own would otherwise also be documented under the
 			// caller's prefix, a path nothing serves.
-			innerEdge, innerBase, innerApplied := e.mountEdge, e.stripBase, e.applied
-			e.mountEdge, e.stripBase, e.applied = outerEdge, outerBase, outerApplied
+			innerEdge, innerNode, innerBase, innerApplied := e.mountEdge, e.mountNode, e.stripBase, e.applied
+			e.mountEdge, e.mountNode, e.stripBase, e.applied = outerEdge, outerNode, outerBase, outerApplied
 			e.traverseForRoutesWithVisited(child, frame, outerPath, outerTags, outerDynParams, outerMW, routes, visited)
-			e.mountEdge, e.stripBase, e.applied = innerEdge, innerBase, innerApplied
+			e.mountEdge, e.mountNode, e.stripBase, e.applied = innerEdge, innerNode, innerBase, innerApplied
 			continue
 		}
 		var newTags []string
