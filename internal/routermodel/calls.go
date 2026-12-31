@@ -1373,7 +1373,7 @@ func (in *interp) outside(fn *types.Func, name string, recv value, args []value,
 				}
 				return out
 			}
-			vs := in.unknownResults(sig, name)
+			vs := in.outsideResults(fn, sig, name)
 			vs[0] = in.one(e)
 			return pack(in, vs)
 		}
@@ -1393,7 +1393,21 @@ func (in *interp) outside(fn *types.Func, name string, recv value, args []value,
 			}
 		}
 	}
-	return pack(in, in.unknownResults(sig, name))
+	return pack(in, in.outsideResults(fn, sig, name))
+}
+
+// outsideResults is unknownResults, with the texts the function always returns.
+func (in *interp) outsideResults(fn *types.Func, sig *types.Signature, name string) []value {
+	vs := in.unknownResults(sig, name)
+	if fn == nil || !slices.ContainsFunc(slices.Collect(sig.Results().Variables()), func(v *types.Var) bool { return isString(v.Type()) }) {
+		return vs
+	}
+	for i, text := range in.sl.constantTexts(fn, len(vs)) {
+		if text != nil && isString(sig.Results().At(i).Type()) {
+			vs[i] = in.one(aStr{*text})
+		}
+	}
+	return vs
 }
 
 // passed is a value given to code that is not read: a function is run, a handler

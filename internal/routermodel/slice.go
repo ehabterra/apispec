@@ -58,6 +58,9 @@ type slicer struct {
 	bearers    []*ssa.Function  // methods in routing
 	bearing    map[*types.TypeName]bool
 	skipped    []Note // source that could not be read
+
+	texts  map[*types.Func][]*string // see constantTexts
+	parsed map[string]*parsedFile
 }
 
 type invoke struct {
@@ -72,7 +75,7 @@ func newSlicer(pkgs []*packages.Package, tab *table) *slicer {
 		module: map[*types.Package]*ssa.Package{}, info: map[*types.Package]*packages.Package{}, scanned: map[*ssa.Package]bool{},
 		known: map[*ssa.Function]bool{}, callers: map[*ssa.Function][]*ssa.Function{},
 		methods: map[string][]*ssa.Function{}, direct: map[*ssa.Function]bool{}, serves: map[*ssa.Function]bool{},
-		bearing: map[*types.TypeName]bool{}, writers: map[types.Object][]*types.Func{}, extWriters: map[*types.TypeName][]*types.Func{},
+		bearing: map[*types.TypeName]bool{}, writers: map[types.Object][]*types.Func{}, extWriters: map[*types.TypeName][]*types.Func{}, texts: map[*types.Func][]*string{}, parsed: map[string]*parsedFile{},
 	}
 	prog, ssaPkgs := s.createPackages(pkgs)
 	s.prog = prog
