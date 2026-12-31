@@ -2203,35 +2203,54 @@ func encodesAsObjectKey(keyType string, cfg *APISpecConfig, meta *metadata.Metad
 	return false
 }
 
-// writesByteArrayAsText reports whether typ is a byte array, directly
-// (type Hash [32]byte) or through other named types (type Digest Hash), with a
-// marshaler of its own. Its JSON is then the text the marshaler writes, hex or
-// base64, not the numbers of the array.
-func writesByteArrayAsText(meta *metadata.Metadata, typ *metadata.Type) bool {
-	if !declaresJSONMarshaler(meta, typ, true) {
-		return false
-	}
+// namedByteArray is the array behind a byte array type, declared directly
+// (type Hash [32]byte) or over other named types (type Digest Hash), or nil.
+// methods reports whether one of the named types behind typ, but not typ itself,
+// has a marshaler: a defined type does not get those methods.
+func namedByteArray(meta *metadata.Metadata, typ *metadata.Type) (array *typemodel.TypeRef, methods bool) {
 	for seen := map[*metadata.Type]bool{}; typ != nil && !seen[typ]; {
+		if len(seen) > 0 && declaresJSONMarshaler(meta, typ, true) {
+			methods = true
+		}
 		seen[typ] = true
 		target := meta.TypeRefOf(typ.Target)
 		if target == nil {
-			return false
+			return nil, false
 		}
 		if target.Kind == typemodel.KindArray {
-			elem := target.Elem.Raw()
-			return elem == "byte" || elem == "uint8"
+			if elem := target.Elem.Raw(); elem == "byte" || elem == "uint8" {
+				return target, methods
+			}
+			return nil, false
 		}
 		if target.Kind != typemodel.KindNamed {
-			return false
+			return nil, false
 		}
-		pkg := target.Pkg
-		if pkg == "" {
-			pkg = getStringFromPool(meta, typ.Pkg)
-		}
-		typ = typeByName(pkg, target.Name, meta)
+		typ = typeByName(cmp.Or(target.Pkg, getStringFromPool(meta, typ.Pkg)), target.Name, meta)
 	}
-	return false
+	return nil, false
 }
+
+// marshaledByteArraySchema is the schema of a byte array type with a marshaler
+// of its own, or nil. MarshalText always gives a string. What MarshalJSON writes
+// is not known; for an array of bytes it is nearly always hex or base64, and the
+// schema says that it is a guess, as for a type of another module. A marshaler with
+// a pointer receiver counts: whether it runs depends on the value at run time.
+func marshaledByteArraySchema(meta *metadata.Metadata, cfg *APISpecConfig, typ *metadata.Type) *Schema {
+	if !declaresJSONMarshaler(meta, typ, true) {
+		return nil
+	}
+	if array, _ := namedByteArray(meta, typ); array == nil {
+		return nil
+	}
+	if typeMarshalsItself(meta, typ) {
+		return &Schema{Type: "string", Description: appendConstraintNote(docComment(cfg, meta, typ.Comments), guessedMarshalerNote)}
+	}
+	return &Schema{Type: "string"}
+}
+
+// guessedMarshalerNote is lowConfidenceExternalNote for a type of the project.
+const guessedMarshalerNote = "Custom JSON marshaler; assumed string — add a typeMapping entry to set a precise schema."
 
 // declaresTextMarshaler reports whether typ's values have a MarshalText
 // method. A pointer receiver does not count: a map key is not addressable.
@@ -2423,8 +2442,7 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 	case "interface":
 		schema = generateInterfaceSchema()
 	case "alias":
-		if writesByteArrayAsText(meta, typ) {
-			schema = &Schema{Type: "string"}
+		if schema = marshaledByteArraySchema(meta, cfg, typ); schema != nil {
 			break
 		}
 		schema, newSchemas = generateAliasSchema(usedTypes, key, typ, meta, cfg, visitedTypes)
@@ -2434,9 +2452,10 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 		// its target and resolves to its shape, exactly as a named primitive
 		// does. Only a declaration whose underlying type was not recorded falls
 		// through to an opaque object (issue #333).
-		if writesByteArrayAsText(meta, typ) {
-			schema = &Schema{Type: "string"}
-		} else if underlying := getStringFromPool(meta, typ.Target); underlying != "" {
+		if schema = marshaledByteArraySchema(meta, cfg, typ); schema != nil {
+			break
+		}
+		if underlying := getStringFromPool(meta, typ.Target); underlying != "" {
 			schema, newSchemas = generateAliasSchema(usedTypes, key, typ, meta, cfg, visitedTypes)
 		} else {
 			schema = &Schema{Type: "object"}
@@ -3176,7 +3195,9 @@ func generateAliasSchema(usedTypes map[string]*Schema, key string, typ *metadata
 	// The target is a pooled id, so the ref comes from the memoized parse and
 	// is shared: clone before mutating, and render only here, at the boundary
 	// where mapGoTypeToOpenAPISchema wants a string.
-	if ref := meta.TypeRefOf(typ.Target); ref != nil {
+	if array, methods := namedByteArray(meta, typ); methods && typ.AliasOf == nil {
+		underlyingType = array.String()
+	} else if ref := meta.TypeRefOf(typ.Target); ref != nil {
 		qualified := ref.Clone()
 		if qualifyTypeRef(qualified, getStringFromPool(meta, typ.Pkg)) {
 			underlyingType = qualified.String()
@@ -3261,8 +3282,12 @@ func resolveUnderlyingType(typeName string, meta *metadata.Metadata) string {
 
 		kind := getStringFromPool(meta, typ.Kind)
 		if kind == "alias" {
-			// The target does not have the methods of typ.
-			if writesByteArrayAsText(meta, typ) {
+			// The target does not have the methods of typ, and a defined type does
+			// not have those of its target.
+			if marshaledByteArraySchema(meta, nil, typ) != nil {
+				return ""
+			}
+			if _, methods := namedByteArray(meta, typ); methods && typ.AliasOf == nil {
 				return ""
 			}
 			// Return the underlying type for alias types (like enums)
@@ -4749,7 +4774,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		if isPrimitiveElement {
 			items, newSchemas := mapGoTypeToOpenAPISchema(usedTypes, resolvedType, meta, cfg, visitedTypes)
 			maps.Copy(schemas, newSchemas)
-			if resolvedType == "byte" || resolvedType == "uint8" {
+			if (resolvedType == "byte" || resolvedType == "uint8") && lookupConfigSchema(cfg, resolvedType) == nil {
 				items.Maximum = floatBound(255)
 			}
 			if !metadata.IsPrimitiveType(elementType) {
