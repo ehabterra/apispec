@@ -161,6 +161,20 @@ var knownRouteGaps = map[string][]routeGap{
 			"ANY /v/{}", "GET /users",
 		}},
 	},
+	"strip_prefix_handler_param_gin": {
+		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{
+			"ANY /a/{}", "ANY /both/{}", "ANY /direct/{}", "ANY /hop/{}", "ANY /lstrip/{}",
+			"ANY /m-router/{}", "ANY /mwin/{}", "ANY /mwout/{}", "ANY /ornil/{}", "ANY /stacked/{}",
+			"ANY /uvar-h/{}", "ANY /uvar/{}", "ANY /vialocal/{}",
+		}},
+		{0, "gin prints the routes of a mounted engine without the prefix they are served under", []string{
+			"ANY /v/{}", "ANY /vh/{}", "ANY /vl/{}", "ANY /vmw/{}",
+			"GET /or-nil", "GET /users", "GET /via-local",
+		}},
+		{0, "on purpose: ambiguous return (router or FileServer) stays the outer route rather than guessing a mount", []string{
+			"GET /maybe-inner",
+		}},
+	},
 	"strip_prefix_mount_gin": {
 		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{
 			"ANY /api/v1/{}", "ANY /deep/{}", "ANY /first/{}", "ANY /inline/{}", "ANY /named/{}",

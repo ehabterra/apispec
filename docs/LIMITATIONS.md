@@ -210,9 +210,6 @@ right as far as they go, they just say less than your code knows.
   `--strict` doesn't report it, when the variable holds a function that returns the
   router (`mk := subA`, `if on { mk = subB }`, `r.Mount("/made", mk())`), or when a
   `switch` replaces it. Call each function by its name on its own branch.
-- **gin: a router that a helper takes as `http.Handler`** and mounts behind
-  `http.StripPrefix` loses that prefix, without a report. Give the parameter the
-  type `*gin.Engine` ([#1249](https://github.com/ehabterra/apispec/issues/1249)).
 - **A group variable that is reassigned from a helper has wrong routes.** With
   `g = sub(g, "/b")` in `main`, every route on `g` is missing. In another
   function, and with chi, the later ones are documented without `/b`. `--strict`
