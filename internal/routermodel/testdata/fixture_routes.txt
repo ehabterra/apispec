@@ -253,15 +253,15 @@ GET /ready ServeHTTP
 GET /shadow-body ServeHTTP
 GET /shadow-status ServeHTTP
 GET /stray
-GET /{Getenv}/one/ping ServeHTTP ?
-GET /{Getenv}/two/ping ServeHTTP ?
+GET /{BASE_PATH}/one/ping ServeHTTP ?
+GET /{BASE_PATH}/two/ping ServeHTTP ?
 POST /direct/items ServeHTTP
 POST /each/items ServeHTTP
 POST /from-each/items ServeHTTP
 POST /param/items ServeHTTP
 POST /plain/items ServeHTTP
-POST /{Getenv}/one/items ServeHTTP ?
-POST /{Getenv}/two/items ServeHTTP ?
+POST /{BASE_PATH}/one/items ServeHTTP ?
+POST /{BASE_PATH}/two/items ServeHTTP ?
 == mount_param_field
 GET /a1/y1
 GET /a2/y2
@@ -350,7 +350,8 @@ GET /one/own
 GET /sa/owna
 GET /sb/ownb
 GET /sc/owna
-GET /{Getenv}/own ?
+GET /{KEEP}/own ?
+GET /{PREFIX}/own ?
 == mount_prefix_param_sites_mux
 GET /a/own
 GET /b/own
@@ -565,7 +566,7 @@ GET /concat%s
 GET /fixed/a
 GET /fixed/c
 GET /fixed/users
-GET /fixed/{Getenv} ?
+GET /fixed/{ROUTE} ?
 GET /helper
 GET /hop/books
 GET /ident
@@ -573,7 +574,7 @@ GET /only
 GET /plain
 GET /v2/orders
 GET /v3/formatted
-GET /x/{Getenv} ?
+GET /x/{ROUTE} ?
 == wrapper_router
 DELETE /users/{id}
 GET /api-items

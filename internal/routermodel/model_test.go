@@ -310,7 +310,7 @@ func main() {
 	r.Run()
 }
 `)
-	want(t, res, "GET /{Getenv}/x ?", "GET /sure", "GET /maybe")
+	want(t, res, "GET /{BASE}/x ?", "GET /sure", "GET /maybe")
 }
 
 // A switch that starts as false but that unread code can set must not decide.

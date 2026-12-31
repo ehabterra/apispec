@@ -16,7 +16,7 @@ GET /pb/x handler
 GET /spec/ handler
 GET /spec/a/a1 handler,handler,check
 GET /spec/top handler
-GET /{Getenv}/based ?
-GET /{Getenv}/{Getenv}/twice ?
+GET /{BASE}/based ?
+GET /{BASE}/{BASE}/twice ?
 POST /spec/f/filled handler,wrap
 PUT /wrapped github.com/gin-gonic/gin.WrapF

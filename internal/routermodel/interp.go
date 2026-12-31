@@ -634,7 +634,7 @@ func (in *interp) load(c *cell) value {
 	}
 	if in.escaped(c) {
 		v, _ := in.get(c.id)
-		return in.join(v, in.unk(c.label()))
+		return in.join(v, in.setting(c.field, c.label()))
 	}
 	if aggregate(c.typ) {
 		return in.one(aRef{c, true})
@@ -653,7 +653,7 @@ func (in *interp) load(c *cell) value {
 		}
 	}
 	if in.writtenElsewhere(c) {
-		v = in.join(v, in.unk(c.label()))
+		v = in.join(v, in.setting(c.field, c.label()))
 	}
 	return v
 }
@@ -921,13 +921,19 @@ func (in *interp) constant(x *ssa.Const) value {
 func (in *interp) global(g *ssa.Global) value {
 	t := g.Type().(*types.Pointer).Elem()
 	if in.sl.module[g.Pkg.Pkg] == nil { // another module's variable
+		if k, ok := in.tab.kindOf(t); ok && !aggregate(t) && in.tab.framework(g.Pkg.Pkg) == k.fw {
+			c := in.baseCell(0, g.Pos(), g.Pkg.Pkg.Path()+"."+g.Name(), t)
+			in.born(c)
+			in.put(c.id, in.one(aObj{in.defaultRouter(k)}))
+			return in.one(aRef{c, false})
+		}
 		if _, isFunc := t.Underlying().(*types.Signature); isFunc || in.sl.isHandler(t) {
 			c := in.baseCell(0, g.Pos(), g.Pkg.Pkg.Path()+"."+g.Name(), t)
 			in.born(c)
 			in.put(c.id, in.one(aExt{name: g.Pkg.Pkg.Path() + "." + g.Name(), v: in.tup(nil)}))
 			return in.one(aRef{c, false})
 		}
-		return in.unk(g.Name())
+		return in.setting(g.Object(), g.Name())
 	}
 	in.initialise(g.Pkg)
 	c := in.baseCell(0, g.Pos(), g.Pkg.Pkg.Path()+"."+g.Name(), t)
@@ -1136,6 +1142,11 @@ func (in *interp) unary(f *frame, x *ssa.UnOp) (out value) {
 			case aObj:
 				out = in.join(out, in.one(a))
 			case aUnk:
+				if fa, ok := x.X.(*ssa.FieldAddr); ok {
+					fld := fa.X.Type().Underlying().(*types.Pointer).Elem().Underlying().(*types.Struct).Field(fa.Field)
+					out = in.join(out, in.setting(fld, fld.Name()))
+					continue
+				}
 				out = in.join(out, in.unk(label(x.X)))
 			}
 		}
@@ -1179,7 +1190,7 @@ func (in *interp) field(v value, t types.Type, i int, addr bool) (out value) {
 				out = in.join(out, in.unk(fld.Name()))
 			}
 		case aUnk:
-			out = in.join(out, in.unk(fld.Name()))
+			out = in.join(out, in.setting(fld, fld.Name()))
 		}
 	}
 	return out

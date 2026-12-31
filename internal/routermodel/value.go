@@ -337,7 +337,7 @@ func hasHole(s string) bool { return strings.Contains(s, holeMark) }
 func holes(s string) (names []string) {
 	parts := strings.Split(s, holeMark)
 	for i := 1; i < len(parts); i += 2 {
-		names = append(names, parts[i])
+		names = append(names, strings.TrimPrefix(parts[i], settingMark))
 	}
 	return names
 }
@@ -345,7 +345,7 @@ func holes(s string) (names []string) {
 func render(s string) string {
 	parts := strings.Split(s, holeMark)
 	for i := 1; i < len(parts); i += 2 {
-		parts[i] = "{" + parts[i] + "}"
+		parts[i] = "{" + strings.TrimPrefix(parts[i], settingMark) + "}"
 	}
 	return strings.Join(parts, "")
 }

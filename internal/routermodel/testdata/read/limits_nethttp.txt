@@ -14,5 +14,5 @@ ANY /visit/1
 ANY /visit/2
 ANY /w1
 ANY /w2
-ANY /{Getenv}/based ?
-ANY /{Getenv}/{Getenv}/fmt ?
+ANY /{BASE}/based ?
+ANY /{BASE}/{BASE}/fmt ?

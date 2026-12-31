@@ -1,0 +1,104 @@
+package http
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+	"unsafe"
+)
+
+// ApispecDump are the walkers of the router libraries in the program: each lists
+// the routes of the handler if that is one of its routers.
+var ApispecDump []func(h Handler, prefix string) bool
+
+type apispecPattern struct {
+	pattern string
+	handler Handler
+}
+
+type apispecCut struct {
+	prefix  string
+	handler Handler
+}
+
+var (
+	apispecMuxes  = map[*ServeMux][]apispecPattern{}
+	apispecStrips = map[unsafe.Pointer]apispecCut{}
+	apispecLimits []apispecPattern // the ServeMux patterns around a router, which sees the whole path
+)
+
+func apispecKey(h Handler) unsafe.Pointer {
+	if f, ok := h.(HandlerFunc); ok {
+		return *(*unsafe.Pointer)(unsafe.Pointer(&f))
+	}
+	return nil
+}
+
+// The wait lets every server of the program tell its routes before one failure ends it.
+func apispecServe(s *Server) {
+	defer time.Sleep(2 * time.Second)
+	h := s.Handler
+	if h == nil {
+		h = DefaultServeMux
+	}
+	ApispecServe(h)
+}
+
+func ApispecServe(h Handler) {
+	if !ApispecWalk(h, "") {
+		fmt.Fprintf(os.Stdout, "APISPEC OTHER %T\n", h)
+	}
+}
+
+// ApispecWalk lists the routes behind h, and reports whether h is a router.
+func ApispecWalk(h Handler, prefix string) bool {
+	if h == nil {
+		return false
+	}
+	if cut, ok := apispecStrips[apispecKey(h)]; ok && apispecKey(h) != nil {
+		return ApispecWalk(cut.handler, prefix+cut.prefix)
+	}
+	if t, ok := h.(*timeoutHandler); ok {
+		return ApispecWalk(t.handler, prefix)
+	}
+	if mux, ok := h.(*ServeMux); ok {
+		for _, p := range apispecMuxes[mux] {
+			verb, path, found := strings.Cut(p.pattern, " ")
+			if !found {
+				verb, path = "ANY", p.pattern
+			}
+			if i := strings.IndexByte(path, '/'); i > 0 {
+				path = path[i:]
+			}
+			path = strings.TrimSpace(path)
+			apispecLimits = append(apispecLimits, apispecPattern{pattern: prefix + path})
+			router := ApispecWalk(p.handler, prefix)
+			apispecLimits = apispecLimits[:len(apispecLimits)-1]
+			if !router {
+				ApispecRoute(verb, prefix+strings.TrimSuffix(path, "{$}"), "")
+			}
+		}
+		return true
+	}
+	for _, dump := range ApispecDump {
+		if dump(h, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ApispecRoute prints a route that the patterns around its router let through.
+func ApispecRoute(verb, path, middleware string) {
+	for _, l := range apispecLimits {
+		if strings.HasSuffix(l.pattern, "/") {
+			if !strings.HasPrefix(path+"/", l.pattern) {
+				return
+			}
+		} else if path != l.pattern {
+			return
+		}
+	}
+	fmt.Fprintln(os.Stdout, "APISPEC", verb, path, middleware)
+}

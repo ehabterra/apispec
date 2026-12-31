@@ -1,23 +1,20 @@
 package chi
 
 import (
-	"fmt"
 	"net/http"
-	"os"
 	"reflect"
 	"runtime"
 	"strings"
 )
 
 func init() {
-	http.ApispecDump = func(h http.Handler) bool {
+	http.ApispecDump = append(http.ApispecDump, func(h http.Handler, prefix string) bool {
 		mux, ok := h.(*Mux)
-		if !ok {
-			return false
+		if ok {
+			apispecWalk(mux, prefix, nil)
 		}
-		apispecWalk(mux, "", nil)
-		return true
-	}
+		return ok
+	})
 }
 
 func apispecNames(mws []func(http.Handler) http.Handler) []string {
@@ -55,7 +52,7 @@ func apispecWalk(r Routes, prefix string, outer []string) {
 			if chain, ok := handler.(*ChainHandler); ok {
 				names = append(append([]string{}, mws...), apispecNames(chain.Middlewares)...)
 			}
-			fmt.Fprintf(os.Stdout, "APISPEC %s %s %s\n", method, path, strings.Join(names, ","))
+			http.ApispecRoute(method, path, strings.Join(names, ","))
 		}
 	}
 }

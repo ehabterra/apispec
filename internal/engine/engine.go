@@ -2138,6 +2138,9 @@ func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
 	}
 	placed := make([]intspec.PlacedRoute, 0, len(model.Routes))
 	for _, r := range model.Routes {
+		if r.Lost {
+			continue // the walk says as much
+		}
 		placed = append(placed, intspec.PlacedRoute{
 			Sites: r.Sites, Verbs: r.Verbs, Path: r.Path, Holes: r.Holes, Handler: r.Handler,
 		})

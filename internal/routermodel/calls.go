@@ -19,6 +19,7 @@ import (
 	"go/token"
 	"go/types"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -807,8 +808,11 @@ func (in *interp) frameworkFunc(fw *Framework, o *types.Func, args []value, avs 
 	return in.apply(row, k, o.Name(), d, args, avs, ctx, false), true
 }
 
+// defaultKey is the identity of the router a library has of its own.
+func defaultKey(fw *Framework) objectKey { return objectKey{name: "default " + fw.Name} }
+
 func (in *interp) defaultRouter(k typeKind) *object {
-	d := in.object(objectKey{name: "default " + k.fw.Name}, k)
+	d := in.object(defaultKey(k.fw), k)
 	if _, ok := in.get(-d.cell.id); !ok {
 		in.fresh(d, in.noList(), nil)
 	}
@@ -865,7 +869,7 @@ func (in *interp) pathsAt(i int, args []value, avs []ssa.Value) []string {
 	if i == None || i >= len(args) {
 		return []string{""}
 	}
-	return in.texts(avs[i], in.unbox(args[i]))
+	return in.usual(in.texts(avs[i], in.unbox(args[i])))
 }
 
 // maxLists bounds the lists one variadic argument can be.
@@ -1002,7 +1006,7 @@ func (in *interp) pathArg(v value) (paths []string, sure, ok bool) {
 			return nil, false, false
 		}
 		if isString(b.t) {
-			ts := in.texts(nil, b.v.vs[0])
+			ts := in.usual(in.texts(nil, b.v.vs[0]))
 			paths, sure = append(paths, ts...), sure && len(ts) == 1
 			continue
 		}
@@ -1064,7 +1068,9 @@ func (in *interp) mount(o *object, p string, h value, whole bool, on *object, ve
 		if x.o == o.root() {
 			continue
 		}
-		mounted = true
+		// Other modules add routes to a library's own router (net/http/pprof), so
+		// without any of the project's it stays a handler like another.
+		mounted = mounted || x.o != in.objects[defaultKey(x.o.fw)] || slices.ContainsFunc(in.regList, func(r *registration) bool { return r.on.root() == x.o })
 		l := link{parent: o, path: p, whole: whole, covers: o.fw.join(o.within(), p), on: on, verbs: verbs}
 		if whole {
 			l.path = x.strip
@@ -1364,6 +1370,9 @@ func (in *interp) outside(fn *types.Func, name string, recv value, args []value,
 	if pkg != "" {
 		full = pkg + "." + name
 	}
+	if key := in.settingName(args, avs, sig); key != "" {
+		return pack(in, in.outsideResults(fn, sig, settingMark+key))
+	}
 	var handlers value
 	for i, a := range args {
 		if avs[i] != nil && in.sl.isHandler(avs[i].Type()) {
@@ -1407,6 +1416,30 @@ func (in *interp) outside(fn *types.Func, name string, recv value, args []value,
 	}
 	return pack(in, in.outsideResults(fn, sig, name))
 }
+
+// settingName is the key of a call that reads a text by its name, such as
+// os.Getenv("API_PREFIX"): what is not known is better named after the key.
+func (in *interp) settingName(args []value, avs []ssa.Value, sig *types.Signature) string {
+	if sig.Results().Len() == 0 || !isString(sig.Results().At(0).Type()) {
+		return ""
+	}
+	key := ""
+	for i, a := range args {
+		if avs[i] == nil || !isString(avs[i].Type()) {
+			continue
+		}
+		texts := in.texts(avs[i], a)
+		if key != "" || len(texts) != 1 {
+			return ""
+		}
+		if key = texts[0]; !settingKey.MatchString(key) {
+			return ""
+		}
+	}
+	return key[strings.LastIndexAny(key, ".-")+1:]
+}
+
+var settingKey = regexp.MustCompile(`^[A-Za-z]\w*([.-]\w+)*$`)
 
 // outsideResults is unknownResults, with the texts the function always returns.
 func (in *interp) outsideResults(fn *types.Func, sig *types.Signature, name string) []value {

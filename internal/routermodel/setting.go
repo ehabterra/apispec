@@ -1,0 +1,209 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package routermodel
+
+import (
+	"cmp"
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"reflect"
+	"slices"
+	"strings"
+
+	"golang.org/x/tools/go/packages"
+)
+
+// A setting is a text that comes from outside the program, such as the base path
+// of a configuration. What it is by default is often written in the program all
+// the same, and then that is where the routes are.
+
+// settingMark is the first character of the name of a hole that is a setting.
+const settingMark = "="
+
+// setting is the value of a field or variable that something outside the project
+// may have written.
+func (in *interp) setting(o types.Object, label string) value {
+	v, ok := o.(*types.Var)
+	if !ok || !isString(v.Type()) {
+		return in.unk(label)
+	}
+	out := in.unk(settingMark + label)
+	if text, ok := in.sl.usually(v.Origin()); ok {
+		out = in.join(out, in.one(aStr{text}))
+	}
+	return out
+}
+
+// written is what a scan of the source says of a field's value.
+type written struct {
+	texts []string
+	// other: it is given something that is not a constant. always: in a function
+	// that never leaves it as it was.
+	other, always bool
+}
+
+// usually is the text a field has when nothing outside sets it: the one constant
+// the program gives it, or the empty one where the program itself leaves it so.
+func (s *slicer) usually(o types.Object) (string, bool) {
+	w := s.written[o]
+	switch {
+	case w == nil:
+		return "", false
+	case len(w.texts) == 1:
+		return w.texts[0], true
+	}
+	return "", len(w.texts) == 0 && w.other && !w.always
+}
+
+func (s *slicer) writes(o types.Object) *written {
+	v, ok := o.(*types.Var)
+	if !ok || !isString(v.Type()) {
+		return nil
+	}
+	w := s.written[v.Origin()]
+	if w == nil {
+		w = &written{}
+		s.written[v.Origin()] = w
+	}
+	return w
+}
+
+func (w *written) text(info *types.Info, e ast.Expr) bool {
+	val := info.Types[e].Value
+	if val == nil || val.Kind() != constant.String {
+		return false
+	}
+	if text := constant.StringVal(val); !slices.Contains(w.texts, text) {
+		w.texts = append(w.texts, text)
+	}
+	return true
+}
+
+// scanSettings records what the package gives its text fields.
+func (s *slicer) scanSettings(p *packages.Package) {
+	info := p.TypesInfo
+	if info == nil {
+		return
+	}
+	for _, file := range p.Syntax {
+		sure := map[ast.Node]bool{} // the assignments that run whenever their function does
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.FuncDecl:
+				if n.Body != nil {
+					for _, stmt := range n.Body.List {
+						if hasReturn(stmt) {
+							break
+						}
+						sure[stmt] = true
+					}
+				}
+			case *ast.StructType:
+				for _, f := range n.Fields.List {
+					if text, ok := defaultTag(f.Tag); ok {
+						for _, name := range f.Names {
+							if w := s.writes(info.Defs[name]); w != nil && !slices.Contains(w.texts, text) {
+								w.texts = append(w.texts, text)
+							}
+						}
+					}
+				}
+			case *ast.CompositeLit:
+				for _, elt := range n.Elts {
+					if kv, ok := elt.(*ast.KeyValueExpr); ok {
+						if key, ok := kv.Key.(*ast.Ident); ok {
+							if w := s.writes(info.Uses[key]); w != nil && !w.text(info, kv.Value) {
+								w.other, w.always = true, true
+							}
+						}
+					}
+				}
+			case *ast.AssignStmt:
+				if n.Tok == token.DEFINE {
+					return true
+				}
+				for i, l := range n.Lhs {
+					sel, ok := ast.Unparen(l).(*ast.SelectorExpr)
+					if !ok {
+						continue
+					}
+					w := s.writes(info.Uses[sel.Sel])
+					if w == nil || len(n.Lhs) == len(n.Rhs) && n.Tok == token.ASSIGN && w.text(info, n.Rhs[i]) {
+						continue
+					}
+					w.other, w.always = true, w.always || sure[n]
+				}
+			}
+			return true
+		})
+	}
+}
+
+func hasReturn(n ast.Node) (found bool) {
+	ast.Inspect(n, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// defaultTag is the default a configuration library finds in a struct tag.
+func defaultTag(tag *ast.BasicLit) (string, bool) {
+	if tag == nil {
+		return "", false
+	}
+	for _, key := range []string{"default", "envDefault", "env-default"} {
+		if text, ok := reflect.StructTag(strings.Trim(tag.Value, "`")).Lookup(key); ok {
+			return text, true
+		}
+	}
+	return "", false
+}
+
+// usual leaves out the texts with a setting in them when the program gives
+// others: those are where the routes are unless somebody changes the setting.
+func (in *interp) usual(texts []string) []string {
+	known := slices.DeleteFunc(slices.Clone(texts), hasSetting)
+	if len(known) == 0 {
+		return texts
+	}
+	return known
+}
+
+func hasSetting(s string) bool { return strings.Contains(s, holeMark+settingMark) }
+
+// withoutSettings is a path with each setting in it left empty.
+func withoutSettings(path string) string {
+	parts := strings.Split(path, holeMark)
+	out := parts[0]
+	for i := 1; i+1 < len(parts); i += 2 {
+		if strings.HasPrefix(parts[i], settingMark) {
+			if strings.HasSuffix(out, "/") {
+				parts[i+1] = strings.TrimPrefix(parts[i+1], "/")
+			}
+		} else {
+			out += holeMark + parts[i] + holeMark
+		}
+		out += parts[i+1]
+	}
+	return cmp.Or(out, "/")
+}

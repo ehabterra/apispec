@@ -50,6 +50,8 @@ type Route struct {
 	Unknown string
 	// Unserved marks a route on a router that no server was seen to run.
 	Unserved bool
+	// Lost says that the router is not known, so the path only has its own part.
+	Lost bool
 	// Holes names the parts of Path that are not known.
 	Holes []string
 	// Sites are the calls the registration was reached through, itself included,
@@ -256,6 +258,7 @@ type place struct {
 	base    string // the part of path that comes from outside the root
 	mw      value
 	unknown string
+	lost    bool // the router itself is not known
 	served  bool
 	// limited: only requests with one of verbs get here.
 	limited bool
@@ -265,6 +268,7 @@ type place struct {
 }
 
 func (in *interp) routes() (out []Route) {
+	var raw []string // the path of each route, its holes still marked
 	for _, r := range in.regList {
 		own := in.verbsOf(r.on, r.verbs)
 		for _, p := range in.places(r.on, r.mw, "", map[*object]bool{}) {
@@ -282,14 +286,38 @@ func (in *interp) routes() (out []Route) {
 			if rt.Path == "" { // the root router, with nothing behind it
 				rt.Path = "/"
 			}
+			rt.Lost = p.lost
 			rt.Holes, rt.from = holes(p.path), r.from
 			rt.Middleware = in.lists(in.chain(p.mw, r.own))
 			rt.Handler = in.nameOf(r.handler)
 			if rt.Unknown == "" && hasHole(p.path) {
 				rt.Unknown = "a part of the path is not known"
 			}
-			out = append(out, rt)
+			out, raw = append(out, rt), append(raw, p.path)
 		}
+	}
+	return withDefaults(out, raw)
+}
+
+// withDefaults drops the routes that another one is when a setting is left as it
+// is: `if base != "" { r = r.Group(base) }` registers at one of two places.
+func withDefaults(routes []Route, raw []string) []Route {
+	type place struct {
+		pos           token.Position
+		path, handler string
+	}
+	known := map[place]bool{}
+	for i, r := range routes {
+		if !hasSetting(raw[i]) {
+			known[place{r.Pos, r.Path, r.Handler}] = true
+		}
+	}
+	out := routes[:0]
+	for i, r := range routes {
+		if hasSetting(raw[i]) && known[place{r.Pos, render(withoutSettings(raw[i])), r.Handler}] {
+			continue
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -361,7 +389,7 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 			hs = []handed{{wraps: in.noList()}}
 		}
 		for _, h := range hs {
-			out = append(out, place{path: o.fw.join(h.strip, at), base: h.strip, mw: in.chain(h.wraps, mw), unknown: why, served: in.served[root] || root.unknown})
+			out = append(out, place{path: o.fw.join(h.strip, at), base: h.strip, mw: in.chain(h.wraps, mw), unknown: why, lost: root.unknown, served: in.served[root] || root.unknown})
 		}
 	}
 	for _, l := range links {
@@ -405,7 +433,7 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 			if only != "" {
 				p.path, p.exact = l.parent.fw.join(up.base, only), true
 			}
-			p.unknown = cmp.Or(up.unknown, why)
+			p.unknown, p.lost = cmp.Or(up.unknown, why), up.lost || root.unknown
 			out = append(out, p)
 			if len(out) >= maxPlaces {
 				in.note(o.pos, "served at too many places; the rest is left out")
@@ -543,6 +571,9 @@ func (fw *Framework) join(a, b string) string {
 	case b == "":
 		return a
 	case fw.Join == JoinText:
+		if strings.HasPrefix(b, holeMark) && a != "" && !strings.HasSuffix(a, "/") {
+			return a + "/" + b // what is not known is taken to begin as a path does
+		}
 		return a + b
 	case fw.Join == JoinClean:
 		p := path.Join("/", a, b)

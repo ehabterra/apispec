@@ -10,8 +10,8 @@ GET /keep
 GET /new/a
 GET /quiet
 GET /r1/all
-GET /{Getenv}/field ?
-GET /{Getenv}/typed ?
+GET /{PREFIX}/field ?
+GET /{PREFIX}/typed ?
 GET /{Join} ?
 GET /{too many texts} ?
 PUT /api/by-name

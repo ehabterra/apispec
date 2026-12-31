@@ -8,7 +8,7 @@ GET /maybe auth
 GET /rep/{ReplaceAll} ?
 GET /split/{unknown} ?
 GET /splitn/{unknown} ?
-GET /up/{Getenv} ?
+GET /up/{BASE} ?
 GET /val/{arg0} |auth ?
-GET /{Getenv} ?
+GET /{BASE} ?
 GET /{Sprintf} ?

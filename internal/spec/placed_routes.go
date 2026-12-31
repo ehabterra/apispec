@@ -167,12 +167,15 @@ func placeOne(r *RouteInfo, p PlacedRoute) *RouteInfo {
 	if servedPath(r) != plainPath(p.Path) {
 		c.MountPath, c.Path, c.PathEmpty = "", p.Path, false
 		c.DynamicParams = slices.Clone(p.Holes)
-		c.PathUnresolved, c.PrefixUnknown, c.GroupUnknown, c.VariableUnknown = false, false, false, false
+		c.PrefixUnknown = false
 	}
-	if len(p.Verbs) > 0 && r.MethodExplicit {
+	c.GroupUnknown, c.VariableUnknown = false, false
+	c.PathUnresolved = len(p.Holes) > 0 && pathIsAllPlaceholders(ownedPath(&c, c.OpenAPIPath()), p.Holes)
+	if len(p.Verbs) > 0 {
 		if have := append([]string{r.Method}, r.ExtraMethods...); !sameSet(have, p.Verbs) {
 			c.Method, c.ExtraMethods = p.Verbs[0], slices.Clone(p.Verbs[1:])
 		}
+		c.MethodExplicit, c.MethodGuessed = true, false
 	}
 	return &c
 }
