@@ -68,7 +68,7 @@ func (s *gateScan) bodyOf(given []gateValue, fn *types.Func) (*gateScan, *ast.Bl
 	if params.Len() != len(given) {
 		return nil, nil // f(g()), with the results of g as its arguments
 	}
-	inner := &gateScan{info: decl.info, fset: s.fset, declared: s.declared, depth: s.depth + 1, env: map[types.Object]gateValue{}, words: s.words}
+	inner := &gateScan{info: decl.info, fset: s.fset, declared: s.declared, emptyVars: s.emptyVars, depth: s.depth + 1, env: map[types.Object]gateValue{}, words: s.words}
 	for i := range params.Len() {
 		inner.env[params.At(i)] = given[i]
 	}
@@ -82,6 +82,7 @@ type checkRun struct {
 	last     types.Type // of the last result, the one that is the answer
 	named    bool       // the results have names
 	accepted bool       // a return was reached that lets the caller go on
+	broke    bool       // a break was reached, which goes on behind the statement
 }
 
 // list runs statements, and reports whether what follows them is reached.
@@ -106,28 +107,30 @@ func (c *checkRun) run(stmt ast.Stmt, perhaps bool) bool {
 	case *ast.LabeledStmt:
 		return c.run(stmt.Stmt, perhaps)
 	case *ast.BranchStmt:
-		c.accepted = c.accepted || stmt.Tok == token.GOTO
-		// A break or continue goes on somewhere behind it.
+		c.accepted = c.accepted || stmt.Tok == token.GOTO || stmt.Label != nil
+		c.broke = c.broke || stmt.Tok == token.BREAK
 	case *ast.IfStmt:
 		return c.either(stmt, perhaps)
 	case *ast.SwitchStmt:
 		c.run(stmt.Init, perhaps)
-		if chain := switchChain(stmt); chain != nil {
-			return c.run(chain, perhaps)
-		}
-		return c.clauses(stmt.Body)
+		return c.leftBy(func() bool {
+			if chain := switchChain(stmt); chain != nil {
+				return c.run(chain, perhaps)
+			}
+			return c.clauses(stmt.Body)
+		})
 	case *ast.TypeSwitchStmt:
 		c.run(stmt.Init, perhaps)
-		return c.clauses(stmt.Body)
+		return c.leftBy(func() bool { return c.clauses(stmt.Body) })
 	case *ast.SelectStmt:
-		return c.clauses(stmt.Body)
+		return c.leftBy(func() bool { return c.clauses(stmt.Body) })
 	case *ast.ForStmt:
 		c.run(stmt.Init, perhaps)
 		if stmt.Cond != nil {
 			c.eval(stmt.Cond)
 		}
 		c.rewritten(stmt)
-		c.branch(stmt.Body, stmt.Post)
+		c.leftBy(func() bool { return c.branch(stmt.Body, stmt.Post) })
 	case *ast.RangeStmt:
 		for _, v := range []ast.Expr{stmt.Key, stmt.Value} {
 			if v != nil {
@@ -135,7 +138,7 @@ func (c *checkRun) run(stmt ast.Stmt, perhaps bool) bool {
 			}
 		}
 		c.rewritten(stmt)
-		c.branch(stmt.Body)
+		c.leftBy(func() bool { return c.branch(stmt.Body) })
 	case *ast.DeferStmt:
 		// It may change a result that has a name, whatever a return says.
 		c.accepted = c.accepted || c.named
@@ -150,6 +153,17 @@ func (c *checkRun) run(stmt ast.Stmt, perhaps bool) bool {
 		c.stmt(stmt, gateScope{nested: perhaps})
 	}
 	return true
+}
+
+// leftBy runs a statement that a break leaves, and reports whether what follows
+// it is reached.
+func (c *checkRun) leftBy(run func() bool) bool {
+	outer := c.broke
+	c.broke = false
+	goesOn := run()
+	goesOn = goesOn || c.broke
+	c.broke = outer
+	return goesOn
 }
 
 // either runs the branches of an if that can be taken.
@@ -182,7 +196,7 @@ func (c *checkRun) is(cond ast.Expr, want bool) bool {
 // what follows when that is reached from them.
 func (c *checkRun) branch(stmts ...ast.Stmt) bool {
 	before := maps.Clone(c.env)
-	if c.list(stmts, true) {
+	if c.list(stmts, true) || c.broke {
 		return true
 	}
 	c.env = before
@@ -248,9 +262,9 @@ func (c *checkRun) lets(result ast.Expr) bool {
 func (c *checkRun) isError(expr ast.Expr) bool {
 	switch e := expr.(type) {
 	case *ast.Ident:
-		return c.failed[c.info.ObjectOf(e)] || isPackageVar(e, c.info)
+		return c.failed[c.info.ObjectOf(e)] || isPackageVar(e, c.info) && !c.holdsNil(e)
 	case *ast.SelectorExpr:
-		return isPackageVar(e, c.info)
+		return isPackageVar(e, c.info) && !c.holdsNil(e)
 	case *ast.UnaryExpr:
 		return e.Op == token.AND
 	case *ast.CompositeLit:

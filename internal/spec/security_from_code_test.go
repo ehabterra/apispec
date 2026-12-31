@@ -139,3 +139,23 @@ func TestBothRequired(t *testing.T) {
 		t.Errorf("one: %v", got)
 	}
 }
+
+// An inferred credential that gets the name of a scheme the operation requires
+// already keeps the scopes of that one, in whatever order the two are read.
+func TestNameInferredSchemesKeepsScopes(t *testing.T) {
+	bearer := credential{scheme: "bearer"}
+	cfg := &APISpecConfig{SecuritySchemes: map[string]SecurityScheme{"tokenAuth": {Type: "http", Scheme: "bearer"}}}
+	for range 50 {
+		routes := []*RouteInfo{
+			{Security: []SecurityRequirement{{"tokenAuth": {"admin"}, bearer.key(): {}}}},
+			{Security: []SecurityRequirement{{bearer.key(): nil}}},
+		}
+		nameInferredSchemes(routes, cfg, map[string]credential{bearer.key(): bearer}, nil)
+		if got := routes[0].Security[0]; len(got) != 1 || !slices.Equal(got["tokenAuth"], []string{"admin"}) {
+			t.Fatalf("security = %v, want tokenAuth with admin", got)
+		}
+		if got := routes[1].Security[0]["tokenAuth"]; got == nil || len(got) != 0 {
+			t.Fatalf("scopes = %#v, want an empty list", got)
+		}
+	}
+}

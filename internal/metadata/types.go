@@ -341,6 +341,8 @@ type Metadata struct {
 	changed map[string][]string
 	// declared is only set while the gates are recorded.
 	declared map[*types.Func]declaredFunc
+	// emptyVars, as declared, are the package variables declared without a value.
+	emptyVars map[types.Object]bool
 	// uses is the positions each object is read at, by the info of the file
 	// they are in; built when a literal kept in a local asks (usesOf).
 	uses map[*types.Info]map[types.Object][]token.Pos

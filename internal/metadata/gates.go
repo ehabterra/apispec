@@ -43,6 +43,11 @@ type GateExit struct {
 	// Calls are the calls the block always makes: those in nested blocks are
 	// not listed.
 	Calls []CallRef
+	// Before are the calls that have always run when the block is reached.
+	Before []CallRef
+	// Ran is set when one of them ran the handler: it is too late to stop the
+	// request.
+	Ran bool
 	// ReturnedVar is the package variable the block returns, as in
 	// `return echo.ErrUnauthorized`.
 	ReturnedVar *PackageValue
@@ -105,7 +110,7 @@ func (m *Metadata) recordGates(file *ast.File, info *types.Info, pkgName string,
 		return
 	}
 	record := func(key string, body *ast.BlockStmt, sig *types.Signature) {
-		s := &gateScan{info: info, fset: fset, declared: m.declared}
+		s := &gateScan{info: info, fset: fset, declared: m.declared, emptyVars: m.emptyVars}
 		if gates := s.function(body, sig); gates != nil && key != "" {
 			if m.gates == nil {
 				m.gates = map[string]*Gates{}
@@ -155,6 +160,44 @@ func (m *Metadata) recordGates(file *ast.File, info *types.Info, pkgName string,
 type declaredFunc struct {
 	body *ast.BlockStmt
 	info *types.Info
+}
+
+// emptyVars lists the variables the packages declare without a value: an error
+// of these is nil, or was given to it when the program runs.
+func emptyVars(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info) map[types.Object]bool {
+	found := map[types.Object]bool{}
+	for _, files := range pkgs {
+		for _, file := range files {
+			info := fileToInfo[file]
+			if info == nil {
+				continue
+			}
+			for _, decl := range file.Decls {
+				gen, ok := decl.(*ast.GenDecl)
+				if !ok || gen.Tok != token.VAR {
+					continue
+				}
+				for _, spec := range gen.Specs {
+					value, ok := spec.(*ast.ValueSpec)
+					for i := 0; ok && i < len(value.Names); i++ {
+						if len(value.Values) == 0 || len(value.Values) == len(value.Names) && info.Types[value.Values[i]].IsNil() {
+							found[info.Defs[value.Names[i]]] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	return found
+}
+
+// holdsNil reports whether a package variable may hold nil.
+func (s *gateScan) holdsNil(expr ast.Expr) bool {
+	name, ok := expr.(*ast.Ident)
+	if sel, isSel := expr.(*ast.SelectorExpr); isSel {
+		name, ok = sel.Sel, true
+	}
+	return ok && s.emptyVars[s.info.Uses[name]]
 }
 
 // declaredFuncs lists the functions the packages declare.
@@ -438,8 +481,11 @@ type gateScan struct {
 	failed map[types.Object]bool
 	// declared are the functions of the project, for the checks a body calls.
 	// depth is how many calls deep the scanned body is in one.
-	declared map[*types.Func]declaredFunc
-	depth    int
+	declared  map[*types.Func]declaredFunc
+	emptyVars map[types.Object]bool
+	// sig is what the scanned function takes.
+	sig   *types.Signature
+	depth int
 }
 
 // writtenValue is a value by its name, "" for any, and by what it is put into,
@@ -587,6 +633,7 @@ func returnStmts(node ast.Node) []*ast.ReturnStmt {
 
 // handler scans the body that handles the request.
 func (s *gateScan) handler(body *ast.BlockStmt, sig *types.Signature) *Gates {
+	s.sig = sig
 	s.params = map[types.Object]bool{}
 	for v := range sig.Params().Variables() {
 		// What is read back from the response is not the client's.
@@ -628,7 +675,7 @@ func (s *gateScan) handler(body *ast.BlockStmt, sig *types.Signature) *Gates {
 		gates.Exits = append(gates.Exits, e.exit)
 	}
 	if !always {
-		tail := s.exit(rest)
+		tail := s.exitBehind(gateScope{}, body.List, rest)
 		gates.Tail = &tail
 		useful = useful || len(tail.Returns) > 0
 	}
@@ -647,6 +694,82 @@ type gateScope struct {
 	last bool
 	// unless are the reads that must have found something to get here.
 	unless []readGroup
+	// before are the calls that have always run to get here, and ran is set when
+	// one of them runs the handler.
+	before []CallRef
+	ran    bool
+}
+
+// after is the scope behind a statement.
+func (s *gateScan) after(at gateScope, stmt ast.Stmt) gateScope {
+	at.before = append(slices.Clip(at.before), s.block([]ast.Stmt{stmt}, nil).Calls...)
+	at.ran = at.ran || s.runsHandler(stmt)
+	return at
+}
+
+// runsHandler reports whether a statement always runs what comes behind the
+// middleware: next(c) and next.ServeHTTP(w, r) hand on all that the middleware is
+// given, and c.Next() is a method of the one value that it is given.
+func (s *gateScan) runsHandler(stmt ast.Stmt) bool {
+	switch stmt := stmt.(type) {
+	case *ast.ExprStmt, *ast.AssignStmt, *ast.DeclStmt:
+	case *ast.BlockStmt:
+		return slices.ContainsFunc(stmt.List, s.runsHandler)
+	case *ast.IfStmt:
+		return stmt.Init != nil && s.runsHandler(stmt.Init)
+	default:
+		return false
+	}
+	if s.sig == nil || s.sig.Params().Len() == 0 {
+		return false
+	}
+	runs := false
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			runs = runs || s.handsOn(call)
+		}
+		return true
+	})
+	return runs
+}
+
+func (s *gateScan) handsOn(call *ast.CallExpr) bool {
+	of := s.info.TypeOf(call.Fun)
+	if of == nil {
+		return false
+	}
+	sig, ok := of.Underlying().(*types.Signature)
+	if !ok {
+		return false
+	}
+	params := s.sig.Params()
+	if sig.Params().Len() > 0 {
+		if fn := calledFunc(call, s.info); fn != nil {
+			if _, ok := s.declared[fn.Origin()]; ok {
+				return false // audit(w, r): a function of the project
+			}
+		}
+		return types.Identical(types.NewTuple(unnamed(params)...), types.NewTuple(unnamed(sig.Params())...))
+	}
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok || params.Len() != 1 {
+		return false
+	}
+	recv, ok := ast.Unparen(sel.X).(*ast.Ident)
+	return ok && s.info.Uses[recv] == params.At(0) &&
+		(sig.Results().Len() == 0 || sig.Results().Len() == 1 && isErrorType(sig.Results().At(0).Type()))
+}
+
+// unnamed are the parameters by their types alone.
+func unnamed(params *types.Tuple) []*types.Var {
+	out := make([]*types.Var, params.Len())
+	for i := range out {
+		out[i] = types.NewParam(token.NoPos, nil, "", params.At(i).Type())
+	}
+	return out
 }
 
 // list scans statements that run one after the other. It returns the statements
@@ -663,6 +786,7 @@ func (s *gateScan) list(stmts []ast.Stmt, at gateScope) (rest []ast.Stmt, always
 		if len(s.exits) != before {
 			rest = stmts[i+1:]
 		}
+		at = s.after(at, stmt)
 	}
 	return rest, false
 }
@@ -877,7 +1001,7 @@ func (s *gateScan) leaving(stmts []ast.Stmt, at gateScope, reads []readGroup) {
 	inner := at
 	inner.nested, inner.last = true, false
 	rest, _ := s.list(stmts, inner)
-	s.exits = append(s.exits, gateExit{exit: s.exit(rest), reads: reads, unless: at.unless})
+	s.exits = append(s.exits, gateExit{exit: s.exitBehind(at, stmts, rest), reads: reads, unless: at.unless})
 	s.env = outer
 }
 
@@ -1000,6 +1124,16 @@ func (s *gateScan) exit(stmts []ast.Stmt) GateExit {
 	return exit
 }
 
+// exitBehind is exit for rest, the end of stmts, with what ran before it.
+func (s *gateScan) exitBehind(at gateScope, stmts, rest []ast.Stmt) GateExit {
+	exit := s.exit(rest)
+	for _, stmt := range stmts[:len(stmts)-len(rest)] {
+		at = s.after(at, stmt)
+	}
+	exit.Before, exit.Ran = at.before, at.ran
+	return exit
+}
+
 // block lists what a list of statements always does.
 func (s *gateScan) block(stmts []ast.Stmt, exit *GateExit) GateExit {
 	if exit == nil {
@@ -1032,6 +1166,9 @@ func (s *gateScan) block(stmts []ast.Stmt, exit *GateExit) GateExit {
 // returned records the error a block returns.
 func (s *gateScan) returned(result ast.Expr, exit *GateExit) {
 	if isPackageVar(result, s.info) {
+		if s.holdsNil(result) {
+			return
+		}
 		name, ok := result.(*ast.Ident)
 		if sel, isSel := result.(*ast.SelectorExpr); isSel {
 			name, ok = sel.Sel, true
@@ -1450,10 +1587,10 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 	args := gateValue{}
 	given := make([]gateValue, len(call.Args))
 	for i, arg := range call.Args {
-		if s.isContextArg(call, i) {
-			continue
-		}
 		v := s.eval(arg)
+		if s.isContextArg(call, i) {
+			continue // but it may have filled a variable
+		}
 		given[i] = v
 		if unary, ok := ast.Unparen(arg).(*ast.UnaryExpr); ok && unary.Op == token.AND {
 			defer s.filled(unary.X, call)
@@ -1765,6 +1902,12 @@ func (s *gateScan) forcedEqual(xe, ye ast.Expr, want bool) []readGroup {
 			same = true
 		}
 	default:
+		if x.when == opaque && s.info.Types[ye].Value != nil {
+			return nil // key+"guest" != "guest"
+		}
+		if isErrorType(s.info.TypeOf(xe)) {
+			return nil // err == http.ErrNoCookie is what a read gives for nothing
+		}
 		// Another value: a key that is not there does not match it. For a bool
 		// that is the constant true.
 		if x.when == isTrue && s.info.Types[ye].Value != nil {
