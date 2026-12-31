@@ -209,24 +209,6 @@ func (t *LazyTree) buildReachIndex() {
 
 	t.reach = computeReach(roots, childrenOf, matches)
 
-	// A call the same function still makes is still walked when --max-args
-	// leaves out another path to it. That call does not make the cut matter:
-	// the nested many(..., many(..., Get("q"))) case keeps q. A match reached
-	// only through some other function does not count, or a handler passed
-	// through a helper would stop being reported when the route loses it.
-	type preservedCall struct {
-		pos, pkg, name, recv int
-	}
-	normalMatch := map[preservedCall]bool{}
-	for id, reached := range t.reach {
-		if !reached || !matches(id) || specOf[id].arg != nil {
-			continue
-		}
-		if edge := specEdge(specOf[id]); edge != nil {
-			normalMatch[preservedCall{edge.Position, edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType}] = true
-		}
-	}
-
 	// The arguments MaxArgsPerFunction left out are nobody's children, so they
 	// are not in the answer above, and a caller must not count as reaching a
 	// match through one. Judging them can plan further calls that are cut.
@@ -271,14 +253,7 @@ func (t *LazyTree) buildReachIndex() {
 			if owner := t.specNode(specOf[id]).argOwnerEdge(); owner != nil {
 				owners = append(owners, owner)
 			}
-			if !matches(id) {
-				return false
-			}
-			matched := specEdge(specOf[id])
-			if matched == nil {
-				return true
-			}
-			return !normalMatch[preservedCall{matched.Position, edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType}]
+			return matches(id)
 		})
 		// Asked only now: a call is known to be cut once it has been planned.
 		for _, owner := range owners {
