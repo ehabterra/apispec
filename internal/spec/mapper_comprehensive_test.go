@@ -1052,27 +1052,25 @@ func testMapGoTypeToOpenAPISchema_ArrayTypes(t *testing.T) {
 	usedTypes := make(map[string]*Schema)
 
 	arrayTests := []struct {
-		goType            string
-		expectedType      string
-		expectedFormat    string
-		expectedMaxLength *int
-		expectedMaxItems  *int
-		expectedMinItems  *int
-		description       string
+		goType           string
+		expectedType     string
+		expectedMaxItems *int
+		expectedMinItems *int
+		description      string
 	}{
 		{
-			goType:            "[16]byte",
-			expectedType:      "string",
-			expectedFormat:    "byte",
-			expectedMaxLength: func() *int { size := 16; return &size }(),
-			description:       "Fixed-size byte array should be converted to string with maxLength",
+			goType:           "[16]byte",
+			expectedType:     "array",
+			expectedMaxItems: func() *int { size := 16; return &size }(),
+			expectedMinItems: func() *int { size := 16; return &size }(),
+			description:      "encoding/json writes a fixed-size byte array as numbers, not as base64",
 		},
 		{
-			goType:            "[32]byte",
-			expectedType:      "string",
-			expectedFormat:    "byte",
-			expectedMaxLength: func() *int { size := 32; return &size }(),
-			description:       "32-byte array should be converted to string with maxLength 32",
+			goType:           "[32]byte",
+			expectedType:     "array",
+			expectedMaxItems: func() *int { size := 32; return &size }(),
+			expectedMinItems: func() *int { size := 32; return &size }(),
+			description:      "encoding/json writes a fixed-size byte array as numbers, not as base64",
 		},
 		{
 			goType:           "[5]int",
@@ -1106,16 +1104,6 @@ func testMapGoTypeToOpenAPISchema_ArrayTypes(t *testing.T) {
 
 			if schema.Type != tt.expectedType {
 				t.Errorf("Expected type %s, got %s for %s", tt.expectedType, schema.Type, tt.goType)
-			}
-
-			if tt.expectedFormat != "" && schema.Format != tt.expectedFormat {
-				t.Errorf("Expected format %s, got %s for %s", tt.expectedFormat, schema.Format, tt.goType)
-			}
-
-			if tt.expectedMaxLength != nil {
-				if boundInt(schema.MaxLength) != *tt.expectedMaxLength {
-					t.Errorf("Expected maxLength %d, got %d for %s", *tt.expectedMaxLength, boundInt(schema.MaxLength), tt.goType)
-				}
 			}
 
 			if tt.expectedMaxItems != nil {
