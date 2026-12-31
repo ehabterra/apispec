@@ -86,6 +86,7 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 		routes []*RouteInfo
 		placed []int
 	}
+	defer e.withdrawReports()
 	var out []*RouteInfo
 	groups := map[string]*group{}
 	var order []string
@@ -164,9 +165,24 @@ func registrationPosition(r *RouteInfo) string {
 // placeSite places the routes found at one call.
 func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute) []*RouteInfo {
 	var out []*RouteInfo
-	none := true
-	for _, i := range at {
+	none, known := true, true
+	for n, i := range at {
 		p := placed[i]
+		same := func(j int) bool {
+			q := placed[j]
+			return p.Path == q.Path && p.Handler == q.Handler && sameSet(p.Verbs, q.Verbs)
+		}
+		if slices.ContainsFunc(at[:n], same) {
+			continue
+		}
+		// One call that registers a path twice, with another guard in each round
+		// of a loop: which of them serves is up to the library.
+		p.Guards = slices.Clone(p.Guards)
+		for _, j := range at[n+1:] {
+			if same(j) {
+				p.Guards = append(p.Guards, placed[j].Guards...)
+			}
+		}
 		if p.Mount {
 			continue
 		}
@@ -185,8 +201,16 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 			continue
 		}
 		one := placeOne(best, p)
-		e.guardPlaced(one, p)
+		e.placing = true
+		known = e.guardPlaced(one, p) && known
+		e.placing = false
 		out = append(out, one)
+	}
+	if known && len(out) > 0 {
+		if e.settledSites == nil {
+			e.settledSites = map[string]bool{}
+		}
+		e.settledSites[registrationPosition(out[0])] = true
 	}
 	if len(out) == 0 && none {
 		return found
@@ -275,10 +299,11 @@ func placeOne(r *RouteInfo, p PlacedRoute) *RouteInfo {
 }
 
 // guardPlaced sets the security of a route by the calls that guard it where it is
-// served. What each of them adds is read as for any other call.
-func (e *Extractor) guardPlaced(r *RouteInfo, p PlacedRoute) {
+// served, and reports whether they are known. What each of them adds is read as
+// for any other call.
+func (e *Extractor) guardPlaced(r *RouteInfo, p PlacedRoute) bool {
 	if len(e.securityMatchers) == 0 || len(p.Guards) == 0 {
-		return
+		return false
 	}
 	// A guard that is only there under a condition is documented, as everywhere:
 	// the way with every one of them stands for the others.
@@ -293,7 +318,7 @@ func (e *Extractor) guardPlaced(r *RouteInfo, p PlacedRoute) {
 		for _, g := range way {
 			i := slices.IndexFunc(most, func(m PlacedGuard) bool { return m.PlacedCall == g.PlacedCall })
 			if i < 0 {
-				return
+				return false
 			}
 			for _, fn := range g.Passed {
 				if !slices.Contains(most[i].Passed, fn) {
@@ -314,6 +339,45 @@ func (e *Extractor) guardPlaced(r *RouteInfo, p PlacedRoute) {
 	}
 	r.Security, r.SecuritySchemeShapes = nil, nil
 	e.secure(r, definite, speculative)
+	return true
+}
+
+// securityReport is middleware that is listed as not known, and the registrations
+// it was met at.
+type securityReport struct {
+	list   *[]MiddlewareRef
+	ref    MiddlewareRef
+	sites  map[string]bool
+	placed bool // met again when the routes were at their places
+}
+
+// report puts middleware on one of the lists of what is not known, once.
+func (e *Extractor) report(list *[]MiddlewareRef, key string, ref MiddlewareRef) {
+	r := e.securityReports[key]
+	if r == nil {
+		if e.securityReports == nil {
+			e.securityReports = map[string]*securityReport{}
+		}
+		r = &securityReport{list: list, ref: ref, sites: map[string]bool{}}
+		e.securityReports[key] = r
+		*list = append(*list, ref)
+	}
+	r.sites[e.securingAt] = true
+	r.placed = r.placed || e.placing
+}
+
+// withdrawReports takes back what the walk did not know and the router model did:
+// the guards of every route it was met at are known, and it is none of them.
+func (e *Extractor) withdrawReports() {
+	for _, r := range e.securityReports {
+		settled := !r.placed
+		for site := range r.sites {
+			settled = settled && e.settledSites[site]
+		}
+		if settled {
+			*r.list = slices.DeleteFunc(*r.list, func(m MiddlewareRef) bool { return m == r.ref })
+		}
+	}
 }
 
 func weight(way []PlacedGuard) (n int) {
@@ -361,7 +425,7 @@ func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard, others []Pla
 		return refs
 	}
 	var adds []MiddlewareRef
-	for _, fn := range g.Passed {
+	for _, fn := range slices.Concat(g.Passed, others) {
 		ref := fn.ref()
 		if slices.ContainsFunc(known, func(k MiddlewareRef) bool { return middlewareBaseID(k) == middlewareBaseID(ref) }) {
 			continue
@@ -376,12 +440,11 @@ func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard, others []Pla
 	}
 	if len(adds) > 0 && len(others) > 0 {
 		// One of them, so they count when they ask for the same.
-		alts := &MiddlewareAlternatives{Undecided: len(adds) > 1 || len(others) > 1, Refs: adds}
-		for _, fn := range others {
-			alts.Refs = append(alts.Refs, fn.ref())
-		}
 		one := adds[0]
-		one.Alts = alts
+		one.Alts = &MiddlewareAlternatives{Undecided: len(g.Passed) > 1 || len(others) > 1}
+		for _, fn := range slices.Concat(g.Passed, others) {
+			one.Alts.Refs = append(one.Alts.Refs, fn.ref())
+		}
 		adds = []MiddlewareRef{one}
 	}
 	return append(slices.Clone(refs), adds...)
