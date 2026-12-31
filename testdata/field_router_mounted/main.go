@@ -21,6 +21,14 @@ func lost(m chi.Router)   { m.Get("/lost", item) }
 func rooted(m chi.Router) { m.Get("/rooted", item) }
 func nested(m chi.Router) { m.Get("/nested", item) }
 
+func extra(m chi.Router) { m.Get("/extra", item) }
+
+func build() *Server {
+	b := &Server{router: chi.NewRouter()}
+	b.router.Get("/own", item)
+	return b
+}
+
 func main() {
 	r := chi.NewRouter()
 
@@ -36,6 +44,11 @@ func main() {
 	sub := chi.NewRouter()
 	nested(sub)
 	root.router.Mount("/v1", sub)
+
+	// Built elsewhere: the mount finds these routes, and adds its prefix.
+	b := build()
+	extra(b.router)
+	r.Mount("/built", b.router)
 
 	_ = http.ListenAndServe(":8080", r)
 }

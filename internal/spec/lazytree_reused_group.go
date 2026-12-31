@@ -880,8 +880,8 @@ func (t *LazyTree) groupUnknownAt(edge *metadata.CallGraphEdge) bool {
 //
 // Where the router is a new one that a function makes and hands on, all the
 // places it goes to are known, and they decide alone: see misplaced.
-func (n *LazyNode) routerUnknown() bool {
-	if misplaced, known := n.misplaced(); known {
+func (n *LazyNode) routerUnknown(applied *appliedMount) bool {
+	if misplaced, known := n.misplaced(applied); known {
 		return misplaced
 	}
 	reg := n
@@ -899,7 +899,7 @@ func (n *LazyNode) routerUnknown() bool {
 // nowhere, or only by calls n is beneath, is where the document says. known is
 // false when the router was not made by the program for this one variable, or
 // not all the places it goes to are found (metadata.ValueUseAt).
-func (n *LazyNode) misplaced() (misplaced, known bool) {
+func (n *LazyNode) misplaced(applied *appliedMount) (misplaced, known bool) {
 	if n.tree.mountPrefix == nil {
 		return false, false
 	}
@@ -911,7 +911,7 @@ func (n *LazyNode) misplaced() (misplaced, known bool) {
 		// Only the function it is read in is looked at, so nothing there says
 		// that a field's router is mounted nowhere.
 		mounts := n.tree.mountsOfField(arg, from)
-		misplaced = len(mounts) > 0 && !n.beneath(mounts)
+		misplaced = len(mounts) > 0 && !n.beneath(mounts) && !applied.among(mounts, n.tree)
 		return misplaced, misplaced
 	}
 	use, ok := n.tree.meta.ValueUseAt(arg.GetPosition())
@@ -929,11 +929,29 @@ func (n *LazyNode) misplaced() (misplaced, known bool) {
 		}
 	}
 	if mounts := n.tree.mountsAmong(use.Calls); len(mounts) > 0 {
-		return !n.beneath(mounts), true
+		return !n.beneath(mounts) && !applied.among(mounts, n.tree), true
 	}
 	// The router another struct holds may be the one mounted there.
 	mounts := n.tree.mountsAmong(use.Shared)
 	return false, len(mounts) == 0 || n.beneath(mounts)
+}
+
+// appliedMount is a mount whose prefix the walk has added to the path, inside
+// the one it was reached through. A mount can add its prefix to routes it does
+// not hang above (MountInfo.RouterArg), which beneath cannot see.
+type appliedMount struct {
+	edge  *metadata.CallGraphEdge
+	outer *appliedMount
+}
+
+// among reports whether one of the calls, named by useSite, was applied.
+func (m *appliedMount) among(sites map[string]bool, t *LazyTree) bool {
+	for ; m != nil; m = m.outer {
+		if m.edge != nil && sites[t.useSite(m.edge)] {
+			return true
+		}
+	}
+	return false
 }
 
 // beneath reports whether n hangs under one of the calls, named by useSite.

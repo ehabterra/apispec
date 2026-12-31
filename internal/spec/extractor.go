@@ -587,6 +587,10 @@ type Extractor struct {
 	// read only by that function's re-visit check.
 	mountEdge *metadata.CallGraphEdge
 
+	// applied lists every mount whose prefix the path holds, innermost first.
+	// Set and restored by handleMountNode, with mountEdge.
+	applied *appliedMount
+
 	// stripBase is the prefix composed at the innermost enclosing stripped
 	// mount, empty outside one: the part of the request path a strip wrapper
 	// already removed before the router the walk is in saw it. A nested strip
@@ -1444,7 +1448,7 @@ func (e *Extractor) executeRoutePattern(node TrackerNodeInterface, routeInfo *Ro
 		}
 		if n, ok := node.(*LazyNode); ok {
 			routeInfo.VariableUnknown = n.pathUnknown(routeInfo.Path)
-			routeInfo.PrefixUnknown = n.routerUnknown()
+			routeInfo.PrefixUnknown = n.routerUnknown(e.applied)
 		}
 	}
 
@@ -2232,7 +2236,7 @@ type stripBase struct {
 // handleMountNode handles a mount node
 func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
 	outerPath, outerTags, outerDynParams, outerMW := mountPath, mountTags, mountDynParams, mountMW
-	outerEdge, outerBase := e.mountEdge, e.stripBase
+	outerEdge, outerBase, outerApplied := e.mountEdge, e.stripBase, e.applied
 	// A stripped mount's prefix is what the wrapper removes from the request
 	// path the router received, and a router that never strips received the
 	// whole path matched since the last strip: the prefix already spells out
@@ -2244,7 +2248,8 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 	stripped := len(mountInfo.Pattern.StripWrappers) > 0
 	if stripped && (node.GetEdge() == nil || node.GetEdge() != e.mountEdge) {
 		e.mountEdge = node.GetEdge()
-		defer func() { e.mountEdge, e.stripBase = outerEdge, outerBase }()
+		defer func() { e.mountEdge, e.stripBase, e.applied = outerEdge, outerBase, outerApplied }()
+		e.applied = &appliedMount{node.GetEdge(), e.applied}
 		if len(mountInfo.DynamicParams) > 0 {
 			mountInfo.Path, mountInfo.DynamicParams = disambiguateDynamicNames(
 				mountInfo.Path, mountInfo.DynamicParams, templateParamNames(outerBase.path, outerBase.dynParams))
@@ -2278,7 +2283,8 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 		if join {
 			saved := e.mountEdge
 			e.mountEdge = node.GetEdge()
-			defer func() { e.mountEdge = saved }()
+			defer func() { e.mountEdge, e.applied = saved, outerApplied }()
+			e.applied = &appliedMount{node.GetEdge(), e.applied}
 			// A synthesized prefix name must not shadow one the enclosing prefix
 			// already carries (issue #687). Only a mount that really joins is
 			// renamed.
@@ -2370,10 +2376,10 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 			// argsOnly). A second router argument the body mounts at a fixed
 			// path of its own would otherwise also be documented under the
 			// caller's prefix, a path nothing serves.
-			innerEdge, innerBase := e.mountEdge, e.stripBase
-			e.mountEdge, e.stripBase = outerEdge, outerBase
+			innerEdge, innerBase, innerApplied := e.mountEdge, e.stripBase, e.applied
+			e.mountEdge, e.stripBase, e.applied = outerEdge, outerBase, outerApplied
 			e.traverseForRoutesWithVisited(child, frame, outerPath, outerTags, outerDynParams, outerMW, routes, visited)
-			e.mountEdge, e.stripBase = innerEdge, innerBase
+			e.mountEdge, e.stripBase, e.applied = innerEdge, innerBase, innerApplied
 			continue
 		}
 		var newTags []string

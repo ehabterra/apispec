@@ -30,7 +30,7 @@ func TestTestdata_FieldRouterMounted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/rooted", "/v1/nested"} {
+	for _, path := range []string{"/rooted", "/v1/nested", "/built/own", "/built/extra"} {
 		if item, ok := out.Paths[path]; !ok || item.Get == nil {
 			t.Errorf("GET %s is not documented", path)
 		}
