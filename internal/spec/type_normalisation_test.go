@@ -212,7 +212,7 @@ func TestGenerateAliasSchemaQualifiesTarget(t *testing.T) {
 	}
 
 	t.Run("named slice of a named type qualifies the element", func(t *testing.T) {
-		schema, _ := generateAliasSchema(map[string]*Schema{}, newType("Nested", "other", "[]Point"), meta, DefaultAPISpecConfig(), nil)
+		schema, _ := generateAliasSchema(map[string]*Schema{}, "", newType("Nested", "other", "[]Point"), meta, DefaultAPISpecConfig(), nil)
 		if schema == nil || schema.Type != "array" || schema.Items == nil {
 			t.Fatalf("Nested = %+v, want an array", schema)
 		}
@@ -225,7 +225,7 @@ func TestGenerateAliasSchemaQualifiesTarget(t *testing.T) {
 	})
 
 	t.Run("a primitive target is untouched", func(t *testing.T) {
-		schema, _ := generateAliasSchema(map[string]*Schema{}, newType("Count", "alias", "int"), meta, DefaultAPISpecConfig(), nil)
+		schema, _ := generateAliasSchema(map[string]*Schema{}, "", newType("Count", "alias", "int"), meta, DefaultAPISpecConfig(), nil)
 		if schema == nil || schema.Type != "integer" {
 			t.Errorf("Count = %+v, want an integer schema with no qualification applied", schema)
 		}
@@ -237,7 +237,7 @@ func TestGenerateAliasSchemaQualifiesTarget(t *testing.T) {
 			"[2]int64":       "array",
 			"map[string]int": "object",
 		} {
-			schema, _ := generateAliasSchema(map[string]*Schema{}, newType("T", "other", target), meta, DefaultAPISpecConfig(), nil)
+			schema, _ := generateAliasSchema(map[string]*Schema{}, "", newType("T", "other", target), meta, DefaultAPISpecConfig(), nil)
 			if schema == nil || schema.Type != want {
 				t.Errorf("target %q = %+v, want type %q", target, schema, want)
 			}
