@@ -903,8 +903,12 @@ func (n *LazyNode) misplaced() (misplaced, known bool) {
 			return false, false
 		}
 	}
-	mounts := n.tree.mountsAmong(use.Calls)
-	return len(mounts) > 0 && !n.beneath(mounts), true
+	if mounts := n.tree.mountsAmong(use.Calls); len(mounts) > 0 {
+		return !n.beneath(mounts), true
+	}
+	// The router another struct holds may be the one mounted there.
+	mounts := n.tree.mountsAmong(use.Shared)
+	return false, len(mounts) == 0 || n.beneath(mounts)
 }
 
 // beneath reports whether n hangs under one of the calls, named by useSite.

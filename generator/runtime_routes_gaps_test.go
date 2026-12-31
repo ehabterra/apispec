@@ -153,7 +153,7 @@ var knownRouteGaps = map[string][]routeGap{
 	},
 	"strip_prefix_mount_gin": {
 		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{
-			"ANY /api/v1/{}", "ANY /deep/{}", "ANY /inline/{}", "ANY /std/{}", "ANY /var/{}",
+			"ANY /api/v1/{}", "ANY /deep/{}", "ANY /first/{}", "ANY /inline/{}", "ANY /std/{}", "ANY /var/{}",
 		}},
 		{0, "gin prints the routes of a mounted engine without the prefix they are served under", []string{
 			"GET /items", "GET /users", "POST /orders",

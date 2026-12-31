@@ -25,7 +25,12 @@ import (
 // variable, that reads q as guard says.
 const methodGuardSource = `package main
 
-import "net/http"
+import (
+	"net/http"
+	"net/url"
+)
+
+var _ url.URL
 
 const lower = "post"
 
@@ -78,4 +83,11 @@ func TestMethodGuardWritesAndSpelling(t *testing.T) {
 	assertGuardedQuery(t, "literal in an arm", `var keep func()
 		if r.Method == "GET" { keep = func() { `+read+` } }
 		if keep != nil { keep() }`, true)
+	assertGuardedQuery(t, "method set by a range", `for r.Method = range map[string]bool{"GET": true} { }
+		if r.Method == "GET" { `+read+` }`, true)
+	// The helper tests one request and reads the URL of another.
+	assertGuardedQuery(t, "a part of another request", seed+`read := func(q *http.Request, u *url.URL) {
+			if q.Method == "GET" { _ = u.Query().Get("q") }
+		}
+		read(other, r.URL)`, true)
 }

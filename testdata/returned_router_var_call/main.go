@@ -11,6 +11,7 @@ func registerNamed(m *http.ServeMux)  { m.HandleFunc("GET /named", h) }
 func registerRoot(m *http.ServeMux)   { m.HandleFunc("GET /root", h) }
 func registerServed(m *http.ServeMux) { m.HandleFunc("GET /served", h) }
 func registerStored(m *http.ServeMux) { m.HandleFunc("GET /stored", h) }
+func registerShared(m *http.ServeMux) { m.HandleFunc("GET /shared", h) }
 func registerListed(m *http.ServeMux) { m.HandleFunc("GET /listed", h) }
 
 func deep() *http.ServeMux {
@@ -75,6 +76,12 @@ func main() {
 	for _, m := range listed() {
 		root.Handle("/l/", http.StripPrefix("/l", m))
 	}
+
+	// The mux of net/http can be mounted anywhere.
+	shared := http.DefaultServeMux
+	register := registerShared
+	register(shared)
+	root.Handle("/d/", http.StripPrefix("/d", http.DefaultServeMux))
 
 	go func() { _ = http.ListenAndServe(":8081", newServer().handler) }()
 	_ = http.ListenAndServe(":8080", root)

@@ -50,6 +50,10 @@ func recordMethodSpans(file *ast.File, info *types.Info, fset *token.FileSet, me
 			for _, lhs := range x.Lhs {
 				meta.RequestMethodWritten = meta.RequestMethodWritten || isMethodOfRequest(lhs, info) || isWholeRequest(lhs, info)
 			}
+		case *ast.RangeStmt:
+			for _, target := range []ast.Expr{x.Key, x.Value} {
+				meta.RequestMethodWritten = meta.RequestMethodWritten || isMethodOfRequest(target, info) || isWholeRequest(target, info)
+			}
 		case *ast.UnaryExpr:
 			if x.Op == token.AND {
 				meta.RequestMethodWritten = meta.RequestMethodWritten || isMethodOfRequest(x.X, info)
@@ -103,13 +107,22 @@ func spelledAsSent(cond ast.Expr, info *types.Info) bool {
 
 // servedRequest returns the request a function serves: its only *http.Request
 // parameter, and only while the body never rebinds it. Nil otherwise, as a
-// test of any other request says nothing about what this one can read.
+// test of any other request says nothing about what this one can read. Nil too
+// for a function that takes a part of a request besides, as the part can be of
+// another one: `inspect(other, r.URL)`.
 func servedRequest(sig *ast.FuncType, body *ast.BlockStmt, info *types.Info) types.Object {
 	var served []types.Object
 	for _, field := range sig.Params.List {
 		for _, name := range field.Names {
-			if o := info.Defs[name]; o != nil && o.Type().String() == "*net/http.Request" {
+			o := info.Defs[name]
+			if o == nil {
+				continue
+			}
+			switch o.Type().String() {
+			case "*net/http.Request":
 				served = append(served, o)
+			case "*net/url.URL", "net/url.URL", "net/url.Values", "net/http.Header":
+				return nil
 			}
 		}
 	}

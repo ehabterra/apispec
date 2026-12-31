@@ -23,7 +23,8 @@ import (
 
 // Routers a helper fills through a function variable and returns. One that is
 // mounted, or only served, has complete paths and is not reported. One that is
-// mounted from a field or a slice lacks a prefix that is not found, and is.
+// mounted from a field or a slice lacks a prefix that is not found, and is. So is
+// one of another module, which can be mounted out of sight.
 func TestTestdata_ReturnedRouterVarCall(t *testing.T) {
 	gen := NewGenerator(spec.DefaultHTTPConfig())
 	out, err := gen.GenerateFromDirectory("../testdata/returned_router_var_call")
@@ -31,17 +32,16 @@ func TestTestdata_ReturnedRouterVarCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	noDanglingRefs(t, out)
-	have := mapPathKeys(out.Paths)
-	slices.Sort(have)
-	if want := []string{"/listed", "/n/named", "/root", "/served", "/stored", "/v/deep"}; !slices.Equal(have, want) {
-		t.Errorf("paths %v, want %v", have, want)
+	have := operationsOf(out)
+	if want := []string{"GET /listed", "GET /n/named", "GET /root", "GET /served", "GET /shared", "GET /stored", "GET /v/deep"}; !slices.Equal(have, want) {
+		t.Errorf("operations %v, want %v", have, want)
 	}
 	var unknown []string
 	for _, r := range gen.UnknownPrefixes() {
 		unknown = append(unknown, r.Path)
 	}
 	slices.Sort(unknown)
-	if want := []string{"/listed", "/stored"}; !slices.Equal(unknown, want) {
+	if want := []string{"/listed", "/shared", "/stored"}; !slices.Equal(unknown, want) {
 		t.Errorf("reported as without prefix: %v, want %v", unknown, want)
 	}
 }
@@ -56,10 +56,11 @@ func TestTestdata_StripPrefixMount(t *testing.T) {
 		want []string
 	}{
 		{"gin", spec.DefaultGinConfig(), []string{
-			"/api/v1/users", "/deep/orders", "/docs", "/files/{p}", "/inline/users", "/lost/{p}", "/std/{p}", "/var/items",
+			"GET /api/v1/users", "GET /docs", "GET /files/{p}", "GET /first/users", "GET /inline/users", "GET /lost/{p}",
+			"GET /one/users", "GET /std/{p}", "GET /unknown/{p}", "GET /var/items", "POST /deep/orders",
 		}},
 		{"echo", spec.DefaultEchoConfig(), []string{
-			"/api/v1/users", "/files/{wildcard}", "/inline/users", "/std/{wildcard}", "/var/items",
+			"GET /api/v1/users", "GET /files/{wildcard}", "GET /inline/users", "GET /std/{wildcard}", "GET /var/items",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -69,14 +70,26 @@ func TestTestdata_StripPrefixMount(t *testing.T) {
 				t.Fatal(err)
 			}
 			noDanglingRefs(t, out)
-			have := mapPathKeys(out.Paths)
-			slices.Sort(have)
-			if !slices.Equal(have, tt.want) {
-				t.Errorf("paths %v, want %v", have, tt.want)
+			if have := operationsOf(out); !slices.Equal(have, tt.want) {
+				t.Errorf("operations %v, want %v", have, tt.want)
 			}
 			if unknown := gen.UnknownPrefixes(); len(unknown) != 0 {
 				t.Errorf("reported as without prefix: %v", unknown)
 			}
 		})
 	}
+}
+
+// operationsOf lists the operations as "VERB /path", sorted.
+func operationsOf(out *spec.OpenAPISpec) []string {
+	var ops []string
+	for path, item := range out.Paths {
+		for _, verb := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
+			if operationFor(&item, verb) != nil {
+				ops = append(ops, verb+" "+path)
+			}
+		}
+	}
+	slices.Sort(ops)
+	return ops
 }

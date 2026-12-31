@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -34,8 +35,9 @@ type movedCall struct {
 }
 
 // noteVarMoved marks the calls that only a variable call moves beneath a node.
-// One that an ordinary call moves there too is counted as before. The node is
-// the producer's, or the frame of the argument (see bindingFrame).
+// One that an ordinary call moves there too is counted as before; a call for
+// another copy of the producer (`a, b := mk(), mk()`) moves it elsewhere. The
+// node is the producer's, or the frame of the argument (see bindingFrame).
 func (t *LazyTree) noteVarMoved(claims []paramClaim, places []returnPlace) {
 	nodes := func(i int) []string {
 		return []string{places[i].key, strings.TrimPrefix(claims[i].bind.arg.ID(), "*")}
@@ -56,6 +58,15 @@ func (t *LazyTree) noteVarMoved(claims []paramClaim, places []returnPlace) {
 	if t.varMoved == nil {
 		return
 	}
+	copies := map[*metadata.CallGraphEdge][]returnPlace{} // that variable calls move an edge to
+	for i, c := range claims {
+		if c.forward != nil || !c.bind.edge.ThroughVariable {
+			continue
+		}
+		for _, e := range c.edges {
+			copies[e] = append(copies[e], places[i])
+		}
+	}
 	for i, c := range claims {
 		if c.forward != nil || c.bind.edge.ThroughVariable {
 			continue
@@ -63,11 +74,21 @@ func (t *LazyTree) noteVarMoved(claims []paramClaim, places []returnPlace) {
 		for _, key := range nodes(i) {
 			if node, ok := t.keyIDs[key]; ok {
 				for _, e := range c.edges {
+					if elsewhere(copies[e], places[i]) {
+						continue
+					}
 					delete(t.varMoved, movedCall{node, e})
 				}
 			}
 		}
 	}
+}
+
+// elsewhere reports whether place is another copy of every producer in copies
+// that shares its key.
+func elsewhere(copies []returnPlace, place returnPlace) bool {
+	return slices.ContainsFunc(copies, func(c returnPlace) bool { return c.key == place.key }) &&
+		!slices.ContainsFunc(copies, func(c returnPlace) bool { return samePlace(c, place) })
 }
 
 // countsAsVariable reports whether the call spec lists beneath n is counted

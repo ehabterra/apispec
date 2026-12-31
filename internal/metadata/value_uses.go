@@ -27,6 +27,10 @@ type ValueUse struct {
 	// of (FuncUseSite): directly, or through variables, fields, parameters,
 	// results and the calls wrapped around it.
 	Calls []string
+	// Shared are the ones it only reaches through a struct field that holds other
+	// values too. Which struct a field is read from is not followed, so the
+	// argument there may be another struct's value.
+	Shared []string
 	// Lost is set when the value also goes where it cannot be followed: into a
 	// slice, a map, a pointer, or a function that is not known.
 	Lost bool
@@ -35,8 +39,7 @@ type ValueUse struct {
 // ValueUseAt returns where the variable that is the argument at position goes.
 // It is known only of a variable that holds one new value, made by a call that
 // is given no other (`m := chi.NewRouter()`), and is handed to a function of the
-// program. Nothing is recorded in a program that calls no function through a
-// variable.
+// program.
 func (m *Metadata) ValueUseAt(position string) (ValueUse, bool) {
 	use, ok := m.valueUses[position]
 	return use, ok
@@ -54,6 +57,12 @@ type flowNode struct {
 	derived bool
 	// param marks a parameter: without a known call it holds anything.
 	param bool
+
+	// The rest is known of a struct field: how often it is given a new value, and
+	// the functions that write it.
+	field   bool
+	made    int
+	writers []*types.Func
 }
 
 // flowEdge is a copy of a value to another place. partial marks one of something
@@ -61,6 +70,7 @@ type flowNode struct {
 type flowEdge struct {
 	node    *flowNode
 	partial bool
+	shared  bool // see ValueUse.Shared; set while the value is followed
 }
 
 // resultKey is result i of a function, or of every interface method called name
@@ -85,6 +95,8 @@ type useGraph struct {
 	nodes map[any]*flowNode
 	// entries are the arguments to answer for, in source order.
 	entries []flowEntry
+	// calls counts the calls of the program's functions.
+	calls map[*types.Func]int
 
 	info  *types.Info // of the file being read
 	stack []ast.Node
@@ -92,7 +104,7 @@ type useGraph struct {
 
 // recordValueUses fills valueUses.
 func (m *Metadata) recordValueUses(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, fset *token.FileSet) {
-	f := &useGraph{m: m, fset: fset, own: map[string]bool{}, nodes: map[any]*flowNode{}}
+	f := &useGraph{m: m, fset: fset, own: map[string]bool{}, nodes: map[any]*flowNode{}, calls: map[*types.Func]int{}}
 	for _, files := range pkgs {
 		for _, file := range files {
 			if pkg := filePackage(file, fileToInfo[file]); pkg != nil {
@@ -122,7 +134,7 @@ func (m *Metadata) recordValueUses(pkgs map[string]map[string]*ast.File, fileToI
 		if !e.node.isNew() {
 			continue
 		}
-		m.valueUses[formatPosition(fset.Position(e.pos))] = e.node.use()
+		m.valueUses[formatPosition(fset.Position(e.pos))] = f.use(e.node)
 	}
 }
 
@@ -173,31 +185,62 @@ func (n *flowNode) isNew() bool {
 }
 
 // use follows the value of n. Losing sight of a part of it does not lose it.
-func (n *flowNode) use() ValueUse {
+func (f *useGraph) use(n *flowNode) ValueUse {
 	var use ValueUse
 	seen := map[flowEdge]bool{{node: n}: true}
 	for todo := []flowEdge{{node: n}}; len(todo) > 0; todo = todo[1:] {
 		at := todo[0]
 		use.Lost = use.Lost || at.node.lost && !at.partial
-		use.Calls = append(use.Calls, at.node.calls...)
+		if at.shared {
+			use.Shared = append(use.Shared, at.node.calls...)
+		} else {
+			use.Calls = append(use.Calls, at.node.calls...)
+		}
 		for _, next := range at.node.to {
 			next.partial = next.partial || at.partial
+			next.shared = at.shared || next.node.field && f.holdsOthers(next.node)
 			if !seen[next] {
 				seen[next] = true
 				todo = append(todo, next)
 			}
 		}
 	}
-	slices.Sort(use.Calls)
-	use.Calls = slices.Compact(use.Calls)
+	for _, calls := range []*[]string{&use.Calls, &use.Shared} {
+		slices.Sort(*calls)
+		*calls = slices.Compact(*calls)
+	}
 	return use
+}
+
+// holdsOthers reports whether a struct field is given more than one value: by
+// several writes, by one write of a parameter with several arguments, or by a
+// function that is called more than once.
+func (f *useGraph) holdsOthers(field *flowNode) bool {
+	if slices.ContainsFunc(field.writers, func(fn *types.Func) bool { return f.calls[fn] > 1 }) {
+		return true
+	}
+	seen := map[*flowNode]bool{field: true}
+	for todo := []*flowNode{field}; len(todo) > 0; todo = todo[1:] {
+		at := todo[0]
+		if at.derived || at.made+len(at.from) > 1 {
+			return true
+		}
+		for _, p := range at.from {
+			if !seen[p] {
+				seen[p] = true
+				todo = append(todo, p)
+			}
+		}
+	}
+	return false
 }
 
 // node returns the node of a variable, a field or a result.
 func (f *useGraph) node(key any) *flowNode {
 	n := f.nodes[key]
 	if n == nil {
-		n = &flowNode{}
+		v, isVar := key.(*types.Var)
+		n = &flowNode{field: isVar && v.IsField()}
 		f.nodes[key] = n
 	}
 	return n
@@ -234,6 +277,7 @@ func (f *useGraph) read(n ast.Node) {
 		if fn == nil || !f.owned(fn) {
 			return
 		}
+		f.calls[fn]++
 		for i, arg := range n.Args {
 			if !f.copiesOrMakes(arg) {
 				f.toParam(func(to *flowNode) { to.derived = true }, &flowNode{}, i, fn.Signature())
@@ -270,9 +314,7 @@ func (f *useGraph) read(n ast.Node) {
 			if kv, ok := e.(*ast.KeyValueExpr); ok {
 				key, e, i = kv.Key, kv.Value, -1
 			}
-			if !f.copiesOrMakes(e) {
-				f.stored(func(to *flowNode) { to.derived = true }, &flowNode{}, n, key, i)
-			}
+			f.stored(func(to *flowNode) { f.given(to, e) }, &flowNode{}, n, key, i)
 		}
 	case *ast.AssignStmt:
 		for i, lhs := range n.Lhs {
@@ -388,8 +430,33 @@ func (f *useGraph) written(lhs, value ast.Expr) {
 	default:
 		return
 	}
+	f.given(to, value)
+}
+
+// given notes what an expression, or an unknown value when it is nil, gives a
+// variable or a field besides the copies follow links.
+func (f *useGraph) given(to *flowNode, value ast.Expr) {
 	if value == nil || !f.copiesOrMakes(value) {
 		to.derived = true
+		return
+	}
+	if !to.field {
+		return
+	}
+	switch e := ast.Unparen(value).(type) {
+	case *ast.CompositeLit, *ast.UnaryExpr:
+		to.made++
+	case *ast.CallExpr:
+		if fn := f.callee(e); fn == nil || !f.owned(fn) {
+			to.made++
+		}
+	}
+	for _, n := range f.stack {
+		if decl, ok := n.(*ast.FuncDecl); ok {
+			if fn, ok := f.info.Defs[decl.Name].(*types.Func); ok {
+				to.writers = append(to.writers, fn)
+			}
+		}
 	}
 }
 
@@ -398,9 +465,9 @@ func (f *useGraph) written(lhs, value ast.Expr) {
 func (f *useGraph) copiesOrMakes(e ast.Expr) bool {
 	switch e := ast.Unparen(e).(type) {
 	case *ast.Ident:
-		return true // a variable or nil
+		return !f.foreignVar(e) // a variable or nil
 	case *ast.SelectorExpr:
-		return f.field(e) != nil || f.info.Selections[e] == nil
+		return f.field(e) != nil || f.info.Selections[e] == nil && !f.foreignVar(e.Sel)
 	case *ast.CompositeLit:
 		return true
 	case *ast.UnaryExpr:
@@ -414,6 +481,13 @@ func (f *useGraph) copiesOrMakes(e ast.Expr) bool {
 		return fn != nil // follow marks what another module derives from an argument
 	}
 	return false
+}
+
+// foreignVar reports whether id is a variable of another module
+// (`http.DefaultServeMux`), whose uses there and elsewhere are not followed.
+func (f *useGraph) foreignVar(id *ast.Ident) bool {
+	v, ok := f.info.Uses[id].(*types.Var)
+	return ok && !f.owned(v)
 }
 
 // follow records where the value that expr reads out of from goes. result is

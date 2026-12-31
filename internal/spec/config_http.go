@@ -26,7 +26,8 @@ const mountableRouterTypeRegex = `^\*?(github\.com/go-chi/chi(/v\d)?\.(Mux|Route
 // `r.Any("/v/*p", gin.WrapH(http.StripPrefix("/v", api)))`. The router never
 // strips what it matched, so the prefix is the one the wrapper removes. Without
 // a wrapper the call stays the route it is. Only calls for every verb are
-// mounts: `GET("/v/*p", …)` serves none of the other verbs api registers.
+// mounts: `GET("/v/*p", …)` serves none of the other verbs api registers. Nor is
+// a path without a wildcard one: `Any("/v/users", …)` serves none of its others.
 func strippedHandlerMount(callRegex, recvTypeRegex string) MountPattern {
 	return MountPattern{
 		CallRegex:          callRegex,
@@ -36,6 +37,7 @@ func strippedHandlerMount(callRegex, recvTypeRegex string) MountPattern {
 		RecvTypeRegex:      recvTypeRegex,
 		RouterArgTypeRegex: mountableRouterTypeRegex,
 		StripWrappers:      stdlibStripWrappers(),
+		StripPathRegex:     `\*\w*$`,
 	}
 }
 

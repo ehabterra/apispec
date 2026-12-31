@@ -47,6 +47,7 @@ func call() { f := register; f(nil) }
 	for _, tt := range []struct {
 		name, src string
 		calls     []string // the names of the calls the value reaches
+		shared    []string
 		lost      bool
 		unknown   bool
 	}{
@@ -57,6 +58,10 @@ func call() { f := register; f(nil) }
 		{name: "parameter", src: `func inner() *http.ServeMux { m := http.NewServeMux(); register(/*m*/m); setup(m); return nil }`, calls: []string{"Handle"}},
 		{name: "field", src: `func inner() *http.ServeMux { m := http.NewServeMux(); register(/*m*/m); h := &holder{mux: m}; http.Handle("/", h.mux); return nil }`, calls: []string{"Handle"}},
 		{name: "field set later", src: `func inner() *http.ServeMux { m := http.NewServeMux(); register(/*m*/m); var h holder; h.mux = m; http.Handle("/", h.mux); return nil }`, calls: []string{"Handle"}},
+		{name: "field of two structs", src: `func inner() *http.ServeMux { m := http.NewServeMux(); register(/*m*/m); a, b := &holder{mux: m}, &holder{mux: http.NewServeMux()}; _ = a; http.Handle("/", b.mux); return nil }`, shared: []string{"Handle"}},
+		{name: "constructor given two", src: `func hold(m *http.ServeMux) *holder { return &holder{mux: m} }; func inner() *http.ServeMux { m := http.NewServeMux(); register(/*m*/m); hold(m); b := hold(http.NewServeMux()); http.Handle("/", b.mux); return nil }`, shared: []string{"Handle"}},
+		{name: "constructor called twice", src: `func hold() *holder { m := http.NewServeMux(); register(/*m*/m); return &holder{mux: m} }; func inner() *http.ServeMux { hold(); b := hold(); http.Handle("/", b.mux); return nil }`, shared: []string{"Handle"}},
+		{name: "another module's variable", src: `func inner() *http.ServeMux { m := http.DefaultServeMux; register(/*m*/m); return nil }`, unknown: true},
 		{name: "package variable", src: `func inner() *http.ServeMux { m := http.NewServeMux(); register(/*m*/m); kept = m; http.Handle("/", kept); return nil }`, calls: []string{"Handle"}},
 		{name: "server", src: `func inner() *http.ServeMux { m := http.NewServeMux(); register(/*m*/m); s := http.Server{Handler: m}; _ = s; return nil }`},
 		{name: "unused", src: `func inner() *http.ServeMux { m := http.NewServeMux(); register(/*m*/m); return nil }`},
@@ -92,13 +97,16 @@ func call() { f := register; f(nil) }
 			if ok == tt.unknown {
 				t.Fatalf("known = %v", ok)
 			}
-			var names []string
-			for _, c := range use.Calls {
-				names = append(names, c[strings.LastIndex(c, " ")+1:])
+			names := func(sites []string) (names []string) {
+				for _, c := range sites {
+					names = append(names, c[strings.LastIndex(c, " ")+1:])
+				}
+				slices.Sort(names)
+				return names
 			}
-			slices.Sort(names)
-			if !slices.Equal(names, tt.calls) || use.Lost != tt.lost {
-				t.Errorf("reaches %v, lost %v; want %v, %v", names, use.Lost, tt.calls, tt.lost)
+			calls, shared := names(use.Calls), names(use.Shared)
+			if !slices.Equal(calls, tt.calls) || !slices.Equal(shared, tt.shared) || use.Lost != tt.lost {
+				t.Errorf("reaches %v, shared %v, lost %v; want %v, %v, %v", calls, shared, use.Lost, tt.calls, tt.shared, tt.lost)
 			}
 		})
 	}

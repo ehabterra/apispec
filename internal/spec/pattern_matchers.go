@@ -1690,6 +1690,13 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 		if w, _, _ := m.strippedRouter(edge); w == nil {
 			return false
 		}
+		if m.pattern.StripPathRegex != "" {
+			if len(edge.Args) <= m.pattern.PathArgIndex {
+				return false
+			}
+			path, _ := m.resolvePathArg(edge.Args[m.pattern.PathArgIndex], node)
+			return m.pattern.IsMount && m.matchPattern(m.pattern.StripPathRegex, path)
+		}
 		return m.pattern.IsMount
 	}
 

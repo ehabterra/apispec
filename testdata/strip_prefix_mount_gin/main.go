@@ -37,6 +37,10 @@ func fill(r *gin.Engine) {
 // app keeps its router in a map, where it is not found.
 type app struct{ routers map[string]*gin.Engine }
 
+func mount(root *gin.Engine, prefix string, sub *gin.Engine) {
+	root.Any(prefix+"/*p", gin.WrapH(http.StripPrefix(prefix, sub)))
+}
+
 func main() {
 	root := gin.New()
 
@@ -62,6 +66,13 @@ func main() {
 	root.Any("/docs", docs(root))
 	a := &app{routers: map[string]*gin.Engine{}}
 	root.Any("/lost/*p", gin.WrapH(http.StripPrefix("/lost", a.routers["x"])))
+
+	// One helper, two routers: the one that is not found stays its route.
+	mount(root, "/first", users())
+	mount(root, "/unknown", a.routers["y"])
+
+	// One path of the router alone, and not a mount: /one/orders is not served.
+	root.Any("/one/users", gin.WrapH(http.StripPrefix("/one", users())))
 
 	_ = root.Run()
 }
