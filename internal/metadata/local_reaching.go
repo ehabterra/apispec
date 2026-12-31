@@ -187,6 +187,15 @@ func (w *reachWalk) enter(s ast.Stmt, st reaching) reaching {
 				return st
 			}
 		}
+		// A case expression runs before the clause body. A write in the body
+		// is not a value the expression can see.
+		if cc, ok := clause.(*ast.CaseClause); ok {
+			for _, expr := range cc.List {
+				if within(expr, w.pos) {
+					return st
+				}
+			}
+		}
 		st, _ = w.list(clauseBody(clause), st)
 		return st
 	}

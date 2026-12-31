@@ -116,6 +116,7 @@ func test(param func(int), s S, i I) {
 		{"method value", `f := s.M; f(1)`, "s.M"},
 		{"method value, two receivers of one name", `add := s.M; if c { s := mk(); add = s.M }; add(1)`, "-"},
 		{"call in a loop condition", `f := bA; for f(1) { f = bC }`, "-"},
+		{"call in a case expression", `f := bA; if c { f = bC }; switch { case f(1): f = bA }`, "bA|bC"},
 		{"method value, receiver name shadowed", `f := s.M; func(s S) { f(1) }(S{})`, "-"},
 		{"method value, receiver reassigned", `r := s; f := r.M; r = S{}; f(1); g := r.M; g(1)`, "- r.M"},
 		{"method value of a field", `f := s.in.M; f(1)`, "-"},
