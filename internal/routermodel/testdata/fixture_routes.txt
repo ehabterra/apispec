@@ -2,6 +2,13 @@
 GET /health
 GET /profiles/:name authMiddleware
 GET /user authMiddleware
+== captured_group_alias
+GET /api/a/x
+GET /api/b/x
+GET /api/chain/x
+GET /api/direct
+GET /api/stored
+GET /api/var/x
 == captured_group_auth_chi
 GET /a/lit jwtAuth
 GET /a/outside jwtAuth
@@ -199,6 +206,13 @@ GET /v2/api/
 GET /v2/api/{id}
 POST /api/changepassword
 POST /v2/api/changepassword
+== field_router_mounted
+GET /api/lost
+GET /built/extra
+GET /built/own
+GET /rooted
+GET /shadowed
+GET /v1/nested
 == generic_wrapper_shadow
 POST /bare
 POST /double wrap[github.com/ehabterra/apispec/testdata/generic_wrapper_shadow.User],wrapT[github.com/ehabterra/apispec/testdata/generic_wrapper_shadow.Order]
@@ -393,6 +407,10 @@ GET /tb
 GET /tbx
 GET /unwrap/ux
 GET /varsingle/sv
+== mutual_mount_helper
+GET /nest/v/users
+GET /root/a
+GET /root/x/b
 == mux_mount_through_middleware
 ANY /static/* logMW,StripPrefix
 GET /api/users logMW
@@ -410,6 +428,11 @@ GET /k/ka
 GET /kb/kb2
 GET /strip/s
 GET /v/vv
+== nested_mount_helper
+GET /a/v/users
+GET /deep/b/c/users
+GET /inline/v/users
+GET /once/users
 == nethttp_mount_through_middleware
 ANY /plain logMW
 ANY /static/ logMW,StripPrefix
@@ -485,6 +508,12 @@ ANY /loop-direct
 ANY /loop-spread
 ANY /single-direct
 ANY /single-spread
+== strip_prefix_mount_echo
+ANY /files/* github.com/labstack/echo/v4.WrapHandler,StripPrefix
+GET /api/v1/users github.com/labstack/echo/v4.WrapHandler
+GET /inline/users github.com/labstack/echo/v4.WrapHandler
+GET /std/plain github.com/labstack/echo/v4.WrapHandler
+GET /var/items github.com/labstack/echo/v4.WrapHandler
 == variadic_wrapper
 GET /health
 GET /users auth
