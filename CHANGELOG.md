@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   string when `Status` is a named string, and a struct that uses `[2]User` twice had
   an unknown type for the second one. For `map[string][]Status` and `[][]Status`,
   the enum was on the array, where no value can match it.
+- **Fields of generic structs have the real type at any depth.** For
+  `Result[User]`, a field `Page[T]` was documented as `Page_T` and
+  `map[string]*T` as a map of `T`, an empty object that all instances shared. The
+  fields of an embedded `Page[T]` were missing. Component names such as
+  `Page_T` are replaced by `Page_User` on regeneration
+  (#1219, thanks @ANIRUDH-SJ in #1265).
 
 ### Security
 
