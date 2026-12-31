@@ -76,6 +76,8 @@ type Result struct {
 	Routes []Route
 	Notes  []Note
 	Instrs int // instructions read, the measure of cost
+	// Cut is set when a limit was reached, so routes may be missing.
+	Cut bool
 }
 
 // maxPlaces bounds the places one route can be served at.
@@ -97,6 +99,7 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 	finish := func(in *interp) {
 		maps.Copy(reached, in.seen)
 		res.Routes = append(res.Routes, in.routes()...)
+		res.Cut = res.Cut || in.cut
 		for n := range in.notes {
 			notes[n] = true
 		}
@@ -470,6 +473,7 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 			p.unknown, p.lost = cmp.Or(up.unknown, why), up.lost || root.unknown
 			out = append(out, p)
 			if len(out) >= maxPlaces {
+				in.cut = true
 				in.note(o.pos, "served at too many places; the rest is left out")
 				return out
 			}

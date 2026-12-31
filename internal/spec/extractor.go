@@ -172,6 +172,9 @@ type RouteInfo struct {
 	// r.Method switch actually carried. Cleared on every split arm, whose verb
 	// is the switch's.
 	MethodGuessed bool
+	// ownPattern is set when a pattern of the project's config found the route:
+	// its verb is what that pattern says.
+	ownPattern bool
 
 	// DynamicParams names path placeholders synthesized from unresolvable
 	// call expressions (issue #34). The mapper uses these to emit one

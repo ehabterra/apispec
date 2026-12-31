@@ -1164,6 +1164,7 @@ func (r *RoutePatternMatcherImpl) ExtractRoute(node TrackerNodeInterface, routeI
 		routeInfo.Method = http.MethodPost // Default method
 		routeInfo.MethodGuessed = true
 	}
+	routeInfo.ownPattern = routeInfo.ownPattern || r.pattern.ConfigLayer > 0
 	if routeInfo.Response == nil {
 		routeInfo.Response = make(map[string]*ResponseInfo)
 	}

@@ -81,6 +81,7 @@ type interp struct {
 	dead        bool // the last call never returns (log.Fatal)
 	notes       map[Note]bool
 	exhausted   bool
+	cut         bool // a limit left something out
 }
 
 type frame struct {
@@ -286,6 +287,7 @@ func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []v
 			fresh = false
 		}
 	}
+	in.cut = in.cut || len(in.stack) > maxDepth
 	if n > 2 && !fresh || len(in.stack) > maxDepth || in.exhausted {
 		in.once()
 		in.note(fn.Pos(), "a function that calls itself, or too many calls inside each other; not followed further")
@@ -471,7 +473,7 @@ func (in *interp) block(f *frame, b *ssa.BasicBlock) {
 		return
 	}
 	if in.instrs > maxInstrs && !in.exhausted {
-		in.exhausted = true
+		in.exhausted, in.cut = true, true
 		in.note(f.fn.Pos(), "the work limit was reached; what follows was not read")
 	}
 	for _, ins := range b.Instrs {

@@ -170,10 +170,6 @@ type EngineConfig struct {
 	// summary-based analyses consume it; enable to expose it via
 	// GetResolvedCallGraph.
 	ResolveCallGraph bool
-	// RouterModel also runs the prototype router model (internal/routermodel)
-	// on the loaded packages. It changes no output; its answer is only there to
-	// be read through GetRouterModel. Off by default.
-	RouterModel bool
 	// SkipHTTPFramework excludes net/http from framework dependency analysis
 	SkipHTTPFramework bool
 	// Auto-exclude common test files and folders (e.g., *_test.go, tests/)
@@ -372,8 +368,7 @@ func (d RouteDiscovery) NothingMatched() bool {
 	return d.Paths == 0 && d.CallEdges > 0
 }
 
-// GetRouterModel returns what the prototype router model found in the last
-// generation, or nil when config.RouterModel was off.
+// GetRouterModel returns what the router model found in the last generation.
 func (e *Engine) GetRouterModel() *routermodel.Result {
 	return e.routerModel
 }
@@ -626,23 +621,20 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 	}
 	e.reportSkippedPackages()
 
-	// Prototype: the shared router model, beside the engine. It gets the
-	// packages as they were loaded: SSA form needs every file of a package. It
-	// only reads them, so it runs next to the metadata stage.
+	// The router model gets the packages as they were loaded: SSA form needs
+	// every file of a package. It only reads them, so it runs next to the
+	// metadata stage.
 	type modelRun struct {
 		res  *routermodel.Result
 		took time.Duration
 	}
-	var modelled chan modelRun
-	if e.config.RouterModel || os.Getenv("APISPEC_ROUTER_MODEL") == "1" {
-		modelled = make(chan modelRun, 1)
-		go func(pkgs []*packages.Package) {
-			tModel := time.Now()
-			res := routermodel.Analyze(pkgs)
-			modelled <- modelRun{res, time.Since(tModel)}
-		}(e.unfiltered)
-		e.unfiltered = nil
-	}
+	modelled := make(chan modelRun, 1)
+	go func(pkgs []*packages.Package) {
+		tModel := time.Now()
+		res := routermodel.Analyze(pkgs)
+		modelled <- modelRun{res, time.Since(tModel)}
+	}(e.unfiltered)
+	e.unfiltered = nil
 	// Use valid packages instead of all filtered packages
 	filteredPkgs = validPkgs
 
@@ -725,11 +717,9 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 		}
 	}
 
-	if modelled != nil {
-		run := <-modelled
-		e.routerModel = run.res
-		e.reportPhase(fmt.Sprintf("router model built (%d routes)", len(run.res.Routes)), run.took)
-	}
+	run := <-modelled
+	e.routerModel = run.res
+	e.reportPhase(fmt.Sprintf("router model built (%d routes)", len(run.res.Routes)), run.took)
 
 	// Store metadata in engine
 	e.metadata = meta
@@ -1457,9 +1447,7 @@ func (e *Engine) loadFilteredPackages(cfg *packages.Config) ([]*packages.Package
 		return nil, err
 	}
 
-	if e.config.RouterModel || os.Getenv("APISPEC_ROUTER_MODEL") == "1" {
-		e.unfiltered = pkgs
-	}
+	e.unfiltered = pkgs
 
 	// Always apply auto-exclude logic, even if no explicit patterns are specified
 	// This ensures mock/test files are excluded by default
@@ -2132,9 +2120,10 @@ func wrapperSummary(wrappers []intspec.DetectedWrapper) string {
 	return strings.Join(parts, "; ")
 }
 
-// placedRoutes hands the routes of the router model to the spec layer.
+// placedRoutes hands the routes of the router model to the spec layer. None when
+// it could not read everything: a place it does not name is taken as not served.
 func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
-	if model == nil {
+	if model == nil || model.Cut {
 		return nil
 	}
 	placed := make([]intspec.PlacedRoute, 0, len(model.Routes))
@@ -2142,7 +2131,8 @@ func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
 		if r.Lost {
 			continue // the walk says as much
 		}
-		verbs := r.Verbs
+		// A house router may take several verbs in one text, "GET,POST".
+		verbs := strings.FieldsFunc(strings.Join(r.Verbs, ","), func(c rune) bool { return c == ',' || c == ' ' })
 		if slices.ContainsFunc(verbs, func(v string) bool { return strings.Contains(v, "{") }) {
 			verbs = nil // one of them is not known
 		}
