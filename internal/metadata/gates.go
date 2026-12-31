@@ -20,6 +20,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 )
 
 // Gates says which reads of its request a function insists on: for each way
@@ -120,6 +121,12 @@ func (m *Metadata) recordGates(file *ast.File, info *types.Info, pkgName string,
 					key = pkgName + "." + recv + "." + fn.Name.Name
 				}
 				record(key, fn.Body, obj.Signature())
+				if changed := changedInPlace(fn.Body); len(changed) > 0 {
+					if m.changed == nil {
+						m.changed = map[string][]string{}
+					}
+					m.changed[key] = changed
+				}
 				if obj.Signature().Params().Len() > 0 && branches(fn.Body) {
 					if m.through == nil {
 						m.through = map[string][][]CallRef{}
@@ -179,6 +186,31 @@ func (m *Metadata) WaysThrough(function string) (ways [][]CallRef, branches bool
 	}
 	ways, branches = m.through[function]
 	return ways, branches
+}
+
+// ChangesInPlace reports whether a function counts one of its variables up or
+// down or takes its address: no assignment is recorded for either.
+func (m *Metadata) ChangesInPlace(function, variable string) bool {
+	return m != nil && slices.Contains(m.changed[function], variable)
+}
+
+func changedInPlace(body *ast.BlockStmt) (names []string) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		var target ast.Expr
+		switch n := n.(type) {
+		case *ast.IncDecStmt:
+			target = n.X
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				target = n.X
+			}
+		}
+		if ident, ok := ast.Unparen(target).(*ast.Ident); ok {
+			names = append(names, ident.Name)
+		}
+		return true
+	})
+	return names
 }
 
 // branches reports whether a body has statements that may not run.
@@ -384,11 +416,14 @@ type gateScan struct {
 	params map[types.Object]bool
 	// literals are the variables a nested function writes: at any time.
 	literals map[types.Object]bool
-	words    map[*ast.CallExpr][]string
-	env      map[types.Object]gateValue
-	exits    []gateExit
-	returns  bool // the function has results, so it cannot end without return
-	onlyErr  bool
+	// written names what the function itself puts into the request
+	// (`r.Header.Set("X-Key", …)`); "" stands for any name.
+	written []string
+	words   map[*ast.CallExpr][]string
+	env     map[types.Object]gateValue
+	exits   []gateExit
+	returns bool // the function has results, so it cannot end without return
+	onlyErr bool
 	// lastResult is the type of the last result, nil without one.
 	lastResult types.Type
 	lost       bool // control flow that is not followed (goto)
@@ -647,6 +682,7 @@ func (s *gateScan) stmt(stmt ast.Stmt, at gateScope) bool {
 				s.store(v, s.derived(s.eval(stmt.X)), true)
 			}
 		}
+		s.rewritten(stmt.Body)
 		s.nested(stmt.Body.List, at)
 	case *ast.ForStmt:
 		if stmt.Init != nil {
@@ -658,6 +694,7 @@ func (s *gateScan) stmt(stmt ast.Stmt, at gateScope) bool {
 			again.nested = true
 			s.stmt(stmt.Post, again)
 		}
+		s.rewritten(stmt.Body)
 		s.nested(stmt.Body.List, at)
 	case *ast.SwitchStmt:
 		if stmt.Init != nil {
@@ -675,6 +712,55 @@ func (s *gateScan) stmt(stmt ast.Stmt, at gateScope) bool {
 		s.lost = true
 	}
 	return false
+}
+
+// rewritten marks the reads that the body of a loop replaces: every turn but the
+// first sees what the one before left.
+func (s *gateScan) rewritten(body *ast.BlockStmt) {
+	mark := func(lhs ast.Expr) {
+		if obj := s.info.ObjectOf(rootIdent(lhs)); obj != nil {
+			if value, ok := s.env[obj]; ok && len(value.reads) > 0 {
+				value.mixed = true
+				s.env[obj] = value
+			}
+		}
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			if n.Tok != token.DEFINE {
+				for _, lhs := range n.Lhs {
+					mark(lhs)
+				}
+			}
+		case *ast.IncDecStmt:
+			mark(n.X)
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				mark(n.X)
+			}
+		}
+		return true
+	})
+}
+
+// rootIdent is the variable that `v`, `v.field`, `v[i]` and `*v` are, or are a
+// part of. A name of no variable when there is none.
+func rootIdent(expr ast.Expr) *ast.Ident {
+	for {
+		switch e := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			return e
+		case *ast.SelectorExpr:
+			expr = e.X
+		case *ast.IndexExpr:
+			expr = e.X
+		case *ast.StarExpr:
+			expr = e.X
+		default:
+			return ast.NewIdent("_")
+		}
+	}
 }
 
 // inner scans a plain block, whose return is an exit like any other.
@@ -1036,7 +1122,11 @@ func isReadItself(value gateValue, expr ast.Expr) bool {
 
 func (s *gateScan) store(lhs ast.Expr, value gateValue, weak bool) {
 	ident, ok := ast.Unparen(lhs).(*ast.Ident)
-	if !ok || ident.Name == "_" {
+	if !ok {
+		s.storePart(lhs)
+		return
+	}
+	if ident.Name == "_" {
 		return
 	}
 	obj := s.info.ObjectOf(ident)
@@ -1050,6 +1140,41 @@ func (s *gateScan) store(lhs ast.Expr, value gateValue, weak bool) {
 		value.mixed = true
 	}
 	s.env[obj] = value
+}
+
+// storePart is store for a field or an element. What was read into the whole
+// may be gone, and one of the request's own no longer says what was sent.
+func (s *gateScan) storePart(lhs ast.Expr) {
+	obj := s.info.ObjectOf(rootIdent(lhs))
+	if value, ok := s.env[obj]; ok {
+		if len(value.reads) > 0 {
+			value.mixed = true
+			s.env[obj] = value
+		}
+		if !value.request {
+			return
+		}
+	} else if !s.params[obj] {
+		return
+	}
+	if index, ok := ast.Unparen(lhs).(*ast.IndexExpr); ok {
+		s.written = append(s.written, s.constString(index.Index))
+	} else if _, isMap := s.info.TypeOf(lhs).Underlying().(*types.Map); isMap {
+		s.written = append(s.written, "")
+	}
+}
+
+// constString is the text of a constant expression, "" for any other.
+func (s *gateScan) constString(expr ast.Expr) string {
+	if value := s.info.Types[expr].Value; value != nil && value.Kind() == constant.String {
+		return constant.StringVal(value)
+	}
+	return ""
+}
+
+// isWritten reports whether the function itself wrote what a read asks for.
+func (s *gateScan) isWritten(name string) bool {
+	return slices.ContainsFunc(s.written, func(w string) bool { return w == "" || strings.EqualFold(w, name) })
 }
 
 // either is a value that is one of two.
@@ -1139,6 +1264,9 @@ func (s *gateScan) eval(expr ast.Expr) gateValue {
 		}
 	}
 	if isAnswerType(s.info.TypeOf(expr)) {
+		if call, ok := expr.(*ast.CallExpr); ok {
+			s.call(call) // it may still fill a variable: fill(&key)
+		}
 		return gateValue{} // what a response says, a request does not have to
 	}
 	switch e := expr.(type) {
@@ -1282,6 +1410,12 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 		args = s.together(args, v)
 	}
 	result := s.info.TypeOf(call)
+	if tuple, ok := result.(*types.Tuple); ok && tuple.Len() == 0 && method && recv.request && len(call.Args) > 1 {
+		// r.Header.Set("X-Key", "guest"): a later read finds that.
+		if basic, ok := s.info.TypeOf(call.Args[0]).Underlying().(*types.Basic); ok && basic.Info()&types.IsString != 0 {
+			s.written = append(s.written, s.constString(call.Args[0]))
+		}
+	}
 	if isContextType(result) {
 		return gateValue{}
 	}
@@ -1306,7 +1440,7 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 	if named := len(call.Args) > 0 && s.isConstString(call.Args[0]); method && named && (recv.request || len(recv.reads) > 0) {
 		// A second argument is what the read gives when it finds nothing
 		// (`c.DefaultQuery("key", "guest")`), so finding nothing proves nothing.
-		itself.mixed = len(call.Args) > 1
+		itself.mixed = len(call.Args) > 1 || s.isWritten(s.constString(call.Args[0]))
 		return itself
 	}
 	all := s.together(recv, args)
@@ -1437,6 +1571,17 @@ func (s *gateScan) predicate(given []gateValue, fn *types.Func, all gateValue) g
 	if !ok || len(last.Results) != 1 || s.asking {
 		return s.unsure(all)
 	}
+	inner := &gateScan{info: decl.info, fset: s.fset, asking: true, env: map[types.Object]gateValue{}, words: s.words}
+	params := fn.Origin().Signature().Params()
+	if fn.Signature().Variadic() || params.Len() != len(given) {
+		return s.unsure(all)
+	}
+	for i := range params.Len() {
+		inner.env[params.At(i)] = given[i]
+	}
+	if inner.saysYesFirst(decl.body) {
+		return s.unsure(all)
+	}
 	if value := decl.info.Types[last.Results[0]].Value; value != nil {
 		if constant.BoolVal(value) {
 			return s.unsure(all)
@@ -1447,14 +1592,6 @@ func (s *gateScan) predicate(given []gateValue, fn *types.Func, all gateValue) g
 		return out
 	}
 	// One expression: it is read with the arguments of this call.
-	inner := &gateScan{info: decl.info, fset: s.fset, asking: true, env: map[types.Object]gateValue{}, words: s.words}
-	params := fn.Origin().Signature().Params()
-	if fn.Signature().Variadic() || params.Len() != len(given) {
-		return s.unsure(all)
-	}
-	for i := range params.Len() {
-		inner.env[params.At(i)] = given[i]
-	}
 	switch {
 	case len(inner.forced(last.Results[0], false)) > 0:
 		out.when = isEmpty
@@ -1464,6 +1601,27 @@ func (s *gateScan) predicate(given []gateValue, fn *types.Func, all gateValue) g
 		out.when = opaque
 	}
 	return out
+}
+
+// saysYesFirst reports whether an if returns something other than false when the
+// reads found nothing: `if k == "" { return true }`.
+func (s *gateScan) saysYesFirst(body *ast.BlockStmt) (yes bool) {
+	other := func(stmt ast.Stmt) bool {
+		return stmt != nil && slices.ContainsFunc(returnStmts(stmt), func(r *ast.ReturnStmt) bool {
+			if len(r.Results) != 1 {
+				return true
+			}
+			value := s.info.Types[r.Results[0]].Value
+			return value == nil || constant.BoolVal(value)
+		})
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if stmt, ok := n.(*ast.IfStmt); ok {
+			yes = yes || other(stmt.Body) && len(s.forced(stmt.Cond, true)) > 0 || other(stmt.Else) && len(s.forced(stmt.Cond, false)) > 0
+		}
+		return !yes
+	})
+	return yes
 }
 
 // filled marks a variable a call was given the address of: it holds what the

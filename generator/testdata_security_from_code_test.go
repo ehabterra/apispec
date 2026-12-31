@@ -142,6 +142,8 @@ func TestTestdata_SecurityFromCode(t *testing.T) {
 			"/yes/splitTwo":      "bearer",
 			"/yes/twoDeep":       "header:X-Key",
 			"/yes/validGate":     "header:X-Key",
+			"/yes/setOther":      "header:X-Key",
+			"/yes/knownGate":     "header:X-Key",
 		}, []string{
 			"/no/addOne",
 			"/no/auditOnly",
@@ -170,6 +172,13 @@ func TestTestdata_SecurityFromCode(t *testing.T) {
 			"/no/splitOne",
 			"/no/splitZero",
 			"/no/sprintf",
+			"/no/loopGuest",
+			"/no/fieldGuest",
+			"/no/answerFills",
+			"/no/setGuest",
+			"/no/indexGuest",
+			"/no/anonPass",
+			"/no/countedStatus",
 		}, nil},
 	}
 	for _, f := range fixtures {

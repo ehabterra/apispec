@@ -337,6 +337,8 @@ type Metadata struct {
 	gates map[string]*Gates
 	// through is what WaysThrough answers, by function.
 	through map[string][][]CallRef
+	// changed is what ChangesInPlace answers, by function.
+	changed map[string][]string
 	// declared is only set while the gates are recorded.
 	declared map[*types.Func]declaredFunc
 	// uses is the positions each object is read at, by the info of the file

@@ -468,7 +468,7 @@ func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.M
 	if depth >= inferDepth {
 		return 0
 	}
-	handed := e.statusesHanded(edge, meta.Callers[key], given)
+	handed := e.statusesHanded(edge, key, given)
 	// Only a helper that has one status to give says which one it is.
 	found := 0
 	writes := map[metadata.CallRef]bool{}
@@ -496,9 +496,9 @@ func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.M
 }
 
 // statusesHanded are the statuses a call gives its function, by the name of the
-// parameter. One the function gives another value is not known any more: inside
-// are the calls in its body.
-func (e *Extractor) statusesHanded(edge *metadata.CallGraphEdge, inside []*metadata.CallGraphEdge, given map[string]int) map[string]int {
+// parameter. One the function, key, gives another value is not known any more.
+func (e *Extractor) statusesHanded(edge *metadata.CallGraphEdge, key string, given map[string]int) map[string]int {
+	meta := e.tree.GetMetadata()
 	out := map[string]int{}
 	if edge.ArgParams != nil {
 		for _, param := range *edge.ArgParams {
@@ -513,7 +513,7 @@ func (e *Extractor) statusesHanded(edge *metadata.CallGraphEdge, inside []*metad
 		}
 	}
 	maps.DeleteFunc(out, func(name string, _ int) bool {
-		return slices.ContainsFunc(inside, func(call *metadata.CallGraphEdge) bool { return len(assignmentsAt(e.contextProvider, call, name)) > 0 })
+		return meta.ChangesInPlace(key, name) || slices.ContainsFunc(meta.Callers[key], func(call *metadata.CallGraphEdge) bool { return len(assignmentsAt(e.contextProvider, call, name)) > 0 })
 	})
 	return out
 }
