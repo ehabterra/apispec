@@ -427,10 +427,10 @@ documented as a string; `echo.QueryParamsBinder`,
   no operation; `--strict` reports neither
   ([#833](https://github.com/ehabterra/apispec/issues/833)). A chain that starts
   with its only `PathPrefix` is read, whether it leads to a `Subrouter()` or to a
-  handler. Of two `PathPrefix` calls in one chain only the first is documented
-  ([#1194](https://github.com/ehabterra/apispec/issues/1194)). So give each
-  subrouter its own variable: `p := r.PathPrefix("/p").Subrouter()`, then
-  `q := p.PathPrefix("/q").Subrouter()`.
+  handler. Of two `PathPrefix` calls without a `Subrouter()` between them only the
+  first is documented
+  ([#1194](https://github.com/ehabterra/apispec/issues/1194)): write
+  `r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()`.
 - **A gorilla/mux subrouter with `Methods(...)` that is passed to a helper** has its
   routes twice: with `g := r.PathPrefix("/p").Methods("GET").Subrouter()` and
   `routes(g)`, `GET /p/a` is documented and so is a `POST /a` that doesn't exist.

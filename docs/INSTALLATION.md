@@ -275,8 +275,8 @@ You should see output like:
 ```
 apispec - Copyright 2026 Ehab Terra
 apispec version: 0.5.22
-Commit: 03bd7709
-Build date: 2026-12-29T01:52:59Z
+Commit: <commit of the release>
+Build date: <date of the build>
 Go version: go1.26.12
 Licensed under the Apache License 2.0. See LICENSE and NOTICE.
 ```
