@@ -1608,29 +1608,35 @@ func (r readPoint) above(p codePos) bool {
 // that binding is positional, this stays conservative rather than documenting
 // b under /a.
 func localAt(cp ContextProvider, edge *metadata.CallGraphEdge, name string, at readPoint) (*metadata.CallArgument, readPoint) {
+	value, _, pt := localAssignAt(cp, edge, name, at)
+	return value, pt
+}
+
+func localAssignAt(cp ContextProvider, edge *metadata.CallGraphEdge, name string, at readPoint) (*metadata.CallArgument, int, readPoint) {
 	impl, ok := cp.(*ContextProviderImpl)
 	if !ok || edge == nil || name == "" || !at.pos.valid() {
-		return nil, readPoint{}
+		return nil, 0, readPoint{}
 	}
 	flow := impl.controlFlow()
 	var (
 		value  *metadata.CallArgument
+		slot   int
 		latest codePos
 	)
 	for _, a := range pathVarAssignments(cp, edge, name) {
 		pos := assignmentPos(impl.meta, &a)
 		if !pos.valid() || pos.file != at.pos.file || !at.above(pos) || !flow.dominates(pos, at.pos) || !flow.inScope(pos, at.pos) {
-			return nil, readPoint{}
+			return nil, 0, readPoint{}
 		}
 		if value == nil || latest.beforeOrAt(pos) {
 			v := a.Value
-			value, latest = &v, pos
+			value, slot, latest = &v, a.ReturnIndex, pos
 		}
 	}
 	if value == nil {
-		return nil, readPoint{}
+		return nil, 0, readPoint{}
 	}
-	return value, readPoint{pos: latest, strict: true}
+	return value, slot, readPoint{pos: latest, strict: true}
 }
 
 // closureAt is closureAssignedTo at a tracker node's call, nil without a node.
@@ -1708,7 +1714,7 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	// A stripped mount is one only through its wrapper, and judges the router
 	// inside it (issue #696).
 	if len(m.pattern.StripWrappers) > 0 {
-		if w, _, _ := m.strippedRouter(edge); w == nil {
+		if w, _, _ := m.strippedRouter(node); w == nil {
 			return false
 		}
 		if m.pattern.StripPathRegex != "" {
@@ -1723,7 +1729,7 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 
 	// Router-type gate: where the same call registers both routes and mounts,
 	// only the argument's type tells them apart (issue #138).
-	if m.pattern.RouterArgTypeRegex != "" && !m.routerArgIsRouter(edge) {
+	if m.pattern.RouterArgTypeRegex != "" && !m.routerArgIsRouterAt(node) {
 		return false
 	}
 
@@ -1749,12 +1755,21 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 // beside the wrapper rather than through it, or a second strip wrapper inside
 // the first, whose prefixes compose into a path one MountInfo.Path cannot
 // carry.
-func (m *MountPatternMatcherImpl) strippedRouter(edge *metadata.CallGraphEdge) (wrapper *StripWrapper, call, router *metadata.CallArgument) {
+//
+// When the wrapped value is a parameter with an interface type such as
+// `http.Handler`, routers follows it up through the enclosing helper
+// invocations at node and still returns the parameter ident in the mount's own
+// frame so handleMountNode links it to the caller's argument (issue #1249).
+func (m *MountPatternMatcherImpl) strippedRouter(node TrackerNodeInterface) (wrapper *StripWrapper, call, router *metadata.CallArgument) {
+	if node == nil || node.GetEdge() == nil {
+		return nil, nil, nil
+	}
+	edge := node.GetEdge()
 	idx := m.pattern.RouterArgIndex
 	if idx < 0 || len(edge.Args) <= idx || edge.Args[idx] == nil {
 		return nil, nil, nil
 	}
-	walk := handlerWalk{cp: m.contextProvider, edge: edge, strip: m.stripWrapperOf}
+	walk := handlerWalk{cp: m.contextProvider, edge: edge, node: node, strip: m.stripWrapperOf}
 	if m.pattern.RouterArgTypeRegex != "" {
 		re, err := cachedRegex(m.pattern.RouterArgTypeRegex)
 		if err != nil {
@@ -1810,6 +1825,14 @@ func (m *MountPatternMatcherImpl) stripWrapperOf(call *metadata.CallArgument) *S
 // routerArgIsRouter reports whether the pattern's router argument really holds a
 // router, per RouterArgTypeRegex (argHoldsRouter).
 func (m *MountPatternMatcherImpl) routerArgIsRouter(edge *metadata.CallGraphEdge) bool {
+	return m.routerArgIsRouterAt(edgeOnlyNode{edge: edge})
+}
+
+func (m *MountPatternMatcherImpl) routerArgIsRouterAt(node TrackerNodeInterface) bool {
+	if node == nil || node.GetEdge() == nil {
+		return false
+	}
+	edge := node.GetEdge()
 	if m.pattern.RouterArgIndex < 0 || len(edge.Args) <= m.pattern.RouterArgIndex {
 		return false
 	}
@@ -1817,7 +1840,7 @@ func (m *MountPatternMatcherImpl) routerArgIsRouter(edge *metadata.CallGraphEdge
 	if err != nil {
 		return false
 	}
-	return argHoldsRouter(m.contextProvider, edge, edge.Args[m.pattern.RouterArgIndex], re)
+	return argHoldsRouterAt(m.contextProvider, node, edge, edge.Args[m.pattern.RouterArgIndex], re)
 }
 
 // argHoldsRouter reports whether a registration argument holds a router whose
@@ -1827,11 +1850,15 @@ func (m *MountPatternMatcherImpl) routerArgIsRouter(edge *metadata.CallGraphEdge
 // through wrapper calls as strippedRouter does (handlerWalk), so whatever a
 // stripped mount finds inside a middleware, the route side finds too.
 func argHoldsRouter(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metadata.CallArgument, re *regexp.Regexp) bool {
+	return argHoldsRouterAt(cp, nil, edge, arg, re)
+}
+
+func argHoldsRouterAt(cp ContextProvider, node TrackerNodeInterface, edge *metadata.CallGraphEdge, arg *metadata.CallArgument, re *regexp.Regexp) bool {
 	var at readPoint
 	if edge != nil {
 		at = callPoint(edge)
 	}
-	routers, _ := handlerWalk{cp: cp, edge: edge, router: re}.routers(arg, at, nil)
+	routers, _ := handlerWalk{cp: cp, edge: edge, node: node, router: re}.routers(arg, at, nil)
 	return len(routers) > 0
 }
 
@@ -1858,8 +1885,10 @@ func argHoldsRouter(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metad
 // mount is declined as ambiguous rather than skipped by argument position.
 //
 // The walk is bounded by the expression's own nesting: it never follows a call
-// into its callee. A local is read through the assignment in effect where it is
-// read (localAt) — the variable form golden rule 11 asks for. In the
+// into its callee except to check whether a callee whose declared result is an
+// interface (such as `func users() http.Handler`) returns a router on every
+// non-nil return path. A local is read through the assignment in effect where
+// it is read (localAt) — the variable form golden rule 11 asks for. In the
 // registration's own expression that is the call; inside a value already read
 // from a local it is that value's assignment, strictly above it, since the
 // value was built there: `stripped := http.StripPrefix(p, api); h :=
@@ -1869,6 +1898,10 @@ func argHoldsRouter(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metad
 type handlerWalk struct {
 	cp   ContextProvider
 	edge *metadata.CallGraphEdge
+	// node, when set, lets routers follow a parameter ident up through
+	// enclosing helper invocations to the concrete argument the caller passed
+	// (issue #1249). findStrip stays within the current function.
+	node TrackerNodeInterface
 	// router matches the types that are routers.
 	router *regexp.Regexp
 	// strip, when set, names the calls that are strip wrappers.
@@ -1876,28 +1909,192 @@ type handlerWalk struct {
 	// holders takes a value whose declared type embeds a router, or has one in a
 	// field, for a router too.
 	holders bool
+	// hops counts parameter hops climbed from the starting node.
+	hops int
+}
+
+// unwrapHandlerExpr peels parentheses and non-code-point type conversions
+// (`(e)`, `http.Handler(e)`).
+func unwrapHandlerExpr(e *metadata.CallArgument) *metadata.CallArgument {
+	for i := 0; i < maxHandlerUnwraps && e != nil; i++ {
+		switch e.GetKind() {
+		case metadata.KindParen:
+			e = e.X
+		case metadata.KindTypeConversion:
+			inner, ok := conversionOperand(e)
+			if !ok {
+				return e
+			}
+			e = inner
+		default:
+			return e
+		}
+	}
+	return e
 }
 
 // resolve returns the value e stands for at the point: a local is the
 // assignment in effect there, read in turn at that assignment. A local holding
 // another local (`alias := s`) is followed on to what that one holds, until a
-// router, a value that is not a local, or nothing; each step reads at the
-// previous assignment, strictly above it, so the chain ends. Anything else is
-// itself.
-func (w handlerWalk) resolve(e *metadata.CallArgument, at readPoint) (*metadata.CallArgument, readPoint) {
-	for e != nil && e.GetKind() == metadata.KindIdent && !w.isRouter(e) {
-		e, at = localAt(w.cp, w.edge, e.GetName(), at)
+// router, a value that is not a local, or a name with no dominating local
+// assignment (such as a parameter); each step reads at the previous
+// assignment, strictly above it, so the chain ends. Anything else is itself.
+func (w handlerWalk) resolve(e *metadata.CallArgument, at readPoint) (*metadata.CallArgument, int, readPoint) {
+	slot := 0
+	for e != nil && !w.isRouterAt(e, slot) {
+		if unwrapped := unwrapHandlerExpr(e); unwrapped != e {
+			e = unwrapped
+			slot = 0
+			continue
+		}
+		if e.GetKind() != metadata.KindIdent {
+			break
+		}
+		next, nextSlot, nextAt := localAssignAt(w.cp, w.edge, e.GetName(), at)
+		if next == nil {
+			break
+		}
+		e, slot, at = next, nextSlot, nextAt
 	}
-	return e, at
+	return e, slot, at
 }
 
-// isRouter reports whether e has a router type.
+// isRouter reports whether e has a router type (or returns one behind an
+// interface type such as http.Handler).
 func (w handlerWalk) isRouter(e *metadata.CallArgument) bool {
-	return w.router != nil && (w.router.MatchString(e.GetType()) || w.holders && w.holdsRouter(e))
+	return w.isRouterAt(e, 0)
+}
+
+func (w handlerWalk) isRouterAt(e *metadata.CallArgument, slot int) bool {
+	if w.router == nil || e == nil {
+		return false
+	}
+	if w.router.MatchString(e.GetType()) {
+		return true
+	}
+	if w.returnsRouter(e, slot, 0) {
+		return true
+	}
+	return w.holders && w.holdsRouter(e)
+}
+
+// returnsRouter reports whether e is a call to a recorded function or method
+// whose result at slot is a router on every non-nil return path (issue #1249).
+// A function that returns a parameter (`func logged(h http.Handler) http.Handler
+// { return h }`) returns false so the caller looks through it as middleware
+// rather than taking the wrapper itself for the router.
+func (w handlerWalk) returnsRouter(e *metadata.CallArgument, slot, depth int) bool {
+	if w.edge == nil || e == nil || e.GetKind() != metadata.KindCall || e.Fun == nil || namesVariable(e.Fun) || depth >= paramHopLimit {
+		return false
+	}
+	if w.strip != nil && w.strip(e) != nil {
+		return false
+	}
+	meta := w.edge.Caller.Meta
+	_, recv, _ := selectedMethod(e.Fun)
+	body := bodyOfNamed(meta, calleePkgOf(e.Fun), recv, calleeNameOf(e.Fun))
+	if !body.found || body.naked || len(body.returns) == 0 {
+		return false
+	}
+	if body.vars != nil && (body.vars.Jumps || slices.Contains(body.vars.RewrittenResults, slot)) {
+		return false
+	}
+	matched := false
+	for _, ret := range body.returns {
+		if len(ret) <= slot {
+			return false
+		}
+		rv := unwrapHandlerExpr(&ret[slot])
+		if isNilIdent(rv) {
+			continue
+		}
+		if !w.bodyExprIsRouter(rv, body, depth+1) {
+			return false
+		}
+		matched = true
+	}
+	return matched
+}
+
+func (w handlerWalk) bodyExprIsRouter(rv *metadata.CallArgument, body calleeBody, depth int) bool {
+	if rv == nil || depth > paramHopLimit {
+		return false
+	}
+	rv = unwrapHandlerExpr(rv)
+	if rv == nil {
+		return false
+	}
+	if w.router.MatchString(rv.GetType()) {
+		return true
+	}
+	switch rv.GetKind() {
+	case metadata.KindCall:
+		return w.returnsRouter(rv, 0, depth)
+	case metadata.KindIdent:
+		name := rv.GetName()
+		if name == "" || name == "nil" {
+			return false
+		}
+		if name == body.recv || bodyHasParam(body, name) {
+			return false
+		}
+		if decl := body.locals[name]; decl.Decls > 1 || decl.Addressed || decl.Unset {
+			return false
+		}
+		assigns := bodyAssignments(body, name)
+		if len(assigns) == 0 {
+			return false
+		}
+		matched := false
+		for i := range assigns {
+			a := &assigns[i]
+			if a.Shadow || a.Range {
+				return false
+			}
+			val := unwrapHandlerExpr(&a.Value)
+			if isNilIdent(val) {
+				continue
+			}
+			if a.Tuple || a.ReturnIndex > 0 {
+				if val.GetKind() != metadata.KindCall || !w.returnsRouter(val, a.ReturnIndex, depth+1) {
+					return false
+				}
+			} else if !w.bodyExprIsRouter(val, body, depth+1) {
+				return false
+			}
+			matched = true
+		}
+		return matched
+	}
+	return false
+}
+
+func bodyHasParam(body calleeBody, name string) bool {
+	return slices.ContainsFunc(body.params, func(p *metadata.CallArgument) bool {
+		return p != nil && p.GetName() == name
+	})
+}
+
+func bodyAssignments(body calleeBody, name string) []metadata.Assignment {
+	assigns := body.assigns[name]
+	var decls []metadata.Assignment
+	if body.vars != nil {
+		decls = body.vars.Decls[name]
+	}
+	if len(decls) == 0 {
+		return assigns
+	}
+	if len(assigns) == 0 {
+		return decls
+	}
+	out := make([]metadata.Assignment, 0, len(assigns)+len(decls))
+	out = append(out, assigns...)
+	out = append(out, decls...)
+	return out
 }
 
 // holdsRouter reports whether e's declared type embeds a router or has one in a
-// field, or e is a call that returns one as something else (`func routes()
+// field, or e is a call that returns one on some path (`func routes()
 // http.Handler { m := http.NewServeMux(); …; return m }`).
 func (w handlerWalk) holdsRouter(e *metadata.CallArgument) bool {
 	if w.edge == nil {
@@ -1930,8 +2127,11 @@ func (w handlerWalk) holdsRouter(e *metadata.CallArgument) bool {
 }
 
 // routers appends to out every router e serves: e itself when it is one,
-// otherwise the routers inside the calls wrapped around it. nested reports a
-// strip wrapper met on the way, which strippedRouter declines.
+// otherwise the routers inside the calls wrapped around it. When w.node is set
+// and e resolves to a parameter ident, routers follows that parameter up
+// through enclosing helper calls and appends e itself when the caller passed a
+// single router, keeping MountInfo.RouterArg in the mount's own frame. nested
+// reports a strip wrapper met on the way, which strippedRouter declines.
 func (w handlerWalk) routers(e *metadata.CallArgument, at readPoint, out []*metadata.CallArgument) (_ []*metadata.CallArgument, nested bool) {
 	if e == nil {
 		return out, false
@@ -1939,11 +2139,30 @@ func (w handlerWalk) routers(e *metadata.CallArgument, at readPoint, out []*meta
 	if w.isRouter(e) {
 		return append(out, e), false
 	}
-	if e, at = w.resolve(e, at); e == nil {
+	var slot int
+	if e, slot, at = w.resolve(e, at); e == nil {
 		return out, false
 	}
-	if w.isRouter(e) {
+	if w.isRouterAt(e, slot) {
 		return append(out, e), false
+	}
+	if e.GetKind() == metadata.KindIdent && w.node != nil && w.hops < paramHopLimit {
+		if callerArg, callerNode := paramViaParentFrom(e, w.node, true, true); callerArg != nil && callerNode != nil && callerNode.GetEdge() != nil {
+			callerWalk := handlerWalk{
+				cp:      w.cp,
+				edge:    callerNode.GetEdge(),
+				node:    callerNode,
+				router:  w.router,
+				strip:   w.strip,
+				holders: w.holders,
+				hops:    w.hops + 1,
+			}
+			found, subNested := callerWalk.routers(callerArg, callPoint(callerNode.GetEdge()), nil)
+			if len(found) == 1 {
+				return append(out, e), subNested
+			}
+			return append(out, found...), subNested
+		}
 	}
 	if e.GetKind() != metadata.KindCall {
 		return out, false
@@ -1976,7 +2195,8 @@ func (w handlerWalk) findStrip(e *metadata.CallArgument, at readPoint) (hit stri
 	}
 	// A local can hold a router built by a call (`var h http.Handler =
 	// newMux(…)`): it is a router like any other, not a wrapper to descend.
-	if e, at = w.resolve(e, at); e == nil || w.isRouter(e) || e.GetKind() != metadata.KindCall {
+	var slot int
+	if e, slot, at = w.resolve(e, at); e == nil || w.isRouterAt(e, slot) || e.GetKind() != metadata.KindCall {
 		return stripHit{}, false
 	}
 	if sw := w.strip(e); sw != nil {
@@ -2031,7 +2251,7 @@ func (m *MountPatternMatcherImpl) ExtractMount(node TrackerNodeInterface) MountI
 	// the mount sits in a helper (`http.StripPrefix("/h", sub)`, sub a
 	// parameter).
 	if len(m.pattern.StripWrappers) > 0 {
-		w, call, router := m.strippedRouter(edge)
+		w, call, router := m.strippedRouter(node)
 		if w == nil {
 			return mountInfo
 		}
