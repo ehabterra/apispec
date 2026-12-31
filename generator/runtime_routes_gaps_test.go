@@ -151,6 +151,14 @@ var knownRouteGaps = map[string][]routeGap{
 			"HEAD /v1/favicon.ico",
 		}},
 	},
+	"strip_prefix_mount_gin": {
+		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{
+			"ANY /api/v1/{}", "ANY /deep/{}", "ANY /inline/{}", "ANY /std/{}", "ANY /var/{}",
+		}},
+		{0, "gin prints the routes of a mounted engine without the prefix they are served under", []string{
+			"GET /items", "GET /users", "POST /orders",
+		}},
+	},
 	"subsumed_prefix_registrations": {
 		{0, "one call site with prefixes /a and /a/b: the shorter route is dropped as an echo (pinned as wrong)", []string{
 			"GET /a/items",
