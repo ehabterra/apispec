@@ -633,7 +633,7 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 		took time.Duration
 	}
 	var modelled chan modelRun
-	if e.config.RouterModel {
+	if e.config.RouterModel || os.Getenv("APISPEC_ROUTER_MODEL") == "1" {
 		modelled = make(chan modelRun, 1)
 		go func(pkgs []*packages.Package) {
 			tModel := time.Now()
@@ -999,6 +999,7 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		OpenAPIVersion: e.config.OpenAPIVersion,
 		Title:          e.config.Title,
 		APIVersion:     e.config.APIVersion,
+		Placed:         placedRoutes(e.routerModel),
 	}
 
 	// Construct the tracker tree
@@ -1455,7 +1456,7 @@ func (e *Engine) loadFilteredPackages(cfg *packages.Config) ([]*packages.Package
 		return nil, err
 	}
 
-	if e.config.RouterModel {
+	if e.config.RouterModel || os.Getenv("APISPEC_ROUTER_MODEL") == "1" {
 		e.unfiltered = pkgs
 	}
 
@@ -2128,4 +2129,18 @@ func wrapperSummary(wrappers []intspec.DetectedWrapper) string {
 		parts = append(parts, fmt.Sprintf("%s %v %s via %s (%s)", w.RecvType, w.Methods, kind, w.Via, state))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// placedRoutes hands the routes of the router model to the spec layer.
+func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
+	if model == nil {
+		return nil
+	}
+	placed := make([]intspec.PlacedRoute, 0, len(model.Routes))
+	for _, r := range model.Routes {
+		placed = append(placed, intspec.PlacedRoute{
+			Sites: r.Sites, Verbs: r.Verbs, Path: r.Path, Holes: r.Holes, Handler: r.Handler,
+		})
+	}
+	return placed
 }

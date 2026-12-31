@@ -1,0 +1,182 @@
+// Copyright 2026 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package spec
+
+import (
+	"slices"
+	"strings"
+)
+
+// PlacedRoute is where a program serves one route: the answer of the router
+// model (internal/routermodel) to "on which router is this registered".
+type PlacedRoute struct {
+	// Sites are the positions of the calls that led to the registration, itself
+	// included. A route found at any of them is this one: a house router's own
+	// Get is found where the application calls it.
+	Sites []string
+	Verbs []string // empty: every verb
+	Path  string   // whole, in the framework's notation
+	// Holes names the parts of Path, written {name}, that are not known.
+	Holes   []string
+	Handler string
+}
+
+// placeRoutes gives the routes the walk found the addresses the program serves
+// them at. The walk knows what a handler reads and writes, and the router model
+// knows where it is served: they meet at the position of the call.
+//
+// A route the model does not know stays as it is.
+func placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*RouteInfo {
+	if len(placed) == 0 {
+		return routes
+	}
+	bySite := map[string][]int{}
+	for i, p := range placed {
+		for _, site := range p.Sites {
+			bySite[site] = append(bySite[site], i)
+		}
+	}
+	type group struct {
+		routes []*RouteInfo
+		placed []int
+	}
+	var out []*RouteInfo
+	groups := map[string]*group{}
+	var order []string
+	for _, r := range routes {
+		site := registrationPosition(r)
+		if site == "" || len(bySite[site]) == 0 {
+			out = append(out, r)
+			continue
+		}
+		if groups[site] == nil {
+			groups[site] = &group{placed: bySite[site]}
+			order = append(order, site)
+		}
+		groups[site].routes = append(groups[site].routes, r)
+	}
+	for _, site := range order {
+		g := groups[site]
+		out = append(out, placeSite(g.routes, g.placed, placed)...)
+	}
+	return out
+}
+
+// registrationPosition is where the call a route was found at is written.
+func registrationPosition(r *RouteInfo) string {
+	if r.Node == nil || r.Metadata == nil {
+		return ""
+	}
+	if edge := r.Node.GetEdge(); edge != nil {
+		return r.Metadata.StringPool.GetString(edge.Position)
+	}
+	return ""
+}
+
+// placeSite places the routes found at one call.
+func placeSite(found []*RouteInfo, at []int, placed []PlacedRoute) []*RouteInfo {
+	var out []*RouteInfo
+	for _, i := range at {
+		p := placed[i]
+		best, score := (*RouteInfo)(nil), 0
+		for _, r := range found {
+			if s := fits(r, p); s > score {
+				best, score = r, s
+			}
+		}
+		if best == nil {
+			// Another handler: what it reads and writes was not walked.
+			continue
+		}
+		out = append(out, placeOne(best, p))
+	}
+	if len(out) == 0 {
+		return found
+	}
+	return out
+}
+
+// fits scores how well a found route stands for a placed one, 0 for not at all.
+func fits(r *RouteInfo, p PlacedRoute) int {
+	path := servedPath(r)
+	score := 0
+	switch {
+	case path == plainPath(p.Path):
+		score = 1000
+	default:
+		score = 1 + commonTail(path, plainPath(p.Path))
+	}
+	if name := r.Function[strings.LastIndexByte(r.Function, '.')+1:]; name != "" && name == p.Handler {
+		score += 200
+	} else if r.Function != "" && p.Handler != "" && !r.HandlerVariable && !r.HandlerUnbound && score < 1000 {
+		score = 1
+	}
+	if len(p.Verbs) == 0 || slices.Contains(p.Verbs, r.Method) {
+		score += 100
+	}
+	return score
+}
+
+func servedPath(r *RouteInfo) string { return plainPath(joinPaths(r.MountPath, r.Path)) }
+
+// plainPath is a path without the names of its parameters, to compare two.
+func plainPath(path string) string {
+	converted, _ := convertPathToOpenAPI(path)
+	var b strings.Builder
+	depth := 0
+	for _, c := range converted {
+		switch {
+		case c == '{':
+			if depth++; depth == 1 {
+				b.WriteString("{}")
+			}
+		case c == '}':
+			depth--
+		case depth == 0:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+// commonTail counts the segments two paths have in common at their ends.
+func commonTail(a, b string) int {
+	as, bs := strings.Split(strings.Trim(a, "/"), "/"), strings.Split(strings.Trim(b, "/"), "/")
+	n := 0
+	for n < len(as) && n < len(bs) && as[len(as)-1-n] == bs[len(bs)-1-n] {
+		n++
+	}
+	return n
+}
+
+// placeOne is a found route at the address, and with the verbs, it is served at.
+func placeOne(r *RouteInfo, p PlacedRoute) *RouteInfo {
+	c := *r
+	if servedPath(r) != plainPath(p.Path) {
+		c.MountPath, c.Path, c.PathEmpty = "", p.Path, false
+		c.DynamicParams = slices.Clone(p.Holes)
+		c.PathUnresolved, c.PrefixUnknown, c.GroupUnknown, c.VariableUnknown = false, false, false, false
+	}
+	if len(p.Verbs) > 0 && r.MethodExplicit {
+		if have := append([]string{r.Method}, r.ExtraMethods...); !sameSet(have, p.Verbs) {
+			c.Method, c.ExtraMethods = p.Verbs[0], slices.Clone(p.Verbs[1:])
+		}
+	}
+	return &c
+}
+
+func sameSet(a, b []string) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(s string) bool { return !slices.Contains(b, s) })
+}

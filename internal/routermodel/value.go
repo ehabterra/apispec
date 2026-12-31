@@ -333,6 +333,15 @@ func hole(label string) string {
 
 func hasHole(s string) bool { return strings.Contains(s, holeMark) }
 
+// holes names the holes of a path, in order.
+func holes(s string) (names []string) {
+	parts := strings.Split(s, holeMark)
+	for i := 1; i < len(parts); i += 2 {
+		names = append(names, parts[i])
+	}
+	return names
+}
+
 func render(s string) string {
 	parts := strings.Split(s, holeMark)
 	for i := 1; i < len(parts); i += 2 {

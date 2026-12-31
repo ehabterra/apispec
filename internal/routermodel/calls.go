@@ -53,6 +53,8 @@ type registration struct {
 	own     value    // middleware written in the call, or wrapped around the handler
 	handler value
 	pos     token.Pos
+	// from are the calls that led to it, outermost first, one list for each way.
+	from [][]token.Pos
 }
 
 // link is one place a router is mounted at.
@@ -1152,6 +1154,9 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 			r = &registration{on: n, verbs: verbs, pos: pos}
 			in.regs[k] = r
 			in.regList = append(in.regList, r)
+		}
+		if !slices.ContainsFunc(r.from, func(f []token.Pos) bool { return slices.Equal(f, in.sites) }) && len(r.from) < maxPlaces {
+			r.from = append(r.from, slices.Clone(in.sites))
 		}
 		r.mw = in.join(r.mw, in.covering(o, n.within()))
 		r.own = in.join(r.own, own)

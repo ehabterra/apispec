@@ -24,6 +24,7 @@ package routermodel
 import (
 	"cmp"
 	"fmt"
+	"go/ast"
 	"go/token"
 	"go/types"
 	"maps"
@@ -49,6 +50,12 @@ type Route struct {
 	Unknown string
 	// Unserved marks a route on a router that no server was seen to run.
 	Unserved bool
+	// Holes names the parts of Path that are not known.
+	Holes []string
+	// Sites are the calls the registration was reached through, itself included,
+	// each written as the position it starts at.
+	Sites []string
+	from  [][]token.Pos
 }
 
 // Note is something the model saw and could not follow.
@@ -143,8 +150,7 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 		}
 		return false
 	})
-	slices.SortStableFunc(res.Routes, compareRoutes)
-	res.Routes = slices.CompactFunc(res.Routes, func(a, b Route) bool { return compareRoutes(a, b) == 0 })
+	res.Routes = settle(res.Routes, pkgs)
 	for n := range notes {
 		res.Notes = append(res.Notes, n)
 	}
@@ -179,6 +185,52 @@ func readOnce(sl *slicer, start []*ssa.Function, before map[*types.Func]bool) *i
 		in.dead = false
 	}
 	return in
+}
+
+// settle sorts the routes, makes one of those that say the same, and writes out
+// the calls each was reached through.
+func settle(routes []Route, pkgs []*packages.Package) []Route {
+	slices.SortStableFunc(routes, compareRoutes)
+	out := routes[:0]
+	for _, r := range routes {
+		if n := len(out); n > 0 && compareRoutes(out[n-1], r) == 0 {
+			out[n-1].from = append(slices.Clone(out[n-1].from), r.from...)
+			continue
+		}
+		out = append(out, r)
+	}
+	// The form the model reads names a call by its parenthesis.
+	wanted := map[token.Pos]string{}
+	for _, r := range out {
+		for _, way := range r.from {
+			for _, pos := range way {
+				wanted[pos] = ""
+			}
+		}
+	}
+	for _, p := range pkgs {
+		for _, file := range p.Syntax {
+			ast.Inspect(file, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok {
+					if _, ok := wanted[call.Lparen]; ok {
+						wanted[call.Lparen] = p.Fset.Position(call.Pos()).String()
+					}
+				}
+				return true
+			})
+		}
+	}
+	for i := range out {
+		for _, way := range out[i].from {
+			for _, pos := range way {
+				if at := wanted[pos]; at != "" && !slices.Contains(out[i].Sites, at) {
+					out[i].Sites = append(out[i].Sites, at)
+				}
+			}
+		}
+		out[i].from = nil
+	}
+	return out
 }
 
 func comparePos(a, b token.Position) int {
@@ -230,6 +282,7 @@ func (in *interp) routes() (out []Route) {
 			if rt.Path == "" { // the root router, with nothing behind it
 				rt.Path = "/"
 			}
+			rt.Holes, rt.from = holes(p.path), r.from
 			rt.Middleware = in.lists(in.chain(p.mw, r.own))
 			rt.Handler = in.nameOf(r.handler)
 			if rt.Unknown == "" && hasHole(p.path) {
