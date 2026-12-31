@@ -645,6 +645,7 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posCache = nil
 	m.posMutex.Unlock()
 	m.localCallees = nil
+	m.localCalleeAlts = nil
 	m.onlyCalled = nil
 	// Keyed by syntax files and holding go/types variables: left in place it kept
 	// every package's syntax and types alive through the spec stage.
@@ -4427,8 +4428,25 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		return nil
 	}
 
+	// Several functions an if may leave in the variable: each gets an edge, so
+	// what each of them registers is kept (issue #1250). The call through the
+	// variable keeps its own edge too: it is the one an expression holding the
+	// call is linked to, as neither function alone stands for it.
+	if metadata != nil {
+		for _, fn := range metadata.localCalleeAlts[call] {
+			called := *call
+			called.Fun = fn
+			recordCall(call, &called, true, file, pkgs, pkgName, nil, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
+		}
+	}
+	return recordCall(call, metadata.calledAs(call), false, file, pkgs, pkgName, parentAssign, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
+}
+
+// recordCall records the edge of call running the function called names: call
+// itself, or its copy with the function a local variable holds. oneOf marks a
+// function that is one of several the variable may hold.
+func recordCall(call, called *ast.CallExpr, oneOf bool, file *ast.File, pkgs map[string]map[string]*ast.File, pkgName string, parentAssign *ast.AssignStmt, fileToInfo map[*ast.File]*types.Info, funcMap map[string]*ast.FuncDecl, fset *token.FileSet, metadata *Metadata, info *types.Info, calleeMap map[string]*CallGraphEdge, argMap map[string]*CallArgument) *CallGraphEdge {
 	callerFunc, callerParts, callerSignatureStr := getEnclosingFunctionName(file, call.Pos(), info, fset, metadata)
-	called := metadata.calledAs(call)
 	calleeFunc, calleePkg, calleeParts, calleeWritten := getCalleeFunctionNameAndPackage(called.Fun, file, pkgName, fileToInfo, funcMap, fset, metadata)
 
 	var calleeSignatureStr string
@@ -4500,6 +4518,7 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			meta:              metadata,
 		}
 		cgEdge.ThroughVariable = called != call
+		cgEdge.OneOf = oneOf
 		if lit, ok := called.Fun.(*ast.FuncLit); ok {
 			cgEdge.CalleeOnlyCalled = metadata.onlyCalled[lit]
 		}
@@ -4557,8 +4576,17 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			cgEdge.Callee.SetWrittenRecvType(metadata.StringPool.Get(calleeWritten))
 		}
 
-		// Use instance ID for calleeMap indexing to avoid conflicts
+		// Use instance ID for calleeMap indexing to avoid conflicts.
+		// Alternatives of one call can share that ID: `a.Get` and `b.Get` are
+		// the same method at the same position. The function expression's
+		// position keeps both edges, and their arguments, apart.
+		if oneOf && called.Fun != nil {
+			cgEdge.OneOfKey = fset.Position(called.Fun.Pos()).String()
+		}
 		calleeInstance := cgEdge.Callee.InstanceID()
+		if cgEdge.OneOfKey != "" {
+			calleeInstance += "|oneof:" + cgEdge.OneOfKey
+		}
 		if existing, ok := calleeMap[calleeInstance]; ok {
 			return existing
 		}
@@ -4570,7 +4598,12 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		// left `wrap(h)` with no edge, so nothing it wraps was reachable from
 		// the registration (issue #850).
 		for _, arg := range args {
-			argMap[arg.ID()] = arg
+			key := arg.ID()
+			if oneOf {
+				// The same arguments, once per function the call may run.
+				key = calleeInstance + "|" + key
+			}
+			argMap[key] = arg
 		}
 
 		// Use funcMap to get callee function declaration

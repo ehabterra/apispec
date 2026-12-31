@@ -15,9 +15,11 @@
 package metadata
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // localWrite is one assignment to a local variable, its declaration included.
@@ -52,6 +54,9 @@ type localFlow struct {
 	// reassigned lists the variables that are not tracked (a parameter, a
 	// package-level variable) and are written, or have their address taken.
 	reassigned map[*types.Var]bool
+	// discarded holds the calls written as a statement: nothing reads what
+	// they return.
+	discarded map[*ast.CallExpr]bool
 }
 
 // recordLocalCallees fills m.localCallees for the calls written in file.
@@ -59,19 +64,59 @@ func recordLocalCallees(file *ast.File, info *types.Info, m *Metadata) {
 	if file == nil || info == nil {
 		return
 	}
-	flow := &localFlow{info: info, vars: map[*types.Var]*localVar{}, gotos: map[ast.Node]bool{}, reassigned: map[*types.Var]bool{}}
+	flow := &localFlow{info: info, vars: map[*types.Var]*localVar{}, gotos: map[ast.Node]bool{}, reassigned: map[*types.Var]bool{}, discarded: map[*ast.CallExpr]bool{}}
 	// Resolved after the walk: a write further down can reach a call in a loop
 	// or in a literal.
 	calls := flow.collect(file)
 	for _, call := range calls {
-		if fn := flow.valueAt(ast.Unparen(call.Fun).(*ast.Ident)); fn != nil && flow.receiverHolds(file, fn, call.Pos()) {
+		fns := flow.valuesAt(ast.Unparen(call.Fun).(*ast.Ident))
+		if len(fns) == 0 || slices.ContainsFunc(fns, func(fn ast.Expr) bool { return !flow.receiverHolds(file, fn, call.Pos()) }) {
+			continue
+		}
+		if len(fns) == 1 {
 			if m.localCallees == nil {
 				m.localCallees = map[*ast.CallExpr]ast.Expr{}
 			}
-			m.localCallees[call] = fn
+			m.localCallees[call] = fns[0]
+			continue
 		}
+		if !flow.resultStandsAlone(call) {
+			continue
+		}
+		if m.localCalleeAlts == nil {
+			m.localCalleeAlts = map[*ast.CallExpr][]ast.Expr{}
+		}
+		m.localCalleeAlts[call] = fns
 	}
 	flow.recordOnlyCalled(calls, m)
+}
+
+// resultStandsAlone reports whether nothing the called function builds goes on
+// through the call's result: the result is dropped, or is only errors and basic
+// values. What one of several functions returns has no single producer, so the
+// routes of `r.Mount("/sub", sub())` would be documented without the prefix
+// when sub may be either of two functions. Such a call stays unresolved.
+func (f *localFlow) resultStandsAlone(call *ast.CallExpr) bool {
+	if f.discarded[call] {
+		return true
+	}
+	plain := func(t types.Type) bool {
+		_, basic := t.Underlying().(*types.Basic)
+		return basic || types.Identical(t, types.Universe.Lookup("error").Type())
+	}
+	switch t := f.info.TypeOf(call).(type) {
+	case nil:
+		return false
+	case *types.Tuple:
+		for v := range t.Variables() {
+			if !plain(v.Type()) {
+				return false
+			}
+		}
+		return true
+	default:
+		return plain(t)
+	}
 }
 
 // recordOnlyCalled fills m.onlyCalled: a variable that holds a literal from its
@@ -185,6 +230,14 @@ func (f *localFlow) collect(file *ast.File) []*ast.CallExpr {
 			if _, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
 				calls = append(calls, n)
 			}
+		case *ast.ExprStmt:
+			if call, ok := ast.Unparen(n.X).(*ast.CallExpr); ok {
+				f.discarded[call] = true
+			}
+		case *ast.DeferStmt:
+			f.discarded[n.Call] = true
+		case *ast.GoStmt:
+			f.discarded[n.Call] = true
 		case *ast.FuncLit:
 			f.lits = append(f.lits, n)
 		case *ast.ForStmt:
@@ -268,6 +321,60 @@ func (f *localFlow) markOpaque(expr ast.Expr) {
 func (f *localFlow) varOf(id *ast.Ident) *localVar {
 	obj, _ := f.info.ObjectOf(id).(*types.Var)
 	return f.vars[obj]
+}
+
+// valuesAt returns every function the variable read at id may hold there: one,
+// or the several an if may leave in it (issue #1250). Nil means the set is not
+// known.
+func (f *localFlow) valuesAt(id *ast.Ident) []ast.Expr {
+	if fn := f.valueAt(id); fn != nil {
+		return []ast.Expr{fn}
+	}
+	v := f.varOf(id)
+	if v == nil || v.opaque || f.gotos[v.fn] {
+		return nil
+	}
+	for _, lit := range f.lits {
+		if within(lit, id.Pos()) && !within(lit, v.writes[0].end) {
+			return nil // runs at any time, see valueAt
+		}
+	}
+	reaching, ok := f.writesReaching(v, id.Pos())
+	if !ok {
+		return nil
+	}
+	var fns []ast.Expr
+	seen := map[string]bool{}
+	for _, i := range reaching {
+		fn := f.function(v.writes[i].value)
+		if fn == nil {
+			return nil
+		}
+		if key := f.calleeKey(fn); !seen[key] {
+			seen[key] = true
+			fns = append(fns, fn)
+		}
+	}
+	return fns
+}
+
+// calleeKey identifies the function a write resolved to. Two writes of the
+// same declared function are one callee; two literals are two, even when
+// their text matches. Two method values can print the same text when a
+// receiver name is shadowed, so the receiver's object is part of the key.
+func (f *localFlow) calleeKey(fn ast.Expr) string {
+	if lit, ok := fn.(*ast.FuncLit); ok {
+		return fmt.Sprintf("lit:%d", lit.Pos())
+	}
+	if sel, ok := fn.(*ast.SelectorExpr); ok && f.info != nil {
+		if id, ok := ast.Unparen(sel.X).(*ast.Ident); ok {
+			if obj := f.info.ObjectOf(id); obj != nil {
+				return fmt.Sprintf("%p.%s", obj, sel.Sel.Name)
+			}
+		}
+		return fmt.Sprintf("sel:%d", sel.Pos())
+	}
+	return types.ExprString(fn)
 }
 
 // valueAt returns the one function the variable read at id holds there, or nil

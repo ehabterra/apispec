@@ -62,8 +62,8 @@ func calledBetween(r *mux.Router) {
 	reg(r.PathPrefix("/two").Subrouter())
 }
 
-// Reassigned on a branch: which literal runs is runtime state, so neither is
-// documented (golden rule #7).
+// Reassigned on a branch: either literal can run, so both routes are documented
+// (issue #1250).
 func ambiguous(r *mux.Router) {
 	reg := func(g *mux.Router) { g.HandleFunc("/plain", h).Methods("GET") }
 	if os.Getenv("ALT") != "" {

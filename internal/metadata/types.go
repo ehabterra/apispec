@@ -314,6 +314,11 @@ type Metadata struct {
 	// it is dropped with the other generation caches.
 	localCallees map[*ast.CallExpr]ast.Expr
 
+	// localCalleeAlts lists the functions a call through a local variable may
+	// run when an if leaves one of several in that variable (issue #1250).
+	// Kept and dropped with localCallees.
+	localCalleeAlts map[*ast.CallExpr][]ast.Expr
+
 	// onlyCalled holds the function literals of local variables that are never
 	// used but to call them, so that every call of the literal is known. Kept
 	// and dropped with localCallees.
@@ -2537,6 +2542,14 @@ type CallGraphEdge struct {
 	// the function it holds (see recordLocalCallees), and so has that function
 	// as its callee. Not serialized, like StaticCallee.
 	ThroughVariable bool `yaml:"-"`
+	// OneOf marks a ThroughVariable call whose variable an if may leave as one
+	// of several functions (issue #1250). Each has an edge like this one, at the
+	// same position and with the same arguments. Two method values can name the
+	// same method, so OneOfKey, not the callee alone, tells the edges apart.
+	OneOf bool `yaml:"-"`
+	// OneOfKey is the position of the function expression this alternative
+	// runs. Empty when OneOf is false. Not serialized.
+	OneOfKey string `yaml:"-"`
 	// CalleeOnlyCalled marks a ThroughVariable call of a function literal that is
 	// used in no other way: not handed on, stored or copied. All its calls are
 	// then in the call graph. Not serialized, like StaticCallee.
