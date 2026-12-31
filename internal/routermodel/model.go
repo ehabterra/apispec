@@ -218,6 +218,20 @@ func readOnce(sl *slicer, start []*ssa.Function, before map[*types.Func]bool) *i
 	return in
 }
 
+// either joins what two routes can be answered by; not known when one is not.
+func either(a, b []Func) []Func {
+	if len(a) == 0 || len(b) == 0 {
+		return nil
+	}
+	a = slices.Clone(a)
+	for _, fn := range b {
+		if !slices.Contains(a, fn) {
+			a = append(a, fn)
+		}
+	}
+	return a
+}
+
 // settle sorts the routes, makes one of those that say the same, and writes out
 // the calls each was reached through, and the mounts.
 func settle(routes []Route, mounts []token.Pos, pkgs []*packages.Package) ([]Route, []string) {
@@ -228,6 +242,7 @@ func settle(routes []Route, mounts []token.Pos, pkgs []*packages.Package) ([]Rou
 			out[n-1].from = append(slices.Clone(out[n-1].from), r.from...)
 			out[n-1].by = append(slices.Clone(out[n-1].by), r.by...)
 			out[n-1].via = append(slices.Clone(out[n-1].via), r.via...)
+			out[n-1].Handlers = either(out[n-1].Handlers, r.Handlers)
 			continue
 		}
 		out = append(out, r)

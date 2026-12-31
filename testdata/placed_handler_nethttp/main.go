@@ -22,6 +22,7 @@ func registerLiteral(pattern string, h http.HandlerFunc) {
 
 var _ = func() bool {
 	register("DELETE /early", remove)
+	register("/create", remove) // every verb but the one main registers
 	registerMethod("GET /early/orders", orders{}.list)
 	registerLiteral("GET /early/literal", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	return true

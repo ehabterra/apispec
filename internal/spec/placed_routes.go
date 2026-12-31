@@ -464,6 +464,9 @@ func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard) []Middleware
 	open := func(r MiddlewareRef) bool {
 		return r.Alts != nil && (r.Alts.Undecided || !r.Alts.Every && !e.alternativesAgree(r.Alts.Refs))
 	}
+	if slices.ContainsFunc(refs, open) && slices.ContainsFunc(slices.Concat(g.Passed, g.May), func(fn PlacedFunc) bool { return e.configured(e.placedRef(fn, g.At)) }) {
+		return refs // which function it is does not tell where it was told to look
+	}
 	refs = slices.Clone(refs)
 	if !g.Partly && len(g.Passed)+len(g.May) > 0 {
 		// What the call passes is known to the last one, so a variable the text
@@ -540,6 +543,12 @@ func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard) []Middleware
 	}
 	alts.Unnamed = true
 	return append(refs, MiddlewareRef{FunctionName: strings.Join(names, " or "), Position: g.At, Alts: &alts})
+}
+
+// configured reports whether a mapping reads the configuration that a middleware
+// is made with.
+func (e *Extractor) configured(ref MiddlewareRef) bool {
+	return slices.ContainsFunc(e.cfg.SecurityMappings, func(m SecurityMapping) bool { return m.LookupField != "" && m.matchesRef(ref) })
 }
 
 // requires reports whether one that passes a also shows everything b asks for.

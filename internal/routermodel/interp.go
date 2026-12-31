@@ -768,7 +768,8 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 		from := in.share()
 		merged := map[*cell]value{}
 		var kids []*cell
-		sources := 0
+		sources, self := 0, false
+		holding := map[*cell]int{} // how many of the sources have the field
 		for _, id := range v {
 			a, ok := in.atoms[id].(aRef)
 			if !ok {
@@ -776,25 +777,36 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 				continue
 			}
 			if a.c == c {
+				self = true
 				continue
 			}
 			sources++
 			if in.escaped(a.c) {
 				in.escape(c)
 			}
-			in.copyKids(from, a.c, c, merged, &kids)
+			one, fields := map[*cell]value{}, []*cell(nil)
+			in.copyKids(from, a.c, c, one, &fields)
+			for _, k := range fields {
+				if holding[k]++; holding[k] == 1 {
+					kids = append(kids, k)
+				}
+				merged[k] = in.join(merged[k], one[k])
+			}
 		}
-		if strong && !slices.ContainsFunc(v, func(id int32) bool { r, ok := in.atoms[id].(aRef); return !ok || r.c == c }) {
+		replaced := strong && !self
+		if replaced && sources == len(v) {
 			in.clear(c, merged)
 		}
 		for _, k := range kids {
 			w := merged[k]
-			if !strong || sources > 1 {
+			if !replaced {
 				old, ok := in.getFrom(from, k.id)
 				if !ok {
 					old = in.zero(k.typ)
 				}
 				w = in.join(w, old)
+			} else if holding[k] < sources {
+				w = in.join(w, in.zero(k.typ))
 			}
 			in.put(k.id, w)
 		}
@@ -1197,7 +1209,7 @@ func (in *interp) unary(f *frame, x *ssa.UnOp) (out value) {
 				}
 				w := in.load(a.c)
 				if _, router := in.tab.kindOf(x.Type()); !router && aggregate(x.Type()) && overtaken(x) {
-					c := in.newCell(cellKey{at: x, ctx: f.ctx}, x.Type())
+					c := in.newCell(cellKey{at: x, ctx: f.ctx, name: strconv.Itoa(int(a.c.id))}, x.Type()) // one for each it can be
 					in.assign(c, w, true)
 					w = in.one(aRef{c, true})
 				}

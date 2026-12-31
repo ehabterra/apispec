@@ -45,7 +45,7 @@ func TestTestdata_PlacedHandler(t *testing.T) {
 		missing = append(missing, r.Method+" "+r.Path)
 	}
 	slices.Sort(missing)
-	if want := []string{"DELETE /early", "GET /early/literal", "GET /early/orders"}; !slices.Equal(missing, want) {
+	if want := []string{" /create", "DELETE /early", "GET /early/literal", "GET /early/orders"}; !slices.Equal(missing, want) {
 		t.Errorf("reported as missing %v, want %v", missing, want)
 	}
 }
@@ -61,12 +61,16 @@ func TestTestdata_PlacedGuard(t *testing.T) {
 			FunctionNameRegex: "^" + name + "$", Schemes: []spec.SecurityRequirement{{"oauth": {scope}}},
 		})
 	}
+	// Where the key travels is in the call that made the middleware.
+	cfg.SecurityMappings = append(cfg.SecurityMappings, spec.SecurityMapping{
+		FunctionNameRegex: "^configured$", Schemes: []spec.SecurityRequirement{{"oauth": {}}}, LookupField: "Key",
+	})
 	g := NewGenerator(cfg)
 	out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", "placed_guard_chi"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := operationSet(out), []string{"GET /both", "GET /gated/status", "GET /one", "GET /second", "GET /verbs"}; !slices.Equal(got, want) {
+	if got, want := operationSet(out), []string{"GET /both", "GET /configured", "GET /gated/status", "GET /one", "GET /second", "GET /verbs"}; !slices.Equal(got, want) {
 		t.Fatalf("operations %v, want %v", got, want)
 	}
 	for path, want := range map[string][]string{"/both": {"read", "write"}, "/second": {"read", "write"}, "/one": {"read"}} {
@@ -79,6 +83,12 @@ func TestTestdata_PlacedGuard(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("GET %s asks for the scopes %v, want %v", path, got, want)
 		}
+	}
+	if sec := out.Paths["/configured"].Get.Security; sec != nil {
+		t.Errorf("GET /configured asks for %v, and where the key travels was not read", *sec)
+	}
+	if len(g.engine.GetUnreadMiddleware()) == 0 {
+		t.Error("the middleware held by a variable is not reported")
 	}
 	missing := g.UnresolvedPaths()
 	if len(missing) != 1 || missing[0].Method != "POST" || missing[0].Path != "/verbs" {

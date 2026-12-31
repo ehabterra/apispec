@@ -310,10 +310,11 @@ const httpHead = `package main
 
 import (
 	"net/http"
+	"os"
 	"strconv"
 )
 
-var _ = strconv.Itoa
+var _, _ = strconv.Itoa, os.Args
 
 func h(w http.ResponseWriter, r *http.Request) {}
 `
@@ -345,9 +346,43 @@ func main() {
 	swap(&a, &b)
 	m.HandleFunc(a.Prefix+a.Tail+"/first", h)
 	m.HandleFunc(b.Prefix+b.Tail+"/second", h)
+	x, y, z := conf{Prefix: "/x"}, conf{Tail: "/y"}, conf{Prefix: "/z"}
+	p := &x
+	if len(os.Args) > 1 {
+		p = &y
+	}
+	*p, z = z, *p
+	m.HandleFunc(z.Prefix+z.Tail+"/either", h)
 	http.ListenAndServe(":0", m)
 }
-`), "ANY /a/second", "ANY /b/first", "ANY /old/r/part", "ANY /reset")
+`), "ANY /x/either", "ANY /x/y/either", "ANY /y/either", "ANY /either", "ANY /a/second", "ANY /b/first", "ANY /old/r/part", "ANY /reset")
+}
+
+// TestHandlersOfOneRoute: a route that two calls register has the handlers of both,
+// though their names are the same.
+func TestHandlersOfOneRoute(t *testing.T) {
+	res := analyze(t, "", httpHead+`
+type a struct{}
+type b struct{}
+
+func (a) serve(w http.ResponseWriter, r *http.Request) {}
+func (b) serve(w http.ResponseWriter, r *http.Request) {}
+
+func add(h http.HandlerFunc) { http.HandleFunc("/x", h) }
+
+func main() {
+	if len(os.Args) > 1 {
+		add(a{}.serve)
+	} else {
+		add(b{}.serve)
+	}
+	http.ListenAndServe(":0", nil)
+}
+`)
+	want(t, res, "ANY /x")
+	if len(res.Routes) == 1 && len(res.Routes[0].Handlers) != 2 {
+		t.Errorf("handlers %v, want both methods", res.Routes[0].Handlers)
+	}
 }
 
 // TestSettingOfUnusedFunction: a text is the default of a setting only when the

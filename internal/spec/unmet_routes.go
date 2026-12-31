@@ -131,11 +131,15 @@ func (e *Extractor) dropDocumented(routes []*RouteInfo) {
 	}
 	documented := map[string][]string{} // the verbs of a path
 	for _, r := range routes {
-		documented[servedPath(r)] = append(documented[servedPath(r)], r.Method)
+		verb := r.Method
+		if !r.MethodExplicit {
+			verb = "" // of a registration for every verb
+		}
+		documented[servedPath(r)] = append(documented[servedPath(r)], verb)
 	}
 	e.unmetRoutes = slices.DeleteFunc(e.unmetRoutes, func(p PlacedRoute) bool {
-		verbs, ok := documented[plainPath(p.Path)]
-		return ok && !slices.ContainsFunc(p.Verbs, func(v string) bool { return isHTTPMethod(v) && !slices.Contains(verbs, v) })
+		verbs := documented[plainPath(p.Path)]
+		return slices.Contains(verbs, "") || len(p.Verbs) > 0 && !slices.ContainsFunc(p.Verbs, func(v string) bool { return isHTTPMethod(v) && !slices.Contains(verbs, v) })
 	})
 }
 

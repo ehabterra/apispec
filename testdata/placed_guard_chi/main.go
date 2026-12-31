@@ -13,6 +13,13 @@ func ok(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 func readScope(next http.Handler) http.Handler  { return next }
 func writeScope(next http.Handler) http.Handler { return next }
 
+type lookup struct{ Key string }
+
+// configured is told where to look for its key.
+func configured(lookup) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler { return next }
+}
+
 func logged(next http.Handler) http.Handler { return next }
 
 // keyed asks for a key.
@@ -44,6 +51,10 @@ func main() {
 	second := list[1]
 	r.With(readScope, second).Get("/second", ok)
 	r.With(readScope).Get("/one", ok)
+
+	from := []func(http.Handler) http.Handler{configured(lookup{Key: "query:key"})}
+	held := from[0]
+	r.With(held).Get("/configured", ok)
 
 	// The same path with a verb that is not read: it is reported.
 	r.Get("/verbs", ok)
