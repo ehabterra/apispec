@@ -530,10 +530,20 @@ func expandMultiVerbRoutes(routes []*RouteInfo) []*RouteInfo {
 			nr.Method = method
 			nr.ExtraMethods = nil
 			nr.OperationIDSuffix = method
+			nr.Params = paramsOnVerb(route.Params, method)
 			out = append(out, &nr)
 		}
 	}
 	return out
+}
+
+// paramsOnVerb is params without those another verb of the registration reads.
+func paramsOnVerb(params []Parameter, method string) []Parameter {
+	other := func(p Parameter) bool { return len(p.verbs) > 0 && !readsOnVerb(p.verbs, []string{method}) }
+	if !slices.ContainsFunc(params, other) {
+		return params
+	}
+	return slices.DeleteFunc(slices.Clone(params), other)
 }
 
 // dropNoBodyForGet removes from each GET operation the reads that take no body

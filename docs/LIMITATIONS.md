@@ -441,7 +441,8 @@ documented as a string; `echo.QueryParamsBinder`,
   when even that is not certain). An XML body whose struct embeds a type that
   reads its own text, such as `time.Time`, is shown as an `object` too, which is
   wrong. A form body is a plain `object` when it has a field declared with a
-  struct type's own name (`Child Child`) or a tagged embed. `BindXML` and `BindYAML` list the `json`
+  struct type's own name (`Child Child`) or a tagged embed, and a TOML body when
+  it has a struct field, a list of structs or a tagged embed. `BindXML` and `BindYAML` list the `json`
   names, which can differ from the `xml` and `yaml` ones.
 - **A path that exists only as a runtime value.** Routes registered from a
   **table** (`for _, r := range routes { adapter.Add(r.Method, r.Path, r.Handler) }`)

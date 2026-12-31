@@ -56,9 +56,10 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 	var placeholders []string
 	var params []Parameter
 	for _, binding := range p.pattern.StructBindings {
-		if len(binding.Methods) > 0 && !slices.ContainsFunc(binding.Methods, func(m string) bool {
-			return strings.EqualFold(m, route.Method)
-		}) {
+		if len(binding.Methods) > 0 && !readsOnVerb(binding.Methods, append([]string{route.Method}, route.ExtraMethods...)) {
+			continue
+		}
+		if binding.InsteadOfBody && route.MethodGuessed && !route.MethodExplicit {
 			continue
 		}
 		if binding.SourceRegex != "" && !p.decodesFrom(node, binding) {
@@ -76,11 +77,19 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 				continue
 			}
 			if param := p.structFieldParam(route, bf, binding); param != nil {
+				param.verbs = binding.Methods
 				params = append(params, *param)
 			}
 		}
 	}
 	return params
+}
+
+// readsOnVerb reports whether one of verbs is among methods.
+func readsOnVerb(methods, verbs []string) bool {
+	return slices.ContainsFunc(verbs, func(v string) bool {
+		return slices.ContainsFunc(methods, func(m string) bool { return strings.EqualFold(m, v) })
+	})
 }
 
 // boundStruct resolves the bound argument to the struct declaration it names,
