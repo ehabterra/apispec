@@ -14,7 +14,12 @@
 
 package routermodel
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"golang.org/x/tools/go/packages"
+)
 
 func TestCoversPath(t *testing.T) {
 	for _, tc := range []struct {
@@ -54,5 +59,91 @@ func TestSprintf(t *testing.T) {
 		if got := sprintf(tc.parts); got != tc.want {
 			t.Errorf("sprintf(%q) = %q, want %q", tc.parts, got, tc.want)
 		}
+	}
+}
+
+// TestAnalyzeLibrary reads a package that has no main and some type errors: each
+// function that nothing calls is a start, and only what is broken is left out.
+func TestAnalyzeLibrary(t *testing.T) {
+	res := analyze(t, "", `package lib
+
+import "net/http"
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+var broken = missing.New()
+
+func fill(m *http.ServeMux, p string) { m.HandleFunc(p, h) }
+
+func Public(m *http.ServeMux) { fill(m, "/public") }
+
+type API struct{ mux *http.ServeMux }
+
+func (a *API) Routes() { a.mux.HandleFunc("GET /api", h) }
+
+func Statement(m *http.ServeMux) {
+	missing.Call()
+	m.HandleFunc("/statement", h)
+}
+
+func Declares(m *http.ServeMux) {
+	x := missing.Name()
+	m.HandleFunc(x, h)
+}
+
+func Branches(m *http.ServeMux) {
+	if missing.Yes() {
+		m.HandleFunc("/branch", h)
+	}
+}
+`)
+	want(t, res, "ANY /{m}/public |? ?", "ANY /{m}/statement |? ?", "GET /{mux}/api |? ?")
+	skipped := 0
+	for _, n := range res.Notes {
+		if n.Text == "a declaration with a type error was not read" {
+			skipped++
+		}
+	}
+	if skipped != 4 {
+		t.Errorf("%d declarations noted as not read, want 4: %v", skipped, res.Notes)
+	}
+}
+
+// TestAnalyzeWithoutTypes gives the model packages it can't read. It runs beside
+// the engine, so it may not fail.
+func TestAnalyzeWithoutTypes(t *testing.T) {
+	if res := Analyze([]*packages.Package{{Name: "main"}}); len(res.Routes) != 0 {
+		t.Errorf("routes from nothing: %v", res.Routes)
+	}
+	res := Analyze([]*packages.Package{nil})
+	if len(res.Notes) != 1 || !strings.HasPrefix(res.Notes[0].Text, "the model failed") {
+		t.Errorf("a failure is not noted: %v", res.Notes)
+	}
+}
+
+// TestPlacesLimit mounts one router at more places than the model lists.
+func TestPlacesLimit(t *testing.T) {
+	res := analyze(t, "", `package main
+
+import (
+	"net/http"
+	"strconv"
+)
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+func main() {
+	m, sub := http.NewServeMux(), http.NewServeMux()
+	sub.HandleFunc("/x", h)
+	for i := 0; i < 290; i++ {
+		p := "/a" + strconv.Itoa(i)
+		m.Handle(p+"/", http.StripPrefix(p, sub))
+		m.Handle("/b"+p+"/", http.StripPrefix("/b"+p, sub))
+	}
+	http.ListenAndServe(":0", m)
+}
+`)
+	if len(res.Routes) != maxPlaces || len(res.Notes) != 1 {
+		t.Errorf("%d routes, want %d and one note: %v", len(res.Routes), maxPlaces, res.Notes)
 	}
 }

@@ -81,7 +81,7 @@ func TestServedRoutes(t *testing.T) {
 func TestReadRoutes(t *testing.T) {
 	for name, module := range map[string]string{
 		"unknown_chi": "append_spread_handler", "limits_chi": "append_spread_handler",
-		"lists_chi": "append_spread_handler", "helpers_chi": "append_spread_handler", "groups_gin": "append_chain_handler_gin", "mounts_nethttp": "",
+		"lists_chi": "append_spread_handler", "helpers_chi": "append_spread_handler", "groups_gin": "append_chain_handler_gin", "mounts_nethttp": "", "limits_nethttp": "",
 		"value_nethttp": "", "use_path_fiber": "append_chain_handler_fiber",
 	} {
 		t.Run(name, func(t *testing.T) {
