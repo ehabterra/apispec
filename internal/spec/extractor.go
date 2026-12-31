@@ -9170,6 +9170,12 @@ type fwdLink struct {
 // through: `q := r.With(mw); q.Get(p, h)` lists the Get under the With, which
 // passes no parameter itself but stands between the Get and the call that
 // bound p (heldForwardsParam, #1247).
+//
+// A call that already forwards can still be that producer. `newRegistrar(r)`
+// passes only r, but `q.Register(a, h)` on the value it returns reads a.
+// Treated as forward-only, its binding keeps r and drops a, and the second
+// path is never documented. When a held call reads a parameter the producer
+// did not pass on, the producer forwards and adds.
 func (e *Extractor) forwardingFrames(node TrackerNodeInterface, parentFrame fwdFrame) (read, own fwdFrame) {
 	if parentFrame.at == nil {
 		return fwdFrame{}, fwdFrame{at: node}
@@ -9177,6 +9183,10 @@ func (e *Extractor) forwardingFrames(node TrackerNodeInterface, parentFrame fwdF
 	forwards, adds := forwardsParam(node)
 	if !forwards && (len(e.routeMatchersFor(node)) > 0 && chainForwardsParam(node) || heldForwardsParam(node)) {
 		forwards, adds = true, true
+	} else if forwards && !adds && heldForwardsParam(node) {
+		// The call forwards, and a call on the value it produced reads another
+		// parameter. Its forward-only binding would drop that parameter.
+		adds = true
 	}
 	switch {
 	case !forwards:

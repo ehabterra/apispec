@@ -37,6 +37,7 @@ func TestTestdata_HeldWithHelperChi(t *testing.T) {
 		"/handler/a", "/handler/b", "/forward/handler/a", "/forward/handler/b", // every argument is a parameter
 		"/joined/a", "/joined/b", // the path is a local built from the parameter
 		"/mounted/a", "/mounted/b", // a sub-router mounted on the held router
+		"/ctor/a", "/ctor/b", // a constructor that forwards only the router
 		"/local/a", "/local/b", // the helper is a local function value
 		"/sub/e", "/sub/f", "/sub/g", "/sub/h", // the helper is handed a held router
 	}

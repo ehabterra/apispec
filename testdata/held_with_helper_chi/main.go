@@ -51,6 +51,22 @@ func joined(r chi.Router, path string) {
 	q.Get(full, h)
 }
 
+// registrar holds the router a constructor returns. The constructor passes
+// only the router, and the method reads the path from the caller.
+type registrar struct{ r chi.Router }
+
+func newRegistrar(r chi.Router) *registrar { return &registrar{r: r} }
+
+func (q *registrar) register(path string) { innerGet(q.r, path) }
+
+func innerGet(r chi.Router, path string) { r.Get(path, h) }
+
+func setup(r chi.Router, a, b string) {
+	q := newRegistrar(r)
+	q.register(a)
+	q.register(b)
+}
+
 // mounted mounts a sub-router on the held router, at one prefix every time.
 func mounted(r chi.Router, path string) {
 	s := chi.NewRouter()
@@ -79,6 +95,7 @@ func main() {
 	joined(r, "/b")
 	mounted(r, "/a")
 	mounted(r, "/b")
+	setup(r, "/ctor/a", "/ctor/b")
 
 	// The helper is a function in a local variable.
 	local := func(r chi.Router, path string) {
