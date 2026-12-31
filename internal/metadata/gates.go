@@ -295,14 +295,20 @@ func isContinue(stmt ast.Stmt) bool {
 	return ok && branch.Tok == token.CONTINUE
 }
 
-// callsIn lists the calls of a node, those of function literals left out.
+// callsIn lists the calls that run whenever the node does: not those of function
+// literals, nor what is behind && and ||.
 func (s *gateScan) callsIn(n ast.Node) (calls []CallRef) {
 	ast.Inspect(n, func(n ast.Node) bool {
-		if _, ok := n.(*ast.FuncLit); ok {
+		switch n := n.(type) {
+		case *ast.FuncLit:
 			return false
-		}
-		if call, ok := n.(*ast.CallExpr); ok {
-			if ref := s.ref(call); ref != nil {
+		case *ast.BinaryExpr:
+			if n.Op == token.LAND || n.Op == token.LOR {
+				calls = append(calls, s.callsIn(n.X)...)
+				return false
+			}
+		case *ast.CallExpr:
+			if ref := s.ref(n); ref != nil {
 				calls = append(calls, *ref)
 			}
 		}
@@ -626,7 +632,9 @@ func (s *gateScan) stmt(stmt ast.Stmt, at gateScope) bool {
 		}
 	case *ast.ExprStmt:
 		s.eval(stmt.X)
-	case *ast.DeferStmt, *ast.GoStmt, *ast.ReturnStmt, *ast.EmptyStmt, *ast.IncDecStmt, *ast.SendStmt:
+	case *ast.DeferStmt, *ast.GoStmt, *ast.ReturnStmt, *ast.EmptyStmt, *ast.SendStmt:
+	case *ast.IncDecStmt:
+		s.store(stmt.X, s.unsure(s.eval(stmt.X)), at.nested)
 	case *ast.BlockStmt:
 		return s.inner(stmt.List, at)
 	case *ast.BranchStmt:
@@ -1130,6 +1138,9 @@ func (s *gateScan) eval(expr ast.Expr) gateValue {
 			return gateValue{when: isNil}
 		}
 	}
+	if isAnswerType(s.info.TypeOf(expr)) {
+		return gateValue{} // what a response says, a request does not have to
+	}
 	switch e := expr.(type) {
 	case *ast.Ident:
 		obj := s.info.ObjectOf(e)
@@ -1153,7 +1164,7 @@ func (s *gateScan) eval(expr ast.Expr) gateValue {
 		}
 		return v
 	case *ast.UnaryExpr:
-		return s.derived(s.eval(e.X))
+		return s.unary(e)
 	case *ast.BinaryExpr:
 		return s.binary(e)
 	case *ast.CompositeLit:
@@ -1169,6 +1180,23 @@ func (s *gateScan) eval(expr ast.Expr) gateValue {
 		return s.call(e)
 	}
 	return gateValue{}
+}
+
+func (s *gateScan) unary(e *ast.UnaryExpr) gateValue {
+	x := s.eval(e.X)
+	switch e.Op {
+	case token.NOT:
+		out := s.unsure(x)
+		if len(s.forced(e, false)) == 1 {
+			out.when = isEmpty
+		} else if len(s.forced(e, true)) == 1 {
+			out.when = isTrue
+		}
+		return out
+	case token.XOR:
+		return s.unsure(x) // ^0 is not 0
+	}
+	return s.part(x)
 }
 
 // together is a value made from two others.
@@ -1241,11 +1269,13 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 		}
 	}
 	args := gateValue{}
+	given := make([]gateValue, len(call.Args))
 	for i, arg := range call.Args {
 		if s.isContextArg(call, i) {
 			continue
 		}
 		v := s.eval(arg)
+		given[i] = v
 		if unary, ok := ast.Unparen(arg).(*ast.UnaryExpr); ok && unary.Op == token.AND {
 			defer s.filled(unary.X, call)
 		}
@@ -1297,7 +1327,7 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 		for _, arg := range call.Args {
 			s.noteWords(all.reads, arg)
 		}
-		return s.text(call, fn.Name(), all)
+		return s.text(fn.Name(), given, all)
 	case fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "fmt":
 		for _, arg := range call.Args {
 			s.noteWords(all.reads, arg)
@@ -1310,9 +1340,31 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 		// errors.Is(err, errExpired) is not.
 		return s.unsure(all)
 	case isBool(result):
-		return s.predicate(call, fn, all)
+		return s.predicate(given, fn, all)
 	}
 	return s.derived(all)
+}
+
+// isAnswerType reports whether a value is a response: the one that is written
+// (whatever has the methods of http.ResponseWriter) or one that came back.
+func isAnswerType(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	elem := types.Unalias(t)
+	if ptr, ok := elem.(*types.Pointer); ok {
+		elem = types.Unalias(ptr.Elem())
+	}
+	if named, ok := elem.(*types.Named); ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "net/http" && named.Obj().Name() == "Response" {
+		return true
+	}
+	for _, name := range []string{"Header", "Write", "WriteHeader"} {
+		obj, _, _ := types.LookupFieldOrMethod(t, true, nil, name)
+		if _, ok := obj.(*types.Func); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // isTextPkg reports whether a function is one of package strings or bytes, which
@@ -1327,17 +1379,17 @@ func isBool(t types.Type) bool {
 }
 
 // text is what a function of package strings makes of a read that found nothing.
-// all is the value of the call without that.
-func (s *gateScan) text(call *ast.CallExpr, name string, all gateValue) gateValue {
+// given are its arguments, and all is the value of the call without that.
+func (s *gateScan) text(name string, given []gateValue, all gateValue) gateValue {
 	out := s.unsure(all)
-	if len(out.reads) == 0 || len(call.Args) == 0 {
+	if len(out.reads) == 0 || len(given) == 0 {
 		return out
 	}
-	first := s.eval(call.Args[0])
+	first := given[0]
 	empty := len(first.reads) > 0 && first.when == isEmpty
 	// A word that is only known at run time is taken to be there, as the key a
 	// value is compared with is. "" is found everywhere.
-	word := len(call.Args) > 1 && s.eval(call.Args[1]).when != isEmpty && len(s.eval(call.Args[1]).reads) == 0
+	word := len(given) > 1 && given[1].when != isEmpty && len(given[1].reads) == 0
 	switch name {
 	case "TrimSpace", "Trim", "TrimLeft", "TrimRight", "TrimPrefix", "TrimSuffix", "TrimFunc", "TrimLeftFunc",
 		"TrimRightFunc", "ToLower", "ToUpper", "ToTitle", "Title", "Clone", "Repeat", "ContainsAny", "ContainsRune", "ContainsFunc":
@@ -1351,8 +1403,8 @@ func (s *gateScan) text(call *ast.CallExpr, name string, all gateValue) gateValu
 	case "EqualFold", "Equal":
 		if empty && word {
 			out.when = isEmpty
-		} else if len(call.Args) == 2 {
-			second := s.eval(call.Args[1])
+		} else if len(given) == 2 {
+			second := given[1]
 			if len(second.reads) > 0 && second.when == isEmpty && len(first.reads) == 0 && first.when != isEmpty {
 				out.when = isEmpty
 			}
@@ -1372,7 +1424,7 @@ func (s *gateScan) text(call *ast.CallExpr, name string, all gateValue) gateValu
 // predicate is what a function that answers yes or no says of a read that found
 // nothing. A check is taken to say no, `valid(token)`, unless its own body says
 // otherwise: `isBlank(token)`.
-func (s *gateScan) predicate(call *ast.CallExpr, fn *types.Func, all gateValue) gateValue {
+func (s *gateScan) predicate(given []gateValue, fn *types.Func, all gateValue) gateValue {
 	out := s.derived(all)
 	if fn == nil || len(out.reads) == 0 {
 		return out
@@ -1397,11 +1449,11 @@ func (s *gateScan) predicate(call *ast.CallExpr, fn *types.Func, all gateValue) 
 	// One expression: it is read with the arguments of this call.
 	inner := &gateScan{info: decl.info, fset: s.fset, asking: true, env: map[types.Object]gateValue{}, words: s.words}
 	params := fn.Origin().Signature().Params()
-	if fn.Signature().Variadic() || params.Len() != len(call.Args) {
+	if fn.Signature().Variadic() || params.Len() != len(given) {
 		return s.unsure(all)
 	}
 	for i := range params.Len() {
-		inner.env[params.At(i)] = s.eval(call.Args[i])
+		inner.env[params.At(i)] = given[i]
 	}
 	switch {
 	case len(inner.forced(last.Results[0], false)) > 0:

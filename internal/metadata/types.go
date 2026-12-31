@@ -3265,6 +3265,8 @@ const (
 
 // ParamType is the declared type of the parameter an argument is passed to.
 type ParamType struct {
+	// Name is the parameter's name, empty for a variadic one.
+	Name string
 	// Type is the pooled type string of the parameter, as the callee declares it
 	// (`net/http.ResponseWriter`, `int`; for a variadic parameter the element,
 	// `any` for `...any`).

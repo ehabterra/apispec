@@ -1553,11 +1553,12 @@ secondary_framework_params POST /items
 secondary_framework_params SOURCE b24e9ae49720
 security_from_code_gin GET /no/ctx
 security_from_code_gin GET /no/default
+security_from_code_gin GET /no/ownHeader
 security_from_code_gin GET /yes/basic
 security_from_code_gin GET /yes/bearer
 security_from_code_gin GET /yes/cookie
 security_from_code_gin GET /yes/query
-security_from_code_gin SOURCE 378de5d7f68f
+security_from_code_gin SOURCE e1e46e9d4f15
 sse_event_stream_gin GET /accepted
 sse_event_stream_gin GET /dyn
 sse_event_stream_gin GET /flush

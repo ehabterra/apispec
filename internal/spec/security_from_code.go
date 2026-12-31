@@ -123,7 +123,9 @@ func bothRequired(a, b []SecurityRequirement) []SecurityRequirement {
 		for _, y := range b {
 			both := maps.Clone(x)
 			for name, scopes := range y {
-				both[name] = appendUniqueStrings(both[name], scopes...)
+				if both[name] = appendUniqueStrings(both[name], scopes...); both[name] == nil {
+					both[name] = []string{} // null is not a list of scopes
+				}
 			}
 			out = append(out, both)
 		}
@@ -163,7 +165,7 @@ func nameInferredSchemes(routes []*RouteInfo, cfg *APISpecConfig, inferred map[s
 	names, defs := map[string]string{}, map[string]SecurityScheme{}
 	for _, key := range slices.Sorted(maps.Keys(used)) {
 		c := used[key]
-		if name := existingScheme(c, cfg); name != "" {
+		if name := existingScheme(c, cfg, made); name != "" {
 			names[key] = name
 			continue
 		}
@@ -209,12 +211,17 @@ func nameInferredSchemes(routes []*RouteInfo, cfg *APISpecConfig, inferred map[s
 }
 
 // existingScheme is the first scheme, by name, that the project or a library
-// preset already defines for a credential.
-func existingScheme(c credential, cfg *APISpecConfig) string {
+// preset already defines for a credential. made are the definitions that take
+// the place of a preset's.
+func existingScheme(c credential, cfg *APISpecConfig, made map[string]SecurityScheme) string {
 	for _, schemes := range []map[string]SecurityScheme{cfg.SecuritySchemes, cfg.presetSchemes} {
 		for _, name := range slices.Sorted(maps.Keys(schemes)) {
 			// The project's own definition of a name counts, not the preset's.
-			if c.documentedBy(effective(name, schemes[name], cfg)) {
+			scheme := schemes[name]
+			if other, ok := made[name]; ok {
+				scheme = other
+			}
+			if c.documentedBy(effective(name, scheme, cfg)) {
 				return name
 			}
 		}
@@ -424,7 +431,7 @@ func (e *Extractor) refusalOf(exit *metadata.GateExit, meta *metadata.Metadata) 
 		if edge == nil {
 			continue
 		}
-		if code := e.statusWritten(edge, meta, 0, 0); code >= http.StatusMultipleChoices {
+		if code := e.statusWritten(edge, meta, nil, 0); code >= http.StatusMultipleChoices {
 			return code, true
 		}
 	}
@@ -433,17 +440,18 @@ func (e *Extractor) refusalOf(exit *metadata.GateExit, meta *metadata.Metadata) 
 
 // statusWritten is the constant status a call answers with, 0 when it writes
 // none, or not always. A function of the project is looked into:
-// `unauthorized(w)`, `respondError(w, http.StatusUnauthorized, "no")`. given is
-// the status the function around the call was handed as a parameter, 0 for none.
-func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.Metadata, given, depth int) int {
+// `unauthorized(w)`, `respondError(w, http.StatusUnauthorized, "no")`. given are
+// the statuses the function around the call was handed, by parameter.
+func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.Metadata, given map[string]int, depth int) int {
 	if code := e.constantStatus(edge, given); code != 0 {
 		return code
 	}
-	passed, writer := 0, false
+	passed, statuses, writer := 0, 0, false
 	if edge.ArgParams != nil {
 		for _, param := range *edge.ArgParams {
 			if param.Status != 0 && param.Integer {
 				passed = param.Status
+				statuses++
 			}
 			writer = writer || e.paramIsResponseWriter(e.contextProvider.GetString(param.Type))
 		}
@@ -452,7 +460,7 @@ func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.M
 	if key == "" || !meta.DeclaredInProject(edge) {
 		// Its code is not read. A status that goes to an integer parameter, next
 		// to what the response is written to, is taken to be written.
-		if writer {
+		if writer && statuses == 1 {
 			return passed
 		}
 		return 0
@@ -460,14 +468,12 @@ func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.M
 	if depth >= inferDepth {
 		return 0
 	}
-	if passed == 0 && given != 0 && slices.ContainsFunc(edge.Args, isParameter) {
-		passed = given
-	}
+	handed := e.statusesHanded(edge, meta.Callers[key], given)
 	// Only a helper that has one status to give says which one it is.
 	found := 0
 	writes := map[metadata.CallRef]bool{}
 	for _, inner := range meta.Callers[key] {
-		code := e.statusWritten(inner, meta, passed, depth+1)
+		code := e.statusWritten(inner, meta, handed, depth+1)
 		if code == 0 {
 			continue
 		}
@@ -489,6 +495,29 @@ func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.M
 	return found
 }
 
+// statusesHanded are the statuses a call gives its function, by the name of the
+// parameter. One the function gives another value is not known any more: inside
+// are the calls in its body.
+func (e *Extractor) statusesHanded(edge *metadata.CallGraphEdge, inside []*metadata.CallGraphEdge, given map[string]int) map[string]int {
+	out := map[string]int{}
+	if edge.ArgParams != nil {
+		for _, param := range *edge.ArgParams {
+			if param.Integer && param.Status != 0 {
+				out[param.Name] = param.Status
+			}
+		}
+	}
+	for name, arg := range edge.ParamArgMap {
+		if code := given[arg.GetName()]; code != 0 && isParameter(&arg) {
+			out[name] = code
+		}
+	}
+	maps.DeleteFunc(out, func(name string, _ int) bool {
+		return slices.ContainsFunc(inside, func(call *metadata.CallGraphEdge) bool { return len(assignmentsAt(e.contextProvider, call, name)) > 0 })
+	})
+	return out
+}
+
 // isParameter reports whether an argument is a parameter of the function the
 // call is in.
 func isParameter(arg *metadata.CallArgument) bool {
@@ -496,8 +525,8 @@ func isParameter(arg *metadata.CallArgument) bool {
 }
 
 // constantStatus is the status a call writes by the framework's own response
-// patterns. given stands for a status that is a parameter.
-func (e *Extractor) constantStatus(edge *metadata.CallGraphEdge, given int) int {
+// patterns. given are the statuses that are parameters.
+func (e *Extractor) constantStatus(edge *metadata.CallGraphEdge, given map[string]int) int {
 	name := e.contextProvider.GetString(edge.Callee.Name)
 	pkg := e.contextProvider.GetString(edge.Callee.Pkg)
 	scope := []string{pkg}
@@ -514,8 +543,8 @@ func (e *Extractor) constantStatus(edge *metadata.CallGraphEdge, given int) int 
 		if code, ok := statusArgValue(edge.Args[p.StatusArgIndex]); ok {
 			return code
 		}
-		if given != 0 && isParameter(edge.Args[p.StatusArgIndex]) {
-			return given
+		if arg := edge.Args[p.StatusArgIndex]; isParameter(arg) {
+			return given[arg.GetName()]
 		}
 	}
 	return 0

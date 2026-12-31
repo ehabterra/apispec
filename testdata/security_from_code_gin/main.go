@@ -60,6 +60,15 @@ func ctxUser(c *gin.Context) {
 	}
 	c.Next()
 }
+func ownHeader(c *gin.Context) {
+	c.Header("X-Key", "guest")
+	if c.Writer.Header().Get("X-Key") == "" {
+		c.AbortWithStatus(401)
+		return
+	}
+	c.Next()
+}
+
 func main() {
 	r := gin.New()
 	r.GET("/yes/bearer", bearer, ok)
@@ -70,6 +79,7 @@ func main() {
 	r.GET("/yes/query", query, ok)
 	r.GET("/no/default", dflt, ok)
 	r.GET("/no/ctx", ctxUser, ok)
+	r.GET("/no/ownHeader", ownHeader, ok)
 	if len(os.Args) > 1 {
 		for _, rt := range r.Routes() {
 			w := httptest.NewRecorder()

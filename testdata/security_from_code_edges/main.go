@@ -338,6 +338,179 @@ func cut(n H) H {
 	})
 }
 
+func shortDeny(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") == "" {
+			_ = enabled && denied(w)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func denied(w http.ResponseWriter) bool { w.WriteHeader(401); return true }
+func shortFirst(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") == "" {
+			_ = denied(w) && enabled
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func countUp(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n1 := len(r.Header.Get("X-Key"))
+		n1++
+		if n1 == 0 {
+			w.WriteHeader(401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func addOne(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n1 := len(r.Header.Get("X-Key"))
+		n1 += 1
+		if n1 == 0 {
+			w.WriteHeader(401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func missingPass(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("X-Key")
+		missing := !(key != "")
+		if missing {
+			n.ServeHTTP(w, r)
+			return
+		}
+		if key != secret {
+			w.WriteHeader(401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func missingRefuse(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("X-Key")
+		missing := !(key != "")
+		if missing {
+			w.WriteHeader(401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func invalidPass(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("X-Key")
+		invalid := !valid(key)
+		if invalid {
+			n.ServeHTTP(w, r)
+			return
+		}
+		if key != secret {
+			w.WriteHeader(401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func invalidRefuse(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("X-Key")
+		invalid := !valid(key)
+		if invalid {
+			w.WriteHeader(401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func firstStatus(w http.ResponseWriter, status, detail int) { w.WriteHeader(status) }
+func firstOfTwo(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") == "" {
+			firstStatus(w, 204, 401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func secondStatus(w http.ResponseWriter, detail, status int) { w.WriteHeader(status) }
+func secondOfTwo(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") == "" {
+			secondStatus(w, 204, 401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func outerStatus(w http.ResponseWriter, code int) { secondStatus(w, 204, code) }
+func twoDeep(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") == "" {
+			outerStatus(w, 401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func changeStatus(w http.ResponseWriter, status int) {
+	if !enabled {
+		status = 204
+	}
+	w.WriteHeader(status)
+}
+func changedStatus(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") == "" {
+			changeStatus(w, 401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func ownHeader(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Key", "guest")
+		if w.Header().Get("X-Key") == "" {
+			w.WriteHeader(401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func ownHeaderVar(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Key", "guest")
+		if h.Get("X-Key") == "" {
+			w.WriteHeader(401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+func asked(r *http.Request) *http.Response {
+	return &http.Response{Header: http.Header{"X-Key": {r.URL.Path}}}
+}
+func otherAnswer(n H) H {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := asked(r)
+		if resp.Header.Get("X-Key") == "" {
+			w.WriteHeader(401)
+			return
+		}
+		n.ServeHTTP(w, r)
+	})
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.Handle("GET /no/ranged", ranged(http.HandlerFunc(ok)))
@@ -372,9 +545,24 @@ func main() {
 	mux.Handle("GET /no/sprintf", sprintf(http.HandlerFunc(ok)))
 	mux.Handle("GET /no/replaceEmpty", replaceEmpty(http.HandlerFunc(ok)))
 	mux.Handle("GET /yes/cut", cut(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/shortDeny", shortDeny(http.HandlerFunc(ok)))
+	mux.Handle("GET /yes/shortFirst", shortFirst(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/countUp", countUp(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/addOne", addOne(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/missingPass", missingPass(http.HandlerFunc(ok)))
+	mux.Handle("GET /yes/missingRefuse", missingRefuse(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/invalidPass", invalidPass(http.HandlerFunc(ok)))
+	mux.Handle("GET /yes/invalidRefuse", invalidRefuse(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/firstOfTwo", firstOfTwo(http.HandlerFunc(ok)))
+	mux.Handle("GET /yes/secondOfTwo", secondOfTwo(http.HandlerFunc(ok)))
+	mux.Handle("GET /yes/twoDeep", twoDeep(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/changedStatus", changedStatus(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/ownHeader", ownHeader(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/ownHeaderVar", ownHeaderVar(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/otherAnswer", otherAnswer(http.HandlerFunc(ok)))
 	if len(os.Args) > 1 {
 		var out []string
-		for _, p := range []string{"/no/ranged", "/no/loopPost", "/no/concat", "/yes/concatCompare", "/no/splitZero", "/yes/splitTwo", "/no/splitOne", "/yes/fields", "/no/containsEmpty", "/no/containsReverse", "/yes/containsWord", "/yes/foldReverse", "/no/noCookieIs", "/yes/cookieErr", "/no/lenNegative", "/yes/lenOne", "/yes/lenExact", "/no/lenLong", "/no/auditOnly", "/no/maybeRefuse", "/no/earlyRefuse", "/yes/helperRefuse", "/yes/helperStatus", "/yes/bothRefuse", "/no/blankPass", "/no/blankLongPass", "/yes/blankRefuse", "/yes/presentGate", "/yes/validGate", "/no/sprintf", "/no/replaceEmpty", "/yes/cut"} {
+		for _, p := range []string{"/no/ranged", "/no/loopPost", "/no/concat", "/yes/concatCompare", "/no/splitZero", "/yes/splitTwo", "/no/splitOne", "/yes/fields", "/no/containsEmpty", "/no/containsReverse", "/yes/containsWord", "/yes/foldReverse", "/no/noCookieIs", "/yes/cookieErr", "/no/lenNegative", "/yes/lenOne", "/yes/lenExact", "/no/lenLong", "/no/auditOnly", "/no/maybeRefuse", "/no/earlyRefuse", "/yes/helperRefuse", "/yes/helperStatus", "/yes/bothRefuse", "/no/blankPass", "/no/blankLongPass", "/yes/blankRefuse", "/yes/presentGate", "/yes/validGate", "/no/sprintf", "/no/replaceEmpty", "/yes/cut", "/no/shortDeny", "/yes/shortFirst", "/no/countUp", "/no/addOne", "/no/missingPass", "/yes/missingRefuse", "/no/invalidPass", "/yes/invalidRefuse", "/no/firstOfTwo", "/yes/secondOfTwo", "/yes/twoDeep", "/no/changedStatus", "/no/ownHeader", "/no/ownHeaderVar", "/no/otherAnswer"} {
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
 			out = append(out, fmt.Sprint(p, " ", w.Code))

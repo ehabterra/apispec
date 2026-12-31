@@ -112,11 +112,15 @@ func TestExistingSchemeOverridden(t *testing.T) {
 	bearer := SecurityScheme{Type: "http", Scheme: "bearer"}
 	cfg := &APISpecConfig{presetSchemes: map[string]SecurityScheme{"bearerAuth": bearer}}
 	c := credential{scheme: "bearer"}
-	if got := existingScheme(c, cfg); got != "bearerAuth" {
+	if got := existingScheme(c, cfg, nil); got != "bearerAuth" {
 		t.Errorf("preset: %q", got)
 	}
+	// So is one that a configured lookup made its own.
+	if got := existingScheme(c, cfg, map[string]SecurityScheme{"bearerAuth": {Type: "apiKey", In: "query", Name: "key"}}); got != "" {
+		t.Errorf("specialized: %q", got)
+	}
 	cfg.SecuritySchemes = map[string]SecurityScheme{"bearerAuth": {Type: "http", Scheme: "basic"}}
-	if got := existingScheme(c, cfg); got != "" {
+	if got := existingScheme(c, cfg, nil); got != "" {
 		t.Errorf("overridden: %q", got)
 	}
 }
@@ -127,6 +131,9 @@ func TestBothRequired(t *testing.T) {
 	got := bothRequired(a, b)
 	if len(got) != 2 || len(got[0]) != 2 || len(got[1]) != 2 {
 		t.Errorf("both: %v", got)
+	}
+	if got[0]["key"] == nil || got[0]["basic"] == nil {
+		t.Errorf("a scheme without scopes needs an empty list, not null: %v", got)
 	}
 	if got := bothRequired(nil, b); len(got) != 1 || len(got[0]) != 1 {
 		t.Errorf("one: %v", got)

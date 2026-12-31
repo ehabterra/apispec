@@ -225,9 +225,6 @@ func StripToBase(id string) string {
 	return callerID
 }
 
-var assignmentCount int
-var processAssignmentCount int
-
 // GenerateMetadata extracts all metadata and call graph info
 func GenerateMetadata(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, importPaths map[string]string, fset *token.FileSet) *Metadata {
 	return GenerateMetadataWithLogger(pkgs, fileToInfo, importPaths, fset, nil, "", "")
@@ -428,7 +425,6 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 						assignments := processAssignment(expr, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
 						markShadowWrites(expr, info, params, assignments, metadata)
 						markDeclWrites(expr, info, assignments, metadata)
-						processAssignmentCount++
 						for _, assign := range assignments {
 							varName := metadata.StringPool.GetString(assign.VariableName)
 							assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
@@ -616,13 +612,6 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 	// Process function return types to fill ResolvedType
 	metadata.ProcessFunctionReturnTypes()
-
-	if logger != nil {
-		logger.Println("process assignment Count:", processAssignmentCount)
-	}
-	if logger != nil {
-		logger.Println("assignment Count:", assignmentCount)
-	}
 
 	metadata.releaseGenerationCaches()
 	return metadata
@@ -2227,7 +2216,6 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 					assignment.Tuple = tupleCall
 				}
 				assignments = append(assignments, assignment)
-				assignmentCount++
 			}
 			// }
 		// Handle selector assignments (obj.Field = ...)
@@ -4405,18 +4393,19 @@ func argParamsOf(call *ast.CallExpr, info *types.Info, meta *Metadata) *ArgParam
 	out := make(ArgParams, len(call.Args))
 	for i := range call.Args {
 		var t types.Type
+		name := ""
 		switch {
 		case sig.Variadic() && i >= params.Len()-1 && !call.Ellipsis.IsValid():
 			if sl, ok := params.At(params.Len() - 1).Type().(*types.Slice); ok {
 				t = sl.Elem()
 			}
 		case i < params.Len():
-			t = params.At(i).Type()
+			t, name = params.At(i).Type(), params.At(i).Name()
 		}
 		if t == nil {
 			continue
 		}
-		pt := ParamType{Type: meta.StringPool.Get(typeStringOf(meta, t)), Status: provedStatus(info, call.Args[i])}
+		pt := ParamType{Name: name, Type: meta.StringPool.Get(typeStringOf(meta, t)), Status: provedStatus(info, call.Args[i])}
 		if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&types.IsInteger != 0 {
 			pt.Integer = true
 		}
