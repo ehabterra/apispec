@@ -419,6 +419,14 @@ func withoutWider(all ways) ways {
 // refusalOf reports whether a way out of a middleware stops the request, and
 // with which status when that is known (0 when it is not).
 func (e *Extractor) refusalOf(exit *metadata.GateExit, meta *metadata.Metadata) (status int, stops bool) {
+	if exit.Ran {
+		return 0, false // the handler has run
+	}
+	for _, call := range exit.Before {
+		if edge := e.callAt(call, meta); edge != nil && e.statusWritten(edge, meta, nil, 0) != 0 {
+			return 0, false // it is answered already
+		}
+	}
 	if v := exit.ReturnedVar; v != nil {
 		for _, s := range e.cfg.Framework.ErrorSentinels {
 			if code, ok := sentinelStatus(s, v.Name, v.Pkg, v.Type); ok {
@@ -431,8 +439,11 @@ func (e *Extractor) refusalOf(exit *metadata.GateExit, meta *metadata.Metadata) 
 		if edge == nil {
 			continue
 		}
+		// The first status is the one that is sent.
 		if code := e.statusWritten(edge, meta, nil, 0); code >= http.StatusMultipleChoices {
 			return code, true
+		} else if code >= http.StatusOK {
+			return 0, false
 		}
 	}
 	return 0, exit.ReturnsError
@@ -443,6 +454,9 @@ func (e *Extractor) refusalOf(exit *metadata.GateExit, meta *metadata.Metadata) 
 // `unauthorized(w)`, `respondError(w, http.StatusUnauthorized, "no")`. given are
 // the statuses the function around the call was handed, by parameter.
 func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.Metadata, given map[string]int, depth int) int {
+	if e.answersOther(edge) {
+		return 0
+	}
 	if code := e.constantStatus(edge, given); code != 0 {
 		return code
 	}
@@ -493,6 +507,55 @@ func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.M
 		}
 	}
 	return found
+}
+
+// answersOther reports whether a call is given a response writer that has nothing
+// to do with the response: http.Error(httptest.NewRecorder(), "no", 401).
+func (e *Extractor) answersOther(edge *metadata.CallGraphEdge) bool {
+	if edge.ArgParams == nil {
+		return false
+	}
+	for i, param := range *edge.ArgParams {
+		if i < len(edge.Args) && e.paramIsResponseWriter(e.contextProvider.GetString(param.Type)) && e.madeAlone(edge.Args[i], edge, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// madeAlone reports whether a value is made in the function around edge, out of
+// nothing it was given.
+func (e *Extractor) madeAlone(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, depth int) bool {
+	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
+		arg = arg.X
+	}
+	if arg != nil && arg.GetKind() == metadata.KindKeyValue {
+		arg = arg.Fun
+	}
+	if arg == nil || depth > maxBuiltLocallyHops {
+		return false
+	}
+	alone := func(args []*metadata.CallArgument) bool {
+		return !slices.ContainsFunc(args, func(a *metadata.CallArgument) bool { return !e.madeAlone(a, edge, depth+1) })
+	}
+	switch arg.GetKind() {
+	case metadata.KindLiteral:
+		return true
+	case metadata.KindIdent:
+		if isParameter(arg) {
+			return false
+		}
+		rhs := latestAssignment(e.contextProvider, edge, arg.GetName())
+		return rhs != nil && e.madeAlone(rhs, edge, depth+1)
+	case metadata.KindCompositeLit:
+		return alone(arg.Args)
+	case metadata.KindCall:
+		if fun := arg.Fun; fun != nil && fun.GetKind() == metadata.KindSelector && fun.ReceiverType != nil {
+			return false
+		}
+		return alone(arg.Args)
+	}
+	return false
 }
 
 // statusesHanded are the statuses a call gives its function, by the name of the
