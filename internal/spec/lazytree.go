@@ -107,6 +107,11 @@ type LazyTree struct {
 	// own calls (issue #1124).
 	capturedJoined []*metadata.CallGraphEdge
 	capturedUnder  map[string][]*metadata.CallGraphEdge
+	// helperRoutes are the registrations placed by the calls of the function
+	// literal they are written in (see routeHelpers).
+	helperRoutes []helperRoute
+	// fieldMounts memoizes mountsOfField.
+	fieldMounts map[*metadata.CallArgument]map[string]bool
 	// argWrite is the producer of a reused variable named as a call's argument,
 	// by the write that certainly reaches the call (#1053). A call that several
 	// writes may reach has no entry.
@@ -131,6 +136,8 @@ type LazyTree struct {
 	// router of its own (Route, Group, Mount). Installed by the extractor; nil
 	// means no call does.
 	scopesCallback func(*metadata.CallGraphEdge) bool
+	// mountSites are the calls mountPrefix accepts, by useSite (see mountsAmong).
+	mountSites map[string]bool
 	// reachMemo is reachKnown's answers by function and parameter.
 	reachMemo map[string]bool
 	// calleeKeyAt maps a call site (position + callee name) to the node key of
@@ -367,6 +374,9 @@ type LazyTree struct {
 	// routeScopeVarNodes is routeScopeNodes for the nodes reached through a
 	// function variable: see instanceCountVar.
 	routeScopeVarNodes map[int32]int
+	// varMoved are the calls a variable call moves beneath another node: see
+	// noteVarMoved.
+	varMoved map[movedCall]bool
 	// routeScopeKeys names the registration each id stands for, for reporting.
 	routeScopeKeys []string
 	// routeScopeCut marks scopes already counted as truncated, so the report
@@ -1194,7 +1204,7 @@ func (t *LazyTree) buildRelations() {
 			writes[local] = append(writes[local], rel)
 		}
 	}
-	t.joinCaptured(captured, edgesByRecvVar, recvEdgeKey)
+	t.joinCaptured(captured, edgesByRecvVar, writes, recvEdgeKey)
 	t.addCopyWrites(writes, recvEdgeKey)
 	reused := t.reusedRouteVars(writes, recvEdgeKey)
 	for _, rel := range rels {
@@ -1407,6 +1417,8 @@ func (t *LazyTree) buildRelations() {
 				recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, stored.held)
 		}
 	}
+
+	t.noteVarMoved(paramClaims, paramPlaces)
 
 	hanger := &forwardHanger{t: t, attaches: map[*forwardParam][]forwardAttach{}, hung: map[hungKey]bool{}}
 	for i, c := range paramClaims {
@@ -2345,7 +2357,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	// NO children at all, and each was reserving a slice for a whole plan.
 	// Leaving it nil means they allocate nothing; append sizes the rest to what
 	// they actually hold, and 91% of expansions hold two children or fewer.
-	childCount := 0
+	childCount, varCount := 0, 0
 	framed := n.packageVarFramedHere()
 	for i, spec := range plan {
 		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
@@ -2372,7 +2384,11 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		}
 		// Decided here, acted on once the child is known to be wanted: a function
 		// with 600 calls that cannot reach a pattern has lost nothing (issue #1204).
-		capped := spec.arg == nil && childCount >= n.tree.limits.MaxChildrenPerNode
+		count := &childCount
+		if n.countsAsVariable(spec) {
+			count = &varCount
+		}
+		capped := spec.arg == nil && *count >= n.tree.limits.MaxChildrenPerNode
 		if n.onPath(spec.keyID) {
 			continue // cycle: this call is already on the current path
 		}
@@ -2427,7 +2443,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			if spec.chainParented && n.parent != nil {
 				child.parent = n.parent
 			}
-			childCount++
+			*count++
 		}
 		counts[spec.keyID]++
 		// Two different quantities, deliberately kept apart (issue #247).

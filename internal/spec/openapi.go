@@ -137,6 +137,10 @@ type Parameter struct {
 	// parsed takes any string, so it wins (see deduplicateParameters). Never
 	// serialised.
 	parsed bool
+
+	// deadFor holds the verbs whose requests never reach the read this
+	// parameter was taken from (see dropDeadParams). Never serialised.
+	deadFor uint16
 }
 
 // MarshalJSON writes Extensions as sibling keys of the parameter's own fields.

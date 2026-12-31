@@ -513,6 +513,13 @@ func originsExample(origins []headerSetAt) string {
 	return origins[0].example
 }
 
+// mountVisit is a mount call, the prefix around it and the one it mounts at: a
+// helper that mounts what it is given is one call for every router.
+type mountVisit struct {
+	edge          *metadata.CallGraphEdge
+	outer, prefix string
+}
+
 // Extractor provides a cleaner, more modular approach to extraction
 type Extractor struct {
 	tree            TrackerTreeInterface
@@ -580,6 +587,10 @@ type Extractor struct {
 	// read only by that function's re-visit check.
 	mountEdge *metadata.CallGraphEdge
 
+	// applied lists every mount whose prefix the path holds, innermost first.
+	// Set and restored by handleMountNode, with mountEdge.
+	applied *appliedMount
+
 	// stripBase is the prefix composed at the innermost enclosing stripped
 	// mount, empty outside one: the part of the request path a strip wrapper
 	// already removed before the router the walk is in saw it. A nested strip
@@ -627,6 +638,10 @@ type Extractor struct {
 	// re-visit of the same (function, mount, path, method) through another
 	// traversal context reproduces byte-identical results — skip the walk.
 	extractedRouteIDs map[string]bool
+	// routeVisits counts the registrations reached, repeats included, and
+	// mountsWithRoutes are the stripped mounts at least one was reached through.
+	routeVisits      int
+	mountsWithRoutes map[mountVisit]bool
 
 	// Per-edge matcher-verdict memos. The MatchNode implementations of the
 	// response/request/param matcher families are pure functions of the call
@@ -737,7 +752,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	routes = splitMethodDispatchRoutes(routes)
 
 	// Between dispatch splitting and the guesses (golden rule #8).
-	routes = mergeSettledDuplicates(applyUpgradeMethod(routes))
+	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
 
 	// Last of the verb passes: each route is now one operation.
 	dropNoBodyForGet(routes)
@@ -992,7 +1007,23 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 
 	// Check for mount patterns first
 	if mountInfo, isMount := e.executeMountPattern(node); isMount {
+		again, before := node.GetEdge() == e.mountEdge, e.routeVisits
 		e.handleMountNode(node, frame, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+		if len(mountInfo.Pattern.StripWrappers) == 0 || again {
+			return
+		}
+		// A router behind a strip wrapper whose routes are not found is still a
+		// handler: the call stays the route it is without the mount
+		// (`r.Any("/v/*p", gin.WrapH(http.StripPrefix("/v", s.api)))`).
+		visit := mountVisit{node.GetEdge(), mountPath, mountInfo.Path}
+		if e.routeVisits > before {
+			if e.mountsWithRoutes == nil {
+				e.mountsWithRoutes = map[mountVisit]bool{}
+			}
+			e.mountsWithRoutes[visit] = true
+		} else if !e.mountsWithRoutes[visit] && e.executeRoutePattern(node, routeInfo) {
+			e.handleRouteNode(node, read, routeInfo, mountPath, mountTags, mountDynParams, mountMW, routes)
+		}
 	} else if scope := e.subRouterScope(node); scope.router != "" {
 		// Not a route: the routes are the ones registered on the sub-router.
 		// Its verbs replace an enclosing sub-router's.
@@ -1417,7 +1448,7 @@ func (e *Extractor) executeRoutePattern(node TrackerNodeInterface, routeInfo *Ro
 		}
 		if n, ok := node.(*LazyNode); ok {
 			routeInfo.VariableUnknown = n.pathUnknown(routeInfo.Path)
-			routeInfo.PrefixUnknown = n.routerUnknown()
+			routeInfo.PrefixUnknown = n.routerUnknown(e.applied)
 		}
 	}
 
@@ -2205,7 +2236,7 @@ type stripBase struct {
 // handleMountNode handles a mount node
 func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
 	outerPath, outerTags, outerDynParams, outerMW := mountPath, mountTags, mountDynParams, mountMW
-	outerEdge, outerBase := e.mountEdge, e.stripBase
+	outerEdge, outerBase, outerApplied := e.mountEdge, e.stripBase, e.applied
 	// A stripped mount's prefix is what the wrapper removes from the request
 	// path the router received, and a router that never strips received the
 	// whole path matched since the last strip: the prefix already spells out
@@ -2217,7 +2248,8 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 	stripped := len(mountInfo.Pattern.StripWrappers) > 0
 	if stripped && (node.GetEdge() == nil || node.GetEdge() != e.mountEdge) {
 		e.mountEdge = node.GetEdge()
-		defer func() { e.mountEdge, e.stripBase = outerEdge, outerBase }()
+		defer func() { e.mountEdge, e.stripBase, e.applied = outerEdge, outerBase, outerApplied }()
+		e.applied = &appliedMount{node.GetEdge(), e.applied}
 		if len(mountInfo.DynamicParams) > 0 {
 			mountInfo.Path, mountInfo.DynamicParams = disambiguateDynamicNames(
 				mountInfo.Path, mountInfo.DynamicParams, templateParamNames(outerBase.path, outerBase.dynParams))
@@ -2251,7 +2283,8 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 		if join {
 			saved := e.mountEdge
 			e.mountEdge = node.GetEdge()
-			defer func() { e.mountEdge = saved }()
+			defer func() { e.mountEdge, e.applied = saved, outerApplied }()
+			e.applied = &appliedMount{node.GetEdge(), e.applied}
 			// A synthesized prefix name must not shadow one the enclosing prefix
 			// already carries (issue #687). Only a mount that really joins is
 			// renamed.
@@ -2343,10 +2376,10 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 			// argsOnly). A second router argument the body mounts at a fixed
 			// path of its own would otherwise also be documented under the
 			// caller's prefix, a path nothing serves.
-			innerEdge, innerBase := e.mountEdge, e.stripBase
-			e.mountEdge, e.stripBase = outerEdge, outerBase
+			innerEdge, innerBase, innerApplied := e.mountEdge, e.stripBase, e.applied
+			e.mountEdge, e.stripBase, e.applied = outerEdge, outerBase, outerApplied
 			e.traverseForRoutesWithVisited(child, frame, outerPath, outerTags, outerDynParams, outerMW, routes, visited)
-			e.mountEdge, e.stripBase = innerEdge, innerBase
+			e.mountEdge, e.stripBase, e.applied = innerEdge, innerBase, innerApplied
 			continue
 		}
 		var newTags []string
@@ -2388,9 +2421,13 @@ func (e *Extractor) mountScopedSubtree(target TrackerNodeInterface, scope *field
 // read is the forwarding frame the registration reads its forwarded values
 // from (forwardingFrames), the zero frame when it forwards none.
 func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, routeInfo *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
+	e.routeVisits++
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
 	routeInfo.Node = node
+	if n, ok := node.(*LazyNode); ok && len(mountDynParams) > 0 && n.mountUnknown(mountDynParams) {
+		routeInfo.VariableUnknown = true
+	}
 	// The prefix's synthesized names yield to the route's own params: handlers
 	// read those by name, the placeholder is ours to rename (issue #687).
 	if mountPath != "" && len(mountDynParams) > 0 {
@@ -3195,7 +3232,15 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 
 		// Extract parameters
 		if read {
-			route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(child, route))
+			params := e.extractParamsFromNode(child, route)
+			if n, ok := child.(*LazyNode); ok && len(params) > 0 && n.reachedThroughVariable() {
+				f, l, c := calleePosition(child)
+				dead := deadVerbs(route.Metadata, append(chainSites(*chain), codePos{file: f, line: l, col: c}))
+				for i := range params {
+					params[i].deadFor = dead
+				}
+			}
+			route.Params = appendDistinctParams(route.Params, params)
 			if edge := child.GetEdge(); edge != nil && (child.GetArgument() == nil || child.GetArgument().Edge == edge) {
 				e.addRequestIndexParams(route, edge.Callee.BaseID(), child)
 			}
