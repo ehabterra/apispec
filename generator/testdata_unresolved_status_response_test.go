@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -220,6 +221,95 @@ func TestTestdata_UnresolvedStatusResponseGin(t *testing.T) {
 		// Negative: the renderer after it replaces the recorded status.
 		"GET /replaced": {"200": "application/json=Item"},
 	})
+}
+
+// TestGinStatusReplacedInBranches checks which paths can still send the
+// status recorded before a conditional (#848).
+func TestGinStatusReplacedInBranches(t *testing.T) {
+	const record = `c.Status(len(c.Request.URL.Path)); `
+	const item = "application/json=Item"
+	both := map[string]string{"200": item, "201": item}
+	withDefault := map[string]string{"200": item, "201": item, "default": ""}
+	partial := map[string]string{"200": item, "default": ""}
+	var src, routes strings.Builder
+	src.WriteString(`package main
+import (
+	"net/http"
+	"net/http/httptest"
+	"github.com/gin-gonic/gin"
+)
+type Item struct{ ID string }
+`)
+	want := map[string]map[string]string{}
+	for i, tc := range []struct {
+		path string
+		body string
+		want map[string]string
+	}{
+		{"/both", record + `if a { c.JSON(200, Item{}) } else { c.JSON(201, Item{}) }`, both},
+		{"/chain", record + `if a { c.JSON(200, Item{}) } else if b { c.JSON(201, Item{}) } else { c.JSON(202, Item{}) }`, map[string]string{"200": item, "201": item, "202": item}},
+		{"/switch", record + `switch { case a: c.JSON(200, Item{}); default: c.JSON(201, Item{}) }`, both},
+		{"/nested", record + `if a { if b { c.JSON(200, Item{}) } else { c.JSON(201, Item{}) } } else { c.JSON(200, Item{}) }`, both},
+		{"/answered", record + `if a { c.JSON(200, Item{}); return } else { c.JSON(201, Item{}) }`, both},
+		{"/inside", `if b { c.Status(len(c.Request.URL.Path)) }; if a { c.JSON(200, Item{}) } else { c.JSON(201, Item{}) }`, both},
+		{"/inside-return", `if b { c.Status(len(c.Request.URL.Path)); return }; if a { c.JSON(200, Item{}) } else { c.JSON(201, Item{}) }`, withDefault},
+		{"/inside-exit", `if b { c.Status(len(c.Request.URL.Path)); if a { return } }; c.JSON(200, Item{})`, partial},
+		{"/fallthrough", record + `switch { case a: fallthrough; case b: c.JSON(200, Item{}); default: c.JSON(201, Item{}) }`, both},
+		{"/no-else", record + `if a { c.JSON(200, Item{}) }`, partial},
+		{"/no-default", record + `switch { case a: c.JSON(200, Item{}) }`, partial},
+		{"/return", record + `if a { c.JSON(200, Item{}) } else { return }`, partial},
+		{"/early", record + `if a { if b { return }; c.JSON(200, Item{}) } else { c.JSON(201, Item{}) }`, withDefault},
+		{"/branch", record + `if a { if b { c.JSON(200, Item{}) } } else { c.JSON(201, Item{}) }`, withDefault},
+		{"/silent", record + `if a { c.JSON(200, Item{}) } else if b {} else { c.JSON(201, Item{}) }`, withDefault},
+		{"/skipped", record + `if a { if b { c.JSON(200, Item{}) } else { c.JSON(201, Item{}) } }`, withDefault},
+		{"/exit", record + `if b { return }; if a { c.JSON(200, Item{}) } else { c.JSON(201, Item{}) }`, withDefault},
+		{"/jump", record + `if b { goto end }; if a { c.JSON(200, Item{}) } else { c.JSON(201, Item{}) }; end: return`, withDefault},
+		{"/recorder", record + `var w http.ResponseWriter = httptest.NewRecorder(); if a { w.WriteHeader(202) } else { c.JSON(200, Item{}) }`, map[string]string{"200": item, "202": "", "default": ""}},
+		{"/literal", record + `if a { _ = func() { c.JSON(201, Item{}) } } else { c.JSON(200, Item{}) }`, partial},
+		{"/defer", record + `if a { defer c.JSON(201, Item{}) } else { c.JSON(200, Item{}) }`, both},
+		{"/early-defer", record + `if b { return }; defer c.JSON(200, Item{})`, partial},
+		{"/only-defer", record + `defer c.JSON(200, Item{})`, map[string]string{"200": item}},
+		{"/loop", record + `if a { for b { c.JSON(201, Item{}); break } } else { c.JSON(200, Item{}) }`, withDefault},
+	} {
+		fmt.Fprintf(&src, `func handle%d(c *gin.Context) {
+	a, b := c.Query("a") != "", c.Query("b") != ""
+	_, _ = a, b
+	%s
+}
+`, i, tc.body)
+		fmt.Fprintf(&routes, "r.GET(%q, handle%d)\n", tc.path, i)
+		want["GET "+tc.path] = tc.want
+	}
+	// A handler written where it is registered.
+	fmt.Fprintf(&routes, "r.GET(\"/closure\", func(c *gin.Context) { %sif c.Query(\"a\") != \"\" { c.JSON(200, Item{}) } else { c.JSON(201, Item{}) } })\n", record)
+	want["GET /closure"] = both
+	fmt.Fprintf(&src, "func main() { r := gin.New()\n%s_ = r.Run()\n}", routes.String())
+	out := generateSource(t, "unresolved_status_response_gin", src.String(), spec.DefaultGinConfig())
+	noDanglingRefs(t, out)
+	checkUndetermined(t, out, want)
+}
+
+// TestFiberStatusReplacedInBranches checks that a body with no status of its
+// own does not replace the recorded one: fiber's c.JSON sends it (#848).
+func TestFiberStatusReplacedInBranches(t *testing.T) {
+	out := generateSource(t, "unresolved_status_response_fiber", `package main
+import "github.com/gofiber/fiber/v2"
+type Item struct{ ID string }
+func own(c *fiber.Ctx) error {
+	c.Status(len(c.Path()))
+	if c.Query("a") != "" { return c.Status(200).JSON(Item{}) } else { return c.Status(201).JSON(Item{}) }
+}
+func inherited(c *fiber.Ctx) error {
+	c.Status(202)
+	if c.Query("b") != "" { c.Status(len(c.Path())) }
+	if c.Query("a") != "" { return c.JSON(Item{}) } else { return c.Status(201).JSON(Item{}) }
+}
+func main() { r := fiber.New(); r.Get("/own", own); r.Get("/inherited", inherited); _ = r.Listen(":1") }`, spec.DefaultFiberConfig())
+	for path, want := range map[string]bool{"/own": false, "/inherited": true} {
+		if _, got := out.Paths[path].Get.Responses["default"]; got != want {
+			t.Errorf("%s: default listed = %v, want %v", path, got, want)
+		}
+	}
 }
 
 // TestTestdata_UnresolvedStatusResponseEcho covers echo, where c.NoContent

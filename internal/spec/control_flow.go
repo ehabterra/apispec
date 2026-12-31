@@ -82,8 +82,11 @@ type blockIndex struct {
 	decls map[string][]declSpan
 }
 
-// declSpan is the line span of one function or method declaration.
-type declSpan struct{ start, end int }
+// declSpan records a declaration's line span and whether it contains a goto.
+type declSpan struct {
+	start, end int
+	jumps      bool
+}
 
 // indexedBlock is a recorded region plus the line span of the declaration it
 // was recorded in. Zero span lines mean the span is unknown (no parsable
@@ -134,7 +137,7 @@ func newBlockIndex(meta *metadata.Metadata) *blockIndex {
 		return idx
 	}
 	groupBase := map[string]int{}
-	add := func(position, endLine int, blocks []metadata.Block) {
+	add := func(position, endLine int, blocks []metadata.Block, vars *metadata.InterfaceVars) {
 		at, line, _ := parsePosition(meta.StringPool.GetString(position))
 		if at == "" {
 			return
@@ -144,7 +147,7 @@ func newBlockIndex(meta *metadata.Metadata) *blockIndex {
 			line, endLine = 0, 0
 		}
 		if line > 0 {
-			idx.decls[at] = append(idx.decls[at], declSpan{start: line, end: endLine})
+			idx.decls[at] = append(idx.decls[at], declSpan{start: line, end: endLine, jumps: vars != nil && vars.Jumps})
 		}
 		if len(blocks) == 0 {
 			return
@@ -177,14 +180,14 @@ func newBlockIndex(meta *metadata.Metadata) *blockIndex {
 			}
 			for _, fnName := range sortedFunctionNames(file) {
 				if fn := file.Functions[fnName]; fn != nil {
-					add(fn.Position, fn.EndLine, fn.Blocks)
+					add(fn.Position, fn.EndLine, fn.Blocks, fn.InterfaceVars)
 				}
 			}
 			for _, typ := range meta.SortedTypes(pkgName, fileName) {
 				for i := range typ.Methods {
 					// An interface method has no body and so no blocks.
 					m := &typ.Methods[i]
-					add(m.Position, m.EndLine, m.Blocks)
+					add(m.Position, m.EndLine, m.Blocks, m.InterfaceVars)
 				}
 			}
 		}
@@ -372,8 +375,28 @@ func (idx *blockIndex) rewrittenBefore(from codePos, writes []codePos, read code
 	return idx.armsRewrite(from, writes, read, read)
 }
 
-// armsRewrite is rewrittenBefore for the stretch from one position to another
-// on the way to read: the whole way, or one arm of a conditional on it.
+// statusReplaced asks whether every path from a recorded status writes
+// another, in the arms of a conditional. A path that leaves the function
+// without a write sends the recorded status.
+func (idx *blockIndex) statusReplaced(from codePos, writes []codePos) bool {
+	if idx == nil || len(writes) == 0 || !from.valid() {
+		return false
+	}
+	end := codePos{file: from.file}
+	for _, d := range idx.decls[from.file] {
+		if from.line < d.start || from.line > d.end {
+			continue
+		}
+		if d.jumps {
+			return false // a goto can jump over the entire conditional
+		}
+		end.line = max(end.line, d.end+1)
+	}
+	return end.valid() && idx.armsRewrite(from, writes, end, codePos{})
+}
+
+// armsRewrite checks the whole stretch or one arm of a conditional on it.
+// With no read, even paths that leave the function must write.
 func (idx *blockIndex) armsRewrite(from codePos, writes []codePos, to, read codePos) bool {
 	blocks := idx.byFile[from.file]
 	for _, last := range blocks {
@@ -397,7 +420,7 @@ func (idx *blockIndex) armsRewrite(from codePos, writes []codePos, to, read code
 			arm := arms[i]
 			armFrom := blockStart(from.file, arm.Block)
 			armTo := codePos{file: from.file, line: arm.EndLine, col: arm.EndCol + 1}
-			if arm.Terminates || arm.skips(read) || (arm.FallsThrough && i+1 < len(arms)) {
+			if (read.valid() && (arm.Terminates || arm.skips(read))) || (arm.FallsThrough && i+1 < len(arms)) {
 				// It never gets to read, or gets there by the next arm, unless
 				// a `break` ahead of its last statement goes there first.
 				last := codePos{file: from.file, line: arm.EndLine, col: arm.EndCol}
@@ -420,6 +443,9 @@ func (idx *blockIndex) armsRewrite(from codePos, writes []codePos, to, read code
 // loop or literal that holds neither end, and no `break` or `continue` jumps
 // over it to a place read can still be reached from.
 func (idx *blockIndex) onEveryPath(from, mid, to, read codePos) bool {
+	if !read.valid() {
+		return idx.postFollows(from, mid) && len(idx.exitsBetween(from, mid)) == 0
+	}
 	for _, b := range idx.byFile[from.file] {
 		if b.Kind == metadata.BlockScope {
 			continue

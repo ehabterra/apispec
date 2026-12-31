@@ -84,4 +84,27 @@ func TestRewrittenBefore(t *testing.T) {
 	if (*blockIndex)(nil).rewrittenBefore(at(1, 1), nil, at(9, 1)) {
 		t.Error("missing facts must keep the write")
 	}
+
+	t.Run("return without a write", func(t *testing.T) {
+		idx := blockIndexOf(t, map[string]string{"h.go": `package main
+func write() {}
+func run(ok bool) {
+	write()
+	if ok {
+		write()
+		return
+	} else {
+		write()
+	}
+	read()
+}
+func read() {}`})
+		from, writes := at(4, 2), []codePos{at(6, 3), at(9, 3)}
+		if !idx.rewrittenBefore(from, writes[1:], at(11, 2)) || idx.statusReplaced(from, writes[1:]) {
+			t.Error("the return skips the read but sends the recorded status")
+		}
+		if !idx.statusReplaced(from, writes) {
+			t.Error("a write before the return replaces the recorded status")
+		}
+	})
 }
