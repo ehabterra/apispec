@@ -136,6 +136,26 @@ func (handlers) register(mux *http.ServeMux) {
 	})
 }
 
+// A false len comparison proves the slice non-nil, and the if sets a literal
+// in the other arm, so no path reaches the encode holding nil.
+func listLenZero(w http.ResponseWriter, r *http.Request) {
+	var items []Item
+	if len(items) == 0 {
+		items = []Item{}
+	}
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+// A false disjunction proves both sides false, so items is non-nil after the
+// if; the true arm sets a literal.
+func listNilOrOther(w http.ResponseWriter, r *http.Request) {
+	var items []Item
+	if items == nil || r.URL.Query().Get("empty") != "" {
+		items = []Item{}
+	}
+	_ = json.NewEncoder(w).Encode(items)
+}
+
 // The nil write comes after the encode and cannot reach it (issue #949).
 func listWrittenAfter(w http.ResponseWriter, r *http.Request) {
 	tags := fetch()
@@ -237,6 +257,8 @@ func main() {
 	mux.HandleFunc("GET /list-method", handlers{}.list)
 	mux.HandleFunc("GET /list-reassigned", listReassigned)
 	mux.HandleFunc("GET /list-written-after", listWrittenAfter)
+	mux.HandleFunc("GET /list-len-zero", listLenZero)
+	mux.HandleFunc("GET /list-nil-or-other", listNilOrOther)
 	mux.HandleFunc("GET /list-nil-next-iteration", listNilNextIteration)
 	mux.HandleFunc("GET /list-nil-then-return", listNilThenReturn)
 	mux.HandleFunc("GET /list-maybe-fetched", listMaybeFetched)

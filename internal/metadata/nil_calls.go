@@ -580,24 +580,139 @@ func (f *nilFlow) loop(step func(in nilState) (nilState, bool), pre nilState, co
 	return out, exitFeasible || len(breaks) > 0
 }
 
-// refineNilCond applies the true or false branch of a nil comparison to s and
-// reports whether that branch is feasible.
+// refineNilCond applies the true or false branch of a nil comparison, a len
+// comparison, or a conjunction/disjunction of them to s, and reports whether
+// that branch is feasible.
 func (f *nilFlow) refineNilCond(cond ast.Expr, s nilState, condTrue bool) (nilState, bool) {
+	cond = ast.Unparen(cond)
+	if un, ok := cond.(*ast.UnaryExpr); ok && un.Op == token.NOT {
+		return f.refineNilCond(un.X, s, !condTrue)
+	}
+	if bin, ok := cond.(*ast.BinaryExpr); ok && (bin.Op == token.LAND || bin.Op == token.LOR) {
+		return f.refineLogical(bin, s, condTrue)
+	}
 	out := cloneNilState(s)
-	v, equalNil, ok := f.nilComparison(cond)
-	if !ok || v == nil {
-		return out, true
-	}
-	branchIsNil := condTrue == equalNil
-	if branchIsNil {
-		if out[v].nonNil {
-			return out, false
+	if v, equalNil, ok := f.nilComparison(cond); ok && v != nil {
+		branchIsNil := condTrue == equalNil
+		if branchIsNil {
+			if out[v].nonNil {
+				return out, false
+			}
+			out[v] = nilValue{mayNil: true}
+			return out, true
 		}
-		out[v] = nilValue{mayNil: true}
+		out[v] = nilValue{nonNil: true}
 		return out, true
 	}
-	out[v] = nilValue{nonNil: true}
+	if v, nonNilWhenTrue, ok := f.lenComparison(cond); ok && v != nil {
+		if condTrue == nonNilWhenTrue {
+			out[v] = nilValue{nonNil: true}
+		}
+		return out, true
+	}
 	return out, true
+}
+
+// refineLogical applies a conjunction or disjunction to s. A false `a || b`
+// has both sides false and a true `a && b` has both sides true; the other two
+// branches join the paths that make each side decide the result.
+func (f *nilFlow) refineLogical(bin *ast.BinaryExpr, s nilState, condTrue bool) (nilState, bool) {
+	if bin.Op == token.LAND {
+		if condTrue {
+			a, ok := f.refineNilCond(bin.X, s, true)
+			if !ok {
+				return cloneNilState(s), false
+			}
+			return f.refineNilCond(bin.Y, a, true)
+		}
+		out := make(nilState, len(s))
+		feasible := false
+		if a, ok := f.refineNilCond(bin.X, s, false); ok {
+			mergeNilState(out, a)
+			feasible = true
+		}
+		if a, ok := f.refineNilCond(bin.X, s, true); ok {
+			if c, ok2 := f.refineNilCond(bin.Y, a, false); ok2 {
+				mergeNilState(out, c)
+				feasible = true
+			}
+		}
+		if !feasible {
+			return cloneNilState(s), false
+		}
+		return out, true
+	}
+	if !condTrue {
+		a, ok := f.refineNilCond(bin.X, s, false)
+		if !ok {
+			return cloneNilState(s), false
+		}
+		return f.refineNilCond(bin.Y, a, false)
+	}
+	out := make(nilState, len(s))
+	feasible := false
+	if a, ok := f.refineNilCond(bin.X, s, true); ok {
+		mergeNilState(out, a)
+		feasible = true
+	}
+	if a, ok := f.refineNilCond(bin.X, s, false); ok {
+		if c, ok2 := f.refineNilCond(bin.Y, a, true); ok2 {
+			mergeNilState(out, c)
+			feasible = true
+		}
+	}
+	if !feasible {
+		return cloneNilState(s), false
+	}
+	return out, true
+}
+
+// lenComparison recognizes `len(v) == 0`, `len(v) != 0`, `len(v) > 0`,
+// `0 == len(v)`, `0 != len(v)` and `0 < len(v)` on a tracked variable. The
+// second result reports whether the condition being true proves v non-nil;
+// for `len(v) == 0` and `0 == len(v)` the false branch proves it instead.
+func (f *nilFlow) lenComparison(expr ast.Expr) (*types.Var, bool, bool) {
+	bin, ok := ast.Unparen(expr).(*ast.BinaryExpr)
+	if !ok {
+		return nil, false, false
+	}
+	lenVar := func(e ast.Expr) (*types.Var, bool) {
+		call, ok := ast.Unparen(e).(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 || !f.isBuiltinCall(call, "len") {
+			return nil, false
+		}
+		id, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+		if !ok {
+			return nil, false
+		}
+		v := f.varOf(id)
+		return v, v != nil
+	}
+	isZero := func(e ast.Expr) bool {
+		lit, ok := ast.Unparen(e).(*ast.BasicLit)
+		return ok && lit.Kind == token.INT && lit.Value == "0"
+	}
+	switch bin.Op {
+	case token.EQL, token.NEQ:
+		var v *types.Var
+		if v1, ok := lenVar(bin.X); ok && isZero(bin.Y) {
+			v = v1
+		} else if v2, ok := lenVar(bin.Y); ok && isZero(bin.X) {
+			v = v2
+		} else {
+			return nil, false, false
+		}
+		return v, bin.Op == token.NEQ, true
+	case token.GTR:
+		if v, ok := lenVar(bin.X); ok && isZero(bin.Y) {
+			return v, true, true
+		}
+	case token.LSS:
+		if v, ok := lenVar(bin.Y); ok && isZero(bin.X) {
+			return v, true, true
+		}
+	}
+	return nil, false, false
 }
 
 func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
@@ -646,28 +761,8 @@ func (f *nilFlow) stmt(st ast.Stmt, s nilState) (nilState, bool) {
 	case *ast.IfStmt:
 		s2, _ := f.simpleStmt(st.Init, cloneNilState(s))
 		f.recordExpr(st.Cond, s2)
-		thenState := cloneNilState(s2)
-		elseState := cloneNilState(s2)
-		thenFeasible := true
-		elseFeasible := true
-		if v, equalNil, ok := f.nilComparison(st.Cond); ok {
-			if equalNil {
-				if s2[v].nonNil {
-					// The comparison with nil can never be true.
-					thenFeasible = false
-				} else {
-					thenState[v] = nilValue{mayNil: true}
-					elseState[v] = nilValue{nonNil: true}
-				}
-			} else {
-				if s2[v].nonNil {
-					// The comparison with nil can never be false.
-					elseFeasible = false
-				}
-				thenState[v] = nilValue{nonNil: true}
-				elseState[v] = nilValue{mayNil: true}
-			}
-		}
+		thenState, thenFeasible := f.refineNilCond(st.Cond, s2, true)
+		elseState, elseFeasible := f.refineNilCond(st.Cond, s2, false)
 		thenOut, thenFalls := thenState, false
 		if thenFeasible {
 			thenOut, thenFalls = f.block(st.Body.List, thenState)

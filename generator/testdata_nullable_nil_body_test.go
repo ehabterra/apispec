@@ -93,6 +93,8 @@ func TestTestdata_NullableNilBody(t *testing.T) {
 		{"/list-addressed", false, "array"},
 		// Issue #949: only a nil write that can reach the encode widens it.
 		{"/list-written-after", false, "array"},
+		{"/list-len-zero", false, "array"},
+		{"/list-nil-or-other", false, "array"},
 		{"/list-nil-next-iteration", true, "array"},
 		{"/list-nil-then-return", false, "array"},
 		{"/list-maybe-fetched", true, "array"},
