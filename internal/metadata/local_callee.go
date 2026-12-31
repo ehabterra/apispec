@@ -15,6 +15,7 @@
 package metadata
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -22,9 +23,11 @@ import (
 
 // localWrite is one assignment to a local variable, its declaration included.
 type localWrite struct {
-	end   token.Pos // the variable holds the value from here on
-	scope ast.Node  // the node whose code after end always runs after the write
-	value ast.Expr  // nil when no single expression is assigned
+	end    token.Pos // the variable holds the value from here on
+	scope  ast.Node  // the node whose code after end always runs after the write
+	branch ast.Node  // the innermost if that contains the write, or nil
+	owner  *localVar // the variable this write belongs to
+	value  ast.Expr  // nil when no single expression is assigned
 }
 
 // localVar is a variable declared by `:=` or `var` inside a function.
@@ -64,11 +67,32 @@ func recordLocalCallees(file *ast.File, info *types.Info, m *Metadata) {
 	// or in a literal.
 	calls := flow.collect(file)
 	for _, call := range calls {
-		if fn := flow.valueAt(ast.Unparen(call.Fun).(*ast.Ident)); fn != nil && flow.receiverHolds(file, fn, call.Pos()) {
+		id := ast.Unparen(call.Fun).(*ast.Ident)
+		fns := flow.valuesAt(id)
+		if len(fns) == 1 && flow.receiverHolds(file, fns[0], call.Pos()) {
 			if m.localCallees == nil {
 				m.localCallees = map[*ast.CallExpr]ast.Expr{}
 			}
-			m.localCallees[call] = fn
+			m.localCallees[call] = fns[0]
+			continue
+		}
+		// An if may leave one of two functions in the variable. Both can run,
+		// so both are callees (issue #1250). A set that is not fully known
+		// stays unresolved.
+		if len(fns) > 1 {
+			held := true
+			for _, fn := range fns {
+				if !flow.receiverHolds(file, fn, call.Pos()) {
+					held = false
+					break
+				}
+			}
+			if held {
+				if m.localCalleeAlts == nil {
+					m.localCalleeAlts = map[*ast.CallExpr][]ast.Expr{}
+				}
+				m.localCalleeAlts[call] = fns
+			}
 		}
 	}
 	flow.recordOnlyCalled(calls, m)
@@ -214,7 +238,7 @@ func (f *localFlow) collect(file *ast.File) []*ast.CallExpr {
 			}
 			for i, lhs := range n.Lhs {
 				if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
-					f.write(id, valueFor(i, len(n.Lhs), n.Rhs), n.End(), scope, enclosingFunc(stack))
+					f.write(id, valueFor(i, len(n.Lhs), n.Rhs), n.End(), scope, enclosingFunc(stack), branchOf(stack))
 				}
 			}
 		case *ast.DeclStmt:
@@ -225,7 +249,7 @@ func (f *localFlow) collect(file *ast.File) []*ast.CallExpr {
 			for _, spec := range decl.Specs {
 				if vs, ok := spec.(*ast.ValueSpec); ok {
 					for i, id := range vs.Names {
-						f.write(id, valueFor(i, len(vs.Names), vs.Values), vs.End(), parent, enclosingFunc(stack))
+						f.write(id, valueFor(i, len(vs.Names), vs.Values), vs.End(), parent, enclosingFunc(stack), branchOf(stack))
 					}
 				}
 			}
@@ -238,7 +262,7 @@ func (f *localFlow) collect(file *ast.File) []*ast.CallExpr {
 // write records an assignment to the variable id names. A variable first met
 // at anything but its own declaration (a parameter, a package-level variable)
 // is not tracked.
-func (f *localFlow) write(id *ast.Ident, value ast.Expr, end token.Pos, scope, fn ast.Node) {
+func (f *localFlow) write(id *ast.Ident, value ast.Expr, end token.Pos, scope, fn, branch ast.Node) {
 	obj, ok := f.info.ObjectOf(id).(*types.Var)
 	if !ok {
 		return
@@ -252,7 +276,7 @@ func (f *localFlow) write(id *ast.Ident, value ast.Expr, end token.Pos, scope, f
 		return
 	}
 	v.opaque = v.opaque || v.fn != fn
-	v.writes = append(v.writes, localWrite{end: end, scope: scope, value: value})
+	v.writes = append(v.writes, localWrite{end: end, scope: scope, branch: branch, owner: v, value: value})
 }
 
 func (f *localFlow) markOpaque(expr ast.Expr) {
@@ -268,6 +292,146 @@ func (f *localFlow) markOpaque(expr ast.Expr) {
 func (f *localFlow) varOf(id *ast.Ident) *localVar {
 	obj, _ := f.info.ObjectOf(id).(*types.Var)
 	return f.vars[obj]
+}
+
+// valuesAt returns every function the variable read at id may hold there.
+// One value is the usual case. Two or more are the functions an if may leave
+// in the variable (issue #1250). Nil means the set is not known.
+func (f *localFlow) valuesAt(id *ast.Ident) []ast.Expr {
+	if fn := f.valueAt(id); fn != nil {
+		return []ast.Expr{fn}
+	}
+	v := f.varOf(id)
+	if v == nil || v.opaque || f.gotos[v.fn] {
+		return nil
+	}
+	at := id.Pos()
+	decl := v.writes[0].end
+	for _, lit := range f.lits {
+		if within(lit, at) && !within(lit, decl) {
+			return nil
+		}
+	}
+	for _, loop := range f.loops {
+		if !within(loop.stmt, at) {
+			continue
+		}
+		for _, w := range v.writes {
+			if within(loop.stmt, w.end) {
+				return nil
+			}
+		}
+	}
+
+	live := make([]bool, len(v.writes))
+	for i, w := range v.writes {
+		if w.end > at {
+			continue
+		}
+		// A write whose block contains the call still reaches it only until a
+		// later write replaces it. The opening `f := A` sits in the function
+		// block, so without the kill check it stayed live after both branches
+		// wrote something else.
+		if f.writeReaches(w, at) && !f.writeKilled(v, i, at) {
+			live[i] = true
+		}
+	}
+	for i, w := range v.writes {
+		if w.end > at || live[i] {
+			continue
+		}
+		if !f.writeKilled(v, i, at) {
+			return nil
+		}
+	}
+
+	var fns []ast.Expr
+	seen := map[string]bool{}
+	for i, w := range v.writes {
+		if !live[i] {
+			continue
+		}
+		fn := f.function(w.value)
+		if fn == nil {
+			return nil
+		}
+		key := calleeKey(fn)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		fns = append(fns, fn)
+	}
+	if len(fns) == 0 {
+		return nil
+	}
+	return fns
+}
+
+// calleeKey identifies the function a write resolved to. Two writes of the
+// same declared function are one callee; two literals are two, even when
+// their text matches.
+func calleeKey(fn ast.Expr) string {
+	if lit, ok := fn.(*ast.FuncLit); ok {
+		return fmt.Sprintf("lit:%d", lit.Pos())
+	}
+	return types.ExprString(fn)
+}
+
+// writeReaches reports whether write w can still be the value at pos.
+func (f *localFlow) writeReaches(w localWrite, pos token.Pos) bool {
+	if within(w.scope, pos) {
+		return true
+	}
+	// A write inside an if can be the value after that if. A write in a
+	// switch case, or in a sibling branch, cannot.
+	return w.branch != nil && pos > w.branch.End() && w.owner != nil && w.owner.fn != nil && within(w.owner.fn, pos)
+}
+
+// writeKilled reports whether a later write definitely replaces write i
+// before pos.
+func (f *localFlow) writeKilled(v *localVar, i int, pos token.Pos) bool {
+	w := v.writes[i]
+	for j := i + 1; j < len(v.writes); j++ {
+		later := v.writes[j]
+		if later.end > pos {
+			break
+		}
+		if within(later.scope, pos) {
+			return true
+		}
+		if stmt, ok := later.branch.(*ast.IfStmt); ok && pos > stmt.End() && f.ifAssignsOnEveryPath(v, stmt) && w.end < stmt.Pos() {
+			return true
+		}
+	}
+	return false
+}
+
+// ifAssignsOnEveryPath reports whether every path through stmt writes v.
+func (f *localFlow) ifAssignsOnEveryPath(v *localVar, stmt *ast.IfStmt) bool {
+	if !f.branchWrites(v, stmt, stmt.Body) {
+		return false
+	}
+	switch els := stmt.Else.(type) {
+	case *ast.BlockStmt:
+		return f.branchWrites(v, stmt, els)
+	case *ast.IfStmt:
+		return f.ifAssignsOnEveryPath(v, els)
+	default:
+		return false
+	}
+}
+
+func (f *localFlow) branchWrites(v *localVar, stmt *ast.IfStmt, body ast.Node) bool {
+	if body == nil {
+		return false
+	}
+	for _, w := range v.writes {
+		if w.branch == stmt && w.scope != nil && w.scope.Pos() >= body.Pos() && w.end <= body.End() {
+			return true
+		}
+	}
+	return false
 }
 
 // valueAt returns the one function the variable read at id holds there, or nil
@@ -360,6 +524,19 @@ func valueFor(i, n int, values []ast.Expr) ast.Expr {
 
 func within(n ast.Node, pos token.Pos) bool {
 	return n.Pos() <= pos && pos <= n.End()
+}
+
+// branchOf returns the innermost if around the current node, or nil.
+func branchOf(stack []ast.Node) ast.Node {
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch stack[i].(type) {
+		case *ast.IfStmt:
+			return stack[i]
+		case *ast.FuncDecl, *ast.FuncLit:
+			return nil
+		}
+	}
+	return nil
 }
 
 func enclosingFunc(stack []ast.Node) ast.Node {

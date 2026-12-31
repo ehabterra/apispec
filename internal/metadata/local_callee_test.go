@@ -48,7 +48,9 @@ func test(param func(int), s S, i I) {
 		{"swap", `f, g := A, B; f, g = g, f; f(1); g(1)`, "B A"},
 		{"shadows a declared function", `A := B; A(1)`, "B"},
 		{"call in a branch", `f := A; if c { f(1) }`, "A"},
-		{"write in a branch", `f := A; f(1); if c { f = B; f(1) }; f(1)`, "A B -"},
+		{"write in a branch", `f := A; f(1); if c { f = B; f(1) }; f(1)`, "A B A|B"},
+		{"write on both branches", `f := A; if c { f = A } else { f = B }; f(1)`, "A|B"},
+		{"both branches write the same function", `f := A; if c { f = B } else { f = B }; f(1)`, "B"},
 		{"write in a case", `f := A; switch { case c: f = B; f(1) }; f(1)`, "B -"},
 		{"if init", `f := A; if f = B; c { f(1) }`, "B"},
 		{"write later in the loop", `f := A; for c { f(1); f = B }; f(1)`, "- -"},
@@ -101,7 +103,13 @@ func test(param func(int), s S, i I) {
 				if _, ok := call.Args[0].(*ast.BasicLit); !ok {
 					return true
 				}
-				if called := m.calledAs(call); called != call {
+				if alts := m.localCalleeAlts[call]; len(alts) > 1 {
+					var names []string
+					for _, fn := range alts {
+						names = append(names, types.ExprString(fn))
+					}
+					got = append(got, strings.Join(names, "|"))
+				} else if called := m.calledAs(call); called != call {
 					got = append(got, types.ExprString(called.Fun))
 				} else {
 					got = append(got, "-")

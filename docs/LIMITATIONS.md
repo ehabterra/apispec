@@ -211,12 +211,6 @@ right as far as they go, they just say less than your code knows.
   `b := sub(a, "/b")`, the routes on both groups lose their prefixes or are
   missing. Write `b := a.Group("/b")` there
   ([#1198](https://github.com/ehabterra/apispec/issues/1198)).
-- **Routes registered through a local variable that may hold one of two functions
-  are missing.** With `reg := public` and `if admin { reg = private }`, nothing
-  that `reg(r.Group("/v1"))` registers is documented, and `--strict` doesn't
-  report it. Call each function by its name on its own branch. A variable that
-  holds one function at the call is read
-  ([#1250](https://github.com/ehabterra/apispec/issues/1250)).
 - **A local helper that registers on two routers is not resolved.** With
   `both := func(p string, h H) { a.GET(p, h); b.GET(p, h) }` called more than
   once, the routes show the parameter (`/a/{p}`), or are left out and reported

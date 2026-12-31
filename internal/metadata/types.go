@@ -314,6 +314,11 @@ type Metadata struct {
 	// it is dropped with the other generation caches.
 	localCallees map[*ast.CallExpr]ast.Expr
 
+	// localCalleeAlts lists the functions a call through a local variable may
+	// run when an if leaves one of several in that variable (issue #1250).
+	// Kept and dropped with localCallees.
+	localCalleeAlts map[*ast.CallExpr][]ast.Expr
+
 	// onlyCalled holds the function literals of local variables that are never
 	// used but to call them, so that every call of the literal is known. Kept
 	// and dropped with localCallees.

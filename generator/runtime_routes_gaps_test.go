@@ -98,7 +98,7 @@ var knownRouteGaps = map[string][]routeGap{
 	},
 	"local_func_var_gin": {
 		{999, "on purpose: which function or router the variable holds at the call is not known", []string{
-			"GET /amb/plain", "GET /fld/field", "GET /old/moved", "GET /ptr/b", "GET /v1/x",
+			"GET /fld/field", "GET /old/moved", "GET /ptr/b", "GET /v1/x",
 		}},
 	},
 	"mount_prefix_param_sites_gin": {

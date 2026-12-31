@@ -645,6 +645,7 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posCache = nil
 	m.posMutex.Unlock()
 	m.localCallees = nil
+	m.localCalleeAlts = nil
 	m.onlyCalled = nil
 	// Keyed by syntax files and holding go/types variables: left in place it kept
 	// every package's syntax and types alive through the spec stage.
@@ -4425,6 +4426,24 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 	// Skip type conversions as they are not function calls
 	if isTypeConversion(call, info) {
 		return nil
+	}
+
+	// One call site, several functions an if may leave in the variable.
+	// Each function gets its own edge, so every route it registers is kept
+	// (issue #1250).
+	if metadata != nil {
+		if alts := metadata.localCalleeAlts[call]; len(alts) > 1 {
+			var first *CallGraphEdge
+			for _, fn := range alts {
+				rewritten := *call
+				rewritten.Fun = fn
+				edge := processCallExpression(&rewritten, file, pkgs, pkgName, parentAssign, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
+				if first == nil {
+					first = edge
+				}
+			}
+			return first
+		}
 	}
 
 	callerFunc, callerParts, callerSignatureStr := getEnclosingFunctionName(file, call.Pos(), info, fset, metadata)
