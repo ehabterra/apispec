@@ -125,8 +125,9 @@ than guessing one option. Where it stops:
   [`securityMappings`](docs/CONFIGURATION.md#security-security-securityschemes-securitymappings),
   and check the routes you expect to be protected.
 - **Some wiring loses a route or its prefix without a warning**, such as routes
-  registered through a function kept in a local variable
-  ([#999](https://github.com/ehabterra/apispec/issues/999)). Compare the number
+  registered through a local variable that may hold one of two functions, or a chi
+  sub-router kept in a variable and mounted inside a callback
+  ([#1205](https://github.com/ehabterra/apispec/issues/1205)). Compare the number
   of operations with what you expect on the first run.
 - **Responses written by middleware on a group or a router** (`Use`,
   `Group(p, mw)`, chi's `With`) — an auth middleware's `401`, a rate limiter's
@@ -208,7 +209,7 @@ Why that diff is worth reviewing:
 | Category | Fails when | What it costs the document |
 |---|---|---|
 | `security` | middleware that looks like authentication has no `securityMappings` entry, a middleware variable could not be read, or a chi router from `With` is used in a way that loses its middleware ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)) | the endpoints behind it are documented as **public** |
-| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, or nothing matched | the endpoint is **missing entirely** |
+| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, nothing matched, or a function called through a variable registers it on a router that could not be found | the endpoint is **missing entirely**, or in the last case documented at a path that **may lack its prefix** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`) cut the walk short | a whole operation can be **missing or at a wrong path** (`--max-children`), or read as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
@@ -588,6 +589,9 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alunoxd"><img src="https://github.com/lunoxd.png?size=96" width="48" height="48" alt="@lunoxd" title="@lunoxd"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ATheGuyDangerous"><img src="https://github.com/TheGuyDangerous.png?size=96" width="48" height="48" alt="@TheGuyDangerous" title="@TheGuyDangerous"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Acxh1145147"><img src="https://github.com/cxh1145147.png?size=96" width="48" height="48" alt="@cxh1145147" title="@cxh1145147"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AYYRise"><img src="https://github.com/YYRise.png?size=96" width="48" height="48" alt="@YYRise" title="@YYRise"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ASH20RAJ"><img src="https://github.com/SH20RAJ.png?size=96" width="48" height="48" alt="@SH20RAJ" title="@SH20RAJ"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aloaff123"><img src="https://github.com/loaff123.png?size=96" width="48" height="48" alt="@loaff123" title="@loaff123"></a>
 </p>
 <!-- contributors:end -->
 <!-- markdownlint-enable MD033 -->

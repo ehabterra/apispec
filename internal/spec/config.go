@@ -908,7 +908,7 @@ type RequestBodyPattern struct {
 	NoBodyForGetMethods bool `yaml:"noBodyForGetMethods,omitempty" json:"noBodyForGetMethods,omitempty"`
 
 	// HideUnprovedNames lists no field names in an XML or YAML body, nor in a
-	// form body that lays out unlike its schema (see hidesNames).
+	// form or TOML body that lays out unlike its schema (see hidesNames).
 	HideUnprovedNames bool `yaml:"hideUnprovedNames,omitempty" json:"hideUnprovedNames,omitempty"`
 
 	// Body-source verification. When RequireRequestSource is true, the
@@ -1270,6 +1270,11 @@ type StructBinding struct {
 	// echo's Bind reads the query string only for GET, DELETE and HEAD. Empty
 	// means every method.
 	Methods []string `yaml:"methods,omitempty" json:"methods,omitempty"`
+	// InsteadOfBody marks parameters the call reads only where it reads no body:
+	// gin's ShouldBind takes the query string on GET. A route whose verb is a
+	// guess (gin's Any) stands for the other verbs too and is documented with
+	// the body, so it doesn't get them.
+	InsteadOfBody bool `yaml:"insteadOfBody,omitempty" json:"insteadOfBody,omitempty"`
 
 	// SourceRegex makes the location depend on what the binder decodes FROM.
 	// A decoder handed a map — gorilla/schema's `Decode(&q, src)` — reads
@@ -1367,6 +1372,11 @@ type MountPattern struct {
 	// the stripped prefix REPLACES the enclosing one rather than joining it.
 	// Empty means an ordinary mount.
 	StripWrappers []StripWrapper `yaml:"stripWrappers,omitempty" json:"stripWrappers,omitempty"`
+
+	// StripPathRegex limits a stripped mount to calls whose own path, the one at
+	// PathArgIndex, matches: gin's `Any("/v/*p", …)` hands the router every path
+	// below /v, `Any("/v/users", …)` that one alone, so the latter is a route.
+	StripPathRegex string `yaml:"stripPathRegex,omitempty" json:"stripPathRegex,omitempty"`
 
 	// Package/type filtering: narrow this pattern by where the call is MADE and
 	// what it is made on. Each list is a set of alternatives, an empty list is no

@@ -363,6 +363,16 @@ func DefaultGinConfig() *APISpecConfig {
 					RecvTypeRegex:  ginContextRecv,
 				},
 				{
+					// On GET these read the query string (issue #1080).
+					CallRegex:    ginAutoBindRegex,
+					TypeArgIndex: 0,
+					StructBindings: []StructBinding{{
+						Tag: "form", In: "query", UntaggedByName: true,
+						Methods: []string{http.MethodGet}, InsteadOfBody: true,
+					}},
+					RecvTypeRegex: ginContextRecv,
+				},
+				{
 					// Explicit-binder variants: binding.Query and binding.Header
 					// read parameters rather than a request body (issue #1080).
 					CallRegex:    "^(BindWith|MustBindWith|ShouldBindWith)$",
@@ -374,6 +384,17 @@ func DefaultGinConfig() *APISpecConfig {
 							UntaggedByName: true,
 							SourcePkgRegex: ginBindingPkgRegex,
 							SourceRegex:    `^Query$`,
+							SourceArgIndex: 1,
+						},
+						{
+							// binding.FormPost reads the body alone, on any verb.
+							Tag:            "form",
+							In:             "query",
+							UntaggedByName: true,
+							Methods:        []string{http.MethodGet},
+							InsteadOfBody:  true,
+							SourcePkgRegex: ginBindingPkgRegex,
+							SourceRegex:    `^Form$`,
 							SourceArgIndex: 1,
 						},
 						{
@@ -401,6 +422,7 @@ func DefaultGinConfig() *APISpecConfig {
 					IsMount:        true,
 					RecvTypeRegex:  ginRouterRecv,
 				},
+				strippedHandlerMount(`^Any$`, ginRouterRecv),
 			},
 		},
 		Defaults: stdDefaults(http.StatusOK),
@@ -452,7 +474,7 @@ func ginRequestBodyPatterns(recvTypeRegex string) []RequestBodyPattern {
 		unproved(body(`^(?i)(ShouldBindXML|ShouldBindBodyWithXML)$`, contentTypeXML)),
 		body(`^(?i)BindYAML$`, contentTypeYAML),
 		unproved(body(`^(?i)(ShouldBindYAML|ShouldBindBodyWithYAML)$`, contentTypeYAML)),
-		body(`^(?i)(BindTOML|ShouldBindTOML|ShouldBindBodyWithTOML)$`, contentTypeTOML),
+		unproved(body(`^(?i)(BindTOML|ShouldBindTOML|ShouldBindBodyWithTOML)$`, contentTypeTOML)),
 		body(`^(?i)(BindForm)$`, contentTypeFormURLEncoded),
 		body(`^(?i)(BindPlain|ShouldBindPlain|ShouldBindBodyWithPlain)$`, contentTypePlain),
 		{

@@ -250,6 +250,9 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 			return v, ""
 		}
 	}
+	if v, ok := b.joinedByCaller(arg, node, depth); ok {
+		return v, ""
+	}
 	// A call written as this operand: `conf.BaseUri("/api") + "/items"`.
 	if v, ok := b.callResultPath(arg, node, at, depth); ok {
 		return v, ""
@@ -283,6 +286,24 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 		return v, ""
 	}
 	return placeholderFor(arg)
+}
+
+// joinedByCaller resolves a parameter whose caller passed a concatenation, as a
+// helper that calls another one does: `get := func(p string, h H) { handle("GET
+// "+p, h) }`. Its operands are the caller's, so they are read at the caller's
+// call and not at the registration. A parameter the helper gives another value
+// first is not the caller's any more (resolveValueThroughParams). Every one must be known: a placeholder would
+// be named after a parameter the registration does not have.
+func (b *BasePatternMatcher) joinedByCaller(arg *metadata.CallArgument, node TrackerNodeInterface, depth int) (string, bool) {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || depth >= maxPathVarDepth {
+		return "", false
+	}
+	joined, at := resolveValueThroughParams(arg, node)
+	if joined == nil || joined == arg || at == nil || joined.GetKind() != metadata.KindBinary {
+		return "", false
+	}
+	v, dynamic := b.resolveConcatenatedPath(joined, at, codePos{}, depth+1)
+	return v, len(dynamic) == 0
 }
 
 // paramValueFromCallSites resolves a parameter of the function the call is
@@ -1690,6 +1711,13 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 		if w, _, _ := m.strippedRouter(edge); w == nil {
 			return false
 		}
+		if m.pattern.StripPathRegex != "" {
+			if len(edge.Args) <= m.pattern.PathArgIndex {
+				return false
+			}
+			path, _ := m.resolvePathArg(edge.Args[m.pattern.PathArgIndex], node)
+			return m.pattern.IsMount && m.matchPattern(m.pattern.StripPathRegex, path)
+		}
 		return m.pattern.IsMount
 	}
 
@@ -2539,6 +2567,13 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 			if schema == nil {
 				schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
 			}
+			// Plain text is the bytes as they are; JSON carries them in base64.
+			if contentType == contentTypePlain && schema != nil && schema.Type == "string" && schema.Format == "byte" &&
+				lookupConfigSchema(r.cfg, bodyType) == nil {
+				text := *schema
+				text.Format = ""
+				schema = &text
+			}
 		}
 		reqInfo.Schema = schema
 	}
@@ -2551,8 +2586,8 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 }
 
 // hidesNames reports whether a body's field names are not to be listed: always
-// for XML and YAML, whose names are not derived, and for a form that does not
-// lay out as its schema. A schema the config gives the type stands.
+// for XML and YAML, whose names are not derived, and for a form or a TOML body
+// that does not lay out as its schema. A schema the config gives the type stands.
 func hidesNames(meta *metadata.Metadata, bodyType, contentType string, cfg *APISpecConfig) bool {
 	key := stripPointer(bodyType)
 	if lookupConfigSchema(cfg, key) != nil || lookupExternalType(cfg, strings.ReplaceAll(key, TypeSep, ".")) != nil {
@@ -2562,7 +2597,9 @@ func hidesNames(meta *metadata.Metadata, bodyType, contentType string, cfg *APIS
 	case contentTypeXML, contentTypeYAML:
 		return true
 	case contentTypeFormURLEncoded, contentTypeMultipartForm:
-		return !formNamesProved(meta, bodyType, "", cfg, map[*metadata.Type]bool{})
+		return !namesProved(meta, bodyType, "", "form", cfg, map[*metadata.Type]bool{})
+	case contentTypeTOML:
+		return !namesProved(meta, bodyType, "", "toml", cfg, map[*metadata.Type]bool{})
 	}
 	return false
 }
