@@ -117,6 +117,8 @@ echo_helper_group_handler
 echo_v5
   + GET /assets/{}
   - GET /assets{}
+handler_factory_var_http
+  + POST /router
 local_func_var_echo
   + GET /amb/alt
 local_func_var_mux
@@ -167,6 +169,7 @@ mux_path_prefix_handler
   - GET /noslash
 mux_strip_prefix_mount
   + GET /kb/kb2
+  + GET /p
 nethttp_mount_through_middleware
   + GET /al/ta
   + GET /api/users
