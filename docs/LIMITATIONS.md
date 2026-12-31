@@ -193,11 +193,6 @@ right as far as they go, they just say less than your code knows.
   the route of a second `reg` is missing, and `--strict` doesn't report it. Write
   `r.With(logged).Get(p, h)` in one line
   ([#1247](https://github.com/ehabterra/apispec/issues/1247)).
-- **A mount helper that is called for two levels loses the inner prefix.** With
-  `mount(v, "/v", users)` and `mount(r, "/a", v)`, where `mount` only calls
-  `r.Mount(p, sub)`, `/a/v/users` is documented as `/a/users`, without a report.
-  Mount one of the two directly
-  ([#1248](https://github.com/ehabterra/apispec/issues/1248)).
 - **gin: a router that a helper takes as `http.Handler`** and mounts behind
   `http.StripPrefix` loses that prefix, without a report. Give the parameter the
   type `*gin.Engine` ([#1249](https://github.com/ehabterra/apispec/issues/1249)).

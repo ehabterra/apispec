@@ -153,6 +153,14 @@ var knownRouteGaps = map[string][]routeGap{
 			"HEAD /v1/favicon.ico",
 		}},
 	},
+	"nested_mount_helper_gin": {
+		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{
+			"ANY /a/{}", "ANY /inline/{}", "ANY /once/{}",
+		}},
+		{0, "gin prints the routes of a mounted engine without the prefix they are served under", []string{
+			"GET /users",
+		}},
+	},
 	"strip_prefix_mount_gin": {
 		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{
 			"ANY /api/v1/{}", "ANY /deep/{}", "ANY /first/{}", "ANY /inline/{}", "ANY /named/{}",

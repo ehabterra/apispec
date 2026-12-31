@@ -18,6 +18,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -419,6 +420,36 @@ func classifySkip(errs []packages.Error) (kind, reason string) {
 	return kind, ""
 }
 
+// newerGo is how go/types refuses a module whose go.mod asks for a newer Go than
+// the one apispec was built with.
+const newerGo = "requires newer Go version"
+
+// noValidPackages is the error for a run in which every package failed to load.
+// It gives the reason, or how to get an apispec that can read the module when it
+// asks for a newer Go: no change to the project helps there.
+func noValidPackages(pkgs []*packages.Package) error {
+	reason := ""
+	for _, pkg := range pkgs {
+		for _, err := range pkg.Errors {
+			if strings.Contains(err.Msg, newerGo) {
+				return fmt.Errorf("no valid packages found: %s\n"+
+					"This apispec was built with an older Go than the project needs. Build it with your own Go:\n"+
+					"  go install github.com/ehabterra/apispec/cmd/apispec@latest\n"+
+					"or, for the web UI:\n"+
+					"  go install github.com/ehabterra/apispec/cmd/apispecui@latest", trimDriverHeader(err.Msg))
+			}
+		}
+		if reason == "" && len(pkg.Errors) > 0 {
+			_, reason = classifySkip(pkg.Errors)
+			reason = pkg.PkgPath + ": " + reason
+		}
+	}
+	if reason == "" {
+		return errors.New("no valid packages found")
+	}
+	return fmt.Errorf("no valid packages found - all %d packages contain errors, the first: %s", len(pkgs), reason)
+}
+
 // trimDriverHeader drops the leading "# import/path" line the go command puts
 // in front of a build error, and folds the rest onto one line so a report stays
 // one package per line.
@@ -570,7 +601,7 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 
 	// If all packages have errors, that's a problem
 	if len(validPkgs) == 0 {
-		return nil, fmt.Errorf("no valid packages found - all %d packages contain errors", errorCount)
+		return nil, noValidPackages(filteredPkgs)
 	}
 
 	if errorCount > 0 {
