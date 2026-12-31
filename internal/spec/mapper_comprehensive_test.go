@@ -1093,6 +1093,14 @@ func testMapGoTypeToOpenAPISchema_ArrayTypes(t *testing.T) {
 		},
 	}
 
+	t.Run("a mapped element keeps its schema", func(t *testing.T) {
+		mapped := &APISpecConfig{TypeMapping: []TypeMapping{{GoType: "uint8", OpenAPIType: &Schema{Type: "integer", Maximum: floatBound(10)}}}}
+		schema, _ := mapGoTypeToOpenAPISchema(map[string]*Schema{}, "[2]uint8", nil, mapped, nil)
+		if schema.Items == nil || schema.Items.Maximum == nil || *schema.Items.Maximum != *floatBound(10) {
+			t.Errorf("items of [2]uint8 = %+v, want the configured maximum of 10", schema.Items)
+		}
+	})
+
 	for _, tt := range arrayTests {
 		t.Run(tt.goType, func(t *testing.T) {
 			schema, _ := mapGoTypeToOpenAPISchema(usedTypes, tt.goType, nil, cfg, make(map[string]bool))
