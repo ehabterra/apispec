@@ -160,10 +160,16 @@ func (w *reachWalk) enter(s ast.Stmt, st reaching) reaching {
 	}
 	if loop {
 		// Any turn but the first starts with what the one before it left.
+		// A read in the condition, the post statement or the range clause is
+		// not in the body. Walking the body would take a write there as the
+		// only value, and the first turn still sees the value from before
+		// the loop. When the loop writes, that read is left unknown.
 		if w.writes(s) {
 			st.unknown = true
 		}
-		st, _ = w.list(body.List, st)
+		if body != nil && within(body, w.pos) {
+			st, _ = w.list(body.List, st)
+		}
 		return st
 	}
 	if st, found = w.stmt(tag, st); found {

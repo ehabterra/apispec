@@ -45,6 +45,8 @@ func set(*func(int)) {}
 func run(func()) {}
 func eA(int) error { return nil }
 func eB(int) error { return nil }
+func bA(int) bool { return c }
+func bC(int) bool { return c }
 func sA(int) S { return S{} }
 func sB(int) S { return S{} }
 func test(param func(int), s S, i I) {
@@ -112,6 +114,8 @@ func test(param func(int), s S, i I) {
 		{"assigned in a literal", `f := A; run(func() { f = B }); f(1)`, "-"},
 		{"address taken", `f := A; set(&f); f(1)`, "-"},
 		{"method value", `f := s.M; f(1)`, "s.M"},
+		{"method value, two receivers of one name", `add := s.M; if c { s := mk(); add = s.M }; add(1)`, "-"},
+		{"call in a loop condition", `f := bA; for f(1) { f = bC }`, "-"},
 		{"method value, receiver name shadowed", `f := s.M; func(s S) { f(1) }(S{})`, "-"},
 		{"method value, receiver reassigned", `r := s; f := r.M; r = S{}; f(1); g := r.M; g(1)`, "- r.M"},
 		{"method value of a field", `f := s.in.M; f(1)`, "-"},

@@ -4576,8 +4576,17 @@ func recordCall(call, called *ast.CallExpr, oneOf bool, file *ast.File, pkgs map
 			cgEdge.Callee.SetWrittenRecvType(metadata.StringPool.Get(calleeWritten))
 		}
 
-		// Use instance ID for calleeMap indexing to avoid conflicts
+		// Use instance ID for calleeMap indexing to avoid conflicts.
+		// Alternatives of one call can share that ID: `a.Get` and `b.Get` are
+		// the same method at the same position. The function expression's
+		// position keeps both edges, and their arguments, apart.
+		if oneOf && called.Fun != nil {
+			cgEdge.OneOfKey = fset.Position(called.Fun.Pos()).String()
+		}
 		calleeInstance := cgEdge.Callee.InstanceID()
+		if cgEdge.OneOfKey != "" {
+			calleeInstance += "|oneof:" + cgEdge.OneOfKey
+		}
 		if existing, ok := calleeMap[calleeInstance]; ok {
 			return existing
 		}

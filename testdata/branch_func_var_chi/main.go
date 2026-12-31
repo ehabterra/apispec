@@ -145,6 +145,19 @@ func middleware(r chi.Router) {
 	r.Method("GET", "/mw-nested", authA(mk(http.HandlerFunc(search))))
 }
 
+// The variable holds a registration method, and the if picks the router too.
+func otherRouters(r chi.Router) {
+	a := chi.NewRouter()
+	b := chi.NewRouter()
+	add := a.Get
+	if on() {
+		add = b.Get
+	}
+	add("/other", h)
+	r.Mount("/ra", a)
+	r.Mount("/rb", b)
+}
+
 // The variable holds the registration method itself.
 func verbs(r *chi.Mux) {
 	add := r.Get
@@ -175,5 +188,6 @@ func main() {
 	returned(r)
 	middleware(r)
 	verbs(r)
+	otherRouters(r)
 	http.ListenAndServe(":8080", r)
 }

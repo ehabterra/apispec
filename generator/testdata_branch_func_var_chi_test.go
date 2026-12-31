@@ -35,7 +35,7 @@ func TestTestdata_BranchFuncVarChi(t *testing.T) {
 		"/checked/A", "/checked/B",
 		// Mounted after the routes were registered.
 		"/var/A", "/var/B", "/fwd/fwd-a", "/fwd/fwd-b", "/args/item/a", "/args/item/b",
-		"/mw-direct", "/mw-var", "/mw-nested", "/verb",
+		"/mw-direct", "/mw-var", "/mw-nested", "/verb", "/ra/other", "/rb/other",
 	}
 	for _, p := range want {
 		if _, ok := out.Paths[p]; !ok {

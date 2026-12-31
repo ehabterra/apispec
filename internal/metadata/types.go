@@ -2544,9 +2544,12 @@ type CallGraphEdge struct {
 	ThroughVariable bool `yaml:"-"`
 	// OneOf marks a ThroughVariable call whose variable an if may leave as one
 	// of several functions (issue #1250). Each has an edge like this one, at the
-	// same position and with the same arguments, so only the callee tells them
-	// apart.
+	// same position and with the same arguments. Two method values can name the
+	// same method, so OneOfKey, not the callee alone, tells the edges apart.
 	OneOf bool `yaml:"-"`
+	// OneOfKey is the position of the function expression this alternative
+	// runs. Empty when OneOf is false. Not serialized.
+	OneOfKey string `yaml:"-"`
 	// CalleeOnlyCalled marks a ThroughVariable call of a function literal that is
 	// used in no other way: not handed on, stored or copied. All its calls are
 	// then in the call graph. Not serialized, like StaticCallee.

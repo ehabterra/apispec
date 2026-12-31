@@ -350,7 +350,7 @@ func (f *localFlow) valuesAt(id *ast.Ident) []ast.Expr {
 		if fn == nil {
 			return nil
 		}
-		if key := calleeKey(fn); !seen[key] {
+		if key := f.calleeKey(fn); !seen[key] {
 			seen[key] = true
 			fns = append(fns, fn)
 		}
@@ -360,10 +360,19 @@ func (f *localFlow) valuesAt(id *ast.Ident) []ast.Expr {
 
 // calleeKey identifies the function a write resolved to. Two writes of the
 // same declared function are one callee; two literals are two, even when
-// their text matches.
-func calleeKey(fn ast.Expr) string {
+// their text matches. Two method values can print the same text when a
+// receiver name is shadowed, so the receiver's object is part of the key.
+func (f *localFlow) calleeKey(fn ast.Expr) string {
 	if lit, ok := fn.(*ast.FuncLit); ok {
 		return fmt.Sprintf("lit:%d", lit.Pos())
+	}
+	if sel, ok := fn.(*ast.SelectorExpr); ok && f.info != nil {
+		if id, ok := ast.Unparen(sel.X).(*ast.Ident); ok {
+			if obj := f.info.ObjectOf(id); obj != nil {
+				return fmt.Sprintf("%p.%s", obj, sel.Sel.Name)
+			}
+		}
+		return fmt.Sprintf("sel:%d", sel.Pos())
 	}
 	return types.ExprString(fn)
 }

@@ -9653,6 +9653,9 @@ func argOneOf(node TrackerNodeInterface) string {
 		return ""
 	}
 	if edge := node.GetEdge(); edge != nil && edge.OneOf {
+		if edge.OneOfKey != "" {
+			return "=" + edge.OneOfKey
+		}
 		return "=" + edge.Callee.ID()
 	}
 	return ""
