@@ -2146,6 +2146,9 @@ func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
 				for _, fn := range call.Passed {
 					g.Passed = append(g.Passed, intspec.PlacedFunc(fn))
 				}
+				for _, fn := range call.May {
+					g.May = append(g.May, intspec.PlacedFunc(fn))
+				}
 				guards[i] = append(guards[i], g)
 			}
 		}

@@ -258,7 +258,7 @@ func settle(routes []Route, mounts []token.Pos, pkgs []*packages.Package) ([]Rou
 		for _, way := range out[i].by {
 			calls := make([]Guard, len(way))
 			for j, g := range way {
-				calls[j] = Guard{wanted[g.pos], g.passed, g.partly}
+				calls[j] = Guard{wanted[g.pos], g.passed, g.may, g.partly}
 			}
 			out[i].Guards = append(out[i].Guards, calls)
 		}
@@ -286,14 +286,17 @@ type Guard struct {
 	CallAt
 	// Passed are the functions of the middleware it puts there, in their order.
 	Passed []Func
-	// Partly: it puts more there, which is not known or can be any of several.
+	// May are the ones it puts there on some runs, one of several.
+	May []Func
+	// Partly: it can put more there, which is not known.
 	Partly bool
 }
 
 // Func is a function of the program, or of a library.
 type Func struct {
 	Pkg, Recv, Name string
-	// Literal is the position of a function without a name.
+	// Literal is the position of a function without a name. With one, the name
+	// is that of the function that returns it, or something else.
 	Literal string
 }
 
@@ -301,6 +304,7 @@ type Func struct {
 type guard struct {
 	pos    token.Pos
 	passed []Func
+	may    []Func
 	partly bool
 }
 
@@ -651,7 +655,14 @@ func (in *interp) guardsOf(v value, own token.Pos) (out [][]guard) {
 			}
 			fn, known := in.funcOf(m)
 			if !known {
-				calls[i].partly = true
+				for _, id := range m {
+					switch one, known := in.funcOf(value{id}); {
+					case !known:
+						calls[i].partly = true
+					case one != (Func{}) && !slices.Contains(calls[i].may, one):
+						calls[i].may = append(calls[i].may, one)
+					}
+				}
 			} else if fn != (Func{}) && !slices.Contains(calls[i].passed, fn) {
 				calls[i].passed = append(calls[i].passed, fn)
 			}
@@ -672,7 +683,7 @@ func (in *interp) guardsOf(v value, own token.Pos) (out [][]guard) {
 }
 
 func sameGuard(a, b guard) bool {
-	return a.pos == b.pos && a.partly == b.partly && slices.Equal(a.passed, b.passed)
+	return a.pos == b.pos && a.partly == b.partly && slices.Equal(a.passed, b.passed) && slices.Equal(a.may, b.may)
 }
 
 // funcOf is the function a value holds, and none for nil. It is not known when it
@@ -700,15 +711,20 @@ func (in *interp) funcOf(v value) (out Func, known bool) {
 
 // funcAt names a function. A literal that a function returns is known by that
 // function, as NewAuth(key) is, and any other by its place.
-func (in *interp) funcAt(fn *ssa.Function) Func {
+func (in *interp) funcAt(fn *ssa.Function) (out Func) {
 	for fn.Parent() != nil {
-		if !returnsLiteral(fn.Parent(), fn) {
-			return Func{Literal: in.sl.prog.Fset.Position(fn.Pos()).String()}
+		returned, only := returnsLiteral(fn.Parent(), fn)
+		if at := in.sl.prog.Fset.Position(fn.Pos()).String(); !returned {
+			return Func{Literal: at}
+		} else if !only && out.Literal == "" {
+			out.Literal = at
 		}
 		fn = fn.Parent()
 	}
 	o, _ := fn.Object().(*types.Func)
-	return named(o)
+	n := named(o)
+	n.Literal = out.Literal
+	return n
 }
 
 func named(o *types.Func) Func {
@@ -728,7 +744,10 @@ func named(o *types.Func) Func {
 	return fn
 }
 
-func returnsLiteral(fn, lit *ssa.Function) bool {
+// returnsLiteral reports whether fn returns lit, and whether it returns no other
+// function.
+func returnsLiteral(fn, lit *ssa.Function) (returned, only bool) {
+	only = true
 	for _, b := range fn.Blocks {
 		for _, ins := range b.Instrs {
 			ret, ok := ins.(*ssa.Return)
@@ -737,12 +756,15 @@ func returnsLiteral(fn, lit *ssa.Function) bool {
 			}
 			for _, v := range ret.Results {
 				if literalOf(v) == lit {
-					return true
+					returned = true
+				} else if _, null := v.(*ssa.Const); !null {
+					_, fn := v.Type().Underlying().(*types.Signature)
+					only = only && !fn
 				}
 			}
 		}
 	}
-	return false
+	return returned, only
 }
 
 // literalOf is the function a value is made of, through conversions.

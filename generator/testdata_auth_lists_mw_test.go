@@ -26,14 +26,12 @@ import (
 // each with ordinary middleware (ord), middleware that guards (auth), and each
 // added on one path only (ordc, authc) (#996). The rule for every one of them:
 //
-//   - a list that can be read and holds ordinary middleware is open and reports
-//     nothing, so --strict does not start failing on code it passed before;
-//   - a list that holds a guard is guarded, or reported (it may guard);
-//   - a list made in the function that cannot be read (stored into) is
-//     reported; one that comes from outside it (returned by a call, a field, a
-//     package variable, a parameter) was never read, and is quiet (#1044).
-//
-// A list SPREAD into Use is not read at all (#797): see auth_spread_mw.
+//   - a list that holds ordinary middleware is open and reports nothing, so
+//     --strict does not start failing on code it passed before;
+//   - a list that holds a guard is guarded, wherever it was made: in the
+//     function, by a call, in a field, a package variable or a parameter (#1044);
+//   - a list that holds a guard on some runs is reported, or guarded, as a `Use`
+//     under a condition is.
 type listOutcome int
 
 const (
@@ -44,24 +42,13 @@ const (
 
 func listExpectations() map[string]listOutcome {
 	want := map[string]listOutcome{}
-	for _, shape := range []string{"literal", "var", "make0", "several", "spreadapp"} {
+	for _, shape := range []string{"literal", "var", "make0", "makeN", "several", "spreadapp", "returned", "field", "pkgvar", "param"} {
 		want[shape+"-ord"], want[shape+"-ordc"] = listQuiet, listQuiet
 		want[shape+"-auth"], want[shape+"-authc"] = listGuarded, listReported
 	}
-	// A list made in the function that cannot be read is reported whatever it
-	// holds: stored into in place.
-	for _, v := range []string{"ord", "ordc", "auth", "authc"} {
-		want["makeN-"+v] = listReported
+	for _, shape := range []string{"make0", "makeN", "pkgvar", "param"} {
+		want[shape+"-authc"] = listGuarded
 	}
-	// One that comes from outside (returned by a call, a field, a package
-	// variable, a parameter) was never read: quiet, and #1044. A guard appended
-	// to a parameter's list is visible, and reported.
-	for _, shape := range []string{"returned", "field", "pkgvar", "param"} {
-		for _, v := range []string{"ord", "ordc", "auth", "authc"} {
-			want[shape+"-"+v] = listQuiet
-		}
-	}
-	want["param-authc"] = listReported
 	for _, e := range []string{"empty-var", "empty-lit", "empty-make"} {
 		want[e] = listQuiet
 	}
@@ -122,18 +109,17 @@ func TestTestdata_AuthListsMiddleware(t *testing.T) {
 func TestTestdata_AuthPlumbingMiddleware(t *testing.T) {
 	f := copiedFixture{name: "auth_plumbing_mw_chi", cfg: spec.DefaultChiConfig}
 	run := f.run(t)
-	for _, p := range []string{"/plain", "/any", "/guarded", "/spreading", "/ranging"} {
-		if got := run.security(t, p); got != "" {
-			t.Errorf("%s: %q, want open", p, got)
+	for p, want := range map[string]string{"/plain": "", "/any": "", "/guarded": "bearerAuth", "/spreading": "", "/ranging": ""} {
+		if got := run.security(t, p); got != want {
+			t.Errorf("%s: %q, want %q", p, got, want)
 		}
 	}
 	if all := slices.Concat(run.reported, run.unread, run.covered); len(all) != 0 || len(run.strict) != 0 {
 		t.Errorf("router plumbing is reported: %v, strict %v", all, run.strict)
 	}
 	mod := f.run(t, spec.SecurityMapping{PkgRegex: `^auth-plumbing-mw-chi`, Schemes: []spec.SecurityRequirement{{"bearerAuth": {}}}})
-	// The mapping decides the functions a list holds; /plain is given none. The
-	// ranged list is not read, and is open, reported as covered.
-	for p, want := range map[string]string{"/plain": "", "/any": "bearerAuth", "/guarded": "bearerAuth", "/spreading": "bearerAuth", "/ranging": ""} {
+	// The mapping decides the functions a list holds; /plain is given none.
+	for p, want := range map[string]string{"/plain": "", "/any": "bearerAuth", "/guarded": "bearerAuth", "/spreading": "bearerAuth", "/ranging": "bearerAuth"} {
 		if got := mod.security(t, p); got != want {
 			t.Errorf("%s under a module-wide mapping: %q, want %q", p, got, want)
 		}
@@ -141,14 +127,14 @@ func TestTestdata_AuthPlumbingMiddleware(t *testing.T) {
 }
 
 // Middleware that comes from outside the function (a parameter, a field, a
-// package variable, a call's result, or a part or copy of one) was never read,
-// so it stays quiet on the default config, and --strict passes; #1044 is what
-// would read it. A package-only mapping matching the variable still reports it
-// as covered. The same shapes made in the function, and a guard beside a value
-// from outside, are reported (#996).
+// package variable, a call's result, or a part or copy of one) is read by the
+// router model (#1044): a guard among it is documented, ordinary middleware says
+// nothing, and --strict passes. A list that holds a guard on some runs is
+// reported (#996). Under a package-only mapping, a variable whose value is still
+// not known is reported as covered, and nothing of it is decided by the mapping.
 func TestTestdata_AuthOutsideMiddleware(t *testing.T) {
-	asAuth := []string{"w-param-guard", "w-loop-guard", "w-param-plus-guard"}
-	asUnread := []string{"w-store", "w-fill", "w-index", "w-map", "w-reslice", "w-cycle"}
+	asAuth, asUnread := []string{"w-param-guard"}, []string{}
+	guarded := []string{"w-fill", "w-index", "w-loop-guard", "w-map", "w-param-plus-guard", "w-reslice", "w-store"}
 	for _, tc := range []struct {
 		name string
 		cfg  func() *spec.APISpecConfig
@@ -180,24 +166,26 @@ func TestTestdata_AuthOutsideMiddleware(t *testing.T) {
 			if len(run.covered) != 0 {
 				t.Errorf("covered on the default config: %v", run.covered)
 			}
-			for _, tag := range []string{"q-param", "q-field", "q-pkg", "q-call", "q-loop-param", "q-map-field", "q-shadow-param", "w-store"} {
+			for _, tag := range []string{"q-param", "q-field", "q-pkg", "q-call", "q-loop-param", "q-map-field", "q-shadow-param", "w-param-guard"} {
 				if got := run.security(t, tc.path(tag)); got != "" {
 					t.Errorf("%s: %q, want open", tag, got)
+				}
+			}
+			for _, tag := range guarded {
+				if got := run.security(t, tc.path(tag)); got != "bearerAuth" {
+					t.Errorf("%s: %q, want bearerAuth", tag, got)
 				}
 			}
 			if got := run.security(t, "/setup"); got != "" {
 				t.Errorf("/setup: %q, want open", got)
 			}
-			// Under a package-only mapping, every variable from outside is
-			// covered, and nothing of it is decided by the mapping.
 			mapped := f.run(t, f.pkgMapping(false))
-			covered := tagsOf(mapped.covered)
+			if got, want := tagsOf(mapped.covered), []string{"q-map-field", "q-map-field-ok"}; !slices.Equal(got, want) {
+				t.Errorf("covered under a package-only mapping: %v, want %v", got, want)
+			}
 			for _, tag := range []string{"q-param", "q-param-copy", "q-field", "q-field-copy", "q-pkg", "q-call", "q-call-copy",
 				"q-param-append", "q-std-plus-param", "q-loop-param", "q-index-param", "q-map-field", "q-map-pkg", "q-map-field-ok",
 				"q-shadow-param", "q-reslice-param"} {
-				if !slices.Contains(covered, tag) {
-					t.Errorf("%s is not reported as covered under a package-only mapping; covered %v", tag, covered)
-				}
 				if got := mapped.security(t, tc.path(tag)); got != "" {
 					t.Errorf("%s: a package-only mapping decided it: %q", tag, got)
 				}

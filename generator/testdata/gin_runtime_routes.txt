@@ -259,7 +259,6 @@ auth_middleware_rangelist_gin SOURCE 96bbf4a9a6c2
 auth_middleware_scopes_gin GET /copy
 auth_middleware_scopes_gin GET /copy-after
 auth_middleware_scopes_gin GET /func-var
-auth_middleware_scopes_gin GET /inner-var
 auth_middleware_scopes_gin GET /inner-var-outer
 auth_middleware_scopes_gin GET /literal
 auth_middleware_scopes_gin GET /method-single
@@ -273,7 +272,7 @@ auth_middleware_scopes_gin GET /ref
 auth_middleware_scopes_gin GET /same-alternatives
 auth_middleware_scopes_gin GET /shadow
 auth_middleware_scopes_gin GET /var-unset-shadow
-auth_middleware_scopes_gin SOURCE 99a3c2e3d251
+auth_middleware_scopes_gin SOURCE a802de7e5d81
 auth_outside_mw_gin GET /q-call-copy-sib
 auth_outside_mw_gin GET /q-call-copy/x
 auth_outside_mw_gin GET /q-call-sib
@@ -348,7 +347,7 @@ auth_reassigned_mw_gin GET /u/if
 auth_reassigned_mw_gin GET /u/loop
 auth_reassigned_mw_gin GET /use1/x
 auth_reassigned_mw_gin GET /use2/x
-auth_reassigned_mw_gin SOURCE d4401da3709b
+auth_reassigned_mw_gin SOURCE dccc9c3882b4
 auth_spread_mw_gin GET /app-sibling
 auth_spread_mw_gin GET /app/x
 auth_spread_mw_gin GET /chain

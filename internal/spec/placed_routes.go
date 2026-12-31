@@ -51,14 +51,17 @@ type PlacedCall struct {
 }
 
 // PlacedGuard is a call that puts middleware in front of a route, with the
-// functions it puts there. Partly: there are more, which are not known.
+// functions it puts there, and in May the ones it puts there on some runs.
+// Partly: there can be more, which are not known.
 type PlacedGuard struct {
 	PlacedCall
 	Passed []PlacedFunc
+	May    []PlacedFunc
 	Partly bool
 }
 
-// PlacedFunc is a function by its name, or by its position when it has none.
+// PlacedFunc is a function by its name, or by its position when it has none. One
+// with both is a literal that the function of that name returns, or another.
 type PlacedFunc struct {
 	Pkg, Recv, Name string
 	Literal         string
@@ -314,23 +317,37 @@ func (e *Extractor) guardPlaced(r *RouteInfo, p PlacedRoute) bool {
 		}
 	}
 	either := map[PlacedCall][]PlacedFunc{}
+	may := func(g PlacedGuard, fns []PlacedFunc) {
+		for _, fn := range fns {
+			if !slices.Contains(either[g.PlacedCall], fn) {
+				either[g.PlacedCall] = append(either[g.PlacedCall], fn)
+			}
+		}
+	}
+	most = slices.Clone(most)
 	for _, way := range p.Guards {
 		for _, g := range way {
 			i := slices.IndexFunc(most, func(m PlacedGuard) bool { return m.PlacedCall == g.PlacedCall })
 			if i < 0 {
 				return false
 			}
-			for _, fn := range g.Passed {
-				if !slices.Contains(most[i].Passed, fn) {
-					either[g.PlacedCall] = append(either[g.PlacedCall], fn)
-				}
+			may(g, g.May)
+			if slices.ContainsFunc(g.Passed, func(fn PlacedFunc) bool { return !slices.Contains(most[i].Passed, fn) }) {
+				// The call passes one thing on this way and another on that.
+				may(g, most[i].Passed)
+				may(g, g.Passed)
 			}
+			most[i].Partly = most[i].Partly || g.Partly
 		}
+	}
+	for i, g := range most {
+		most[i].May = either[g.PlacedCall]
+		most[i].Passed = slices.DeleteFunc(slices.Clone(g.Passed), func(fn PlacedFunc) bool { return slices.Contains(most[i].May, fn) })
 	}
 	var definite, speculative []MiddlewareRef
 	for _, g := range most {
 		refs, scope := e.middlewareAt(g.PlacedCall)
-		refs = e.withPassed(refs, g, either[g.PlacedCall])
+		refs = e.withPassed(refs, g)
 		if scope == SecurityScopeWrapper {
 			speculative = append(speculative, refs...)
 		} else {
@@ -351,15 +368,23 @@ type securityReport struct {
 	placed bool // met again when the routes were at their places
 }
 
+// reportKey tells a report from the others: what is quiet on one route can be a
+// likely guard on another, and is on both lists then.
+type reportKey struct {
+	list *[]MiddlewareRef
+	key  string
+}
+
 // report puts middleware on one of the lists of what is not known, once.
 func (e *Extractor) report(list *[]MiddlewareRef, key string, ref MiddlewareRef) {
-	r := e.securityReports[key]
+	at := reportKey{list, key}
+	r := e.securityReports[at]
 	if r == nil {
 		if e.securityReports == nil {
-			e.securityReports = map[string]*securityReport{}
+			e.securityReports = map[reportKey]*securityReport{}
 		}
 		r = &securityReport{list: list, ref: ref, sites: map[string]bool{}}
-		e.securityReports[key] = r
+		e.securityReports[at] = r
 		*list = append(*list, ref)
 	}
 	r.sites[e.securingAt] = true
@@ -392,62 +417,86 @@ func weight(way []PlacedGuard) (n int) {
 // list, and the call of a package variable, var api = r.With(auth), is in no
 // function the walk reads. The ones that document something the text does not are
 // added, so what the text says, a mapping on a variable's name with it, stays.
-//
-// others are what the same call passes when the program goes another way.
-func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard, others []PlacedFunc) []MiddlewareRef {
+func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard) []MiddlewareRef {
 	open := func(r MiddlewareRef) bool {
 		return r.Alts != nil && (r.Alts.Undecided || !r.Alts.Every && !e.alternativesAgree(r.Alts.Refs))
 	}
-	if !g.Partly && len(g.Passed) > 0 {
+	refs = slices.Clone(refs)
+	if !g.Partly && len(g.Passed)+len(g.May) > 0 {
 		// What the call passes is known to the last one, so a variable the text
-		// leaves open is settled.
-		refs = slices.DeleteFunc(slices.Clone(refs), func(r MiddlewareRef) bool {
+		// leaves open is settled, or holds one of May.
+		refs = slices.DeleteFunc(refs, func(r MiddlewareRef) bool {
 			if !open(r) {
 				return false
 			}
 			_, named := e.mappedByName(r.Alts.through)
-			return !named && !anyMappingMatches(r.byName(), e.cfg.SecurityMappings)
+			return !named && !anyMappingMatches(r.byName(), e.cfg.SecurityMappings) && len(g.May) == 0
 		})
 	}
 	var known []MiddlewareRef
-	for _, r := range refs {
-		if open(r) {
-			continue
-		}
-		if r.Alts != nil {
+	variable := -1
+	for i, r := range refs {
+		switch {
+		case open(r):
+			variable = i
+		case r.Alts != nil:
 			known = append(known, r.Alts.Refs...)
-			continue
+		default:
+			known = append(known, r)
 		}
-		known = append(known, r)
+	}
+	says := func(refs []MiddlewareRef) ([]SecurityRequirement, bool, bool) {
+		reqs, public, unresolved, _ := e.resolveOrInfer(e.expandMiddlewareRefs(refs))
+		return reqs, public, slices.ContainsFunc(unresolved, func(u MiddlewareRef) bool { return e.signalsAuth(u, e.tree.GetMetadata()) })
 	}
 	said, public, unclear, _ := e.resolveOrInfer(e.expandMiddlewareRefs(known))
 	if public {
 		return refs
 	}
-	var adds []MiddlewareRef
-	for _, fn := range slices.Concat(g.Passed, others) {
-		ref := fn.ref()
-		if slices.ContainsFunc(known, func(k MiddlewareRef) bool { return middlewareBaseID(k) == middlewareBaseID(ref) }) {
-			continue
+	// news are the functions that say more than is known without them.
+	news := func(fns []PlacedFunc) (out []MiddlewareRef) {
+		for _, fn := range fns {
+			ref := e.placedRef(fn, g.At)
+			if slices.ContainsFunc(known, func(k MiddlewareRef) bool { return middlewareBaseID(k) == middlewareBaseID(ref) }) {
+				continue
+			}
+			reqs, isPublic, guards := says([]MiddlewareRef{ref})
+			more := slices.ContainsFunc(reqs, func(r SecurityRequirement) bool {
+				return !slices.ContainsFunc(said, func(s SecurityRequirement) bool { return requires(s, r) })
+			})
+			if more || isPublic || len(unclear) == 0 && guards {
+				out = append(out, ref)
+			}
 		}
-		reqs, isPublic, unresolved, _ := e.resolveOrInfer(e.expandMiddlewareRefs([]MiddlewareRef{ref}))
-		news := slices.ContainsFunc(reqs, func(r SecurityRequirement) bool {
-			return !slices.ContainsFunc(said, func(s SecurityRequirement) bool { return requires(s, r) })
-		})
-		if news || isPublic || len(unclear) == 0 && slices.ContainsFunc(unresolved, func(u MiddlewareRef) bool { return e.signalsAuth(u, e.tree.GetMetadata()) }) {
-			adds = append(adds, ref)
-		}
+		return out
 	}
-	if len(adds) > 0 && len(others) > 0 {
-		// One of them, so they count when they ask for the same.
-		one := adds[0]
-		one.Alts = &MiddlewareAlternatives{Undecided: len(g.Passed) > 1 || len(others) > 1}
-		for _, fn := range slices.Concat(g.Passed, others) {
-			one.Alts.Refs = append(one.Alts.Refs, fn.ref())
-		}
-		adds = []MiddlewareRef{one}
+	sure := news(g.Passed)
+	for _, ref := range sure {
+		reqs, _, _ := says([]MiddlewareRef{ref})
+		known, said = append(known, ref), append(said, reqs...)
 	}
-	return append(slices.Clone(refs), adds...)
+	refs = append(refs, sure...)
+	if len(news(g.May)) == 0 {
+		if variable >= 0 && !g.Partly && len(g.May) > 0 {
+			refs = slices.Delete(refs, variable, variable+1)
+		}
+		return refs
+	}
+	alts := MiddlewareAlternatives{Undecided: g.Partly}
+	var names []string
+	for _, fn := range g.May {
+		ref := e.placedRef(fn, g.At)
+		alts.Refs, names = append(alts.Refs, ref), append(names, ref.String())
+	}
+	if variable >= 0 {
+		// The text has a name for them, which a mapping can use.
+		have := *refs[variable].Alts
+		alts.through, alts.Copy, alts.Unreadable = have.through, have.Copy, have.Unreadable && g.Partly
+		refs[variable].Alts = &alts
+		return refs
+	}
+	alts.Unnamed = true
+	return append(refs, MiddlewareRef{FunctionName: strings.Join(names, " or "), Position: g.At, Alts: &alts})
 }
 
 // requires reports whether one that passes a also shows everything b asks for.
@@ -460,11 +509,14 @@ func requires(a, b SecurityRequirement) bool {
 	return true
 }
 
-func (f PlacedFunc) ref() MiddlewareRef {
-	if f.Literal != "" {
-		return MiddlewareRef{Position: f.Literal, FunctionName: metadata.FuncLitPrefix + f.Literal, literal: f.Literal, inline: true}
+// placedRef is a function as the middleware that the call at passes. A literal is
+// known by the function that returns it when a mapping is.
+func (e *Extractor) placedRef(f PlacedFunc, at string) MiddlewareRef {
+	named := MiddlewareRef{FunctionName: f.Name, Pkg: f.Pkg, RecvType: f.Recv, Position: at}
+	if f.Literal == "" || f.Name != "" && anyMappingMatches(named, e.cfg.SecurityMappings) {
+		return named
 	}
-	return MiddlewareRef{FunctionName: f.Name, Pkg: f.Pkg, RecvType: f.Recv}
+	return MiddlewareRef{Position: f.Literal, FunctionName: metadata.FuncLitPrefix + f.Literal, literal: f.Literal, inline: true}
 }
 
 // middlewareAt is the middleware that a call adds.

@@ -547,7 +547,7 @@ type Extractor struct {
 	securityUnresolved []MiddlewareRef
 	// securityReports are the entries of these lists, by a key of their own, and
 	// securingAt is the registration whose security is being read.
-	securityReports map[string]*securityReport
+	securityReports map[reportKey]*securityReport
 	securingAt      string
 	// placing is set while routes are put where the router model has them, and
 	// settledSites are the registrations whose guards it knows.
@@ -1813,6 +1813,8 @@ func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
 			out = append(out, e.settledCopy(r)...)
 		case !r.Alts.Undecided && e.alternativesAgree(r.Alts.Refs):
 			out = append(out, e.settledCopy(r)...)
+		case r.Alts.Unnamed:
+			e.recordUndecided(r, false)
 		default:
 			// A mapping the user wrote for the variable's own name, or for one it
 			// is only a copy of, is their answer. One that only names a package or receiver is not: it says

@@ -109,6 +109,8 @@ func TestTestdata_VarGroupPlainMux(t *testing.T) {
 		"/v/cvar/cvar-x", "/v/cshort/cshort-x",
 		// the first of two results
 		"/v/tv/vx", "/v/tv/sx",
+		// a group only the router model finds the prefix of
+		"/v/sb/x",
 		// a name that another variable shares
 		"/v/inner/x", "/v/outer/y", "/v/prm/x", "/v/ret/x", "/v/rets/sx2", "/v/y", "/v/b", "/v/rsb",
 		"/v/sinner/sx", "/v/souter/sy",

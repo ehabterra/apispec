@@ -25,14 +25,11 @@ import (
 // A map or an array of middleware changed in place after it is written, and a
 // parameter reassigned, each both ways: a guard replaced by a logger (GL, the
 // route is open) and a logger replaced by a guard (LG, the route is guarded)
-// (#996). What is held in a map or an array that something may have changed is
-// never read as first written: a guard would be documented that is not there,
-// or missed where it is. So the value is reported, and the route stays open,
-// except where nothing but a plain replacement of the whole variable follows.
+// (#996). The router model follows the change, so the route is documented as it
+// is served. Where it cannot tell which of the two is held, the value is
+// reported and the route stays open: one is never picked.
 func TestTestdata_AuthStoredMiddleware(t *testing.T) {
-	// quiet are the cases that are open and not reported: a variable assigned
-	// again as a whole with a logger holds a logger, whatever it held.
-	quiet := []string{"map-reassign-GL", "arr-reassign-GL"}
+	unknown := []string{"map-copy", "map-redo", "arr-copy"}
 	var tags []string
 	for _, id := range []string{"map-index", "map-redo", "map-alias", "map-copy", "map-helper", "map-reassign",
 		"arr-index", "arr-reassign", "arr-alias", "arr-copy", "arr-helper", "arr-part", "arr-filled", "arr-filled-range",
@@ -55,10 +52,13 @@ func TestTestdata_AuthStoredMiddleware(t *testing.T) {
 			for _, tag := range tags {
 				got := run.security(t, tc.path(tag))
 				at := slices.ContainsFunc(reported, func(r string) bool { return strings.HasSuffix(r, "@@"+tag) })
-				if got != "" {
-					t.Errorf("%s: documents %q, want open (a changed value is never applied as a guard)", tag, got)
+				id, guards := strings.CutSuffix(tag, "-LG")
+				id = strings.TrimSuffix(id, "-GL")
+				want := slices.Contains(unknown, id)
+				if sec := map[bool]string{true: "bearerAuth"}[guards && !want]; got != sec {
+					t.Errorf("%s: documents %q, want %q", tag, got, sec)
 				}
-				if want := !slices.Contains(quiet, tag); at != want {
+				if at != want {
 					t.Errorf("%s: reported %v, want %v", tag, at, want)
 				}
 				if sib := run.security(t, "/"+tag+"-sib"); sib != "" {

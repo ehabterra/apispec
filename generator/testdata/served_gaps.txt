@@ -271,7 +271,6 @@ var_group_plain_mux
   + GET /na/x
   + GET /nb/x
   + GET /nc/x
-  - GET /v/sb/x
 variable_path
   + GET /second
 websocket_upgrade

@@ -135,7 +135,7 @@ auth_middleware_closures_chi GET /above/jwt main.jwtAuth.func1
 auth_middleware_closures_chi GET /b1/unknown main.jwtAuth.func1
 auth_middleware_closures_chi GET /b2/open main.rate.func1
 auth_middleware_closures_chi GET /basic-open
-auth_middleware_closures_chi GET /br/unknown main.jwtAuth.func1
+auth_middleware_closures_chi GET /br/unknown main.rate.func1
 auth_middleware_closures_chi GET /declparam-set-jwt/x main.jwtAuth.func1
 auth_middleware_closures_chi GET /dp/unknown main.jwtAuth.func1
 auth_middleware_closures_chi GET /group-jwt main.jwtAuth.func1

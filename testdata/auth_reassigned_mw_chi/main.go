@@ -3,6 +3,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
@@ -45,6 +46,6 @@ func routes(r chi.Router, auth bool) {
 
 func main() {
 	r := chi.NewRouter()
-	routes(r, false)
+	routes(r, os.Getenv("AUTH") != "")
 	_ = http.ListenAndServe(":8080", r)
 }
