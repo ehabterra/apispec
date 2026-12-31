@@ -211,7 +211,7 @@ Why that diff is worth reviewing:
 | `security` | middleware that looks like authentication has no `securityMappings` entry, a middleware variable could not be read, or a chi router from `With` is used in a way that loses its middleware ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)) | the endpoints behind it are documented as **public** |
 | `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, nothing matched, or a function called through a variable registers it on a router that could not be found | the endpoint is **missing entirely**, or in the last case documented at a path that **may lack its prefix** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
-| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`) cut the walk short | a whole operation can be **missing or at a wrong path** (`--max-children`), or read as finished with **fewer params/responses** than the code has |
+| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`, `--max-args`) cut the walk short | a whole operation can be **missing or at a wrong path** (`--max-children`), or read as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
 
 A green `--strict` run means APISpec found no gap it can recognise, not that
@@ -500,13 +500,15 @@ large ones need the node budgets raised.
 | Max nodes / tree | 50,000 | `--max-nodes` | routes go **missing** — raise it |
 | Max nodes / route | 1,000,000 | `--max-nodes-per-route` | one named route is **less detailed** |
 | Max children / node | 500 | `--max-children` | what one function registers beyond 500 (routes written where the router is made count together) is **missing or at a wrong path**; a call to a helper that registers routes counts too. The run logs the function and `--strict` fails |
+| Max args / call | 100 | `--max-args` | arguments after the 100th are ignored, so a route can lose its handler and with it its **params/responses**. The run logs the call and `--strict` fails |
 | Max instances / key | 75 | `--max-instances-per-key` | a shared helper's copies are capped, so some response bodies may be empty |
 
 When max nodes or max nodes per route runs out, the run logs where it happened
 and `--strict` fails; so does max children, for route registrations (below a
 route, calls beyond it are left out without a report,
-[#1214](https://github.com/ehabterra/apispec/issues/1214)). Max instances is logged and does not fail
-`--strict` by itself; `--max-args` is silent ([#1212](https://github.com/ehabterra/apispec/issues/1212)). The engine is
+[#1214](https://github.com/ehabterra/apispec/issues/1214)), and max args, when an
+ignored argument would have added to the document. Max instances is logged and
+does not fail `--strict` by itself. The engine is
 lazy — subtrees are expanded only along the paths a query actually touches.
 
 📖 The reasoning behind each limit, measured trade-offs and profiling:

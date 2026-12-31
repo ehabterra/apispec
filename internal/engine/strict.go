@@ -242,6 +242,11 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 			"calls past the limit of %d on one router or function were left out, in %d function(s): %s — routes may be missing or at a wrong path, raise --max-children",
 			e.expansionStats.ChildLimit, n, strings.Join(e.expansionStats.ChildLimitNames, ", "))
 	}
+	if n := e.expansionStats.ArgLimitCount; n > 0 {
+		add(StrictTruncation, n,
+			"arguments past the limit of %d in one call were ignored, in %d call(s): %s — responses or parameters may be missing, raise --max-args",
+			e.expansionStats.ArgLimit, n, strings.Join(e.expansionStats.ArgLimitNames, ", "))
+	}
 	// One finding per budget rather than one total: the flag to reach for is the
 	// budget's own, so a count that merged two of them would name neither.
 	for _, lim := range truncationLimits(e.truncatedOperations) {
