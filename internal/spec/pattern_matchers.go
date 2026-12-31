@@ -1261,6 +1261,8 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		routeInfo.ExtraMethods = methods[1:]
 		routeInfo.MethodExplicit = true
 		found = true
+	} else if r.splitUnread(edge, node) {
+		routeInfo.SplitUnread = true
 	}
 
 	if r.pattern.PathFromMount {
@@ -3031,6 +3033,9 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 		}
 		return verbs
 	}
+	if split := r.splitVerbsAt(edge, node, p.MethodArgIndex); split != nil {
+		return split.verbs
+	}
 	arg, _ := r.verbArgAt(edge, node, p.MethodArgIndex)
 	if p.MethodFromArg {
 		if verbs := r.verbsFromArg(arg); verbs != nil {
@@ -3048,6 +3053,9 @@ func (r *RoutePatternMatcherImpl) verbsAt(edge *metadata.CallGraphEdge, node Tra
 // all it holds. A helper's variadic parameter is such a slice, and holds what
 // its caller lists there, one argument each.
 func (r *RoutePatternMatcherImpl) variadicVerbs(edge *metadata.CallGraphEdge, node TrackerNodeInterface, index int) []string {
+	if split := r.splitVerbsAt(edge, node, index); split != nil {
+		return split.verbs
+	}
 	arg, at := r.verbArgAt(edge, node, index)
 	if arg == nil {
 		return nil
@@ -3239,6 +3247,9 @@ func (r *RoutePatternMatcherImpl) namesOnlyUnservableVerbs(edge *metadata.CallGr
 	if p.MethodArgIndex < 0 || p.MethodArgIndex >= len(edge.Args) ||
 		p.MethodArgIndex == p.PathArgIndex || p.MethodArgIndex == p.HandlerArgIndex {
 		return false
+	}
+	if split := r.splitVerbsAt(edge, node, p.MethodArgIndex); split != nil {
+		return split.known && len(split.verbs) == 0
 	}
 	verbArg, _ := r.verbArgAt(edge, node, p.MethodArgIndex)
 	if verbArg != nil && verbArg.GetKind() == metadata.KindCompositeLit {

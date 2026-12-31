@@ -86,7 +86,9 @@ func deadVerbs(meta *metadata.Metadata, sites []codePos) uint16 {
 // two are then one operation, and the verb is that one.
 func dropDeadParams(routes []*RouteInfo) []*RouteInfo {
 	type operation struct{ path, method string }
-	guessed := func(r *RouteInfo) bool { return r.MethodGuessed && !r.MethodExplicit || r.VerbsUnknown }
+	guessed := func(r *RouteInfo) bool {
+		return r.MethodGuessed && !r.MethodExplicit || r.VerbsUnknown || r.SplitUnread
+	}
 	named := map[operation]bool{}
 	for _, r := range routes {
 		if !guessed(r) {

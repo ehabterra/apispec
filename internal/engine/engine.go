@@ -1525,7 +1525,7 @@ func (e *Engine) reportUnresolvedPaths() {
 		where = first.Handler
 	}
 	e.reportPhase(fmt.Sprintf(
-		"%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are NOT documented (first at %s) — "+
+		"%d registration(s) build their path at runtime, or take their verbs from a variable that may change or a text that cannot be read, and are NOT documented (first at %s) — "+
 			"the routes they register are missing from the spec",
 		len(e.unresolvedPaths), where), 0)
 }

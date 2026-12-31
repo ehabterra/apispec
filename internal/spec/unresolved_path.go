@@ -110,8 +110,9 @@ func unknownPrefixes(routes []*RouteInfo) []UnresolvedPathRoute {
 }
 
 // undocumentablePath reports whether the route cannot be given an operation,
-// and why. A route whose verbs are in a package variable the program changes is
-// one; the other two ways are about the path APISpec would emit:
+// and why. A route whose verbs are in a package variable the program changes, or
+// split out of a text nobody can read, is one; the other two ways are about the
+// path APISpec would emit:
 //
 //  1. Nothing about the location is known — the route's own path resolved to
 //     placeholders and so did the prefix it is mounted at. `/{pattern}` from a
@@ -135,6 +136,9 @@ func undocumentablePath(route *RouteInfo) (string, bool) {
 		return "", false
 	}
 	if route.verbsUnread() {
+		if route.SplitUnread {
+			return "its verbs are split out of a text, and could not be read", true
+		}
 		return "its verbs are in a package variable that the program changes", true
 	}
 	if route.GroupUnknown {
