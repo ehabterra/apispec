@@ -27,7 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   function held in a local variable (`reg := func(g *gin.RouterGroup) { … }`,
   then `reg(r.Group("/g"))`) registered nothing; its routes are now documented
   under the prefix of the group it is called with, as for a declared function.
-  A method value keeps its router (`get := g.GET` documents `/mv/get`). When
+  A method value keeps its router (`get := g.GET` documents `/mv/get`).
+  A helper that captures its router and is called once per route
+  (`handleFunc := func(pattern string, h …) { mux.HandleFunc(pattern, h) }`)
+  documents every call with its own path, method and types; it documented
+  nothing, or one `/api/{path}`. When
   more than one function can reach the call, as after a reassignment on a
   branch or through a pointer method, or when the method value's receiver name
   means another variable at the call or the receiver is a field, the call is
@@ -36,6 +40,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lack its prefix: `--strict` fails on it, and `Generator.UnknownPrefixes()`
   lists it. When the call doesn't tell the path itself, the route is left out
   and reported (#999).
+- **A path a helper joins and passes to another helper is read.** With
+  `get := func(p string, h …) { handle("GET "+p, h) }`, or the same as declared
+  functions, the routes were left out and reported. They are documented now.
+- **A route that lost the prefix of a router kept in a struct field is
+  reported.** After `lost(s.router)` and `r.Mount("/api", s.router)`, the routes
+  of `lost` are documented without `/api`, as before, but silently. `--strict`
+  now fails on them and `Generator.UnknownPrefixes()` lists them.
+- **gin and echo: a router mounted through `http.StripPrefix` is documented
+  under its prefix.** With `r.Any("/v1/*path", gin.WrapH(http.StripPrefix("/v1",
+  api)))`, or echo's `WrapHandler`, the routes of `api` were documented without
+  `/v1` or not at all, and the mount as one `/v1/{path}` operation. They are
+  documented at `/v1/…` now. A mount whose router is not found keeps that
+  operation.
+- **A route whose router is mounted out of sight is reported.** When a program
+  makes a router, fills it in another function and mounts it from a struct field
+  (`s := &server{api: m}`, `root.Mount("/v1", s.api)`), the prefix can be missing
+  from the path. `--strict` now names such a route instead of passing.
 - **A middleware that answers 401 through a library function is named in the
   report of guards without a security scheme.** `rest.RespondWithError(w,
   http.StatusUnauthorized, ...)` and its like hand the response writer and the

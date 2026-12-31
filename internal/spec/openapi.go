@@ -138,6 +138,10 @@ type Parameter struct {
 	// serialised.
 	parsed bool
 
+	// deadFor holds the verbs whose requests never reach the read this
+	// parameter was taken from (see dropDeadParams). Never serialised.
+	deadFor uint16
+
 	// verbs limits the parameter to these HTTP methods, for a route that stands
 	// for several until they are split (see paramsOnVerb).
 	// Never serialised.

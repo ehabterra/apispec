@@ -250,6 +250,9 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 			return v, ""
 		}
 	}
+	if v, ok := b.joinedByCaller(arg, node, depth); ok {
+		return v, ""
+	}
 	// A call written as this operand: `conf.BaseUri("/api") + "/items"`.
 	if v, ok := b.callResultPath(arg, node, at, depth); ok {
 		return v, ""
@@ -283,6 +286,24 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 		return v, ""
 	}
 	return placeholderFor(arg)
+}
+
+// joinedByCaller resolves a parameter whose caller passed a concatenation, as a
+// helper that calls another one does: `get := func(p string, h H) { handle("GET
+// "+p, h) }`. Its operands are the caller's, so they are read at the caller's
+// call and not at the registration. A parameter the helper gives another value
+// first is not the caller's any more (resolveValueThroughParams). Every one must be known: a placeholder would
+// be named after a parameter the registration does not have.
+func (b *BasePatternMatcher) joinedByCaller(arg *metadata.CallArgument, node TrackerNodeInterface, depth int) (string, bool) {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || depth >= maxPathVarDepth {
+		return "", false
+	}
+	joined, at := resolveValueThroughParams(arg, node)
+	if joined == nil || joined == arg || at == nil || joined.GetKind() != metadata.KindBinary {
+		return "", false
+	}
+	v, dynamic := b.resolveConcatenatedPath(joined, at, codePos{}, depth+1)
+	return v, len(dynamic) == 0
 }
 
 // paramValueFromCallSites resolves a parameter of the function the call is
@@ -1689,6 +1710,13 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	if len(m.pattern.StripWrappers) > 0 {
 		if w, _, _ := m.strippedRouter(edge); w == nil {
 			return false
+		}
+		if m.pattern.StripPathRegex != "" {
+			if len(edge.Args) <= m.pattern.PathArgIndex {
+				return false
+			}
+			path, _ := m.resolvePathArg(edge.Args[m.pattern.PathArgIndex], node)
+			return m.pattern.IsMount && m.matchPattern(m.pattern.StripPathRegex, path)
 		}
 		return m.pattern.IsMount
 	}

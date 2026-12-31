@@ -1373,6 +1373,11 @@ type MountPattern struct {
 	// Empty means an ordinary mount.
 	StripWrappers []StripWrapper `yaml:"stripWrappers,omitempty" json:"stripWrappers,omitempty"`
 
+	// StripPathRegex limits a stripped mount to calls whose own path, the one at
+	// PathArgIndex, matches: gin's `Any("/v/*p", …)` hands the router every path
+	// below /v, `Any("/v/users", …)` that one alone, so the latter is a route.
+	StripPathRegex string `yaml:"stripPathRegex,omitempty" json:"stripPathRegex,omitempty"`
+
 	// Package/type filtering: narrow this pattern by where the call is MADE and
 	// what it is made on. Each list is a set of alternatives, an empty list is no
 	// constraint, and they are include filters. See callScope (call_scope.go).

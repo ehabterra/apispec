@@ -114,3 +114,43 @@ func test(param func(int), s S, i I) {
 		})
 	}
 }
+
+// TestRecordOnlyCalled checks which literals of a variable are known to be
+// reached by its calls alone.
+func TestRecordOnlyCalled(t *testing.T) {
+	const decls = "package p\nfunc run(func(int)) {}\nvar kept func(int)\nfunc test(c bool) {\n"
+	for _, tc := range []struct {
+		name, body string
+		want       int
+	}{
+		{"called", `f := func(int) {}; f(1); f(2)`, 1},
+		{"called from another literal", `f := func(int) {}; g := func(int) { f(1) }; g(2)`, 2},
+		{"declared with var", `var f func(int) = func(int) {}; f(1)`, 1},
+		{"never called", `f := func(int) {}; _ = f`, 0},
+		{"handed on", `f := func(int) {}; f(1); run(f)`, 0},
+		{"stored", `f := func(int) {}; f(1); kept = f`, 0},
+		{"copied", `f := func(int) {}; g := f; f(1); g(1)`, 0},
+		{"written twice", `f := func(int) {}; f(1); f = func(int) {}; f(1)`, 0},
+		{"a declared function", `f := run; f(nil)`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "p.go", decls+tc.body+"\n}\n", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info := &types.Info{
+				Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{},
+				Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
+				Scopes: map[ast.Node]*types.Scope{},
+			}
+			conf := types.Config{Error: func(error) {}}
+			_, _ = conf.Check("p", fset, []*ast.File{file}, info) // `kept` may be unused
+			m := &Metadata{}
+			recordLocalCallees(file, info, m)
+			if len(m.onlyCalled) != tc.want {
+				t.Errorf("%d literals only called, want %d", len(m.onlyCalled), tc.want)
+			}
+		})
+	}
+}

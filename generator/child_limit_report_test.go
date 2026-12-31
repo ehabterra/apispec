@@ -417,8 +417,11 @@ func TestChildLimitRegistrationViaFunctionValues(t *testing.T) {
 	src.WriteString("\treturn m\n}\n\nfunc main() {\n\troot := http.NewServeMux()\n\troot.Handle(\"/v/\", sub())\n\t_ = http.ListenAndServe(\":8080\", root)\n}\n")
 	dir := childLimitProgram(t, src.String())
 
+	// The calls through variables are counted apart from NewServeMux, so the
+	// router is read and its 501st route is found beneath it. The call left
+	// out of sub is still reported.
 	cut := runChildLimit(t, dir, 500)
-	if cut.paths != 500 || cut.count != 1 || hasTruncationFinding(cut.findings) == nil {
+	if cut.paths != 501 || cut.count != 1 || hasTruncationFinding(cut.findings) == nil {
 		t.Errorf("limit 500: %+v", cut)
 	}
 	raised := runChildLimit(t, dir, 1000)
@@ -442,5 +445,44 @@ func TestChildLimitVariableCalleeShadowsRegistrar(t *testing.T) {
 	r := runChildLimit(t, childLimitProgram(t, b.String()), 0)
 	if r.count != 0 || hasTruncationFinding(r.findings) != nil {
 		t.Errorf("a variable holding a writer was reported as registering routes: %+v", r)
+	}
+}
+
+// A call through a function variable does not take a place from the calls on
+// the same router, nor lose its own to them (MaxChildrenPerNode counts the two
+// apart). `f := regA; f(mux)` puts regA's route among the calls on mux, and
+// `hf := mux.HandleFunc` is such a call itself.
+func TestChildLimitThroughVariableCountsApart(t *testing.T) {
+	const regA = "func regA(mux *http.ServeMux) {\n\tmux.HandleFunc(\"GET /deep\", h)\n}\n\n"
+	const viaRegA = "\tf := regA\n\tf(mux)\n"
+	const viaHandleFunc = "\thf := mux.HandleFunc\n\thf(\"GET /deep\", h)\n"
+	lines := routeLines("r", 0, 500)
+	for name, body := range map[string]string{
+		"helper first": regA + mainWith(viaRegA+lines),
+		"helper last":  regA + mainWith(lines+viaRegA),
+		"method first": mainWith(viaHandleFunc + lines),
+		"method last":  mainWith(lines + viaHandleFunc),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runChildLimit(t, childLimitProgram(t, body), 0)
+			if r.paths != 501 || !r.pathSet["/deep"] || r.count != 0 {
+				t.Errorf("paths=%d /deep=%v reported=%v, want all 501 and no report", r.paths, r.pathSet["/deep"], r.names)
+			}
+		})
+	}
+}
+
+// Two routers of one helper are two: an ordinary call on b does not make the
+// same function, called through a variable on a, take a place among a's routes.
+func TestChildLimitThroughVariablePerRouter(t *testing.T) {
+	src := "func mk() *http.ServeMux { return http.NewServeMux() }\n\n" +
+		"func deep(mux *http.ServeMux) { mux.HandleFunc(\"GET /deep\", h) }\n\n" +
+		"func own(mux *http.ServeMux) {\n" + routeLines("r", 0, 500) + "}\n\n" +
+		"func main() {\n\ta, b := mk(), mk()\n\town(a)\n\tf := deep\n\tf(a)\n\tdeep(b)\n\troot := http.NewServeMux()\n" +
+		"\troot.Handle(\"/a/\", http.StripPrefix(\"/a\", a))\n\troot.Handle(\"/b/\", http.StripPrefix(\"/b\", b))\n" +
+		"\t_ = http.ListenAndServe(\":8080\", root)\n}\n"
+	r := runChildLimit(t, childLimitProgram(t, src), 0)
+	if r.paths != 502 || !r.pathSet["/a/deep"] || !r.pathSet["/b/deep"] || r.count != 0 {
+		t.Errorf("paths=%d /a/deep=%v /b/deep=%v reported=%v, want all 502 and no report", r.paths, r.pathSet["/a/deep"], r.pathSet["/b/deep"], r.names)
 	}
 }

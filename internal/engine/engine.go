@@ -1548,7 +1548,7 @@ func (e *Engine) unknownPrefixSummary() string {
 		names = append(names, fmt.Sprintf("%s %s (%s)", r.Method, r.Path, r.Position))
 	}
 	return fmt.Sprintf(
-		"%d route(s) are registered in a function called through a variable, on a router that could not be found, and may be documented WITHOUT their prefix: %s",
+		"%d route(s) are registered on a router whose mount could not be found, and may be documented WITHOUT their prefix: %s",
 		len(e.unknownPrefixes), strings.Join(names, ", "))
 }
 

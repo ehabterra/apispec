@@ -422,6 +422,7 @@ func DefaultGinConfig() *APISpecConfig {
 					IsMount:        true,
 					RecvTypeRegex:  ginRouterRecv,
 				},
+				strippedHandlerMount(`^Any$`, ginRouterRecv),
 			},
 		},
 		Defaults: stdDefaults(http.StatusOK),
