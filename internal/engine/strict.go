@@ -237,6 +237,9 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 			"tree expansion stopped at the node budget (%d) — the spec is incomplete by an unknown amount, raise --max-nodes",
 			e.expansionStats.Limit)
 	}
+	if e.routerModel != nil && e.routerModel.Cut != "" {
+		add(StrictTruncation, 1, routersNotRead, e.routerModel.Cut)
+	}
 	if n := e.expansionStats.ChildLimitCount; n > 0 {
 		add(StrictTruncation, n,
 			"calls past the limit of %d on one router or function were left out, in %d function(s): %s — routes may be missing or at a wrong path, raise --max-children",

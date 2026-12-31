@@ -204,10 +204,10 @@ Why that diff is worth reviewing:
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security` | middleware that looks like authentication has no `securityMappings` entry, a middleware variable could not be read, or a chi router from `With` is used in a way that loses its middleware ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)) | the endpoints behind it are documented as **public** |
-| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, nothing matched, or a function called through a variable registers it on a router that could not be found | the endpoint is **missing entirely**, or in the last case documented at a path that **may lack its prefix** |
+| `security` | middleware that looks like authentication has no `securityMappings` entry, or a middleware variable could not be read | the endpoints behind it are documented as **public** |
+| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), the program serves it but registers it in a way that is not read, nothing matched, or a function called through a variable registers it on a router that could not be found | the endpoint is **missing entirely**, or in the last case documented at a path that **may lack its prefix** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
-| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`, `--max-args`) cut the walk short | a whole operation can be **missing or at a wrong path** (`--max-children`), or read as finished with **fewer params/responses** than the code has |
+| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`, `--max-args`) cut the walk short, or the routers could not be followed through the whole program | a whole operation can be **missing or at a wrong path** (`--max-children`, routers), or read as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
 
 A green `--strict` run means APISpec found no gap it can recognise, not that

@@ -118,8 +118,8 @@ func TestAnalyzeWithoutTypes(t *testing.T) {
 		t.Errorf("routes from nothing: %v", res.Routes)
 	}
 	res := Analyze([]*packages.Package{nil})
-	if len(res.Notes) != 1 || !strings.HasPrefix(res.Notes[0].Text, "the model failed") {
-		t.Errorf("a failure is not noted: %v", res.Notes)
+	if !strings.HasPrefix(res.Cut, "an internal error") {
+		t.Errorf("a failure is not told: %q", res.Cut)
 	}
 }
 

@@ -15,6 +15,7 @@
 package routermodel
 
 import (
+	"cmp"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -59,6 +60,7 @@ type slicer struct {
 	bearers    []*ssa.Function  // methods in routing
 	bearing    map[*types.TypeName]bool
 	skipped    []Note // source that could not be read
+	unbuilt    string // the first package that could not be read, as a reason
 
 	texts  map[*types.Func][]*string // see constantTexts
 	parsed map[string]*parsedFile
@@ -341,6 +343,7 @@ func (s *slicer) buildSSA(p *ssa.Package) (ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			s.skipped = append(s.skipped, Note{Pos: token.Position{Filename: p.Pkg.Path()}, Text: "the package could not be built and was not read"})
+			s.unbuilt = cmp.Or(s.unbuilt, "package "+p.Pkg.Path()+" could not be read")
 		}
 	}()
 	p.Build()

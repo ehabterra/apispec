@@ -15,6 +15,7 @@
 package routermodel
 
 import (
+	"cmp"
 	"fmt"
 	"go/token"
 	"go/types"
@@ -97,6 +98,10 @@ func (in *interp) note(pos token.Pos, text string) {
 	}
 	in.notes[Note{Pos: in.sl.prog.Fset.Position(pos), Text: text}] = true
 }
+
+// stop records that something was left out, so the result is not the whole
+// program.
+func (in *interp) stop(why string) { in.cut = cmp.Or(in.cut, why) }
 
 // site is the innermost call that has a place in the source.
 func (in *interp) site() token.Pos {

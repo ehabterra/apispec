@@ -88,8 +88,9 @@ type Result struct {
 	Mounts []string
 	Notes  []Note
 	Instrs int // instructions read, the measure of cost
-	// Cut is set when a limit was reached, so routes may be missing.
-	Cut bool
+	// Cut says why the model did not read everything, so routes may be missing.
+	// Empty when it did.
+	Cut string
 }
 
 // maxPlaces bounds the places one route can be served at.
@@ -101,7 +102,7 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 	// The model runs beside the engine and must never be able to stop it.
 	defer func() {
 		if r := recover(); r != nil {
-			res = &Result{Notes: []Note{{Text: fmt.Sprint("the model failed: ", r)}}}
+			res = &Result{Cut: fmt.Sprint("an internal error: ", r)}
 		}
 	}()
 	sl := newSlicer(pkgs, newTable())
@@ -113,7 +114,7 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 		mounts = append(mounts, in.mountedAt...)
 		maps.Copy(reached, in.seen)
 		res.Routes = append(res.Routes, in.routes()...)
-		res.Cut = res.Cut || in.cut
+		res.Cut = cmp.Or(res.Cut, in.cut)
 		for n := range in.notes {
 			notes[n] = true
 		}
@@ -153,6 +154,7 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 			read(start)
 		}
 	}
+	res.Cut = cmp.Or(res.Cut, sl.unbuilt)
 	for _, n := range sl.skipped {
 		notes[n] = true
 	}
@@ -564,7 +566,7 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 			p.unknown, p.lost = cmp.Or(up.unknown, why), up.lost || root.unknown
 			out = append(out, p)
 			if len(out) >= maxPlaces {
-				in.cut = true
+				in.stop("a route is served at too many places")
 				in.note(o.pos, "served at too many places; the rest is left out")
 				return out
 			}

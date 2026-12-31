@@ -269,7 +269,7 @@ type Engine struct {
 	// patterns were derived from the parameter flow (issue #235).
 	detectedWrappers []intspec.DetectedWrapper
 
-	// routerModel is what the prototype router model found, when it ran.
+	// routerModel is what the router model found, when it ran.
 	routerModel *routermodel.Result
 	unfiltered  []*packages.Package // what it reads; only while a run needs it
 
@@ -720,6 +720,9 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 	run := <-modelled
 	e.routerModel = run.res
 	e.reportPhase(fmt.Sprintf("router model built (%d routes)", len(run.res.Routes)), run.took)
+	if why := run.res.Cut; why != "" {
+		e.reportPhase(fmt.Sprintf(routersNotRead, why), 0)
+	}
 
 	// Store metadata in engine
 	e.metadata = meta
@@ -2120,10 +2123,14 @@ func wrapperSummary(wrappers []intspec.DetectedWrapper) string {
 	return strings.Join(parts, "; ")
 }
 
+// routersNotRead is said when the router model stopped early. The document then
+// takes paths and middleware from the walk alone.
+const routersNotRead = "the routers could not be followed through the whole program (%s), so paths can lack a prefix and middleware can be missing — please report it"
+
 // placedRoutes hands the routes of the router model to the spec layer. None when
 // it could not read everything: a place it does not name is taken as not served.
 func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
-	if model == nil || model.Cut {
+	if model == nil || model.Cut != "" {
 		return nil
 	}
 	placed := make([]intspec.PlacedRoute, 0, len(model.Routes)+len(model.Mounts))
