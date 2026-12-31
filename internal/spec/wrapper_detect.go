@@ -1040,6 +1040,10 @@ func deriveRequestWrapper(byMethod map[string]*DetectedWrapper, key string, w *w
 	if !inner.TypeFromArg {
 		return
 	}
+	ct, nonBody, matched := resolveMediaTypeBinding(cp, inner, edge, newEdgeNode(edge))
+	if matched && nonBody {
+		return
+	}
 	// The destination is a value role like a response body: `Decode(&dst)`
 	// fills the caller's dst, `Decode(&env.Data)` fills the method's own
 	// envelope, and the call site can only substitute the first (issue #659).
@@ -1051,6 +1055,21 @@ func deriveRequestWrapper(byMethod map[string]*DetectedWrapper, key string, w *w
 	if !ok {
 		return
 	}
+	derivedCT := inner.DefaultContentType
+	var derivedMediaArg int
+	var derivedMediaBindings []MediaTypeBinding
+	if matched && ct != "" {
+		derivedCT = ct
+	} else if len(inner.MediaTypeBindings) > 0 {
+		if bi, ok := params.valueIndexOf(w, argAt(edge, inner.MediaTypeArgIndex)); ok {
+			derivedMediaArg = bi
+			derivedMediaBindings = inner.MediaTypeBindings
+		}
+	}
+	noBodyForGet := inner.NoBodyForGetMethods
+	if b := mediaTypeBinding(cp, inner, edge, newEdgeNode(edge)); b != nil {
+		noBodyForGet = noBodyForGet || b.NoBodyForGetMethods
+	}
 	entry := wrapperShell(byMethod, key, w, cp.GetString(edge.Callee.Pkg)+"."+cp.GetString(edge.Callee.Name))
 	entry.Request = &RequestBodyPattern{
 		CallRegex:            "^" + regexp.QuoteMeta(w.name) + "$",
@@ -1058,6 +1077,11 @@ func deriveRequestWrapper(byMethod map[string]*DetectedWrapper, key string, w *w
 		TypeFromArg:          true,
 		TypeArgIndex:         i,
 		Deref:                inner.Deref,
+		DefaultContentType:   derivedCT,
+		NoBodyForGetMethods:  noBodyForGet,
+		HideUnprovedNames:    inner.HideUnprovedNames,
+		MediaTypeArgIndex:    derivedMediaArg,
+		MediaTypeBindings:    derivedMediaBindings,
 		RequireRequestSource: gate.require,
 		BodySourceArgIndex:   gate.argIndex,
 	}

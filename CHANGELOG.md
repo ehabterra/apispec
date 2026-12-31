@@ -115,6 +115,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the flag (`--max-children`), and `--strict` fails in the `truncation`
   category, so a CI job can fail now where it passed. The generated document is
   unchanged.
+- **gin's binder calls document the request body** (`ShouldBindWith`,
+  `ShouldBindXML` and the like, also through a helper) under the media type of
+  the binder; on a `GET`, `Bind`, `ShouldBind` and the form binders document
+  none (#1080, thanks @loaff123 in #1087).
 
 ## [0.5.21] - 2026-12-29
 

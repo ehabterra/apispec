@@ -105,6 +105,7 @@ func (p *ParamPatternMatcherImpl) boundStruct(arg *metadata.CallArgument, node T
 // boundField is one struct field a binding fills, with the package its type
 // names resolve against.
 type boundField struct {
+	owner *metadata.Type
 	name  string
 	field metadata.Field
 	pkg   string
@@ -161,13 +162,23 @@ func collectBoundFields(meta *metadata.Metadata, typ *metadata.Type, binding Str
 			embedded := embeddedType(meta, getStringFromPool(meta, typ.Embeds[next]), pkg)
 			if embedded != nil && isStructType(meta, embedded) {
 				collectBoundFields(meta, embedded, binding, depth+1, visited, out)
+			} else if embedded != nil && binding.In == "" {
+				// Inline request bodies also bind an exported scalar embed by its type name.
+				name := embeddedFieldName(getStringFromPool(meta, typ.Embeds[next]))
+				if ast.IsExported(name) {
+					f := metadata.Field{Name: meta.StringPool.Get(name), Type: typ.Embeds[next], Comments: metadata.NoString}
+					if next < len(typ.EmbedComments) {
+						f.Comments = typ.EmbedComments[next]
+					}
+					*out = append(*out, boundField{name: name, field: f, pkg: pkg, depth: depth, owner: typ})
+				}
 			}
 		}
 	}
 	for i, f := range typ.Fields {
 		embedsBefore(i)
 		if name := boundFieldName(meta, f, binding); name != "" {
-			*out = append(*out, boundField{name: name, field: f, pkg: pkg, depth: depth})
+			*out = append(*out, boundField{name: name, field: f, pkg: pkg, depth: depth, owner: typ})
 		}
 	}
 	embedsBefore(len(typ.Fields))
@@ -386,6 +397,10 @@ func (p *ParamPatternMatcherImpl) decodesFrom(node TrackerNodeInterface, binding
 	edge := node.GetEdge()
 	if edge == nil || binding.SourceArgIndex < 0 || binding.SourceArgIndex >= len(edge.Args) {
 		return false
+	}
+	if binding.SourcePkgRegex != "" {
+		pkg, name := resolveSymbolArg(p.contextProvider, edge.Args[binding.SourceArgIndex], node)
+		return name != "" && regexMatches(binding.SourcePkgRegex, pkg) && regexMatches(binding.SourceRegex, name)
 	}
 	re, err := cachedRegex(binding.SourceRegex)
 	if err != nil {

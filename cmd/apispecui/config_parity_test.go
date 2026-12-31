@@ -55,6 +55,7 @@ func TestConfigEditorCoversEveryField(t *testing.T) {
 		"bodyReaders":       "nested BodyReader list; edited in YAML mode, like bodyTransforms",
 		"contentTypeWrites": "nested ContentTypeWrite list; edited in YAML mode, like bodyTransforms",
 		"structBindings":    "nested StructBinding list; edited in YAML mode, like bodyTransforms",
+		"mediaTypeBindings": "nested MediaTypeBinding list; edited in YAML mode, like structBindings",
 		"stripWrappers":     "nested StripWrapper list; edited in YAML mode, like bodyTransforms",
 		"configLayer":       "file-layering directive, set by LoadAPISpecConfigOnto; not edited in the UI",
 	}
