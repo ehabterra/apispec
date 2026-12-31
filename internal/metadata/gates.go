@@ -432,19 +432,28 @@ type gateScan struct {
 	// failed are the error variables a condition around the scanned block has
 	// found not to be nil.
 	failed map[types.Object]bool
-	// declared are the functions of the project, for predicate. asking is set
-	// while the body of one is read, which is not followed into another.
+	// declared are the functions of the project, for the checks a body calls.
+	// depth is how many calls deep the scanned body is in one.
 	declared map[*types.Func]declaredFunc
-	asking   bool
+	depth    int
 }
 
 // writtenValue is a value by its name, "" for any, and by what it is put into,
 // a header or a query. That is "" when only the framework knows (`c.Set(…)`).
 type writtenValue struct{ name, into string }
 
-// containerOf tells a header from a query, for writtenValue.
-func containerOf(t types.Type) string {
-	if name := types.TypeString(t, nil); name == "net/http.Header" || name == "net/url.Values" {
+// containerOf tells a header from a query, for writtenValue. A map keeps what is
+// put into it under another type too, `url.Values(r.Header).Set(…)`, so only one
+// that no conversion made is told apart.
+func (s *gateScan) containerOf(expr ast.Expr) string {
+	expr = ast.Unparen(expr)
+	if call, ok := expr.(*ast.CallExpr); ok && s.info.Types[call.Fun].IsType() {
+		return ""
+	}
+	if ident, ok := expr.(*ast.Ident); ok && !s.params[s.info.ObjectOf(ident)] {
+		return "" // it may hold a converted one
+	}
+	if name := types.TypeString(s.info.TypeOf(expr), nil); name == "net/http.Header" || name == "net/url.Values" {
 		return name
 	}
 	return ""
@@ -1172,9 +1181,9 @@ func (s *gateScan) storePart(lhs ast.Expr) {
 		return
 	}
 	if index, ok := ast.Unparen(lhs).(*ast.IndexExpr); ok {
-		s.written = append(s.written, writtenValue{s.constString(index.Index), containerOf(s.info.TypeOf(index.X))})
+		s.written = append(s.written, writtenValue{s.constString(index.Index), s.containerOf(index.X)})
 	} else if _, isMap := s.info.TypeOf(lhs).Underlying().(*types.Map); isMap {
-		s.written = append(s.written, writtenValue{into: containerOf(s.info.TypeOf(lhs))})
+		s.written = append(s.written, writtenValue{into: s.containerOf(lhs)})
 	}
 }
 
@@ -1187,10 +1196,10 @@ func (s *gateScan) constString(expr ast.Expr) string {
 }
 
 // isWritten reports whether the function itself may have written what a read of
-// name from a value of type from gives.
-func (s *gateScan) isWritten(name string, from types.Type) bool {
+// name from a header or query gives.
+func (s *gateScan) isWritten(name string, from ast.Expr) bool {
+	other := s.containerOf(from)
 	return slices.ContainsFunc(s.written, func(w writtenValue) bool {
-		other := containerOf(from)
 		return (w.name == "" || strings.EqualFold(w.name, name)) && (w.into == "" || other == "" || w.into == other)
 	})
 }
@@ -1431,7 +1440,7 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 	if tuple, ok := result.(*types.Tuple); ok && tuple.Len() == 0 && method && recv.request && len(call.Args) > 1 {
 		// r.Header.Set("X-Key", "guest"): a later read finds that.
 		if basic, ok := s.info.TypeOf(call.Args[0]).Underlying().(*types.Basic); ok && basic.Info()&types.IsString != 0 {
-			into := containerOf(s.info.TypeOf(ast.Unparen(call.Fun).(*ast.SelectorExpr).X))
+			into := s.containerOf(ast.Unparen(call.Fun).(*ast.SelectorExpr).X)
 			s.written = append(s.written, writtenValue{s.constString(call.Args[0]), into})
 		}
 	}
@@ -1459,7 +1468,7 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 	if named := len(call.Args) > 0 && s.isConstString(call.Args[0]); method && named && (recv.request || len(recv.reads) > 0) {
 		// A second argument is what the read gives when it finds nothing
 		// (`c.DefaultQuery("key", "guest")`), so finding nothing proves nothing.
-		itself.mixed = len(call.Args) > 1 || s.isWritten(s.constString(call.Args[0]), s.info.TypeOf(ast.Unparen(call.Fun).(*ast.SelectorExpr).X))
+		itself.mixed = len(call.Args) > 1 || s.isWritten(s.constString(call.Args[0]), ast.Unparen(call.Fun).(*ast.SelectorExpr).X)
 		return itself
 	}
 	all := s.together(recv, args)
@@ -1495,7 +1504,7 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 	case isBool(result):
 		return s.predicate(given, fn, all)
 	}
-	if inner, body := s.bodyOf(given, fn); inner != nil && !s.asking && inner.passesFirst(body, passesWith(fn)) {
+	if s.mayAccept(given, fn) {
 		return s.unsure(all) // `if !enabled { return nil }`
 	}
 	return s.derived(all)
@@ -1585,110 +1594,24 @@ func (s *gateScan) predicate(given []gateValue, fn *types.Func, all gateValue) g
 	if fn == nil || len(out.reads) == 0 {
 		return out
 	}
-	decl, ok := s.declared[fn.Origin()]
-	if !ok || len(decl.body.List) == 0 {
-		return out
-	}
-	last, ok := decl.body.List[len(decl.body.List)-1].(*ast.ReturnStmt)
-	if !ok || len(last.Results) != 1 || s.asking {
-		return s.unsure(all)
-	}
-	inner, _ := s.bodyOf(given, fn)
-	if inner == nil || inner.passesFirst(decl.body, passesWith(fn)) {
-		return s.unsure(all)
-	}
-	if value := decl.info.Types[last.Results[0]].Value; value != nil {
-		if constant.BoolVal(value) {
-			return s.unsure(all)
+	inner, body := s.bodyOf(given, fn)
+	if inner != nil && len(body.List) == 1 {
+		// One expression: it is read with the arguments of this call.
+		if last, ok := body.List[0].(*ast.ReturnStmt); ok && len(last.Results) == 1 {
+			switch {
+			case len(inner.forced(last.Results[0], false)) > 0:
+				out.when = isEmpty
+				return out
+			case len(inner.forced(last.Results[0], true)) > 0:
+				out.when = isTrue
+				return out
+			}
 		}
-		return out
 	}
-	if len(decl.body.List) > 1 {
-		return out
-	}
-	// One expression: it is read with the arguments of this call.
-	switch {
-	case len(inner.forced(last.Results[0], false)) > 0:
-		out.when = isEmpty
-	case len(inner.forced(last.Results[0], true)) > 0:
-		out.when = isTrue
-	case inner.eval(last.Results[0]).when == opaque:
-		out.when = opaque
-	default:
-		// `!enabled || key == secret`: it may say yes to nothing.
-		if e, ok := ast.Unparen(last.Results[0]).(*ast.BinaryExpr); ok && (e.Op == token.LAND || e.Op == token.LOR) {
-			out.when = opaque
-		}
+	if s.mayAccept(given, fn) {
+		return s.unsure(all)
 	}
 	return out
-}
-
-// bodyOf is the body of a function of the project, and a scan of it that knows
-// the arguments of one call. Nil for any other function.
-func (s *gateScan) bodyOf(given []gateValue, fn *types.Func) (*gateScan, *ast.BlockStmt) {
-	if fn == nil {
-		return nil, nil
-	}
-	decl, ok := s.declared[fn.Origin()]
-	params := fn.Origin().Signature().Params()
-	if !ok || fn.Signature().Variadic() || params.Len() != len(given) || fn.Signature().Results().Len() == 0 {
-		return nil, nil
-	}
-	inner := &gateScan{info: decl.info, fset: s.fset, asking: true, env: map[types.Object]gateValue{}, words: s.words}
-	for i := range params.Len() {
-		inner.env[params.At(i)] = given[i]
-	}
-	return inner, decl.body
-}
-
-// passesWith tells which last result of a check lets the caller go on: true, no
-// error, or something that was found.
-func passesWith(fn *types.Func) func(info *types.Info, result ast.Expr) bool {
-	results := fn.Signature().Results()
-	last := results.At(results.Len() - 1).Type()
-	return func(info *types.Info, result ast.Expr) bool {
-		tv := info.Types[result]
-		switch {
-		case isBool(last):
-			return tv.Value == nil || constant.BoolVal(tv.Value)
-		case isErrorType(last):
-			return tv.IsNil()
-		}
-		return !tv.IsNil() && (tv.Value == nil || !isZero(tv.Value))
-	}
-}
-
-// passesFirst reports whether an if lets the caller go on when the reads found
-// nothing, `if k == "" { return true }`, or whatever they found, `if !enabled {
-// return true }`.
-func (s *gateScan) passesFirst(body *ast.BlockStmt, passes func(*types.Info, ast.Expr) bool) (yes bool) {
-	in := func(stmt ast.Stmt) bool {
-		return stmt != nil && slices.ContainsFunc(returnStmts(stmt), func(r *ast.ReturnStmt) bool {
-			return len(r.Results) == 0 || passes(s.info, r.Results[len(r.Results)-1])
-		})
-	}
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncLit:
-			return false
-		case *ast.AssignStmt:
-			s.assign(n.Lhs, n.Rhs, true)
-		case *ast.RangeStmt:
-			for _, v := range []ast.Expr{n.Key, n.Value} {
-				if v != nil {
-					s.store(v, s.derived(s.eval(n.X)), true)
-				}
-			}
-		case *ast.IfStmt:
-			if init, ok := n.Init.(*ast.AssignStmt); ok {
-				s.assign(init.Lhs, init.Rhs, true)
-			}
-			free := len(s.eval(n.Cond).reads) == 0
-			yes = yes || in(n.Body) && (free || len(s.forced(n.Cond, true)) > 0) || in(n.Else) && (free || len(s.forced(n.Cond, false)) > 0)
-		}
-		return !yes
-	})
-	return yes
 }
 
 // filled marks a variable a call was given the address of: it holds what the
