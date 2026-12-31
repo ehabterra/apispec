@@ -44,13 +44,18 @@ const (
 )
 
 // schemaComponentNameReplacer sanitizes a Go-flavoured type identifier into a
-// safe OpenAPI component schema name. Dots are deliberately collapsed to
-// underscores: Redoc's JSON-pointer resolver splits on '.' when looking up
-// `$ref` targets and rejects any component name containing one (see
-// https://github.com/Redocly/redoc/issues/1816). Swagger UI and Scalar
-// tolerate dots, but the underscore form works everywhere, so we normalise
-// to it.
-var schemaComponentNameReplacer = strings.NewReplacer(
+// safe OpenAPI component schema name. Every component key and every $ref to one
+// is named here, so the two cannot disagree.
+var schemaComponentNameReplacer componentNameReplacer
+
+type componentNameReplacer struct{}
+
+// Dots are deliberately collapsed to underscores: Redoc's JSON-pointer resolver
+// splits on '.' when looking up `$ref` targets and rejects any component name
+// containing one (see https://github.com/Redocly/redoc/issues/1816). Swagger UI
+// and Scalar tolerate dots, but the underscore form works everywhere, so we
+// normalise to it.
+var goNameSeparators = strings.NewReplacer(
 	"/", "_",
 	"-->", "_", // internal type separator → safe word break
 	".", "_", // dotted package paths (github.com/...) → safe word break
@@ -59,6 +64,43 @@ var schemaComponentNameReplacer = strings.NewReplacer(
 	"]", "",
 	", ", "-",
 )
+
+// Replace names goType. A component name may hold only letters, digits, '.',
+// '_' and '-', and a type argument can bring other characters (`Env[*User]`).
+// They are spelled out rather than dropped, so that `Env[*User]` and
+// `Env[User]` stay two components: a pointer is written `ptr--`, anything else
+// `-0` and its code point. Neither can be read as a type name, so a type called
+// `ptr` or `dc` cannot collide with them. A name that was already valid is
+// returned unchanged.
+func (componentNameReplacer) Replace(goType string) string {
+	name := goNameSeparators.Replace(goType)
+	if strings.IndexFunc(name, invalidInComponentName) < 0 {
+		return name
+	}
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '*':
+			b.WriteString("ptr--")
+		case invalidInComponentName(r):
+			fmt.Fprintf(&b, "-0%x-", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// invalidInComponentName reports whether OpenAPI refuses r in a component name
+// (`^[a-zA-Z0-9._-]+$`).
+func invalidInComponentName(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+		r == '.', r == '_', r == '-':
+		return false
+	}
+	return true
+}
 
 // unresolvedExternalPlaceholder returns the schema we register when a
 // referenced type can't be resolved through metadata, typeMapping,
@@ -405,6 +447,10 @@ type SecurityDiagnostics struct {
 	// operation to document (issue #428).
 	UnresolvedPaths []UnresolvedPathRoute
 
+	// UnknownPrefixes lists documented routes whose path may lack a prefix,
+	// because the router they are registered on is not known (issue #999).
+	UnknownPrefixes []UnresolvedPathRoute
+
 	// TruncatedOperations names the endpoints the per-route node budget cut
 	// short. A third way the document can be quietly incomplete, and the one
 	// that was hardest to see: the operation IS there and reads as finished, it
@@ -611,6 +657,7 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		PathParamMismatches:     extractor.PathParamMismatches(),
 		UnresolvedRefs:          unresolvedRefs,
 		UnresolvedPaths:         unresolvedPaths,
+		UnknownPrefixes:         unknownPrefixes(routes),
 	}
 	// Joined here because this is the one place both halves exist: the tree
 	// knows which registrations a limit cut short, and `routes` is what those
@@ -783,13 +830,22 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		// decodes it, so it is required (issue #167) — an OpenAPI requestBody
 		// defaults to optional otherwise.
 		if route.Request != nil {
+			content := map[string]MediaType{
+				route.Request.ContentType: {
+					Schema: route.Request.Schema,
+				},
+			}
+			for _, ct := range sortedKeys(route.Request.Alternates) {
+				if _, taken := content[ct]; taken {
+					continue
+				}
+				content[ct] = MediaType{
+					Schema: route.Request.Alternates[ct],
+				}
+			}
 			operation.RequestBody = &RequestBody{
 				Required: true,
-				Content: map[string]MediaType{
-					route.Request.ContentType: {
-						Schema: route.Request.Schema,
-					},
-				},
+				Content:  content,
 			}
 		}
 
@@ -2520,6 +2576,150 @@ func generatePromotedMarshalerSchema(usedTypes map[string]*Schema, typ *metadata
 
 // generateStructSchema generates a schema for a struct type
 func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
+	return structSchemaForBinding(usedTypes, key, typ, meta, cfg, visitedTypes, StructBinding{})
+}
+
+// A request with non-JSON field names needs its own schema. Keep it inline
+// so a JSON response using the same Go type still has its original component.
+// Leave containers and explicit type overrides to the regular mapper.
+func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *APISpecConfig) *Schema {
+	binding := StructBinding{UntaggedByName: true}
+	switch contentType {
+	case contentTypeFormURLEncoded, contentTypeMultipartForm:
+		binding.Tag = "form"
+	case contentTypeTOML:
+		binding.Tag = "toml"
+	default:
+		return nil
+	}
+	key := stripPointer(bodyType)
+	ref := typemodel.Parse(key)
+	if route.Metadata == nil || !ref.IsNamed() || (cfg != nil && lookupConfigSchema(cfg, key) != nil) ||
+		lookupExternalType(cfg, strings.ReplaceAll(key, TypeSep, ".")) != nil {
+		return nil
+	}
+	typ := typeByName(ref.Pkg, ref.Name, route.Metadata)
+	if typ == nil || !isStructType(route.Metadata, typ) {
+		return nil
+	}
+	// A named embed is not a promoted field. Preserve its regular layout.
+	for _, idx := range typ.EmbedTags {
+		if _, ok := reflect.StructTag(getStringFromPool(route.Metadata, idx)).Lookup(binding.Tag); ok {
+			return nil
+		}
+	}
+	differs := len(typ.Embeds) > 0 || slices.ContainsFunc(typ.Fields, func(field metadata.Field) bool {
+		// json's ",string" quotes a number in JSON alone.
+		return boundFieldName(route.Metadata, field, binding) != jsonFieldName(route.Metadata, field) ||
+			jsonTagHasStringOption(getStringFromPool(route.Metadata, field.Tag))
+	})
+	if !differs {
+		return nil
+	}
+	schema, nested := structSchemaForBinding(route.UsedTypes, key, typ, route.Metadata, cfg, map[string]bool{key: true}, binding)
+	for name, s := range nested {
+		if s != nil && route.UsedTypes[name] == nil {
+			route.UsedTypes[name] = s
+		}
+	}
+	return withDeprecated(schema, deprecatedDoc(route.Metadata, typ.Comments))
+}
+
+// declaredStruct is the project struct goType names, or nil.
+func declaredStruct(meta *metadata.Metadata, goType, pkg string) *metadata.Type {
+	ref := typemodel.Parse(goType)
+	if !ref.IsNamed() || metadata.IsPrimitiveType(ref.Raw()) {
+		return nil
+	}
+	typ := embeddedType(meta, ref.Raw(), pkg)
+	if ref.Pkg != "" {
+		typ = typeByName(ref.Pkg, ref.Name, meta)
+	}
+	// An empty interface declares no fields either.
+	if typ == nil || getStringFromPool(meta, typ.Kind) == "interface" || !isStructType(meta, typ) {
+		return nil
+	}
+	return typ
+}
+
+// namesProved reports whether the schema of a form or TOML body can list names:
+// whether it lays out as the decoder of tag reads it. gin flattens a named struct
+// field and a tagged embed of a form, which the schema would nest; a struct
+// nested in a TOML body has toml names, and its schema the JSON ones.
+func namesProved(meta *metadata.Metadata, goType, pkg, tag string, cfg *APISpecConfig, seen map[*metadata.Type]bool) bool {
+	ref, inList := typemodel.Parse(goType), false
+	for ref.Elem != nil {
+		inList = inList || ref.Kind != typemodel.KindPointer
+		ref = ref.Elem
+	}
+	typ := declaredStruct(meta, ref.Raw(), pkg)
+	if typ != nil && inList && tag == "toml" {
+		return false
+	}
+	if typ == nil || seen[typ] || (ref.IsNamed() && lookupConfigSchema(cfg, qualifyFieldType(ref.Raw(), pkg)) != nil) {
+		return true
+	}
+	seen[typ] = true
+	pkg = getStringFromPool(meta, typ.Pkg)
+	for i, embed := range typ.Embeds {
+		if i < len(typ.EmbedTags) {
+			if _, tagged := reflect.StructTag(getStringFromPool(meta, typ.EmbedTags[i])).Lookup(tag); tagged {
+				return false
+			}
+		}
+		if !namesProved(meta, getStringFromPool(meta, embed), pkg, tag, cfg, seen) {
+			return false
+		}
+	}
+	for _, field := range typ.Fields {
+		if !ast.IsExported(getStringFromPool(meta, field.Name)) ||
+			reflect.StructTag(getStringFromPool(meta, field.Tag)).Get(tag) == "-" {
+			continue
+		}
+		if field.NestedType != nil {
+			return false
+		}
+		// A form reads the elements of a list as JSON.
+		inner := typemodel.Parse(getStringFromPool(meta, field.Type))
+		if inner.Kind == typemodel.KindPointer || tag == "toml" {
+			for inner.Elem != nil {
+				inner = inner.Elem
+			}
+		}
+		if inner.IsNamed() && declaredStruct(meta, inner.Raw(), pkg) != nil &&
+			lookupConfigSchema(cfg, qualifyFieldType(inner.Raw(), pkg)) == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// plainSchema says only what is certain of a body of goType, naming no field:
+// a list, an object for a struct or a YAML map, and otherwise nothing.
+func plainSchema(meta *metadata.Metadata, goType, contentType string) *Schema {
+	ref := typemodel.Parse(stripPointer(goType))
+	switch ref.Kind {
+	case typemodel.KindSlice, typemodel.KindArray:
+		if elem := ref.Elem.Raw(); elem != "byte" && elem != "uint8" {
+			return &Schema{Type: "array", Items: plainSchema(meta, elem, contentType)}
+		}
+	case typemodel.KindMap:
+		if contentType == contentTypeYAML {
+			return &Schema{Type: "object"}
+		}
+	default:
+		typ := declaredStruct(meta, ref.Raw(), "")
+		// A type with its own unmarshaller may read a scalar.
+		if typ != nil && !slices.ContainsFunc(typ.Methods, func(m metadata.Method) bool {
+			return slices.Contains([]string{"UnmarshalXML", "UnmarshalYAML", "UnmarshalText"}, getStringFromPool(meta, m.Name))
+		}) {
+			return withDeprecated(&Schema{Type: "object"}, deprecatedDoc(meta, typ.Comments))
+		}
+	}
+	return &Schema{}
+}
+
+func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool, binding StructBinding) (*Schema, map[string]*Schema) {
 	schemas := map[string]*Schema{}
 
 	keyCore := typemodel.Parse(key).Core()
@@ -2582,9 +2782,17 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 	// so nothing about those fields' tags is a statement about the document —
 	// including whether they are always present (issues #516, #361). Computed
 	// once: it is a property of the struct, not of each field.
-	selfMarshaling := typeMarshalsItself(meta, typ)
+	selfMarshaling := binding.Tag != "" || typeMarshalsItself(meta, typ)
 
-	for _, ef := range effectiveJSONFields(meta, typ) {
+	var fields []effectiveField
+	if binding.Tag == "" {
+		fields = effectiveJSONFields(meta, typ)
+	} else {
+		for _, f := range boundFields(meta, typ, binding) {
+			fields = append(fields, effectiveField{field: f.field, owner: f.owner, depth: f.depth})
+		}
+	}
+	for _, ef := range fields {
 		field := ef.field
 		fieldName := getStringFromPool(meta, field.Name)
 		fieldType := getStringFromPool(meta, field.Type)
@@ -2631,9 +2839,9 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			}
 		}
 
-		// Extract JSON tag if present
-		jsonName := extractJSONName(getStringFromPool(meta, field.Tag))
-		if jsonName != "" {
+		if binding.Tag != "" {
+			fieldName = boundFieldName(meta, field, binding)
+		} else if jsonName := extractJSONName(getStringFromPool(meta, field.Tag)); jsonName != "" {
 			fieldName = jsonName
 		}
 

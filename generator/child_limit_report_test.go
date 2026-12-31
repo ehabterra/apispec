@@ -334,15 +334,15 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 	copyModule(t, dir, "group_arg_inline", "github.com/ehabterra/apispec/testdata/group_arg_inline", "childginmount")
 	var b strings.Builder
 	b.WriteString("package main\n\nimport (\n\t\"net/http\"\n\n\t\"github.com/gin-gonic/gin\"\n)\n\nfunc h(c *gin.Context) {}\n\n")
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 600; i++ {
 		fmt.Fprintf(&b, "func f%d(r *gin.Engine) *gin.RouterGroup {\n\tg := r.Group(\"/k%d_0\")", i, i)
-		for j := 1; j < 20; j++ {
+		for j := 1; j < 2; j++ {
 			fmt.Fprintf(&b, ".Group(\"/k%d_%d\")", i, j)
 		}
 		b.WriteString("\n\treturn g\n}\n\n")
 	}
 	b.WriteString("func eng() *gin.Engine {\n\tr := gin.New()\n")
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 600; i++ {
 		fmt.Fprintf(&b, "\tf%d(r).GET(\"/y%d\", h)\n", i, i)
 	}
 	b.WriteString("\treturn r\n}\n\nfunc main() {\n\tm := http.NewServeMux()\n\tm.Handle(\"/v/\", http.StripPrefix(\"/v\", eng()))\n\t_ = http.ListenAndServe(\":8080\", m)\n}\n")
@@ -355,17 +355,16 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 	if raised.count != 0 {
 		t.Fatalf("raised limit still reports: %+v", raised)
 	}
-	if raised.paths != 60 {
-		t.Fatalf("raised limit has %d paths, want 60", raised.paths)
+	if raised.paths != 600 {
+		t.Fatalf("raised limit has %d paths, want 600", raised.paths)
 	}
-	// What a raised limit documents for every route. Only the first group of
-	// each one-statement chain is kept (a separate gap that also shows at the raised limit), which
-	// is why the expected path has one prefix; the point here is that all 60
-	// exist and none sits at the bare /v/yN.
-	for i := 0; i < 60; i++ {
-		want := fmt.Sprintf("/v/k%d_0/y%d", i, i)
-		if !raised.pathSet[want] {
-			t.Fatalf("raised limit lost %s; have %v", want, raised.pathSet)
+	want := map[string]bool{}
+	for i := 0; i < 600; i++ {
+		want[fmt.Sprintf("/v/k%d_0/k%d_1/y%d", i, i, i)] = true
+	}
+	for p := range want {
+		if !raised.pathSet[p] {
+			t.Errorf("raised limit lost %s", p)
 		}
 	}
 	if cut.count == 0 {
@@ -374,19 +373,11 @@ func TestChildLimitGinMountedUnderHTTP(t *testing.T) {
 	if hasTruncationFinding(cut.findings) == nil {
 		t.Errorf("cut but not reported as a truncation finding: %+v", cut)
 	}
-	// The wrong-path form itself: some route lost its group prefixes and is
-	// documented at the bare /v/yN, which the raised limit never produces.
-	wrong := 0
+	// A cut leaves routes out; it must not document one without its groups.
 	for p := range cut.pathSet {
-		if strings.HasPrefix(p, "/v/y") {
-			wrong++
-			if raised.pathSet[p] {
-				t.Errorf("%s exists at the raised limit too", p)
-			}
+		if !want[p] {
+			t.Errorf("%s is documented at the default limit, and is not a route", p)
 		}
-	}
-	if wrong == 0 {
-		t.Errorf("no route at a bare /v/yN at the default limit; the case does not show the wrong-path form: %v", cut.pathSet)
 	}
 }
 
@@ -426,8 +417,11 @@ func TestChildLimitRegistrationViaFunctionValues(t *testing.T) {
 	src.WriteString("\treturn m\n}\n\nfunc main() {\n\troot := http.NewServeMux()\n\troot.Handle(\"/v/\", sub())\n\t_ = http.ListenAndServe(\":8080\", root)\n}\n")
 	dir := childLimitProgram(t, src.String())
 
+	// The calls through variables are counted apart from NewServeMux, so the
+	// router is read and its 501st route is found beneath it. The call left
+	// out of sub is still reported.
 	cut := runChildLimit(t, dir, 500)
-	if cut.paths != 500 || cut.count != 1 || hasTruncationFinding(cut.findings) == nil {
+	if cut.paths != 501 || cut.count != 1 || hasTruncationFinding(cut.findings) == nil {
 		t.Errorf("limit 500: %+v", cut)
 	}
 	raised := runChildLimit(t, dir, 1000)
@@ -451,5 +445,44 @@ func TestChildLimitVariableCalleeShadowsRegistrar(t *testing.T) {
 	r := runChildLimit(t, childLimitProgram(t, b.String()), 0)
 	if r.count != 0 || hasTruncationFinding(r.findings) != nil {
 		t.Errorf("a variable holding a writer was reported as registering routes: %+v", r)
+	}
+}
+
+// A call through a function variable does not take a place from the calls on
+// the same router, nor lose its own to them (MaxChildrenPerNode counts the two
+// apart). `f := regA; f(mux)` puts regA's route among the calls on mux, and
+// `hf := mux.HandleFunc` is such a call itself.
+func TestChildLimitThroughVariableCountsApart(t *testing.T) {
+	const regA = "func regA(mux *http.ServeMux) {\n\tmux.HandleFunc(\"GET /deep\", h)\n}\n\n"
+	const viaRegA = "\tf := regA\n\tf(mux)\n"
+	const viaHandleFunc = "\thf := mux.HandleFunc\n\thf(\"GET /deep\", h)\n"
+	lines := routeLines("r", 0, 500)
+	for name, body := range map[string]string{
+		"helper first": regA + mainWith(viaRegA+lines),
+		"helper last":  regA + mainWith(lines+viaRegA),
+		"method first": mainWith(viaHandleFunc + lines),
+		"method last":  mainWith(lines + viaHandleFunc),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runChildLimit(t, childLimitProgram(t, body), 0)
+			if r.paths != 501 || !r.pathSet["/deep"] || r.count != 0 {
+				t.Errorf("paths=%d /deep=%v reported=%v, want all 501 and no report", r.paths, r.pathSet["/deep"], r.names)
+			}
+		})
+	}
+}
+
+// Two routers of one helper are two: an ordinary call on b does not make the
+// same function, called through a variable on a, take a place among a's routes.
+func TestChildLimitThroughVariablePerRouter(t *testing.T) {
+	src := "func mk() *http.ServeMux { return http.NewServeMux() }\n\n" +
+		"func deep(mux *http.ServeMux) { mux.HandleFunc(\"GET /deep\", h) }\n\n" +
+		"func own(mux *http.ServeMux) {\n" + routeLines("r", 0, 500) + "}\n\n" +
+		"func main() {\n\ta, b := mk(), mk()\n\town(a)\n\tf := deep\n\tf(a)\n\tdeep(b)\n\troot := http.NewServeMux()\n" +
+		"\troot.Handle(\"/a/\", http.StripPrefix(\"/a\", a))\n\troot.Handle(\"/b/\", http.StripPrefix(\"/b\", b))\n" +
+		"\t_ = http.ListenAndServe(\":8080\", root)\n}\n"
+	r := runChildLimit(t, childLimitProgram(t, src), 0)
+	if r.paths != 502 || !r.pathSet["/a/deep"] || !r.pathSet["/b/deep"] || r.count != 0 {
+		t.Errorf("paths=%d /a/deep=%v /b/deep=%v reported=%v, want all 502 and no report", r.paths, r.pathSet["/a/deep"], r.pathSet["/b/deep"], r.names)
 	}
 }

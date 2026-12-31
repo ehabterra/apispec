@@ -18,6 +18,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -309,6 +310,9 @@ type Engine struct {
 	// because their path is built at runtime (issue #428).
 	unresolvedPaths []intspec.UnresolvedPathRoute
 
+	// unknownPrefixes lists the routes documented perhaps without their prefix.
+	unknownPrefixes []intspec.UnresolvedPathRoute
+
 	// routeDiscovery records what the route search had to work with and what it
 	// found during the last generation (issue #379).
 	routeDiscovery RouteDiscovery
@@ -414,6 +418,36 @@ func classifySkip(errs []packages.Error) (kind, reason string) {
 		return kind, trimDriverHeader(errs[0].Msg)
 	}
 	return kind, ""
+}
+
+// newerGo is how go/types refuses a module whose go.mod asks for a newer Go than
+// the one apispec was built with.
+const newerGo = "requires newer Go version"
+
+// noValidPackages is the error for a run in which every package failed to load.
+// It gives the reason, or how to get an apispec that can read the module when it
+// asks for a newer Go: no change to the project helps there.
+func noValidPackages(pkgs []*packages.Package) error {
+	reason := ""
+	for _, pkg := range pkgs {
+		for _, err := range pkg.Errors {
+			if strings.Contains(err.Msg, newerGo) {
+				return fmt.Errorf("no valid packages found: %s\n"+
+					"This apispec was built with an older Go than the project needs. Build it with your own Go:\n"+
+					"  go install github.com/ehabterra/apispec/cmd/apispec@latest\n"+
+					"or, for the web UI:\n"+
+					"  go install github.com/ehabterra/apispec/cmd/apispecui@latest", trimDriverHeader(err.Msg))
+			}
+		}
+		if reason == "" && len(pkg.Errors) > 0 {
+			_, reason = classifySkip(pkg.Errors)
+			reason = pkg.PkgPath + ": " + reason
+		}
+	}
+	if reason == "" {
+		return errors.New("no valid packages found")
+	}
+	return fmt.Errorf("no valid packages found - all %d packages contain errors, the first: %s", len(pkgs), reason)
 }
 
 // trimDriverHeader drops the leading "# import/path" line the go command puts
@@ -567,7 +601,7 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 
 	// If all packages have errors, that's a problem
 	if len(validPkgs) == 0 {
-		return nil, fmt.Errorf("no valid packages found - all %d packages contain errors", errorCount)
+		return nil, noValidPackages(filteredPkgs)
 	}
 
 	if errorCount > 0 {
@@ -970,10 +1004,12 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		e.pathParamMismatches = secDiag.PathParamMismatches
 		e.unresolvedRefs = secDiag.UnresolvedRefs
 		e.unresolvedPaths = secDiag.UnresolvedPaths
+		e.unknownPrefixes = secDiag.UnknownPrefixes
 		e.truncatedOperations = secDiag.TruncatedOperations
 		e.thinOperations = secDiag.ThinOperations
 		e.reportUnresolvedRefs()
 		e.reportUnresolvedPaths()
+		e.reportUnknownPrefixes()
 		// Middleware that maps to no scheme AND shows no auth signal. Not
 		// a warning — on a normal service this is the logging, recovery, CORS
 		// and rate-limiting middleware, and announcing it as unmapped AUTH is
@@ -1529,6 +1565,28 @@ func (e *Engine) reportUnresolvedPaths() {
 		len(e.unresolvedPaths), where), 0)
 }
 
+// reportUnknownPrefixes names the routes whose path may lack a prefix.
+func (e *Engine) reportUnknownPrefixes() {
+	if len(e.unknownPrefixes) > 0 {
+		e.reportPhase(e.unknownPrefixSummary(), 0)
+	}
+}
+
+func (e *Engine) unknownPrefixSummary() string {
+	const maxNamed = 10
+	var names []string
+	for _, r := range e.unknownPrefixes {
+		if len(names) == maxNamed {
+			names = append(names, fmt.Sprintf("and %d more", len(e.unknownPrefixes)-maxNamed))
+			break
+		}
+		names = append(names, fmt.Sprintf("%s %s (%s)", r.Method, r.Path, r.Position))
+	}
+	return fmt.Sprintf(
+		"%d route(s) are registered on a router whose mount could not be found, and may be documented WITHOUT their prefix: %s",
+		len(e.unknownPrefixes), strings.Join(names, ", "))
+}
+
 // thinSummary says what the document lost, which is the only way to read a
 // refused-copy count. Names the operations when there are few enough to name.
 func (e *Engine) thinSummary() string {
@@ -1723,6 +1781,12 @@ func (e *Engine) reportSkippedPackages() {
 // operation's shape is a placeholder.
 func (e *Engine) GetUnresolvedRefs() []intspec.UnresolvedRef {
 	return e.unresolvedRefs
+}
+
+// GetUnknownPrefixes returns the documented routes whose path may lack a
+// prefix, because the router they are registered on could not be found.
+func (e *Engine) GetUnknownPrefixes() []intspec.UnresolvedPathRoute {
+	return e.unknownPrefixes
 }
 
 // GetUnresolvedPaths returns the registrations the most recent generation left

@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -21,10 +21,11 @@
 <!-- markdownlint-enable MD033 -->
 
 **APISpec writes the OpenAPI 3.1 spec your Go code already implies, read from
-the code itself, and tells you where it can't see.** It detects your router,
-follows the call graph from every route registration into the real handler, and
-reads parameters, request bodies and response schemas from the types the
-compiler already resolved.
+the code itself, and tells you where it can't see.** It is a code-first OpenAPI
+generator for Go (Golang): the code is the source, and the spec comes from it.
+It detects your router, follows the call graph from every route registration
+into the real handler, and reads parameters, request bodies and response schemas
+from the types the compiler already resolved.
 
 No annotations to keep in sync. No code to change. Nothing is executed — it is
 static analysis, so the spec can be regenerated in CI on every commit, and
@@ -40,10 +41,10 @@ binaries that serve several of them, and projects that put their own router type
 in front of one.
 
 📖 **[apispec.ehabterra.com](https://apispec.ehabterra.com)** — installation, CLI
-reference, CI drift checking, and a per-framework walkthrough showing the spec
-APISpec actually produces. Coming from an annotation-based tool? See
+reference and CI drift checking in the [docs](https://apispec.ehabterra.com/docs/),
+and a per-framework walkthrough showing the spec APISpec actually produces. Coming from an annotation-based tool? See
 [APISpec vs swaggo/swag](https://apispec.ehabterra.com/vs/swaggo/), or the
-[comparison of Go OpenAPI tools](https://apispec.ehabterra.com/alternatives/). What changed
+[comparison of code-first OpenAPI tools for Go](https://apispec.ehabterra.com/alternatives/). What changed
 in each release: **[CHANGELOG.md](CHANGELOG.md)**.
 
 Listed on [awesome-go](https://github.com/avelino/awesome-go#generators), under
@@ -97,7 +98,7 @@ than after an afternoon:
 | **Catch drift in CI** — fail the build when code and spec disagree | ✅ Output is deterministic; an unchanged project regenerates byte-identically, so any diff is real. |
 | **Document an existing service** that has no spec at all | ✅ Nothing to annotate — point it at the module and read the result. Set [`naming`](docs/CONFIGURATION.md#naming) for readable operation ids. |
 | Publish a **contract for partners or third-party SDKs** | ⚠️ **Review it first.** The error contract, field optionality and some media types are under-stated — see [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state). Treat the output as a draft to curate. |
-| Work **spec-first** — the spec is the source of truth, the code follows | ❌ Wrong tool by design. APISpec derives the spec *from* the code. Use oapi-codegen or ogen; APISpec can still document the server they generate. |
+| Work **spec-first** — the spec is the source of truth, the code follows | ❌ Wrong tool by design. APISpec derives the spec *from* the code. Use oapi-codegen or ogen ([how APISpec and oapi-codegen differ](https://apispec.ehabterra.com/vs/oapi-codegen/)); APISpec can still document the server they generate. |
 | Document routes assembled at **runtime** (route tables, config files, plugins) | ❌ Statically unknowable. APISpec reports these rather than guessing — [`UnresolvedPaths()`](docs/LIMITATIONS.md#what-apispec-cannot-see) names each one, except a route table on a router with a prefix ([#1085](https://github.com/ehabterra/apispec/issues/1085)). |
 
 > [!IMPORTANT]
@@ -124,8 +125,9 @@ than guessing one option. Where it stops:
   [`securityMappings`](docs/CONFIGURATION.md#security-security-securityschemes-securitymappings),
   and check the routes you expect to be protected.
 - **Some wiring loses a route or its prefix without a warning**, such as routes
-  registered through a function kept in a local variable
-  ([#999](https://github.com/ehabterra/apispec/issues/999)). Compare the number
+  registered through a local variable that may hold one of two functions, or a chi
+  sub-router kept in a variable and mounted inside a callback
+  ([#1205](https://github.com/ehabterra/apispec/issues/1205)). Compare the number
   of operations with what you expect on the first run.
 - **Responses written by middleware on a group or a router** (`Use`,
   `Group(p, mw)`, chi's `With`) — an auth middleware's `401`, a rate limiter's
@@ -207,7 +209,7 @@ Why that diff is worth reviewing:
 | Category | Fails when | What it costs the document |
 |---|---|---|
 | `security` | middleware that looks like authentication has no `securityMappings` entry, a middleware variable could not be read, or a chi router from `With` is used in a way that loses its middleware ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)) | the endpoints behind it are documented as **public** |
-| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, or nothing matched | the endpoint is **missing entirely** |
+| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, nothing matched, or a function called through a variable registers it on a router that could not be found | the endpoint is **missing entirely**, or in the last case documented at a path that **may lack its prefix** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
 | `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`, `--max-args`) cut the walk short | a whole operation can be **missing or at a wrong path** (`--max-children`), or read as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
@@ -589,6 +591,9 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alunoxd"><img src="https://github.com/lunoxd.png?size=96" width="48" height="48" alt="@lunoxd" title="@lunoxd"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ATheGuyDangerous"><img src="https://github.com/TheGuyDangerous.png?size=96" width="48" height="48" alt="@TheGuyDangerous" title="@TheGuyDangerous"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Acxh1145147"><img src="https://github.com/cxh1145147.png?size=96" width="48" height="48" alt="@cxh1145147" title="@cxh1145147"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AYYRise"><img src="https://github.com/YYRise.png?size=96" width="48" height="48" alt="@YYRise" title="@YYRise"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ASH20RAJ"><img src="https://github.com/SH20RAJ.png?size=96" width="48" height="48" alt="@SH20RAJ" title="@SH20RAJ"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aloaff123"><img src="https://github.com/loaff123.png?size=96" width="48" height="48" alt="@loaff123" title="@loaff123"></a>
 </p>
 <!-- contributors:end -->
 <!-- markdownlint-enable MD033 -->
