@@ -198,11 +198,16 @@ func nameInferredSchemes(routes []*RouteInfo, cfg *APISpecConfig, inferred map[s
 				continue
 			}
 			named := make(SecurityRequirement, len(req))
-			for name, scopes := range req {
+			// An inferred credential may get the name of a scheme that is required
+			// already, with its scopes.
+			for _, name := range slices.Sorted(maps.Keys(req)) {
+				scopes := req[name]
 				if known := names[name]; known != "" {
 					name = known
 				}
-				named[name] = scopes
+				if named[name] = appendUniqueStrings(named[name], scopes...); named[name] == nil {
+					named[name] = []string{} // null is not a list of scopes
+				}
 			}
 			route.Security[i] = named
 		}
@@ -423,7 +428,7 @@ func (e *Extractor) refusalOf(exit *metadata.GateExit, meta *metadata.Metadata) 
 		return 0, false // the handler has run
 	}
 	for _, call := range exit.Before {
-		if edge := e.callAt(call, meta); edge != nil && e.statusWritten(edge, meta, nil, 0) != 0 {
+		if edge := e.callAt(call, meta); edge != nil && e.statusWritten(edge, meta, nil, 0) >= http.StatusOK {
 			return 0, false // it is answered already
 		}
 	}

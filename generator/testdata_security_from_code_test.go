@@ -148,6 +148,7 @@ func TestTestdata_SecurityFromCode(t *testing.T) {
 			"/yes/knownGate":             "header:X-Key",
 			"/yes/check/plainCheck":      "header:X-Key",
 			"/yes/check/breakRefuse":     "header:X-Key",
+			"/yes/check/earlyHints":      "header:X-Key",
 			"/yes/check/contextUsed":     "header:X-Key",
 			"/yes/check/wrappedWriter":   "header:X-Key",
 			"/yes/check/elseError":       "header:X-Key",
@@ -162,6 +163,9 @@ func TestTestdata_SecurityFromCode(t *testing.T) {
 			"/yes/check/otherMap":        "header:X-Key",
 		}, []string{
 			"/no/check/answered",
+			"/no/check/noCookieFirst",
+			"/no/check/noCookiePass",
+			"/no/check/ownSentinelPass",
 			"/no/check/breakCheck",
 			"/no/check/contextFills",
 			"/no/check/joined",

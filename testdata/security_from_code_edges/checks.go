@@ -177,6 +177,10 @@ func anyOf(k string, known ...string) bool {
 
 // checked puts each check in a middleware of its own.
 func checked(mux *http.ServeMux) {
+	mux.Handle("GET /no/check/noCookiePass", noCookiePass(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/check/noCookieFirst", noCookieFirst(http.HandlerFunc(ok)))
+	mux.Handle("GET /no/check/ownSentinelPass", ownSentinelPass(http.HandlerFunc(ok)))
+	mux.Handle("GET /yes/check/earlyHints", earlyHints(http.HandlerFunc(ok)))
 	mux.Handle("GET /no/check/breakCheck", breakCheckGuard(http.HandlerFunc(ok)))
 	mux.Handle("GET /yes/check/breakRefuse", breakRefuseGuard(http.HandlerFunc(ok)))
 	mux.Handle("GET /no/check/nilVarCheck", nilVarCheckGuard(http.HandlerFunc(ok)))
@@ -814,6 +818,64 @@ func nilVarCheckGuard(next http.Handler) http.Handler {
 func lateVarCheckGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if lateVarCheck(r.Header.Get("X-Key")) != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// A request without the cookie gets past: only another error stops it.
+func noCookiePass(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := r.Cookie("sid")
+		if err != nil && err != http.ErrNoCookie {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func noCookieFirst(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := r.Cookie("sid")
+		if err == http.ErrNoCookie {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if err != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+var errMissing = errors.New("missing")
+
+func ownSentinel(k string) error {
+	if k == "" {
+		return errMissing
+	}
+	return plainCheck(k)
+}
+
+func ownSentinelPass(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := ownSentinel(r.Header.Get("X-Key")); err != nil && err != errMissing {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// A 103 leaves the answer open.
+func earlyHints(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		if r.Header.Get("X-Key") == "" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

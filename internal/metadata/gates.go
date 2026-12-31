@@ -1905,6 +1905,9 @@ func (s *gateScan) forcedEqual(xe, ye ast.Expr, want bool) []readGroup {
 		if x.when == opaque && s.info.Types[ye].Value != nil {
 			return nil // key+"guest" != "guest"
 		}
+		if isErrorType(s.info.TypeOf(xe)) {
+			return nil // err == http.ErrNoCookie is what a read gives for nothing
+		}
 		// Another value: a key that is not there does not match it. For a bool
 		// that is the constant true.
 		if x.when == isTrue && s.info.Types[ye].Value != nil {
