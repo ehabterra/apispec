@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fields of an embedded `Page[T]` were missing. Component names such as
   `Page_T` are replaced by `Page_User` on regeneration
   (#1219, thanks @ANIRUDH-SJ in #1265).
+- **Query, path and form parameters of a generic struct have their type.**
+  `c.ShouldBindQuery(&f)` with a `Filter[int]` documented a field `T` as an unknown
+  type. The same for the elements of a generic named slice
+  (`type List[T any] []Pair[string, T]`), and for a `map[string]T` of
+  `time.Time` (#1269).
 
 ### Security
 

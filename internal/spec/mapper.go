@@ -2393,7 +2393,7 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 	case "interface":
 		schema = generateInterfaceSchema()
 	case "alias":
-		schema, newSchemas = generateAliasSchema(usedTypes, typ, meta, cfg, visitedTypes)
+		schema, newSchemas = generateAliasSchema(usedTypes, key, typ, meta, cfg, visitedTypes)
 	default:
 		// A named type whose underlying type is a container (type IDs []string,
 		// type Point [2]int64, type Lookup map[string]int) carries that type as
@@ -2401,7 +2401,7 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 		// does. Only a declaration whose underlying type was not recorded falls
 		// through to an opaque object (issue #333).
 		if underlying := getStringFromPool(meta, typ.Target); underlying != "" {
-			schema, newSchemas = generateAliasSchema(usedTypes, typ, meta, cfg, visitedTypes)
+			schema, newSchemas = generateAliasSchema(usedTypes, key, typ, meta, cfg, visitedTypes)
 		} else {
 			schema = &Schema{Type: "object"}
 		}
@@ -2541,6 +2541,11 @@ func instantiatedFieldType(meta *metadata.Metadata, id int, bindings map[string]
 			return spelling
 		}
 		if ref, substituted := resolveTypeParams(original, bindings, pkg); substituted {
+			// A type without arguments is spelled as in any other field, which is
+			// what the mappings look for (time.Time).
+			if leaf := namedLeaf(ref); leaf == nil || !leaf.IsGeneric() {
+				return ref.String()
+			}
 			// Match the instantiation keys used by route bodies so recursive
 			// fields reuse the same component.
 			return ref.Internal()
@@ -3108,8 +3113,9 @@ func generateInterfaceSchema() *Schema {
 	}
 }
 
-// generateAliasSchema generates a schema for an alias type
-func generateAliasSchema(usedTypes map[string]*Schema, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
+// generateAliasSchema generates a schema for an alias type. key names it with its
+// type arguments: List[User] for type List[T any] []Pair[string, T].
+func generateAliasSchema(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
 	underlyingType := getStringFromPool(meta, typ.Target)
 
 	// The target is recorded as written in the source, so a named type it
@@ -3126,6 +3132,13 @@ func generateAliasSchema(usedTypes map[string]*Schema, typ *metadata.Type, meta 
 		qualified := ref.Clone()
 		if qualifyTypeRef(qualified, getStringFromPool(meta, typ.Pkg)) {
 			underlyingType = qualified.String()
+		}
+	}
+	if len(typ.TypeParams) > 0 {
+		pkg := getStringFromPool(meta, typ.Pkg)
+		bindings := bindTypeParams(typ.TypeParams, typemodel.Parse(key).Core().Args, pkg, nil, true)
+		if len(bindings) > 0 {
+			underlyingType = instantiatedFieldType(meta, typ.Target, bindings, pkg)
 		}
 	}
 

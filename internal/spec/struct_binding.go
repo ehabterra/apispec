@@ -48,7 +48,7 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 	if edge == nil || p.pattern.TypeArgIndex >= len(edge.Args) {
 		return nil
 	}
-	typ := p.boundStruct(edge.Args[p.pattern.TypeArgIndex], node, route.Metadata)
+	typ, bindings := p.boundStruct(edge.Args[p.pattern.TypeArgIndex], node, route.Metadata)
 	if typ == nil {
 		return nil
 	}
@@ -70,7 +70,7 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 			openAPIPath, _ := convertPathToOpenAPI(route.Path)
 			placeholders = pathPlaceholders(openAPIPath)
 		}
-		for _, bf := range boundFields(route.Metadata, typ, binding) {
+		for _, bf := range boundFieldsWithTypeParams(route.Metadata, typ, binding, bindings) {
 			// A path parameter only exists where the route has a segment for
 			// it: a `uri:"id"` field on a route without `:id` binds nothing.
 			if binding.In == "path" && !slices.Contains(placeholders, bf.name) {
@@ -93,8 +93,9 @@ func readsOnVerb(methods, verbs []string) bool {
 }
 
 // boundStruct resolves the bound argument to the struct declaration it names,
-// following it through a binding wrapper's parameters to the caller's value.
-func (p *ParamPatternMatcherImpl) boundStruct(arg *metadata.CallArgument, node TrackerNodeInterface, meta *metadata.Metadata) *metadata.Type {
+// following it through a binding wrapper's parameters to the caller's value,
+// with the type arguments it is written with (Filter[int]).
+func (p *ParamPatternMatcherImpl) boundStruct(arg *metadata.CallArgument, node TrackerNodeInterface, meta *metadata.Metadata) (*metadata.Type, map[string]typeParamBinding) {
 	typeNode := node
 	if resolved, rnode := resolveValueThroughParams(arg, node); resolved != arg && rnode != nil {
 		arg, typeNode = resolved, rnode
@@ -102,13 +103,13 @@ func (p *ParamPatternMatcherImpl) boundStruct(arg *metadata.CallArgument, node T
 	goType := p.resolveTypeOrigin(arg, typeNode, p.contextProvider.GetArgumentInfo(arg))
 	core := typemodel.Parse(goType).Core()
 	if core == nil || core.Name == "" {
-		return nil
+		return nil, nil
 	}
 	typ := typeByName(core.Pkg, core.Name, meta)
 	if typ == nil || !isStructType(meta, typ) {
-		return nil
+		return nil, nil
 	}
-	return typ
+	return typ, bindTypeParams(typ.TypeParams, core.Args, getStringFromPool(meta, typ.Pkg), nil, true)
 }
 
 // boundField is one struct field a binding fills, with the package its type
