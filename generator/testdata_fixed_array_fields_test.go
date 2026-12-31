@@ -52,21 +52,25 @@ func TestTestdata_FixedArrayFields(t *testing.T) {
 		t.Errorf("Scalars.raw = %+v, want an array of byte strings without an enum", raw)
 	}
 
-	field := func(name string) *spec.Schema {
-		p := scalars[name]
+	deref := func(p *spec.Schema) *spec.Schema {
 		if p.Ref != "" {
 			p = out.Components.Schemas[strings.TrimPrefix(p.Ref, "#/components/schemas/")]
 		}
 		return p
 	}
 	for name, size := range map[string]int{"sum": 3, "hash": 32} {
-		p := field(name)
-		if p.Type != "array" || p.Items == nil || p.Items.Type != "integer" || p.MaxItems == nil || *p.MaxItems != size {
+		p := deref(scalars[name])
+		if p.Type != "array" || p.Items == nil || p.Items.Type != "integer" || p.MaxItems == nil || *p.MaxItems != size ||
+			p.Items.Maximum == nil || *p.Items.Maximum != 255 {
 			t.Errorf("Scalars.%s = %+v, want an array of %d integers", name, p, size)
 		}
 	}
-	if hex := field("hex"); hex.Type != "string" {
-		t.Errorf("Scalars.hex = %+v, want a string: it has MarshalText", hex)
+	for name, p := range map[string]*spec.Schema{
+		"hex": scalars["hex"], "digest": scalars["digest"], "digests[]": scalars["digests"].Items,
+	} {
+		if p := deref(p); p.Type != "string" {
+			t.Errorf("Scalars.%s = %+v, want a string: it has MarshalText", name, p)
+		}
 	}
 
 	for _, tc := range []struct {

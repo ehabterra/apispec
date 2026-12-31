@@ -2203,12 +2203,34 @@ func encodesAsObjectKey(keyType string, cfg *APISpecConfig, meta *metadata.Metad
 	return false
 }
 
-func isByteArray(ref *typemodel.TypeRef) bool {
-	if ref == nil || ref.Kind != typemodel.KindArray {
+// writesByteArrayAsText reports whether typ is a byte array, directly
+// (type Hash [32]byte) or through other named types (type Digest Hash), with a
+// marshaler of its own. Its JSON is then the text the marshaler writes, hex or
+// base64, not the numbers of the array.
+func writesByteArrayAsText(meta *metadata.Metadata, typ *metadata.Type) bool {
+	if !declaresJSONMarshaler(meta, typ, true) {
 		return false
 	}
-	elem := ref.Elem.Raw()
-	return elem == "byte" || elem == "uint8"
+	for seen := map[*metadata.Type]bool{}; typ != nil && !seen[typ]; {
+		seen[typ] = true
+		target := meta.TypeRefOf(typ.Target)
+		if target == nil {
+			return false
+		}
+		if target.Kind == typemodel.KindArray {
+			elem := target.Elem.Raw()
+			return elem == "byte" || elem == "uint8"
+		}
+		if target.Kind != typemodel.KindNamed {
+			return false
+		}
+		pkg := target.Pkg
+		if pkg == "" {
+			pkg = getStringFromPool(meta, typ.Pkg)
+		}
+		typ = typeByName(pkg, target.Name, meta)
+	}
+	return false
 }
 
 // declaresTextMarshaler reports whether typ's values have a MarshalText
@@ -2401,6 +2423,10 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 	case "interface":
 		schema = generateInterfaceSchema()
 	case "alias":
+		if writesByteArrayAsText(meta, typ) {
+			schema = &Schema{Type: "string"}
+			break
+		}
 		schema, newSchemas = generateAliasSchema(usedTypes, typ, meta, cfg, visitedTypes)
 	default:
 		// A named type whose underlying type is a container (type IDs []string,
@@ -2408,9 +2434,7 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 		// its target and resolves to its shape, exactly as a named primitive
 		// does. Only a declaration whose underlying type was not recorded falls
 		// through to an opaque object (issue #333).
-		if isByteArray(meta.TypeRefOf(typ.Target)) && declaresJSONMarshaler(meta, typ, true) {
-			// type Hash [32]byte with a marshaler writes its own text, hex or
-			// base64, not the numbers of the array.
+		if writesByteArrayAsText(meta, typ) {
 			schema = &Schema{Type: "string"}
 		} else if underlying := getStringFromPool(meta, typ.Target); underlying != "" {
 			schema, newSchemas = generateAliasSchema(usedTypes, typ, meta, cfg, visitedTypes)
@@ -3212,6 +3236,10 @@ func resolveUnderlyingType(typeName string, meta *metadata.Metadata) string {
 
 		kind := getStringFromPool(meta, typ.Kind)
 		if kind == "alias" {
+			// The target does not have the methods of typ.
+			if writesByteArrayAsText(meta, typ) {
+				return ""
+			}
 			// Return the underlying type for alias types (like enums)
 			underlyingType := getStringFromPool(meta, typ.Target)
 			if hasArrayPrefix {
@@ -4696,6 +4724,9 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		if isPrimitiveElement {
 			items, newSchemas := mapGoTypeToOpenAPISchema(usedTypes, resolvedType, meta, cfg, visitedTypes)
 			maps.Copy(schemas, newSchemas)
+			if resolvedType == "byte" || resolvedType == "uint8" {
+				items.Maximum = floatBound(255)
+			}
 			if !metadata.IsPrimitiveType(elementType) {
 				if enumValues := detectEnumFromConstants(elementType, "", meta); len(enumValues) > 0 {
 					setElementEnum(items, enumValues)

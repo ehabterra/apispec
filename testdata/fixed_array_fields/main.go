@@ -26,7 +26,11 @@ const Zero Octet = 0
 type (
 	Hash [32]byte
 	Hex  [16]byte
+	// Digest does not get methods from Hash, but it has its own.
+	Digest Hash
 )
+
+func (d Digest) MarshalText() ([]byte, error) { return hex.AppendEncode(nil, d[:]), nil }
 
 func (h Hex) MarshalText() ([]byte, error) { return hex.AppendEncode(nil, h[:]), nil }
 
@@ -46,6 +50,8 @@ type Scalars struct {
 	Sum     [3]byte              `json:"sum"`
 	Hash    Hash                 `json:"hash"`
 	Hex     Hex                  `json:"hex"`
+	Digest  Digest               `json:"digest"`
+	Digests []Digest             `json:"digests"`
 }
 
 type Structs struct {
