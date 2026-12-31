@@ -15,11 +15,13 @@
 package spec
 
 import (
+	"cmp"
 	"go/ast"
 	"maps"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
 // effectiveField is one field of a struct as the WIRE sees it: the field
@@ -29,8 +31,9 @@ type effectiveField struct {
 	// owner is the type that declares the field, which is where its own
 	// package context comes from — a promoted field's type names resolve
 	// against the embedded type's package, not the embedding one.
-	owner *metadata.Type
-	depth int
+	owner    *metadata.Type
+	bindings map[string]typeParamBinding
+	depth    int
 	// tagged is whether the field carries an explicit json name, which decides
 	// collisions at equal depth.
 	tagged bool
@@ -64,11 +67,15 @@ type effectiveField struct {
 //     Go's rule, and the reason `Shadow{Base; Kind string `json:"kind"`}`
 //     publishes the outer Kind and not Base's.
 func effectiveJSONFields(meta *metadata.Metadata, typ *metadata.Type) []effectiveField {
+	return effectiveJSONFieldsWithTypeParams(meta, typ, nil)
+}
+
+func effectiveJSONFieldsWithTypeParams(meta *metadata.Metadata, typ *metadata.Type, bindings map[string]typeParamBinding) []effectiveField {
 	if meta == nil || typ == nil {
 		return nil
 	}
 	var all []effectiveField
-	collectJSONFields(meta, typ, 0, map[*metadata.Type]bool{}, &all)
+	collectJSONFields(meta, typ, bindings, 0, false, map[*metadata.Type]bool{}, &all)
 	return resolveFieldCollisions(meta, all)
 }
 
@@ -80,13 +87,7 @@ func effectiveJSONFields(meta *metadata.Metadata, typ *metadata.Type) []effectiv
 // leaf fields encoding/json promotes, and a cap would have silently dropped
 // them; termination comes from the per-path visited set below instead
 // (CodeRabbit on #488).
-func collectJSONFields(meta *metadata.Metadata, typ *metadata.Type, depth int, visited map[*metadata.Type]bool, out *[]effectiveField) {
-	collectJSONFieldsVia(meta, typ, depth, false, visited, out)
-}
-
-// collectJSONFieldsVia is collectJSONFields carrying whether the path here
-// passed through an embedded pointer.
-func collectJSONFieldsVia(meta *metadata.Metadata, typ *metadata.Type, depth int, viaPointer bool, visited map[*metadata.Type]bool, out *[]effectiveField) {
+func collectJSONFields(meta *metadata.Metadata, typ *metadata.Type, bindings map[string]typeParamBinding, depth int, viaPointer bool, visited map[*metadata.Type]bool, out *[]effectiveField) {
 	if typ == nil || visited[typ] {
 		return
 	}
@@ -104,7 +105,7 @@ func collectJSONFieldsVia(meta *metadata.Metadata, typ *metadata.Type, depth int
 			if embedAt(typ, next) > pos {
 				return
 			}
-			collectEmbed(meta, typ, next, depth, viaPointer, visited, out)
+			collectEmbed(meta, typ, bindings, next, depth, viaPointer, visited, out)
 		}
 	}
 	for i, f := range typ.Fields {
@@ -112,6 +113,7 @@ func collectJSONFieldsVia(meta *metadata.Metadata, typ *metadata.Type, depth int
 		*out = append(*out, effectiveField{
 			field:      f,
 			owner:      typ,
+			bindings:   bindings,
 			depth:      depth,
 			viaPointer: viaPointer,
 			tagged:     extractJSONName(getStringFromPool(meta, f.Tag)) != "",
@@ -131,10 +133,10 @@ func embedAt(typ *metadata.Type, i int) int {
 }
 
 // collectEmbed resolves one embedded field into the candidates it contributes.
-func collectEmbed(meta *metadata.Metadata, typ *metadata.Type, i, depth int, viaPointer bool, visited map[*metadata.Type]bool, out *[]effectiveField) {
+func collectEmbed(meta *metadata.Metadata, typ *metadata.Type, bindings map[string]typeParamBinding, i, depth int, viaPointer bool, visited map[*metadata.Type]bool, out *[]effectiveField) {
 	embedIdx := typ.Embeds[i]
-	name := getStringFromPool(meta, embedIdx)
-	if name == "" {
+	ref := meta.TypeRefOf(embedIdx)
+	if ref.Raw() == "" {
 		return
 	}
 	tag := ""
@@ -163,6 +165,7 @@ func collectEmbed(meta *metadata.Metadata, typ *metadata.Type, i, depth int, via
 				Comments: comments,
 			},
 			owner:      typ,
+			bindings:   bindings,
 			depth:      depth,
 			tagged:     true,
 			viaPointer: viaPointer,
@@ -170,7 +173,7 @@ func collectEmbed(meta *metadata.Metadata, typ *metadata.Type, i, depth int, via
 		return
 	}
 
-	embedded := embeddedType(meta, name, getStringFromPool(meta, typ.Pkg))
+	embedded, embeddedBindings := resolveEmbed(meta, ref, getStringFromPool(meta, typ.Pkg), bindings)
 	if embedded == nil {
 		// The declaration is not visible — an external type, most often.
 		// encoding/json promotes whatever exported fields it has, and we cannot
@@ -185,10 +188,11 @@ func collectEmbed(meta *metadata.Metadata, typ *metadata.Type, i, depth int, via
 		// type. Only claimed when the declaration is visible enough to show it
 		// is not a struct; otherwise the branch above applies.
 		*out = append(*out, effectiveField{
-			field:  metadata.Field{Name: meta.StringPool.Get(embeddedFieldName(name)), Type: embedIdx, Comments: comments},
-			owner:  typ,
-			depth:  depth,
-			tagged: false,
+			field:    metadata.Field{Name: meta.StringPool.Get(embeddedFieldName(ref)), Type: embedIdx, Comments: comments},
+			owner:    typ,
+			bindings: bindings,
+			depth:    depth,
+			tagged:   false,
 		})
 		return
 	}
@@ -206,7 +210,7 @@ func collectEmbed(meta *metadata.Metadata, typ *metadata.Type, i, depth int, via
 	// An embedded POINTER contributes its fields only when it is non-nil, so
 	// everything promoted from here is optional however its own tag reads
 	// (issue #516). The flag is sticky down the rest of the path.
-	collectJSONFieldsVia(meta, embedded, depth+1, viaPointer || strings.HasPrefix(name, "*"),
+	collectJSONFields(meta, embedded, embeddedBindings, depth+1, viaPointer || ref.Kind == typemodel.KindPointer,
 		maps.Clone(visited), out)
 }
 
@@ -302,24 +306,33 @@ func jsonFieldName(meta *metadata.Metadata, f metadata.Field) string {
 // Without that every same-package embed resolved to nothing and was documented
 // as a field literally named "Base".
 func embeddedType(meta *metadata.Metadata, name, defaultPkg string) *metadata.Type {
-	pkg, typeName := splitPkgType(stripPointer(name))
-	if typeName == "" {
+	return embeddedDeclaration(meta, typemodel.Parse(name), defaultPkg)
+}
+
+func embeddedDeclaration(meta *metadata.Metadata, ref *typemodel.TypeRef, pkg string) *metadata.Type {
+	if ref != nil && ref.Kind == typemodel.KindPointer {
+		ref = ref.Elem
+	}
+	if !ref.IsNamed() {
 		return nil
 	}
-	if pkg == "" {
-		pkg = defaultPkg
-	}
-	return findType(meta, pkg, typeName)
+	return findType(meta, cmp.Or(ref.Pkg, pkg), ref.Name)
 }
 
 // embeddedFieldName is the JSON name an embedded non-struct gets: the type's
 // own name, without package or pointer.
-func embeddedFieldName(name string) string {
-	name = stripPointer(name)
-	if i := strings.LastIndexAny(name, "./"); i >= 0 {
-		name = name[i+1:]
+func embeddedFieldName(ref *typemodel.TypeRef) string {
+	return ref.Core().Name
+}
+
+func resolveEmbed(meta *metadata.Metadata, ref *typemodel.TypeRef, pkg string, bindings map[string]typeParamBinding) (*metadata.Type, map[string]typeParamBinding) {
+	embedded := embeddedDeclaration(meta, ref, pkg)
+	if embedded == nil || len(embedded.TypeParams) == 0 || !ref.IsGeneric() {
+		return embedded, nil
 	}
-	return name
+	// Each argument is read in the embedding type's scope, then assigned to
+	// a parameter of the embedded declaration.
+	return embedded, bindTypeParams(embedded.TypeParams, ref.Core().Args, pkg, bindings, false)
 }
 
 // isStructType reports whether a declared type is a struct, which decides

@@ -201,6 +201,15 @@ type RouteInfo struct {
 	// known, so it is reported instead of documented under none.
 	GroupUnknown bool
 
+	// VariableUnknown marks a route registered in a function that is called
+	// through a variable (issue #999), when that call does not tell its path.
+	// Reported instead of documented under a guess, like GroupUnknown.
+	VariableUnknown bool
+
+	// PrefixUnknown marks one whose call does not tell which router it is given.
+	// It is documented at the path that is known, and reported.
+	PrefixUnknown bool
+
 	// PathCatchAllAppended marks a route whose last segment is the catch-all
 	// RoutePattern.PathCatchAll added, not one the program wrote. It reads as
 	// a template parameter like any other, so without the mark an unreadable
@@ -268,6 +277,19 @@ type RequestInfo struct {
 
 	ContentType string
 	BodyType    string
+
+	// Alternates holds additional media types this operation accepts when a
+	// handler binds more than one representation (e.g. a gin helper switching
+	// between binding.JSON and binding.Form, issue #1080). Mirrors
+	// ResponseInfo.Alternates.
+	Alternates map[string]*Schema
+
+	// Preserve the original binds for per-method selection before applying
+	// the same-media tie rule.
+	binds []*RequestInfo
+
+	// noBodyOnGet marks a read that takes no body when the request is a GET.
+	noBodyOnGet bool
 
 	// File and Line locate the call site that produced this request body, used
 	// to attribute it to an r.Method dispatch branch (see splitMethodDispatchRoutes).
@@ -491,6 +513,13 @@ func originsExample(origins []headerSetAt) string {
 	return origins[0].example
 }
 
+// mountVisit is a mount call, the prefix around it and the one it mounts at: a
+// helper that mounts what it is given is one call for every router.
+type mountVisit struct {
+	edge          *metadata.CallGraphEdge
+	outer, prefix string
+}
+
 // Extractor provides a cleaner, more modular approach to extraction
 type Extractor struct {
 	tree            TrackerTreeInterface
@@ -558,6 +587,21 @@ type Extractor struct {
 	// read only by that function's re-visit check.
 	mountEdge *metadata.CallGraphEdge
 
+	// mountNode is the node whose prefix mountEdge joined. A helper writes one
+	// Mount call, so two calls of that helper share the edge. The node, and
+	// what hangs under it, is the invocation (issue #1248).
+	mountNode TrackerNodeInterface
+
+	// joinedMounts are the mount nodes whose prefix this walk has joined and
+	// not yet left. Two routers that mount each other through one helper reach
+	// a node already on this list. Joining it again lengthens the path and the
+	// walk does not end.
+	joinedMounts []TrackerNodeInterface
+
+	// applied lists every mount whose prefix the path holds, innermost first.
+	// Set and restored by handleMountNode, with mountEdge.
+	applied *appliedMount
+
 	// stripBase is the prefix composed at the innermost enclosing stripped
 	// mount, empty outside one: the part of the request path a strip wrapper
 	// already removed before the router the walk is in saw it. A nested strip
@@ -605,6 +649,10 @@ type Extractor struct {
 	// re-visit of the same (function, mount, path, method) through another
 	// traversal context reproduces byte-identical results — skip the walk.
 	extractedRouteIDs map[string]bool
+	// routeVisits counts the registrations reached, repeats included, and
+	// mountsWithRoutes are the stripped mounts at least one was reached through.
+	routeVisits      int
+	mountsWithRoutes map[mountVisit]bool
 
 	// Per-edge matcher-verdict memos. The MatchNode implementations of the
 	// response/request/param matcher families are pure functions of the call
@@ -703,7 +751,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	for _, root := range e.tree.GetRoots() {
 		e.traverseForRoutes(root, "", nil, nil, nil, &routes)
 	}
-	routes = mergeSameRoutes(dropSubsumedMountPrefixes(routes))
+	routes = mergeSameRoutes(dropSubsumedMountPrefixes(dropPathlessCopies(routes)))
 
 	// One registration naming several verbs becomes one route per verb. Done
 	// before dispatch splitting so both passes see a set where a route has exactly
@@ -715,7 +763,10 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	routes = splitMethodDispatchRoutes(routes)
 
 	// Between dispatch splitting and the guesses (golden rule #8).
-	routes = mergeSettledDuplicates(applyUpgradeMethod(routes))
+	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
+
+	// Last of the verb passes: each route is now one operation.
+	dropNoBodyForGet(routes)
 
 	// Diagnose map-key path-variable reads whose key matches no path placeholder.
 	// Done over the finalised route set so method/path are settled (handleRouteNode
@@ -967,7 +1018,23 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 
 	// Check for mount patterns first
 	if mountInfo, isMount := e.executeMountPattern(node); isMount {
+		again, before := node.GetEdge() == e.mountEdge, e.routeVisits
 		e.handleMountNode(node, frame, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+		if len(mountInfo.Pattern.StripWrappers) == 0 || again {
+			return
+		}
+		// A router behind a strip wrapper whose routes are not found is still a
+		// handler: the call stays the route it is without the mount
+		// (`r.Any("/v/*p", gin.WrapH(http.StripPrefix("/v", s.api)))`).
+		visit := mountVisit{node.GetEdge(), mountPath, mountInfo.Path}
+		if e.routeVisits > before {
+			if e.mountsWithRoutes == nil {
+				e.mountsWithRoutes = map[mountVisit]bool{}
+			}
+			e.mountsWithRoutes[visit] = true
+		} else if !e.mountsWithRoutes[visit] && e.executeRoutePattern(node, routeInfo) {
+			e.handleRouteNode(node, read, routeInfo, mountPath, mountTags, mountDynParams, mountMW, routes)
+		}
 	} else if scope := e.subRouterScope(node); scope.router != "" {
 		// Not a route: the routes are the ones registered on the sub-router.
 		// Its verbs replace an enclosing sub-router's.
@@ -1286,6 +1353,37 @@ func (e *Extractor) calledOnMountVariable(on, next *metadata.CallGraphEdge) bool
 	return impl.identAlias(next, next.CalleeVarName) == on.CalleeRecvVarName
 }
 
+// mountJoined reports whether node is a mount whose prefix this walk has
+// joined and not yet left.
+func (e *Extractor) mountJoined(node TrackerNodeInterface) bool {
+	for _, joined := range e.joinedMounts {
+		if joined == node {
+			return true
+		}
+	}
+	return false
+}
+
+// revisitOfJoinedMount reports whether node is the mount whose prefix this
+// walk already joined, or an argument node hanging under that mount. Both
+// carry the mount's call edge. A second call of a helper that writes that
+// Mount once carries the same edge and is a different node, under the
+// helper call that entered it (issue #1248).
+func (e *Extractor) revisitOfJoinedMount(node TrackerNodeInterface) bool {
+	if e.mountNode == nil || node == nil || node.GetEdge() == nil || e.mountEdge == nil {
+		return false
+	}
+	if node.GetEdge() != e.mountEdge {
+		return false
+	}
+	for cur := node; cur != nil; cur = cur.GetParent() {
+		if cur == e.mountNode {
+			return true
+		}
+	}
+	return false
+}
+
 // sameMountCall reports whether two edges are the same mount call. Callee.ID
 // is not enough: every call in one chained statement can share the statement
 // position, so RouteChain("/b") and RouteChain("/c") would look like one call.
@@ -1389,6 +1487,10 @@ func (e *Extractor) executeRoutePattern(node TrackerNodeInterface, routeInfo *Ro
 			groupUnknownAt(*metadata.CallGraphEdge) bool
 		}); ok && tree.groupUnknownAt(node.GetEdge()) {
 			routeInfo.GroupUnknown = true
+		}
+		if n, ok := node.(*LazyNode); ok {
+			routeInfo.VariableUnknown = n.pathUnknown(routeInfo.Path)
+			routeInfo.PrefixUnknown = n.routerUnknown(e.applied)
 		}
 	}
 
@@ -2175,8 +2277,15 @@ type stripBase struct {
 
 // handleMountNode handles a mount node
 func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, mountInfo MountInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+	// A mount already joined on this walk is a cycle: two routers mounting
+	// each other. Joining it again grows mountPath, and the visited key grows
+	// with it, so the walk would not stop. The first visit is still walking
+	// this node's children.
+	if e.mountJoined(node) {
+		return
+	}
 	outerPath, outerTags, outerDynParams, outerMW := mountPath, mountTags, mountDynParams, mountMW
-	outerEdge, outerBase := e.mountEdge, e.stripBase
+	outerEdge, outerNode, outerBase, outerApplied := e.mountEdge, e.mountNode, e.stripBase, e.applied
 	// A stripped mount's prefix is what the wrapper removes from the request
 	// path the router received, and a router that never strips received the
 	// whole path matched since the last strip: the prefix already spells out
@@ -2186,9 +2295,15 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 	// argument nodes already carries the result and must not compose again,
 	// told apart by the call as the join below is.
 	stripped := len(mountInfo.Pattern.StripWrappers) > 0
-	if stripped && (node.GetEdge() == nil || node.GetEdge() != e.mountEdge) {
+	if stripped && (node.GetEdge() == nil || !e.revisitOfJoinedMount(node)) {
 		e.mountEdge = node.GetEdge()
-		defer func() { e.mountEdge, e.stripBase = outerEdge, outerBase }()
+		e.mountNode = node
+		e.joinedMounts = append(e.joinedMounts, node)
+		defer func() {
+			e.joinedMounts = e.joinedMounts[:len(e.joinedMounts)-1]
+			e.mountEdge, e.mountNode, e.stripBase, e.applied = outerEdge, outerNode, outerBase, outerApplied
+		}()
+		e.applied = &appliedMount{node.GetEdge(), e.applied}
 		if len(mountInfo.DynamicParams) > 0 {
 			mountInfo.Path, mountInfo.DynamicParams = disambiguateDynamicNames(
 				mountInfo.Path, mountInfo.DynamicParams, templateParamNames(outerBase.path, outerBase.dynParams))
@@ -2218,11 +2333,24 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 		// apart by the call itself, never by the rendered path: two nested
 		// unresolved groups both render `{path}`, and `/v1` nested in `/v1` is
 		// served at `/v1/v1` (issue #690).
-		join := mountPath == "" || node.GetEdge() == nil || node.GetEdge() != e.mountEdge
+		//
+		// The edge alone is not the invocation. A helper that only calls
+		// r.Mount writes that call once, so the inner mount(v, "/v", users)
+		// reached under mount(r, "/a", v) carries the same edge and was taken
+		// for a re-visit. Its prefix was dropped, and /a/v/users was documented
+		// as /a/users (issue #1248). The node joined for this walk, and the
+		// argument nodes under it, are the re-visit.
+		join := mountPath == "" || node.GetEdge() == nil || !e.revisitOfJoinedMount(node)
 		if join {
-			saved := e.mountEdge
+			savedEdge, savedNode := e.mountEdge, e.mountNode
 			e.mountEdge = node.GetEdge()
-			defer func() { e.mountEdge = saved }()
+			e.mountNode = node
+			e.joinedMounts = append(e.joinedMounts, node)
+			defer func() {
+				e.joinedMounts = e.joinedMounts[:len(e.joinedMounts)-1]
+				e.mountEdge, e.mountNode, e.applied = savedEdge, savedNode, outerApplied
+			}()
+			e.applied = &appliedMount{node.GetEdge(), e.applied}
 			// A synthesized prefix name must not shadow one the enclosing prefix
 			// already carries (issue #687). Only a mount that really joins is
 			// renamed.
@@ -2314,10 +2442,10 @@ func (e *Extractor) handleMountNode(node TrackerNodeInterface, frame fwdFrame, m
 			// argsOnly). A second router argument the body mounts at a fixed
 			// path of its own would otherwise also be documented under the
 			// caller's prefix, a path nothing serves.
-			innerEdge, innerBase := e.mountEdge, e.stripBase
-			e.mountEdge, e.stripBase = outerEdge, outerBase
+			innerEdge, innerNode, innerBase, innerApplied := e.mountEdge, e.mountNode, e.stripBase, e.applied
+			e.mountEdge, e.mountNode, e.stripBase, e.applied = outerEdge, outerNode, outerBase, outerApplied
 			e.traverseForRoutesWithVisited(child, frame, outerPath, outerTags, outerDynParams, outerMW, routes, visited)
-			e.mountEdge, e.stripBase = innerEdge, innerBase
+			e.mountEdge, e.mountNode, e.stripBase, e.applied = innerEdge, innerNode, innerBase, innerApplied
 			continue
 		}
 		var newTags []string
@@ -2359,9 +2487,13 @@ func (e *Extractor) mountScopedSubtree(target TrackerNodeInterface, scope *field
 // read is the forwarding frame the registration reads its forwarded values
 // from (forwardingFrames), the zero frame when it forwards none.
 func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, routeInfo *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
+	e.routeVisits++
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
 	routeInfo.Node = node
+	if n, ok := node.(*LazyNode); ok && len(mountDynParams) > 0 && n.mountUnknown(mountDynParams) {
+		routeInfo.VariableUnknown = true
+	}
 	// The prefix's synthesized names yield to the route's own params: handlers
 	// read those by name, the placeholder is ours to rename (issue #687).
 	if mountPath != "" && len(mountDynParams) > 0 {
@@ -2550,8 +2682,10 @@ func addRoute(routes []*RouteInfo, next *RouteInfo, same func(have *RouteInfo) b
 			have.Method == next.Method &&
 			have.verbsUnread() == next.verbsUnread() &&
 			have.GroupUnknown == next.GroupUnknown &&
+			have.VariableUnknown == next.VariableUnknown &&
 			sameUpgradeProvenance(have, next) && same(have) {
 			mergeRouteExtraction(have, next)
+			have.PrefixUnknown = have.PrefixUnknown && next.PrefixUnknown
 			return routes
 		}
 	}
@@ -3164,7 +3298,15 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 
 		// Extract parameters
 		if read {
-			route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(child, route))
+			params := e.extractParamsFromNode(child, route)
+			if n, ok := child.(*LazyNode); ok && len(params) > 0 && n.reachedThroughVariable() {
+				f, l, c := calleePosition(child)
+				dead := deadVerbs(route.Metadata, append(chainSites(*chain), codePos{file: f, line: l, col: c}))
+				for i := range params {
+					params[i].deadFor = dead
+				}
+			}
+			route.Params = appendDistinctParams(route.Params, params)
 			if edge := child.GetEdge(); edge != nil && (child.GetArgument() == nil || child.GetArgument().Edge == edge) {
 				e.addRequestIndexParams(route, edge.Callee.BaseID(), child)
 			}
@@ -5014,11 +5156,8 @@ func positionOfInstanceID(id string) (string, int, int) {
 	return rest[:midColon], line, col
 }
 
-// preferRequestInfo chooses the more specific of two request bodies for the
-// same route. A concrete schema (a named-type $ref, an object with properties,
-// a composed allOf, or an array) beats a generic placeholder (`{type: object}`
-// from an unresolved `interface{}`). On a tie the newer one wins, preserving
-// the previous last-write-wins behaviour.
+// preferRequestInfo keeps every distinct media type. Within one media type
+// a concrete schema beats a generic one and the last equally specific bind wins.
 func preferRequestInfo(cur, next *RequestInfo) *RequestInfo {
 	if cur == nil {
 		return next
@@ -5026,14 +5165,53 @@ func preferRequestInfo(cur, next *RequestInfo) *RequestInfo {
 	if next == nil {
 		return cur
 	}
-	curConcrete, nextConcrete := requestIsConcrete(cur), requestIsConcrete(next)
-	if nextConcrete && !curConcrete {
+	if cur.ContentType == "" || next.ContentType == "" {
+		if requestIsConcrete(cur) && !requestIsConcrete(next) {
+			return cur
+		}
 		return next
 	}
-	if curConcrete && !nextConcrete {
-		return cur
+	binds := slices.Concat(cur.requestBinds(), next.requestBinds())
+	// Preserve first-seen media order while selecting each schema independently.
+	var order []string
+	winners := make(map[string]*RequestInfo)
+	for _, b := range binds {
+		if prev := winners[b.ContentType]; prev == nil {
+			order = append(order, b.ContentType)
+		} else if requestIsConcrete(prev) && !requestIsConcrete(b) {
+			continue
+		}
+		winners[b.ContentType] = b
 	}
-	return next
+	merged := *winners[order[0]]
+	merged.binds = binds
+	if len(order) == 1 {
+		return &merged
+	}
+	merged.Alternates = make(map[string]*Schema, len(order)-1)
+	merged.OneOfTypes = nil
+	for _, ct := range order {
+		b := winners[ct]
+		if ct != merged.ContentType {
+			merged.Alternates[ct] = b.Schema
+		}
+		if len(b.OneOfTypes) > 0 {
+			merged.OneOfTypes = appendUniqueStrings(merged.OneOfTypes, b.OneOfTypes...)
+		} else if b.BodyType != "" {
+			merged.OneOfTypes = appendUniqueStrings(merged.OneOfTypes, b.BodyType)
+		}
+	}
+	return &merged
+}
+
+func (r *RequestInfo) requestBinds() []*RequestInfo {
+	if r == nil {
+		return nil
+	}
+	if len(r.binds) > 0 {
+		return r.binds
+	}
+	return []*RequestInfo{r}
 }
 
 // requestIsConcrete reports whether a request body carries a resolved type
@@ -6763,6 +6941,16 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 	return paramViaParent(arg, node, false)
 }
 
+// argViaParentCaptured is argViaParent that also reads a parameter a function
+// literal captures from the function that defines it (capturedParamViaParent).
+// It is for the ROUTER a call mounts: which router a Group callback mounts, and
+// where, is what finds the routes of a server whose mount helper registers its
+// sub-routers in a callback. The values a literal's call reads through a captured
+// parameter (a status, a body, a query or header name) are not read this way.
+func argViaParentCaptured(arg *metadata.CallArgument, node TrackerNodeInterface) (*metadata.CallArgument, TrackerNodeInterface) {
+	return paramViaParentFrom(arg, node, false, true)
+}
+
 // paramViaParent is argViaParent for either kind of role. A VALUE role — a
 // body the call writes or decodes into — is whatever the parameter holds when
 // the call runs, so value refuses the hop when the function overwrites the
@@ -6777,6 +6965,12 @@ func argViaParent(arg *metadata.CallArgument, node TrackerNodeInterface) (*metad
 // bindings are keyed by parameter name, and `{ v := map[string]any{"data": v};
 // Encode(v) }` encodes the map, not the caller's argument for the parameter v.
 func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value bool) (*metadata.CallArgument, TrackerNodeInterface) {
+	return paramViaParentFrom(arg, node, value, false)
+}
+
+// paramViaParentFrom is paramViaParent that, when captured is set, also reads a
+// parameter a function literal captures (see argViaParentCaptured).
+func paramViaParentFrom(arg *metadata.CallArgument, node TrackerNodeInterface, value, captured bool) (*metadata.CallArgument, TrackerNodeInterface) {
 	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || (value && arg.Local) {
 		return nil, nil
 	}
@@ -6793,7 +6987,7 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 	if parent := node.GetParent(); parent != nil {
 		if pe := parent.GetEdge(); pe != nil && pe.ParamArgMap != nil {
 			if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && !madeFromSameFrame(pe, node.GetEdge()) &&
-				!enteredAbove(parent, node.GetEdge()) {
+				!enteredAbove(parent, node.GetEdge()) && !shadowedInLiteral(arg, pe, node.GetEdge()) {
 				if e := node.GetEdge(); value && e != nil && overwritesParam(e.Caller, arg.GetName(), callPoint(e).pos) {
 					return nil, nil
 				}
@@ -6822,13 +7016,64 @@ func paramViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, value
 	}
 	p := enclosingFrame(node, enclosing, false)
 	if p == nil {
-		return nil, nil
+		if !captured {
+			return nil, nil
+		}
+		return capturedParamViaParent(arg, node, edge)
 	}
 	pe := p.GetEdge()
 	if pe.ParamArgMap == nil {
 		return nil, nil
 	}
 	if callerArg, ok := pe.ParamArgMap[arg.GetName()]; ok && (!value || !overwritesParam(edge.Caller, arg.GetName(), callPoint(edge).pos)) {
+		return &callerArg, p
+	}
+	return nil, nil
+}
+
+// shadowedParam reports whether name, read by a call written in a function
+// literal, is a PROVEN shadow of the defining function's parameter: the literal
+// (or one between) declares a parameter or a local of that name. Binding it to
+// the defining function's argument of the same name would be an invented fact:
+// a wrong status, schema or mount path. A name the call does not read but its
+// callers do (`path := "/loc"+p` written outside the literal) is not shadowed,
+// and a call outside a literal has nothing to shadow it.
+func shadowedParam(edge *metadata.CallGraphEdge, name string) bool {
+	return edge != nil && edge.ParentFunction != nil && slices.Contains(edge.ShadowedParams, name)
+}
+
+// shadowedInLiteral reports whether arg, read in the frame of the function that
+// defines the literal the call is written in, is not that function's parameter
+// (see shadowedParam). A frame for the literal itself, called directly, binds
+// its own parameters and is not restricted.
+func shadowedInLiteral(arg *metadata.CallArgument, pe, edge *metadata.CallGraphEdge) bool {
+	if edge == nil || edge.ParentFunction == nil || pe.Callee.BaseID() != edge.ParentFunction.BaseID() {
+		return false
+	}
+	return shadowedParam(edge, arg.GetName())
+}
+
+// capturedParamViaParent reads a parameter a function literal captures from the
+// function that defines it. No edge calls the literal by name — the router
+// calls it — so the frame for the call written inside it does not exist, and
+// the parameter is bound by the call into the DEFINING function instead
+// (`s.router.Group(func(r chi.Router) { r.Mount(prefix, sub) })` inside
+// `MountRouter(prefix, sub)`, issue #1086). Only a parameter of that function
+// qualifies (CapturedParams): a variable the literal declares for itself, or
+// a parameter of its own that shares the name, is never bound by that call.
+func capturedParamViaParent(arg *metadata.CallArgument, node TrackerNodeInterface, edge *metadata.CallGraphEdge) (*metadata.CallArgument, TrackerNodeInterface) {
+	if edge.ParentFunction == nil || !slices.Contains(edge.CapturedParams, arg.GetName()) {
+		return nil, nil
+	}
+	outer := edge.ParentFunction.BaseID()
+	if outer == "" || outer == edge.Caller.BaseID() {
+		return nil, nil
+	}
+	p := enclosingFrame(node, outer, true)
+	if p == nil {
+		return nil, nil
+	}
+	if callerArg, ok := p.GetEdge().ParamArgMap[arg.GetName()]; ok {
 		return &callerArg, p
 	}
 	return nil, nil
@@ -7204,7 +7449,7 @@ func (e *Extractor) mountedCallerArg(routerArg *metadata.CallArgument, node Trac
 	var found *metadata.CallArgument
 	var foundField []string
 	for i := 0; i < paramHopLimit; i++ {
-		next, at := argViaParent(e.copiedFrom(arg, cur), cur)
+		next, at := argViaParentCaptured(e.copiedFrom(arg, cur), cur)
 		if next == nil || at == nil {
 			break
 		}
@@ -8986,13 +9231,28 @@ type fwdLink struct {
 // every invocation one, and the second verb was never documented (#694).
 // Only route registrations are asked, so no other node's children are
 // materialised for it.
+//
+// So does a call whose result is kept in a variable the function registers
+// through: `q := r.With(mw); q.Get(p, h)` lists the Get under the With, which
+// passes no parameter itself but stands between the Get and the call that
+// bound p (heldForwardsParam, #1247).
+//
+// A call that already forwards can still be that producer. `newRegistrar(r)`
+// passes only r, but `q.Register(a, h)` on the value it returns reads a.
+// Treated as forward-only, its binding keeps r and drops a, and the second
+// path is never documented. When a held call reads a parameter the producer
+// did not pass on, the producer forwards and adds.
 func (e *Extractor) forwardingFrames(node TrackerNodeInterface, parentFrame fwdFrame) (read, own fwdFrame) {
 	if parentFrame.at == nil {
 		return fwdFrame{}, fwdFrame{at: node}
 	}
 	forwards, adds := forwardsParam(node)
-	if !forwards && len(e.routeMatchersFor(node)) > 0 && chainForwardsParam(node) {
+	if !forwards && (len(e.routeMatchersFor(node)) > 0 && chainForwardsParam(node) || heldForwardsParam(node)) {
 		forwards, adds = true, true
+	} else if forwards && !adds && heldForwardsParam(node) {
+		// The call forwards, and a call on the value it produced reads another
+		// parameter. Its forward-only binding would drop that parameter.
+		adds = true
 	}
 	switch {
 	case !forwards:
@@ -9070,7 +9330,7 @@ func (e *Extractor) trimOldest(id int32) int32 {
 // binding however many calls it took.
 func (e *Extractor) rebind(node TrackerNodeInterface, up int32) int32 {
 	bound := node.GetEdge().ParamArgMap
-	pe := node.GetParent().GetEdge()
+	pe := frameEntry(node).GetEdge()
 	m := make(map[string]string, len(bound))
 	for name, arg := range bound {
 		if arg.GetKind() != metadata.KindIdent {
@@ -9138,16 +9398,16 @@ func forwardsParam(node TrackerNodeInterface) (forwards, adds bool) {
 }
 
 // forwardingBinding returns node's call and the parameter bindings its
-// arguments may read — those of the parent call, when that call entered the
-// function node is written in — or a nil binding when node cannot forward:
-// it is an argument, hangs from one, or its parent only shares a parameter's
-// name (madeFromSameFrame, enteredAbove).
+// arguments may read — those of the call that entered the function node is
+// written in (frameEntry) — or a nil binding when node cannot forward: it is
+// an argument, hangs from one, or the call it hangs from only shares a
+// parameter's name (madeFromSameFrame, enteredAbove).
 func forwardingBinding(node TrackerNodeInterface) (*metadata.CallGraphEdge, map[string]metadata.CallArgument) {
 	if node.GetArgument() != nil {
 		return nil, nil
 	}
 	edge := node.GetEdge()
-	parent := node.GetParent()
+	parent := frameEntry(node)
 	if edge == nil || parent == nil || parent.GetArgument() != nil {
 		return nil, nil
 	}
@@ -9156,6 +9416,65 @@ func forwardingBinding(node TrackerNodeInterface) (*metadata.CallGraphEdge, map[
 		return nil, nil
 	}
 	return edge, pe.ParamArgMap
+}
+
+// frameEntry returns the node a call node's function was entered through: its
+// parent, or, for a call made on a value the same function keeps in a variable,
+// the first ancestor past the calls that produced the value. `q := r.With(mw);
+// q.Get(p, h)` hangs the Get under the With, and the With under the call of the
+// helper both are written in. An argument node ends the climb: it is a frame,
+// or stands for the value it passes.
+func frameEntry(node TrackerNodeInterface) TrackerNodeInterface {
+	p := node.GetParent()
+	if node.GetArgument() != nil {
+		return p
+	}
+	for p != nil && p.GetArgument() == nil && p.GetEdge() != nil && madeFromSameFrame(p.GetEdge(), node.GetEdge()) {
+		p = p.GetParent()
+	}
+	return p
+}
+
+// heldForwardsParam reports whether a call the same function makes on the value
+// node's call produced reads a parameter node's own call could forward. It is
+// asked of every call, so it reads the tree's relations and materialises no
+// child.
+func heldForwardsParam(node TrackerNodeInterface) bool {
+	n, ok := node.(*LazyNode)
+	if !ok || len(n.tree.receiverChildren[n.GetKey()]) == 0 {
+		return false
+	}
+	edge, bound := forwardingBinding(node)
+	if bound == nil {
+		return false
+	}
+	// A variable written from itself (`g = g.Group("/x")`) can list a producer
+	// beneath itself.
+	seen := map[string]bool{}
+	var reads func(key string) bool
+	reads = func(key string) bool {
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+		for _, calls := range [][]*metadata.CallGraphEdge{n.tree.receiverChildren[key], n.tree.chainChildren[key]} {
+			for _, call := range calls {
+				if !madeFromSameFrame(edge, call) {
+					continue
+				}
+				for _, arg := range call.Args {
+					if readsParam(arg, bound) {
+						return true
+					}
+				}
+				if reads(strings.TrimPrefix(call.Callee.ID(), "*")) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return reads(n.GetKey())
 }
 
 // chainForwardsParam reports whether a call chained onto node's call reads a
@@ -9260,6 +9579,13 @@ func readsParam(arg *metadata.CallArgument, bound map[string]metadata.CallArgume
 // its argument; keyed by the Mount alone, whichever copy the walk met first
 // stood for all of them. A call whose parent is a call pays nothing.
 //
+// A parent written in the node's own function is no invocation either: it made
+// the value the node is called on. `q := r.With(mw); q.Get(path, h)` in a
+// helper hangs the Get under the With, and both calls of the helper reach that
+// one With, so the second was dropped as already seen (#1247). The call that
+// entered the function (frameEntry) is named as well, for the node and for the
+// call an argument belongs to.
+//
 // The last component is the frame the node reads its forwarded values from
 // (forwardingFrames), and only when it lies above the parent: the call, or
 // chain of calls, whose arguments a forwarding chain reads its values from. A
@@ -9277,27 +9603,60 @@ func readsParam(arg *metadata.CallArgument, bound map[string]metadata.CallArgume
 // It is carried down the walk, so naming it costs nothing per child, and it
 // sits above the parent only inside a chain of forwarding calls, so a walk
 // over ordinary helpers keys exactly as before.
+//
+// An argument of a call that may run one of several functions names the
+// function too (argOneOf): each has its own copy of the argument, with the same
+// key and the same parent, and other routes beneath it.
 func visitKey(node TrackerNodeInterface, frame fwdFrame, mountPath string) string {
-	key := node.GetKey() + "@" + mountPath
+	key := node.GetKey() + argOneOf(node) + "@" + mountPath
 	parent := node.GetParent()
 	if parent == nil {
 		return key
 	}
-	key += "|" + parent.GetKey()
+	key += "|" + parent.GetKey() + argOneOf(parent)
 	if frame.at != nil && frame.at != node && (frame.at != parent || frame.id != 0) {
 		key += "|^" + frame.identity()
 	}
-	p := parent
+	entry := frameEntry(node)
+	if entry == nil {
+		return key
+	}
+	if entry != parent {
+		key += "|" + entry.GetKey()
+	}
+	p := entry
 	for p.GetArgument() != nil {
 		if p = p.GetParent(); p == nil {
 			return key
 		}
-		key += "|" + p.GetKey()
+		key += "|" + p.GetKey() + argOneOf(p)
 	}
-	if node.GetArgument() != nil || p != parent {
-		if gp := p.GetParent(); gp != nil {
+	if node.GetArgument() != nil || p != entry {
+		gp := p.GetParent()
+		if gp != nil {
 			key += "|" + gp.GetKey()
+		}
+		if in := frameEntry(p); in != nil && in != gp {
+			key += "|" + in.GetKey()
 		}
 	}
 	return key
+}
+
+// argOneOf names the function an argument node's call runs, when the variable
+// the call goes through may hold one of several (metadata.CallGraphEdge.OneOf).
+// With `reg(g)` running regA or regB, both hang a frame of g beneath the router
+// g holds, and the routes of the second were dropped as already seen once the
+// router was mounted (issue #1250). Empty for every other node.
+func argOneOf(node TrackerNodeInterface) string {
+	if node.GetArgument() == nil {
+		return ""
+	}
+	if edge := node.GetEdge(); edge != nil && edge.OneOf {
+		if edge.OneOfKey != "" {
+			return "=" + edge.OneOfKey
+		}
+		return "=" + edge.Callee.ID()
+	}
+	return ""
 }

@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -125,8 +125,9 @@ than guessing one option. Where it stops:
   [`securityMappings`](docs/CONFIGURATION.md#security-security-securityschemes-securitymappings),
   and check the routes you expect to be protected.
 - **Some wiring loses a route or its prefix without a warning**, such as routes
-  registered through a function kept in a local variable
-  ([#999](https://github.com/ehabterra/apispec/issues/999)). Compare the number
+  registered through a local variable that may hold one of two functions, or a chi
+  sub-router kept in a variable and mounted inside a callback
+  ([#1205](https://github.com/ehabterra/apispec/issues/1205)). Compare the number
   of operations with what you expect on the first run.
 - **Responses written by middleware on a group or a router** (`Use`,
   `Group(p, mw)`, chi's `With`) — an auth middleware's `401`, a rate limiter's
@@ -208,9 +209,9 @@ Why that diff is worth reviewing:
 | Category | Fails when | What it costs the document |
 |---|---|---|
 | `security` | middleware that looks like authentication has no `securityMappings` entry, a middleware variable could not be read, or a chi router from `With` is used in a way that loses its middleware ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)) | the endpoints behind it are documented as **public** |
-| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, or nothing matched | the endpoint is **missing entirely** |
+| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, nothing matched, or a function called through a variable registers it on a router that could not be found | the endpoint is **missing entirely**, or in the last case documented at a path that **may lack its prefix** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
-| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`) cut the walk short | a whole operation can be **missing or at a wrong path** (`--max-children`), or read as finished with **fewer params/responses** than the code has |
+| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`, `--max-args`) cut the walk short | a whole operation can be **missing or at a wrong path** (`--max-children`), or read as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
 
 A green `--strict` run means APISpec found no gap it can recognise, not that
@@ -499,13 +500,15 @@ large ones need the node budgets raised.
 | Max nodes / tree | 50,000 | `--max-nodes` | routes go **missing** — raise it |
 | Max nodes / route | 1,000,000 | `--max-nodes-per-route` | one named route is **less detailed** |
 | Max children / node | 500 | `--max-children` | what one function registers beyond 500 (routes written where the router is made count together) is **missing or at a wrong path**; a call to a helper that registers routes counts too. The run logs the function and `--strict` fails |
+| Max args / call | 100 | `--max-args` | arguments after the 100th are ignored, so a route can lose its handler and with it its **params/responses**. The run logs the call and `--strict` fails |
 | Max instances / key | 75 | `--max-instances-per-key` | a shared helper's copies are capped, so some response bodies may be empty |
 
 When max nodes or max nodes per route runs out, the run logs where it happened
 and `--strict` fails; so does max children, for route registrations (below a
 route, calls beyond it are left out without a report,
-[#1214](https://github.com/ehabterra/apispec/issues/1214)). Max instances is logged and does not fail
-`--strict` by itself; `--max-args` is silent ([#1212](https://github.com/ehabterra/apispec/issues/1212)). The engine is
+[#1214](https://github.com/ehabterra/apispec/issues/1214)), and max args, when an
+ignored argument would have added to the document. Max instances is logged and
+does not fail `--strict` by itself. The engine is
 lazy — subtrees are expanded only along the paths a query actually touches.
 
 📖 The reasoning behind each limit, measured trade-offs and profiling:
@@ -588,6 +591,9 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alunoxd"><img src="https://github.com/lunoxd.png?size=96" width="48" height="48" alt="@lunoxd" title="@lunoxd"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ATheGuyDangerous"><img src="https://github.com/TheGuyDangerous.png?size=96" width="48" height="48" alt="@TheGuyDangerous" title="@TheGuyDangerous"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Acxh1145147"><img src="https://github.com/cxh1145147.png?size=96" width="48" height="48" alt="@cxh1145147" title="@cxh1145147"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AYYRise"><img src="https://github.com/YYRise.png?size=96" width="48" height="48" alt="@YYRise" title="@YYRise"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ASH20RAJ"><img src="https://github.com/SH20RAJ.png?size=96" width="48" height="48" alt="@SH20RAJ" title="@SH20RAJ"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aloaff123"><img src="https://github.com/loaff123.png?size=96" width="48" height="48" alt="@loaff123" title="@loaff123"></a>
 </p>
 <!-- contributors:end -->
 <!-- markdownlint-enable MD033 -->

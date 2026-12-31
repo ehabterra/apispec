@@ -203,7 +203,7 @@ type Metadata struct {
 
 	// recordable caches recordableVars per function. Not serialised.
 	recordableMu sync.Mutex
-	recordable   map[*ast.FuncDecl]map[string]bool
+	recordable   map[*ast.FuncType]map[string]bool
 
 	Callers         map[string][]*CallGraphEdge `yaml:"-"`
 	ParentFunctions map[string][]*CallGraphEdge `yaml:"-"`
@@ -308,6 +308,25 @@ type Metadata struct {
 	// literalFieldStores.
 	literalFieldCalls map[*ast.CallExpr]string
 
+	// localCallees names the function a call through a local variable runs
+	// (`reg := func…; reg(g)`), where it can be pinned to one. Filled before
+	// anything is recorded and read through calledAs; keyed by syntax nodes, so
+	// it is dropped with the other generation caches.
+	localCallees map[*ast.CallExpr]ast.Expr
+
+	// localCalleeAlts lists the functions a call through a local variable may
+	// run when an if leaves one of several in that variable (issue #1250).
+	// Kept and dropped with localCallees.
+	localCalleeAlts map[*ast.CallExpr][]ast.Expr
+
+	// onlyCalled holds the function literals of local variables that are never
+	// used but to call them, so that every call of the literal is known. Kept
+	// and dropped with localCallees.
+	onlyCalled map[*ast.FuncLit]bool
+
+	// valueUses is what ValueUseAt answers, by the position of the argument.
+	valueUses map[string]ValueUse
+
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	tagValues map[ast.Expr]*KnownInts
@@ -348,6 +367,9 @@ type Metadata struct {
 	// Mutex for thread-safe cache access
 	cacheMutex sync.RWMutex `yaml:"-"`
 
+	// funcFactsByFile caches ownParamArgs' reading of each file.
+	funcFactsByFile sync.Map `yaml:"-"`
+
 	// Framework dependency analysis
 	FrameworkDependencyList *FrameworkDependencyList `yaml:"framework_dependency_list,omitempty"`
 
@@ -362,6 +384,13 @@ type Metadata struct {
 	// detectLitDispatch (issue #382). A METHOD does have a record, so its
 	// dispatch lives there instead (Method.Dispatch).
 	LitDispatch map[string]DispatchScope `yaml:"lit_dispatch,omitempty"`
+
+	// MethodSpans are, by file, the stretches that some verbs never enter, and
+	// RequestMethodWritten that the program rewrites a request's method, which
+	// makes a route's verb say nothing about them. Not serialised, like
+	// ThroughVariable, which their one reader needs too.
+	MethodSpans          map[string][]MethodSpan `yaml:"-"`
+	RequestMethodWritten bool                    `yaml:"-"`
 
 	// ExternalTypes records facts about external (third-party) named types
 	// referenced anywhere in the analyzed code, keyed by full import path
@@ -1861,7 +1890,8 @@ type PackageVar struct {
 
 // CallArgument represents a function call argument or expression
 type CallArgument struct {
-	idstr    string
+	// Keep the cached string header off arguments whose ID is never requested.
+	idstr    *string
 	Kind     int                    `yaml:"kind"`              // ident, literal, selector, call, raw
 	Name     int                    `yaml:"name,omitempty"`    // for ident
 	Value    int                    `yaml:"value,omitempty"`   // for literal
@@ -1937,6 +1967,12 @@ type CallArgument struct {
 	GenericTypeName int `yaml:"generic_type_name,omitempty"` // The generic type parameter name (e.g., "TRequest", "TData")
 
 	ReceiverType *CallArgument `yaml:"receiver_type,omitempty"` // The type of the receiver
+
+	// Runs is, for a call through a local variable (`mk()` after `mk := func…`),
+	// the function the variable holds there; nil when Fun names the callee
+	// itself or the variable cannot be pinned to one. Fun stays the call as
+	// written; Runs gives it the identity the call graph records it under.
+	Runs *CallArgument `yaml:"runs,omitempty"`
 
 	// Reference to metadata for StringPool access
 	Meta *Metadata `yaml:"-"`
@@ -2118,8 +2154,8 @@ func (a *CallArgument) TypeParams() map[string]string {
 func (a *CallArgument) ID() string {
 	var pos string
 
-	if a.idstr != "" {
-		return a.idstr
+	if a.idstr != nil {
+		return *a.idstr
 	}
 
 	position := a.GetPosition()
@@ -2129,12 +2165,12 @@ func (a *CallArgument) ID() string {
 
 	id, typeParam := a.id(".")
 
-	a.idstr = id + typeParam + pos
-
-	a.idstr = strings.TrimPrefix(a.idstr, "*")
-	a.idstr = strings.TrimPrefix(a.idstr, "&")
-
-	return a.idstr
+	full := strings.TrimPrefix(id+typeParam+pos, "*")
+	full = strings.TrimPrefix(full, "&")
+	if full != "" {
+		a.idstr = &full
+	}
+	return full
 }
 
 // ID returns a unique identifier for the call argument
@@ -2198,8 +2234,12 @@ func (a *CallArgument) id(sep string) (string, string) {
 		}
 		return a.Sel.GetName(), typeParam
 	case KindCall:
-		if a.Fun != nil {
-			funID, funTypeParam := a.Fun.id(".")
+		fun := a.Fun
+		if a.Runs != nil {
+			fun = a.Runs
+		}
+		if fun != nil {
+			funID, funTypeParam := fun.id(".")
 			if funTypeParam != "" {
 				typeParam = funTypeParam
 			}
@@ -2501,11 +2541,43 @@ type CallGraphEdge struct {
 
 	StaticCallee bool `yaml:"-"`
 
-	// CalleeVariable marks a call whose callee expression is a local variable or
-	// parameter (not a declared function). Callee.ID() still carries pkg.name,
+	// CalleeVariable marks an unresolved call through a local variable or
+	// parameter. Callee.ID() still carries pkg.name,
 	// so the spec layer must not expand a package function that merely shares
 	// the name (issue #1038). Not serialized, like StaticCallee.
 	CalleeVariable bool `yaml:"-"`
+
+	// ThroughVariable marks a call through a local variable that was pinned to
+	// the function it holds (see recordLocalCallees), and so has that function
+	// as its callee. Not serialized, like StaticCallee.
+	ThroughVariable bool `yaml:"-"`
+	// OneOf marks a ThroughVariable call whose variable an if may leave as one
+	// of several functions (issue #1250). Each has an edge like this one, at the
+	// same position and with the same arguments. Two method values can name the
+	// same method, so OneOfKey, not the callee alone, tells the edges apart.
+	OneOf bool `yaml:"-"`
+	// OneOfKey is the position of the function expression this alternative
+	// runs. Empty when OneOf is false. Not serialized.
+	OneOfKey string `yaml:"-"`
+	// CalleeOnlyCalled marks a ThroughVariable call of a function literal that is
+	// used in no other way: not handed on, stored or copied. All its calls are
+	// then in the call graph. Not serialized, like StaticCallee.
+	CalleeOnlyCalled bool `yaml:"-"`
+
+	// OwnParamArgs has a bit for each argument that is, by its go/types object,
+	// a parameter of the function the call is written in and never written (the
+	// function itself, not one around it). Not serialized, like OnLocal.
+	OwnParamArgs uint32 `yaml:"-"`
+	// OwnParamReceiver is the same for the router the call is made on, when that
+	// is a plain identifier.
+	OwnParamReceiver bool `yaml:"-"`
+
+	// OnLocal marks a method call on a parameter or another local variable of the
+	// function it is written in (`g.GET(…)` in `func reg(g *gin.RouterGroup)`),
+	// or on a field of one or of the method's receiver (`s.g.GET(…)`). A variable
+	// a literal captures is described by Capture instead. Not serialized, like
+	// StaticCallee.
+	OnLocal bool `yaml:"-"`
 
 	// Spread records that the call's final argument is spread with `...`:
 	// `r.Get(pattern, h...)` passes the slice h as the variadic elements
@@ -2533,6 +2605,22 @@ type CallGraphEdge struct {
 
 	// NEW: Parent function tracking for function literals
 	ParentFunction *Call `yaml:"parent_function,omitempty"` // The function that contains this call (for function literals)
+
+	// CapturedParams names the parameters of an enclosing function that the
+	// arguments of a call written in a function literal read: the literal
+	// captures them, and the call into the function that defines it binds
+	// them. A parameter of the literal itself, or a variable it declares, is
+	// not listed, so a name the literal shadows is never taken for the outer
+	// one. Sorted; nil for the many calls that capture none.
+	CapturedParams []string `yaml:"-"`
+
+	// ShadowedParams names the variables the arguments of a call written in a
+	// function literal read that share the name of a parameter of the function
+	// that defines the literal but are another variable (a parameter of the
+	// literal, of a literal between, or a local it declares). Only a proved
+	// shadow of a name the call itself reads is listed. Sorted; nil for the
+	// many calls that shadow nothing.
+	ShadowedParams []string `yaml:"-"`
 
 	// ArgParams is the declared parameter type of each argument, recorded only
 	// for a call that passes an HTTP status constant (see ArgParams).

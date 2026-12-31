@@ -9,24 +9,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A middleware that answers 401 through a library function is named in the
-  report of guards without a security scheme.** `rest.RespondWithError(w,
-  http.StatusUnauthorized, ...)` and its like hand the response writer and the
-  status to code that is not analysed, so the middleware showed no sign of
-  authentication and the operations behind it were documented as public with
-  nothing said. It is named now when the call gives a response writer (or the
-  framework's context) and a 401 constant to a function outside the analysed
-  packages, on gin, echo, chi, fiber, mux and net/http alike. It is a report
-  only: no scheme is invented, and a handler that answers 401 the same way is
-  not named (#1234, #373).
-- **A router that is first a copy of another and replaced under an `if` is
-  documented at both paths.** With `var api fiber.Router = app` and
-  `if base != "" { api = app.Group(base) }` (or `g := pub; if on { g = pub.Group("/priv") }`),
-  only the replacement was documented, so the routes served without the prefix
-  were missing, including every route a helper registers on the variable and
-  every group made from it. Both are documented now, and a prefix held in a
-  variable is a declared path parameter on the paths under it. Several
-  independent `if`s give every combination.
+- **The Homebrew and release binaries read projects that ask for Go 1.27.** They
+  were built with Go 1.26, and a binary cannot read a module that needs a newer Go
+  than its own: the run stopped with "no valid packages found - all 97 packages
+  contain errors". They are built with the newest stable Go now. When no package
+  can be loaded, the message gives the reason, and for this one how to install a
+  build that works (#1253).
+- **chi: every call of a helper that keeps `With(...)` in a variable is
+  documented.** With `q := r.With(logged); q.Get(p, h)` in a helper, only the
+  route of its first call was, and `--strict` passed. The same for `Group` and
+  `Route` on the router it keeps, and for a value a constructor returns
+  (#1247, thanks @JayChauhan2 in #1251).
+- **A router mounted through one helper at two levels has both prefixes.** With
+  `func mount(r chi.Router, p string, s http.Handler) { r.Mount(p, s) }` called
+  for the inner and the outer router, the inner prefix was lost, and the routes
+  were documented at paths that nothing serves. The same for gin
+  (#1248, thanks @JayChauhan2 in #1255).
+- **Routes registered through a variable that an `if` may replace are documented
+  for both functions.** With `reg := public` and `if admin { reg = private }`,
+  nothing that `reg(r.Group("/v1"))` registers was, and `--strict` passed. A
+  function that cannot be in the variable at the call is left out. A handler
+  wrapped by such a variable keeps its parameters and statuses
+  (#1250, thanks @JayChauhan2 in #1256).
+- **A call with more than 100 arguments is reported when an ignored one matters,
+  and `--strict` fails.** Arguments after the 100th are not read, so a gin route
+  with 99 middleware in one call lost its handler and was documented with only the
+  `default` response, with no message. The run now names the call and the flag
+  (`--max-args`), and `--strict` fails in the `truncation` category, so a CI job
+  can fail now where it passed. Arguments that change nothing in the document are
+  not reported, and the document is unchanged. The report includes a call inside
+  another ignored argument, such as `wrap(mw, h)`
+  (#1212, #1262, thanks @Aarpit688 in #1243 and @JayChauhan2 in #1271).
+- **A fixed-size array in a struct is an array, and enum values are on its items.**
+  `*[2]Status`, `map[string][2]Status` and `[2]Status` were documented as one
+  string when `Status` is a named string, and a struct that uses `[2]User` twice had
+  an unknown type for the second one. For `map[string][]Status` and `[][]Status`,
+  the enum was on the array, where no value can match it.
+- **Fields of generic structs have the real type at any depth.** For
+  `Result[User]`, a field `Page[T]` was documented as `Page_T` and
+  `map[string]*T` as a map of `T`, an empty object that all instances shared. The
+  fields of an embedded `Page[T]` were missing. Component names such as
+  `Page_T` are replaced by `Page_User` on regeneration
+  (#1219, thanks @ANIRUDH-SJ in #1265).
+- **A `[N]byte` is documented as an array of numbers.** That is what
+  `encoding/json` writes for it; only a `[]byte` is a base64 string. A type such
+  as `type Hash [32]byte` with its own `MarshalText` or `MarshalJSON` stays a
+  string, with a note that this is a guess for `MarshalJSON` (#1267).
+- **A type argument is read in the package that writes it.** For a field
+  `response.Page[Item]`, the `Item` was looked up in package `response`: it was
+  documented as an unknown type, or as the `Item` of `response` when there is one.
+  The component is named like the one of a response body now, for example
+  `response_Page_main_Item` instead of `response_Page_Item` (#1269).
+- **Query, path and form parameters of a generic struct have their type.**
+  `c.ShouldBindQuery(&f)` with a `Filter[int]` documented a field `T` as an unknown
+  type. The same for the elements of a generic named slice
+  (`type List[T any] []Pair[string, T]`), and for a `map[string]T` of
+  `time.Time` (#1269).
+
+### Security
+
+- `golang.org/x/text` is updated to v0.39.0, which fixes CVE-2026-56852. Only the
+  tests use it: apispec's commands and packages do not import it (#1261).
+
+## [0.5.22] - 2026-12-31
+
+A mistake of v0.5.21 is fixed: a router or group chained in one statement and kept
+in a variable lost its second prefix. Routes that were missing are documented:
+those behind a router mounted inside a chi `Group` callback, behind a server that a
+closure starts, registered by a helper in a local variable
+(`handle := func(pattern string, h http.HandlerFunc) { … }`), or on a router that
+an `if` replaces. gin's binder calls document their request body, and generic
+handlers show their real types. `--strict` can now fail
+where it passed before: unmapped auth middleware is reported on gin, fiber and echo
+too, and so is a function with more than 500 routes. Paths, operation ids and
+component names can change on regeneration; see Fixed. To stay on the earlier
+output for now, install `@v0.5.21`.
+
+### Fixed
+
 - **A subrouter or group chained in one statement and kept in a variable keeps
   every prefix.** A mistake of v0.5.21: in any function other than `main`,
   `s := r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()` documented
@@ -40,24 +100,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   your own, such as `v1(r).Group("/q")`, are not changed by this: they are
   documented as in v0.5.21, without the second prefix (#1215)
   (#1184, #1070).
-- **A generic handler factory called with written type arguments is documented.**
-  `handle[Item, User](fn)` documented no request body and no response, while
-  `handle(fn)` was complete. Both are now documented the same, and so is a call
-  that writes only some of its type arguments. The operationId of such a route
-  changes: it no longer starts with `*` or consists of the type arguments alone.
-  A route whose call leaves the type arguments out can get a new operationId too,
-  when it shares its factory with such a call (#1176).
-- **Component names no longer hold characters OpenAPI refuses.** A type argument
-  such as `*User` gave `Env_*User`, which made the document invalid. A pointer
-  is now written `ptr--` (`Env_ptr--User`, beside `Env_User`), and any other such
-  character as `-0` and its code point. Names that were valid are unchanged.
-- **A generic envelope written by a generic function is documented with its type
-  arguments.** `Env[T]{Data: v}` in a handler factory or a generic helper, as a
-  request body or a response, documented a component named after the parameter
-  (`Env_T`), shared by every route. It is now `Env_User`, one for each type
-  argument. Where the argument cannot be known, `data` is the unconstrained
-  schema
-  ([#1192](https://github.com/ehabterra/apispec/issues/1192)).
+- **A router mounted inside a `Group` callback, and a server started by a
+  closure, are documented.** A helper such as `func (s *Server) MountRouter(p
+  string, h http.Handler) { s.router.Group(func(r chi.Router) { r.Mount(p, h) }) }`
+  documented the mounted routes at the root, or dropped them: the call in the
+  callback could not read the router and prefix it captured from the helper. And
+  a cobra command whose `Run` starts the server through a function that returns
+  a closure was judged to register no routes, so everything under it was
+  missing, with nothing reported. On navidrome 137 operations became 374: 103 of
+  the old ones moved under their `/rest` prefix and 237 are new (the Native API,
+  Jellyfin, the public share pages). The 34 Subsonic operations that stay at the
+  root there are the instance cap (#1227); paths built from `path.Join` with a
+  configuration value are still wrong (#1228). Values a literal reads through a
+  captured parameter are left as before (#1238) (#1086).
+- **Routes registered through a local function variable are documented.** A
+  function held in a local variable (`reg := func(g *gin.RouterGroup) { … }`,
+  then `reg(r.Group("/g"))`) registered nothing; its routes are now documented
+  under the prefix of the group it is called with, as for a declared function.
+  A method value keeps its router (`get := g.GET` documents `/mv/get`).
+  A helper that captures its router and is called once per route
+  (`handleFunc := func(pattern string, h …) { mux.HandleFunc(pattern, h) }`)
+  documents every call with its own path, method and types; it documented
+  nothing, or one `/api/{path}`.
+  When more than one function can reach the call, as after a reassignment on a
+  branch or through a pointer method, or when the method value's receiver name
+  means another variable at the call or the receiver is a field, the call is
+  left as before. When the call doesn't tell which router the function is given,
+  the route is documented at the path that is known and reported as one that may
+  lack its prefix: `--strict` fails on it, and `Generator.UnknownPrefixes()`
+  lists it. When the call doesn't tell the path itself, the route is left out
+  and reported (#999, thanks @abdelrahmanwesamgad in #1027).
+- **A path a helper joins and passes to another helper is read.** With
+  `get := func(p string, h …) { handle("GET "+p, h) }`, or the same as declared
+  functions, the routes were left out and reported. They are documented now.
+- **A route that lost the prefix of a router kept in a struct field is
+  reported.** After `lost(s.router)` and `r.Mount("/api", s.router)`, the routes
+  of `lost` are documented without `/api`, as before, but silently. `--strict`
+  now fails on them and `Generator.UnknownPrefixes()` lists them.
+- **gin and echo: a router mounted through `http.StripPrefix` is documented
+  under its prefix.** With `r.Any("/v1/*path", gin.WrapH(http.StripPrefix("/v1",
+  api)))`, or echo's `WrapHandler`, the routes of `api` were documented without
+  `/v1` or not at all, and the mount as one `/v1/{path}` operation. They are
+  documented at `/v1/…` now. A mount whose router is not found keeps that
+  operation.
+- **A route whose router is mounted out of sight is reported.** When a program
+  makes a router, fills it in another function and mounts it from a struct field
+  (`s := &server{api: m}`, `root.Mount("/v1", s.api)`), the prefix can be missing
+  from the path. `--strict` now names such a route instead of passing.
+- **gin's binder calls document the request body** (`ShouldBindWith`,
+  `ShouldBindXML` and the like, also through a helper) under the media type of
+  the binder (#1080, thanks @loaff123 in #1087). On a `GET`, where gin reads no
+  body, `Bind`, `ShouldBind` and `binding.Form` document the struct's fields as
+  query parameters; before, a `GET` with `ShouldBind` had a JSON body. The field
+  names of a TOML body come from its `toml` tags, and a plain text body is a
+  string. On gotify, 16 operations have a request body; it was 4.
+- **A router that is first a copy of another and replaced under an `if` is
+  documented at both paths.** With `var api fiber.Router = app` and
+  `if base != "" { api = app.Group(base) }` (or `g := pub; if on { g = pub.Group("/priv") }`),
+  only the replacement was documented, so the routes served without the prefix
+  were missing, including every route a helper registers on the variable and
+  every group made from it. Both are documented now, and a prefix held in a
+  variable is a declared path parameter on the paths under it. Several
+  independent `if`s give every combination. A handler that is now documented at
+  two paths gets a new operationId at both, made from the verb and the path,
+  because an operationId must be unique: `…/ui/rest.AppInfo` became `getAppInfo` and
+  `getByAppBasePathAppInfo`. Client code generated from the spec changes its method
+  names (#1199).
 - **Auth middleware without a mapping is now reported on gin, fiber and echo.**
   Middleware that reads `c.GetHeader("Authorization")`, a cookie or a query
   value such as `c.QueryParam("api_key")`, or answers 401, was reported only on
@@ -69,15 +177,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shared error helper
   ([#1210](https://github.com/ehabterra/apispec/issues/1210)). Choosing
   the categories `--strict` gates on also works, but hides real findings. The
-  spec itself does not change.
-
+  spec itself does not change (#1202).
+- **A middleware that answers 401 through a library function is named in the
+  report of guards without a security scheme.** `rest.RespondWithError(w,
+  http.StatusUnauthorized, ...)` and its like hand the response writer and the
+  status to code that is not analysed, so the middleware showed no sign of
+  authentication and the operations behind it were documented as public with
+  nothing said. It is named now when the call gives a response writer (or the
+  framework's context) and a 401 constant to a function outside the analysed
+  packages, on gin, echo, chi, fiber, mux and net/http alike. It is a report
+  only: no scheme is invented, and a handler that answers 401 the same way is
+  not named (#1234, #373).
 - **A function that registers more than 500 routes is reported, and `--strict`
   fails.** Past the 500th registration (or helper call) in one function, or
   written together where one router is made, routes went missing or were
   documented at a wrong path, with no message. The run now names the function
   and the flag (`--max-children`), and `--strict` fails in the `truncation`
   category, so a CI job can fail now where it passed. The generated document is
-  unchanged.
+  unchanged (#1204).
+- **A generic handler factory called with written type arguments is documented.**
+  `handle[Item, User](fn)` documented no request body and no response, while
+  `handle(fn)` was complete. Both are now documented the same, and so is a call
+  that writes only some of its type arguments. The operationId of such a route
+  changes: it no longer starts with `*` or consists of the type arguments alone.
+  A route whose call leaves the type arguments out can get a new operationId too,
+  when it shares its factory with such a call (#1176, thanks
+  @YYRise in #1177).
+- **A generic envelope written by a generic function is documented with its type
+  arguments.** `Env[T]{Data: v}` in a handler factory or a generic helper, as a
+  request body or a response, documented a component named after the parameter
+  (`Env_T`), shared by every route. It is now `Env_User`, one for each type
+  argument. Where the argument cannot be known, `data` is the unconstrained
+  schema
+  ([#1192](https://github.com/ehabterra/apispec/issues/1192)).
+- **A generic value with a pointer type argument, written straight into a call, is
+  documented with its type.** `Encode(Env[*User]{…})` documented a component `Env`
+  whose `data` was a component named `T`, and `Encode(Env[[]*User]{})` an array of
+  anything. Both now show `User`, as they already did when the value was held in a
+  variable first. A second type argument is no longer read in the place of one that
+  has no name, such as an anonymous struct (#1223, thanks
+  @JayChauhan2 in #1229).
+- **A handler factory inside a generic wrapper keeps its own type.** When both name
+  their type parameter `T`, `wrap(User{}, echo(Item{}))` documented the wrapper's
+  `User` as the request body and response of the route. It is now `Item` (#1224,
+  thanks @JayChauhan2 in #1233).
+- **Component names no longer hold characters OpenAPI refuses.** A type argument
+  such as `*User` gave `Env_*User`, which made the document invalid. A pointer
+  is now written `ptr--` (`Env_ptr--User`, beside `Env_User`), and any other such
+  character as `-0` and its code point. Names that were valid are unchanged.
+- **A verb list with a WebDAV verb in it keeps the others.** When a project's own
+  router method hands the list on as one string (`r.Methods("GET,PROPFIND",
+  "/files", h)`), the route was documented as `POST /files`, because one verb that
+  OpenAPI has no place for made the whole list unreadable. It is now `GET /files`.
+  The same goes for `SEARCH`, `ACL` and the other known extension methods. A list
+  with a word that is not a verb is still not read, and neither is a list that the
+  method splits itself (`strings.Split(verbs, ",")`): that stays `POST` (#1242) (#775, thanks
+  @SH20RAJ in #1241).
+- **The position of a call in a long chain is counted right.** From the third call
+  on, `chain_depth` in the `--write-metadata` output started again at 1, and the
+  insight report showed the same small numbers. No OpenAPI document changed in
+  the projects we compared (#1213, thanks @JayChauhan2 in #1240).
 
 ## [0.5.21] - 2026-12-29
 
@@ -3113,7 +3272,8 @@ Baseline release. Static-analysis OpenAPI 3.1 generation for gin, echo, chi,
 fiber, gorilla/mux, and net/http, with framework-agnostic auth detection, a
 structured type model, and the `apispecui`/`apidiag` companion tools.
 
-[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.21...HEAD
+[Unreleased]: https://github.com/ehabterra/apispec/compare/v0.5.22...HEAD
+[0.5.22]: https://github.com/ehabterra/apispec/compare/v0.5.21...v0.5.22
 [0.5.21]: https://github.com/ehabterra/apispec/compare/v0.5.20...v0.5.21
 [0.5.20]: https://github.com/ehabterra/apispec/compare/v0.5.19...v0.5.20
 [0.5.19]: https://github.com/ehabterra/apispec/compare/v0.5.18...v0.5.19

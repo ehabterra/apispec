@@ -37,9 +37,11 @@ import (
 //  1. **Already reachable is left alone.** An entrypoint that main can reach is
 //     expanded through its real call path, with whatever mount context that path
 //     carries. Rooting it again would document the same routes twice.
-//  2. **Must be able to reach a route registration.** Answered by the same
-//     bottom-up SCC pass the extractor uses for param accessors and middleware,
-//     so a subcommand that indexes photos or runs migrations is never expanded.
+//  2. **Must be able to reach a route registration.** Answered by routeReachSet,
+//     which follows a closure to the function that wrote it as well as the call
+//     edges: a server started by a closure that is handed to a runner is not
+//     called by anything, and a calls-only answer said "no routes" for it (#1086).
+//     So a subcommand that indexes photos or runs migrations is never expanded.
 //     This is what keeps the cost proportional to routing code rather than to
 //     the number of subcommands.
 //
@@ -51,7 +53,7 @@ func entrypointRoots(meta *metadata.Metadata, candidates []string, routeMatch fu
 	}
 
 	reachedFromMain := functionsReachableFromMains(meta)
-	registers := reachesMatch(meta, routeMatch)
+	registers := routeReachSet(meta, routeMatch)
 
 	var out []string
 	stats := EntrypointStats{Declared: len(candidates)}
@@ -59,7 +61,7 @@ func entrypointRoots(meta *metadata.Metadata, candidates []string, routeMatch fu
 		switch {
 		case reachedFromMain[key]:
 			stats.AlreadyReachable++
-		case !registers[key]:
+		case !registers[metadata.StripToBase(key)]:
 			stats.NoRoutes++
 		default:
 			out = append(out, key)
@@ -115,40 +117,6 @@ func functionsReachableFromMains(meta *metadata.Metadata) map[string]bool {
 		}
 	}
 	return seen
-}
-
-// reachesMatch returns the set of function base keys from which an edge matching
-// match is transitively reachable — the tree-side twin of Extractor.reachSet,
-// same one-pass-over-the-condensation shape, without needing an extractor.
-func reachesMatch(meta *metadata.Metadata, match func(*metadata.CallGraphEdge) bool) map[string]bool {
-	scc := metadata.BuildCallGraphSCC(meta)
-	compReaches := make([]bool, len(scc.Components))
-	for c, comp := range scc.Components {
-		reached := false
-		for _, member := range comp {
-			for _, edge := range meta.Callers[member] {
-				if match(edge) {
-					reached = true
-					break
-				}
-				if calleeComp, ok := scc.ComponentOf[edge.Callee.BaseID()]; ok && calleeComp != c && compReaches[calleeComp] {
-					reached = true
-					break
-				}
-			}
-			if reached {
-				break
-			}
-		}
-		compReaches[c] = reached
-	}
-	set := make(map[string]bool)
-	for id, c := range scc.ComponentOf {
-		if compReaches[c] {
-			set[id] = true
-		}
-	}
-	return set
 }
 
 // RouteRegistrationMatcher builds the predicate for gate 2 from the effective
@@ -366,6 +334,13 @@ type ExpansionStats struct {
 	ChildLimit      int
 	ChildLimitCount int
 	ChildLimitNames []string
+
+	// ArgLimitCount is how many calls had arguments left out by
+	// MaxArgsPerFunction that lead to something the document is made of, and
+	// ArgLimitNames the first few, sorted (issue #1212).
+	ArgLimit      int
+	ArgLimitCount int
+	ArgLimitNames []string
 
 	// RouteTruncations counts route subtrees cut short by their OWN budget, and
 	// RouteFirstTruncated names the first. This shortfall is local: the route is

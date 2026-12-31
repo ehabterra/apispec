@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/typemodel"
 )
 
 // embedMeta builds metadata from Go source, so the cases are written as the Go
@@ -239,19 +240,23 @@ func TestEmbeddedFieldNameAndType(t *testing.T) {
 		"*Meta":          "Meta",
 		"pkg.External":   "External",
 		"a/b/pkg.Nested": "Nested",
+		"*pkg.Box[int]":  "Box",
 		"":               "",
 	} {
-		if got := embeddedFieldName(in); got != want {
+		if got := embeddedFieldName(typemodel.Parse(in)); got != want {
 			t.Errorf("embeddedFieldName(%q) = %q, want %q", in, got, want)
 		}
 	}
 
-	meta := embedMeta(t, "type T struct{ A string }\ntype S string\n")
+	meta := embedMeta(t, "type T[A any] struct{ Field A }\ntype S string\n")
 	if embeddedType(meta, "", "p") != nil {
 		t.Error("an empty embed name resolved to a type")
 	}
 	if embeddedType(meta, "T", "p") == nil {
 		t.Error("an unqualified embed did not resolve against the embedding package")
+	}
+	if embeddedType(meta, "*p.T[string]", "p") == nil {
+		t.Error("a generic pointer embed did not resolve to its declaration")
 	}
 	if !isStructType(meta, findType(meta, "p", "T")) {
 		t.Error("T is a struct")

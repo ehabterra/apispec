@@ -24,6 +24,11 @@ type routeGap struct {
 // knownRouteGaps is every difference TestTestdata_ValidOpenAPIDocument accepts.
 // Remove a route once it is documented; the test says when.
 var knownRouteGaps = map[string][]routeGap{
+	"captured_param_shapes_gin": {
+		{1238, "the prefix of a group made inside a literal, and a receiver field, are read through a parameter the literal captures; only the router a literal mounts is bound (same as v0.5.21)", []string{
+			"GET /grp/in", "GET /pre/r3",
+		}},
+	},
 	"captured_group_gin": {
 		{1061, "on purpose: the captured group is written again before the literal runs, or in a loop", []string{
 			"GET /cp2/copied", "GET /df2/stale", "GET /loop/n/n/x", "GET /re2/stale",
@@ -77,9 +82,8 @@ var knownRouteGaps = map[string][]routeGap{
 		}},
 	},
 	"func_variable_router_gin": {
-		{999, "routes of a function held in a variable are left out", []string{
-			"GET /mo/iface", "GET /ou/inner", "GET /pf/plain", "GET /re/second", "GET /rn/renamed",
-			"GET /ru/handed", "GET /srv/field", "GET /ty/typed",
+		{999, "the variable is a field, or the router reaches it through another function or an interface", []string{
+			"GET /mo/iface", "GET /ru/handed", "GET /srv/field",
 		}},
 	},
 	"gin_chained_registration": {
@@ -90,6 +94,11 @@ var knownRouteGaps = map[string][]routeGap{
 	"group_prefix_method_call": {
 		{0, "truth: the prefix is a run-time value and one run shows one; we document a placeholder", []string{
 			"GET /a/p", "GET /f",
+		}},
+	},
+	"local_func_var_gin": {
+		{999, "on purpose: which function or router the variable holds at the call is not known", []string{
+			"GET /fld/field", "GET /old/moved", "GET /ptr/b", "GET /v1/x",
 		}},
 	},
 	"mount_prefix_param_sites_gin": {
@@ -124,6 +133,11 @@ var knownRouteGaps = map[string][]routeGap{
 			"GET /field1/x", "GET /field2/y",
 		}},
 	},
+	"route_helper_literal_gin": {
+		{999, "on purpose: a helper that registers on two groups from outside is reported, and one handed on as a value is not followed", []string{
+			"GET /left/b1/list", "GET /left/b2/list", "GET /right/b1/list", "GET /right/b2/list", "GET /value",
+		}},
+	},
 	"router_security_receiver_gin": {
 		{676, "a router group held in a struct field loses its prefix", []string{
 			"GET /ac/c/adm", "GET /ad/d/adm", "GET /pc/c/pub", "GET /pd/d/pub",
@@ -139,6 +153,23 @@ var knownRouteGaps = map[string][]routeGap{
 			"HEAD /v1/favicon.ico",
 		}},
 	},
+	"nested_mount_helper_gin": {
+		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{
+			"ANY /a/{}", "ANY /inline/{}", "ANY /once/{}",
+		}},
+		{0, "gin prints the routes of a mounted engine without the prefix they are served under", []string{
+			"ANY /v/{}", "GET /users",
+		}},
+	},
+	"strip_prefix_mount_gin": {
+		{0, "on purpose: the mount is documented as the routes of the router behind it", []string{
+			"ANY /api/v1/{}", "ANY /deep/{}", "ANY /first/{}", "ANY /inline/{}", "ANY /named/{}",
+			"ANY /outer/{}", "ANY /outer2/{}", "ANY /std/{}", "ANY /var/{}",
+		}},
+		{0, "gin prints the routes of a mounted engine without the prefix they are served under", []string{
+			"ANY /v/{}", "GET /items", "GET /users", "POST /orders",
+		}},
+	},
 	"subsumed_prefix_registrations": {
 		{0, "one call site with prefixes /a and /a/b: the shorter route is dropped as an echo (pinned as wrong)", []string{
 			"GET /a/items",
@@ -146,8 +177,7 @@ var knownRouteGaps = map[string][]routeGap{
 	},
 	"var_group_plain_gin": {
 		{1191, "a group name two variables share is not read (pinned on purpose)", []string{
-			"GET /v/as/as-x", "GET /v/cshort/cshort-x", "GET /v/cvar/cvar-x", "GET /v/cvar2/cvar2-x",
-			"GET /v/inner/x", "GET /v/outer/y", "GET /v/prm/x", "GET /v/ret/x", "GET /v/rets/x",
+			"GET /v/as/as-x", "GET /v/inner/x", "GET /v/outer/y", "GET /v/prm/x", "GET /v/ret/x", "GET /v/rets/x",
 			"GET /v/tv/sx", "GET /v/tv/vx", "GET /v/vc/W/vcx", "GET /v/vg/S/vgx", "GET /v/vl/vl-x",
 			"GET /v/vp/P/vpx",
 		}},
