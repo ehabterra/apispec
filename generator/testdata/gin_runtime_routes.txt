@@ -745,6 +745,12 @@ func_variable_router_gin GET /ru/handed
 func_variable_router_gin GET /srv/field
 func_variable_router_gin GET /ty/typed
 func_variable_router_gin SOURCE 083da593683b
+generic_bound_params GET /items/:id
+generic_bound_params GET /orders
+generic_bound_params GET /others
+generic_bound_params GET /search
+generic_bound_params GET /times
+generic_bound_params SOURCE 126e3b02038d
 generic_receiver_bodies GET /handler/assigned
 generic_receiver_bodies GET /handler/boxed
 generic_receiver_bodies GET /handler/built

@@ -52,6 +52,30 @@ func TestTestdata_FixedArrayFields(t *testing.T) {
 		t.Errorf("Scalars.raw = %+v, want an array of byte strings without an enum", raw)
 	}
 
+	deref := func(p *spec.Schema) *spec.Schema {
+		if p.Ref != "" {
+			p = out.Components.Schemas[strings.TrimPrefix(p.Ref, "#/components/schemas/")]
+		}
+		return p
+	}
+	for name, size := range map[string]int{"sum": 3, "hash": 32, "bare": 32} {
+		p := deref(scalars[name])
+		if p.Type != "array" || p.Items == nil || p.Items.Type != "integer" || p.MaxItems == nil || *p.MaxItems != size ||
+			p.Items.Maximum == nil || *p.Items.Maximum != 255 {
+			t.Errorf("Scalars.%s = %+v, want an array of %d integers", name, p, size)
+		}
+	}
+	for name, p := range map[string]*spec.Schema{
+		"hex": scalars["hex"], "digest": scalars["digest"], "digests[]": scalars["digests"].Items, "code": scalars["code"],
+	} {
+		if p := deref(p); p.Type != "string" {
+			t.Errorf("Scalars.%s = %+v, want a string: it has a marshaler", name, p)
+		}
+	}
+	if d := deref(scalars["code"]).Description; !strings.Contains(d, "Code is written by") || !strings.Contains(d, "assumed string") {
+		t.Errorf("Scalars.code has the description %q, want its comment and that the string is a guess", d)
+	}
+
 	for _, tc := range []struct {
 		schema string
 		isItem func(*spec.Schema) bool
