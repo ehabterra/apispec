@@ -113,7 +113,10 @@ func ApispecWalk(h Handler, prefix string) bool {
 				limit.Verbs = []string{verb}
 			}
 			if !ApispecBehind(p.handler, prefix, limit) {
-				ApispecRoute(verb, prefix+strings.TrimSuffix(path, "{$}"), "")
+				if !use121 {
+					path = strings.TrimSuffix(path, "{$}")
+				}
+				ApispecRoute(verb, prefix+path, "")
 			}
 		}
 		return true
@@ -136,6 +139,9 @@ func ApispecBehind(h Handler, prefix string, limit ApispecLimit) bool {
 // apispecLets reports whether a ServeMux pattern matches what a route below it
 // is asked with.
 func apispecLets(pattern, path string) bool {
+	if use121 { // braces mean nothing
+		return path == pattern || strings.HasSuffix(pattern, "/") && strings.HasPrefix(path, pattern)
+	}
 	want, have := strings.Split(pattern, "/"), strings.Split(path, "/")
 	for i, w := range want {
 		last := i == len(want)-1
