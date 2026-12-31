@@ -82,6 +82,7 @@ type object struct {
 	path   string
 	pos    token.Pos
 	cell   *cell // carries the state that changes: middleware, verbs
+	held   *cell // the variable or field that holds the router by value
 	depth  int
 	// unknown marks a router that arrived from a place that was not read; its
 	// own prefix is not known.

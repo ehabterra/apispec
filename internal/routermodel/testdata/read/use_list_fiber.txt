@@ -1,0 +1,14 @@
+ANY /all github.com/gofiber/fiber/v2/middleware/logger.New|github.com/gofiber/fiber/v2/middleware/logger.New,auth
+DELETE /admin/sub/:id github.com/gofiber/fiber/v2/middleware/logger.New,auth
+GET /admin/deep/c github.com/gofiber/fiber/v2/middleware/logger.New,auth
+GET /admin/one github.com/gofiber/fiber/v2/middleware/logger.New,auth
+GET /child/c github.com/gofiber/fiber/v2/middleware/logger.New,auth
+GET /m1/ github.com/gofiber/fiber/v2/middleware/logger.New|github.com/gofiber/fiber/v2/middleware/logger.New,auth
+GET /multi/a/x github.com/gofiber/fiber/v2/middleware/logger.New,auth
+GET /multi/c github.com/gofiber/fiber/v2/middleware/logger.New
+GET /perhaps github.com/gofiber/fiber/v2/middleware/logger.New|github.com/gofiber/fiber/v2/middleware/logger.New,auth
+GET /verbs github.com/gofiber/fiber/v2/middleware/logger.New|github.com/gofiber/fiber/v2/middleware/logger.New,auth
+GET,HEAD /public/* github.com/gofiber/fiber/v2/middleware/logger.New|github.com/gofiber/fiber/v2/middleware/logger.New,auth
+PATCH /m2/x github.com/gofiber/fiber/v2/middleware/logger.New|github.com/gofiber/fiber/v2/middleware/logger.New,auth
+POST /m1/items github.com/gofiber/fiber/v2/middleware/logger.New,auth
+PUT /verbs github.com/gofiber/fiber/v2/middleware/logger.New|github.com/gofiber/fiber/v2/middleware/logger.New,auth

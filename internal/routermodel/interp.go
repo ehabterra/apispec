@@ -630,7 +630,7 @@ func aggregate(t types.Type) bool {
 // function that was not read may write it.
 func (in *interp) load(c *cell) value {
 	if k, ok := in.tab.kindOf(c.typ); ok && aggregate(c.typ) {
-		return in.one(aObj{in.objectAt(c, k)})
+		return in.routerAt(c, k)
 	}
 	if in.escaped(c) {
 		v, _ := in.get(c.id)
@@ -735,7 +735,15 @@ func (in *interp) isMethodOfInterest(fn *types.Func) bool {
 // may not have happened.
 func (in *interp) assign(c *cell, v value, strong bool) {
 	if c.typ != nil && aggregate(c.typ) {
-		if _, ok := in.tab.kindOf(c.typ); ok {
+		if k, ok := in.tab.kindOf(c.typ); ok {
+			// g = *r.Group("/x"): a copy registers where the original does.
+			v = slices.DeleteFunc(slices.Clone(v), func(id int32) bool { _, router := in.atoms[id].(aObj); return !router })
+			if len(v) > 0 {
+				if !strong {
+					v = in.join(v, in.routerAt(c, k))
+				}
+				in.put(c.id, v)
+			}
 			return
 		}
 		in.born(c)
@@ -925,7 +933,7 @@ func (in *interp) global(g *ssa.Global) value {
 	c := in.baseCell(0, g.Pos(), g.Pkg.Pkg.Path()+"."+g.Name(), t)
 	c.field = g.Object()
 	if k, ok := in.tab.kindOf(t); ok && aggregate(t) {
-		return in.one(aObj{in.objectAt(c, k)})
+		return in.routerAt(c, k)
 	}
 	return in.one(aRef{c, false})
 }
@@ -965,7 +973,7 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 		c := in.newCell(cellKey{at: x, ctx: f.ctx}, t)
 		in.born(c)
 		if k, ok := in.tab.kindOf(t); ok && aggregate(t) {
-			out = in.one(aObj{in.objectAt(c, k)})
+			out = in.routerAt(c, k)
 		} else {
 			out = in.one(aRef{c, false})
 		}
@@ -1083,7 +1091,7 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 func (in *interp) address(c *cell) value {
 	if c.typ != nil {
 		if k, ok := in.tab.kindOf(c.typ); ok && aggregate(c.typ) {
-			return in.one(aObj{in.objectAt(c, k)})
+			return in.routerAt(c, k)
 		}
 	}
 	return in.one(aRef{c, false})
@@ -1101,6 +1109,10 @@ func (in *interp) storeTo(f *frame, x *ssa.Store) {
 		switch a := in.atoms[id].(type) {
 		case aRef:
 			in.assign(a.c, v, len(at) == 1 && a.c.sel != anyIndex)
+		case aObj:
+			if a.o.held != nil {
+				in.assign(a.o.held, v, len(at) == 1)
+			}
 		case aUnk:
 			if fa, ok := x.Addr.(*ssa.FieldAddr); ok {
 				st := fa.X.Type().Underlying().(*types.Pointer).Elem().Underlying().(*types.Struct)

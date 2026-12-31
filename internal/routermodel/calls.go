@@ -105,7 +105,7 @@ func (in *interp) object(k objectKey, kind typeKind) *object {
 	in.once()
 	o := in.objects[k]
 	if o == nil {
-		o = &object{id: int32(len(in.objects) + 1), fw: kind.fw, kind: kind.kind, parent: k.parent, path: k.path, pos: k.pos}
+		o = &object{id: int32(len(in.objects) + 1), fw: kind.fw, kind: kind.kind, parent: k.parent, path: k.path, pos: k.pos, held: k.cell}
 		if o.parent != nil {
 			o.depth = o.parent.depth + 1
 		}
@@ -136,6 +136,15 @@ func (in *interp) objectAt(c *cell, k typeKind) *object {
 		in.fresh(o, in.noList(), nil)
 	}
 	return o
+}
+
+// routerAt is the router a variable or field of a router type is: its own, or the
+// one that was copied into it.
+func (in *interp) routerAt(c *cell, k typeKind) value {
+	if v, ok := in.get(c.id); ok && len(v) > 0 {
+		return v
+	}
+	return in.one(aObj{in.objectAt(c, k)})
 }
 
 // unknownObject stands for a router whose origin was not found. What is
@@ -968,18 +977,43 @@ func (in *interp) callback(fns, router value, ctx int32, pos token.Pos) {
 	}
 }
 
+// pathArg reads an argument that can be a path, a list of paths or a handler.
+// The type tells which, also when the text is not known. sure is false when only
+// one of the paths is meant.
+func (in *interp) pathArg(v value) (paths []string, sure, ok bool) {
+	sure = len(v) == 1
+	for _, id := range v {
+		b, boxed := in.atoms[id].(aBox)
+		if !boxed {
+			return nil, false, false
+		}
+		if isString(b.t) {
+			ts := in.texts(nil, b.v.vs[0])
+			paths, sure = append(paths, ts...), sure && len(ts) == 1
+			continue
+		}
+		list, ok := b.t.Underlying().(*types.Slice)
+		if !ok || !isString(list.Elem()) {
+			return nil, false, false
+		}
+		vs, exact := in.items(b.v.vs[0])
+		for _, x := range vs {
+			ts := in.texts(nil, x)
+			paths, sure = append(paths, ts...), sure && exact && len(ts) == 1
+		}
+	}
+	return paths, sure, len(paths) > 0
+}
+
 func (in *interp) applyUse(row *Call, o *object, self value, args []value, avs []ssa.Value, weak bool) value {
 	lists := in.flats(row.MW, args, avs)
 	list := lists[0]
 	paths := []string{""}
 	if row.OptionalPath && len(list) > 0 {
-		first := in.unbox(list[0])
-		if len(first) > 0 {
-			if _, ok := in.atoms[first[0]].(aStr); ok {
-				paths = in.texts(nil, first)
-				for i, l := range lists {
-					lists[i] = l[min(1, len(l)):]
-				}
+		if at, sure, ok := in.pathArg(list[0]); ok {
+			paths, weak = at, weak || !sure
+			for i, l := range lists {
+				lists[i] = l[min(1, len(l)):]
 			}
 		}
 	}
@@ -997,7 +1031,7 @@ func (in *interp) applyUse(row *Call, o *object, self value, args []value, avs [
 			}
 			alts = append(alts, more)
 		}
-		in.use(o, p, alts, weak || len(paths) > 1)
+		in.use(o, p, alts, weak)
 	}
 	return self
 }
