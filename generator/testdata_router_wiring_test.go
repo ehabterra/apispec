@@ -41,7 +41,7 @@ func TestTestdata_RouterWiring(t *testing.T) {
 				"/with-callback/copy", "/with-callback/mounted/x"},
 			open: []string{"/outer", "/nested/inner", "/helper", "/callback/short/x", "/callback/typed/x",
 				"/returned-a", "/returned-b", "/handed/x", "/with-callback/open", "/branch/first", "/branch/second",
-				"/switch/first", "/switch/second", "/std/as-handler/x", "/std/as-mux/", "/std/as-mux/x"},
+				"/switch/first", "/switch/second", "/as-handler/x", "/as-mux/", "/as-mux/x"},
 			reported: []string{"/method-value"},
 		},
 		{
@@ -49,7 +49,8 @@ func TestTestdata_RouterWiring(t *testing.T) {
 			open: []string{"/field/x", "/field-prefix/x", "/again/before", "/again/below/after", "/twice/a/x", "/twice/a/b/y",
 				"/copy", "/copied/copy", "/constant/x", "/one/in", "/one/below/x", "/other/in", "/other/below/x",
 				"/table/one", "/table/two", "/callback-a/x", "/callback-b/y", "/both-a/1", "/both-a/2", "/both-b/1", "/both-b/2",
-				"/direct", "/handed", "/late/stored", "/late/deferred", "/stripped/users", "/writes"},
+				"/direct", "/handed", "/late/stored", "/late/deferred", "/stripped/users", "/writes",
+				"/based", "/based-group/x"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

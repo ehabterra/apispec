@@ -189,6 +189,20 @@ func (in *interp) usual(texts []string) []string {
 	return known
 }
 
+// fromSetting reports whether a value is a setting, or was made from one:
+// url.Parse(siteURL), and what its methods give.
+func (in *interp) fromSetting(v value) bool {
+	return slices.ContainsFunc(v, func(id int32) bool {
+		switch a := in.atoms[id].(type) {
+		case aStr:
+			return hasSetting(a.s)
+		case aUnk:
+			return strings.HasPrefix(a.label, settingMark)
+		}
+		return false
+	})
+}
+
 func hasSetting(s string) bool { return strings.Contains(s, holeMark+settingMark) }
 
 // withoutSettings is a path with each setting in it left empty.

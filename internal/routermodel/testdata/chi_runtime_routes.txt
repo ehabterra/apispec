@@ -704,7 +704,9 @@ router_security_receiver GET /v/adm main.auth
 router_security_receiver GET /v/pub main.auth
 router_security_receiver GET /w/adm main.auth
 router_security_receiver GET /w/pub main.auth
-router_wiring_chi ANY /std/*
+router_wiring_chi GET /as-handler/x
+router_wiring_chi GET /as-mux/
+router_wiring_chi GET /as-mux/x
 router_wiring_chi GET /branch/first
 router_wiring_chi GET /callback/short/x
 router_wiring_chi GET /callback/typed/x

@@ -1526,6 +1526,8 @@ router_wiring_gin CONNECT /stripped/*path
 router_wiring_gin DELETE /stripped/*path
 router_wiring_gin GET /again/before
 router_wiring_gin GET /again/below/after
+router_wiring_gin GET /based
+router_wiring_gin GET /based-group/x
 router_wiring_gin GET /both-a/1
 router_wiring_gin GET /both-a/2
 router_wiring_gin GET /both-b/1
@@ -1555,7 +1557,7 @@ router_wiring_gin POST /stripped/*path
 router_wiring_gin POST /writes
 router_wiring_gin PUT /stripped/*path
 router_wiring_gin PUT /writes
-router_wiring_gin SOURCE ac44e8bd4372
+router_wiring_gin SOURCE cbfc085a79c7
 router_wiring_gin TRACE /stripped/*path
 runtime_content_type_gin GET /branch-without-return
 runtime_content_type_gin GET /conditional-const-200

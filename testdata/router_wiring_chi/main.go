@@ -168,14 +168,13 @@ func main() {
 		madeByVariable(r)
 	})
 
-	m := http.NewServeMux()
-	m.Handle("/as-handler/", http.StripPrefix("/as-handler", asHandler()))
-	m.Handle("/as-mux/", http.StripPrefix("/as-mux", muxAsHandler()))
-	r.Mount("/std", http.StripPrefix("/std", m))
-
 	// The method itself in a variable: not read, and reported.
 	get := r.With(auth).Get
 	get("/method-value", h)
 
-	_ = http.ListenAndServe(":8080", r)
+	m := http.NewServeMux()
+	m.Handle("/as-handler/", http.StripPrefix("/as-handler", asHandler()))
+	m.Handle("/as-mux/", http.StripPrefix("/as-mux", muxAsHandler()))
+	m.Handle("/", r)
+	_ = http.ListenAndServe(":8080", m)
 }

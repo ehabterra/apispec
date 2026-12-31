@@ -1442,6 +1442,9 @@ func (in *interp) outside(fn *types.Func, name string, recv value, args []value,
 			}
 		}
 	}
+	if in.fromSetting(recv) || slices.ContainsFunc(args, in.fromSetting) {
+		name = settingMark + name
+	}
 	return pack(in, in.outsideResults(fn, sig, name))
 }
 

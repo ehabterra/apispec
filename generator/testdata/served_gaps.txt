@@ -160,7 +160,6 @@ mux_path_prefix_handler
   + GET /area/item
   + GET /front/item
   + GET /handed/{}
-  + GET /hidden/item
   + GET /noslash/{}
   - ANY /logged-area
   - GET /handed
@@ -230,9 +229,6 @@ router_security_receiver
   + GET /x/pub
 router_wiring_chi
   + GET /branch/second
-  + GET /std/as-handler/x
-  + GET /std/as-mux/
-  + GET /std/as-mux/x
   + GET /switch/second
   - GET /method-value
 static_routes_echo

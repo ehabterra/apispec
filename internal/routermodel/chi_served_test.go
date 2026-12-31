@@ -36,7 +36,7 @@ var chiOnly = map[string][]string{
 	"package_var_group_chi": {"GET /secret"},
 	"returned_group_chi":    {"GET /notmounted"},
 	"router_wiring_chi": {
-		"GET /branch/second", "GET /switch/second", "GET /std/as-handler/x", "GET /std/as-mux/{}", "GET /std/as-mux/x",
+		"GET /branch/second", "GET /switch/second", "GET /as-handler/x", "GET /as-mux/{}", "GET /as-mux/x",
 	},
 	// A wrapper around the mounted router: chi lists it as one handler.
 	"chi_mount_through_middleware": {"GET /api/users", "GET /ls/items"},
@@ -47,7 +47,6 @@ var chiOnly = map[string][]string{
 // chiUnseen lists what chi gives and the model does not, for the same wrapper.
 var chiUnseen = map[string][]string{
 	"chi_mount_through_middleware": {"ANY /api/{}", "ANY /ls/{}"},
-	"router_wiring_chi":            {"ANY /std/{}"},
 }
 
 // closure is what the compiler puts behind the name of a function literal.
@@ -131,7 +130,7 @@ func TestChiServedRoutes(t *testing.T) {
 						unsure = append(unsure, regexp.MustCompile("^"+v+" "+at+"(/.*)?$"))
 						continue
 					}
-					key := v + " " + chiPath(r.Path)
+					key := v + " " + chiPath(strings.ReplaceAll(r.Path, "{$}", ""))
 					model[key] = append(model[key], r.Middleware...)
 				}
 			}

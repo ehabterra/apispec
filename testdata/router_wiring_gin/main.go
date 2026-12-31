@@ -4,8 +4,11 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -132,6 +135,27 @@ func strip(r *gin.Engine, prefix string, sub http.Handler) {
 	r.Any(prefix+"/*path", gin.WrapH(http.StripPrefix(prefix, sub)))
 }
 
+// A base path that is cut out of a setting: the routes are where they are when
+// nobody sets it.
+type config struct {
+	SiteURL string `json:"siteUrl"`
+}
+
+func (c *config) site() string {
+	if c.SiteURL == "" {
+		return "http://localhost:8080/"
+	}
+	return c.SiteURL
+}
+
+func (c *config) uri(path string) string {
+	u, err := url.Parse(c.site())
+	if err != nil {
+		return path
+	}
+	return strings.TrimRight(u.EscapedPath(), "/") + path
+}
+
 // A list of verbs in a package variable.
 var writes = []string{http.MethodPut, http.MethodPost}
 
@@ -150,5 +174,9 @@ func main() {
 	sub.GET("/users", h)
 	strip(r, "/stripped", sub)
 	r.Match(writes, "/writes", h)
+	conf := &config{}
+	_ = json.Unmarshal([]byte(os.Getenv("CONFIG")), conf)
+	r.GET(conf.uri("/based"), h)
+	r.Group(conf.uri("/based-group")).GET("/x", h)
 	_ = r.Run(":8080")
 }

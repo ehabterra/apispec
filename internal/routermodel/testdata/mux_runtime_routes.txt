@@ -356,6 +356,7 @@ mux_path_prefix_handler GET /handed-router/item
 mux_path_prefix_handler GET /handed-strip/handed-router/item
 mux_path_prefix_handler GET /handler/
 mux_path_prefix_handler GET /held/
+mux_path_prefix_handler GET /hidden/item
 mux_path_prefix_handler GET /last/
 mux_path_prefix_handler GET /mounted/item
 mux_path_prefix_handler GET /noslash
