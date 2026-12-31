@@ -314,6 +314,9 @@ type Metadata struct {
 	// it is dropped with the other generation caches.
 	localCallees map[*ast.CallExpr]ast.Expr
 
+	// valueUses is what ValueUseAt answers, by the position of the argument.
+	valueUses map[string]ValueUse
+
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	tagValues map[ast.Expr]*KnownInts

@@ -859,7 +859,13 @@ func (t *LazyTree) groupUnknownAt(edge *metadata.CallGraphEdge) bool {
 // function value or an interface. A registration whose router is known hangs
 // beneath that router and not in the body of its function. Left in the body it
 // has no known prefix, so its path is reported as perhaps incomplete.
+//
+// Where the router is a new one that a function makes and hands on, all the
+// places it goes to are known, and they decide alone: see misplaced.
 func (n *LazyNode) routerUnknown() bool {
+	if misplaced, known := n.misplaced(); known {
+		return misplaced
+	}
 	reg := n
 	for ; n != nil && n.viaVar; n = n.parent {
 		if !n.isArgument && onLocal(n.edge) && n.inUnboundBody(n == reg) && !n.scopedByNesting() {
@@ -867,6 +873,108 @@ func (n *LazyNode) routerUnknown() bool {
 		}
 	}
 	return false
+}
+
+// misplaced reports whether the router of the registration at n is mounted under
+// a prefix by a call that n is not listed beneath: `s := &S{r: m}` and then
+// `o.Mount("/v", s.r)`. The path then lacks that prefix. A router that is mounted
+// nowhere, or only by calls n is beneath, is where the document says. known is
+// false when the router was not made by the program for this one variable, or
+// not all the places it goes to are found (metadata.ValueUseAt).
+func (n *LazyNode) misplaced() (misplaced, known bool) {
+	if n.tree.mountPrefix == nil {
+		return false, false
+	}
+	arg := n.givenRouter()
+	if arg == nil {
+		return false, false
+	}
+	use, ok := n.tree.meta.ValueUseAt(arg.GetPosition())
+	if !ok {
+		return false, false
+	}
+	if use.Lost {
+		return n.viaVar, n.viaVar
+	}
+	// A group the registration itself is chained on (`r.Group("/v1").GET(…)`)
+	// has to be above it too.
+	for on := n.edge.ChainParent; on != nil; on = on.ChainParent {
+		if n.tree.mountPrefix(on) && !n.beneath(map[string]bool{n.tree.useSite(on): true}) {
+			return false, false
+		}
+	}
+	mounts := n.tree.mountsAmong(use.Calls)
+	return len(mounts) > 0 && !n.beneath(mounts), true
+}
+
+// beneath reports whether n hangs under one of the calls, named by useSite.
+func (n *LazyNode) beneath(sites map[string]bool) bool {
+	for p := n.parent; p != nil; p = p.parent {
+		if p.edge != nil && sites[n.tree.useSite(p.edge)] {
+			return true
+		}
+	}
+	return false
+}
+
+// givenRouter is the argument the router of the registration at n was handed on
+// from, through the parameters of the functions called on the way, or nil.
+func (n *LazyNode) givenRouter() *metadata.CallArgument {
+	made := n.edge
+	for made != nil && made.ChainParent != nil && !made.OwnParamReceiver {
+		made = made.ChainParent
+	}
+	if made == nil || made.Receiver == nil || !made.OwnParamReceiver {
+		return nil
+	}
+	in, param := made.Caller.BaseID(), made.Receiver.GetName()
+	for p := n.parent; p != nil; p = p.parent {
+		if p.isArgument || p.edge == nil || p.edge.Callee.BaseID() != in {
+			continue
+		}
+		given, ok := p.edge.ParamArgMap[param]
+		if !ok || given.GetKind() != metadata.KindIdent {
+			return nil
+		}
+		i := slices.IndexFunc(p.edge.Args, func(a *metadata.CallArgument) bool {
+			return a != nil && a.GetKind() == metadata.KindIdent && a.GetPosition() == given.GetPosition()
+		})
+		if i < 0 {
+			return nil
+		}
+		if !p.edge.OwnParamArg(i) {
+			return p.edge.Args[i]
+		}
+		in, param = p.edge.Caller.BaseID(), given.GetName()
+	}
+	return nil
+}
+
+// useSite is the name metadata.ValueUse gives the call.
+func (t *LazyTree) useSite(edge *metadata.CallGraphEdge) string {
+	return metadata.FuncUseSite(getString(t.meta, edge.Position), getString(t.meta, edge.Callee.Name))
+}
+
+// mountsAmong returns the calls that mount or group under a prefix.
+func (t *LazyTree) mountsAmong(sites []string) map[string]bool {
+	if len(sites) == 0 {
+		return nil
+	}
+	if t.mountSites == nil {
+		t.mountSites = map[string]bool{}
+		for i := range t.meta.CallGraph {
+			if edge := &t.meta.CallGraph[i]; t.mountPrefix(edge) {
+				t.mountSites[t.useSite(edge)] = true
+			}
+		}
+	}
+	mounts := map[string]bool{}
+	for _, site := range sites {
+		if t.mountSites[site] {
+			mounts[site] = true
+		}
+	}
+	return mounts
 }
 
 // scopedByNesting reports whether the router the call at n is made on is a

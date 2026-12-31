@@ -36,6 +36,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lack its prefix: `--strict` fails on it, and `Generator.UnknownPrefixes()`
   lists it. When the call doesn't tell the path itself, the route is left out
   and reported (#999).
+- **gin and echo: a router mounted through `http.StripPrefix` is documented
+  under its prefix.** With `r.Any("/v1/*path", gin.WrapH(http.StripPrefix("/v1",
+  api)))`, or echo's `WrapHandler`, the routes of `api` were documented without
+  `/v1` or not at all, and the mount as one `/v1/{path}` operation. They are
+  documented at `/v1/…` now. A mount whose router is not found keeps that
+  operation.
+- **A route whose router is mounted out of sight is reported.** When a program
+  makes a router, fills it in another function and mounts it from a struct field
+  (`s := &server{api: m}`, `root.Mount("/v1", s.api)`), the prefix can be missing
+  from the path. `--strict` now names such a route instead of passing.
 - **A middleware that answers 401 through a library function is named in the
   report of guards without a security scheme.** `rest.RespondWithError(w,
   http.StatusUnauthorized, ...)` and its like hand the response writer and the

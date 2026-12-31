@@ -614,6 +614,10 @@ type Extractor struct {
 	// re-visit of the same (function, mount, path, method) through another
 	// traversal context reproduces byte-identical results — skip the walk.
 	extractedRouteIDs map[string]bool
+	// routeVisits counts the registrations reached, repeats included, and
+	// mountsWithRoutes are the stripped mounts at least one was reached through.
+	routeVisits      int
+	mountsWithRoutes map[*metadata.CallGraphEdge]bool
 
 	// Per-edge matcher-verdict memos. The MatchNode implementations of the
 	// response/request/param matcher families are pure functions of the call
@@ -976,7 +980,22 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 
 	// Check for mount patterns first
 	if mountInfo, isMount := e.executeMountPattern(node); isMount {
+		again, before := node.GetEdge() == e.mountEdge, e.routeVisits
 		e.handleMountNode(node, frame, mountInfo, mountPath, mountTags, mountDynParams, mountMW, routes, visited)
+		if len(mountInfo.Pattern.StripWrappers) == 0 || again {
+			return
+		}
+		// A router behind a strip wrapper whose routes are not found is still a
+		// handler: the call stays the route it is without the mount
+		// (`r.Any("/v/*p", gin.WrapH(http.StripPrefix("/v", s.api)))`).
+		if e.routeVisits > before {
+			if e.mountsWithRoutes == nil {
+				e.mountsWithRoutes = map[*metadata.CallGraphEdge]bool{}
+			}
+			e.mountsWithRoutes[node.GetEdge()] = true
+		} else if !e.mountsWithRoutes[node.GetEdge()] && e.executeRoutePattern(node, routeInfo) {
+			e.handleRouteNode(node, read, routeInfo, mountPath, mountTags, mountDynParams, mountMW, routes)
+		}
 	} else if scope := e.subRouterScope(node); scope.router != "" {
 		// Not a route: the routes are the ones registered on the sub-router.
 		// Its verbs replace an enclosing sub-router's.
@@ -2372,6 +2391,7 @@ func (e *Extractor) mountScopedSubtree(target TrackerNodeInterface, scope *field
 // read is the forwarding frame the registration reads its forwarded values
 // from (forwardingFrames), the zero frame when it forwards none.
 func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, routeInfo *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
+	e.routeVisits++
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
 	routeInfo.Node = node

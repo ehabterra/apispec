@@ -353,6 +353,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	metadata.indexGenericReceivers(pkgs, fileToInfo)
 	metadata.recordSentRequests(pkgs, fileToInfo, fset)
 	metadata.recordFuncValueUses(pkgs, fileToInfo, fset)
+	metadata.recordValueUses(pkgs, fileToInfo, fset)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
