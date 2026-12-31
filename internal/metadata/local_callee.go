@@ -19,15 +19,14 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // localWrite is one assignment to a local variable, its declaration included.
 type localWrite struct {
-	end    token.Pos // the variable holds the value from here on
-	scope  ast.Node  // the node whose code after end always runs after the write
-	branch ast.Node  // the innermost if that contains the write, or nil
-	owner  *localVar // the variable this write belongs to
-	value  ast.Expr  // nil when no single expression is assigned
+	end   token.Pos // the variable holds the value from here on
+	scope ast.Node  // the node whose code after end always runs after the write
+	value ast.Expr  // nil when no single expression is assigned
 }
 
 // localVar is a variable declared by `:=` or `var` inside a function.
@@ -55,6 +54,9 @@ type localFlow struct {
 	// reassigned lists the variables that are not tracked (a parameter, a
 	// package-level variable) and are written, or have their address taken.
 	reassigned map[*types.Var]bool
+	// discarded holds the calls written as a statement: nothing reads what
+	// they return.
+	discarded map[*ast.CallExpr]bool
 }
 
 // recordLocalCallees fills m.localCallees for the calls written in file.
@@ -62,40 +64,59 @@ func recordLocalCallees(file *ast.File, info *types.Info, m *Metadata) {
 	if file == nil || info == nil {
 		return
 	}
-	flow := &localFlow{info: info, vars: map[*types.Var]*localVar{}, gotos: map[ast.Node]bool{}, reassigned: map[*types.Var]bool{}}
+	flow := &localFlow{info: info, vars: map[*types.Var]*localVar{}, gotos: map[ast.Node]bool{}, reassigned: map[*types.Var]bool{}, discarded: map[*ast.CallExpr]bool{}}
 	// Resolved after the walk: a write further down can reach a call in a loop
 	// or in a literal.
 	calls := flow.collect(file)
 	for _, call := range calls {
-		id := ast.Unparen(call.Fun).(*ast.Ident)
-		fns := flow.valuesAt(id)
-		if len(fns) == 1 && flow.receiverHolds(file, fns[0], call.Pos()) {
+		fns := flow.valuesAt(ast.Unparen(call.Fun).(*ast.Ident))
+		if len(fns) == 0 || slices.ContainsFunc(fns, func(fn ast.Expr) bool { return !flow.receiverHolds(file, fn, call.Pos()) }) {
+			continue
+		}
+		if len(fns) == 1 {
 			if m.localCallees == nil {
 				m.localCallees = map[*ast.CallExpr]ast.Expr{}
 			}
 			m.localCallees[call] = fns[0]
 			continue
 		}
-		// An if may leave one of two functions in the variable. Both can run,
-		// so both are callees (issue #1250). A set that is not fully known
-		// stays unresolved.
-		if len(fns) > 1 {
-			held := true
-			for _, fn := range fns {
-				if !flow.receiverHolds(file, fn, call.Pos()) {
-					held = false
-					break
-				}
-			}
-			if held {
-				if m.localCalleeAlts == nil {
-					m.localCalleeAlts = map[*ast.CallExpr][]ast.Expr{}
-				}
-				m.localCalleeAlts[call] = fns
-			}
+		if !flow.resultStandsAlone(call) {
+			continue
 		}
+		if m.localCalleeAlts == nil {
+			m.localCalleeAlts = map[*ast.CallExpr][]ast.Expr{}
+		}
+		m.localCalleeAlts[call] = fns
 	}
 	flow.recordOnlyCalled(calls, m)
+}
+
+// resultStandsAlone reports whether nothing the called function builds goes on
+// through the call's result: the result is dropped, or is only errors and basic
+// values. What one of several functions returns has no single producer, so the
+// routes of `r.Mount("/sub", sub())` would be documented without the prefix
+// when sub may be either of two functions. Such a call stays unresolved.
+func (f *localFlow) resultStandsAlone(call *ast.CallExpr) bool {
+	if f.discarded[call] {
+		return true
+	}
+	plain := func(t types.Type) bool {
+		_, basic := t.Underlying().(*types.Basic)
+		return basic || types.Identical(t, types.Universe.Lookup("error").Type())
+	}
+	switch t := f.info.TypeOf(call).(type) {
+	case nil:
+		return false
+	case *types.Tuple:
+		for v := range t.Variables() {
+			if !plain(v.Type()) {
+				return false
+			}
+		}
+		return true
+	default:
+		return plain(t)
+	}
 }
 
 // recordOnlyCalled fills m.onlyCalled: a variable that holds a literal from its
@@ -209,6 +230,14 @@ func (f *localFlow) collect(file *ast.File) []*ast.CallExpr {
 			if _, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
 				calls = append(calls, n)
 			}
+		case *ast.ExprStmt:
+			if call, ok := ast.Unparen(n.X).(*ast.CallExpr); ok {
+				f.discarded[call] = true
+			}
+		case *ast.DeferStmt:
+			f.discarded[n.Call] = true
+		case *ast.GoStmt:
+			f.discarded[n.Call] = true
 		case *ast.FuncLit:
 			f.lits = append(f.lits, n)
 		case *ast.ForStmt:
@@ -238,7 +267,7 @@ func (f *localFlow) collect(file *ast.File) []*ast.CallExpr {
 			}
 			for i, lhs := range n.Lhs {
 				if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
-					f.write(id, valueFor(i, len(n.Lhs), n.Rhs), n.End(), scope, enclosingFunc(stack), branchOf(stack))
+					f.write(id, valueFor(i, len(n.Lhs), n.Rhs), n.End(), scope, enclosingFunc(stack))
 				}
 			}
 		case *ast.DeclStmt:
@@ -249,7 +278,7 @@ func (f *localFlow) collect(file *ast.File) []*ast.CallExpr {
 			for _, spec := range decl.Specs {
 				if vs, ok := spec.(*ast.ValueSpec); ok {
 					for i, id := range vs.Names {
-						f.write(id, valueFor(i, len(vs.Names), vs.Values), vs.End(), parent, enclosingFunc(stack), branchOf(stack))
+						f.write(id, valueFor(i, len(vs.Names), vs.Values), vs.End(), parent, enclosingFunc(stack))
 					}
 				}
 			}
@@ -262,7 +291,7 @@ func (f *localFlow) collect(file *ast.File) []*ast.CallExpr {
 // write records an assignment to the variable id names. A variable first met
 // at anything but its own declaration (a parameter, a package-level variable)
 // is not tracked.
-func (f *localFlow) write(id *ast.Ident, value ast.Expr, end token.Pos, scope, fn, branch ast.Node) {
+func (f *localFlow) write(id *ast.Ident, value ast.Expr, end token.Pos, scope, fn ast.Node) {
 	obj, ok := f.info.ObjectOf(id).(*types.Var)
 	if !ok {
 		return
@@ -276,7 +305,7 @@ func (f *localFlow) write(id *ast.Ident, value ast.Expr, end token.Pos, scope, f
 		return
 	}
 	v.opaque = v.opaque || v.fn != fn
-	v.writes = append(v.writes, localWrite{end: end, scope: scope, branch: branch, owner: v, value: value})
+	v.writes = append(v.writes, localWrite{end: end, scope: scope, value: value})
 }
 
 func (f *localFlow) markOpaque(expr ast.Expr) {
@@ -294,9 +323,9 @@ func (f *localFlow) varOf(id *ast.Ident) *localVar {
 	return f.vars[obj]
 }
 
-// valuesAt returns every function the variable read at id may hold there.
-// One value is the usual case. Two or more are the functions an if may leave
-// in the variable (issue #1250). Nil means the set is not known.
+// valuesAt returns every function the variable read at id may hold there: one,
+// or the several an if may leave in it (issue #1250). Nil means the set is not
+// known.
 func (f *localFlow) valuesAt(id *ast.Ident) []ast.Expr {
 	if fn := f.valueAt(id); fn != nil {
 		return []ast.Expr{fn}
@@ -305,65 +334,26 @@ func (f *localFlow) valuesAt(id *ast.Ident) []ast.Expr {
 	if v == nil || v.opaque || f.gotos[v.fn] {
 		return nil
 	}
-	at := id.Pos()
-	decl := v.writes[0].end
 	for _, lit := range f.lits {
-		if within(lit, at) && !within(lit, decl) {
-			return nil
+		if within(lit, id.Pos()) && !within(lit, v.writes[0].end) {
+			return nil // runs at any time, see valueAt
 		}
 	}
-	for _, loop := range f.loops {
-		if !within(loop.stmt, at) {
-			continue
-		}
-		for _, w := range v.writes {
-			if within(loop.stmt, w.end) {
-				return nil
-			}
-		}
+	reaching, ok := f.writesReaching(v, id.Pos())
+	if !ok {
+		return nil
 	}
-
-	live := make([]bool, len(v.writes))
-	for i, w := range v.writes {
-		if w.end > at {
-			continue
-		}
-		// A write whose block contains the call still reaches it only until a
-		// later write replaces it. The opening `f := A` sits in the function
-		// block, so without the kill check it stayed live after both branches
-		// wrote something else.
-		if f.writeReaches(w, at) && !f.writeKilled(v, i, at) {
-			live[i] = true
-		}
-	}
-	for i, w := range v.writes {
-		if w.end > at || live[i] {
-			continue
-		}
-		if !f.writeKilled(v, i, at) {
-			return nil
-		}
-	}
-
 	var fns []ast.Expr
 	seen := map[string]bool{}
-	for i, w := range v.writes {
-		if !live[i] {
-			continue
-		}
-		fn := f.function(w.value)
+	for _, i := range reaching {
+		fn := f.function(v.writes[i].value)
 		if fn == nil {
 			return nil
 		}
-		key := calleeKey(fn)
-		if seen[key] {
-			continue
+		if key := calleeKey(fn); !seen[key] {
+			seen[key] = true
+			fns = append(fns, fn)
 		}
-		seen[key] = true
-		fns = append(fns, fn)
-	}
-	if len(fns) == 0 {
-		return nil
 	}
 	return fns
 }
@@ -376,62 +366,6 @@ func calleeKey(fn ast.Expr) string {
 		return fmt.Sprintf("lit:%d", lit.Pos())
 	}
 	return types.ExprString(fn)
-}
-
-// writeReaches reports whether write w can still be the value at pos.
-func (f *localFlow) writeReaches(w localWrite, pos token.Pos) bool {
-	if within(w.scope, pos) {
-		return true
-	}
-	// A write inside an if can be the value after that if. A write in a
-	// switch case, or in a sibling branch, cannot.
-	return w.branch != nil && pos > w.branch.End() && w.owner != nil && w.owner.fn != nil && within(w.owner.fn, pos)
-}
-
-// writeKilled reports whether a later write definitely replaces write i
-// before pos.
-func (f *localFlow) writeKilled(v *localVar, i int, pos token.Pos) bool {
-	w := v.writes[i]
-	for j := i + 1; j < len(v.writes); j++ {
-		later := v.writes[j]
-		if later.end > pos {
-			break
-		}
-		if within(later.scope, pos) {
-			return true
-		}
-		if stmt, ok := later.branch.(*ast.IfStmt); ok && pos > stmt.End() && f.ifAssignsOnEveryPath(v, stmt) && w.end < stmt.Pos() {
-			return true
-		}
-	}
-	return false
-}
-
-// ifAssignsOnEveryPath reports whether every path through stmt writes v.
-func (f *localFlow) ifAssignsOnEveryPath(v *localVar, stmt *ast.IfStmt) bool {
-	if !f.branchWrites(v, stmt, stmt.Body) {
-		return false
-	}
-	switch els := stmt.Else.(type) {
-	case *ast.BlockStmt:
-		return f.branchWrites(v, stmt, els)
-	case *ast.IfStmt:
-		return f.ifAssignsOnEveryPath(v, els)
-	default:
-		return false
-	}
-}
-
-func (f *localFlow) branchWrites(v *localVar, stmt *ast.IfStmt, body ast.Node) bool {
-	if body == nil {
-		return false
-	}
-	for _, w := range v.writes {
-		if w.branch == stmt && w.scope != nil && w.scope.Pos() >= body.Pos() && w.end <= body.End() {
-			return true
-		}
-	}
-	return false
 }
 
 // valueAt returns the one function the variable read at id holds there, or nil
@@ -524,19 +458,6 @@ func valueFor(i, n int, values []ast.Expr) ast.Expr {
 
 func within(n ast.Node, pos token.Pos) bool {
 	return n.Pos() <= pos && pos <= n.End()
-}
-
-// branchOf returns the innermost if around the current node, or nil.
-func branchOf(stack []ast.Node) ast.Node {
-	for i := len(stack) - 1; i >= 0; i-- {
-		switch stack[i].(type) {
-		case *ast.IfStmt:
-			return stack[i]
-		case *ast.FuncDecl, *ast.FuncLit:
-			return nil
-		}
-	}
-	return nil
 }
 
 func enclosingFunc(stack []ast.Node) ast.Node {

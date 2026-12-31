@@ -2542,6 +2542,11 @@ type CallGraphEdge struct {
 	// the function it holds (see recordLocalCallees), and so has that function
 	// as its callee. Not serialized, like StaticCallee.
 	ThroughVariable bool `yaml:"-"`
+	// OneOf marks a ThroughVariable call whose variable an if may leave as one
+	// of several functions (issue #1250). Each has an edge like this one, at the
+	// same position and with the same arguments, so only the callee tells them
+	// apart.
+	OneOf bool `yaml:"-"`
 	// CalleeOnlyCalled marks a ThroughVariable call of a function literal that is
 	// used in no other way: not handed on, stored or copied. All its calls are
 	// then in the call graph. Not serialized, like StaticCallee.

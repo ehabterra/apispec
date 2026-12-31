@@ -9456,13 +9456,17 @@ func readsParam(arg *metadata.CallArgument, bound map[string]metadata.CallArgume
 // It is carried down the walk, so naming it costs nothing per child, and it
 // sits above the parent only inside a chain of forwarding calls, so a walk
 // over ordinary helpers keys exactly as before.
+//
+// An argument of a call that may run one of several functions names the
+// function too (argOneOf): each has its own copy of the argument, with the same
+// key and the same parent, and other routes beneath it.
 func visitKey(node TrackerNodeInterface, frame fwdFrame, mountPath string) string {
-	key := node.GetKey() + "@" + mountPath
+	key := node.GetKey() + argOneOf(node) + "@" + mountPath
 	parent := node.GetParent()
 	if parent == nil {
 		return key
 	}
-	key += "|" + parent.GetKey()
+	key += "|" + parent.GetKey() + argOneOf(parent)
 	if frame.at != nil && frame.at != node && (frame.at != parent || frame.id != 0) {
 		key += "|^" + frame.identity()
 	}
@@ -9471,7 +9475,7 @@ func visitKey(node TrackerNodeInterface, frame fwdFrame, mountPath string) strin
 		if p = p.GetParent(); p == nil {
 			return key
 		}
-		key += "|" + p.GetKey()
+		key += "|" + p.GetKey() + argOneOf(p)
 	}
 	if node.GetArgument() != nil || p != parent {
 		if gp := p.GetParent(); gp != nil {
@@ -9479,4 +9483,19 @@ func visitKey(node TrackerNodeInterface, frame fwdFrame, mountPath string) strin
 		}
 	}
 	return key
+}
+
+// argOneOf names the function an argument node's call runs, when the variable
+// the call goes through may hold one of several (metadata.CallGraphEdge.OneOf).
+// With `reg(g)` running regA or regB, both hang a frame of g beneath the router
+// g holds, and the routes of the second were dropped as already seen once the
+// router was mounted (issue #1250). Empty for every other node.
+func argOneOf(node TrackerNodeInterface) string {
+	if node.GetArgument() == nil {
+		return ""
+	}
+	if edge := node.GetEdge(); edge != nil && edge.OneOf {
+		return "=" + edge.Callee.ID()
+	}
+	return ""
 }

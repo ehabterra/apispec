@@ -15,21 +15,58 @@
 package generator
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/ehabterra/apispec/spec"
 )
 
 // TestTestdata_BranchFuncVarChi pins issue #1250 on chi. A variable that an
-// if may leave as one of two functions registers both functions' routes.
+// if may leave as one of two functions registers both functions' routes, and
+// only those: a function the variable cannot hold at the call is left out.
 func TestTestdata_BranchFuncVarChi(t *testing.T) {
 	out := loadTestdata(t, "branch_func_var_chi", spec.DefaultChiConfig())
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 
-	for _, p := range []string{"/public", "/private"} {
-		if opFor(out.Paths[p], "GET") == nil {
-			t.Errorf("GET %s: expected operation, missing; documented %v", p, mapPathKeys(out.Paths))
+	want := []string{
+		"/public", "/private",
+		"/return/A", "/panic/A", "/overwritten/A", "/overwritten/C",
+		"/checked/A", "/checked/B",
+		// Mounted after the routes were registered.
+		"/var/A", "/var/B", "/fwd/fwd-a", "/fwd/fwd-b", "/args/item/a", "/args/item/b",
+		"/mw-direct", "/mw-var", "/mw-nested", "/verb",
+	}
+	for _, p := range want {
+		if _, ok := out.Paths[p]; !ok {
+			t.Errorf("%s is not documented", p)
+		}
+	}
+	// Anything else is a function that cannot run there, or a route without
+	// its prefix.
+	for p := range out.Paths {
+		if !slices.Contains(want, p) {
+			t.Errorf("%s is documented, want it left out", p)
+		}
+	}
+
+	// A handler keeps its details whichever function the variable holds: one
+	// that wraps it, or one that registers it.
+	for _, op := range []struct{ method, path string }{
+		{"GET", "/mw-direct"}, {"GET", "/mw-var"}, {"GET", "/mw-nested"},
+		{"GET", "/args/item/a"}, {"POST", "/args/item/b"},
+		{"GET", "/verb"}, {"POST", "/verb"},
+	} {
+		o := opFor(out.Paths[op.path], op.method)
+		if o == nil {
+			t.Errorf("%s %s is not documented", op.method, op.path)
+			continue
+		}
+		if len(o.Parameters) != 1 || o.Parameters[0].Name != "q" {
+			t.Errorf("%s %s: parameters %v, want q", op.method, op.path, o.Parameters)
+		}
+		if _, ok := o.Responses["204"]; !ok || len(o.Responses) != 1 {
+			t.Errorf("%s %s: responses %v, want 204 only", op.method, op.path, o.Responses)
 		}
 	}
 }

@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -28,16 +29,24 @@ import (
 // want lists what those calls run, in source order, "-" for a call left alone.
 func TestRecordLocalCallees(t *testing.T) {
 	const decls = `package p
+import "os"
+var _ = os.Exit
 type S struct{ fn func(int); in *S }
 func (S) M(int) {}
 func mk() S { return S{} }
 type I interface{ M(int) }
 func A(int) {}
 func B(int) {}
+func C(int) {}
 var pkgVar = A
-var c bool
+var c, d bool
+var code, c1 int
 func set(*func(int)) {}
 func run(func()) {}
+func eA(int) error { return nil }
+func eB(int) error { return nil }
+func sA(int) S { return S{} }
+func sB(int) S { return S{} }
 func test(param func(int), s S, i I) {
 `
 	for _, tc := range []struct{ name, body, want string }{
@@ -52,6 +61,44 @@ func test(param func(int), s S, i I) {
 		{"write on both branches", `f := A; if c { f = A } else { f = B }; f(1)`, "A|B"},
 		{"both branches write the same function", `f := A; if c { f = B } else { f = B }; f(1)`, "B"},
 		{"write in a case", `f := A; switch { case c: f = B; f(1) }; f(1)`, "B -"},
+		{"branch that returns", `f := A; if c { f = B; return }; f(1)`, "A"},
+		{"branch that panics", `f := A; if c { f = B; panic(c) }; f(1)`, "A"},
+		{"branch that exits", `f := A; if c { f = B; os.Exit(code) }; f(1)`, "A"},
+		{"branch that never ends", `f := A; if c { f = B; for { run(nil) } }; f(1)`, "A"},
+		{"branch that waits for good", `f := A; if c { f = B; select {} }; f(1)`, "A"},
+		{"branch whose switch always leaves", `f := A; if c { f = B; switch { case d: return; default: panic(c) } }; f(1)`, "A"},
+		{"branch whose switch may go on", `f := A; if c { f = B; switch { case d: return } }; f(1)`, "A|B"},
+		{"branch whose loop may end", `f := A; if c { f = B; for { if d { break } } }; f(1)`, "A|B"},
+		{"branch that may return", `f := A; if c { f = B; if d { return } }; f(1)`, "A|B"},
+		{"branch that returns on both paths", `f := A; if c { f = B; if d { return } else { return } }; f(1)`, "A"},
+		{"else that returns", `f := A; if c { f = B } else { return }; f(1)`, "B"},
+		{"return before the write", `f := A; if c { if d { return }; f = B }; f(1)`, "A|B"},
+		{"overwritten in the branch", `f := A; if c { f = B; f = C }; f(1)`, "A|C"},
+		{"overwritten after a nested if", `f := A; if c { if d { f = B }; f = C }; f(1)`, "A|C"},
+		{"overwritten in a nested if", `f := A; if c { f = B; if d { f = C } }; f(1)`, "A|B|C"},
+		{"overwritten after the if", `f := A; if c { f = B }; f = C; f(1)`, "C"},
+		{"overwritten in a later if", `f := A; if c { f = B }; if d { f = C }; f(1)`, "A|B|C"},
+		{"nested if on every path", `f := A; if c { if d { f = B } else { f = C } } else { f = B }; f(1)`, "B|C"},
+		{"else if without an else", `f := A; if c { f = B } else if d { f = C }; f(1)`, "A|B|C"},
+		{"call in the else", `f := A; if c { f = B } else { f(1) }`, "A"},
+		{"call in the condition of an else if", `f := A; if c { f = B } else if func(int) bool { return d }(1) { f(1) }`, "- A"},
+		{"only assigned on a branch", `var f func(int); if c { f = A }; f(1)`, "-"},
+		{"assigned on both branches", `var f func(int); if c { f = A } else { f = B }; f(1)`, "A|B"},
+		{"unknown on a branch", `f := A; if c { f = param }; f(1)`, "-"},
+		{"unknown on a branch that returns", `f := A; if c { f = param; return }; f(1)`, "A"},
+		{"write in a case, then on a branch", `f := A; switch { case c: f = B }; if d { f = C }; f(1)`, "-"},
+		{"write in a case, then replaced", `f := A; switch { case c: f = B }; if d { f = A } else { f = C }; f(1)`, "A|C"},
+		{"branch inside a case", `switch { case c: f := A; if d { f = B; break }; f(1) }`, "A"},
+		{"case fallen into", `f := A; switch { case c: f = B; fallthrough; case d: if c { f = C }; f(1) }`, "-"},
+		{"case fallen into twice", `f := A; switch { case c: f = B; fallthrough; case d: fallthrough; default: if c { f = C }; f(1) }`, "-"},
+		{"branch after a loop that writes", `f := A; for c { f = B }; if d { f = C }; f(1)`, "-"},
+		{"branch in a loop that writes", `f := A; for c { if d { f = B }; f(1) }`, "-"},
+		{"branch in a loop, new each iteration", `for c { f := A; if d { f = B; continue }; f(1) }`, "A"},
+		{"write in a labelled statement", `f := A; L: for c { if d { f = B; break L }; f(1) }; f(1)`, "- -"},
+		{"result is an error", `f := eA; if c { f = eB }; if err := f(1); err != nil { return }`, "eA|eB"},
+		{"result is dropped", `f := sA; if c { f = sB }; f(1); defer f(1)`, "sA|sB sA|sB"},
+		{"result is read", `f := sA; if c { f = sB }; v := f(1); _ = v; f(1).M(c1)`, "- -"},
+		{"captured after a branch", `f := A; if c { f = B }; run(func() { f(1) })`, "-"},
 		{"if init", `f := A; if f = B; c { f(1) }`, "B"},
 		{"write later in the loop", `f := A; for c { f(1); f = B }; f(1)`, "- -"},
 		{"written first in the loop", `f := B; for c { f = A; f(1); f = B }`, "A"},
@@ -87,7 +134,7 @@ func test(param func(int), s S, i I) {
 				Selections: map[*ast.SelectorExpr]*types.Selection{},
 				Scopes:     map[ast.Node]*types.Scope{},
 			}
-			conf := types.Config{}
+			conf := types.Config{Importer: importer.Default()}
 			if _, err := conf.Check("p", fset, []*ast.File{file}, info); err != nil {
 				t.Fatal(err)
 			}
