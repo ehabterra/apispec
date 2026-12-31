@@ -423,3 +423,266 @@ func postPanic() {
 		}
 	}
 }
+
+// TestNilAtCallsLogicalConditions covers conjunctions and disjunctions in
+// nil conditions, including negated comparisons and infeasible branches.
+func TestNilAtCallsLogicalConditions(t *testing.T) {
+	src := `package p
+func CALL(v []int) { _ = v }
+func fetch() []int { return nil }
+var q bool
+func andTrue() {
+	items := fetch()
+	if items != nil && q {
+		CALL(items)
+	}
+}
+func andFalseJoin() {
+	items := fetch()
+	if items != nil && q {
+	} else {
+		CALL(items)
+	}
+}
+func andInfeasibleThen() {
+	items := []int{}
+	if items == nil && q {
+		println()
+	}
+	CALL(items)
+}
+func andInfeasibleElse() {
+	items := []int{}
+	other := []int{}
+	if items != nil && other != nil {
+	} else {
+		println()
+	}
+	CALL(items)
+}
+func orTrueJoin() {
+	items := fetch()
+	if items != nil || q {
+		CALL(items)
+	}
+}
+func orFalse() {
+	items := fetch()
+	if items != nil || q {
+	} else {
+		CALL(items)
+	}
+}
+func orFalseUnaryInfeasible() {
+	items := []int{}
+	if items != nil || q {
+	} else {
+		println()
+	}
+	CALL(items)
+}
+func orInfeasibleTrue() {
+	items := []int{}
+	other := []int{}
+	if items == nil || other == nil {
+		println()
+	}
+	CALL(items)
+}
+func negated() {
+	items := fetch()
+	if !(items != nil) {
+		CALL(items)
+	}
+}
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset,
+	)
+	sites := map[string][]string{}
+	for _, fn := range file.Decls {
+		fd, ok := fn.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "CALL" {
+				sites[fd.Name.Name] = append(sites[fd.Name.Name], formatPosition(fset.Position(call.Pos())))
+			}
+			return true
+		})
+	}
+	wantNil := map[string][]bool{
+		"andTrue":                {false},
+		"andFalseJoin":           {true},
+		"andInfeasibleThen":      {false},
+		"andInfeasibleElse":      {false},
+		"orTrueJoin":             {true},
+		"orFalse":                {true},
+		"orFalseUnaryInfeasible": {false},
+		"orInfeasibleTrue":       {false},
+		"negated":                {true},
+	}
+	for name, want := range wantNil {
+		fn := md.FunctionInPackage("p", name)
+		if fn == nil || fn.NilAtCalls == nil {
+			t.Fatalf("%s: NilAtCalls is nil", name)
+		}
+		if len(sites[name]) != len(want) {
+			t.Fatalf("%s: got %d CALL sites, want %d", name, len(sites[name]), len(want))
+		}
+		for i, pos := range sites[name] {
+			names, ok := fn.NilAtCalls[pos]
+			if !ok {
+				t.Errorf("%s CALL #%d: missing NilAtCalls entry", name, i)
+				continue
+			}
+			got := slices.Contains(names, "items")
+			if got != want[i] {
+				t.Errorf("%s CALL #%d: NilAtCalls = %v, want items=%v", name, i, names, want[i])
+			}
+		}
+	}
+}
+
+// TestNilAtCallsStatements covers tagged and type switches, len comparisons
+// written with the call on the right, nil on the left, declarations with
+// initializers, and the goto/label fallback.
+func TestNilAtCallsStatements(t *testing.T) {
+	src := `package p
+func CALL(v []int) { _ = v }
+func fetch() []int { return nil }
+var q bool
+func taggedDefault() {
+	var items []int
+	switch {
+	case q:
+		items = []int{}
+	case !q:
+		return
+	default:
+		CALL(items)
+	}
+}
+func taggedNoDefault() {
+	var items []int
+	switch q {
+	case true:
+		items = []int{}
+	}
+	CALL(items)
+}
+func typeSwitch(v any) {
+	var items []int
+	switch v.(type) {
+	case int:
+		items = []int{}
+	}
+	CALL(items)
+}
+func nilLeft() {
+	items := fetch()
+	if nil != items {
+		CALL(items)
+	}
+}
+func lenNeq() {
+	items := fetch()
+	if len(items) != 0 {
+		CALL(items)
+	}
+}
+func zeroEqLen() {
+	var items []int
+	if 0 == len(items) {
+		CALL(items)
+	}
+}
+func zeroLtLen() {
+	items := fetch()
+	if 0 < len(items) {
+		CALL(items)
+	}
+}
+func declared() {
+	var items = fetch()
+	CALL(items)
+}
+func labeled() {
+	items := fetch()
+loop:
+	for q {
+		break loop
+	}
+	CALL(items)
+}
+func gotos() {
+	items := fetch()
+	goto done
+done:
+	CALL(items)
+}
+`
+	fset, file, info := typeCheckWithImplicits(t, src)
+	md := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
+		map[*ast.File]*types.Info{file: info}, map[string]string{"p": "p"}, fset,
+	)
+	sites := map[string][]string{}
+	for _, fn := range file.Decls {
+		fd, ok := fn.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "CALL" {
+				sites[fd.Name.Name] = append(sites[fd.Name.Name], formatPosition(fset.Position(call.Pos())))
+			}
+			return true
+		})
+	}
+	wantNil := map[string][]bool{
+		"taggedDefault":   {true},
+		"taggedNoDefault": {true},
+		"typeSwitch":      {true},
+		"nilLeft":         {false},
+		"lenNeq":          {false},
+		"zeroEqLen":       {true},
+		"zeroLtLen":       {false},
+		"declared":        {false},
+	}
+	for name, want := range wantNil {
+		fn := md.FunctionInPackage("p", name)
+		if fn == nil || fn.NilAtCalls == nil {
+			t.Fatalf("%s: NilAtCalls is nil", name)
+		}
+		if len(sites[name]) != len(want) {
+			t.Fatalf("%s: got %d CALL sites, want %d", name, len(sites[name]), len(want))
+		}
+		for i, pos := range sites[name] {
+			names, ok := fn.NilAtCalls[pos]
+			if !ok {
+				t.Errorf("%s CALL #%d: missing NilAtCalls entry", name, i)
+				continue
+			}
+			got := slices.Contains(names, "items")
+			if got != want[i] {
+				t.Errorf("%s CALL #%d: NilAtCalls = %v, want items=%v", name, i, names, want[i])
+			}
+		}
+	}
+	for _, name := range []string{"labeled", "gotos"} {
+		fn := md.FunctionInPackage("p", name)
+		if fn == nil || fn.NilAtCalls != nil {
+			t.Errorf("%s: NilAtCalls = %v, want nil fallback", name, fn.NilAtCalls)
+		}
+	}
+}
