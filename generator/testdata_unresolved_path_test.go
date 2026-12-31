@@ -64,11 +64,9 @@ func assertNoPlaceholderOnlyPath(t *testing.T, out *spec.OpenAPISpec) {
 	}
 }
 
-// TestTestdata_RouteTable locks in the reporting of a registration read from a
-// route table (issue #428): `mux.HandleFunc(rt.Method+" "+rt.Path, rt.Handler)`
-// used to be documented at `/{Method} {Path}`, an operation no request can
-// match. The literal and partly-resolved registrations beside it must survive —
-// dropping those would trade one wrong answer for a missing API.
+// TestTestdata_RouteTable: a registration read from a route table,
+// `mux.HandleFunc(rt.Method+" "+rt.Path, rt.Handler)`, is each entry of it
+// (issue #428), and never `/{Method} {Path}`.
 func TestTestdata_RouteTable(t *testing.T) {
 	out, gen := generateWithReports(t, "route_table")
 	noDanglingRefs(t, out)
@@ -77,11 +75,9 @@ func TestTestdata_RouteTable(t *testing.T) {
 	if _, ok := out.Paths["/{Method} {Path}"]; ok {
 		t.Error("the table registration must not be documented under its placeholder path")
 	}
-	// The routes the table registers are not in the document at all: their paths
-	// exist only at runtime.
-	for _, path := range []string{"/users", "/users/{id}"} {
-		if _, ok := out.Paths[path]; ok {
-			t.Errorf("path %q cannot be recovered from a table; documenting it would be a guess", path)
+	for path, verb := range map[string]string{"/users": "GET", "/users/{id}": "GET"} {
+		if opFor(out.Paths[path], verb) == nil {
+			t.Errorf("%s %s of the table is not documented; have %v", verb, path, mapPathKeys(out.Paths))
 		}
 	}
 
@@ -89,13 +85,23 @@ func TestTestdata_RouteTable(t *testing.T) {
 	if _, ok := out.Paths["/health"]; !ok {
 		t.Errorf("the literal registration must still be documented; have %v", mapPathKeys(out.Paths))
 	}
-	// A prefix that could not be read leaves a real endpoint with a flagged
-	// placeholder — kept, not dropped (#274/#34).
-	if _, ok := out.Paths["/{prefix}/partly"]; !ok {
-		t.Errorf("a partly-resolved path must still be documented; have %v", mapPathKeys(out.Paths))
+	if _, ok := out.Paths["/api/partly"]; !ok {
+		t.Errorf("the prefix a function returns must be read; have %v", mapPathKeys(out.Paths))
 	}
+	if reports := gen.UnresolvedPaths(); len(reports) != 0 {
+		t.Errorf("reported %+v, want nothing", reports)
+	}
+}
 
-	// The drop is reported, with the registration site.
+// TestTestdata_RouteTableRuntime: a table that is only read when the program
+// starts gives no path to document, so its registration is reported, and the ones
+// beside it stay.
+func TestTestdata_RouteTableRuntime(t *testing.T) {
+	out, gen := generateWithReports(t, "route_table_runtime")
+	noDanglingRefs(t, out)
+	assertNoPlaceholderOnlyPath(t, out)
+
+	assertExactGetPaths(t, out, []string{"/health", "/users"})
 	reports := gen.UnresolvedPaths()
 	if len(reports) != 1 {
 		t.Fatalf("want exactly the table registration reported, got %d: %+v", len(reports), reports)
@@ -109,9 +115,6 @@ func TestTestdata_RouteTable(t *testing.T) {
 	}
 	if !strings.Contains(r.Position, "main.go:") {
 		t.Errorf("report should locate the registration, got %q", r.Position)
-	}
-	if r.Handler == "" {
-		t.Error("report should name the handler")
 	}
 }
 

@@ -1,10 +1,15 @@
 package main
 
-import "github.com/gin-gonic/gin"
+import (
+	"os"
+
+	"github.com/gin-gonic/gin"
+)
 
 func ok(c *gin.Context) {}
 
-var on bool
+// Not known before the program runs.
+var on = os.Getenv("ON") != ""
 
 func helped(g gin.IRouter) {
 	g.GET("/helped", ok)

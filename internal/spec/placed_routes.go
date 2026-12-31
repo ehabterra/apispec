@@ -15,8 +15,7 @@
 package spec
 
 import (
-	"fmt"
-	"os"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -32,12 +31,16 @@ type PlacedRoute struct {
 	Sites []string
 	Verbs []string // empty: every verb
 	Path  string   // whole, in the framework's notation
+	// Group is the part of Path that comes from the router the route is on.
+	Group string
 	// Holes names the parts of Path, written {name}, that are not known.
 	Holes   []string
 	Handler string
 	// Guards are the calls that can put middleware in front of the route, one
 	// list for each way the program can go; empty when they are not known.
 	Guards [][]PlacedCall
+	// Mount marks a call that is no route: it hands its path to a router.
+	Mount bool
 }
 
 // PlacedCall is a call by its position and by its place in a chain of calls,
@@ -58,7 +61,9 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 	}
 	bySite, byPath := map[string][]int{}, map[string][]int{}
 	for i, p := range placed {
-		byPath[plainPath(p.Path)] = append(byPath[plainPath(p.Path)], i)
+		if !p.Mount {
+			byPath[plainPath(p.Path)] = append(byPath[plainPath(p.Path)], i)
+		}
 		for _, site := range p.Sites {
 			bySite[site] = append(bySite[site], i)
 		}
@@ -70,19 +75,11 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 	var out []*RouteInfo
 	groups := map[string]*group{}
 	var order []string
-	if os.Getenv("DBGJOIN") != "" {
-		for _, r := range routes {
-			fmt.Println("FOUND", r.Method, r.ExtraMethods, r.MountPath, r.Path, r.Function, registrationPosition(r))
-		}
-		for _, p := range placed {
-			fmt.Println("PLACED", p.Verbs, p.Path, p.Handler, p.Sites)
-		}
-	}
 	for _, r := range routes {
 		site := registrationPosition(r)
 		// A helper with a call in each branch: the two may name another one of them
 		// for a route they agree on.
-		same := slices.ContainsFunc(byPath[servedPath(r)], func(i int) bool { return serves(placed[i], r) })
+		same := !r.verbsUnread() && slices.ContainsFunc(byPath[servedPath(r)], func(i int) bool { return serves(placed[i], r) })
 		if site == "" || len(bySite[site]) == 0 || same && !slices.ContainsFunc(bySite[site], func(i int) bool { return serves(placed[i], r) }) {
 			out = append(out, r)
 			continue
@@ -93,16 +90,37 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 		}
 		groups[site].routes = append(groups[site].routes, r)
 	}
+	var mounts []*RouteInfo
 	for _, site := range order {
 		g := groups[site]
-		out = append(out, e.placeSite(g.routes, g.placed, placed)...)
+		if slices.ContainsFunc(g.placed, func(i int) bool { return !placed[i].Mount }) {
+			out = append(out, e.placeSite(g.routes, g.placed, placed)...)
+		} else {
+			mounts = append(mounts, g.routes...)
+		}
+	}
+	// A mount is the routes of the router behind it. Where none of them is
+	// documented (a router of a library that this configuration does not read), it
+	// stays the route it looks like.
+	paths := make([]string, len(out))
+	for i, r := range out {
+		paths[i] = servedPath(r) + "/"
+	}
+	for _, r := range mounts {
+		below := strings.TrimSuffix(servedPath(r), "/")
+		if strings.ContainsAny(r.Path, "*") || strings.HasSuffix(r.Path, "...}") {
+			below = strings.TrimSuffix(below, "/{}")
+		}
+		if !slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(p, below+"/") }) {
+			out = append(out, r)
+		}
 	}
 	return out
 }
 
 // serves reports whether p is route r, at the same address.
 func serves(p PlacedRoute, r *RouteInfo) bool {
-	return plainPath(p.Path) == servedPath(r) && (len(p.Verbs) == 0 || slices.Contains(p.Verbs, r.Method)) &&
+	return !p.Mount && plainPath(p.Path) == servedPath(r) && (len(p.Verbs) == 0 || slices.Contains(p.Verbs, r.Method)) &&
 		(p.Handler == "" || r.Function == "" || r.HandlerVariable || r.HandlerUnbound || handlerName(r) == p.Handler)
 }
 
@@ -125,8 +143,16 @@ func registrationPosition(r *RouteInfo) string {
 // placeSite places the routes found at one call.
 func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute) []*RouteInfo {
 	var out []*RouteInfo
+	none := true
 	for _, i := range at {
 		p := placed[i]
+		if p.Mount {
+			continue
+		}
+		if len(p.Verbs) > 0 && !slices.ContainsFunc(p.Verbs, isHTTPMethod) {
+			none = false // served under a verb that OpenAPI has no operation for
+			continue
+		}
 		best, score := (*RouteInfo)(nil), 0
 		for _, r := range found {
 			if s := fits(r, p); s > score {
@@ -141,7 +167,7 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		e.guardPlaced(one, p)
 		out = append(out, one)
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && none {
 		return found
 	}
 	return out
@@ -206,12 +232,21 @@ func placeOne(r *RouteInfo, p PlacedRoute) *RouteInfo {
 	if servedPath(r) != plainPath(p.Path) {
 		c.MountPath, c.Path, c.PathEmpty = "", p.Path, false
 		c.DynamicParams = slices.Clone(p.Holes)
+		c.Tags = nil
+		if p.Group != "" {
+			c.Tags = []string{p.Group}
+		}
 		c.PathUnresolved = len(p.Holes) > 0 && pathIsAllPlaceholders(ownedPath(&c, c.OpenAPIPath()), p.Holes)
 	}
 	c.PrefixUnknown, c.GroupUnknown, c.VariableUnknown = false, false, false
 	if len(p.Verbs) > 0 && !r.ownPattern {
-		if have := append([]string{r.Method}, r.ExtraMethods...); !sameSet(have, p.Verbs) {
-			c.Method, c.ExtraMethods = p.Verbs[0], slices.Clone(p.Verbs[1:])
+		have := append([]string{r.Method}, r.ExtraMethods...)
+		verbs := slices.DeleteFunc(slices.Clone(p.Verbs), func(v string) bool {
+			// HEAD next to GET, as gin adds it for files, says nothing new.
+			return !isHTTPMethod(v) || v == http.MethodHead && slices.Contains(p.Verbs, http.MethodGet) && !slices.Contains(have, v)
+		})
+		if !sameSet(have, verbs) {
+			c.Method, c.ExtraMethods = verbs[0], verbs[1:]
 		}
 		c.MethodExplicit, c.MethodGuessed = true, false
 	}

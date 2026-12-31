@@ -2,7 +2,11 @@
 // the placeholder {path}, which collided with a route's own `path` param.
 package main
 
-import "github.com/gin-gonic/gin"
+import (
+	"os"
+
+	"github.com/gin-gonic/gin"
+)
 
 type Config struct{ base string }
 
@@ -14,7 +18,7 @@ func h(c *gin.Context) {}
 
 func main() {
 	r := gin.New()
-	conf := &Config{}
+	conf := &Config{base: os.Getenv("path")}
 
 	// (a) route catch-all named like the placeholder
 	a := r.Group(conf.path("/a"))

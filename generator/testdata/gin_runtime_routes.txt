@@ -593,7 +593,7 @@ copied_group_guard_gin GET /direct
 copied_group_guard_gin GET /helped
 copied_group_guard_gin GET /pub/open-helped
 copied_group_guard_gin GET /pub/x
-copied_group_guard_gin SOURCE cd2dd431839d
+copied_group_guard_gin SOURCE b116dcd90124
 copied_group_if_gin GET /api-helped
 copied_group_if_gin GET /direct
 copied_group_if_gin GET /health
@@ -603,7 +603,7 @@ copied_group_if_gin GET /pub/only/x
 copied_group_if_gin GET /pub/taken/tx
 copied_group_if_gin GET /pub/x
 copied_group_if_gin GET /sub/inner
-copied_group_if_gin SOURCE 25ec62a6799c
+copied_group_if_gin SOURCE ce1644c38fb3
 copied_param_mw_gin GET /bearer
 copied_param_mw_gin GET /captured-copy
 copied_param_mw_gin GET /closure-copy
@@ -650,7 +650,7 @@ dynamic_prefix_name_collision GET /e/:path/x
 dynamic_prefix_name_collision GET /f/:path/y
 dynamic_prefix_name_collision GET /g/g2/g3/deep
 dynamic_prefix_name_collision GET /v1/v1/twice
-dynamic_prefix_name_collision SOURCE 0709a4872bac
+dynamic_prefix_name_collision SOURCE fedc1d0ef29e
 empty_subpath_gin GET /
 empty_subpath_gin GET /api/health
 empty_subpath_gin GET /api/orgs/
@@ -1503,7 +1503,7 @@ route_helper_literal_gin GET /right/b2/list
 route_helper_literal_gin GET /users
 route_helper_literal_gin GET /value
 route_helper_literal_gin POST /orders
-route_helper_literal_gin SOURCE 4dce97eabbdb
+route_helper_literal_gin SOURCE 3a13706b2a49
 router_security_receiver_gin GET /aa/a/adm
 router_security_receiver_gin GET /ab/b/adm
 router_security_receiver_gin GET /ac/c/adm
@@ -1516,7 +1516,7 @@ router_security_receiver_gin GET /pb/b/pub
 router_security_receiver_gin GET /pc/c/pub
 router_security_receiver_gin GET /pd/d/pub
 router_security_receiver_gin GET /pf/f/pub
-router_security_receiver_gin SOURCE a231b8fc4381
+router_security_receiver_gin SOURCE eb884d2935a6
 runtime_content_type_gin GET /branch-without-return
 runtime_content_type_gin GET /conditional-const-200
 runtime_content_type_gin GET /conditional-const-201

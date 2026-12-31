@@ -68,6 +68,7 @@ type interp struct {
 	regs      map[regKey]*registration
 	regList   []*registration
 	mounts    map[*object][]link
+	mountedAt []token.Pos // calls that look like a route and mount a router
 	served    map[*object]bool
 	anyServed bool
 	hidden    bool                 // a server runs a handler that was not read

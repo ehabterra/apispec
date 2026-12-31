@@ -41,6 +41,8 @@ type Route struct {
 	Framework string
 	Verbs     []string // empty: every verb
 	Path      string   // in the library's own notation; {name} also marks a part that is not known
+	// Group is the part of Path that comes from the router the route is on.
+	Group string
 	// Middleware lists every list of middleware the route can have. More than one
 	// means it depends on something that is only decided when the program runs.
 	Middleware [][]string
@@ -74,6 +76,9 @@ type Note struct {
 // Result is what the model found.
 type Result struct {
 	Routes []Route
+	// Mounts are the calls that look like a route, mux.Handle("/x/", h), and hand
+	// everything below their path to a router.
+	Mounts []string
 	Notes  []Note
 	Instrs int // instructions read, the measure of cost
 	// Cut is set when a limit was reached, so routes may be missing.
@@ -96,7 +101,9 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 	res = &Result{}
 	notes := map[Note]bool{}
 	reached := map[*types.Func]bool{}
+	var mounts []token.Pos
 	finish := func(in *interp) {
+		mounts = append(mounts, in.mountedAt...)
 		maps.Copy(reached, in.seen)
 		res.Routes = append(res.Routes, in.routes()...)
 		res.Cut = res.Cut || in.cut
@@ -160,7 +167,7 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 		}
 		return false
 	})
-	res.Routes = settle(res.Routes, pkgs)
+	res.Routes, res.Mounts = settle(res.Routes, mounts, pkgs)
 	for n := range notes {
 		res.Notes = append(res.Notes, n)
 	}
@@ -198,8 +205,8 @@ func readOnce(sl *slicer, start []*ssa.Function, before map[*types.Func]bool) *i
 }
 
 // settle sorts the routes, makes one of those that say the same, and writes out
-// the calls each was reached through.
-func settle(routes []Route, pkgs []*packages.Package) []Route {
+// the calls each was reached through, and the mounts.
+func settle(routes []Route, mounts []token.Pos, pkgs []*packages.Package) ([]Route, []string) {
 	slices.SortStableFunc(routes, compareRoutes)
 	out := routes[:0]
 	for _, r := range routes {
@@ -212,6 +219,9 @@ func settle(routes []Route, pkgs []*packages.Package) []Route {
 	}
 	// The form the model reads names a call by its parenthesis.
 	wanted := map[token.Pos]CallAt{}
+	for _, pos := range mounts {
+		wanted[pos] = CallAt{}
+	}
 	for _, r := range out {
 		for _, way := range slices.Concat(r.from, r.by) {
 			for _, pos := range way {
@@ -248,7 +258,14 @@ func settle(routes []Route, pkgs []*packages.Package) []Route {
 		}
 		out[i].from, out[i].by = nil, nil
 	}
-	return out
+	var at []string
+	for _, pos := range mounts {
+		if s := wanted[pos].At; s != "" {
+			at = append(at, s)
+		}
+	}
+	slices.Sort(at)
+	return out, slices.Compact(at)
 }
 
 // CallAt names a call in the source. The calls of one chain, r.Get(…).Post(…), all
@@ -315,15 +332,20 @@ func (in *interp) routes() (out []Route) {
 					continue
 				}
 			}
-			rt := Route{Framework: r.on.fw.Name, Verbs: verbs, Path: render(p.path), Pos: in.sl.prog.Fset.Position(r.pos), Unknown: p.unknown, Unserved: !p.served && in.anyServed && !in.hidden}
+			rt := Route{Framework: r.on.fw.Name, Verbs: verbs, Path: render(distinct(p.path)), Pos: in.sl.prog.Fset.Position(r.pos), Unknown: p.unknown, Unserved: !p.served && in.anyServed && !in.hidden}
 			if r.on.open && !p.exact && !strings.HasSuffix(rt.Path, "*") {
 				rt.Path = strings.TrimRight(rt.Path, "/") + "/*"
 			}
 			if rt.Path == "" { // the root router, with nothing behind it
 				rt.Path = "/"
 			}
+			on := r.on
+			for on.kind == "route" && on.parent != nil {
+				on = on.parent
+			}
+			rt.Group = beginning(rt.Path, on.fw.join(p.base, on.within()))
 			rt.Lost = p.lost
-			rt.Holes, rt.from = holes(p.path), r.from
+			rt.Holes, rt.from = holes(distinct(p.path)), r.from
 			mw := in.chain(p.mw, r.own)
 			rt.Middleware, rt.by = in.lists(mw), in.guardsOf(mw, r.pos)
 			rt.Handler = in.nameOf(r.handler)
@@ -334,6 +356,19 @@ func (in *interp) routes() (out []Route) {
 		}
 	}
 	return withDefaults(out, raw)
+}
+
+// beginning is as much of a path as group covers.
+func beginning(path, group string) string {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	n := 0
+	if g := strings.Trim(render(group), "/"); g != "" {
+		n = min(strings.Count(g, "/")+1, len(parts))
+	}
+	if n == 0 {
+		return ""
+	}
+	return "/" + strings.Join(parts[:n], "/")
 }
 
 // withDefaults drops the routes that another one is when a setting is left as it
@@ -351,7 +386,7 @@ func withDefaults(routes []Route, raw []string) []Route {
 	}
 	out := routes[:0]
 	for i, r := range routes {
-		if hasSetting(raw[i]) && known[place{r.Pos, render(withoutSettings(raw[i])), r.Handler}] {
+		if hasSetting(raw[i]) && known[place{r.Pos, render(distinct(withoutSettings(raw[i]))), r.Handler}] {
 			continue
 		}
 		out = append(out, r)

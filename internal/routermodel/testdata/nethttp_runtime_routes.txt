@@ -861,6 +861,8 @@ route_table GET /api/partly
 route_table GET /health
 route_table GET /users
 route_table GET /users/{id}
+route_table_runtime GET /health
+route_table_runtime GET /users
 runtime_content_type_http GET /branch-without-return
 runtime_content_type_http GET /conditional-const-200
 runtime_content_type_http GET /conditional-const-201

@@ -47,13 +47,12 @@ func TestTestdata_CopiedGroupIf(t *testing.T) {
 			name: "fiber",
 			cfg:  spec.DefaultFiberConfig,
 			both: [][2]string{
-				{"/devices", "/{BasePath}/devices"}, // registered inside a helper
-				{"/direct", "/{BasePath}/direct"},
-				{"/sub/inner", "/{BasePath}/sub/inner"},          // a group made from the replaced router
 				{"/c", "/a/c"}, {"/c", "/b/c"}, {"/c", "/a/b/c"}, // two independent ifs
 			},
-			once:   []string{"/health", "/only/x"},
-			absent: []string{"/{BasePath}/health", "/{BasePath}/only/x", "/b/a/c"},
+			// A prefix from a setting that is empty unless somebody sets it: the
+			// routes are documented as they are without it.
+			once:   []string{"/health", "/only/x", "/devices", "/direct", "/sub/inner"},
+			absent: []string{"/{BasePath}/health", "/{BasePath}/only/x", "/{BasePath}/direct", "/{BasePath}/devices", "/b/a/c"},
 		},
 		{
 			name: "gin",
@@ -110,26 +109,12 @@ func TestTestdata_CopiedGroupIf(t *testing.T) {
 	}
 
 	out := loadTestdata(t, "copied_group_if_fiber", spec.DefaultFiberConfig())
-	// A path registered with two verbs is documented with both at each prefix.
-	for _, p := range []string{"/devices", "/{BasePath}/devices"} {
-		item := out.Paths[p]
-		if item.Get == nil || item.Post == nil {
-			t.Errorf("%s: GET %v, POST %v; both are registered", p, item.Get != nil, item.Post != nil)
-		}
+	// A path registered with two verbs is documented with both.
+	if item := out.Paths["/devices"]; item.Get == nil || item.Post == nil {
+		t.Errorf("/devices: GET %v, POST %v; both are registered", item.Get != nil, item.Post != nil)
 	}
-
-	// The prefix that is set at run time is a parameter of the paths under it,
-	// and only of those.
-	has := func(path string) bool {
-		for _, p := range out.Paths[path].Get.Parameters {
-			if p.Ref != "" || p.Name == "BasePath" {
-				return true
-			}
-		}
-		return false
-	}
-	if !has("/{BasePath}/direct") {
-		t.Error("the placeholder prefix is not declared as a parameter")
+	if out.Paths["/direct"].Get == nil {
+		t.Fatal("GET /direct missing")
 	}
 	for _, p := range out.Paths["/direct"].Get.Parameters {
 		if p.Name == "BasePath" || p.Ref != "" {
@@ -138,15 +123,12 @@ func TestTestdata_CopiedGroupIf(t *testing.T) {
 	}
 }
 
-// TestTestdata_CopiedGroupIf_Literal pins what is not folded: a replacement
-// under `if true` is still documented with the copy, as a group written under
-// the same condition always was. Flip this when literal conditions are folded.
+// TestTestdata_CopiedGroupIf_Literal: a replacement under `if true` always
+// happens, so there is one path.
 func TestTestdata_CopiedGroupIf_Literal(t *testing.T) {
 	out := loadTestdata(t, "copied_group_if_gin", spec.DefaultGinConfig())
-	for _, p := range []string{"/pub/taken/tx", "/pub/tx"} {
-		if _, ok := out.Paths[p]; !ok {
-			t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
-		}
+	if !hasPath(out, "/pub/taken/tx") || hasPath(out, "/pub/tx") {
+		t.Errorf("want /pub/taken/tx alone; have %v", mapPathKeys(out.Paths))
 	}
 }
 
@@ -184,19 +166,18 @@ func TestTestdata_CopiedGroupGuard(t *testing.T) {
 	}
 }
 
-// TestTestdata_CopiedGroupCut locks in where a copy gets no second path (#1199):
-// the router it copies must have exactly one write, the call that made it. A
-// later plain write (stale), a slot of a call's several results (slot) and a
-// copy of an unguarded router beside a replacement (unrelated) keep the paths
-// they had, and what a copy is given is only what its own router carries.
+// TestTestdata_CopiedGroupCut locks in which routers a copy holds (#1199): the
+// value of the last write before it (stale), the right one of a call's several
+// results (slot), and beside a replacement only what its own router carries
+// (unrelated).
 func TestTestdata_CopiedGroupCut(t *testing.T) {
 	out := loadTestdata(t, "copied_group_cut_gin", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 	// guarded[path] is whether GET path is documented with a guard.
 	guarded := map[string]bool{
-		"/new/x1": false, "/new/h1": false, // stale: the later write is not the group
-		"/repl/x2": false, "/repl/h2": false, // slot: which result is not known
+		"/new/x1": false, "/new/h1": false, "/x1": false, "/h1": false,
+		"/repl/x2": false, "/repl/h2": false, "/second/x2": false, "/second/h2": false,
 		"/x3": true, "/h3": true, "/priv/x3": true, "/priv/h3": true,
 		"/x4": true, "/h4": true, "/base/x4": false, "/base/h4": false,
 		"/root/x5": true, "/root/h5": true, "/root/priv/x5": true, "/root/priv/h5": true,
@@ -212,7 +193,7 @@ func TestTestdata_CopiedGroupCut(t *testing.T) {
 		}
 	}
 	// Not invented: the old group and the first result.
-	for _, p := range []string{"/old/x1", "/old/h1", "/first/x2", "/first/h2", "/second/x2"} {
+	for _, p := range []string{"/old/x1", "/old/h1", "/first/x2", "/first/h2"} {
 		if _, ok := out.Paths[p]; ok {
 			t.Errorf("%s documented: the router is not what the copy holds", p)
 		}

@@ -31,27 +31,28 @@ func TestTestdata_MuxPathPrefixHandler(t *testing.T) {
 	noUnresolvedPlaceholders(t, out)
 
 	want := map[string]string{ // path -> method
-		"/ok":                    "GET",
-		"/func/{wildcard}":       "POST", // no verb: the rule every registration follows
-		"/files/{wildcard}":      "POST",
-		"/get/{wildcard}":        "GET",
-		"/last/{wildcard}":       "GET",
-		"/handler/{wildcard}":    "GET",
-		"/wrapped/{wildcard}":    "GET",
-		"/noslash/{wildcard}":    "GET",
-		"/held/{wildcard}":       "GET",
-		"/users/{id}/{wildcard}": "GET",
-		"/api/rest/{wildcard}":   "GET",
-		"/api/own":               "GET", // a path of its own, below the prefix
-		"/api/items":             "GET",
-		"/outer/exact":           "GET", // the prefix and the path join
-		"/area/item":             "GET", // a value that embeds a router
-		"/mounted/item":          "GET",
-		"/handed/{wildcard}":     "GET", // a helper's handler, but not its routers
-		"/handed-router/item":    "GET",
-		"/plain/again":           "GET",
-		"/passed/{wildcard}":     "GET",
-		"/plain/item":            "GET", // the router is given the whole path
+		"/ok":                              "GET",
+		"/func/{wildcard}":                 "POST", // no verb: the rule every registration follows
+		"/files/{wildcard}":                "POST",
+		"/get/{wildcard}":                  "GET",
+		"/last/{wildcard}":                 "GET",
+		"/handler/{wildcard}":              "GET",
+		"/wrapped/{wildcard}":              "GET",
+		"/noslash/{wildcard}":              "GET",
+		"/held/{wildcard}":                 "GET",
+		"/users/{id}/{wildcard}":           "GET",
+		"/api/rest/{wildcard}":             "GET",
+		"/api/own":                         "GET", // a path of its own, below the prefix
+		"/api/items":                       "GET",
+		"/outer/exact":                     "GET", // the prefix and the path join
+		"/area/item":                       "GET", // a value that embeds a router
+		"/mounted/item":                    "GET",
+		"/handed/{wildcard}":               "GET", // a helper's handler, but not its routers
+		"/handed-router/item":              "GET",
+		"/handed-strip/handed-router/item": "GET",
+		"/plain/again":                     "GET",
+		"/passed/{wildcard}":               "GET",
+		"/plain/item":                      "GET", // the router is given the whole path
 	}
 	have := mapPathKeys(out.Paths)
 	slices.Sort(have)

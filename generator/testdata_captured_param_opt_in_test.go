@@ -23,13 +23,10 @@ import (
 
 // TestTestdata_CapturedParamOptIn locks in when a registration a literal makes
 // on its function's router parameter is placed under that parameter (#1133).
-// The placement is right only where every way the function is reached is known:
-// it is called, or it is a Route or Group callback. A function also used as a
-// value (an argument of an ordinary call, a struct field, a literal's call),
-// called by such a function, called through an interface, or handed a router read
-// from a field is run on a router no call binds. Placing its routes under the
-// parameter documented them at the root, a wrong path, so they stay where they
-// were: left out in gin, under the callback's own prefix in chi.
+// A function that is also used as a value (an argument of an ordinary call, a
+// struct field, a literal's call), called by such a function, called through an
+// interface, or handed a router read from a field is placed under the router it
+// is run on.
 func TestTestdata_CapturedParamOptIn(t *testing.T) {
 	unknown := []string{
 		"/inline", "/var", "/field", "/lit", "/helper", "/chained", "/inner",
@@ -43,21 +40,23 @@ func TestTestdata_CapturedParamOptIn(t *testing.T) {
 	}{
 		{
 			"gin", spec.DefaultGinConfig,
-			[]string{"/ctl/called", "/embedded", "/b/z/z", "/top"},
+			[]string{
+				"/ctl/called", "/embedded", "/b/z/z", "/top", "/a/inline", "/s/field", "/w/lit",
+				"/b/chained", "/b/fromcopy", "/b/fromfield", "/b/generic", "/b/helper", "/b/iface",
+				"/b/inner", "/b/leaf", "/b/var",
+			},
 			unknown,
 		},
 		{
 			"chi", spec.DefaultChiConfig,
-			// Route and Group callbacks, also through a conversion, are placed
-			// under their router; the value-passed ones keep the callback's prefix.
 			[]string{
 				"/c/cb", "/grp", "/v/conv", "/x/called", "/m/method", "/f/one", "/b/z/z", "/top",
-				"/p/in/generic", // a callback and a value: where v0.5.20 had it
-				"/in/inline", "/in/var", "/in/field", "/in/lit",
-				"/in/helper", "/in/chained", "/in/inner", "/in/leaf",
-				"/in/iface", "/in/fromfield", "/in/fromcopy",
+				"/p/generic", // a callback and a value
+				"/inline",    // run on the root router
+				"/b/var", "/b/field", "/b/lit", "/b/helper", "/b/chained", "/b/inner",
+				"/b/leaf", "/b/iface", "/b/generic", "/b/fromfield", "/b/fromcopy",
 			},
-			unknown,
+			unknown[1:],
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

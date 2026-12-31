@@ -18,6 +18,7 @@ import (
 	"encoding/binary"
 	"go/token"
 	"go/types"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -346,6 +347,32 @@ func holes(s string) (names []string) {
 	}
 	return names
 }
+
+// distinct gives every hole of a path a name of its own. A parameter the route
+// declares keeps its name, because the handler reads it by that.
+func distinct(s string) string {
+	parts := strings.Split(s, holeMark)
+	taken := map[string]bool{}
+	for i := 0; i < len(parts); i += 2 {
+		for _, m := range declaredName.FindAllStringSubmatch(parts[i], -1) {
+			taken[m[1]+m[2]] = true
+		}
+	}
+	for i := 1; i < len(parts); i += 2 {
+		name := strings.TrimPrefix(parts[i], settingMark)
+		one := name
+		for n := 2; taken[one]; n++ {
+			one = name + strconv.Itoa(n)
+		}
+		taken[one] = true
+		parts[i] = strings.TrimSuffix(parts[i], name) + one
+	}
+	return strings.Join(parts, holeMark)
+}
+
+// declaredName is a parameter in the forms the routers write one: {id}, {id:…},
+// {rest...}, :id and *rest.
+var declaredName = regexp.MustCompile(`\{(\w+)|[:*](\w+)`)
 
 func render(s string) string {
 	parts := strings.Split(s, holeMark)

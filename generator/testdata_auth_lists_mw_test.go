@@ -131,11 +131,11 @@ func TestTestdata_AuthPlumbingMiddleware(t *testing.T) {
 		t.Errorf("router plumbing is reported: %v, strict %v", all, run.strict)
 	}
 	mod := f.run(t, spec.SecurityMapping{PkgRegex: `^auth-plumbing-mw-chi`, Schemes: []spec.SecurityRequirement{{"bearerAuth": {}}}})
-	// The called methods are decided by the mapping, as on main; the ranged
-	// list is not read, and is open as on main, reported as covered.
-	for p, want := range map[string]string{"/plain": "bearerAuth", "/any": "bearerAuth", "/guarded": "bearerAuth", "/spreading": "bearerAuth", "/ranging": ""} {
+	// The mapping decides the functions a list holds; /plain is given none. The
+	// ranged list is not read, and is open, reported as covered.
+	for p, want := range map[string]string{"/plain": "", "/any": "bearerAuth", "/guarded": "bearerAuth", "/spreading": "bearerAuth", "/ranging": ""} {
 		if got := mod.security(t, p); got != want {
-			t.Errorf("%s under a module-wide mapping: %q, want %q as on main", p, got, want)
+			t.Errorf("%s under a module-wide mapping: %q, want %q", p, got, want)
 		}
 	}
 }

@@ -325,6 +325,7 @@ complex_chi_router POST /api/auth/register github.com/go-chi/chi/v5/middleware.L
 complex_chi_router POST /api/user/create github.com/go-chi/chi/v5/middleware.Logger,github.com/go-chi/chi/v5/middleware.Recoverer,github.com/go-chi/chi/v5/middleware.RequestID,github.com/go-chi/chi/v5/middleware.RealIP,github.com/go-chi/chi/v5/middleware.Timeout.func1,github.com/go-chi/cors.(*Cors).Handler-fm,main.customMiddleware,complex-chi-router/handler.(*Handler).authMiddleware-fm
 complex_chi_router PUT /api/user/{id} github.com/go-chi/chi/v5/middleware.Logger,github.com/go-chi/chi/v5/middleware.Recoverer,github.com/go-chi/chi/v5/middleware.RequestID,github.com/go-chi/chi/v5/middleware.RealIP,github.com/go-chi/chi/v5/middleware.Timeout.func1,github.com/go-chi/cors.(*Cors).Handler-fm,main.customMiddleware,complex-chi-router/handler.(*Handler).authMiddleware-fm
 complex_chi_router PUT /api/user/{id}/profile github.com/go-chi/chi/v5/middleware.Logger,github.com/go-chi/chi/v5/middleware.Recoverer,github.com/go-chi/chi/v5/middleware.RequestID,github.com/go-chi/chi/v5/middleware.RealIP,github.com/go-chi/chi/v5/middleware.Timeout.func1,github.com/go-chi/cors.(*Cors).Handler-fm,main.customMiddleware,complex-chi-router/handler.(*Handler).authMiddleware-fm
+concat_path GET //runtime
 concat_path GET /GET/dyn
 concat_path GET /api/health
 concat_path GET /v2/items

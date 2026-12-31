@@ -119,11 +119,10 @@ func TestChiServedRoutes(t *testing.T) {
 				}
 				for _, v := range verbs {
 					if r.Unknown != "" {
-						at := regexp.MustCompile(`\{[^/]*\}`).Split(r.Path, -1)
-						for i := range at {
-							at[i] = regexp.QuoteMeta(at[i])
-						}
-						unsure = append(unsure, regexp.MustCompile("^"+v+" "+strings.TrimSuffix(strings.Join(at, ".*"), "/.*")+"(/.*)?$"))
+						at := regexp.QuoteMeta(strings.TrimSuffix(r.Path, "/*"))
+						at = regexp.MustCompile(`/\\\{[^/]*?\\\}`).ReplaceAllString(at, "(/.*)?") // it can be empty
+						at = regexp.MustCompile(`\\\{[^/]*?\\\}`).ReplaceAllString(at, ".*")
+						unsure = append(unsure, regexp.MustCompile("^"+v+" "+at+"(/.*)?$"))
 						continue
 					}
 					key := v + " " + chiPath(r.Path)

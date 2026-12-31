@@ -45,33 +45,31 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 		wrong []string
 	}{
 		{"chained_subrouter_variable", spec.DefaultMuxConfig(), []string{
-			"/p1/q1/a",     // two links in a variable
-			"/p2/q2/s2/a",  // three links
-			"/p3/q3/a",     // StrictSlash between the links
-			"/p4/q4/a",     // the variable passed to a helper
-			"/p5/q5/a",     // the router is a struct field
-			"/p6/q6/a",     // a builder returning the router
-			"/p7/q7/a",     // one variable written twice
-			"/p8/q8/b",     //
-			"/p9/q9/a",     // two variables
-			"/p10/q10/b",   //
-			"/{pfx}/q11/a", // a call in the first link's argument stays a placeholder
-			"/p12/q12/a",   // no variable
-			"/p13/q13/a",   // one variable per link
-			"/p14/q14/a",   // passed around a cycle
-			"/p16/q16/a",   // returned from the function that chains it
-			"/pm/qm/a",     // the same chain in main
-		}, []string{
-			"/p18/a", // a project function first: served at /p18/q18/a, see #1215
-		}},
+			"/p1/q1/a",    // two links in a variable
+			"/p2/q2/s2/a", // three links
+			"/p3/q3/a",    // StrictSlash between the links
+			"/p4/q4/a",    // the variable passed to a helper
+			"/p5/q5/a",    // the router is a struct field
+			"/p6/q6/a",    // a builder returning the router
+			"/p7/q7/a",    // one variable written twice
+			"/p8/q8/b",    //
+			"/p9/q9/a",    // two variables
+			"/p10/q10/b",  //
+			"/dyn/q11/a",  // a call in the first link's argument
+			"/p12/q12/a",  // no variable
+			"/p13/q13/a",  // one variable per link
+			"/p14/q14/a",  // passed around a cycle
+			"/p16/q16/a",  // returned from the function that chains it
+			"/pm/qm/a",    // the same chain in main
+			"/p18/q18/a",  // a project function first (#1215)
+		}, nil},
 		{"chained_group_variable", spec.DefaultGinConfig(), []string{
 			"/p1/q1/a", "/p2/q2/s2/a", "/p4/q4/a", "/p5/q5/a", "/p6/q6/a",
-			"/p7/q7/a", "/p8/q8/b", "/p9/q9/a", "/p10/q10/b", "/{pfx}/q11/a",
+			"/p7/q7/a", "/p8/q8/b", "/p9/q9/a", "/p10/q10/b", "/dyn/q11/a",
 			"/p12/q12/a", "/p13/q13/a", "/p14/q14/a", "/p16/q16/a", "/m/p17/q17/a", "/n/p17/q17/b",
 			"/p20/a", "/v18/a", "/v19/a", "/pm/qm/a",
-		}, []string{
-			"/p15/a", // wrap(...) is a function of the project: served at /p15/q15/a, see #1215
-		}},
+			"/p15/q15/a", // wrap(...) is a function of the project (#1215)
+		}, nil},
 		{"chained_group_variable_echo", spec.DefaultEchoConfig(), []string{
 			"/p1/q1/a", "/p2/q2/a", "/p3/q3/s3/a", "/pm/qm/a",
 		}, nil},
@@ -100,14 +98,9 @@ func TestTestdata_ChainedRouterVariable(t *testing.T) {
 	}
 }
 
-// TestTestdata_ChainedHelperFirst is a change detector for a chain that STARTS
-// with a project function: `guarded(r).Group("/q")`. The metadata cannot tell
-// a library call that returns the receiver's router (`other().With(mw)`) from
-// one that makes a new group, so such chains keep v0.5.21's link, the helper's
-// own call. The documented paths below are therefore short of the real
-// /v1/q/a, /v1/n/a, /o/q/b, /m/w/s/a and /n/w/s/b, and the guard stays on the
-// route it reaches. The test flips when #1215 (a config-driven check of whether
-// a library call creates a router) lands.
+// TestTestdata_ChainedHelperFirst: a chain that STARTS with a function of the
+// project, `guarded(r).Group("/q")`, keeps the prefix and the guard of the router
+// that function returns (#1215).
 func TestTestdata_ChainedHelperFirst(t *testing.T) {
 	cfg := spec.DefaultGinConfig()
 	cfg.SecurityMappings = append(cfg.SecurityMappings,
@@ -121,11 +114,12 @@ func TestTestdata_ChainedHelperFirst(t *testing.T) {
 	noUnresolvedPlaceholders(t, out)
 	run := copiedRun{out: out}
 	want := map[string]string{
-		"/v1/a":  "bearerAuth", // really /v1/q/a and /v1/n/a, guarded
-		"/o/b":   "",           // really /o/q/b
-		"/m/w/a": "",           // really /m/w/s/a
-		"/n/w/b": "",           // really /n/w/s/b
-		"/open":  "",
+		"/v1/q/a":  "bearerAuth",
+		"/v1/n/a":  "bearerAuth",
+		"/o/q/b":   "",
+		"/m/w/s/a": "",
+		"/n/w/s/b": "",
+		"/open":    "",
 	}
 	got := mapPathKeys(out.Paths)
 	slices.Sort(got)
@@ -239,9 +233,6 @@ func TestTestdata_ChainedMultiRoute(t *testing.T) {
 			"POST /sib",
 			"POST /g/x", "POST /g/y",
 		}, []string{
-			// leaf(g), where g is passed to a helper: two wrong operations, as many
-			// as v0.5.21 has, now beside the right /c/x and /c/y
-			"POST /x", "POST /y",
 			// the sub-router takes only POST, so gorilla never serves these two;
 			// v0.5.21 documents them too
 			"PUT /b/y", "GET /b/z",

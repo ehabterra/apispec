@@ -12,7 +12,11 @@ import (
 func ok(c *fiber.Ctx) error { return c.SendString("ok") }
 func mw(c *fiber.Ctx) error { return c.Next() }
 
-var mode, other bool
+// Not known before the program runs.
+var (
+	mode  = os.Getenv("MODE") != ""
+	other = os.Getenv("OTHER") != ""
+)
 
 func build() *fiber.App {
 	app := fiber.New()

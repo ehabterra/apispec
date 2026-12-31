@@ -89,6 +89,7 @@ type Call struct {
 	Handler   int  // argument holding the handler, or the first of a chain; None
 	LastIsOne bool // the handler is the last argument of the chain, the rest is middleware
 	MW        int  // first middleware argument, or None
+	Uses      bool // the handlers also run before the later routes at the same path
 	Callback  int  // function argument run with the new router, or None
 	Target    int  // Mount: argument holding the mounted router
 	Strips    bool // Mount: the mounted router sees the path without the prefix
@@ -245,7 +246,7 @@ func fiberTable() *Framework {
 				{On: "router", Names: `Use`, Do: Use, MW: 0, OptionalPath: true, Strips: true},
 				{On: "router", Names: `Listen|ListenTLS|ListenMutualTLS|Listener`, Do: Serve},
 				{On: "route", Names: verbTitles, Do: Register, Verb: VerbName, Path: None, Handler: 0, LastIsOne: true, MW: None},
-				{On: "route", Names: `All`, Do: Register, Path: None, Handler: 0, LastIsOne: true, MW: None},
+				{On: "route", Names: `All`, Do: Register, Path: None, Handler: 0, LastIsOne: true, MW: None, Uses: true},
 				{On: "route", Names: `Add`, Do: Register, Verb: VerbArg, Path: None, Handler: 1, LastIsOne: true, MW: None},
 				{On: "route", Names: `Route|RouteChain`, Do: Group, MW: None, Callback: None, Returns: "route"},
 			},

@@ -34,8 +34,8 @@ func TestTestdata_MutualMountHelper(t *testing.T) {
 	if _, ok := out.Paths["/nest/users"]; ok {
 		t.Error("/nest/users is documented, but the inner /v prefix was dropped")
 	}
-	// The mutual mounts have to be walked, and the walk has to return.
-	for _, p := range []string{"/root/x/y/a", "/root/x/y/x/b"} {
+	// The two mount each other without end: once around is documented.
+	for _, p := range []string{"/root/a", "/root/x/b"} {
 		if opFor(out.Paths[p], "GET") == nil {
 			t.Errorf("GET %s: expected operation, missing; documented %v", p, mapPathKeys(out.Paths))
 		}

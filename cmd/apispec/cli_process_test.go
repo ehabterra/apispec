@@ -249,7 +249,7 @@ func TestStrictInEitherOrder(t *testing.T) {
 		{"--strict=paths,security", "."},
 		{".", "--strict=paths,security"},
 	} {
-		dir := copyFixture(t, "route_table")
+		dir := copyFixture(t, "route_table_runtime")
 		code, out := run(t, dir, args...)
 		if code != strictExitCode {
 			t.Errorf("%v: exit %d, want %d\n%s", args, code, strictExitCode, out)
@@ -368,7 +368,7 @@ var verbs = []string{"GET"}
 func h(w http.ResponseWriter, r *http.Request) {}
 
 func main() {
-	verbs[0] = "PUT"
+	copy(verbs, []string{"PUT"})
 	r := mux.NewRouter()
 	r.HandleFunc("/x", h).Methods(verbs...)
 	_ = http.ListenAndServe(":8080", r)

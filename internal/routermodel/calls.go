@@ -1170,6 +1170,7 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 			}
 		}
 		if in.mount(o, p, handler, true, n, verbs, pos) {
+			in.mountedAt = append(in.mountedAt, pos)
 			continue
 		}
 		k := regKey{n, pos, strings.Join(verbs, ",")}
@@ -1188,6 +1189,9 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 		if row.Returns != "" {
 			out = in.join(out, in.one(aObj{n}))
 		}
+	}
+	if row.Uses {
+		in.use(o, "", in.flats(row.Handler, args, avs), false)
 	}
 	if len(out) == 0 {
 		out = in.one(aObj{o})

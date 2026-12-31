@@ -30,20 +30,11 @@ import (
 // group, both routes) and from two parents (each caller's route under its own
 // parent only), and a parameter forwarded through one and two helpers before it
 // is returned, or grouped on through a local (each call resolves to its own
-// argument). The negatives: a fresh engine that nothing mounts stays
-// unprefixed, a helper returning its parameter keeps the caller's prefix once,
-// not twice, a helper whose returned local is reassigned gets no prefix, a
-// recursive helper keeps its route, a helper that reassigns the parameter it
-// returns, or groups on, gets no prefix, and two calls whose returned groups
-// collapse into one node, in either statement order, or are moved copies that
-// read their suffix from no one call, get no prefix rather than each other's
-// — while two calls on one plain group each find their own site's copy
-// (issue #756);
-// a local holding a parameter its function's callers disagree on is placed
-// once per invocation, each under its own caller's group. A helper-local
-// group handed back through one, two or three more helpers stays per
-// invocation, and where a copy for the invocation is not built, or not
-// placed, the route stays unprefixed rather than under another caller's.
+// argument). A helper that returns or groups on one of two groups takes the one
+// the program's own calls give, a recursive helper keeps its route, and a fresh
+// engine that nothing mounts stays unprefixed. A group made in a helper and handed
+// back through one, two or three more helpers stays per invocation, each under its
+// own caller's group.
 func TestTestdata_ReturnedGroup(t *testing.T) {
 	out := loadTestdata(t, "returned_group", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
@@ -61,13 +52,10 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		"/witherr/x",
 		"/fresh",
 		"/kept/same",
-		// Pick returns /alt on one path and /main on the other. Neither is the
-		// prefix, so none is applied (golden rule #7): the route stays where it
-		// was before #633 rather than under a guessed group.
-		"/pick",
-		// The returned local holds /first or /second depending on the path:
-		// the same ambiguity as /pick, written as a reassignment.
-		"/reassigned",
+		// Pick returns /alt on one path and /main on the other; the call decides.
+		"/alt/pick",
+		// The same, written as a reassignment.
+		"/second/reassigned",
 		// Rec returns its own call. Following it bound the route beneath a
 		// recursive copy of Rec that expansion never builds, dropping it.
 		"/rec",
@@ -76,34 +64,20 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		"/wtwo/w3",
 		"/vx/via/one",
 		// ViaTwice groups on `g := Identity(parent)`, and its two callers
-		// pass /ty and /tz: tracing parent followed the first caller and put
-		// both routes under /ty, and with no one producer at ViaTwice's own
-		// scope they then stayed unprefixed. The claim on g is placed once
-		// per invocation (issue #702), each route under its own parent.
+		// pass /ty and /tz: each route is under its own parent (issue #702).
 		"/ty/via/t1",
 		"/tz/via/t2",
-		// Suffixed returns parent.Group(suffix). Both calls pass /vp, so the
-		// parameter binding moves the Group under /vp for the two of them,
-		// and that shared node carries neither "/a" nor "/b". Binding the
-		// routes there documented each under both suffixes. Each call site
-		// hangs a copy of its own beneath its frame under /vp, though, and
-		// each caller's route belongs to its site's copy (issue #756).
+		// Suffixed returns parent.Group(suffix), called twice (issue #756).
 		"/vp/a/sa",
 		"/vp/b/sb",
 		// The same shape on a group Mk returns, with the first returned
-		// group passed on to RegO before the second Suffixed call. RegO's
-		// claim was resolved while only one call site had moved the Group,
-		// so it took the node as unshared and documented /mk/{suffix}/o.
-		// No call site frames a copy beneath a returned group, so the
-		// shared node is the only one and no invocation owns it.
-		"/o",
-		"/p",
-		// Swap and SwapRet assign `parent = other` on one path before
-		// returning it (through Identity, or directly): the returned value is
-		// the caller's argument only on the other path, so /sp is not the
-		// prefix. Both were documented under /sp.
-		"/swap",
-		"/swapret",
+		// group passed on to RegO before the second Suffixed call.
+		"/mk/oa/o",
+		"/mk/ob/p",
+		// Swap and SwapRet assign `parent = other` on the path this call takes,
+		// before returning it (through Identity, or directly).
+		"/so/swap",
+		"/so/swapret",
 		// LocalWrap and LocalVersion return a helper's result for a group of
 		// their own local. Each invocation builds its own copy of that local's
 		// Group, so each caller's route belongs beneath its own copy only;
@@ -112,24 +86,15 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		"/ladm/lv/l2",
 		"/lpub/lw/v/m1",
 		"/ladm/lw/v/m2",
-		// SwapGroup assigns `parent = other` on one path before grouping on
-		// it: the Group runs on /sp or on /so, so neither is the prefix. It
-		// was documented under /sp/leaf.
-		"/swapgroup",
+		// SwapGroup does so before grouping on it.
+		"/so/leaf/swapgroup",
 		// Branch's Group is moved under /bp by both calls, once named by bp
-		// and once by Identity(bp): one node carrying neither suffix, which
-		// documented /a/ba, /b/ba, /b/bb and /bp/{suffix}/ba. Identity(bp)
-		// is now followed to bp (issue #760), so the bp call site's Group
-		// sits beneath a frame of its own, carrying its suffix and its
-		// caller's route; the inline call site has no frame to name it, and
-		// its route stays unprefixed.
+		// and once by Identity(bp) (issue #760).
 		"/bp/a/ba",
-		"/bb",
-		// Area's calls move the Group under distinct parents, but each moved
-		// copy reads the suffix from neither call: /ap/{suffix}/aa beside
-		// /a/aa. No invocation's place is known, so no prefix.
-		"/aa",
-		"/ab",
+		"/bp/b/bb",
+		// Area's calls move the Group under distinct parents.
+		"/ap/a/aa",
+		"/aq/b/ab",
 		// LocalFwd's local group reaches Version's Group through Fwd: two
 		// helpers deeper than its own invocation. Each node on that path has
 		// a copy per invocation, so the place is read in the whole chain of
@@ -143,27 +108,24 @@ func TestTestdata_ReturnedGroup(t *testing.T) {
 		"/opub/lf/v/o1",
 		"/oadm/lf/v/o2",
 		"/oin/lf/v/o3",
-		// LocalCallArg passes Fwd an inline Group made per invocation, which
-		// no binding places for one of them: unprefixed, not under both.
-		"/lc1",
-		"/lc2",
-		// GroupSwap* assign `p = q.Group("/other")` on one path. That
-		// assignment is a call result, recorded like a local's producer, and
-		// was read as the parameter's place: /gq/other/gs although the call
-		// passes swap false. p is /gp or /gq/other, so neither is the prefix.
-		"/gs",
-		"/gsret",
-		"/gsv",
+		// LocalCallArg passes Fwd an inline Group made per invocation.
+		"/lca/ic/v/lc1",
+		"/lcb/ic/v/lc2",
+		// GroupSwap* assign `p = q.Group("/other")` on a path that this call
+		// does not take.
+		"/gp/gs",
+		"/gp/gsret",
+		"/gp/v/gsv",
 		// Issue #639: the same helpers with the call made inline on their
 		// result, `Version(pub).GET(...)`. It hung under the helper's call,
 		// beside the group the helper returns, so every one was documented at
-		// the root. Pick and New stay as their assigned forms do.
+		// the root.
 		"/direct/inl",
 		"/public/v/ia",
 		"/admin/v/ib",
 		"/lpub/lv/l3",
 		"/kept/inl",
-		"/pickinl",
+		"/alt/pickinl",
 		"/freshinl",
 	})
 }
