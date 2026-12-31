@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Homebrew and release binaries read projects that ask for Go 1.27.** They
+  were built with Go 1.26, and a binary cannot read a module that needs a newer Go
+  than its own: the run stopped with "no valid packages found - all 97 packages
+  contain errors". They are built with the newest stable Go now. When no package
+  can be loaded, the message gives the reason, and for this one how to install a
+  build that works (#1253).
+
 ## [0.5.22] - 2026-12-31
 
 A mistake of v0.5.21 is fixed: a router or group chained in one statement and kept
