@@ -62,9 +62,10 @@ type Route struct {
 	// Guards are the calls that can put middleware in front of the route, the one
 	// that registers it among them: one list for each way the program can go.
 	// Empty when they are not known.
-	Guards [][]CallAt
+	Guards [][]Guard
 
-	from, by [][]token.Pos
+	from [][]token.Pos
+	by   [][]guard
 }
 
 // Note is something the model saw and could not follow.
@@ -223,9 +224,14 @@ func settle(routes []Route, mounts []token.Pos, pkgs []*packages.Package) ([]Rou
 		wanted[pos] = CallAt{}
 	}
 	for _, r := range out {
-		for _, way := range slices.Concat(r.from, r.by) {
+		for _, way := range r.from {
 			for _, pos := range way {
 				wanted[pos] = CallAt{}
+			}
+		}
+		for _, way := range r.by {
+			for _, g := range way {
+				wanted[g.pos] = CallAt{}
 			}
 		}
 	}
@@ -250,9 +256,9 @@ func settle(routes []Route, mounts []token.Pos, pkgs []*packages.Package) ([]Rou
 			}
 		}
 		for _, way := range out[i].by {
-			calls := make([]CallAt, len(way))
-			for j, pos := range way {
-				calls[j] = wanted[pos]
+			calls := make([]Guard, len(way))
+			for j, g := range way {
+				calls[j] = Guard{wanted[g.pos], g.passed, g.partly}
 			}
 			out[i].Guards = append(out[i].Guards, calls)
 		}
@@ -273,6 +279,29 @@ func settle(routes []Route, mounts []token.Pos, pkgs []*packages.Package) ([]Rou
 type CallAt struct {
 	At   string
 	Link int
+}
+
+// Guard is a call that puts middleware in front of a route.
+type Guard struct {
+	CallAt
+	// Passed are the functions of the middleware it puts there, in their order.
+	Passed []Func
+	// Partly: it puts more there, which is not known or can be any of several.
+	Partly bool
+}
+
+// Func is a function of the program, or of a library.
+type Func struct {
+	Pkg, Recv, Name string
+	// Literal is the position of a function without a name.
+	Literal string
+}
+
+// guard is a Guard whose call is not written out yet.
+type guard struct {
+	pos    token.Pos
+	passed []Func
+	partly bool
 }
 
 func chainLink(call *ast.CallExpr) (n int) {
@@ -608,26 +637,130 @@ func (in *interp) lists(v value) (out [][]string) {
 
 // guardsOf lists the calls that put middleware in front of a route registered at
 // own, one list for each way the program can go. nil when a part is not known.
-func (in *interp) guardsOf(v value, own token.Pos) (out [][]token.Pos) {
+func (in *interp) guardsOf(v value, own token.Pos) (out [][]guard) {
 	for _, id := range v {
 		l, ok := in.atoms[id].(aList)
 		if !ok {
 			return nil
 		}
-		calls := []token.Pos{}
-		for _, m := range l.t.vs {
-			if g, ok := in.atoms[m[0]].(aGuard); ok && !slices.Contains(calls, g.pos) {
-				calls = append(calls, g.pos)
+		calls := []guard{}
+		add := func(pos token.Pos, m value) {
+			i := slices.IndexFunc(calls, func(g guard) bool { return g.pos == pos })
+			if i < 0 {
+				i, calls = len(calls), append(calls, guard{pos: pos})
+			}
+			fn, known := in.funcOf(m)
+			if !known {
+				calls[i].partly = true
+			} else if fn != (Func{}) && !slices.Contains(calls[i].passed, fn) {
+				calls[i].passed = append(calls[i].passed, fn)
 			}
 		}
-		if !slices.Contains(calls, own) {
-			calls = append(calls, own)
+		for _, m := range l.t.vs {
+			if g, ok := in.atoms[m[0]].(aGuard); ok {
+				add(g.pos, g.v.vs[0])
+			} else {
+				add(own, m)
+			}
 		}
-		if !slices.ContainsFunc(out, func(o []token.Pos) bool { return slices.Equal(o, calls) }) {
+		add(own, nil)
+		if !slices.ContainsFunc(out, func(o []guard) bool { return slices.EqualFunc(o, calls, sameGuard) }) {
 			out = append(out, calls)
 		}
 	}
 	return out
+}
+
+func sameGuard(a, b guard) bool {
+	return a.pos == b.pos && a.partly == b.partly && slices.Equal(a.passed, b.passed)
+}
+
+// funcOf is the function a value holds, and none for nil. It is not known when it
+// can be one of several.
+func (in *interp) funcOf(v value) (out Func, known bool) {
+	for _, id := range v {
+		var fn Func
+		switch a := in.atoms[id].(type) {
+		case aNull:
+			continue
+		case aBox:
+			fn, _ = in.funcOf(a.v.vs[0])
+		case aFn:
+			fn = in.funcAt(a.f)
+		case aExt:
+			fn = named(a.fn)
+		}
+		if fn == (Func{}) || out != (Func{}) && out != fn {
+			return Func{}, false
+		}
+		out = fn
+	}
+	return out, true
+}
+
+// funcAt names a function. A literal that a function returns is known by that
+// function, as NewAuth(key) is, and any other by its place.
+func (in *interp) funcAt(fn *ssa.Function) Func {
+	for fn.Parent() != nil {
+		if !returnsLiteral(fn.Parent(), fn) {
+			return Func{Literal: in.sl.prog.Fset.Position(fn.Pos()).String()}
+		}
+		fn = fn.Parent()
+	}
+	o, _ := fn.Object().(*types.Func)
+	return named(o)
+}
+
+func named(o *types.Func) Func {
+	if o == nil || o.Pkg() == nil {
+		return Func{}
+	}
+	fn := Func{Pkg: o.Pkg().Path(), Name: o.Name()}
+	if recv := o.Signature().Recv(); recv != nil {
+		t := types.Unalias(recv.Type())
+		if p, ok := t.(*types.Pointer); ok {
+			t = types.Unalias(p.Elem())
+		}
+		if n, ok := t.(*types.Named); ok {
+			fn.Recv = n.Obj().Name()
+		}
+	}
+	return fn
+}
+
+func returnsLiteral(fn, lit *ssa.Function) bool {
+	for _, b := range fn.Blocks {
+		for _, ins := range b.Instrs {
+			ret, ok := ins.(*ssa.Return)
+			if !ok {
+				continue
+			}
+			for _, v := range ret.Results {
+				if literalOf(v) == lit {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// literalOf is the function a value is made of, through conversions.
+func literalOf(v ssa.Value) *ssa.Function {
+	for {
+		switch x := v.(type) {
+		case *ssa.Function:
+			return x
+		case *ssa.MakeClosure:
+			v = x.Fn
+		case *ssa.ChangeType:
+			v = x.X
+		case *ssa.MakeInterface:
+			v = x.X
+		default:
+			return nil
+		}
+	}
 }
 
 func (in *interp) nameOf(v value) string {

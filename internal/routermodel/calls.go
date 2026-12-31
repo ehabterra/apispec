@@ -1406,7 +1406,7 @@ func (in *interp) outside(fn *types.Func, name string, recv value, args []value,
 		t := res.At(0).Type()
 		_, isFunc := t.Underlying().(*types.Signature)
 		if in.sl.isHandler(t) || isFunc {
-			e := aExt{name: full, v: in.tup(handlers)}
+			e := aExt{name: full, fn: fn, v: in.tup(handlers)}
 			if pkg == "net/http" && name == "StripPrefix" {
 				e.name = "StripPrefix"
 				var out value

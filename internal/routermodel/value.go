@@ -60,7 +60,8 @@ type (
 	// aExt is a handler that code outside the project wrapped around v.
 	aExt struct {
 		name  string
-		strip string // the prefix http.StripPrefix takes away
+		fn    *types.Func // what made it, when that has a name
+		strip string      // the prefix http.StripPrefix takes away
 		v     *tuple
 	}
 	// aIter is a standard iterator over the slices in v, for range loops over a

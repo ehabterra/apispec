@@ -2139,10 +2139,14 @@ func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
 		if slices.ContainsFunc(verbs, func(v string) bool { return strings.Contains(v, "{") }) {
 			verbs = nil // one of them is not known
 		}
-		guards := make([][]intspec.PlacedCall, len(r.Guards))
+		guards := make([][]intspec.PlacedGuard, len(r.Guards))
 		for i, way := range r.Guards {
 			for _, call := range way {
-				guards[i] = append(guards[i], intspec.PlacedCall(call))
+				g := intspec.PlacedGuard{PlacedCall: intspec.PlacedCall(call.CallAt), Partly: call.Partly}
+				for _, fn := range call.Passed {
+					g.Passed = append(g.Passed, intspec.PlacedFunc(fn))
+				}
+				guards[i] = append(guards[i], g)
 			}
 		}
 		placed = append(placed, intspec.PlacedRoute{

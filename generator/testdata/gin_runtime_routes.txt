@@ -1058,6 +1058,12 @@ group_prefix_method_call GET /helper/h
 group_prefix_method_call GET /local/x
 group_prefix_method_call GET /static/s
 group_prefix_method_call SOURCE 9ff71dcf019f
+guard_values_gin GET /list/a
+guard_values_gin GET /open/a
+guard_values_gin GET /packaged/a
+guard_values_gin GET /route
+guard_values_gin GET /some/a
+guard_values_gin SOURCE 0d6fbbec68c2
 ignored_headers_gin GET /plain
 ignored_headers_gin GET /self
 ignored_headers_gin SOURCE 7c785bbb1812

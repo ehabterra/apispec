@@ -385,7 +385,7 @@ func (in *interp) moved(v value, to map[*cell]*cell) value {
 		case aBox:
 			a = aBox{x.t, tup(x.v)}
 		case aExt:
-			a = aExt{x.name, x.strip, tup(x.v)}
+			a = aExt{x.name, x.fn, x.strip, tup(x.v)}
 		case aIter:
 			a = aIter{tup(x.v), x.pairs}
 		case aTup:

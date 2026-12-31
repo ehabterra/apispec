@@ -38,7 +38,7 @@ type PlacedRoute struct {
 	Handler string
 	// Guards are the calls that can put middleware in front of the route, one
 	// list for each way the program can go; empty when they are not known.
-	Guards [][]PlacedCall
+	Guards [][]PlacedGuard
 	// Mount marks a call that is no route: it hands its path to a router.
 	Mount bool
 }
@@ -48,6 +48,20 @@ type PlacedRoute struct {
 type PlacedCall struct {
 	At   string
 	Link int
+}
+
+// PlacedGuard is a call that puts middleware in front of a route, with the
+// functions it puts there. Partly: there are more, which are not known.
+type PlacedGuard struct {
+	PlacedCall
+	Passed []PlacedFunc
+	Partly bool
+}
+
+// PlacedFunc is a function by its name, or by its position when it has none.
+type PlacedFunc struct {
+	Pkg, Recv, Name string
+	Literal         string
 }
 
 // placeRoutes gives the routes the walk found the addresses the program serves
@@ -75,11 +89,18 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 	var out []*RouteInfo
 	groups := map[string]*group{}
 	var order []string
+	at := map[string]bool{}
+	for _, r := range routes {
+		at[registrationPosition(r)] = true
+	}
 	for _, r := range routes {
 		site := registrationPosition(r)
 		// A helper with a call in each branch: the two may name another one of them
-		// for a route they agree on.
-		same := !r.verbsUnread() && slices.ContainsFunc(byPath[servedPath(r)], func(i int) bool { return serves(placed[i], r) })
+		// for a route they agree on. Not when a route was found at that other call:
+		// then these are two, and one of them is served somewhere else.
+		same := !r.verbsUnread() && slices.ContainsFunc(byPath[servedPath(r)], func(i int) bool {
+			return serves(placed[i], r) && !slices.ContainsFunc(placed[i].Sites, func(s string) bool { return at[s] })
+		})
 		if site == "" || len(bySite[site]) == 0 || same && !slices.ContainsFunc(bySite[site], func(i int) bool { return serves(placed[i], r) }) {
 			out = append(out, r)
 			continue
@@ -263,18 +284,28 @@ func (e *Extractor) guardPlaced(r *RouteInfo, p PlacedRoute) {
 	// the way with every one of them stands for the others.
 	most := p.Guards[0]
 	for _, way := range p.Guards {
-		if len(way) > len(most) {
+		if weight(way) > weight(most) {
 			most = way
 		}
 	}
+	either := map[PlacedCall][]PlacedFunc{}
 	for _, way := range p.Guards {
-		if slices.ContainsFunc(way, func(c PlacedCall) bool { return !slices.Contains(most, c) }) {
-			return
+		for _, g := range way {
+			i := slices.IndexFunc(most, func(m PlacedGuard) bool { return m.PlacedCall == g.PlacedCall })
+			if i < 0 {
+				return
+			}
+			for _, fn := range g.Passed {
+				if !slices.Contains(most[i].Passed, fn) {
+					either[g.PlacedCall] = append(either[g.PlacedCall], fn)
+				}
+			}
 		}
 	}
 	var definite, speculative []MiddlewareRef
-	for _, call := range most {
-		refs, scope := e.middlewareAt(call)
+	for _, g := range most {
+		refs, scope := e.middlewareAt(g.PlacedCall)
+		refs = e.withPassed(refs, g, either[g.PlacedCall])
 		if scope == SecurityScopeWrapper {
 			speculative = append(speculative, refs...)
 		} else {
@@ -283,6 +314,94 @@ func (e *Extractor) guardPlaced(r *RouteInfo, p PlacedRoute) {
 	}
 	r.Security, r.SecuritySchemeShapes = nil, nil
 	e.secure(r, definite, speculative)
+}
+
+func weight(way []PlacedGuard) (n int) {
+	for _, g := range way {
+		n += 1 + len(g.Passed)
+	}
+	return n
+}
+
+// withPassed adds to the middleware that the text of a call names the functions
+// it is known to pass. The text does not name them all: With(all...) only names a
+// list, and the call of a package variable, var api = r.With(auth), is in no
+// function the walk reads. The ones that document something the text does not are
+// added, so what the text says, a mapping on a variable's name with it, stays.
+//
+// others are what the same call passes when the program goes another way.
+func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard, others []PlacedFunc) []MiddlewareRef {
+	open := func(r MiddlewareRef) bool {
+		return r.Alts != nil && (r.Alts.Undecided || !r.Alts.Every && !e.alternativesAgree(r.Alts.Refs))
+	}
+	if !g.Partly && len(g.Passed) > 0 {
+		// What the call passes is known to the last one, so a variable the text
+		// leaves open is settled.
+		refs = slices.DeleteFunc(slices.Clone(refs), func(r MiddlewareRef) bool {
+			if !open(r) {
+				return false
+			}
+			_, named := e.mappedByName(r.Alts.through)
+			return !named && !anyMappingMatches(r.byName(), e.cfg.SecurityMappings)
+		})
+	}
+	var known []MiddlewareRef
+	for _, r := range refs {
+		if open(r) {
+			continue
+		}
+		if r.Alts != nil {
+			known = append(known, r.Alts.Refs...)
+			continue
+		}
+		known = append(known, r)
+	}
+	said, public, unclear, _ := e.resolveOrInfer(e.expandMiddlewareRefs(known))
+	if public {
+		return refs
+	}
+	var adds []MiddlewareRef
+	for _, fn := range g.Passed {
+		ref := fn.ref()
+		if slices.ContainsFunc(known, func(k MiddlewareRef) bool { return middlewareBaseID(k) == middlewareBaseID(ref) }) {
+			continue
+		}
+		reqs, isPublic, unresolved, _ := e.resolveOrInfer(e.expandMiddlewareRefs([]MiddlewareRef{ref}))
+		news := slices.ContainsFunc(reqs, func(r SecurityRequirement) bool {
+			return !slices.ContainsFunc(said, func(s SecurityRequirement) bool { return requires(s, r) })
+		})
+		if news || isPublic || len(unclear) == 0 && slices.ContainsFunc(unresolved, func(u MiddlewareRef) bool { return e.signalsAuth(u, e.tree.GetMetadata()) }) {
+			adds = append(adds, ref)
+		}
+	}
+	if len(adds) > 0 && len(others) > 0 {
+		// One of them, so they count when they ask for the same.
+		alts := &MiddlewareAlternatives{Undecided: len(adds) > 1 || len(others) > 1, Refs: adds}
+		for _, fn := range others {
+			alts.Refs = append(alts.Refs, fn.ref())
+		}
+		one := adds[0]
+		one.Alts = alts
+		adds = []MiddlewareRef{one}
+	}
+	return append(slices.Clone(refs), adds...)
+}
+
+// requires reports whether one that passes a also shows everything b asks for.
+func requires(a, b SecurityRequirement) bool {
+	for name := range b {
+		if _, ok := a[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (f PlacedFunc) ref() MiddlewareRef {
+	if f.Literal != "" {
+		return MiddlewareRef{Position: f.Literal, FunctionName: metadata.FuncLitPrefix + f.Literal, literal: f.Literal, inline: true}
+	}
+	return MiddlewareRef{FunctionName: f.Name, Pkg: f.Pkg, RecvType: f.Recv}
 }
 
 // middlewareAt is the middleware that a call adds.

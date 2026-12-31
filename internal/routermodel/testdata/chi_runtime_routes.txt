@@ -448,6 +448,17 @@ group_closure_instances GET /api/oscar
 group_prefix_method_call_chi GET /a/p
 group_prefix_method_call_chi GET /api/v1/l
 group_prefix_method_call_chi GET /sub/m
+guard_values_chi GET /either main.newKey.func1
+guard_values_chi GET /field main.auth
+guard_values_chi GET /group main.logged,main.auth
+guard_values_chi GET /list main.logged,main.auth
+guard_values_chi GET /literal main.auth
+guard_values_chi GET /made main.logged,main.newKey.func1
+guard_values_chi GET /open main.logged
+guard_values_chi GET /packaged main.logged,main.auth
+guard_values_chi GET /root/open
+guard_values_chi GET /root/router main.auth
+guard_values_chi GET /some main.logged
 handler_wrapper_attribution_chi GET /direct/items/{id}
 handler_wrapper_attribution_chi GET /wrapped/items/{id}
 handler_wrapper_attribution_chi POST /direct/items
