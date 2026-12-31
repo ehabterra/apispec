@@ -314,6 +314,11 @@ type Metadata struct {
 	// it is dropped with the other generation caches.
 	localCallees map[*ast.CallExpr]ast.Expr
 
+	// onlyCalled holds the function literals of local variables that are never
+	// used but to call them, so that every call of the literal is known. Kept
+	// and dropped with localCallees.
+	onlyCalled map[*ast.FuncLit]bool
+
 	// valueUses is what ValueUseAt answers, by the position of the argument.
 	valueUses map[string]ValueUse
 
@@ -2532,6 +2537,10 @@ type CallGraphEdge struct {
 	// the function it holds (see recordLocalCallees), and so has that function
 	// as its callee. Not serialized, like StaticCallee.
 	ThroughVariable bool `yaml:"-"`
+	// CalleeOnlyCalled marks a ThroughVariable call of a function literal that is
+	// used in no other way: not handed on, stored or copied. All its calls are
+	// then in the call graph. Not serialized, like StaticCallee.
+	CalleeOnlyCalled bool `yaml:"-"`
 
 	// OwnParamArgs has a bit for each argument that is, by its go/types object,
 	// a parameter of the function the call is written in and never written (the

@@ -572,7 +572,7 @@ func declaringFunc(edge *metadata.CallGraphEdge, name string) *metadata.Call {
 // that is the same unless the literal is stored and run after the variable
 // changed, and then no write can be named, so the registration is left out
 // (and reported) rather than documented under the wrong group or none.
-func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvVar map[string][]*metadata.CallGraphEdge, recvEdgeKey func(string, *metadata.Call) string) {
+func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvVar map[string][]*metadata.CallGraphEdge, writes map[string][]*metadata.AssignmentLink, recvEdgeKey func(string, *metadata.Call) string) {
 	if len(captured) == 0 {
 		return
 	}
@@ -584,6 +584,11 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 	byVar := map[string][]*metadata.CallGraphEdge{}
 	registers := map[string]bool{}
 	var keys []string
+	helpers := t.newRouteHelpers(captured, func(edge *metadata.CallGraphEdge) string {
+		return recvEdgeKey(t.capturedName(edge), &edge.Capture.From)
+	}, func(call *metadata.CallGraphEdge) []*metadata.AssignmentLink {
+		return writes[recvEdgeKey(t.contextProvider().identAlias(call, call.CalleeVarName), &call.Caller)]
+	}, t.routersMade(writes, edgesByRecvVar))
 	for _, edge := range captured {
 		// A literal handed to a call that registers or leads to a registration
 		// may be scoped by it: `m.Group("/p", func() { m.Get("/x", h) })` puts
@@ -609,7 +614,8 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 			keys = append(keys, local)
 		}
 		byVar[local] = append(byVar[local], edge)
-		registers[local] = registers[local] || t.registersOrLeads(edge, 0)
+		registers[local] = registers[local] || t.registersOrLeads(edge, 0) ||
+			helpers.makes[edge.Callee.ID()] && helpers.callsFor(edge) != nil
 	}
 	for _, local := range keys {
 		// The routes may all be outside the literal, which only makes the `Use`.
@@ -619,6 +625,17 @@ func (t *LazyTree) joinCaptured(captured []*metadata.CallGraphEdge, edgesByRecvV
 		for _, edge := range byVar[local] {
 			if edge.Capture.Late && edge.Capture.Rewritten {
 				t.markGroupUnknown(edge)
+				continue
+			}
+			// A helper's route belongs to the group through each call of the
+			// helper, which is where its path and handler are written.
+			if calls := helpers.callsFor(edge); calls != nil {
+				for _, call := range calls {
+					if !slices.Contains(edgesByRecvVar[local], call) {
+						edgesByRecvVar[local] = append(edgesByRecvVar[local], call)
+					}
+				}
+				t.helperRoutes = append(t.helperRoutes, helperRoute{edge, calls})
 				continue
 			}
 			edgesByRecvVar[local] = append(edgesByRecvVar[local], edge)
@@ -648,6 +665,7 @@ func (t *LazyTree) capturedName(edge *metadata.CallGraphEdge) string {
 // (issues #1124 and #1133). A parameter a call site does bind stays with that
 // binding.
 func (t *LazyTree) placeCapturedParams() {
+	t.placeHelperRoutes()
 	if len(t.capturedJoined) == 0 {
 		return
 	}

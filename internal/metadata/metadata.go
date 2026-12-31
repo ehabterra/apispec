@@ -645,6 +645,7 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posCache = nil
 	m.posMutex.Unlock()
 	m.localCallees = nil
+	m.onlyCalled = nil
 	// Keyed by syntax files and holding go/types variables: left in place it kept
 	// every package's syntax and types alive through the spec stage.
 	m.funcFactsByFile.Clear()
@@ -4499,6 +4500,9 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			meta:              metadata,
 		}
 		cgEdge.ThroughVariable = called != call
+		if lit, ok := called.Fun.(*ast.FuncLit); ok {
+			cgEdge.CalleeOnlyCalled = metadata.onlyCalled[lit]
+		}
 		cgEdge.OwnParamArgs = metadata.ownParamArgs(call, file, info)
 		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
 			cgEdge.OwnParamReceiver = metadata.ownParamIdent(sel.X, call, file, info)

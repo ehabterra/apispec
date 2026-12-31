@@ -202,6 +202,12 @@ right as far as they go, they just say less than your code knows.
   report it. Call each function by its name on its own branch. A variable that
   holds one function at the call is read
   ([#999](https://github.com/ehabterra/apispec/issues/999)).
+- **A local helper that registers on two routers is not resolved.** With
+  `both := func(p string, h H) { a.GET(p, h); b.GET(p, h) }` called more than
+  once, the routes show the parameter (`/a/{p}`), or are left out and reported
+  when the helper makes a group from it. Write one helper for each router, or
+  pass the router as an argument. Of a helper that is also handed on as a value
+  (`each(reg)`), only the direct calls are documented.
 - **A group a helper makes from one of two groups gets one prefix.** After
   `if enabled { g = r.Group("/b") }`, routes the helper in `s := sub(g)`
   registers on `g` are documented under both groups, but routes on `s` only

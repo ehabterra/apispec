@@ -2419,6 +2419,9 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
 	routeInfo.Node = node
+	if n, ok := node.(*LazyNode); ok && len(mountDynParams) > 0 && n.mountUnknown(mountDynParams) {
+		routeInfo.VariableUnknown = true
+	}
 	// The prefix's synthesized names yield to the route's own params: handlers
 	// read those by name, the placeholder is ours to rename (issue #687).
 	if mountPath != "" && len(mountDynParams) > 0 {

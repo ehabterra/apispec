@@ -27,7 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   function held in a local variable (`reg := func(g *gin.RouterGroup) { … }`,
   then `reg(r.Group("/g"))`) registered nothing; its routes are now documented
   under the prefix of the group it is called with, as for a declared function.
-  A method value keeps its router (`get := g.GET` documents `/mv/get`). When
+  A method value keeps its router (`get := g.GET` documents `/mv/get`).
+  A helper that captures its router and is called once per route
+  (`handleFunc := func(pattern string, h …) { mux.HandleFunc(pattern, h) }`)
+  documents every call with its own path, method and types; it documented
+  nothing, or one `/api/{path}`. When
   more than one function can reach the call, as after a reassignment on a
   branch or through a pointer method, or when the method value's receiver name
   means another variable at the call or the receiver is a field, the call is
@@ -36,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lack its prefix: `--strict` fails on it, and `Generator.UnknownPrefixes()`
   lists it. When the call doesn't tell the path itself, the route is left out
   and reported (#999).
+- **A path a helper joins and passes to another helper is read.** With
+  `get := func(p string, h …) { handle("GET "+p, h) }`, or the same as declared
+  functions, the routes were left out and reported. They are documented now.
 - **gin and echo: a router mounted through `http.StripPrefix` is documented
   under its prefix.** With `r.Any("/v1/*path", gin.WrapH(http.StripPrefix("/v1",
   api)))`, or echo's `WrapHandler`, the routes of `api` were documented without

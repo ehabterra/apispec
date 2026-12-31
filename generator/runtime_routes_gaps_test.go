@@ -100,9 +100,6 @@ var knownRouteGaps = map[string][]routeGap{
 		{999, "on purpose: which function or router the variable holds at the call is not known", []string{
 			"GET /amb/plain", "GET /fld/field", "GET /old/moved", "GET /ptr/b", "GET /v1/x",
 		}},
-		{0, "reg(\"/p1\") and reg(\"/p2\") pass literals while reg captures the group, so the path is read as the placeholder /param/{path}, as on main", []string{
-			"GET /param/p1", "GET /param/p2",
-		}},
 	},
 	"mount_prefix_param_sites_gin": {
 		{0, "truth: the run had an empty environment variable; we document a placeholder segment", []string{
@@ -134,6 +131,11 @@ var knownRouteGaps = map[string][]routeGap{
 	"reused_group_var_gin": {
 		{676, "a router group held in a struct field loses its prefix (pinned on purpose)", []string{
 			"GET /field1/x", "GET /field2/y",
+		}},
+	},
+	"route_helper_literal_gin": {
+		{999, "on purpose: a helper that registers on two groups from outside is reported, and one handed on as a value is not followed", []string{
+			"GET /left/b1/list", "GET /left/b2/list", "GET /right/b1/list", "GET /right/b2/list", "GET /value",
 		}},
 	},
 	"router_security_receiver_gin": {

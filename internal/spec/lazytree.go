@@ -107,6 +107,9 @@ type LazyTree struct {
 	// own calls (issue #1124).
 	capturedJoined []*metadata.CallGraphEdge
 	capturedUnder  map[string][]*metadata.CallGraphEdge
+	// helperRoutes are the registrations placed by the calls of the function
+	// literal they are written in (see routeHelpers).
+	helperRoutes []helperRoute
 	// argWrite is the producer of a reused variable named as a call's argument,
 	// by the write that certainly reaches the call (#1053). A call that several
 	// writes may reach has no entry.
@@ -1199,7 +1202,7 @@ func (t *LazyTree) buildRelations() {
 			writes[local] = append(writes[local], rel)
 		}
 	}
-	t.joinCaptured(captured, edgesByRecvVar, recvEdgeKey)
+	t.joinCaptured(captured, edgesByRecvVar, writes, recvEdgeKey)
 	t.addCopyWrites(writes, recvEdgeKey)
 	reused := t.reusedRouteVars(writes, recvEdgeKey)
 	for _, rel := range rels {
