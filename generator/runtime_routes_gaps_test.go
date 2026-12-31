@@ -158,7 +158,7 @@ var knownRouteGaps = map[string][]routeGap{
 			"ANY /a/{}", "ANY /inline/{}", "ANY /once/{}",
 		}},
 		{0, "gin prints the routes of a mounted engine without the prefix they are served under", []string{
-			"GET /users",
+			"ANY /v/{}", "GET /users",
 		}},
 	},
 	"strip_prefix_mount_gin": {
