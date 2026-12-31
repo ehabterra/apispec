@@ -69,7 +69,7 @@ Use `spec.LoadAPISpecConfigOnto(path, base)` for a file.
 ## What the run could not read
 
 After a run, the generator says what is missing from the document:
-`UnresolvedPaths()`, `TruncatedOperations()`, `ThinOperations()`, `UnresolvedRefs()`
+`UnresolvedPaths()`, `UnknownPrefixes()`, `TruncatedOperations()`, `ThinOperations()`, `UnresolvedRefs()`
 and `PathParamMismatches()`. Check them before you publish the result; the shapes
 that nothing reports are in [docs/LIMITATIONS.md](../docs/LIMITATIONS.md).
 
