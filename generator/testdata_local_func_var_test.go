@@ -22,17 +22,17 @@ import (
 
 // TestTestdata_LocalFuncVar covers issue #999: routes registered by a function
 // held in a local variable. Every shape in the fixtures documents its route
-// under the prefix of the group it was called with; a variable reassigned on a
-// branch documents neither literal, and a literal replaced before the call is
-// not documented.
+// under the prefix of the group it was called with. A variable that an if may
+// replace documents both literals (issue #1250). A literal replaced before the
+// call is not documented.
 func TestTestdata_LocalFuncVar(t *testing.T) {
 	want := []string{
 		"/g/local", "/g/named", "/a/twice", "/b/twice", "/captured", "/re/second",
 		"/one/before", "/two/after", "/d/declared", "/held/named", "/nest/v1/deep",
 		"/fwd/named", "/copy/copied", "/outer/inner", "/iife/immediate", "/s/shadow",
-		"/factory", "/main/direct",
+		"/factory", "/main/direct", "/amb/plain", "/amb/alt",
 	}
-	absent := []string{"/re/first", "/amb/plain", "/amb/alt", "/plain", "/alt", "/first"}
+	absent := []string{"/re/first", "/plain", "/alt", "/first"}
 
 	for _, tc := range []struct {
 		fixture string
