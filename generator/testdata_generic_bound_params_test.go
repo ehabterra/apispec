@@ -61,21 +61,21 @@ func TestTestdata_GenericBoundParams(t *testing.T) {
 		}
 		return s
 	}
-	report := func(path string) (second, at *spec.Schema) {
+	report := func(path string) (second, at, tagged *spec.Schema) {
 		op := opFor(pathItem(t, out, path), "GET")
 		if op == nil {
 			t.Fatalf("GET %s is missing", path)
 		}
 		props := deref(jsonResponseSchema(t, op)).Properties
-		return deref(deref(deref(props["rows"]).Items).Properties["second"]), deref(props["at"].AdditionalProperties)
+		return deref(deref(deref(props["rows"]).Items).Properties["second"]), deref(props["at"].AdditionalProperties), deref(deref(props["tagged"]).Items)
 	}
-	second, at := report("/orders")
-	for name, s := range map[string]*spec.Schema{"rows[].second": second, "at": at} {
+	second, at, tagged := report("/orders")
+	for name, s := range map[string]*spec.Schema{"rows[].second": second, "at": at, "tagged[]": tagged} {
 		if s == nil || s.Properties["total"] == nil {
 			t.Errorf("GET /orders: %s = %+v, want an Order", name, s)
 		}
 	}
-	second, at = report("/times")
+	second, at, _ = report("/times")
 	for name, s := range map[string]*spec.Schema{"rows[].second": second, "at": at} {
 		if s == nil || s.Format != "date-time" {
 			t.Errorf("GET /times: %s = %+v, want a date-time", name, s)

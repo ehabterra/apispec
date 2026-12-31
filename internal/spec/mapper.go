@@ -3138,7 +3138,7 @@ func generateAliasSchema(usedTypes map[string]*Schema, key string, typ *metadata
 		pkg := getStringFromPool(meta, typ.Pkg)
 		bindings := bindTypeParams(typ.TypeParams, typemodel.Parse(key).Core().Args, pkg, nil, true)
 		if len(bindings) > 0 {
-			underlyingType = instantiatedFieldType(meta, typ.Target, bindings, pkg)
+			underlyingType = qualifyFieldType(instantiatedFieldType(meta, typ.Target, bindings, pkg), pkg)
 		}
 	}
 

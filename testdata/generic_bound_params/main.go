@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/ehabterra/apispec/testdata/generic_bound_params/other"
 )
 
 type Filter[T any] struct {
@@ -35,9 +37,13 @@ type Pair[A, B any] struct {
 
 type List[T any] []Pair[string, T]
 
+// Tagged does not use T in its elements, and package other has an Order too.
+type Tagged[T any] []Order
+
 type Report[T any] struct {
-	Rows List[T]      `json:"rows"`
-	At   map[string]T `json:"at"`
+	Tagged Tagged[T]    `json:"tagged"`
+	Rows   List[T]      `json:"rows"`
+	At     map[string]T `json:"at"`
 }
 
 func main() {
@@ -52,6 +58,7 @@ func main() {
 		_ = c.ShouldBindUri(&k)
 		c.Status(http.StatusNoContent)
 	})
+	r.GET("/others", func(c *gin.Context) { c.JSON(http.StatusOK, other.Order{}) })
 	r.GET("/orders", func(c *gin.Context) { c.JSON(http.StatusOK, Report[Order]{}) })
 	r.GET("/times", func(c *gin.Context) { c.JSON(http.StatusOK, Report[time.Time]{}) })
 	_ = r.Run(":8080")
