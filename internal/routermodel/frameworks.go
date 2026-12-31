@@ -113,6 +113,10 @@ type Framework struct {
 	// Scopes gives a kind's middleware rule; Snapshot when missing.
 	Scopes map[string]Scope
 	Join   JoinRule
+	// Shares marks a library whose routers share what is left of the path (chi): a
+	// router that is the handler of a route sees the path below the router that
+	// route is on, and a mounted router's "/" also answers without the slash.
+	Shares bool
 	Calls  []Call
 
 	pkg   *regexp.Regexp
@@ -160,6 +164,7 @@ func chiTable() *Framework {
 		Name:    "chi",
 		Package: `github\.com/go-chi/chi(?:/v\d+)?`,
 		Types:   map[string]string{"Mux": "router", "Router": "router"},
+		Shares:  true,
 		Calls: []Call{
 			{Names: `NewRouter|NewMux`, Do: New, Returns: "router"},
 			{On: "router", Names: verbTitles, Do: Register, Verb: VerbName, Handler: 1, MW: None},

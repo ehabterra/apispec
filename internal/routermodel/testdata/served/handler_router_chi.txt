@@ -1,0 +1,6 @@
+GET /param/{}
+GET /plain
+GET /star/
+GET /star/deep
+GET /sub/scoped
+POST /scoped

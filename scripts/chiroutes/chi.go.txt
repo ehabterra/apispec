@@ -1,0 +1,74 @@
+package chi
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"reflect"
+	"runtime"
+	"strings"
+)
+
+func init() {
+	http.ApispecDump = func(h http.Handler) bool {
+		mux, ok := h.(*Mux)
+		if !ok {
+			return false
+		}
+		apispecWalk(mux, "", nil)
+		return true
+	}
+}
+
+func apispecNames(mws []func(http.Handler) http.Handler) []string {
+	var out []string
+	for _, mw := range mws {
+		out = append(out, runtime.FuncForPC(reflect.ValueOf(mw).Pointer()).Name())
+	}
+	return out
+}
+
+func apispecWalk(r Routes, prefix string, outer []string) {
+	mws := append(append([]string{}, outer...), apispecNames(r.Middlewares())...)
+	for _, route := range r.Routes() {
+		if route.SubRoutes != nil {
+			// A router mounted in a group carries the group's middleware in its handler.
+			names := mws
+			if chain, ok := route.Handlers["*"].(*ChainHandler); ok {
+				names = append(append([]string{}, mws...), apispecNames(chain.Middlewares)...)
+			}
+			apispecWalk(route.SubRoutes, prefix+route.Pattern, names)
+			continue
+		}
+		path := prefix + route.Pattern
+		for strings.Contains(path, "/*/") {
+			path = strings.ReplaceAll(path, "/*/", "/")
+		}
+		for method, handler := range route.Handlers {
+			if _, all := route.Handlers["*"]; all && method != "*" && !apispecOwn(route.Handlers["*"], handler) {
+				continue
+			}
+			if method == "*" {
+				method = "ANY"
+			}
+			names := mws
+			if chain, ok := handler.(*ChainHandler); ok {
+				names = append(append([]string{}, mws...), apispecNames(chain.Middlewares)...)
+			}
+			fmt.Fprintf(os.Stdout, "APISPEC %s %s %s\n", method, path, strings.Join(names, ","))
+		}
+	}
+}
+
+// apispecOwn reports whether a verb has a handler of its own beside the one for all.
+func apispecOwn(all, one http.Handler) bool {
+	a, b := reflect.ValueOf(all), reflect.ValueOf(one)
+	if a.Type() != b.Type() {
+		return true
+	}
+	switch a.Kind() {
+	case reflect.Func, reflect.Pointer:
+		return a.Pointer() != b.Pointer()
+	}
+	return false
+}

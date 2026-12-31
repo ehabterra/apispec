@@ -64,6 +64,10 @@ type link struct {
 	// below covers.
 	whole  bool
 	covers string
+	// on and verbs: the route whose handler the router is, and the verbs of its
+	// call. nil when the router is mounted, which every verb goes through.
+	on    *object
+	verbs []string
 }
 
 // handed is a router that a handler gives the request to.
@@ -964,7 +968,7 @@ func (in *interp) apply(row *Call, k typeKind, name string, o *object, args []va
 		return out
 	case Mount:
 		for _, p := range in.pathsAt(row.Path, args, avs) {
-			in.mount(o, p, args[row.Target], !row.Strips, pos)
+			in.mount(o, p, args[row.Target], !row.Strips, nil, nil, pos)
 		}
 		return self
 	case Register:
@@ -1032,7 +1036,7 @@ func (in *interp) applyUse(row *Call, o *object, self value, args []value, avs [
 			for _, m := range list {
 				m = in.unbox(m)
 				if row.Strips && slices.ContainsFunc(m, func(id int32) bool { _, ok := in.atoms[id].(aObj); return ok }) {
-					in.mount(o, p, m, false, in.site())
+					in.mount(o, p, m, false, nil, nil, in.site())
 					continue
 				}
 				more = append(more, m)
@@ -1047,7 +1051,7 @@ func (in *interp) applyUse(row *Call, o *object, self value, args []value, avs [
 // mount puts the routers h hands requests to below o. It reports whether there
 // were any: a handler that sends a request back to its own router is an ordinary
 // route.
-func (in *interp) mount(o *object, p string, h value, whole bool, pos token.Pos) bool {
+func (in *interp) mount(o *object, p string, h value, whole bool, on *object, verbs []string, pos token.Pos) bool {
 	hs, unknown := in.delegates(h)
 	if unknown {
 		in.note(pos, "a handler that is not known is mounted at "+render(o.fw.join(o.within(), p)))
@@ -1059,9 +1063,12 @@ func (in *interp) mount(o *object, p string, h value, whole bool, pos token.Pos)
 			continue
 		}
 		mounted = true
-		l := link{parent: o, path: p, whole: whole, covers: o.fw.join(o.within(), p)}
+		l := link{parent: o, path: p, whole: whole, covers: o.fw.join(o.within(), p), on: on, verbs: verbs}
 		if whole {
 			l.path = x.strip
+			if x.strip == "" && o.fw.Shares && x.o.fw == o.fw {
+				l.path = o.within()
+			}
 		}
 		l.mw = in.covering(o, o.fw.join(o.within(), p))
 		for _, id := range x.wraps {
@@ -1070,7 +1077,7 @@ func (in *interp) mount(o *object, p string, h value, whole bool, pos token.Pos)
 			}
 		}
 		if !slices.ContainsFunc(in.mounts[x.o], func(m link) bool {
-			return m.parent == l.parent && m.path == l.path && m.covers == l.covers && m.whole == l.whole && slices.Equal(m.mw, l.mw)
+			return m.parent == l.parent && m.path == l.path && m.covers == l.covers && m.whole == l.whole && m.on == l.on && slices.Equal(m.verbs, l.verbs) && slices.Equal(m.mw, l.mw)
 		}) {
 			in.mounts[x.o] = append(in.mounts[x.o], l)
 		}
@@ -1136,7 +1143,7 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 				continue
 			}
 		}
-		if in.mount(o, p, handler, true, pos) {
+		if in.mount(o, p, handler, true, n, verbs, pos) {
 			continue
 		}
 		k := regKey{n, pos, strings.Join(verbs, ",")}

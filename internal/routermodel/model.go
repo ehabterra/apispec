@@ -205,25 +205,26 @@ type place struct {
 	mw      value
 	unknown string
 	served  bool
+	// limited: only requests with one of verbs get here.
+	limited bool
+	verbs   []string
+	// exact: the path is all there is, even when the route takes more below it.
+	exact bool
 }
 
 func (in *interp) routes() (out []Route) {
 	for _, r := range in.regList {
-		verbs := r.verbs
-		if len(verbs) == 0 {
-			for _, v := range in.stateOf(r.on, "verbs") {
-				verbs = append(verbs, in.texts(nil, value{v})...)
-			}
-		}
-		verbs = slices.Clone(verbs)
-		for i := range verbs {
-			verbs[i] = strings.ToUpper(render(verbs[i]))
-		}
-		slices.Sort(verbs)
-		verbs = slices.Compact(verbs)
+		own := in.verbsOf(r.on, r.verbs)
 		for _, p := range in.places(r.on, r.mw, "", map[*object]bool{}) {
+			verbs := own
+			if p.limited {
+				if verbs = both(own, p.verbs); len(verbs) == 0 {
+					in.note(r.pos, "never served: "+strings.Join(own, ", ")+" "+render(p.path)+" is behind a route for "+strings.Join(p.verbs, ", "))
+					continue
+				}
+			}
 			rt := Route{Framework: r.on.fw.Name, Verbs: verbs, Path: render(p.path), Pos: in.sl.prog.Fset.Position(r.pos), Unknown: p.unknown, Unserved: !p.served && in.anyServed && !in.hidden}
-			if r.on.open && !strings.HasSuffix(rt.Path, "*") {
+			if r.on.open && !p.exact && !strings.HasSuffix(rt.Path, "*") {
 				rt.Path = strings.TrimRight(rt.Path, "/") + "/*"
 			}
 			if rt.Path == "" { // the root router, with nothing behind it
@@ -238,6 +239,33 @@ func (in *interp) routes() (out []Route) {
 		}
 	}
 	return out
+}
+
+// verbsOf lists the verbs of a route: those of its call, or those set on it later.
+func (in *interp) verbsOf(on *object, verbs []string) []string {
+	if len(verbs) == 0 && on != nil {
+		for _, v := range in.stateOf(on, "verbs") {
+			verbs = append(verbs, in.texts(nil, value{v})...)
+		}
+	}
+	verbs = slices.Clone(verbs)
+	for i := range verbs {
+		verbs[i] = strings.ToUpper(render(verbs[i]))
+	}
+	slices.Sort(verbs)
+	return slices.Compact(verbs)
+}
+
+// both gives the verbs two routes behind each other let through. No verbs means
+// every verb, and a verb that is not known may be any.
+func both(a, b []string) []string {
+	switch {
+	case len(a) == 0:
+		return b
+	case len(b) == 0 || slices.ContainsFunc(b, hasHole):
+		return a
+	}
+	return slices.DeleteFunc(slices.Clone(a), func(v string) bool { return !hasHole(v) && !slices.Contains(b, v) })
 }
 
 // chain puts every list of b behind every list of a.
@@ -280,7 +308,7 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 			hs = []handed{{wraps: in.noList()}}
 		}
 		for _, h := range hs {
-			out = append(out, place{o.fw.join(h.strip, at), h.strip, in.chain(h.wraps, mw), why, in.served[root] || root.unknown})
+			out = append(out, place{path: o.fw.join(h.strip, at), base: h.strip, mw: in.chain(h.wraps, mw), unknown: why, served: in.served[root] || root.unknown})
 		}
 	}
 	for _, l := range links {
@@ -289,8 +317,31 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 			in.note(o.pos, "never served: requests for "+render(l.covers)+" keep that prefix, and the router below it has "+render(root.fw.join(at, rest)))
 			continue
 		}
+		only := ""
+		if l.whole && l.on != nil && exact(l.covers, l.parent.fw.Shares) && !l.on.open && !hasHole(full) {
+			// The "/" of a sub-router also answers without the slash.
+			slash := root.fw.Shares && (rest == "/" && at != "" || rest == "" && o.path == "/" && o.parent != nil && o.parent.within() != "")
+			if only = meet(l.covers, full, slash); only == "" {
+				in.note(o.pos, "never served: only "+render(l.covers)+" gets to the router that has "+render(full))
+				continue
+			}
+			full = only
+		}
+		var limit []string
+		if l.on != nil {
+			limit = in.verbsOf(l.on, l.verbs)
+		}
 		for _, up := range in.places(l.parent, l.mw, full, busy) {
 			p := up
+			if len(limit) > 0 {
+				p.verbs = limit
+				if up.limited {
+					if p.verbs = both(limit, up.verbs); len(p.verbs) == 0 {
+						continue
+					}
+				}
+				p.limited = true
+			}
 			p.mw = in.chain(up.mw, mw)
 			if l.whole {
 				p.base = l.parent.fw.join(up.base, l.path)
@@ -298,6 +349,9 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 				p.base = l.parent.fw.join(up.path, l.path)
 			}
 			p.path = root.fw.join(p.base, at)
+			if only != "" {
+				p.path, p.exact = l.parent.fw.join(up.base, only), true
+			}
 			p.unknown = cmp.Or(up.unknown, why)
 			out = append(out, p)
 			if len(out) >= maxPlaces {
@@ -307,6 +361,58 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 		}
 	}
 	return out
+}
+
+// exact reports whether a pattern takes one path and nothing below it. slash says
+// that a slash at its end is an ordinary part of the path (chi).
+func exact(pattern string, slash bool) bool {
+	return !hasHole(pattern) && pattern != "" && (slash || !strings.HasSuffix(pattern, "/")) && !strings.Contains(pattern, "*") && !strings.Contains(pattern, "...}")
+}
+
+// meet gives the path that both an exact pattern and the route p behind it take,
+// or "". slash says that p also answers without the slash at its end.
+func meet(pattern, p string, slash bool) string {
+	if slash && !strings.HasSuffix(pattern, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	a, b := parts(pattern), parts(p)
+	for i, s := range b {
+		if strings.HasPrefix(s, "*") || strings.HasSuffix(s, "...}") {
+			return strings.Join(append(b[:i:i], a[min(i, len(a)):]...), "/")
+		}
+		switch {
+		case i >= len(a):
+			return ""
+		case strings.ContainsAny(s, ":{"):
+			if !strings.ContainsAny(a[i], ":{") {
+				b[i] = a[i]
+			}
+		case s != a[i] && !strings.ContainsAny(a[i], ":{"):
+			return ""
+		}
+	}
+	if len(a) != len(b) {
+		return ""
+	}
+	return strings.Join(b, "/")
+}
+
+// parts splits a path at the slashes that are not inside a parameter's pattern.
+func parts(p string) (out []string) {
+	depth, from := 0, 0
+	for i := range len(p) {
+		switch p[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case '/':
+			if depth <= 0 {
+				out, from = append(out, p[from:i]), i+1
+			}
+		}
+	}
+	return append(out, p[from:])
 }
 
 // below reports whether a pattern lets requests for p through.
