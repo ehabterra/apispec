@@ -801,6 +801,7 @@ func main() {
 	mux.Handle("GET /no/switchedErr", switchedErr(http.HandlerFunc(ok)))
 	mux.Handle("GET /no/switchedUser", switchedUser(http.HandlerFunc(ok)))
 	mux.Handle("GET /yes/lookedUp", lookedUp(http.HandlerFunc(ok)))
+	checked(mux)
 	if len(os.Args) > 1 {
 		var out []string
 		for _, p := range []string{"/no/ranged", "/no/loopPost", "/no/concat", "/yes/concatCompare", "/no/splitZero", "/yes/splitTwo", "/no/splitOne", "/yes/fields", "/no/containsEmpty", "/no/containsReverse", "/yes/containsWord", "/yes/foldReverse", "/no/noCookieIs", "/yes/cookieErr", "/no/lenNegative", "/yes/lenOne", "/yes/lenExact", "/no/lenLong", "/no/auditOnly", "/no/maybeRefuse", "/no/earlyRefuse", "/yes/helperRefuse", "/yes/helperStatus", "/yes/bothRefuse", "/no/blankPass", "/no/blankLongPass", "/yes/blankRefuse", "/yes/presentGate", "/yes/validGate", "/no/sprintf", "/no/replaceEmpty", "/yes/cut", "/no/shortDeny", "/yes/shortFirst", "/no/countUp", "/no/addOne", "/no/missingPass", "/yes/missingRefuse", "/no/invalidPass", "/yes/invalidRefuse", "/no/firstOfTwo", "/yes/secondOfTwo", "/yes/twoDeep", "/no/changedStatus", "/no/ownHeader", "/no/ownHeaderVar", "/no/otherAnswer", "/no/loopGuest", "/no/fieldGuest", "/no/answerFills", "/no/setGuest", "/no/indexGuest", "/yes/setOther", "/no/anonPass", "/yes/knownGate", "/no/countedStatus", "/no/shortRefuse", "/yes/setQueryName", "/no/switchedOff", "/no/switchedOr", "/no/switchedErr", "/no/switchedUser", "/yes/lookedUp"} {
