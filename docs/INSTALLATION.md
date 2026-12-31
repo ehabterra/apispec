@@ -426,7 +426,7 @@ apispec` first, or the manual binary will be the one that gets shadowed.
      means that the binary was built with an older Go than your `go.mod` asks for.
      The Homebrew and release binaries up to v0.5.22 are built with Go 1.26.
      `go install github.com/ehabterra/apispec/cmd/apispec@latest` builds one with
-     your own Go
+     your own Go; for the web UI, use `cmd/apispecui@latest`
 
 5. **Build failures**
    - Ensure all dependencies are installed

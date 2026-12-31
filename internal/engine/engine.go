@@ -434,7 +434,9 @@ func noValidPackages(pkgs []*packages.Package) error {
 			if strings.Contains(err.Msg, newerGo) {
 				return fmt.Errorf("no valid packages found: %s\n"+
 					"This apispec was built with an older Go than the project needs. Build it with your own Go:\n"+
-					"  go install github.com/ehabterra/apispec/cmd/apispec@latest", trimDriverHeader(err.Msg))
+					"  go install github.com/ehabterra/apispec/cmd/apispec@latest\n"+
+					"or, for the web UI:\n"+
+					"  go install github.com/ehabterra/apispec/cmd/apispecui@latest", trimDriverHeader(err.Msg))
 			}
 		}
 		if reason == "" && len(pkg.Errors) > 0 {

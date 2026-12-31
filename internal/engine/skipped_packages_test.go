@@ -196,7 +196,9 @@ func TestNoValidPackages(t *testing.T) {
 	}{
 		{"none", nil, []string{"no valid packages found"}},
 		{"broken", []*packages.Package{broken}, []string{"all 1 packages", "example.com/app/a", "a.go:3:1: expected declaration"}},
-		{"newer Go", []*packages.Package{broken, newer}, []string{"go1.27", "built with go1.26", "go install github.com/ehabterra/apispec/cmd/apispec@latest"}},
+		{"newer Go", []*packages.Package{broken, newer}, []string{"go1.27", "built with go1.26", "go install github.com/ehabterra/apispec/cmd/apispec@latest",
+			// The web UI shows this error too, and is a binary of its own.
+			"go install github.com/ehabterra/apispec/cmd/apispecui@latest"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := noValidPackages(tc.pkgs).Error()
