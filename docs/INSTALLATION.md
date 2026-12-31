@@ -422,6 +422,11 @@ apispec` first, or the manual binary will be the one that gets shadowed.
    - apispec runs the Go toolchain to load your packages, whichever way you
      installed it — see [Prerequisites](#prerequisites)
    - Run `go version` to check for Go 1.26 or later
+   - `package requires newer Go version go1.27 (application built with go1.26)`
+     means that the binary was built with an older Go than your `go.mod` asks for.
+     The Homebrew and release binaries up to v0.5.22 are built with Go 1.26.
+     `go install github.com/ehabterra/apispec/cmd/apispec@latest` builds one with
+     your own Go
 
 5. **Build failures**
    - Ensure all dependencies are installed

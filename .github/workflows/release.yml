@@ -52,6 +52,15 @@ jobs:
           # Run tests
           go test -v ./...
 
+      # The type checker is part of the binary: one built with Go 1.26 cannot
+      # read a project whose go.mod asks for Go 1.27 (issue #1253). So build with
+      # the newest stable Go. The checks above stay on the version CI uses.
+      - name: Set up the newest stable Go for the build
+        uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          check-latest: true
+
       - name: Extract version from tag
         id: version
         run: |
