@@ -650,6 +650,10 @@ type CredentialAccessor struct {
 	CallRegex     string `yaml:"callRegex,omitempty" json:"callRegex,omitempty"`
 	PkgRegex      string `yaml:"pkgRegex,omitempty" json:"pkgRegex,omitempty"`
 	RecvTypeRegex string `yaml:"recvTypeRegex,omitempty" json:"recvTypeRegex,omitempty"`
+	// Scheme is the HTTP authentication scheme the call reads, when it can only
+	// be one: "basic" for `r.BasicAuth()`. It is what lets a middleware that
+	// answers 401 without it be documented without a mapping (issue #373).
+	Scheme string `yaml:"scheme,omitempty" json:"scheme,omitempty"`
 }
 
 // SchemaConfig carries the schema-shaping choices a project can make.

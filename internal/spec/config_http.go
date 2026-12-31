@@ -327,7 +327,7 @@ func stdlibCredentialReads() CredentialReadConfig {
 			// `*Request` with the path in Pkg, while a pattern elsewhere in
 			// this file sees the qualified form. Pinning one of them made
 			// `r.BasicAuth()` invisible to the classifier.
-			{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
+			{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`, Scheme: "basic"},
 			// A session cookie is a credential, and the read names it.
 			{CallRegex: `^Cookie$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
 		},

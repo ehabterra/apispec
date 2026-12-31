@@ -383,7 +383,28 @@ r.Route("/orders", func(r chi.Router) {
 
 When the variable may hold middleware with different security at the route, for example after an `if`, the operation gets no `security` and the variable is listed with the unresolved middleware. If every value it may hold documents the same security, that security is kept. **Some places are not read at all**: middleware kept in a struct field or a package variable, received as a function parameter ([#1044](https://github.com/ehabterra/apispec/issues/1044)), or spread from a list ([#797](https://github.com/ehabterra/apispec/issues/797)). Those routes are documented as open, and neither the default output nor `--strict` says so. For a field, a variable or a parameter, a `securityMappings` entry for its name (`functionNameRegex: ^login$`) brings the security back. Check the routes you expect to be protected.
 
-Your own middleware is recognised when it calls one of those libraries. Any other needs an entry in `securityMappings`. When APISpec sees that an unmapped one reads a credential or answers 401, it **warns and lists** it (without any `securityMappings` in the project, only `--strict` reports it), and `apispecui` shows the same list with a picker to assign a scheme. It does not notice every one: a function wrapped around a handler passes without a warning ([which ones](LIMITATIONS.md#what-apispec-does-not-state)). So map the auth middleware you know you have:
+Your own middleware is recognised when it calls one of those libraries, or when **its own code says what it needs**: it reads a credential, and answers 401 to every request without it.
+
+```go
+func requireKey(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        if r.Header.Get("X-API-Key") != key {
+            http.Error(w, "unauthorized", http.StatusUnauthorized)
+            return
+        }
+        next.ServeHTTP(w, r)
+    })
+}
+// → securitySchemes: apiKeyAuth: { type: apiKey, in: header, name: X-API-Key }
+```
+
+- **What is read**: `r.BasicAuth()` (`http`, `basic`), an `Authorization` header that the code checks for `Bearer ` or `Basic `, and a header, query value or cookie with a constant name (`apiKey`). The same on every framework, through its own calls (`c.GetHeader`, `c.Cookies`, …).
+- **Two places** (`token` from a header, or else from the query) become alternatives: `security: [{ a: [] }, { b: [] }]`. Two checks one after the other are both required.
+- **A helper that reads it** is followed, in another package too: `user, err := authenticate(r)`.
+- **A scheme you defined** in `securitySchemes` for the same credential is used under your name. An entry in `securityMappings` always wins, `skip: true` included.
+- **Nothing is documented** when a request can get past without the credential: a skipped path, a switch in the configuration, an optional token, a fallback value.
+
+Any other middleware needs an entry in `securityMappings`. When APISpec sees that an unmapped one reads a credential or answers 401, it **warns and lists** it (without any `securityMappings` in the project, only `--strict` reports it), and `apispecui` shows the same list with a picker to assign a scheme. It does not notice every one: a function wrapped around a handler passes without a warning ([which ones](LIMITATIONS.md#what-apispec-does-not-state)). So map the auth middleware you know you have:
 
 ```yaml
 securityMappings:
