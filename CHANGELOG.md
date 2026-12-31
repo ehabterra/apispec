@@ -54,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `encoding/json` writes for it; only a `[]byte` is a base64 string. A type such
   as `type Hash [32]byte` with its own `MarshalText` or `MarshalJSON` stays a
   string (#1267).
+- **A type argument is read in the package that writes it.** For a field
+  `response.Page[Item]`, the `Item` was looked up in package `response`: it was
+  documented as an unknown type, or as the `Item` of `response` when there is one.
+  The component is named like the one of a response body now, for example
+  `response_Page_main_Item` instead of `response_Page_Item` (#1269).
 - **Query, path and form parameters of a generic struct have their type.**
   `c.ShouldBindQuery(&f)` with a `Filter[int]` documented a field `T` as an unknown
   type. The same for the elements of a generic named slice

@@ -2633,12 +2633,24 @@ func qualifyFieldType(fieldType, pkgName string) string {
 // duplicate component under an unqualified name.
 func qualifyTypeRef(ref *typemodel.TypeRef, pkgName string) bool {
 	leaf := namedLeaf(ref)
-	if leaf == nil || leaf.Name == "" || leaf.Pkg != "" ||
+	if leaf == nil || leaf.Name == "" ||
 		metadata.IsPrimitiveType(leaf.Name) || leaf.IsInterfaceLiteral() {
 		return false
 	}
-	leaf.Pkg = pkgName
-	return true
+	if leaf.Pkg == "" {
+		leaf.Pkg = pkgName
+		return true
+	}
+	if leaf.Pkg == pkgName || len(leaf.Args) == 0 {
+		return false
+	}
+	// response.Page[User] is written in pkgName, so User is declared there and
+	// not in response, where the instantiation would look for it.
+	before := leaf.String()
+	for i, arg := range leaf.Args {
+		leaf.Args[i], _ = resolveTypeParams(arg, nil, pkgName)
+	}
+	return leaf.String() != before
 }
 
 // namedLeaf descends through every container constructor — including a map's
