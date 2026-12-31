@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -342,6 +343,97 @@ func TestGinBindWithUnprovedNames(t *testing.T) {
 	for path, media := range map[string]string{"/old-yaml": "application/yaml", "/old-xml": "application/xml"} {
 		if ref := body(path, media).Ref; !strings.HasSuffix(ref, "_Nested") {
 			t.Errorf("%s: ref = %q, want _Nested", path, ref)
+		}
+	}
+}
+
+// TestGinBindQueryOnGet: Bind, ShouldBind and binding.Form read the query string
+// on GET, binding.FormPost reads nothing there, and a registration for several
+// verbs gives the parameters to its GET alone. Any stands for every verb and is
+// documented with the body.
+func TestGinBindQueryOnGet(t *testing.T) {
+	out := loadTestdata(t, "gin_bind_with", spec.DefaultGinConfig())
+	query := func(op *spec.Operation) (names []string) {
+		for _, p := range op.Parameters {
+			if p.In == "query" {
+				names = append(names, p.Name)
+			}
+		}
+		slices.Sort(names)
+		return names
+	}
+	search := []string{"limit", "q"}
+	for path, want := range map[string][]string{
+		"/auto-get": search, "/should-get": search, "/form-get": search, "/form-post-get": nil,
+		"/match-get-post": {"label"}, "/match-get-patch": {"label"}, "/match-patch-get": {"label"},
+		"/wrapped-match": {"label"}, "/wrapped-get": {"label"},
+	} {
+		item := out.Paths[path]
+		if item.Get == nil {
+			t.Fatalf("no GET %s", path)
+		}
+		if got := query(item.Get); !slices.Equal(got, want) {
+			t.Errorf("GET %s: query parameters %v, want %v", path, got, want)
+		}
+		for _, op := range []*spec.Operation{item.Post, item.Put, item.Patch} {
+			if op != nil && len(query(op)) > 0 {
+				t.Errorf("%s: another verb has the query parameters of GET: %v", path, query(op))
+			}
+		}
+	}
+	item := out.Paths["/any-body"]
+	for _, op := range []*spec.Operation{item.Get, item.Post} {
+		if op != nil && len(query(op)) > 0 {
+			t.Errorf("/any-body: body and query parameters %v", query(op))
+		}
+	}
+}
+
+// TestGinBindBodySchemas: a body is described the way its own decoder reads it.
+func TestGinBindBodySchemas(t *testing.T) {
+	out := loadTestdata(t, "gin_bind_with", spec.DefaultGinConfig())
+	noDanglingRefs(t, out)
+	body := func(path, media string) *spec.Schema {
+		t.Helper()
+		op := out.Paths[path].Post
+		if op == nil || op.RequestBody == nil || op.RequestBody.Content[media].Schema == nil {
+			t.Fatalf("%s: no %s body", path, media)
+		}
+		return op.RequestBody.Content[media].Schema
+	}
+	check := func(path, media string, want map[string]string) {
+		t.Helper()
+		got := map[string]string{}
+		for name, s := range body(path, media).Properties {
+			got[name] = s.Type
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", path, got, want)
+		}
+	}
+	check("/tagged-toml", "application/toml", map[string]string{"ID": "string", "total": "integer", "Plain": "string"})
+	check("/quoted-form", "application/x-www-form-urlencoded", map[string]string{"base_id": "string", "count": "integer", "Plain": "string"})
+	for _, path := range []string{"/nested-toml", "/list-toml"} {
+		if s := body(path, "application/toml"); !plainObject(s) {
+			t.Errorf("%s: want a plain object, got %+v", path, s)
+		}
+	}
+	if s := body("/payload-yaml", "application/yaml"); s.Type != "" || s.Ref != "" {
+		t.Errorf("/payload-yaml: want any value, got %+v", s)
+	}
+}
+
+// TestTestdata_GinBindPlain: a plain text body is a string, whatever it is read
+// into. The base64 format of a []byte is JSON's.
+func TestTestdata_GinBindPlain(t *testing.T) {
+	out := loadTestdata(t, "gin_bind_plain", spec.DefaultGinConfig())
+	for _, path := range []string{"/bytes", "/bytes-with", "/string"} {
+		op := out.Paths[path].Post
+		if op == nil || op.RequestBody == nil || op.RequestBody.Content["text/plain"].Schema == nil {
+			t.Fatalf("%s: no text/plain body", path)
+		}
+		if s := op.RequestBody.Content["text/plain"].Schema; s.Type != "string" || s.Format != "" {
+			t.Errorf("%s: want a plain string, got %+v", path, s)
 		}
 	}
 }

@@ -2587,6 +2587,8 @@ func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *API
 	switch contentType {
 	case contentTypeFormURLEncoded, contentTypeMultipartForm:
 		binding.Tag = "form"
+	case contentTypeTOML:
+		binding.Tag = "toml"
 	default:
 		return nil
 	}
@@ -2607,7 +2609,9 @@ func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *API
 		}
 	}
 	differs := len(typ.Embeds) > 0 || slices.ContainsFunc(typ.Fields, func(field metadata.Field) bool {
-		return boundFieldName(route.Metadata, field, binding) != jsonFieldName(route.Metadata, field)
+		// json's ",string" quotes a number in JSON alone.
+		return boundFieldName(route.Metadata, field, binding) != jsonFieldName(route.Metadata, field) ||
+			jsonTagHasStringOption(getStringFromPool(route.Metadata, field.Tag))
 	})
 	if !differs {
 		return nil
@@ -2631,21 +2635,27 @@ func declaredStruct(meta *metadata.Metadata, goType, pkg string) *metadata.Type 
 	if ref.Pkg != "" {
 		typ = typeByName(ref.Pkg, ref.Name, meta)
 	}
-	if typ == nil || !isStructType(meta, typ) {
+	// An empty interface declares no fields either.
+	if typ == nil || getStringFromPool(meta, typ.Kind) == "interface" || !isStructType(meta, typ) {
 		return nil
 	}
 	return typ
 }
 
-// formNamesProved reports whether the schema of a form body can list names:
-// whether it lays out as the form decoder reads it. gin flattens a named struct
-// field and a tagged embed, which the schema would nest.
-func formNamesProved(meta *metadata.Metadata, goType, pkg string, cfg *APISpecConfig, seen map[*metadata.Type]bool) bool {
-	ref := typemodel.Parse(goType)
+// namesProved reports whether the schema of a form or TOML body can list names:
+// whether it lays out as the decoder of tag reads it. gin flattens a named struct
+// field and a tagged embed of a form, which the schema would nest; a struct
+// nested in a TOML body has toml names, and its schema the JSON ones.
+func namesProved(meta *metadata.Metadata, goType, pkg, tag string, cfg *APISpecConfig, seen map[*metadata.Type]bool) bool {
+	ref, inList := typemodel.Parse(goType), false
 	for ref.Elem != nil {
+		inList = inList || ref.Kind != typemodel.KindPointer
 		ref = ref.Elem
 	}
 	typ := declaredStruct(meta, ref.Raw(), pkg)
+	if typ != nil && inList && tag == "toml" {
+		return false
+	}
 	if typ == nil || seen[typ] || (ref.IsNamed() && lookupConfigSchema(cfg, qualifyFieldType(ref.Raw(), pkg)) != nil) {
 		return true
 	}
@@ -2653,17 +2663,17 @@ func formNamesProved(meta *metadata.Metadata, goType, pkg string, cfg *APISpecCo
 	pkg = getStringFromPool(meta, typ.Pkg)
 	for i, embed := range typ.Embeds {
 		if i < len(typ.EmbedTags) {
-			if _, tagged := reflect.StructTag(getStringFromPool(meta, typ.EmbedTags[i])).Lookup("form"); tagged {
+			if _, tagged := reflect.StructTag(getStringFromPool(meta, typ.EmbedTags[i])).Lookup(tag); tagged {
 				return false
 			}
 		}
-		if !formNamesProved(meta, getStringFromPool(meta, embed), pkg, cfg, seen) {
+		if !namesProved(meta, getStringFromPool(meta, embed), pkg, tag, cfg, seen) {
 			return false
 		}
 	}
 	for _, field := range typ.Fields {
 		if !ast.IsExported(getStringFromPool(meta, field.Name)) ||
-			reflect.StructTag(getStringFromPool(meta, field.Tag)).Get("form") == "-" {
+			reflect.StructTag(getStringFromPool(meta, field.Tag)).Get(tag) == "-" {
 			continue
 		}
 		if field.NestedType != nil {
@@ -2671,7 +2681,7 @@ func formNamesProved(meta *metadata.Metadata, goType, pkg string, cfg *APISpecCo
 		}
 		// A form reads the elements of a list as JSON.
 		inner := typemodel.Parse(getStringFromPool(meta, field.Type))
-		if inner.Kind == typemodel.KindPointer {
+		if inner.Kind == typemodel.KindPointer || tag == "toml" {
 			for inner.Elem != nil {
 				inner = inner.Elem
 			}

@@ -2539,6 +2539,10 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 			if schema == nil {
 				schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
 			}
+			// Plain text is the bytes as they are; JSON carries them in base64.
+			if contentType == contentTypePlain && schema != nil && schema.Type == "string" && schema.Format == "byte" {
+				schema = &Schema{Type: "string"}
+			}
 		}
 		reqInfo.Schema = schema
 	}
@@ -2551,8 +2555,8 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 }
 
 // hidesNames reports whether a body's field names are not to be listed: always
-// for XML and YAML, whose names are not derived, and for a form that does not
-// lay out as its schema. A schema the config gives the type stands.
+// for XML and YAML, whose names are not derived, and for a form or a TOML body
+// that does not lay out as its schema. A schema the config gives the type stands.
 func hidesNames(meta *metadata.Metadata, bodyType, contentType string, cfg *APISpecConfig) bool {
 	key := stripPointer(bodyType)
 	if lookupConfigSchema(cfg, key) != nil || lookupExternalType(cfg, strings.ReplaceAll(key, TypeSep, ".")) != nil {
@@ -2562,7 +2566,9 @@ func hidesNames(meta *metadata.Metadata, bodyType, contentType string, cfg *APIS
 	case contentTypeXML, contentTypeYAML:
 		return true
 	case contentTypeFormURLEncoded, contentTypeMultipartForm:
-		return !formNamesProved(meta, bodyType, "", cfg, map[*metadata.Type]bool{})
+		return !namesProved(meta, bodyType, "", "form", cfg, map[*metadata.Type]bool{})
+	case contentTypeTOML:
+		return !namesProved(meta, bodyType, "", "toml", cfg, map[*metadata.Type]bool{})
 	}
 	return false
 }

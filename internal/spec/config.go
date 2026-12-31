@@ -908,7 +908,7 @@ type RequestBodyPattern struct {
 	NoBodyForGetMethods bool `yaml:"noBodyForGetMethods,omitempty" json:"noBodyForGetMethods,omitempty"`
 
 	// HideUnprovedNames lists no field names in an XML or YAML body, nor in a
-	// form body that lays out unlike its schema (see hidesNames).
+	// form or TOML body that lays out unlike its schema (see hidesNames).
 	HideUnprovedNames bool `yaml:"hideUnprovedNames,omitempty" json:"hideUnprovedNames,omitempty"`
 
 	// Body-source verification. When RequireRequestSource is true, the
@@ -1270,6 +1270,11 @@ type StructBinding struct {
 	// echo's Bind reads the query string only for GET, DELETE and HEAD. Empty
 	// means every method.
 	Methods []string `yaml:"methods,omitempty" json:"methods,omitempty"`
+	// InsteadOfBody marks parameters the call reads only where it reads no body:
+	// gin's ShouldBind takes the query string on GET. A route whose verb is a
+	// guess (gin's Any) stands for the other verbs too and is documented with
+	// the body, so it doesn't get them.
+	InsteadOfBody bool `yaml:"insteadOfBody,omitempty" json:"insteadOfBody,omitempty"`
 
 	// SourceRegex makes the location depend on what the binder decodes FROM.
 	// A decoder handed a map — gorilla/schema's `Decode(&q, src)` — reads

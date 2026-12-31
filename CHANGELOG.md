@@ -107,8 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged.
 - **gin's binder calls document the request body** (`ShouldBindWith`,
   `ShouldBindXML` and the like, also through a helper) under the media type of
-  the binder; on a `GET`, `Bind`, `ShouldBind` and the form binders document
-  none (#1080, thanks @loaff123 in #1087).
+  the binder (#1080, thanks @loaff123 in #1087). On a `GET`, where gin reads no
+  body, `Bind`, `ShouldBind` and `binding.Form` document the struct's fields as
+  query parameters; before, a `GET` with `ShouldBind` had a JSON body. The field
+  names of a TOML body come from its `toml` tags, and a plain text body is a
+  string.
 
 ## [0.5.21] - 2026-12-29
 
