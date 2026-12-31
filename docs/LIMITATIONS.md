@@ -194,6 +194,11 @@ right as far as they go, they just say less than your code knows.
   of a second `reg` is missing, and `--strict` doesn't report it. Call `With` in
   the helper itself, or write `ret(r).Get(p, h)` in one line
   ([#1257](https://github.com/ehabterra/apispec/issues/1257)).
+- **Two forms of a function variable that may hold one of two functions are
+  missing.** A variable that an `if` replaces is read. Nothing is documented, and
+  `--strict` doesn't report it, when the variable holds a function that returns the
+  router (`mk := subA`, `if on { mk = subB }`, `r.Mount("/made", mk())`), or when a
+  `switch` replaces it. Call each function by its name on its own branch.
 - **gin: a router that a helper takes as `http.Handler`** and mounts behind
   `http.StripPrefix` loses that prefix, without a report. Give the parameter the
   type `*gin.Engine` ([#1249](https://github.com/ehabterra/apispec/issues/1249)).

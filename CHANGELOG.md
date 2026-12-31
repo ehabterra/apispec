@@ -25,6 +25,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for the inner and the outer router, the inner prefix was lost, and the routes
   were documented at paths that nothing serves. The same for gin
   (#1248, thanks @JayChauhan2 in #1255).
+- **Routes registered through a variable that an `if` may replace are documented
+  for both functions.** With `reg := public` and `if admin { reg = private }`,
+  nothing that `reg(r.Group("/v1"))` registers was, and `--strict` passed. A
+  function that cannot be in the variable at the call is left out. A handler
+  wrapped by such a variable keeps its parameters and statuses
+  (#1250, thanks @JayChauhan2 in #1256).
+- **A call with more than 100 arguments is reported when an ignored one matters,
+  and `--strict` fails.** Arguments after the 100th are not read, so a gin route
+  with 99 middleware in one call lost its handler and was documented with only the
+  `default` response, with no message. The run now names the call and the flag
+  (`--max-args`), and `--strict` fails in the `truncation` category, so a CI job
+  can fail now where it passed. Arguments that change nothing in the document are
+  not reported, and the document is unchanged
+  (#1212, thanks @Aarpit688 in #1243).
+
+### Security
+
+- `golang.org/x/text` is updated to v0.39.0, which fixes CVE-2026-56852. Only the
+  tests use it: apispec's commands and packages do not import it (#1261).
 
 ## [0.5.22] - 2026-12-31
 
@@ -192,15 +211,6 @@ output for now, install `@v0.5.21`.
   on, `chain_depth` in the `--write-metadata` output started again at 1, and the
   insight report showed the same small numbers. No OpenAPI document changed in
   the projects we compared (#1213, thanks @JayChauhan2 in #1240).
-
-- **A call with more than 100 arguments is reported when an ignored one matters,
-  and `--strict` fails.** Arguments after the 100th are not read, so a gin route
-  with 99 middleware in one call lost its handler and was documented with only the
-  `default` response, with no message. The run now names the call and the flag
-  (`--max-args`), and `--strict` fails in the `truncation` category, so a CI job
-  can fail now where it passed. Arguments that change nothing in the document are
-  not reported, and the document is unchanged
-  ([#1212](https://github.com/ehabterra/apispec/issues/1212)).
 
 ## [0.5.21] - 2026-12-29
 
