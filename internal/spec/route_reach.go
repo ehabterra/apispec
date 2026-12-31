@@ -196,14 +196,18 @@ func (n *LazyNode) registersDroppedCall(edge *metadata.CallGraphEdge) bool {
 func (n *LazyNode) walkDroppedCall(edge *metadata.CallGraphEdge) bool {
 	t := n.tree
 	onPath := make(map[*metadata.CallGraphEdge]bool)
-	// Bound the work on branching call graphs as well as the stack depth.
+	// Bound candidate body visits and the total number of edges examined.
 	remaining := 1024
+	scanRemaining := 8192
 	var reaches func(*metadata.CallGraphEdge, *LazyNode, int) bool
 	reaches = func(call *metadata.CallGraphEdge, parent *LazyNode, depth int) bool {
-		if depth == 0 || remaining == 0 || onPath[call] {
+		if depth == 0 || remaining == 0 || scanRemaining == 0 {
 			return false
 		}
-		remaining--
+		scanRemaining--
+		if onPath[call] {
+			return false
+		}
 		key := call.Callee.BaseID()
 		if call.CalleeVariable {
 			key = t.droppedFunctionName(call, parent, getString(t.meta, call.Callee.Name), callPoint(call), true, enclosingFrameLimit)
@@ -216,11 +220,10 @@ func (n *LazyNode) walkDroppedCall(edge *metadata.CallGraphEdge) bool {
 		if t.childLimitRouteReach[key] {
 			return true
 		}
-		// Skipping an inner branch would give later branches more of the walk's
-		// budget. Only use this shortcut at the root.
-		if depth == enclosingFrameLimit && !t.childLimitSearch[key] {
+		if !t.childLimitSearch[key] {
 			return false
 		}
+		remaining--
 		// Only a resolved call records bindings under the declaration's
 		// parameter names. A function value's signature can name them differently.
 		var frame *LazyNode
@@ -230,7 +233,7 @@ func (n *LazyNode) walkDroppedCall(edge *metadata.CallGraphEdge) bool {
 		onPath[call] = true
 		defer delete(onPath, call)
 		for _, inner := range t.meta.Callers[key] {
-			if remaining == 0 || depth == 1 {
+			if remaining == 0 || scanRemaining == 0 || depth == 1 {
 				break
 			}
 			if reaches(inner, frame, depth-1) {
@@ -280,8 +283,19 @@ func (t *LazyTree) droppedFunctionValue(call *metadata.CallGraphEdge, parent *La
 	case metadata.KindIdent, metadata.KindFuncLit:
 		return metadata.StripToBase(value.ID())
 	case metadata.KindSelector:
+		if value.ReceiverType != nil {
+			// Use the declaring receiver. An interface method has no body at
+			// this key, and dispatch through it needs a separate binding.
+			if pkg, recv, name := selectedMethod(value); name != "" {
+				return pkg + "." + metadata.DeclaredReceiver(recv) + "." + name
+			}
+		}
 		if value.X != nil && value.X.GetType() == "" {
 			return metadata.StripToBase(value.ID())
+		}
+	case metadata.KindTypeConversion:
+		if operand, ok := conversionOperand(value); ok && depth > 0 {
+			return t.droppedFunctionValue(call, parent, operand, at, depth-1)
 		}
 	}
 	return ""

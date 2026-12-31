@@ -139,3 +139,90 @@ func main() {
 		})
 	}
 }
+
+func TestChildLimitDroppedCallback(t *testing.T) {
+	const limit = 5
+	const helpers = `
+type Routes struct{}
+func (Routes) Register(m *http.ServeMux) { m.HandleFunc("GET /last", h) }
+func (Routes) Noop(m *http.ServeMux) { noop(m) }
+func noop(m *http.ServeMux) {
+ if w, ok := any(m).(http.ResponseWriter); ok { w.WriteHeader(200) }
+}
+func call(f func(*http.ServeMux), m *http.ServeMux) { f(m) }
+func callShadowed(reg func(*http.ServeMux), m *http.ServeMux) { reg(m) }
+type registrar func(*http.ServeMux)
+`
+	for _, tc := range []struct {
+		name, extra, dropped string
+		registers            bool
+		shadowed, direct     bool
+	}{
+		{name: "method value", dropped: "call(Routes{}.Register, m)", registers: true},
+		{name: "method value shadows registrar", shadowed: true, dropped: "callShadowed(Routes{}.Register, m)", registers: true},
+		{name: "harmless method value shadows registrar", shadowed: true, dropped: "callShadowed(Routes{}.Noop, m)"},
+		{
+			name:      "local method value called directly",
+			extra:     "func last(m *http.ServeMux) { r := Routes{}; f := r.Register; f(m) }\n",
+			dropped:   "last(m)",
+			registers: true,
+			direct:    true,
+		},
+		{
+			name:      "function type conversion",
+			extra:     "func last(m *http.ServeMux) { m.HandleFunc(\"GET /last\", h) }\n",
+			dropped:   "call(registrar(last), m)",
+			registers: true,
+		},
+		{
+			name: "unrelated inner calls",
+			extra: "func register(m *http.ServeMux) { m.HandleFunc(\"GET /last\", h) }\n" +
+				"func last(f func(*http.ServeMux), m *http.ServeMux) {\n" + strings.Repeat("noop(m)\n", 1100) + "f(m)\n}\n",
+			dropped:   "last(register, m)",
+			registers: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var src strings.Builder
+			src.WriteString(helpers + tc.extra)
+			invoke := "call(reg%d, m)\n"
+			if tc.shadowed {
+				src.WriteString("func reg(m *http.ServeMux) { m.HandleFunc(\"GET /shadowed\", h) }\n")
+				invoke = "callShadowed(reg%d, m)\n"
+			}
+			if tc.direct {
+				invoke = "reg%d(m)\n"
+			}
+			for i := range limit {
+				fmt.Fprintf(&src, "func reg%d(m *http.ServeMux) { m.HandleFunc(\"GET /r%d\", h) }\n", i, i)
+			}
+			src.WriteString("func sub() *http.ServeMux {\n m := http.NewServeMux()\n")
+			for i := range limit {
+				fmt.Fprintf(&src, invoke, i)
+			}
+			src.WriteString(tc.dropped + "\nreturn m\n}\n" + `
+func main() {
+ root := http.NewServeMux()
+ root.Handle("/v/", http.StripPrefix("/v", sub()))
+ _ = http.ListenAndServe(":8080", root)
+}
+`)
+			dir := childLimitProgram(t, src.String())
+			cut := runChildLimit(t, dir, limit)
+			raised := runChildLimit(t, dir, 1500)
+			wantCount := 0
+			if tc.registers {
+				wantCount = 1
+			}
+			if cut.count != wantCount || (hasTruncationFinding(cut.findings) != nil) != tc.registers {
+				t.Errorf("want %d child-limit reports, got %+v", wantCount, cut)
+			}
+			if cut.paths != limit || cut.pathSet["/v/last"] ||
+				raised.paths != limit+wantCount || raised.pathSet["/v/last"] != tc.registers ||
+				raised.count != 0 || hasTruncationFinding(raised.findings) != nil {
+				t.Errorf("want %d capped paths and %d raised paths with no report; capped=%+v raised=%+v",
+					limit, limit+wantCount, cut, raised)
+			}
+		})
+	}
+}
