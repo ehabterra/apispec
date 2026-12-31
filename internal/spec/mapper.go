@@ -2452,33 +2452,101 @@ func genericArgText(a *typemodel.TypeRef) string {
 	return a.Simple()
 }
 
-// substituteTypeParams replaces a parametric field type with its concrete
-// argument, preserving leading slice/pointer markers so `Items []T` becomes
-// `[]User` and `Data T` becomes `User`. Field types that don't reduce to a
-// declared type parameter are returned unchanged.
-func substituteTypeParams(fieldType string, genericTypes map[string]string) string {
-	if len(genericTypes) == 0 {
-		return fieldType
+type typeParamBinding struct {
+	ref *typemodel.TypeRef
+	// spelling is the original component-key argument for a direct field.
+	spelling string
+}
+
+// bindTypeParams captures each argument in the package where it is used.
+func bindTypeParams(params []string, args []*typemodel.TypeRef, pkg string, enclosing map[string]typeParamBinding, preserveSpelling bool) map[string]typeParamBinding {
+	if len(params) == 0 || !allConcreteGenericArgs(args) {
+		return nil
 	}
-	prefix := ""
-	rest := fieldType
-	for {
-		if strings.HasPrefix(rest, "[]") {
-			prefix += "[]"
-			rest = rest[2:]
-			continue
+	bindings := make(map[string]typeParamBinding, len(params))
+	for i, param := range params {
+		if i < len(args) {
+			ref, _ := resolveTypeParams(args[i], enclosing, pkg)
+			binding := typeParamBinding{ref: ref}
+			if preserveSpelling {
+				binding.spelling = genericArgText(args[i])
+			}
+			bindings[param] = binding
 		}
-		if strings.HasPrefix(rest, "*") {
-			prefix += "*"
-			rest = rest[1:]
-			continue
+	}
+	return bindings
+}
+
+// resolveTypeParams substitutes each occurrence once and qualifies the names
+// written in this scope. A replacement already belongs to its original scope,
+// so it is returned directly, even if its name matches another parameter.
+// The boolean records whether any parameter was substituted.
+func resolveTypeParams(ref *typemodel.TypeRef, bindings map[string]typeParamBinding, pkg string) (*typemodel.TypeRef, bool) {
+	if ref == nil {
+		return nil, false
+	}
+	resolved := *ref
+	if ref.IsNamed() && ref.Pkg == "" && ref.Constraint == "" {
+		if len(ref.Args) == 0 {
+			if arg := bindings[ref.Name].ref; arg != nil {
+				return arg, true
+			}
 		}
-		break
+		if ref.Name != "" && ref.Name != "uintptr" &&
+			!metadata.IsPrimitiveType(ref.Name) && !ref.IsInterfaceLiteral() {
+			resolved.Pkg = pkg
+		}
 	}
-	if concrete, ok := genericTypes[rest]; ok {
-		return prefix + concrete
+	key, keySubstituted := resolveTypeParams(ref.Key, bindings, pkg)
+	elem, elemSubstituted := resolveTypeParams(ref.Elem, bindings, pkg)
+	resolved.Key, resolved.Elem = key, elem
+	substituted := keySubstituted || elemSubstituted
+	if len(ref.Args) > 0 {
+		resolved.Args = make([]*typemodel.TypeRef, len(ref.Args))
+		for i, arg := range ref.Args {
+			arg, argSubstituted := resolveTypeParams(arg, bindings, pkg)
+			resolved.Args[i] = arg
+			substituted = substituted || argSubstituted
+		}
 	}
-	return fieldType
+	return &resolved, substituted
+}
+
+// directTypeParam preserves the existing spelling for a bare parameter and
+// for parameters wrapped only in slices and pointers.
+func directTypeParam(ref *typemodel.TypeRef, bindings map[string]typeParamBinding) string {
+	if ref == nil {
+		return ""
+	}
+	switch ref.Kind {
+	case typemodel.KindNamed:
+		if ref.Pkg == "" && len(ref.Args) == 0 && ref.Constraint == "" {
+			return bindings[ref.Name].spelling
+		}
+	case typemodel.KindSlice, typemodel.KindPointer:
+		if elem := directTypeParam(ref.Elem, bindings); elem != "" {
+			if ref.Kind == typemodel.KindSlice {
+				return "[]" + elem
+			}
+			return "*" + elem
+		}
+	}
+	return ""
+}
+
+func instantiatedFieldType(meta *metadata.Metadata, id int, bindings map[string]typeParamBinding, pkg string) string {
+	if len(bindings) > 0 {
+		original := meta.TypeRefOf(id)
+		if spelling := directTypeParam(original, bindings); spelling != "" {
+			return spelling
+		}
+		if ref, substituted := resolveTypeParams(original, bindings, pkg); substituted {
+			// Match the instantiation keys used by route bodies so recursive
+			// fields reuse the same component.
+			return ref.Internal()
+		}
+	}
+	return getStringFromPool(meta, id)
 }
 
 // qualifyFieldType attaches the declaring package to an unqualified field
@@ -2720,34 +2788,25 @@ func plainSchema(meta *metadata.Metadata, goType, contentType string) *Schema {
 }
 
 func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool, binding StructBinding) (*Schema, map[string]*Schema) {
-	schemas := map[string]*Schema{}
-
 	keyCore := typemodel.Parse(key).Core()
-	genericTypes := map[string]string{}
+	bindings := bindTypeParams(typ.TypeParams, keyCore.Args, getStringFromPool(meta, typ.Pkg), nil, true)
 
-	// concreteGenerics reports whether the key carries concrete type arguments
-	// (Page[User]) rather than the bare declaration (Page[T any]) — a
-	// declaration argument carries its constraint ("T any").
-	concreteGenerics := keyCore != nil && len(keyCore.Args) > 0 && len(typ.TypeParams) > 0 &&
-		allConcreteGenericArgs(keyCore.Args)
-
-	switch {
-	case concreteGenerics:
-		// Zip declared type-parameter names (typ.TypeParams) positionally with
-		// the concrete arguments, so a parametric field (Data T / Items []T)
-		// substitutes to the concrete type.
-		for i, param := range typ.TypeParams {
-			if i < len(keyCore.Args) {
-				genericTypes[param] = genericArgText(keyCore.Args[i])
-			}
-		}
-	case keyCore != nil && len(keyCore.Args) > 0:
-		// Declaration form: keep the legacy placeholder behavior (field T maps
-		// to the "T-constraint" stand-in).
+	// Preserve the stand-ins used for fields mapped from a declaration key.
+	var placeholders map[string]string
+	if len(bindings) == 0 && len(keyCore.Args) > 0 {
+		placeholders = make(map[string]string, len(keyCore.Args))
 		for _, arg := range keyCore.Args {
-			genericTypes[arg.Name] = strings.ReplaceAll(genericArgText(arg), " ", "-")
+			placeholders[arg.Name] = strings.ReplaceAll(genericArgText(arg), " ", "-")
 		}
 	}
+
+	return structSchemaWithTypeParams(usedTypes, typ, meta, cfg, visitedTypes, binding, bindings, placeholders)
+}
+
+func structSchemaWithTypeParams(usedTypes map[string]*Schema, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig,
+	visitedTypes map[string]bool, binding StructBinding, bindings map[string]typeParamBinding, placeholders map[string]string,
+) (*Schema, map[string]*Schema) {
+	schemas := map[string]*Schema{}
 
 	schema := &Schema{
 		Type:       "object",
@@ -2786,16 +2845,15 @@ func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metad
 
 	var fields []effectiveField
 	if binding.Tag == "" {
-		fields = effectiveJSONFields(meta, typ)
+		fields = effectiveJSONFieldsWithTypeParams(meta, typ, bindings)
 	} else {
-		for _, f := range boundFields(meta, typ, binding) {
-			fields = append(fields, effectiveField{field: f.field, owner: f.owner, depth: f.depth})
+		for _, f := range boundFieldsWithTypeParams(meta, typ, binding, bindings) {
+			fields = append(fields, effectiveField{field: f.field, owner: f.owner, depth: f.depth, bindings: f.bindings})
 		}
 	}
 	for _, ef := range fields {
 		field := ef.field
 		fieldName := getStringFromPool(meta, field.Name)
-		fieldType := getStringFromPool(meta, field.Type)
 		// A promoted field's type names resolve against the package that
 		// DECLARES it, not the one embedding it.
 		pkgName := pkgName
@@ -2812,10 +2870,9 @@ func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metad
 		// effective-field set applies the `json:"-"` and unexported rules while
 		// resolving embeds, so both paths cannot drift apart.
 
-		if concreteGenerics {
-			fieldType = substituteTypeParams(fieldType, genericTypes)
-		} else if genericType, ok := genericTypes[fieldType]; ok {
-			fieldType = genericType
+		fieldType := instantiatedFieldType(meta, field.Type, ef.bindings, pkgName)
+		if ef.owner == typ {
+			fieldType = cmp.Or(placeholders[fieldType], fieldType)
 		}
 		// The declared type, before aliases are resolved, is what decides
 		// whether a json ",string" option quotes the field.
@@ -2856,9 +2913,13 @@ func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metad
 			// Handle nested struct type
 			fieldOriginalType := getStringFromPool(meta, field.NestedType.Name)
 
-			fieldSchema, newSchemas = generateSchemaFromType(usedTypes, fieldOriginalType, field.NestedType, meta, cfg, visitedTypes)
-			if fieldSchema == nil {
-				fieldSchema = newSchemas[fieldOriginalType]
+			if len(ef.bindings) > 0 {
+				fieldSchema, newSchemas = structSchemaWithTypeParams(usedTypes, field.NestedType, meta, cfg, visitedTypes, StructBinding{}, ef.bindings, nil)
+			} else {
+				fieldSchema, newSchemas = generateSchemaFromType(usedTypes, fieldOriginalType, field.NestedType, meta, cfg, visitedTypes)
+				if fieldSchema == nil {
+					fieldSchema = newSchemas[fieldOriginalType]
+				}
 			}
 
 			maps.Copy(schemas, newSchemas)
@@ -4539,11 +4600,32 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		return s, schemas
 	}
 
-	// Check for cycles using both the original type and the derived type
-	if (visitedTypes[goType+mapGoTypeToOpenAPISchemaKey] || visitedTypes[derivedGoType+mapGoTypeToOpenAPISchemaKey]) && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
+	// Structured dispatch on the wrapper constructor: the pointer, fixed-size
+	// array, and slice branches below switch on the parsed Kind and recurse on
+	// the exact element substring (Raw), replacing the prefix-scanning they
+	// used to do.
+	// The map branch also accepts a legacy package qualifier.
+	goTypeRef := typemodel.Parse(goType)
+
+	// Instantiations with a map argument have historically been inlined.
+	// Give them a component if a recursive field needs to refer back to one.
+	inlineInstantiation := isNamedInstantiation(goTypeRef) && strings.Contains(goType, "map[")
+	visitKey := goType + mapGoTypeToOpenAPISchemaKey
+	const recursiveInstantiationKey = "recursiveInstantiation"
+	if inlineInstantiation {
+		if visitedTypes[visitKey] {
+			visitedTypes[goType+recursiveInstantiationKey] = true
+			return addRefSchemaForType(goType), schemas
+		}
+		defer delete(visitedTypes, visitKey)
+		defer delete(visitedTypes, goType+recursiveInstantiationKey)
+	}
+
+	// Check for cycles using both the original type and the derived type.
+	if (visitedTypes[visitKey] || visitedTypes[derivedGoType+mapGoTypeToOpenAPISchemaKey]) && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
 		return addRefSchemaForType(goType), schemas
 	}
-	visitedTypes[goType+mapGoTypeToOpenAPISchemaKey] = true
+	visitedTypes[visitKey] = true
 
 	// Add recursion guard - if we're already processing this type, return a reference
 	if schema, exists := usedTypes[derivedGoType]; exists && schema != nil && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
@@ -4573,14 +4655,6 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		}
 		return s, schemas
 	}
-
-	// Structured dispatch on the wrapper constructor: the pointer, fixed-size
-	// array, and slice branches below switch on the parsed Kind and recurse on
-	// the exact element substring (Raw), replacing the prefix-scanning they
-	// used to do. The map branch is deliberately still string-based: its
-	// Contains("map[") trigger and preceding-qualifier glue encode behavior
-	// beyond parsing (see the comment there) and migrate separately.
-	goTypeRef := typemodel.Parse(goType)
 
 	// Handle pointer types
 	if goTypeRef.Kind == typemodel.KindPointer {
@@ -4705,9 +4779,13 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	if strings.Contains(goType, "map[") && !isNamedInstantiation(goTypeRef) {
 		startIdx := strings.Index(goType, "map[")
 		endIdx := strings.Index(goType, "]")
-		if endIdx > startIdx+4 {
-			keyType := goType[startIdx+4 : endIdx]
-			valueType := strings.TrimSpace(goType[endIdx+1:])
+		var keyType, valueType string
+		if goTypeRef.Kind == typemodel.KindMap {
+			// A structured key can itself contain brackets, as in Key[T].
+			keyType, valueType = goTypeRef.Key.Raw(), goTypeRef.Elem.Raw()
+		} else if endIdx > startIdx+4 {
+			keyType = goType[startIdx+4 : endIdx]
+			valueType = strings.TrimSpace(goType[endIdx+1:])
 
 			// add package name to value type — but only when the value
 			// is a project-local named type that needs qualification.
@@ -4723,7 +4801,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 			if startIdx > 0 && !metadata.IsPrimitiveType(keyType) && !strings.Contains(keyType, ".") {
 				keyType = goType[:startIdx] + "." + keyType
 			}
-
+		}
+		if keyType != "" {
 			if encodesAsObjectKey(keyType, cfg, meta) {
 				var resolvedType string
 				if resolvedType = resolveUnderlyingType(valueType, meta); resolvedType == "" {
@@ -4912,7 +4991,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 					// Generate inline schema for the type
 					schema, newSchemas := generateSchemaFromType(usedTypes, key, typ, meta, cfg, visitedTypes)
 					if schema != nil {
-						if canAddRefSchemaForType(key) {
+						if canAddRefSchemaForType(key) || visitedTypes[key+recursiveInstantiationKey] {
 							schemas[key] = schema
 							schema = addRefSchemaForType(key)
 						}
