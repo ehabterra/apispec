@@ -924,7 +924,7 @@ func (in *interp) global(g *ssa.Global) value {
 		if k, ok := in.tab.kindOf(t); ok && !aggregate(t) && in.tab.framework(g.Pkg.Pkg) == k.fw {
 			c := in.baseCell(0, g.Pos(), g.Pkg.Pkg.Path()+"."+g.Name(), t)
 			in.born(c)
-			in.put(c.id, in.one(aObj{in.defaultRouter(k)}))
+			in.put(c.id, in.one(aObj{in.ownRouter(k)}))
 			return in.one(aRef{c, false})
 		}
 		if _, isFunc := t.Underlying().(*types.Signature); isFunc || in.sl.isHandler(t) {

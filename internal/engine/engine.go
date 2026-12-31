@@ -25,6 +25,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -2141,8 +2142,12 @@ func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
 		if r.Lost {
 			continue // the walk says as much
 		}
+		verbs := r.Verbs
+		if slices.ContainsFunc(verbs, func(v string) bool { return strings.Contains(v, "{") }) {
+			verbs = nil // one of them is not known
+		}
 		placed = append(placed, intspec.PlacedRoute{
-			Sites: r.Sites, Verbs: r.Verbs, Path: r.Path, Holes: r.Holes, Handler: r.Handler,
+			Sites: r.Sites, Verbs: verbs, Path: r.Path, Holes: r.Holes, Handler: r.Handler,
 		})
 	}
 	return placed

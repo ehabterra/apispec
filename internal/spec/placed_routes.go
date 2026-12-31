@@ -15,6 +15,8 @@
 package spec
 
 import (
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 )
@@ -42,8 +44,9 @@ func placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*RouteInfo {
 	if len(placed) == 0 {
 		return routes
 	}
-	bySite := map[string][]int{}
+	bySite, byPath := map[string][]int{}, map[string][]int{}
 	for i, p := range placed {
+		byPath[plainPath(p.Path)] = append(byPath[plainPath(p.Path)], i)
 		for _, site := range p.Sites {
 			bySite[site] = append(bySite[site], i)
 		}
@@ -55,9 +58,20 @@ func placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*RouteInfo {
 	var out []*RouteInfo
 	groups := map[string]*group{}
 	var order []string
+	if os.Getenv("DBGJOIN") != "" {
+		for _, r := range routes {
+			fmt.Println("FOUND", r.Method, r.ExtraMethods, r.MountPath, r.Path, r.Function, registrationPosition(r))
+		}
+		for _, p := range placed {
+			fmt.Println("PLACED", p.Verbs, p.Path, p.Handler, p.Sites)
+		}
+	}
 	for _, r := range routes {
 		site := registrationPosition(r)
-		if site == "" || len(bySite[site]) == 0 {
+		// A helper with a call in each branch: the two may name another one of them
+		// for a route they agree on.
+		same := slices.ContainsFunc(byPath[servedPath(r)], func(i int) bool { return serves(placed[i], r) })
+		if site == "" || len(bySite[site]) == 0 || same && !slices.ContainsFunc(bySite[site], func(i int) bool { return serves(placed[i], r) }) {
 			out = append(out, r)
 			continue
 		}
@@ -72,6 +86,17 @@ func placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*RouteInfo {
 		out = append(out, placeSite(g.routes, g.placed, placed)...)
 	}
 	return out
+}
+
+// serves reports whether p is route r, at the same address.
+func serves(p PlacedRoute, r *RouteInfo) bool {
+	return plainPath(p.Path) == servedPath(r) && (len(p.Verbs) == 0 || slices.Contains(p.Verbs, r.Method)) &&
+		(p.Handler == "" || r.Function == "" || r.HandlerVariable || r.HandlerUnbound || handlerName(r) == p.Handler)
+}
+
+// handlerName is the bare name of a route's handler.
+func handlerName(r *RouteInfo) string {
+	return r.Function[strings.LastIndexByte(r.Function, '.')+1:]
 }
 
 // registrationPosition is where the call a route was found at is written.
@@ -118,7 +143,7 @@ func fits(r *RouteInfo, p PlacedRoute) int {
 	default:
 		score = 1 + commonTail(path, plainPath(p.Path))
 	}
-	if name := r.Function[strings.LastIndexByte(r.Function, '.')+1:]; name != "" && name == p.Handler {
+	if name := handlerName(r); name != "" && name == p.Handler {
 		score += 200
 	} else if r.Function != "" && p.Handler != "" && !r.HandlerVariable && !r.HandlerUnbound && score < 1000 {
 		score = 1
@@ -167,10 +192,9 @@ func placeOne(r *RouteInfo, p PlacedRoute) *RouteInfo {
 	if servedPath(r) != plainPath(p.Path) {
 		c.MountPath, c.Path, c.PathEmpty = "", p.Path, false
 		c.DynamicParams = slices.Clone(p.Holes)
-		c.PrefixUnknown = false
+		c.PathUnresolved = len(p.Holes) > 0 && pathIsAllPlaceholders(ownedPath(&c, c.OpenAPIPath()), p.Holes)
 	}
-	c.GroupUnknown, c.VariableUnknown = false, false
-	c.PathUnresolved = len(p.Holes) > 0 && pathIsAllPlaceholders(ownedPath(&c, c.OpenAPIPath()), p.Holes)
+	c.PrefixUnknown, c.GroupUnknown, c.VariableUnknown = false, false, false
 	if len(p.Verbs) > 0 {
 		if have := append([]string{r.Method}, r.ExtraMethods...); !sameSet(have, p.Verbs) {
 			c.Method, c.ExtraMethods = p.Verbs[0], slices.Clone(p.Verbs[1:])

@@ -811,12 +811,19 @@ func (in *interp) frameworkFunc(fw *Framework, o *types.Func, args []value, avs 
 // defaultKey is the identity of the router a library has of its own.
 func defaultKey(fw *Framework) objectKey { return objectKey{name: "default " + fw.Name} }
 
+// defaultRouter is that router where it is used without being named, which is
+// how the program that serves it uses it.
 func (in *interp) defaultRouter(k typeKind) *object {
+	d := in.ownRouter(k)
+	in.served[d] = true
+	return d
+}
+
+func (in *interp) ownRouter(k typeKind) *object {
 	d := in.object(defaultKey(k.fw), k)
 	if _, ok := in.get(-d.cell.id); !ok {
 		in.fresh(d, in.noList(), nil)
 	}
-	in.served[d] = true
 	return d
 }
 
@@ -1487,7 +1494,12 @@ func (in *interp) passed(v value, t types.Type, to string) {
 func (in *interp) serve(v value) {
 	in.once()
 	if len(v) == 1 && in.atoms[v[0]] == (aNull{}) {
-		return // the default router, which always counts as served
+		for _, fw := range in.tab.fws {
+			if fw.pkg.MatchString("net/http") {
+				in.defaultRouter(typeKind{fw, "router"})
+			}
+		}
+		return
 	}
 	hs, unknown := in.delegates(v)
 	in.anyServed = in.anyServed || unknown || len(hs) > 0
