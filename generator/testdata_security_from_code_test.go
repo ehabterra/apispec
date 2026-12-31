@@ -121,6 +121,41 @@ func TestTestdata_SecurityFromCode(t *testing.T) {
 		{"security_from_code_http", map[string]string{
 			"/yes/key": "header:X-Key", "/yes2/basic": "basic",
 		}, []string{"/no/open"}, nil},
+		{"security_from_code_edges", map[string]string{
+			"/yes/blankRefuse":   "header:X-Key",
+			"/yes/bothRefuse":    "header:X-Key",
+			"/yes/concatCompare": "header:X-Key",
+			"/yes/containsWord":  "header:X-Key",
+			"/yes/cookieErr":     "cookie:sid",
+			"/yes/cut":           "bearer",
+			"/yes/fields":        "bearer",
+			"/yes/foldReverse":   "header:X-Key",
+			"/yes/helperRefuse":  "header:X-Key",
+			"/yes/helperStatus":  "header:X-Key",
+			"/yes/lenExact":      "header:X-Key",
+			"/yes/lenOne":        "header:X-Key",
+			"/yes/presentGate":   "header:X-Key",
+			"/yes/splitTwo":      "bearer",
+			"/yes/validGate":     "header:X-Key",
+		}, []string{
+			"/no/auditOnly",
+			"/no/blankLongPass",
+			"/no/blankPass",
+			"/no/concat",
+			"/no/containsEmpty",
+			"/no/containsReverse",
+			"/no/earlyRefuse",
+			"/no/lenLong",
+			"/no/lenNegative",
+			"/no/loopPost",
+			"/no/maybeRefuse",
+			"/no/noCookieIs",
+			"/no/ranged",
+			"/no/replaceEmpty",
+			"/no/splitOne",
+			"/no/splitZero",
+			"/no/sprintf",
+		}, nil},
 	}
 	for _, f := range fixtures {
 		t.Run(f.name, func(t *testing.T) {
@@ -207,6 +242,9 @@ func TestSecurityFromCodeNames(t *testing.T) {
 				spec.SecurityMapping{FunctionNameRegex: `^query$`, Skip: true},
 				spec.SecurityMapping{FunctionNameRegex: `^cookie$`, Schemes: []spec.SecurityRequirement{{"house": {}}}})
 		})
+		if opFor(out.Paths["/yes/query"], "GET") == nil {
+			t.Error("a skipped middleware removes its route")
+		}
 		if got := names(out, "/yes/query"); len(got) > 0 {
 			t.Errorf("a skipped middleware documents %v", got)
 		}

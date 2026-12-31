@@ -63,7 +63,7 @@ func TestNameInferredSchemes(t *testing.T) {
 		for _, c := range order {
 			routes = append(routes, &RouteInfo{Security: []SecurityRequirement{{c.key(): {}}}})
 		}
-		return nameInferredSchemes(routes, &APISpecConfig{}, inferred), routes
+		return nameInferredSchemes(routes, &APISpecConfig{}, inferred, nil), routes
 	}
 	defs, routes := name(one, two, bearer)
 	for _, n := range []string{"apiKeyAuthQueryApiKey", "apiKeyAuthQueryApiKey2", "bearerAuth2"} {
@@ -86,5 +86,49 @@ func TestNameInferredSchemes(t *testing.T) {
 		if again[n] != def {
 			t.Errorf("%q is %+v in one order and %+v in the other", n, def, again[n])
 		}
+	}
+}
+
+// Another pass has given a name to a credential that reads alike.
+func TestNameInferredSchemesTaken(t *testing.T) {
+	c := credential{apiKeyShape: apiKeyShape{In: "query", Name: "api-key"}}
+	made := map[string]SecurityScheme{
+		"apiKeyAuthQueryApiKey": {Type: "apiKey", In: "query", Name: "api_key"},
+		"apiKeyAuth":            {Type: "apiKey", In: "header", Name: "X"},
+	}
+	routes := []*RouteInfo{{Security: []SecurityRequirement{{c.key(): {}}}}}
+	defs := nameInferredSchemes(routes, &APISpecConfig{}, map[string]credential{c.key(): c}, made)
+	if len(defs) != 1 || defs["apiKeyAuthQueryApiKey2"].Name != "api-key" {
+		t.Errorf("got %v", defs)
+	}
+	if _, ok := routes[0].Security[0]["apiKeyAuthQueryApiKey2"]; !ok {
+		t.Errorf("the route has %v", routes[0].Security)
+	}
+}
+
+// A preset's scheme that the project defines as something else is not the
+// preset's any more.
+func TestExistingSchemeOverridden(t *testing.T) {
+	bearer := SecurityScheme{Type: "http", Scheme: "bearer"}
+	cfg := &APISpecConfig{presetSchemes: map[string]SecurityScheme{"bearerAuth": bearer}}
+	c := credential{scheme: "bearer"}
+	if got := existingScheme(c, cfg); got != "bearerAuth" {
+		t.Errorf("preset: %q", got)
+	}
+	cfg.SecuritySchemes = map[string]SecurityScheme{"bearerAuth": {Type: "http", Scheme: "basic"}}
+	if got := existingScheme(c, cfg); got != "" {
+		t.Errorf("overridden: %q", got)
+	}
+}
+
+func TestBothRequired(t *testing.T) {
+	a := []SecurityRequirement{{"basic": {}}, {"cookie": {}}}
+	b := []SecurityRequirement{{"key": {}}}
+	got := bothRequired(a, b)
+	if len(got) != 2 || len(got[0]) != 2 || len(got[1]) != 2 {
+		t.Errorf("both: %v", got)
+	}
+	if got := bothRequired(nil, b); len(got) != 1 || len(got[0]) != 1 {
+		t.Errorf("one: %v", got)
 	}
 }

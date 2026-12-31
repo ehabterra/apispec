@@ -104,7 +104,7 @@ func (m *Metadata) recordGates(file *ast.File, info *types.Info, pkgName string,
 		return
 	}
 	record := func(key string, body *ast.BlockStmt, sig *types.Signature) {
-		s := &gateScan{info: info, fset: fset}
+		s := &gateScan{info: info, fset: fset, declared: m.declared}
 		if gates := s.function(body, sig); gates != nil && key != "" {
 			if m.gates == nil {
 				m.gates = map[string]*Gates{}
@@ -120,6 +120,12 @@ func (m *Metadata) recordGates(file *ast.File, info *types.Info, pkgName string,
 					key = pkgName + "." + recv + "." + fn.Name.Name
 				}
 				record(key, fn.Body, obj.Signature())
+				if obj.Signature().Params().Len() > 0 && branches(fn.Body) {
+					if m.through == nil {
+						m.through = map[string][][]CallRef{}
+					}
+					m.through[key] = waysThrough(fn.Body, fset)
+				}
 			}
 		}
 		ast.Inspect(decl, func(n ast.Node) bool {
@@ -131,6 +137,178 @@ func (m *Metadata) recordGates(file *ast.File, info *types.Info, pkgName string,
 			return true
 		})
 	}
+}
+
+// declaredFunc is the body of a function of the project, and the type facts it
+// is read with.
+type declaredFunc struct {
+	body *ast.BlockStmt
+	info *types.Info
+}
+
+// declaredFuncs lists the functions the packages declare.
+func declaredFuncs(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info) map[*types.Func]declaredFunc {
+	found := map[*types.Func]declaredFunc{}
+	for _, files := range pkgs {
+		for _, file := range files {
+			info := fileToInfo[file]
+			if info == nil {
+				continue
+			}
+			for _, decl := range file.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+					if obj, ok := info.Defs[fn.Name].(*types.Func); ok {
+						found[obj] = declaredFunc{fn.Body, info}
+					}
+				}
+			}
+		}
+	}
+	return found
+}
+
+// maxWaysThrough bounds the ways listed through one function.
+const maxWaysThrough = 32
+
+// WaysThrough lists, for a function that does not always run the same
+// statements, the calls each way through it makes. branches is false for one
+// that runs all of them, and ways is nil for one with too many ways to list.
+func (m *Metadata) WaysThrough(function string) (ways [][]CallRef, branches bool) {
+	if m == nil {
+		return nil, false
+	}
+	ways, branches = m.through[function]
+	return ways, branches
+}
+
+// branches reports whether a body has statements that may not run.
+func branches(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.BranchStmt:
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// waysThrough follows every way through a body. A loop is followed as one that
+// may not run at all, and what cannot be followed (goto, break) gives nil.
+func waysThrough(body *ast.BlockStmt, fset *token.FileSet) [][]CallRef {
+	scan := &gateScan{fset: fset}
+	var ended [][]CallRef
+	lost := false
+	var list func(stmts []ast.Stmt, open [][]CallRef) [][]CallRef
+	with := func(open [][]CallRef, nodes ...ast.Node) [][]CallRef {
+		var calls []CallRef
+		for _, n := range nodes {
+			calls = append(calls, scan.callsIn(n)...)
+		}
+		out := make([][]CallRef, len(open))
+		for i, way := range open {
+			out[i] = append(slices.Clone(way), calls...)
+		}
+		return out
+	}
+	clauses := func(body *ast.BlockStmt, open [][]CallRef) [][]CallRef {
+		var out [][]CallRef
+		always := false
+		for _, clause := range body.List {
+			switch clause := clause.(type) {
+			case *ast.CaseClause:
+				always = always || clause.List == nil
+				out = append(out, list(clause.Body, open)...)
+			case *ast.CommClause:
+				always = true
+				out = append(out, list(clause.Body, open)...)
+			}
+		}
+		if !always {
+			out = append(out, open...)
+		}
+		return out
+	}
+	var one func(stmt ast.Stmt, open [][]CallRef) [][]CallRef
+	one = func(stmt ast.Stmt, open [][]CallRef) [][]CallRef {
+		switch stmt := stmt.(type) {
+		case *ast.IfStmt:
+			if stmt.Init != nil {
+				open = one(stmt.Init, open)
+			}
+			open = with(open, stmt.Cond)
+			out := list(stmt.Body.List, open)
+			if stmt.Else != nil {
+				return append(out, one(stmt.Else, open)...)
+			}
+			return append(out, open...)
+		case *ast.BlockStmt:
+			return list(stmt.List, open)
+		case *ast.ReturnStmt:
+			ended = append(ended, with(open, stmt)...)
+			return nil
+		case *ast.ForStmt:
+			return append(list(stmt.Body.List, open), open...)
+		case *ast.RangeStmt:
+			open = with(open, stmt.X)
+			return append(list(stmt.Body.List, open), open...)
+		case *ast.SwitchStmt:
+			if stmt.Init != nil {
+				open = one(stmt.Init, open)
+			}
+			return clauses(stmt.Body, open)
+		case *ast.TypeSwitchStmt:
+			return clauses(stmt.Body, open)
+		case *ast.SelectStmt:
+			return clauses(stmt.Body, open)
+		case *ast.BranchStmt, *ast.LabeledStmt:
+			lost = lost || !isContinue(stmt)
+			return open
+		case *ast.GoStmt:
+			return open
+		}
+		return with(open, stmt)
+	}
+	list = func(stmts []ast.Stmt, open [][]CallRef) [][]CallRef {
+		for _, stmt := range stmts {
+			if len(open) == 0 || lost {
+				return nil
+			}
+			if open = one(stmt, open); len(open)+len(ended) > maxWaysThrough {
+				lost = true
+			}
+		}
+		return open
+	}
+	ended = append(ended, list(body.List, [][]CallRef{{}})...)
+	if lost {
+		return nil
+	}
+	return ended
+}
+
+func isContinue(stmt ast.Stmt) bool {
+	branch, ok := stmt.(*ast.BranchStmt)
+	return ok && branch.Tok == token.CONTINUE
+}
+
+// callsIn lists the calls of a node, those of function literals left out.
+func (s *gateScan) callsIn(n ast.Node) (calls []CallRef) {
+	ast.Inspect(n, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if ref := s.ref(call); ref != nil {
+				calls = append(calls, *ref)
+			}
+		}
+		return true
+	})
+	return calls
 }
 
 // takesOrMakesHandler keeps the scan off the functions no middleware can be:
@@ -164,6 +342,9 @@ const (
 	isTrue
 	isNil
 	notNil // an error
+	// opaque is made from the read in a way that says nothing of its absence:
+	// `"id-" + key` is not empty. It still does not match another value.
+	opaque
 )
 
 // readGroup is a GateGroup while a body is scanned.
@@ -182,6 +363,10 @@ type gateValue struct {
 	// mixed is set when the value can also come from somewhere that is not a
 	// read: `key = cfg.DefaultKey`.
 	mixed bool
+	// sized is set when the length is known too, for a read that finds nothing:
+	// strings.Split("", ",") has one element.
+	sized bool
+	size  int64
 }
 
 // gateScan reads one function body. It is strict on purpose: a wrong fact
@@ -204,6 +389,10 @@ type gateScan struct {
 	// failed are the error variables a condition around the scanned block has
 	// found not to be nil.
 	failed map[types.Object]bool
+	// declared are the functions of the project, for predicate. asking is set
+	// while the body of one is read, which is not followed into another.
+	declared map[*types.Func]declaredFunc
+	asking   bool
 }
 
 // gateExit is a GateExit before its reads are written out: the words of a read
@@ -265,6 +454,9 @@ func (s *gateScan) onlyValue(body *ast.BlockStmt, obj types.Object) ast.Expr {
 	count := 0
 	give := func(lhs []ast.Expr, rhs []ast.Expr) {
 		for i, l := range lhs {
+			if l == nil {
+				continue
+			}
 			if ident, ok := ast.Unparen(l).(*ast.Ident); ok && obj != nil && s.info.ObjectOf(ident) == obj {
 				if count++; len(lhs) == len(rhs) {
 					value = unwrapConversions(rhs[i], s.info)
@@ -282,6 +474,8 @@ func (s *gateScan) onlyValue(body *ast.BlockStmt, obj types.Object) ast.Expr {
 				names[i] = name
 			}
 			give(names, n.Values)
+		case *ast.RangeStmt:
+			give([]ast.Expr{n.Key, n.Value}, nil)
 		case *ast.UnaryExpr:
 			if ident, ok := ast.Unparen(n.X).(*ast.Ident); ok && n.Op == token.AND && s.info.ObjectOf(ident) == obj {
 				count++
@@ -449,6 +643,12 @@ func (s *gateScan) stmt(stmt ast.Stmt, at gateScope) bool {
 	case *ast.ForStmt:
 		if stmt.Init != nil {
 			s.stmt(stmt.Init, at)
+		}
+		if stmt.Post != nil {
+			// It runs behind the body, so the body sees what it writes too.
+			again := at
+			again.nested = true
+			s.stmt(stmt.Post, again)
 		}
 		s.nested(stmt.Body.List, at)
 	case *ast.SwitchStmt:
@@ -668,20 +868,7 @@ func (s *gateScan) block(stmts []ast.Stmt, exit *GateExit) GateExit {
 		exit = &GateExit{}
 	}
 	calls := func(n ast.Node) {
-		if n == nil {
-			return
-		}
-		ast.Inspect(n, func(n ast.Node) bool {
-			if _, ok := n.(*ast.FuncLit); ok {
-				return false
-			}
-			if call, ok := n.(*ast.CallExpr); ok {
-				if ref := s.ref(call); ref != nil {
-					exit.Calls = append(exit.Calls, *ref)
-				}
-			}
-			return true
-		})
+		exit.Calls = append(exit.Calls, s.callsIn(n)...)
 	}
 	for _, stmt := range stmts {
 		switch stmt := stmt.(type) {
@@ -816,14 +1003,16 @@ func (s *gateScan) assign(lhs, rhs []ast.Expr, weak bool) {
 	if call, ok := ast.Unparen(rhs[0]).(*ast.CallExpr); ok && !found {
 		// strings.CutPrefix("", …) finds nothing either.
 		fn := calledFunc(call, s.info)
-		found = value.when == isEmpty && fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "strings"
+		found = value.when == isEmpty && isTextPkg(fn)
 	}
 	for _, l := range lhs {
 		v := value
 		if len(v.reads) > 0 {
-			v.when = judged
-			if found {
+			switch {
+			case found:
 				v.when = nothing(s.info.TypeOf(l))
+			case value.when != opaque:
+				v.when = judged
 			}
 		}
 		s.store(l, v, weak)
@@ -860,6 +1049,9 @@ func (s *gateScan) either(a, b gateValue) gateValue {
 	out := gateValue{reads: joinReads(a.reads, b.reads), when: a.when, mixed: a.mixed || b.mixed, joint: a.joint || b.joint}
 	if a.when != b.when {
 		out.when = judged
+		if a.when == opaque || b.when == opaque {
+			out.when = opaque
+		}
 	}
 	if len(out.reads) == 0 {
 		out.when = a.when
@@ -884,6 +1076,25 @@ func (s *gateScan) derived(v gateValue) gateValue {
 		return gateValue{when: unrelated, request: v.request, mixed: v.mixed}
 	}
 	return gateValue{reads: v.reads, when: judged, mixed: v.mixed, joint: v.joint}
+}
+
+// unsure is derived for what is known not to say whether the read found
+// anything.
+func (s *gateScan) unsure(v gateValue) gateValue {
+	out := s.derived(v)
+	if len(out.reads) > 0 {
+		out.when = opaque
+	}
+	return out
+}
+
+// part is derived for a piece of a value: what is not known of the whole is not
+// known of the piece.
+func (s *gateScan) part(v gateValue) gateValue {
+	if v.when == opaque {
+		return s.unsure(v)
+	}
+	return s.derived(v)
 }
 
 // nothing is what a read that finds nothing gives a result of type t.
@@ -927,15 +1138,15 @@ func (s *gateScan) eval(expr ast.Expr) gateValue {
 		}
 		return gateValue{request: s.params[obj]}
 	case *ast.SelectorExpr:
-		return s.derived(s.eval(e.X))
+		return s.part(s.eval(e.X))
 	case *ast.StarExpr:
-		return s.derived(s.eval(e.X))
+		return s.part(s.eval(e.X))
 	case *ast.SliceExpr:
-		return s.derived(s.eval(e.X))
+		return s.part(s.eval(e.X))
 	case *ast.TypeAssertExpr:
-		return s.derived(s.eval(e.X))
+		return s.part(s.eval(e.X))
 	case *ast.IndexExpr:
-		v := s.derived(s.eval(e.X))
+		v := s.part(s.eval(e.X))
 		if index := s.derived(s.eval(e.Index)); len(index.reads) > 0 {
 			// keys[token]: what is found depends on the read.
 			v = s.derived(s.together(gateValue{reads: v.reads, mixed: v.mixed || v.request, joint: v.joint}, index))
@@ -977,6 +1188,10 @@ func (s *gateScan) binary(e *ast.BinaryExpr) gateValue {
 	case token.EQL, token.NEQ:
 		s.noteWords(x.reads, e.Y)
 		s.noteWords(y.reads, e.X)
+	case token.LAND, token.LOR, token.LSS, token.LEQ, token.GTR, token.GEQ:
+	default:
+		// `"id-" + key`: there is something even when the key is not.
+		return s.unsure(s.together(x, y))
 	}
 	out := s.derived(s.together(x, y))
 	if len(out.reads) > 0 && !out.joint {
@@ -1043,7 +1258,7 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 	if builtin, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 		if _, isBuiltin := s.info.Uses[builtin].(*types.Builtin); isBuiltin {
 			if args.when != isEmpty || builtin.Name != "len" {
-				args = s.derived(args)
+				args = s.part(args)
 			}
 			return args
 		}
@@ -1077,20 +1292,126 @@ func (s *gateScan) call(call *ast.CallExpr) gateValue {
 		return gateValue{mixed: all.mixed}
 	}
 	fn := calledFunc(call, s.info)
-	fromStrings := fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "strings"
-	if fromStrings || fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "fmt" {
+	switch {
+	case isTextPkg(fn):
 		for _, arg := range call.Args {
 			s.noteWords(all.reads, arg)
 		}
-	}
-	if fromStrings && len(call.Args) > 0 && s.eval(call.Args[0]).when == isEmpty {
-		// Nothing starts with a word in "", and trimming it leaves "".
-		if basic, ok := result.(*types.Basic); !ok || basic.Info()&(types.IsString|types.IsBoolean) != 0 {
-			all.when = isEmpty
-			return all
+		return s.text(call, fn.Name(), all)
+	case fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "fmt":
+		for _, arg := range call.Args {
+			s.noteWords(all.reads, arg)
 		}
+		if isString(result) {
+			return s.unsure(all) // fmt.Sprintf("id-%s", key)
+		}
+	case fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "errors":
+		// errors.Is(err, http.ErrNoCookie) is true when there is none, and
+		// errors.Is(err, errExpired) is not.
+		return s.unsure(all)
+	case isBool(result):
+		return s.predicate(call, fn, all)
 	}
 	return s.derived(all)
+}
+
+// isTextPkg reports whether a function is one of package strings or bytes, which
+// have the same names for the same things.
+func isTextPkg(fn *types.Func) bool {
+	return fn != nil && fn.Pkg() != nil && (fn.Pkg().Path() == "strings" || fn.Pkg().Path() == "bytes")
+}
+
+func isBool(t types.Type) bool {
+	basic, ok := types.Unalias(t).(*types.Basic)
+	return ok && basic.Info()&types.IsBoolean != 0
+}
+
+// text is what a function of package strings makes of a read that found nothing.
+// all is the value of the call without that.
+func (s *gateScan) text(call *ast.CallExpr, name string, all gateValue) gateValue {
+	out := s.unsure(all)
+	if len(out.reads) == 0 || len(call.Args) == 0 {
+		return out
+	}
+	first := s.eval(call.Args[0])
+	empty := len(first.reads) > 0 && first.when == isEmpty
+	// A word that is only known at run time is taken to be there, as the key a
+	// value is compared with is. "" is found everywhere.
+	word := len(call.Args) > 1 && s.eval(call.Args[1]).when != isEmpty && len(s.eval(call.Args[1]).reads) == 0
+	switch name {
+	case "TrimSpace", "Trim", "TrimLeft", "TrimRight", "TrimPrefix", "TrimSuffix", "TrimFunc", "TrimLeftFunc",
+		"TrimRightFunc", "ToLower", "ToUpper", "ToTitle", "Title", "Clone", "Repeat", "ContainsAny", "ContainsRune", "ContainsFunc":
+		if empty {
+			out.when = isEmpty
+		}
+	case "HasPrefix", "HasSuffix", "Contains", "Cut", "CutPrefix", "CutSuffix", "Replace", "ReplaceAll":
+		if empty && word {
+			out.when = isEmpty
+		}
+	case "EqualFold", "Equal":
+		if empty && word {
+			out.when = isEmpty
+		} else if len(call.Args) == 2 {
+			second := s.eval(call.Args[1])
+			if len(second.reads) > 0 && second.when == isEmpty && len(first.reads) == 0 && first.when != isEmpty {
+				out.when = isEmpty
+			}
+		}
+	case "Split", "SplitN", "SplitAfter", "SplitAfterN":
+		if empty && word {
+			out.sized, out.size = true, 1
+		}
+	case "Fields", "FieldsFunc":
+		if empty {
+			out.sized = true
+		}
+	}
+	return out
+}
+
+// predicate is what a function that answers yes or no says of a read that found
+// nothing. A check is taken to say no, `valid(token)`, unless its own body says
+// otherwise: `isBlank(token)`.
+func (s *gateScan) predicate(call *ast.CallExpr, fn *types.Func, all gateValue) gateValue {
+	out := s.derived(all)
+	if fn == nil || len(out.reads) == 0 {
+		return out
+	}
+	decl, ok := s.declared[fn.Origin()]
+	if !ok || len(decl.body.List) == 0 {
+		return out
+	}
+	last, ok := decl.body.List[len(decl.body.List)-1].(*ast.ReturnStmt)
+	if !ok || len(last.Results) != 1 || s.asking {
+		return s.unsure(all)
+	}
+	if value := decl.info.Types[last.Results[0]].Value; value != nil {
+		if constant.BoolVal(value) {
+			return s.unsure(all)
+		}
+		return out
+	}
+	if len(decl.body.List) > 1 {
+		return out
+	}
+	// One expression: it is read with the arguments of this call.
+	inner := &gateScan{info: decl.info, fset: s.fset, asking: true, env: map[types.Object]gateValue{}, words: s.words}
+	params := fn.Origin().Signature().Params()
+	if fn.Signature().Variadic() || params.Len() != len(call.Args) {
+		return s.unsure(all)
+	}
+	for i := range params.Len() {
+		inner.env[params.At(i)] = s.eval(call.Args[i])
+	}
+	switch {
+	case len(inner.forced(last.Results[0], false)) > 0:
+		out.when = isEmpty
+	case len(inner.forced(last.Results[0], true)) > 0:
+		out.when = isTrue
+	case inner.eval(last.Results[0]).when == opaque:
+		out.when = opaque
+	}
+	return out
 }
 
 // filled marks a variable a call was given the address of: it holds what the
@@ -1197,6 +1518,11 @@ func (s *gateScan) forcedEqual(xe, ye ast.Expr, want bool) []readGroup {
 	if len(x.reads) == 0 {
 		x, y, xe, ye = y, x, ye, xe
 	}
+	if bound := s.info.Types[ye].Value; bound != nil {
+		if group, ok := s.forcedLength(xe, token.EQL, bound, want); ok {
+			return group
+		}
+	}
 	if len(x.reads) == 0 || len(y.reads) > 0 || x.mixed || x.joint || y.mixed || y.request {
 		return nil
 	}
@@ -1204,6 +1530,8 @@ func (s *gateScan) forcedEqual(xe, ye ast.Expr, want bool) []readGroup {
 	switch y.when {
 	case isEmpty, isNil:
 		switch x.when {
+		case opaque:
+			return nil
 		case notNil, isTrue:
 		case judged:
 			// `user == nil`, `id == ""`: what a lookup gives for nothing. An
@@ -1235,19 +1563,37 @@ func (s *gateScan) forcedOrder(e *ast.BinaryExpr, want bool) []readGroup {
 	} else if s.info.Types[e.Y].Value == nil {
 		return nil
 	}
-	call, ok := ast.Unparen(x).(*ast.CallExpr)
-	if !ok {
-		return nil
+	bound := s.info.Types[e.Y].Value
+	if x == e.Y {
+		bound = s.info.Types[e.X].Value
 	}
-	if ident, ok := ast.Unparen(call.Fun).(*ast.Ident); !ok || ident.Name != "len" {
-		return nil
+	group, _ := s.forcedLength(x, op, bound, want)
+	return group
+}
+
+// forcedLength is forced for `len(x) op bound`. ok is false when the expression
+// is not the length of a value that comes from a read.
+func (s *gateScan) forcedLength(expr ast.Expr, op token.Token, bound constant.Value, want bool) (groups []readGroup, ok bool) {
+	call, isCall := ast.Unparen(expr).(*ast.CallExpr)
+	if !isCall || len(call.Args) != 1 || bound.Kind() != constant.Int {
+		return nil, false
 	}
-	v := s.eval(x)
-	if len(v.reads) == 0 || v.mixed || v.joint {
-		return nil
+	ident, isIdent := ast.Unparen(call.Fun).(*ast.Ident)
+	if !isIdent || ident.Name != "len" {
+		return nil, false
 	}
-	if short := op == token.LSS || op == token.LEQ; short == want {
-		return []readGroup{v.reads}
+	if _, isBuiltin := s.info.Uses[ident].(*types.Builtin); !isBuiltin {
+		return nil, false
 	}
-	return nil
+	v := s.eval(call.Args[0])
+	if len(v.reads) == 0 {
+		return nil, false
+	}
+	if v.mixed || v.joint || v.when == opaque && !v.sized || v.when == notNil || v.when == isTrue {
+		return nil, true
+	}
+	if constant.Compare(constant.MakeInt64(v.size), op, bound) == want {
+		return []readGroup{v.reads}, true
+	}
+	return nil, true
 }

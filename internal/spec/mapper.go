@@ -485,13 +485,12 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	// a placeholder path is not an endpoint (issue #428).
 	routes, unresolvedPaths := dropUnresolvedPathRoutes(routes)
 
-	// Name the schemes that were read out of the project's own middleware.
-	inferredSchemes := nameInferredSchemes(routes, cfg, extractor.inferred)
-
 	// Point each apiKey requirement at a scheme that says where the credential
 	// really travels, per the middleware's own configuration (issue #370).
 	discoveredSchemes := specializeAPIKeySchemes(routes, allDeclaredSchemes(cfg), cfg.SecuritySchemes)
-	if len(inferredSchemes) > 0 {
+	// Name the schemes that were read out of the project's own middleware. After
+	// the lookups, whose names are then taken.
+	if inferredSchemes := nameInferredSchemes(routes, cfg, extractor.inferred, discoveredSchemes); len(inferredSchemes) > 0 {
 		if discoveredSchemes == nil {
 			discoveredSchemes = map[string]SecurityScheme{}
 		}

@@ -113,12 +113,33 @@ func (e *Extractor) resolveOrInfer(refs []MiddlewareRef) (reqs []SecurityRequire
 	return reqs, public, unresolved, shapes
 }
 
+// bothRequired combines two lists of alternatives that both have to be passed.
+func bothRequired(a, b []SecurityRequirement) []SecurityRequirement {
+	if len(a) == 0 || len(b) == 0 {
+		return append(a, b...)
+	}
+	var out []SecurityRequirement
+	for _, x := range a {
+		for _, y := range b {
+			both := maps.Clone(x)
+			for name, scopes := range y {
+				both[name] = appendUniqueStrings(both[name], scopes...)
+			}
+			out = append(out, both)
+		}
+	}
+	return out
+}
+
 // nameInferredSchemes gives every inferred credential its scheme name, and
 // returns the definitions of the names it made. A scheme that is already there
 // for the same credential is used, so that a project's own names stay. Two of
 // one kind (two header keys) are both named after what they read, as for
 // configured lookups (specializeAPIKeySchemes).
-func nameInferredSchemes(routes []*RouteInfo, cfg *APISpecConfig, inferred map[string]credential) map[string]SecurityScheme {
+//
+// made are the definitions other passes gave names to already: a name stands for
+// one credential.
+func nameInferredSchemes(routes []*RouteInfo, cfg *APISpecConfig, inferred map[string]credential, made map[string]SecurityScheme) map[string]SecurityScheme {
 	used := map[string]credential{}
 	taken := map[string]bool{}
 	for _, route := range routes {
@@ -150,8 +171,9 @@ func nameInferredSchemes(routes []*RouteInfo, cfg *APISpecConfig, inferred map[s
 		free := func(name string) bool {
 			_, own := cfg.SecuritySchemes[name]
 			_, preset := cfg.presetSchemes[name]
-			_, made := defs[name]
-			return !own && !preset && !made && !taken[name]
+			_, other := made[name]
+			_, mine := defs[name]
+			return !own && !preset && !other && !mine && !taken[name]
 		}
 		name := base
 		if kinds[base] > 1 || !free(base) {
@@ -191,7 +213,8 @@ func nameInferredSchemes(routes []*RouteInfo, cfg *APISpecConfig, inferred map[s
 func existingScheme(c credential, cfg *APISpecConfig) string {
 	for _, schemes := range []map[string]SecurityScheme{cfg.SecuritySchemes, cfg.presetSchemes} {
 		for _, name := range slices.Sorted(maps.Keys(schemes)) {
-			if c.documentedBy(schemes[name]) {
+			// The project's own definition of a name counts, not the preset's.
+			if c.documentedBy(effective(name, schemes[name], cfg)) {
 				return name
 			}
 		}
@@ -401,7 +424,7 @@ func (e *Extractor) refusalOf(exit *metadata.GateExit, meta *metadata.Metadata) 
 		if edge == nil {
 			continue
 		}
-		if code := e.statusWritten(edge, meta, 0); code >= http.StatusMultipleChoices {
+		if code := e.statusWritten(edge, meta, 0, 0); code >= http.StatusMultipleChoices {
 			return code, true
 		}
 	}
@@ -409,48 +432,72 @@ func (e *Extractor) refusalOf(exit *metadata.GateExit, meta *metadata.Metadata) 
 }
 
 // statusWritten is the constant status a call answers with, 0 when it writes
-// none. A function of the project that takes no status is looked into:
-// `unauthorized(w)`.
-func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.Metadata, depth int) int {
-	if code := e.constantStatus(edge); code != 0 {
+// none, or not always. A function of the project is looked into:
+// `unauthorized(w)`, `respondError(w, http.StatusUnauthorized, "no")`. given is
+// the status the function around the call was handed as a parameter, 0 for none.
+func (e *Extractor) statusWritten(edge *metadata.CallGraphEdge, meta *metadata.Metadata, given, depth int) int {
+	if code := e.constantStatus(edge, given); code != 0 {
 		return code
 	}
+	passed, writer := 0, false
 	if edge.ArgParams != nil {
-		// `respondError(w, http.StatusUnauthorized, "no")`: the status goes to an
-		// integer parameter, next to what the response is written to.
-		status, writer := 0, false
 		for _, param := range *edge.ArgParams {
 			if param.Status != 0 && param.Integer {
-				status = param.Status
+				passed = param.Status
 			}
 			writer = writer || e.paramIsResponseWriter(e.contextProvider.GetString(param.Type))
 		}
-		if status != 0 && writer {
-			return status
-		}
 	}
 	key := middlewareBaseID(e.calleeMiddlewareRef(edge))
-	if depth >= 2 || key == "" || !meta.DeclaredInProject(edge) {
+	if key == "" || !meta.DeclaredInProject(edge) {
+		// Its code is not read. A status that goes to an integer parameter, next
+		// to what the response is written to, is taken to be written.
+		if writer {
+			return passed
+		}
 		return 0
+	}
+	if depth >= inferDepth {
+		return 0
+	}
+	if passed == 0 && given != 0 && slices.ContainsFunc(edge.Args, isParameter) {
+		passed = given
 	}
 	// Only a helper that has one status to give says which one it is.
 	found := 0
+	writes := map[metadata.CallRef]bool{}
 	for _, inner := range meta.Callers[key] {
-		code := e.statusWritten(inner, meta, depth+1)
-		if code == 0 || code == found {
+		code := e.statusWritten(inner, meta, passed, depth+1)
+		if code == 0 {
 			continue
 		}
-		if found != 0 {
+		if found != 0 && code != found {
 			return 0
 		}
 		found = code
+		writes[metadata.CallRef{Position: e.contextProvider.GetString(inner.Position), Name: e.contextProvider.GetString(inner.Callee.Name)}] = true
+	}
+	// And only one that writes it whatever happens: `if enabled { deny(w) }`
+	// lets the request end with a 200.
+	if through, branches := meta.WaysThrough(key); branches {
+		if through == nil || slices.ContainsFunc(through, func(calls []metadata.CallRef) bool {
+			return !slices.ContainsFunc(calls, func(call metadata.CallRef) bool { return writes[call] })
+		}) {
+			return 0
+		}
 	}
 	return found
 }
 
+// isParameter reports whether an argument is a parameter of the function the
+// call is in.
+func isParameter(arg *metadata.CallArgument) bool {
+	return arg.GetKind() == metadata.KindIdent && arg.Param
+}
+
 // constantStatus is the status a call writes by the framework's own response
-// patterns.
-func (e *Extractor) constantStatus(edge *metadata.CallGraphEdge) int {
+// patterns. given stands for a status that is a parameter.
+func (e *Extractor) constantStatus(edge *metadata.CallGraphEdge, given int) int {
 	name := e.contextProvider.GetString(edge.Callee.Name)
 	pkg := e.contextProvider.GetString(edge.Callee.Pkg)
 	scope := []string{pkg}
@@ -466,6 +513,9 @@ func (e *Extractor) constantStatus(edge *metadata.CallGraphEdge) int {
 		}
 		if code, ok := statusArgValue(edge.Args[p.StatusArgIndex]); ok {
 			return code
+		}
+		if given != 0 && isParameter(edge.Args[p.StatusArgIndex]) {
+			return given
 		}
 	}
 	return 0
@@ -540,4 +590,11 @@ func (e *Extractor) callAt(ref metadata.CallRef, meta *metadata.Metadata) *metad
 		}
 	}
 	return nil
+}
+
+func effective(name string, scheme SecurityScheme, cfg *APISpecConfig) SecurityScheme {
+	if own, ok := cfg.SecuritySchemes[name]; ok {
+		return own
+	}
+	return scheme
 }

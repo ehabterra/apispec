@@ -2189,7 +2189,8 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 	if sp := dedupMiddlewareRefs(e.settleAlternatives(speculative)); len(sp) > 0 {
 		sp = e.expandMiddlewareRefs(sp)
 		r, pub, _, found := e.resolveOrInfer(sp) // ignore unresolved (ambiguous slot)
-		reqs = append(reqs, r...)
+		// The wrapper stands behind the router's middleware: both are passed.
+		reqs = bothRequired(reqs, r)
 		public = public || pub
 		keepShapes(found)
 	}

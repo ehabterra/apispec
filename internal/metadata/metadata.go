@@ -550,6 +550,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	// Build the call graph in a stable package order: pkgs is a map, so ranging
 	// it directly makes the CallGraph edge order (and therefore roots, traversal
 	// order, and the whole generated spec) differ between runs.
+	metadata.declared = declaredFuncs(pkgs, fileToInfo)
 	for _, pkgName := range sortedPkgNames {
 		// Build call graph
 		buildCallGraph(pkgs[pkgName], pkgs, pkgName, fileToInfo, fset, funcMap, metadata)
@@ -557,6 +558,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	if logger != nil {
 		logger.Printf("Call graph built with %d edges\n", len(metadata.CallGraph))
 	}
+	metadata.declared = nil
 
 	metadata.BuildCallGraphMaps()
 	metadata.dropRecordable()

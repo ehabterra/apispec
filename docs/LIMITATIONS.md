@@ -112,7 +112,9 @@ right as far as they go, they just say less than your code knows.
   can turn off), when the name of the header is an argument of the constructor, when
   the check runs through a list of functions or a value another middleware put in
   the context, for a client certificate (`r.TLS`), and for an `Authorization` header
-  whose scheme the code does not name. Large projects often write it in one of these
+  whose scheme the code does not name. A key that is compared with a configured one
+  (`key != cfg.Key`) is taken to be required: when the configured key is empty, the
+  program lets every request past, and the document still shows the login. Large projects often write it in one of these
   ways: map those.
 - **Your own auth middleware is not always noticed.** Middleware without a
   `securityMappings` entry, and not documented from its code, is reported, and fails `--strict`, when APISpec sees it

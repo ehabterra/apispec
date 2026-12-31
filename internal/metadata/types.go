@@ -335,6 +335,10 @@ type Metadata struct {
 	parsed parsedResults
 	// gates is what GatesOf answers, by function.
 	gates map[string]*Gates
+	// through is what WaysThrough answers, by function.
+	through map[string][][]CallRef
+	// declared is only set while the gates are recorded.
+	declared map[*types.Func]declaredFunc
 	// uses is the positions each object is read at, by the info of the file
 	// they are in; built when a literal kept in a local asks (usesOf).
 	uses map[*types.Info]map[types.Object][]token.Pos
