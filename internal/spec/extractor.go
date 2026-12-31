@@ -513,11 +513,11 @@ func originsExample(origins []headerSetAt) string {
 	return origins[0].example
 }
 
-// mountVisit is a mount call and the prefix it mounts at: a helper that mounts
-// what it is given is one call for every router.
+// mountVisit is a mount call, the prefix around it and the one it mounts at: a
+// helper that mounts what it is given is one call for every router.
 type mountVisit struct {
-	edge   *metadata.CallGraphEdge
-	prefix string
+	edge          *metadata.CallGraphEdge
+	outer, prefix string
 }
 
 // Extractor provides a cleaner, more modular approach to extraction
@@ -1015,7 +1015,7 @@ func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, pare
 		// A router behind a strip wrapper whose routes are not found is still a
 		// handler: the call stays the route it is without the mount
 		// (`r.Any("/v/*p", gin.WrapH(http.StripPrefix("/v", s.api)))`).
-		visit := mountVisit{node.GetEdge(), mountInfo.Path}
+		visit := mountVisit{node.GetEdge(), mountPath, mountInfo.Path}
 		if e.routeVisits > before {
 			if e.mountsWithRoutes == nil {
 				e.mountsWithRoutes = map[mountVisit]bool{}

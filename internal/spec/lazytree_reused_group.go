@@ -1011,7 +1011,14 @@ func (t *LazyTree) mountsOfField(field *metadata.CallArgument, from string) map[
 		return known
 	}
 	mounts := map[string]bool{}
-	for _, call := range t.meta.Callers[from] {
+	calls := t.meta.Callers[from]
+	if len(calls) > 0 {
+		// Two values, or two variables of the name, may be two routers.
+		if writes, _ := frameAssignments(calls[0].Caller); len(writes[field.X.GetName()]) > 1 {
+			calls = nil
+		}
+	}
+	for _, call := range calls {
 		if t.mountPrefix(call) && slices.ContainsFunc(call.Args, func(a *metadata.CallArgument) bool { return holdsField(a, field, 0) }) {
 			mounts[t.useSite(call)] = true
 		}

@@ -23,6 +23,18 @@ func nested(m chi.Router) { m.Get("/nested", item) }
 
 func extra(m chi.Router) { m.Get("/extra", item) }
 
+// named mounts the field of another variable, of the same name.
+func named(r chi.Router) {
+	s := &Server{router: r}
+	shadowed(s.router)
+	{
+		s := &Server{router: chi.NewRouter()}
+		r.Mount("/other", s.router)
+	}
+}
+
+func shadowed(m chi.Router) { m.Get("/shadowed", item) }
+
 func build() *Server {
 	b := &Server{router: chi.NewRouter()}
 	b.router.Get("/own", item)
@@ -49,6 +61,8 @@ func main() {
 	b := build()
 	extra(b.router)
 	r.Mount("/built", b.router)
+
+	named(r)
 
 	_ = http.ListenAndServe(":8080", r)
 }

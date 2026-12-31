@@ -62,6 +62,7 @@ func TestTestdata_RouteHelperLiteral(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			out := loadTestdata(t, tc.fixture, tc.cfg)
 			noDanglingRefs(t, out)
+			noUnresolvedPlaceholders(t, out)
 			got := map[string]string{}
 			for path, item := range out.Paths {
 				for method, op := range map[string]*intspec.Operation{
@@ -111,5 +112,21 @@ func TestTestdata_RouteHelperLiteralReported(t *testing.T) {
 	}
 	if len(gen.UnresolvedPaths()) == 0 {
 		t.Error("nothing is reported for the helper that registers on two groups")
+	}
+}
+
+// TestTestdata_RouteHelperLiteralOwnRouter: a router the helper makes and serves
+// by itself takes no prefix from the captured one.
+func TestTestdata_RouteHelperLiteralOwnRouter(t *testing.T) {
+	out := loadTestdata(t, "route_helper_literal_own_router", spec.DefaultChiConfig())
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+	for _, path := range []string{"/api/a", "/isolated"} {
+		if item, ok := out.Paths[path]; !ok || item.Get == nil {
+			t.Errorf("GET %s is not documented", path)
+		}
+	}
+	if len(out.Paths) != 2 {
+		t.Errorf("%d paths, want 2", len(out.Paths))
 	}
 }

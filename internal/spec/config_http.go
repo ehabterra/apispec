@@ -37,7 +37,7 @@ func strippedHandlerMount(callRegex, recvTypeRegex string) MountPattern {
 		RecvTypeRegex:      recvTypeRegex,
 		RouterArgTypeRegex: mountableRouterTypeRegex,
 		StripWrappers:      stdlibStripWrappers(),
-		StripPathRegex:     `\*\w*$`,
+		StripPathRegex:     `\*[^/]*$`,
 	}
 }
 

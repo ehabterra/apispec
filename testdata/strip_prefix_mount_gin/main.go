@@ -41,6 +41,12 @@ func mount(root *gin.Engine, prefix string, sub *gin.Engine) {
 	root.Any(prefix+"/*p", gin.WrapH(http.StripPrefix(prefix, sub)))
 }
 
+func nested(sub *gin.Engine) *gin.Engine {
+	r := gin.New()
+	r.Any("/v/*p", gin.WrapH(http.StripPrefix("/v", sub)))
+	return r
+}
+
 func main() {
 	root := gin.New()
 
@@ -73,6 +79,14 @@ func main() {
 
 	// One path of the router alone, and not a mount: /one/orders is not served.
 	root.Any("/one/users", gin.WrapH(http.StripPrefix("/one", users())))
+
+	// A catch-all name that is not a plain word.
+	root.Any("/named/*file-path", gin.WrapH(http.StripPrefix("/named", users())))
+
+	// The helper's one mount, reached under two prefixes. The router of the
+	// second is not found, so there the call stays its route.
+	mount(root, "/outer", nested(users()))
+	mount(root, "/outer2", nested(a.routers["z"]))
 
 	_ = root.Run()
 }

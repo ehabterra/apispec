@@ -56,8 +56,8 @@ func TestTestdata_StripPrefixMount(t *testing.T) {
 		want []string
 	}{
 		{"gin", spec.DefaultGinConfig(), []string{
-			"GET /api/v1/users", "GET /docs", "GET /files/{p}", "GET /first/users", "GET /inline/users", "GET /lost/{p}",
-			"GET /one/users", "GET /std/{p}", "GET /unknown/{p}", "GET /var/items", "POST /deep/orders",
+			"GET /api/v1/users", "GET /docs", "GET /files/{p}", "GET /first/users", "GET /inline/users", "GET /lost/{p}", "GET /named/users",
+			"GET /one/users", "GET /outer/v/users", "GET /outer2/v/{p}", "GET /std/{p}", "GET /unknown/{p}", "GET /var/items", "POST /deep/orders",
 		}},
 		{"echo", spec.DefaultEchoConfig(), []string{
 			"GET /api/v1/users", "GET /files/{wildcard}", "GET /inline/users", "GET /std/{wildcard}", "GET /var/items",

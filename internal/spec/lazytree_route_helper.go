@@ -152,21 +152,40 @@ func (h *routeHelpers) registersOnlyOn(literal, variable string, seen map[string
 }
 
 // within reports whether call is made on variable, or on a local that holds
-// what calls in the same literal made, none of them on another captured router.
+// what calls in the same literal made: a group of variable, or a new router
+// that the literal mounts on it. A new router served on its own is not within.
 func (h *routeHelpers) within(call *metadata.CallGraphEdge, variable string, depth int) bool {
 	head := chainHead(call)
 	if on, ok := h.on[head.Callee.ID()]; ok {
 		return on == variable
 	}
-	if head.CalleeVarName == "" {
-		// A call on no variable: it makes a router (`chi.NewRouter()`), or, when
-		// it registers by itself, does so on one that is not known.
-		return depth > 0 && !h.t.registersOrLeads(head, 0)
+	if head.CalleeVarName == "" || depth >= maxHelperHops {
+		return false
 	}
 	made := h.writes(head)
-	return len(made) > 0 && depth < maxHelperHops && !slices.ContainsFunc(made, func(rel *metadata.AssignmentLink) bool {
-		return !h.within(rel.Edge, variable, depth+1)
+	return len(made) > 0 && !slices.ContainsFunc(made, func(rel *metadata.AssignmentLink) bool {
+		return !h.within(rel.Edge, variable, depth+1) && !h.mountedWithin(head, variable, depth+1)
 	})
+}
+
+// mountedWithin reports whether the literal hands the local that call is made
+// on to a registering call within variable (`r.Mount(path, q)`).
+func (h *routeHelpers) mountedWithin(call *metadata.CallGraphEdge, variable string, depth int) bool {
+	return slices.ContainsFunc(h.t.meta.Callers[call.Caller.BaseID()], func(mount *metadata.CallGraphEdge) bool {
+		return slices.ContainsFunc(mount.Args, func(a *metadata.CallArgument) bool { return holdsVar(a, call.CalleeVarName, 0) }) &&
+			h.t.registersOrLeads(mount, 0) && h.within(mount, variable, depth)
+	})
+}
+
+// holdsVar reports whether arg is the variable name or a call given it.
+func holdsVar(arg *metadata.CallArgument, name string, depth int) bool {
+	if arg == nil || depth > maxHelperHops {
+		return false
+	}
+	if arg.GetKind() == metadata.KindIdent {
+		return arg.GetName() == name
+	}
+	return arg.GetKind() == metadata.KindCall && slices.ContainsFunc(arg.Args, func(a *metadata.CallArgument) bool { return holdsVar(a, name, depth+1) })
 }
 
 // mountUnknown reports whether the prefix of the registration at n holds a
