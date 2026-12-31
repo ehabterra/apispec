@@ -10,7 +10,8 @@ ones: from a copy, without network, killed after a few seconds.
 The lists go to internal/routermodel/testdata/<router>_runtime_routes.txt, one
 "fixture VERB path" per line, for chi with the middleware in front. A fixture
 that crashes, serves nothing or serves something that is not a router is named
-in the output here.
+in the output here. One that cannot be built keeps its old lines, and the script
+exits with 1.
 
 usage: scripts/served-routes.py [-r ROUTER] [fixture ...]
 """
@@ -68,18 +69,23 @@ def patched_go(tmp):
         text = text.replace(head[0], f"{head[0]}\n\tapispecServe({recv})")
     text = text.replace("func (mux *ServeMux) registerErr(patstr string, handler Handler) error {", """\
 func (mux *ServeMux) registerErr(patstr string, handler Handler) error {
-	apispecMuxes[mux] = append(apispecMuxes[mux], apispecPattern{patstr, handler})""")
+	apispecRegister(mux, patstr, handler)""")
+    # A module below Go 1.22 registers here, where "GET /x" is no verb and path.
+    for name in ("mux", "DefaultServeMux"):
+        for call, handler in (("handle", "handler"), ("handleFunc", "HandlerFunc(handler)")):
+            line = f"{name}.mux121.{call}(pattern, handler)"
+            text = text.replace(f"\t{line}", f"\tapispecRegister({name}, pattern, {handler})\n\t\t{line}")
     text = text.replace("func StripPrefix(prefix string, h Handler) Handler {", """\
 func StripPrefix(prefix string, h Handler) Handler {
 	out := apispecStrip(prefix, h)
 	if prefix != "" {
-		apispecStrips[apispecKey(out)] = apispecCut{prefix, h}
+		apispecCuts(out, prefix, h)
 	}
 	return out
 }
 
 func apispecStrip(prefix string, h Handler) Handler {""")
-    if text.count("apispecMuxes") != 2 or "apispecStrip(" not in text:
+    if text.count("apispecRegister(") != 5 or "apispecStrip(" not in text:
         sys.exit("net/http has changed: ServeMux or StripPrefix is not as expected")
     server.write_text(text)
     shutil.copy(DUMP / "http.go.txt", copy / "src/net/http/apispec_dump.go")
@@ -87,14 +93,17 @@ func apispecStrip(prefix string, h Handler) Handler {""")
 
 
 def routes_of(fixture, go):
+    """Return the name, the routes, None if it could not be built, and what to say about it."""
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d).resolve()
         src = tmp / "src"
         shutil.copytree(fixture, src)
         env = dict(os.environ, GOFLAGS="-mod=mod", GOWORK="off", GOPROXY="off", GOSUMDB="off",
                    GOTOOLCHAIN="local", GOROOT=str(go), PATH=f"{go}/bin:{os.environ['PATH']}")
-        _, out, _ = gin.run(["go", "list", "-m", "-f", "{{.Path}} {{.Dir}}", "all"], src, env, 120)
-        libraries = [l for ls in LIBRARIES.values() for l in ls]
+        code, out, err = gin.run(["go", "list", "-m", "-f", "{{.Path}} {{.Dir}}", "all"], src, env, 120)
+        if code:
+            return fixture.name, None, "go list -m failed: " + err.strip()[-200:]
+        libraries = [lib for libs in LIBRARIES.values() for lib in libs]
         for i, (module, where) in enumerate(re.findall(r"^(\S+) (\S+)$", out, re.M)):
             dump = next((d for m, d in libraries if re.fullmatch(m, module)), None)
             if not dump:
@@ -111,17 +120,20 @@ def routes_of(fixture, go):
         code, out, err = gin.run(
             ["go", "list", "-f", '{{if eq .Name "main"}}{{.ImportPath}}{{end}}', "./..."], src, env, 120)
         if code:
-            return fixture.name, set(), "go list failed: " + err.strip()[-200:]
+            return fixture.name, None, "go list failed: " + err.strip()[-200:]
         found, problem = set(), ""
         run_env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp), "TMPDIR": str(tmp), "PORT": "0"}
         for i, pkg in enumerate(out.split()):
             binary = tmp / f"bin{i}"
             code, out2, err = gin.run(["go", "build", "-o", str(binary), pkg], src, env, 300)
             if code:
-                return fixture.name, set(), "build failed: " + (out2 + err).strip()[-200:]
+                return fixture.name, None, "build failed: " + (out2 + err).strip()[-200:]
             _, out2, err = gin.run(gin.sandbox(tmp) + [str(binary)], tmp, run_env, 10)
-            lines = {l[8:].rstrip() for l in out2.splitlines() if l.startswith("APISPEC ")}
-            found |= {l for l in lines if not l.startswith("OTHER")}
+            lines = {line[8:].rstrip() for line in out2.splitlines() if line.startswith("APISPEC ")}
+            other = sorted(line[6:] for line in lines if line.startswith("OTHER "))
+            found |= {line for line in lines if not line.startswith("OTHER ")}
+            if other:
+                problem = "serves something that is not a known router: " + ", ".join(other)
             crash = gin.CRASH.search(err)
             if crash:
                 problem = crash[0][:120]
@@ -137,25 +149,30 @@ def fixtures_of(router):
     everything = [p.parent for p in sorted(gin.TESTDATA.glob("*/go.mod"))]
     if router != "nethttp":
         return [f for f in everything if imports(f, [m for m, _ in LIBRARIES[router]])]
-    others = [m for ls in LIBRARIES.values() for m, _ in ls] + [r"github\.com/gin-gonic/gin"]
+    others = [m for libs in LIBRARIES.values() for m, _ in libs] + [r"github\.com/gin-gonic/gin"]
     return [f for f in everything if not imports(f, others)]
 
 
 def write(router, names, go):
+    """Write the list of a router. Return whether every fixture could be built."""
     output = OUTPUT / f"{router}_runtime_routes.txt"
-    lines = output.read_text().splitlines() if names and output.exists() else []
-    lines = {l for l in lines if l and l[0] != "#" and l.split(" ")[0] not in names}
+    saved = output.read_text().splitlines() if output.exists() else []
+    saved = [line for line in saved if line and line[0] != "#"]
+    lines, built = {line for line in saved if names and line.split(" ")[0] not in names}, True
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
         for name, found, problem in pool.map(lambda f: routes_of(f, go),
                                              [f for f in fixtures_of(router) if not names or f.name in names]):
-            lines |= {f"{name} {l}" for l in found}
+            if found is None:  # keep what was saved
+                found, built = {line.split(" ", 1)[1] for line in saved if line.split(" ")[0] == name}, False
+            lines |= {f"{name} {route}" for route in found}
             if problem:
                 print(f"  {name}: {problem}")
     what = "and the middleware in front of each" if router == "chi" else "as the router lists them"
     output.write_text(f"# Routes the {router} fixtures serve, {what}.\n"
                       "# Generated by scripts/served-routes.py; do not edit by hand.\n"
-                      + "".join(l + "\n" for l in sorted(lines)))
+                      + "".join(line + "\n" for line in sorted(lines)))
     print(f"{len(lines)} routes in {output.relative_to(ROOT)}", flush=True)
+    return built
 
 
 def main():
@@ -171,8 +188,8 @@ def main():
     gin.check_sandbox()
     with tempfile.TemporaryDirectory() as d:
         go = patched_go(Path(d).resolve())
-        for router in routers:
-            write(router, args.fixture, go)
+        built = [write(router, args.fixture, go) for router in routers]
+    sys.exit(0 if all(built) else 1)
 
 
 if __name__ == "__main__":

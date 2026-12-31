@@ -1,3 +1,3 @@
 module returned-handler-name
 
-go 1.21
+go 1.22
