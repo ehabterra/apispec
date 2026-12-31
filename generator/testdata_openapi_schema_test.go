@@ -19,7 +19,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sync"
 	"testing"
+
+	"github.com/ehabterra/apispec/spec"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
@@ -63,15 +67,33 @@ func TestTestdata_ValidOpenAPIDocument(t *testing.T) {
 		t.Fatal("no fixtures found under ../testdata")
 	}
 	served, _ := runtimeRoutes(t)
+	others, gaps, known := servedLists(t), map[string][]string{}, map[string][]string{}
+	if !*updateServedGaps {
+		known = readServedGaps(t)
+	} else {
+		t.Cleanup(func() { writeServedGaps(t, gaps) })
+	}
+	var mu sync.Mutex // for gaps
 	for _, modFile := range dirs {
 		dir := filepath.Dir(modFile)
 		t.Run(filepath.Base(dir), func(t *testing.T) {
+			t.Parallel()
 			out, err := NewGenerator(nil).GenerateFromDirectory(dir)
 			if err != nil {
 				t.Fatalf("GenerateFromDirectory: %v", err)
 			}
 
 			checkRuntimeRoutes(t, filepath.Base(dir), served[filepath.Base(dir)], out)
+			if routes := others[filepath.Base(dir)]; routes != nil {
+				lines := servedGaps(routes, out)
+				mu.Lock()
+				gaps[filepath.Base(dir)] = lines
+				mu.Unlock()
+				if !*updateServedGaps {
+					checkServedGaps(t, lines, known[filepath.Base(dir)])
+				}
+			}
+			uniquePathParams(t, out)
 
 			jsonDoc, err := json.Marshal(out)
 			if err != nil {
@@ -97,6 +119,20 @@ func TestTestdata_ValidOpenAPIDocument(t *testing.T) {
 			}
 			validateOASDocument(t, schema, "yaml", viaYAML)
 		})
+	}
+}
+
+// uniquePathParams: a path may name a parameter once, which the schema cannot say.
+func uniquePathParams(t *testing.T, out *spec.OpenAPISpec) {
+	t.Helper()
+	for path := range out.Paths {
+		seen := map[string]bool{}
+		for _, name := range regexp.MustCompile(`\{[^}]*\}`).FindAllString(path, -1) {
+			if seen[name] {
+				t.Errorf("%s has the parameter %s twice", path, name)
+			}
+			seen[name] = true
+		}
 	}
 }
 
