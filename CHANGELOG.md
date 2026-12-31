@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contain errors". They are built with the newest stable Go now. When no package
   can be loaded, the message gives the reason, and for this one how to install a
   build that works (#1253).
+- **chi: every call of a helper that keeps `With(...)` in a variable is
+  documented.** With `q := r.With(logged); q.Get(p, h)` in a helper, only the
+  route of its first call was, and `--strict` passed. The same for `Group` and
+  `Route` on the router it keeps, and for a value a constructor returns
+  (#1247, thanks @JayChauhan2 in #1251).
+- **A router mounted through one helper at two levels has both prefixes.** With
+  `func mount(r chi.Router, p string, s http.Handler) { r.Mount(p, s) }` called
+  for the inner and the outer router, the inner prefix was lost, and the routes
+  were documented at paths that nothing serves. The same for gin
+  (#1248, thanks @JayChauhan2 in #1255).
 
 ## [0.5.22] - 2026-12-31
 
