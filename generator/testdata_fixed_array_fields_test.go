@@ -26,6 +26,12 @@ import (
 func TestTestdata_FixedArrayFields(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "fixed_array_fields", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+	for _, p := range []string{"/scalars", "/structs"} {
+		if opFor(pathItem(t, out, p), "GET") == nil {
+			t.Fatalf("GET %s is missing", p)
+		}
+	}
 
 	const prefix = "github_com_ehabterra_apispec_testdata_fixed_array_fields_"
 	for name := range out.Components.Schemas {
@@ -39,6 +45,11 @@ func TestTestdata_FixedArrayFields(t *testing.T) {
 		if inner == nil || inner.Type != "array" || len(inner.Enum) != 0 || inner.Items == nil || len(inner.Items.Enum) != 2 {
 			t.Errorf("Scalars.%s holds %+v, want arrays whose items have the two values", field, inner)
 		}
+	}
+
+	// []Octet is a base64 string on the wire, so the constant does not describe it.
+	if raw := scalars["raw"]; raw.Type != "array" || raw.Items.Format != "byte" || len(raw.Items.Enum) != 0 {
+		t.Errorf("Scalars.raw = %+v, want an array of byte strings without an enum", raw)
 	}
 
 	for _, tc := range []struct {

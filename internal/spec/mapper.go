@@ -4168,13 +4168,14 @@ func applyConstraints(schema *Schema, constraints *ValidationConstraints, compon
 // would say that no array is valid.
 func setElementEnum(s *Schema, values []interface{}) {
 	for s != nil {
-		switch {
-		case s.Type == "array":
+		switch s.Type {
+		case "array":
 			s = s.Items
-		case s.Type == "object":
+		case "object":
 			s = s.AdditionalProperties
 		default:
-			if len(s.Enum) == 0 {
+			// A []Octet is one base64 string, which none of the numbers match.
+			if len(s.Enum) == 0 && s.Format != "byte" {
 				s.Enum = values
 			}
 			return

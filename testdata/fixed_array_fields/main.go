@@ -16,6 +16,10 @@ const (
 	Off Status = "off"
 )
 
+type Octet uint8
+
+const Zero Octet = 0
+
 type User struct {
 	Name string `json:"name"`
 }
@@ -28,6 +32,7 @@ type Scalars struct {
 	Slice   []Status             `json:"slice"`
 	Grid    [][]Status           `json:"grid"`
 	Groups  map[string][]Status  `json:"groups"`
+	Raw     [2][]Octet           `json:"raw"`
 }
 
 type Structs struct {
