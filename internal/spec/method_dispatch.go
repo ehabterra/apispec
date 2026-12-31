@@ -408,6 +408,7 @@ func routeScopedToArm(route *RouteInfo, arms armScope, idSuffix string) *RouteIn
 	nr.Method = arms.method
 	nr.MethodGuessed = false
 	nr.VerbsUnknown = false
+	nr.SplitUnread = false
 	nr.OperationIDSuffix = idSuffix
 	nr.Response = map[string]*ResponseInfo{}
 	nr.Request = nil

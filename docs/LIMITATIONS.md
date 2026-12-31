@@ -398,12 +398,17 @@ documented as a string; `echo.QueryParamsBinder`,
   body read below an arm (`if r.Method == http.MethodGet { …; return }`, then a
   decode) is given to none of the split's verbs, because whether they reach it
   depends on how the arm ends.
-- **A verb that your own router method splits out of a string.** With
-  `func (a *API) Methods(verbs, path string, h http.HandlerFunc) {
-  a.mux.HandleFunc(path, h).Methods(strings.Split(verbs, ",")...) }`, or the same in
-  a loop, every route is documented as `POST`, also for a single `"GET"`, and
-  nothing reports it. A method that hands the string on unchanged is read
-  ([#1242](https://github.com/ehabterra/apispec/issues/1242)).
+- **A verb that your own code splits out of a string.** `strings.Split` and
+  `strings.SplitSeq` are read, spread into the registration
+  (`Methods(strings.Split(verbs, ",")...)`), passed as a list, or looped over,
+  when the text and the separator can be read at the call. The route is left out
+  and reported when they can't (`os.Getenv("VERBS")`, a parameter the function
+  assigns first, a function literal that takes the text from the function around
+  it), and when the parts are changed after the split (`parts[1:]`, an `append`,
+  `m = strings.TrimSpace(m)` on the loop variable; a new variable is read). Every
+  part is documented, also one a condition in the loop skips. A text written
+  through its address (`flag.StringVar(&verbs, …)`) is read as it was assigned. A
+  list made any other way (`strings.Fields`) is documented as `POST`.
 - **A verb list in a package variable.** `Methods(verbs...)` is read when
   `verbs` is a package-level `[]string` initialised with a literal of
   constants, and the same expression names the path and the handler, with no

@@ -1489,7 +1489,8 @@ type Function struct {
 	InterfaceVars *InterfaceVars `yaml:"-"`
 	// ShadowDecls holds, by name, the `var` declarations and range clauses
 	// that write a local named like a parameter, or any variable that holds a
-	// slice or a function (see shadowDecls). Every other write to one is an AssignmentMap entry, and a
+	// slice or a function, or a string of a list a range clause walks (see
+	// shadowDecls). Every other write to one is an AssignmentMap entry, and a
 	// function's initialized `var` is in both. Also read by the middleware
 	// variable resolver, as the declarations that tell whose a write is
 	// (`var mw T` in an inner block, a range variable that shadows `mw`) and the

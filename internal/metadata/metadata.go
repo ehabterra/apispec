@@ -2664,7 +2664,9 @@ func shadowedParams(fn *ast.FuncDecl, info *types.Info) []string {
 // is read from all that was written to it, and so is one that holds a function,
 // which a chain may be made of. So is a variable that ranges over a
 // parameter, which holds what the caller passed (`for _, h := range hs`), and a
-// parameter a range clause assigns (`for _, h = range hs`).
+// parameter a range clause assigns (`for _, h = range hs`). And so is a string
+// that ranges over a list of strings, which is how a registrar names each verb
+// of a list (`for _, m := range strings.Split(verbs, ",")`, issue #1242).
 func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Object, pkgName string, fset *token.FileSet, metadata *Metadata) map[string][]Assignment {
 	if fn.Body == nil || info == nil {
 		return nil
@@ -2682,7 +2684,8 @@ func shadowDecls(fn *ast.FuncDecl, info *types.Info, params map[string]types.Obj
 		param, named := params[id.Name]
 		shadow := named && obj != param
 		overParam := ranged && (named || namesParameter(value, info, params))
-		if !shadow && !overParam && !isSlice(obj.Type()) && !isFunc(obj.Type()) {
+		listed := ranged && isString(obj.Type()) && listsStrings(value, info)
+		if !shadow && !overParam && !listed && !isSlice(obj.Type()) && !isFunc(obj.Type()) {
 			return
 		}
 		write := Assignment{
@@ -3461,6 +3464,23 @@ func isArray(t types.Type) bool {
 	}
 	_, ok := t.Underlying().(*types.Array)
 	return ok
+}
+
+// listsStrings reports whether e is a slice of strings or an iterator over them
+// (strings.SplitSeq), whose elements are what a range clause over it assigns. A
+// map's keys are not: they say nothing about what the map was built from.
+func listsStrings(e ast.Expr, info *types.Info) bool {
+	t := info.TypeOf(e)
+	if t == nil {
+		return false
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Slice:
+		return isString(u.Elem())
+	case *types.Signature:
+		return true
+	}
+	return false
 }
 
 // namesParameter reports whether e is the bare name of one of params.

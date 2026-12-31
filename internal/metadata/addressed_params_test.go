@@ -190,7 +190,8 @@ func (S) None(string) { var res = "c"; _ = res }
 
 // TestSliceWrites covers what is recorded of a slice variable beside its
 // assignments, whatever its name: `var` declarations and range clauses, the
-// variable ranging over a parameter, and the changes made without assigning it.
+// variable ranging over a parameter or the string ranging over a list of them,
+// and the changes made without assigning it.
 func TestSliceWrites(t *testing.T) {
 	src := `package p
 type list []string
@@ -201,6 +202,9 @@ func Fn(in ...string) {
 	for i, d := range in { _, _ = i, d }
 	for _, in = range [][]string{a} { }
 	for _, e := range a { var n int; _, _ = e, n }
+	for o := range func(yield func(string) bool) {} { _ = o }
+	for _, q := range []int{1} { _ = q }
+	for r := range map[string]int{} { _ = r }
 	a[0] = "x"
 	copy(b, a)
 	f := []string{}
@@ -234,19 +238,19 @@ func (S) M() { c, d, e := []string{}, []string{}, [2]string{}; (c)[0], e[0] = ""
 			got[name] += form + ";"
 		}
 	}
-	for name, want := range map[string]string{"a": ";", "b": "in;", "i": "range in;", "d": "range in;"} {
+	for name, want := range map[string]string{"a": ";", "b": "in;", "i": "range in;", "d": "range in;", "e": "range a;"} {
 		if got[name] != want {
 			t.Errorf("writes to %s = %q, want %q", name, got[name], want)
 		}
 	}
-	for _, name := range []string{"c", "in"} {
+	for _, name := range []string{"c", "in", "o"} {
 		if w := fn.ShadowDecls[name]; len(w) != 1 || !w[0].Range {
 			t.Errorf("writes to %s = %+v, want one range clause", name, w)
 		}
 	}
-	for _, name := range []string{"e", "n"} {
+	for _, name := range []string{"n", "q", "r"} {
 		if w, ok := fn.ShadowDecls[name]; ok {
-			t.Errorf("%s is no slice and ranges over no parameter, recorded %+v", name, w)
+			t.Errorf("%s is no slice and ranges over no parameter or list of strings, recorded %+v", name, w)
 		}
 	}
 

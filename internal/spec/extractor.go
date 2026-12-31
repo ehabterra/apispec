@@ -195,6 +195,11 @@ type RouteInfo struct {
 	// verbs were read some other way.
 	VerbsUnknown bool
 
+	// SplitUnread marks a route whose verbs are split out of a text that could
+	// not be read (`strings.Split(os.Getenv("VERBS"), ",")`), or changed after
+	// the split (issue #1242). It is reported like VerbsUnknown.
+	SplitUnread bool
+
 	// GroupUnknown marks a route a function literal registers on a router of the
 	// function around it that the facts cannot tell: the literal may run after
 	// the variable was given another group (issue #1061). Its prefix is not
@@ -1482,6 +1487,9 @@ func (e *Extractor) executeRoutePattern(node TrackerNodeInterface, routeInfo *Ro
 	if found {
 		if list := verbListChainOf(e.contextProvider, e.cfg, node.GetEdge()); list != nil && list.changed {
 			routeInfo.VerbsUnknown = true
+		}
+		if e.splitUnreadAhead(node) {
+			routeInfo.SplitUnread = true
 		}
 		if tree, ok := e.tree.(interface {
 			groupUnknownAt(*metadata.CallGraphEdge) bool
@@ -2780,7 +2788,7 @@ func (r *RouteInfo) addRequestRead(req *RequestInfo) {
 }
 
 func (r *RouteInfo) verbsUnread() bool {
-	return r.VerbsUnknown && !r.MethodExplicit
+	return (r.VerbsUnknown || r.SplitUnread) && !r.MethodExplicit
 }
 
 // addVerb records verb as one more method the route is registered for, unless

@@ -433,10 +433,20 @@ func verbOf(params *paramIndex, w *wrapperMethod, part routePart) verbRole {
 	if !inner.PathFromArg && !inner.HandlerFromArg && (len(edge.Args) > 1 || spreadArgOf(edge) != nil) {
 		return verbRole{kind: verbUncarried}
 	}
+	node := newEdgeNode(edge)
+	if split := m.splitVerbsAt(edge, node, idx); split != nil {
+		// The derived pattern reads a parameter's own list at its commas
+		// (verbsFromArg), so beside a registration that forwards the text whole
+		// this one adds nothing. Split at anything else, the text is only read
+		// where the split is written.
+		if split.sep == "," || split.sep == "" {
+			return verbRole{kind: verbUnreadable}
+		}
+		return verbRole{kind: verbUncarried}
+	}
 	if i, ok := params.indexOf(w, arg); ok && !forwardsAsPlace(params, w, part, i) {
 		return verbRole{kind: verbParam, arg: i}
 	}
-	node := newEdgeNode(edge)
 	switch verbs := m.verbsAt(edge, node); {
 	case len(verbs) == 1:
 		return verbRole{kind: verbFixed, verb: verbs[0]}
