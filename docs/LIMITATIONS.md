@@ -105,8 +105,19 @@ right as far as they go, they just say less than your code knows.
   spread lists. A middleware method called through an interface value
   (`r.With(g.Wrap)`) is not read either
   ([#1200](https://github.com/ehabterra/apispec/issues/1200)).
+- **The security of your own middleware is only read when it is certain.** Without a
+  `securityMappings` entry, a middleware is documented when its code answers 401 to
+  every request without a credential it names. It is not when some requests get
+  past (a skipped path, an `OPTIONS` answer, authentication that the configuration
+  can turn off), when the name of the header is an argument of the constructor, when
+  the check runs through a list of functions or a value another middleware put in
+  the context, for a client certificate (`r.TLS`), and for an `Authorization` header
+  whose scheme the code does not name. A key that is compared with a configured one
+  (`key != cfg.Key`) is taken to be required: when the configured key is empty, a
+  request without a key gets past, and the document still shows the login. Large projects often write it in one of these
+  ways: map those.
 - **Your own auth middleware is not always noticed.** Middleware without a
-  `securityMappings` entry is reported, and fails `--strict`, when APISpec sees it
+  `securityMappings` entry, and not documented from its code, is reported, and fails `--strict`, when APISpec sees it
   read a credential (a header, a cookie or a query value with a credential name)
   or answer 401. In a project without any `securityMappings`, only `--strict`
   reports it. It is not noticed in some shapes, for example a function wrapped

@@ -333,6 +333,16 @@ type Metadata struct {
 	// parsed is what parsedResultsOf found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	parsed parsedResults
+	// gates is what GatesOf answers, by function.
+	gates map[string]*Gates
+	// through is what WaysThrough answers, by function.
+	through map[string][][]CallRef
+	// changed is what ChangesInPlace answers, by function.
+	changed map[string][]string
+	// declared is only set while the gates are recorded.
+	declared map[*types.Func]declaredFunc
+	// emptyVars, as declared, are the package variables declared without a value.
+	emptyVars map[types.Object]bool
 	// uses is the positions each object is read at, by the info of the file
 	// they are in; built when a literal kept in a local asks (usesOf).
 	uses map[*types.Info]map[types.Object][]token.Pos
@@ -3268,6 +3278,8 @@ const (
 
 // ParamType is the declared type of the parameter an argument is passed to.
 type ParamType struct {
+	// Name is the parameter's name, empty for a variadic one.
+	Name string
 	// Type is the pooled type string of the parameter, as the callee declares it
 	// (`net/http.ResponseWriter`, `int`; for a variadic parameter the element,
 	// `any` for `...any`).

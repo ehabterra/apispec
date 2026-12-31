@@ -488,6 +488,14 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	// Point each apiKey requirement at a scheme that says where the credential
 	// really travels, per the middleware's own configuration (issue #370).
 	discoveredSchemes := specializeAPIKeySchemes(routes, allDeclaredSchemes(cfg), cfg.SecuritySchemes)
+	// Name the schemes that were read out of the project's own middleware. After
+	// the lookups, whose names are then taken.
+	if inferredSchemes := nameInferredSchemes(routes, cfg, extractor.inferred, discoveredSchemes); len(inferredSchemes) > 0 {
+		if discoveredSchemes == nil {
+			discoveredSchemes = map[string]SecurityScheme{}
+		}
+		maps.Copy(discoveredSchemes, inferredSchemes)
+	}
 
 	// Drop the header parameters the operation's own security schemes already
 	// govern, so a credential is not documented twice (issue #412). After

@@ -38,7 +38,11 @@ func TestTestdata_AuthUnmappedReported(t *testing.T) {
 	// The fixtures use the same names for the same forms, so the framework
 	// decides only which of them exist.
 	common := []string{"cookieAuth", "headerAuth", "jsonAuth", "queryAuth", "statusAuth"}
-	ginLike := slices.Concat(common, []string{"groupAuth", "requireKey", "routeAuth"})
+	// requireKey answers 401 without its key, and so do echo's groupAuth and
+	// routeAuth: those document themselves and are not reported (issue #373).
+	// The Authorization header of the others has no scheme in the code, so what
+	// a client has to write there is not known.
+	ginLike := slices.Concat(common, []string{"groupAuth", "routeAuth"})
 	// The wrapper types (own Get, own FormValue, an interface) take the
 	// credential name as a parameter, so they are reported by their receiver
 	// alone. That is also why sameName is reported on chi and mux, which is a
@@ -63,8 +67,8 @@ func TestTestdata_AuthUnmappedReported(t *testing.T) {
 		{"auth_unmapped_gin", spec.DefaultGinConfig, slices.Concat(ginLike, []string{"rawHeaderAuth"}), slices.Concat(ginRoutes, []string{"/raw/x"})},
 		{"auth_unmapped_fiber", spec.DefaultFiberConfig, ginLike, ginRoutes},
 		{"auth_unmapped_fiber3", spec.DefaultFiberConfig, ginLike, ginRoutes},
-		{"auth_unmapped_echo", spec.DefaultEchoConfig, ginLike, ginRoutes},
-		{"auth_unmapped_echo5", spec.DefaultEchoConfig, ginLike, ginRoutes},
+		{"auth_unmapped_echo", spec.DefaultEchoConfig, common, ginRoutes},
+		{"auth_unmapped_echo5", spec.DefaultEchoConfig, common, ginRoutes},
 		{"auth_unmapped_chi", spec.DefaultChiConfig, std, slices.Concat(stdRoutes, []string{"/route"})},
 		{"auth_unmapped_mux", spec.DefaultMuxConfig, std, stdRoutes},
 	}
@@ -138,6 +142,9 @@ func TestTestdata_AuthUnmappedReported(t *testing.T) {
 			// Reporting changes the exit code and the warning, never the
 			// document: the mapped routes carry the scheme, the rest stay open.
 			run := copiedRun{out: out}
+			if ginForms := !slices.Equal(f.want, std); ginForms && run.security(t, "/factory/x") != "apiKeyAuth" {
+				t.Errorf("/factory/x security %q, want requireKey's own", run.security(t, "/factory/x"))
+			}
 			if got := run.security(t, "/mapped/x"); got != "bearerAuth" {
 				t.Errorf("/mapped/x security %q, want bearerAuth", got)
 			}
