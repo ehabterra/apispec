@@ -841,6 +841,7 @@ gin_bind_with GET /headers
 gin_bind_with GET /match-get-patch
 gin_bind_with GET /match-get-post
 gin_bind_with GET /match-patch-get
+gin_bind_with GET /maybe-post
 gin_bind_with GET /method-dynamic-query
 gin_bind_with GET /method-query
 gin_bind_with GET /search
@@ -874,6 +875,7 @@ gin_bind_with POST /local-var-binder
 gin_bind_with POST /map-or-struct
 gin_bind_with POST /map-yaml
 gin_bind_with POST /match-get-post
+gin_bind_with POST /maybe-post
 gin_bind_with POST /method-dynamic-xml
 gin_bind_with POST /method-either
 gin_bind_with POST /method-xml
@@ -887,6 +889,7 @@ gin_bind_with POST /normalized
 gin_bind_with POST /old-input
 gin_bind_with POST /old-xml
 gin_bind_with POST /old-yaml
+gin_bind_with POST /one-toml
 gin_bind_with POST /payload-yaml
 gin_bind_with POST /quoted-form
 gin_bind_with POST /saved
@@ -902,7 +905,7 @@ gin_bind_with POST /xml
 gin_bind_with POST /yaml
 gin_bind_with PUT /any-body
 gin_bind_with PUT /wrapped-match
-gin_bind_with SOURCE 8847d072049d
+gin_bind_with SOURCE 2c3a84d39cdd
 gin_bind_with TRACE /any-body
 gin_binding_body POST /items
 gin_binding_body SOURCE e3eeac810bb2

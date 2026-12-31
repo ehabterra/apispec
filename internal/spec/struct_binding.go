@@ -77,9 +77,7 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 				continue
 			}
 			if param := p.structFieldParam(route, bf, binding); param != nil {
-				if len(route.ExtraMethods) > 0 {
-					param.verbs = binding.Methods
-				}
+				param.verbs = binding.Methods
 				params = append(params, *param)
 			}
 		}

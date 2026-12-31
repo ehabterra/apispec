@@ -366,7 +366,7 @@ func TestGinBindQueryOnGet(t *testing.T) {
 	for path, want := range map[string][]string{
 		"/auto-get": search, "/should-get": search, "/form-get": search, "/form-post-get": nil,
 		"/match-get-post": {"label"}, "/match-get-patch": {"label"}, "/match-patch-get": {"label"},
-		"/wrapped-match": {"label"}, "/wrapped-get": {"label"},
+		"/wrapped-match": {"label"}, "/wrapped-get": {"label"}, "/maybe-post": {"label"},
 	} {
 		item := out.Paths[path]
 		if item.Get == nil {
@@ -435,5 +435,27 @@ func TestTestdata_GinBindPlain(t *testing.T) {
 		if s := op.RequestBody.Content["text/plain"].Schema; s.Type != "string" || s.Format != "" {
 			t.Errorf("%s: want a plain string, got %+v", path, s)
 		}
+	}
+}
+
+// TestGinBindTypeMapping: a schema configured for a type stands in every body,
+// text included.
+func TestGinBindTypeMapping(t *testing.T) {
+	cfg := spec.DefaultGinConfig()
+	cfg.TypeMapping = append(cfg.TypeMapping,
+		spec.TypeMapping{GoType: "github.com/ehabterra/apispec/testdata/gin_bind_with.Child", OpenAPIType: &spec.Schema{Type: "string", Format: "leaf"}})
+	op := loadTestdata(t, "gin_bind_with", cfg).Paths["/one-toml"].Post
+	if op == nil || op.RequestBody == nil {
+		t.Fatal("/one-toml: no body")
+	}
+	if s := op.RequestBody.Content["application/toml"].Schema; s == nil || s.Properties["kid"] == nil || s.Properties["kid"].Format != "leaf" {
+		t.Errorf("/one-toml: want the configured child, got %+v", s)
+	}
+
+	cfg = spec.DefaultGinConfig()
+	cfg.TypeMapping = append(cfg.TypeMapping, spec.TypeMapping{GoType: "[]byte", OpenAPIType: &spec.Schema{Type: "string", Format: "byte", Description: "a key"}})
+	op = loadTestdata(t, "gin_bind_plain", cfg).Paths["/bytes"].Post
+	if s := op.RequestBody.Content["text/plain"].Schema; s.Format != "byte" || s.Description != "a key" {
+		t.Errorf("/bytes: want the configured schema, got %+v", s)
 	}
 }

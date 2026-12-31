@@ -470,8 +470,15 @@ func main() {
 	r.POST("/tagged-toml", func(c *gin.Context) { var in Quoted; _ = c.ShouldBindWith(&in, binding.TOML) })
 	r.POST("/nested-toml", func(c *gin.Context) { var in Nested; _ = c.ShouldBindTOML(&in) })
 	r.POST("/list-toml", func(c *gin.Context) { var in WithList; _ = c.ShouldBindTOML(&in) })
+	r.POST("/one-toml", func(c *gin.Context) { var in WithChild; _ = c.ShouldBindTOML(&in) })
 	// json's ",string" says nothing about a form.
 	r.POST("/quoted-form", func(c *gin.Context) { var in Quoted; _ = c.ShouldBindWith(&in, binding.Form) })
+	// The same path for GET alone in one branch, and for two verbs in the other.
+	if gin.Mode() == gin.TestMode {
+		r.GET("/maybe-post", verbsBound)
+	} else {
+		r.Match([]string{"GET", "POST"}, "/maybe-post", verbsBound)
+	}
 	// Any value can be decoded into an interface.
 	r.POST("/payload-yaml", func(c *gin.Context) { var in Payload; _ = c.ShouldBindWith(&in, binding.YAML) })
 	_ = r.Run()
@@ -483,6 +490,10 @@ type Quoted struct {
 	EmbeddedBase
 	Count int    `json:"count,string" form:"count" toml:"total"`
 	Plain string `json:"plain"`
+}
+
+type WithChild struct {
+	Child Child `json:"child" toml:"kid"`
 }
 
 type WithList struct {

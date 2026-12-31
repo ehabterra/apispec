@@ -138,8 +138,8 @@ type Parameter struct {
 	// serialised.
 	parsed bool
 
-	// verbs limits the parameter to these HTTP methods, for a registration that
-	// names several and is one route until they are split (see paramsOnVerb).
+	// verbs limits the parameter to these HTTP methods, for a route that stands
+	// for several until they are split (see paramsOnVerb).
 	// Never serialised.
 	verbs []string
 }

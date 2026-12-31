@@ -2540,8 +2540,11 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 				schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
 			}
 			// Plain text is the bytes as they are; JSON carries them in base64.
-			if contentType == contentTypePlain && schema != nil && schema.Type == "string" && schema.Format == "byte" {
-				schema = &Schema{Type: "string"}
+			if contentType == contentTypePlain && schema != nil && schema.Type == "string" && schema.Format == "byte" &&
+				lookupConfigSchema(r.cfg, bodyType) == nil {
+				text := *schema
+				text.Format = ""
+				schema = &text
 			}
 		}
 		reqInfo.Schema = schema

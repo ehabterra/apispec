@@ -2686,7 +2686,8 @@ func namesProved(meta *metadata.Metadata, goType, pkg, tag string, cfg *APISpecC
 				inner = inner.Elem
 			}
 		}
-		if inner.IsNamed() && declaredStruct(meta, inner.Raw(), pkg) != nil {
+		if inner.IsNamed() && declaredStruct(meta, inner.Raw(), pkg) != nil &&
+			lookupConfigSchema(cfg, qualifyFieldType(inner.Raw(), pkg)) == nil {
 			return false
 		}
 	}
