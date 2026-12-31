@@ -47,7 +47,10 @@ type Route struct {
 	// means it depends on something that is only decided when the program runs.
 	Middleware [][]string
 	Handler    string
-	Pos        token.Position
+	// Handlers are the functions that can answer the route, its handler and the
+	// functions around it. Empty when one of them is not known.
+	Handlers []Func
+	Pos      token.Position
 	// Unknown says why a part of the answer is not known; empty when it is.
 	Unknown string
 	// Unserved marks a route on a router that no server was seen to run.
@@ -91,6 +94,8 @@ type Result struct {
 	// Cut says why the model did not read everything, so routes may be missing.
 	// Empty when it did.
 	Cut string
+	// Lost says why routes may be missing though those that are here are right.
+	Lost string
 }
 
 // maxPlaces bounds the places one route can be served at.
@@ -114,7 +119,7 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 		mounts = append(mounts, in.mountedAt...)
 		maps.Copy(reached, in.seen)
 		res.Routes = append(res.Routes, in.routes()...)
-		res.Cut = cmp.Or(res.Cut, in.cut)
+		res.Cut, res.Lost = cmp.Or(res.Cut, in.cut), cmp.Or(res.Lost, in.lost())
 		for n := range in.notes {
 			notes[n] = true
 		}
@@ -396,7 +401,7 @@ func (in *interp) routes() (out []Route) {
 			rt.Holes, rt.from = holes(distinct(p.path)), r.from
 			mw := in.chain(p.mw, r.own)
 			rt.Middleware, rt.by = in.lists(mw), in.guardsOf(mw, r.pos)
-			rt.Handler = in.nameOf(r.handler)
+			rt.Handler, rt.Handlers = in.nameOf(r.handler), in.functions(r.runs)
 			if rt.Unknown == "" && hasHole(p.path) {
 				rt.Unknown = "a part of the path is not known"
 			}
@@ -732,6 +737,33 @@ func (in *interp) funcOf(v value) (out Func, known bool) {
 		out = fn
 	}
 	return out, true
+}
+
+// functions lists the functions v can be, each by its own name or place. nil when
+// one of them is not known.
+func (in *interp) functions(v value) (out []Func) {
+	for _, id := range v {
+		switch a := in.atoms[id].(type) {
+		case aNull:
+		case aFn:
+			if a.f.Parent() != nil {
+				out = append(out, Func{Literal: in.sl.prog.Fset.Position(a.f.Pos()).String()})
+			} else if o, _ := a.f.Object().(*types.Func); o != nil {
+				out = append(out, named(o))
+			} else {
+				return nil
+			}
+		case aBox:
+			fns := in.functions(a.v.vs[0])
+			if fns == nil {
+				return nil
+			}
+			out = append(out, fns...)
+		default:
+			return nil
+		}
+	}
+	return out
 }
 
 // funcAt names a function. A literal that a function returns is known by that

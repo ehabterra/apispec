@@ -785,6 +785,8 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	// Between dispatch splitting and the guesses (golden rule #8).
 	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
 
+	e.dropDocumented(routes)
+
 	// Last of the verb passes: each route is now one operation.
 	dropNoBodyForGet(routes)
 

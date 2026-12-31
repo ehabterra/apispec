@@ -62,15 +62,10 @@ func (e *Extractor) walkUnmet(routes []*RouteInfo) []*RouteInfo {
 		}
 	}
 	e.takeVerbs(false)
-	documented := map[string]bool{}
-	for _, r := range routes {
-		documented[servedPath(r)] = true
-	}
 	for _, p := range unmet {
-		// Not one that OpenAPI has no operation for, that has no path, that another
-		// call documents, or that is in a package the analysis did not read, which
-		// is reported.
-		if !p.NoPath && (len(p.Verbs) == 0 || slices.ContainsFunc(p.Verbs, isHTTPMethod)) && !documented[plainPath(p.Path)] &&
+		// Not one that OpenAPI has no operation for, that has no path, or that is in
+		// a package the analysis did not read, which is reported.
+		if !p.NoPath && (len(p.Verbs) == 0 || slices.ContainsFunc(p.Verbs, isHTTPMethod)) &&
 			!slices.ContainsFunc(p.Sites, func(s string) bool {
 				file, _, _ := parsePosition(s)
 				return taken[s] || len(edges[file]) == 0
@@ -127,6 +122,21 @@ func (e *Extractor) takeVerbs(known bool) {
 			impl.verbsPlaced = known
 		}
 	}
+}
+
+// dropDocumented takes the routes that another call documents off the unmet ones.
+func (e *Extractor) dropDocumented(routes []*RouteInfo) {
+	if len(e.unmetRoutes) == 0 {
+		return
+	}
+	documented := map[string][]string{} // the verbs of a path
+	for _, r := range routes {
+		documented[servedPath(r)] = append(documented[servedPath(r)], r.Method)
+	}
+	e.unmetRoutes = slices.DeleteFunc(e.unmetRoutes, func(p PlacedRoute) bool {
+		verbs, ok := documented[plainPath(p.Path)]
+		return ok && !slices.ContainsFunc(p.Verbs, func(v string) bool { return isHTTPMethod(v) && !slices.Contains(verbs, v) })
+	})
 }
 
 // unmetReports are the served routes that the document lacks.

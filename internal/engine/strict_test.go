@@ -148,6 +148,13 @@ func TestStrictFindingsPerCategory(t *testing.T) {
 			quietElsewhere: true,
 		},
 		{
+			name:           "a function that registers routes calls itself",
+			engine:         &Engine{routerModel: &routermodel.Result{Lost: "add calls itself"}},
+			category:       StrictTruncation,
+			want:           "routes can be missing: add calls itself",
+			quietElsewhere: true,
+		},
+		{
 			name: "a per-route budget cut operations short",
 			engine: &Engine{truncatedOperations: []intspec.TruncatedOperation{
 				{Method: "GET", Path: "/a", Limit: intspec.TruncatedByRouteBudget},

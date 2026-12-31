@@ -79,7 +79,9 @@ type interp struct {
 	collect     *[]handed // set while a handler is run to see where it goes
 	collectFrom int       // the part of the stack that belongs to that run
 	tracing     int
-	dead        bool // the last call never returns (log.Fatal)
+	dead        bool                   // the last call never returns (log.Fatal)
+	deep        *ssa.Function          // the one that calls itself for the last time it is read
+	recursed    map[*ssa.Function]bool // those that would go on
 	notes       map[Note]bool
 	exhausted   bool
 	cut         string // the first limit that left something out
@@ -294,10 +296,20 @@ func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []v
 	if n > 2 && !fresh || len(in.stack) > maxDepth || in.exhausted {
 		in.once()
 		in.note(fn.Pos(), "a function that calls itself, or too many calls inside each other; not followed further")
+		if in.recursed == nil {
+			in.recursed = map[*ssa.Function]bool{}
+		}
+		in.recursed[fn] = true
 		return in.unknownResults(fn.Signature, fn.Name())
 	}
 	in.stack, in.handed = append(in.stack, fn), append(in.handed, args)
-	defer func() { in.stack, in.handed = in.stack[:len(in.stack)-1], in.handed[:len(in.handed)-1] }()
+	deep := in.deep
+	if n >= 2 {
+		in.deep = fn
+	}
+	defer func() {
+		in.stack, in.handed, in.deep = in.stack[:len(in.stack)-1], in.handed[:len(in.handed)-1], deep
+	}()
 	if o := outermost(fn); o != nil && !in.seen[o] {
 		in.seen[o] = true
 		in.marked = append(in.marked, o)
@@ -772,6 +784,9 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 			}
 			in.copyKids(from, a.c, c, merged, &kids)
 		}
+		if strong && !slices.ContainsFunc(v, func(id int32) bool { r, ok := in.atoms[id].(aRef); return !ok || r.c == c }) {
+			in.clear(c, merged)
+		}
 		for _, k := range kids {
 			w := merged[k]
 			if !strong || sources > 1 {
@@ -793,6 +808,24 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 		v = in.join(v, old)
 	}
 	in.put(c.id, v)
+}
+
+// clear gives the fields of c that a value written over it leaves out their zero
+// value: *c = Config{}.
+func (in *interp) clear(c *cell, but map[*cell]value) {
+	for _, k := range in.parts(c) {
+		if aggregate(k.typ) {
+			if _, router := in.tab.kindOf(k.typ); !router {
+				in.clear(k, but)
+			}
+			continue
+		}
+		if _, written := but[k]; !written {
+			if _, held := in.get(k.id); held {
+				in.put(k.id, in.zero(k.typ))
+			}
+		}
+	}
 }
 
 func (in *interp) copyKids(from *node, src, dst *cell, merged map[*cell]value, kids *[]*cell) {
@@ -1134,6 +1167,24 @@ func (in *interp) storeTo(f *frame, x *ssa.Store) {
 	}
 }
 
+// overtaken reports whether another struct is stored between a load and its use:
+// *a, *b = *b, *a. The value is then a copy, where it mostly can be the place it
+// was loaded from.
+func overtaken(x *ssa.UnOp) bool {
+	stored := false
+	for _, ins := range x.Block().Instrs[slices.Index(x.Block().Instrs, ssa.Instruction(x))+1:] {
+		st, ok := ins.(*ssa.Store)
+		if !ok {
+			continue
+		}
+		if st.Val == ssa.Value(x) {
+			return stored
+		}
+		stored = stored || types.Identical(st.Val.Type(), x.Type())
+	}
+	return false
+}
+
 func (in *interp) unary(f *frame, x *ssa.UnOp) (out value) {
 	v := in.val(f, x.X)
 	switch x.Op {
@@ -1144,7 +1195,13 @@ func (in *interp) unary(f *frame, x *ssa.UnOp) (out value) {
 				if len(v) > 1 && a.c.sel == anyIndex && !in.present(a.c) {
 					continue // it stands for elements that nothing wrote
 				}
-				out = in.join(out, in.load(a.c))
+				w := in.load(a.c)
+				if _, router := in.tab.kindOf(x.Type()); !router && aggregate(x.Type()) && overtaken(x) {
+					c := in.newCell(cellKey{at: x, ctx: f.ctx}, x.Type())
+					in.assign(c, w, true)
+					w = in.one(aRef{c, true})
+				}
+				out = in.join(out, w)
 			case aObj:
 				out = in.join(out, in.one(a))
 			case aUnk:

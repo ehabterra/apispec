@@ -722,6 +722,8 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 	e.reportPhase(fmt.Sprintf("router model built (%d routes)", len(run.res.Routes)), run.took)
 	if why := run.res.Cut; why != "" {
 		e.reportPhase(fmt.Sprintf(routersNotRead, why), 0)
+	} else if why := run.res.Lost; why != "" {
+		e.reportPhase(fmt.Sprintf(routesNotRead, why), 0)
 	}
 
 	// Store metadata in engine
@@ -2127,6 +2129,10 @@ func wrapperSummary(wrappers []intspec.DetectedWrapper) string {
 // takes paths and middleware from the walk alone.
 const routersNotRead = "the routers could not be followed through the whole program (%s), so paths can lack a prefix and middleware can be missing — please report it"
 
+// routesNotRead is said when the routes that were found are right and there may
+// be more.
+const routesNotRead = "routes can be missing: %s"
+
 // placedRoutes hands the routes of the router model to the spec layer. None when
 // it could not read everything: a place it does not name is taken as not served.
 func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
@@ -2159,8 +2165,12 @@ func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
 				guards[i] = append(guards[i], g)
 			}
 		}
+		handlers := make([]intspec.PlacedFunc, len(r.Handlers))
+		for i, fn := range r.Handlers {
+			handlers[i] = intspec.PlacedFunc(fn)
+		}
 		placed = append(placed, intspec.PlacedRoute{
-			Sites: r.Sites, Verbs: verbs, Path: strings.ReplaceAll(r.Path, "{$}", ""), Group: r.Group, Holes: r.Holes, NoPath: r.NoPath, Handler: r.Handler, Guards: guards, Through: r.Through,
+			Handlers: handlers, Sites: r.Sites, Verbs: verbs, Path: strings.ReplaceAll(r.Path, "{$}", ""), Group: r.Group, Holes: r.Holes, NoPath: r.NoPath, Handler: r.Handler, Guards: guards, Through: r.Through,
 		})
 	}
 	return placed

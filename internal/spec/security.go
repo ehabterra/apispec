@@ -744,8 +744,11 @@ func resolveSecurityWithShapes(refs []MiddlewareRef, mappings []SecurityMapping)
 			for _, reqObj := range m.Schemes {
 				for k, v := range reqObj {
 					// Non-nil empty slice so it renders as `[]` (OpenAPI requires
-					// an array of scopes), not null.
-					combined[k] = append([]string{}, v...)
+					// an array of scopes), not null. Two middlewares can ask for
+					// one scheme, each for a scope of its own.
+					if combined[k] = appendUniqueStrings(combined[k], v...); combined[k] == nil {
+						combined[k] = []string{}
+					}
 					if hasShape {
 						if shapes == nil {
 							shapes = map[string][]apiKeyShape{}

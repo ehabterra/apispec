@@ -54,10 +54,11 @@ type slicer struct {
 
 	writers    map[types.Object][]*types.Func
 	extWriters map[*types.TypeName][]*types.Func
-	written    map[types.Object]*written
-	handler    *types.Interface // http.Handler
-	routerIfcs []types.Type     // the framework types that are loaded
-	bearers    []*ssa.Function  // methods in routing
+	written    map[types.Object][]written
+	uses       map[*types.Func]bool // see used
+	handler    *types.Interface     // http.Handler
+	routerIfcs []types.Type         // the framework types that are loaded
+	bearers    []*ssa.Function      // methods in routing
 	bearing    map[*types.TypeName]bool
 	skipped    []Note // source that could not be read
 	unbuilt    string // the first package that could not be read, as a reason
@@ -78,7 +79,7 @@ func newSlicer(pkgs []*packages.Package, tab *table) *slicer {
 		module: map[*types.Package]*ssa.Package{}, info: map[*types.Package]*packages.Package{}, scanned: map[*ssa.Package]bool{},
 		known: map[*ssa.Function]bool{}, callers: map[*ssa.Function][]*ssa.Function{},
 		methods: map[string][]*ssa.Function{}, direct: map[*ssa.Function]bool{}, serves: map[*ssa.Function]bool{},
-		bearing: map[*types.TypeName]bool{}, writers: map[types.Object][]*types.Func{}, extWriters: map[*types.TypeName][]*types.Func{}, written: map[types.Object]*written{}, texts: map[*types.Func][]*string{}, parsed: map[string]*parsedFile{},
+		bearing: map[*types.TypeName]bool{}, writers: map[types.Object][]*types.Func{}, extWriters: map[*types.TypeName][]*types.Func{}, written: map[types.Object][]written{}, texts: map[*types.Func][]*string{}, parsed: map[string]*parsedFile{},
 	}
 	prog, ssaPkgs := s.createPackages(pkgs)
 	s.prog = prog

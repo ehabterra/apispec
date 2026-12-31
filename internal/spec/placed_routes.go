@@ -38,6 +38,9 @@ type PlacedRoute struct {
 	// NoPath marks a route that names no path.
 	NoPath  bool
 	Handler string
+	// Handlers are the functions that can answer the route. Empty when they are
+	// not known.
+	Handlers []PlacedFunc
 	// Guards are the calls that can put middleware in front of the route, one
 	// list for each way the program can go; empty when they are not known.
 	Guards [][]PlacedGuard
@@ -208,12 +211,13 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		}
 		best, score := (*RouteInfo)(nil), 0
 		for _, r := range found {
-			if s := fits(r, p); s > score {
+			if s := fits(r, p); s > score && !otherHandler(r, p, placed) {
 				best, score = r, s
 			}
 		}
 		if best == nil {
-			// Another handler: what it reads and writes was not walked.
+			// What its handler reads and writes was not walked.
+			e.unmetRoutes = append(e.unmetRoutes, p)
 			continue
 		}
 		one := placeOne(best, p)
@@ -232,6 +236,32 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		return found
 	}
 	return out
+}
+
+// otherHandler reports whether a found route has the handler of another placed
+// one: register("/b", b) says nothing of what a does. A handler that is of none
+// is a name for the same one, as that of the function that returns it.
+func otherHandler(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) bool {
+	if len(p.Handlers) == 0 || r.Function == "" || r.HandlerVariable || r.HandlerUnbound || r.HandlerNone {
+		return false
+	}
+	name := handlerDeclName(r)
+	is := func(PlacedFunc) bool { return false }
+	if at, literal := strings.CutPrefix(name, metadata.FuncLitPrefix); literal {
+		is = func(fn PlacedFunc) bool { return strings.HasSuffix(fn.Literal, at) }
+	} else if m := handlerMethodDecl(r, name); m != nil {
+		recv := ""
+		if parts := strings.Split(name, "."); len(parts) == 2 {
+			recv = strings.TrimPrefix(parts[0], "*")
+		}
+		is = func(fn PlacedFunc) bool {
+			return fn.Name == handlerName(r) && (recv == "" || fn.Recv == "" || fn.Recv == recv)
+		}
+	} else if r.Metadata != nil && r.Metadata.FunctionInPackage(r.Package, name) != nil {
+		is = func(fn PlacedFunc) bool { return fn.Name == name && fn.Recv == "" && fn.Pkg == r.Package }
+	}
+	return !slices.ContainsFunc(p.Handlers, is) &&
+		slices.ContainsFunc(placed, func(q PlacedRoute) bool { return slices.ContainsFunc(q.Handlers, is) })
 }
 
 // fits scores how well a found route stands for a placed one, 0 for not at all.
@@ -514,8 +544,9 @@ func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard) []Middleware
 
 // requires reports whether one that passes a also shows everything b asks for.
 func requires(a, b SecurityRequirement) bool {
-	for name := range b {
-		if _, ok := a[name]; !ok {
+	for name, scopes := range b {
+		has, ok := a[name]
+		if !ok || slices.ContainsFunc(scopes, func(s string) bool { return !slices.Contains(has, s) }) {
 			return false
 		}
 	}

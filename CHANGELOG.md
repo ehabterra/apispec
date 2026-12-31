@@ -50,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two middlewares that ask for two scopes of one scheme are both documented.**
+  With a mapping to `oauth: [read]` and one to `oauth: [write]`, a route behind
+  both asked for `write` only.
 - **The Homebrew and release binaries read projects that ask for Go 1.27.** They
   were built with Go 1.26, and a binary cannot read a module that needs a newer Go
   than its own: the run stopped with "no valid packages found - all 97 packages

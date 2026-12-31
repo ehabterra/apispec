@@ -54,7 +54,9 @@ type registration struct {
 	mw      value    // the router's middleware when the call was made
 	own     value    // middleware written in the call, or wrapped around the handler
 	handler value
+	runs    value // the handler and the functions wrapped around it
 	pos     token.Pos
+	deep    *ssa.Function // see interp.deep
 	// from are the calls that led to it, outermost first, one list for each way.
 	from [][]token.Pos
 }
@@ -102,6 +104,19 @@ func (in *interp) note(pos token.Pos, text string) {
 // stop records that something was left out, so the result is not the whole
 // program.
 func (in *interp) stop(why string) { in.cut = cmp.Or(in.cut, why) }
+
+// lost says why routes may be missing though those that were found are right: a
+// function that calls itself was left when each call still added a route.
+func (in *interp) lost() string {
+	for _, r := range in.regList {
+		if in.recursed[r.deep] && !slices.ContainsFunc(in.regList, func(q *registration) bool {
+			return q.deep == nil && q.pos == r.pos && q.on.root() == r.on.root() && q.on.within() == r.on.within()
+		}) {
+			return r.deep.Name() + " registers routes and calls itself, and was followed for three calls"
+		}
+	}
+	return ""
+}
 
 // site is the innermost call that has a place in the source.
 func (in *interp) site() token.Pos {
@@ -1162,6 +1177,10 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 	}
 	inner, wraps := in.unwrap(handler)
 	own = in.addMW(own, in.guards(wraps))
+	runs := inner
+	for _, w := range wraps {
+		runs = in.join(runs, w)
+	}
 
 	var out value
 	for _, p := range in.pathsAt(row.Path, args, avs) {
@@ -1182,21 +1201,27 @@ func (in *interp) register(row *Call, name string, o *object, args []value, avs 
 		}
 		if in.mount(o, p, handler, true, n, verbs, pos) {
 			in.mountedAt = append(in.mountedAt, pos)
+			if row.Returns != "" { // mux.Handle("/x", sub).Methods("GET") restricts it
+				out = in.join(out, in.one(aObj{n}))
+			}
 			continue
 		}
 		k := regKey{n, pos, strings.Join(verbs, ",")}
 		r := in.regs[k]
 		if r == nil {
-			r = &registration{on: n, verbs: verbs, pos: pos}
+			r = &registration{on: n, verbs: verbs, pos: pos, deep: in.deep}
 			in.regs[k] = r
 			in.regList = append(in.regList, r)
+		}
+		if in.deep == nil {
+			r.deep = nil
 		}
 		if !slices.ContainsFunc(r.from, func(f []token.Pos) bool { return slices.Equal(f, in.sites) }) && len(r.from) < maxPlaces {
 			r.from = append(r.from, slices.Clone(in.sites))
 		}
 		r.mw = in.join(r.mw, in.covering(o, n.within()))
 		r.own = in.join(r.own, own)
-		r.handler = in.join(r.handler, inner)
+		r.handler, r.runs = in.join(r.handler, inner), in.join(r.runs, runs)
 		if row.Returns != "" {
 			out = in.join(out, in.one(aObj{n}))
 		}
@@ -1358,7 +1383,9 @@ func (in *interp) trace(fn *ssa.Function, recv value, bind *cell) []handed {
 		if h.o.temp {
 			continue
 		}
-		if !slices.ContainsFunc(out, func(x handed) bool { return x.o == h.o && x.strip == h.strip }) {
+		// A wrapper that asks for a credential in one branch only hands on the
+		// same router twice, each time with other wrappers.
+		if !slices.ContainsFunc(out, func(x handed) bool { return x.o == h.o && x.strip == h.strip && slices.Equal(x.wraps, h.wraps) }) {
 			out = append(out, h)
 		}
 	}

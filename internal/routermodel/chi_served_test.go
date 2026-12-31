@@ -40,6 +40,7 @@ var chiOnly = map[string][]string{
 	},
 	// A wrapper around the mounted router: chi lists it as one handler.
 	"chi_mount_through_middleware": {"GET /api/users", "GET /ls/items"},
+	"placed_guard_chi":             {"GET /gated/status"},
 	// The program stops before it registers these.
 	"router_security_receiver": {"GET /x/adm", "GET /x/pub"},
 }
@@ -47,6 +48,7 @@ var chiOnly = map[string][]string{
 // chiUnseen lists what chi gives and the model does not, for the same wrapper.
 var chiUnseen = map[string][]string{
 	"chi_mount_through_middleware": {"ANY /api/{}", "ANY /ls/{}"},
+	"placed_guard_chi":             {"ANY /gated/{}"},
 }
 
 // closure is what the compiler puts behind the name of a function literal.

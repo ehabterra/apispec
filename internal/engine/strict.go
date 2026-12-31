@@ -239,6 +239,8 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 	}
 	if e.routerModel != nil && e.routerModel.Cut != "" {
 		add(StrictTruncation, 1, routersNotRead, e.routerModel.Cut)
+	} else if e.routerModel != nil && e.routerModel.Lost != "" {
+		add(StrictTruncation, 1, routesNotRead, e.routerModel.Lost)
 	}
 	if n := e.expansionStats.ChildLimitCount; n > 0 {
 		add(StrictTruncation, n,

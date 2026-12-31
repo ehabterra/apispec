@@ -877,6 +877,12 @@ pkgvar_selector_qualified GET /via-list
 pkgvar_selector_qualified GET /via-literal
 pkgvar_selector_qualified GET /via-ptr
 pkgvar_selector_qualified GET /via-var
+placed_handler_nethttp DELETE /early
+placed_handler_nethttp GET /early/literal
+placed_handler_nethttp GET /early/orders
+placed_handler_nethttp GET /literal
+placed_handler_nethttp GET /users
+placed_handler_nethttp POST /create
 producer_var_http GET /field
 producer_var_http GET /pkg-drop
 producer_var_http GET /reassigned

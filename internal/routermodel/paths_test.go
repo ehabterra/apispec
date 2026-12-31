@@ -17,6 +17,7 @@ package routermodel
 import (
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 	"testing"
 
@@ -302,5 +303,160 @@ func main() {
 				t.Errorf("notes %v, want %q", res.Notes, tc.note)
 			}
 		})
+	}
+}
+
+const httpHead = `package main
+
+import (
+	"net/http"
+	"strconv"
+)
+
+var _ = strconv.Itoa
+
+func h(w http.ResponseWriter, r *http.Request) {}
+`
+
+// TestStructReplaced: what a new value of a struct leaves out is empty again.
+func TestStructReplaced(t *testing.T) {
+	want(t, analyze(t, "", httpHead+`
+type inner struct{ P string }
+type conf struct {
+	Prefix, Tail string
+	In           inner
+	List         [2]string
+}
+
+func reset(c *conf) { *c = conf{} }
+
+func swap(a, b *conf) { *a, *b = *b, *a }
+
+func main() {
+	m := http.NewServeMux()
+	c := conf{Prefix: "/old", In: inner{"/deep"}}
+	reset(&c)
+	m.HandleFunc(c.Prefix+c.In.P+"/reset", h)
+	c = conf{Prefix: "/old", In: inner{"/deep"}, List: [2]string{"/p", "/q"}}
+	c.In = inner{}
+	c.List = [2]string{1: "/r"}
+	m.HandleFunc(c.Prefix+c.In.P+c.List[0]+c.List[1]+"/part", h)
+	a, b := conf{Prefix: "/a"}, conf{Tail: "/b"}
+	swap(&a, &b)
+	m.HandleFunc(a.Prefix+a.Tail+"/first", h)
+	m.HandleFunc(b.Prefix+b.Tail+"/second", h)
+	http.ListenAndServe(":0", m)
+}
+`), "ANY /a/second", "ANY /b/first", "ANY /old/r/part", "ANY /reset")
+}
+
+// TestSettingOfUnusedFunction: a text is the default of a setting only when the
+// program can come to where it is written.
+func TestSettingOfUnusedFunction(t *testing.T) {
+	src := strings.Replace(httpHead, "import (", "import (\n\t\"encoding/json\"", 1) + `
+type conf struct{ Base string }
+
+func defaults() conf { return conf{Base: "/v1"} }
+func main() {
+	var c conf
+	USE
+	json.Unmarshal(nil, &c)
+	m := http.NewServeMux()
+	m.HandleFunc(c.Base+"/x", h)
+	http.ListenAndServe(":0", m)
+}
+`
+	want(t, analyze(t, "", strings.Replace(src, "USE", "", 1)), "ANY /{Base}/x ?")
+	want(t, analyze(t, "", strings.Replace(src, "USE", "c = defaults()", 1)), "ANY /v1/x")
+}
+
+// TestRecursionThatRegisters: a function that calls itself is left after three
+// calls, which is told when each of them adds a route and not otherwise.
+func TestRecursionThatRegisters(t *testing.T) {
+	src := httpHead + `
+func add(m *http.ServeMux, n int) {
+	if n > 0 {
+		add(m, n-1)
+	}
+	m.HandleFunc(PATH, h)
+}
+
+func main() {
+	m := http.NewServeMux()
+	add(m, 5)
+	http.ListenAndServe(":0", m)
+}
+`
+	res := analyze(t, "", strings.Replace(src, "PATH", `"/r"+strconv.Itoa(n)`, 1))
+	want(t, res, "ANY /r3", "ANY /r4", "ANY /r5")
+	if !strings.HasPrefix(res.Lost, "add registers routes") || res.Cut != "" {
+		t.Errorf("lost %q, cut %q", res.Lost, res.Cut)
+	}
+	res = analyze(t, "", strings.Replace(src, "PATH", `"/same"`, 1))
+	want(t, res, "ANY /same")
+	if res.Lost != "" {
+		t.Errorf("nothing is lost, and it says %q", res.Lost)
+	}
+}
+
+// TestMountRestricted: Methods after Handle restricts what the mounted router
+// gets.
+func TestMountRestricted(t *testing.T) {
+	want(t, analyze(t, "mux_methods_subrouter", `package main
+
+import (
+	"net/http"
+
+	"github.com/gorilla/mux"
+)
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+func main() {
+	child := mux.NewRouter()
+	child.HandleFunc("/x", h)
+	r := mux.NewRouter()
+	r.Handle("/x", child).Methods("GET")
+	http.ListenAndServe(":0", r)
+}
+`), "GET /x")
+}
+
+// TestGuardInOneBranch: the wrappers of each branch are kept, whichever comes
+// first.
+func TestGuardInOneBranch(t *testing.T) {
+	src := httpHead + `
+func auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.ServeHTTP(w, r) })
+}
+
+func gate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/open" {
+			FIRST.ServeHTTP(w, r)
+			return
+		}
+		SECOND.ServeHTTP(w, r)
+	})
+}
+
+func main() {
+	m := http.NewServeMux()
+	m.HandleFunc("/x", h)
+	http.ListenAndServe(":0", gate(m))
+}
+`
+	for _, order := range [][2]string{{"next", "auth(next)"}, {"auth(next)", "next"}} {
+		res := analyze(t, "", strings.NewReplacer("FIRST", order[0], "SECOND", order[1]).Replace(src))
+		var all []string
+		for _, r := range res.Routes {
+			for _, l := range r.Middleware {
+				all = append(all, strings.Join(l, ","))
+			}
+		}
+		slices.Sort(all)
+		if got := strings.Join(slices.Compact(all), "|"); got != "gate|gate,auth" {
+			t.Errorf("middleware %s, want gate|gate,auth", got)
+		}
 	}
 }

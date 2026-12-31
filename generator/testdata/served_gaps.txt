@@ -189,6 +189,13 @@ nethttp_unstripped_mount_mux
   + GET /b
 package_var_group_chi
   + GET /secret
+placed_guard_chi
+  + GET /gated/status
+  - POST /verbs
+placed_handler_nethttp
+  - DELETE /early
+  - GET /early/literal
+  - GET /early/orders
 response_header_param
   + GET /gin-items
   + GET /plain

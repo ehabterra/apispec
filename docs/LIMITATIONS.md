@@ -136,6 +136,9 @@ right as far as they go, they just say less than your code knows.
 - **A registration method kept in a variable is not read.** With
   `get := r.With(auth).Get`, the route of `get("/x", h)` is left out, and
   `--strict` fails. Call the method on the router.
+- **A function that registers routes and calls itself is followed for three
+  calls.** When each call adds another route, the rest is missing, and `--strict`
+  fails.
 - **A route registered on one of two routers is documented on both.** After
   `if base != "" { g = r.Group(base) }`, the routes on `g` are documented where each
   value of the variable puts them. The document shows more than one run of the

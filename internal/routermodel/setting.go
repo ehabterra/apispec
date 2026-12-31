@@ -48,49 +48,104 @@ func (in *interp) setting(o types.Object, label string) value {
 	return out
 }
 
-// written is what a scan of the source says of a field's value.
+// written is one text that the source gives a field.
 type written struct {
-	texts []string
-	// other: it is given something that is not a constant. always: in a function
-	// that never leaves it as it was.
-	other, always bool
+	text string
+	// constant: text is it. always: in a function that never leaves the field as
+	// it was.
+	constant, always bool
+	in               *types.Func // nil outside of functions
 }
 
 // usually is the text a field has when nothing outside sets it: the one constant
 // the program gives it, or the empty one where the program itself leaves it so.
 func (s *slicer) usually(o types.Object) (string, bool) {
-	w := s.written[o]
-	switch {
-	case w == nil:
-		return "", false
-	case len(w.texts) == 1:
-		return w.texts[0], true
+	var texts []string
+	other, always := false, false
+	for _, w := range s.written[o] {
+		switch {
+		case !s.used(w.in):
+		case !w.constant:
+			other, always = true, always || w.always
+		case !slices.Contains(texts, w.text):
+			texts = append(texts, w.text)
+		}
 	}
-	return "", len(w.texts) == 0 && w.other && !w.always
+	if len(texts) == 1 {
+		return texts[0], true
+	}
+	return "", len(texts) == 0 && other && !always
 }
 
-func (s *slicer) writes(o types.Object) *written {
-	v, ok := o.(*types.Var)
-	if !ok || !isString(v.Type()) {
-		return nil
+// used reports whether the program can come to a function. A method counts as
+// used: an interface may call it. So does what a library exports.
+func (s *slicer) used(fn *types.Func) bool {
+	if fn == nil || fn.Signature().Recv() != nil {
+		return true
 	}
-	w := s.written[v.Origin()]
-	if w == nil {
-		w = &written{}
-		s.written[v.Origin()] = w
+	if s.uses == nil {
+		s.uses = map[*types.Func]bool{}
+		s.scanUses()
 	}
-	return w
+	return s.uses[fn.Origin()]
 }
 
-func (w *written) text(info *types.Info, e ast.Expr) bool {
+func (s *slicer) scanUses() {
+	program := false
+	for _, p := range s.info {
+		program = program || p.Name == "main"
+	}
+	from := map[*types.Func][]*types.Func{} // what each function names
+	var next []*types.Func
+	for _, p := range s.info {
+		if p.TypesInfo == nil {
+			continue
+		}
+		for _, file := range p.Syntax {
+			for _, d := range file.Decls {
+				var by *types.Func
+				if fd, ok := d.(*ast.FuncDecl); ok {
+					by, _ = p.TypesInfo.Defs[fd.Name].(*types.Func)
+					if by != nil && (fd.Recv != nil || by.Name() == "init" || by.Name() == "main" || !program && by.Exported()) {
+						next = append(next, by)
+					}
+				}
+				ast.Inspect(d, func(n ast.Node) bool {
+					if id, ok := n.(*ast.Ident); ok {
+						if fn, ok := p.TypesInfo.Uses[id].(*types.Func); ok && by == nil {
+							next = append(next, fn.Origin())
+						} else if ok {
+							from[by] = append(from[by], fn.Origin())
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+	for len(next) > 0 {
+		fn := next[len(next)-1]
+		next = next[:len(next)-1]
+		if !s.uses[fn] {
+			s.uses[fn] = true
+			next = append(next, from[fn]...)
+		}
+	}
+}
+
+// writes records what the source gives a field.
+func (s *slicer) writes(o types.Object, w written) {
+	if v, ok := o.(*types.Var); ok && isString(v.Type()) {
+		s.written[v.Origin()] = append(s.written[v.Origin()], w)
+	}
+}
+
+func textConstant(info *types.Info, e ast.Expr) (string, bool) {
 	val := info.Types[e].Value
 	if val == nil || val.Kind() != constant.String {
-		return false
+		return "", false
 	}
-	if text := constant.StringVal(val); !slices.Contains(w.texts, text) {
-		w.texts = append(w.texts, text)
-	}
-	return true
+	return constant.StringVal(val), true
 }
 
 // scanSettings records what the package gives its text fields.
@@ -101,7 +156,8 @@ func (s *slicer) scanSettings(p *packages.Package) {
 	}
 	for _, file := range p.Syntax {
 		sure := map[ast.Node]bool{} // the assignments that run whenever their function does
-		ast.Inspect(file, func(n ast.Node) bool {
+		var fn *types.Func
+		visit := func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.FuncDecl:
 				if n.Body != nil {
@@ -116,9 +172,7 @@ func (s *slicer) scanSettings(p *packages.Package) {
 				for _, f := range n.Fields.List {
 					if text, ok := defaultTag(f.Tag); ok {
 						for _, name := range f.Names {
-							if w := s.writes(info.Defs[name]); w != nil && !slices.Contains(w.texts, text) {
-								w.texts = append(w.texts, text)
-							}
+							s.writes(info.Defs[name], written{text: text, constant: true})
 						}
 					}
 				}
@@ -126,9 +180,8 @@ func (s *slicer) scanSettings(p *packages.Package) {
 				for _, elt := range n.Elts {
 					if kv, ok := elt.(*ast.KeyValueExpr); ok {
 						if key, ok := kv.Key.(*ast.Ident); ok {
-							if w := s.writes(info.Uses[key]); w != nil && !w.text(info, kv.Value) {
-								w.other, w.always = true, true
-							}
+							text, ok := textConstant(info, kv.Value)
+							s.writes(info.Uses[key], written{text, ok, true, fn})
 						}
 					}
 				}
@@ -141,15 +194,22 @@ func (s *slicer) scanSettings(p *packages.Package) {
 					if !ok {
 						continue
 					}
-					w := s.writes(info.Uses[sel.Sel])
-					if w == nil || len(n.Lhs) == len(n.Rhs) && n.Tok == token.ASSIGN && w.text(info, n.Rhs[i]) {
-						continue
+					w := written{always: sure[n], in: fn}
+					if len(n.Lhs) == len(n.Rhs) && n.Tok == token.ASSIGN {
+						w.text, w.constant = textConstant(info, n.Rhs[i])
 					}
-					w.other, w.always = true, w.always || sure[n]
+					s.writes(info.Uses[sel.Sel], w)
 				}
 			}
 			return true
-		})
+		}
+		for _, d := range file.Decls {
+			fn = nil
+			if fd, ok := d.(*ast.FuncDecl); ok {
+				fn, _ = info.Defs[fd.Name].(*types.Func)
+			}
+			ast.Inspect(d, visit)
+		}
 	}
 }
 
