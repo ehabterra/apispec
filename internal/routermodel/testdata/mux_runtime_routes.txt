@@ -375,7 +375,6 @@ mux_strip_prefix_mount GET /api/docs/dd
 mux_strip_prefix_mount GET /d/dd2
 mux_strip_prefix_mount GET /h/hh
 mux_strip_prefix_mount GET /k/ka
-mux_strip_prefix_mount GET /p
 mux_strip_prefix_mount GET /strip/s
 mux_strip_prefix_mount GET /v/vv
 mux_variadic_methods  /partly
@@ -454,6 +453,9 @@ reused_group_main_mux ANY /sw/def/x
 route_helper_literal_mux GET /api/orders/{id}
 route_helper_literal_mux GET /api/users
 route_helper_literal_mux POST /api/orders
+security_from_code_mux GET /no/open
+security_from_code_mux GET /yes/key
+security_from_code_mux GET /yes2/basic
 var_group_plain_mux GET /v/as-b
 var_group_plain_mux GET /v/as/as-x
 var_group_plain_mux GET /v/b

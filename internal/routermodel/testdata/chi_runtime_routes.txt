@@ -753,6 +753,47 @@ runtime_content_type_chi GET /runtime-text
 runtime_content_type_chi GET /two-const-200
 runtime_content_type_chi GET /two-const-201
 runtime_content_type_chi GET /undeclared-bytes
+security_from_code_chi GET /no/blockedOnly main.blockedOnly.func1
+security_from_code_chi GET /no/closureWrite main.closureWrite
+security_from_code_chi GET /no/defaulted main.defaulted
+security_from_code_chi GET /no/disabled main.disabled.func1
+security_from_code_chi GET /no/disabledInside main.disabledInside.func1
+security_from_code_chi GET /no/echoBack main.echoBack
+security_from_code_chi GET /no/guest main.guest
+security_from_code_chi GET /no/lang main.lang
+security_from_code_chi GET /no/logOnly main.logOnly
+security_from_code_chi GET /no/nCtx main.nCtx
+security_from_code_chi GET /no/nEitherReq main.nEitherReq
+security_from_code_chi GET /no/nFallbackConst main.nFallbackConst
+security_from_code_chi GET /no/nGuest main.nGuest
+security_from_code_chi GET /no/nGuestUser main.nGuestUser
+security_from_code_chi GET /no/nLoose main.nLoose
+security_from_code_chi GET /no/optional main.optional
+security_from_code_chi GET /no/optionalAnd main.optionalAnd
+security_from_code_chi GET /no/options main.options
+security_from_code_chi GET /no/skipPath main.skipPath
+security_from_code_chi GET /no/tenant main.tenant
+security_from_code_chi GET /yes/bearerCut main.bearerCut
+security_from_code_chi GET /yes/bearerPrefix main.bearerPrefix.func1
+security_from_code_chi GET /yes/bearerSplit main.bearerSplit
+security_from_code_chi GET /yes/cookieSwitch main.cookieSwitch
+security_from_code_chi GET /yes/delegated main.delegated
+security_from_code_chi GET /yes/headerOrQuery main.headerOrQuery
+security_from_code_chi GET /yes/keyConst main.keyConst
+security_from_code_chi GET /yes/keyElse main.keyElse
+security_from_code_chi GET /yes/keyLoop main.keyLoop
+security_from_code_chi GET /yes/keyMap main.keyMap
+security_from_code_chi GET /yes/keyPositive main.keyPositive
+security_from_code_chi GET /yes/paramKey main.paramKey.func1
+security_from_code_chi GET /yes/stacked main.keyConst,main.bearerCut
+security_from_code_chi GET /yes/twoKeys main.twoKeys
+security_from_code_chi GET /yes/yAnywhere main.yAnywhere
+security_from_code_chi GET /yes/yFallback main.yFallback
+security_from_code_chi GET /yes/yFallback3 main.yFallback3
+security_from_code_chi GET /yes/yInlineAny main.yInlineAny
+security_from_code_chi GET /yes/yMethod main.yMethod
+security_from_code_chi GET /yes/yTokenErr main.yTokenErr
+security_from_code_chi GET /yes/yTokenOf main.yTokenOf
 serializer_pattern_gated GET /widgets/1
 serializer_pattern_gated POST /widgets
 shared_body_helper POST /api/alpha

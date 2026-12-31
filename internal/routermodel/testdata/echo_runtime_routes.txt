@@ -403,6 +403,9 @@ runtime_content_type_echo GET /runtime-text
 runtime_content_type_echo GET /two-const-200
 runtime_content_type_echo GET /two-const-201
 runtime_content_type_echo GET /undeclared-bytes
+security_from_code_echo GET /no/other
+security_from_code_echo GET /yes/bearer
+security_from_code_echo GET /yes/cookie
 sse_event_stream_echo GET /direct
 sse_event_stream_echo GET /events
 sse_event_stream_echo GET /flush

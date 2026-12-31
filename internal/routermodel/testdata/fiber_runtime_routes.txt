@@ -333,6 +333,10 @@ runtime_content_type_fiber GET /runtime-text
 runtime_content_type_fiber GET /two-const-200
 runtime_content_type_fiber GET /two-const-201
 runtime_content_type_fiber GET /undeclared-bytes
+security_from_code_fiber GET /no/default
+security_from_code_fiber GET /yes/bearer
+security_from_code_fiber GET /yes/cookie
+security_from_code_fiber GET /yes/k/key
 sse_event_stream_fiber GET /ctxset
 sse_event_stream_fiber GET /declared
 sse_event_stream_fiber GET /empty
