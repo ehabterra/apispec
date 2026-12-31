@@ -1461,6 +1461,9 @@ func (in *interp) pure(pkg, name string, args []value, avs []ssa.Value) (value, 
 			}
 		}
 		return out, true
+	case "errors.New", "fmt.Errorf":
+		// Which error it is stays unknown, but it is never nil.
+		return in.one(aBox{types.Universe.Lookup("error").Type(), in.tup(in.unk(name))}), true
 	case "strconv.Itoa":
 		return in.text([][]string{in.texts(avs[0], args[0])}, func(p []string) string { return p[0] }), true
 	}

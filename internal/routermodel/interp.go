@@ -19,6 +19,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -97,6 +98,13 @@ type frame struct {
 	done   bool     // some path returned
 	defers []func() // deferred calls, run where the function ends
 	shape  *shape
+	inside []*round // the loops being read, outermost first
+}
+
+// round is one reading of a loop's body.
+type round struct {
+	l    *loop
+	left bool // some path went from the body to the code after the loop
 }
 
 // shape is what the interpreter needs to know about a function's blocks.
@@ -369,7 +377,7 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 	_, counted := h.Instrs[len(h.Instrs)-1].(*ssa.If)
 	var prev *node
 	was := map[ssa.Value]value{}
-	for round := 0; ; round++ {
+	for n := 0; ; n++ {
 		if joined {
 			f.ctx = in.ctx(base, at, -1)
 			next := in.joinStates(prev, f.in[h])
@@ -380,32 +388,35 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 				changed = changed || !slices.Equal(v, was[p])
 				f.pend[p] = v
 			}
-			if !changed || round > maxRounds+20 {
+			if !changed || n > maxRounds+20 {
 				f.live[h] = false
 				break
 			}
 		} else {
-			f.ctx = in.ctx(base, at, round)
+			f.ctx = in.ctx(base, at, n)
 		}
 		prev = f.in[h]
 		for _, p := range phis(h) {
 			was[p] = f.pend[p]
 		}
 		f.open[h] = false
+		this := &round{l: l}
+		f.inside = append(f.inside, this)
 		in.region(f, l, h)
+		f.inside = f.inside[:len(f.inside)-1]
 		if in.over {
 			break
 		}
-		for _, v := range l.out {
-			exits[v] = in.join(exits[v], f.env[v])
+		// What a round that goes on had made is not seen after the loop.
+		if this.left {
+			for _, v := range l.out {
+				exits[v] = in.join(exits[v], f.env[v])
+			}
 		}
 		if !f.live[h] {
-			if !joined && round > 0 && len(exits) > 0 && !in.leavesEarly(l, h) {
-				exits = map[ssa.Value]value{} // only the last round leaves the loop
-			}
 			break
 		}
-		if !joined && (f.open[h] || !counted || round >= maxRounds || in.exhausted) {
+		if !joined && (f.open[h] || !counted || n >= maxRounds || in.exhausted) {
 			joined = true
 		}
 	}
@@ -413,16 +424,6 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		f.env[v] = w
 	}
 	f.ctx = base
-}
-
-// leavesEarly reports a way out of the loop other than its condition.
-func (in *interp) leavesEarly(l *loop, h *ssa.BasicBlock) bool {
-	for b := range l.body {
-		if b != h && slices.ContainsFunc(b.Succs, func(s *ssa.BasicBlock) bool { return !l.body[s] }) {
-			return true
-		}
-	}
-	return false
 }
 
 func (in *interp) widen(v value) value {
@@ -513,6 +514,9 @@ func b2i(b bool) int {
 
 func (in *interp) flow(f *frame, from *ssa.BasicBlock, arm int) {
 	to := from.Succs[arm]
+	for _, r := range f.inside {
+		r.left = r.left || !r.l.body[to]
+	}
 	// Both arms may lead to one block; count which of the edges this one is.
 	nth := 0
 	for _, s := range from.Succs[:arm] {
@@ -807,6 +811,8 @@ func (in *interp) element(c *cell, el types.Type, idx value, off, n int) []*cell
 			if !hasHole(i.s) {
 				return []*cell{in.sub(c, "[:"+i.s+"]", el)}
 			}
+		case aBool:
+			return []*cell{in.sub(c, boolKey(i.b), el)}
 		}
 	}
 	return in.elements(c, el)
@@ -1213,6 +1219,8 @@ func (in *interp) mapUpdate(f *frame, x *ssa.MapUpdate) {
 				}
 			case aNum:
 				sel, strong = index(int(k.n)), len(ks) == 1 && len(ms) == 1
+			case aBool:
+				sel, strong = boolKey(k.b), len(ks) == 1 && len(ms) == 1
 			}
 			c := in.sub(m.c, sel, el)
 			in.assign(c, in.val(f, x.Value), strong)
@@ -1226,18 +1234,44 @@ func (in *interp) lookup(f *frame, x *ssa.Lookup) (out value) {
 	if !ok {
 		return nil
 	}
+	var found value
 	for _, id := range in.val(f, x.X) {
 		if a, ok := in.atoms[id].(aRef); ok && !in.escaped(a.c) {
-			out = in.join(out, in.loadAll(in.element(a.c, m.Elem(), in.val(f, x.Index), 0, -1)))
+			at := in.element(a.c, m.Elem(), in.val(f, x.Index), 0, -1)
+			v := in.loadAll(at)
+			out, found = in.join(out, v), in.join(found, in.found(at, v))
 		} else {
-			out = in.join(out, in.unk("element"))
+			out, found = in.join(out, in.unk("element")), in.join(found, in.unk("found"))
 		}
 	}
 	if x.CommaOk {
-		out = in.one(aTup{in.tup(out, in.unk("found"))})
+		out = in.one(aTup{in.tup(out, found)})
 	}
 	return out
 }
+
+// found says whether a map holds the key whose elements are at, with v read from
+// them. A key that only some paths wrote reads as the zero value too, and one
+// that code not read may write as "not known": neither is decided.
+func (in *interp) found(at []*cell, v value) value {
+	if len(at) == 1 && at[0].sel != anyIndex && !aggregate(at[0].typ) {
+		zero := in.zero(at[0].typ)
+		if !in.present(at[0]) {
+			if slices.Equal(v, zero) {
+				return in.one(aBool{false})
+			}
+		} else if len(v) > 0 && !slices.ContainsFunc(v, func(id int32) bool {
+			_, unknown := in.atoms[id].(aUnk)
+			return unknown || slices.Contains(zero, id)
+		}) {
+			return in.one(aBool{true})
+		}
+	}
+	return in.unk("found")
+}
+
+// boolKey names the element of a map with a bool key.
+func boolKey(b bool) string { return "[=" + strconv.FormatBool(b) + "]" }
 
 func (in *interp) next(f *frame, x *ssa.Next) value {
 	r := x.Iter.(*ssa.Range)
@@ -1318,6 +1352,14 @@ func (in *interp) assert(f *frame, x *ssa.TypeAssert) value {
 	for _, id := range in.val(f, x.X) {
 		switch a := in.atoms[id].(type) {
 		case aBox:
+			if types.IsInterface(a.t) { // the type in it is not known
+				if toIfc && types.Implements(a.t, ifc) {
+					out, yes = in.join(out, in.one(a)), true
+				} else {
+					out, yes, no = in.join(out, in.unk("asserted")), true, true
+				}
+				continue
+			}
 			switch {
 			case toIfc && types.Implements(a.t, ifc):
 				out, yes = in.join(out, in.one(a)), true
@@ -1402,6 +1444,11 @@ func (in *interp) fold(op token.Token, l, r value) value {
 
 // equal is 1 for equal, -1 for different, 0 for not known.
 func (in *interp) equal(a, b atom) int {
+	if x, ok := a.(aBox); ok {
+		if y, ok := b.(aBox); ok && !types.Identical(x.t, y.t) && !types.IsInterface(x.t) && !types.IsInterface(y.t) {
+			return -1 // interfaces that hold two types
+		}
+	}
 	if x, ok := a.(aBox); ok {
 		a = in.atoms[x.v.vs[0][0]]
 		if _, null := b.(aNull); null {
