@@ -847,8 +847,8 @@ func (in *interp) appendTo(args []value, ci ssa.CallInstruction, ctx int32) valu
 		in.born(c)
 		for i, v := range append(a, b...) {
 			d := in.sub(c, index(i), st.Elem())
-			in.assign(d, v, true)
 			in.born(d)
+			in.assign(d, v, true)
 		}
 		return in.one(aSeq{c, 0, len(a) + len(b)})
 	}
@@ -857,7 +857,7 @@ func (in *interp) appendTo(args []value, ci ssa.CallInstruction, ctx int32) valu
 	for _, v := range append(a, b...) {
 		if len(v) > 0 {
 			in.assign(d, v, !in.present(d))
-			in.born(d)
+			in.written(d)
 		}
 	}
 	return in.one(aSeq{c, 0, -1})
@@ -926,7 +926,7 @@ func (in *interp) router(k typeKind, name string, recv value, args []value, avs 
 		case aObj:
 			o = a.o
 		case aUnk:
-			o = in.unknownObject(k, a.label, ctx)
+			o = in.unknownObject(k, bare(a.label), ctx)
 		default:
 			o = in.unknownObject(k, name, ctx)
 		}

@@ -375,8 +375,8 @@ const holeMark = "\x00"
 
 // hole is a piece of text that is not known, named after the expression.
 func hole(label string) string {
-	if label == "" {
-		label = "unknown"
+	if bare(label) == "" {
+		label += "unknown"
 	}
 	return holeMark + label + holeMark
 }
@@ -387,7 +387,7 @@ func hasHole(s string) bool { return strings.Contains(s, holeMark) }
 func holes(s string) (names []string) {
 	parts := strings.Split(s, holeMark)
 	for i := 1; i < len(parts); i += 2 {
-		names = append(names, strings.TrimPrefix(parts[i], settingMark))
+		names = append(names, bare(parts[i]))
 	}
 	return names
 }
@@ -403,7 +403,7 @@ func distinct(s string) string {
 		}
 	}
 	for i := 1; i < len(parts); i += 2 {
-		name := strings.TrimPrefix(parts[i], settingMark)
+		name := bare(parts[i])
 		one := name
 		for n := 2; taken[one]; n++ {
 			one = name + strconv.Itoa(n)
@@ -421,7 +421,7 @@ var declaredName = regexp.MustCompile(`\{(\w+)|[:*](\w+)`)
 func render(s string) string {
 	parts := strings.Split(s, holeMark)
 	for i := 1; i < len(parts); i += 2 {
-		parts[i] = "{" + strings.TrimPrefix(parts[i], settingMark) + "}"
+		parts[i] = "{" + bare(parts[i]) + "}"
 	}
 	return strings.Join(parts, "")
 }

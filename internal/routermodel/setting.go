@@ -34,11 +34,26 @@ import (
 // settingMark is the first character of the name of a hole that is a setting.
 const settingMark = "="
 
+// entryMark is the first character of the name of a hole that is in an entry of a
+// list, where which entries there are is only known when the program runs.
+const entryMark = "+"
+
+// bare is the name of a hole without its mark.
+func bare(name string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(name, settingMark), entryMark)
+}
+
+// entryPart is what is known of a part of something that is not known, called
+// label: a part of an entry is in that entry.
+func entryPart(whole aUnk, part string) (string, bool) { return entryMark + part, inEntry(whole) }
+
+func inEntry(a aUnk) bool { return a.label == "element" || strings.HasPrefix(a.label, entryMark) }
+
 // setting is the value of a field or variable that something outside the project
 // may have written.
 func (in *interp) setting(o types.Object, label string) value {
 	v, ok := o.(*types.Var)
-	if !ok || !isString(v.Type()) {
+	if !ok || !isString(v.Type()) || strings.HasPrefix(label, entryMark) {
 		return in.unk(label)
 	}
 	out := in.unk(settingMark + label)

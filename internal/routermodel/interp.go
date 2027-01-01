@@ -635,6 +635,14 @@ func (in *interp) joinStates(a, b *node) *node {
 
 func (in *interp) born(c *cell) { in.put(-c.id, in.one(aBool{true})) }
 
+// written is born for a cell that may have been written before: what was noted of
+// it then, that code outside the project writes it too, still holds.
+func (in *interp) written(c *cell) {
+	if _, ok := in.get(-c.id); !ok {
+		in.born(c)
+	}
+}
+
 func (in *interp) zero(t types.Type) value {
 	if t == nil {
 		return in.unk("")
@@ -677,7 +685,10 @@ func (in *interp) load(c *cell) value {
 	}
 	if in.escaped(c) {
 		v, _ := in.get(c.id)
-		return in.join(v, in.setting(c.field, c.label()))
+		if aggregate(c.typ) && slices.ContainsFunc(in.parts(c), in.present) {
+			v = in.join(v, in.one(aRef{c, true})) // what the project wrote of it
+		}
+		return in.join(v, in.setting(c.field, in.holeName(c)))
 	}
 	if aggregate(c.typ) {
 		return in.one(aRef{c, true})
@@ -696,7 +707,7 @@ func (in *interp) load(c *cell) value {
 		}
 	}
 	if in.writtenElsewhere(c) {
-		v = in.join(v, in.setting(c.field, c.label()))
+		v = in.join(v, in.setting(c.field, in.holeName(c)))
 	}
 	return v
 }
@@ -710,6 +721,27 @@ func (c *cell) label() string {
 	return ""
 }
 
+// holeName is the label of a cell that is not known.
+func (in *interp) holeName(c *cell) string {
+	if in.inEntry(c) {
+		return entryMark + c.label()
+	}
+	return c.label()
+}
+
+// inEntry reports whether a cell is in an entry of a list, or in a copy of one.
+func (in *interp) inEntry(c *cell) bool {
+	for d := c; d != nil; d = d.parent {
+		if d.sel == anyIndex {
+			return true
+		}
+		if v, ok := in.get(-d.id); ok && slices.Contains(v, in.unk("element")[0]) {
+			return true
+		}
+	}
+	return false
+}
+
 // escaped reports that code outside the project was handed the address.
 func (in *interp) escaped(c *cell) bool {
 	for d := c; d != nil; d = d.parent {
@@ -717,7 +749,7 @@ func (in *interp) escaped(c *cell) bool {
 		if d != c && c.field != nil && d.typ != nil && !c.field.Exported() && aggregate(d.typ) {
 			return false
 		}
-		if v, ok := in.get(-d.id); ok && len(v) > 0 && in.atoms[v[len(v)-1]] == (aUnk{"escaped"}) {
+		if v, ok := in.get(-d.id); ok && slices.Contains(v, in.unk("escaped")[0]) {
 			return true
 		}
 	}
@@ -725,6 +757,11 @@ func (in *interp) escaped(c *cell) bool {
 }
 
 func (in *interp) escape(c *cell) { in.put(-c.id, in.unk("escaped")) }
+
+// escapeEntry is escape for what is a copy of an entry that is not known.
+func (in *interp) escapeEntry(c *cell) {
+	in.put(-c.id, in.join(in.unk("escaped"), in.unk("element")))
+}
 
 func (in *interp) writtenElsewhere(c *cell) bool {
 	if c.field == nil {
@@ -789,7 +826,11 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 			}
 			return
 		}
-		in.born(c)
+		if strong {
+			in.born(c)
+		} else {
+			in.written(c)
+		}
 		from := in.share()
 		merged := map[*cell]value{}
 		var kids []*cell
@@ -798,7 +839,11 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 		for _, id := range v {
 			a, ok := in.atoms[id].(aRef)
 			if !ok {
-				in.escape(c)
+				if u, unknown := in.atoms[id].(aUnk); unknown && inEntry(u) {
+					in.escapeEntry(c)
+				} else {
+					in.escape(c)
+				}
 				continue
 			}
 			if a.c == c {
@@ -807,7 +852,11 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 			}
 			sources++
 			if in.escaped(a.c) {
-				in.escape(c)
+				if in.inEntry(a.c) {
+					in.escapeEntry(c)
+				} else {
+					in.escape(c)
+				}
 			}
 			one, fields := map[*cell]value{}, []*cell(nil)
 			in.copyKids(from, a.c, c, one, &fields)
@@ -882,7 +931,7 @@ func (in *interp) copyKids(from *node, src, dst *cell, merged map[*cell]value, k
 			if !ok {
 				v = in.zero(k.typ)
 			}
-			v, ok = in.join(v, in.unk(k.label())), true
+			v, ok = in.join(v, in.unk(in.holeName(k))), true
 		}
 		if ok {
 			if _, had := merged[d]; !had {
@@ -912,7 +961,15 @@ func (in *interp) element(c *cell, el types.Type, idx value, off, n int) []*cell
 		switch i := in.atoms[idx[0]].(type) {
 		case aNum:
 			if i.n >= 0 && i.n < maxElements && (n < 0 || int(i.n) < n) {
-				return []*cell{in.sub(c, index(off+int(i.n)), el)}
+				one := in.sub(c, index(off+int(i.n)), el)
+				if n < 0 && aggregate(el) && !in.present(one) {
+					// The list was made with all its entries in one. For a text, load
+					// looks there.
+					if rest := in.sub(c, anyIndex, el); in.present(rest) {
+						return []*cell{rest}
+					}
+				}
+				return []*cell{one}
 			}
 		case aStr:
 			if !hasHole(i.s) {
@@ -1084,7 +1141,11 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 		for _, id := range in.val(f, x.X) {
 			c, off, n, ok := in.sequence(in.atoms[id])
 			if !ok {
-				out = in.join(out, in.unk("element"))
+				what := "element"
+				if _, one := x.Index.(*ssa.Const); one {
+					what = "value"
+				}
+				out = in.join(out, in.unk(what))
 				continue
 			}
 			if n == 0 {
@@ -1257,10 +1318,18 @@ func (in *interp) unary(f *frame, x *ssa.UnOp) (out value) {
 			case aUnk:
 				if fa, ok := x.X.(*ssa.FieldAddr); ok {
 					fld := fa.X.Type().Underlying().(*types.Pointer).Elem().Underlying().(*types.Struct).Field(fa.Field)
+					if part, ok := entryPart(a, fld.Name()); ok {
+						out = in.join(out, in.unk(part))
+						continue
+					}
 					out = in.join(out, in.setting(fld, fld.Name()))
 					continue
 				}
-				out = in.join(out, in.unk(label(x.X)))
+				name := label(x.X)
+				if part, ok := entryPart(a, name); ok {
+					name = part
+				}
+				out = in.join(out, in.unk(name))
 			}
 		}
 	case token.NOT:
@@ -1303,7 +1372,11 @@ func (in *interp) field(v value, t types.Type, i int, addr bool) (out value) {
 				out = in.join(out, in.unk(fld.Name()))
 			}
 		case aUnk:
-			out = in.join(out, in.setting(fld, fld.Name()))
+			if part, ok := entryPart(a, fld.Name()); ok {
+				out = in.join(out, in.unk(part))
+			} else {
+				out = in.join(out, in.setting(fld, fld.Name()))
+			}
 		}
 	}
 	return out
@@ -1400,7 +1473,7 @@ func (in *interp) lookup(f *frame, x *ssa.Lookup) (out value) {
 			v := in.loadAll(at)
 			out, found = in.join(out, v), in.join(found, in.found(at, v))
 		} else {
-			out, found = in.join(out, in.unk("element")), in.join(found, in.unk("found"))
+			out, found = in.join(out, in.unk("value")), in.join(found, in.unk("found"))
 		}
 	}
 	if x.CommaOk {
@@ -1700,7 +1773,7 @@ func sign(b bool) int {
 // texts lists every text a value can be. "Not known" is one of the answers,
 // written as a hole named after the expression.
 func (in *interp) texts(e ssa.Value, v value) (out []string) {
-	unknown := len(v) == 0
+	unknown, entry := len(v) == 0, false
 	name := ""
 	for _, id := range v {
 		switch a := in.atoms[id].(type) {
@@ -1712,7 +1785,11 @@ func (in *interp) texts(e ssa.Value, v value) (out []string) {
 			out = append(out, in.texts(e, a.v.vs[0])...)
 		case aUnk:
 			unknown = true
-			if a.label != "element" && a.label != "number" {
+			switch a.label {
+			case "element":
+				entry = true
+			case "value", "number":
+			default:
 				name = a.label
 			}
 		default:
@@ -1722,6 +1799,9 @@ func (in *interp) texts(e ssa.Value, v value) (out []string) {
 	if unknown {
 		if name == "" && e != nil {
 			name = label(e)
+		}
+		if entry && name == bare(name) {
+			name = entryMark + name
 		}
 		out = append(out, hole(name))
 	}

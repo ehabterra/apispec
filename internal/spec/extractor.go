@@ -211,6 +211,12 @@ type RouteInfo struct {
 	// Reported instead of documented under a guess, like GroupUnknown.
 	VariableUnknown bool
 
+	// Listed marks a registration made for every entry of a list that is only
+	// filled when the program runs, with the path in the entry (issue #1085). It
+	// stands for routes nobody can count, so it is reported instead of documented
+	// as one of them.
+	Listed bool
+
 	// PrefixUnknown marks one whose call does not tell which router it is given.
 	// It is documented at the path that is known, and reported.
 	PrefixUnknown bool
@@ -2698,6 +2704,7 @@ func addRoute(routes []*RouteInfo, next *RouteInfo, same func(have *RouteInfo) b
 			have.verbsUnread() == next.verbsUnread() &&
 			have.GroupUnknown == next.GroupUnknown &&
 			have.VariableUnknown == next.VariableUnknown &&
+			have.Listed == next.Listed &&
 			sameUpgradeProvenance(have, next) && same(have) {
 			mergeRouteExtraction(have, next)
 			have.PrefixUnknown = have.PrefixUnknown && next.PrefixUnknown

@@ -375,7 +375,8 @@ documented as a string; `echo.QueryParamsBinder`,
   are read when the table is written in the code. When it is filled at run time,
   they cannot be located, so they are **reported and
   left out** rather than documented at the placeholder standing in for the
-  expression. A house router that carries the path on a returned object
+  expression, also on a group whose prefix is known. With a text in front of the
+  entry (`r.GET("/plugins/"+name, h)`), they are documented as `/plugins/{name}`. A house router that carries the path on a returned object
   (`Combo("/x").Get(h).Post(h)`) *is* located — chained, assigned to a variable
   first, or both — except when one variable is **reused** for several builders:
   from the second registration on, every write to the name is a candidate for
