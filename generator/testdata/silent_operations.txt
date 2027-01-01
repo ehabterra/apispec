@@ -30,6 +30,7 @@ append_chain_handler_gin
   POST /grouped
   POST /handed-any
   POST /handed-on
+  POST /held/alone
   POST /mapped
   POST /midway
   POST /ordered
