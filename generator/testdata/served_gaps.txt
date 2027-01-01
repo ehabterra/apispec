@@ -178,6 +178,12 @@ mux_path_prefix_handler
   - GET /handed
   - GET /handed-area
   - GET /noslash
+mux_prefix_names
+  + GET /a/{}/{}/{}
+  + GET /b/{}/{}/{}
+  + GET /c/{}/{}/{}
+  + GET /d/{}/{}/{}
+  - GET /c
 mux_strip_prefix_mount
   + GET /kb/kb2
   + GET /p

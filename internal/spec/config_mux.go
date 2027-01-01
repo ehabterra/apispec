@@ -129,7 +129,7 @@ func DefaultMuxConfig() *APISpecConfig {
 					PathArgIndex:  0,
 					IsMount:       true,
 					PathCatchAll:  "wildcard",
-					RecvTypeRegex: `^github\.com/gorilla/mux\.\*?Router$`,
+					RecvTypeRegex: `^github\.com/gorilla/mux\.\*?Route(r)?$`,
 				},
 				{
 					CallRegex:     `^Subrouter$`,

@@ -34,6 +34,7 @@ func TestTestdata_RouteListRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 	assertExactOperations(t, out, map[string][]string{
 		"/api/plugins/{n}": {"GET"},           // a text says where they all are
 		"/api/base":        {"GET"},           // one setting, at its default
@@ -62,6 +63,7 @@ func TestTestdata_RouteListRuntimeBesideKnown(t *testing.T) {
 		t.Fatal(err)
 	}
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 	assertExactOperations(t, out, map[string][]string{"/api/{p}": {"GET"}})
 	reportsListed(t, gen, "GET /api/{p}")
 }

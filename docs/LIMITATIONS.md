@@ -321,21 +321,6 @@ documented as a string; `echo.QueryParamsBinder`,
   result, a struct field, a map, an index or a reslice, a list with no literal
   initialiser) is not read and is documented as `POST` unless something else
   names the verb.
-- **A gorilla/mux `PathPrefix` that follows another call.** In
-  `r.Host(h).PathPrefix("/v1").Subrouter()` the subrouter's routes are documented
-  without the `/v1`, and `r.Host(h).PathPrefix("/v2").HandlerFunc(f)` documents
-  no operation; `--strict` reports neither
-  ([#833](https://github.com/ehabterra/apispec/issues/833)). A chain that starts
-  with its only `PathPrefix` is read, whether it leads to a `Subrouter()` or to a
-  handler. Of two `PathPrefix` calls without a `Subrouter()` between them only the
-  first is documented
-  ([#1194](https://github.com/ehabterra/apispec/issues/1194)): write
-  `r.PathPrefix("/p").Subrouter().PathPrefix("/q").Subrouter()`.
-- **A gorilla/mux subrouter with `Methods(...)` that is passed to a helper** has its
-  routes twice: with `g := r.PathPrefix("/p").Methods("GET").Subrouter()` and
-  `routes(g)`, `GET /p/a` is documented and so is a `POST /a` that doesn't exist.
-  Put the method on each route instead
-  ([#1222](https://github.com/ehabterra/apispec/issues/1222)).
 - **Static files outside gin, echo and httprouter.** fiber's `app.Static`
   documents no operation, and neither does an `http.FileServer` mounted with
   chi's `Mount`. One passed to chi's or `net/http`'s `Handle`, or to gorilla/mux's
