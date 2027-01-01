@@ -61,7 +61,11 @@ tight.
 A run that passes a limit, or is cancelled, produces no document: the error
 names the stage and what was being read, and the command exits with code 4
 (`--strict` uses 3, a run that failed 1). Should the run not return a few
-seconds after the stop, the command exits by itself.
+seconds after the stop, the command exits by itself. The document is written to
+a temporary file and renamed into place, so a stop leaves the old file or the
+complete new one (a pipe, a device and a file that cannot be replaced are
+written directly). Diagram, metadata and effective-config files that were
+complete before the stop stay.
 
 ### Two node budgets, not one
 

@@ -17,7 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`GenerateFromDirectoryContext`), take effect in every stage, and the `go list`
   that loads the packages is ended with the run. No normal project meets the
   defaults (#1298).
-
 - **Your own auth middleware is documented from its code, without a mapping.** A
   middleware that reads `r.BasicAuth()`, a `Bearer` token, or a header, query value
   or cookie with a constant name, and answers 401 to every request without it, gives
@@ -59,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stopped run no longer leaves a part of a document behind.** The output file
+  is written next to its name and renamed into place, so Ctrl+C or a kill while
+  it is written leaves the old file or the complete new one. A symbolic link, the
+  file's mode and a pipe or device as `--output` work as before (#1298).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
