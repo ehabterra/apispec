@@ -85,6 +85,22 @@ func TestHandleCallExpr_SkipsTupleReturn(t *testing.T) {
 		"tuple-returning calls must not collapse to a single Type")
 }
 
+// TestExprToCallArgument_FuncLitCallWithoutTypesInfo pins that a syntax-only
+// caller (no go/types info) can convert an immediately-invoked function
+// literal without panicking when parameter binding is skipped.
+func TestExprToCallArgument_FuncLitCallWithoutTypesInfo(t *testing.T) {
+	fset := token.NewFileSet()
+	meta := &Metadata{StringPool: NewStringPool()}
+	call, err := parser.ParseExprFrom(fset, "expr.go", "func() {}()", 0)
+	if err != nil {
+		t.Fatalf("ParseExprFrom: %v", err)
+	}
+
+	arg := ExprToCallArgument(call, nil, "pkg", fset, meta)
+	assert.NotNil(t, arg)
+	assert.Equal(t, KindCall, arg.GetKind())
+}
+
 func TestHandleIndexListExpr(t *testing.T) {
 	fset := token.NewFileSet()
 	info := &types.Info{}
@@ -436,4 +452,41 @@ func f() {
 	// Without type information there is no fact to record.
 	lit := &ast.CompositeLit{Type: &ast.Ident{Name: "health"}}
 	assert.Empty(t, handleCompositeLit(lit, nil, "p", fset, meta).GetType())
+}
+
+func TestHandleCompositeLit_RecordsElidedElementTypes(t *testing.T) {
+	const src = `package p
+
+type Item struct{}
+
+var _ = [][2]*Item{1: {0: {}}}
+var _ = []Item{{}}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	meta := &Metadata{StringPool: NewStringPool()}
+
+	var got []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if ok && lit.Type == nil {
+			arg := ExprToCallArgument(lit, info, "p", fset, meta)
+			assert.Equal(t, KindCompositeLit, arg.GetKind())
+			assert.Equal(t, arg.GetType(), arg.X.GetRaw())
+			got = append(got, arg.GetType())
+		}
+		return true
+	})
+	assert.Equal(t, []string{"[2]*p.Item", "*p.Item", "p.Item"}, got)
+
+	arg := handleCompositeLit(&ast.CompositeLit{}, nil, "p", fset, meta)
+	assert.Empty(t, arg.GetType())
+	assert.Empty(t, arg.X.GetRaw())
 }

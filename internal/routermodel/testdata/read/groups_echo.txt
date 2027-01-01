@@ -1,0 +1,16 @@
+ANY /any github.com/labstack/echo/v4/middleware.Recover
+DELETE /b/in/w github.com/labstack/echo/v4/middleware.Recover,auth,role
+GET /a github.com/labstack/echo/v4/middleware.Recover
+GET /a/x github.com/labstack/echo/v4/middleware.Recover
+GET /after github.com/labstack/echo/v4/middleware.Recover,auth,role
+GET /before github.com/labstack/echo/v4/middleware.Recover
+GET /cond github.com/labstack/echo/v4/middleware.Recover|github.com/labstack/echo/v4/middleware.Recover,auth
+GET /empty github.com/labstack/echo/v4/middleware.Recover
+GET /file github.com/labstack/echo/v4/middleware.Recover
+GET /gone github.com/labstack/echo/v4/middleware.Recover
+GET /static* github.com/labstack/echo/v4/middleware.Recover
+GET /wrap github.com/labstack/echo/v4/middleware.Recover,github.com/labstack/echo/v4.WrapHandler
+GET,POST /match github.com/labstack/echo/v4/middleware.Recover
+PATCH /add github.com/labstack/echo/v4/middleware.Recover
+POST /b/y github.com/labstack/echo/v4/middleware.Recover,auth
+PUT /b/z github.com/labstack/echo/v4/middleware.Recover,auth,role

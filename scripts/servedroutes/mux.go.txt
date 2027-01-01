@@ -1,0 +1,52 @@
+package mux
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+)
+
+// apispecVar is a variable of a path, whose name does not matter.
+var apispecVar = regexp.MustCompile(`\{[^{}]*(\{[^{}]*\}[^{}]*)*\}`)
+
+func init() {
+	http.ApispecDump = append(http.ApispecDump, func(h http.Handler, prefix string) bool {
+		top, ok := h.(*Router)
+		if !ok {
+			return false
+		}
+		_ = top.Walk(func(route *Route, _ *Router, _ []*Route) error {
+			if route.GetHandler() == nil || route.GetError() != nil {
+				return nil
+			}
+			path, err := route.GetPathTemplate()
+			if err != nil {
+				path = "/"
+			}
+			verbs, err := route.GetMethods()
+			if err != nil {
+				verbs = nil
+			}
+			// Path ends its expression, and PathPrefix leaves it open.
+			re, _ := route.GetPathRegexp()
+			around := apispecVar.ReplaceAllString(prefix+path, "{}")
+			limit := http.ApispecLimit{Verbs: verbs, Lets: func(asked string) bool {
+				asked = apispecVar.ReplaceAllString(asked, "{}")
+				return re == "" || asked == around || !strings.HasSuffix(re, "$") && strings.HasPrefix(asked, around)
+			}}
+			if !http.ApispecBehind(route.GetHandler(), prefix, limit) {
+				if len(verbs) == 0 {
+					verbs = []string{"ANY"}
+				}
+				for _, verb := range verbs {
+					http.ApispecRoute(verb, prefix+path, "")
+				}
+			}
+			if _, ok := route.GetHandler().(*Router); ok {
+				return SkipRouter // listed above, and Walk forgets the limit
+			}
+			return nil
+		})
+		return true
+	})
+}

@@ -137,6 +137,15 @@ type Parameter struct {
 	// parsed takes any string, so it wins (see deduplicateParameters). Never
 	// serialised.
 	parsed bool
+
+	// deadFor holds the verbs whose requests never reach the read this
+	// parameter was taken from (see dropDeadParams). Never serialised.
+	deadFor uint16
+
+	// verbs limits the parameter to these HTTP methods, for a route that stands
+	// for several until they are split (see paramsOnVerb).
+	// Never serialised.
+	verbs []string
 }
 
 // MarshalJSON writes Extensions as sibling keys of the parameter's own fields.
@@ -239,6 +248,7 @@ type Schema struct {
 	MinProperties        *int                   `yaml:"minProperties,omitempty" json:"minProperties,omitempty"`
 	MaxProperties        *int                   `yaml:"maxProperties,omitempty" json:"maxProperties,omitempty"`
 	Enum                 []interface{}          `yaml:"enum,omitempty" json:"enum,omitempty"`
+	Nullable             bool                   `yaml:"nullable,omitempty" json:"nullable,omitempty"` // OpenAPI 3.0 only; 3.1 has `type: "null"` (see lowerNullTypes)
 	Discriminator        *Discriminator         `yaml:"discriminator,omitempty" json:"discriminator,omitempty"`
 	XML                  *XML                   `yaml:"xml,omitempty" json:"xml,omitempty"`
 	ExternalDocs         *ExternalDocumentation `yaml:"externalDocs,omitempty" json:"externalDocs,omitempty"`

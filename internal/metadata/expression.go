@@ -34,6 +34,14 @@ const (
 
 // ExprToCallArgument returns a structured CallArgument for an expression.
 func ExprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *token.FileSet, meta *Metadata) *CallArgument {
+	arg := exprToCallArgument(expr, info, pkgName, fset, meta)
+	if meta != nil {
+		meta.noteReceiverTemplate(arg, expr, info)
+	}
+	return arg
+}
+
+func exprToCallArgument(expr ast.Expr, info *types.Info, pkgName string, fset *token.FileSet, meta *Metadata) *CallArgument {
 	if expr == nil {
 		arg := NewCallArgument(meta)
 		arg.SetKind(KindRaw)
@@ -278,6 +286,9 @@ func handleSelector(e *ast.SelectorExpr, info *types.Info, pkgName string, fset 
 	arg.SetType(typeStr)
 	arg.SetPosition(meta.positionString(e.Pos(), fset))
 	arg.ReceiverType = receiverArg
+	if typeArgs := methodValueTypeArgs(e, info); typeArgs != nil {
+		arg.ReceiverGeneric = &ReceiverGeneric{TypeArgs: typeArgs}
+	}
 	setConstStringValue(arg, e, info)
 
 	return arg
@@ -312,12 +323,19 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 		arg := ExprToCallArgument(a, info, pkgName, fset, meta)
 		args[i] = arg
 	}
-	fun := ExprToCallArgument(e.Fun, info, pkgName, fset, meta)
+	fun := ExprToCallArgument(calledFuncExpr(e.Fun, info), info, pkgName, fset, meta)
 
 	arg := NewCallArgument(meta)
 	arg.Fun = fun
 	arg.Args = args
 	arg.SetPosition(meta.positionString(e.Pos(), fset))
+	// factory()(7): the outer invocation is keyed by its Lparen (callPosition).
+	if _, ok := ast.Unparen(e.Fun).(*ast.CallExpr); ok && meta != nil {
+		if meta.directInvocPos == nil {
+			meta.directInvocPos = map[*CallArgument]string{}
+		}
+		meta.directInvocPos[fun] = meta.positionString(e.Lparen, fset)
+	}
 
 	// Check if this is a type conversion rather than a function call
 	if isTypeConversion(e, info) {
@@ -333,10 +351,15 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 
 	// Get the *types.Object for the function being called
 	// This is crucial for getting the *declared* generic type parameters
-	extractParamsAndTypeParams(e, info, args, paramArgMap, typeParamMap)
+	called := meta.calledAs(e)
+	extractParamsAndTypeParams(called, info, args, paramArgMap, typeParamMap)
+	if called != e {
+		arg.Runs = ExprToCallArgument(called.Fun, info, pkgName, fset, meta)
+	}
 
 	arg.SetKind(KindCall)
 	arg.Spread = e.Ellipsis.IsValid()
+	arg.HandlerParam = handlerParamOf(e, info)
 	arg.ParamArgMap = paramArgMap
 	arg.TypeParamMap = typeParamMap
 
@@ -354,6 +377,107 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 		}
 	}
 	return arg
+}
+
+// calledFuncExpr drops the written type arguments of a generic function call, so
+// `handle[Item](fn)` records the same callee as `handle(fn)`. The type arguments
+// are kept in the call's TypeParamMap. An index that is not an instantiation,
+// such as `handlers[i](fn)`, is returned as it is.
+func calledFuncExpr(fun ast.Expr, info *types.Info) ast.Expr {
+	var x ast.Expr
+	switch e := fun.(type) {
+	case *ast.IndexExpr:
+		x = e.X
+	case *ast.IndexListExpr:
+		x = e.X
+	default:
+		return fun
+	}
+	if ident := calleeIdent(x); ident != nil && info != nil {
+		if _, isFunc := info.Uses[ident].(*types.Func); isFunc {
+			return x
+		}
+	}
+	return fun
+}
+
+// calleeIdent returns the identifier that names a called function, with or
+// without a package qualifier, or nil when the expression is neither.
+func calleeIdent(expr ast.Expr) *ast.Ident {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e
+	case *ast.SelectorExpr:
+		return e.Sel
+	}
+	return nil
+}
+
+// handlerParamOf reads, from the type checker, whether the function a call
+// invokes has a handler parameter. It is a fact about the signature, so a
+// variable holding the function reads the same as the function itself.
+func handlerParamOf(call *ast.CallExpr, info *types.Info) HandlerParamKind {
+	if info == nil {
+		return HandlerParamUnknown
+	}
+	t := info.TypeOf(call.Fun)
+	if t == nil {
+		return HandlerParamUnknown
+	}
+	sig, ok := t.Underlying().(*types.Signature)
+	if !ok {
+		return HandlerParamUnknown
+	}
+	params := sig.Params()
+	for i := range params.Len() {
+		if isHandlerType(params.At(i).Type()) {
+			return HandlerParamTaken
+		}
+	}
+	return HandlerParamNone
+}
+
+// isHandlerType reports whether t is a handler, or a list of them
+// (`...http.Handler`, `[]http.Handler`): net/http's HandlerFunc, a function
+// taking (http.ResponseWriter, *http.Request, ...) first, or an interface that
+// asks for ServeHTTP alone, which http.Handler is and a project's own
+// `type H http.Handler` too. An interface that asks for more (a router) is not
+// taken for one: a function that is handed a router builds from it.
+func isHandlerType(t types.Type) bool {
+	if list, ok := t.Underlying().(*types.Slice); ok {
+		t = list.Elem()
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Signature:
+		return takesRequest(u)
+	case *types.Interface:
+		if u.NumMethods() != 1 || u.Method(0).Name() != "ServeHTTP" {
+			return false
+		}
+		sig, ok := u.Method(0).Type().(*types.Signature)
+		return ok && takesRequest(sig)
+	}
+	return false
+}
+
+// takesRequest reports whether a function's first parameters are net/http's
+// ResponseWriter and Request.
+func takesRequest(sig *types.Signature) bool {
+	return sig.Params().Len() >= 2 && isNetHTTPNamed(sig.Params().At(0).Type(), "ResponseWriter") && isNetHTTPNamed(sig.Params().At(1).Type(), "Request")
+}
+
+// isNetHTTPNamed reports whether t is net/http's type of that name, or a
+// pointer to it.
+func isNetHTTPNamed(t types.Type, name string) bool {
+	if ptr, ok := types.Unalias(t).(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok {
+		return false
+	}
+	obj := named.Obj()
+	return obj.Pkg() != nil && obj.Pkg().Path() == "net/http" && obj.Name() == name
 }
 
 // handleUnaryExprWithMetadata processes unary expressions with StringPool integration
@@ -526,7 +650,13 @@ func handleCompositeLit(e *ast.CompositeLit, info *types.Info, pkgName string, f
 	// and the schema side reads that alias name.
 	if info != nil {
 		if t := info.TypeOf(e); t != nil {
-			if named, isNamed := types.Unalias(t).(*types.Named); isNamed {
+			if e.Type == nil {
+				// The type checker supplies the enclosing element type, including
+				// the pointer when the literal also elides an address-of.
+				typeName := typeStringOf(meta, types.Unalias(t))
+				typeExpr.SetRaw(typeName)
+				arg.SetType(typeName)
+			} else if named, isNamed := types.Unalias(t).(*types.Named); isNamed {
 				arg.SetType(typeStringOf(meta, named))
 			}
 		}

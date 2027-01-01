@@ -18,6 +18,12 @@ Pipeline (each stage consumes the previous one's output):
    walks the tree with **config-driven patterns** (per-framework
    `config_<framework>.go`) to find routes, request/response bodies, params,
    security.
+   Where a route is served, and behind which middleware, comes from
+   **`internal/routermodel`**: it reads the SSA form of the program and follows
+   the routers through it, with one table per framework (`frameworks.go`).
+   `placed_routes.go` joins the two at the position of the registration call,
+   and `unmet_routes.go` reads the routes the walk did not come to. A wrong path
+   or guard is fixed in the model, not in the walk.
 4. **`internal/spec` mapper** (`mapper.go`, `schema_mapper.go`) — resolves Go
    types to OpenAPI schemas/components.
 5. **`internal/engine`** — orchestrates 1–4; **`internal/core`** detects the

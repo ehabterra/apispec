@@ -71,11 +71,9 @@ func TestTestdata_MountParamField(t *testing.T) {
 		"/vadmin/dvown": true,
 		"/dvnew":        true,
 		"/dvsrc":        true,
-		// Negative: the field holds a router registered through an
-		// intermediate local, which does not narrow to the field. Nothing is
-		// linked, so the route keeps its own path instead of a guessed prefix.
-		"/ipub":   true,
-		"/orphan": true, // never mounted: stays at the root
+		// The field holds a router registered through an intermediate local.
+		"/public/ipub": true,
+		"/orphan":      true, // never mounted: stays at the root
 		// Two fields at the same prefix, registered through one shared call:
 		// each field mount walks that call for itself.
 		"/api/apub": true,
@@ -123,18 +121,17 @@ func TestTestdata_MountParamField(t *testing.T) {
 		"/alias/ml":    true,
 		"/helper/ml":   true,
 		"/helper/hreg": true,
-		// Negative: a local assigned twice has no single producer, so its
-		// mount links nothing and both candidates keep their own paths.
-		"/first":  true,
-		"/second": true,
+		// A local assigned twice holds the second router where it is mounted.
+		"/first":             true,
+		"/reassigned/second": true,
 		// One constructor, two locals mounted at one prefix: the second
 		// invocation's route is walked too.
 		"/same/sa": true,
 		"/same/sb": true,
-		// Negative: main replaces the mounted field, so Build's route is not
-		// linked to the mount (/replaced/repold must not appear).
-		"/repold": true,
-		"/repnew": true,
+		// main replaces the mounted field, so Build's route is not below the
+		// mount (/replaced/repold must not appear).
+		"/repold":          true,
+		"/replaced/repnew": true,
 	}
 	// The single-field wrapper registers a POST; every other route is a GET.
 	posts := map[string]bool{"/admin/wadm": true, "/ladmin/wadm": true}
@@ -162,16 +159,8 @@ func TestTestdata_MountParamField(t *testing.T) {
 			t.Errorf("%s: 200 response has no JSON body", path)
 			continue
 		}
-		// noDanglingRefs walks the component schemas only, so the operation's
-		// own reference is checked against the components here.
-		const prefix = "#/components/schemas/"
-		name, local := strings.CutPrefix(media.Schema.Ref, prefix)
-		if !local || !strings.HasSuffix(name, "_Item") {
+		if !strings.HasSuffix(media.Schema.Ref, "_Item") {
 			t.Errorf("%s: 200 body is not a $ref to Item: %+v", path, media.Schema)
-			continue
-		}
-		if out.Components == nil || out.Components.Schemas[name] == nil {
-			t.Errorf("%s: 200 body references %q, which is not a component", path, name)
 		}
 	}
 

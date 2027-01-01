@@ -110,6 +110,14 @@ func TestSweepResolvePathArg(t *testing.T) {
 	callFunOnly.SetKind(metadata.KindCall)
 	callFunOnly.Fun = sweepIdent(meta, "makePath")
 
+	// conf.BaseUri("/c") or pkg.Fn("/c"): the callee's name is in Fun.Sel.
+	callSelector := metadata.NewCallArgument(meta)
+	callSelector.SetKind(metadata.KindCall)
+	callSelector.Fun = metadata.NewCallArgument(meta)
+	callSelector.Fun.SetKind(metadata.KindSelector)
+	callSelector.Fun.X = sweepIdent(meta, "conf")
+	callSelector.Fun.Sel = sweepIdent(meta, "BaseUri")
+
 	callAnon := metadata.NewCallArgument(meta)
 	callAnon.SetKind(metadata.KindCall)
 
@@ -122,6 +130,7 @@ func TestSweepResolvePathArg(t *testing.T) {
 		{"nil arg", nil, "", ""},
 		{"named call", callNamed, "{mountPoint}", "mountPoint"},
 		{"call named via Fun", callFunOnly, "{makePath}", "makePath"},
+		{"call named via a selector Fun", callSelector, "{BaseUri}", "BaseUri"},
 		{"anonymous call falls back to path", callAnon, "{path}", "path"},
 		{"literal passes through", sweepLit(meta, `"/users"`), "/users", ""},
 	}

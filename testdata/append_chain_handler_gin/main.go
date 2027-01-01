@@ -63,6 +63,12 @@ func (r *router) single(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
 	r.e.POST(p, hs...)
 }
 
+// fieldHeld prepends the router's stored chain before the caller's (issue #882).
+func (r *router) fieldHeld(p string, ms ...gin.HandlerFunc) {
+	hs := append(r.ms, ms...)
+	r.e.POST(p, hs...)
+}
+
 func (r *router) both(p string, h gin.HandlerFunc, ms ...gin.HandlerFunc) {
 	hs := append(ms, h)
 	r.e.POST(p, hs...)
@@ -1174,7 +1180,9 @@ func plainEmptiedAfter(e *gin.Engine, p string, h gin.HandlerFunc, ms ...gin.Han
 
 func main() {
 	e := gin.New()
-	r := &router{e: e}
+	r := &router{e: e, ms: []gin.HandlerFunc{auth}}
+	r.fieldHeld("/held/alone")
+	r.fieldHeld("/held/create", create)
 	r.single("/single", create, auth)
 	r.single("/single/alone", create)
 	r.both("/both", create, auth)

@@ -41,6 +41,7 @@ func DefaultMethodExtractionConfig() *MethodExtractionConfig {
 func DefaultMuxConfig() *APISpecConfig {
 	return &APISpecConfig{
 		Framework: FrameworkConfig{
+			IgnoredHeaders: proxyHeaders(),
 			// A handler passed as a value (r.Handle("/x", h)) is invoked through
 			// http.Handler; without this its body is unreachable (issue #204).
 			HandlerInterfaceMethods: []string{"ServeHTTP"},
@@ -71,11 +72,12 @@ func DefaultMuxConfig() *APISpecConfig {
 					MethodExtraction: DefaultMethodExtractionConfig(),
 				},
 				{
-					CallRegex:        `^Handler$`,
-					HandlerFromArg:   true,
-					HandlerArgIndex:  0,
-					RecvTypeRegex:    `^github\.com/gorilla/mux\.\*?Route$`,
-					MethodExtraction: DefaultMethodExtractionConfig(),
+					CallRegex:              `^Handler$`,
+					HandlerFromArg:         true,
+					HandlerArgIndex:        0,
+					RecvTypeRegex:          `^github\.com/gorilla/mux\.\*?Route$`,
+					RouterHandlerTypeRegex: mountableRouterTypeRegex,
+					MethodExtraction:       DefaultMethodExtractionConfig(),
 				},
 				{
 					CallRegex:        `^Path$`,
@@ -126,7 +128,8 @@ func DefaultMuxConfig() *APISpecConfig {
 					PathFromArg:   true,
 					PathArgIndex:  0,
 					IsMount:       true,
-					RecvTypeRegex: `^github\.com/gorilla/mux\.\*?Router$`,
+					PathCatchAll:  "wildcard",
+					RecvTypeRegex: `^github\.com/gorilla/mux\.\*?Route(r)?$`,
 				},
 				{
 					CallRegex:     `^Subrouter$`,

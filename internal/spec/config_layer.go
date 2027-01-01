@@ -48,7 +48,8 @@ import (
 //     therefore reproduces the defaults exactly instead of reshuffling them.
 //
 // A list written empty (`routePatterns: []`) still means none, as before, and
-// framework.replaceDefaults names the lists that should replace outright.
+// framework.replaceDefaults names the lists that should replace outright; one
+// it names without the file giving any entries is none too.
 func layerFrameworkLists(cfg *APISpecConfig, before, own FrameworkConfig) error {
 	replace := map[string]bool{}
 	for _, name := range own.ReplaceDefaults {
@@ -99,6 +100,13 @@ func layerLists(out, before, own reflect.Value, prefix string, replace, known ma
 			layerLists(out.Field(i), before.Field(i), own.Field(i), path+".", replace, known, added)
 		case reflect.Slice:
 			known[path] = true
+			if replace[path] && own.Field(i).Len() == 0 {
+				// Named but not given is "none". A saved config relies on it: an
+				// emptied list marked omitempty is missing from the file, and
+				// only its name here says that it was emptied (issue #1107).
+				out.Field(i).Set(reflect.MakeSlice(field.Type, 0, 0))
+				continue
+			}
 			if own.Field(i).Len() == 0 || replace[path] {
 				continue
 			}
@@ -111,30 +119,76 @@ func layerLists(out, before, own reflect.Value, prefix string, replace, known ma
 
 // markFromConfig stamps the entries a file added to the lists whose matchers
 // choose by specificity rather than by position — route, mount and security —
-// so the user's entry wins an overlap there too (see RoutePattern.configLayer).
+// so the user's entry wins an overlap there too (see RoutePattern.ConfigLayer).
 // The added entries are the first added[path] of each layered list, and they
 // go one layer above the highest already present, so a config loaded over the
 // result of an earlier load outranks that load's entries as well.
 func markFromConfig(f *FrameworkConfig, added map[string]int) {
 	top := 0
 	for _, p := range f.RoutePatterns {
-		top = max(top, p.configLayer)
+		top = max(top, p.ConfigLayer)
 	}
 	for _, p := range f.MountPatterns {
-		top = max(top, p.configLayer)
+		top = max(top, p.ConfigLayer)
 	}
 	for _, p := range f.SecurityPatterns {
-		top = max(top, p.configLayer)
+		top = max(top, p.ConfigLayer)
 	}
 	layer := top + 1
 	for i := 0; i < added["routePatterns"]; i++ {
-		f.RoutePatterns[i].configLayer = layer
+		f.RoutePatterns[i].ConfigLayer = layer
 	}
 	for i := 0; i < added["mountPatterns"]; i++ {
-		f.MountPatterns[i].configLayer = layer
+		f.MountPatterns[i].ConfigLayer = layer
 	}
 	for i := 0; i < added["securityPatterns"]; i++ {
-		f.SecurityPatterns[i].configLayer = layer
+		f.SecurityPatterns[i].ConfigLayer = layer
+	}
+}
+
+// MissingPresetLists names the framework lists in own that drop at least one
+// entry of the preset in before. The UI edits whole lists, so a saved config
+// must name such a list in replaceDefaults; otherwise loading the file adds
+// the omitted preset entries back. A nil list was not submitted and is left
+// alone, unless own already names it in replaceDefaults: a config loaded from a
+// file comes back that way when the file emptied the list, since JSON leaves the
+// empty list out (issue #1107). A list that keeps every preset entry is not
+// named, so its added entries still get the configLayer mark that lets them win
+// an overlap.
+func MissingPresetLists(before, own FrameworkConfig) []string {
+	var out []string
+	named := map[string]bool{}
+	for _, name := range own.ReplaceDefaults {
+		named[name] = true
+	}
+	collectMissingPresetLists(reflect.ValueOf(before), reflect.ValueOf(own), "", named, &out)
+	sort.Strings(out)
+	return out
+}
+
+func collectMissingPresetLists(before, own reflect.Value, prefix string, named map[string]bool, out *[]string) {
+	typ := before.Type()
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		name := yamlName(field)
+		if name == "" || name == "replaceDefaults" {
+			continue
+		}
+		path := prefix + name
+		switch field.Type.Kind() {
+		case reflect.Struct:
+			collectMissingPresetLists(before.Field(i), own.Field(i), path+".", named, out)
+		case reflect.Slice:
+			if own.Field(i).IsNil() && !named[path] {
+				continue
+			}
+			for j := 0; j < before.Field(i).Len(); j++ {
+				if !containsEqual(own.Field(i), before.Field(i).Index(j)) {
+					*out = append(*out, path)
+					break
+				}
+			}
+		}
 	}
 }
 

@@ -31,7 +31,13 @@ import (
 // own parameters — and that used to win, producing one junk route (`/{path}` with
 // `operationId: net/http.HandlerFunc`) and none of the real ones (issue #221).
 func wrapperRouterConfig() *intspec.APISpecConfig {
-	const recv = `^github\.com/ehabterra/apispec/testdata/wrapper_router\.\*?Router$`
+	return houseRouterConfig("wrapper_router")
+}
+
+// houseRouterConfig is wrapperRouterConfig for any fixture that carries the same
+// Router type.
+func houseRouterConfig(fixture string) *intspec.APISpecConfig {
+	recv := `^github\.com/ehabterra/apispec/testdata/` + fixture + `\.\*?Router$`
 
 	cfg := intspec.DefaultChiConfig()
 	cfg.Framework.RoutePatterns = append([]intspec.RoutePattern{

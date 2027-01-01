@@ -40,6 +40,7 @@ package spec
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -95,6 +96,50 @@ type LazyTree struct {
 	// the Group call, not under main) — mirrored here by excluding them from
 	// the plain caller expansion.
 	claimed map[*metadata.CallGraphEdge]bool
+	// groupUnknown marks a registration a function literal makes on a variable of
+	// the function around it, when the literal runs after the variable may have
+	// changed (issue #1061).
+	groupUnknown map[string]bool
+	// capturedJoined are the registrations joinCaptured moved onto the variable
+	// they read. capturedUnder lists those a parameter of a function literal
+	// declares and nothing claimed: the literal is called by the router, so no
+	// call site binds the parameter, and the call belongs with the literal's
+	// own calls (issue #1124).
+	capturedJoined []*metadata.CallGraphEdge
+	capturedUnder  map[string][]*metadata.CallGraphEdge
+	// helperRoutes are the registrations placed by the calls of the function
+	// literal they are written in (see routeHelpers).
+	helperRoutes []helperRoute
+	// fieldMounts memoizes mountsOfField.
+	fieldMounts map[*metadata.CallArgument]map[string]bool
+	// argWrite is the producer of a reused variable named as a call's argument,
+	// by the write that certainly reaches the call (#1053). A call that several
+	// writes may reach has no entry.
+	argWrite map[argSite]*metadata.AssignmentLink
+	// argWrites is the writes that may reach such a call when there are several:
+	// a helper's calls on its parameter are bound to each of them (#1071).
+	argWrites map[argSite][]*metadata.AssignmentLink
+	// groupWrites is the writes of the variables that hold one of several groups
+	// at some call, by the call that makes the group (see groupLineage).
+	groupWrites map[*metadata.CallGraphEdge]groupWrite
+	// copyWrites is the links addCopyWrites made: writes that copy another router
+	// variable, with no call of their own.
+	copyWrites map[*metadata.AssignmentLink]bool
+	// copyEdges is the calls those links stand for.
+	copyEdges map[*metadata.CallGraphEdge]bool
+	// groupWriteAt names, by producer key, the call of each groupWrites entry.
+	groupWriteAt map[string]*metadata.CallGraphEdge
+	// mountPrefix reports whether a call mounts or groups routes under a prefix
+	// of its own. Installed by the extractor, as edgeMatches is; nil adds none.
+	mountPrefix func(*metadata.CallGraphEdge) bool
+	// scopesCallback reports whether a call runs the function it is handed on a
+	// router of its own (Route, Group, Mount). Installed by the extractor; nil
+	// means no call does.
+	scopesCallback func(*metadata.CallGraphEdge) bool
+	// mountSites are the calls mountPrefix accepts, by useSite (see mountsAmong).
+	mountSites map[string]bool
+	// reachMemo is reachKnown's answers by function and parameter.
+	reachMemo map[string]bool
 	// calleeKeyAt maps a call site (position + callee name) to the node key of
 	// the edge written there; see argProducerKey.
 	calleeKeyAt map[string][]string
@@ -189,10 +234,31 @@ type LazyTree struct {
 	// (a group closure, where one route's expansion is eating another's budget)
 	// is exactly the distinction the number alone cannot make.
 	instanceTruncations int
-	instanceFirstScope  string
-	instanceFirstLimit  int
-	instanceFirstKey    string
-	instanceWarned      bool
+
+	// childLimitKeys is the set of functions that had a call dropped by
+	// MaxChildrenPerNode, keyed by the function the dropped call sits in, so one
+	// function is one finding however many copies of its node the tree holds.
+	// Only route wiring is recorded: a drop outside any route, or of a call that
+	// registers a route or leads to one. Nothing is rendered until the first
+	// drop (issue #1204).
+	childLimitKeys map[childLimitFunc]struct{}
+
+	// cutArgs holds, for each call with more arguments than MaxArgsPerFunction,
+	// the ones that were left out, and cutArgEdges those calls in the order they
+	// were planned. argCutMatters is the subset where a left-out argument leads
+	// to something the document is made of: only those are reported, once the
+	// call is expanded, keyed by position in argLimitKeys so a call is one
+	// finding however many copies of it the tree holds (issue #1212).
+	cutArgs       map[*metadata.CallGraphEdge][]childSpec
+	cutArgEdges   []*metadata.CallGraphEdge
+	argCutMatters map[*metadata.CallGraphEdge]bool
+	argLimitKeys  map[argLimitKey]*metadata.CallGraphEdge
+	reachCut      map[planKey]bool // see canReachCut
+
+	instanceFirstScope string
+	instanceFirstLimit int
+	instanceFirstKey   string
+	instanceWarned     bool
 
 	// assignIndex mirrors the eager tree's assignmentIndex byte-for-byte: the
 	// SAME assignmentKey composition (name, pkg, concrete type, container —
@@ -214,6 +280,13 @@ type LazyTree struct {
 	// field lookup that lands on the option call can step through to the
 	// value that was stored (CartAPIs(...) above).
 	producerArgs map[string][]string
+	// storedProducers holds the producers of the variables and fields that store
+	// a parameter, which the assignIndex winner does not name (see storedArgs).
+	storedProducers map[assignmentKey][]string
+	// producerLink: producer callee ID -> the write of the call that produced
+	// the value, so a route's variable argument can carry a producer outside
+	// the analysed packages itself (see externalProducerEdge).
+	producerLink map[string]*metadata.AssignmentLink
 
 	// nodesBuilt counts distinct callee keys — what MaxNodesPerTree bounds. It is
 	// NOT the number of nodes: see nodesMaterialized, and issue #247 for why the
@@ -240,6 +313,12 @@ type LazyTree struct {
 	// later router wiring. Nested by scope to avoid a key concatenation per
 	// child instantiation (visible in profiles).
 	instanceCount map[int32]map[int32]int
+	// instanceCountVar is instanceCount for the nodes reached through a function
+	// variable. A closure called five times in one handler spent the copies the
+	// handler's own calls need, and a later answer lost its media type
+	// (issue #999). With their own count the two cannot starve each other, and
+	// each stays bounded.
+	instanceCountVar map[int32]map[int32]int
 
 	// keyStrings / keyIDs intern node keys to int32 handles.
 	//
@@ -299,11 +378,22 @@ type LazyTree struct {
 	routeReach     map[string]bool
 	routeReachOnce bool
 
+	// childLimitRouteReach follows only known callees for child-limit reporting.
+	childLimitRouteReach map[string]bool
+	childLimitSearch     map[string]bool
+	droppedCallResults   map[*metadata.CallGraphEdge]droppedCallResult
+
 	// routeScopeNodes counts nodes materialised under each route registration,
 	// indexed by scope id (0 is the shared wiring walk above every
 	// registration). Slice rather than map: ids are dense and handed out in
 	// order, and this is read on every materialised node.
 	routeScopeNodes []int
+	// routeScopeVarNodes is routeScopeNodes for the nodes reached through a
+	// function variable: see instanceCountVar.
+	routeScopeVarNodes map[int32]int
+	// varMoved are the calls a variable call moves beneath another node: see
+	// noteVarMoved.
+	varMoved map[movedCall]bool
 	// routeScopeKeys names the registration each id stands for, for reporting.
 	routeScopeKeys []string
 	// routeScopeCut marks scopes already counted as truncated, so the report
@@ -344,6 +434,11 @@ type LazyTree struct {
 	routeArgs map[*metadata.CallArgument]bool
 	// closureFactories memoizes returnsClosure by callee.
 	closureFactories map[string]bool
+	// returnedFuncs memoizes returnedFunctionKeys by the constructor and result.
+	returnedFuncs map[returnedResult][]string
+	// producerSlot is which result of the producing call a variable was given,
+	// for producerLink, which keeps one variable of a call that has several.
+	producerSlot map[producerVar]int
 
 	// spreadElems memoizes the children a spread chain is replaced by, per
 	// (invocation, call), and where they are written — see spreadElementsFor.
@@ -533,6 +628,19 @@ const (
 // with a 5x per-route budget, which restores them.
 const DefaultMaxInstancesPerKey = 75
 
+// countsIn returns the node counts of one instance scope, made on first use.
+func countsIn(all *map[int32]map[int32]int, scope int32) map[int32]int {
+	if *all == nil {
+		*all = map[int32]map[int32]int{}
+	}
+	counts := (*all)[scope]
+	if counts == nil {
+		counts = map[int32]int{}
+		(*all)[scope] = counts
+	}
+	return counts
+}
+
 // instanceBudget is the cap in force for this tree: the configured value, or the
 // default. It is configurable because the right number depends on a project's
 // shape — an argument node whose subtree reaches 40 routes needs more than one
@@ -594,6 +702,137 @@ func (t *LazyTree) noteInstanceTruncation(scope, route int32, key string, budget
 	fmt.Fprintf(os.Stderr,
 		"Warning: %s limit (%d) reached, dropping repeated call copies (first: key %s in scope %s)\n",
 		name, budget, key, t.instanceFirstScope)
+}
+
+// registers reports whether a call is a route, group or mount registration, or
+// leads to one.
+func (t *LazyTree) registers(edge *metadata.CallGraphEdge) bool {
+	if t.routeMatch == nil || edge == nil {
+		return false
+	}
+	if t.routeMatch(edge) {
+		return true
+	}
+	// A call through a variable (`f := regN; f(m)`) is judged by the function the
+	// variable holds, as buildPlan expands it, and never by a package function
+	// that happens to share the variable's name. A target that cannot be pinned
+	// down expands to nothing, so it leads nowhere. Only one level is followed:
+	// a target that registers through yet another variable is not seen.
+	if edge.CalleeVariable {
+		target := t.calleeVariableTargetKey(edge)
+		return target != "" && t.leadsToRoute(target)
+	}
+	return t.leadsToRoute(edge.Callee.BaseID())
+}
+
+// noteChildLimit records a call MaxChildrenPerNode refused to build, after the
+// checks that decide it would have been built. The cap used to say nothing, so
+// routes registered past it were missing, or documented without the prefix of a
+// group call that was left out, and --strict passed (issue #1204).
+//
+// Keyed by function so a shared helper is one finding. The name is rendered for
+// the first drop only: this runs per refused call.
+func (n *LazyNode) noteChildLimit(edge *metadata.CallGraphEdge, belowRoute bool) {
+	if edge == nil {
+		return
+	}
+	t := n.tree
+	fn := childLimitFunc{edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType}
+	if _, ok := t.childLimitKeys[fn]; ok {
+		return
+	}
+	if belowRoute && !n.registersDroppedCall(edge) {
+		return
+	}
+	if t.childLimitKeys == nil {
+		t.childLimitKeys = map[childLimitFunc]struct{}{}
+	}
+	t.childLimitKeys[fn] = struct{}{}
+	if len(t.childLimitKeys) > 1 {
+		return
+	}
+	fmt.Fprintf(os.Stderr,
+		"Warning: MaxChildrenPerNode limit (%d) reached: more calls on one router, or in one function, than are read. First call left out: %s at %s. Routes may be missing or at a wrong path (raise --max-children)\n",
+		t.limits.MaxChildrenPerNode, t.childLimitName(fn), getString(t.meta, edge.Position))
+}
+
+// noteArgLimit records an expanded call whose arguments past MaxArgsPerFunction
+// would have added to the document. They used to be ignored in silence: a gin
+// route with 100 middleware in one call lost its handler, and --strict passed
+// (issue #1212).
+func (t *LazyTree) noteArgLimit(edge *metadata.CallGraphEdge) {
+	if edge == nil || !t.argCutMatters[edge] {
+		return
+	}
+	key := argLimitKey{edge.Position, edge.Callee.Position}
+	if _, ok := t.argLimitKeys[key]; ok {
+		return
+	}
+	if t.argLimitKeys == nil {
+		t.argLimitKeys = map[argLimitKey]*metadata.CallGraphEdge{}
+	}
+	t.argLimitKeys[key] = edge
+	if len(t.argLimitKeys) > 1 {
+		return
+	}
+	fmt.Fprintf(os.Stderr,
+		"Warning: MaxArgsPerFunction limit (%d) reached: a call has more arguments than are read. First call cut short: %s. Responses or parameters may be missing (raise --max-args)\n",
+		t.limits.MaxArgsPerFunction, t.argLimitName(edge))
+}
+
+// argLimitKey tells the cut calls apart. The calls of one chain begin at the
+// same position, so the position of the callee's name is part of the key.
+type argLimitKey struct{ call, callee int }
+
+// argLimitName renders a cut call as `pkg.caller calls callee at file:line:col`.
+func (t *LazyTree) argLimitName(edge *metadata.CallGraphEdge) string {
+	caller := t.childLimitName(childLimitFunc{edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType})
+	at := getString(t.meta, edge.Callee.Position)
+	if at == "" {
+		at = getString(t.meta, edge.Position)
+	}
+	return caller + " calls " + getString(t.meta, edge.Callee.Name) + " at " + at
+}
+
+// argLimitNames lists the calls the limit cut, sorted, at most max.
+func (t *LazyTree) argLimitNames(max int) []string {
+	names := make([]string, 0, len(t.argLimitKeys))
+	for _, edge := range t.argLimitKeys {
+		names = append(names, t.argLimitName(edge))
+	}
+	sort.Strings(names)
+	if len(names) > max {
+		names = names[:max]
+	}
+	return names
+}
+
+// childLimitFunc identifies a function by its pooled name parts, so recording
+// a drop renders nothing.
+type childLimitFunc struct{ pkg, name, recv int }
+
+func (t *LazyTree) childLimitName(fn childLimitFunc) string {
+	name := getString(t.meta, fn.name)
+	if recv := getString(t.meta, fn.recv); recv != "" {
+		name = "(" + recv + ")." + name
+	}
+	if pkg := getString(t.meta, fn.pkg); pkg != "" {
+		name = pkg + "." + name
+	}
+	return name
+}
+
+// childLimitNames lists the functions the limit cut, sorted, at most max.
+func (t *LazyTree) childLimitNames(max int) []string {
+	names := make([]string, 0, len(t.childLimitKeys))
+	for k := range t.childLimitKeys {
+		names = append(names, t.childLimitName(k))
+	}
+	sort.Strings(names)
+	if len(names) > max {
+		names = names[:max]
+	}
+	return names
 }
 
 // scopeLabelText renders an instance scope for a human. The empty scope is the
@@ -760,7 +999,10 @@ func (t *LazyTree) countKey(key string, scope int32) {
 
 // routeBudgetExhausted reports whether this node's route has spent its own
 // allowance. Scope 0 — the wiring walk — is bounded by budgetExhausted instead.
-func (t *LazyTree) routeBudgetExhausted(scope int32) bool {
+func (t *LazyTree) routeBudgetExhausted(scope int32, viaVar bool) bool {
+	if viaVar {
+		return scope > 0 && t.routeScopeVarNodes[scope] >= t.routeBudget()
+	}
 	return scope > 0 && int(scope) < len(t.routeScopeNodes) && t.routeScopeNodes[scope] >= t.routeBudget()
 }
 
@@ -840,6 +1082,9 @@ type recvKey struct{ name, pkg, fn string }
 func (t *LazyTree) argProducerKey(arg metadata.CallArgument, edge *metadata.CallGraphEdge, producerByVar map[recvKey]string) (string, bool) {
 	switch arg.GetKind() {
 	case metadata.KindIdent:
+		if rel := t.argWrite[argSite{edge, arg.GetName()}]; rel != nil {
+			return producerKeyOf(rel), true
+		}
 		callerFn, callerPkg := getString(t.meta, edge.Caller.Name), getString(t.meta, edge.Caller.Pkg)
 		// A local with no assignment link is read from its own assignment,
 		// never through an origin trace into another body (see localProducer);
@@ -960,6 +1205,9 @@ func (t *LazyTree) buildRelations() {
 	// edges under one arbitrary producer and claiming them away from the
 	// other nine.
 	edgesByRecvVar := map[string][]*metadata.CallGraphEdge{}
+	// Registrations a function literal makes on a variable of the function around
+	// it (issue #1061).
+	var captured []*metadata.CallGraphEdge
 	recvEdgeKey := func(varName string, caller *metadata.Call) string {
 		return varName + "\x00" + caller.BaseID()
 	}
@@ -976,6 +1224,9 @@ func (t *LazyTree) buildRelations() {
 			// claimed and bound with the variable's own calls (issue #718).
 			k := recvEdgeKey(cp.identAlias(edge, edge.CalleeVarName), &edge.Caller)
 			edgesByRecvVar[k] = append(edgesByRecvVar[k], edge)
+			if edge.Capture != nil {
+				captured = append(captured, edge)
+			}
 		}
 	}
 
@@ -983,6 +1234,24 @@ func (t *LazyTree) buildRelations() {
 	// receiverChildren lists and assignIndex winners are independent of the
 	// source map's iteration order (see sortedAssignmentRelationships).
 	rels := sortedAssignmentRelationships(meta)
+	// The call a variable holds is the LAST of its chain, and the chain is
+	// listed beneath its first call (chainChildren), where the registrations
+	// made on the variable hang beneath it. Neither it nor the links between it
+	// and the first call are also calls of the function's own, or calls on the
+	// chain's root variable: listed that way too, they hung a second copy of
+	// those registrations beneath no prefix and no verb, found as a bare route
+	// with the POST default. The first call stays where it is.
+	for _, rel := range slices.Concat(rels, meta.GetWriteLinks()) {
+		for link, up := rel.Edge, t.chainParentOf(rel.Edge); up != nil; link, up = up, t.chainParentOf(up) {
+			t.claimed[link] = true
+			if link.CalleeVarName != "" {
+				k := recvEdgeKey(cp.identAlias(link, link.CalleeVarName), &link.Caller)
+				if i := slices.Index(edgesByRecvVar[k], link); i >= 0 {
+					edgesByRecvVar[k] = slices.Delete(slices.Clone(edgesByRecvVar[k]), i, i+1)
+				}
+			}
+		}
+	}
 	producerByVar := map[recvKey]string{}
 	res := &returnResolver{
 		t:             t,
@@ -997,6 +1266,19 @@ func (t *LazyTree) buildRelations() {
 		visiting:      map[returnMemoKey]bool{},
 	}
 	var claims []receiverClaim
+	// The writes of each variable, by recvEdgeKey, each paired with its own call
+	// (#1053). Read only for a variable routing code uses; every other variable
+	// keeps the pairing below, which is the one every other consumer reads.
+	writes := map[string][]*metadata.AssignmentLink{}
+	for _, rel := range meta.GetWriteLinks() {
+		if getString(meta, rel.Assignment.Func) == getString(meta, rel.Edge.Caller.Name) {
+			local := recvEdgeKey(getString(meta, rel.Assignment.VariableName), &rel.Edge.Caller)
+			writes[local] = append(writes[local], rel)
+		}
+	}
+	t.joinCaptured(captured, edgesByRecvVar, writes, recvEdgeKey)
+	t.addCopyWrites(writes, recvEdgeKey)
+	reused := t.reusedRouteVars(writes, recvEdgeKey)
 	for _, rel := range rels {
 		producerKey := strings.TrimPrefix(rel.Edge.Callee.ID(), "*")
 		// Bare-name key: consumed by TraceVariableOrigin-driven lookups
@@ -1016,12 +1298,15 @@ func (t *LazyTree) buildRelations() {
 			continue
 		}
 		local := recvEdgeKey(vk.name, &rel.Edge.Caller)
+		if reused[local] != nil {
+			continue // its writes are claimed below, each by its own call
+		}
 		res.localRels[local] = append(res.localRels[local], rel)
 		edges := edgesByRecvVar[local]
 		if len(edges) == 0 {
 			continue
 		}
-		claims = append(claims, receiverClaim{rel: rel, edges: edges})
+		claims = append(claims, receiverClaim{rel: rel, edges: edges, local: local})
 		for _, edge := range edges {
 			if prev, seen := res.claimedBy[edge]; seen && prev != rel {
 				res.claimedBy[edge] = nil // reassigned variable: no single parent
@@ -1030,6 +1315,23 @@ func (t *LazyTree) buildRelations() {
 			res.claimedBy[edge] = rel
 		}
 	}
+	// A variable written with more than one group is one group at a time: each
+	// write claims the calls on it, and each call belongs to the group that
+	// reaches it (#1053).
+	for _, local := range slices.Sorted(maps.Keys(reused)) {
+		for _, rel := range reused[local] {
+			res.localRels[local] = append(res.localRels[local], rel)
+			if edges := edgesByRecvVar[local]; len(edges) > 0 {
+				claims = append(claims, receiverClaim{rel: rel, edges: edges, local: local})
+				for _, edge := range edges {
+					if prev, seen := res.claimedBy[edge]; !seen || prev != rel {
+						res.claimedBy[edge] = nil // narrowReusedGroups settles it
+					}
+				}
+			}
+		}
+	}
+	claims = t.narrowReusedGroups(res, claims, reused, recvEdgeKey)
 	// A package-level variable is one variable whichever function reads it, so
 	// its reads are claimed by its assignment in another scope (issue #582).
 	pkgClaims, framed, framer := t.packageVarClaims(rels, res.claimedBy)
@@ -1075,6 +1377,19 @@ func (t *LazyTree) buildRelations() {
 			// answers with the first call site for all of them (issue #636).
 			if res.forwards(arg, edge) {
 				unresolved = append(unresolved, paramClaim{bind: paramBind{arg: arg, edge: edge, param: param}, site: site, edges: paramEdges, forwarded: true})
+				continue
+			}
+			// A variable that may hold one of several groups binds the helper's
+			// calls to each (#1071). The first one alone is what res reads the
+			// binding as: a group the helper returns has one place.
+			if rels := t.argWritesOf(arg, edge); rels[0] != nil {
+				for i, rel := range rels {
+					b := paramBind{arg: arg, edge: edge, param: param, key: producerKeyOf(rel), write: rel}
+					paramClaims = append(paramClaims, paramClaim{bind: b, site: site, edges: paramEdges})
+					if i == 0 {
+						res.bind(site, b, paramEdges)
+					}
+				}
 				continue
 			}
 			producerKey, ok := t.argProducerKey(arg, edge, producerByVar)
@@ -1130,6 +1445,13 @@ func (t *LazyTree) buildRelations() {
 	t.assignIndex = map[assignmentKey]string{}
 	t.assignSlot = map[assignmentKey]int{}
 	t.producerArgs = map[string][]string{}
+	t.storedProducers = map[assignmentKey][]string{}
+	stored := t.newStoredArgs(rels)
+	t.producerLink = map[string]*metadata.AssignmentLink{}
+	t.producerSlot = map[producerVar]int{}
+	for _, rel := range t.argWrite {
+		t.producerLink[producerKeyOf(rel)] = rel
+	}
 	for _, rel := range rels {
 		akey := assignmentKey{
 			Name:      getString(meta, rel.Assignment.VariableName),
@@ -1148,14 +1470,27 @@ func (t *LazyTree) buildRelations() {
 		} else {
 			delete(t.assignSlot, akey) // last write wins, as for assignIndex
 		}
+		if ids, ok := stored.producers(rel); ok {
+			t.storedProducers[akey] = ids
+		} else {
+			delete(t.storedProducers, akey)
+		}
 
 		// Step-through for option/builder producers: the values the producing
 		// call was given (WithCartRouter(cartRest.CartAPIs(app)) stores
 		// CartAPIs' result, not WithCartRouter's).
 		edge := rel.Edge
-		t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], edge.Args,
-			recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, producerByVar)
+		t.producerLink[producerID] = rel
+		t.producerSlot[producerVar{producerID, getString(meta, rel.Assignment.VariableName)}] = rel.Assignment.ReturnIndex
+		// Every link of a chain was given values: `lib.New(h).Build()` holds h,
+		// which its first call took.
+		for link := edge; link != nil; link = link.ChainParent {
+			t.producerArgs[producerID] = appendArgProducers(t.producerArgs[producerID], link.Args,
+				recvKey{pkg: getString(meta, edge.Caller.Pkg), fn: getString(meta, edge.Caller.Name)}, stored.held)
+		}
 	}
+
+	t.noteVarMoved(paramClaims, paramPlaces)
 
 	hanger := &forwardHanger{t: t, attaches: map[*forwardParam][]forwardAttach{}, hung: map[hungKey]bool{}}
 	for i, c := range paramClaims {
@@ -1170,7 +1505,11 @@ func (t *LazyTree) buildRelations() {
 		if len(place.path) == 0 && t.framesBinding(c.bind.edge) {
 			if frame, ok := t.bindingFrame(c.bind.edge, c.bind.arg); ok {
 				t.bindingFrames[place.key] = append(t.bindingFrames[place.key], frame)
-				t.paramEdgesAt[frame.arg] = append(t.paramEdgesAt[frame.arg], c.edges...)
+				// One frame hangs under each group the argument may hold; it
+				// lists the helper's calls once.
+				if c.bind.write == nil || len(t.paramEdgesAt[frame.arg]) == 0 {
+					t.paramEdgesAt[frame.arg] = append(t.paramEdgesAt[frame.arg], c.edges...)
+				}
 				t.notePackageVarFrame(frame.arg, c.bind, c.edges)
 			} else {
 				t.bindReturned(place, c.edges)
@@ -1181,11 +1520,12 @@ func (t *LazyTree) buildRelations() {
 		t.noteMoved(c.bind.edge, c.bind.arg, place, c.edges)
 		t.markBound(c.site, c.edges)
 	}
+	t.placeCapturedParams()
 }
 
 // appendArgProducers appends to ids the producers of the values a producing
-// call was given: a local's producer (looked up in the caller scope, whose name
-// field is ignored) and a nested call's own callee — and then, through that
+// call was given: a local's producers (held, asked in the caller scope, whose
+// name field is ignored) and a nested call's own callee — and then, through that
 // call's arguments, the values IT was given.
 //
 // The descent follows the expression's own nesting, never a callee. It is what
@@ -1193,16 +1533,14 @@ func (t *LazyTree) buildRelations() {
 // `h := logMW(http.StripPrefix("/api", api))` the stored value is api, two calls
 // in, and stopping one level down left h with StripPrefix's producer only, so
 // api's routes never hung under the mount of h (issue #734).
-func appendArgProducers(ids []string, args []*metadata.CallArgument, scope recvKey, producerByVar map[recvKey]string) []string {
+func appendArgProducers(ids []string, args []*metadata.CallArgument, scope recvKey, held func(recvKey) []string) []string {
 	for _, arg := range args {
 		if arg == nil {
 			continue
 		}
 		switch arg.GetKind() {
 		case metadata.KindIdent:
-			if p, ok := producerByVar[recvKey{name: arg.GetName(), pkg: scope.pkg, fn: scope.fn}]; ok {
-				ids = append(ids, p)
-			}
+			ids = append(ids, held(recvKey{name: arg.GetName(), pkg: scope.pkg, fn: scope.fn})...)
 		case metadata.KindCall:
 			if arg.Edge != nil {
 				ids = append(ids, strings.TrimPrefix(arg.Edge.Callee.ID(), "*"))
@@ -1215,7 +1553,7 @@ func appendArgProducers(ids []string, args []*metadata.CallArgument, scope recvK
 					ids = append(ids, fpkg+"."+name)
 				}
 			}
-			ids = appendArgProducers(ids, arg.Args, scope, producerByVar)
+			ids = appendArgProducers(ids, arg.Args, scope, held)
 		}
 	}
 	return ids
@@ -1345,6 +1683,26 @@ func (t *LazyTree) SetEdgeMatcher(match func(*metadata.CallGraphEdge) bool) {
 	}
 	t.edgeMatches = match
 	t.reach, t.reachBuilt = nil, false
+	t.argCutMatters, t.reachCut = nil, nil
+}
+
+// SetMountPrefix supplies the predicate deciding whether a call mounts or groups
+// routes under a prefix of its own, which tells a group that is another path
+// from one that only adds middleware (see outermost). Installed by the
+// extractor before it walks, as SetEdgeMatcher is.
+func (t *LazyTree) SetMountPrefix(match func(*metadata.CallGraphEdge) bool) {
+	if t != nil {
+		t.mountPrefix = match
+	}
+}
+
+// SetScopesCallback supplies the predicate deciding whether a call runs the
+// function it is handed on a router it makes (see reachKnown). Installed by the
+// extractor before it walks, as SetMountPrefix is.
+func (t *LazyTree) SetScopesCallback(match func(*metadata.CallGraphEdge) bool) {
+	if t != nil {
+		t.scopesCallback = match
+	}
 }
 
 // addEntrypointRoots appends a root per qualifying entrypoint. Called from
@@ -1368,6 +1726,14 @@ func (t *LazyTree) addEntrypointRoots(candidates []string) {
 		existing[key] = true
 		t.roots = append(t.roots, &LazyNode{tree: t, key: t.internKey(key)})
 	}
+}
+
+// CallNode is the node of a call that no root need lead to, below the function
+// that makes it.
+func (t *LazyTree) CallNode(edge *metadata.CallGraphEdge) TrackerNodeInterface {
+	t.buildRelations()
+	caller := &LazyNode{tree: t, key: t.internKey(metadata.StripToBase(edge.Caller.ID()))}
+	return &LazyNode{tree: t, key: t.internKey(strings.TrimPrefix(edge.Callee.ID(), "*")), edge: edge, parent: caller}
 }
 
 func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ...LazyTreeOption) *LazyTree {
@@ -1435,6 +1801,7 @@ func (t *LazyTree) edgesFor(baseKey string) []*metadata.CallGraphEdge {
 		}
 		out = append(out, edge)
 	}
+	out = append(out, t.capturedUnder[baseKey]...)
 	t.calleeEdges[baseKey] = out
 	return out
 }
@@ -1458,6 +1825,12 @@ func (t *LazyTree) ExpansionStats() ExpansionStats {
 		InstanceLimit:       t.instanceFirstLimit,
 		InstanceFirstScope:  t.instanceFirstScope,
 		InstanceFirstKey:    t.instanceFirstKey,
+		ChildLimit:          t.limits.MaxChildrenPerNode,
+		ChildLimitCount:     len(t.childLimitKeys),
+		ChildLimitNames:     t.childLimitNames(5),
+		ArgLimit:            t.limits.MaxArgsPerFunction,
+		ArgLimitCount:       len(t.argLimitKeys),
+		ArgLimitNames:       t.argLimitNames(5),
 		RouteTruncations:    t.routeTruncations,
 		RouteLimit:          t.routeBudget(),
 		RouteFirstTruncated: t.routeFirstTruncated,
@@ -1567,6 +1940,10 @@ type LazyNode struct {
 	argType    ArgumentType
 	isArgument bool
 	expanded   bool
+
+	// viaVar marks a node reached through a function variable (issue #999):
+	// inherited, like routeScope, and in the same word, so it costs nothing.
+	viaVar bool
 }
 
 // GetKey implements TrackerNodeInterface.
@@ -1595,23 +1972,25 @@ func (n *LazyNode) GetTypeParamMap() map[string]string {
 	if cached, ok := n.tree.typeParams[n]; ok {
 		return cached
 	}
-	out := map[string]string{}
+	out, read := map[string]string{}, givens{}
 	for cur := n; cur != nil; cur = cur.parent {
 		if cur.edge != nil {
 			for k, v := range cur.edge.TypeParamMap {
 				if _, ok := out[k]; !ok {
-					out[k] = v
+					out[k] = read.at(v, cur, n.tree.meta)
 				}
 			}
 		}
 		if cur.arg != nil {
 			for k, v := range cur.arg.TypeParams() {
 				if _, ok := out[k]; !ok {
-					out[k] = v
+					out[k] = read.at(v, cur, n.tree.meta)
 				}
 			}
 		}
 	}
+	// One that is not known hides the same name further out, and is not there.
+	maps.DeleteFunc(out, func(_, given string) bool { return given == "" })
 	if n.tree.typeParams == nil {
 		n.tree.typeParams = map[*LazyNode]map[string]string{}
 	}
@@ -1673,6 +2052,10 @@ type childSpec struct {
 	// call-site scope (processChainRelationships' rule), so chained-call
 	// arguments trace through the enclosing call's ParamArgMap.
 	chainParented bool
+	// viaVariable children are the calls of a function the node's call names
+	// only through a variable (`pf := setup; pf(g)`). The call binds none of that
+	// function's parameters, so they are followed below a route only.
+	viaVariable bool
 }
 
 // planKey is a node's content identity — everything except its parent. Two
@@ -2016,7 +2399,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		}
 		return nil // budget spent: further expansion yields leaves (cheap unwind)
 	}
-	if n.tree.routeBudgetExhausted(n.routeScope) {
+	if n.tree.routeBudgetExhausted(n.routeScope, n.viaVar) {
 		n.tree.noteRouteTruncation(n.routeScope)
 		return nil // this route is documented in less detail; the others are not affected
 	}
@@ -2027,15 +2410,11 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	childScope := n.tree.scopeOf(n)
 
 	scope := n.instanceScope()
-	if n.tree.instanceCount == nil {
-		n.tree.instanceCount = map[int32]map[int32]int{}
-	}
-	scopeCounts := n.tree.instanceCount[scope]
-	if scopeCounts == nil {
-		scopeCounts = map[int32]int{}
-		n.tree.instanceCount[scope] = scopeCounts
-	}
+	scopeCounts := countsIn(&n.tree.instanceCount, scope)
 	plan := n.tree.planFor(n)
+	if len(n.tree.argCutMatters) > 0 {
+		n.tree.noteArgLimit(n.argOwnerEdge())
+	}
 	// Per-path too: edges bound beneath this copy of a returned producer only
 	// when its ancestry is the invocation that returned it (issue #633).
 	if extra := n.returnBoundSpecs(); len(extra) > 0 {
@@ -2067,10 +2446,18 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	// NO children at all, and each was reserving a slice for a whole plan.
 	// Leaving it nil means they allocate nothing; append sizes the rest to what
 	// they actually hold, and 91% of expansions hold two children or fewer.
-	childCount := 0
+	childCount, varCount := 0, 0
 	framed := n.packageVarFramedHere()
 	for i, spec := range plan {
 		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
+			continue
+		}
+		if spec.viaVariable && childScope == 0 && n.tree.terminalRouteMatch != nil {
+			// Wiring: a route registered here on a router parameter would lose
+			// the router's prefix, `/x` for `/pf/x`. Left out instead (golden
+			// rule 7). A handler's body registers nothing, and is followed.
+			// A tree that is only drawn is given no matcher and has no routes
+			// to tell a handler by: it shows every call.
 			continue
 		}
 		if spec.arg == nil && framed[spec.edge] {
@@ -2084,29 +2471,51 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		if i < spreadFrom {
 			spec = n.boundSpec(spec)
 		}
-		if spec.arg == nil && childCount >= n.tree.limits.MaxChildrenPerNode {
-			continue
+		// Decided here, acted on once the child is known to be wanted: a function
+		// with 600 calls that cannot reach a pattern has lost nothing (issue #1204).
+		count := &childCount
+		if n.countsAsVariable(spec) {
+			count = &varCount
 		}
+		capped := spec.arg == nil && *count >= n.tree.limits.MaxChildrenPerNode
 		if n.onPath(spec.keyID) {
 			continue // cycle: this call is already on the current path
 		}
-		if !n.tree.canReachMatch(spec) {
+		matches := n.tree.canReachMatch(spec)
+		// A child built only so that a cut call below it can be reported adds
+		// nothing to the document, and must take no other child's place.
+		reportOnly := !matches && n.tree.canReachCut(spec)
+		if !matches && !reportOnly {
 			// Nothing below this child can match any pattern, on any path, so
 			// the whole subtree would be built only to be walked and discarded
 			// (issue #318). Skipped rather than built-and-ignored: it is 97.6%
 			// of the nodes on a real service.
 			continue
 		}
+		counts, viaVar := scopeCounts, n.viaVar || spec.arg == nil && spec.edge != nil && spec.edge.ThroughVariable
+		if viaVar {
+			counts = countsIn(&n.tree.instanceCountVar, scope)
+		}
 		budget := n.tree.instanceBudget()
 		if n.tree.isResponseCall(spec) {
 			budget = n.tree.responseInstanceBudget()
 		}
-		if scopeCounts[spec.keyID] >= budget {
+		if counts[spec.keyID] >= budget {
 			// Diamond inside this scope: stop materializing further copies.
 			// Reusing an existing instance instead would make the tree cyclic
 			// (consumers of a memoized subtree could reach themselves), so the
 			// bound is a skip — the role the eager per-ID recursion cap plays.
-			n.tree.noteInstanceTruncation(scope, childScope, spec.key, budget)
+			if !capped && !reportOnly {
+				n.tree.noteInstanceTruncation(scope, childScope, spec.key, budget)
+			}
+			continue
+		}
+		if capped && !reportOnly {
+			// Below a route, what is left out is mostly a detail that the calls
+			// before it gave already: 600 writes are one response. Routes can be
+			// registered there too: net/http's Handle is a route, and the
+			// sub-router it mounts is built below it.
+			n.noteChildLimit(spec.edge, childScope != 0)
 			continue
 		}
 		child := n.tree.newNode()
@@ -2115,6 +2524,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		child.parent = n
 		child.edge = spec.edge
 		child.routeScope = childScope
+		child.viaVar = viaVar
 		if spec.arg != nil {
 			child.edge = spec.argEdge
 			child.arg = spec.arg
@@ -2124,9 +2534,11 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			if spec.chainParented && n.parent != nil {
 				child.parent = n.parent
 			}
-			childCount++
+			if !reportOnly {
+				*count++
+			}
 		}
-		scopeCounts[spec.keyID]++
+		counts[spec.keyID]++
 		// Two different quantities, deliberately kept apart (issue #247).
 		//
 		// nodesMaterialized is the WORK: one node per path a call is reached along,
@@ -2143,7 +2555,12 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		// #224; what this counter can honestly do meanwhile is report the work
 		// instead of hiding it.
 		n.tree.nodesMaterialized++
-		if childScope > 0 && int(childScope) < len(n.tree.routeScopeNodes) {
+		if childScope > 0 && viaVar {
+			if n.tree.routeScopeVarNodes == nil {
+				n.tree.routeScopeVarNodes = map[int32]int{}
+			}
+			n.tree.routeScopeVarNodes[childScope]++
+		} else if childScope > 0 && int(childScope) < len(n.tree.routeScopeNodes) {
 			n.tree.routeScopeNodes[childScope]++
 		}
 		n.tree.countKey(spec.key, childScope)
@@ -2209,6 +2626,61 @@ func (t *LazyTree) planFor(n *LazyNode) []childSpec {
 	return plan
 }
 
+// argOwnerEdge is the call whose arguments are this node's argument children;
+// buildPlan says which one that is.
+func (n *LazyNode) argOwnerEdge() *metadata.CallGraphEdge {
+	if !n.isArgument {
+		return n.edge
+	}
+	if n.argType == ArgTypeFunctionCall && n.arg != nil {
+		return n.arg.Edge
+	}
+	return nil
+}
+
+// argSpec is the child an argument of a call expands to; ok is false for one
+// that is never a child.
+func (t *LazyTree) argSpec(ownerEdge *metadata.CallGraphEdge, arg *metadata.CallArgument) (childSpec, bool) {
+	argID := arg.ID()
+	if argID == "" || arg.GetName() == "nil" ||
+		ownerEdge.Caller.ID() == metadata.StripToBase(argID) || ownerEdge.Callee.ID() == argID {
+		return childSpec{}, false
+	}
+	argType := classifyArgument(arg)
+	argEdge := ownerEdge
+	if argType == ArgTypeFunctionCall && arg.Edge != nil {
+		argEdge = arg.Edge
+	}
+	argKey := strings.TrimPrefix(argID, "*")
+	return childSpec{
+		key:     argKey,
+		keyID:   t.internKey(argKey),
+		arg:     arg,
+		argEdge: argEdge,
+		argType: argType,
+	}, true
+}
+
+// recordCutArgs keeps what a call passes past MaxArgsPerFunction, for
+// buildReachIndex to judge. A plan is built once per identity, and a call can
+// have more than one.
+func (t *LazyTree) recordCutArgs(edge *metadata.CallGraphEdge, args []*metadata.CallArgument) {
+	if _, ok := t.cutArgs[edge]; ok {
+		return
+	}
+	specs := make([]childSpec, 0, len(args))
+	for _, arg := range args {
+		if spec, ok := t.argSpec(edge, arg); ok {
+			specs = append(specs, spec)
+		}
+	}
+	if t.cutArgs == nil {
+		t.cutArgs = map[*metadata.CallGraphEdge][]childSpec{}
+	}
+	t.cutArgs[edge] = specs
+	t.cutArgEdges = append(t.cutArgEdges, edge)
+}
+
 // buildPlan computes a node's structural children: argument specs for the
 // call that produced it, then callee specs from the function's own calls and
 // every query-time relation (implementer fan-out, method-value and producer
@@ -2227,36 +2699,15 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// OWN edge (a function-call argument's nested call) — never the parent
 	// edge it carries for context, or a literal argument would re-expand its
 	// parent's args and reproduce itself forever.
-	ownerEdge := n.edge
-	if n.isArgument {
-		ownerEdge = nil
-		if n.argType == ArgTypeFunctionCall && n.arg != nil && n.arg.Edge != nil {
-			ownerEdge = n.arg.Edge
+	if ownerEdge := n.argOwnerEdge(); ownerEdge != nil {
+		read := min(len(ownerEdge.Args), max(t.limits.MaxArgsPerFunction, 0))
+		for _, arg := range ownerEdge.Args[:read] {
+			if spec, ok := t.argSpec(ownerEdge, arg); ok {
+				plan = append(plan, spec)
+			}
 		}
-	}
-	if ownerEdge != nil {
-		for i, arg := range ownerEdge.Args {
-			if i >= t.limits.MaxArgsPerFunction {
-				break
-			}
-			argID := arg.ID()
-			if argID == "" || arg.GetName() == "nil" ||
-				ownerEdge.Caller.ID() == metadata.StripToBase(argID) || ownerEdge.Callee.ID() == argID {
-				continue
-			}
-			argType := classifyArgument(arg)
-			argEdge := ownerEdge
-			if argType == ArgTypeFunctionCall && arg.Edge != nil {
-				argEdge = arg.Edge
-			}
-			argKey := strings.TrimPrefix(argID, "*")
-			plan = append(plan, childSpec{
-				key:     argKey,
-				keyID:   t.internKey(argKey),
-				arg:     arg,
-				argEdge: argEdge,
-				argType: argType,
-			})
+		if read < len(ownerEdge.Args) {
+			t.recordCutArgs(ownerEdge, ownerEdge.Args[read:])
 		}
 	}
 
@@ -2276,10 +2727,20 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 		// filter — as in the eager build — because a generic factory's
 		// closure calls carry SYMBOLIC bindings (DecodeJSON[TData=TRequest])
 		// that resolve through the ancestor chain, not concrete ones.
+		//
+		// A call that is given type arguments of its own is kept as written, and
+		// its copies for the instances of its caller are not: what `dec[T=T]` gives
+		// under `body[T=Item]` is read off the call that led here (givens). The
+		// filter would skip it, and all that is behind it (issue #1150).
 		if genericFilter {
-			calleeTypes := t.genericTypesOf(calleeID)
-			if len(calleeTypes) > 0 && !metadata.IsSubset(t.genericTypesOf(t.keyString(n.key)), calleeTypes) {
+			if edge.InstanceOf != nil && len(edge.InstanceOf.TypeParamMap) > 0 {
 				return
+			}
+			if edge.InstanceOf != nil || len(edge.TypeParamMap) == 0 {
+				calleeTypes := t.genericTypesOf(calleeID)
+				if len(calleeTypes) > 0 && !metadata.IsSubset(t.genericTypesOf(t.keyString(n.key)), calleeTypes) {
+					return
+				}
 			}
 		}
 		added[calleeID] = true
@@ -2310,7 +2771,24 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 		}
 	}
 	expandKey := func(key string) { expandBound(key, boundHere) }
-	expandKey(metadata.StripToBase(t.keyString(n.key)))
+	callEdge := n.edge
+	if n.isArgument && n.arg != nil && n.arg.GetKind() == metadata.KindCall {
+		callEdge = n.arg.Edge
+	}
+	if callEdge != nil && callEdge.CalleeVariable {
+		if targetKey := t.calleeVariableTargetKey(callEdge); targetKey != "" {
+			from := len(plan)
+			expandKey(targetKey)
+			// `create := create` names the function it holds, and binds it.
+			if targetKey != metadata.StripToBase(callEdge.Callee.ID()) {
+				for i := range plan[from:] {
+					plan[from+i].viaVariable = true
+				}
+			}
+		}
+	} else if !n.isArgument || !namesVariable(n.arg) {
+		expandKey(metadata.StripToBase(t.keyString(n.key)))
+	}
 	// Interface-method callee (module.RegisterRoutes(...) where module is an
 	// interface): fan out into the concrete implementers' method bodies —
 	// the eager build's ImplementedBy attachment. Without this, dispatch on
@@ -2339,6 +2817,15 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// handler body (responses, params) is reachable from the route node.
 	for _, methodKey := range n.methodBaseKeys() {
 		expandKey(methodKey)
+	}
+	// Function a constructor returns by name (`func newShow() http.HandlerFunc {
+	// return show }`): the constructor's body does not lead to it (issue #1148).
+	if n.isArgument && n.arg != nil && n.arg.GetKind() == metadata.KindCall && n.arg.Edge != nil {
+		if !n.arg.Edge.CalleeVariable || t.calleeVariableTargetKey(n.arg.Edge) == metadata.StripToBase(n.arg.Edge.Callee.ID()) {
+			for _, key := range t.returnedFunctionKeys(&n.arg.Edge.Callee, 0) {
+				expandKey(key)
+			}
+		}
 	}
 	// Converted function (`http.HandlerFunc(getItem)`): the conversion names a
 	// TYPE, which has no body, so without this the function it converts is a dead
@@ -2371,7 +2858,13 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// site's frame under it would nest the frames into one another.
 	ownFrame := n.isArgument && (len(t.paramEdgesAt[n.arg]) > 0 || len(t.forwardSpecs[n.arg]) > 0)
 	var frames []childSpec
-	for _, producerID := range n.argProducerIDs() {
+	producers := n.argProducerIDs()
+	if ownFrame && n.edge != nil && t.argWritesOf(*n.arg, n.edge)[0] != nil {
+		// The frame hangs under each group the variable may hold, and lists what
+		// belongs to all of them: the calls of one would land under the others.
+		producers = nil
+	}
+	for i, producerID := range producers {
 		if edges := t.receiverChildren[producerID]; len(edges) > 0 {
 			keyID, interned := t.keyIDs[producerID]
 			for _, edge := range edges {
@@ -2379,6 +2872,24 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 					continue
 				}
 				appendCallee(edge, false)
+			}
+		}
+		// Only the variable's own producer, which comes first: the rest are the
+		// values that producer was given, and `pkgH = drop(w)` registers what
+		// drop returns, not w.
+		if i == 0 {
+			if edge := n.externalProducerEdge(producerID); edge != nil {
+				appendCallee(edge, false)
+			}
+			if rel := t.producerLink[producerID]; n.arg != nil && rel != nil && rel.Edge != nil &&
+				producedByOwnWrite(meta, rel) && n.producerMayReach(rel) {
+				slot := rel.Assignment.ReturnIndex
+				if at, known := t.producerSlot[producerVar{producerID, n.arg.GetName()}]; known {
+					slot = at // `first, second := pair()`: one call, two variables
+				}
+				for _, key := range t.returnedFunctionKeys(&rel.Edge.Callee, slot) {
+					expandKey(key)
+				}
 			}
 		}
 		if !ownFrame {
@@ -2419,6 +2930,14 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// orderTowardRoutes leaves arguments: each leads to a registration by
 	// construction, and the reach set, keyed by callee, would not know it.
 	return slices.Insert(plan, calleeStart, frames...)
+}
+
+// namesVariable reports whether arg names a local or a parameter. Its key is
+// `pkg.name` like a declared function's, so expanding it read the body of a
+// function that only shares the name (issue #874). What the variable holds is
+// reached through its producers and bindings.
+func namesVariable(arg *metadata.CallArgument) bool {
+	return arg != nil && arg.GetKind() == metadata.KindIdent && (arg.Local || arg.Param)
 }
 
 // methodBaseKeys resolves a method-referencing argument to the base ID(s) of
@@ -2497,6 +3016,9 @@ func (n *LazyNode) convertedValueKeys() []string {
 	default:
 		return nil
 	}
+	if namesVariable(inner) {
+		return nil
+	}
 	id := strings.TrimPrefix(inner.ID(), "*")
 	if id == "" {
 		return nil
@@ -2542,6 +3064,26 @@ func (n *LazyNode) handlerValueKeys() []string {
 // convertedValueKeys does for a named function: the conversion's own key names
 // a type and the ident's names a variable, and neither has a body (CodeRabbit
 // review on PR #616). The route identity already peels it (handlerArgValue).
+// calleeVariableTargetKey resolves a call through a local variable or parameter
+// (CalleeVariable) when the variable's dominating assignment at the call site
+// pins down a single declared function (e.g. create := create; create(w, r)).
+// Unknown targets (map lookups, parameters, branched writes) return "" so a
+// same-named package function is not expanded by accident.
+func (t *LazyTree) calleeVariableTargetKey(edge *metadata.CallGraphEdge) string {
+	if edge == nil || !edge.CalleeVariable {
+		return ""
+	}
+	name := getString(t.meta, edge.Callee.Name)
+	val, _ := localAt(t.contextProvider(), edge, name, callPoint(edge))
+	if val == nil {
+		return ""
+	}
+	if val.GetKind() == metadata.KindIdent && !namesVariable(val) {
+		return metadata.StripToBase(strings.TrimPrefix(val.ID(), "*"))
+	}
+	return ""
+}
+
 func (n *LazyNode) closureValueKey() string {
 	if !n.isArgument || n.arg == nil {
 		return ""
@@ -2582,9 +3124,82 @@ func (n *LazyNode) argProducerIDs() []string {
 	return n.packageVarArgProducerIDs()
 }
 
+// externalProducerEdge returns the call that produced a route registration's
+// variable argument when that call is to a function outside the analysed
+// packages, and nil otherwise.
+//
+// `h := websocket.New(echo); app.Get("/ws", h)` resolves h to its producer, but
+// what the producer contributes is its body and the calls claimed under it, and
+// a library function has neither. The call itself is still a fact a matcher
+// reads (fiber's websocket.New is an upgrade), and the inline
+// `app.Get("/ws", websocket.New(echo))` has it as the argument's own node, so
+// without it the variable form documented a plain route (issue #895). A
+// producer in the module needs nothing more: its body already is the subtree.
+//
+// Only an argument of a registration, like the handlers handed down to one
+// (routeArg): every other variable whose producer is a library call — a
+// database handle, a parsed query value — would otherwise repeat that call
+// beneath each use.
+func (n *LazyNode) externalProducerEdge(producerID string) *metadata.CallGraphEdge {
+	if !n.isArgument || !n.tree.routeArg(n.arg) {
+		return nil
+	}
+	rel := n.tree.producerLink[producerID]
+	if rel == nil || rel.Edge == nil {
+		return nil
+	}
+	if _, analysed := n.tree.meta.Packages[getString(n.tree.meta, rel.Edge.Callee.Pkg)]; analysed {
+		return nil
+	}
+	if !producedByOwnWrite(n.tree.meta, rel) || !n.producerMayReach(rel) {
+		return nil
+	}
+	// The call that made the value is a whole chain, listed beneath its first
+	// call: `lib.New(h).Build()` holds the handler New was given.
+	if root := n.tree.chainRoot(rel.Edge, n.tree.meta.Callers[rel.Edge.Caller.BaseID()]); root != nil {
+		return root
+	}
+	return rel.Edge
+}
+
+// producedByOwnWrite reports whether rel's call is written in rel's own
+// assignment. A link can pair a variable's last write with a call of an earlier
+// one: in `h := http.TimeoutHandler(…); h = http.HandlerFunc(two)` the
+// conversion is no call, so the link holds the second write and TimeoutHandler,
+// and that the second write reaches the route says nothing about the call.
+func producedByOwnWrite(meta *metadata.Metadata, rel *metadata.AssignmentLink) bool {
+	if rel.Assignment == nil {
+		return false
+	}
+	return callsInWrites([]*metadata.AssignmentLink{rel})[getString(meta, rel.Edge.Position)] == rel
+}
+
+// producerMayReach reports whether rel's write can be the argument's value at
+// the registration. Where the write and the registration share a function, the
+// write must certainly reach it: `h := websocket.New(echo); h = listItems;
+// app.Get("/x", h)` registers listItems, and the assignment index, which keeps
+// only calls, still names websocket.New for h. A write in another function (a
+// package variable set in init) is not placed against the registration.
+func (n *LazyNode) producerMayReach(rel *metadata.AssignmentLink) bool {
+	meta := n.tree.meta
+	if n.edge == nil || n.arg.GetKind() != metadata.KindIdent ||
+		getString(meta, rel.Edge.Caller.Name) != getString(meta, n.edge.Caller.Name) ||
+		getString(meta, rel.Edge.Caller.Pkg) != getString(meta, n.edge.Caller.Pkg) {
+		return true
+	}
+	rels := []*metadata.AssignmentLink{rel}
+	flow := n.tree.contextProvider().controlFlow()
+	return len(reachingLinks(meta, flow, n.edge, n.arg.GetName(), rels, callsInWrites(rels))) == 1
+}
+
 // scopeArgProducerIDs is argProducerIDs through the assignment index, keyed by
 // the enclosing function or the selector's container type.
 func (n *LazyNode) scopeArgProducerIDs() []string {
+	if n.isArgument && n.arg != nil && n.edge != nil && n.arg.GetKind() == metadata.KindIdent {
+		if rel := n.tree.argWrite[argSite{n.edge, n.arg.GetName()}]; rel != nil {
+			return n.tree.withArgProducers(producerKeyOf(rel))
+		}
+	}
 	akey, ok := n.scopeArgKey()
 	if !ok {
 		return nil
@@ -2671,11 +3286,14 @@ func (t *LazyTree) producersFor(akey assignmentKey) []string {
 	if !ok {
 		return nil
 	}
+	if stored, ok := t.storedProducers[akey]; ok {
+		return t.withArgProducers(stored...)
+	}
 	return t.withArgProducers(producer)
 }
 
-// withArgProducers returns producer followed by the producers of the values it
-// was given, transitively. appendArgProducers already descends a call nested
+// withArgProducers returns producers followed by the producers of the values they
+// were given, transitively. appendArgProducers already descends a call nested
 // in the producing expression; a local in it stops at that local's own
 // producer, whose arguments are recorded under it in turn, so they are
 // followed here: `stripped := http.StripPrefix("/api", api); h :=
@@ -2683,17 +3301,19 @@ func (t *LazyTree) producersFor(akey assignmentKey) []string {
 // `logMW(http.StripPrefix("/api", api))` stores it (issue #734). The direct
 // arguments come first, as recorded; a producer met again further down — a
 // local wrapped through itself — is not followed twice.
-func (t *LazyTree) withArgProducers(producer string) []string {
-	direct := t.producerArgs[producer]
-	out := append([]string{producer}, direct...)
-	if len(direct) == 0 {
+func (t *LazyTree) withArgProducers(producers ...string) []string {
+	out := append([]string{}, producers...)
+	for _, p := range producers {
+		out = append(out, t.producerArgs[p]...)
+	}
+	if len(out) == len(producers) {
 		return out
 	}
 	seen := make(map[string]bool, len(out))
 	for _, p := range out {
 		seen[p] = true
 	}
-	for i := 1; i < len(out); i++ {
+	for i := len(producers); i < len(out); i++ {
 		for _, p := range t.producerArgs[out[i]] {
 			if !seen[p] {
 				seen[p] = true

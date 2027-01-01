@@ -21,6 +21,26 @@ import "net/http"
 // call takes a plain handler too (issue #138).
 const mountableRouterTypeRegex = `^\*?(github\.com/go-chi/chi(/v\d)?\.(Mux|Router)|github\.com/gorilla/mux\.Router|net/http\.ServeMux|github\.com/labstack/echo(/v\d)?\.Echo|github\.com/gin-gonic/gin\.(Engine|RouterGroup)|github\.com/gofiber/fiber(/v\d)?\.App)$`
 
+// strippedHandlerMount is the mount a call that registers a handler for every
+// verb makes when the handler is a router behind a strip wrapper:
+// `r.Any("/v/*p", gin.WrapH(http.StripPrefix("/v", api)))`. The router never
+// strips what it matched, so the prefix is the one the wrapper removes. Without
+// a wrapper the call stays the route it is. Only calls for every verb are
+// mounts: `GET("/v/*p", …)` serves none of the other verbs api registers. Nor is
+// a path without a wildcard one: `Any("/v/users", …)` serves none of its others.
+func strippedHandlerMount(callRegex, recvTypeRegex string) MountPattern {
+	return MountPattern{
+		CallRegex:          callRegex,
+		RouterFromArg:      true,
+		RouterArgIndex:     1,
+		IsMount:            true,
+		RecvTypeRegex:      recvTypeRegex,
+		RouterArgTypeRegex: mountableRouterTypeRegex,
+		StripWrappers:      stdlibStripWrappers(),
+		StripPathRegex:     `\*[^/]*$`,
+	}
+}
+
 // stdlibStripWrappers are the standard library's prefix-stripping wrappers:
 // `http.StripPrefix(prefix, h)`.
 func stdlibStripWrappers() []StripWrapper {
@@ -132,6 +152,7 @@ func stdlibHandlerResponsePatterns() []ResponsePattern {
 func DefaultHTTPConfig() *APISpecConfig {
 	return &APISpecConfig{
 		Framework: FrameworkConfig{
+			IgnoredHeaders: proxyHeaders(),
 			// A handler passed as a value (r.Handle("/x", h)) is invoked through
 			// http.Handler; without this its body is unreachable (issue #204).
 			HandlerInterfaceMethods: []string{"ServeHTTP"},
@@ -306,7 +327,7 @@ func stdlibCredentialReads() CredentialReadConfig {
 			// `*Request` with the path in Pkg, while a pattern elsewhere in
 			// this file sees the qualified form. Pinning one of them made
 			// `r.BasicAuth()` invisible to the classifier.
-			{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
+			{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`, Scheme: "basic"},
 			// A session cookie is a credential, and the read names it.
 			{CallRegex: `^Cookie$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
 		},
@@ -351,7 +372,7 @@ func stdlibCredentialReads() CredentialReadConfig {
 // Header and query accessors need no entry: they are ordinary calls, and
 // callReadsCredential judges any call by the literal it is given, so
 // `c.GetHeader("Authorization")` is recognised for every framework without one.
-func frameworkCredentialReads(ctxRecvTypeRegex string) CredentialReadConfig {
+func frameworkCredentialReads(ctxRecvTypeRegex, readRegex string) CredentialReadConfig {
 	cred := stdlibCredentialReads()
 	cred.Accessors = append(cred.Accessors, CredentialAccessor{
 		CallRegex:     `^Cookies?$`,
@@ -361,7 +382,7 @@ func frameworkCredentialReads(ctxRecvTypeRegex string) CredentialReadConfig {
 	// `r.Header.Get`. Scoped to the context type, so a same-named method on
 	// anything else is not one.
 	cred.NamedReads = append(cred.NamedReads, CredentialAccessor{
-		CallRegex:     `^(Get|GetHeader|GetQuery|Query|QueryParam|FormValue|PostForm|Param)$`,
+		CallRegex:     readRegex,
 		RecvTypeRegex: ctxRecvTypeRegex,
 	})
 	return cred
@@ -426,6 +447,24 @@ func sinkVars() []string {
 	return []string{
 		`^io(/ioutil)?\.Discard$`,
 		`^os\.Std(out|err)$`,
+	}
+}
+
+// proxyHeaders are the request headers a proxy or load balancer sets, which an
+// API client never sends (issue #1056). Names are compared without case.
+func proxyHeaders() []string {
+	return []string{
+		"X-Forwarded-For",
+		"X-Forwarded-Host",
+		"X-Forwarded-Proto",
+		"X-Forwarded-Protocol",
+		"X-Forwarded-Ssl",
+		"X-Forwarded-Port",
+		"X-Real-IP",
+		"X-Url-Scheme",
+		"Front-End-Https",
+		"Forwarded",
+		"Via",
 	}
 }
 

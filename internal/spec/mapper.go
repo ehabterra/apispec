@@ -44,13 +44,18 @@ const (
 )
 
 // schemaComponentNameReplacer sanitizes a Go-flavoured type identifier into a
-// safe OpenAPI component schema name. Dots are deliberately collapsed to
-// underscores: Redoc's JSON-pointer resolver splits on '.' when looking up
-// `$ref` targets and rejects any component name containing one (see
-// https://github.com/Redocly/redoc/issues/1816). Swagger UI and Scalar
-// tolerate dots, but the underscore form works everywhere, so we normalise
-// to it.
-var schemaComponentNameReplacer = strings.NewReplacer(
+// safe OpenAPI component schema name. Every component key and every $ref to one
+// is named here, so the two cannot disagree.
+var schemaComponentNameReplacer componentNameReplacer
+
+type componentNameReplacer struct{}
+
+// Dots are deliberately collapsed to underscores: Redoc's JSON-pointer resolver
+// splits on '.' when looking up `$ref` targets and rejects any component name
+// containing one (see https://github.com/Redocly/redoc/issues/1816). Swagger UI
+// and Scalar tolerate dots, but the underscore form works everywhere, so we
+// normalise to it.
+var goNameSeparators = strings.NewReplacer(
 	"/", "_",
 	"-->", "_", // internal type separator → safe word break
 	".", "_", // dotted package paths (github.com/...) → safe word break
@@ -59,6 +64,43 @@ var schemaComponentNameReplacer = strings.NewReplacer(
 	"]", "",
 	", ", "-",
 )
+
+// Replace names goType. A component name may hold only letters, digits, '.',
+// '_' and '-', and a type argument can bring other characters (`Env[*User]`).
+// They are spelled out rather than dropped, so that `Env[*User]` and
+// `Env[User]` stay two components: a pointer is written `ptr--`, anything else
+// `-0` and its code point. Neither can be read as a type name, so a type called
+// `ptr` or `dc` cannot collide with them. A name that was already valid is
+// returned unchanged.
+func (componentNameReplacer) Replace(goType string) string {
+	name := goNameSeparators.Replace(goType)
+	if strings.IndexFunc(name, invalidInComponentName) < 0 {
+		return name
+	}
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '*':
+			b.WriteString("ptr--")
+		case invalidInComponentName(r):
+			fmt.Fprintf(&b, "-0%x-", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// invalidInComponentName reports whether OpenAPI refuses r in a component name
+// (`^[a-zA-Z0-9._-]+$`).
+func invalidInComponentName(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+		r == '.', r == '_', r == '-':
+		return false
+	}
+	return true
+}
 
 // unresolvedExternalPlaceholder returns the schema we register when a
 // referenced type can't be resolved through metadata, typeMapping,
@@ -255,6 +297,9 @@ type GeneratorConfig struct {
 	OpenAPIVersion string `yaml:"openapiVersion"`
 	Title          string `yaml:"title"`
 	APIVersion     string `yaml:"apiVersion"`
+
+	// Placed is where the program serves its routes, as the router model tells.
+	Placed []PlacedRoute `yaml:"-"`
 }
 
 // LoadAPISpecConfig loads an APISpecConfig from a YAML file.
@@ -297,6 +342,12 @@ func LoadAPISpecConfigOnto(path string, base *APISpecConfig) (*APISpecConfig, er
 	if err != nil {
 		return nil, err
 	}
+	return ApplyAPISpecConfigYAML(data, base)
+}
+
+// ApplyAPISpecConfigYAML is LoadAPISpecConfigOnto for YAML already in memory:
+// the same layering over base, used by the UI's YAML editor.
+func ApplyAPISpecConfigYAML(data []byte, base *APISpecConfig) (*APISpecConfig, error) {
 	if base == nil {
 		base = &APISpecConfig{}
 	}
@@ -366,6 +417,21 @@ type SecurityDiagnostics struct {
 	// somewhere the walk does not reach can still find it (issue #520).
 	UnclassifiedMiddleware []MiddlewareRef
 
+	// UnreadMiddleware lists middleware variables that may hold a value that
+	// could not be read (a list from a parameter, an index, a cycle). The
+	// operations behind them may be guarded and are documented without security.
+	UnreadMiddleware []MiddlewareRef
+
+	// PackageMappedMiddleware lists middleware variables covered only by a
+	// mapping that names a package or receiver, which says nothing about what
+	// they hold.
+	PackageMappedMiddleware []MiddlewareRef
+
+	// UnguardedWith lists chi With calls whose middleware guards routes the
+	// document shows as open: the router they return is held in a variable or
+	// passed on, and only a With directly in front of a route is read.
+	UnguardedWith []string
+
 	// PathParamMismatches lists handlers that read a map-key path variable
 	// (mux.Vars(r)["userId"]) whose key matches no route placeholder — a likely
 	// typo, since the read is always empty.
@@ -383,6 +449,10 @@ type SecurityDiagnostics struct {
 	// the operation is documented and its shape is not, here there is no
 	// operation to document (issue #428).
 	UnresolvedPaths []UnresolvedPathRoute
+
+	// UnknownPrefixes lists documented routes whose path may lack a prefix,
+	// because the router they are registered on is not known (issue #999).
+	UnknownPrefixes []UnresolvedPathRoute
 
 	// TruncatedOperations names the endpoints the per-route node budget cut
 	// short. A third way the document can be quietly incomplete, and the one
@@ -409,6 +479,7 @@ func MapMetadataToOpenAPI(tree TrackerTreeInterface, cfg *APISpecConfig, genCfg 
 func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpecConfig, genCfg GeneratorConfig) (*OpenAPISpec, *SecurityDiagnostics, error) {
 	// Create extractor
 	extractor := NewExtractor(tree, cfg)
+	extractor.placed = genCfg.Placed
 
 	// Extract routes
 	routes := extractor.ExtractRoutes()
@@ -417,16 +488,26 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	// downstream builds an operation out of one. They are reported instead:
 	// a placeholder path is not an endpoint (issue #428).
 	routes, unresolvedPaths := dropUnresolvedPathRoutes(routes)
+	unresolvedPaths = append(unresolvedPaths, extractor.unmetReports()...)
 
 	// Point each apiKey requirement at a scheme that says where the credential
 	// really travels, per the middleware's own configuration (issue #370).
 	discoveredSchemes := specializeAPIKeySchemes(routes, allDeclaredSchemes(cfg), cfg.SecuritySchemes)
+	// Name the schemes that were read out of the project's own middleware. After
+	// the lookups, whose names are then taken.
+	if inferredSchemes := nameInferredSchemes(routes, cfg, extractor.inferred, discoveredSchemes); len(inferredSchemes) > 0 {
+		if discoveredSchemes == nil {
+			discoveredSchemes = map[string]SecurityScheme{}
+		}
+		maps.Copy(discoveredSchemes, inferredSchemes)
+	}
 
 	// Drop the header parameters the operation's own security schemes already
 	// govern, so a credential is not documented twice (issue #412). After
 	// specialisation, since which header an apiKey scheme consumes is only
 	// settled there.
 	dropSchemeConsumedParams(routes, cfg.Security, effectiveSchemes(cfg, discoveredSchemes))
+	dropIgnoredHeaderParams(routes, cfg.Framework.IgnoredHeaders)
 	for _, r := range unresolvedPaths {
 		where := r.Position
 		if where == "" {
@@ -466,6 +547,29 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 			"or refuse with 401) but map to no security scheme, so the operations they "+
 			"guard are documented as PUBLIC (add securityMappings to resolve): %s.%s",
 			len(unresolved), strings.Join(names, ", "), advice)
+	}
+
+	// The two ways a middleware variable is left without a scheme that are not a
+	// finding of authentication: its value could not be read at all, or only a
+	// mapping on its package covers it. Each says what it is, since "looks like
+	// authentication" would not be true of either. Same gate as above.
+	if cfg != nil && len(cfg.SecurityMappings) > 0 {
+		if unread := extractor.UnreadMiddleware(); len(unread) > 0 {
+			log.Printf("[security] %d middleware variable(s) hold a value that could not be read, "+
+				"so the operations behind them may be guarded and are documented WITHOUT security: %s.%s",
+				len(unread), labels(unread), VariableMiddlewareAdvice)
+		}
+		if covered := extractor.PackageMappedMiddleware(); len(covered) > 0 {
+			log.Printf("[security] %d middleware variable(s) are covered only by a mapping on a package or receiver, "+
+				"which says nothing about what they hold, so the operations behind them are documented without its scheme: %s.%s",
+				len(covered), labels(covered), VariableMiddlewareAdvice)
+		}
+	}
+
+	if guarded := extractor.UnguardedWith(); len(guarded) > 0 && cfg != nil && len(cfg.SecurityMappings) > 0 {
+		log.Printf("[security] %d router(s) from With carry authentication middleware, and routes registered on them "+
+			"may be documented WITHOUT it: %s.%s",
+			len(guarded), strings.Join(guarded, ", "), UnguardedWithAdvice)
 	}
 
 	// Warn about handlers that read a path variable by a key with no matching
@@ -558,11 +662,15 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	unresolvedRefs := repairDanglingRefs(spec, usedTypes)
 
 	diag := &SecurityDiagnostics{
-		UnresolvedMiddleware:   extractor.UnresolvedSecurity(),
-		UnclassifiedMiddleware: extractor.UnclassifiedMiddleware(),
-		PathParamMismatches:    extractor.PathParamMismatches(),
-		UnresolvedRefs:         unresolvedRefs,
-		UnresolvedPaths:        unresolvedPaths,
+		UnresolvedMiddleware:    extractor.UnresolvedSecurity(),
+		UnclassifiedMiddleware:  extractor.UnclassifiedMiddleware(),
+		UnreadMiddleware:        extractor.UnreadMiddleware(),
+		PackageMappedMiddleware: extractor.PackageMappedMiddleware(),
+		UnguardedWith:           extractor.UnguardedWith(),
+		PathParamMismatches:     extractor.PathParamMismatches(),
+		UnresolvedRefs:          unresolvedRefs,
+		UnresolvedPaths:         unresolvedPaths,
+		UnknownPrefixes:         unknownPrefixes(routes),
 	}
 	// Joined here because this is the one place both halves exist: the tree
 	// knows which registrations a limit cut short, and `routes` is what those
@@ -575,6 +683,12 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		diag.TruncatedOperations = truncatedOperations(routes, reporter.TruncatedScopes(), reporter.ScopeRegistration)
 	}
 	diag.ThinOperations = thinOperations(spec)
+
+	// After everything that reads or compares schemas: those know null in its
+	// 3.1 form only.
+	if isOpenAPI30(spec.OpenAPI) {
+		lowerNullTypes(spec)
+	}
 	return spec, diag, nil
 }
 
@@ -690,7 +804,7 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		}
 
 		// Create operation
-		operationID := pkg + strings.Replace(strings.Replace(route.Function, TypeSep, ".", 1), pkg, "", 1)
+		operationID := pkg + strings.Replace(strings.Replace(simpleReceiverArgs(route.Function), TypeSep, ".", 1), pkg, "", 1)
 		if route.OperationIDSuffix != "" {
 			operationID += "_" + route.OperationIDSuffix
 		}
@@ -729,13 +843,22 @@ func buildPathsFromRoutes(routes []*RouteInfo, handlerMethods ...string) map[str
 		// decodes it, so it is required (issue #167) — an OpenAPI requestBody
 		// defaults to optional otherwise.
 		if route.Request != nil {
+			content := map[string]MediaType{
+				route.Request.ContentType: {
+					Schema: route.Request.Schema,
+				},
+			}
+			for _, ct := range sortedKeys(route.Request.Alternates) {
+				if _, taken := content[ct]; taken {
+					continue
+				}
+				content[ct] = MediaType{
+					Schema: route.Request.Alternates[ct],
+				}
+			}
 			operation.RequestBody = &RequestBody{
 				Required: true,
-				Content: map[string]MediaType{
-					route.Request.ContentType: {
-						Schema: route.Request.Schema,
-					},
-				},
+				Content:  content,
 			}
 		}
 
@@ -1073,14 +1196,43 @@ func addDynamicPathParamComponents(components *Components, routes []*RouteInfo) 
 	}
 }
 
-// dynamicParamComponentName returns the PascalCase + "Param" suffix used as
-// the key under components.parameters for a synthesized placeholder.
+// exactParamSuffix ends the component key of a placeholder whose name the key
+// spells exactly, instead of capitalizing it: a name that is already
+// capitalized, or one with a character OpenAPI does not allow in a key. The
+// hyphen cannot occur in a Go identifier, so `{Path}` (Path-Param) and `{path}`
+// (PathParam) never share a key, and refTargetName can tell which of the two a
+// key stands for (issue #692).
+const exactParamSuffix = "-Param"
+
+// dynamicParamComponentName returns the key under components.parameters for a
+// synthesized placeholder: PascalCase + "Param", or the exact name +
+// exactParamSuffix. OpenAPI allows only [a-zA-Z0-9._-] in a key while a Go
+// identifier may hold any Unicode letter, so every other character is written
+// as `-uXXXX-`, its code point in hex (`Étage` is `-u00C9-tage-Param`).
 func dynamicParamComponentName(name string) string {
 	if name == "" {
 		return "PathParam"
 	}
-	first := strings.ToUpper(name[:1])
-	return first + name[1:] + "Param"
+	var b strings.Builder
+	for _, r := range name {
+		if isParamKeyRune(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "-u%04X-", r)
+		}
+	}
+	key := b.String()
+	if key != name || (name[0] >= 'A' && name[0] <= 'Z') {
+		return key + exactParamSuffix
+	}
+	return strings.ToUpper(name[:1]) + name[1:] + "Param"
+}
+
+// isParamKeyRune reports whether r stands for itself in a component key. The
+// hyphen and the dot are legal there but are not in a Go identifier; leaving
+// them out keeps `-uXXXX-` unambiguous.
+func isParamKeyRune(r rune) bool {
+	return r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 }
 
 // dynamicParamRef returns the $ref string pointing at the component
@@ -1090,14 +1242,23 @@ func dynamicParamRef(name string) string {
 }
 
 // refTargetName extracts the trailing segment of a #/components/parameters/<X>
-// ref and reverses the PascalCase + "Param" mangling so callers can match
-// against placeholder names found in a path.
+// ref and reverses dynamicParamComponentName so callers can match against
+// placeholder names found in a path.
 func refTargetName(ref string) string {
 	const prefix = "#/components/parameters/"
 	if !strings.HasPrefix(ref, prefix) {
 		return ""
 	}
 	key := strings.TrimPrefix(ref, prefix)
+	if name, ok := strings.CutSuffix(key, exactParamSuffix); ok {
+		return mustCachedRegex(`-u[0-9A-F]{4,6}-`).ReplaceAllStringFunc(name, func(esc string) string {
+			r, err := strconv.ParseInt(esc[2:len(esc)-1], 16, 32)
+			if err != nil {
+				return esc
+			}
+			return string(rune(r))
+		})
+	}
 	key = strings.TrimSuffix(key, "Param")
 	if key == "" {
 		return ""
@@ -1181,6 +1342,13 @@ func sameRenderedBody(a, b *Schema) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
+	// Rendering is the answer, and these tell the same for most pairs.
+	if a.Ref != b.Ref || a.Type != b.Type || a.Format != b.Format {
+		return false
+	}
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
 	ab, _ := yaml.Marshal(a)
 	bb, _ := yaml.Marshal(b)
 	return string(ab) == string(bb)
@@ -1224,6 +1392,9 @@ func methodTakesRequestBody(method string) bool {
 //     explicit ParseMultipartForm/MultipartForm call makes it
 //     multipart/form-data, otherwise application/x-www-form-urlencoded.
 //   - otherwise: each form param is rewritten to `in: query`, a valid location.
+//
+// A PostForm read never sees the URL query, so on the fallback path it is
+// dropped.
 //
 // A file part has no query form, so on the fallback path file params are dropped
 // rather than mislabelled — a GET handler reading FormFile is describing a body
@@ -1280,6 +1451,9 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 			if schema.Properties == nil {
 				schema.Properties = make(map[string]*Schema, len(formParams))
 			}
+			if schema.Properties[fp.Name] != nil && fp.In == paramInPostForm {
+				continue
+			}
 			schema.Properties[fp.Name] = s
 			if fp.Required {
 				schema.Required = append(schema.Required, fp.Name)
@@ -1300,7 +1474,7 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 
 	// Query-param fallback (non-body methods, or a body already exists).
 	for _, fp := range formParams {
-		if fp.In == paramInFormFile {
+		if fp.In == paramInFormFile || fp.In == paramInPostForm {
 			continue
 		}
 		fp.In = "query"
@@ -1312,7 +1486,7 @@ func resolveFormParams(method string, params []Parameter, hasRequestBody, multip
 // isFormSentinel reports whether a parameter location is one of the form
 // sentinels the mapper consumes rather than emits.
 func isFormSentinel(in string) bool {
-	return in == paramInForm || in == paramInFormFile
+	return in == paramInForm || in == paramInPostForm || in == paramInFormFile
 }
 
 // fileServerResponses is the response of a registration that serves files with
@@ -1889,7 +2063,7 @@ func generateSchemas(usedTypes map[string]*Schema, cfg *APISpecConfig, component
 		// Check external types
 		if cfg != nil {
 			if externalType := lookupExternalType(cfg, strings.ReplaceAll(typeName, TypeSep, ".")); externalType != nil {
-				components.Schemas[schemaComponentNameReplacer.Replace(typeName)] = externalType.OpenAPIType
+				components.Schemas[schemaComponentNameReplacer.Replace(typeName)] = copyConfiguredSchema(externalType.OpenAPIType)
 			}
 		}
 
@@ -2048,6 +2222,55 @@ func encodesAsObjectKey(keyType string, cfg *APISpecConfig, meta *metadata.Metad
 	}
 	return false
 }
+
+// namedByteArray is the array behind a byte array type, declared directly
+// (type Hash [32]byte) or over other named types (type Digest Hash), or nil.
+// methods reports whether one of the named types behind typ, but not typ itself,
+// has a marshaler: a defined type does not get those methods.
+func namedByteArray(meta *metadata.Metadata, typ *metadata.Type) (array *typemodel.TypeRef, methods bool) {
+	for seen := map[*metadata.Type]bool{}; typ != nil && !seen[typ]; {
+		if len(seen) > 0 && declaresJSONMarshaler(meta, typ, true) {
+			methods = true
+		}
+		seen[typ] = true
+		target := meta.TypeRefOf(typ.Target)
+		if target == nil {
+			return nil, false
+		}
+		if target.Kind == typemodel.KindArray {
+			if elem := target.Elem.Raw(); elem == "byte" || elem == "uint8" {
+				return target, methods
+			}
+			return nil, false
+		}
+		if target.Kind != typemodel.KindNamed {
+			return nil, false
+		}
+		typ = typeByName(cmp.Or(target.Pkg, getStringFromPool(meta, typ.Pkg)), target.Name, meta)
+	}
+	return nil, false
+}
+
+// marshaledByteArraySchema is the schema of a byte array type with a marshaler
+// of its own, or nil. MarshalText always gives a string. What MarshalJSON writes
+// is not known; for an array of bytes it is nearly always hex or base64, and the
+// schema says that it is a guess, as for a type of another module. A marshaler with
+// a pointer receiver counts: whether it runs depends on the value at run time.
+func marshaledByteArraySchema(meta *metadata.Metadata, cfg *APISpecConfig, typ *metadata.Type) *Schema {
+	if !declaresJSONMarshaler(meta, typ, true) {
+		return nil
+	}
+	if array, _ := namedByteArray(meta, typ); array == nil {
+		return nil
+	}
+	if typeMarshalsItself(meta, typ) {
+		return &Schema{Type: "string", Description: appendConstraintNote(docComment(cfg, meta, typ.Comments), guessedMarshalerNote)}
+	}
+	return &Schema{Type: "string"}
+}
+
+// guessedMarshalerNote is lowConfidenceExternalNote for a type of the project.
+const guessedMarshalerNote = "Custom JSON marshaler; assumed string — add a typeMapping entry to set a precise schema."
 
 // declaresTextMarshaler reports whether typ's values have a MarshalText
 // method. A pointer receiver does not count: a map key is not addressable.
@@ -2218,8 +2441,9 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 	// Check external types
 	if cfg != nil {
 		if externalType := lookupExternalType(cfg, strings.ReplaceAll(derivedKey, TypeSep, ".")); externalType != nil {
-			markUsedType(usedTypes, derivedKey, externalType.OpenAPIType)
-			return externalType.OpenAPIType, schemas
+			schema := copyConfiguredSchema(externalType.OpenAPIType)
+			markUsedType(usedTypes, derivedKey, schema)
+			return schema, schemas
 		}
 	}
 
@@ -2231,19 +2455,29 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 
 	switch kind {
 	case "struct":
+		if typ.PromotedMarshaler != metadata.MarshalerNone {
+			schema, newSchemas = generatePromotedMarshalerSchema(usedTypes, typ, meta, cfg, visitedTypes)
+			break
+		}
 		schema, newSchemas = generateStructSchema(usedTypes, key, typ, meta, cfg, visitedTypes)
 	case "interface":
 		schema = generateInterfaceSchema()
 	case "alias":
-		schema, newSchemas = generateAliasSchema(usedTypes, typ, meta, cfg, visitedTypes)
+		if schema = marshaledByteArraySchema(meta, cfg, typ); schema != nil {
+			break
+		}
+		schema, newSchemas = generateAliasSchema(usedTypes, key, typ, meta, cfg, visitedTypes)
 	default:
 		// A named type whose underlying type is a container (type IDs []string,
 		// type Point [2]int64, type Lookup map[string]int) carries that type as
 		// its target and resolves to its shape, exactly as a named primitive
 		// does. Only a declaration whose underlying type was not recorded falls
 		// through to an opaque object (issue #333).
+		if schema = marshaledByteArraySchema(meta, cfg, typ); schema != nil {
+			break
+		}
 		if underlying := getStringFromPool(meta, typ.Target); underlying != "" {
-			schema, newSchemas = generateAliasSchema(usedTypes, typ, meta, cfg, visitedTypes)
+			schema, newSchemas = generateAliasSchema(usedTypes, key, typ, meta, cfg, visitedTypes)
 		} else {
 			schema = &Schema{Type: "object"}
 		}
@@ -2294,33 +2528,106 @@ func genericArgText(a *typemodel.TypeRef) string {
 	return a.Simple()
 }
 
-// substituteTypeParams replaces a parametric field type with its concrete
-// argument, preserving leading slice/pointer markers so `Items []T` becomes
-// `[]User` and `Data T` becomes `User`. Field types that don't reduce to a
-// declared type parameter are returned unchanged.
-func substituteTypeParams(fieldType string, genericTypes map[string]string) string {
-	if len(genericTypes) == 0 {
-		return fieldType
+type typeParamBinding struct {
+	ref *typemodel.TypeRef
+	// spelling is the original component-key argument for a direct field.
+	spelling string
+}
+
+// bindTypeParams captures each argument in the package where it is used.
+func bindTypeParams(params []string, args []*typemodel.TypeRef, pkg string, enclosing map[string]typeParamBinding, preserveSpelling bool) map[string]typeParamBinding {
+	if len(params) == 0 || !allConcreteGenericArgs(args) {
+		return nil
 	}
-	prefix := ""
-	rest := fieldType
-	for {
-		if strings.HasPrefix(rest, "[]") {
-			prefix += "[]"
-			rest = rest[2:]
-			continue
+	bindings := make(map[string]typeParamBinding, len(params))
+	for i, param := range params {
+		if i < len(args) {
+			ref, _ := resolveTypeParams(args[i], enclosing, pkg)
+			binding := typeParamBinding{ref: ref}
+			if preserveSpelling {
+				binding.spelling = genericArgText(args[i])
+			}
+			bindings[param] = binding
 		}
-		if strings.HasPrefix(rest, "*") {
-			prefix += "*"
-			rest = rest[1:]
-			continue
+	}
+	return bindings
+}
+
+// resolveTypeParams substitutes each occurrence once and qualifies the names
+// written in this scope. A replacement already belongs to its original scope,
+// so it is returned directly, even if its name matches another parameter.
+// The boolean records whether any parameter was substituted.
+func resolveTypeParams(ref *typemodel.TypeRef, bindings map[string]typeParamBinding, pkg string) (*typemodel.TypeRef, bool) {
+	if ref == nil {
+		return nil, false
+	}
+	resolved := *ref
+	if ref.IsNamed() && ref.Pkg == "" && ref.Constraint == "" {
+		if len(ref.Args) == 0 {
+			if arg := bindings[ref.Name].ref; arg != nil {
+				return arg, true
+			}
 		}
-		break
+		if ref.Name != "" && ref.Name != "uintptr" &&
+			!metadata.IsPrimitiveType(ref.Name) && !ref.IsInterfaceLiteral() {
+			resolved.Pkg = pkg
+		}
 	}
-	if concrete, ok := genericTypes[rest]; ok {
-		return prefix + concrete
+	key, keySubstituted := resolveTypeParams(ref.Key, bindings, pkg)
+	elem, elemSubstituted := resolveTypeParams(ref.Elem, bindings, pkg)
+	resolved.Key, resolved.Elem = key, elem
+	substituted := keySubstituted || elemSubstituted
+	if len(ref.Args) > 0 {
+		resolved.Args = make([]*typemodel.TypeRef, len(ref.Args))
+		for i, arg := range ref.Args {
+			arg, argSubstituted := resolveTypeParams(arg, bindings, pkg)
+			resolved.Args[i] = arg
+			substituted = substituted || argSubstituted
+		}
 	}
-	return fieldType
+	return &resolved, substituted
+}
+
+// directTypeParam preserves the existing spelling for a bare parameter and
+// for parameters wrapped only in slices and pointers.
+func directTypeParam(ref *typemodel.TypeRef, bindings map[string]typeParamBinding) string {
+	if ref == nil {
+		return ""
+	}
+	switch ref.Kind {
+	case typemodel.KindNamed:
+		if ref.Pkg == "" && len(ref.Args) == 0 && ref.Constraint == "" {
+			return bindings[ref.Name].spelling
+		}
+	case typemodel.KindSlice, typemodel.KindPointer:
+		if elem := directTypeParam(ref.Elem, bindings); elem != "" {
+			if ref.Kind == typemodel.KindSlice {
+				return "[]" + elem
+			}
+			return "*" + elem
+		}
+	}
+	return ""
+}
+
+func instantiatedFieldType(meta *metadata.Metadata, id int, bindings map[string]typeParamBinding, pkg string) string {
+	if len(bindings) > 0 {
+		original := meta.TypeRefOf(id)
+		if spelling := directTypeParam(original, bindings); spelling != "" {
+			return spelling
+		}
+		if ref, substituted := resolveTypeParams(original, bindings, pkg); substituted {
+			// A type without arguments is spelled as in any other field, which is
+			// what the mappings look for (time.Time).
+			if leaf := namedLeaf(ref); leaf == nil || !leaf.IsGeneric() {
+				return ref.String()
+			}
+			// Match the instantiation keys used by route bodies so recursive
+			// fields reuse the same component.
+			return ref.Internal()
+		}
+	}
+	return getStringFromPool(meta, id)
 }
 
 // qualifyFieldType attaches the declaring package to an unqualified field
@@ -2366,11 +2673,24 @@ func qualifyFieldType(fieldType, pkgName string) string {
 // duplicate component under an unqualified name.
 func qualifyTypeRef(ref *typemodel.TypeRef, pkgName string) bool {
 	leaf := namedLeaf(ref)
-	if leaf == nil || leaf.Name == "" || leaf.Pkg != "" || metadata.IsPrimitiveType(leaf.Name) {
+	if leaf == nil || leaf.Name == "" ||
+		metadata.IsPrimitiveType(leaf.Name) || leaf.IsInterfaceLiteral() {
 		return false
 	}
-	leaf.Pkg = pkgName
-	return true
+	if leaf.Pkg == "" {
+		leaf.Pkg = pkgName
+		return true
+	}
+	if leaf.Pkg == pkgName || len(leaf.Args) == 0 {
+		return false
+	}
+	// response.Page[User] is written in pkgName, so User is declared there and
+	// not in response, where the instantiation would look for it.
+	before := leaf.String()
+	for i, arg := range leaf.Args {
+		leaf.Args[i], _ = resolveTypeParams(arg, nil, pkgName)
+	}
+	return leaf.String() != before
 }
 
 // namedLeaf descends through every container constructor — including a map's
@@ -2390,36 +2710,196 @@ func namedLeaf(t *typemodel.TypeRef) *typemodel.TypeRef {
 	return nil
 }
 
+func isNamedInstantiation(ref *typemodel.TypeRef) bool {
+	return ref.Kind == typemodel.KindNamed && len(ref.Args) > 0 && ref.Name != "map"
+}
+
+func generatePromotedMarshalerSchema(usedTypes map[string]*Schema, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
+	if typ.PromotedMarshaler == metadata.MarshalerText {
+		return &Schema{Type: "string"}, nil
+	}
+	embed := getStringFromPool(meta, typ.MarshalerEmbed)
+	if embed == "" {
+		return &Schema{}, nil
+	}
+	embed = strings.TrimPrefix(qualifyFieldType(embed, getStringFromPool(meta, typ.Pkg)), "*")
+	schema, extra := mapGoTypeToOpenAPISchema(usedTypes, embed, meta, cfg, visitedTypes)
+	if schema == nil {
+		return &Schema{}, extra
+	}
+	if doc := docComment(cfg, meta, typ.Comments); doc != "" && schema.Description != "" {
+		documented := *schema
+		documented.Description = doc + "\n\n" + schema.Description
+		schema = &documented
+	}
+	return schema, extra
+}
+
 // generateStructSchema generates a schema for a struct type
 func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
-	schemas := map[string]*Schema{}
+	return structSchemaForBinding(usedTypes, key, typ, meta, cfg, visitedTypes, StructBinding{})
+}
 
-	keyCore := typemodel.Parse(key).Core()
-	genericTypes := map[string]string{}
-
-	// concreteGenerics reports whether the key carries concrete type arguments
-	// (Page[User]) rather than the bare declaration (Page[T any]) — a
-	// declaration argument carries its constraint ("T any").
-	concreteGenerics := keyCore != nil && len(keyCore.Args) > 0 && len(typ.TypeParams) > 0 &&
-		allConcreteGenericArgs(keyCore.Args)
-
-	switch {
-	case concreteGenerics:
-		// Zip declared type-parameter names (typ.TypeParams) positionally with
-		// the concrete arguments, so a parametric field (Data T / Items []T)
-		// substitutes to the concrete type.
-		for i, param := range typ.TypeParams {
-			if i < len(keyCore.Args) {
-				genericTypes[param] = genericArgText(keyCore.Args[i])
-			}
-		}
-	case keyCore != nil && len(keyCore.Args) > 0:
-		// Declaration form: keep the legacy placeholder behavior (field T maps
-		// to the "T-constraint" stand-in).
-		for _, arg := range keyCore.Args {
-			genericTypes[arg.Name] = strings.ReplaceAll(genericArgText(arg), " ", "-")
+// A request with non-JSON field names needs its own schema. Keep it inline
+// so a JSON response using the same Go type still has its original component.
+// Leave containers and explicit type overrides to the regular mapper.
+func boundRequestSchema(route *RouteInfo, bodyType, contentType string, cfg *APISpecConfig) *Schema {
+	binding := StructBinding{UntaggedByName: true}
+	switch contentType {
+	case contentTypeFormURLEncoded, contentTypeMultipartForm:
+		binding.Tag = "form"
+	case contentTypeTOML:
+		binding.Tag = "toml"
+	default:
+		return nil
+	}
+	key := stripPointer(bodyType)
+	ref := typemodel.Parse(key)
+	if route.Metadata == nil || !ref.IsNamed() || (cfg != nil && lookupConfigSchema(cfg, key) != nil) ||
+		lookupExternalType(cfg, strings.ReplaceAll(key, TypeSep, ".")) != nil {
+		return nil
+	}
+	typ := typeByName(ref.Pkg, ref.Name, route.Metadata)
+	if typ == nil || !isStructType(route.Metadata, typ) {
+		return nil
+	}
+	// A named embed is not a promoted field. Preserve its regular layout.
+	for _, idx := range typ.EmbedTags {
+		if _, ok := reflect.StructTag(getStringFromPool(route.Metadata, idx)).Lookup(binding.Tag); ok {
+			return nil
 		}
 	}
+	differs := len(typ.Embeds) > 0 || slices.ContainsFunc(typ.Fields, func(field metadata.Field) bool {
+		// json's ",string" quotes a number in JSON alone.
+		return boundFieldName(route.Metadata, field, binding) != jsonFieldName(route.Metadata, field) ||
+			jsonTagHasStringOption(getStringFromPool(route.Metadata, field.Tag))
+	})
+	if !differs {
+		return nil
+	}
+	schema, nested := structSchemaForBinding(route.UsedTypes, key, typ, route.Metadata, cfg, map[string]bool{key: true}, binding)
+	for name, s := range nested {
+		if s != nil && route.UsedTypes[name] == nil {
+			route.UsedTypes[name] = s
+		}
+	}
+	return withDeprecated(schema, deprecatedDoc(route.Metadata, typ.Comments))
+}
+
+// declaredStruct is the project struct goType names, or nil.
+func declaredStruct(meta *metadata.Metadata, goType, pkg string) *metadata.Type {
+	ref := typemodel.Parse(goType)
+	if !ref.IsNamed() || metadata.IsPrimitiveType(ref.Raw()) {
+		return nil
+	}
+	typ := embeddedType(meta, ref.Raw(), pkg)
+	if ref.Pkg != "" {
+		typ = typeByName(ref.Pkg, ref.Name, meta)
+	}
+	// An empty interface declares no fields either.
+	if typ == nil || getStringFromPool(meta, typ.Kind) == "interface" || !isStructType(meta, typ) {
+		return nil
+	}
+	return typ
+}
+
+// namesProved reports whether the schema of a form or TOML body can list names:
+// whether it lays out as the decoder of tag reads it. gin flattens a named struct
+// field and a tagged embed of a form, which the schema would nest; a struct
+// nested in a TOML body has toml names, and its schema the JSON ones.
+func namesProved(meta *metadata.Metadata, goType, pkg, tag string, cfg *APISpecConfig, seen map[*metadata.Type]bool) bool {
+	ref, inList := typemodel.Parse(goType), false
+	for ref.Elem != nil {
+		inList = inList || ref.Kind != typemodel.KindPointer
+		ref = ref.Elem
+	}
+	typ := declaredStruct(meta, ref.Raw(), pkg)
+	if typ != nil && inList && tag == "toml" {
+		return false
+	}
+	if typ == nil || seen[typ] || (ref.IsNamed() && lookupConfigSchema(cfg, qualifyFieldType(ref.Raw(), pkg)) != nil) {
+		return true
+	}
+	seen[typ] = true
+	pkg = getStringFromPool(meta, typ.Pkg)
+	for i, embed := range typ.Embeds {
+		if i < len(typ.EmbedTags) {
+			if _, tagged := reflect.StructTag(getStringFromPool(meta, typ.EmbedTags[i])).Lookup(tag); tagged {
+				return false
+			}
+		}
+		if !namesProved(meta, getStringFromPool(meta, embed), pkg, tag, cfg, seen) {
+			return false
+		}
+	}
+	for _, field := range typ.Fields {
+		if !ast.IsExported(getStringFromPool(meta, field.Name)) ||
+			reflect.StructTag(getStringFromPool(meta, field.Tag)).Get(tag) == "-" {
+			continue
+		}
+		if field.NestedType != nil {
+			return false
+		}
+		// A form reads the elements of a list as JSON.
+		inner := typemodel.Parse(getStringFromPool(meta, field.Type))
+		if inner.Kind == typemodel.KindPointer || tag == "toml" {
+			for inner.Elem != nil {
+				inner = inner.Elem
+			}
+		}
+		if inner.IsNamed() && declaredStruct(meta, inner.Raw(), pkg) != nil &&
+			lookupConfigSchema(cfg, qualifyFieldType(inner.Raw(), pkg)) == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// plainSchema says only what is certain of a body of goType, naming no field:
+// a list, an object for a struct or a YAML map, and otherwise nothing.
+func plainSchema(meta *metadata.Metadata, goType, contentType string) *Schema {
+	ref := typemodel.Parse(stripPointer(goType))
+	switch ref.Kind {
+	case typemodel.KindSlice, typemodel.KindArray:
+		if elem := ref.Elem.Raw(); elem != "byte" && elem != "uint8" {
+			return &Schema{Type: "array", Items: plainSchema(meta, elem, contentType)}
+		}
+	case typemodel.KindMap:
+		if contentType == contentTypeYAML {
+			return &Schema{Type: "object"}
+		}
+	default:
+		typ := declaredStruct(meta, ref.Raw(), "")
+		// A type with its own unmarshaller may read a scalar.
+		if typ != nil && !slices.ContainsFunc(typ.Methods, func(m metadata.Method) bool {
+			return slices.Contains([]string{"UnmarshalXML", "UnmarshalYAML", "UnmarshalText"}, getStringFromPool(meta, m.Name))
+		}) {
+			return withDeprecated(&Schema{Type: "object"}, deprecatedDoc(meta, typ.Comments))
+		}
+	}
+	return &Schema{}
+}
+
+func structSchemaForBinding(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool, binding StructBinding) (*Schema, map[string]*Schema) {
+	keyCore := typemodel.Parse(key).Core()
+	bindings := bindTypeParams(typ.TypeParams, keyCore.Args, getStringFromPool(meta, typ.Pkg), nil, true)
+
+	// Preserve the stand-ins used for fields mapped from a declaration key.
+	var placeholders map[string]string
+	if len(bindings) == 0 && len(keyCore.Args) > 0 {
+		placeholders = make(map[string]string, len(keyCore.Args))
+		for _, arg := range keyCore.Args {
+			placeholders[arg.Name] = strings.ReplaceAll(genericArgText(arg), " ", "-")
+		}
+	}
+
+	return structSchemaWithTypeParams(usedTypes, typ, meta, cfg, visitedTypes, binding, bindings, placeholders)
+}
+
+func structSchemaWithTypeParams(usedTypes map[string]*Schema, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig,
+	visitedTypes map[string]bool, binding StructBinding, bindings map[string]typeParamBinding, placeholders map[string]string,
+) (*Schema, map[string]*Schema) {
+	schemas := map[string]*Schema{}
 
 	schema := &Schema{
 		Type:       "object",
@@ -2454,12 +2934,19 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 	// so nothing about those fields' tags is a statement about the document —
 	// including whether they are always present (issues #516, #361). Computed
 	// once: it is a property of the struct, not of each field.
-	selfMarshaling := typeMarshalsItself(meta, typ)
+	selfMarshaling := binding.Tag != "" || typeMarshalsItself(meta, typ)
 
-	for _, ef := range effectiveJSONFields(meta, typ) {
+	var fields []effectiveField
+	if binding.Tag == "" {
+		fields = effectiveJSONFieldsWithTypeParams(meta, typ, bindings)
+	} else {
+		for _, f := range boundFieldsWithTypeParams(meta, typ, binding, bindings) {
+			fields = append(fields, effectiveField{field: f.field, owner: f.owner, depth: f.depth, bindings: f.bindings})
+		}
+	}
+	for _, ef := range fields {
 		field := ef.field
 		fieldName := getStringFromPool(meta, field.Name)
-		fieldType := getStringFromPool(meta, field.Type)
 		// A promoted field's type names resolve against the package that
 		// DECLARES it, not the one embedding it.
 		pkgName := pkgName
@@ -2476,10 +2963,9 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 		// effective-field set applies the `json:"-"` and unexported rules while
 		// resolving embeds, so both paths cannot drift apart.
 
-		if concreteGenerics {
-			fieldType = substituteTypeParams(fieldType, genericTypes)
-		} else if genericType, ok := genericTypes[fieldType]; ok {
-			fieldType = genericType
+		fieldType := instantiatedFieldType(meta, field.Type, ef.bindings, pkgName)
+		if ef.owner == typ {
+			fieldType = cmp.Or(placeholders[fieldType], fieldType)
 		}
 		// The declared type, before aliases are resolved, is what decides
 		// whether a json ",string" option quotes the field.
@@ -2503,9 +2989,9 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			}
 		}
 
-		// Extract JSON tag if present
-		jsonName := extractJSONName(getStringFromPool(meta, field.Tag))
-		if jsonName != "" {
+		if binding.Tag != "" {
+			fieldName = boundFieldName(meta, field, binding)
+		} else if jsonName := extractJSONName(getStringFromPool(meta, field.Tag)); jsonName != "" {
 			fieldName = jsonName
 		}
 
@@ -2520,9 +3006,13 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			// Handle nested struct type
 			fieldOriginalType := getStringFromPool(meta, field.NestedType.Name)
 
-			fieldSchema, newSchemas = generateSchemaFromType(usedTypes, fieldOriginalType, field.NestedType, meta, cfg, visitedTypes)
-			if fieldSchema == nil {
-				fieldSchema = newSchemas[fieldOriginalType]
+			if len(ef.bindings) > 0 {
+				fieldSchema, newSchemas = structSchemaWithTypeParams(usedTypes, field.NestedType, meta, cfg, visitedTypes, StructBinding{}, ef.bindings, nil)
+			} else {
+				fieldSchema, newSchemas = generateSchemaFromType(usedTypes, fieldOriginalType, field.NestedType, meta, cfg, visitedTypes)
+				if fieldSchema == nil {
+					fieldSchema = newSchemas[fieldOriginalType]
+				}
 			}
 
 			maps.Copy(schemas, newSchemas)
@@ -2573,10 +3063,13 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			if hasTypeMapping {
 				fieldSchema = cloneSchema(fieldSchema)
 			}
-			applyValidationConstraints(fieldSchema, validationConstraints)
+			component := func(ref string) *Schema {
+				return cmp.Or(schemaOfReference(schemas, ref), schemaOfReference(usedTypes, ref))
+			}
+			applyConstraints(fieldSchema, validationConstraints, component)
 			if fieldSchema != nil && fieldSchema.Ref != "" {
 				named := strings.TrimPrefix(fieldType, "*")
-				fieldSchema = limitReference(fieldSchema, cmp.Or(schemas[named], usedTypes[named]), validationConstraints)
+				fieldSchema = limitReference(fieldSchema, cmp.Or(schemas[named], usedTypes[named]), validationConstraints, component)
 			}
 
 			// Add to required fields if marked as required
@@ -2609,17 +3102,7 @@ func generateStructSchema(usedTypes map[string]*Schema, key string, typ *metadat
 			// Only detect enums for custom types, not built-in types like string, int, etc.
 			if !metadata.IsPrimitiveType(originalFieldType) {
 				if enumValues := detectEnumFromConstants(originalFieldType, pkgName, meta); len(enumValues) > 0 {
-					switch fieldSchema.Type {
-					case "array":
-						fieldSchema.Items.Enum = enumValues
-					case "object":
-						if fieldSchema.AdditionalProperties != nil {
-							fieldSchema.AdditionalProperties.Enum = enumValues
-						}
-					default:
-						fieldSchema.Enum = enumValues
-					}
-
+					setElementEnum(fieldSchema, enumValues)
 				}
 			}
 		}
@@ -2718,8 +3201,9 @@ func generateInterfaceSchema() *Schema {
 	}
 }
 
-// generateAliasSchema generates a schema for an alias type
-func generateAliasSchema(usedTypes map[string]*Schema, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
+// generateAliasSchema generates a schema for an alias type. key names it with its
+// type arguments: List[User] for type List[T any] []Pair[string, T].
+func generateAliasSchema(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
 	underlyingType := getStringFromPool(meta, typ.Target)
 
 	// The target is recorded as written in the source, so a named type it
@@ -2732,10 +3216,19 @@ func generateAliasSchema(usedTypes map[string]*Schema, typ *metadata.Type, meta 
 	// The target is a pooled id, so the ref comes from the memoized parse and
 	// is shared: clone before mutating, and render only here, at the boundary
 	// where mapGoTypeToOpenAPISchema wants a string.
-	if ref := meta.TypeRefOf(typ.Target); ref != nil {
+	if array, methods := namedByteArray(meta, typ); methods && typ.AliasOf == nil {
+		underlyingType = array.String()
+	} else if ref := meta.TypeRefOf(typ.Target); ref != nil {
 		qualified := ref.Clone()
 		if qualifyTypeRef(qualified, getStringFromPool(meta, typ.Pkg)) {
 			underlyingType = qualified.String()
+		}
+	}
+	if len(typ.TypeParams) > 0 {
+		pkg := getStringFromPool(meta, typ.Pkg)
+		bindings := bindTypeParams(typ.TypeParams, typemodel.Parse(key).Core().Args, pkg, nil, true)
+		if len(bindings) > 0 {
+			underlyingType = qualifyFieldType(instantiatedFieldType(meta, typ.Target, bindings, pkg), pkg)
 		}
 	}
 
@@ -2767,6 +3260,15 @@ func generateAliasSchema(usedTypes map[string]*Schema, typ *metadata.Type, meta 
 func resolveUnderlyingType(typeName string, meta *metadata.Metadata) string {
 	if meta == nil {
 		return ""
+	}
+
+	// The prefixes below don't cover [N]T, and the lookup reads through it: the
+	// array would be taken for its element. The caller has a branch for arrays,
+	// which comes back here with the element.
+	for ref := typemodel.Parse(typeName); ref != nil; ref = ref.Elem {
+		if ref.Kind == typemodel.KindArray {
+			return ""
+		}
 	}
 
 	var hasArrayPrefix, hasMapPrefix, hasSlicePrefix, hasStarPrefix bool
@@ -2801,6 +3303,14 @@ func resolveUnderlyingType(typeName string, meta *metadata.Metadata) string {
 
 		kind := getStringFromPool(meta, typ.Kind)
 		if kind == "alias" {
+			// The target does not have the methods of typ, and a defined type does
+			// not have those of its target.
+			if marshaledByteArraySchema(meta, nil, typ) != nil {
+				return ""
+			}
+			if _, methods := namedByteArray(meta, typ); methods && typ.AliasOf == nil {
+				return ""
+			}
 			// Return the underlying type for alias types (like enums)
 			underlyingType := getStringFromPool(meta, typ.Target)
 			if hasArrayPrefix {
@@ -3029,7 +3539,7 @@ func resolveHandlerDecl(route *RouteInfo, handlerMethods ...string) *handlerDecl
 		}
 		return handlerValueDecl(route, name, handlerMethods...)
 	}
-	if fn := findFunctionByName(route.Metadata, route.Package, name); fn != nil {
+	if fn := findFunctionByName(route.Metadata, route.Package, name); fn != nil && !route.HandlerVariable {
 		return &handlerDeclInfo{comments: fn.Comments, returns: fn.Returns}
 	}
 	return handlerValueDecl(route, name, handlerMethods...)
@@ -3662,12 +4172,12 @@ func (c *ValidationConstraints) elementCounts() (minCount, maxCount *int) {
 // field of the type, so the limits wrap the reference instead:
 // `allOf: [$ref]` with `maxItems` next to it. It returns ref itself when the
 // rules set no such limit, or when target, the component, is something else.
-func limitReference(ref, target *Schema, constraints *ValidationConstraints) *Schema {
+func limitReference(ref, target *Schema, constraints *ValidationConstraints, component func(ref string) *Schema) *Schema {
 	if target == nil {
 		return ref
 	}
 	scratch := &Schema{Type: target.Type, Items: target.Items, AdditionalProperties: target.AdditionalProperties}
-	applyValidationConstraints(scratch, constraints)
+	applyConstraints(scratch, constraints, component)
 	limited := &Schema{
 		MinItems:      scratch.MinItems,
 		MaxItems:      scratch.MaxItems,
@@ -3691,8 +4201,39 @@ func limitReference(ref, target *Schema, constraints *ValidationConstraints) *Sc
 	return limited
 }
 
+// schemaOfReference returns the schema among schemas, keyed by Go type, that ref
+// points to, or nil. Two spellings of a type can share a component name, so the
+// first key in order decides.
+func schemaOfReference(schemas map[string]*Schema, ref string) *Schema {
+	var found string
+	for goType, schema := range schemas {
+		if schema != nil && (found == "" || goType < found) && addRefSchemaForType(goType).Ref == ref {
+			found = goType
+		}
+	}
+	return schemas[found]
+}
+
+// constrainElement applies the rules after `dive` to a copy of a list's items or
+// a map's values, which may be shared. An element of a named list or map is a
+// $ref, so its limits go beside it, as a field's own do (issue #992).
+func constrainElement(elem *Schema, constraints *ValidationConstraints, component func(ref string) *Schema) *Schema {
+	elem = cloneSchema(elem)
+	applyConstraints(elem, constraints, component)
+	if elem.Ref != "" && component != nil {
+		return limitReference(elem, component(elem.Ref), constraints, component)
+	}
+	return elem
+}
+
 // applyValidationConstraints applies validation constraints to an OpenAPI schema
 func applyValidationConstraints(schema *Schema, constraints *ValidationConstraints) {
+	applyConstraints(schema, constraints, nil)
+}
+
+// applyConstraints is applyValidationConstraints for a schema whose elements may
+// be references: component returns what one points to, and may be nil.
+func applyConstraints(schema *Schema, constraints *ValidationConstraints, component func(ref string) *Schema) {
 	if schema == nil || constraints == nil {
 		return
 	}
@@ -3744,14 +4285,9 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		if maxCount != nil && schema.MaxItems == nil {
 			schema.MaxItems = maxCount
 		}
-		// Post-`dive` constraints apply to each element (issue #165). Clone the
-		// item schema before mutating it: even though promoted element types
-		// currently resolve to a fresh $ref (making this a no-op there), the
-		// codebase treats component schemas as shared/immutable — cloning keeps
-		// per-field dive rules from ever leaking into a shared component.
+		// Post-`dive` constraints apply to each element (issue #165).
 		if constraints.Dive != nil && schema.Items != nil {
-			schema.Items = cloneSchema(schema.Items)
-			applyValidationConstraints(schema.Items, constraints.Dive)
+			schema.Items = constrainElement(schema.Items, constraints.Dive, component)
 		}
 	}
 
@@ -3764,10 +4300,9 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 		if maxCount != nil {
 			schema.MaxProperties = maxCount
 		}
-		// Rules after `dive` constrain each value, on a copy as for a list's items.
+		// Rules after `dive` constrain each value, as a list's items.
 		if constraints.Dive != nil {
-			schema.AdditionalProperties = cloneSchema(schema.AdditionalProperties)
-			applyValidationConstraints(schema.AdditionalProperties, constraints.Dive)
+			schema.AdditionalProperties = constrainElement(schema.AdditionalProperties, constraints.Dive, component)
 		}
 	}
 
@@ -3796,6 +4331,26 @@ func applyValidationConstraints(schema *Schema, constraints *ValidationConstrain
 			}
 		default:
 			schema.Enum = constraints.Enum
+		}
+	}
+}
+
+// setElementEnum puts the constants of a named type on the schema of that type,
+// which is the innermost element of s: on the array of a map[string][]Status they
+// would say that no array is valid.
+func setElementEnum(s *Schema, values []interface{}) {
+	for s != nil {
+		switch s.Type {
+		case "array":
+			s = s.Items
+		case "object":
+			s = s.AdditionalProperties
+		default:
+			// A []Octet is one base64 string, which none of the numbers match.
+			if len(s.Enum) == 0 && s.Format != "byte" {
+				s.Enum = values
+			}
+			return
 		}
 	}
 }
@@ -4156,11 +4711,32 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		return s, schemas
 	}
 
-	// Check for cycles using both the original type and the derived type
-	if (visitedTypes[goType+mapGoTypeToOpenAPISchemaKey] || visitedTypes[derivedGoType+mapGoTypeToOpenAPISchemaKey]) && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
+	// Structured dispatch on the wrapper constructor: the pointer, fixed-size
+	// array, and slice branches below switch on the parsed Kind and recurse on
+	// the exact element substring (Raw), replacing the prefix-scanning they
+	// used to do.
+	// The map branch also accepts a legacy package qualifier.
+	goTypeRef := typemodel.Parse(goType)
+
+	// Instantiations with a map argument have historically been inlined.
+	// Give them a component if a recursive field needs to refer back to one.
+	inlineInstantiation := isNamedInstantiation(goTypeRef) && strings.Contains(goType, "map[")
+	visitKey := goType + mapGoTypeToOpenAPISchemaKey
+	const recursiveInstantiationKey = "recursiveInstantiation"
+	if inlineInstantiation {
+		if visitedTypes[visitKey] {
+			visitedTypes[goType+recursiveInstantiationKey] = true
+			return addRefSchemaForType(goType), schemas
+		}
+		defer delete(visitedTypes, visitKey)
+		defer delete(visitedTypes, goType+recursiveInstantiationKey)
+	}
+
+	// Check for cycles using both the original type and the derived type.
+	if (visitedTypes[visitKey] || visitedTypes[derivedGoType+mapGoTypeToOpenAPISchemaKey]) && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
 		return addRefSchemaForType(goType), schemas
 	}
-	visitedTypes[goType+mapGoTypeToOpenAPISchemaKey] = true
+	visitedTypes[visitKey] = true
 
 	// Add recursion guard - if we're already processing this type, return a reference
 	if schema, exists := usedTypes[derivedGoType]; exists && schema != nil && canAddRefSchemaForType(derivedGoType) && !inlineExternal {
@@ -4170,7 +4746,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	// Check external types (emitted as named components by generateSchemas).
 	if cfg != nil {
 		if externalType := lookupExternalType(cfg, goType); externalType != nil {
-			schemas[goType] = externalType.OpenAPIType
+			schemas[goType] = copyConfiguredSchema(externalType.OpenAPIType)
 		}
 	}
 
@@ -4190,14 +4766,6 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		}
 		return s, schemas
 	}
-
-	// Structured dispatch on the wrapper constructor: the pointer, fixed-size
-	// array, and slice branches below switch on the parsed Kind and recurse on
-	// the exact element substring (Raw), replacing the prefix-scanning they
-	// used to do. The map branch is deliberately still string-based: its
-	// Contains("map[") trigger and preceding-qualifier glue encode behavior
-	// beyond parsing (see the comment there) and migrate separately.
-	goTypeRef := typemodel.Parse(goType)
 
 	// Handle pointer types
 	if goTypeRef.Kind == typemodel.KindPointer {
@@ -4220,22 +4788,21 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		}
 		isPrimitiveElement := metadata.IsPrimitiveType(resolvedType)
 
-		// Special handling for byte arrays - convert to string with maxLength
-		if elementType == "byte" || resolvedType == "byte" {
-			schema = &Schema{
-				Type:   "string",
-				Format: "byte",
-			}
-			if size := parseArraySize(arraySize); size != nil {
-				schema.MaxLength = intBound(*size)
-			}
-			return schema, schemas
-		}
+		// A [N]byte takes the primitive branch: encoding/json writes a []byte as
+		// base64, but a fixed-size array of bytes as an array of numbers.
 
-		// For other primitive types, create array schema
+		// For primitive types, create array schema
 		if isPrimitiveElement {
 			items, newSchemas := mapGoTypeToOpenAPISchema(usedTypes, resolvedType, meta, cfg, visitedTypes)
 			maps.Copy(schemas, newSchemas)
+			if (resolvedType == "byte" || resolvedType == "uint8") && lookupConfigSchema(cfg, resolvedType) == nil {
+				items.Maximum = floatBound(255)
+			}
+			if !metadata.IsPrimitiveType(elementType) {
+				if enumValues := detectEnumFromConstants(elementType, "", meta); len(enumValues) > 0 {
+					setElementEnum(items, enumValues)
+				}
+			}
 
 			schema = &Schema{
 				Type:  "array",
@@ -4297,7 +4864,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 				if storedSchema, exists := schemas[resolvedType]; exists {
 					storedSchema.Enum = enumValues
 				} else {
-					items.Enum = enumValues
+					setElementEnum(items, enumValues)
 				}
 			}
 		}
@@ -4314,12 +4881,16 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	}
 
 	// Handle map types
-	if strings.Contains(goType, "map[") {
+	if strings.Contains(goType, "map[") && !isNamedInstantiation(goTypeRef) {
 		startIdx := strings.Index(goType, "map[")
 		endIdx := strings.Index(goType, "]")
-		if endIdx > startIdx+4 {
-			keyType := goType[startIdx+4 : endIdx]
-			valueType := strings.TrimSpace(goType[endIdx+1:])
+		var keyType, valueType string
+		if goTypeRef.Kind == typemodel.KindMap {
+			// A structured key can itself contain brackets, as in Key[T].
+			keyType, valueType = goTypeRef.Key.Raw(), goTypeRef.Elem.Raw()
+		} else if endIdx > startIdx+4 {
+			keyType = goType[startIdx+4 : endIdx]
+			valueType = strings.TrimSpace(goType[endIdx+1:])
 
 			// add package name to value type — but only when the value
 			// is a project-local named type that needs qualification.
@@ -4335,7 +4906,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 			if startIdx > 0 && !metadata.IsPrimitiveType(keyType) && !strings.Contains(keyType, ".") {
 				keyType = goType[:startIdx] + "." + keyType
 			}
-
+		}
+		if keyType != "" {
 			if encodesAsObjectKey(keyType, cfg, meta) {
 				var resolvedType string
 				if resolvedType = resolveUnderlyingType(valueType, meta); resolvedType == "" {
@@ -4369,7 +4941,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 						} else if storedSchema, exists := schemas[resolvedType]; exists {
 							storedSchema.Enum = enumValues
 						} else {
-							additionalProperties.Enum = enumValues
+							setElementEnum(additionalProperties, enumValues)
 						}
 					}
 				}
@@ -4456,7 +5028,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 				} else if storedSchema, exists := schemas[resolvedType]; exists {
 					storedSchema.Enum = enumValues
 				} else {
-					items.Enum = enumValues
+					setElementEnum(items, enumValues)
 				}
 			}
 		}
@@ -4511,11 +5083,8 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 		// the empty schema, which claims the response may be an object, an
 		// array, a string or anything else (issue #404).
 		//
-		// `type: "null"` is JSON Schema 2020-12, which is what OpenAPI 3.1 is,
-		// and 3.1 is the default target. Under a 3.0 target the equivalent
-		// spelling is `nullable: true` — the type mapper cannot tell the two
-		// apart yet, and #368 needs the same fact for pointer fields, so
-		// whichever lands first should thread the target version down here.
+		// `type: "null"` is the 3.1 spelling. A 3.0 target has another, which
+		// lowerNullTypes writes once the document is finished.
 		return &Schema{Type: "null"}, schemas
 	default:
 		// For custom types, check if it's a struct in metadata
@@ -4527,7 +5096,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 					// Generate inline schema for the type
 					schema, newSchemas := generateSchemaFromType(usedTypes, key, typ, meta, cfg, visitedTypes)
 					if schema != nil {
-						if canAddRefSchemaForType(key) {
+						if canAddRefSchemaForType(key) || visitedTypes[key+recursiveInstantiationKey] {
 							schemas[key] = schema
 							schema = addRefSchemaForType(key)
 						}
@@ -4584,7 +5153,11 @@ func canAddRefSchemaForType(key string) bool {
 	// defeats: `pkg-->[2]int64` starts with neither "[]" nor "map[". Judge the
 	// parsed core instead — a container or an untyped constant has no name to
 	// register a component under, whatever it is qualified with (issue #326).
-	if core := typemodel.Parse(key).Core(); core != nil {
+	ref := typemodel.Parse(key)
+	if ref.Kind == typemodel.KindArray {
+		return false // [2]User: its core is the element, which has a name
+	}
+	if core := ref.Core(); core != nil {
 		if _, untyped := untypedConstantDefault(core.Name); untyped {
 			return false
 		}
@@ -5153,6 +5726,9 @@ func nullableWhenNil(cfg *APISpecConfig, prop *Schema, fieldType, tag, pkgName s
 // admitNull wraps a schema in `anyOf: [schema, {type: null}]` — the union step
 // shared by a field (nullableWhenNil) and a response body (nullableBody), so a
 // generated client sees one shape for both.
+//
+// Always the 3.1 form, whatever the target: the merges that compare schemas
+// then recognise one shape, and lowerNullTypes rewrites it for a 3.0 document.
 func admitNull(prop *Schema) *Schema {
 	// Already a union admitting null: leave it rather than nesting one inside
 	// another.
@@ -5335,4 +5911,13 @@ func externalNamedEncodesAsNull(meta *metadata.Metadata, ref *typemodel.TypeRef,
 	scan.Init(file, []byte(fact.Underlying), nil, 0)
 	_, kind, _ := scan.Scan()
 	return kind == token.INTERFACE
+}
+
+// labels renders refs for a report, in the order given.
+func labels(refs []MiddlewareRef) string {
+	names := make([]string, len(refs))
+	for i, r := range refs {
+		names[i] = r.Label()
+	}
+	return strings.Join(names, ", ")
 }

@@ -275,7 +275,8 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 		{"/mifacedefault", either},
 		{"/mifacemethodvar", either},
 		{"/mifaceask", either},
-		{"/mifaceloop/{p}", either},
+		{"/mifaceloop/a", either},
+		{"/mifaceloop/b", either},
 		{"/mifacecross", []string{pang200, shapesPong}},
 		{"/mifacecrossvar", []string{pang200, shapesPong}},
 		{"/mifacemany", []string{alt200, both200, extra200, out200, xml200, shapesPong}},
@@ -518,6 +519,14 @@ func checkWrappedHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 		for _, p := range op.Parameters {
 			params = append(params, p.Name)
 		}
+		// A header the wrapper answers 401 without is the operation's
+		// credential when the wrapper is written at the registration, and is
+		// then documented as its security and not as a parameter (issue #373).
+		for _, req := range requirementsOf(op) {
+			for name := range req {
+				params = append(params, out.Components.SecuritySchemes[name].Name)
+			}
+		}
 		if !reflect.DeepEqual(params, want.params) {
 			t.Errorf("%s %s: parameters %v, want %v", want.method, want.path, params, want.params)
 		}
@@ -529,7 +538,7 @@ func checkWrappedHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 
 // responseRefTargets returns the components a response's content references,
 // directly or as anyOf/oneOf members — defined or not, so a caller can fail on
-// a member that dangles (noDanglingRefs walks component schemas only).
+// a member that dangles.
 func responseRefTargets(out *spec.OpenAPISpec, resp intspec.Response) []string {
 	const prefix = "#/components/schemas/"
 	var refs []string
@@ -565,9 +574,7 @@ func hasSuffixIn(refs []string, suffix string) bool {
 
 // responseRefsComponent reports whether the response at status has a content
 // schema whose $ref names a component ending in name AND that component is
-// defined. noDanglingRefs only walks component schemas, so without the second
-// check a route could pass while pointing at a component that was never
-// registered.
+// defined.
 func responseRefsComponent(out *spec.OpenAPISpec, responses map[string]intspec.Response, status, name string) bool {
 	const prefix = "#/components/schemas/"
 	resp, ok := responses[status]

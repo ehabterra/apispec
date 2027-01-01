@@ -180,3 +180,33 @@ func main() {
 		t.Errorf("importer kind = %q, want %q", imp.Kind, skipType)
 	}
 }
+
+// TestNoValidPackages: the message gives a reason that can be acted on. A module
+// that asks for a newer Go than the binary's needs another binary (#1253).
+func TestNoValidPackages(t *testing.T) {
+	broken := &packages.Package{PkgPath: "example.com/app/a", Errors: []packages.Error{{Msg: "a.go:3:1: expected declaration", Kind: packages.ParseError}}}
+	newer := &packages.Package{PkgPath: "example.com/app/b", Errors: []packages.Error{
+		{Msg: "This application uses version go1.26 of the source-processing packages"},
+		{Msg: "package requires newer Go version go1.27 (application built with go1.26)", Kind: packages.TypeError},
+	}}
+	for _, tc := range []struct {
+		name string
+		pkgs []*packages.Package
+		want []string
+	}{
+		{"none", nil, []string{"no valid packages found"}},
+		{"broken", []*packages.Package{broken}, []string{"all 1 packages", "example.com/app/a", "a.go:3:1: expected declaration"}},
+		{"newer Go", []*packages.Package{broken, newer}, []string{"go1.27", "built with go1.26", "go install github.com/ehabterra/apispec/cmd/apispec@latest",
+			// The web UI shows this error too, and is a binary of its own.
+			"go install github.com/ehabterra/apispec/cmd/apispecui@latest"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := noValidPackages(tc.pkgs).Error()
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("error %q does not contain %q", got, want)
+				}
+			}
+		})
+	}
+}

@@ -43,8 +43,13 @@ func TestTestdata_WebSocketUpgradeFiber(t *testing.T) {
 		return got
 	}
 
-	// websocket.New over a named function, over a closure, and under a group.
-	for _, path := range []string{"/ws", "/ws/closure", "/api/ws/{room}"} {
+	// websocket.New over a named function, over a closure, and under a group;
+	// then built into a variable first — local, package-level (assigned in
+	// init), under the group and inside a helper. websocket.New has no body
+	// in the analysed code, so a variable's route carries the call itself
+	// (issue #895).
+	paths := []string{"/ws", "/ws/closure", "/api/ws/{room}", "/ws/var", "/api/ws/var/{room}", "/ws/pkg", "/ws/chat"}
+	for _, path := range paths {
 		if got := statuses(path); !slices.Equal(got, []string{"101"}) {
 			t.Errorf("GET %s statuses = %v, want [101]", path, got)
 		}
@@ -77,15 +82,19 @@ func TestTestdata_WebSocketUpgradeFiber(t *testing.T) {
 		}
 	}
 
-	// Change-detector: the handler built into a variable first. websocket.New
-	// has no body in the analysed code, so the variable has nothing to expand
-	// into and the route's tree never holds the call; the route keeps the
-	// no-response placeholder. When a body-less producer call is linked to the
-	// variable it binds, this flips to 101 + x-websocket.
-	if got := statuses("/ws/var"); !slices.Equal(got, []string{"default"}) {
-		t.Errorf("GET /ws/var statuses = %v, want [default] (fixed? update this detector)", got)
-	}
-	if _, ok := opFor(out.Paths["/ws/var"], "GET").Extensions["x-websocket"]; ok {
-		t.Error("GET /ws/var is now marked x-websocket (fixed? update this detector)")
+	// Negatives: the registered variable no longer holds the websocket.New
+	// result (reassigned, or a factory that drops its argument), so the route
+	// must not carry the upgrade.
+	for _, path := range []string{"/reassigned", "/factory"} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			t.Fatalf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
+		}
+		if _, ok := op.Extensions["x-websocket"]; ok {
+			t.Errorf("GET %s is marked x-websocket; the registered handler never upgrades", path)
+		}
+		if _, ok := op.Responses["101"]; ok {
+			t.Errorf("GET %s documents 101; the registered handler never upgrades", path)
+		}
 	}
 }

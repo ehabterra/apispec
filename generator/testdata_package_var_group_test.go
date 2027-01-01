@@ -43,13 +43,13 @@ func TestTestdata_PackageVarGroup(t *testing.T) {
 			"/api/inline", "/api/method", "/api/helped", "/api/helped-local", "/api/forwarded", "/loc/forwarded",
 			"/v1/ret/direct", "/v1/ret/forwarded", "/v1/ret/local-ret",
 			"/api/at", "/api/at-local", "/api/identity", "/api/identity-local",
-			"/api/n1", "/api/n2", "/api/di-lit", "/api/di-ok", "/v1/ret/rp1", "/v1/ret/rp2",
+			"/api/n1", "/api/n2", "/api/di-lit", "/api/di-ok", "/v1/ret/rp1", "/v1/ret/rp2", "/api/recur",
 		}, absent: []string{
 			"/forwarded", "/loc/api/forwarded", "/api/loc/forwarded",
 			"/direct", "/local-ret", "/ret/direct", "/ret/forwarded", "/ret/local-ret",
 			"/at", "/at-local", "/identity", "/identity-local",
 			"/with", "/di", "/di-lit", "/di-ok", "/n1", "/n2", "/rp1", "/rp2", "/ret/rp1", "/ret/rp2",
-			"/api/rp1", "/api/rp2", "/api/recur",
+			"/api/rp1", "/api/rp2",
 		}},
 		{fixture: "package_var_group_echo", verb: "GET", cfg: spec.DefaultEchoConfig, extra: []string{"/api/p2"}},
 		{fixture: "package_var_group_fiber", verb: "GET", cfg: spec.DefaultFiberConfig, extra: []string{"/api/p2"}},
@@ -95,13 +95,13 @@ func TestTestdata_PackageVarGroup(t *testing.T) {
 				}
 			}
 
-			// Two groups were stored in Ambig: no prefix, rather than either.
-			if opFor(out.Paths["/ambig"], c.verb) == nil {
-				t.Errorf("%s /ambig missing; have %v", c.verb, mapPathKeys(out.Paths))
+			// Two groups were stored in Ambig: it holds the second.
+			if opFor(out.Paths["/b/ambig"], c.verb) == nil {
+				t.Errorf("%s /b/ambig missing; have %v", c.verb, mapPathKeys(out.Paths))
 			}
-			for _, path := range []string{"/a/ambig", "/b/ambig"} {
+			for _, path := range []string{"/a/ambig", "/ambig"} {
 				if _, ok := out.Paths[path]; ok {
-					t.Errorf("%s documented: one of Ambig's two groups was guessed", path)
+					t.Errorf("%s documented: Ambig holds the other group", path)
 				}
 			}
 		})
@@ -130,30 +130,27 @@ func TestTestdata_PackageVarGroupScopes(t *testing.T) {
 
 	// Twice is assigned two groups in one function, Inited one in a function
 	// after its declaration gave it another, and TupleInited the same after a
-	// declaration giving it one result of a multi-value call. One assignment
-	// link each is all the tree has — the earlier write and the initializer
-	// leave none — so it is the count of assignment sites that keeps any of
-	// them from being taken as the only value.
-	for _, path := range []string{"/twice", "/inited", "/tuple-inited"} {
+	// declaration giving it one result of a multi-value call. The last write
+	// before the routes counts.
+	for _, path := range []string{"/t2/twice", "/reassigned/inited", "/tuple-reassigned/tuple-inited"} {
 		if opFor(out.Paths[path], "GET") == nil {
 			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
 		}
 	}
-	for _, path := range []string{"/t1/twice", "/t2/twice", "/declared/inited", "/reassigned/inited", "/tuple-reassigned/tuple-inited", "/ts/tuple-inited", "/tf/tuple-inited"} {
+	for _, path := range []string{"/t1/twice", "/twice", "/declared/inited", "/inited", "/tuple-inited", "/ts/tuple-inited", "/tf/tuple-inited"} {
 		if _, ok := out.Paths[path]; ok {
-			t.Errorf("%s documented: one of two values was guessed", path)
+			t.Errorf("%s documented: the group was replaced before this route", path)
 		}
 	}
 
-	// Paren is written twice, once through `(Paren) = …`: two sites, no
-	// prefix. Second takes the second result of `_, server.Second = pair()`,
+	// Paren is written twice, the second time through `(Paren) = …`. Second takes the second result of `_, server.Second = pair()`,
 	// made in another package: /second, never pair's first group.
-	for _, path := range []string{"/paren", "/second/second-route"} {
+	for _, path := range []string{"/pb/paren", "/second/second-route"} {
 		if opFor(out.Paths[path], "GET") == nil {
 			t.Errorf("GET %s missing; have %v", path, mapPathKeys(out.Paths))
 		}
 	}
-	for _, path := range []string{"/pa/paren", "/pb/paren", "/first/second-route", "/second-route"} {
+	for _, path := range []string{"/pa/paren", "/paren", "/first/second-route", "/second-route"} {
 		if _, ok := out.Paths[path]; ok {
 			t.Errorf("%s documented: a package var's write site or result index was misread", path)
 		}
@@ -186,10 +183,8 @@ func TestTestdata_PackageVarGroupScopes(t *testing.T) {
 		}
 	}
 
-	// Recur reaches its registration through a call to itself: the chain of
-	// call sites binding its path never ends, so the call keeps its invocation
-	// and no prefix rather than a path no call site gave it.
-	if opFor(out.Paths["/recur"], "GET") == nil {
-		t.Errorf("GET /recur missing; have %v", mapPathKeys(out.Paths))
+	// Recur reaches its registration through a call to itself.
+	if hasPath(out, "/recur") {
+		t.Error("/recur documented without its group's prefix")
 	}
 }

@@ -249,7 +249,7 @@ func TestStrictInEitherOrder(t *testing.T) {
 		{"--strict=paths,security", "."},
 		{".", "--strict=paths,security"},
 	} {
-		dir := copyFixture(t, "route_table")
+		dir := copyFixture(t, "route_table_runtime")
 		code, out := run(t, dir, args...)
 		if code != strictExitCode {
 			t.Errorf("%v: exit %d, want %d\n%s", args, code, strictExitCode, out)
@@ -350,5 +350,38 @@ func TestStdoutHoldsOnlyTheSpec(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCLIZeroPathsNamesChangedVerbList(t *testing.T) {
+	dir := copyFixture(t, "mux_package_verb_slice")
+	src := `package main
+
+import (
+	"net/http"
+
+	"github.com/gorilla/mux"
+)
+
+var verbs = []string{"GET"}
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+func main() {
+	copy(verbs, []string{"PUT"})
+	r := mux.NewRouter()
+	r.HandleFunc("/x", h).Methods(verbs...)
+	_ = http.ListenAndServe(":8080", r)
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(binary(t), "--dir", dir, "-o", filepath.Join(dir, "out.json")).Output()
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(string(out), "takes its verbs from a variable that may change") {
+		t.Errorf("zero-path line does not name the verb list: %s", out)
 	}
 }

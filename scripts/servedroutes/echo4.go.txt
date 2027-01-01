@@ -1,0 +1,21 @@
+package echo
+
+import (
+	"net/http"
+	"strings"
+)
+
+func init() {
+	http.ApispecDump = append(http.ApispecDump, func(h http.Handler, prefix string) bool {
+		e, ok := h.(*Echo)
+		if ok {
+			for _, r := range e.Routes() {
+				// A group with middleware registers its own answer for unknown paths.
+				if !strings.Contains(r.Name, "NotFoundHandler") && r.Method != "echo_route_not_found" {
+					http.ApispecRoute(r.Method, prefix+r.Path, "")
+				}
+			}
+		}
+		return ok
+	})
+}

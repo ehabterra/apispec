@@ -30,6 +30,7 @@ const httprouterRouterRecv = `^github\.com/julienschmidt/httprouter\.\*?Router$`
 func DefaultHttprouterConfig() *APISpecConfig {
 	return &APISpecConfig{
 		Framework: FrameworkConfig{
+			IgnoredHeaders: proxyHeaders(),
 			// Handler(method, path, h) takes an http.Handler value, invoked
 			// through ServeHTTP (issue #204).
 			HandlerInterfaceMethods: []string{"ServeHTTP"},

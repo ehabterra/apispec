@@ -44,19 +44,17 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 			secured: []string{
 				"/admin/a/adm",
 				"/admin/b/adm", // through `local := admin`
-				// C and D: struct-field routers have no producer link (#676),
-				// so these paths stay unprefixed until that is fixed.
-				"/c/adm",
-				"/d/adm",
+				// C and D: struct-field routers (#676).
+				"/admin/c/adm",
+				"/admin/d/adm",
 				"/e/adm",
 				// Routers derived from the Use receiver keep its middleware.
 				"/admin/f/v1/sub",
 				"/admin/f/with",
 				"/admin/i/adm",
-				// J: the local may hold either router, so the Use still reaches
-				// both siblings, as before — nothing pins it to one.
-				"/j/adm",
-				"/j/pub",
+				// G and J: the local holds the admin router as the program calls it.
+				"/admin/g/adm",
+				"/admin/j/adm",
 				// K: two locals read from one field may be one router; a read
 				// is not a distinct router, so the Use is not confined.
 				"/k/s",
@@ -71,10 +69,8 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				// P: both fields are made from the same router.
 				"/p/adm",
 				"/p/pub",
-				// Q: the Use is on a copy that may hold another value, so it
-				// is not confined to p's admin router.
+				// Q: the Use is on a copy that holds the same admin router.
 				"/q/adm",
-				"/q/pub",
 				// S: the fields are promoted from an embedded struct handed
 				// in holding one router in both.
 				"/s/adm",
@@ -98,14 +94,13 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 			open: []string{
 				"/public/a/pub",
 				"/public/b/pub",
-				"/c/pub",
-				"/d/pub",
+				"/public/c/pub",
+				"/public/d/pub",
 				"/e/pub",
 				"/public/f/pub",
-				// G: the local is written twice and nothing nests its Use with
-				// either router's routes, so neither is guarded — as before.
-				"/admin/g/adm",
 				"/public/g/pub",
+				"/public/j/pub",
+				"/q/pub",
 				// I and N: a Use on one field of a value leaves a sibling
 				// field's routes alone, mounted (I) or flat (N).
 				"/public/i/pub",
@@ -120,8 +115,8 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 			secured: []string{
 				"/aa/a/adm",
 				"/ab/b/adm", // through `local := admin`
-				"/c/adm",    // unprefixed: struct-field groups, #676
-				"/d/adm",
+				"/ac/c/adm", // struct-field groups (#676)
+				"/ad/d/adm",
 				"/e/adm",
 				"/af/v1/f/sub", // a group derived from the Use receiver
 				"/h/adm",       // engines passed in, Use through a copy
@@ -130,28 +125,21 @@ func TestTestdata_RouterSecurityReceiver(t *testing.T) {
 				// P: both fields hold the same engine.
 				"/p/adm",
 				"/p/pub",
-				// Change-detector for R: field writes are found by name, and
-				// Groups sets fields of the same names from r.Group(...), a
-				// method call that may return a router held elsewhere — so
-				// the Use is not confined. Flips to open if writes are told
-				// apart by the type they write.
+				// R: another type has fields of the same names.
 				"/r/adm",
-				"/r/pub",
 			},
 			open: []string{
 				"/pa/a/pub",
 				"/pb/b/pub",
-				"/c/pub",
-				"/d/pub",
+				"/pc/c/pub",
+				"/pd/d/pub",
+				"/r/pub",
 				"/e/pub",
 				"/pf/f/pub",
 				"/h/pub",
 				// M: the copy was taken before the parameter was reassigned
 				// to a derived group, so it is the passed group, unguarded.
-				// Change-detector: it belongs at /am/m/loc, but a copy of a
-				// parameter the frame writes again is not followed, so the
-				// route has no producer link (as on main); flips when it does.
-				"/m/loc",
+				"/am/m/loc",
 				// I: another field's Use, on another engine.
 				"/i/pub",
 			},

@@ -5,6 +5,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
@@ -123,7 +124,7 @@ func main() {
 	declParam(r, jwtAuth())
 	shadowParam(r, rate())
 	stored(r)
-	branch(r, true)
+	branch(r, os.Getenv("ON") != "")
 	loop(r)
 	_ = http.ListenAndServe(":1", r)
 }

@@ -254,10 +254,10 @@ func TestParenthesisedArgumentsDocumented(t *testing.T) {
 		{"paren-both", "POST", "create", "201"},
 		{"call-paren", "POST", "create", "201"},
 		{"paren-wrap", "POST", "create", "201"},
-		// A wrapper around a parameter names the wrapper, as the unparenthesised
-		// `wrap(h)` does; the handler handed down is create, and its 201 is
-		// reached only when the parenthesised call's argument is marked.
-		{"paren-wrap-param", "POST", "wrap", "201"},
+		// The wrapped parameter holds the function its caller passed, so the route
+		// names create. Its 201 is reached only when the parenthesised call's
+		// argument is marked.
+		{"paren-wrap-param", "POST", "create", "201"},
 		{"method", "POST", "create", "201"},
 		{"direct-paren", "POST", "create", "201"},
 		{"direct-path", "POST", "create", "201"},

@@ -26,6 +26,9 @@ import (
 type receiverClaim struct {
 	rel   *metadata.AssignmentLink
 	edges []*metadata.CallGraphEdge
+	// local keys the variable's calls in its function (recvEdgeKey); empty for a
+	// package variable's claim.
+	local string
 }
 
 // packageVarClaims claims the calls made on a package-level variable for the

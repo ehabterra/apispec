@@ -157,7 +157,7 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 		// parameter whose address is handed out. They are not "started nil".
 		{"/u/global", "GET", false},
 		{"/u/paramaddr", "GET", false},
-		{"/u/paramread", "GET", false},
+		{"/u/paramread", "GET", true},
 		{"/paramread-after", "GET", true},
 		{"/global-set", "GET", true},
 		// A goto: source order says nothing about what ran first.
@@ -179,7 +179,7 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 		{"/lit-open", "GET", false},
 		{"/lit-one-open", "GET", false},
 		{"/both-open", "GET", false},
-		{"/both-closure-jwt", "GET", false},
+		{"/both-closure-jwt", "GET", true},
 		{"/both-outer-jwt", "GET", true},
 		{"/param-set-jwt", "GET", true},
 		// Two non-auth middleware: nothing to document.
@@ -188,18 +188,20 @@ func TestTestdata_AuthReassignedMiddlewareGin(t *testing.T) {
 
 	// An undecided variable that may hold auth is reported, so the missing
 	// security is not silent: exactly these, once each (if, else, loop, param,
-	// address, package variable, parameter address, goto, cross-package).
+	// package variable, goto, cross-package).
 	// Exactly these, each once, where it is read: a decided variable reported,
 	// or one reported twice, must not pass for an expected one.
 	wantReported := map[string]string{
-		"/u/if": "mw", "/u/else": "mw", "/u/loop": "mw", "/u/param": "mw", "/u/addr": "mw",
-		"/u/global": "gmw", "/u/paramaddr": "mw", "/u/goto": "mw", "/u/cross": "mw",
-		"/both-open": "mw", "/both-closure-jwt": "mw",
+		"/u/if": "mw", "/u/else": "mw", "/u/loop": "mw", "/u/param": "mw",
+		"/u/global": "gmw", "/u/goto": "mw", "/u/cross": "mw",
+		// A copy is what its source held where it was made: m2 is jwtAuth() or
+		// rateLimit(), so it may guard (#996; it was listed quietly before).
+		"/u/copy": "m2",
 	}
 	checkReported(t, "auth_reassigned_mw_gin", unresolvedRefs, wantReported)
-	// One that holds nothing readable as auth is still listed, quietly: a copy
-	// and a parameter's incoming value may be a guard.
-	for _, name := range []string{".m2", ".mw"} {
+	// One that holds nothing readable as auth is still listed, quietly: a
+	// parameter's incoming value may be a guard.
+	for _, name := range []string{".mw"} {
 		found := false
 		for _, r := range quietNames {
 			found = found || strings.HasSuffix(r, name)
@@ -247,6 +249,8 @@ func TestTestdata_AuthReassignedMiddlewareFrameworks(t *testing.T) {
 			{"/undecided", "GET", false},
 			{"/closure-jwt", "GET", true},
 			{"/closure-open", "GET", false},
+			{"/hook", "GET", false},
+			{"/list", "GET", false},
 		}},
 		{"auth_reassigned_mw_mux", spec.DefaultMuxConfig, []reassignedCase{
 			{"/use1/x", "GET", true},
@@ -412,5 +416,18 @@ func TestTestdata_AuthReassignedMiddlewareUnwrittenParams(t *testing.T) {
 		if op := opFor(out.Paths[path], "GET"); op == nil || !onlyBearer(op.Security) {
 			t.Errorf("GET %s: want the package mapping's bearerAuth, got %v", path, op)
 		}
+	}
+}
+
+// fiber's Use takes the path first. A variable holding it was read as a
+// middleware, and one with more than one value was reported as a guard that
+// could not be read, which fails --strict.
+func TestTestdata_UsePathIsNotMiddleware(t *testing.T) {
+	g := NewGenerator(spec.DefaultFiberConfig())
+	if _, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", "auth_reassigned_mw_fiber")); err != nil {
+		t.Fatal(err)
+	}
+	if unread := g.engine.GetUnreadMiddleware(); len(unread) != 0 {
+		t.Errorf("a path variable is reported as an unread middleware: %v", unread)
 	}
 }

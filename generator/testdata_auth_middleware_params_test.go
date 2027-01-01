@@ -33,7 +33,7 @@ func paramsConfig(pkgRegex string) *spec.APISpecConfig {
 // A middleware passed into a setup function, as a parameter nothing writes to,
 // keeps the mappings that applied to it: one on the package that spells it
 // (here the project's own) decides it, as does one on the package of the
-// constructor at the call site for the direct route. The parameter is not the
+// constructor, wherever the middleware is passed on to. The parameter is not the
 // package function it is spelled like, so that function's body is no evidence.
 func TestTestdata_AuthMiddlewareParamsKeepMappings(t *testing.T) {
 	out, _, _ := generateReassignedRefs(t, paramsFixture, paramsConfig(`^auth-middleware-params-gin$`))
@@ -49,11 +49,11 @@ func TestTestdata_AuthMiddlewareParamsKeepMappings(t *testing.T) {
 	out, _, _ = generateReassignedRefs(t, paramsFixture, paramsConfig(`^auth-middleware-params-gin/auth$`))
 	checkReassigned(t, out, []reassignedCase{
 		{"/direct", "GET", true},
-		{"/param-route", "GET", false},
-		{"/g/param-use", "GET", false},
-		{"/method-param", "GET", false},
-		{"/field", "GET", false},
-		{"/param-direct", "GET", false},
+		{"/param-route", "GET", true},
+		{"/g/param-use", "GET", true},
+		{"/method-param", "GET", true},
+		{"/field", "GET", true},
+		{"/param-direct", "GET", true},
 		{"/inner-shadow-open", "GET", false},
 	})
 }
