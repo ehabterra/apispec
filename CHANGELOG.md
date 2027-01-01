@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A body written to a discarded destination is not the response.** With
+  `var out io.Writer = w; out = io.Discard`, an encode to `out` was documented.
+  A body that can still reach the response writer stays
+  (#1042, thanks @ryzetv7505 in #1048).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
