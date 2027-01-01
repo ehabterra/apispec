@@ -4361,6 +4361,57 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		return false
 	}
+	// helperStatusBefore finds a status that a helper called earlier in the
+	// body's own frame always writes before returning (issue #1303):
+	// `unauthorized(w); json.NewEncoder(w).Encode(Problem{})`. The write sits
+	// one frame below the body, so the pending status of the body's frame
+	// never saw it, and the body took the implicit 200.
+	//
+	// Only a direct callee counts, only a call that runs before the body on
+	// every path to it, and only a write that runs whenever the helper is
+	// called. Two such helpers with different statuses leave the body alone.
+	helperStatusBefore := func(f *fragment) (int, bool) {
+		flow := e.controlFlow()
+		bodyAt := posOf(f).at
+		status, found := 0, false
+		for i := range frags {
+			g := &frags[i]
+			known := g.resp.StatusCode >= 100 && g.resp.StatusCode < 600
+			if !known || g.resp.BodyType != "" || g.resp.HeaderDeclaration || g.resp.HeaderWrite != nil {
+				continue
+			}
+			if g.chain == f.chain || !isFrameOf(f.chain, g.chain) || frameDepth(g.chain) != frameDepth(f.chain)+1 {
+				continue
+			}
+			// A WriteHeader method of the project's own writer type is the
+			// writer, not a helper that sets a status for the caller: a wrapper
+			// may send a code other than the one it is given.
+			if callee := frameFunc(g.chain); strings.HasSuffix(callee, ".WriteHeader") {
+				continue
+			}
+			callAt := pointIn(g.chain, f.chain, posOf(g).at)
+			if !callAt.valid() || !bodyAt.valid() || callAt.file != bodyAt.file || !callAt.beforeOrAt(bodyAt) || callAt == bodyAt {
+				continue
+			}
+			if flow.exclusive(callAt, bodyAt) || !flow.dominates(callAt, bodyAt) {
+				continue
+			}
+			writeAt := posOf(g).at
+			entry := flow.declEntry(writeAt)
+			if !entry.valid() || !flow.alwaysFollows(entry, writeAt) || len(flow.exitsBetween(entry, writeAt)) > 0 {
+				continue
+			}
+			if isDetached(g) {
+				continue
+			}
+			if found && status != g.resp.StatusCode {
+				return 0, false
+			}
+			status, found = g.resp.StatusCode, true
+		}
+		return status, found
+	}
+
 	// Unpaired and inheriting bodies by index into frags: inheritance runs
 	// after the walk, so every claim of a write's own frame is in before any
 	// helper body is weighed against it, however the two are laid out in the
@@ -4454,6 +4505,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				claimedAt[f.chain] = append(claimedAt[f.chain], bodyAt)
 				ownClaims[pendingWrite[f.chain]] = append(ownClaims[pendingWrite[f.chain]], bodyAt)
 				storeBody(f, pendingInFrame[f.chain])
+			} else if st, ok := helperStatusBefore(f); ok {
+				f.resp.StatusCode = st
+				storeBody(f, true)
 			} else if localWriteReaches(f) {
 				// A status the frame wrote itself decides, even one this body
 				// could not claim: an outer write is not in effect past it.
