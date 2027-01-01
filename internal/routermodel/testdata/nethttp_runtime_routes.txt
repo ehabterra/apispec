@@ -1252,6 +1252,11 @@ shared_handler_ids GET /catalogue
 shared_handler_ids GET /items/{id}
 shared_handler_ids GET /widgets/{id}
 shared_handler_ids POST /items
+shared_wrapper_nethttp GET /deep
+shared_wrapper_nethttp GET /second
+shared_wrapper_nethttp GET /third
+shared_wrapper_nethttp GET /walked
+shared_wrapper_nethttp GET /walked-deep
 sse_event_stream GET /events
 sse_event_stream GET /flush
 sse_event_stream GET /helper

@@ -24,8 +24,8 @@ import (
 // to. The walk follows calls from main, so it does not reach a registration in a
 // function that is only called through a variable that may hold one of several, or
 // that returns its router as an http.Handler. The router model does, and tells
-// which call registers the route: that call is read for its own sake, and the
-// route placed as any other.
+// which calls lead to the registration: the one that names the route's handler is
+// read for its own sake, and the route placed as any other.
 func (e *Extractor) walkUnmet(routes []*RouteInfo) []*RouteInfo {
 	tree, ok := e.tree.(interface {
 		CallNode(edge *metadata.CallGraphEdge) TrackerNodeInterface
@@ -38,56 +38,121 @@ func (e *Extractor) walkUnmet(routes []*RouteInfo) []*RouteInfo {
 		return routes
 	}
 	edges := e.fileEdges(e.tree.GetMetadata())
-	taken := map[string]bool{}
-	for _, p := range unmet {
-		e.takeVerbs(slices.ContainsFunc(p.Verbs, isHTTPMethod))
-		for _, site := range p.Sites {
-			if taken[site] {
-				continue
+	at := func(site string) (out []*metadata.CallGraphEdge) {
+		file, _, _ := parsePosition(site)
+		for _, edge := range edges[file] {
+			if e.contextProvider.GetString(edge.Position) == site {
+				out = append(out, edge)
 			}
-			file, _, _ := parsePosition(site)
-			for _, edge := range edges[file] {
-				if e.contextProvider.GetString(edge.Position) != site || !e.isRegistration(edge) {
-					continue
-				}
-				var found []*RouteInfo
-				e.traverseForRoutes(tree.CallNode(edge), "", nil, nil, nil, &found)
-				for _, r := range found {
-					if registrationPosition(r) == site {
-						taken[site] = true
-						routes = append(routes, r)
-					}
+		}
+		return out
+	}
+	// A call is read once, whichever routes go through it.
+	type call struct {
+		edge  *metadata.CallGraphEdge
+		verbs bool
+	}
+	calls := map[call][]*RouteInfo{}
+	read := func(edge *metadata.CallGraphEdge, verbs bool) []*RouteInfo {
+		key := call{edge, verbs}
+		found, ok := calls[key]
+		if !ok {
+			e.takeVerbs(verbs)
+			e.traverseForRoutes(tree.CallNode(edge), "", nil, nil, nil, &found)
+			calls[key] = found
+		}
+		return found
+	}
+	added := map[*RouteInfo]bool{}
+	for _, p := range unmet {
+		verbs := slices.ContainsFunc(p.Verbs, isHTTPMethod)
+		// take reads a call for the routes that stand for p, and with told only
+		// for those that say what its handler does.
+		var stands []*RouteInfo
+		take := func(edge *metadata.CallGraphEdge, told bool) {
+			for _, r := range read(edge, verbs) {
+				// The route is named by the innermost registration, which for a
+				// wrapper is a site below the one read.
+				if slices.Contains(p.Sites, registrationPosition(r)) && !ofAnotherCall(r, p, e.placed) && (!told || tellsHandler(r)) {
+					stands = append(stands, r)
 				}
 			}
 		}
-	}
-	e.takeVerbs(false)
-	for _, p := range unmet {
+		// The call that names the handler says the most of it, whether or not it
+		// registers itself: a wrapper shared by many routes lies below it.
+		for i := len(p.Sites) - 1; i >= 0; i-- {
+			if named := slices.DeleteFunc(at(p.Sites[i]), func(edge *metadata.CallGraphEdge) bool { return !passes(edge, p.Handlers) }); len(named) > 0 {
+				for _, edge := range named {
+					take(edge, true)
+				}
+				break
+			}
+		}
+		// Where that does not tell, the registrations are read from the outermost
+		// in, and the first that reads as one stands for the route.
+		for i := 0; i < len(p.Sites) && len(stands) == 0; i++ {
+			for _, edge := range at(p.Sites[i]) {
+				if e.isRegistration(edge) {
+					take(edge, false)
+				}
+			}
+		}
+		for _, r := range stands {
+			if !added[r] {
+				added[r] = true
+				routes = append(routes, r)
+			}
+		}
 		// Not one that OpenAPI has no operation for, that has no path, or that is in
 		// a package the analysis did not read, which is reported.
-		if !p.NoPath && (len(p.Verbs) == 0 || slices.ContainsFunc(p.Verbs, isHTTPMethod)) &&
+		if len(stands) == 0 && !p.NoPath && (len(p.Verbs) == 0 || verbs) &&
 			!slices.ContainsFunc(p.Sites, func(s string) bool {
 				file, _, _ := parsePosition(s)
-				return taken[s] || len(edges[file]) == 0
+				return len(edges[file]) == 0
 			}) {
 			e.unmetRoutes = append(e.unmetRoutes, p)
 		}
 	}
+	e.takeVerbs(false)
 	return routes
+}
+
+// tellsHandler reports whether the route says something of its handler. A copy
+// without a path does not count: it can be dropped later for one that has it.
+func tellsHandler(r *RouteInfo) bool {
+	return len(r.DynamicParams) == 0 && (len(r.Response) > 0 || r.Request != nil || len(r.Params) > 0)
+}
+
+// passes reports whether the call is handed one of the handlers by its name.
+func passes(edge *metadata.CallGraphEdge, handlers []PlacedFunc) bool {
+	var named func(arg *metadata.CallArgument) bool
+	named = func(arg *metadata.CallArgument) bool {
+		if arg == nil {
+			return false
+		}
+		if name := arg.GetName(); name != "" && slices.ContainsFunc(handlers, func(h PlacedFunc) bool { return h.Name == name }) {
+			return true
+		}
+		return named(arg.Sel) || named(arg.X) || named(arg.Fun) || slices.ContainsFunc(arg.Args, named)
+	}
+	return slices.ContainsFunc(edge.Args, named)
 }
 
 // unmet lists the served routes that none of routes stands for.
 func (e *Extractor) unmet(routes []*RouteInfo) (missing []PlacedRoute) {
-	found := map[string]bool{}
+	found := map[string][]*RouteInfo{}
 	for _, r := range routes {
-		found[registrationPosition(r)] = true
+		at := registrationPosition(r)
+		found[at] = append(found[at], r)
 	}
 	met := map[string][]int{}
 	var left []int
 	for i, p := range e.placed {
 		switch {
 		case p.Mount:
-		case slices.ContainsFunc(p.Sites, func(s string) bool { return found[s] }):
+		case slices.ContainsFunc(p.Sites, func(s string) bool {
+			return slices.ContainsFunc(found[s], func(r *RouteInfo) bool { return !ofAnotherCall(r, p, e.placed) })
+		}):
 			met[plainPath(p.Path)] = append(met[plainPath(p.Path)], i)
 		default:
 			left = append(left, i)
@@ -157,6 +222,30 @@ func (e *Extractor) unmetReports() (out []UnresolvedPathRoute) {
 			Path: p.Path, Method: method, Handler: p.Handler, Position: at,
 			Reason: "the program serves it, but the call that registers it is not read",
 		})
+	}
+	return out
+}
+
+// unreadHandlerReports are the documented routes that say nothing of their
+// handler: what was read at their registration belongs to other routes of the
+// same wrapper.
+func (e *Extractor) unreadHandlerReports() (out []UnresolvedPathRoute) {
+	seen := map[string]bool{}
+	for _, p := range e.unreadHandlers {
+		method, at := "", ""
+		if len(p.Verbs) > 0 {
+			method = p.Verbs[0]
+		}
+		if len(p.Sites) > 0 {
+			at = p.Sites[len(p.Sites)-1]
+		}
+		if key := method + " " + p.Path; !seen[key] {
+			seen[key] = true
+			out = append(out, UnresolvedPathRoute{
+				Path: p.Path, Method: method, Position: at,
+				Reason: "its handler is not known at the call that registers it",
+			})
+		}
 	}
 	return out
 }

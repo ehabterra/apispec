@@ -50,6 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A route that only the router follower finds is read from its own handler.**
+  A wrapper registers every route at one call, and a handler read there could be
+  documented on another route of the same wrapper (#1319). Each route is now read
+  from the call that names its handler, also when the wrapper has the name of a
+  registration itself (#1314), and each has its own copy limit, so one no longer
+  uses up what the next needs: on Gitea, the 400 and 404 bodies of three git
+  object routes were lost that way (#1292). A route whose handler cannot be told
+  is documented without one and reported.
 - **A composite literal that leaves its type out has a schema.** In
   `map[string]User{"a": {Name: "x"}}`, and the same with pointers, slices and
   arrays, the value under `a` was documented as `{}`. It is `User`, as when the

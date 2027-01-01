@@ -410,6 +410,11 @@ runtime_content_type_echo GET /undeclared-bytes
 security_from_code_echo GET /no/other
 security_from_code_echo GET /yes/bearer
 security_from_code_echo GET /yes/cookie
+shared_wrapper_echo GET /deep
+shared_wrapper_echo GET /second
+shared_wrapper_echo GET /third
+shared_wrapper_echo GET /walked
+shared_wrapper_echo GET /walked-deep
 sse_event_stream_echo GET /direct
 sse_event_stream_echo GET /events
 sse_event_stream_echo GET /flush

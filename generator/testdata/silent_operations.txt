@@ -1419,6 +1419,9 @@ servemux
 shared_body_helper
 shared_handler_ids
 shared_handler_path_params
+shared_wrapper_echo
+shared_wrapper_gin
+shared_wrapper_nethttp
 skipped_package_type
 sse_event_stream
 sse_event_stream_echo
@@ -1503,6 +1506,7 @@ websocket_upgrade
 websocket_upgrade_fiber
   GET /reassigned
 wrapped_response
+wrapper_handler_chi
 wrapper_handler_verb
 wrapper_handler_verb_gin
 wrapper_mount_cross_pkg

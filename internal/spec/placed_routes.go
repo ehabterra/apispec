@@ -223,6 +223,37 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 	return out
 }
 
+// ofAnotherCall reports whether r was found in a call that leads to another
+// handler's route and not to p. A wrapper registers every route at one position,
+// so the position alone does not say whose handler was read: the calls that led
+// there do. A route that names p's handler is p's whatever led to it, and a call
+// that no route of the model goes through says nothing.
+func ofAnotherCall(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) bool {
+	if r.Node == nil || r.Metadata == nil || r.Node.GetEdge() == nil ||
+		r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound && handlerName(r) == p.Handler {
+		return false
+	}
+	inside := r.Node.GetEdge().Caller.BaseID()
+	for n := r.Node.GetParent(); n != nil; n = n.GetParent() {
+		edge := n.GetEdge()
+		if edge == nil || edge.Callee.BaseID() != inside {
+			continue
+		}
+		at := r.Metadata.StringPool.GetString(edge.Position)
+		if !slices.Contains(p.Sites, at) && slices.ContainsFunc(placed, func(q PlacedRoute) bool {
+			return !q.Mount && !sameHandler(p, q) && slices.Contains(q.Sites, at)
+		}) {
+			return true
+		}
+		inside = edge.Caller.BaseID()
+	}
+	return false
+}
+
+func sameHandler(p, q PlacedRoute) bool {
+	return p.Handler == q.Handler && slices.Equal(p.Handlers, q.Handlers)
+}
+
 // serves reports whether p is route r, at the same address.
 func serves(p PlacedRoute, r *RouteInfo) bool {
 	return !p.Mount && plainPath(p.Path) == servedPath(r) && (len(p.Verbs) == 0 || slices.Contains(p.Verbs, r.Method)) &&
@@ -273,8 +304,12 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 			none = false // served under a verb that OpenAPI has no operation for
 			continue
 		}
-		best, score := (*RouteInfo)(nil), 0
+		best, score, others := (*RouteInfo)(nil), 0, false
 		for _, r := range found {
+			if ofAnotherCall(r, p, placed) {
+				others = true
+				continue
+			}
 			if s := fits(r, p); s > score && !otherHandler(r, p, placed) {
 				best, score = r, s
 			}
@@ -286,6 +321,9 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		}
 		if twin := twins.of(best, p); twin != nil {
 			best = twin
+		}
+		if others && len(best.Response) == 0 && best.Request == nil {
+			e.unreadHandlers = append(e.unreadHandlers, p)
 		}
 		one := placeOne(best, p)
 		e.placing = true

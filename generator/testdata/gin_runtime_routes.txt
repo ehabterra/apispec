@@ -1622,6 +1622,12 @@ security_from_code_gin GET /yes/bearer
 security_from_code_gin GET /yes/cookie
 security_from_code_gin GET /yes/query
 security_from_code_gin SOURCE e1e46e9d4f15
+shared_wrapper_gin GET /deep
+shared_wrapper_gin GET /second
+shared_wrapper_gin GET /third
+shared_wrapper_gin GET /walked
+shared_wrapper_gin GET /walked-deep
+shared_wrapper_gin SOURCE eb2805b7468a
 sse_event_stream_gin GET /accepted
 sse_event_stream_gin GET /dyn
 sse_event_stream_gin GET /flush

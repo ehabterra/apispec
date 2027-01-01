@@ -210,7 +210,6 @@ placed_guard_chi
   + GET /gated/status
   - POST /verbs
 placed_handler_nethttp
-  - DELETE /early
   - GET /early/literal
   - GET /early/orders
 response_header_param

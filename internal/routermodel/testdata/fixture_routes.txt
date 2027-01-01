@@ -537,6 +537,18 @@ ANY /loop-direct
 ANY /loop-spread
 ANY /single-direct
 ANY /single-spread
+== shared_wrapper_echo
+GET /deep wrapped
+GET /second wrapped
+GET /third wrapped
+GET /walked wrapped
+GET /walked-deep wrapped
+== shared_wrapper_nethttp
+GET /deep wrapped
+GET /second wrapped
+GET /third wrapped
+GET /walked wrapped
+GET /walked-deep wrapped
 == strip_prefix_mount_echo
 ANY /files/* github.com/labstack/echo/v4.WrapHandler,StripPrefix
 GET /api/v1/users github.com/labstack/echo/v4.WrapHandler
@@ -546,6 +558,17 @@ GET /var/items github.com/labstack/echo/v4.WrapHandler
 == variadic_wrapper
 GET /health
 GET /users auth
+== wrapper_handler_chi
+GET /deep guarded
+GET /first guarded
+GET /objects/{hash} guarded
+GET /second guarded
+GET /walked guarded
+GET /walked-deep guarded
+OPTIONS /objects/{hash} guarded
+PATCH /orders guarded
+POST /items guarded
+PUT /orders guarded
 == wrapper_handler_verb
 ANY /direct/both
 ANY /direct/create

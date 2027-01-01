@@ -545,6 +545,9 @@ type Extractor struct {
 	placed []PlacedRoute // where the program serves its routes (placeRoutes)
 	// unmetRoutes are the ones no registration was found for (walkUnmet).
 	unmetRoutes []PlacedRoute
+	// unreadHandlers are the documented routes whose handler is not known
+	// where only another route's was read (placeSite).
+	unreadHandlers []PlacedRoute
 
 	tree            TrackerTreeInterface
 	cfg             *APISpecConfig

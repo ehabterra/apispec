@@ -1743,7 +1743,7 @@ func (t *LazyTree) CallNode(edge *metadata.CallGraphEdge) TrackerNodeInterface {
 		t.buildReachIndex()
 		t.reachAdd(childSpec{key: key, keyID: id, edge: edge})
 	}
-	return &LazyNode{tree: t, key: id, edge: edge, parent: caller}
+	return &LazyNode{tree: t, key: id, edge: edge, parent: caller, ownScope: true}
 }
 
 func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ...LazyTreeOption) *LazyTree {
@@ -1923,15 +1923,8 @@ func (t *LazyTree) GetMetadata() *metadata.Metadata { return t.meta }
 // slab-allocated in newNode for the same reason). See
 // `go vet -vettool=$(which fieldalignment)`.
 type LazyNode struct {
-	tree   *LazyTree
-	key    int32
-	parent *LazyNode
-
-	edge *metadata.CallGraphEdge
-	arg  *metadata.CallArgument
-
-	children []TrackerNodeInterface // nil = not yet expanded
-
+	tree *LazyTree
+	key  int32
 	// routeScope identifies which budget this node's expansion is charged to:
 	// the id of the nearest route-registration ancestor, or 0 for the wiring
 	// walk above every registration (issue #264).
@@ -1941,11 +1934,17 @@ type LazyNode struct {
 	// quadratic over deep graphs and is the shape that shows up in profiles as
 	// GC dominance rather than as the guilty frame.
 	//
-	// int32, and the flags below it pack into the same word: a real service
+	// int32, beside key so that the two pack into one word: a real service
 	// materialises millions of these (7.1M on a 163-route service), so the
 	// struct's SIZE is a first-order cost — expansion is memory-bound on
 	// writing the slabs, not on any computation it does.
 	routeScope int32
+	parent     *LazyNode
+
+	edge *metadata.CallGraphEdge
+	arg  *metadata.CallArgument
+
+	children []TrackerNodeInterface // nil = not yet expanded
 
 	argType    ArgumentType
 	isArgument bool
@@ -1954,6 +1953,10 @@ type LazyNode struct {
 	// viaVar marks a node reached through a function variable (issue #999):
 	// inherited, like routeScope, and in the same word, so it costs nothing.
 	viaVar bool
+
+	// ownScope marks the node of a call that is read for its own sake
+	// (CallNode): the copies below it are counted for it alone.
+	ownScope bool
 }
 
 // GetKey implements TrackerNodeInterface.
@@ -2017,7 +2020,7 @@ func (n *LazyNode) GetTypeParamMap() map[string]string {
 // stay bounded.
 func (n *LazyNode) instanceScope() int32 {
 	for cur := n; cur != nil; cur = cur.parent {
-		if cur.isArgument {
+		if cur.isArgument || cur.ownScope {
 			return cur.key
 		}
 	}
