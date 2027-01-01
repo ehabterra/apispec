@@ -33,6 +33,7 @@ import (
 func TestTestdata_GenericForward(t *testing.T) {
 	out := loadTestdata(t, "generic_forward", intspec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	const ns = "#/components/schemas/github_com_ehabterra_apispec_testdata_generic_forward_"
 	ref := func(name string) string { return `{"$ref":"` + ns + name + `"}` }
@@ -101,6 +102,7 @@ func TestTestdata_GenericForward(t *testing.T) {
 func TestTestdata_GenericForwardEcho(t *testing.T) {
 	out := loadTestdata(t, "generic_forward_echo", intspec.DefaultEchoConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	for _, tc := range []struct{ path, param, typ string }{
 		{"/direct/{n}", "n", "integer"},

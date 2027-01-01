@@ -27,6 +27,7 @@ import (
 func TestTestdata_GenericForwardWrites(t *testing.T) {
 	out := loadTestdata(t, "generic_forward_writes", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	ref := func(name string) string {
 		return `{"$ref":"#/components/schemas/github_com_ehabterra_apispec_testdata_generic_forward_writes_` + name + `"}`
@@ -51,6 +52,8 @@ func TestTestdata_GenericForwardWrites(t *testing.T) {
 		{"POST", "/conv", item, "200", user},
 		{"POST", "/outer", item, "200", user},
 
+		{"GET", "/bykey", "", "200", `{"type":"object","properties":{"a":` + item + `}}`},
+
 		{"POST", "/body", item, "204", ""},
 		{"POST", "/bodyuser", user, "204", ""},
 		{"POST", "/bodies", list(item), "204", ""},
@@ -67,10 +70,18 @@ func TestTestdata_GenericForwardWrites(t *testing.T) {
 		{"POST", "/libouter", item, "201", user},
 		{"POST", "/crossed", item, "201", user},
 		{"GET", "/twice", "", "404", problem},
+		{"GET", "/twice", "", "200", ref("lib_Page_github_com_ehabterra_apispec_testdata_generic_forward_writes_User")},
+		{"GET", "/paged", "", "200", ref("lib_Page_github_com_ehabterra_apispec_testdata_generic_forward_writes_Item")},
+		{"GET", "/pagedlib", "", "200", ref("lib_Page_Item")},
+		{"GET", "/pagedpage", "", "200", ref("lib_Page_Page_User")},
 
 		// A method of a generic type: what the receiver holds is not followed, and
 		// its T must not become a component.
 		{"GET", "/method", "", "200", `{}`},
+		{"GET", "/methodpage", "", "200", ref("lib_Page_any")},
+
+		// Every helper doubles the type: the first parts of it are known.
+		{"GET", "/ladder", "", "200", ref("Pair_Pair_any-any-Pair_any-any")},
 	} {
 		assertBodies(t, out, tc.verb, tc.path, tc.request, tc.status, tc.response)
 	}
