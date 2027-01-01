@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A composite literal that leaves its type out has a schema.** In
+  `map[string]User{"a": {Name: "x"}}`, and the same with pointers, slices and
+  arrays, the value under `a` was documented as `{}`. It is `User`, as when the
+  type is written (#1288, thanks @ANIRUDH-SJ in #1296).
 - **A route that only the router follower finds has its handler read.** With
   `modules := []module{{"/users", users}}` and `r.Route(m.prefix, m.routes)`,
   the routes of `users` were documented at the right address, but without
