@@ -54,6 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name of a registration itself, is read from the outer call (#1314). The call
   inside the wrapper was read as well and replaced the handler with the wrapper's
   value of it, so the handler's own responses were missing.
+- **A composite literal that leaves its type out has a schema.** In
+  `map[string]User{"a": {Name: "x"}}`, and the same with pointers, slices and
+  arrays, the value under `a` was documented as `{}`. It is `User`, as when the
+  type is written (#1288, thanks @ANIRUDH-SJ in #1296).
 - **A route that only the router follower finds has its handler read.** With
   `modules := []module{{"/users", users}}` and `r.Route(m.prefix, m.routes)`,
   the routes of `users` were documented at the right address, but without
@@ -66,6 +70,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and, for a helper that writes, no response. Nothing reported it. Each type
   argument is read in the function that wrote it, so helpers that all call their
   parameter `T` don't mix (#1150).
+- **A helper of your own called `JSON`, `Data` or `XML` has no invented response.**
+  In net/http and httprouter projects, `JSON(w, 201, user)` documented a `200` with
+  an integer beside the real `201`, `JSON(w, user, 201)` the user with both, and
+  `JSON(w, r, user)` the request as the body. With two such calls in a handler, the
+  error body could replace the one of the `200`. What the helper's own code sends is
+  documented now, and `slog.String("path", p)` in it is no response (#1290).
 - **Two middlewares that ask for two scopes of one scheme are both documented.**
   With a mapping to `oauth: [read]` and one to `oauth: [write]`, a route behind
   both asked for `write` only.
