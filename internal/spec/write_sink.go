@@ -222,7 +222,11 @@ func (r *ResponsePatternMatcherImpl) wrapperBodyArg(edge *metadata.CallGraphEdge
 	if edge == nil {
 		return nil, false
 	}
-	body = argAt(edge, r.pattern.TypeArgIndex)
+	i := r.pattern.TypeArgIndex
+	if r.pattern.DestFromAnyArg {
+		i = r.namedBodyArg(edge)
+	}
+	body = argAt(edge, i)
 	if !r.pattern.RawBody || !r.pattern.TypeFromArg {
 		return body, false
 	}
