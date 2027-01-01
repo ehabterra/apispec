@@ -306,6 +306,78 @@ chi_outer_router_route GET /value/both
 chi_receiver_name_collision GET /api/v1/capabilities main.requestContext
 chi_receiver_name_collision GET /api/v1/tenant main.requestContext
 chi_receiver_name_collision GET /api/v1/users main.requestContext,main.requestContext
+chi_with_variable GET /after_named
+chi_with_variable GET /after_shadow
+chi_with_variable GET /assigned main.auth
+chi_with_variable GET /captured main.auth
+chi_with_variable GET /chain main.logger,main.auth
+chi_with_variable GET /chained main.auth
+chi_with_variable GET /derived main.auth,main.logger
+chi_with_variable GET /derived_chained main.auth,main.logger
+chi_with_variable GET /fn/func/in main.auth
+chi_with_variable GET /fn/func/out
+chi_with_variable GET /g1/g_litparam/guard main.auth
+chi_with_variable GET /g1/g_litparam/open
+chi_with_variable GET /g2/g_two/guard main.auth
+chi_with_variable GET /g2/g_two/open
+chi_with_variable GET /g_method/open
+chi_with_variable GET /g_method_x/guard main.auth
+chi_with_variable GET /grouped main.auth
+chi_with_variable GET /grouped_out
+chi_with_variable GET /grp main.auth
+chi_with_variable GET /h1/h_before/later main.auth
+chi_with_variable GET /h1/h_before/open
+chi_with_variable GET /h_cond main.auth
+chi_with_variable GET /h_early/guard main.auth
+chi_with_variable GET /helper main.auth
+chi_with_variable GET /helper_open
+chi_with_variable GET /i1/i_param main.auth,main.admin
+chi_with_variable GET /i1/i_param_sub/x main.auth,main.admin
+chi_with_variable GET /i_deep main.auth,main.logger,main.logger,main.logger,main.logger,main.logger,main.logger,main.logger
+chi_with_variable GET /i_direct main.auth
+chi_with_variable GET /i_group main.auth
+chi_with_variable GET /i_param2 main.auth,main.admin
+chi_with_variable GET /i_param2_sub/x main.auth,main.admin
+chi_with_variable GET /i_route/x main.auth
+chi_with_variable GET /i_top_open
+chi_with_variable GET /j_same
+chi_with_variable GET /k1/k_login main.logger,main.rateLimit
+chi_with_variable GET /k2/k_covered main.auth,main.auth
+chi_with_variable GET /l_outer/inside main.auth
+chi_with_variable GET /l_outer/outside
+chi_with_variable GET /lit/in main.auth
+chi_with_variable GET /lit/out
+chi_with_variable GET /logonly main.logger
+chi_with_variable GET /m_cap/both main.auth,main.admin
+chi_with_variable GET /m_cap/guard main.auth
+chi_with_variable GET /m_cap/open
+chi_with_variable GET /maybe main.auth
+chi_with_variable GET /mnt/x main.auth
+chi_with_variable GET /multi main.logger,main.auth
+chi_with_variable GET /n_multi main.auth,main.logger
+chi_with_variable GET /named main.auth
+chi_with_variable GET /o_both_guarded main.auth
+chi_with_variable GET /o_field_guard_first main.auth
+chi_with_variable GET /o_field_open_first
+chi_with_variable GET /o_local main.auth
+chi_with_variable GET /o_single_guarded main.auth
+chi_with_variable GET /o_written main.admin
+chi_with_variable GET /public
+chi_with_variable GET /shadowed main.auth
+chi_with_variable GET /sp/shadow_param/in main.auth
+chi_with_variable GET /sp/shadow_param/out
+chi_with_variable GET /srv/method/in main.auth
+chi_with_variable GET /srv/method/out
+chi_with_variable GET /sub/x main.auth
+chi_with_variable GET /var main.auth
+chi_with_variable_cycles GET /a_loop main.auth,main.auth,main.auth
+chi_with_variable_cycles GET /a_ten main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin
+chi_with_variable_cycles GET /b_each main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin
+chi_with_variable_cycles GET /c_alias main.auth
+chi_with_variable_cycles GET /c_copy
+chi_with_variable_cycles GET /d_both main.auth,main.auth,main.admin
+chi_with_variable_cycles GET /e_ladder main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth
+chi_with_variable_cycles GET /e_ladder2 main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin,main.auth,main.admin
 cli_action_cross_package GET /users
 cli_action_cross_package POST /users
 cli_action_routes GET /users

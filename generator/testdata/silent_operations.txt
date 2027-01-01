@@ -729,6 +729,9 @@ chi_mount_through_middleware
 chi_outer_router_route
 chi_receiver_name_collision
 chi_with_report
+chi_with_variable
+chi_with_variable_cycles
+  GET /a_loop
 cli_action_cross_package
 cli_action_routes
 cli_entrypoint_routes

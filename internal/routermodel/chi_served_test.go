@@ -45,6 +45,8 @@ var chiOnly = map[string][]string{
 	"placed_guard_chi":             {"GET /gated/status"},
 	// The program stops before it registers these.
 	"router_security_receiver": {"GET /x/adm", "GET /x/pub"},
+	// On a router that is made and never served.
+	"chi_with_variable_cycles": {"GET /a_twice"},
 }
 
 // chiUnseen lists what chi gives and the model does not, for the same wrapper.

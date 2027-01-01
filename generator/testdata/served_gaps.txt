@@ -34,6 +34,10 @@ chained_multi_route_mux
 chi_mount_through_middleware
   + GET /api/users
   + GET /ls/items
+chi_with_variable
+  + GET /h_early/open
+chi_with_variable_cycles
+  + GET /a_twice
 cli_action_cross_package
   + GET /admin/report
 cli_action_routes
