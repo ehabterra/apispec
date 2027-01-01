@@ -360,6 +360,8 @@ type LazyTree struct {
 	// forever when pruning is off.
 	reach      map[planKey]bool
 	reachBuilt bool
+	// reachAdd extends reach with what is below a call no root leads to.
+	reachAdd func(childSpec)
 
 	// terminalRouteMatch matches only the calls that register ONE route. It is
 	// what opens a budget scope; routeMatch (which also matches mounts and
@@ -1682,7 +1684,7 @@ func (t *LazyTree) SetEdgeMatcher(match func(*metadata.CallGraphEdge) bool) {
 		return
 	}
 	t.edgeMatches = match
-	t.reach, t.reachBuilt = nil, false
+	t.reach, t.reachBuilt, t.reachAdd = nil, false, nil
 	t.argCutMatters, t.reachCut = nil, nil
 }
 
@@ -1733,7 +1735,15 @@ func (t *LazyTree) addEntrypointRoots(candidates []string) {
 func (t *LazyTree) CallNode(edge *metadata.CallGraphEdge) TrackerNodeInterface {
 	t.buildRelations()
 	caller := &LazyNode{tree: t, key: t.internKey(metadata.StripToBase(edge.Caller.ID()))}
-	return &LazyNode{tree: t, key: t.internKey(strings.TrimPrefix(edge.Callee.ID(), "*")), edge: edge, parent: caller, ownScope: true}
+	key := strings.TrimPrefix(edge.Callee.ID(), "*")
+	id := t.internKey(key)
+	// The prune knows what is below the roots, and this call need not be: what
+	// it leads to, its handler, would be taken as holding nothing to read.
+	if t.edgeMatches != nil {
+		t.buildReachIndex()
+		t.reachAdd(childSpec{key: key, keyID: id, edge: edge})
+	}
+	return &LazyNode{tree: t, key: id, edge: edge, parent: caller, ownScope: true}
 }
 
 func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ...LazyTreeOption) *LazyTree {

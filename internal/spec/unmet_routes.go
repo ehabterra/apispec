@@ -41,9 +41,13 @@ func (e *Extractor) walkUnmet(routes []*RouteInfo) []*RouteInfo {
 	taken := map[string]bool{}
 	for _, p := range unmet {
 		e.takeVerbs(slices.ContainsFunc(p.Verbs, isHTTPMethod))
+		// The sites run from the outermost call in: the first that reads as a
+		// registration stands for the route. A call below it, inside a wrapper,
+		// registers the wrapper's own value of the handler, and reading that one
+		// too would replace what the outer call says of the route.
 		for _, site := range p.Sites {
 			if taken[site] {
-				continue
+				break
 			}
 			file, _, _ := parsePosition(site)
 			for _, edge := range edges[file] {
@@ -53,11 +57,16 @@ func (e *Extractor) walkUnmet(routes []*RouteInfo) []*RouteInfo {
 				var found []*RouteInfo
 				e.traverseForRoutes(tree.CallNode(edge), "", nil, nil, nil, &found)
 				for _, r := range found {
-					if registrationPosition(r) == site {
+					// The route is named by the innermost registration, which
+					// for a wrapper is a site below the one read.
+					if slices.Contains(p.Sites, registrationPosition(r)) {
 						taken[site] = true
 						routes = append(routes, r)
 					}
 				}
+			}
+			if taken[site] {
+				break
 			}
 		}
 	}
