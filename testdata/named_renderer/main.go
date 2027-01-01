@@ -98,6 +98,20 @@ func main() {
 	h("GET /xml", func(w http.ResponseWriter, r *http.Request) { write.XML(w, User{}) })
 	h("GET /shadow", func(w http.ResponseWriter, r *http.Request) { write.JSON(w, User{}) })
 	h("GET /text", func(w http.ResponseWriter, r *http.Request) { write.HTML(w, []byte("x")) })
+	// The declaration is on the other branch and says nothing of these bytes.
+	h("GET /string-and-pdf", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "" {
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = w.Write([]byte("x"))
+			return
+		}
+		write.String(w, []byte("a"))
+	})
+	// The handler's own declaration does.
+	h("GET /declared", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		write.String(w, []byte("a"))
+	})
 	h("GET /pdf", func(w http.ResponseWriter, r *http.Request) { write.Data(w, []byte("x")) })
 	_ = http.ListenAndServe(":8080", nil)
 }

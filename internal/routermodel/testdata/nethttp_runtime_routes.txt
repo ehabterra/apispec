@@ -755,6 +755,7 @@ named_element_limits POST /reqs
 named_renderer GET /body-first
 named_renderer GET /by-name
 named_renderer GET /converted
+named_renderer GET /declared
 named_renderer GET /find
 named_renderer GET /generic
 named_renderer GET /html
@@ -767,6 +768,7 @@ named_renderer GET /pdf
 named_renderer GET /request
 named_renderer GET /shadow
 named_renderer GET /status-first
+named_renderer GET /string-and-pdf
 named_renderer GET /text
 named_renderer GET /two
 named_renderer GET /xml

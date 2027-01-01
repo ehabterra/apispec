@@ -29,6 +29,9 @@ func HTML(w http.ResponseWriter, b []byte) {
 	_, _ = w.Write(b)
 }
 
+// Nothing here declares a type, so the name is all there is.
+func String(w http.ResponseWriter, b []byte) { _, _ = w.Write(b) }
+
 func Data(w http.ResponseWriter, b []byte) {
 	w.Header().Set("Content-Type", "application/pdf")
 	_, _ = w.Write(b)

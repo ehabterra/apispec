@@ -4093,7 +4093,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// declarationOf returns the Content-Type declaration that describes raw
 	// bytes. nil when the bytes declare their own media type, when nothing
 	// declares one, or when the declaration already sits in the bytes' slot,
-	// where store pairs them.
+	// where store pairs them. Bytes under a name's media type are the
+	// exception: store never pairs those, since sharing a slot with a
+	// declaration does not show that it is in effect where they are written.
 	//
 	// always reports, as inEffect does, whether the bytes always follow the
 	// declaration.
@@ -4102,7 +4104,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			return nil, false
 		}
 		d, always = inEffect(f)
-		if d != nil && d.resp.StatusCode == f.resp.StatusCode && !d.resp.DeclarationOnly {
+		if d != nil && d.resp.StatusCode == f.resp.StatusCode && !d.resp.DeclarationOnly && !f.resp.mediaTypeByName {
 			return nil, false
 		}
 		return d, always
@@ -4189,7 +4191,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		// streams under the declaration's own status — `if ok { io.Copy(w,
 		// src); return }` — still describe them, but leave that default-status
 		// response as real as before.
-		if always {
+		// A declaration of the bytes' own status stays where they are stored.
+		if always && d.resp.StatusCode != f.resp.StatusCode {
 			moved[d.resp] = true
 		}
 	}
@@ -5351,15 +5354,13 @@ func requestIsConcrete(r *RequestInfo) bool {
 // body that is a PDF (issue #544). The bytes add nothing the declaration does
 // not already say: that a body exists, and that it is bytes.
 func declaredOverRawBytes(a, b *ResponseInfo) *ResponseInfo {
-	// Bytes under a name's media type give way to a header write only: beside
-	// another body they are a representation of their own.
-	raw := func(x, other *ResponseInfo) bool {
-		return x.RawBytes && (!x.mediaTypeByName || other.HeaderDeclaration)
-	}
+	// Not bytes under a name's media type: sharing a status with a declaration
+	// does not show that it describes them (see declarationOf).
+	raw := func(x *ResponseInfo) bool { return x.RawBytes && !x.mediaTypeByName }
 	switch {
-	case a.MediaTypeDeclared && raw(b, a):
+	case a.MediaTypeDeclared && raw(b):
 		return a
-	case b.MediaTypeDeclared && raw(a, b):
+	case b.MediaTypeDeclared && raw(a):
 		return b
 	}
 	return nil

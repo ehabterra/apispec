@@ -58,6 +58,9 @@ func TestTestdata_NamedRenderer(t *testing.T) {
 		// A declared type wins over the name's.
 		"/text": {"200": `text/plain {"type":"string","format":"binary"}`},
 		"/pdf":  {"200": `application/pdf {"type":"string","format":"binary"}`},
+		// The name's type stands beside a declaration that is not in effect.
+		"/string-and-pdf": {"200": `application/pdf {"type":"string","format":"binary"}, text/plain; charset=utf-8 {"type":"string","format":"byte"}`},
+		"/declared":       {"200": `text/csv {"type":"string","format":"binary"}`},
 	} {
 		got := map[string]string{}
 		for status, response := range opFor(pathItem(t, out, path), "GET").Responses {
