@@ -546,6 +546,11 @@ GET /var/items github.com/labstack/echo/v4.WrapHandler
 == variadic_wrapper
 GET /health
 GET /users auth
+== wrapper_handler_chi
+GET /first guarded
+GET /second guarded
+GET /third guarded
+POST /items guarded
 == wrapper_handler_verb
 ANY /direct/both
 ANY /direct/create
