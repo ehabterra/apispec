@@ -5,6 +5,7 @@ package main
 
 import (
 	"auth-reassigned-mw-gin/noop"
+	"os"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -314,7 +315,7 @@ func literalOne(r *gin.Engine) {
 
 func main() {
 	r := gin.New()
-	cfg := Config{}
+	cfg := Config{Auth: os.Getenv("AUTH") != ""}
 	(&API{}).routes(r)
 	perRoute(r)
 	useScope(r)
@@ -333,7 +334,7 @@ func main() {
 	crossPackage(r, cfg)
 	inClosure(r)
 	innerKnown(r)
-	literals(r, true)
+	literals(r, cfg.Auth)
 	literalOne(r)
 	litParamNamed(r)
 	shadowedUnwritten(r, rateLimit())

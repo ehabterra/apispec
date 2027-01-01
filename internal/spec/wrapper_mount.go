@@ -142,10 +142,13 @@ func deriveForwardingMount(cp ContextProvider, params *paramIndex, w *wrapperMet
 		}
 	}
 	routerOK := false
-	if root := valueRoot(arg(inner.RouterArgIndex)); root != nil {
-		if i := slices.Index(params.paramsOf(w), root.GetName()); i >= 0 && routerIsParam(root, params.localsOf(w)) {
-			mount.RouterArgIndex = i
-			routerOK = true
+	if name := valueRootIdent(arg(inner.RouterArgIndex)); name != "" {
+		for i, param := range params.paramsOf(w) {
+			if param == name {
+				mount.RouterArgIndex = i
+				routerOK = true
+				break
+			}
 		}
 	}
 	// A path-only wrapper is a group, which detectGroupMounts owns; without the
@@ -261,10 +264,20 @@ func hasStringLiteral(arg *metadata.CallArgument, depth int, verbPrefixOK bool) 
 	return false
 }
 
-// valueRoot returns the identifier an expression is a part of — the variable
-// itself, or the variable a field selector chain, address-of or dereference
-// starts from. nil when the expression computes a new value — a call, a
-// literal — since that value is no part of any variable.
+// valueRootIdent returns the identifier an expression is a part of — the
+// variable itself, or the variable a field selector chain, address-of or
+// dereference starts from — and "" for anything that computes a new value.
+func valueRootIdent(arg *metadata.CallArgument) string {
+	if root := valueRoot(arg); root != nil {
+		return root.GetName()
+	}
+	return ""
+}
+
+// valueRoot is valueRootIdent returning the identifier node itself, for a caller
+// that resolves it further (a parameter traced back to its caller's argument).
+// nil when the expression computes a new value — a call, a literal — since
+// that value is no part of any variable.
 func valueRoot(arg *metadata.CallArgument) *metadata.CallArgument {
 	for depth := 0; arg != nil && depth < wrapperExprDepth; depth++ {
 		switch arg.GetKind() {

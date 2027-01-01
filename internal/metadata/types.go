@@ -314,12 +314,35 @@ type Metadata struct {
 	// it is dropped with the other generation caches.
 	localCallees map[*ast.CallExpr]ast.Expr
 
+	// localCalleeAlts lists the functions a call through a local variable may
+	// run when an if leaves one of several in that variable (issue #1250).
+	// Kept and dropped with localCallees.
+	localCalleeAlts map[*ast.CallExpr][]ast.Expr
+
+	// onlyCalled holds the function literals of local variables that are never
+	// used but to call them, so that every call of the literal is known. Kept
+	// and dropped with localCallees.
+	onlyCalled map[*ast.FuncLit]bool
+
+	// valueUses is what ValueUseAt answers, by the position of the argument.
+	valueUses map[string]ValueUse
+
 	// tagValues is what switchTagValues found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	tagValues map[ast.Expr]*KnownInts
 	// parsed is what parsedResultsOf found in the file whose calls are being
 	// recorded, read by processCallExpression.
 	parsed parsedResults
+	// gates is what GatesOf answers, by function.
+	gates map[string]*Gates
+	// through is what WaysThrough answers, by function.
+	through map[string][][]CallRef
+	// changed is what ChangesInPlace answers, by function.
+	changed map[string][]string
+	// declared is only set while the gates are recorded.
+	declared map[*types.Func]declaredFunc
+	// emptyVars, as declared, are the package variables declared without a value.
+	emptyVars map[types.Object]bool
 	// uses is the positions each object is read at, by the info of the file
 	// they are in; built when a literal kept in a local asks (usesOf).
 	uses map[*types.Info]map[types.Object][]token.Pos
@@ -371,6 +394,13 @@ type Metadata struct {
 	// detectLitDispatch (issue #382). A METHOD does have a record, so its
 	// dispatch lives there instead (Method.Dispatch).
 	LitDispatch map[string]DispatchScope `yaml:"lit_dispatch,omitempty"`
+
+	// MethodSpans are, by file, the stretches that some verbs never enter, and
+	// RequestMethodWritten that the program rewrites a request's method, which
+	// makes a route's verb say nothing about them. Not serialised, like
+	// ThroughVariable, which their one reader needs too.
+	MethodSpans          map[string][]MethodSpan `yaml:"-"`
+	RequestMethodWritten bool                    `yaml:"-"`
 
 	// ExternalTypes records facts about external (third-party) named types
 	// referenced anywhere in the analyzed code, keyed by full import path
@@ -1342,8 +1372,6 @@ type Method struct {
 	AddressedLocals []string `yaml:"-"`
 	// ShadowedParams: see Function.ShadowedParams.
 	ShadowedParams []string `yaml:"-"`
-	// ReadParams: see Function.ReadParams.
-	ReadParams []string `yaml:"-"`
 	// InterfaceVars: see Function.InterfaceVars.
 	InterfaceVars *InterfaceVars `yaml:"-"`
 	// ShadowDecls: see Function.ShadowDecls.
@@ -1354,6 +1382,8 @@ type Method struct {
 	SharedElements map[string]bool `yaml:"-"`
 	// LocalDecls: see Function.LocalDecls.
 	LocalDecls map[string]LocalDecl `yaml:"-"`
+	// NilAtCalls: see Function.NilAtCalls.
+	NilAtCalls map[string][]string `yaml:"-"`
 	// LiteralVars lists, by the position of a function literal in the method's
 	// body, the variables of the method it reads, and the elements it reads of
 	// its slices (see literalVars, which says for which literals). Not
@@ -1463,11 +1493,6 @@ type Function struct {
 	// return of `res` may then hand back the local, not what the caller
 	// passed. Not serialized, like AddressedParams.
 	ShadowedParams []string `yaml:"-"`
-	// ReadParams names the parameters the body mentions, its closures'
-	// included. What was passed for one not named here is not used by the body,
-	// whatever a local of the same name holds. Not serialized, like
-	// AddressedParams.
-	ReadParams []string `yaml:"-"`
 	// InterfaceVars says where AssignmentMap is not the whole story of an
 	// interface-typed variable, nil when it is. Not serialized, like
 	// AddressedParams.
@@ -1503,6 +1528,13 @@ type Function struct {
 	// may be written through it. See localDecls for which names are listed.
 	// Not serialized, like AddressedParams.
 	LocalDecls map[string]LocalDecl `yaml:"-"`
+	// NilAtCalls holds, by the rendered position of a call in the body, the
+	// names of the local nilable variables that may hold nil when the call
+	// runs; a call entered with none maps to an empty slice. nil when the
+	// body was not analyzed (a goto, or metadata loaded from disk), in which
+	// case a reader falls back to the position-free rule. See nilAtCalls.
+	// Not serialized.
+	NilAtCalls map[string][]string `yaml:"-"`
 
 	// MethodDispatch records the arms of an `r.Method` control-flow dispatch
 	// (a `switch r.Method` or an `if r.Method == …` chain) inside the function
@@ -2529,6 +2561,18 @@ type CallGraphEdge struct {
 	// the function it holds (see recordLocalCallees), and so has that function
 	// as its callee. Not serialized, like StaticCallee.
 	ThroughVariable bool `yaml:"-"`
+	// OneOf marks a ThroughVariable call whose variable an if may leave as one
+	// of several functions (issue #1250). Each has an edge like this one, at the
+	// same position and with the same arguments. Two method values can name the
+	// same method, so OneOfKey, not the callee alone, tells the edges apart.
+	OneOf bool `yaml:"-"`
+	// OneOfKey is the position of the function expression this alternative
+	// runs. Empty when OneOf is false. Not serialized.
+	OneOfKey string `yaml:"-"`
+	// CalleeOnlyCalled marks a ThroughVariable call of a function literal that is
+	// used in no other way: not handed on, stored or copied. All its calls are
+	// then in the call graph. Not serialized, like StaticCallee.
+	CalleeOnlyCalled bool `yaml:"-"`
 
 	// OwnParamArgs has a bit for each argument that is, by its go/types object,
 	// a parameter of the function the call is written in and never written (the
@@ -3234,6 +3278,8 @@ const (
 
 // ParamType is the declared type of the parameter an argument is passed to.
 type ParamType struct {
+	// Name is the parameter's name, empty for a variadic one.
+	Name string
 	// Type is the pooled type string of the parameter, as the callee declares it
 	// (`net/http.ResponseWriter`, `int`; for a variadic parameter the element,
 	// `any` for `...any`).

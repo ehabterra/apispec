@@ -113,6 +113,9 @@ type MiddlewareAlternatives struct {
 	// what the source held where it was copied; the variable's own name still
 	// counts when none of them has a mapping.
 	Copy bool
+	// Unnamed marks alternatives that no variable of the program stands for, so
+	// no mapping on a name decides them.
+	Unnamed bool
 	// Every marks a variable a `Use` in a loop takes every element of a list for:
 	// all of Refs apply, not one of them.
 	Every bool
@@ -153,6 +156,9 @@ const UnguardedWithAdvice = " Call With directly in front of each route (r.With(
 // middleware is told by where it is read, since the name alone repeats for every
 // function that calls its variable `mw`.
 func (r MiddlewareRef) Label() string {
+	if r.Alts != nil && r.Alts.Unnamed {
+		return r.String() + " (one of them, at " + r.Position + ")"
+	}
 	if r.Alts != nil && r.Position != "" {
 		return r.String() + " (variable at " + r.Position + ")"
 	}
@@ -738,8 +744,11 @@ func resolveSecurityWithShapes(refs []MiddlewareRef, mappings []SecurityMapping)
 			for _, reqObj := range m.Schemes {
 				for k, v := range reqObj {
 					// Non-nil empty slice so it renders as `[]` (OpenAPI requires
-					// an array of scopes), not null.
-					combined[k] = append([]string{}, v...)
+					// an array of scopes), not null. Two middlewares can ask for
+					// one scheme, each for a scope of its own.
+					if combined[k] = appendUniqueStrings(combined[k], v...); combined[k] == nil {
+						combined[k] = []string{}
+					}
 					if hasShape {
 						if shapes == nil {
 							shapes = map[string][]apiKeyShape{}

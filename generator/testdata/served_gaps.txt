@@ -1,0 +1,301 @@
+# Where the documents and the running fixtures differ.
+#   -  served, not documented
+#   +  documented, not served in the one run we made
+# Written by: go test ./generator -run TestTestdata_ValidOpenAPIDocument -update-served-gaps
+# A new "-" line is a lost route, and a new "+" line may be a wrong one: say why in the pull request.
+auth_copied_mw_chi
+  + GET /u-held
+auth_copied_mw_echo
+  + GET /u-held
+auth_copied_mw_fiber
+  + GET /u-held
+branch_func_var_chi
+  + GET /checked/B
+  + GET /fwd/fwd-b
+  + GET /overwritten/C
+  + GET /private
+  + GET /rb/other
+  + GET /sub/sub-b
+  + GET /var/B
+  + POST /args/item/b
+  + POST /verb
+catchall_routes
+  + GET /assets/{}
+  - GET /assets{}
+chained_library_handler
+  + GET /s
+  + POST /d/
+  - GET /d/s
+chained_multi_route_mux
+  + GET /b/z
+  + PUT /b/y
+  - POST /b/y
+  - POST /b/z
+chi_mount_through_middleware
+  + GET /api/users
+  + GET /ls/items
+cli_action_cross_package
+  + GET /admin/report
+cli_action_routes
+  + GET /admin/stats
+  + GET /metrics
+concat_path
+  + GET /{}/runtime
+  - GET /runtime
+copied_group_guard_fiber
+  + GET /base/direct
+  + GET /base/helped
+  + GET /pub/priv/open-helped
+  + GET /pub/priv/x
+copied_group_if_fiber
+  + GET /a/b/c
+  + GET /a/c
+  + GET /b/c
+dynamic_prefix_name_collision_chi
+  + GET /e/{}/{}/x
+  + GET /{}/a/import/{}
+  + GET /{}/a/item/{}
+  + GET /{}/c/{}/inner/leaf
+  + GET /{}/f/{}/y
+  + GET /{}/g/{}/g2/{}/g3/deep
+  + GET /{}/outer/{}/inner/mounted
+  - GET /a/import/{}
+  - GET /a/item/{}
+  - GET /c/inner/leaf
+  - GET /e/{}/x
+  - GET /f/{}/y
+  - GET /g/g2/g3/deep
+  - GET /outer/inner/mounted
+dynamic_prefix_name_collision_echo
+  + GET /e/{}/{}/x
+  + GET /{}/a/item/{}
+  + GET /{}/c/{}/inner/leaf
+  + GET /{}/f/{}/y
+  + GET /{}/g/{}/g2/{}/g3/deep
+  - GET /a/item/{}
+  - GET /c/inner/leaf
+  - GET /e/{}/x
+  - GET /f/{}/y
+  - GET /g/g2/g3/deep
+dynamic_prefix_name_collision_mux
+  + DELETE /{}/k/{}
+  + GET /e/{}/{}/x
+  + GET /{}/a/item/{}
+  + GET /{}/c/{}/inner/leaf
+  + GET /{}/f/{}/y
+  + GET /{}/g/{}
+  + GET /{}/g/{}/g2/{}/g3/deep
+  + POST /{}/m/zz/{}
+  - DELETE /k/{}
+  - GET /a/item/{}
+  - GET /c/inner/leaf
+  - GET /e/{}/x
+  - GET /f/{}/y
+  - GET /g/g2/g3/deep
+  - GET /g/{}
+  - POST /m/zz/{}
+echo_handle_any
+  - DELETE /api/items
+  - DELETE /ping
+  - DELETE /private
+  - HEAD /api/items
+  - HEAD /ping
+  - HEAD /private
+  - OPTIONS /api/items
+  - OPTIONS /ping
+  - OPTIONS /private
+  - PATCH /api/items
+  - PATCH /ping
+  - PATCH /private
+  - POST /api/items
+  - POST /ping
+  - POST /private
+  - PUT /ping
+  - PUT /private
+echo_helper_group_handler
+  + GET /api/unbound
+echo_v5
+  + GET /assets/{}
+  - GET /assets{}
+handler_factory_var_http
+  + POST /router
+local_func_var_echo
+  + GET /amb/alt
+local_func_var_mux
+  + GET /amb/alt
+method_helper_verb_nethttp
+  + POST /branch
+method_switch_closure
+  + DELETE /from-method
+  + GET /from-method
+mixed_gin_mux
+  + GET /products
+  + POST /products
+mount_param_shadow_chi
+  + GET /f
+  + GET /fields
+  + GET /m
+  + GET /n
+  + GET /spare
+  + GET /y
+multi_framework_response_context
+  + GET /api/v1/export
+  + GET /api/v1/labels
+  + GET /api/v1/outbound
+  + GET /api/v1/plain
+multi_value_producers
+  + GET /q
+multi_value_return
+  + GET /bb
+  + GET /mx
+  + GET /nb
+  + GET /pa
+  + GET /tb
+  + GET /tbx
+mux_mount_through_middleware
+  + GET /api/users
+  + GET /in/items
+  + GET /lh/l
+  + GET /p
+  - ANY /plain
+mux_package_verb_slice
+  + GET /explicit
+  + PATCH /sub-literal
+  - GET /copied
+  - PUT /copied
+  - PUT /explicit
+  - PUT /sub-literal
+mux_path_prefix_handler
+  + GET /area/item
+  + GET /front/item
+  + GET /handed/{}
+  + GET /noslash/{}
+  - ANY /logged-area
+  - GET /handed
+  - GET /handed-area
+  - GET /noslash
+mux_strip_prefix_mount
+  + GET /kb/kb2
+  + GET /p
+nethttp_mount_through_middleware
+  + GET /al/ta
+  + GET /api/users
+  + GET /both/b
+  + GET /full/c
+  + GET /in/items
+  + GET /lh/l
+  + GET /li/x
+  + GET /rh/r
+  + GET /sl/s
+  + GET /wa/tf
+nethttp_unstripped_mount
+  + GET /b
+  + GET /ml/items
+  + GET /mw/items
+nethttp_unstripped_mount_mux
+  + GET /b
+package_var_group_chi
+  + GET /secret
+placed_guard_chi
+  + GET /gated/status
+  - POST /verbs
+placed_handler_nethttp
+  - DELETE /early
+  - GET /early/literal
+  - GET /early/orders
+response_header_param
+  + GET /gin-items
+  + GET /plain
+returned_group_chi
+  + GET /notmounted
+returned_group_fiber
+  + GET /notmounted
+reused_group_main_echo
+  + GET /b1/a/x
+  + GET /b2/c/y
+  + GET /b3/admin/x
+  + GET /b4/staff/y
+  + GET /ei/1/x
+  + GET /ei/2/x
+  + GET /ie/v2/x
+  + GET /pi/admin/x
+  + GET /sec/open/x
+  + GET /sw/one/x
+reused_group_main_fiber
+  + GET /b1/a/x
+  + GET /b2/c/y
+  + GET /b3/admin/x
+  + GET /b4/staff/y
+  + GET /ei/1/x
+  + GET /ei/2/x
+  + GET /ie/v2/x
+  + GET /pi/admin/x
+  + GET /sw/one/x
+reused_group_main_mux
+  + POST /b1/a/x
+  + POST /b2/c/y
+  + POST /b3/admin/x
+  + POST /b4/staff/y
+  + POST /ei/1/x
+  + POST /ei/2/x
+  + POST /ie/v2/x
+  + POST /pi/admin/x
+  + POST /sw/one/x
+router_security_receiver
+  + GET /x/adm
+  + GET /x/pub
+router_wiring_chi
+  + GET /branch/second
+  + GET /switch/second
+  - GET /method-value
+static_routes_echo
+  + GET /docs/{}
+  + GET /static/{}
+  + GET /uploads/{}
+  + GET /v1/static/{}
+  + GET /v1/{}/{}
+  - GET /docs{}
+  - GET /static{}
+  - GET /uploads{}
+  - GET /v1/static{}
+  - GET /v1{}
+strip_prefix_mount_echo
+  + GET /api/v1/users
+  + GET /inline/users
+  + GET /std/plain
+  + GET /var/items
+  - DELETE /files/{}
+  - HEAD /files/{}
+  - OPTIONS /files/{}
+  - PATCH /files/{}
+  - POST /files/{}
+  - PUT /files/{}
+var_closure_handler_http
+  + GET /fshadow/inner
+  + GET /fshadow/outer
+  + GET /ifinit/inner
+  + GET /minit/inner
+  + GET /mshadow/inner
+  + GET /mshadowpkg/inner
+  + GET /shadow/inner
+  + GET /shadowp/inner
+  + GET /sshadow/inner
+  + GET /sshadow/outer
+  + GET /swinit/inner
+var_group_plain_mux
+  + GET /na/x
+  + GET /nb/x
+  + GET /nc/x
+variable_path
+  + GET /second
+websocket_upgrade
+  + GET /api/v1/any/ws
+  + GET /api/v1/items
+  + GET /api/v1/ws
+  + GET /std/ws
+  + POST /api/v1/any/item
+wrapper_route_literal_path
+  + GET /fixed/{}
+  + GET /x/{}
+  - GET /fixed
+  - GET /x

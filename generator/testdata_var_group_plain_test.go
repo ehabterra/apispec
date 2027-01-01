@@ -45,15 +45,6 @@ func guardedPaths(out *spec.OpenAPISpec) []string {
 // method place their routes under the group, with its middleware. Each `var`
 // shape has a `:=` twin (same prefix, other name) and the whole path set is
 // asserted, so a route that moved fails loud.
-//
-// Limits asserted as they are documented today, so the test flips when they
-// are fixed:
-//   - a group that comes back as the first of two results loses its prefix in
-//     both spellings (/vx, /sx);
-//   - a name that another variable shares (a shadowing block, the parameter's
-//     own name, a returned variable) is not read: the tracker binds router
-//     names per function, not per variable, so those programs keep their
-//     output from before `var` was read.
 func TestTestdata_VarGroupPlainGin(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "var_group_plain_gin", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
@@ -69,11 +60,10 @@ func TestTestdata_VarGroupPlainGin(t *testing.T) {
 		"/v/vguard/x*", "/v/sguard/x*", "/v/vgg/x*", "/v/sgg/x*", "/v/vgg-open", "/v/sgg-open",
 		// methods, value and pointer receivers
 		"/v/mshort/x", "/v/muntyped/x", "/v/ptyped/x",
-		// both prefixes of a name written again on a branch
-		"/v/re1/x", "/v/re1/y", "/v/re2/y", "/v/se1/x", "/v/se1/y", "/v/se2/y",
-		// a variable the returned value is built from keeps the output from
-		// before `var` was read (the caller's name, not the callee's)
-		"/v/vcx", "/v/vgx", "/v/vpx", "/v/viab", "/v/vl-x", "/v/vl-b", "/v/as-x", "/v/as-b",
+		// a name written again
+		"/v/re1/x", "/v/re2/y", "/v/se1/x", "/v/se2/y",
+		// a variable the returned value is built from
+		"/v/vc/W/vcx", "/v/vg/S/vgx", "/v/vp/P/vpx", "/v/viab", "/v/vl/vl-x", "/v/vl-b", "/v/as/as-x", "/v/as-b",
 		// a flow into an error does not hold the group back
 		"/v/ea/ea-d", "/v/ea/ea-x", "/v/eb/eb-d", "/v/eb/eb-x",
 		// neither does a nil the return shares with a call, or a literal's return
@@ -82,10 +72,10 @@ func TestTestdata_VarGroupPlainGin(t *testing.T) {
 		"/na/x", "/nb/x", "/nc/x",
 		// Both immediate literals and the stored reg run with r rooted at /v.
 		"/v/cvar/cvar-x", "/v/cshort/cshort-x", "/v/cvar2/cvar2-x",
-		// limits, documented as they are (see above)
-		"/vx", "/sx",
-		// a shared name, not read: what was documented before
-		"/v/x", "/v/y", "/x", "/y", "/v/b", "/v/rsb",
+		// the first of two results
+		"/v/tv/vx", "/v/tv/sx",
+		// a name that another variable shares
+		"/v/inner/x", "/v/outer/y", "/v/prm/x", "/v/ret/x", "/v/rets/x", "/v/y", "/v/b", "/v/rsb",
 	}
 	sort.Strings(want)
 	if got := guardedPaths(out); !slices.Equal(got, want) {
@@ -106,10 +96,9 @@ func TestTestdata_VarGroupPlainMux(t *testing.T) {
 		"/v/short/x", "/v/untyped/x", "/v/typed/x", "/v/typed/y", "/v/sdirect/x",
 		"/v/pa/x", "/v/pb/x", "/v/sa/x",
 		"/v/mshort/x", "/v/muntyped/x", "/v/ptyped/x",
-		"/v/re1/x", "/v/re1/y", "/v/re2/y", "/v/se1/x", "/v/se1/y", "/v/se2/y",
-		// a variable the returned value is built from keeps the output from
-		// before `var` was read (the caller's name, not the callee's)
-		"/v/vcx", "/v/vgx", "/v/vpx", "/v/viab", "/v/vl-x", "/v/vl-b", "/v/as-x", "/v/as-b",
+		"/v/re1/x", "/v/re2/y", "/v/se1/x", "/v/se2/y",
+		// a variable the returned value is built from
+		"/v/vc/W/vcx", "/v/vg/S/vgx", "/v/vp/P/vpx", "/v/viab", "/v/vl/vl-x", "/v/vl-b", "/v/as/as-x", "/v/as-b",
 		// a flow into an error does not hold the group back
 		"/v/ea/ea-d", "/v/ea/ea-x", "/v/eb/eb-d", "/v/eb/eb-x",
 		// neither does a nil the return shares with a call, or a literal's return
@@ -118,10 +107,12 @@ func TestTestdata_VarGroupPlainMux(t *testing.T) {
 		"/na/x", "/nb/x", "/nc/x",
 		// Both immediate literals create subrouters of /v.
 		"/v/cvar/cvar-x", "/v/cshort/cshort-x",
-		// limits, documented as they are (see the gin test)
-		"/vx", "/sx",
-		// shared names, not read: what was documented before
-		"/v/x", "/v/y", "/x", "/y", "/v/b", "/v/rsb", "/v/sx2",
+		// the first of two results
+		"/v/tv/vx", "/v/tv/sx",
+		// a group only the router model finds the prefix of
+		"/v/sb/x",
+		// a name that another variable shares
+		"/v/inner/x", "/v/outer/y", "/v/prm/x", "/v/ret/x", "/v/rets/sx2", "/v/y", "/v/b", "/v/rsb",
 		"/v/sinner/sx", "/v/souter/sy",
 	}
 	sort.Strings(want)

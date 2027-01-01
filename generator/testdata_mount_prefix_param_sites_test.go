@@ -71,14 +71,13 @@ func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 		"/sc/owna",
 		"/one/own",
 		"/e/own",
-		"/{dyn}/own",
+		"/{dyn}/own", // and /{kp}/own, the same path
 		"/fa/own",
 		"/fb/own",
 		"/lit/own",
 		"/ga/own",
 		"/gb/own",
 		"/ka/own",
-		"/{kp}/own",
 		"/ha/own",
 		"/hb/own",
 		"/ma/own",
@@ -119,8 +118,8 @@ func TestTestdata_MountPrefixParamSitesChi(t *testing.T) {
 // frame does, and the caller's route now sits there, inline as well as
 // through a variable. A site whose prefix is read at runtime keeps its
 // placeholder for its caller's route too, beside the literal site's. A
-// helper that may group on another router than its parameter still places
-// its group nowhere.
+// helper that may group on another router than its parameter places its group
+// on the one it is.
 func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 	out := loadTestdata(t, "mount_prefix_param_sites_gin", spec.DefaultGinConfig())
 	for _, wrong := range []string{"/dmore", "/c/dmore", "/dt/dmore", "/dt/{at}/dmore", "/dt/d/dmore", "/imore", "/it/d/imore", "/rmore", "/also", "/rt/c/also"} {
@@ -171,7 +170,7 @@ func TestTestdata_MountPrefixParamSitesGin(t *testing.T) {
 		"/rt/{rp}/own",
 		"/rt/c/rmore",
 		"/rt/{rp}/also",
-		"/smore",
+		"/st/c/smore",
 	})
 }
 

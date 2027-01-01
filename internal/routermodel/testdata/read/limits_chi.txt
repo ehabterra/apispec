@@ -1,0 +1,35 @@
+GET /
+GET /any
+GET /deep/d/d/leaf
+GET /deep/d/leaf
+GET /deep/leaf
+GET /either
+GET /found
+GET /missing
+GET /missing
+GET /missing
+GET /missing
+GET /slow/{slow} ?
+GET /slow2/{slow} ?
+GET /some
+GET /w
+GET /ww
+GET /wx
+GET /wy
+GET /wz
+GET /x
+GET /xw
+GET /xx
+GET /xy
+GET /xz
+GET /y
+GET /yw
+GET /yx
+GET /yy
+GET /yz
+GET /z
+GET /zw
+GET /zx
+GET /zy
+GET /zz
+GET /{lookup} ?

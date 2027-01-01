@@ -22,17 +22,17 @@ import (
 
 // TestTestdata_LocalFuncVar covers issue #999: routes registered by a function
 // held in a local variable. Every shape in the fixtures documents its route
-// under the prefix of the group it was called with; a variable reassigned on a
-// branch documents neither literal, and a literal replaced before the call is
-// not documented.
+// under the prefix of the group it was called with. A variable that an if may
+// replace documents both literals (issue #1250). A literal replaced before the
+// call is not documented.
 func TestTestdata_LocalFuncVar(t *testing.T) {
 	want := []string{
 		"/g/local", "/g/named", "/a/twice", "/b/twice", "/captured", "/re/second",
 		"/one/before", "/two/after", "/d/declared", "/held/named", "/nest/v1/deep",
 		"/fwd/named", "/copy/copied", "/outer/inner", "/iife/immediate", "/s/shadow",
-		"/factory", "/main/direct",
+		"/factory", "/main/direct", "/amb/plain", "/amb/alt",
 	}
-	absent := []string{"/re/first", "/amb/plain", "/amb/alt", "/plain", "/alt", "/first"}
+	absent := []string{"/re/first", "/plain", "/alt", "/first"}
 
 	for _, tc := range []struct {
 		fixture string
@@ -44,8 +44,8 @@ func TestTestdata_LocalFuncVar(t *testing.T) {
 		extra, extraAbsent []string
 	}{
 		{"local_func_var_gin", spec.DefaultGinConfig(), nil,
-			[]string{"/mv/get", "/made/here", "/param/fixed"},
-			[]string{"/get", "/ptr/a", "/ptr/b", "/v2/x", "/field", "/fld/field", "/new/moved", "/p1", "/p2", "/fixed"}},
+			[]string{"/mv/get", "/made/here", "/param/fixed", "/param/p1", "/param/p2", "/ptr/b"},
+			[]string{"/get", "/ptr/a", "/v2/x", "/field", "/fld/field", "/new/moved", "/p1", "/p2", "/fixed", "/param/{path}"}},
 		{"local_func_var_echo", spec.DefaultEchoConfig(), nil, nil, nil},
 		{"local_func_var_mux", spec.DefaultMuxConfig(), map[string]bool{"/fwd/named": true, "/outer/inner": true}, nil, nil},
 	} {

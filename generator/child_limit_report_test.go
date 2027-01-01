@@ -112,7 +112,8 @@ func TestChildLimitIsReported(t *testing.T) {
 	}{
 		{"just under", mainWith(routeLines("r", 0, 499)), 0, 499, 0},
 		{"at the limit", mainWith(routeLines("r", 0, 500)), 0, 500, 0},
-		{"over the limit", mainWith(routeLines("r", 0, 501)), 0, 500, 1},
+		// Left out by the walk and reported; the router model still knows the route.
+		{"over the limit", mainWith(routeLines("r", 0, 501)), 0, 501, 1},
 		{"raised limit", mainWith(routeLines("r", 0, 600)), 1000, 600, 0},
 		// Two routers of 300 each: the limit is per router or function, not per file.
 		{"two functions under it", "func a() {\n\tmux := http.NewServeMux()\n" + routeLines("a", 0, 300) + "}\n" +
@@ -127,9 +128,9 @@ func TestChildLimitIsReported(t *testing.T) {
 			strings.Repeat("\tif r.URL.Path == \"x\" {\n\t\tbad(w, \"no\")\n\t\treturn\n\t}\n", 600) + "}\n\n" +
 			mainWith("\tmux.HandleFunc(\"GET /big\", big)\n"), 0, 1, 0},
 		// One router fed by two functions counts together: 300 + 300 on one mux
-		// drops 100 routes, and that is reported.
+		// leaves 100 calls out, and that is reported.
 		{"one router, two functions", "func a(mux *http.ServeMux) {\n" + routeLines("a", 0, 300) + "}\n" +
-			mainWith("\ta(mux)\n"+routeLines("b", 0, 300)), 0, 500, 1},
+			mainWith("\ta(mux)\n"+routeLines("b", 0, 300)), 0, 600, 1},
 		// 600 calls that reach no route, then one route: nothing was lost.
 		{"harmless calls", "func noop() {}\n\n" + mainWith(strings.Repeat("\tnoop()\n", 600)+routeLines("r", 0, 1)), 0, 1, 0},
 	}
@@ -162,9 +163,10 @@ func TestChildLimitHelperCall(t *testing.T) {
 	if r.count != 1 || hasTruncationFinding(r.findings) == nil {
 		t.Fatalf("not reported: count=%d findings=%v", r.count, r.findings)
 	}
-	// reg(mux) is the 501st call: it is the one left out, with all its routes.
-	if r.paths != 500 || r.pathSet["/helper"] {
-		t.Errorf("paths = %d, /helper present = %v; want 500 and no /helper", r.paths, r.pathSet["/helper"])
+	// reg(mux) is the 501st call: it is the one left out, and the router model
+	// knows its route.
+	if r.paths != 501 || !r.pathSet["/helper"] {
+		t.Errorf("paths = %d, /helper present = %v; want 501 with /helper", r.paths, r.pathSet["/helper"])
 	}
 	if f := hasTruncationFinding(r.findings); f == nil || !strings.Contains(f.Detail, "reg") {
 		t.Errorf("finding must name reg, where the left-out registration is: %v", f)
@@ -223,8 +225,8 @@ func copyModule(t *testing.T, dir, fixture, oldName, newName string) {
 	}
 }
 
-// A dropped Group call loses the routes registered on it (the wrong-path form
-// is covered by TestChildLimitGinMountedUnderHTTP). reg makes 30 Group calls on one engine, so at a limit of 25 the last
+// A dropped Group call is reported, and the router model still knows the prefix
+// of the routes registered on it (the form with a mounted engine is covered by TestChildLimitGinMountedUnderHTTP). reg makes 30 Group calls on one engine, so at a limit of 25 the last
 // five Group calls are the ones left out; main itself makes three calls and
 // loses nothing.
 func TestChildLimitDroppedGroupIsReported(t *testing.T) {
@@ -248,8 +250,8 @@ func TestChildLimitDroppedGroupIsReported(t *testing.T) {
 	if !strings.Contains(f.Detail, "reg") || strings.Contains(f.Detail, "main") {
 		t.Errorf("finding must name reg only: %s", f.Detail)
 	}
-	if r.pathSet["/x29/y"] {
-		t.Errorf("/x29/y is at its full path although its Group call was left out: %v", r.pathSet)
+	if !r.pathSet["/x29/y"] || r.paths != 30 {
+		t.Errorf("a Group call over the limit lost its route: %v", r.pathSet)
 	}
 	if !r.pathSet["/x0/y"] {
 		t.Errorf("a Group call under the limit lost its prefix: %v", r.pathSet)
@@ -276,8 +278,10 @@ func TestChildLimitSubRouterBelowHandle(t *testing.T) {
 			if r.count == 0 || hasTruncationFinding(r.findings) == nil {
 				t.Fatalf("not reported: %+v", r)
 			}
-			if r.paths >= 600 {
-				t.Errorf("paths = %d, the limit did not cut anything", r.paths)
+			// Without StripPrefix nothing below /v/ is served, so the router model
+			// has no route to give.
+			if want := map[string]int{"inline": 600, "assigned": 500}[name]; r.paths != want {
+				t.Errorf("paths = %d, want %d", r.paths, want)
 			}
 			if r = runChildLimit(t, dir, 1000); r.count != 0 || r.paths != 600 {
 				t.Errorf("raised limit: count=%d paths=%d, want 0 and 600", r.count, r.paths)
@@ -296,8 +300,8 @@ func TestChildLimitSubRouterViaFunctionValue(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := childLimitProgram(t, sub+main)
-			if r := runChildLimit(t, dir, 0); r.count == 0 || r.paths != 500 || hasTruncationFinding(r.findings) == nil {
-				t.Errorf("not reported: %+v", r)
+			if r := runChildLimit(t, dir, 0); r.count == 0 || r.paths != 600 || hasTruncationFinding(r.findings) == nil {
+				t.Errorf("not reported, or routes are missing: count=%d paths=%d", r.count, r.paths)
 			}
 			if r := runChildLimit(t, dir, 1000); r.count != 0 || r.paths != 600 {
 				t.Errorf("raised limit: count=%d paths=%d, want 0 and 600", r.count, r.paths)
@@ -417,8 +421,11 @@ func TestChildLimitRegistrationViaFunctionValues(t *testing.T) {
 	src.WriteString("\treturn m\n}\n\nfunc main() {\n\troot := http.NewServeMux()\n\troot.Handle(\"/v/\", sub())\n\t_ = http.ListenAndServe(\":8080\", root)\n}\n")
 	dir := childLimitProgram(t, src.String())
 
+	// The calls through variables are counted apart from NewServeMux, so the
+	// router is read and its 501st route is found beneath it. The call left
+	// out of sub is still reported.
 	cut := runChildLimit(t, dir, 500)
-	if cut.paths != 500 || cut.count != 1 || hasTruncationFinding(cut.findings) == nil {
+	if cut.paths != 501 || cut.count != 1 || hasTruncationFinding(cut.findings) == nil {
 		t.Errorf("limit 500: %+v", cut)
 	}
 	raised := runChildLimit(t, dir, 1000)
@@ -442,5 +449,44 @@ func TestChildLimitVariableCalleeShadowsRegistrar(t *testing.T) {
 	r := runChildLimit(t, childLimitProgram(t, b.String()), 0)
 	if r.count != 0 || hasTruncationFinding(r.findings) != nil {
 		t.Errorf("a variable holding a writer was reported as registering routes: %+v", r)
+	}
+}
+
+// A call through a function variable does not take a place from the calls on
+// the same router, nor lose its own to them (MaxChildrenPerNode counts the two
+// apart). `f := regA; f(mux)` puts regA's route among the calls on mux, and
+// `hf := mux.HandleFunc` is such a call itself.
+func TestChildLimitThroughVariableCountsApart(t *testing.T) {
+	const regA = "func regA(mux *http.ServeMux) {\n\tmux.HandleFunc(\"GET /deep\", h)\n}\n\n"
+	const viaRegA = "\tf := regA\n\tf(mux)\n"
+	const viaHandleFunc = "\thf := mux.HandleFunc\n\thf(\"GET /deep\", h)\n"
+	lines := routeLines("r", 0, 500)
+	for name, body := range map[string]string{
+		"helper first": regA + mainWith(viaRegA+lines),
+		"helper last":  regA + mainWith(lines+viaRegA),
+		"method first": mainWith(viaHandleFunc + lines),
+		"method last":  mainWith(lines + viaHandleFunc),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runChildLimit(t, childLimitProgram(t, body), 0)
+			if r.paths != 501 || !r.pathSet["/deep"] || r.count != 0 {
+				t.Errorf("paths=%d /deep=%v reported=%v, want all 501 and no report", r.paths, r.pathSet["/deep"], r.names)
+			}
+		})
+	}
+}
+
+// Two routers of one helper are two: an ordinary call on b does not make the
+// same function, called through a variable on a, take a place among a's routes.
+func TestChildLimitThroughVariablePerRouter(t *testing.T) {
+	src := "func mk() *http.ServeMux { return http.NewServeMux() }\n\n" +
+		"func deep(mux *http.ServeMux) { mux.HandleFunc(\"GET /deep\", h) }\n\n" +
+		"func own(mux *http.ServeMux) {\n" + routeLines("r", 0, 500) + "}\n\n" +
+		"func main() {\n\ta, b := mk(), mk()\n\town(a)\n\tf := deep\n\tf(a)\n\tdeep(b)\n\troot := http.NewServeMux()\n" +
+		"\troot.Handle(\"/a/\", http.StripPrefix(\"/a\", a))\n\troot.Handle(\"/b/\", http.StripPrefix(\"/b\", b))\n" +
+		"\t_ = http.ListenAndServe(\":8080\", root)\n}\n"
+	r := runChildLimit(t, childLimitProgram(t, src), 0)
+	if r.paths != 502 || !r.pathSet["/a/deep"] || !r.pathSet["/b/deep"] || r.count != 0 {
+		t.Errorf("paths=%d /a/deep=%v /b/deep=%v reported=%v, want all 502 and no report", r.paths, r.pathSet["/a/deep"], r.pathSet["/b/deep"], r.names)
 	}
 }

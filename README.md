@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -99,7 +99,7 @@ than after an afternoon:
 | **Document an existing service** that has no spec at all | ✅ Nothing to annotate — point it at the module and read the result. Set [`naming`](docs/CONFIGURATION.md#naming) for readable operation ids. |
 | Publish a **contract for partners or third-party SDKs** | ⚠️ **Review it first.** The error contract, field optionality and some media types are under-stated — see [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state). Treat the output as a draft to curate. |
 | Work **spec-first** — the spec is the source of truth, the code follows | ❌ Wrong tool by design. APISpec derives the spec *from* the code. Use oapi-codegen or ogen ([how APISpec and oapi-codegen differ](https://apispec.ehabterra.com/vs/oapi-codegen/)); APISpec can still document the server they generate. |
-| Document routes assembled at **runtime** (route tables, config files, plugins) | ❌ Statically unknowable. APISpec reports these rather than guessing — [`UnresolvedPaths()`](docs/LIMITATIONS.md#what-apispec-cannot-see) names each one, except a route table on a router with a prefix ([#1085](https://github.com/ehabterra/apispec/issues/1085)). |
+| Document routes assembled at **runtime** (config files, plugins, tables filled while the program runs) | ❌ Statically unknowable. APISpec reports these rather than guessing — [`UnresolvedPaths()`](docs/LIMITATIONS.md#what-apispec-cannot-see) names each one. A route table written in the code is read. |
 
 > [!IMPORTANT]
 > **By default APISpec exits `0` even when it could not resolve everything.**
@@ -117,17 +117,16 @@ A spec that claims more than the code shows is worse than one with gaps. Where
 resolution is ambiguous, APISpec keeps the general type and says so rather
 than guessing one option. Where it stops:
 
-- **Some auth is missed without a warning**, and the route then looks public:
-  middleware kept in a struct field, a package variable or a parameter
-  ([#1044](https://github.com/ehabterra/apispec/issues/1044)), and an auth function
-  wrapped around a handler ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)). Name
+- **Some auth is missed without a warning**, and the route then looks public,
+  such as an auth function wrapped around a handler on chi, gin, echo and fiber
+  ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)). Name
   your auth middleware in
   [`securityMappings`](docs/CONFIGURATION.md#security-security-securityschemes-securitymappings),
   and check the routes you expect to be protected.
-- **Some wiring loses a route or its prefix without a warning**, such as routes
-  registered through a function kept in a local variable
-  ([#999](https://github.com/ehabterra/apispec/issues/999)). Compare the number
-  of operations with what you expect on the first run.
+- **A route that the code registers in a way APISpec doesn't read is reported**, not
+  documented, such as one made through a method kept in a variable
+  (`get := r.Get`). Compare the number of operations with what you expect on the
+  first run all the same.
 - **Responses written by middleware on a group or a router** (`Use`,
   `Group(p, mw)`, chi's `With`) — an auth middleware's `401`, a rate limiter's
   `429` — are not on the operations they protect. Add them with
@@ -135,10 +134,8 @@ than guessing one option. Where it stops:
   route's own call (`r.GET("/x", auth, h)`) is read.
 - **A route registered behind a runtime condition** (an env var, a feature
   flag) is documented as always present.
-- **Routes built from a runtime table** (`for _, r := range routes`) are
-  reported on stderr and left out. On a router with a prefix the whole table
-  leaves one made-up path instead, and no report
-  ([#1085](https://github.com/ehabterra/apispec/issues/1085)).
+- **Routes built from a table that is filled at run time** are reported on stderr
+  and left out. A table written in the code is read.
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
   value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
@@ -207,10 +204,10 @@ Why that diff is worth reviewing:
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security` | middleware that looks like authentication has no `securityMappings` entry, a middleware variable could not be read, or a chi router from `With` is used in a way that loses its middleware ([which ones](docs/LIMITATIONS.md#what-apispec-does-not-state)) | the endpoints behind it are documented as **public** |
-| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), a function literal registers it on a router whose group is not known, or nothing matched | the endpoint is **missing entirely** |
+| `security` | middleware that looks like authentication has no `securityMappings` entry, or a middleware variable could not be read | the endpoints behind it are documented as **public** |
+| `paths` | no part of a registration's path could be read, its verb could not be read (`os.Getenv("M") + " /hello"`), the program serves it but registers it in a way that is not read, nothing matched, or a function called through a variable registers it on a router that could not be found | the endpoint is **missing entirely**, or in the last case documented at a path that **may lack its prefix** |
 | `schemas` | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
-| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`) cut the walk short | a whole operation can be **missing or at a wrong path** (`--max-children`), or read as finished with **fewer params/responses** than the code has |
+| `truncation` | an expansion budget (`--max-nodes`, `--max-nodes-per-route`, `--max-children`, `--max-args`) cut the walk short, or the routers could not be followed through the whole program | a whole operation can be **missing or at a wrong path** (`--max-children`, routers), or read as finished with **fewer params/responses** than the code has |
 | `packages` | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
 
 A green `--strict` run means APISpec found no gap it can recognise, not that
@@ -362,10 +359,10 @@ APISpec logs a per-stage summary on every run, so start there. The common cases:
 | A whole package's routes missing | package not loaded or filtered out | check `--include-*`/`--exclude-*`, `--skip-cgo`, module root |
 | Some routes missing **+ a truncation warning** | the walk's node budget is spent | raise `--max-nodes` |
 | Routes missing or at a wrong path **+ a `MaxChildrenPerNode` warning** | one function is read up to 500 registrations (routes written where the router is made count together), calls to helpers that register routes included | raise `--max-children`, or move the routes into helpers with fewer than 500 each |
-| Routes at the **wrong path**, or missing, no warning | a wiring style whose prefix is not followed | look it up in [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state) |
+| Routes at the **wrong path**, or missing, no warning | a wiring style that is not followed | look it up in [LIMITATIONS.md](docs/LIMITATIONS.md#what-apispec-does-not-state), or [open an issue](https://github.com/ehabterra/apispec/issues/new/choose) |
 | Route present, **body/params empty** | the handler was located but the binding style wasn't recognised | insight report ([step 4](docs/DEBUGGING.md)) |
 | Path contains `{someVar}` / `{someFunc}` | part of the path is built at runtime | statically unknowable — the rest of the path is real |
-| Routes from `for … range routeTable` missing | runtime values | named on stderr; register statically or accept the gap |
+| Routes from `for … range routeTable` missing | the table is filled at run time | named on stderr; register statically or accept the gap |
 | Everything empty right after adding `--config` | your config explicitly empties a list (`routePatterns: []`) | drop that key to inherit the detected patterns |
 
 📖 **[docs/DEBUGGING.md](docs/DEBUGGING.md)** walks through the effective config,
@@ -499,13 +496,15 @@ large ones need the node budgets raised.
 | Max nodes / tree | 50,000 | `--max-nodes` | routes go **missing** — raise it |
 | Max nodes / route | 1,000,000 | `--max-nodes-per-route` | one named route is **less detailed** |
 | Max children / node | 500 | `--max-children` | what one function registers beyond 500 (routes written where the router is made count together) is **missing or at a wrong path**; a call to a helper that registers routes counts too. The run logs the function and `--strict` fails |
+| Max args / call | 100 | `--max-args` | arguments after the 100th are ignored, so a route can lose its handler and with it its **params/responses**. The run logs the call and `--strict` fails |
 | Max instances / key | 75 | `--max-instances-per-key` | a shared helper's copies are capped, so some response bodies may be empty |
 
 When max nodes or max nodes per route runs out, the run logs where it happened
 and `--strict` fails; so does max children, for route registrations (below a
 route, calls beyond it are left out without a report,
-[#1214](https://github.com/ehabterra/apispec/issues/1214)). Max instances is logged and does not fail
-`--strict` by itself; `--max-args` is silent ([#1212](https://github.com/ehabterra/apispec/issues/1212)). The engine is
+[#1214](https://github.com/ehabterra/apispec/issues/1214)), and max args, when an
+ignored argument would have added to the document. Max instances is logged and
+does not fail `--strict` by itself. The engine is
 lazy — subtrees are expanded only along the paths a query actually touches.
 
 📖 The reasoning behind each limit, measured trade-offs and profiling:
@@ -588,6 +587,9 @@ These people have had a pull request merged, in the order of their first one:
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Alunoxd"><img src="https://github.com/lunoxd.png?size=96" width="48" height="48" alt="@lunoxd" title="@lunoxd"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ATheGuyDangerous"><img src="https://github.com/TheGuyDangerous.png?size=96" width="48" height="48" alt="@TheGuyDangerous" title="@TheGuyDangerous"></a>
   <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Acxh1145147"><img src="https://github.com/cxh1145147.png?size=96" width="48" height="48" alt="@cxh1145147" title="@cxh1145147"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3AYYRise"><img src="https://github.com/YYRise.png?size=96" width="48" height="48" alt="@YYRise" title="@YYRise"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3ASH20RAJ"><img src="https://github.com/SH20RAJ.png?size=96" width="48" height="48" alt="@SH20RAJ" title="@SH20RAJ"></a>
+  <a href="https://github.com/ehabterra/apispec/pulls?q=is%3Apr+is%3Amerged+author%3Aloaff123"><img src="https://github.com/loaff123.png?size=96" width="48" height="48" alt="@loaff123" title="@loaff123"></a>
 </p>
 <!-- contributors:end -->
 <!-- markdownlint-enable MD033 -->

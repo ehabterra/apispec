@@ -5,6 +5,8 @@
 package main
 
 import (
+	"os"
+
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -159,18 +161,19 @@ func innerVarNil(r *gin.Engine, x, y bool) {
 
 func main() {
 	r := gin.New()
-	(&server{}).method(r)
+	on := os.Getenv("ON") != ""
+	(&server{auth: on}).method(r)
 	(&server{}).methodSingle(r)
-	plain(r, true)
-	shadow(r, true)
+	plain(r, on)
+	shadow(r, on)
 	copied(r)
 	param(r, rateLimit())
-	sameAlternatives(r, true)
-	(&server{}).methodVarUnsetShadow(r, true)
-	varUnsetShadow(r, true)
+	sameAlternatives(r, on)
+	(&server{}).methodVarUnsetShadow(r, on)
+	varUnsetShadow(r, on)
 	rangeShadow(r)
 	paramDirect(r, rateLimit())
-	innerVarNil(r, true, true)
+	innerVarNil(r, on, on)
 	literal(r)
 	r.GET("/ref", jwtFunc, health)
 	_ = r.Run(":8080")

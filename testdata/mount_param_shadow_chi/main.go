@@ -12,14 +12,15 @@
 // local made from the parameter still is the caller's router.
 //
 //	/method/local, /func/local, /nested/local   another router is mounted
-//	/m, /f, /n                                  the callers' routers, not mounted
+//	/field/local, /cycle/local                  the same
+//	/m, /f, /n, /fields, /y                     the callers' routers, not mounted
 //	/copy/c, /assert/a, /again/g, /chain/d      made from the parameter: mounted
 //	/made/w, /var/v, /with/t, /type/x           the same
-//	/literal/i, /pointer/o, /stored/s           what the local holds is not known: mounted
+//	/literal/i, /pointer/o, /stored/s           the parameter in a less direct way: mounted
 //	/kept/k, /deferred/j                        the caller stored it, a call returns it: mounted
 //	/inside/u, /within/q                        the parameter is mounted inside the local
-//	/field/fields, /cycle/y                     another router, but not certain: mounted
-//	/either/e, /either/local, /default/z        may be the parameter: mounted
+//	/either/e, /default/z                       the parameter unless it is nil: mounted
+//	/spare                                      the default of /default, not mounted
 package main
 
 import (
@@ -158,7 +159,7 @@ func (a *app) mountType(p string, sub chi.Router) {
 	}
 }
 
-// mountEither may mount another router: both are documented.
+// mountEither mounts another router only when the caller's is nil.
 func (a *app) mountEither(p string, sub chi.Router) {
 	{
 		sub := sub
@@ -169,8 +170,7 @@ func (a *app) mountEither(p string, sub chi.Router) {
 	}
 }
 
-// mountDefault does the same through a copy. The caller's router keeps its
-// prefix; the other one is not followed to the mount, and stays at the root.
+// mountDefault does the same through a copy.
 func (a *app) mountDefault(p string, sub chi.Router) {
 	c := sub
 	if c == nil {

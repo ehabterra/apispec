@@ -16,7 +16,6 @@ package generator
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/spec"
@@ -30,9 +29,8 @@ import (
 //
 // The write that reaches the call decides the group: a literal called on the
 // spot, or handed to a call, reads the variable where it is written; one that
-// is stored and run after the variable was given another group, or deferred,
-// has no write that can be named, and is left out and reported rather than put
-// under the first group or none. The set is exact, so a path nothing serves, or
+// is stored or deferred, and run after the variable was given another group,
+// reads that one. The set is exact, so a path nothing serves, or
 // a bare `/x`, fails it.
 func TestTestdata_CapturedGroup(t *testing.T) {
 	common := []string{
@@ -42,8 +40,9 @@ func TestTestdata_CapturedGroup(t *testing.T) {
 		"/pkg/x",              // ... on a package variable
 		"/stored/x",           // stored, one write: it is that one
 		"/cond/x", "/cond2/x", // reassigned under an if: either may reach it
-		"/with/x", // handed to a function that runs it
-		"/nest/x", // a literal in a literal
+		"/with/x",                  // handed to a function that runs it
+		"/nest/x",                  // a literal in a literal
+		"/re2/stale", "/df2/stale", // stored, deferred, and run after another write
 	}
 	for _, tc := range []struct {
 		name  string
@@ -51,13 +50,12 @@ func TestTestdata_CapturedGroup(t *testing.T) {
 		extra []string
 		verb  string // mux registers without one, which documents POST
 		auth  bool
-		lost  int // registrations reported: the deferred literals
 	}{
-		{"gin", spec.DefaultGinConfig, []string{"/root", "/loop/n/x", "/sec/guarded", "/sec/direct", "/open/free"}, "GET", true, 2},
-		{"echo", spec.DefaultEchoConfig, []string{"/sec/guarded", "/sec/direct", "/open/free"}, "GET", true, 1},
-		{"fiber", spec.DefaultFiberConfig, nil, "GET", false, 2},
-		{"chi", spec.DefaultChiConfig, nil, "GET", false, 1},
-		{"mux", spec.DefaultMuxConfig, nil, "POST", false, 1},
+		{"gin", spec.DefaultGinConfig, []string{"/root", "/loop/n/x", "/loop/n/n/x", "/cp2/copied", "/sec/guarded", "/sec/direct", "/open/free"}, "GET", true},
+		{"echo", spec.DefaultEchoConfig, []string{"/sec/guarded", "/sec/direct", "/open/free"}, "GET", true},
+		{"fiber", spec.DefaultFiberConfig, []string{"/ch2/chained"}, "GET", false},
+		{"chi", spec.DefaultChiConfig, nil, "GET", false},
+		{"mux", spec.DefaultMuxConfig, nil, "POST", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gen := NewGenerator(tc.cfg())
@@ -80,15 +78,8 @@ func TestTestdata_CapturedGroup(t *testing.T) {
 				}
 			}
 
-			// A deferred literal runs after its group changed: reported.
-			missing := gen.UnresolvedPaths()
-			if len(missing) != tc.lost {
-				t.Errorf("%d registrations reported, want %d: %+v", len(missing), tc.lost, missing)
-			}
-			for _, m := range missing {
-				if !strings.Contains(m.Reason, "function literal") || !strings.Contains(m.Position, "main.go:") {
-					t.Errorf("want a deferred registration, got %+v", m)
-				}
+			if missing := gen.UnresolvedPaths(); len(missing) != 0 {
+				t.Errorf("reported %+v, want nothing", missing)
 			}
 
 			if tc.auth {

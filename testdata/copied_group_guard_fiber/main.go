@@ -3,11 +3,13 @@ package main
 import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/basicauth"
+	"os"
 )
 
 func ok(c *fiber.Ctx) error { return c.SendString("ok") }
 
-var on bool
+// Not known before the program runs.
+var on = os.Getenv("ON") != ""
 
 func helped(g fiber.Router) {
 	g.Get("/helped", ok)

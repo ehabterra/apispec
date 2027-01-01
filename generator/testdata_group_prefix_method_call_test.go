@@ -38,38 +38,35 @@ import (
 // where the call is made, so a variable written again before the group is
 // registered does not change the prefix.
 //
-// The negative shapes must stay placeholders, each named after the method that
-// builds the prefix (issue #692): a method returning two different
-// literals, one returning a runtime value unrelated to its argument, one that
-// always prepends a runtime value, and one that prepends a constant in one
-// branch, bare or parenthesized. So must a method whose parameter's address
-// escapes, to a function or to a pointer method, since a write through it
-// changes what is returned, and one that converts an integer argument to its
-// code point's character. Each would document a path the server may not serve.
+// The other shapes give what the method returns for the configuration the program
+// is written with, which is not always the argument: one of two literals, a
+// field, a constant prefix in one branch, a parameter that is changed through its
+// address, a local or range variable that shadows it. A part that is only known
+// when the program runs stays a placeholder.
 func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 	out := loadTestdata(t, "group_prefix_method_call", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
 	assertPlaceholderParams(t, out)
 
 	want := map[string]string{
-		"/api/v1/l":            "GET", // cross-package method, const from a third package
-		"/static/s":            "GET", // the same call assigned to a variable first
-		"/local/x":             "GET", // same-package method, literal argument
-		"/direct":              "GET", // the call is the registration's whole path
-		"/api/v1/cat":          "GET", // the call is one operand of a concatenation
-		"/helper/h":            "GET", // the call is passed to a helper that groups on it
-		"/api/v2/albums/{uid}": "GET", // package-level group, registered on elsewhere
-		"/old/o":               "GET", // the argument as it was when the call was made
-		"/{Pick}/p":            "GET", // negative: two different literals
-		"/{Prefix}/f":          "GET", // negative: a runtime value unrelated to the argument
-		"/{OnlyDyn}/d":         "GET", // negative: no branch returns the bare argument
-		"/{Fixed}/c":           "GET", // negative: a constant prefix in one branch
-		"/{Paren}/q":           "GET", // negative: the same, in parentheses
-		"/{Escaped}/e":         "GET", // negative: the parameter's address escapes
-		"/{Method}/m":          "GET", // negative: a pointer method takes its address
-		"/{Rune}/r":            "GET", // negative: string(rune(47)) is "/", not "47"
-		"/{Shadow}/sh":         "GET", // negative: a local shadows the parameter
-		"/{Ranged}/rg":         "GET", // negative: a range variable shadows the parameter
+		"/api/v1/l":             "GET", // cross-package method, const from a third package
+		"/static/s":             "GET", // the same call assigned to a variable first
+		"/local/x":              "GET", // same-package method, literal argument
+		"/direct":               "GET", // the call is the registration's whole path
+		"/api/v1/cat":           "GET", // the call is one operand of a concatenation
+		"/helper/h":             "GET", // the call is passed to a helper that groups on it
+		"/api/v2/albums/{uid}":  "GET", // package-level group, registered on elsewhere
+		"/old/o":                "GET", // the argument as it was when the call was made
+		"/a/p":                  "GET", // two different literals
+		"/f":                    "GET", // a field that is empty
+		"/{EscapedPath}/only/d": "GET", // no branch returns the bare argument
+		"/fixed/c":              "GET", // a constant prefix in one branch
+		"/paren/q":              "GET", // the same, in parentheses
+		"/normalized/e":         "GET", // the parameter's address escapes
+		"/cleaned/m":            "GET", // a pointer method takes its address
+		"/{Rune}/r":             "GET", // string(rune(47)) is "/", not "47"
+		"/shadowed/sh":          "GET", // a local shadows the parameter
+		"/ranged/rg":            "GET", // a range variable shadows the parameter
 	}
 	for path, method := range want {
 		item, ok := out.Paths[path]
@@ -85,12 +82,12 @@ func TestTestdata_GroupPrefixMethodCall(t *testing.T) {
 		t.Errorf("got %d paths, want %d: %v", len(out.Paths), len(want), mapPathKeys(out.Paths))
 	}
 
-	// None of the negatives may adopt a literal from the callee's body or the
-	// call's argument: that is the guess the rule exists to refuse.
+	// None may adopt a literal of the callee's body that is not returned, or the
+	// argument where something else is.
 	for path := range out.Paths {
-		for _, guess := range []string{"/a/", "/b/", "/ignored", "/only", "/fixed", "/v0", "/paren", "/new", "/escaped", "/normalized", "/method", "/cleaned", "/47", "/shadow", "/ranged"} {
+		for _, guess := range []string{"/b/", "/ignored", "/only", "/v0", "/new", "/escaped", "/method", "/47"} {
 			if strings.HasPrefix(path, guess) {
-				t.Errorf("path %q adopted %q from a callee whose result is ambiguous", path, guess)
+				t.Errorf("path %q adopted %q from a callee that does not return it", path, guess)
 			}
 		}
 	}
@@ -107,7 +104,7 @@ func TestTestdata_GroupPrefixMethodCallChi(t *testing.T) {
 	want := map[string]string{
 		"/api/v1/l": "GET", // Route prefix from a cross-package method and const
 		"/sub/m":    "GET", // Mount prefix from the call assigned to a variable
-		"/{Pick}/p": "GET", // negative: two different literals
+		"/a/p":      "GET", // two different literals
 	}
 	for path, method := range want {
 		item, ok := out.Paths[path]

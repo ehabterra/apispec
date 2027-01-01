@@ -107,6 +107,11 @@ type LazyTree struct {
 	// own calls (issue #1124).
 	capturedJoined []*metadata.CallGraphEdge
 	capturedUnder  map[string][]*metadata.CallGraphEdge
+	// helperRoutes are the registrations placed by the calls of the function
+	// literal they are written in (see routeHelpers).
+	helperRoutes []helperRoute
+	// fieldMounts memoizes mountsOfField.
+	fieldMounts map[*metadata.CallArgument]map[string]bool
 	// argWrite is the producer of a reused variable named as a call's argument,
 	// by the write that certainly reaches the call (#1053). A call that several
 	// writes may reach has no entry.
@@ -131,6 +136,8 @@ type LazyTree struct {
 	// router of its own (Route, Group, Mount). Installed by the extractor; nil
 	// means no call does.
 	scopesCallback func(*metadata.CallGraphEdge) bool
+	// mountSites are the calls mountPrefix accepts, by useSite (see mountsAmong).
+	mountSites map[string]bool
 	// reachMemo is reachKnown's answers by function and parameter.
 	reachMemo map[string]bool
 	// calleeKeyAt maps a call site (position + callee name) to the node key of
@@ -235,6 +242,18 @@ type LazyTree struct {
 	// registers a route or leads to one. Nothing is rendered until the first
 	// drop (issue #1204).
 	childLimitKeys map[childLimitFunc]struct{}
+
+	// cutArgs holds, for each call with more arguments than MaxArgsPerFunction,
+	// the ones that were left out, and cutArgEdges those calls in the order they
+	// were planned. argCutMatters is the subset where a left-out argument leads
+	// to something the document is made of: only those are reported, once the
+	// call is expanded, keyed by position in argLimitKeys so a call is one
+	// finding however many copies of it the tree holds (issue #1212).
+	cutArgs       map[*metadata.CallGraphEdge][]childSpec
+	cutArgEdges   []*metadata.CallGraphEdge
+	argCutMatters map[*metadata.CallGraphEdge]bool
+	argLimitKeys  map[argLimitKey]*metadata.CallGraphEdge
+	reachCut      map[planKey]bool // see canReachCut
 
 	instanceFirstScope string
 	instanceFirstLimit int
@@ -359,6 +378,11 @@ type LazyTree struct {
 	routeReach     map[string]bool
 	routeReachOnce bool
 
+	// childLimitRouteReach follows only known callees for child-limit reporting.
+	childLimitRouteReach map[string]bool
+	childLimitSearch     map[string]bool
+	droppedCallResults   map[*metadata.CallGraphEdge]droppedCallResult
+
 	// routeScopeNodes counts nodes materialised under each route registration,
 	// indexed by scope id (0 is the shared wiring walk above every
 	// registration). Slice rather than map: ids are dense and handed out in
@@ -367,6 +391,9 @@ type LazyTree struct {
 	// routeScopeVarNodes is routeScopeNodes for the nodes reached through a
 	// function variable: see instanceCountVar.
 	routeScopeVarNodes map[int32]int
+	// varMoved are the calls a variable call moves beneath another node: see
+	// noteVarMoved.
+	varMoved map[movedCall]bool
 	// routeScopeKeys names the registration each id stands for, for reporting.
 	routeScopeKeys []string
 	// routeScopeCut marks scopes already counted as truncated, so the report
@@ -705,12 +732,16 @@ func (t *LazyTree) registers(edge *metadata.CallGraphEdge) bool {
 //
 // Keyed by function so a shared helper is one finding. The name is rendered for
 // the first drop only: this runs per refused call.
-func (t *LazyTree) noteChildLimit(edge *metadata.CallGraphEdge) {
+func (n *LazyNode) noteChildLimit(edge *metadata.CallGraphEdge, belowRoute bool) {
 	if edge == nil {
 		return
 	}
+	t := n.tree
 	fn := childLimitFunc{edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType}
 	if _, ok := t.childLimitKeys[fn]; ok {
+		return
+	}
+	if belowRoute && !n.registersDroppedCall(edge) {
 		return
 	}
 	if t.childLimitKeys == nil {
@@ -723,6 +754,57 @@ func (t *LazyTree) noteChildLimit(edge *metadata.CallGraphEdge) {
 	fmt.Fprintf(os.Stderr,
 		"Warning: MaxChildrenPerNode limit (%d) reached: more calls on one router, or in one function, than are read. First call left out: %s at %s. Routes may be missing or at a wrong path (raise --max-children)\n",
 		t.limits.MaxChildrenPerNode, t.childLimitName(fn), getString(t.meta, edge.Position))
+}
+
+// noteArgLimit records an expanded call whose arguments past MaxArgsPerFunction
+// would have added to the document. They used to be ignored in silence: a gin
+// route with 100 middleware in one call lost its handler, and --strict passed
+// (issue #1212).
+func (t *LazyTree) noteArgLimit(edge *metadata.CallGraphEdge) {
+	if edge == nil || !t.argCutMatters[edge] {
+		return
+	}
+	key := argLimitKey{edge.Position, edge.Callee.Position}
+	if _, ok := t.argLimitKeys[key]; ok {
+		return
+	}
+	if t.argLimitKeys == nil {
+		t.argLimitKeys = map[argLimitKey]*metadata.CallGraphEdge{}
+	}
+	t.argLimitKeys[key] = edge
+	if len(t.argLimitKeys) > 1 {
+		return
+	}
+	fmt.Fprintf(os.Stderr,
+		"Warning: MaxArgsPerFunction limit (%d) reached: a call has more arguments than are read. First call cut short: %s. Responses or parameters may be missing (raise --max-args)\n",
+		t.limits.MaxArgsPerFunction, t.argLimitName(edge))
+}
+
+// argLimitKey tells the cut calls apart. The calls of one chain begin at the
+// same position, so the position of the callee's name is part of the key.
+type argLimitKey struct{ call, callee int }
+
+// argLimitName renders a cut call as `pkg.caller calls callee at file:line:col`.
+func (t *LazyTree) argLimitName(edge *metadata.CallGraphEdge) string {
+	caller := t.childLimitName(childLimitFunc{edge.Caller.Pkg, edge.Caller.Name, edge.Caller.RecvType})
+	at := getString(t.meta, edge.Callee.Position)
+	if at == "" {
+		at = getString(t.meta, edge.Position)
+	}
+	return caller + " calls " + getString(t.meta, edge.Callee.Name) + " at " + at
+}
+
+// argLimitNames lists the calls the limit cut, sorted, at most max.
+func (t *LazyTree) argLimitNames(max int) []string {
+	names := make([]string, 0, len(t.argLimitKeys))
+	for _, edge := range t.argLimitKeys {
+		names = append(names, t.argLimitName(edge))
+	}
+	sort.Strings(names)
+	if len(names) > max {
+		names = names[:max]
+	}
+	return names
 }
 
 // childLimitFunc identifies a function by its pooled name parts, so recording
@@ -1194,7 +1276,7 @@ func (t *LazyTree) buildRelations() {
 			writes[local] = append(writes[local], rel)
 		}
 	}
-	t.joinCaptured(captured, edgesByRecvVar, recvEdgeKey)
+	t.joinCaptured(captured, edgesByRecvVar, writes, recvEdgeKey)
 	t.addCopyWrites(writes, recvEdgeKey)
 	reused := t.reusedRouteVars(writes, recvEdgeKey)
 	for _, rel := range rels {
@@ -1408,6 +1490,8 @@ func (t *LazyTree) buildRelations() {
 		}
 	}
 
+	t.noteVarMoved(paramClaims, paramPlaces)
+
 	hanger := &forwardHanger{t: t, attaches: map[*forwardParam][]forwardAttach{}, hung: map[hungKey]bool{}}
 	for i, c := range paramClaims {
 		if c.forward != nil {
@@ -1599,6 +1683,7 @@ func (t *LazyTree) SetEdgeMatcher(match func(*metadata.CallGraphEdge) bool) {
 	}
 	t.edgeMatches = match
 	t.reach, t.reachBuilt = nil, false
+	t.argCutMatters, t.reachCut = nil, nil
 }
 
 // SetMountPrefix supplies the predicate deciding whether a call mounts or groups
@@ -1641,6 +1726,14 @@ func (t *LazyTree) addEntrypointRoots(candidates []string) {
 		existing[key] = true
 		t.roots = append(t.roots, &LazyNode{tree: t, key: t.internKey(key)})
 	}
+}
+
+// CallNode is the node of a call that no root need lead to, below the function
+// that makes it.
+func (t *LazyTree) CallNode(edge *metadata.CallGraphEdge) TrackerNodeInterface {
+	t.buildRelations()
+	caller := &LazyNode{tree: t, key: t.internKey(metadata.StripToBase(edge.Caller.ID()))}
+	return &LazyNode{tree: t, key: t.internKey(strings.TrimPrefix(edge.Callee.ID(), "*")), edge: edge, parent: caller}
 }
 
 func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ...LazyTreeOption) *LazyTree {
@@ -1735,6 +1828,9 @@ func (t *LazyTree) ExpansionStats() ExpansionStats {
 		ChildLimit:          t.limits.MaxChildrenPerNode,
 		ChildLimitCount:     len(t.childLimitKeys),
 		ChildLimitNames:     t.childLimitNames(5),
+		ArgLimit:            t.limits.MaxArgsPerFunction,
+		ArgLimitCount:       len(t.argLimitKeys),
+		ArgLimitNames:       t.argLimitNames(5),
 		RouteTruncations:    t.routeTruncations,
 		RouteLimit:          t.routeBudget(),
 		RouteFirstTruncated: t.routeFirstTruncated,
@@ -2314,6 +2410,9 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	scope := n.instanceScope()
 	scopeCounts := countsIn(&n.tree.instanceCount, scope)
 	plan := n.tree.planFor(n)
+	if len(n.tree.argCutMatters) > 0 {
+		n.tree.noteArgLimit(n.argOwnerEdge())
+	}
 	// Per-path too: edges bound beneath this copy of a returned producer only
 	// when its ancestry is the invocation that returned it (issue #633).
 	if extra := n.returnBoundSpecs(); len(extra) > 0 {
@@ -2345,7 +2444,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	// NO children at all, and each was reserving a slice for a whole plan.
 	// Leaving it nil means they allocate nothing; append sizes the rest to what
 	// they actually hold, and 91% of expansions hold two children or fewer.
-	childCount := 0
+	childCount, varCount := 0, 0
 	framed := n.packageVarFramedHere()
 	for i, spec := range plan {
 		if spread != nil && spec.arg == spread && spec.argEdge == n.edge {
@@ -2372,11 +2471,19 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		}
 		// Decided here, acted on once the child is known to be wanted: a function
 		// with 600 calls that cannot reach a pattern has lost nothing (issue #1204).
-		capped := spec.arg == nil && childCount >= n.tree.limits.MaxChildrenPerNode
+		count := &childCount
+		if n.countsAsVariable(spec) {
+			count = &varCount
+		}
+		capped := spec.arg == nil && *count >= n.tree.limits.MaxChildrenPerNode
 		if n.onPath(spec.keyID) {
 			continue // cycle: this call is already on the current path
 		}
-		if !n.tree.canReachMatch(spec) {
+		matches := n.tree.canReachMatch(spec)
+		// A child built only so that a cut call below it can be reported adds
+		// nothing to the document, and must take no other child's place.
+		reportOnly := !matches && n.tree.canReachCut(spec)
+		if !matches && !reportOnly {
 			// Nothing below this child can match any pattern, on any path, so
 			// the whole subtree would be built only to be walked and discarded
 			// (issue #318). Skipped rather than built-and-ignored: it is 97.6%
@@ -2396,19 +2503,17 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			// Reusing an existing instance instead would make the tree cyclic
 			// (consumers of a memoized subtree could reach themselves), so the
 			// bound is a skip — the role the eager per-ID recursion cap plays.
-			if !capped {
+			if !capped && !reportOnly {
 				n.tree.noteInstanceTruncation(scope, childScope, spec.key, budget)
 			}
 			continue
 		}
-		if capped {
+		if capped && !reportOnly {
 			// Below a route, what is left out is mostly a detail that the calls
 			// before it gave already: 600 writes are one response. Routes can be
 			// registered there too: net/http's Handle is a route, and the
 			// sub-router it mounts is built below it.
-			if childScope == 0 || n.tree.registers(spec.edge) {
-				n.tree.noteChildLimit(spec.edge)
-			}
+			n.noteChildLimit(spec.edge, childScope != 0)
 			continue
 		}
 		child := n.tree.newNode()
@@ -2427,7 +2532,9 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			if spec.chainParented && n.parent != nil {
 				child.parent = n.parent
 			}
-			childCount++
+			if !reportOnly {
+				*count++
+			}
 		}
 		counts[spec.keyID]++
 		// Two different quantities, deliberately kept apart (issue #247).
@@ -2517,6 +2624,61 @@ func (t *LazyTree) planFor(n *LazyNode) []childSpec {
 	return plan
 }
 
+// argOwnerEdge is the call whose arguments are this node's argument children;
+// buildPlan says which one that is.
+func (n *LazyNode) argOwnerEdge() *metadata.CallGraphEdge {
+	if !n.isArgument {
+		return n.edge
+	}
+	if n.argType == ArgTypeFunctionCall && n.arg != nil {
+		return n.arg.Edge
+	}
+	return nil
+}
+
+// argSpec is the child an argument of a call expands to; ok is false for one
+// that is never a child.
+func (t *LazyTree) argSpec(ownerEdge *metadata.CallGraphEdge, arg *metadata.CallArgument) (childSpec, bool) {
+	argID := arg.ID()
+	if argID == "" || arg.GetName() == "nil" ||
+		ownerEdge.Caller.ID() == metadata.StripToBase(argID) || ownerEdge.Callee.ID() == argID {
+		return childSpec{}, false
+	}
+	argType := classifyArgument(arg)
+	argEdge := ownerEdge
+	if argType == ArgTypeFunctionCall && arg.Edge != nil {
+		argEdge = arg.Edge
+	}
+	argKey := strings.TrimPrefix(argID, "*")
+	return childSpec{
+		key:     argKey,
+		keyID:   t.internKey(argKey),
+		arg:     arg,
+		argEdge: argEdge,
+		argType: argType,
+	}, true
+}
+
+// recordCutArgs keeps what a call passes past MaxArgsPerFunction, for
+// buildReachIndex to judge. A plan is built once per identity, and a call can
+// have more than one.
+func (t *LazyTree) recordCutArgs(edge *metadata.CallGraphEdge, args []*metadata.CallArgument) {
+	if _, ok := t.cutArgs[edge]; ok {
+		return
+	}
+	specs := make([]childSpec, 0, len(args))
+	for _, arg := range args {
+		if spec, ok := t.argSpec(edge, arg); ok {
+			specs = append(specs, spec)
+		}
+	}
+	if t.cutArgs == nil {
+		t.cutArgs = map[*metadata.CallGraphEdge][]childSpec{}
+	}
+	t.cutArgs[edge] = specs
+	t.cutArgEdges = append(t.cutArgEdges, edge)
+}
+
 // buildPlan computes a node's structural children: argument specs for the
 // call that produced it, then callee specs from the function's own calls and
 // every query-time relation (implementer fan-out, method-value and producer
@@ -2535,36 +2697,15 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 	// OWN edge (a function-call argument's nested call) — never the parent
 	// edge it carries for context, or a literal argument would re-expand its
 	// parent's args and reproduce itself forever.
-	ownerEdge := n.edge
-	if n.isArgument {
-		ownerEdge = nil
-		if n.argType == ArgTypeFunctionCall && n.arg != nil && n.arg.Edge != nil {
-			ownerEdge = n.arg.Edge
+	if ownerEdge := n.argOwnerEdge(); ownerEdge != nil {
+		read := min(len(ownerEdge.Args), max(t.limits.MaxArgsPerFunction, 0))
+		for _, arg := range ownerEdge.Args[:read] {
+			if spec, ok := t.argSpec(ownerEdge, arg); ok {
+				plan = append(plan, spec)
+			}
 		}
-	}
-	if ownerEdge != nil {
-		for i, arg := range ownerEdge.Args {
-			if i >= t.limits.MaxArgsPerFunction {
-				break
-			}
-			argID := arg.ID()
-			if argID == "" || arg.GetName() == "nil" ||
-				ownerEdge.Caller.ID() == metadata.StripToBase(argID) || ownerEdge.Callee.ID() == argID {
-				continue
-			}
-			argType := classifyArgument(arg)
-			argEdge := ownerEdge
-			if argType == ArgTypeFunctionCall && arg.Edge != nil {
-				argEdge = arg.Edge
-			}
-			argKey := strings.TrimPrefix(argID, "*")
-			plan = append(plan, childSpec{
-				key:     argKey,
-				keyID:   t.internKey(argKey),
-				arg:     arg,
-				argEdge: argEdge,
-				argType: argType,
-			})
+		if read < len(ownerEdge.Args) {
+			t.recordCutArgs(ownerEdge, ownerEdge.Args[read:])
 		}
 	}
 

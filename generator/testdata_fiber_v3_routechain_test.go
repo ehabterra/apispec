@@ -52,7 +52,8 @@ func TestTestdata_FiberV3RouteChain(t *testing.T) {
 		{"GET", "/alias", false},
 		{"GET", "/api", false},
 		{"GET", "/", false},
-		{"POST", "/api/{runtimePath}", false},
+		{"POST", "/api/runtime", false},
+		{"GET", "/runtime", false},
 		{"GET", "/x/", false},
 		{"GET", "/api/nested", false},
 		{"GET", "/plain", true},
@@ -65,7 +66,7 @@ func TestTestdata_FiberV3RouteChain(t *testing.T) {
 	}
 	havePaths := mapPathKeys(out.Paths)
 	slices.Sort(havePaths)
-	wantPaths := []string{"/", "/a", "/a/b", "/a/b/c", "/add", "/admin/users", "/alias", "/allguard", "/api", "/api/events", "/api/nested", "/api/{runtimePath}", "/direct", "/held", "/held/in", "/open", "/plain", "/x/"}
+	wantPaths := []string{"/", "/a", "/a/b", "/a/b/c", "/add", "/admin/users", "/alias", "/allguard", "/api", "/api/events", "/api/nested", "/api/runtime", "/direct", "/held", "/held/in", "/open", "/plain", "/runtime", "/x/"}
 	if !slices.Equal(havePaths, wantPaths) {
 		t.Fatalf("paths\n have %v\n want %v", havePaths, wantPaths)
 	}

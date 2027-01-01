@@ -335,6 +335,13 @@ type ExpansionStats struct {
 	ChildLimitCount int
 	ChildLimitNames []string
 
+	// ArgLimitCount is how many calls had arguments left out by
+	// MaxArgsPerFunction that lead to something the document is made of, and
+	// ArgLimitNames the first few, sorted (issue #1212).
+	ArgLimit      int
+	ArgLimitCount int
+	ArgLimitNames []string
+
 	// RouteTruncations counts route subtrees cut short by their OWN budget, and
 	// RouteFirstTruncated names the first. This shortfall is local: the route is
 	// documented in less detail and no other route is affected, which is the

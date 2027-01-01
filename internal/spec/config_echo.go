@@ -385,6 +385,7 @@ func DefaultEchoConfig() *APISpecConfig {
 					IsMount:        true,
 					RecvTypeRegex:  "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
 				},
+				strippedHandlerMount(`^Any$`, "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$"),
 			},
 		},
 		Defaults: stdDefaults(http.StatusOK),

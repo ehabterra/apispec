@@ -341,12 +341,8 @@ func TestValueRootIdent(t *testing.T) {
 		{"nil", nil, ""},
 	}
 	for _, tc := range cases {
-		got := ""
-		if root := valueRoot(tc.arg); root != nil {
-			got = root.GetName()
-		}
-		if got != tc.want {
-			t.Errorf("%s: valueRoot names %q, want %q", tc.name, got, tc.want)
+		if got := valueRootIdent(tc.arg); got != tc.want {
+			t.Errorf("%s: valueRootIdent = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

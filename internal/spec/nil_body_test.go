@@ -69,7 +69,7 @@ func TestMayHoldNil(t *testing.T) {
 		{"two declarations, nil last", []metadata.Assignment{decl(call("fetch")), decl(write(lit)), write(nilIdent)}, metadata.LocalDecl{Decls: 2}, false},
 		{"nothing recorded", nil, none, false},
 	} {
-		if got := mayHoldNil(c.assigns, c.decl, "items"); got != c.want {
+		if got := mayHoldNil(c.assigns, c.decl, "items", "", nil); got != c.want {
 			t.Errorf("%s: mayHoldNil = %v, want %v", c.name, got, c.want)
 		}
 	}

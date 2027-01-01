@@ -175,11 +175,15 @@ func TestTestdata_StaticRoutes(t *testing.T) {
 			// catch-all after it is the pattern's, so nothing about where the
 			// route lives is known. Under the known /v1 prefix it is kept (in
 			// want above).
-			if _, ok := out.Paths["/{assetPrefix}/{filepath}"]; ok {
+			unread := "/{assetPrefix}/{filepath}"
+			if tc.fixture == "static_routes_echo" {
+				unread = "/{ASSET_PREFIX}/{wildcard}"
+			}
+			if _, ok := out.Paths[unread]; ok {
 				t.Error("a root Static with an unreadable prefix must not be documented")
 			}
 			reports := gen.UnresolvedPaths()
-			if len(reports) != 1 || reports[0].Path != "/{assetPrefix}/{filepath}" || reports[0].Method != "GET" {
+			if len(reports) != 1 || reports[0].Path != unread || reports[0].Method != "GET" {
 				t.Errorf("want the root Static(assetPrefix(), ...) reported once, got %+v", reports)
 			}
 

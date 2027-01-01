@@ -1,0 +1,18 @@
+ANY /at0/shared
+ANY /at1/shared
+ANY /at2/shared
+ANY /loud
+ANY /n1
+ANY /n2
+ANY /step/{step} ?
+ANY /sum600
+ANY /sum600
+ANY /tk2
+ANY /typed/x
+ANY /usage
+ANY /visit/1
+ANY /visit/2
+ANY /w1
+ANY /w2
+ANY /{BASE}/based ?
+ANY /{BASE}/{BASE2}/fmt ?

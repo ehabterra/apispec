@@ -74,16 +74,12 @@ func TestTestdata_SubsumedPrefixRegistrations(t *testing.T) {
 		}
 	}
 
-	// The probe: ONE registration call in a helper invoked with /a and with
-	// /a/b. Both prefixes are genuine, but the two routes share the call site,
-	// so the call-site scope cannot tell /a/items from an echo of /a/b/items and
-	// it is dropped as one. Pinned at that current (wrong) behaviour so the test
-	// flips when the echo is told apart by something finer than the site.
-	if _, ok := out.Paths["/a/b/items"]; !ok {
-		t.Errorf("missing /a/b/items; documented %v", mapPathKeys(out.Paths))
-	}
-	if _, ok := out.Paths["/a/items"]; ok {
-		t.Error("/a/items is now documented — the same-site extending-prefix gap is fixed; update this assertion")
+	// ONE registration call in a helper invoked with /a and with /a/b: both
+	// prefixes are genuine.
+	for _, path := range []string{"/a/items", "/a/b/items"} {
+		if _, ok := out.Paths[path]; !ok {
+			t.Errorf("missing %s; documented %v", path, mapPathKeys(out.Paths))
+		}
 	}
 }
 

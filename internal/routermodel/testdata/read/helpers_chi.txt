@@ -1,0 +1,35 @@
+ANY /p1/h audit
+ANY /p1x/h audit
+ANY /p2/h audit
+GET /chained audit,Handler
+GET /count/0 audit
+GET /count/1 audit
+GET /count/{unknown} audit ?
+GET /env/0 audit
+GET /env/2 audit
+GET /env/{unknown} audit ?
+GET /g/own audit
+GET /goroutine audit
+GET /hook1 audit
+GET /hook2 audit,auth
+GET /k/{unknown} audit ?
+GET /l1 audit
+GET /l2 audit
+GET /locked audit
+GET /maybe-auth audit|audit,auth
+GET /one/s audit
+GET /one/x audit
+GET /one/y audit
+GET /p1/in audit
+GET /p1x/in audit
+GET /p2/in audit
+GET /sh/later audit
+GET /sh/shared audit
+GET /timer audit
+GET /two/s audit
+GET /two/x audit
+GET /two/y audit
+GET /t{unknown} audit ?
+GET /with audit,auth
+PATCH /m audit,net/http.TimeoutHandler
+POST /embedded audit
