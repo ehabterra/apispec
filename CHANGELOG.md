@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Following the routers ends for loops inside a function that calls itself.**
+  Each of their rounds was read on its own, and the rounds multiply, so a
+  20-line program did not end. At most 50,000 rounds are read one by one now; a
+  run that reaches that says routes can be missing (#1308).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it

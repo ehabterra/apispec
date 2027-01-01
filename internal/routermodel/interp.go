@@ -30,6 +30,7 @@ import (
 const (
 	maxInstrs     = 30_000_000 // instructions read in one run
 	maxRounds     = 300        // rounds of one loop read one by one
+	maxUnrolled   = 50_000     // rounds of all loops read one by one, in all the programs
 	maxDepth      = 120        // calls inside calls
 	maxHelperSize = 400        // instructions of a helper that has no routing in it
 	maxHelperNest = 8          // such helpers inside each other
@@ -449,6 +450,9 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		this := &round{l: l}
 		f.inside = append(f.inside, this)
 		in.rounds++
+		if !joined {
+			in.sl.unrolled++
+		}
 		in.region(f, l, h)
 		in.rounds--
 		f.inside = f.inside[:len(f.inside)-1]
@@ -464,7 +468,7 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		if !f.live[h.Index] {
 			break
 		}
-		if !joined && (f.open[h.Index] || !counted && !f.decides(l) || n >= maxRounds || in.exhausted) {
+		if !joined && (f.open[h.Index] || !counted && !f.decides(l) || n >= maxRounds || in.sl.spent() || in.exhausted) {
 			joined = true
 		}
 	}

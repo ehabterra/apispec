@@ -139,6 +139,10 @@ right as far as they go, they just say less than your code knows.
 - **A function that registers routes and calls itself is followed for three
   calls.** When each call adds another route, the rest is missing, and `--strict`
   fails.
+- **50,000 rounds of loops are read one by one, in the whole program.** Loops
+  after that are read as a whole, as a loop whose end is not known is: what
+  differs between rounds may be missing, and `--strict` fails. Only loops nested
+  in each other or in a recursive function come near it.
 - **A route registered on one of two routers is documented on both.** After
   `if base != "" { g = r.Group(base) }`, the routes on `g` are documented where each
   value of the variable puts them. The document shows more than one run of the

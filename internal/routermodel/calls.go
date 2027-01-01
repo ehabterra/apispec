@@ -115,6 +115,9 @@ func (in *interp) lost() string {
 			return r.deep.Name() + " registers routes and calls itself, and was followed for three calls"
 		}
 	}
+	if in.sl.spent() {
+		return "the loops have more rounds than are read one by one"
+	}
 	return ""
 }
 
@@ -490,6 +493,15 @@ func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee va
 // iterate runs the body of a range loop over a standard iterator.
 func (in *interp) iterate(a aIter, args []value, avs []ssa.Value, ctx int32) value {
 	vs, exact := in.items(a.v.vs[0])
+	if in.sl.spent() && len(vs) > 1 {
+		// Read as a whole: one element that is any of them.
+		var any value
+		for _, v := range vs {
+			any = in.join(any, v)
+		}
+		vs, exact = []value{any}, false
+	}
+	in.sl.unrolled += len(vs)
 	if !exact {
 		vs = append(vs, vs...) // any element, any number of times
 	}
