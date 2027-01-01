@@ -353,9 +353,16 @@ func main() {
 	}
 	*p, z = z, *p
 	m.HandleFunc(z.Prefix+z.Tail+"/either", h)
+	one, two := conf{Prefix: "/one"}, conf{Prefix: "/two", Tail: "/tail"}
+	q := &one
+	if len(os.Args) > 1 {
+		q = &two
+	}
+	*q = conf{}
+	m.HandleFunc(one.Prefix+"/emptied", h)
 	http.ListenAndServe(":0", m)
 }
-`), "ANY /x/either", "ANY /x/y/either", "ANY /y/either", "ANY /either", "ANY /a/second", "ANY /b/first", "ANY /old/r/part", "ANY /reset")
+`), "ANY /one/emptied", "ANY /emptied", "ANY /x/either", "ANY /x/y/either", "ANY /y/either", "ANY /either", "ANY /a/second", "ANY /b/first", "ANY /old/r/part", "ANY /reset")
 }
 
 // TestHandlersOfOneRoute: a route that two calls register has the handlers of both,

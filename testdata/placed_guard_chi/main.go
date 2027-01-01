@@ -56,6 +56,11 @@ func main() {
 	held := from[0]
 	r.With(held).Get("/configured", ok)
 
+	// Here the variable holds writeScope, and the text has the configuration.
+	r.With(configured(lookup{Key: "query:key"}), readScope, second).Get("/three", ok)
+	// The text has one configuration, and the variable holds another.
+	r.With(configured(lookup{Key: "header:key"}), held).Get("/two-keys", ok)
+
 	// The same path with a verb that is not read: it is reported.
 	r.Get("/verbs", ok)
 	post := r.With(logged).Post

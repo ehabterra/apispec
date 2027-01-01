@@ -70,10 +70,10 @@ func TestTestdata_PlacedGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := operationSet(out), []string{"GET /both", "GET /configured", "GET /gated/status", "GET /one", "GET /second", "GET /verbs"}; !slices.Equal(got, want) {
+	if got, want := operationSet(out), []string{"GET /both", "GET /configured", "GET /gated/status", "GET /one", "GET /second", "GET /three", "GET /two-keys", "GET /verbs"}; !slices.Equal(got, want) {
 		t.Fatalf("operations %v, want %v", got, want)
 	}
-	for path, want := range map[string][]string{"/both": {"read", "write"}, "/second": {"read", "write"}, "/one": {"read"}} {
+	for path, want := range map[string][]string{"/both": {"read", "write"}, "/second": {"read", "write"}, "/three": {"read", "write"}, "/one": {"read"}} {
 		sec := out.Paths[path].Get.Security
 		if sec == nil || len(*sec) != 1 {
 			t.Errorf("GET %s: security %v, want one requirement", path, sec)
@@ -87,8 +87,8 @@ func TestTestdata_PlacedGuard(t *testing.T) {
 	if sec := out.Paths["/configured"].Get.Security; sec != nil {
 		t.Errorf("GET /configured asks for %v, and where the key travels was not read", *sec)
 	}
-	if len(g.engine.GetUnreadMiddleware()) == 0 {
-		t.Error("the middleware held by a variable is not reported")
+	if n := len(g.engine.GetUnreadMiddleware()); n != 2 {
+		t.Errorf("%d unread middleware reported, want the variable of /configured and of /two-keys", n)
 	}
 	missing := g.UnresolvedPaths()
 	if len(missing) != 1 || missing[0].Method != "POST" || missing[0].Path != "/verbs" {

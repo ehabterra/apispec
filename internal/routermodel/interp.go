@@ -794,8 +794,8 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 			}
 		}
 		replaced := strong && !self
-		if replaced && sources == len(v) {
-			in.clear(c, merged)
+		if !self && sources > 0 && sources == len(v) {
+			in.clear(c, merged, replaced)
 		}
 		for _, k := range kids {
 			w := merged[k]
@@ -805,7 +805,8 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 					old = in.zero(k.typ)
 				}
 				w = in.join(w, old)
-			} else if holding[k] < sources {
+			}
+			if holding[k] < sources {
 				w = in.join(w, in.zero(k.typ))
 			}
 			in.put(k.id, w)
@@ -823,18 +824,23 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 }
 
 // clear gives the fields of c that a value written over it leaves out their zero
-// value: *c = Config{}.
-func (in *interp) clear(c *cell, but map[*cell]value) {
+// value: *c = Config{}. When c may also be another one, they keep the old value
+// beside it.
+func (in *interp) clear(c *cell, but map[*cell]value, replaced bool) {
 	for _, k := range in.parts(c) {
 		if aggregate(k.typ) {
 			if _, router := in.tab.kindOf(k.typ); !router {
-				in.clear(k, but)
+				in.clear(k, but, replaced)
 			}
 			continue
 		}
 		if _, written := but[k]; !written {
-			if _, held := in.get(k.id); held {
-				in.put(k.id, in.zero(k.typ))
+			if old, held := in.get(k.id); held {
+				w := in.zero(k.typ)
+				if !replaced {
+					w = in.join(w, old)
+				}
+				in.put(k.id, w)
 			}
 		}
 	}

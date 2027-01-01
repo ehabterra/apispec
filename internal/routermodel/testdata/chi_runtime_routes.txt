@@ -585,6 +585,8 @@ placed_guard_chi GET /both main.readScope,main.writeScope
 placed_guard_chi GET /configured main.configured.func1
 placed_guard_chi GET /one main.readScope
 placed_guard_chi GET /second main.readScope,main.writeScope
+placed_guard_chi GET /three main.configured.func1,main.readScope,main.writeScope
+placed_guard_chi GET /two-keys main.configured.func1,main.configured.func1
 placed_guard_chi GET /verbs
 placed_guard_chi POST /verbs main.logged
 promoted_responder DELETE /unpin

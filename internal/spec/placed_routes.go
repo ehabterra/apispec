@@ -464,9 +464,7 @@ func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard) []Middleware
 	open := func(r MiddlewareRef) bool {
 		return r.Alts != nil && (r.Alts.Undecided || !r.Alts.Every && !e.alternativesAgree(r.Alts.Refs))
 	}
-	if slices.ContainsFunc(refs, open) && slices.ContainsFunc(slices.Concat(g.Passed, g.May), func(fn PlacedFunc) bool { return e.configured(e.placedRef(fn, g.At)) }) {
-		return refs // which function it is does not tell where it was told to look
-	}
+	g = e.withoutConfigured(refs, g, open)
 	refs = slices.Clone(refs)
 	if !g.Partly && len(g.Passed)+len(g.May) > 0 {
 		// What the call passes is known to the last one, so a variable the text
@@ -543,6 +541,47 @@ func (e *Extractor) withPassed(refs []MiddlewareRef, g PlacedGuard) []Middleware
 	}
 	alts.Unnamed = true
 	return append(refs, MiddlewareRef{FunctionName: strings.Join(names, " or "), Position: g.At, Alts: &alts})
+}
+
+// withoutConfigured leaves out the functions of g that a variable of the text
+// holds and whose configuration a mapping reads: which function it is does not
+// tell where it was told to look. The variable stays open for them.
+func (e *Extractor) withoutConfigured(refs []MiddlewareRef, g PlacedGuard, open func(MiddlewareRef) bool) PlacedGuard {
+	variables := 0
+	named := map[string]bool{}
+	for _, r := range refs {
+		if open(r) {
+			variables++
+		} else {
+			named[middlewareBaseID(r)] = true
+		}
+	}
+	if variables == 0 {
+		return g
+	}
+	others, configured, hidden := 0, false, false
+	for _, fn := range slices.Concat(g.Passed, g.May) {
+		ref := e.placedRef(fn, g.At)
+		isNamed, isConfigured := named[middlewareBaseID(ref)], e.configured(ref)
+		configured = configured || isConfigured
+		hidden = hidden || isConfigured && !isNamed
+		if !isNamed {
+			others++
+		}
+	}
+	// With(keyed(a), v) names keyed, and v can be keyed(b): then no other
+	// function is there for v.
+	if !hidden && (!configured || others >= variables) {
+		return g
+	}
+	drop := func(fn PlacedFunc) bool {
+		ref := e.placedRef(fn, g.At)
+		return !named[middlewareBaseID(ref)] && e.configured(ref)
+	}
+	g.Partly = true
+	g.Passed = slices.DeleteFunc(slices.Clone(g.Passed), drop)
+	g.May = slices.DeleteFunc(slices.Clone(g.May), drop)
+	return g
 }
 
 // configured reports whether a mapping reads the configuration that a middleware
