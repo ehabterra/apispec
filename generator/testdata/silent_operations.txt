@@ -1167,6 +1167,7 @@ multipart_upload
 multipart_upload_gin
 mutual_mount_helper
 mux
+mux_matcher_before_prefix
 mux_methods_subrouter
 mux_mount_through_middleware
   POST /static/{wildcard}

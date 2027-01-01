@@ -1355,6 +1355,32 @@ func (e *Extractor) mountCatchAll(node TrackerNodeInterface) string {
 	return name
 }
 
+// prefixLaterInChain reads the prefixes that the calls chained after node give,
+// and the catch-all name of the last one.
+func (e *Extractor) prefixLaterInChain(node TrackerNodeInterface) (prefix MountInfo, catchAll string) {
+	if node.GetEdge() == nil {
+		return prefix, ""
+	}
+	on := node.GetEdge().Callee.ID()
+	for _, child := range node.GetChildren() {
+		if child.GetArgument() != nil || child.GetEdge() == nil || child.GetEdge().ChainParent == nil || child.GetEdge().ChainParent.Callee.ID() != on {
+			continue
+		}
+		prefix, catchAll = e.prefixLaterInChain(child)
+		if info, ok := e.executeMountPattern(child); ok && info.Pattern.PathCatchAll != "" {
+			prefix.Path = joinPaths(info.Path, prefix.Path)
+			prefix.DynamicParams = appendUniqueStrings(info.DynamicParams, prefix.DynamicParams...)
+			if catchAll == "" {
+				catchAll = info.Pattern.PathCatchAll
+			}
+		}
+		if catchAll != "" {
+			break
+		}
+	}
+	return prefix, catchAll
+}
+
 // catchAllOfMount returns MountPattern.PathCatchAll of the mount node is
 // registered on.
 func (e *Extractor) catchAllOfMount(node TrackerNodeInterface) string {
@@ -2650,6 +2676,17 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 
 	// Apply overrides
 	e.overrideApplier.ApplyOverrides(routeInfo)
+
+	// One whose prefix comes after the call the route starts at:
+	// r.Methods("GET").PathPrefix("/files/").Handler(h).
+	if routeInfo.Path == "" && !routeInfo.PathEmpty && !routeInfo.PathFromMount && routeInfo.Handler != "" && !routeInfo.mayServeRouter {
+		if prefix, name := e.prefixLaterInChain(node); name != "" {
+			routeInfo.DynamicParams = appendUniqueStrings(routeInfo.DynamicParams, prefix.DynamicParams...)
+			routeInfo.PathUnresolved = pathIsAllPlaceholders(prefix.Path, prefix.DynamicParams)
+			routeInfo.Path = appendCatchAll(prefix.Path, name)
+			routeInfo.PathCatchAllAppended = true
+		}
+	}
 
 	// A handler registered on a mount that serves its whole prefix.
 	if routeInfo.Path == "" && !routeInfo.PathEmpty && !routeInfo.PathFromMount && routeInfo.Handler != "" && !routeInfo.mayServeRouter && routeInfo.MountPath != "" {
