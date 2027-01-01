@@ -3,6 +3,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -60,6 +61,12 @@ func main() {
 	r.With(configured(lookup{Key: "query:key"}), readScope, second).Get("/three", ok)
 	// The text has one configuration, and the variable holds another.
 	r.With(configured(lookup{Key: "header:key"}), held).Get("/two-keys", ok)
+	// It holds another, or one that only logs.
+	maybe := logged
+	if len(os.Args) > 1 {
+		maybe = configured(lookup{Key: "query:key"})
+	}
+	r.With(configured(lookup{Key: "header:key"}), maybe).Get("/maybe-two", ok)
 
 	// The same path with a verb that is not read: it is reported.
 	r.Get("/verbs", ok)

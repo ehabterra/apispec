@@ -583,6 +583,7 @@ pattern_caller_scope POST /users
 placed_guard_chi ANY /gated/*
 placed_guard_chi GET /both main.readScope,main.writeScope
 placed_guard_chi GET /configured main.configured.func1
+placed_guard_chi GET /maybe-two main.configured.func1,main.logged
 placed_guard_chi GET /one main.readScope
 placed_guard_chi GET /second main.readScope,main.writeScope
 placed_guard_chi GET /three main.configured.func1,main.readScope,main.writeScope

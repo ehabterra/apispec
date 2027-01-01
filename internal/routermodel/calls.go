@@ -693,6 +693,48 @@ func (in *interp) skip(g *ssa.Function, args []value) value {
 	return pack(in, in.unknownResults(g.Signature, g.Name()))
 }
 
+// unfollowed gives what fn writes through its arguments an unknown value beside
+// the one it has: a call of fn that is not read may have written it.
+func (in *interp) unfollowed(fn *ssa.Function, args []value) {
+	var at func(ssa.Value) value
+	at = func(v ssa.Value) value {
+		switch v := v.(type) {
+		case *ssa.Parameter:
+			if i := slices.Index(fn.Params, v); i >= 0 && i < len(args) {
+				return args[i]
+			}
+		case *ssa.FieldAddr:
+			if x := at(v.X); len(x) > 0 {
+				return in.field(x, v.X.Type(), v.Field, true)
+			}
+		}
+		return nil
+	}
+	for _, b := range fn.Blocks {
+		for _, i := range b.Instrs {
+			st, ok := i.(*ssa.Store)
+			if !ok {
+				continue
+			}
+			for _, id := range at(st.Addr) {
+				a, ok := in.atoms[id].(aRef)
+				if !ok {
+					continue
+				}
+				if a.c.typ == nil || aggregate(a.c.typ) {
+					in.escape(a.c)
+					continue
+				}
+				old, held := in.get(a.c.id)
+				if !held {
+					old = in.zero(a.c.typ)
+				}
+				in.put(a.c.id, in.join(old, in.unk(a.c.label())))
+			}
+		}
+	}
+}
+
 // touch marks memory that code we do not read can write.
 func (in *interp) touch(v value, structs bool) {
 	for _, id := range v {

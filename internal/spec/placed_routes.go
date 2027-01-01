@@ -559,27 +559,29 @@ func (e *Extractor) withoutConfigured(refs []MiddlewareRef, g PlacedGuard, open 
 	if variables == 0 {
 		return g
 	}
-	others, configured, hidden := 0, false, false
-	for _, fn := range slices.Concat(g.Passed, g.May) {
-		ref := e.placedRef(fn, g.At)
-		isNamed, isConfigured := named[middlewareBaseID(ref)], e.configured(ref)
-		configured = configured || isConfigured
-		hidden = hidden || isConfigured && !isNamed
-		if !isNamed {
+	drop := func(fn PlacedFunc) bool { return e.configured(e.placedRef(fn, g.At)) }
+	// With(keyed(a), v) names keyed, and v can be keyed(b). It is not when each
+	// variable has a function of its own, one the text does not name.
+	others, again, held := 0, false, slices.ContainsFunc(g.May, drop)
+	for _, fn := range g.Passed {
+		switch isNamed := named[middlewareBaseID(e.placedRef(fn, g.At))]; {
+		case !isNamed:
 			others++
+			held = held || drop(fn)
+		case drop(fn):
+			again = true
 		}
 	}
-	// With(keyed(a), v) names keyed, and v can be keyed(b): then no other
-	// function is there for v.
-	if !hidden && (!configured || others >= variables) {
+	if len(g.May) > 0 {
+		others++
+	}
+	if !held && (!again || others >= variables) {
 		return g
 	}
-	drop := func(fn PlacedFunc) bool {
-		ref := e.placedRef(fn, g.At)
-		return !named[middlewareBaseID(ref)] && e.configured(ref)
-	}
 	g.Partly = true
-	g.Passed = slices.DeleteFunc(slices.Clone(g.Passed), drop)
+	g.Passed = slices.DeleteFunc(slices.Clone(g.Passed), func(fn PlacedFunc) bool {
+		return drop(fn) && !named[middlewareBaseID(e.placedRef(fn, g.At))]
+	})
 	g.May = slices.DeleteFunc(slices.Clone(g.May), drop)
 	return g
 }

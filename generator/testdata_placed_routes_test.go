@@ -70,7 +70,7 @@ func TestTestdata_PlacedGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := operationSet(out), []string{"GET /both", "GET /configured", "GET /gated/status", "GET /one", "GET /second", "GET /three", "GET /two-keys", "GET /verbs"}; !slices.Equal(got, want) {
+	if got, want := operationSet(out), []string{"GET /both", "GET /configured", "GET /gated/status", "GET /maybe-two", "GET /one", "GET /second", "GET /three", "GET /two-keys", "GET /verbs"}; !slices.Equal(got, want) {
 		t.Fatalf("operations %v, want %v", got, want)
 	}
 	for path, want := range map[string][]string{"/both": {"read", "write"}, "/second": {"read", "write"}, "/three": {"read", "write"}, "/one": {"read"}} {
@@ -87,8 +87,15 @@ func TestTestdata_PlacedGuard(t *testing.T) {
 	if sec := out.Paths["/configured"].Get.Security; sec != nil {
 		t.Errorf("GET /configured asks for %v, and where the key travels was not read", *sec)
 	}
-	if n := len(g.engine.GetUnreadMiddleware()); n != 2 {
-		t.Errorf("%d unread middleware reported, want the variable of /configured and of /two-keys", n)
+	var left []string
+	for _, ref := range slices.Concat(g.engine.GetUnreadMiddleware(), g.engine.GetUnresolvedSecurity()) {
+		if ref.FunctionName != "gate" && ref.FunctionName != "keyed" { // no mapping here names these
+			left = append(left, ref.FunctionName)
+		}
+	}
+	slices.Sort(left)
+	if want := []string{"held", "held", "maybe"}; !slices.Equal(left, want) {
+		t.Errorf("reported as not read %v, want the variables of /configured, /two-keys and /maybe-two %v", left, want)
 	}
 	missing := g.UnresolvedPaths()
 	if len(missing) != 1 || missing[0].Method != "POST" || missing[0].Path != "/verbs" {

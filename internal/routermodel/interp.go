@@ -300,6 +300,7 @@ func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []v
 			in.recursed = map[*ssa.Function]bool{}
 		}
 		in.recursed[fn] = true
+		in.unfollowed(fn, args)
 		return in.unknownResults(fn.Signature, fn.Name())
 	}
 	in.stack, in.handed = append(in.stack, fn), append(in.handed, args)
@@ -1103,7 +1104,7 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 		out = in.val(f, x.X)
 	case *ssa.Convert:
 		if isString(x.Type()) && isString(x.X.Type()) || !isString(x.Type()) && !isString(x.X.Type()) {
-			out = in.val(f, x.X)
+			out = in.sized(in.val(f, x.X), x.Type())
 		}
 	case *ssa.TypeAssert:
 		out = in.assert(f, x)
@@ -1129,7 +1130,7 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 		if x.Op == token.ADD && isString(x.Type()) {
 			out = in.text([][]string{in.texts(x.X, l), in.texts(x.Y, r)}, func(p []string) string { return p[0] + p[1] })
 		} else {
-			out = in.fold(x.Op, l, r)
+			out = in.sized(in.fold(x.Op, l, r), x.Type())
 		}
 	case *ssa.Defer: // the arguments are read now, the call is made at the end
 		f.defers = append(f.defers, in.prepare(f, x))
@@ -1241,7 +1242,7 @@ func (in *interp) unary(f *frame, x *ssa.UnOp) (out value) {
 		}
 	case token.SUB:
 		if n, ok := in.number(v); ok {
-			out = in.one(aNum{-n})
+			out = in.sized(in.one(aNum{-n}), x.Type())
 		}
 	}
 	return out
@@ -1526,6 +1527,44 @@ func (in *interp) number(v value) (int64, bool) {
 	}
 	n, ok := in.atoms[v[0]].(aNum)
 	return n.n, ok
+}
+
+// sized is v as a t has it: uint8(255) + 1 is 0. nil when one of the numbers is
+// not known to fit.
+func (in *interp) sized(v value, t types.Type) (out value) {
+	b, ok := t.Underlying().(*types.Basic)
+	if !ok {
+		return v
+	}
+	for _, id := range v {
+		a, ok := in.atoms[id].(aNum)
+		if !ok {
+			out = in.join(out, value{id})
+			continue
+		}
+		switch n := a.n; b.Kind() {
+		case types.Int8:
+			a.n = int64(int8(n))
+		case types.Int16:
+			a.n = int64(int16(n))
+		case types.Int32:
+			a.n = int64(int32(n))
+		case types.Uint8:
+			a.n = int64(uint8(n))
+		case types.Uint16:
+			a.n = int64(uint16(n))
+		case types.Uint32:
+			a.n = int64(uint32(n))
+		case types.Uint, types.Uint64, types.Uintptr:
+			if n < 0 {
+				return nil
+			}
+		case types.Float32, types.Float64, types.Complex64, types.Complex128:
+			return nil
+		}
+		out = in.join(out, in.one(a))
+	}
+	return out
 }
 
 func (in *interp) fold(op token.Token, l, r value) value {

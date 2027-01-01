@@ -441,6 +441,59 @@ func main() {
 	}
 }
 
+// TestRecursionThatWrites: what the call that is not followed would write is not
+// known.
+func TestRecursionThatWrites(t *testing.T) {
+	want(t, analyze(t, "", httpHead+`
+type conf struct{ Prefix, Other string }
+
+func set(c *conf, n int) {
+	if n == 0 {
+		c.Prefix = "/deep"
+		return
+	}
+	set(c, n-1)
+}
+
+func main() {
+	m := http.NewServeMux()
+	c, d := conf{Prefix: "/old", Other: "/other"}, conf{Prefix: "/old"}
+	set(&c, 5)
+	set(&d, 5)
+	m.HandleFunc(c.Prefix+"/x", h)
+	m.HandleFunc(c.Other+"/y", h)
+	d.Prefix = "/new"
+	m.HandleFunc(d.Prefix+"/z", h)
+	http.ListenAndServe(":0", m)
+}
+`), "ANY /new/z", "ANY /old/x", "ANY /other/y", "ANY /{Prefix}/x ?")
+}
+
+// TestNumbersOfASize: a number has the size of its type.
+func TestNumbersOfASize(t *testing.T) {
+	want(t, analyze(t, "", httpHead+`
+func main() {
+	m := http.NewServeMux()
+	at := func(name string, n int) { m.HandleFunc("/"+name+strconv.Itoa(n), h) }
+	u8, i8, u16, i16, u32, i32 := uint8(255), int8(127), uint16(65535), int16(32767), uint32(1<<32-1), int32(1<<31-1)
+	u8, i8, u16, i16, u32, i32 = u8+1, i8+1, u16+1, i16+1, u32+1, i32+1
+	at("a", int(u8))
+	at("b", int(i8))
+	at("c", int(u16))
+	at("d", int(i16))
+	at("e", int(u32))
+	at("f", int(i32))
+	wide, low := int16(256), int8(-128)
+	at("g", int(uint8(wide)))
+	at("h", int(-low))
+	zero, half := uint(0), 1
+	at("i", int(zero-1))
+	at("j", int(float64(half)/2))
+	http.ListenAndServe(":0", m)
+}
+`), "ANY /a0", "ANY /b-128", "ANY /c0", "ANY /d-32768", "ANY /e0", "ANY /f-2147483648", "ANY /g0", "ANY /h-128", "ANY /i{n} ?", "ANY /j{n} ?")
+}
+
 // TestMountRestricted: Methods after Handle restricts what the mounted router
 // gets.
 func TestMountRestricted(t *testing.T) {
