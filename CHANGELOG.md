@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Routes that only the router model finds no longer share one copy limit
+  (#1292). Their registration calls were all counted in the scope of the wiring,
+  so the routes read after the limit was used up lost responses: on Gitea, the
+  400 and 404 bodies of three git object routes.
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
