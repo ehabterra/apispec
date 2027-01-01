@@ -543,6 +543,8 @@ type mountVisit struct {
 // Extractor provides a cleaner, more modular approach to extraction
 type Extractor struct {
 	placed []PlacedRoute // where the program serves its routes (placeRoutes)
+	// unreadHandlers are the routes documented without their handler.
+	unreadHandlers []PlacedRoute
 	// unmetRoutes are the ones no registration was found for (walkUnmet).
 	unmetRoutes []PlacedRoute
 

@@ -531,6 +531,17 @@ guard_values_chi GET /packaged main.logged,main.auth
 guard_values_chi GET /root/open
 guard_values_chi GET /root/router main.auth
 guard_values_chi GET /some main.logged
+handler_of_registration_chi GET /alpha
+handler_of_registration_chi GET /beta
+handler_of_registration_chi GET /first
+handler_of_registration_chi GET /gamma
+handler_of_registration_chi GET /items
+handler_of_registration_chi GET /picked
+handler_of_registration_chi GET /second
+handler_of_registration_chi GET /walked/first
+handler_of_registration_chi POST /alpha
+handler_of_registration_chi POST /beta
+handler_of_registration_chi POST /gamma
 handler_wrapper_attribution_chi GET /direct/items/{id}
 handler_wrapper_attribution_chi GET /wrapped/items/{id}
 handler_wrapper_attribution_chi POST /direct/items

@@ -130,6 +130,7 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 	// parameter. A route is placed where the most is known of its handler.
 	const named, taken = 2, 1
 	twins := newTwins(routes, placed)
+	own := &ownReading{extractor: e, placed: placed}
 	knows := func(site string, i int) (best int) {
 		p := placed[i]
 		for _, r := range groups[site].routes {
@@ -191,7 +192,7 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 			}
 		}
 		if slices.ContainsFunc(g.placed, func(i int) bool { return !placed[i].Mount }) {
-			out = append(out, e.placeSite(g.routes, g.placed, placed, twins)...)
+			out = append(out, e.placeSite(g.routes, g.placed, placed, twins, own)...)
 		} else {
 			mounts = append(mounts, g.routes...)
 		}
@@ -246,7 +247,7 @@ func registrationPosition(r *RouteInfo) string {
 }
 
 // placeSite places the routes found at one call.
-func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute, twins twins) []*RouteInfo {
+func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute, twins twins, own *ownReading) []*RouteInfo {
 	var out []*RouteInfo
 	none, known := true, true
 	for n, i := range at {
@@ -274,9 +275,20 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 			continue
 		}
 		best, score := (*RouteInfo)(nil), 0
+		var another *RouteInfo // one that fits, but was read for another route
 		for _, r := range found {
 			if s := fits(r, p); s > score && !otherHandler(r, p, placed) {
+				if ofAnotherRegistration(r, p, placed) {
+					another = r
+					continue
+				}
 				best, score = r, s
+			}
+		}
+		if best == nil && another != nil {
+			if best = own.of(p); best == nil {
+				best = withoutHandler(another)
+				e.unreadHandlers = append(e.unreadHandlers, p)
 			}
 		}
 		if best == nil {

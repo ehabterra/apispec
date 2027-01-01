@@ -1,0 +1,132 @@
+// Command handler_of_registration_chi registers many routes at one call of a
+// wrapper. Each route is documented with the handler its own registration
+// names, or with none (issue #1319).
+package main
+
+import (
+	"net/http"
+	"os"
+	"reflect"
+
+	"github.com/go-chi/chi/v5"
+)
+
+type Router struct{ mux chi.Router }
+
+func wrap(h http.HandlerFunc) ([]func(http.Handler) http.Handler, http.HandlerFunc) {
+	return nil, func(w http.ResponseWriter, r *http.Request) { h(w, r) }
+}
+
+func (r *Router) Get(pattern string, h http.HandlerFunc) {
+	middlewares, wrapped := wrap(h)
+	r.mux.With(middlewares...).Method("GET", pattern, wrapped)
+}
+
+func getFirst(w http.ResponseWriter, r *http.Request) {
+	w.Write([]byte(r.URL.Query().Get("first_key")))
+}
+
+// getSecond is found only by following the routers.
+func getSecond(w http.ResponseWriter, r *http.Request) {
+	w.Write([]byte(r.URL.Query().Get("second_key")))
+}
+
+func register(m *Router) {
+	m.Get("/first", getFirst)
+	m.Get("/second", getSecond)
+}
+
+func none(m *Router) {}
+
+func walked(m *Router) {
+	m.Get("/walked/first", getFirst)
+}
+
+// House takes a handler of any type, so nothing says which function a route
+// runs but the registration itself.
+type House struct{ mux chi.Router }
+
+func toHandler(h any) http.HandlerFunc {
+	fn := reflect.ValueOf(h)
+	return func(w http.ResponseWriter, r *http.Request) {
+		fn.Call([]reflect.Value{reflect.ValueOf(w), reflect.ValueOf(r)})
+	}
+}
+
+func (h *House) Methods(method, pattern string, handlers ...any) {
+	h.mux.With().Method(method, pattern, toHandler(handlers[len(handlers)-1]))
+}
+
+func (h *House) Get(pattern string, handlers ...any) { h.Methods("GET", pattern, handlers...) }
+
+func (h *House) Post(pattern string, handlers ...any) { h.Methods("POST", pattern, handlers...) }
+
+type Combo struct {
+	h       *House
+	pattern string
+}
+
+func (h *House) Combo(pattern string) *Combo { return &Combo{h, pattern} }
+
+func (c *Combo) Get(handlers ...any) *Combo {
+	c.h.Get(c.pattern, handlers...)
+	return c
+}
+
+func (c *Combo) Post(handlers ...any) *Combo {
+	c.h.Post(c.pattern, handlers...)
+	return c
+}
+
+// listAlpha lists the first.
+func listAlpha(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("alpha_key") }
+
+// makeAlpha makes one of the first.
+func makeAlpha(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query().Get("make_alpha_key")
+	w.WriteHeader(http.StatusCreated)
+}
+
+// listBeta lists the second.
+func listBeta(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("beta_key") }
+
+// makeBeta makes one of the second.
+func makeBeta(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query().Get("make_beta_key")
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// listGamma lists the third.
+func listGamma(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("gamma_key") }
+
+// makeGamma makes one of the third.
+func makeGamma(w http.ResponseWriter, r *http.Request) {
+	_ = r.URL.Query().Get("make_gamma_key")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type items struct{}
+
+func (items) list(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("items_key") }
+
+// picked is chosen when the program runs, so no handler can be named for its
+// route.
+var picked = map[string]any{"a": listAlpha, "b": listBeta}
+
+func house(h *House) {
+	h.Get("/picked", picked[os.Getenv("PICKED")])
+	h.Combo("/alpha").Get(listAlpha).Post(makeAlpha)
+	h.Combo("/beta").Get(listBeta).Post(makeBeta)
+	h.Combo("/gamma").Get(listGamma).Post(makeGamma)
+	h.Combo("/items").Get(items{}.list)
+}
+
+func main() {
+	mux := chi.NewRouter()
+	walked(&Router{mux})
+	for _, reg := range []func(*Router){register, none} {
+		reg(&Router{mux})
+	}
+	house(&House{mux})
+	http.ListenAndServe(":8080", mux)
+}

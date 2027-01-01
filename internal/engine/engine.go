@@ -318,6 +318,7 @@ type Engine struct {
 
 	// unknownPrefixes lists the routes documented perhaps without their prefix.
 	unknownPrefixes []intspec.UnresolvedPathRoute
+	unreadHandlers  []intspec.UnresolvedPathRoute
 
 	// routeDiscovery records what the route search had to work with and what it
 	// found during the last generation (issue #379).
@@ -1040,11 +1041,13 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		e.unresolvedRefs = secDiag.UnresolvedRefs
 		e.unresolvedPaths = secDiag.UnresolvedPaths
 		e.unknownPrefixes = secDiag.UnknownPrefixes
+		e.unreadHandlers = secDiag.UnreadHandlers
 		e.truncatedOperations = secDiag.TruncatedOperations
 		e.thinOperations = secDiag.ThinOperations
 		e.reportUnresolvedRefs()
 		e.reportUnresolvedPaths()
 		e.reportUnknownPrefixes()
+		e.reportUnreadHandlers()
 		// Middleware that maps to no scheme AND shows no auth signal. Not
 		// a warning — on a normal service this is the logging, recovery, CORS
 		// and rate-limiting middleware, and announcing it as unmapped AUTH is
@@ -1600,6 +1603,18 @@ func (e *Engine) reportUnresolvedPaths() {
 		"%d registration(s) build their path at runtime, take their verbs from a variable that may change, or are made in a way that is not read, and are NOT documented (first at %s) — "+
 			"the routes they register are missing from the spec",
 		len(e.unresolvedPaths), where), 0)
+}
+
+// reportUnreadHandlers names the routes that are documented without what their
+// handler reads and writes.
+func (e *Engine) reportUnreadHandlers() {
+	if len(e.unreadHandlers) == 0 {
+		return
+	}
+	first := e.unreadHandlers[0]
+	e.reportPhase(fmt.Sprintf(
+		"%d route(s) have a handler that is not known where they are registered, and are documented without what it reads and writes (first %s %s at %s)",
+		len(e.unreadHandlers), first.Method, first.Path, first.Position), 0)
 }
 
 // reportUnknownPrefixes names the routes whose path may lack a prefix.
