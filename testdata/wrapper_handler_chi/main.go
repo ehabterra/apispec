@@ -37,7 +37,8 @@ func guarded(h http.HandlerFunc) http.HandlerFunc {
 
 // Get has the name of a registration itself, and registers below.
 func (r *Router) Get(pattern string, h http.HandlerFunc) {
-	r.mux.Method("GET", pattern, guarded(h))
+	wrapped := guarded(h)
+	r.mux.Method("GET", pattern, wrapped)
 }
 
 // Post registers one route only, so the path of the call below is known too.
