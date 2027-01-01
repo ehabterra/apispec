@@ -650,7 +650,13 @@ func handleCompositeLit(e *ast.CompositeLit, info *types.Info, pkgName string, f
 	// and the schema side reads that alias name.
 	if info != nil {
 		if t := info.TypeOf(e); t != nil {
-			if named, isNamed := types.Unalias(t).(*types.Named); isNamed {
+			if e.Type == nil {
+				// The type checker supplies the enclosing element type, including
+				// the pointer when the literal also elides an address-of.
+				typeName := typeStringOf(meta, types.Unalias(t))
+				typeExpr.SetRaw(typeName)
+				arg.SetType(typeName)
+			} else if named, isNamed := types.Unalias(t).(*types.Named); isNamed {
 				arg.SetType(typeStringOf(meta, named))
 			}
 		}
