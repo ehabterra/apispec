@@ -3571,6 +3571,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites []codePos
 		// detached is the response's own (see ResponseInfo.detached).
 		detached func() bool
+		// call numbers the candidate the response was extracted from. Only
+		// statuses of one call are the values one write can send: the writes
+		// of a dispatched body all sit at the call that dispatched it.
+		call int
 	}
 
 	saved := route.Response
@@ -3583,7 +3587,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		bodyType, mediaType string
 	}
 	seen := map[fragKey]bool{}
-	for _, cand := range candidates {
+	for call, cand := range candidates {
 		route.Response = map[string]*ResponseInfo{} // pure extraction: no slot peeking
 		resps := e.extractResponsesMatched(cand.node, route)
 		file, line, col := calleePosition(cand.node)
@@ -3633,7 +3637,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// to the right verb branch.
 			resp.File, resp.Line = file, line
 			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached})
+			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached, call: call})
 		}
 	}
 	route.Response = saved
@@ -4288,6 +4292,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// none written above the frame is in effect for it.
 	localWrites := map[string][]*fragment{}
 	pendingWrites := map[string][]*ResponseInfo{}
+	pendingCall := map[string]int{}
 	// inherit pairs a body whose own frame wrote no status before it with the
 	// status a caller wrote before calling in (issue #622). Unpaired, the body
 	// took the implicit 200 — or, beside a second such body there, lost to it
@@ -4325,7 +4330,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		f.resp.StatusCode = g.resp.StatusCode
 		storeBody(f, inFrame)
-		for k := i - 1; k >= 0 && statusWriteAt[frame][k] == statusWriteAt[frame][i]; k-- {
+		for k := i - 1; k >= 0 && statusWrites[frame][k].call == g.call; k-- {
 			peer := statusWrites[frame][k]
 			if peer.resp.StatusUnresolved || peer.resp.StatusCode == g.resp.StatusCode {
 				continue
@@ -4421,10 +4426,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		case known && body == "":
 			store(f.resp, f.resp.StatusInFrame)
 			sentAs[f] = status
-			at := posOf(f)
-			sameSite := pending[f.chain] && pendingAt[f.chain] == at
+			sameCall := pending[f.chain] && pendingCall[f.chain] == f.call
 			pending[f.chain] = true
-			if sameSite {
+			pendingCall[f.chain] = f.call
+			if sameCall {
 				pendingWrites[f.chain] = append(pendingWrites[f.chain], f.resp)
 				pendingStatuses[f.chain] = append(pendingStatuses[f.chain], status)
 			} else {
@@ -4437,7 +4442,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				delete(claimedAt, f.chain)
 			}
 			localWrites[f.chain] = append(localWrites[f.chain], f)
-			pendingAt[f.chain] = at
+			pendingAt[f.chain] = posOf(f)
 			pendingInFrame[f.chain] = f.resp.StatusInFrame
 			commitDeclaration(f, declarationSentWith(f))
 		case known:

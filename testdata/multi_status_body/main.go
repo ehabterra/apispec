@@ -81,7 +81,90 @@ func empty(w http.ResponseWriter, r *http.Request) {
 	send(w, Item{})
 }
 
+type Error struct {
+	Reason string `json:"reason"`
+}
+
+// Responder and Beginner are called through an interface, so the statements of
+// their methods all sit at the call. Two of their writes are not two statuses of
+// one write, and the body after the call goes out under the last one alone.
+type Responder interface {
+	Start(w http.ResponseWriter, ok bool) bool
+}
+
+type Beginner interface {
+	Begin(w http.ResponseWriter, ok bool) bool
+}
+
+// Guard has one write that sends two statuses.
+type Guard interface {
+	Check(w http.ResponseWriter, code int) bool
+}
+
+type both struct{}
+
+func (both) Start(w http.ResponseWriter, ok bool) bool {
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(Error{})
+		return false
+	}
+	w.WriteHeader(http.StatusCreated)
+	return true
+}
+
+type begin struct{}
+
+func (begin) Begin(w http.ResponseWriter, ok bool) bool {
+	if !ok {
+		w.WriteHeader(http.StatusForbidden)
+		return false
+	}
+	w.WriteHeader(http.StatusAccepted)
+	return true
+}
+
+type guard struct{}
+
+func (guard) Check(w http.ResponseWriter, code int) bool {
+	switch code {
+	case 401, 403:
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(Error{})
+		return false
+	}
+	return true
+}
+
+type api struct {
+	r Responder
+	b Beginner
+	g Guard
+}
+
+func (a api) dispatched(w http.ResponseWriter, r *http.Request) {
+	if !a.r.Start(w, r.URL.RawQuery == "") {
+		return
+	}
+	send(w, Item{})
+}
+
+func (a api) bareDispatched(w http.ResponseWriter, r *http.Request) {
+	if !a.b.Begin(w, r.URL.RawQuery == "") {
+		return
+	}
+	send(w, Item{})
+}
+
+func (a api) guarded(w http.ResponseWriter, r *http.Request) {
+	a.g.Check(w, len(r.URL.Path))
+}
+
 func main() {
+	a := api{both{}, begin{}, guard{}}
+	http.HandleFunc("GET /dispatched", a.dispatched)
+	http.HandleFunc("GET /bare-dispatched", a.bareDispatched)
+	http.HandleFunc("GET /guarded", a.guarded)
 	http.HandleFunc("GET /split", split)
 	http.HandleFunc("GET /bare", bare)
 	http.HandleFunc("GET /cases", cases)

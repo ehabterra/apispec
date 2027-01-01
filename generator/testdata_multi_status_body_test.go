@@ -28,6 +28,7 @@ func TestTestdata_MultiStatusBody(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "multi_status_body", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
 	noNullSchemas(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	for _, want := range []struct{ path, status, schema string }{
 		{"/split", "401", "AuthError"},
@@ -39,6 +40,13 @@ func TestTestdata_MultiStatusBody(t *testing.T) {
 		{"/branched", "401", "AuthError"},
 		{"/branched", "403", "AuthError"},
 		{"/empty", "200", "Item"},
+		// Two writes of a dispatched method keep their own bodies.
+		{"/dispatched", "201", "Item"},
+		{"/dispatched", "401", "Error"},
+		{"/bare-dispatched", "202", "Item"},
+		// One write of a dispatched method sends both.
+		{"/guarded", "401", "Error"},
+		{"/guarded", "403", "Error"},
 	} {
 		if s := responseSchemaOf(t, out, want.path, "GET", want.status); !strings.HasSuffix(s.Ref, "_"+want.schema) {
 			t.Errorf("GET %s %s: schema = %+v, want a $ref to %s", want.path, want.status, s, want.schema)
@@ -51,6 +59,7 @@ func TestTestdata_MultiStatusBody(t *testing.T) {
 		{"/bare", "401"},
 		{"/bare", "403"},
 		{"/empty", "204"},
+		{"/bare-dispatched", "403"},
 	} {
 		item := out.Paths[want.path]
 		op := opFor(item, "GET")
