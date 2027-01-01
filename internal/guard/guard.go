@@ -205,8 +205,9 @@ func (g *Guard) stop(reason Reason, cause error) {
 		if g.limits.OnStop != nil {
 			g.limits.OnStop(g.failure("").(*Error)) // before the flag: the run cannot have returned yet
 		}
-		g.stopped.Store(true)
+		// The context first: whoever sees the flag finds it cancelled.
 		g.cancel()
+		g.stopped.Store(true)
 	}
 }
 
@@ -214,8 +215,9 @@ func (g *Guard) stop(reason Reason, cause error) {
 // reason of its own and must not leave work behind.
 func (g *Guard) Halt() {
 	if g != nil {
-		g.stopped.Store(true)
+		// The context first: whoever sees the flag finds it cancelled.
 		g.cancel()
+		g.stopped.Store(true)
 	}
 }
 
