@@ -252,6 +252,17 @@ static_routes_echo
   - GET /uploads{}
   - GET /v1/static{}
   - GET /v1{}
+static_routes_echo5
+  + GET /direct/{}
+  + GET /fs/{}
+  + GET /g/listed/{}
+  + GET /listed/{}
+  + GET /open/{}
+  - GET /direct{}
+  - GET /fs{}
+  - GET /g/listed{}
+  - GET /listed{}
+  - GET /open{}
 strip_prefix_mount_echo
   + GET /api/v1/users
   + GET /inline/users

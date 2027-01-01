@@ -1390,6 +1390,7 @@ sse_event_stream_echo
 sse_event_stream_fiber
 sse_event_stream_gin
 static_routes_echo
+static_routes_echo5
 static_routes_gin
 status_local_var_echo
 status_local_var_gin
