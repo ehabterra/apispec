@@ -253,7 +253,7 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		p := placed[i]
 		same := func(j int) bool {
 			q := placed[j]
-			return p.Path == q.Path && p.Handler == q.Handler && sameSet(p.Verbs, q.Verbs)
+			return p.Path == q.Path && p.Handler == q.Handler && p.Listed == q.Listed && sameSet(p.Verbs, q.Verbs)
 		}
 		if slices.ContainsFunc(at[:n], same) {
 			continue

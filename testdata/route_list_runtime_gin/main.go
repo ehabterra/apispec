@@ -11,7 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type route struct{ Pattern string }
+type route struct{ Pattern, Name string }
 
 type config struct {
 	Base   string
@@ -30,6 +30,8 @@ func load() (c config) {
 }
 
 func add(g *gin.RouterGroup, r route) { g.GET(r.Pattern, h) }
+
+func at(g *gin.RouterGroup, path string) { g.GET(path, h) }
 
 func main() {
 	r := gin.New()
@@ -57,14 +59,36 @@ func main() {
 	if len(c.Names) > 0 {
 		g.DELETE(c.Names[0], h) // one entry
 	}
-	known := []route{{"/known"}} // all known
-	known = append(known, route{"/more"})
+	known := []route{{Pattern: "/known"}} // all known
+	known = append(known, route{Pattern: "/more"})
 	for _, x := range known {
 		g.GET(x.Pattern, h)
 	}
-	mixed := append([]route{{"/first"}}, c.Routes...) // one known, the rest reported
+	mixed := append([]route{{Pattern: "/first"}}, c.Routes...) // one known, the rest reported
 	for _, x := range mixed {
 		g.PATCH(x.Pattern, h)
 	}
+	// An entry that is replaced is not what it was, and the next one is not known.
+	replaced := append([]route{{Pattern: "/old"}}, c.Routes...)
+	replaced[0] = route{Pattern: "/new"}
+	g.PUT(replaced[0].Pattern, h)
+	renamed := append([]route{{Pattern: "/before"}}, c.Routes...)
+	renamed[0].Pattern = "/after"
+	g.PUT(renamed[0].Pattern, h)
+	kept := append([]route{{Pattern: "/kept"}}, c.Routes...)
+	one := kept[0]
+	g.POST(one.Pattern, h)
+	// The file's entries come first here, so the first one is not known.
+	last := append(c.Routes, route{Pattern: "/last"})
+	last[0].Name = "x"
+	two := last[0]
+	g.DELETE(two.Pattern, h)
+
+	// One call for the entries of a list and for a path that looks like them.
+	s := r.Group("/same")
+	for _, x := range c.Routes {
+		at(s, x.Pattern)
+	}
+	at(s, "/:Pattern")
 	_ = r.Run()
 }

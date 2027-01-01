@@ -453,6 +453,7 @@ reused_group_main_mux ANY /sw/def/x
 route_helper_literal_mux GET /api/orders/{id}
 route_helper_literal_mux GET /api/users
 route_helper_literal_mux POST /api/orders
+route_list_runtime_mux GET /api/{Pattern}
 security_from_code_mux GET /no/open
 security_from_code_mux GET /yes/key
 security_from_code_mux GET /yes2/basic

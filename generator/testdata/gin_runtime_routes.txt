@@ -1518,11 +1518,16 @@ route_helper_literal_gin GET /users
 route_helper_literal_gin GET /value
 route_helper_literal_gin POST /orders
 route_helper_literal_gin SOURCE 3a13706b2a49
+route_list_runtime_gin DELETE /api/last
 route_list_runtime_gin GET /api/base
 route_list_runtime_gin GET /api/known
 route_list_runtime_gin GET /api/more
+route_list_runtime_gin GET /same/:Pattern
 route_list_runtime_gin PATCH /api/first
-route_list_runtime_gin SOURCE 8feac72373e4
+route_list_runtime_gin POST /api/kept
+route_list_runtime_gin PUT /api/after
+route_list_runtime_gin PUT /api/new
+route_list_runtime_gin SOURCE bbe3b5646286
 router_security_receiver_gin GET /aa/a/adm
 router_security_receiver_gin GET /ab/b/adm
 router_security_receiver_gin GET /ac/c/adm

@@ -691,10 +691,18 @@ func (in *interp) load(c *cell) value {
 		return in.join(v, in.setting(c.field, in.holeName(c)))
 	}
 	if aggregate(c.typ) {
+		if rest := in.inAnyEntry(c); rest != nil && !in.present(c) {
+			return in.load(rest)
+		}
 		return in.one(aRef{c, true})
 	}
 	v, ok := in.get(c.id)
 	if !ok {
+		if c.field != nil {
+			if rest := in.inAnyEntry(c); rest != nil {
+				return in.load(rest)
+			}
+		}
 		if c.parent != nil && strings.HasPrefix(c.sel, "[") && c.sel != anyIndex {
 			for _, k := range in.parts(c.parent) {
 				if w, any := in.get(k.id); any && k.sel == anyIndex {
@@ -710,6 +718,55 @@ func (in *interp) load(c *cell) value {
 		v = in.join(v, in.setting(c.field, in.holeName(c)))
 	}
 	return v
+}
+
+// inAnyEntry finds what a cell of one entry is in the cell that stands for every
+// entry, where a list keeps what it was made with when its length is not known.
+// It is nil when the entry was written itself.
+func (in *interp) inAnyEntry(c *cell) *cell {
+	if _, written := in.get(-c.id); written || c.parent == nil {
+		return nil
+	}
+	if strings.HasPrefix(c.sel, "[") {
+		if c.sel != anyIndex {
+			for _, k := range in.parts(c.parent) {
+				if k.sel == anyIndex && in.present(k) {
+					return k
+				}
+			}
+		}
+		return nil
+	}
+	if up := in.inAnyEntry(c.parent); up != nil && c.field != nil {
+		d := in.sub(up, c.sel, c.typ)
+		d.field = c.field
+		return d
+	}
+	return nil
+}
+
+// ownEntry gives an entry its own copy of what every entry can be, before one of
+// its fields is written: the others keep what they were.
+func (in *interp) ownEntry(c *cell) {
+	if c.field == nil || c.parent == nil {
+		return
+	}
+	in.ownEntry(c.parent)
+	rest := in.inAnyEntry(c.parent)
+	if rest == nil {
+		return
+	}
+	st, ok := c.parent.typ.Underlying().(*types.Struct)
+	if !ok {
+		return
+	}
+	for f := range st.Fields() {
+		if !aggregate(f.Type()) {
+			if d := in.fieldOf(c.parent, f); !in.present(d) {
+				in.put(d.id, in.load(in.fieldOf(rest, f)))
+			}
+		}
+	}
 }
 
 func (c *cell) label() string {
@@ -875,7 +932,7 @@ func (in *interp) assign(c *cell, v value, strong bool) {
 			w := merged[k]
 			if !replaced {
 				old, ok := in.getFrom(from, k.id)
-				if !ok {
+				if !ok && !in.escaped(k) { // what is not known is no zero value
 					old = in.zero(k.typ)
 				}
 				w = in.join(w, old)
@@ -961,15 +1018,7 @@ func (in *interp) element(c *cell, el types.Type, idx value, off, n int) []*cell
 		switch i := in.atoms[idx[0]].(type) {
 		case aNum:
 			if i.n >= 0 && i.n < maxElements && (n < 0 || int(i.n) < n) {
-				one := in.sub(c, index(off+int(i.n)), el)
-				if n < 0 && aggregate(el) && !in.present(one) {
-					// The list was made with all its entries in one. For a text, load
-					// looks there.
-					if rest := in.sub(c, anyIndex, el); in.present(rest) {
-						return []*cell{rest}
-					}
-				}
-				return []*cell{one}
+				return []*cell{in.sub(c, index(off+int(i.n)), el)}
 			}
 		case aStr:
 			if !hasHole(i.s) {
@@ -1264,6 +1313,7 @@ func (in *interp) storeTo(f *frame, x *ssa.Store) {
 	for _, id := range at {
 		switch a := in.atoms[id].(type) {
 		case aRef:
+			in.ownEntry(a.c)
 			in.assign(a.c, v, len(at) == 1 && a.c.sel != anyIndex)
 		case aObj:
 			if a.o.held != nil {

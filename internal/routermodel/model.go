@@ -375,7 +375,13 @@ func compareRoutes(a, b Route) int {
 		cmp.Compare(a.Handler, b.Handler)); c != 0 {
 		return c
 	}
-	return cmp.Compare(flat(a), flat(b))
+	if c := cmp.Compare(flat(a), flat(b)); c != 0 || a.Listed == b.Listed {
+		return c
+	}
+	if b.Listed {
+		return -1
+	}
+	return 1
 }
 
 // ---- from registrations to routes ----
