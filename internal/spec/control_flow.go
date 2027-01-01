@@ -338,6 +338,32 @@ func (idx *blockIndex) exclusive(a, b codePos) bool {
 	return false
 }
 
+// exitsAhead reports whether the region written on exactly the arm's lines ends
+// the function, ahead of pos, and is entered whenever pos's enclosing regions
+// are: it sits in no conditional that pos is outside of.
+func (idx *blockIndex) exitsAhead(arm lineRange, pos codePos) bool {
+	if idx == nil || !pos.valid() || arm.end >= pos.line {
+		return false
+	}
+	blocks := idx.byFile[pos.file]
+	for _, b := range blocks {
+		if b.StartLine != arm.start || b.EndLine != arm.end || !b.Terminates || !b.inDecl(pos) ||
+			literalEnds(blocks, b.Block, pos) {
+			continue
+		}
+		start := blockStart(pos.file, b.Block)
+		if !slices.ContainsFunc(blocks, func(outer indexedBlock) bool {
+			// The region itself starts where it starts; one around it starts
+			// ahead of it.
+			return outer.Kind != metadata.BlockScope && blockContains(outer.Block, start) &&
+				blockStartsBefore(outer.Block, b.Block) && !blockContains(outer.Block, pos)
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
 // literalEnds reports whether a function literal encloses the arm but not pos:
 // the arm's return then leaves that literal, and pos can still run after it.
 // A literal nested INSIDE the arm is not one — the arm's own return is not in

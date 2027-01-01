@@ -796,6 +796,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 
 	// Between dispatch splitting and the guesses (golden rule #8).
 	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
+	dropUnboundParams(routes, e.controlFlow)
 
 	e.dropDocumented(routes)
 
@@ -3376,6 +3377,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 					params[i].deadFor = dead
 				}
 			}
+			siteBoundParams(params, *chain, child)
 			route.Params = appendDistinctParams(route.Params, params)
 			if edge := child.GetEdge(); edge != nil && (child.GetArgument() == nil || child.GetArgument().Edge == edge) {
 				e.addRequestIndexParams(route, edge.Callee.BaseID(), child)
@@ -3423,7 +3425,25 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 	// `read` gate. Reading it again here would let a frame — an argument
 	// outside its own call — contribute its call's parameter after all.
 	if depth == 0 {
-		route.Params = appendDistinctParams(route.Params, e.extractParamsFromNode(routeNode, route))
+		params := e.extractParamsFromNode(routeNode, route)
+		siteBoundParams(params, nil, routeNode)
+		route.Params = appendDistinctParams(route.Params, params)
+	}
+}
+
+// siteBoundParams records where each parameter that has verbs was bound: node,
+// reached through chain.
+func siteBoundParams(params []Parameter, chain []string, node TrackerNodeInterface) {
+	var sites []codePos
+	for i := range params {
+		if len(params[i].verbs) == 0 {
+			continue
+		}
+		if sites == nil {
+			f, l, c := calleePosition(node)
+			sites = append(chainSites(chain), codePos{file: f, line: l, col: c})
+		}
+		params[i].sites = sites
 	}
 }
 

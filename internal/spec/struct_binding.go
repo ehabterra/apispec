@@ -56,11 +56,11 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 	var placeholders []string
 	var params []Parameter
 	for _, binding := range p.pattern.StructBindings {
-		if len(binding.Methods) > 0 && !readsOnVerb(binding.Methods, append([]string{route.Method}, route.ExtraMethods...)) {
-			continue
-		}
-		if binding.InsteadOfBody && route.MethodGuessed && !route.MethodExplicit {
-			continue
+		if len(binding.Methods) > 0 {
+			verbs, guessed := routeVerbs(route)
+			if !readsOnVerb(binding.Methods, verbs) || binding.InsteadOfBody && guessed {
+				continue
+			}
 		}
 		if binding.SourceRegex != "" && !p.decodesFrom(node, binding) {
 			continue
@@ -83,6 +83,22 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 		}
 	}
 	return params
+}
+
+// routeVerbs lists the verbs route's operations will have, as far as the walk
+// knows them: those its registration names, or, when it names none, those its
+// handler dispatches on. guessed is set when neither says anything, so the one
+// verb listed is a default.
+func routeVerbs(route *RouteInfo) (verbs []string, guessed bool) {
+	guessed = route.MethodGuessed && !route.MethodExplicit
+	if !route.MethodExplicit {
+		if branches, _ := methodDispatchFor(route); len(branches) > 0 {
+			if _, order, _ := dispatchRanges(branches); len(order) > 0 {
+				return order, false
+			}
+		}
+	}
+	return append([]string{route.Method}, route.ExtraMethods...), guessed
 }
 
 // readsOnVerb reports whether one of verbs is among methods.

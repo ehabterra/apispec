@@ -146,6 +146,12 @@ type Parameter struct {
 	// for several until they are split (see paramsOnVerb).
 	// Never serialised.
 	verbs []string
+
+	// sites are the call sites the walk passed through to reach the binding
+	// behind a parameter that has verbs, the binding's own last: the verbs the
+	// call reads on say nothing about the branch it is written in (see
+	// dropUnboundParams). Never serialised.
+	sites []codePos
 }
 
 // MarshalJSON writes Extensions as sibling keys of the parameter's own fields.

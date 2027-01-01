@@ -302,6 +302,10 @@ func DefaultEchoConfig() *APISpecConfig {
 					TypeFromArg:   true,
 					Deref:         true,
 					RecvTypeRegex: echoContextType,
+					// Reads the query string on a GET (see the ParamPattern
+					// for the same call). A body a client sends there is
+					// decoded too, but a GET is not documented with one.
+					NoBodyForGetMethods: true,
 				},
 				{
 					// v5: BindBody(c, &v) is a package function, with the

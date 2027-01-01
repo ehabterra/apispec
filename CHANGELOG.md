@@ -50,6 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Echo's `Bind` on a `GET` documents no request body.** It reads the query
+  string there; the parameters were documented already, next to a required JSON
+  body. A handler that checks the method (`if r.Method == http.MethodGet`, a
+  `switch`) now gets only the parameters its own branch binds, on gin and echo.
+  The unread setting `allowForGetMethods` is gone: `noBodyForGetMethods` decides,
+  a pattern without it keeps the body, and a file that has the old key still loads
+  (#1120, thanks @lunoxd in #1129).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it

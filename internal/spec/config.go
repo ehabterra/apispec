@@ -925,9 +925,6 @@ type RequestBodyPattern struct {
 	BodyFromReceiver     bool `yaml:"bodyFromReceiver,omitempty" json:"bodyFromReceiver,omitempty"`
 	BodySourceArgIndex   int  `yaml:"bodySourceArgIndex,omitempty" json:"bodySourceArgIndex,omitempty"`
 
-	// Context-aware validation
-	AllowForGetMethods bool `yaml:"allowForGetMethods,omitempty" json:"allowForGetMethods,omitempty"` // Allow this pattern for GET/HEAD methods
-
 	// Package/type filtering: narrow this pattern by where the call is MADE and
 	// what it is made on. Each list is a set of alternatives, an empty list is no
 	// constraint, and they are include filters. See callScope (call_scope.go).

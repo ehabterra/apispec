@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,10 @@ type Q struct {
 // OnlyQuery is bound on a GET alone, so it names no component.
 type OnlyQuery struct {
 	Term string `form:"term"`
+}
+
+type Login struct {
+	Email string `form:"email" json:"email"`
 }
 
 type Payload struct {
@@ -98,8 +103,104 @@ func wrapped(c *gin.Context) {
 	c.JSON(200, q.Page)
 }
 
+// login only binds after the GET has returned.
+func login(c *gin.Context) {
+	if c.Request.Method == http.MethodGet {
+		c.String(200, "the login page")
+		return
+	}
+	var in Login
+	if err := c.ShouldBind(&in); err != nil {
+		return
+	}
+	c.JSON(201, in.Email)
+}
+
+// items binds something else in each arm.
+func items(c *gin.Context) {
+	switch c.Request.Method {
+	case http.MethodPost:
+		var in Payload
+		if err := c.ShouldBindJSON(&in); err != nil {
+			return
+		}
+		c.JSON(201, in.Name)
+	case http.MethodGet:
+		var f Q
+		if err := c.ShouldBind(&f); err != nil {
+			return
+		}
+		c.JSON(200, f.Page)
+	}
+}
+
+func bindLogin(c *gin.Context) {
+	var in Login
+	if err := c.ShouldBind(&in); err != nil {
+		return
+	}
+	c.JSON(201, in.Email)
+}
+
+// postArm binds in a helper that only the POST calls, and no arm names GET.
+func postArm(c *gin.Context) {
+	if c.Request.Method == http.MethodPost {
+		bindLogin(c)
+		return
+	}
+	c.String(200, "page")
+}
+
+// ahead binds before it looks at the method, so every verb binds.
+func ahead(c *gin.Context) {
+	var in Login
+	if err := c.ShouldBind(&in); err != nil {
+		return
+	}
+	if c.Request.Method == http.MethodPost {
+		c.JSON(201, in.Email)
+		return
+	}
+	c.String(200, "page")
+}
+
+// logged has a GET arm that does not return, so a GET still binds after it.
+func logged(c *gin.Context) {
+	if c.Request.Method == http.MethodGet {
+		log.Print("read")
+	}
+	var in Login
+	if err := c.ShouldBind(&in); err != nil {
+		return
+	}
+	c.JSON(200, in.Email)
+}
+
+// sometimes returns the GET early only behind another condition.
+func sometimes(c *gin.Context) {
+	if gin.IsDebugging() {
+		if c.Request.Method == http.MethodGet {
+			return
+		}
+	}
+	var in Login
+	if err := c.ShouldBind(&in); err != nil {
+		return
+	}
+	c.JSON(200, in.Email)
+}
+
 func main() {
 	r := gin.Default()
+	r.GET("/login", login)
+	r.POST("/login", login)
+	r.Any("/items", items)
+	r.GET("/post-arm", postArm)
+	r.POST("/post-arm", postArm)
+	r.GET("/ahead", ahead)
+	r.POST("/ahead", ahead)
+	r.GET("/logged", logged)
+	r.GET("/sometimes", sometimes)
 	r.GET("/list", list)
 	r.GET("/must", mustList)
 	r.GET("/shared", shared)

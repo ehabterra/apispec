@@ -1,4 +1,4 @@
-// Copyright 2026 Ehab Terra
+// Copyright 2027 Ehab Terra
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,6 +15,8 @@
 package generator
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -56,6 +58,7 @@ func TestTestdata_GeneralBindGin(t *testing.T) {
 	noUnresolvedPlaceholders(t, out)
 
 	page := []boundParam{{name: "page", in: "query", typ: "integer"}}
+	email := []boundParam{{name: "email", in: "query", typ: "string"}}
 	for _, tc := range []struct {
 		path, method string
 		params       []boundParam
@@ -75,17 +78,31 @@ func TestTestdata_GeneralBindGin(t *testing.T) {
 		{"/json", "GET", nil, "Payload"},
 		{"/both", "GET", page, "Payload"},
 		{"/mixed", "GET", page, "Payload"},
+		// A handler that checks the method binds per branch.
+		{"/login", "GET", nil, ""},
+		{"/login", "POST", nil, "Login"},
+		{"/items", "GET", page, ""},
+		{"/items", "POST", nil, "Payload"},
+		{"/post-arm", "GET", nil, ""},
+		{"/post-arm", "POST", nil, "Login"},
+		// Binds the GET does get to.
+		{"/ahead", "GET", email, ""},
+		{"/ahead", "POST", nil, "Login"},
+		{"/logged", "GET", email, ""},
+		{"/sometimes", "GET", email, ""},
 	} {
 		assertBoundParams(t, out, tc.path, tc.method, tc.params)
 		assertBindBody(t, out, tc.path, tc.method, tc.body)
 	}
 
+	// Only a GET always takes the form binder: a HEAD goes by its content
+	// type.
 	head := out.Paths["/shared"].Head
 	if head == nil {
 		t.Fatal("/shared has no HEAD operation")
 	}
-	if head.RequestBody != nil || findParam(head, "page") == nil {
-		t.Errorf("HEAD /shared = body %+v, params %+v; want the page parameter alone", head.RequestBody, head.Parameters)
+	if head.RequestBody == nil || findParam(head, "page") != nil {
+		t.Errorf("HEAD /shared = body %+v, params %+v; want the body alone", head.RequestBody, head.Parameters)
 	}
 
 	for name := range out.Components.Schemas {
@@ -113,4 +130,45 @@ func TestTestdata_GeneralBindEcho(t *testing.T) {
 	assertBoundParams(t, out, "/match", "POST", nil)
 	assertBindBody(t, out, "/match", "POST", "Q")
 	assertBindBody(t, out, "/decode", "GET", "Payload")
+
+	for _, path := range []string{"/group/shared", "/group/added", "/wrapped"} {
+		assertBoundParams(t, out, path, "GET", page)
+		assertBindBody(t, out, path, "GET", "")
+	}
+	assertBindBody(t, out, "/wrapped", "POST", "Q")
+
+	email := []boundParam{{name: "email", in: "query", typ: "string"}}
+	assertBoundParams(t, out, "/login", "GET", nil)
+	assertBindBody(t, out, "/login", "GET", "")
+	assertBoundParams(t, out, "/login", "POST", nil)
+	assertBindBody(t, out, "/login", "POST", "Login")
+	assertBoundParams(t, out, "/login", "DELETE", email)
+	assertBoundParams(t, out, "/items", "GET", page)
+	assertBindBody(t, out, "/items", "GET", "")
+	assertBoundParams(t, out, "/items", "POST", nil)
+	assertBindBody(t, out, "/items", "POST", "Login")
+}
+
+// A pattern that says nothing about GET keeps the body there, so a
+// configuration written before the setting gives what it gave. That includes
+// one with allowForGetMethods, which is no longer a setting and still loads.
+func TestTestdata_GeneralBindOldConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "apispec.yaml")
+	const old = `framework:
+  requestBodyPatterns:
+    - callRegex: ^(?i)(BindJSON|ShouldBindJSON|ShouldBind)$
+      typeFromArg: true
+      deref: true
+      allowForGetMethods: false
+`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := spec.LoadAPISpecConfigOnto(path, spec.DefaultGinConfig())
+	if err != nil {
+		t.Fatalf("loading an old configuration: %v", err)
+	}
+	out := loadTestdata(t, "general_bind_gin", cfg)
+	assertBindBody(t, out, "/json", "GET", "Payload")
+	assertBindBody(t, out, "/list", "GET", "OnlyQuery")
 }

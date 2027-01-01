@@ -565,3 +565,58 @@ func dropNoBodyForGet(routes []*RouteInfo) {
 		}
 	}
 }
+
+// dropUnboundParams removes from each operation of a dispatching handler the
+// bound parameters its requests never get: those of a binding that reads them
+// on other verbs only (gin's ShouldBind outside a GET), and those bound in code
+// the verb does not run. A POST arm's `c.ShouldBind(&in)` says nothing about
+// the GET, and neither does one written after `if r.Method == GET { return }`.
+// A binding ahead of the dispatch runs for every verb, and stays.
+func dropUnboundParams(routes []*RouteInfo, flow func() *blockIndex) {
+	bound := func(p Parameter) bool { return len(p.sites) > 0 }
+	for _, route := range routes {
+		if !slices.ContainsFunc(route.Params, bound) {
+			continue
+		}
+		branches, scope := methodDispatchFor(route)
+		if len(branches) == 0 {
+			continue
+		}
+		ranges, _, open := dispatchRanges(branches)
+		arms := armScope{method: route.Method, ranges: ranges, open: open, scope: scope}
+		// The parameters are shared with the other verbs' copies.
+		route.Params = slices.DeleteFunc(slices.Clone(route.Params), func(p Parameter) bool {
+			return bound(p) && (!readsOnVerb(p.verbs, []string{route.Method}) || arms.neverReaches(p.sites, flow()))
+		})
+	}
+}
+
+// neverReaches reports whether method's requests cannot get to the call made
+// through these call sites. One site in the handler that method does not get to
+// is enough, as the sites are one chain. Missing facts answer false.
+func (a armScope) neverReaches(sites []codePos, flow *blockIndex) bool {
+	for _, s := range sites {
+		if !a.scope.contains(s) {
+			continue
+		}
+		for _, o := range a.open {
+			if s.line >= o.start && s.line <= o.end && slices.Contains(o.excludes, a.method) {
+				return true
+			}
+		}
+		if a.inArm(s.line) {
+			continue
+		}
+		if a.inAnyArm(s.line) && !a.inOpenArm(s.line) {
+			return true
+		}
+		// Every arm of method's above the site that ends in a return takes
+		// its requests with it.
+		for _, r := range a.ranges[a.method] {
+			if flow.exitsAhead(r, s) {
+				return true
+			}
+		}
+	}
+	return false
+}
