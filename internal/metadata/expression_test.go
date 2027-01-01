@@ -453,3 +453,40 @@ func f() {
 	lit := &ast.CompositeLit{Type: &ast.Ident{Name: "health"}}
 	assert.Empty(t, handleCompositeLit(lit, nil, "p", fset, meta).GetType())
 }
+
+func TestHandleCompositeLit_RecordsElidedElementTypes(t *testing.T) {
+	const src = `package p
+
+type Item struct{}
+
+var _ = [][2]*Item{1: {0: {}}}
+var _ = []Item{{}}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+	if _, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	meta := &Metadata{StringPool: NewStringPool()}
+
+	var got []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if ok && lit.Type == nil {
+			arg := ExprToCallArgument(lit, info, "p", fset, meta)
+			assert.Equal(t, KindCompositeLit, arg.GetKind())
+			assert.Equal(t, arg.GetType(), arg.X.GetRaw())
+			got = append(got, arg.GetType())
+		}
+		return true
+	})
+	assert.Equal(t, []string{"[2]*p.Item", "*p.Item", "p.Item"}, got)
+
+	arg := handleCompositeLit(&ast.CompositeLit{}, nil, "p", fset, meta)
+	assert.Empty(t, arg.GetType())
+	assert.Empty(t, arg.X.GetRaw())
+}
