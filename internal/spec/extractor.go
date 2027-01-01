@@ -3571,6 +3571,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites []codePos
 		// detached is the response's own (see ResponseInfo.detached).
 		detached func() bool
+		// byName is set on a body that is known only by the helper's name.
+		byName bool
 	}
 
 	saved := route.Response
@@ -3593,6 +3595,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites := make([]codePos, 0, len(cand.sites)+1)
 		sites = append(sites, cand.sites...)
 		sites = append(sites, codePos{file: file, line: line, col: col})
+		byName := e.matchedByName(cand.node)
 		siteID := cand.node.GetEdge().Callee.ID()
 		caller := cand.node.GetEdge().Caller.BaseID()
 		// Pairing reads positions in the frame's own function: a dispatched
@@ -3633,10 +3636,37 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// to the right verb branch.
 			resp.File, resp.Line = file, line
 			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached})
+			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached, byName: byName})
 		}
 	}
 	route.Response = saved
+	// What the helper's own code sends wins over what its name says. Looked up by
+	// call site: a helper used everywhere gives thousands of fragments.
+	type siteKey struct {
+		at    codePos
+		depth int
+	}
+	named := map[siteKey][]int{}
+	for i := range frags {
+		if n := len(frags[i].sites); frags[i].byName && n > 0 {
+			key := siteKey{frags[i].sites[n-1], n}
+			named[key] = append(named[key], i)
+		}
+	}
+	if len(named) > 0 {
+		written := map[*ResponseInfo]bool{}
+		for i := range frags {
+			g := &frags[i]
+			for n := len(g.sites) - 1; n > 0; n-- {
+				for _, at := range named[siteKey{g.sites[n-1], n}] {
+					if f := &frags[at]; writtenByCode(f.resp, f.sites, g.resp, g.sites) {
+						written[f.resp] = true
+					}
+				}
+			}
+		}
+		frags = slices.DeleteFunc(frags, func(f fragment) bool { return written[f.resp] })
+	}
 	var readable [][]codePos
 	for _, f := range frags {
 		if f.resp.HeaderDeclaration && !f.resp.runtimeByName {
@@ -5005,7 +5035,8 @@ func (e *Extractor) extractResponsesMatched(node TrackerNodeInterface, route *Ro
 	if idx := e.responseMatcherIndex(node); idx >= 0 {
 		// The match is memoized per edge; whether the call that entered this
 		// one is the write already is this node's own.
-		if p, ok := e.responseMatchers[idx].GetPattern().(ResponsePattern); ok && writtenByCaller(e.contextProvider, &p, node) {
+		if p, ok := e.responseMatchers[idx].GetPattern().(ResponsePattern); ok && (writtenByCaller(e.contextProvider, &p, node) ||
+			p.DestFromAnyArg && e.namedByStatus(idx, node.GetEdge())) {
 			return nil
 		}
 		return e.responseMatchers[idx].ExtractResponse(node, route)
@@ -6508,6 +6539,14 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			// the response must have been handed the writer somewhere (issue #302).
 			if !r.destResolver.AnyArgReachesWriter(node.GetEdge()) {
 				return nil
+			}
+			if i := r.namedBodyArg(node.GetEdge()); i != r.pattern.TypeArgIndex {
+				if i >= len(node.GetEdge().Args) {
+					return nil
+				}
+				shifted := *r
+				shifted.pattern.TypeArgIndex = i
+				r = &shifted
 			}
 		} else if dst, dstEdge := r.destination(node); dst != nil {
 			if r.destResolver.ShouldDrop(dst, dstEdge) {
