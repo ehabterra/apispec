@@ -33,6 +33,7 @@ func TestTestdata_ConvertedStatus(t *testing.T) {
 	noUnresolvedPlaceholders(t, out)
 	for at, want := range map[string]string{
 		"/created": "201", "/relayed": "202", "/short": "203", "/named": "409", "/branch": "200 201",
+		"/rewritten": "default", "/rewritten/relayed": "default", "/computed": "default",
 		"/cut": "default", "/wide": "default", "/fail": "409",
 	} {
 		op := opAt(t, out, "GET", at)

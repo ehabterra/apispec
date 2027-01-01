@@ -45,6 +45,19 @@ func wide(w http.ResponseWriter, code Wide) { w.WriteHeader(int(code)) }
 
 func fail(w http.ResponseWriter, f Fault) { w.WriteHeader(int(f.Status)) }
 
+// What these send is not what they are given.
+func rewritten(w http.ResponseWriter, code Code) {
+	code = refuse(code)
+	w.WriteHeader(int(code))
+}
+
+func relayRewritten(w http.ResponseWriter, code Code) {
+	code = refuse(code)
+	relay(w, code, User{})
+}
+
+func refuse(Code) Code { return 400 }
+
 func main() {
 	http.HandleFunc("GET /created", func(w http.ResponseWriter, r *http.Request) { send(w, 201, User{}) })
 	http.HandleFunc("GET /relayed", func(w http.ResponseWriter, r *http.Request) { relay(w, 202, User{}) })
@@ -64,6 +77,12 @@ func main() {
 	http.HandleFunc("GET /fail", func(w http.ResponseWriter, r *http.Request) {
 		f := newFault(409)
 		fail(w, f)
+	})
+	http.HandleFunc("GET /rewritten", func(w http.ResponseWriter, r *http.Request) { rewritten(w, 201) })
+	http.HandleFunc("GET /rewritten/relayed", func(w http.ResponseWriter, r *http.Request) { relayRewritten(w, 201) })
+	http.HandleFunc("GET /computed", func(w http.ResponseWriter, r *http.Request) {
+		code := int(refuse(201))
+		w.WriteHeader(code)
 	})
 	_ = http.ListenAndServe(":8080", nil)
 }

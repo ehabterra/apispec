@@ -6622,7 +6622,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	if r.pattern.StatusFromArg && len(edge.Args) > r.pattern.StatusArgIndex {
 		// `WriteHeader(int(code))` sends what code holds.
 		written := edge.Args[r.pattern.StatusArgIndex]
-		statusArg := keptInteger(written)
+		statusArg := statusOperand(written, edge)
 		statusStr := r.contextProvider.GetArgumentInfo(statusArg)
 		if status, ok := r.schemaMapper.MapStatusCode(statusStr); ok {
 			statusResolved = true
@@ -6644,7 +6644,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			statusResolved = true
 			respInfo.StatusInFrame = true
 			respInfo.StatusCode = status
-		} else if callerArg := statusSource(statusArg, node); callerArg != statusArg {
+		} else if callerArg := statusSource(statusArg, node, statusArg != written); callerArg != statusArg {
 			// The status arg is a parameter threaded through one or more
 			// response helpers — e.g. WriteHeader(status) inside
 			// respondJSON(w, status, v), itself called from
@@ -6844,7 +6844,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// patterns whose status arg is an opaque ident (e.g. RespondWithError(w,
 	// err)) still produce responses when the branches encode the codes.
 	if r.pattern.StatusFromArg && len(edge.Args) > r.pattern.StatusArgIndex {
-		statusArg := keptInteger(edge.Args[r.pattern.StatusArgIndex])
+		statusArg := statusOperand(edge.Args[r.pattern.StatusArgIndex], edge)
 		expanded, _ := statusesFromSwitch(statusArg, node)
 		residue := false
 		if len(expanded) == 0 {
@@ -7600,21 +7600,44 @@ func keptInteger(arg *metadata.CallArgument) *metadata.CallArgument {
 	return arg
 }
 
-// statusSource is resolveArgThroughParams for a status: a conversion that a
-// helper makes on the way, `write(w, int(code))`, does not end the trace.
-func statusSource(arg *metadata.CallArgument, node TrackerNodeInterface) *metadata.CallArgument {
-	for range paramHopLimit {
-		next, at := paramViaParent(arg, node, false)
-		if next == nil {
-			break
-		}
-		arg = keptInteger(next)
-		if at == nil {
-			break
-		}
-		node = at
+// statusOperand is keptInteger for the status of the call at edge. A parameter
+// that its function writes again does not hold what the caller passed, so the
+// conversion of it is left as it is.
+func statusOperand(written *metadata.CallArgument, edge *metadata.CallGraphEdge) *metadata.CallArgument {
+	kept := keptInteger(written)
+	if kept != written && kept.GetKind() == metadata.KindIdent && kept.Param &&
+		overwritesParam(edge.Caller, kept.GetName(), callPoint(edge).pos) {
+		return written
 	}
-	return arg
+	return kept
+}
+
+// statusSource is resolveArgThroughParams for a status: a conversion that a
+// helper makes on the way, `write(w, int(code))`, does not end the trace. Once
+// there is one, converted included, no function on the way may write the
+// parameter again.
+func statusSource(arg *metadata.CallArgument, node TrackerNodeInterface, converted bool) *metadata.CallArgument {
+	follow := func(value bool) (*metadata.CallArgument, bool) {
+		arg, node, passed := arg, node, false
+		for range paramHopLimit {
+			next, at := paramViaParent(arg, node, value)
+			if next == nil {
+				break
+			}
+			arg = keptInteger(next)
+			passed = passed || arg != next
+			if at == nil {
+				break
+			}
+			node = at
+		}
+		return arg, passed
+	}
+	source, passed := follow(false)
+	if converted || passed {
+		source, _ = follow(true)
+	}
+	return source
 }
 
 // statusFromConstructorField resolves a status argument shaped like `x.Field`
@@ -8049,7 +8072,10 @@ func (r *ResponsePatternMatcherImpl) statusCodeOfValue(value *metadata.CallArgum
 	if value == nil {
 		return 0, false
 	}
-	value = keptInteger(value)
+	// Not into a call: what it returns is not what it is given.
+	if kept := keptInteger(value); kept.GetKind() != metadata.KindCall {
+		value = kept
+	}
 	if value.GetKind() == metadata.KindCall {
 		// Accept a constructor's status only when EXACTLY ONE argument parses as
 		// a status — otherwise which numeric field is the HTTP status is a guess
