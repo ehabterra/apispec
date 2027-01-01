@@ -1195,7 +1195,6 @@ mux_variadic_methods
 named_container_limits
 named_element_limits
 named_renderer
-  GET /converted
 named_underlying_types
 nested_mount_helper
 nested_mount_helper_gin
