@@ -51,7 +51,8 @@ func TestTestdata_MuxMatcherBeforePrefix(t *testing.T) {
 // known does not take the name of a parameter the program declares: two in one path
 // were both {base}.
 func TestTestdata_MuxPrefixNames(t *testing.T) {
-	out, err := NewGenerator(spec.DefaultMuxConfig()).GenerateFromDirectory(filepath.Join("..", "testdata", "mux_prefix_names"))
+	gen := NewGenerator(spec.DefaultMuxConfig())
+	out, err := gen.GenerateFromDirectory(filepath.Join("..", "testdata", "mux_prefix_names"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,4 +65,7 @@ func TestTestdata_MuxPrefixNames(t *testing.T) {
 		"/c/{base}/{base2}/{wildcard}": get,
 		"/d/{base}/{base2}/{wildcard}": get,
 	})
+	if left := gen.UnresolvedPaths(); len(left) != 1 || left[0].Method != "PUT" {
+		t.Errorf("reported %v, want the PUT below two unknown prefixes", left)
+	}
 }

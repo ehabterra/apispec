@@ -19,5 +19,9 @@ func main() {
 	r.Methods("GET").PathPrefix("/c").PathPrefix(base()).PathPrefix(base()).HandlerFunc(h)
 	s := r.PathPrefix("/d/{base}").Subrouter()
 	s.Methods("GET").PathPrefix(base()).HandlerFunc(h)
+
+	// The place of this one is not known at all: reported, not documented.
+	u := r.PathPrefix(base()).Subrouter()
+	u.Methods("PUT").PathPrefix(base()).HandlerFunc(h)
 	_ = http.ListenAndServe(":3000", r)
 }

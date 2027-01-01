@@ -2688,6 +2688,10 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	if routeInfo.Path == "" && !routeInfo.PathEmpty && !routeInfo.PathFromMount && routeInfo.Handler != "" && !routeInfo.mayServeRouter {
 		if prefix, name := e.prefixLaterInChain(node); name != "" {
 			outer := routeInfo.DynamicParams
+			// Two synthesized names stay two: merged, one of them would read as a
+			// parameter that the program declares.
+			prefix.Path, prefix.DynamicParams = disambiguateDynamicNames(
+				prefix.Path, prefix.DynamicParams, templateParamNames(routeInfo.MountPath, outer))
 			routeInfo.PathUnresolved = pathIsAllPlaceholders(prefix.Path, prefix.DynamicParams)
 			routeInfo.Path = appendCatchAll(prefix.Path, name)
 			routeInfo.PathCatchAllAppended = true

@@ -394,6 +394,7 @@ mux_prefix_names GET /a/{base}
 mux_prefix_names GET /b/{base}
 mux_prefix_names GET /c
 mux_prefix_names GET /d/{base}
+mux_prefix_names PUT
 mux_strip_prefix_mount ANY /static/
 mux_strip_prefix_mount GET /a/b/s
 mux_strip_prefix_mount GET /a/x/c/t
