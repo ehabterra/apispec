@@ -61,6 +61,10 @@ type Route struct {
 	Lost bool
 	// Holes names the parts of Path that are not known.
 	Holes []string
+	// Listed says that the route's own part of Path is an entry of a list that is
+	// only filled when the program runs, and nothing else: it stands for as many
+	// routes as there are entries then.
+	Listed bool
 	// Sites are the calls the registration was reached through, itself included,
 	// each written as the position it starts at.
 	Sites []string
@@ -371,7 +375,13 @@ func compareRoutes(a, b Route) int {
 		cmp.Compare(a.Handler, b.Handler)); c != 0 {
 		return c
 	}
-	return cmp.Compare(flat(a), flat(b))
+	if c := cmp.Compare(flat(a), flat(b)); c != 0 || a.Listed == b.Listed {
+		return c
+	}
+	if b.Listed {
+		return -1
+	}
+	return 1
 }
 
 // ---- from registrations to routes ----
@@ -417,6 +427,7 @@ func (in *interp) routes() (out []Route) {
 			rt.Group = beginning(rt.Path, on.fw.join(p.base, on.within()))
 			rt.Lost, rt.via = p.lost, p.via
 			rt.Holes, rt.from = holes(distinct(p.path)), r.from
+			rt.Listed = listed(p.path, rt.Group)
 			mw := in.chain(p.mw, r.own)
 			rt.Middleware, rt.by = in.lists(mw), in.guardsOf(mw, r.pos)
 			rt.Handler, rt.Handlers = in.nameOf(r.handler), in.functions(r.runs)
@@ -427,6 +438,23 @@ func (in *interp) routes() (out []Route) {
 		}
 	}
 	return withDefaults(out, raw)
+}
+
+// listed reports whether what path has after group is holes, and an entry of a
+// list among them. The holes of path are still marked.
+func listed(path, group string) bool {
+	own := strings.Split(strings.Trim(path, "/"), "/")
+	if g := strings.Trim(group, "/"); g != "" {
+		own = own[min(strings.Count(g, "/")+1, len(own)):]
+	}
+	entry := false
+	for i, part := range strings.Split(strings.Join(own, ""), holeMark) {
+		if i%2 == 0 && part != "" {
+			return false
+		}
+		entry = entry || i%2 == 1 && strings.HasPrefix(part, entryMark)
+	}
+	return entry
 }
 
 // beginning is as much of a path as group covers.
@@ -889,7 +917,7 @@ func (in *interp) nameOf(v value) string {
 				out = append(out, a.t.String())
 			}
 		case aUnk:
-			out = append(out, "?"+a.label)
+			out = append(out, "?"+bare(a.label))
 		case aNull:
 		default:
 			out = append(out, "?")

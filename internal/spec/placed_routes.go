@@ -35,6 +35,9 @@ type PlacedRoute struct {
 	Group string
 	// Holes names the parts of Path, written {name}, that are not known.
 	Holes []string
+	// Listed marks a route that stands for the entries of a list which is only
+	// filled when the program runs.
+	Listed bool
 	// NoPath marks a route that names no path.
 	NoPath  bool
 	Handler string
@@ -250,7 +253,7 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		p := placed[i]
 		same := func(j int) bool {
 			q := placed[j]
-			return p.Path == q.Path && p.Handler == q.Handler && sameSet(p.Verbs, q.Verbs)
+			return p.Path == q.Path && p.Handler == q.Handler && p.Listed == q.Listed && sameSet(p.Verbs, q.Verbs)
 		}
 		if slices.ContainsFunc(at[:n], same) {
 			continue
@@ -473,7 +476,7 @@ func placeOne(r *RouteInfo, p PlacedRoute) *RouteInfo {
 		}
 		c.PathUnresolved = len(p.Holes) > 0 && pathIsAllPlaceholders(ownedPath(&c, c.OpenAPIPath()), p.Holes)
 	}
-	c.PrefixUnknown, c.GroupUnknown, c.VariableUnknown = false, false, false
+	c.PrefixUnknown, c.GroupUnknown, c.VariableUnknown, c.Listed = false, false, false, p.Listed
 	if len(p.Verbs) > 0 && !r.ownPattern {
 		have := append([]string{r.Method}, r.ExtraMethods...)
 		verbs := slices.DeleteFunc(slices.Clone(p.Verbs), func(v string) bool {

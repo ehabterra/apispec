@@ -143,6 +143,9 @@ func undocumentablePath(route *RouteInfo) (string, bool) {
 	if route.VariableUnknown {
 		return "it is registered in a function called through a variable, and the call does not tell its path", true
 	}
+	if route.Listed {
+		return "its path is in a list that is filled when the program runs", true
+	}
 	final := route.OpenAPIPath()
 	if route.PathUnresolved && pathIsAllPlaceholders(ownedPath(route, final), route.DynamicParams) {
 		return "no part of its path could be read", true
