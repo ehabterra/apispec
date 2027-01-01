@@ -15,6 +15,7 @@
 package generator
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,7 +35,7 @@ func TestTestdata_ChiWithVariable(t *testing.T) {
 	guard := func(name, scheme string) spec.SecurityMapping {
 		return spec.SecurityMapping{FunctionNameRegex: "^" + name + "$", Schemes: []spec.SecurityRequirement{{scheme: {}}}}
 	}
-	cases := map[string]map[string]string{ // fixture -> schemes -> paths
+	cases := map[string]map[string]string{ // fixture -> schemes, all of them needed -> paths
 		"chi_with_variable": {
 			"bearerAuth": `/assigned /captured /chain /chained /derived /derived_chained /fn/func/in /g1/g_litparam/guard
 				/g2/g_two/guard /g_method_x/guard /grouped /grp /h1/h_before/later /h_cond /h_early/guard
@@ -74,16 +75,14 @@ func TestTestdata_ChiWithVariable(t *testing.T) {
 			}
 			assertExactOperations(t, out, operations)
 			for path, item := range out.Paths {
+				// Every scheme of one requirement is needed; one of several is enough.
 				var got []string
 				if item.Get != nil && item.Get.Security != nil {
 					for _, requirement := range *item.Get.Security {
-						for scheme := range requirement {
-							got = append(got, scheme)
-						}
+						got = append(got, strings.Join(slices.Sorted(maps.Keys(requirement)), " "))
 					}
 				}
-				slices.Sort(got)
-				if s := strings.Join(slices.Compact(got), " "); s != guards[path] {
+				if s := strings.Join(got, " or "); s != guards[path] || len(got) > 1 {
 					t.Errorf("GET %s: guarded by %q, want %q", path, s, guards[path])
 				}
 			}
