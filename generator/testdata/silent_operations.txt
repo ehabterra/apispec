@@ -1,0 +1,1481 @@
+# The operations of each fixture that document nothing of their handler.
+# Written by: go test ./generator -run TestTestdata_ValidOpenAPIDocument -update-served-gaps
+# A new line under a fixture that was here before is a handler that is not read any more.
+anonymous_struct
+another_chi_router
+append_chain_handler_fiber
+append_chain_handler_gin
+  POST /aliased
+  POST /all-but
+  POST /altered
+  POST /array
+  POST /branch
+  POST /called
+  POST /capped
+  POST /carried
+  POST /cleared
+  POST /closed-on
+  POST /closed-on/first
+  POST /converted-on
+  POST /counted
+  POST /cramped
+  POST /emptied
+  POST /emptied-on
+  POST /extended
+  POST /factory
+  POST /factory-cut
+  POST /fewer
+  POST /first-only
+  POST /front
+  POST /grouped
+  POST /handed-any
+  POST /handed-on
+  POST /mapped
+  POST /midway
+  POST /ordered
+  POST /passed-array
+  POST /passed-pointer
+  POST /past-end
+  POST /patched
+  POST /plain/aliased
+  POST /plain/all-but
+  POST /plain/altered
+  POST /plain/array
+  POST /plain/behind-on
+  POST /plain/branch
+  POST /plain/carried
+  POST /plain/cleared
+  POST /plain/closed-on
+  POST /plain/closed-on/first
+  POST /plain/converted-on
+  POST /plain/cramped
+  POST /plain/emptied
+  POST /plain/emptied-after
+  POST /plain/emptied-on
+  POST /plain/every-verb
+  POST /plain/extended
+  POST /plain/factory
+  POST /plain/factory-cut
+  POST /plain/fewer
+  POST /plain/first-only
+  POST /plain/first/maybe
+  POST /plain/front
+  POST /plain/grouped
+  POST /plain/handed-any
+  POST /plain/handed-on
+  POST /plain/midway
+  POST /plain/passed-array
+  POST /plain/passed-pointer
+  POST /plain/past-end
+  POST /plain/pointed
+  POST /plain/pointed-at
+  POST /plain/refilled
+  POST /plain/refilled-own
+  POST /plain/rest
+  POST /plain/reused
+  POST /plain/roomier
+  POST /plain/sliced-maybe
+  POST /plain/sliced-patched
+  POST /plain/swapped
+  POST /plain/underneath
+  POST /plain/unsure
+  POST /pointed
+  POST /pointed-at
+  POST /prepended
+  POST /replaced
+  POST /rest
+  POST /reused
+  POST /reversed
+  POST /rewritten
+  POST /roomier
+  POST /shadowed
+  POST /sliced-maybe
+  POST /sliced-patched
+  POST /swapped
+  POST /underneath
+  POST /unsure
+  PUT /afterwards
+  PUT /plain/afterwards
+append_spread_handler
+  GET /empty
+  GET /nospread
+array_untyped_schemas
+auth_chi_with
+  GET /health
+  GET /users/{id}
+auth_copied_mw_chi
+  GET /copies-open
+  GET /copy
+  GET /copy-open
+  GET /copy-typed
+  GET /copy-var
+  GET /copy2
+  GET /direct
+  GET /direct-sibling
+  GET /field-copy
+  GET /field-direct
+  GET /group
+  GET /group-sibling
+  GET /guse-open/all
+  GET /guse-sibling
+  GET /guse/all
+  GET /l-alias
+  GET /l-alias-sibling
+  GET /l-fill
+  GET /l-fill-sibling
+  GET /l-same
+  GET /l-same-sibling
+  GET /l-store
+  GET /l-store-open
+  GET /l-store-open-sibling
+  GET /l-store-route
+  GET /l-store-route-sibling
+  GET /l-store-sibling
+  GET /lit-copy
+  GET /lit-sibling
+  GET /mount-sibling
+  GET /mount/x
+  GET /open-open
+  GET /param-copy
+  GET /param-direct
+  GET /param-sibling
+  GET /pkgvar
+  GET /pkgvar-copy
+  GET /range-lit
+  GET /range-open
+  GET /range-sibling
+  GET /range-var
+  GET /route-sibling
+  GET /route/x
+  GET /same
+  GET /same-sibling
+  GET /snap-guarded
+  GET /snap-open
+  GET /snap-sibling
+  GET /sp-app
+  GET /sp-app-sibling
+  GET /sp-auth
+  GET /sp-auth-sibling
+  GET /sp-maybe
+  GET /sp-maybe-sibling
+  GET /sp-std
+  GET /sp-std-sibling
+  GET /swap-guarded
+  GET /swap-open
+  GET /u-branch
+  GET /u-branch-sibling
+  GET /u-cond-sibling
+  GET /u-cond/x
+  GET /u-cycle
+  GET /u-cycle-sibling
+  GET /u-held
+  GET /u-held-sibling
+  GET /u-index
+  GET /u-index-sibling
+auth_copied_mw_echo
+auth_copied_mw_fiber
+auth_copied_mw_gin
+auth_copied_mw_http
+  POST /copies-open
+  POST /copy
+  POST /copy-open
+  POST /copy-typed
+  POST /copy-var
+  POST /copy2
+  POST /direct
+  POST /lit-copy
+  POST /lit-sibling
+  POST /method-copy
+  POST /method-sibling
+  POST /open-open
+  POST /param-copy
+  POST /param-direct
+  POST /param-sibling
+  POST /range-lit
+  POST /range-open
+  POST /range-sibling
+  POST /range-var
+  POST /same
+  POST /same-sibling
+  POST /snap-guarded
+  POST /snap-open
+  POST /snap-sibling
+  POST /swap-guarded
+  POST /swap-open
+  POST /u-branch
+  POST /u-branch-sibling
+  POST /u-cycle
+  POST /u-cycle-sibling
+  POST /u-held
+  POST /u-held-sibling
+  POST /u-index
+  POST /u-index-sibling
+auth_copied_mw_mux
+  GET /copy-open/x
+  GET /copy-sibling
+  GET /copy/x
+  GET /copy2-sibling
+  GET /copy2/x
+  GET /direct-sibling
+  GET /direct/x
+  GET /guse-open/all
+  GET /guse-sibling
+  GET /guse/all
+  GET /param-copy/x
+  GET /param-direct/x
+  GET /same-sibling
+  GET /same/x
+  GET /snap-guarded/x
+  GET /snap-open/x
+  GET /snap-sibling
+  GET /swap-guarded/x
+  GET /swap-open/x
+  GET /u-branch-sibling
+  GET /u-branch/x
+  GET /u-cond-sibling
+  GET /u-cond/x
+  GET /u-held-sibling
+  GET /u-held/x
+  GET /u-index-sibling
+  GET /u-index/x
+  POST /u-wrap-branch
+  POST /u-wrap-cycle
+  POST /u-wrap-sibling
+  POST /wrap-copy
+  POST /wrap-copy2
+  POST /wrap-direct
+  POST /wrap-open
+  POST /wrap-param-copy
+  POST /wrap-param-direct
+  POST /wrap-sibling
+  POST /wrap-snap-guarded
+  POST /wrap-snap-open
+  POST /wrap-snap-sibling
+auth_credential_param
+auth_echo_group
+auth_echo_keylookup
+auth_echo_var_wrapper
+auth_fiber_group
+auth_fiber_keylookup
+auth_gin_perroute
+auth_library_refusal_chi
+auth_library_refusal_echo
+  GET /handler
+auth_library_refusal_fiber
+  GET /handler
+auth_library_refusal_gin
+  GET /handler
+auth_library_refusal_mux
+auth_lists_mw_chi
+  GET /empty-lit
+  GET /empty-lit-sib
+  GET /empty-make
+  GET /empty-make-sib
+  GET /empty-var
+  GET /empty-var-sib
+  GET /field-auth
+  GET /field-auth-sib
+  GET /field-authc
+  GET /field-authc-sib
+  GET /field-ord
+  GET /field-ord-sib
+  GET /field-ordc
+  GET /field-ordc-sib
+  GET /literal-auth
+  GET /literal-auth-sib
+  GET /literal-authc
+  GET /literal-authc-sib
+  GET /literal-ord
+  GET /literal-ord-sib
+  GET /literal-ordc
+  GET /literal-ordc-sib
+  GET /make0-auth
+  GET /make0-auth-sib
+  GET /make0-authc
+  GET /make0-authc-sib
+  GET /make0-ord
+  GET /make0-ord-sib
+  GET /make0-ordc
+  GET /make0-ordc-sib
+  GET /makeN-auth
+  GET /makeN-auth-sib
+  GET /makeN-authc
+  GET /makeN-authc-sib
+  GET /makeN-ord
+  GET /makeN-ord-sib
+  GET /makeN-ordc
+  GET /makeN-ordc-sib
+  GET /param-auth
+  GET /param-auth-sib
+  GET /param-authc
+  GET /param-authc-sib
+  GET /param-ord
+  GET /param-ord-sib
+  GET /param-ordc
+  GET /param-ordc-sib
+  GET /pkgvar-auth
+  GET /pkgvar-auth-sib
+  GET /pkgvar-authc
+  GET /pkgvar-authc-sib
+  GET /pkgvar-ord
+  GET /pkgvar-ord-sib
+  GET /pkgvar-ordc
+  GET /pkgvar-ordc-sib
+  GET /returned-auth
+  GET /returned-auth-sib
+  GET /returned-authc
+  GET /returned-authc-sib
+  GET /returned-ord
+  GET /returned-ord-sib
+  GET /returned-ordc
+  GET /returned-ordc-sib
+  GET /several-auth
+  GET /several-auth-sib
+  GET /several-authc
+  GET /several-authc-sib
+  GET /several-ord
+  GET /several-ord-sib
+  GET /several-ordc
+  GET /several-ordc-sib
+  GET /spreadapp-auth
+  GET /spreadapp-auth-sib
+  GET /spreadapp-authc
+  GET /spreadapp-authc-sib
+  GET /spreadapp-ord
+  GET /spreadapp-ord-sib
+  GET /spreadapp-ordc
+  GET /spreadapp-ordc-sib
+  GET /var-auth
+  GET /var-auth-sib
+  GET /var-authc
+  GET /var-authc-sib
+  GET /var-ord
+  GET /var-ord-sib
+  GET /var-ordc
+  GET /var-ordc-sib
+auth_lists_mw_gin
+auth_literal_mw_chi
+  GET /group/x
+  GET /inline
+  GET /inline-log
+  GET /inline-sibling
+  GET /returned
+  GET /use/x
+  GET /variable
+auth_literal_mw_echo
+  GET /group/x
+  GET /inline
+  GET /inline-log
+  GET /inline-sibling
+  GET /returned
+  GET /use/x
+  GET /variable
+auth_literal_mw_fiber
+  GET /group/x
+  GET /inline-log
+  GET /inline-sibling
+  GET /use/x
+auth_literal_mw_gin
+  GET /group/x
+  GET /guest/inline
+  GET /guest/named
+  GET /guest/variable
+  GET /inline-helper
+  GET /inline-log
+  GET /inline-sibling
+  GET /listed/x
+  GET /recv-inline
+  GET /recv-named
+  GET /recv-variable
+  GET /use-log/x
+  GET /use/x
+  GET /variable-log
+auth_literal_mw_http
+  POST /inline
+  POST /inline-log
+  POST /open
+  POST /returned
+  POST /variable
+  POST /variable-log
+auth_literal_mw_mux
+  GET /conv/x
+  GET /open
+  GET /returned/x
+  GET /use-log/x
+  GET /use/x
+  GET /variable/x
+  GET /wrapped
+auth_middleware_clauses_gin
+auth_middleware_closures_chi
+  GET /above/jwt
+  GET /b1/unknown
+  GET /b2/open
+  GET /basic-open
+  GET /br/unknown
+  GET /declparam-set-jwt/x
+  GET /dp/unknown
+  GET /group-jwt
+  GET /gwith-jwt
+  GET /gwith-open
+  GET /inw-after-unknown
+  GET /inw/jwt
+  GET /loop-jwt
+  GET /m/jwt
+  GET /mv/jwt
+  GET /n1/n2/jwt
+  GET /n1/open
+  GET /own/open
+  GET /own2/jwt
+  GET /ownonly/jwt
+  GET /ownseq/jwt
+  GET /ownseq/open
+  GET /recv-closure-jwt
+  GET /recv-jwt
+  GET /recv-litparam-open
+  GET /route/jwt
+  GET /stored/jwt
+auth_middleware_params_gin
+auth_middleware_rangelist_gin
+auth_middleware_scopes_gin
+auth_mux_subrouter
+  POST /api/me
+  POST /health
+auth_nethttp_wrap
+auth_outside_mw_chi
+  GET /q-call
+  GET /q-call-copy
+  GET /q-call-copy-sib
+  GET /q-call-sib
+  GET /q-field
+  GET /q-field-copy
+  GET /q-field-copy-sib
+  GET /q-field-sib
+  GET /q-index-param
+  GET /q-index-param-sib
+  GET /q-loop-log
+  GET /q-loop-log-sib
+  GET /q-loop-param
+  GET /q-loop-param-sib
+  GET /q-map-field
+  GET /q-map-field-ok
+  GET /q-map-field-ok-sib
+  GET /q-map-field-sib
+  GET /q-map-pkg
+  GET /q-map-pkg-sib
+  GET /q-param
+  GET /q-param-append
+  GET /q-param-append-sib
+  GET /q-param-copy
+  GET /q-param-copy-sib
+  GET /q-param-sib
+  GET /q-pkg
+  GET /q-pkg-sib
+  GET /q-reslice-param
+  GET /q-reslice-param-sib
+  GET /q-shadow-param
+  GET /q-shadow-param-sib
+  GET /q-std-plus-param
+  GET /q-std-plus-param-sib
+  GET /setup
+  GET /w-cycle
+  GET /w-cycle-sib
+  GET /w-fill
+  GET /w-fill-sib
+  GET /w-index
+  GET /w-index-sib
+  GET /w-loop-guard
+  GET /w-loop-guard-sib
+  GET /w-map
+  GET /w-map-sib
+  GET /w-param-guard
+  GET /w-param-guard-sib
+  GET /w-param-plus-guard
+  GET /w-param-plus-guard-sib
+  GET /w-reslice
+  GET /w-reslice-sib
+  GET /w-store
+  GET /w-store-sib
+auth_outside_mw_gin
+auth_plumbing_mw_chi
+  GET /any
+  GET /guarded
+  GET /plain
+  GET /ranging
+  GET /spreading
+auth_reassigned_mw_chi
+  GET /late-protected
+  GET /open
+  GET /open2
+  GET /protected
+  GET /undecided
+auth_reassigned_mw_echo
+auth_reassigned_mw_fiber
+auth_reassigned_mw_gin
+auth_reassigned_mw_mux
+  GET /undecided/x
+  GET /use1/x
+  GET /use2/x
+auth_spread_mw_chi
+  GET /app
+  GET /app-sibling
+  GET /from-guard
+  GET /from-guard-sibling
+  GET /from-plumbing
+  GET /from-plumbing-sibling
+  GET /from-tuple
+  GET /from-tuple-sibling
+  GET /jwt
+  GET /jwt-sibling
+  GET /std
+  GET /std-sibling
+  GET /with
+auth_spread_mw_gin
+auth_stored_mw_chi
+  GET /alias-index-GL
+  GET /alias-index-GL-sib
+  GET /alias-index-LG
+  GET /alias-index-LG-sib
+  GET /alias-method-GL
+  GET /alias-method-GL-sib
+  GET /alias-method-LG
+  GET /alias-method-LG-sib
+  GET /arr-alias-GL
+  GET /arr-alias-GL-sib
+  GET /arr-alias-LG
+  GET /arr-alias-LG-sib
+  GET /arr-copy-GL
+  GET /arr-copy-GL-sib
+  GET /arr-copy-LG
+  GET /arr-copy-LG-sib
+  GET /arr-filled-GL
+  GET /arr-filled-GL-sib
+  GET /arr-filled-LG
+  GET /arr-filled-LG-sib
+  GET /arr-filled-range-GL
+  GET /arr-filled-range-GL-sib
+  GET /arr-filled-range-LG
+  GET /arr-filled-range-LG-sib
+  GET /arr-helper-GL
+  GET /arr-helper-GL-sib
+  GET /arr-helper-LG
+  GET /arr-helper-LG-sib
+  GET /arr-index-GL
+  GET /arr-index-GL-sib
+  GET /arr-index-LG
+  GET /arr-index-LG-sib
+  GET /arr-part-GL
+  GET /arr-part-GL-sib
+  GET /arr-part-LG
+  GET /arr-part-LG-sib
+  GET /arr-reassign-GL
+  GET /arr-reassign-GL-sib
+  GET /arr-reassign-LG
+  GET /arr-reassign-LG-sib
+  GET /map-alias-GL
+  GET /map-alias-GL-sib
+  GET /map-alias-LG
+  GET /map-alias-LG-sib
+  GET /map-copy-GL
+  GET /map-copy-GL-sib
+  GET /map-copy-LG
+  GET /map-copy-LG-sib
+  GET /map-helper-GL
+  GET /map-helper-GL-sib
+  GET /map-helper-LG
+  GET /map-helper-LG-sib
+  GET /map-index-GL
+  GET /map-index-GL-sib
+  GET /map-index-LG
+  GET /map-index-LG-sib
+  GET /map-reassign-GL
+  GET /map-reassign-GL-sib
+  GET /map-reassign-LG
+  GET /map-reassign-LG-sib
+  GET /map-redo-GL
+  GET /map-redo-GL-sib
+  GET /map-redo-LG
+  GET /map-redo-LG-sib
+  GET /narr-index-GL
+  GET /narr-index-GL-sib
+  GET /narr-index-LG
+  GET /narr-index-LG-sib
+  GET /narr-method-GL
+  GET /narr-method-GL-sib
+  GET /narr-method-LG
+  GET /narr-method-LG-sib
+  GET /nmap-index-GL
+  GET /nmap-index-GL-sib
+  GET /nmap-index-LG
+  GET /nmap-index-LG-sib
+  GET /nmap-method-GL
+  GET /nmap-method-GL-sib
+  GET /nmap-method-LG
+  GET /nmap-method-LG-sib
+  GET /param-GL
+  GET /param-GL-sib
+  GET /param-LG
+  GET /param-LG-sib
+auth_stored_mw_gin
+auth_unmapped_chi
+auth_unmapped_echo
+auth_unmapped_echo5
+auth_unmapped_fiber
+auth_unmapped_fiber3
+auth_unmapped_gin
+auth_unmapped_mux
+barren_subtree
+binary_body_arg
+body_source
+bodyless_status
+bound_helper_leak
+bound_helper_leak_gin
+branch_func_var_chi
+  GET /sub/sub-a
+  GET /sub/sub-b
+branch_status_scope
+branched_status_constructor
+builder_chain_routes
+builder_chain_var_path
+builder_cross_package
+call_body
+call_return_origin
+caller_content_type_helper
+captured_group_alias
+captured_group_auth_chi
+  GET /a/lit
+  GET /a/outside
+  GET /b/other
+  GET /c/x
+  GET /d/x
+  GET /e1/x
+  GET /e2/y
+  GET /fa/ya
+  GET /fb/x
+  GET /o/x
+  GET /u/x
+captured_group_auth_echo
+captured_group_auth_fiber
+captured_group_auth_gin
+captured_group_chi
+captured_group_echo
+captured_group_fiber
+captured_group_gin
+captured_group_mux
+captured_group_scoped
+captured_param_opt_in_chi
+captured_param_opt_in_gin
+captured_param_shapes_chi
+  GET /grp/in
+  GET /loc/a
+  GET /r1
+  GET /rs
+  GET /shl/b
+captured_param_shapes_echo
+  GET /grp/in
+  GET /loc/a
+  GET /r1
+  GET /rs
+  GET /shl/b
+captured_param_shapes_fiber
+  GET /grp/in
+  GET /loc/a
+  GET /r1
+  GET /rs
+  GET /shl/b
+captured_param_shapes_gin
+  GET /grp/in
+  GET /loc/a
+  GET /r1
+  GET /rs
+  GET /shl/b
+captured_param_shapes_mux
+  GET /grp/in
+  GET /loc/a
+  GET /r1
+  GET /rs
+  GET /shl/b
+captured_value_roles_gin
+catchall_routes
+chained_group_variable
+chained_group_variable_echo
+chained_group_variable_fiber
+chained_helper_first
+chained_helper_result
+chained_library_handler
+  GET /e
+chained_methods_subrouter
+chained_multi_route_chi
+  DELETE /c2
+  GET /c1
+  GET /m1
+  GET /x
+  POST /m2
+  POST /sib
+  POST /y
+  PUT /z
+chained_multi_route_echo
+chained_multi_route_fiber
+chained_multi_route_gin
+chained_multi_route_mux
+chained_subrouter_variable
+chained_wrapper
+chained_write_mount_chi
+chi
+chi_handler_router
+chi_method_handle
+  GET /metrics
+chi_middleware_recv_shadow
+chi_mount_through_middleware
+chi_outer_router_route
+chi_receiver_name_collision
+chi_with_report
+cli_action_cross_package
+cli_action_routes
+cli_entrypoint_routes
+closure_local_producer
+closure_operation_ids
+cobra_entrypoint_closure
+  GET /api/ping
+  POST /api/items
+cobra_entrypoint_routes
+complex_chi_router
+concat_path
+config_list_merge
+config_var_param_name
+constant_package_name
+constructor_result_qualified
+container_limits
+copied_group_cut_gin
+copied_group_guard_fiber
+copied_group_guard_gin
+  GET /base/direct
+  GET /base/helped
+  GET /direct
+  GET /helped
+  GET /pub/open-helped
+  GET /pub/priv/open-helped
+  GET /pub/priv/x
+  GET /pub/x
+copied_group_if_fiber
+copied_group_if_gin
+  GET /api-helped
+  GET /base/api-helped
+  GET /base/direct
+  GET /base/sub/inner
+  GET /direct
+  GET /health
+  GET /pub/a/b/c
+  GET /pub/a/c
+  GET /pub/b/c
+  GET /pub/c
+  GET /pub/helped
+  GET /pub/only/x
+  GET /pub/priv/helped
+  GET /pub/priv/x
+  GET /pub/taken/tx
+  GET /pub/x
+  GET /sub/inner
+copied_param_mount_chi
+copied_param_mw_gin
+copied_param_values_chi
+copied_param_values_gin
+cross_framework_mount
+cross_package_constructor_status
+cyclic_graph
+declared_media_type_gin
+declared_media_type_serializer
+dense_graph
+deprecated_handlers
+deprecated_handlers_gin
+derived_body_arg
+discard_sink
+downstream_client_not_response
+dynamic_mount_prefix
+dynamic_prefix_name_collision
+  GET /api/v1/v1/tail
+  GET /e/{path}/{path2}/x
+  GET /v1/v1/twice
+  GET /{path2}/a/folders/import/{path}
+  GET /{path2}/b/items/{path}
+  GET /{path2}/f/{path}/y
+  GET /{path}/c/{path2}/inner/leaf
+  GET /{path}/d/things/{id}
+  GET /{path}/g/{path2}/g2/{path3}/g3/deep
+dynamic_prefix_name_collision_chi
+  GET /api/v1/v1/tail
+  GET /e/{path}/{path2}/x
+  GET /v1/v1/twice
+  GET /{path2}/a/item/{path}
+  GET /{path2}/f/{path}/y
+  GET /{path}/a/import/{wildcard}
+  GET /{path}/c/{path2}/inner/leaf
+  GET /{path}/g/{path2}/g2/{path3}/g3/deep
+  GET /{path}/outer/{path2}/inner/mounted
+dynamic_prefix_name_collision_echo
+dynamic_prefix_name_collision_mux
+  DELETE /{path2}/k/{path}
+  GET /api/v1/v1/tail
+  GET /e/{path}/{path2}/x
+  GET /paramverb
+  GET /v1/v1/twice
+  GET /{path2}/a/item/{path}
+  GET /{path2}/f/{path}/y
+  GET /{path2}/g/{path}
+  GET /{path}/c/{path2}/inner/leaf
+  GET /{path}/g/{path2}/g2/{path3}/g3/deep
+  PATCH /root
+  POST /{path2}/m/zz/{path}
+  PUT /n/x
+echo
+echo_handle_any
+echo_handler_factory
+echo_helper_group_handler
+  GET /api/unbound
+echo_v5
+embedded_context_responder
+embedded_router
+embedded_structs
+empty_subpath_chi
+empty_subpath_echo
+empty_subpath_fiber
+empty_subpath_gin
+encode_buffer_sink
+enum_alias_ambiguity
+enum_split_const_blocks
+enum_validation
+error_named_domain_type
+external_type_name_clash
+external_type_refs
+factory_local_same_name
+factory_local_same_name_fiber
+factory_local_same_name_gin
+fiber
+fiber_chained_registration
+fiber_constraints
+fiber_handle_any
+fiber_route
+fiber_v3
+fiber_v3_routechain
+field_router_mounted
+field_selector_qualified
+fixed_array_fields
+foreign_type_qualification
+form_index_reads
+  GET /accessor-first
+  GET /adapted
+  GET /cloned
+  GET /concatenated
+  GET /derived
+  GET /index-first
+  GET /inline
+  GET /literal
+  GET /outgoing
+  GET /pair
+  GET /served
+  GET /shared
+  GET /unknown
+  GET /wrapped
+form_index_reads_echo
+form_index_reads_gin
+form_value_params
+forwarded_helper_reinvoked
+forwarded_param_binding
+forwarded_param_binding_echo
+forwarded_returned_group
+forwarded_returned_group_chi
+forwarded_returned_group_echo
+func_variable_router_chi
+func_variable_router_gin
+functional_options
+generic
+generic_args_across_packages
+generic_bound_params
+generic_component_names
+generic_envelope
+generic_handler_adapter
+generic_method_forward
+generic_pointer_type_args
+generic_receiver_aliases
+generic_receiver_bodies
+  GET /handler/generic
+generic_receiver_constructors
+generic_receiver_constructors_chi
+generic_receiver_routes
+generic_receiver_static_handler
+generic_receiver_static_handler_chi
+generic_same_named_args
+generic_structs
+generic_wrapper_shadow
+generic_written_type_args
+gin
+gin_abort
+gin_bind_plain
+gin_bind_with
+  GET /auto-get
+  GET /form-get
+  GET /form-post-get
+  GET /match-get-patch
+  GET /match-get-post
+  GET /match-patch-get
+  GET /maybe-post
+  GET /should-get
+  GET /wrapped-get
+  GET /wrapped-match
+gin_binding_body
+gin_chained_registration
+gin_handle_any
+gin_helper_group_handler
+  GET /api/unbound
+group_arg_inline
+group_closure_instances
+group_prefix_method_call
+group_prefix_method_call_chi
+guard_values_chi
+guard_values_gin
+handler_doc_comments
+handler_factory_var_http
+  POST /map
+  POST /noargs
+  POST /param
+  POST /router
+  POST /slice
+  POST /w-alias
+  POST /w-dep
+  POST /w-func
+  POST /w-handler
+  POST /w-list
+  POST /w-own
+  POST /w-plain
+handler_factory_var_mux
+  GET /map
+  GET /param
+  GET /slice
+  GET /w-handler
+handler_through_wrapper
+handler_value_reach
+handler_value_shapes
+  GET /mifacealias
+  GET /mifacechanaddr
+  GET /mifacedispatch
+  GET /mifacefield
+  GET /mifacefunc
+  GET /mifacehalf
+  GET /mifacelitaddr
+  GET /mifacepkgvar
+  GET /mifaceptr
+  GET /mifacerange
+  GET /mifaceretaddr
+  GET /mifaceshadow
+  GET /mifaceshadowwith
+  GET /mrecvaliaslit
+  GET /mrecvtargetvar
+  GET /mserveonly
+  GET /serveonly
+handler_value_shared_name
+  GET /passed
+  GET /rest
+handler_wrapper_attribution
+handler_wrapper_attribution_chi
+head_response_body
+held_with_helper_chi
+helper_param_verb
+  DELETE /chiconst
+  DELETE /chiverb
+  DELETE /constverb
+  DELETE /paramverb
+  DELETE /pkgfwd
+  GET /forwarded
+  GET /forwarded2
+  GET /pkgfwd
+  PATCH /chitwice
+  PATCH /fixedfirst
+  PATCH /fixedlast
+  PATCH /fwdlast
+  PATCH /pkgpath
+  PATCH /pkgsame
+  PATCH /same
+  PATCH /twice/patch
+  POST /chiruntimeverb
+  POST /runtimeverb
+  PUT /chitwice
+  PUT /fixedfirst
+  PUT /fixedlast
+  PUT /fwdlast
+  PUT /pkgpath
+  PUT /pkgsame
+  PUT /same
+  PUT /twice/put
+helper_response_body
+helper_response_header
+  GET /items
+helper_status_frame
+http_catchall_anchor
+http_helper_frame_param
+http_helper_frame_response
+http_helper_group_handler
+http_host_pattern
+httprouter
+ignored_headers_chi
+ignored_headers_echo
+ignored_headers_fiber
+ignored_headers_gin
+ignored_headers_http
+ignored_headers_mux
+implicit_status
+implicit_status_compose
+init_routes_gin
+init_routes_nethttp
+  POST /from-var
+interface_dispatch_self
+interface_field_schema
+interface_request_body
+interface_response
+json_string_tag
+library_wrapped_handler
+  GET /either
+  GET /either-wrapped
+  GET /literal-empty
+  GET /literal-func
+  GET /method
+  GET /missing
+  GET /must-missing
+library_wrapped_middleware
+  GET /local-func
+local_func_var_echo
+  GET /factory
+local_func_var_gin
+  GET /factory
+  GET /ptr/b
+local_func_var_mux
+  GET /factory
+local_named_like_function
+  GET /dispatch
+  GET /renamed/dispatch
+  POST /declared
+  POST /field
+  POST /function
+  POST /general
+  POST /itself
+  POST /literal
+  POST /map
+  POST /renamed/declared
+  POST /renamed/field
+  POST /renamed/function
+  POST /renamed/itself
+  POST /renamed/literal
+  POST /renamed/map
+  POST /unknown-parameter
+map_dive_rules
+map_key_types
+map_literal_envelope
+mapper_field_status
+method_blocks_gin
+method_blocks_http
+method_guarded_params
+method_helper_verb_chi
+  POST /adapted/chosen
+  POST /adapted/replaced
+  POST /adapted/replaced/each
+  POST /adapted/replaced/late
+  POST /adapted/replaced/one
+  POST /adapted/replaced/var
+  POST /literal/wrap
+  POST /plain/wrap/chosen
+  PUT /adapted/replaced
+  PUT /adapted/replaced/var
+method_helper_verb_gin
+  DELETE /crossed/replaced
+  PATCH /crossed/replaced/on
+method_helper_verb_mux
+method_helper_verb_nethttp
+method_rewritten_params
+method_switch
+method_switch_bodies_gin
+method_switch_bodies_http
+method_switch_closure
+method_switch_method
+method_text_writer
+method_text_writer_gin
+middleware_classification
+mixed_chi_nethttp
+mixed_gin_mux
+mock_named_handlers
+module_prefix_packages
+mount_field_producer
+mount_in_group_callback
+  GET /direct/ping
+  GET /each/ping
+  GET /from-each/ping
+  GET /param/ping
+  GET /plain/ping
+  GET /ready
+  GET /shadow-status
+  GET /stray
+  GET /{BASE_PATH}/one/ping
+  GET /{BASE_PATH}/two/ping
+  POST /direct/items
+  POST /each/items
+  POST /from-each/items
+  POST /param/items
+  POST /plain/items
+  POST /{BASE_PATH}/one/items
+  POST /{BASE_PATH}/two/items
+mount_param_field
+mount_param_field_fiber
+mount_prefix_param_sites_chi
+mount_prefix_param_sites_gin
+mount_prefix_param_sites_mux
+mount_via_helper
+mountchain_custom
+multi_framework_response_context
+multi_hop_value_type
+multi_value_producers
+multi_value_return
+multipart_upload
+multipart_upload_gin
+mutual_mount_helper
+mux
+mux_methods_subrouter
+mux_mount_through_middleware
+  POST /static/{wildcard}
+mux_package_verb_slice
+  POST /read
+  PUT /read
+mux_path_params
+mux_path_prefix_handler
+  GET /passed/{wildcard}
+  POST /files/{wildcard}
+mux_strip_prefix_mount
+  POST /static/{wildcard}
+mux_variadic_methods
+named_container_limits
+named_element_limits
+named_underlying_types
+nested_mount_helper
+nested_mount_helper_gin
+nested_selector
+nested_slice_field
+nethttp_mount_through_middleware
+  POST /static/
+nethttp_unstripped_mount
+  POST /static/
+nethttp_unstripped_mount_mux
+nil_response_body
+nullable_dialect
+nullable_named_nil
+nullable_nil_body
+nullable_nil_body_gin
+numeric_formats
+one_type_one_component
+operationid_package_name
+  GET /same-value
+  GET /ui
+outbound_content_type
+outbound_decode_wrapper
+outbound_decode_wrapper_gin
+outbound_response_header
+outbound_response_header_gin
+own_response_writer
+own_response_writer_echo
+own_response_writer_envelope_echo
+own_response_writer_envelope_gin
+own_response_writer_field_recorder
+own_response_writer_gin
+own_response_writer_http
+own_response_writer_iface_recorder
+  GET /mixed
+  GET /other
+own_response_writer_mux
+own_response_writer_two_path
+package_var_group
+package_var_group_chi
+package_var_group_echo
+package_var_group_fiber
+package_var_literal_write
+param_accessors_fiber
+param_accessors_gin
+param_accessors_http
+param_name_resolution
+param_name_sources
+  GET /ambiguous
+  GET /conversion
+  GET /crosspkg
+  GET /fieldbuilt
+  GET /fieldfromcall
+  GET /fieldunset
+  GET /fromenv
+  GET /literal
+  GET /localvar
+  GET /pkgconst
+  GET /pkgvar
+  GET /queryvar
+  GET /structfield
+  GET /unresolvable
+  GET /viaparam
+parenthesised_args
+parsed_params
+parsed_params_chi
+parsed_params_echo
+parsed_params_fiber
+parsed_params_gin
+parsed_params_mux
+pattern_caller_scope
+pkgvar_selector_qualified
+placed_guard_chi
+placed_handler_nethttp
+placed_helper_chi
+placed_helper_gin
+  POST /deep/alone
+  POST /held/alone
+producer_var_http
+promoted_marshaler
+promoted_responder
+query_param_origin
+raw_bytes_serializer_media
+raw_json_message
+receiver_field_path
+recursive_types
+registry_name_clash
+renderer_content_types
+renderer_content_types_gin
+renderer_variants_echo
+renderer_variants_fiber
+renderer_variants_gin
+renderer_variants_nethttp
+request_body_source_provenance
+request_body_var_decoder
+required_from_tags
+response_header_param
+response_headers
+  GET /header-only
+response_headers_chi
+response_headers_echo
+response_headers_fiber
+response_headers_gin
+response_headers_httprouter
+response_headers_mux
+response_writer_provenance
+returned_error_echo
+returned_error_fiber
+returned_group
+returned_group_chi
+returned_group_echo
+returned_group_fiber
+returned_group_mux
+returned_group_passed_on
+returned_group_passed_on_chi
+returned_group_passed_on_mux
+returned_handler_name
+  GET /library
+  GET /replaced
+returned_handler_name_gin
+returned_router_var_call
+reused_group_auth_echo
+reused_group_auth_gin
+reused_group_main_echo
+reused_group_main_fiber
+reused_group_main_gin
+reused_group_main_mux
+reused_group_var_chi
+reused_group_var_echo
+reused_group_var_fiber
+reused_group_var_gin
+reused_group_var_mux
+reused_var_builder_gin
+reused_var_builder_nethttp
+route_helper_literal_chi
+route_helper_literal_gin
+  GET /known
+  GET /left/b1/list
+  GET /left/b2/list
+  GET /right/b1/list
+  GET /right/b2/list
+  GET /value
+route_helper_literal_http
+route_helper_literal_mux
+route_helper_literal_own_router
+  GET /api/a
+route_table
+  GET /users
+  GET /users/{id}
+route_table_runtime
+router_mount_options
+router_security_receiver
+  GET /admin/a/adm
+  GET /admin/b/adm
+  GET /admin/c/adm
+  GET /admin/d/adm
+  GET /admin/f/v1/sub
+  GET /admin/f/with
+  GET /admin/g/adm
+  GET /admin/i/adm
+  GET /admin/j/adm
+  GET /b/l/s
+  GET /e/adm
+  GET /e/pub
+  GET /k/s
+  GET /n/adm
+  GET /n/pub
+  GET /o/adm
+  GET /o/pub
+  GET /p/adm
+  GET /p/pub
+  GET /public/a/pub
+  GET /public/b/pub
+  GET /public/c/pub
+  GET /public/d/pub
+  GET /public/f/pub
+  GET /public/g/pub
+  GET /public/i/pub
+  GET /public/j/pub
+  GET /q/adm
+  GET /q/pub
+  GET /s/adm
+  GET /s/pub
+  GET /t/adm
+  GET /t/pub
+  GET /u/adm
+  GET /u/pub
+  GET /v/adm
+  GET /v/pub
+  GET /w/adm
+  GET /w/pub
+  GET /x/adm
+  GET /x/pub
+router_security_receiver_gin
+router_wiring_chi
+  GET /branch/first
+  GET /branch/second
+  GET /switch/first
+  GET /switch/second
+router_wiring_gin
+  GET /both-a/1
+  GET /both-a/2
+  GET /both-b/1
+  GET /both-b/2
+  GET /direct
+  GET /handed
+  GET /table/one
+  GET /table/two
+router_wrapper_chained_chi
+router_wrapper_pattern
+router_wrapper_variadic
+runtime_content_type_chi
+runtime_content_type_echo
+runtime_content_type_fiber
+runtime_content_type_gin
+runtime_content_type_http
+same_named_caller
+schema
+schema_doc_comments
+secondary_framework_params
+security_from_code_chi
+security_from_code_echo
+security_from_code_edges
+security_from_code_fiber
+security_from_code_gin
+security_from_code_http
+security_from_code_mux
+sent_request_field
+  GET /unbuilt
+  GET /unmatched
+serializer_pattern_gated
+servemux
+shared_body_helper
+shared_handler_ids
+shared_handler_path_params
+skipped_package_type
+sse_event_stream
+sse_event_stream_echo
+sse_event_stream_fiber
+sse_event_stream_gin
+static_routes_echo
+static_routes_gin
+status_local_var_echo
+status_local_var_gin
+status_local_var_nethttp
+status_via_constructor
+status_via_constructor_closure
+status_via_helper_chain
+status_without_body
+streamed_body
+  GET /plain
+streamed_body_echo
+streamed_body_fiber
+streamed_body_gin
+strip_prefix_mount_echo
+  GET /files/{wildcard}
+strip_prefix_mount_gin
+  GET /files/{p}
+  GET /lost/{p}
+  GET /outer2/v/{p}
+  GET /unknown/{p}
+struct_binding_echo
+struct_binding_fiber
+struct_binding_gin
+struct_binding_http
+struct_literal_response
+subsumed_prefix_registrations
+switch_tag_status
+  GET /fallback
+  GET /looped
+  GET /other
+  GET /reassigned
+  GET /reset
+switch_tag_status_gin
+text_declared_content_type_echo
+text_declared_content_type_fiber
+text_declared_content_type_gin
+typemapping_named_field
+unmatched_router
+unresolved_status_response
+  GET /helper
+  GET /raw
+  GET /responded
+  GET /status-only
+  GET /stream-only
+  GET /wrapped-embedded-reset
+  GET /wrapped-interface-var
+  GET /wrapped-value-reset
+unresolved_status_response_echo
+  GET /declared
+  GET /wrapped-built
+  GET /wrapped-passed
+  GET /writer-wrapped
+unresolved_status_response_fiber
+  GET /declared
+  GET /typed
+unresolved_status_response_gin
+  GET /declared
+  GET /helper
+  GET /status-only
+  GET /wrapped-built
+  GET /wrapped-passed
+  GET /writer-built
+  GET /writer-literal
+  GET /writer-passed
+  GET /writer-used
+validation_tags
+var_closure_handler_gin
+  GET /api/ambiguous
+var_closure_handler_http
+var_group_plain_gin
+var_group_plain_mux
+variable_path
+variadic_wrapper
+websocket_upgrade
+websocket_upgrade_fiber
+  GET /reassigned
+wrapped_response
+wrapper_handler_verb
+wrapper_handler_verb_gin
+wrapper_mount_cross_pkg
+wrapper_mount_field
+wrapper_nil_payload
+wrapper_route_literal_path
+wrapper_router
+wrapper_status_not_body
+write_sink_append
+write_sink_marshal
+  GET /write-string
+zero_bounds

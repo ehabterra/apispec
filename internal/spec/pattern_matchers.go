@@ -1344,6 +1344,10 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 	if hi, ok := r.handlerArgIndex(edge); ok {
 		raw, handlerNode := r.spreadHandlerArg(edge, hi, node)
 		handlerArg := handlerArgValue(raw)
+		routeInfo.handlerVar = ""
+		if namesVariable(handlerArg) {
+			routeInfo.handlerVar = handlerArg.GetName()
+		}
 		// A handler that reached the registration through a wrapper parameter is
 		// a PARAMETER here, and rendering a parameter yields its TYPE
 		// ("net/http.HandlerFunc"), which identifies no function. Everything

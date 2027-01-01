@@ -68,12 +68,16 @@ func TestTestdata_ValidOpenAPIDocument(t *testing.T) {
 	}
 	served, _ := runtimeRoutes(t)
 	others, gaps, known := servedLists(t), map[string][]string{}, map[string][]string{}
+	silent, knownSilent := map[string][]string{}, map[string][]string{}
 	if !*updateServedGaps {
-		known = readServedGaps(t)
+		known, knownSilent = readGaps(t, servedGapsFile), readGaps(t, silentFile)
 	} else {
-		t.Cleanup(func() { writeServedGaps(t, gaps) })
+		t.Cleanup(func() {
+			writeGaps(t, servedGapsFile, servedGapsHead, gaps)
+			writeGaps(t, silentFile, silentHead, silent)
+		})
 	}
-	var mu sync.Mutex // for gaps
+	var mu sync.Mutex // for gaps and silent
 	for _, modFile := range dirs {
 		dir := filepath.Dir(modFile)
 		t.Run(filepath.Base(dir), func(t *testing.T) {
@@ -92,6 +96,13 @@ func TestTestdata_ValidOpenAPIDocument(t *testing.T) {
 				if !*updateServedGaps {
 					checkServedGaps(t, lines, known[filepath.Base(dir)])
 				}
+			}
+			lines := silentOperations(out)
+			mu.Lock()
+			silent[filepath.Base(dir)] = lines
+			mu.Unlock()
+			if !*updateServedGaps {
+				checkSilent(t, lines, knownSilent, filepath.Base(dir))
 			}
 			uniquePathParams(t, out)
 
