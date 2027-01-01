@@ -69,7 +69,20 @@ func resolveTypeParam(goType string, node TrackerNodeInterface, meta *metadata.M
 		return out.String(), true
 	}
 
-	bound, ok := node.GetTypeParamMap()[core.Name]
+	// Read where it was written: another function on the way here can have a
+	// parameter of the same name.
+	bound, ok := writerBinding(core.Pkg, core.Name, node, meta)
+	if ok && bound == "" {
+		return substituteCore(ref, typemodel.Parse(unresolvedTypeParamType)), true
+	}
+	if !ok {
+		// A type that its package declares is no parameter, whatever a caller
+		// calls one of its own.
+		if core.Pkg != "" && meta != nil && meta.TypeInPackage(core.Pkg, core.Name) != nil {
+			return goType, false
+		}
+		bound, ok = node.GetTypeParamMap()[core.Name]
+	}
 	if !ok {
 		// Not bound here. It is still a type parameter if the function that
 		// wrote this value declares it as one, and that case must not reach the
@@ -229,7 +242,24 @@ func fillTypeArg(c *typemodel.TypeRef, genericPkg string, node TrackerNodeInterf
 // parameter called User does not make a helper's `Env[User]` generic, and a
 // generic helper between the function and the write (`run[Order](func() {…})`)
 // has a binding of its own for the same name `T`.
+//
+// What the call gave can name a parameter of the function that call is written in
+// (`dec[T]` in `body[T]`), and is then read from the call that entered that one.
 func writerBinding(pkg, name string, node TrackerNodeInterface, meta *metadata.Metadata) (string, bool) {
+	return givens{}.binding(pkg, name, node, meta)
+}
+
+// givens holds the type arguments already read in one lookup. Two parameters that
+// are both handed on in both (`Pair[A, B]` and `Pair[B, A]`) ask for the same ones
+// again at every call, which doubles the work with each.
+type givens map[givenKey]string
+
+type givenKey struct {
+	given string
+	node  TrackerNodeInterface
+}
+
+func (g givens) binding(pkg, name string, node TrackerNodeInterface, meta *metadata.Metadata) (string, bool) {
 	edge := node.GetEdge()
 	if edge == nil || meta == nil || name == "" {
 		return "", false
@@ -258,9 +288,87 @@ func writerBinding(pkg, name string, node TrackerNodeInterface, meta *metadata.M
 		if !declares() {
 			return "", false
 		}
-		return e.TypeParamMap[name], true
+		return g.at(e.TypeParamMap[name], cur, meta), true
 	}
 	return "", declares()
+}
+
+// maxGivenType bounds the types that go into one binding. Helpers that hand on
+// `Pair[T, T]` double it with every call.
+const maxGivenType = 64
+
+// at reads a type argument of node's call with the type parameters in it
+// replaced by what the function around the call was given (issue #1150). It is ""
+// when nothing is known: a parameter that is not given anywhere above, or a type
+// that grows too large.
+func (g givens) at(given string, node TrackerNodeInterface, meta *metadata.Metadata) string {
+	key := givenKey{given, node}
+	if known, ok := g[key]; ok {
+		return known
+	}
+	ref := typemodel.Parse(given)
+	if !namesTypeParam(ref) {
+		return given
+	}
+	g[key] = g.fill(ref, node, meta)
+	return g[key]
+}
+
+func (g givens) fill(ref *typemodel.TypeRef, node TrackerNodeInterface, meta *metadata.Metadata) string {
+	out := ref.Clone()
+	known := map[string]string{}
+	eachTypeParam(out, func(t *typemodel.TypeRef) {
+		bound, read := known[t.Name]
+		if !read {
+			bound, _ = g.binding("", t.Name, node, meta)
+			known[t.Name] = bound
+		}
+		if bound == "" {
+			bound = unresolvedTypeParamType
+		}
+		*t = *typemodel.Parse(bound).Clone()
+	})
+	if len(known) == 1 && ref.Kind == typemodel.KindNamed && len(ref.Args) == 0 {
+		return known[ref.Name]
+	}
+	if typeNodes(out) > maxGivenType {
+		return ""
+	}
+	return out.String()
+}
+
+// eachTypeParam calls f for every type parameter in t. f may replace it, and what
+// it puts there is not read again.
+func eachTypeParam(t *typemodel.TypeRef, f func(*typemodel.TypeRef)) {
+	if t == nil {
+		return
+	}
+	if isBareParam(t) {
+		f(t)
+		return
+	}
+	eachTypeParam(t.Key, f)
+	eachTypeParam(t.Elem, f)
+	for _, a := range t.Args {
+		eachTypeParam(a, f)
+	}
+}
+
+func typeNodes(t *typemodel.TypeRef) int {
+	if t == nil {
+		return 0
+	}
+	n := 1 + typeNodes(t.Key) + typeNodes(t.Elem)
+	for _, a := range t.Args {
+		n += typeNodes(a)
+	}
+	return n
+}
+
+// isBareParam reports whether t is a type parameter's name: see namesTypeParam.
+func isBareParam(t *typemodel.TypeRef) bool {
+	return t.Kind == typemodel.KindNamed && t.Pkg == "" && len(t.Args) == 0 &&
+		token.IsIdentifier(t.Name) && types.Universe.Lookup(t.Name) == nil
 }
 
 // namesTypeParam reports whether t still holds a type parameter. go/types writes

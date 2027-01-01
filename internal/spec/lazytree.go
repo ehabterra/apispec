@@ -1972,23 +1972,25 @@ func (n *LazyNode) GetTypeParamMap() map[string]string {
 	if cached, ok := n.tree.typeParams[n]; ok {
 		return cached
 	}
-	out := map[string]string{}
+	out, read := map[string]string{}, givens{}
 	for cur := n; cur != nil; cur = cur.parent {
 		if cur.edge != nil {
 			for k, v := range cur.edge.TypeParamMap {
 				if _, ok := out[k]; !ok {
-					out[k] = v
+					out[k] = read.at(v, cur, n.tree.meta)
 				}
 			}
 		}
 		if cur.arg != nil {
 			for k, v := range cur.arg.TypeParams() {
 				if _, ok := out[k]; !ok {
-					out[k] = v
+					out[k] = read.at(v, cur, n.tree.meta)
 				}
 			}
 		}
 	}
+	// One that is not known hides the same name further out, and is not there.
+	maps.DeleteFunc(out, func(_, given string) bool { return given == "" })
 	if n.tree.typeParams == nil {
 		n.tree.typeParams = map[*LazyNode]map[string]string{}
 	}
@@ -2725,10 +2727,20 @@ func (t *LazyTree) buildPlan(n *LazyNode) []childSpec {
 		// filter — as in the eager build — because a generic factory's
 		// closure calls carry SYMBOLIC bindings (DecodeJSON[TData=TRequest])
 		// that resolve through the ancestor chain, not concrete ones.
+		//
+		// A call that is given type arguments of its own is kept as written, and
+		// its copies for the instances of its caller are not: what `dec[T=T]` gives
+		// under `body[T=Item]` is read off the call that led here (givens). The
+		// filter would skip it, and all that is behind it (issue #1150).
 		if genericFilter {
-			calleeTypes := t.genericTypesOf(calleeID)
-			if len(calleeTypes) > 0 && !metadata.IsSubset(t.genericTypesOf(t.keyString(n.key)), calleeTypes) {
+			if edge.InstanceOf != nil && len(edge.InstanceOf.TypeParamMap) > 0 {
 				return
+			}
+			if edge.InstanceOf != nil || len(edge.TypeParamMap) == 0 {
+				calleeTypes := t.genericTypesOf(calleeID)
+				if len(calleeTypes) > 0 && !metadata.IsSubset(t.genericTypesOf(t.keyString(n.key)), calleeTypes) {
+					return
+				}
 			}
 		}
 		added[calleeID] = true

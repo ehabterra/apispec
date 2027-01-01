@@ -374,22 +374,20 @@ documented as a string; `echo.QueryParamsBinder`,
   (`/{dynamicBase}/dyn`), and an unreadable tail under a prefix that IS known
   (`/repo/{owner}/{name}/info/lfs/{path}` — a catch-all seen through a wrapper)
   are all real endpoints, documented approximately.
-- **A generic helper that calls another generic function.** With
-  `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that
-  calls `body[Item](r)` documents no request body and none of the parameters read
-  below it, and nothing reports it. Call `decode[Item](r)` in the handler
-  ([#1150](https://github.com/ehabterra/apispec/issues/1150)). Through a method of
-  a generic type (`return b.Read(r)`) the body is a component named `T`.
+- **A method of a generic type that hands its parameter on.** With
+  `func (b Box[T]) Send(w http.ResponseWriter) { respond(w, b.v) }`, a handler that
+  calls `Box[Item]{}.Send(w)` documents the unconstrained schema `{}`, because what
+  the receiver was given is not followed into `respond`. `--strict` reports it. A
+  generic function that hands its parameter on is read. One that doubles it with
+  every call (`Pair[T, T]`) is followed until the type has 64 parts, and the rest is
+  `{}`.
 - **A generic envelope behind a stored handler.** `Env[T]{Data: v}` in a handler
   factory is documented with the factory's type arguments when the call is where
   the route is registered, directly or inside middleware. Stored in a variable
-  first (`h := list(load)`), passed to a registration helper, or written by a
-  generic function that another one hands its parameter to, the arguments are not
-  known and `data` is the unconstrained schema `{}`. A closure returned by a
+  first (`h := list(load)`) or passed to a registration helper, the arguments are
+  not known and `data` is the unconstrained schema `{}`. A closure returned by a
   method of a generic type (`srv.Handle()`) still documents a component named
-  after the parameter. A parameter named like a type of its own package
-  (`[User any]` beside `type User`) is not filled either: `Env[User]` documents
-  the declared `User`.
+  after the parameter.
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
   value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).

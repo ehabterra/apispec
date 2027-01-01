@@ -287,6 +287,10 @@ forwarded_returned_group_echo GET /ta/api/two
 forwarded_returned_group_echo GET /tb/api/two
 forwarded_returned_group_echo GET /va/api/vtwo
 forwarded_returned_group_echo GET /vb/api/vtwo
+generic_forward_echo GET /bool/:flag
+generic_forward_echo GET /direct/:n
+generic_forward_echo GET /int/:n
+generic_forward_echo GET /pair/:a/:b
 ignored_headers_echo GET /plain
 ignored_headers_echo GET /self
 local_func_var_echo GET /a/twice

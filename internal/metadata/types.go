@@ -2505,6 +2505,13 @@ type CallGraphEdge struct {
 	CalleeRecvVarName string `yaml:"callee_recv_var_name,omitempty"`
 	OwnReceiverCall   bool   `yaml:"-"`
 
+	// InstanceOf is the call this edge was copied from when the bindings of a
+	// generic caller were merged into its own. Nil on a call as written. A copy
+	// keeps the bindings by the parameter's NAME, so two instances that share one
+	// cannot be told apart in it: the spec layer reads them off the calls that
+	// led to this one instead. Not serialized.
+	InstanceOf *CallGraphEdge `yaml:"-"`
+
 	// Capture is set when the receiver `g` of `g.GET(…)` is a variable the call's
 	// function literal takes from a function around it, not one it declares
 	// (issue #1061). Not serialized, like Receiver.

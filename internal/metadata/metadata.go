@@ -580,6 +580,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 				if missing {
 					newChild := *child
+					newChild.InstanceOf = child
 					newChild.TypeParamMap = map[string]string{}
 
 					maps.Copy(newChild.TypeParamMap, child.TypeParamMap)

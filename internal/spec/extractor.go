@@ -8612,7 +8612,7 @@ func (p *ParamPatternMatcherImpl) ExtractParam(node TrackerNodeInterface, route 
 		applyParsedType(param, parse)
 	}
 	if p.pattern.TypeParam != "" {
-		applyTypeArgument(param, edge.TypeParamMap[p.pattern.TypeParam])
+		applyTypeArgument(param, node.GetTypeParamMap()[p.pattern.TypeParam])
 	}
 
 	return param

@@ -895,6 +895,9 @@ generic_args_across_packages
 generic_bound_params
 generic_component_names
 generic_envelope
+generic_forward
+generic_forward_echo
+generic_forward_writes
 generic_handler_adapter
 generic_method_forward
 generic_pointer_type_args
