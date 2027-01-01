@@ -5,6 +5,7 @@ package main
 import (
 	jwtware "github.com/gofiber/contrib/jwt"
 	"github.com/gofiber/fiber/v2"
+	"os"
 )
 
 func rateLimit() fiber.Handler { return func(c *fiber.Ctx) error { return c.Next() } }
@@ -55,9 +56,28 @@ func inClosure(app *fiber.App) {
 	func() { app.Get("/closure-open", open, h) }()
 }
 
+// Use may take the path first. A path in a variable with more than one value is
+// not a middleware, so it is not reported as one that could not be read.
+func usePath(app *fiber.App, base string) {
+	path := "/hook"
+	if base != "" {
+		path = base + path
+	}
+	app.Use(path, rateLimit())
+	app.Get("/hook", h)
+
+	paths := []string{"/list"}
+	if base != "" {
+		paths = []string{base + "/list"}
+	}
+	app.Use(paths, rateLimit())
+	app.Get("/list", h)
+}
+
 func main() {
 	app := fiber.New()
-	routes(app, false)
+	routes(app, os.Getenv("AUTH") != "")
+	usePath(app, "")
 	inClosure(app)
 	_ = app.Listen(":8080")
 }

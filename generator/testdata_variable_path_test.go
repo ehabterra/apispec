@@ -98,45 +98,22 @@ func TestTestdata_VariablePath(t *testing.T) {
 		}
 	})
 
-	// CHANGE DETECTOR, not an endorsement (#436): a shadow declared in an arm
-	// the registration is NOT in never reaches it, but assignments are matched
-	// by NAME and `Assignment` records no token, so `:=` and `=` look alike and
-	// the arm's write reads as a second value. The route keeps a placeholder —
-	// approximate, never wrong. Flip when bindings are recorded.
-	t.Run("a shadow in another arm is not distinguished yet", func(t *testing.T) {
-		if _, ok := out.Paths["/outer2/d"]; ok {
-			t.Error("/outer2/d now resolves — assignments are matched per binding; " +
-				"assert it properly here and close #436")
-		}
-		if _, ok := out.Paths["/{arm}/d"]; !ok {
-			t.Errorf("/{arm}/d is gone — the route must stay documented "+
-				"(approximately) while its prefix is unreadable; have %v", mapPathKeys(out.Paths))
+	// A shadow declared in an arm the registration is not in never reaches it
+	// (#436).
+	t.Run("a shadow in another arm does not count", func(t *testing.T) {
+		if _, ok := out.Paths["/outer2/d"]; !ok {
+			t.Errorf("/outer2/d missing; have %v", mapPathKeys(out.Paths))
 		}
 	})
 
-	// The two that cannot be read are reported rather than guessed at: one
-	// assigned in two branches, one assigned from a call.
-	reports := gen.UnresolvedPaths()
-	if len(reports) != 2 {
-		t.Fatalf("want the ambiguous and the runtime-built registrations reported, got %d: %+v",
-			len(reports), reports)
-	}
-	handlers := map[string]bool{}
-	for _, r := range reports {
-		handlers[r.Handler[strings.LastIndexByte(r.Handler, '.')+1:]] = true
-		if r.Position == "" {
-			t.Errorf("report %+v should locate the registration", r)
+	// One that is assigned in two branches is both, and the part that is only
+	// known when the program runs is named.
+	for _, want := range []string{"/first", "/second", "/built/{SUFFIX}"} {
+		if _, ok := out.Paths[want]; !ok {
+			t.Errorf("missing %s; documented %v", want, mapPathKeys(out.Paths))
 		}
 	}
-	for _, want := range []string{"ambiguous", "fromCall"} {
-		if !handlers[want] {
-			t.Errorf("handler %s should be reported; got %v", want, handlers)
-		}
-	}
-	// Neither may be documented at whichever branch the walk saw last.
-	for _, notWanted := range []string{"/first", "/second", "/built"} {
-		if _, ok := out.Paths[notWanted]; ok {
-			t.Errorf("%s is documented, but the path is not knowable — picking one is a guess", notWanted)
-		}
+	if reports := gen.UnresolvedPaths(); len(reports) != 0 {
+		t.Errorf("reported %+v, want nothing", reports)
 	}
 }

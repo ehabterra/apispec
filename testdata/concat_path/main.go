@@ -11,7 +11,8 @@
 //	/things       a struct field the caller left at its zero value
 //	/api/health   a package-level const
 //	/v2/items     a parameter the caller passed a literal for
-//	{base}/dyn    an operand nothing can evaluate, which must degrade to a
+//	/GET/dyn      a function of the project
+//	/{Getenv}/runtime an operand nothing can evaluate, which must degrade to a
 //	              placeholder rather than vanish — a shortened path claims the
 //	              handler answers somewhere it does not
 package main
@@ -19,6 +20,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -61,7 +63,7 @@ func listItems(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.Stat
 
 func dynamic(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }
 
-// dynamicBase cannot be evaluated statically.
+// dynamicBase is made of constants.
 func dynamicBase() string { return "/" + http.MethodGet }
 
 // HandlerWithOptions is the generated shape: the router comes from a struct
@@ -95,6 +97,7 @@ func main() {
 
 	// An operand that cannot be evaluated.
 	r.Get(dynamicBase()+"/dyn", dynamic)
+	r.Get("/"+os.Getenv("ZONE")+"/runtime", dynamic)
 
 	// A struct field left at its zero value by the caller.
 	r.Mount("/", HandlerWithOptions(impl{}, ChiServerOptions{}))

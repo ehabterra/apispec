@@ -43,15 +43,17 @@ const (
 	// `xml.NewEncoder(w).Encode(…)` say what they write, and documenting them
 	// as JSON is a statement the consumer will act on and be wrong about
 	// (issue #354).
-	contentTypeCSV      = "text/csv"
-	contentTypeOctet    = "application/octet-stream"
-	contentTypeXML      = "application/xml"
-	contentTypeYAML     = "application/yaml"
-	contentTypeText     = "text/plain; charset=utf-8"
-	contentTypeHTML     = "text/html; charset=utf-8"
-	contentTypeProtobuf = "application/x-protobuf"
-	contentTypeJSON     = "application/json"
-	contentTypeJSONP    = "application/javascript; charset=utf-8"
+	contentTypeCSV        = "text/csv"
+	contentTypeOctet      = "application/octet-stream"
+	contentTypeXML        = "application/xml"
+	contentTypeYAML       = "application/yaml"
+	contentTypeText       = "text/plain; charset=utf-8"
+	contentTypeHTML       = "text/html; charset=utf-8"
+	contentTypeProtobuf   = "application/x-protobuf"
+	contentTypeGinMsgPack = "application/x-msgpack"
+	contentTypeJSON       = "application/json"
+	contentTypePlain      = "text/plain"
+	contentTypeJSONP      = "application/javascript; charset=utf-8"
 	// fiber's JSONP names the older text/javascript (MIMETextJavaScriptCharsetUTF8).
 	contentTypeJSONPText = "text/javascript; charset=utf-8"
 	contentTypeTOML      = "application/toml"
@@ -69,6 +71,7 @@ const (
 	// locations: the mapper consumes them (resolveFormParams) and turns them
 	// into a request body, so none of them can reach the output as an `in:`.
 	paramInForm      = "form"
+	paramInPostForm  = "postForm"
 	paramInFormFile  = "formFile"
 	paramInMultipart = "multipart"
 )
@@ -126,7 +129,7 @@ type FrameworkConfig struct {
 	// recovery, CORS and rate-limiting ones that share its slot. Used to decide
 	// whether an unmapped middleware is reported as a missing security scheme
 	// (issue #520) — never to decide what a scheme IS.
-	CredentialReads CredentialReadConfig `yaml:"credentialReads,omitempty" json:"credentialReads,omitempty"`
+	CredentialReads CredentialReadConfig `yaml:"credentialReads,omitempty" json:"credentialReads,omitzero"`
 
 	RequestContext RequestContextConfig `yaml:"requestContext,omitempty" json:"requestContext,omitempty"`
 
@@ -141,14 +144,29 @@ type FrameworkConfig struct {
 	// `validate` key. gin spells it `binding`. Both the body schemas and the
 	// struct-bound parameters read it: a schema serves its type wherever it
 	// appears, so the key cannot belong to any one pattern (issue #600).
-	ValidateTags []string `yaml:"validateTags,omitempty" json:"validateTags,omitempty"`
+	ValidateTags ValidateTagList `yaml:"validateTags,omitempty" json:"validateTags,omitzero"`
+
+	// IgnoredHeaders names the request headers that are NOT documented as
+	// header parameters, compared without case. A proxy sets the well-known
+	// ones (X-Forwarded-*, X-Real-IP, ...) and an API client never sends them,
+	// yet a handler that reads them — gitea's getRequestScheme — would put each
+	// on every operation that calls it (issue #1056). Only request header
+	// PARAMETERS are affected: response headers, security schemes, a lookup
+	// field and a header a securityMappings entry relies on are read elsewhere.
+	//
+	// Layered like validateTags: a config file's entries are added to the
+	// built-in list, `replaceDefaults: [ignoredHeaders]` replaces it, and an
+	// explicitly empty list (`ignoredHeaders: []`) documents every header, so it
+	// is written even when empty: --output-config must not turn it back into the
+	// default on the next load.
+	IgnoredHeaders []string `yaml:"ignoredHeaders" json:"ignoredHeaders"`
 
 	// ErrorSentinels describe the error VALUES a handler returns that the
 	// framework's error handler turns into a response — echo's
 	// `return echo.ErrForbidden`, fiber's `return fiber.ErrNotFound` (issue
 	// #556). A returned sentinel is a package variable, not a call, so no
 	// ResponsePattern can see it.
-	ErrorSentinels []ErrorSentinel `yaml:"errorSentinels,omitempty" json:"errorSentinels,omitempty"`
+	ErrorSentinels ErrorSentinelList `yaml:"errorSentinels,omitempty" json:"errorSentinels,omitzero"`
 
 	// UpgradePatterns name the calls that take a request's connection over for
 	// another protocol: gorilla/websocket's Upgrader.Upgrade, coder/websocket's
@@ -208,6 +226,24 @@ type ConnectionKind string
 // ConnectionWebSocket marks a route whose handler upgrades the connection to
 // the WebSocket protocol.
 const ConnectionWebSocket ConnectionKind = "websocket"
+
+// ValidateTagList is FrameworkConfig.ValidateTags. Like UpgradePatternList,
+// nil means the framework's preset stays and an explicit empty list means no
+// extra validator tag keys. IsZero makes yaml.v3's omitempty and
+// encoding/json's omitzero leave out only nil, so an empty list is written as
+// [] and survives Save config and Load config.
+type ValidateTagList []string
+
+// IsZero reports whether the list is absent rather than empty.
+func (l ValidateTagList) IsZero() bool { return l == nil }
+
+// ErrorSentinelList is FrameworkConfig.ErrorSentinels with the same
+// omitted-versus-empty rule as UpgradePatternList: nil leaves the framework's
+// sentinels in place, while an explicit empty list writes [].
+type ErrorSentinelList []ErrorSentinel
+
+// IsZero reports whether the list is absent rather than empty.
+func (l ErrorSentinelList) IsZero() bool { return l == nil }
 
 // UpgradePatternList is FrameworkConfig.UpgradePatterns. A nil list and an
 // empty one mean different things there: nil leaves the framework's seed in
@@ -527,12 +563,12 @@ type BodyReader struct {
 type CredentialReadConfig struct {
 	// Accessors are calls that ARE a credential read whatever they are passed:
 	// `r.BasicAuth()`, `c.Cookie(name)`, a library's token extractor.
-	Accessors []CredentialAccessor `yaml:"accessors,omitempty" json:"accessors,omitempty"`
+	Accessors CredentialAccessorList `yaml:"accessors,omitempty" json:"accessors,omitzero"`
 
 	// NameRegexes are matched against the string LITERALS a call is given, so
 	// `r.Header.Get("Authorization")` counts and `r.Header.Get("X-Request-Id")`
 	// does not. The header read is not the signal; the header it names is.
-	NameRegexes []string `yaml:"nameRegexes,omitempty" json:"nameRegexes,omitempty"`
+	NameRegexes CredentialNameRegexList `yaml:"nameRegexes,omitempty" json:"nameRegexes,omitzero"`
 
 	// NamedReads are the calls that READ something out of the request by name —
 	// `r.Header.Get(x)`, `c.GetHeader(x)`, `c.QueryParam(x)`. A credential name
@@ -542,7 +578,7 @@ type CredentialReadConfig struct {
 	// `log.Debug("Authorization")` or a proxy middleware SETTING an outbound
 	// `Authorization` header read as authentication. The name is evidence about
 	// what is being read; it says nothing on its own.
-	NamedReads []CredentialAccessor `yaml:"namedReads,omitempty" json:"namedReads,omitempty"`
+	NamedReads CredentialAccessorList `yaml:"namedReads,omitempty" json:"namedReads,omitzero"`
 
 	// RefusalStatuses are the statuses whose meaning IS "this request is not
 	// authenticated" — a second, independent signal, sufficient on its own.
@@ -558,7 +594,39 @@ type CredentialReadConfig struct {
 	// render decides the status outside its own call graph. Either signal alone
 	// leaves real auth middleware unreported, and an unreported one means its
 	// routes are documented as public.
-	RefusalStatuses []int `yaml:"refusalStatuses,omitempty" json:"refusalStatuses,omitempty"`
+	RefusalStatuses CredentialRefusalStatusList `yaml:"refusalStatuses,omitempty" json:"refusalStatuses,omitzero"`
+}
+
+// CredentialAccessorList is the accessor list type for both credential
+// accessors and named reads. Nil means the list was omitted; a non-nil empty
+// list means it was explicitly cleared. IsZero makes yaml.v3's omitempty and
+// encoding/json's omitzero leave out only nil, so an empty list is written as
+// [] and survives Save config and Load config.
+type CredentialAccessorList []CredentialAccessor
+
+// IsZero reports whether the list is absent rather than empty.
+func (l CredentialAccessorList) IsZero() bool { return l == nil }
+
+// CredentialNameRegexList is the credential name-regex list type with the same
+// omitted-versus-empty rule as CredentialAccessorList.
+type CredentialNameRegexList []string
+
+// IsZero reports whether the list is absent rather than empty.
+func (l CredentialNameRegexList) IsZero() bool { return l == nil }
+
+// CredentialRefusalStatusList is the refusal-status list type with the same
+// omitted-versus-empty rule as CredentialAccessorList.
+type CredentialRefusalStatusList []int
+
+// IsZero reports whether the list is absent rather than empty.
+func (l CredentialRefusalStatusList) IsZero() bool { return l == nil }
+
+// IsZero reports whether the whole credential-read block is absent. A block
+// with any explicitly empty list is not zero, so it is written instead of
+// being dropped as an omitted block.
+func (c CredentialReadConfig) IsZero() bool {
+	return c.Accessors == nil && c.NameRegexes == nil &&
+		c.NamedReads == nil && c.RefusalStatuses == nil
 }
 
 func (c CredentialReadConfig) empty() bool {
@@ -582,6 +650,10 @@ type CredentialAccessor struct {
 	CallRegex     string `yaml:"callRegex,omitempty" json:"callRegex,omitempty"`
 	PkgRegex      string `yaml:"pkgRegex,omitempty" json:"pkgRegex,omitempty"`
 	RecvTypeRegex string `yaml:"recvTypeRegex,omitempty" json:"recvTypeRegex,omitempty"`
+	// Scheme is the HTTP authentication scheme the call reads, when it can only
+	// be one: "basic" for `r.BasicAuth()`. It is what lets a middleware that
+	// answers 401 without it be documented without a mapping (issue #373).
+	Scheme string `yaml:"scheme,omitempty" json:"scheme,omitempty"`
 }
 
 // SchemaConfig carries the schema-shaping choices a project can make.
@@ -744,6 +816,13 @@ type RoutePattern struct {
 	PathFromArg    bool `yaml:"pathFromArg,omitempty" json:"pathFromArg,omitempty"`       // Extract path from argument
 	HandlerFromArg bool `yaml:"handlerFromArg,omitempty" json:"handlerFromArg,omitempty"` // Extract handler from argument
 
+	// PathFromMount marks a registration that takes no path of its own: the
+	// path is the enclosing mount prefix. fiber v3's
+	// `RouteChain("/events").Get(h)` stores "/events" on the chain and the
+	// verb call takes only the handler. The route is documented only below
+	// that mount; with no mount it is not documented at "/" (issue #1123).
+	PathFromMount bool `yaml:"pathFromMount,omitempty" json:"pathFromMount,omitempty"`
+
 	// Method extraction configuration
 	MethodExtraction *MethodExtractionConfig `yaml:"methodExtraction,omitempty" json:"methodExtraction,omitempty"`
 
@@ -763,7 +842,7 @@ type RoutePattern struct {
 	// would lose every overlap to a more specific built-in and have its
 	// extraction overwritten. Set by layerFrameworkLists; never read from or
 	// written to a file.
-	configLayer int
+	ConfigLayer int `yaml:"-" json:"configLayer,omitempty"`
 }
 
 // HandlerArgIndexFor resolves which argument of a registration call holds the
@@ -809,6 +888,33 @@ type RequestBodyPattern struct {
 	TypeFromReturn bool `yaml:"typeFromReturn,omitempty" json:"typeFromReturn,omitempty"` // Extract type from return value
 	Deref          bool `yaml:"deref,omitempty" json:"deref,omitempty"`                   // Dereference pointer types
 
+	// DefaultContentType overrides Defaults.RequestContentType when set — e.g.
+	// "application/xml" for gin's BindXML/ShouldBindXML, or
+	// "application/x-www-form-urlencoded" for BindForm.
+	DefaultContentType string `yaml:"defaultContentType,omitempty" json:"defaultContentType,omitempty"`
+
+	// MediaTypeArgIndex is the argument that selects the binder/format when one
+	// call serves several representations — gin's `c.MustBindWith(&in, binding.XML)`
+	// puts the binder at index 1. Consulted only when MediaTypeBindings is set.
+	MediaTypeArgIndex int `yaml:"mediaTypeArgIndex,omitempty" json:"mediaTypeArgIndex,omitempty"`
+
+	// MediaTypeBindings maps a binder symbol at MediaTypeArgIndex (matched by
+	// declaring package and name, following local variables and wrapper
+	// parameters) to the request media type it decodes, or marks it NonBody so
+	// parameter-only binders (gin's binding.Query, binding.Header) emit no
+	// requestBody (issue #1080). When the argument matches no entry (a custom
+	// or dynamic binder), DefaultContentType / Defaults.RequestContentType applies.
+	MediaTypeBindings []MediaTypeBinding `yaml:"mediaTypeBindings,omitempty" json:"mediaTypeBindings,omitempty"`
+
+	// NoBodyForGetMethods makes the pattern decline a GET route: the call reads its
+	// parameters there, and only reads a body on the other methods — gin's
+	// `c.Bind`.
+	NoBodyForGetMethods bool `yaml:"noBodyForGetMethods,omitempty" json:"noBodyForGetMethods,omitempty"`
+
+	// HideUnprovedNames lists no field names in an XML or YAML body, nor in a
+	// form or TOML body that lays out unlike its schema (see hidesNames).
+	HideUnprovedNames bool `yaml:"hideUnprovedNames,omitempty" json:"hideUnprovedNames,omitempty"`
+
 	// Body-source verification. When RequireRequestSource is true, the
 	// matcher only accepts the call if its data source can be traced back to
 	// a request-context body accessor (see FrameworkConfig.RequestContext).
@@ -829,6 +935,26 @@ type RequestBodyPattern struct {
 	CallerRecvTypePatterns []string `yaml:"callerRecvTypePatterns,omitempty" json:"callerRecvTypePatterns,omitempty"`
 	CalleePkgPatterns      []string `yaml:"calleePkgPatterns,omitempty" json:"calleePkgPatterns,omitempty"`
 	CalleeRecvTypePatterns []string `yaml:"calleeRecvTypePatterns,omitempty" json:"calleeRecvTypePatterns,omitempty"`
+}
+
+// MediaTypeBinding maps a binder symbol passed as an argument — gin's
+// `binding.JSON`, `binding.Form`, `binding.Query` — to the request media type
+// it decodes, or marks it as a non-body binder (issue #1080).
+type MediaTypeBinding struct {
+	// PkgRegex matches the symbol's declaring package path (e.g.
+	// `^github\.com/gin-gonic/gin/binding$`). Empty matches any package.
+	PkgRegex string `yaml:"pkgRegex,omitempty" json:"pkgRegex,omitempty"`
+	// NameRegex matches the symbol's name (e.g. `^JSON$`, `^(Form|FormPost)$`).
+	NameRegex string `yaml:"nameRegex" json:"nameRegex"`
+	// ContentType is the OpenAPI media type this binder decodes. Ignored when
+	// NonBody is true.
+	ContentType string `yaml:"contentType,omitempty" json:"contentType,omitempty"`
+	// NonBody marks a binder that reads parameters rather than a request body
+	// (gin's binding.Query, binding.Header), so a RequestBodyPattern declines
+	// the call instead of emitting a false requestBody.
+	NonBody bool `yaml:"nonBody,omitempty" json:"nonBody,omitempty"`
+	// NoBodyForGetMethods is NonBody on a GET route only: gin's binding.Form.
+	NoBodyForGetMethods bool `yaml:"noBodyForGetMethods,omitempty" json:"noBodyForGetMethods,omitempty"`
 }
 
 // ResponsePattern defines how to extract response information
@@ -1049,6 +1175,8 @@ type ParamPattern struct {
 	// body rather than a parameter (see resolveFormParams):
 	//   paramInForm      — a form value, ambiguous between query and body until
 	//                      the HTTP method is known (issue #171)
+	//   paramInPostForm  — a form value read from the body only, dropped when the
+	//                      operation has no form body
 	//   paramInFormFile  — a file part; contributes a binary property and makes
 	//                      the body multipart (issue #207)
 	//   paramInMultipart — a marker call (ParseMultipartForm/MultipartForm) that
@@ -1077,6 +1205,13 @@ type ParamPattern struct {
 	// Zero means "no default", which is unambiguous because index 0 is always
 	// the parameter NAME; a fallback can never be the first argument.
 	DefaultArgIndex int `yaml:"defaultArgIndex,omitempty" json:"defaultArgIndex,omitempty"`
+
+	// TypeParam names the type parameter of a generic accessor that is the type
+	// it parses the value to: the "T" of `func QueryParam[T any](…) (T, error)`,
+	// so `echo.QueryParam[int](c, "page")` is an integer. Only integers, floats
+	// and booleans are read: any other type is parsed from text by rules of its
+	// own (a time layout, UnmarshalText), and the parameter stays a string.
+	TypeParam string `yaml:"typeParam,omitempty" json:"typeParam,omitempty"`
 
 	// NameFromMapKey extracts parameter names from the string-literal keys used
 	// to index this call's map result inside the handler, rather than from a
@@ -1139,6 +1274,11 @@ type StructBinding struct {
 	// echo's Bind reads the query string only for GET, DELETE and HEAD. Empty
 	// means every method.
 	Methods []string `yaml:"methods,omitempty" json:"methods,omitempty"`
+	// InsteadOfBody marks parameters the call reads only where it reads no body:
+	// gin's ShouldBind takes the query string on GET. A route whose verb is a
+	// guess (gin's Any) stands for the other verbs too and is documented with
+	// the body, so it doesn't get them.
+	InsteadOfBody bool `yaml:"insteadOfBody,omitempty" json:"insteadOfBody,omitempty"`
 
 	// SourceRegex makes the location depend on what the binder decodes FROM.
 	// A decoder handed a map — gorilla/schema's `Decode(&q, src)` — reads
@@ -1148,6 +1288,12 @@ type StructBinding struct {
 	// is not provably built outside the request (`u.Query()` on a URL parsed
 	// from configuration documents nothing). Empty means no source check
 	// (issue #602).
+	//
+	// When SourcePkgRegex is also set, the argument at SourceArgIndex is matched
+	// as a package-qualified binder symbol (e.g. gin's `binding.Query` in
+	// `c.ShouldBindWith(&q, binding.Query)`) by its declaring package and name
+	// rather than as a request-derived data map (issue #1080).
+	SourcePkgRegex string `yaml:"sourcePkgRegex,omitempty" json:"sourcePkgRegex,omitempty"`
 	SourceRegex    string `yaml:"sourceRegex,omitempty" json:"sourceRegex,omitempty"`
 	SourceArgIndex int    `yaml:"sourceArgIndex,omitempty" json:"sourceArgIndex,omitempty"`
 
@@ -1201,6 +1347,20 @@ type MountPattern struct {
 	// Empty means the pattern does not discriminate on the argument type.
 	RouterArgTypeRegex string `yaml:"routerArgTypeRegex,omitempty" json:"routerArgTypeRegex,omitempty"`
 
+	// JoinEmptyPath keeps a mount whose path is empty. fiber v3
+	// `RouteChain("")` still serves at the enclosing prefix, and at `/` on
+	// the app, so the empty path has to join. Other mounts with an empty
+	// path keep the earlier prefix and do not join (issue #1123).
+	JoinEmptyPath bool `yaml:"joinEmptyPath,omitempty" json:"joinEmptyPath,omitempty"`
+
+	// PathCatchAll makes this mount a route of its own when a handler is
+	// registered on its result without a path: gorilla/mux's
+	// `r.PathPrefix("/files/").Handler(h)` serves every path under /files/. It
+	// names the catch-all parameter appended to the prefix, as
+	// RoutePattern.PathCatchAll does. A registration that has a path, and one on
+	// a mount further in (`PathPrefix("/api").Subrouter()`), are not affected.
+	PathCatchAll string `yaml:"pathCatchAll,omitempty" json:"pathCatchAll,omitempty"`
+
 	// StripWrappers make the pattern a STRIPPED mount (issue #696): it matches
 	// only when its router argument is one of these wrapper calls around a
 	// router — inline, or a local the call is assigned to — and the mount path
@@ -1217,6 +1377,11 @@ type MountPattern struct {
 	// Empty means an ordinary mount.
 	StripWrappers []StripWrapper `yaml:"stripWrappers,omitempty" json:"stripWrappers,omitempty"`
 
+	// StripPathRegex limits a stripped mount to calls whose own path, the one at
+	// PathArgIndex, matches: gin's `Any("/v/*p", …)` hands the router every path
+	// below /v, `Any("/v/users", …)` that one alone, so the latter is a route.
+	StripPathRegex string `yaml:"stripPathRegex,omitempty" json:"stripPathRegex,omitempty"`
+
 	// Package/type filtering: narrow this pattern by where the call is MADE and
 	// what it is made on. Each list is a set of alternatives, an empty list is no
 	// constraint, and they are include filters. See callScope (call_scope.go).
@@ -1226,7 +1391,7 @@ type MountPattern struct {
 	CalleeRecvTypePatterns []string `yaml:"calleeRecvTypePatterns,omitempty" json:"calleeRecvTypePatterns,omitempty"`
 
 	// configLayer: see RoutePattern.configLayer.
-	configLayer int
+	ConfigLayer int `yaml:"-" json:"configLayer,omitempty"`
 
 	// argsOnly scopes the prefix to the call's ARGUMENTS. A project router's
 	// own Mount method (detectForwardingMounts, #611) is expanded into its body
@@ -1291,6 +1456,11 @@ type SecurityPattern struct {
 	RecvType          string `yaml:"recvType,omitempty" json:"recvType,omitempty"`
 	RecvTypeRegex     string `yaml:"recvTypeRegex,omitempty" json:"recvTypeRegex,omitempty"` // e.g. chi.*Mux / echo.*(Echo|Group)
 
+	// NotChained limits the pattern to calls that are not made on another call's
+	// result: `r.Use(mw)` matches, `r.GET("/x", h).Use(mw)` does not. It tells
+	// the two apart where both receivers have the same type.
+	NotChained bool `yaml:"notChained,omitempty" json:"notChained,omitempty"`
+
 	// Scope describes how far the matched middleware reaches. One of the
 	// SecurityScope* constants (router|subtree|route|wrapper).
 	Scope string `yaml:"scope,omitempty" json:"scope,omitempty"`
@@ -1311,7 +1481,7 @@ type SecurityPattern struct {
 	CalleeRecvTypePatterns []string `yaml:"calleeRecvTypePatterns,omitempty" json:"calleeRecvTypePatterns,omitempty"`
 
 	// configLayer: see RoutePattern.configLayer.
-	configLayer int
+	ConfigLayer int `yaml:"-" json:"configLayer,omitempty"`
 }
 
 // SecurityMapping resolves a middleware *identity* (the function, constructor,
@@ -1683,6 +1853,9 @@ type APISpecConfig struct {
 	// under, so a registration pattern that carries one — a Go 1.22 ServeMux
 	// pattern is "[METHOD ][HOST]/[PATH]" — is documented at its real path
 	// rather than at `/api.example.com/items` (issue #356).
+	//
+	// The router model reads the host off the pattern by itself, for the routes it
+	// knows. This is for the others.
 	//
 	// Declared rather than inferred. A path reaching the matcher has already
 	// been through resolution and may have lost its leading slash, so Go's own

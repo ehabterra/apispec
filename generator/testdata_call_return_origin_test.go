@@ -32,7 +32,7 @@ import (
 // literal's type name, so V1's route had no producer and was documented at
 // "/x". The returned-call and returned-variable shapes, which already
 // resolved, are asserted alongside, as is a helper returning one of two
-// routers, which must not be bound to either.
+// routers: the call decides which.
 func TestTestdata_CallReturnOrigin(t *testing.T) {
 	out := loadTestdata(t, "call_return_origin", spec.DefaultChiConfig())
 	noDanglingRefs(t, out)
@@ -45,7 +45,7 @@ func TestTestdata_CallReturnOrigin(t *testing.T) {
 		"/plain/p",        // a framework call returned (control)
 		"/namedcall/z",    // a local assigned from a call returned (control)
 		"/nameddirect/nd", // registered on the result directly (control)
-		"/pick",           // negative: one of two routers, neither prefix
+		"/pa/pick",        // one of two routers
 		"/mixed/mx",       // a literal, then a call, assigned to the returned local (control)
 		// Named returns a local holding a composite literal. No call produced
 		// that local, so the origin is the caller's own variable, as for a
@@ -68,9 +68,8 @@ func TestTestdata_CallReturnOrigin(t *testing.T) {
 		}
 	}
 
-	// The defect documented the composite-literal routes at the root; the
-	// negative case must not borrow either mount's prefix.
-	for _, p := range []string{"/x", "/m", "/pa/pick", "/pb/pick"} {
+	// The defect documented the composite-literal routes at the root.
+	for _, p := range []string{"/x", "/m", "/pick", "/pb/pick"} {
 		if _, ok := out.Paths[p]; ok {
 			t.Errorf("path %q present: a route is under the wrong prefix", p)
 		}

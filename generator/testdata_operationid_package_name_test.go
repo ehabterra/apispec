@@ -28,6 +28,7 @@ import (
 func TestTestdata_OperationIDPackageName(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "operationid_package_name", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	want := map[string]string{
 		"/fn":         "example.com/opid/ui.Fn",
@@ -39,6 +40,13 @@ func TestTestdata_OperationIDPackageName(t *testing.T) {
 		// comes from the package, not from how the importer spells it.
 		"/unaliased": "example.com/opid/go-widgets.Show",
 		"/aliased":   "example.com/opid/go-widgets.Other",
+		// A major-version directory is part of the import path (#940), whether
+		// the package is named after its parent, itself or neither, and for a
+		// handler registered from inside the package too.
+		"/v2-show":  "example.com/opid/v2.Show",
+		"/v2-local": "example.com/opid/v2.local",
+		"/v3-get":   "example.com/opid/cl/v3.Get",
+		"/v1-list":  "example.com/opid/api/v1.List",
 	}
 	seen := map[string]string{}
 	for path, id := range want {
@@ -54,6 +62,50 @@ func TestTestdata_OperationIDPackageName(t *testing.T) {
 		}
 		if op.OperationID != id {
 			t.Errorf("GET %s operationId = %q, want %q", path, op.OperationID, id)
+		}
+	}
+
+	if opFor(out.Paths["/v2-literal"], "GET") == nil {
+		t.Error("GET /v2-literal missing")
+	}
+
+	// The handler's declaration is looked up by the same name, so its doc
+	// comment is found as well.
+	for path, summary := range map[string]string{
+		"/v2-show":  "Show is a handler in a major-version directory.",
+		"/v2-local": "local is registered from inside its own package.",
+	} {
+		if op := opFor(out.Paths[path], "GET"); op == nil || op.Summary != summary {
+			t.Errorf("GET %s operation = %+v, want summary %q", path, op, summary)
+		}
+	}
+
+	// So are the verbs of its `switch r.Method`.
+	for verb, status := range map[string]string{"GET": "200", "POST": "201"} {
+		op := opFor(out.Paths["/v2-users"], verb)
+		if op == nil {
+			t.Errorf("%s /v2-users missing", verb)
+			continue
+		}
+		if id := "example.com/opid/v2.Users_" + verb; op.OperationID != id {
+			t.Errorf("%s /v2-users operationId = %q, want %q", verb, op.OperationID, id)
+		}
+		if _, ok := op.Responses[status]; !ok || len(op.Responses) != 1 {
+			t.Errorf("%s /v2-users responses = %v, want only %s", verb, op.Responses, status)
+		}
+	}
+
+	// A generic type written in place renders its package the same way, so its
+	// component is the declared type and not an unresolved one.
+	if op := opFor(out.Paths["/v2-page"], "GET"); op == nil {
+		t.Error("GET /v2-page missing")
+	} else {
+		const page = "example_com_opid_v2_Page_Item"
+		if sch := op.Responses["200"].Content["application/json"].Schema; sch == nil || sch.Ref != "#/components/schemas/"+page {
+			t.Errorf("GET /v2-page schema = %+v, want a $ref to %q", sch, page)
+		}
+		if c := out.Components.Schemas[page]; c == nil || c.Properties["items"] == nil {
+			t.Errorf("component %q = %+v, want its items property", page, c)
 		}
 	}
 

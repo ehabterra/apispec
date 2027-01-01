@@ -153,3 +153,37 @@ func requirementHeaders(req SecurityRequirement, schemes map[string]SecuritySche
 	}
 	return headers
 }
+
+// dropIgnoredHeaderParams removes the request header parameters the config names
+// in framework.ignoredHeaders (issue #1056), compared without case.
+//
+// Only a parameter in the header position is touched: a response header, a
+// security scheme, a lookupField and the header a securityMappings entry relies
+// on are not parameters of a route and are read elsewhere. It runs after the
+// security passes so those still see what the handler reads.
+func dropIgnoredHeaderParams(routes []*RouteInfo, ignored []string) {
+	if len(ignored) == 0 {
+		return
+	}
+	skip := make(map[string]bool, len(ignored))
+	for _, name := range ignored {
+		skip[strings.ToLower(strings.TrimSpace(name))] = true
+	}
+	for _, route := range routes {
+		if route == nil || len(route.Params) == 0 {
+			continue
+		}
+		kept := make([]Parameter, 0, len(route.Params))
+		for _, p := range route.Params {
+			if p.In == "header" && skip[strings.ToLower(p.Name)] {
+				continue
+			}
+			kept = append(kept, p)
+		}
+		if len(kept) == len(route.Params) {
+			continue
+		}
+		// A fresh slice: a route split by verb shares its parameter slice.
+		route.Params = kept
+	}
+}

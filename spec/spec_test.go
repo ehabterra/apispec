@@ -53,3 +53,19 @@ func TestLoadAPISpecConfig(t *testing.T) {
 		t.Error("Expected error when loading non-existent config file")
 	}
 }
+
+// YAML in memory is layered over a preset by the rules a file is: a list in it
+// adds to the preset's, and a name replaceDefaults doesn't know is refused.
+func TestApplyAPISpecConfigYAML(t *testing.T) {
+	preset := len(DefaultChiConfig().Framework.RoutePatterns)
+	cfg, err := ApplyAPISpecConfigYAML([]byte("framework:\n  routePatterns:\n    - callRegex: ^Mine$\n"), DefaultChiConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Framework.RoutePatterns; len(got) != preset+1 || got[0].CallRegex != "^Mine$" {
+		t.Errorf("routePatterns: %d entries, want %d with ^Mine$ first", len(got), preset+1)
+	}
+	if _, err := ApplyAPISpecConfigYAML([]byte("framework:\n  replaceDefaults: [routePatern]\n"), DefaultChiConfig()); err == nil {
+		t.Error("a misspelt name in replaceDefaults was accepted")
+	}
+}

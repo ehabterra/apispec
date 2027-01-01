@@ -176,7 +176,8 @@ func TestErrorSentinelsMerge(t *testing.T) {
 		t.Errorf("SecondaryView dropped fiber's sentinels: %v", got)
 	}
 	merged := MergeFrameworkConfigs(DefaultEchoConfig(), DefaultFiberConfig(), DefaultEchoConfig())
-	if got := merged.Framework.ErrorSentinels; len(got) != 2 {
-		t.Errorf("merged sentinels = %v, want echo's and fiber's once each", got)
+	// echo carries two (v4's *HTTPError values and v5's private ones), fiber one.
+	if got := merged.Framework.ErrorSentinels; len(got) != 3 {
+		t.Errorf("merged sentinels = %v, want echo's two and fiber's one, each once", got)
 	}
 }

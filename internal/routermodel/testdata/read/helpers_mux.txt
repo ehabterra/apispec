@@ -1,0 +1,15 @@
+ANY /between
+ANY /error
+ANY /func
+ANY /header
+ANY /host
+ANY /keys{arg0} ?
+ANY /many/x auth|auth,a1|auth,a1|a2|auth,a1|a2|a3|auth,a1|a2|a3|a4|auth,a1|a2|a3|a4|a5
+ANY /none
+ANY /on/k1
+ANY /plain
+ANY /reader
+ANY /unknown
+ANY /x-y
+GET /strict
+GET,PUT /path

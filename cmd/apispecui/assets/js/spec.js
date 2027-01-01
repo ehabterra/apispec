@@ -5,6 +5,7 @@
 // in a separate browser tab from the rail.
 import { html, useState } from "/assets/js/preact.js";
 import { useStore, setState } from "/assets/js/store.js";
+import { selectFramework } from "/assets/js/actions.js";
 
 const VIEWS = [
   ["swagger", "Swagger UI"],
@@ -235,14 +236,14 @@ function Onboarding({ s, onGenerate, onBrowse }) {
             <select
               class="input"
               value=${s.framework}
-              onChange=${(e) => setState({ framework: e.target.value })}
+              onChange=${(e) => selectFramework(e.target.value)}
             >
               ${s.supportedFrameworks.map((f) => html`<option value=${f}>${f}</option>`)}
             </select>
           </div>
           <div class="field" style="margin-bottom:0">
             <label>③ Generate</label>
-            <button class="btn" disabled=${s.generating || !s.project} style="display: block" onClick=${onGenerate}>
+            <button class="btn" disabled=${s.generating || !s.project || s.configLoading} style="display: block" onClick=${onGenerate}>
               ${s.generating ? `Generating… ${s.genPhase || ""}` : "Generate spec ▸"}
             </button>
           </div>

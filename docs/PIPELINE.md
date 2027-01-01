@@ -11,6 +11,8 @@ graph TD
     C --> D[Metadata Generation]
     D --> E[Call Graph Construction]
     E --> F[Tracker Tree with Limits]
+    B --> S[Router Model<br/>paths and middleware]
+    S --> H
 
     G[Config File<br/>--config] -.-> H[Pattern Extraction]
     F --> H
@@ -67,25 +69,31 @@ graph TD
 - *Purpose:* Connect a route to the concrete code that actually serves it, following real control flow rather than assuming the handler lives where the route is declared.
 - *Importance:* In real codebases the handler is rarely at the registration site — it's behind middleware, a group closure, a mounted sub-router, or a factory. This traversal is what makes detection work across those styles. The bounds are the safety brake that turns a pathological (deep or cyclic) call graph into a truncation warning instead of a hang or out-of-memory.
 
-## 7. Extract patterns
+## 7. Build the router model
+
+- *Role:* Read the program in SSA form (`internal/routermodel`) from `main` on, and follow every router through it: groups, mounts, loops, struct fields, helpers, closures and wrappers. One table per framework says what its calls do with a router. This runs beside stage 5.
+- *Purpose:* Answer one question in one place: on which router is this route, and so which path does it have and which middleware is in front of it?
+- *Importance:* The tracker tree knows what a handler reads and writes, and the router model knows where the handler is served. The two meet at the position of the registration call. A route that the model finds and the tree did not come to is read at that call. What still has no operation is reported. A value that is not known stays a named hole in the path.
+
+## 8. Extract patterns
 
 - *Role:* Match the configured framework patterns against the tracker tree to identify each route's method and path, its path/query parameters, its request body, and its responses — then resolve every one to a concrete Go type (dereferencing pointers, unwrapping aliases/enums, applying external-type mappings, and substituting generic type arguments).
 - *Purpose:* Translate raw calls ("this site registers `GET /users/{id}` and encodes a `Page[User]`") into structured, typed route facts.
 - *Importance:* This is where source code becomes API semantics. The fidelity of the final schema is decided here: correct path-parameter names, truthful response status codes, and fully-resolved types.
 
-## 8. Map to OpenAPI
+## 9. Map to OpenAPI
 
 - *Role:* Assemble the OpenAPI 3.1 object from the route facts and resolved types — paths and operations, request/response content, reusable component schemas (promoting named types to `$ref`s), and security requirements/schemes — while deduplicating and merging (e.g. dropping mount prefixes subsumed by a longer path, pairing status codes to bodies).
 - *Purpose:* Convert typed route facts into a single valid, well-formed specification document.
 - *Importance:* This stage produces the deliverable. Schema promotion and `$ref` handling, security wiring, and dedup here are what make the spec valid (no dangling references), clean (no duplicate or placeholder schemas), and non-redundant.
 
-## 9. Serialize the specification
+## 10. Serialize the specification
 
 - *Role:* Marshal the OpenAPI object to YAML or JSON, chosen by the `--output` file extension.
 - *Purpose:* Emit the file that downstream tools consume — Redoc/Swagger UI, client/server code generators, and contract tests.
 - *Importance:* Serialization is deterministic (stable key ordering), so regenerating an unchanged project yields a byte-identical file — the foundation for meaningful diffs and golden-file CI.
 
-## 10. Emit side outputs and diagnostics
+## 11. Emit side outputs and diagnostics
 
 - *Role:* On request, write the interactive call-graph diagram (`--diagram`), the effective merged config (`--output-config`), and/or the metadata dump (`--write-metadata`); always surface diagnostics — middleware detected but not mapped to a security scheme, path-parameter key mismatches, and packages skipped due to errors.
 - *Purpose:* Make the analysis inspectable and its gaps visible instead of silent.

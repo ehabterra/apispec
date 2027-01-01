@@ -944,6 +944,40 @@ func (m *Metadata) methodInPackage(pkgName, methodName string) *Method {
 	return m.packageMethodIndex(pkgName)[methodName]
 }
 
+// MethodsNamed lists the methods of a package that have a name, one for each type
+// that declares it, by file and then by type name: several lookups take the first
+// that fits, so the order decides the answer (golden rule #1).
+//
+// It is for the stages after the metadata is complete, and so it is built once,
+// without the guard of packageMethodIndex.
+func (m *Metadata) MethodsNamed(pkgName, methodName string) []*Method {
+	m.methodsNamedMutex.RLock()
+	idx, built := m.methodsNamed[pkgName]
+	m.methodsNamedMutex.RUnlock()
+	if built {
+		return idx[methodName]
+	}
+	m.methodsNamedMutex.Lock()
+	defer m.methodsNamedMutex.Unlock()
+	if idx, built := m.methodsNamed[pkgName]; built {
+		return idx[methodName] // another goroutine won the race
+	}
+	idx = map[string][]*Method{}
+	for fileName := range m.SortedFiles(pkgName) {
+		for _, t := range m.SortedTypes(pkgName, fileName) {
+			for i := range t.Methods {
+				name := m.StringPool.GetString(t.Methods[i].Name)
+				idx[name] = append(idx[name], &t.Methods[i])
+			}
+		}
+	}
+	if m.methodsNamed == nil {
+		m.methodsNamed = make(map[string]map[string][]*Method, len(m.Packages))
+	}
+	m.methodsNamed[pkgName] = idx
+	return idx[methodName]
+}
+
 // packageMethodIndex maps every method name a package declares to its
 // declaration, built once per package.
 //

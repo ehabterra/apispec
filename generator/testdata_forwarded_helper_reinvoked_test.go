@@ -45,9 +45,8 @@ import (
 // keeps only the newest calls of a long chain, and keeping the oldest instead
 // dropped /d2 nine forward-and-add calls deep.
 //
-// The struct-field callers' routes are bare: no binding places a field's
-// group yet (issue #676), and borrowing another caller's prefix would be
-// wrong. They gain the field's prefix when that lands.
+// The routes of the callers that hold their group in a struct field are under that
+// group (#676), and under no other caller's.
 func TestTestdata_ForwardedHelperReinvoked(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "forwarded_helper_reinvoked", spec.DefaultGinConfig())
 	noDanglingRefs(t, out)
@@ -55,47 +54,47 @@ func TestTestdata_ForwardedHelperReinvoked(t *testing.T) {
 
 	assertExactGetPaths(t, out, []string{
 		// One forwarding level, two calls with the same unplaced field.
-		"/u1",
-		"/u2",
+		"/ud/u1",
+		"/ud/u2",
 		// Two forwarding levels, placed and unplaced callers.
 		"/ta/t1",
 		"/tb/t2",
-		"/t3",
-		"/t4",
+		"/td/t3",
+		"/td/t4",
 		// The forwarding helper called from four different functions.
 		"/ca/c1",
 		"/cb/c2",
-		"/c3",
-		"/c4",
+		"/cd/c3",
+		"/cd/c4",
 		// A forwarded subgroup prefix, under a placed group and bare.
 		"/gm/g1/x",
 		"/gm/g2/x",
-		"/g3/x",
-		"/g4/x",
+		"/ud/g3/x",
+		"/ud/g4/x",
 		// Forwarding calls that add a path of their own, at one and two levels.
-		"/m1",
-		"/m2",
-		"/na/n1",
-		"/na/n2",
-		"/nb/n1",
-		"/nb/n2",
+		"/cd/m1",
+		"/cd/m2",
+		"/ud/na/n1",
+		"/ud/na/n2",
+		"/ud/nb/n1",
+		"/ud/nb/n2",
 		// Forward-only calls that pass on different parameters of one frame.
-		"/b1",
-		"/b2",
-		"/b3",
-		"/o1/z",
-		"/o2/z",
+		"/ud/b1",
+		"/ud/b2",
+		"/ud/b3",
+		"/ud/o1/z",
+		"/ud/o2/z",
 		// Two calls that differ only in their own literal, nine
 		// forward-and-add calls deep.
-		"/d1",
-		"/d2",
+		"/ud/d1",
+		"/ud/d2",
 		// Identical arguments twice: one route.
 		"/ss/s",
 	})
 
 	// A later invocation must not take an earlier one's prefix, nor the
 	// reverse.
-	for _, bad := range []string{"/ta/t2", "/tb/t1", "/ta/t3", "/ta/t4", "/ca/c2", "/cb/c1", "/ca/c3", "/cb/c4", "/gm/g3/x", "/gm/g4/x", "/ud/u1", "/ud/u2", "/n1", "/n2", "/na", "/nb", "/z", "/ud/b1", "/ud/b2"} {
+	for _, bad := range []string{"/ta/t2", "/tb/t1", "/ta/t3", "/ta/t4", "/ca/c2", "/cb/c1", "/ca/c3", "/cb/c4", "/gm/g3/x", "/gm/g4/x", "/u1", "/u2", "/n1", "/n2", "/na", "/nb", "/z", "/b1", "/b2"} {
 		if _, ok := out.Paths[bad]; ok {
 			t.Errorf("path %q documented: a route under another invocation's group", bad)
 		}

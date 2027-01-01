@@ -71,6 +71,7 @@ func TestTestdata_GinHandleAny(t *testing.T) {
 		"/mixed":   {"GET"},
 		"/dupes":   {"GET"},
 		"/held":    {"POST", "PUT"},
+		"/pkgheld": {"POST", "PUT"}, // a package variable that nothing writes
 		"/guarded": {"GET", "PUT"},
 		// The verb helper is unchanged.
 		"/health": {"GET"},

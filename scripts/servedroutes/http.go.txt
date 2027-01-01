@@ -1,0 +1,189 @@
+package http
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+)
+
+// ApispecDump are the walkers of the router libraries in the program: each lists
+// the routes of the handler if that is one of its routers.
+var ApispecDump []func(h Handler, prefix string) bool
+
+type apispecPattern struct {
+	pattern string
+	handler Handler
+}
+
+// ApispecLimit is a pattern around a router that sees the whole path: only the
+// requests it lets through come to the routes behind it.
+type ApispecLimit struct {
+	Verbs []string // none for all
+	Lets  func(path string) bool
+}
+
+type apispecCut struct {
+	prefix  string
+	handler Handler
+}
+
+var (
+	apispecMuxes  = map[*ServeMux][]apispecPattern{}
+	apispecStrips = map[unsafe.Pointer]apispecCut{}
+	apispecLimits []ApispecLimit
+	apispecLock   sync.Mutex // for the two maps
+	apispecOne    sync.Mutex // one server is listed after the other
+)
+
+func apispecRegister(mux *ServeMux, pattern string, h Handler) {
+	apispecLock.Lock()
+	defer apispecLock.Unlock()
+	apispecMuxes[mux] = append(apispecMuxes[mux], apispecPattern{pattern, h})
+}
+
+func apispecCuts(out Handler, prefix string, h Handler) {
+	apispecLock.Lock()
+	defer apispecLock.Unlock()
+	apispecStrips[apispecKey(out)] = apispecCut{prefix, h}
+}
+
+func apispecKnown(mux *ServeMux, h Handler) ([]apispecPattern, apispecCut, bool) {
+	apispecLock.Lock()
+	defer apispecLock.Unlock()
+	cut, ok := apispecStrips[apispecKey(h)]
+	return slices.Clone(apispecMuxes[mux]), cut, ok && apispecKey(h) != nil
+}
+
+func apispecKey(h Handler) unsafe.Pointer {
+	if f, ok := h.(HandlerFunc); ok {
+		return *(*unsafe.Pointer)(unsafe.Pointer(&f))
+	}
+	return nil
+}
+
+// The wait lets every server of the program tell its routes before one failure ends it.
+func apispecServe(s *Server) {
+	defer time.Sleep(2 * time.Second)
+	h := s.Handler
+	if h == nil {
+		h = DefaultServeMux
+	}
+	ApispecServe(h)
+}
+
+func ApispecServe(h Handler) {
+	apispecOne.Lock()
+	defer apispecOne.Unlock()
+	if !ApispecWalk(h, "") {
+		fmt.Fprintf(os.Stdout, "APISPEC OTHER %T\n", h)
+	}
+}
+
+// ApispecWalk lists the routes behind h, and reports whether h is a router.
+func ApispecWalk(h Handler, prefix string) bool {
+	if h == nil {
+		return false
+	}
+	mux, isMux := h.(*ServeMux)
+	patterns, cut, isCut := apispecKnown(mux, h)
+	if isCut {
+		return ApispecWalk(cut.handler, prefix+cut.prefix)
+	}
+	if t, ok := h.(*timeoutHandler); ok {
+		return ApispecWalk(t.handler, prefix)
+	}
+	if isMux {
+		for _, p := range patterns {
+			verb, path, found := strings.Cut(p.pattern, " ")
+			if !found {
+				verb, path = "ANY", p.pattern
+			} else if use121 {
+				continue // the whole text is a host and a path, which nobody asks for
+			}
+			if i := strings.IndexByte(path, '/'); i > 0 {
+				path = path[i:]
+			}
+			path = strings.TrimSpace(path)
+			limit := ApispecLimit{Lets: func(asked string) bool { return apispecLets(prefix+path, asked) }}
+			if verb != "ANY" {
+				limit.Verbs = []string{verb}
+			}
+			if !ApispecBehind(p.handler, prefix, limit) {
+				if !use121 {
+					path = strings.TrimSuffix(path, "{$}")
+				}
+				ApispecRoute(verb, prefix+path, "")
+			}
+		}
+		return true
+	}
+	for _, dump := range ApispecDump {
+		if dump(h, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ApispecBehind is ApispecWalk for a handler that only gets what limit lets through.
+func ApispecBehind(h Handler, prefix string, limit ApispecLimit) bool {
+	apispecLimits = append(apispecLimits, limit)
+	defer func() { apispecLimits = apispecLimits[:len(apispecLimits)-1] }()
+	return ApispecWalk(h, prefix)
+}
+
+// apispecLets reports whether a ServeMux pattern matches what a route below it
+// is asked with.
+func apispecLets(pattern, path string) bool {
+	if use121 { // braces mean nothing
+		return path == pattern || strings.HasSuffix(pattern, "/") && strings.HasPrefix(path, pattern)
+	}
+	want, have := strings.Split(pattern, "/"), strings.Split(path, "/")
+	for i, w := range want {
+		last := i == len(want)-1
+		switch {
+		case last && (w == "" || strings.HasSuffix(w, "...}")):
+			return len(have) >= len(want)
+		case i >= len(have):
+			return false
+		case w == "{$}":
+			return last && len(have) == len(want) && (have[i] == "" || have[i] == "{$}")
+		case strings.HasPrefix(w, "{"):
+			if have[i] == "" {
+				return false
+			}
+		case w != have[i]:
+			return false
+		}
+	}
+	return len(have) == len(want)
+}
+
+// ApispecRoute prints a route that the patterns around its router let through.
+func ApispecRoute(verb, path, middleware string) {
+	verbs := []string{verb}
+	for _, l := range apispecLimits {
+		if !l.Lets(path) {
+			return
+		}
+		switch {
+		case len(l.Verbs) == 0:
+		case verbs[0] == "ANY":
+			verbs = l.Verbs
+		default:
+			verbs = slices.DeleteFunc(slices.Clone(verbs), func(v string) bool {
+				return !slices.Contains(l.Verbs, v) && !(v == "HEAD" && slices.Contains(l.Verbs, "GET"))
+			})
+		}
+		if len(verbs) == 0 {
+			return
+		}
+	}
+	for _, v := range verbs {
+		fmt.Fprintln(os.Stdout, "APISPEC", v, path, middleware)
+	}
+}

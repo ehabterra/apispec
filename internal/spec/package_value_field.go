@@ -46,13 +46,13 @@ func (b *BasePatternMatcher) packageValueField(arg *metadata.CallArgument, field
 		return "", false
 	}
 
-	pkgKey := selectorPackageKey(arg.X)
+	pkgKey := impl.selectorPackageKey(arg.X)
 	pkg, exists := impl.meta.Packages[pkgKey]
 	if !exists || pkg == nil {
 		return "", false
 	}
 	valueName := arg.Sel.GetName()
-	if valueName == "" {
+	if valueName == "" || impl.reassignedPackageVar(pkgKey, valueName) {
 		return "", false
 	}
 

@@ -49,23 +49,22 @@ func TestTestdata_AuthMiddlewareClosuresChi(t *testing.T) {
 		{"/own/open", "GET", false},
 		{"/ownseq/open", "GET", false},
 		{"/b2/open", "GET", false},
-		// Undecided, reported: a write below the closure, a branch above it, a
-		// read after a closure that writes the variable.
-		{"/b1/unknown", "GET", false},
+		// Undecided, reported: a branch above the closure.
 		{"/br/unknown", "GET", false},
-		{"/inw-after-unknown", "GET", false},
-		// Unknown, verbose list only: the declaration's own parameter.
-		{"/dp/unknown", "GET", false},
+		// The text leaves these open and the router model knows them: a write
+		// below the closure, a read after a closure that writes the variable, and
+		// the declaration's own parameter.
+		{"/b1/unknown", "GET", true},
+		{"/inw-after-unknown", "GET", true},
+		{"/dp/unknown", "GET", true},
 		// The declaration's own parameter, set above the callback.
 		{"/declparam-set-jwt/x", "GET", true},
 		// The receiver written above, read in the method and in a closure.
 		{"/recv-jwt", "GET", true},
 		// A closure of the method reads the receiver, or a parameter named like
-		// it that holds what the caller passed: undecided, and reported.
-		{"/recv-closure-jwt", "GET", false},
+		// it that holds what the caller passed.
+		{"/recv-closure-jwt", "GET", true},
 		{"/recv-litparam-open", "GET", false},
 	})
-	checkReported(t, "auth_middleware_closures_chi", unresolved, map[string]string{
-		"/b1": "mw", "/br": "mw", "/inw-after-unknown": "mw", "/recv-closure-jwt": "mw", "/recv-litparam-open": "mw",
-	})
+	checkReported(t, "auth_middleware_closures_chi", unresolved, map[string]string{"/br": "mw"})
 }

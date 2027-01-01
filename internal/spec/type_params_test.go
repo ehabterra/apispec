@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -169,5 +170,119 @@ func TestUnresolvedTypeParamTypeMapsInline(t *testing.T) {
 	}
 	if !reflect.DeepEqual(schema, &Schema{}) {
 		t.Errorf("the fallback schema is %+v, want the empty schema", schema)
+	}
+}
+
+// genericWriteNodes builds the call chain `main -> outer[User] -> helper`, with
+// the node of a write inside helper, for the rules of issue #1192.
+func genericWriteNodes(helperParams []string, outerBinding, helperBinding map[string]string) (TrackerNodeInterface, *metadata.Metadata) {
+	pool := metadata.NewStringPool()
+	meta := &metadata.Metadata{
+		StringPool: pool,
+		Packages: map[string]*metadata.Package{
+			"example.com/app": {Files: map[string]*metadata.File{
+				"f.go": {
+					Types: map[string]*metadata.Type{"Env": {}},
+					Functions: map[string]*metadata.Function{
+						"outer":  {TypeParams: []string{"User"}},
+						"helper": {TypeParams: helperParams},
+					},
+				},
+			}},
+			"example.com/app/dto": {Files: map[string]*metadata.File{
+				"d.go": {Types: map[string]*metadata.Type{"Env": {}, "Declared": {}}},
+			}},
+		},
+	}
+	call := func(name string) metadata.Call {
+		return metadata.Call{Meta: meta, Pkg: pool.Get("example.com/app"), Name: pool.Get(name), RecvType: -1}
+	}
+	chain := func(caller, callee string, binding map[string]string, parent TrackerNodeInterface) *typeParamNode {
+		return &typeParamNode{
+			bindings: binding, parent: parent,
+			edge: &metadata.CallGraphEdge{Caller: call(caller), Callee: call(callee), TypeParamMap: binding},
+		}
+	}
+	outer := chain("main", "outer", outerBinding, nil)
+	helper := chain("outer", "helper", helperBinding, outer)
+	return chain("helper", "Encode", outerBinding, helper), meta
+}
+
+// Only the function that writes a type gives its argument names a meaning, and
+// an unknown argument is the general type.
+func TestResolveTypeParamInTypeArguments(t *testing.T) {
+	const env = "example.com/app.Env["
+	caller := map[string]string{"User": "example.com/app.Order"}
+	cases := []struct {
+		name          string
+		params        []string
+		helperBinding map[string]string
+		in, want      string
+	}{
+		{"a caller's parameter is not visible in a helper", nil, nil, env + "User]", env + "User]"},
+		{"the writer's binding, not the nearest one", []string{"T"}, map[string]string{"T": "example.com/app.User"},
+			env + "example.com/app.T]", env + "example.com/app.User]"},
+		{"a slice of an instance", []string{"T"}, map[string]string{"T": "example.com/app.User"},
+			"[]" + env + "T]", "[]" + env + "example.com/app.User]"},
+		{"swapped", []string{"A", "B"}, map[string]string{"A": "x.User", "B": "x.Order"},
+			env + "B, A]", env + "x.Order, x.User]"},
+		{"a map's key and value", []string{"K", "T"}, map[string]string{"K": "string", "T": "x.User"},
+			env + "[]map[K]T]", env + "[]map[string]x.User]"},
+		{"a name its package declares as a type", []string{"Env"}, map[string]string{"Env": "x.User"},
+			env + "example.com/app.Env]", env + "example.com/app.Env]"},
+		{"nothing given", []string{"T"}, nil, env + "T]", env + "any]"},
+		{"a parameter handed on", []string{"T"}, map[string]string{"T": "[]U"}, env + "T]", env + "[]any]"},
+		{"a parameter of another package", []string{"T"}, map[string]string{"T": "x.User"},
+			env + "example.com/app/dto.T]", env + "example.com/app/dto.T]"},
+		{"a bare name the generic type's package declares", []string{"Declared"}, map[string]string{"Declared": "x.User"},
+			"example.com/app/dto.Env[Declared]", "example.com/app/dto.Env[Declared]"},
+		{"a bare name it does not declare", []string{"T"}, map[string]string{"T": "x.User"},
+			"example.com/app/dto.Env[T]", "example.com/app/dto.Env[x.User]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			node, meta := genericWriteNodes(tc.params, caller, tc.helperBinding)
+			if got, _ := resolveTypeParam(tc.in, node, meta); got != tc.want {
+				t.Errorf("resolveTypeParam(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// A chain of helpers in which each hands both its parameters on twice: every
+// argument is read once, or the work would double with each of the 200 calls.
+func TestWriterBindingLongChain(t *testing.T) {
+	pool := metadata.NewStringPool()
+	functions := map[string]*metadata.Function{}
+	meta := &metadata.Metadata{StringPool: pool, Packages: map[string]*metadata.Package{
+		"example.com/app": {Files: map[string]*metadata.File{"f.go": {Functions: functions}}},
+	}}
+	call := func(name string) metadata.Call {
+		return metadata.Call{Meta: meta, Pkg: pool.Get("example.com/app"), Name: pool.Get(name), RecvType: -1}
+	}
+	given := map[string]string{"A": "x.User", "B": "x.Order"}
+	caller, swapped := "main", TrackerNodeInterface(nil)
+	node := TrackerNodeInterface(nil)
+	for i := range 200 {
+		callee := fmt.Sprintf("s%d", i)
+		functions[callee] = &metadata.Function{TypeParams: []string{"A", "B"}}
+		doubled := &metadata.CallGraphEdge{Caller: call(caller), Callee: call(callee), TypeParamMap: given}
+		node = &typeParamNode{edge: doubled, parent: node}
+		given = map[string]string{"A": "x.Pair[A, B]", "B": "x.Pair[B, A]"}
+		if i == 1 {
+			swapped = node
+		}
+		caller = callee
+	}
+	write := func(from string, parent TrackerNodeInterface) TrackerNodeInterface {
+		return &typeParamNode{edge: &metadata.CallGraphEdge{Caller: call(from), Callee: call("Encode")}, parent: parent}
+	}
+
+	if got, ok := writerBinding("", "B", write("s1", swapped), meta); !ok || got != "x.Pair[x.Order, x.User]" {
+		t.Errorf("B after two calls = %q, %v", got, ok)
+	}
+	got, ok := writerBinding("", "A", write(caller, node), meta)
+	if !ok || len(got) > 64*len("x.Order, ") {
+		t.Errorf("A after 200 calls has %d characters, %v", len(got), ok)
 	}
 }

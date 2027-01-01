@@ -48,7 +48,7 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 	if edge == nil || p.pattern.TypeArgIndex >= len(edge.Args) {
 		return nil
 	}
-	typ := p.boundStruct(edge.Args[p.pattern.TypeArgIndex], node, route.Metadata)
+	typ, bindings := p.boundStruct(edge.Args[p.pattern.TypeArgIndex], node, route.Metadata)
 	if typ == nil {
 		return nil
 	}
@@ -56,9 +56,10 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 	var placeholders []string
 	var params []Parameter
 	for _, binding := range p.pattern.StructBindings {
-		if len(binding.Methods) > 0 && !slices.ContainsFunc(binding.Methods, func(m string) bool {
-			return strings.EqualFold(m, route.Method)
-		}) {
+		if len(binding.Methods) > 0 && !readsOnVerb(binding.Methods, append([]string{route.Method}, route.ExtraMethods...)) {
+			continue
+		}
+		if binding.InsteadOfBody && route.MethodGuessed && !route.MethodExplicit {
 			continue
 		}
 		if binding.SourceRegex != "" && !p.decodesFrom(node, binding) {
@@ -69,13 +70,14 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 			openAPIPath, _ := convertPathToOpenAPI(route.Path)
 			placeholders = pathPlaceholders(openAPIPath)
 		}
-		for _, bf := range boundFields(route.Metadata, typ, binding) {
+		for _, bf := range boundFieldsWithTypeParams(route.Metadata, typ, binding, bindings) {
 			// A path parameter only exists where the route has a segment for
 			// it: a `uri:"id"` field on a route without `:id` binds nothing.
 			if binding.In == "path" && !slices.Contains(placeholders, bf.name) {
 				continue
 			}
 			if param := p.structFieldParam(route, bf, binding); param != nil {
+				param.verbs = binding.Methods
 				params = append(params, *param)
 			}
 		}
@@ -83,9 +85,17 @@ func (p *ParamPatternMatcherImpl) ExtractStructParams(node TrackerNodeInterface,
 	return params
 }
 
+// readsOnVerb reports whether one of verbs is among methods.
+func readsOnVerb(methods, verbs []string) bool {
+	return slices.ContainsFunc(verbs, func(v string) bool {
+		return slices.ContainsFunc(methods, func(m string) bool { return strings.EqualFold(m, v) })
+	})
+}
+
 // boundStruct resolves the bound argument to the struct declaration it names,
-// following it through a binding wrapper's parameters to the caller's value.
-func (p *ParamPatternMatcherImpl) boundStruct(arg *metadata.CallArgument, node TrackerNodeInterface, meta *metadata.Metadata) *metadata.Type {
+// following it through a binding wrapper's parameters to the caller's value,
+// with the type arguments it is written with (Filter[int]).
+func (p *ParamPatternMatcherImpl) boundStruct(arg *metadata.CallArgument, node TrackerNodeInterface, meta *metadata.Metadata) (*metadata.Type, map[string]typeParamBinding) {
 	typeNode := node
 	if resolved, rnode := resolveValueThroughParams(arg, node); resolved != arg && rnode != nil {
 		arg, typeNode = resolved, rnode
@@ -93,22 +103,24 @@ func (p *ParamPatternMatcherImpl) boundStruct(arg *metadata.CallArgument, node T
 	goType := p.resolveTypeOrigin(arg, typeNode, p.contextProvider.GetArgumentInfo(arg))
 	core := typemodel.Parse(goType).Core()
 	if core == nil || core.Name == "" {
-		return nil
+		return nil, nil
 	}
 	typ := typeByName(core.Pkg, core.Name, meta)
 	if typ == nil || !isStructType(meta, typ) {
-		return nil
+		return nil, nil
 	}
-	return typ
+	return typ, bindTypeParams(typ.TypeParams, core.Args, getStringFromPool(meta, typ.Pkg), nil, true)
 }
 
 // boundField is one struct field a binding fills, with the package its type
 // names resolve against.
 type boundField struct {
-	name  string
-	field metadata.Field
-	pkg   string
-	depth int
+	owner    *metadata.Type
+	bindings map[string]typeParamBinding
+	name     string
+	field    metadata.Field
+	pkg      string
+	depth    int
 }
 
 // boundFields lists the fields a binding fills, in declaration order, with
@@ -116,8 +128,12 @@ type boundField struct {
 // Where two fields share a wire name the shallowest wins, as Go's selector rule
 // has it: an outer field shadows the one an embed would promote.
 func boundFields(meta *metadata.Metadata, typ *metadata.Type, binding StructBinding) []boundField {
+	return boundFieldsWithTypeParams(meta, typ, binding, nil)
+}
+
+func boundFieldsWithTypeParams(meta *metadata.Metadata, typ *metadata.Type, binding StructBinding, bindings map[string]typeParamBinding) []boundField {
 	var all []boundField
-	collectBoundFields(meta, typ, binding, 0, map[*metadata.Type]bool{}, &all)
+	collectBoundFields(meta, typ, binding, bindings, 0, map[*metadata.Type]bool{}, &all)
 
 	shallowest := map[string]int{}
 	for _, f := range all {
@@ -136,7 +152,7 @@ func boundFields(meta *metadata.Metadata, typ *metadata.Type, binding StructBind
 	return out
 }
 
-func collectBoundFields(meta *metadata.Metadata, typ *metadata.Type, binding StructBinding, depth int, visited map[*metadata.Type]bool, out *[]boundField) {
+func collectBoundFields(meta *metadata.Metadata, typ *metadata.Type, binding StructBinding, bindings map[string]typeParamBinding, depth int, visited map[*metadata.Type]bool, out *[]boundField) {
 	if typ == nil || visited[typ] {
 		return
 	}
@@ -158,16 +174,27 @@ func collectBoundFields(meta *metadata.Metadata, typ *metadata.Type, binding Str
 				// binder reads as a scalar parameter.
 				continue
 			}
-			embedded := embeddedType(meta, getStringFromPool(meta, typ.Embeds[next]), pkg)
+			ref := meta.TypeRefOf(typ.Embeds[next])
+			embedded, embeddedBindings := resolveEmbed(meta, ref, pkg, bindings)
 			if embedded != nil && isStructType(meta, embedded) {
-				collectBoundFields(meta, embedded, binding, depth+1, visited, out)
+				collectBoundFields(meta, embedded, binding, embeddedBindings, depth+1, visited, out)
+			} else if embedded != nil && binding.In == "" {
+				// Inline request bodies also bind an exported scalar embed by its type name.
+				name := embeddedFieldName(ref)
+				if ast.IsExported(name) {
+					f := metadata.Field{Name: meta.StringPool.Get(name), Type: typ.Embeds[next], Comments: metadata.NoString}
+					if next < len(typ.EmbedComments) {
+						f.Comments = typ.EmbedComments[next]
+					}
+					*out = append(*out, boundField{name: name, field: f, pkg: pkg, depth: depth, owner: typ, bindings: bindings})
+				}
 			}
 		}
 	}
 	for i, f := range typ.Fields {
 		embedsBefore(i)
 		if name := boundFieldName(meta, f, binding); name != "" {
-			*out = append(*out, boundField{name: name, field: f, pkg: pkg, depth: depth})
+			*out = append(*out, boundField{name: name, field: f, pkg: pkg, depth: depth, owner: typ, bindings: bindings})
 		}
 	}
 	embedsBefore(len(typ.Fields))
@@ -199,7 +226,7 @@ func boundFieldName(meta *metadata.Metadata, f metadata.Field, binding StructBin
 func (p *ParamPatternMatcherImpl) structFieldParam(route *RouteInfo, bf boundField, binding StructBinding) *Parameter {
 	meta := route.Metadata
 	in := binding.In
-	fieldType := getStringFromPool(meta, bf.field.Type)
+	fieldType := instantiatedFieldType(meta, bf.field.Type, bf.bindings, bf.pkg)
 	if fieldType == "" || bf.field.NestedType != nil {
 		return nil
 	}
@@ -386,6 +413,10 @@ func (p *ParamPatternMatcherImpl) decodesFrom(node TrackerNodeInterface, binding
 	edge := node.GetEdge()
 	if edge == nil || binding.SourceArgIndex < 0 || binding.SourceArgIndex >= len(edge.Args) {
 		return false
+	}
+	if binding.SourcePkgRegex != "" {
+		pkg, name := resolveSymbolArg(p.contextProvider, edge.Args[binding.SourceArgIndex], node)
+		return name != "" && regexMatches(binding.SourcePkgRegex, pkg) && regexMatches(binding.SourceRegex, name)
 	}
 	re, err := cachedRegex(binding.SourceRegex)
 	if err != nil {

@@ -1,0 +1,17 @@
+GET /api/all
+GET /api/by-name
+GET /api/err1
+GET /api/err2
+GET /api/joined
+GET /api/temporary
+GET /api/{Sprint} ?
+GET /held/a
+GET /keep
+GET /new/a
+GET /quiet
+GET /r1/all
+GET /{PREFIX}/field ?
+GET /{PREFIX}/typed ?
+GET /{Join} ?
+GET /{too many texts} ?
+PUT /api/by-name

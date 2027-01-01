@@ -26,7 +26,7 @@ Click *the image above to watch the full demo on YouTube*
 
 ### Prerequisites
 
-- Go 1.24 or later
+- Go 1.26 or later
 - A Go project to analyze
 
 ### Build from Source
@@ -78,11 +78,13 @@ apidiag
 | `--max-depth` | Maximum call graph depth | `3` |
 | `--cors` | Enable CORS headers | `true` |
 | `--cache-timeout` | Cache timeout for metadata | `5m` |
-| `--static` | Directory to serve static files from | `""` |
+| `--diagram-type` | What to draw: `call-graph` or `tracker-tree` | `call-graph` |
+| `--analyze-framework-dependencies` | Analyze framework dependencies too | `false` |
+| `--auto-include-framework-packages` | Include framework packages | `false` |
 | `--verbose` | Enable verbose logging | `false` |
 | `--version` | Show version information | `false` |
-| `--auto-exclude-tests` | Auto-exclude test files | `true` |
-| `--auto-exclude-mocks` | Auto-exclude mock files | `true` |
+| `--auto-exclude-tests` | Auto-exclude test files | `false` |
+| `--auto-exclude-mocks` | Auto-exclude mock files | `false` |
 
 ### Examples
 
@@ -96,8 +98,8 @@ apidiag
 # Custom page size and depth
 ./apidiag --page-size 50 --max-depth 2
 
-# Serve static files alongside the diagram
-./apidiag --static ./public
+# Draw the tree that apispec walks to find routes
+./apidiag --diagram-type tracker-tree
 
 # Enable verbose logging
 ./apidiag --verbose
@@ -161,7 +163,7 @@ The paginated endpoint supports advanced filtering:
 
 - `page`: Page number (default: 1)
 - `size`: Page size (default: 100, max: 2000)
-- `depth`: Maximum call graph depth (default: 2)
+- `depth`: Maximum call graph depth (default: the `--max-depth` value, 3)
 - `package`: Filter by package names (comma-separated)
 - `function`: Filter by function names (comma-separated)
 - `file`: Filter by file paths (comma-separated)
@@ -188,12 +190,10 @@ curl "http://localhost:8080/api/diagram/export?format=json" > diagram.json
 
 ## Configuration
 
-The diagram server uses the same configuration system as the main APISpec tool. You can provide a custom configuration file:
-
-```bash
-# Use custom config (if supported in future versions)
-./diagram-server --config my-config.yaml
-```
+`apidiag` has no `--config` flag.
+[`apispecui`](../../docs/TOOLS.md#apispecui--browser-based-config--preview) shows the
+same kind of diagram at `/diagram`, with fixed settings that don't follow the
+configuration you edit there.
 
 ## Performance Considerations
 

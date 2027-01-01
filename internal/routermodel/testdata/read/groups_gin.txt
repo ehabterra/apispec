@@ -1,0 +1,22 @@
+GET /chain handler
+GET /ma/after
+GET /ma/deeper/after
+GET /ma/mode
+GET /mb/after handler
+GET /mb/deeper/after handler
+GET /mb/mode handler
+GET /md/after
+GET /md/deeper/after
+GET /md/mode
+GET /pa/either
+GET /pa/x
+GET /pb/either handler
+GET /pb/first handler
+GET /pb/x handler
+GET /spec/ handler
+GET /spec/a/a1 handler,handler,check
+GET /spec/top handler
+GET /{BASE}/based ?
+GET /{BASE}/{BASE2}/twice ?
+POST /spec/f/filled handler,wrap
+PUT /wrapped github.com/gin-gonic/gin.WrapF

@@ -1,0 +1,13 @@
+GET /deep/A
+GET /deep/C
+GET /early-in/B
+GET /early/A
+GET /ifelse/B
+GET /ifelse/C
+GET /nested/A
+GET /nested/B
+GET /pan/A
+GET /sw/A
+GET /sw/B
+GET /twice/A
+GET /twice/C

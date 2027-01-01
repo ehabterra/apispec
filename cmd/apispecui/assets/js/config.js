@@ -4,7 +4,7 @@
 // / parameters / mounts / request context). Everything is bound to the
 // store and sent (structured) to /api/generate — no legacy editor.
 import { html, useState, useEffect, createContext, useContext } from "/assets/js/preact.js";
-import { useStore, setConfig, setState, getState } from "/assets/js/store.js";
+import { useStore, setConfig, setState, getState, gatedCategories } from "/assets/js/store.js";
 import { openLoadConfig, openSaveConfig, resetFrameworkDefaults, generate } from "/assets/js/actions.js";
 import { Info } from "/assets/js/components/charts.js";
 
@@ -315,7 +315,11 @@ export function ConfigMode() {
 
   return html`
     <${ConfigUI.Provider} value=${{ query, bulk }}>
-    <div class="mode-split">
+    ${s.configLoading &&
+    html`<div class="pad" role="status" aria-live="polite" style="border-bottom:1px solid var(--border);background:var(--info-bg,#06283a);font-size:var(--fs-sm)">
+      Loading config… editing is paused until the load finishes.
+    </div>`}
+    <div class="mode-split" inert=${s.configLoading} aria-busy=${s.configLoading ? "true" : "false"} style=${s.configLoading ? "pointer-events:none;opacity:0.6" : ""}>
       <div class="leftpanel">
         <div class="pad" style="border-bottom:1px solid var(--border)">
           <strong>Configure</strong>
@@ -484,7 +488,7 @@ export function ConfigMode() {
             <button class="btn secondary sm" onClick=${() => addTo("externalTypes", { name: "", openapiType: { type: "string" } })}>+ Add external type</button>
           <//>
 
-          <${Section} title="Overrides" help="Per-handler escape hatch when inference is wrong or incomplete: force a summary, response status/type or tags. Matched by fully-qualified function name. Example: function github.com/me/api/handlers.GetUser → summary 'Fetch a user by ID', response status 200, response type github.com/me/api/models.User, tags Users." hint=${`${(c.overrides || []).length}`}>
+          <${Section} title="Overrides" help="Per-handler escape hatch when inference is wrong or incomplete: force a summary, description, response status/type or tags. Matched by bare handler name (GetUser), pkg.GetUser, Type.Method, or full import path. Example: function GetUser → summary 'Fetch a user by ID', response status 401, tags Users." hint=${`${(c.overrides || []).length}`}>
             ${(c.overrides || []).map(
               (o, i) => html`
                 <div class="card">
@@ -492,8 +496,9 @@ export function ConfigMode() {
                     <strong style="font-size:var(--fs-sm)">Override ${i + 1}</strong>
                     <span class="spacer"></span>${RowDelete(() => delAt("overrides", i))}
                   </div>
-                  ${txt("Function name", o.functionName, (e) => updAt("overrides", i, { functionName: e.target.value }), "pkg.Handler")}
+                  ${txt("Function name", o.functionName, (e) => updAt("overrides", i, { functionName: e.target.value }), "GetUser or pkg.GetUser")}
                   ${txt("Summary", o.summary, (e) => updAt("overrides", i, { summary: e.target.value }))}
+                  ${txt("Description", o.description, (e) => updAt("overrides", i, { description: e.target.value }))}
                   <div class="row">
                     ${txt("Response status", o.responseStatus, (e) => updAt("overrides", i, { responseStatus: parseInt(e.target.value, 10) || 0 }))}
                     ${txt("Response type", o.responseType, (e) => updAt("overrides", i, { responseType: e.target.value }))}
@@ -609,6 +614,10 @@ export function ConfigMode() {
             ${area("Tag keys (one per line)", lines(fc.validateTags), (e) => setFC("validateTags", toLines(e.target.value)), "binding")}
           <//>
 
+          <${Section} title="Ignored request headers" help="Request headers that are NOT documented as header parameters, compared without case. The default list holds the headers a proxy sets (X-Forwarded-For, X-Forwarded-Proto, X-Real-IP, Via, ...), which an API client never sends. Add your own, or clear the list to document every header. One per line." hint=${`${(fc.ignoredHeaders || []).length}`}>
+            ${area("Header names (one per line)", lines(fc.ignoredHeaders), (e) => setFC("ignoredHeaders", toLines(e.target.value)), "X-Forwarded-For")}
+          <//>
+
           <${Section} title="Request context" help="Disambiguates generic decoders. json.Decode / json.Unmarshal / render.DecodeJSON decode request bodies AND unrelated data (config files, internal payloads). A decoder counts as a request body only when its source traces back to a body accessor on a request-context value. Type regexes = the request types to watch (e.g. ^\\*?net/http\\.Request$, ^.*gin\\.\\*Context$). Body accessors = methods that yield the body (e.g. ^Body$, ^GetRawData$). Leave empty to fall back to receiver-only matching.">
             <${RequestContextEditor} rc=${fc.requestContext} onChange=${(v) => setFC("requestContext", v)} />
           <//>
@@ -657,6 +666,7 @@ const PATTERN_FIELDS = {
     ["methodFromCall", "Method from call name", "bool", "Derive the HTTP method from the called function name (e.g. GET())."],
     ["methodFromHandler", "Method from handler", "bool", "Derive the method from the handler function name."],
     ["pathFromArg", "Path from arg", "bool", "Read the path from the path argument."],
+    ["pathFromMount", "Path from mount", "bool", "The call takes no path of its own: the path is the enclosing mount prefix. fiber v3's RouteChain('/events').Get(handler) stores the path on the chain, and the verb takes only the handler."],
     ["handlerFromArg", "Handler from arg", "bool", "Resolve the handler from the handler argument."],
     ["methodFromPath", "Method from path", "bool", "The path argument may carry the verb, Go 1.22 style: mux.HandleFunc('GET /users', h). An explicit verb here wins over every other source and suppresses switch-on-r.Method splitting."],
     ["method", "Fixed method", "string", "The one verb this call always registers, for a registrar that names it nowhere: httprouter's ServeFiles(path, fs) serves GET. It wins over every other verb source and suppresses switch-on-r.Method splitting; leave empty when the verb is read from the call, an argument or the path."],
@@ -672,6 +682,10 @@ const PATTERN_FIELDS = {
     ["typeFromArg", "Type from arg", "bool", "Use the matched argument's type as the body schema. e.g. c.ShouldBindJSON(&req) → uses *req's type."],
     ["typeFromReturn", "Type from return", "bool", "Use the call's RETURN type as the body type instead of an argument."],
     ["deref", "Dereference pointer", "bool", "Strip a leading * from the resolved type, so *CreateUserRequest becomes CreateUserRequest. Usually on for &req decoders."],
+    ["defaultContentType", "Default content-type", "text", "Request media type for this pattern when it names a specific format (e.g. application/xml for BindXML). Empty uses Defaults → Request content-type."],
+    ["mediaTypeArgIndex", "Media-type arg index", "int", "Index of the argument holding the binder/format symbol when Media-type bindings (YAML mode) are configured — e.g. gin's c.MustBindWith(&in, binding.XML) → 1."],
+    ["hideUnprovedNames", "Hide unproved field names", "bool", "List no field names in an XML or YAML body, nor in a form body with a field declared with a struct type\u2019s own name or a tagged embed."],
+    ["noBodyForGetMethods", "No body on GET", "bool", "The call reads its parameters on a GET route and a body on the other methods, such as gin\u2019s c.Bind."],
     ["requireRequestSource", "Require request source", "bool", "Only classify as a request body when the value traces back to the HTTP request — prevents config/file decoders (json.Unmarshal of a file) from being mistaken for body decoders. Pair with Request context below."],
     ["bodyFromReceiver", "Body from receiver", "bool", "The body comes from the call RECEIVER, not an argument — e.g. a json.Decoder bound to r.Body: dec.Decode(&req)."],
     ["bodySourceArgIndex", "Body source arg index", "int", "Index of the argument carrying the request-body source (the io.Reader/request), used with Require request source."],
@@ -716,6 +730,7 @@ const PATTERN_FIELDS = {
     ["deref", "Dereference pointer", "bool", "Strip a leading * from the resolved type."],
     ["multi", "Multi-value", "bool", "The accessor returns MANY values for one key (c.QueryArray('tag'), r.Header.Values('X-Foo')). Same parameter, repeatable: the schema becomes an array of the single-value type. OpenAPI's default style for query and header already describes the repeated-key form."],
     ["defaultArgIndex", "Default arg index", "int", "Index of the argument holding this accessor's FALLBACK value — the '1' in c.DefaultQuery('page', '1'). A literal there becomes schema.default, and the parameter stops being required. Leave 0 for no default: index 0 is always the parameter name, so a fallback can never be there."],
+    ["typeParam", "Type parameter", "text", "Name of the accessor's type parameter that is the value's type — the T of echo.QueryParam[T](c, 'page'), so QueryParam[int] is an integer. Integers, floats and booleans are read; any other type stays a string."],
     ["nameFromMapKey", "Name from map key", "bool", "The name is a KEY used to index this call's map result, not an argument — the gorilla/mux idiom vars := mux.Vars(r); vars['id']. Only keys that also appear as {placeholders} in the route path are emitted."],
     ["excludeRecvOriginRegex", "Exclude receiver origin", "text", "Drop the match when the receiver came FROM a type matching this regex. net/http.Header is the header map of the request AND the response, so a read is only a request parameter by provenance: w.Header().Get(k) and c.Response().Header().Get(k) read headers the server SENDS. An origin that cannot be resolved keeps the parameter."],
     ["requireRequestOrigin", "Require request origin", "bool", "Keep the match only when its receiver can come from the request — a value of a Request context type, reached through calls, fields, variables or parameters. url.Values is the request's query and ALSO the query of any URL the handler parses, so u.Query().Get(k) on a configuration URI is dropped. An origin that cannot be placed keeps the parameter."],
@@ -729,12 +744,15 @@ const PATTERN_FIELDS = {
     ["pathFromArg", "Path from arg", "bool", "Read the prefix from the path argument and prepend it to nested routes."],
     ["routerFromArg", "Router from arg", "bool", "Follow the sub-router argument so its routes are attached under the prefix."],
     ["isMount", "Is mount", "bool", "Treat this call as a router mount/group (e.g. Chi Mount/Route, Gin Group)."],
+    ["pathCatchAll", "Path catch-all", "text", "Name of the catch-all parameter to append when a handler is registered on this mount without a path: mux.PathPrefix('/files/').Handler(h) serves every path under /files/. Empty = the mount is never a route."],
+    ["joinEmptyPath", "Join empty path", "bool", "Join this mount even when its path is empty. fiber v3 RouteChain('') still serves at the enclosing prefix, and at / on the app. Leave off for a mount whose empty path should keep the prefix already in hand."],
     ["routerArgTypeRegex", "Router arg type regex", "text", "Only treat the router argument as a mounted ROUTER when its type matches. mux.Handle('/api', x) mounts a sub-router when x is a *chi.Mux but serves one handler when x is an http.Handler; without this every handler registration looks like a mount and its routes are emitted under every prefix."],
     ...SCOPE_FILTERS,
   ],
   securityPatterns: [
     ...COMMON_MATCH,
     ["scope", "Scope", "select:router,subtree,route,wrapper", "How far the matched middleware reaches. router = routes registered on the same router AFTER this call (chi/echo/gin/mux Use) · subtree = everything inside the mounted group/closure · route = this single registration (chi With, per-route middleware args) · wrapper = the handler argument is wrapped by an auth function (net/http, mux Handle)."],
+    ["notChained", "Not chained", "bool", "Match only a call that is not made on another call's result: r.Use(mw), but not r.GET('/x', h).Use(mw)."],
     ["middlewareArgIndex", "Middleware arg index", "int", "Index of the first middleware argument. e.g. r.Use(mw) → 0, r.Group('/v1', mw) → 1."],
     ["middlewareVariadic", "Middleware variadic", "bool", "Collect every argument from that index to the end (Use(a, b, c))."],
     ["middlewareExcludeLast", "Exclude last arg", "bool", "With variadic: skip the final argument because it is the handler, not middleware — gin/fiber per-route middleware."],
@@ -1092,8 +1110,8 @@ function TrackerLimits() {
 // from the server so it cannot drift from the engine's.
 function StrictMode() {
   const s = useStore();
-  const gated = new Set(s.strict || []);
   const cats = s.strictCategories || [];
+  const gated = gatedCategories(s.strict, cats);
   const findings = s.strictFindings || [];
   const toggle = (cat, checked) => {
     const next = new Set(gated);

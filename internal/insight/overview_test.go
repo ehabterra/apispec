@@ -15,6 +15,7 @@
 package insight
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -69,9 +70,9 @@ func TestBuildOverview_CountsAndHealth(t *testing.T) {
 	if got := countOf(rep.ByMethod, "POST"); got != 1 {
 		t.Errorf("POST = %d, want 1", got)
 	}
-	// clean routes: /a and /d (info-only) → 2 of 4 → 50%
-	if rep.Health.Score != 50 {
-		t.Errorf("health = %d, want 50 (%+v)", rep.Health.Score, rep.Health)
+	// clean routes: /a and /d (info-only): 2 of 4, so 2 carry a gap
+	if rep.Health.TotalRoutes != 4 || rep.Health.CleanRoutes != 2 || rep.Health.WithGap != 2 {
+		t.Errorf("health = %+v, want 4 operations, 2 clean, 2 with a gap", rep.Health)
 	}
 	// Order referenced by /a and /d(data) → top type with count 2
 	if len(rep.TopTypes) == 0 || rep.TopTypes[0].Name != "Order" || rep.TopTypes[0].Count != 2 {
@@ -113,8 +114,8 @@ func TestBuildOverview_NoResponses(t *testing.T) {
 	if !hasKind(rep.Issues, "no-responses") {
 		t.Errorf("expected no-responses issue, got %+v", rep.Issues)
 	}
-	if rep.Health.Score != 0 {
-		t.Errorf("health = %d, want 0 (the only route is unclean)", rep.Health.Score)
+	if rep.Health.TotalRoutes != 1 || rep.Health.CleanRoutes != 0 || rep.Health.WithGap != 1 {
+		t.Errorf("health = %+v, want the only operation counted as having a gap", rep.Health)
 	}
 }
 
@@ -174,8 +175,8 @@ func TestBuildOverview_ResolutionCoverageTaxonomy(t *testing.T) {
 		t.Errorf("taxonomy dangling-ref = %d, want 1 (%+v)", countOf(rep.Taxonomy, "dangling-ref"), rep.Taxonomy)
 	}
 	// default-status is info-level, so /b stays "clean"; health counts /a and /b.
-	if rep.Health.Score != 67 {
-		t.Errorf("health = %d, want 67 (default-status must not drop the score)", rep.Health.Score)
+	if rep.Health.CleanRoutes != 2 || rep.Health.WithGap != 1 {
+		t.Errorf("health = %+v, want 2 clean and 1 with a gap (default-status is not a gap)", rep.Health)
 	}
 }
 
@@ -343,6 +344,38 @@ func TestBuildExportMarkdown(t *testing.T) {
 	}
 }
 
+// A report with no issue is a clean bill only when its run left nothing out: the
+// report is built from the spec, so it cannot see what is missing (#1065).
+func TestBuildExportMarkdown_LeftOut(t *testing.T) {
+	const clean = "Nothing to fix"
+	rep := &OverviewReport{}
+	if md := BuildExportMarkdown(rep, ExportOptions{}); !strings.Contains(md, clean) {
+		t.Errorf("clean run has no clean bill:\n%s", md)
+	}
+
+	md := BuildExportMarkdown(rep, ExportOptions{
+		ConfigYAML:    "framework: chi\n",
+		ModulePath:    "github.com/me/app",
+		Redact:        true,
+		NotDocumented: 2,
+		Shortfalls:    []Shortfall{{Category: "paths", Count: 2, Detail: "first at github.com/me/app/main.go"}},
+	})
+	for _, want := range []string{
+		"2 registrations not documented",
+		"**paths** (2): first at example.com/app/main.go",
+		"framework: chi",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("export markdown missing %q\n---\n%s", want, md)
+		}
+	}
+	for _, bad := range []string{clean, "There are 0 issue(s)", "github.com/me/app"} {
+		if strings.Contains(md, bad) {
+			t.Errorf("export markdown contains %q\n---\n%s", bad, md)
+		}
+	}
+}
+
 func TestBuildExportMarkdown_Redact(t *testing.T) {
 	rep := &OverviewReport{
 		Issues: []Issue{{Severity: "warn", Kind: "dangling-ref", Method: "GET", Path: "/x", Ref: "github.com/me/app_pkg_Foo", Detail: "github.com/me/app thing"}},
@@ -353,6 +386,46 @@ func TestBuildExportMarkdown_Redact(t *testing.T) {
 	}
 	if !strings.Contains(md, "example.com/app") {
 		t.Errorf("expected redaction placeholder; got:\n%s", md)
+	}
+}
+
+// A redacted export is pasted into issues, so a source position in it must not
+// name the directories the project lives in (#1065).
+func TestExportMarkdown_RedactsProjectPaths(t *testing.T) {
+	const module = "github.com/me/app"
+	for _, tc := range []struct{ name, dir, detail, want string }{
+		{"position", "/home/me/shop", "net/http.ServeMux.HandleFunc@/home/me/shop/api/main.go:68:3 (operation not attributed)",
+			"net/http.ServeMux.HandleFunc@api/main.go:68:3 (operation not attributed)"},
+		{"two positions", "/home/me/shop", "a@/home/me/shop/a.go:1:2, b@/home/me/shop/b/b.go:3:4", "a@a.go:1:2, b@b/b.go:3:4"},
+		{"root holding the module path", "/home/me/go/src/" + module, "f@/home/me/go/src/" + module + "/main.go:6:2", "f@main.go:6:2"},
+		{"windows", `C:\Users\me\shop`, `f@C:\Users\me\shop\api\main.go:6:2`, `f@api\main.go:6:2`},
+		{"file name with a space", "/home/me/shop", "HandleFunc@/home/me/shop/my handler.go:68:3", "HandleFunc@my handler.go:68:3"},
+		{"file names with a comma and an at sign", "/home/me/shop", "a@/home/me/shop/my,handler.go:1:2, b@/home/me/shop/v@2/my@handler.go:3:4",
+			"a@my,handler.go:1:2, b@v@2/my@handler.go:3:4"},
+		{"sibling directory", "/srv/shop", "f@/srv/shop-two/main.go:6:2", "f@/srv/shop-two/main.go:6:2"},
+		{"route under a root of the same name", "/app", "GET /app/items, f@/app/main.go:6:2", "GET /app/items, f@main.go:6:2"},
+		{"root inside another path", "/app", "f@/go/pkg/mod/x/app/main.go:6:2", "f@/go/pkg/mod/x/app/main.go:6:2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := ExportOptions{
+				ModulePath: module,
+				ProjectDir: tc.dir,
+				Shortfalls: []Shortfall{{Category: "truncation", Count: 1, Detail: tc.detail}},
+			}
+			if md := BuildExportMarkdown(&OverviewReport{}, opts); !strings.Contains(md, "(1): "+tc.detail+"\n") {
+				t.Errorf("export without redaction changed %q\n%s", tc.detail, md)
+			}
+			opts.Redact = true
+			if md := BuildExportMarkdown(&OverviewReport{}, opts); !strings.Contains(md, "(1): "+tc.want+"\n") {
+				t.Errorf("redacted export is missing %q\n%s", tc.want, md)
+			}
+		})
+	}
+
+	ep := BuildEndpointExportMarkdown(&EndpointReport{Method: "GET", Path: "/x", HandlerPos: "/home/me/shop/api/main.go:12:1"},
+		ExportOptions{ProjectDir: "/home/me/shop", Redact: true})
+	if !strings.Contains(ep, "- Source: api/main.go:12:1\n") {
+		t.Errorf("endpoint export keeps the full source path:\n%s", ep)
 	}
 }
 
@@ -372,4 +445,24 @@ func hasKind(issues []Issue, kind string) bool {
 		}
 	}
 	return false
+}
+
+// There is no percentage to read: a spec with no operation has none that are
+// clean, and none with a gap, and the JSON carries no "score" for a reader to
+// show as 100% (#1046).
+func TestBuildOverview_NoOperationsHasNoScore(t *testing.T) {
+	rep := BuildOverview(&spec.OpenAPISpec{Paths: map[string]spec.PathItem{}}, nil)
+	if rep.Operations != 0 || rep.Health != (Health{}) {
+		t.Errorf("empty spec: operations %d, health %+v, want all zero", rep.Operations, rep.Health)
+	}
+	raw, err := json.Marshal(rep.Health)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "score") {
+		t.Errorf("health still carries a score: %s", raw)
+	}
+	if got := rep.Summary(); strings.Contains(got, "%") {
+		t.Errorf("summary shows a percentage: %q", got)
+	}
 }
