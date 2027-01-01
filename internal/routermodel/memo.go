@@ -56,9 +56,9 @@ type (
 	// recorder watches one call.
 	recorder struct {
 		up     *recorder
-		first  int32 // cells from this number on are new
-		reads  map[int32]read
-		order  []int32
+		first  int32          // cells from this number on are new
+		had    map[int32]bool // what is in reads
+		reads  []read
 		wrote  map[int32]bool
 		writes []int32
 		shapes map[*cell]int // how many parts a cell had when they were listed
@@ -99,15 +99,15 @@ func (in *interp) getFrom(st *node, id int32) (value, bool) {
 }
 
 func (r *recorder) read(x read) {
-	if _, had := r.reads[x.id]; had || r.wrote[x.id] {
+	if r.had[x.id] || r.wrote[x.id] {
 		return
 	}
 	if len(r.reads) == maxReads {
 		r.no = true
 		return
 	}
-	r.reads[x.id] = x
-	r.order = append(r.order, x.id)
+	r.had[x.id] = true
+	r.reads = append(r.reads, x)
 }
 
 // put writes the state.
@@ -162,7 +162,7 @@ func (in *interp) remember(g *ssa.Function, args []value, bind *cell, ctx int32)
 		}
 	}
 	start := in.share()
-	r := &recorder{up: in.rec, first: int32(len(in.byID)), reads: map[int32]read{}, wrote: map[int32]bool{}, shapes: map[*cell]int{}}
+	r := &recorder{up: in.rec, first: int32(len(in.byID)), had: map[int32]bool{}, wrote: map[int32]bool{}, shapes: map[*cell]int{}}
 	in.rec = r
 	out := pack(in, in.run(g, args, bind, ctx))
 	in.rec = r.up
@@ -173,9 +173,9 @@ func (in *interp) remember(g *ssa.Function, args []value, bind *cell, ctx int32)
 		return out
 	}
 	if up := r.up; up != nil && !up.no {
-		for _, id := range r.order {
-			if !up.isNew(in.byID[max(id, -id)]) {
-				up.read(r.reads[id])
+		for _, x := range r.reads {
+			if !up.isNew(in.byID[max(x.id, -x.id)]) {
+				up.read(x)
 			}
 		}
 		for c, n := range r.shapes {
@@ -184,7 +184,7 @@ func (in *interp) remember(g *ssa.Function, args []value, bind *cell, ctx int32)
 			}
 		}
 	}
-	m := &memo{shapes: r.shapes, out: out}
+	m := &memo{reads: r.reads, shapes: r.shapes, out: out}
 	made := map[*cell]bool{}
 	if !in.keep(m, r, out, made) {
 		return in.unkept(r, out)
@@ -208,9 +208,6 @@ func (in *interp) remember(g *ssa.Function, args []value, bind *cell, ctx int32)
 	}
 	for _, x := range m.cells {
 		in.restore(x.c, x)
-	}
-	for _, id := range r.order {
-		m.reads = append(m.reads, r.reads[id])
 	}
 	if len(in.memos[k]) < maxMemos {
 		in.memos[k] = append(in.memos[k], m)
@@ -358,7 +355,9 @@ func (in *interp) repeat(m *memo, ctx int32) value {
 
 // moved is a value with the cells of one call exchanged for those of another.
 func (in *interp) moved(v value, to map[*cell]*cell) value {
-	var out value
+	if len(v) == 0 {
+		return v
+	}
 	changed := false
 	tup := func(t *tuple) *tuple {
 		vs := make([]value, len(t.vs))
@@ -367,7 +366,9 @@ func (in *interp) moved(v value, to map[*cell]*cell) value {
 		}
 		return in.tup(vs...)
 	}
-	for _, id := range v {
+	// The values of the parts are moved first: they use the same buffer.
+	ids := make([]value, len(v))
+	for i, id := range v {
 		a := in.atoms[id]
 		switch x := a.(type) {
 		case aRef:
@@ -391,12 +392,15 @@ func (in *interp) moved(v value, to map[*cell]*cell) value {
 		case aTup:
 			a = aTup{tup(x.t)}
 		}
-		w := in.one(a)
-		changed = changed || w[0] != id
-		out = in.join(out, w)
+		ids[i] = in.one(a)
+		changed = changed || ids[i][0] != id
 	}
 	if !changed {
 		return v
 	}
-	return out
+	all := in.gather(nil)
+	for _, w := range ids {
+		all.add(w)
+	}
+	return all.value()
 }

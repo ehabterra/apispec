@@ -217,12 +217,13 @@ func (in *interp) addMW(lists value, more []value) value {
 			out = in.join(out, value{id})
 			continue
 		}
-		vs := slices.Clone(l.t.vs)
+		vs := append(in.vs[:0], l.t.vs...)
 		for _, m := range more {
 			if len(m) > 0 && !slices.ContainsFunc(vs, func(v value) bool { return slices.Equal(v, m) }) {
 				vs = append(vs, m)
 			}
 		}
+		in.vs = vs
 		out = in.join(out, in.one(aList{in.tup(vs...)}))
 	}
 	return out

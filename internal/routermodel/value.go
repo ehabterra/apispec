@@ -152,6 +152,8 @@ type store struct {
 	byID   []*cell // by cell number; numbers start at 1
 	tuples map[string]*tuple
 	buf    []byte
+	ids32  []int32 // see gathering
+	vs     []value // for a list that is being made
 	ctxs   map[[3]int64]int32
 	typs   []types.Type
 }
@@ -239,6 +241,47 @@ func (s *store) join(vs ...value) value {
 		return s.unk("too many values")
 	}
 	return out
+}
+
+// gathering joins many values into one, as join does one after the other, and
+// makes only the last. One at a time: they share a buffer.
+type gathering struct {
+	s     *store
+	first value // the only value so far, which stays as it is
+}
+
+func (s *store) gather(v value) gathering {
+	s.ids32 = append(s.ids32[:0], v...)
+	return gathering{s, v}
+}
+
+func (g *gathering) add(v value) {
+	s := g.s
+	if len(s.ids32) == 0 {
+		g.first = v
+		s.ids32 = append(s.ids32, v...)
+		return
+	}
+	grown := false
+	for _, x := range v {
+		if i, had := slices.BinarySearch(s.ids32, x); !had {
+			s.ids32 = slices.Insert(s.ids32, i, x)
+			grown = true
+		}
+	}
+	if grown {
+		g.first = nil
+	}
+	if len(s.ids32) > maxAtoms {
+		s.ids32 = append(s.ids32[:0], s.unk("too many values")...)
+	}
+}
+
+func (g *gathering) value() value {
+	if g.first != nil || len(g.s.ids32) == 0 {
+		return g.first
+	}
+	return slices.Clone(value(g.s.ids32))
 }
 
 // within reports that a holds nothing that b does not.

@@ -89,11 +89,11 @@ type interp struct {
 
 type frame struct {
 	fn     *ssa.Function
-	env    map[ssa.Value]value
+	env    []value // by the numbers in shape.slots
 	pend   map[ssa.Value]value
-	in     map[*ssa.BasicBlock]*node
-	live   map[*ssa.BasicBlock]bool
-	open   map[*ssa.BasicBlock]bool // its condition was not decided
+	in     []*node // these three by block number
+	live   []bool
+	open   []bool // its condition was not decided
 	arms   map[ssa.Value]bool
 	bind   *cell
 	ctx    int32
@@ -103,6 +103,14 @@ type frame struct {
 	defers []func() // deferred calls, run where the function ends
 	shape  *shape
 	inside []*round // the loops being read, outermost first
+}
+
+// wait keeps what a phi gets until its block is read.
+func (f *frame) wait(p *ssa.Phi, v value) {
+	if f.pend == nil {
+		f.pend = map[ssa.Value]value{}
+	}
+	f.pend[p] = v
 }
 
 // round is one reading of a loop's body.
@@ -117,6 +125,8 @@ type shape struct {
 	loops map[*ssa.BasicBlock]*loop
 	split []ssa.Value // conditions worth following one arm at a time
 	size  int
+	// slots numbers the values of the function: every call has its own set.
+	slots map[ssa.Value]int32
 }
 
 type loop struct {
@@ -139,8 +149,18 @@ func (in *interp) shapeOf(fn *ssa.Function) *shape {
 	if s := in.loops[fn]; s != nil {
 		return s
 	}
-	s := &shape{loops: map[*ssa.BasicBlock]*loop{}}
+	s := &shape{loops: map[*ssa.BasicBlock]*loop{}, slots: map[ssa.Value]int32{}}
 	in.loops[fn] = s
+	for _, p := range fn.Params {
+		s.slots[p] = int32(len(s.slots))
+	}
+	for _, b := range fn.Blocks {
+		for _, ins := range b.Instrs {
+			if v, ok := ins.(ssa.Value); ok {
+				s.slots[v] = int32(len(s.slots))
+			}
+		}
+	}
 	seen := make([]bool, len(fn.Blocks))
 	var walk func(b *ssa.BasicBlock)
 	walk = func(b *ssa.BasicBlock) {
@@ -327,20 +347,24 @@ func (in *interp) run(fn *ssa.Function, args []value, bind *cell, ctx int32) []v
 	for bits := 0; bits < 1<<len(split); bits++ {
 		in.st = start
 		f := &frame{
-			fn: fn, env: map[ssa.Value]value{}, pend: map[ssa.Value]value{}, in: map[*ssa.BasicBlock]*node{},
-			live: map[*ssa.BasicBlock]bool{}, open: map[*ssa.BasicBlock]bool{}, arms: map[ssa.Value]bool{}, bind: bind, ctx: ctx, shape: s,
+			fn: fn, env: make([]value, len(s.slots)), in: make([]*node, len(fn.Blocks)), bind: bind, ctx: ctx, shape: s,
+		}
+		marks := make([]bool, 2*len(fn.Blocks))
+		f.live, f.open = marks[:len(fn.Blocks)], marks[len(fn.Blocks):]
+		if len(split) > 0 {
+			f.arms = make(map[ssa.Value]bool, len(split))
 		}
 		for i, c := range split {
 			f.arms[c] = bits>>i&1 == 0
 		}
 		for i, p := range fn.Params {
 			if i < len(args) {
-				f.env[p] = args[i]
+				f.env[s.slots[p]] = args[i]
 			} else {
-				f.env[p] = in.unk(p.Name())
+				f.env[s.slots[p]] = in.unk(p.Name())
 			}
 		}
-		f.live[fn.Blocks[0]], f.in[fn.Blocks[0]] = true, in.share()
+		f.live[0], f.in[0] = true, in.share()
 		in.region(f, nil, nil)
 		if in.over {
 			return in.unknownResults(fn.Signature, fn.Name())
@@ -373,7 +397,7 @@ func (in *interp) region(f *frame, l *loop, head *ssa.BasicBlock) {
 		if in.over {
 			return
 		}
-		if l != nil && !l.body[b] || !f.live[b] {
+		if l != nil && !l.body[b] || !f.live[b.Index] {
 			continue
 		}
 		if inner := f.shape.loops[b]; inner != nil && b != head {
@@ -394,33 +418,33 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 	// for { ... } is ended by a break, which can be under any condition in it.
 	_, counted := h.Instrs[len(h.Instrs)-1].(*ssa.If)
 	for b := range l.body {
-		f.open[b] = false
+		f.open[b.Index] = false
 	}
 	var prev *node
 	was := map[ssa.Value]value{}
 	for n := 0; ; n++ {
 		if joined {
 			f.ctx = in.ctx(base, at, -1)
-			next := in.joinStates(prev, f.in[h])
+			next := in.joinStates(prev, f.in[h.Index])
 			changed := !sameState(prev, next)
-			f.in[h] = next
+			f.in[h.Index] = next
 			for _, p := range phis(h) {
 				v := in.widen(in.join(was[p], f.pend[p]))
 				changed = changed || !slices.Equal(v, was[p])
-				f.pend[p] = v
+				f.wait(p, v)
 			}
 			if !changed || n > maxRounds+20 {
-				f.live[h] = false
+				f.live[h.Index] = false
 				break
 			}
 		} else {
 			f.ctx = in.ctx(base, at, n)
 		}
-		prev = f.in[h]
+		prev = f.in[h.Index]
 		for _, p := range phis(h) {
 			was[p] = f.pend[p]
 		}
-		f.open[h] = false
+		f.open[h.Index] = false
 		this := &round{l: l}
 		f.inside = append(f.inside, this)
 		in.region(f, l, h)
@@ -431,18 +455,18 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		// What a round that goes on had made is not seen after the loop.
 		if this.left {
 			for _, v := range l.out {
-				exits[v] = in.join(exits[v], f.env[v])
+				exits[v] = in.join(exits[v], f.env[f.shape.slots[v]])
 			}
 		}
-		if !f.live[h] {
+		if !f.live[h.Index] {
 			break
 		}
-		if !joined && (f.open[h] || !counted && !f.decides(l) || n >= maxRounds || in.exhausted) {
+		if !joined && (f.open[h.Index] || !counted && !f.decides(l) || n >= maxRounds || in.exhausted) {
 			joined = true
 		}
 	}
 	for v, w := range exits {
-		f.env[v] = w
+		f.env[f.shape.slots[v]] = w
 	}
 	f.ctx = base
 }
@@ -452,7 +476,7 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 func (f *frame) decides(l *loop) bool {
 	leaves := false
 	for b := range l.body {
-		if f.open[b] {
+		if f.open[b.Index] {
 			return false
 		}
 		leaves = leaves || slices.ContainsFunc(b.Succs, func(s *ssa.BasicBlock) bool { return !l.body[s] })
@@ -477,10 +501,10 @@ func (in *interp) widen(v value) value {
 }
 
 func (in *interp) block(f *frame, b *ssa.BasicBlock) {
-	in.st = f.in[b]
-	f.live[b] = false
+	in.st = f.in[b.Index]
+	f.live[b.Index] = false
 	for _, p := range phis(b) {
-		f.env[p] = f.pend[p]
+		f.env[f.shape.slots[p]] = f.pend[p]
 		delete(f.pend, p)
 	}
 	in.instrs += len(b.Instrs)
@@ -520,7 +544,7 @@ func (in *interp) block(f *frame, b *ssa.BasicBlock) {
 				in.flow(f, b, b2i(!arm))
 				continue
 			}
-			f.open[b] = true
+			f.open[b.Index] = true
 			in.flow(f, b, 0)
 			in.flow(f, b, 1)
 		case *ssa.Jump:
@@ -575,15 +599,15 @@ func (in *interp) flow(f *frame, from *ssa.BasicBlock, arm int) {
 		vs[i] = in.val(f, p.Edges[edge])
 	}
 	for i, p := range ps {
-		if f.live[to] {
+		if f.live[to.Index] {
 			vs[i] = in.join(f.pend[p], vs[i])
 		}
-		f.pend[p] = vs[i]
+		f.wait(p, vs[i])
 	}
-	if f.live[to] {
-		f.in[to] = in.joinStates(f.in[to], in.share())
+	if f.live[to.Index] {
+		f.in[to.Index] = in.joinStates(f.in[to.Index], in.share())
 	} else {
-		f.in[to], f.live[to] = in.share(), true
+		f.in[to.Index], f.live[to.Index] = in.share(), true
 	}
 }
 
@@ -902,8 +926,10 @@ func (in *interp) element(c *cell, el types.Type, idx value, off, n int) []*cell
 }
 
 func (in *interp) elements(c *cell, el types.Type) []*cell {
-	out := []*cell{in.sub(c, anyIndex, el)}
-	for _, k := range in.parts(c) {
+	rest := in.sub(c, anyIndex, el)
+	parts := in.parts(c)
+	out := append(make([]*cell, 0, len(parts)+1), rest)
+	for _, k := range parts {
 		if strings.HasPrefix(k.sel, "[") && k.sel != anyIndex && in.present(k) {
 			out = append(out, k)
 		}
@@ -956,7 +982,10 @@ func (in *interp) val(f *frame, v ssa.Value) value {
 	case *ssa.Builtin:
 		return nil
 	}
-	return f.env[v]
+	if i, ok := f.shape.slots[v]; ok {
+		return f.env[i]
+	}
+	return nil
 }
 
 func (in *interp) constant(x *ssa.Const) value {
@@ -1061,9 +1090,11 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 			if n == 0 {
 				continue
 			}
+			all := in.gather(out)
 			for _, e := range in.element(c, el, in.val(f, x.Index), off, n) {
-				out = in.join(out, in.address(e))
+				all.add(in.address(e))
 			}
+			out = all.value()
 		}
 	case *ssa.Index:
 		for _, id := range in.val(f, x.X) {
@@ -1147,7 +1178,7 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 		if len(out) == 0 { // never lose "not known"
 			out = in.unk(label(v))
 		}
-		f.env[v] = out
+		f.env[f.shape.slots[v]] = out
 	}
 }
 
