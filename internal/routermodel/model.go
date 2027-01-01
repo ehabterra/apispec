@@ -367,8 +367,11 @@ func compareRoutes(a, b Route) int {
 		}
 		return strings.Join(s, "|")
 	}
-	return cmp.Or(cmp.Compare(a.Path, b.Path), slices.Compare(a.Verbs, b.Verbs), comparePos(a.Pos, b.Pos),
-		cmp.Compare(a.Handler, b.Handler), cmp.Compare(flat(a), flat(b)))
+	if c := cmp.Or(cmp.Compare(a.Path, b.Path), slices.Compare(a.Verbs, b.Verbs), comparePos(a.Pos, b.Pos),
+		cmp.Compare(a.Handler, b.Handler)); c != 0 {
+		return c
+	}
+	return cmp.Compare(flat(a), flat(b))
 }
 
 // ---- from registrations to routes ----
@@ -660,14 +663,15 @@ func below(pattern, p string) bool {
 }
 
 func (in *interp) lists(v value) (out [][]string) {
+	var seen []value
 	for _, id := range v {
 		l, ok := in.atoms[id].(aList)
 		if !ok {
 			out = append(out, []string{"?"})
 			continue
 		}
-		names := []string{}
-		var seen []value
+		names := make([]string, 0, len(l.t.vs))
+		seen = seen[:0]
 		for _, m := range l.t.vs {
 			if g, ok := in.atoms[m[0]].(aGuard); ok {
 				m = g.v.vs[0]
@@ -858,6 +862,15 @@ func literalOf(v ssa.Value) *ssa.Function {
 }
 
 func (in *interp) nameOf(v value) string {
+	if len(v) == 1 { // most often one function
+		if a, ok := in.atoms[v[0]].(aFn); ok {
+			fn := a.f
+			for fn.Parent() != nil {
+				fn = fn.Parent()
+			}
+			return strings.TrimSuffix(fn.Name(), "$bound")
+		}
+	}
 	var out []string
 	for _, id := range v {
 		switch a := in.atoms[id].(type) {

@@ -1342,6 +1342,13 @@ func sameRenderedBody(a, b *Schema) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
+	// Rendering is the answer, and these tell the same for most pairs.
+	if a.Ref != b.Ref || a.Type != b.Type || a.Format != b.Format {
+		return false
+	}
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
 	ab, _ := yaml.Marshal(a)
 	bb, _ := yaml.Marshal(b)
 	return string(ab) == string(bb)
