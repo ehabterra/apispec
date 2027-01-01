@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A body is documented for every status it is sent with.** With `case 401, 403:`
+  around `w.WriteHeader(code)` and a body, or a status assigned on two paths
+  (`code := 401; if ... { code = 403 }`), only the last status had the body
+  (#1041, #1010, thanks @ryzetv7505 in #1047).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
