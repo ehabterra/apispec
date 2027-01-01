@@ -27,18 +27,25 @@ import (
 func TestOutermost(t *testing.T) {
 	a, b, c := &metadata.AssignmentLink{}, &metadata.AssignmentLink{}, &metadata.AssignmentLink{}
 	type links = []*metadata.AssignmentLink
+	prefixed := func(rels ...*metadata.AssignmentLink) func(*metadata.AssignmentLink) bool {
+		return func(rel *metadata.AssignmentLink) bool { return slices.Contains(rels, rel) }
+	}
 	for _, tc := range []struct {
 		name     string
-		madeFrom map[*metadata.AssignmentLink][]*metadata.AssignmentLink
+		madeFrom groupOrigins
+		prefixed links
 		want     links
 	}{
-		{"unrelated", nil, links{a, b, c}},
-		{"a chain", map[*metadata.AssignmentLink][]*metadata.AssignmentLink{b: {a}, c: {a, b}}, links{c}},
-		{"two made from one", map[*metadata.AssignmentLink][]*metadata.AssignmentLink{b: {a}, c: {a}}, links{b, c}},
-		{"a loop", map[*metadata.AssignmentLink][]*metadata.AssignmentLink{a: {b, c}, b: {a, c}, c: {a, b}}, links{c}},
+		{"unrelated", nil, nil, links{a, b, c}},
+		{"a chain", groupOrigins{b: {a}, c: {a, b}}, nil, links{c}},
+		{"two made from one", groupOrigins{b: {a}, c: {a}}, nil, links{b, c}},
+		{"a loop", groupOrigins{a: {b, c}, b: {a, c}, c: {a, b}}, nil, links{c}},
+		{"a new prefix", groupOrigins{b: {a}, c: {b}}, links{b, c}, links{a, b, c}},
+		{"a new prefix, then none", groupOrigins{b: {a}, c: {a, b}}, links{b}, links{c}},
+		{"none, then a new prefix", groupOrigins{b: {a}, c: {a, b}}, links{c}, links{b, c}},
 	} {
 		in := links{a, b, c}
-		if got := outermost(in, tc.madeFrom); !slices.Equal(got, tc.want) {
+		if got := outermost(in, tc.madeFrom, prefixed(tc.prefixed...)); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: kept %d links, want %d", tc.name, len(got), len(tc.want))
 		}
 		if !slices.Equal(in, links{a, b, c}) {

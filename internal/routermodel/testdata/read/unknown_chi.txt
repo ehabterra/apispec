@@ -1,0 +1,14 @@
+GET /after |auth
+GET /arg/{unknown} |auth ?
+GET /end |auth
+GET /f |auth
+GET /join/{Join} ?
+GET /maybe
+GET /maybe auth
+GET /rep/{ReplaceAll} ?
+GET /split/{unknown} ?
+GET /splitn/{unknown} ?
+GET /up/{BASE} ?
+GET /val/{arg0} |auth ?
+GET /{BASE} ?
+GET /{Sprintf} ?

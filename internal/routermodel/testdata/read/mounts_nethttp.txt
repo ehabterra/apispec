@@ -1,0 +1,11 @@
+ANY /cors ServeHTTP
+ANY /debug/vars ServeHTTP
+ANY /files/ ServeHTTP,StripPrefix
+ANY /redirect ServeHTTP
+ANY /s/other ServeHTTP,ServeHTTP
+ANY /s/plain ServeHTTP,ServeHTTP
+ANY /v1/any ServeHTTP
+ANY /{EXTRA} ServeHTTP ?
+DELETE /typed ServeHTTP
+GET /v1/host ServeHTTP
+GET /v1/users/{id} ServeHTTP

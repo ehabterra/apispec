@@ -47,14 +47,14 @@ import (
 //     report, and such a mapping never decides what a variable holds.
 type copiedFixture struct {
 	name string
-	cfg  func() *spec.APISpecConfig
+	cfg  func() *spec.APISpecConfig // nil for the one a run without a config has
 	// guarded are the routes the default config documents with bearerAuth, open
 	// every other route of the fixture. Together they are all of its routes, so
 	// one that generation drops, or adds, fails.
 	guarded, open []string
 	// asIs are routes whose middleware is a field, a package variable or a
-	// parameter used directly, or a copy of one: nothing reads what they hold,
-	// as before this change, and a mapping on the package decides them (#1044).
+	// parameter used directly, or a copy of one: the router model knows what they
+	// hold (#1044), and a mapping on the package decides them.
 	asIs []string
 	// quiet are open routes that no mapping ever covered and nothing reports: a
 	// plain local holding a logger, a route with no middleware at all.
@@ -73,15 +73,14 @@ type copiedFixture struct {
 var copiedFixtures = []copiedFixture{
 	{
 		name: "auth_copied_mw_gin", cfg: spec.DefaultGinConfig,
-		guarded: []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/copy-paren", "/copy-conv", "/copy-conv-call",
-			"/snap-guarded", "/swap-guarded", "/lit-copy", "/method-copy", "/same", "/grp/x", "/use/x", "/guse/all", "/guse-lit/all", "/plain-guarded", "/l-same/x", "/sp-auth/x", "/list-guarded/x", "/list-other"},
-		open:     []string{"/list-guarded-sibling", "/list-open/x", "/list-open-sibling", "/name-source", "/name-copy", "/name-copy2", "/name-either", "/name-list/x", "/name-sibling", "/copies-open", "/copy-open", "/direct-sibling", "/field-copy", "/field-direct", "/grp-sibling", "/guse-lit-sibling", "/guse-open/all", "/guse-sibling", "/l-alias-sibling", "/l-alias/x", "/l-fill-sibling", "/l-fill/x", "/l-same-sibling", "/l-store-open-sibling", "/l-store-open/x", "/l-store-route", "/l-store-route-sibling", "/l-store-sibling", "/l-store/x", "/lit-sibling", "/method-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/pkgvar", "/pkgvar-copy", "/plain-open", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/same-sibling", "/snap-open", "/snap-sibling", "/sp-app-sibling", "/sp-app/x", "/sp-auth-sibling", "/sp-maybe-sibling", "/sp-maybe/x", "/sp-std-sibling", "/sp-std/x", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-break-sibling", "/u-break/x", "/u-called", "/u-called-sibling", "/u-changed", "/u-changed-sibling", "/u-cond-sibling", "/u-cond/x", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling", "/u-map", "/use-sibling"},
+		guarded:  []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/copy-paren", "/copy-conv", "/copy-conv-call", "/snap-guarded", "/swap-guarded", "/lit-copy", "/method-copy", "/same", "/grp/x", "/use/x", "/guse/all", "/guse-lit/all", "/plain-guarded", "/l-same/x", "/sp-auth/x", "/list-guarded/x", "/list-other", "/field-copy", "/field-direct", "/l-alias/x", "/l-fill/x", "/l-store-route", "/l-store/x", "/param-copy", "/param-direct", "/pkgvar", "/pkgvar-copy", "/u-break/x", "/u-called", "/u-cond/x", "/u-index", "/u-map"},
+		open:     []string{"/list-guarded-sibling", "/list-open/x", "/list-open-sibling", "/name-source", "/name-copy", "/name-copy2", "/name-either", "/name-list/x", "/name-sibling", "/copies-open", "/copy-open", "/direct-sibling", "/grp-sibling", "/guse-lit-sibling", "/guse-open/all", "/guse-sibling", "/l-alias-sibling", "/l-fill-sibling", "/l-same-sibling", "/l-store-open-sibling", "/l-store-open/x", "/l-store-route-sibling", "/l-store-sibling", "/lit-sibling", "/method-sibling", "/open-open", "/param-sibling", "/plain-open", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/same-sibling", "/snap-open", "/snap-sibling", "/sp-app-sibling", "/sp-app/x", "/sp-auth-sibling", "/sp-maybe-sibling", "/sp-maybe/x", "/sp-std-sibling", "/sp-std/x", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-break-sibling", "/u-called-sibling", "/u-changed", "/u-changed-sibling", "/u-cond-sibling", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index-sibling", "/use-sibling"},
 		asIs:     []string{"/field-direct", "/field-copy", "/pkgvar", "/pkgvar-copy", "/param-direct", "/param-copy"},
-		quiet:    []string{"/copies-open", "/open-open", "/plain-open", "/snap-open", "/sp-std/x", "/sp-app/x"},
+		quiet:    []string{"/copies-open", "/open-open", "/plain-open", "/snap-open", "/sp-std/x", "/sp-app/x", "/l-store-open/x", "/range-open", "/u-cycle"},
 		site:     map[string]string{"/list-open/x": "@list-open", "/name-list/x": "@name-list", "/l-store/x": "@l-store", "/l-store-open/x": "@l-store-open", "/l-fill/x": "@l-fill", "/l-alias/x": "@l-alias", "/sp-maybe/x": "@sp-maybe", "/u-cond/x": "@u-cond", "/u-break/x": "@u-break", "/guse-open/all": "@guse-open"},
-		reported: []string{"cp@/u-branch", "m@/range-lit", "m@/range-var", "m@@u-break", "m@@u-cond", "m@/u-changed", "m@@sp-maybe"},
-		unread:   []string{"a@/u-cycle", "m@/l-store-route", "m@@l-store", "m@@l-store-open", "m@@l-fill", "m@@l-alias", "ix@/u-index", "mv@/u-map"},
-		covered:  []string{"a@/swap-open", "m@/range-open", "m@@guse-open", "oc@/copy-open", "m@@sp-app", "m@/u-called", "m@/u-held", "m@@list-open", "m@@name-list", "ce@/name-either", "cn@/name-copy", "cn2@/name-copy2", "named@/name-source"},
+		reported: []string{"cp@/u-branch", "m@/range-lit", "m@/range-var", "m@/u-changed", "m@@sp-maybe"},
+		unread:   []string{},
+		covered:  []string{"a@/swap-open", "ce@/name-either", "cn2@/name-copy2", "cn@/name-copy", "m@/u-held", "m@@guse-open", "m@@list-open", "m@@name-list", "named@/name-source", "oc@/copy-open"},
 		twins: [][2]string{{"/copy", "/direct"}, {"/copy2", "/direct"}, {"/copy-var", "/direct"}, {"/copy-typed", "/direct"},
 			{"/copy-paren", "/direct"}, {"/copy-conv", "/direct"}, {"/lit-copy", "/direct"}, {"/method-copy", "/direct"},
 			{"/grp/x", "/direct"}, {"/use/x", "/direct"}, {"/copy-open", "/open-open"}, {"/param-copy", "/param-direct"},
@@ -89,72 +88,68 @@ var copiedFixtures = []copiedFixture{
 	},
 	{
 		name: "auth_copied_mw_chi", cfg: spec.DefaultChiConfig,
-		guarded: []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/snap-guarded", "/swap-guarded", "/lit-copy",
-			"/same", "/group", "/route/x", "/mount/x", "/guse/all", "/l-same", "/sp-auth"},
-		open:     []string{"/copies-open", "/copy-open", "/direct-sibling", "/field-copy", "/field-direct", "/group-sibling", "/guse-open/all", "/guse-sibling", "/l-alias", "/l-alias-sibling", "/l-fill", "/l-fill-sibling", "/l-same-sibling", "/l-store", "/l-store-open", "/l-store-open-sibling", "/l-store-route", "/l-store-route-sibling", "/l-store-sibling", "/lit-sibling", "/mount-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/pkgvar", "/pkgvar-copy", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/route-sibling", "/same-sibling", "/snap-open", "/snap-sibling", "/sp-app", "/sp-app-sibling", "/sp-auth-sibling", "/sp-maybe", "/sp-maybe-sibling", "/sp-std", "/sp-std-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cond-sibling", "/u-cond/x", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling"},
+		guarded:  []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/snap-guarded", "/swap-guarded", "/lit-copy", "/same", "/group", "/route/x", "/mount/x", "/guse/all", "/l-same", "/sp-auth", "/field-copy", "/field-direct", "/l-alias", "/l-fill", "/l-store", "/l-store-route", "/param-copy", "/param-direct", "/pkgvar", "/pkgvar-copy", "/u-cond/x", "/u-index"},
+		open:     []string{"/copies-open", "/copy-open", "/direct-sibling", "/group-sibling", "/guse-open/all", "/guse-sibling", "/l-alias-sibling", "/l-fill-sibling", "/l-same-sibling", "/l-store-open", "/l-store-open-sibling", "/l-store-route-sibling", "/l-store-sibling", "/lit-sibling", "/mount-sibling", "/open-open", "/param-sibling", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/route-sibling", "/same-sibling", "/snap-open", "/snap-sibling", "/sp-app", "/sp-app-sibling", "/sp-auth-sibling", "/sp-maybe", "/sp-maybe-sibling", "/sp-std", "/sp-std-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cond-sibling", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index-sibling"},
 		asIs:     []string{"/field-direct", "/field-copy", "/pkgvar", "/pkgvar-copy", "/param-direct", "/param-copy"},
-		quiet:    []string{"/copies-open", "/open-open", "/snap-open", "/sp-std", "/sp-app"},
+		quiet:    []string{"/copies-open", "/open-open", "/snap-open", "/sp-std", "/sp-app", "/l-store-open", "/range-open", "/u-cycle"},
 		site:     map[string]string{"/l-store": "@l-store", "/l-store-open": "@l-store-open", "/l-fill": "@l-fill", "/l-alias": "@l-alias", "/sp-maybe": "@sp-maybe", "/u-cond/x": "@u-cond", "/guse-open/all": "@guse-open"},
-		reported: []string{"cp@/u-branch", "m@/range-lit", "m@/range-var", "m@@u-cond", "m@@sp-maybe"},
-		unread:   []string{"a@/u-cycle", "m@/l-store-route", "m@@l-store", "m@@l-store-open", "m@@l-fill", "m@@l-alias", "ix@/u-index"},
-		covered:  []string{"a@/swap-open", "m@/range-open", "m@@guse-open", "oc@/copy-open", "m@@sp-std", "m@@sp-app", "m@/u-held"},
+		reported: []string{"cp@/u-branch", "m@/range-lit", "m@/range-var", "m@@sp-maybe"},
+		unread:   []string{},
+		covered:  []string{"a@/swap-open", "m@/u-held", "m@@guse-open", "m@@sp-std", "oc@/copy-open"},
 		twins: [][2]string{{"/copy", "/direct"}, {"/copy2", "/direct"}, {"/copy-var", "/direct"}, {"/copy-typed", "/direct"},
 			{"/lit-copy", "/direct"}, {"/group", "/direct"}, {"/route/x", "/direct"}, {"/mount/x", "/direct"},
 			{"/copy-open", "/open-open"}, {"/param-copy", "/param-direct"}, {"/field-copy", "/field-direct"}, {"/pkgvar-copy", "/pkgvar"}},
 	},
 	{
 		name: "auth_copied_mw_echo", cfg: spec.DefaultEchoConfig,
-		guarded: []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/copy-conv", "/snap-guarded", "/swap-guarded",
-			"/lit-copy", "/same", "/grp/x", "/use/x", "/guse/all"},
-		open:     []string{"/copies-open", "/copy-open", "/direct-sibling", "/field-copy", "/field-direct", "/grp-sibling", "/guse-open/all", "/guse-sibling", "/lit-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/pkgvar", "/pkgvar-copy", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/same-sibling", "/snap-open", "/snap-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cond-sibling", "/u-cond/x", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling", "/use-sibling"},
+		guarded:  []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/copy-conv", "/snap-guarded", "/swap-guarded", "/lit-copy", "/same", "/grp/x", "/use/x", "/guse/all", "/field-copy", "/field-direct", "/param-copy", "/param-direct", "/pkgvar", "/pkgvar-copy", "/u-cond/x", "/u-index"},
+		open:     []string{"/copies-open", "/copy-open", "/direct-sibling", "/grp-sibling", "/guse-open/all", "/guse-sibling", "/lit-sibling", "/open-open", "/param-sibling", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/same-sibling", "/snap-open", "/snap-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cond-sibling", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index-sibling", "/use-sibling"},
 		asIs:     []string{"/field-direct", "/field-copy", "/pkgvar", "/pkgvar-copy", "/param-direct", "/param-copy"},
-		quiet:    []string{"/copies-open", "/open-open", "/snap-open"},
+		quiet:    []string{"/copies-open", "/open-open", "/snap-open", "/range-open", "/u-cycle"},
 		site:     map[string]string{"/u-cond/x": "@u-cond", "/guse-open/all": "@guse-open"},
-		reported: []string{"cp@/u-branch", "m@/range-lit", "m@/range-var", "m@@u-cond"},
-		unread:   []string{"a@/u-cycle", "ix@/u-index"},
-		covered:  []string{"a@/swap-open", "m@/range-open", "m@@guse-open", "oc@/copy-open", "m@/u-held"},
+		reported: []string{"cp@/u-branch", "m@/range-lit", "m@/range-var"},
+		unread:   []string{},
+		covered:  []string{"a@/swap-open", "m@/u-held", "m@@guse-open", "oc@/copy-open"},
 		twins: [][2]string{{"/copy", "/direct"}, {"/copy2", "/direct"}, {"/copy-var", "/direct"}, {"/copy-typed", "/direct"},
 			{"/copy-conv", "/direct"}, {"/lit-copy", "/direct"}, {"/grp/x", "/direct"}, {"/use/x", "/direct"},
 			{"/copy-open", "/open-open"}, {"/param-copy", "/param-direct"}, {"/field-copy", "/field-direct"}, {"/pkgvar-copy", "/pkgvar"}},
 	},
 	{
 		name: "auth_copied_mw_fiber", cfg: spec.DefaultFiberConfig,
-		guarded: []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/copy-conv", "/snap-guarded", "/swap-guarded",
-			"/lit-copy", "/same", "/grp/x", "/use/x", "/route/x", "/guse/all"},
-		open:     []string{"/copies-open", "/copy-open", "/direct-sibling", "/field-copy", "/field-direct", "/grp-sibling", "/guse-open/all", "/guse-sibling", "/lit-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/pkgvar", "/pkgvar-copy", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/route-sibling", "/same-sibling", "/snap-open", "/snap-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cond-sibling", "/u-cond/x", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling", "/use-sibling"},
+		guarded:  []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/copy-conv", "/snap-guarded", "/swap-guarded", "/lit-copy", "/same", "/grp/x", "/use/x", "/route/x", "/guse/all", "/field-copy", "/field-direct", "/param-copy", "/param-direct", "/pkgvar", "/pkgvar-copy", "/u-cond/x", "/u-index"},
+		open:     []string{"/copies-open", "/copy-open", "/direct-sibling", "/grp-sibling", "/guse-open/all", "/guse-sibling", "/lit-sibling", "/open-open", "/param-sibling", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/route-sibling", "/same-sibling", "/snap-open", "/snap-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cond-sibling", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index-sibling", "/use-sibling"},
 		asIs:     []string{"/field-direct", "/field-copy", "/pkgvar", "/pkgvar-copy", "/param-direct", "/param-copy"},
-		quiet:    []string{"/copies-open", "/open-open", "/snap-open"},
+		quiet:    []string{"/copies-open", "/open-open", "/snap-open", "/range-open", "/u-cycle"},
 		site:     map[string]string{"/u-cond/x": "@u-cond", "/guse-open/all": "@guse-open"},
-		reported: []string{"cp@/u-branch", "m@/range-lit", "m@/range-var", "m@@u-cond"},
-		unread:   []string{"a@/u-cycle", "ix@/u-index"},
-		covered:  []string{"a@/swap-open", "m@/range-open", "m@@guse-open", "oc@/copy-open", "m@/u-held"},
+		reported: []string{"cp@/u-branch", "m@/range-lit", "m@/range-var"},
+		unread:   []string{},
+		covered:  []string{"a@/swap-open", "m@/u-held", "m@@guse-open", "oc@/copy-open"},
 		twins: [][2]string{{"/copy", "/direct"}, {"/copy2", "/direct"}, {"/copy-var", "/direct"}, {"/copy-typed", "/direct"},
 			{"/copy-conv", "/direct"}, {"/lit-copy", "/direct"}, {"/grp/x", "/direct"}, {"/use/x", "/direct"}, {"/route/x", "/direct"},
 			{"/copy-open", "/open-open"}, {"/param-copy", "/param-direct"}, {"/field-copy", "/field-direct"}, {"/pkgvar-copy", "/pkgvar"}},
 	},
 	{
 		name: "auth_copied_mw_mux", cfg: spec.DefaultMuxConfig,
-		guarded: []string{"/direct/x", "/copy/x", "/copy2/x", "/snap-guarded/x", "/swap-guarded/x", "/same/x", "/guse/all",
-			"/wrap-direct", "/wrap-copy", "/wrap-copy2", "/wrap-snap-guarded"},
-		open:  []string{"/copy-open/x", "/copy-sibling", "/copy2-sibling", "/direct-sibling", "/guse-open/all", "/guse-sibling", "/param-copy/x", "/param-direct/x", "/same-sibling", "/snap-open/x", "/snap-sibling", "/swap-open/x", "/u-branch-sibling", "/u-branch/x", "/u-cond-sibling", "/u-cond/x", "/u-held-sibling", "/u-held/x", "/u-index-sibling", "/u-index/x", "/u-wrap-branch", "/u-wrap-cycle", "/u-wrap-sibling", "/wrap-open", "/wrap-param-copy", "/wrap-param-direct", "/wrap-sibling", "/wrap-snap-open", "/wrap-snap-sibling"},
-		asIs:  []string{"/param-direct/x", "/param-copy/x", "/wrap-param-direct", "/wrap-param-copy"},
-		quiet: []string{"/snap-open/x"},
+		guarded: []string{"/direct/x", "/copy/x", "/copy2/x", "/snap-guarded/x", "/swap-guarded/x", "/same/x", "/guse/all", "/wrap-direct", "/wrap-copy", "/wrap-copy2", "/wrap-snap-guarded", "/param-copy/x", "/param-direct/x", "/u-cond/x", "/u-index/x", "/wrap-param-copy", "/wrap-param-direct"},
+		open:    []string{"/copy-open/x", "/copy-sibling", "/copy2-sibling", "/direct-sibling", "/guse-open/all", "/guse-sibling", "/same-sibling", "/snap-open/x", "/snap-sibling", "/swap-open/x", "/u-branch-sibling", "/u-branch/x", "/u-cond-sibling", "/u-held-sibling", "/u-held/x", "/u-index-sibling", "/u-wrap-branch", "/u-wrap-cycle", "/u-wrap-sibling", "/wrap-open", "/wrap-sibling", "/wrap-snap-open", "/wrap-snap-sibling"},
+		asIs:    []string{"/param-direct/x", "/param-copy/x", "/wrap-param-direct", "/wrap-param-copy"},
+		quiet:   []string{"/snap-open/x", "/u-held/x"},
 		site: map[string]string{"/u-cond/x": "@u-cond", "/u-held/x": "@u-held", "/guse-open/all": "@guse-open", "/copy-open/x": "@copy-open",
 			"/swap-open/x": "@swap-open", "/u-branch/x": "@u-branch", "/u-index/x": "@u-index"},
-		reported: []string{"br@/u-wrap-branch", "cp@@u-branch", "m@@u-cond"},
-		unread:   []string{"a@/u-wrap-cycle", "ix@@u-index"},
-		covered:  []string{"a@@swap-open", "m@@guse-open", "oc@/wrap-open", "oc@@copy-open", "re@/wrap-snap-open", "m@@u-held"},
+		reported: []string{"br@/u-wrap-branch", "cp@@u-branch"},
+		unread:   []string{"a@/u-wrap-cycle"},
+		covered:  []string{"a@@swap-open", "m@@guse-open", "oc@/wrap-open", "oc@@copy-open", "re@/wrap-snap-open"},
 		twins: [][2]string{{"/copy/x", "/direct/x"}, {"/copy2/x", "/direct/x"}, {"/wrap-copy", "/wrap-direct"}, {"/wrap-copy2", "/wrap-direct"},
 			{"/copy-open/x", "/snap-open/x"}, {"/param-copy/x", "/param-direct/x"}, {"/wrap-param-copy", "/wrap-param-direct"}},
 	},
 	{
 		name: "auth_copied_mw_http", cfg: spec.DefaultHTTPConfig,
-		guarded:  []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/snap-guarded", "/swap-guarded", "/lit-copy", "/method-copy", "/same"},
-		open:     []string{"/copies-open", "/copy-open", "/lit-sibling", "/method-sibling", "/open-open", "/param-copy", "/param-direct", "/param-sibling", "/range-lit", "/range-open", "/range-sibling", "/range-var", "/same-sibling", "/snap-open", "/snap-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index", "/u-index-sibling"},
+		guarded:  []string{"/direct", "/copy", "/copy2", "/copy-var", "/copy-typed", "/snap-guarded", "/swap-guarded", "/lit-copy", "/method-copy", "/same", "/param-copy", "/param-direct", "/range-lit", "/range-var", "/u-index"},
+		open:     []string{"/copies-open", "/copy-open", "/lit-sibling", "/method-sibling", "/open-open", "/param-sibling", "/range-open", "/range-sibling", "/same-sibling", "/snap-open", "/snap-sibling", "/swap-open", "/u-branch", "/u-branch-sibling", "/u-cycle", "/u-cycle-sibling", "/u-held", "/u-held-sibling", "/u-index-sibling"},
 		asIs:     []string{"/param-direct", "/param-copy"},
 		quiet:    []string{"/copies-open"},
-		reported: []string{"cp@/u-branch", "w@/range-lit", "w@/range-var"},
-		unread:   []string{"a@/u-cycle", "ix@/u-index"},
+		reported: []string{"cp@/u-branch"},
+		unread:   []string{"a@/u-cycle"},
 		covered:  []string{"a@/swap-open", "oc@/copy-open", "open@/open-open", "re@/snap-open", "w@/range-open", "w@/u-held"},
 		twins: [][2]string{{"/copy", "/direct"}, {"/copy2", "/direct"}, {"/copy-var", "/direct"}, {"/copy-typed", "/direct"},
 			{"/lit-copy", "/direct"}, {"/method-copy", "/direct"}, {"/copy-open", "/open-open"}, {"/param-copy", "/param-direct"}},
@@ -170,9 +165,12 @@ type copiedRun struct {
 
 func (f copiedFixture) run(t *testing.T, extra ...spec.SecurityMapping) copiedRun {
 	t.Helper()
-	cfg := f.cfg()
-	cfg.SecurityMappings = append(cfg.SecurityMappings, extra...)
-	g := NewGenerator(cfg)
+	g := NewGenerator(nil)
+	if f.cfg != nil {
+		cfg := f.cfg()
+		cfg.SecurityMappings = append(cfg.SecurityMappings, extra...)
+		g = NewGenerator(cfg)
+	}
 	out, err := g.GenerateFromDirectory(filepath.Join("..", "testdata", f.name))
 	if err != nil || out == nil || out.Paths == nil {
 		t.Fatalf("GenerateFromDirectory(%s): %v", f.name, err)

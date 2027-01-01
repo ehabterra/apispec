@@ -83,6 +83,11 @@ func (m *Metadata) noteReceiverTemplate(arg *CallArgument, expr ast.Expr, info *
 		return
 	}
 	r := typeRenderer{params: m.recvTypeParams}
+	// Asked of every expression, and few mention a receiver's type parameter:
+	// only those are worth rendering.
+	if !r.mentions(t) {
+		return
+	}
 	s, ok := r.render(t)
 	if !ok || !r.used {
 		return
@@ -133,6 +138,36 @@ func methodValueTypeArgs(e *ast.SelectorExpr, info *types.Info) []string {
 type typeRenderer struct {
 	params map[*types.TypeParam]int
 	used   bool
+}
+
+// mentions reports whether render would meet one of params in t. It follows the
+// same types render does.
+func (r *typeRenderer) mentions(t types.Type) bool {
+	if a, ok := t.(*types.Alias); ok && a.TypeArgs().Len() == 0 {
+		if obj := a.Obj(); obj.Pkg() != nil && obj.Parent() == obj.Pkg().Scope() {
+			return false
+		}
+	}
+	switch t := types.Unalias(t).(type) {
+	case *types.TypeParam:
+		_, ok := r.params[t]
+		return ok
+	case *types.Pointer:
+		return r.mentions(t.Elem())
+	case *types.Slice:
+		return r.mentions(t.Elem())
+	case *types.Array:
+		return r.mentions(t.Elem())
+	case *types.Map:
+		return r.mentions(t.Key()) || r.mentions(t.Elem())
+	case *types.Named:
+		for i := range t.TypeArgs().Len() {
+			if r.mentions(t.TypeArgs().At(i)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (r *typeRenderer) render(t types.Type) (string, bool) {

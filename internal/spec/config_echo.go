@@ -46,8 +46,7 @@ const echoV5Func = `^github\.com/labstack/echo/v5$`
 
 // echoV5Param reads one parameter from a v5 package function such as
 // `echo.PathParam[int](c, "id")`: the context comes first, so the name is
-// argument 1. The type argument is not read, so the schema stays a string
-// rather than a guessed type.
+// argument 1 and the type argument its schema.
 func echoV5Param(call, in string, multi bool, def int) ParamPattern {
 	return ParamPattern{
 		CallRegex:       call,
@@ -55,6 +54,7 @@ func echoV5Param(call, in string, multi bool, def int) ParamPattern {
 		ParamArgIndex:   1,
 		Multi:           multi,
 		DefaultArgIndex: def,
+		TypeParam:       "T",
 		RecvTypeRegex:   echoV5Func,
 	}
 }
@@ -275,7 +275,7 @@ func DefaultEchoConfig() *APISpecConfig {
 				WriterCompatibleTypeRegexes: writerCompatibleTypes(),
 				SinkVarRegexes:              sinkVars(),
 			},
-			CredentialReads: frameworkCredentialReads(echoContextType),
+			CredentialReads: frameworkCredentialReads(echoContextType, `^(GetHeader|GetQuery|Query|QueryParam|FormValue|PostForm|Param)$`),
 			UpgradePatterns: frameworkUpgradePatterns(),
 			// `return echo.ErrForbidden`: the HTTPErrorHandler writes the
 			// status the sentinel carries and serializes the *HTTPError
@@ -306,12 +306,11 @@ func DefaultEchoConfig() *APISpecConfig {
 				{
 					// v5: BindBody(c, &v) is a package function, with the
 					// context first (v4 only has the method).
-					CallRegex:          `^BindBody$`,
-					TypeArgIndex:       1,
-					TypeFromArg:        true,
-					Deref:              true,
-					AllowForGetMethods: true,
-					RecvTypeRegex:      echoV5Func,
+					CallRegex:     `^BindBody$`,
+					TypeArgIndex:  1,
+					TypeFromArg:   true,
+					Deref:         true,
+					RecvTypeRegex: echoV5Func,
 				},
 				jsonDecodeRequestPattern(".*json(iter)?\\.\\*Decoder"),
 				jsonUnmarshalRequestPattern("json"),
@@ -386,6 +385,7 @@ func DefaultEchoConfig() *APISpecConfig {
 					IsMount:        true,
 					RecvTypeRegex:  "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$",
 				},
+				strippedHandlerMount(`^Any$`, "^github\\.com/labstack/echo(/v\\d)?\\.\\*(Echo|Group)$"),
 			},
 		},
 		Defaults: stdDefaults(http.StatusOK),

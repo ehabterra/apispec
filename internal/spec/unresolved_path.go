@@ -91,6 +91,24 @@ func dropUnresolvedPathRoutes(routes []*RouteInfo) ([]*RouteInfo, []UnresolvedPa
 	return kept, reports
 }
 
+// unknownPrefixes lists the documented routes whose router is not known, so the
+// path may lack the prefix of the group they are registered on.
+func unknownPrefixes(routes []*RouteInfo) []UnresolvedPathRoute {
+	var out []UnresolvedPathRoute
+	for _, route := range routes {
+		if route.PrefixUnknown {
+			out = append(out, UnresolvedPathRoute{
+				Path:     route.OpenAPIPath(),
+				Reason:   "its router is mounted in a place that was not found, or is not known at the call",
+				Method:   route.Method,
+				Handler:  route.Function,
+				Position: routeRegistrationPosition(route),
+			})
+		}
+	}
+	return out
+}
+
 // undocumentablePath reports whether the route cannot be given an operation,
 // and why. A route whose verbs are in a package variable the program changes is
 // one; the other two ways are about the path APISpec would emit:
@@ -121,6 +139,12 @@ func undocumentablePath(route *RouteInfo) (string, bool) {
 	}
 	if route.GroupUnknown {
 		return "it is registered in a function literal on a router whose group, when the literal runs, is not known", true
+	}
+	if route.VariableUnknown {
+		return "it is registered in a function called through a variable, and the call does not tell its path", true
+	}
+	if route.Listed {
+		return "its path is in a list that is filled when the program runs", true
 	}
 	final := route.OpenAPIPath()
 	if route.PathUnresolved && pathIsAllPlaceholders(ownedPath(route, final), route.DynamicParams) {

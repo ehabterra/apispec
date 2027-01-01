@@ -16,6 +16,7 @@ package spec
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
@@ -139,6 +140,9 @@ func (w requestOriginWalker) valueOrigin(arg *metadata.CallArgument, node Tracke
 	}
 	if w.outboundBuilt && buildsOutboundRequest(arg) {
 		return requestOriginElsewhere
+	}
+	if origin, ok := w.sentOrigin(arg, hops); ok {
+		return origin
 	}
 	// A variable's TYPE is the last thing asked, not the first: a
 	// *http.Request is not necessarily THE request. `req, _ :=
@@ -390,6 +394,45 @@ func (w requestOriginWalker) originFromCallersOf(name, function string, hops int
 		return requestOriginElsewhere, true
 	}
 	return requestOriginUnknown, false
+}
+
+func (w requestOriginWalker) sentOrigin(arg *metadata.CallArgument, hops int) (requestOrigin, bool) {
+	impl, ok := w.cp.(*ContextProviderImpl)
+	if !ok || impl.meta == nil {
+		return requestOriginUnknown, false
+	}
+	read := impl.meta.SentAt(arg)
+	if len(read.Calls) == 0 {
+		return requestOriginUnknown, false
+	}
+	if slices.ContainsFunc(read.URLTypes, func(t string) bool { return matchAny(w.requestTypes, t) }) {
+		return requestOriginRequest, true
+	}
+	for _, position := range read.Calls {
+		edges := impl.callsAt(position)
+		if len(edges) == 0 {
+			return requestOriginUnknown, false
+		}
+		for _, edge := range edges {
+			for _, a := range edge.Args {
+				if w.valueOrigin(a, callSiteFrame{edge: edge}, hops+1) == requestOriginRequest {
+					return requestOriginRequest, true
+				}
+			}
+		}
+	}
+	return requestOriginElsewhere, true
+}
+
+func (c *ContextProviderImpl) callsAt(position int) []*metadata.CallGraphEdge {
+	if c.edgesAt == nil {
+		c.edgesAt = map[int][]*metadata.CallGraphEdge{}
+		for i := range c.meta.CallGraph {
+			edge := &c.meta.CallGraph[i]
+			c.edgesAt[edge.Position] = append(c.edgesAt[edge.Position], edge)
+		}
+	}
+	return c.edgesAt[position]
 }
 
 func buildsOutboundRequest(arg *metadata.CallArgument) bool {

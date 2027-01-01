@@ -51,6 +51,13 @@ func main() {
 	e.FileFS("/private.json", "private.json", os.DirFS("./web"), middleware.BasicAuth(validate))
 	v1.FileFS("/keyed.json", "keyed.json", os.DirFS("./web"), middleware.KeyAuth(validateKey))
 
+	// The same middleware from a list, whole or grown from another.
+	guards := []echo.MiddlewareFunc{middleware.BasicAuth(validate)}
+	e.File("/listed.txt", "./listed.txt", guards...)
+	e.FileFS("/listed.json", "listed.json", os.DirFS("./web"), append([]echo.MiddlewareFunc{middleware.Logger()}, guards...)...)
+	v1.FileFS("/listed.json", "listed.json", os.DirFS("./web"), guards...)
+	e.File("/logged.txt", "./logged.txt", []echo.MiddlewareFunc{middleware.Logger()}...)
+
 	// The prefix already names a parameter `filepath`, so the catch-all
 	// appended after it must take another name: OpenAPI allows one parameter
 	// per name and location.

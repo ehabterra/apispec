@@ -300,6 +300,59 @@ func TestDetectMethodDispatch_Excludes(t *testing.T) {
 	}
 }
 
+// An `if` that tests r.Method without naming one verb is a verb-less arm that
+// excludes the verbs that cannot enter it, and only next to a real dispatch.
+func TestDetectMethodDispatch_Guards(t *testing.T) {
+	const dispatch = `
+	switch r.Method {
+	case http.MethodGet:
+	case http.MethodPost:
+	}`
+	for _, tc := range []struct {
+		name, guard string
+		// Verbs that can enter each guarded block, in source order; the rest
+		// must be excluded. "*" is every verb.
+		enter []string
+	}{
+		{"not one verb", `if r.Method != http.MethodGet { _ = 1 }`, []string{"* -GET"}},
+		{"either verb", `if r.Method == http.MethodPost || r.Method == http.MethodPut { _ = 1 }`, []string{"POST PUT"}},
+		{"neither verb", `if r.Method != http.MethodPost && r.Method != http.MethodPut { _ = 1 }`, []string{"* -POST -PUT"}},
+		{"negated and in parentheses", `if !(r.Method == http.MethodGet || r.Method == http.MethodHead) { _ = 1 }`, []string{"* -GET -HEAD"}},
+		{"with an else", `if r.Method == http.MethodPost || r.Method == http.MethodPut { _ = 1 } else { _ = 2 }`, []string{"POST PUT", "* -POST -PUT"}},
+		{"with another condition", `if r.Method != http.MethodGet && r.ContentLength > 0 { _ = 1 } else { _ = 2 }`, []string{"* -GET", "*"}},
+		{"or another condition", `if r.Method != http.MethodGet || r.ContentLength > 0 { _ = 1 }`, []string{"*"}},
+		{"a call it cannot read", `if len(r.Method) > 3 { _ = 1 }`, []string{"*"}},
+		{"not about the verb", `if r.ContentLength > 0 { _ = 1 }`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, info, fset := typeCheckHandler(t, tc.guard+dispatch)
+			var guards []MethodBranch
+			for _, b := range detectMethodDispatch(body, info, fset) {
+				if len(b.Methods) == 0 {
+					guards = append(guards, b)
+				}
+			}
+			if len(guards) != len(tc.enter) {
+				t.Fatalf("got %d guarded blocks, want %d: %+v", len(guards), len(tc.enter), guards)
+			}
+			for i, enter := range tc.enter {
+				names := strings.Fields(enter)
+				for _, verb := range allVerbs() {
+					want := slices.Contains(names, verb) || slices.Contains(names, "*") && !slices.Contains(names, "-"+verb)
+					if got := !slices.Contains(guards[i].Excludes, verb); got != want {
+						t.Errorf("block %d: %s can enter = %v, want %v", i, verb, got, want)
+					}
+				}
+			}
+
+			body, info, fset = typeCheckHandler(t, tc.guard)
+			if got := detectMethodDispatch(body, info, fset); got != nil {
+				t.Errorf("a guard alone is recorded as a dispatch: %+v", got)
+			}
+		})
+	}
+}
+
 func TestDetectMethodDispatch_NilSafety(t *testing.T) {
 	if got := detectMethodDispatch(nil, nil, nil); got != nil {
 		t.Errorf("nil inputs should yield nil, got %v", got)

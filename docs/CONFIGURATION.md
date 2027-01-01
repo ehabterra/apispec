@@ -39,7 +39,8 @@ example](#minimal-example-gin) below, or from the effective config that
     ```
 
     A misspelt name fails the run and lists the valid ones. An empty list
-    (`routePatterns: []`) still means *none*.
+    (`routePatterns: []`) still means *none*, and so does a list that is named in
+    `replaceDefaults` but not written at all.
 - **Presets still apply on top of your config.** Import-gated security/auth
   mappings, CLI entrypoint fields and derived router-wrapper patterns are added
   to whatever you supply; your own entries take precedence.
@@ -91,15 +92,19 @@ framework:
       pathArgIndex: 1
       handlerFromArg: true
       handlerArgIndex: 2
+    # Verbs as the last, variadic argument: `Handle("/search", h, "GET", "POST")`.
+    # Every argument from methodArgIndex on is a verb.
+    - callRegex: ^Handle$
+      recvTypeRegex: ^example\.com/app\.\*?Router$
+      methodFromArg: true
+      methodArgVariadic: true
+      methodArgIndex: 2
+      pathFromArg: true
+      pathArgIndex: 0
+      handlerFromArg: true
+      handlerArgIndex: 1
   requestBodyPatterns:
-    - callRegex: ^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm)$
-      typeFromArg: true
-      deref: true
-      # Reads the body whatever the verb. Without this, a GET or HEAD
-      # operation documents no body for the call.
-      allowForGetMethods: true
-    # Reads the query string on a GET, so it documents no body there.
-    - callRegex: ^ShouldBind$
+    - callRegex: ^(?i)(BindJSON|ShouldBindJSON|BindXML|BindYAML|BindForm|ShouldBind)$
       typeFromArg: true
       deref: true
   responsePatterns:
@@ -133,7 +138,7 @@ framework:
 | `externalDocs` | object | OpenAPI `externalDocs` block. |
 | `typeMapping` | list | Map a Go type to a fixed OpenAPI schema. |
 | `externalTypes` | list | Give a package/external type a custom schema. |
-| `overrides` | list | Per-handler summary and tags. |
+| `overrides` | list | Per-handler summary, description, tags and response overrides. |
 | `include` / `exclude` | object | Filter which files/packages/functions/types are analysed. |
 | `defaults` | object | Fallback content types and response status. |
 | `naming` | object | How operationIds and component names are spelled. |
@@ -242,24 +247,28 @@ externalTypes:
 
 ## `overrides`
 
-Manual, per-handler overrides applied by function name. Today they set an
-operation's summary and tags; they cannot add, remove or retype a response.
+Manual, per-handler overrides applied by function name. Useful when static
+analysis cannot recover a summary or description, when middleware adds a status
+outside the handler, or when a response's body type needs to be set by hand;
+they do not remove statuses already detected on the route.
 
 ```yaml
 overrides:
-  - functionName: github.com/your-org/service/internal/api.GetUser
+  - functionName: GetUser
     summary: Fetch a user by ID
+    description: Returns the user record for the given ID.
+    responseStatus: 401
     tags: [users]
 ```
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `functionName` | string | The handler's package-qualified name, as the default `full` operationId shows it for a function handler. A bare `GetUser` matches nothing. |
-| `summary` | string | Operation summary. |
+| `functionName` | string | Bare function or method name (`GetUser`), receiver and method (`Handler.GetUser`), package-qualified name (`api.GetUser`), or full import path (`github.com/your-org/service/internal/api.GetUser`). A bare name matches every handler of that name across packages; qualify with `pkg.Func` or `Type.Method` to target one. For a handler read from a struct field (`deps.Handler.List`), `Type.Method` names the method's receiver type (`UserHandler.List`), not the field; the field path matches only in full (`Deps.Handler.List`, or with its package). A handler held in a local variable or a parameter (`fv := api.GetUser`), or written as a function literal, matches no override. |
+| `summary` | string | Operation summary (replaces any Go doc-comment summary). |
+| `description` | string | Operation description (replaces any Go doc-comment description). |
 | `tags` | list | Operation tags. |
-| `description` | string | Accepted, but not used. |
-| `responseStatus` | int | Accepted, but adds no response and changes none. |
-| `responseType` | string | Does not change a typed response's body. A response with no body, such as a redirect or a status-only write, gets a `content` entry without a schema. |
+| `responseStatus` | int | Adds that status response if absent, or selects the existing one; other statuses on the operation stay. |
+| `responseType` | string | Go type for the body of the response `responseStatus` names. When `responseStatus` is omitted, sets the body of the 2xx response(s) (or existing responses when none is 2xx, or creates a response at `defaults.responseStatus` when the route has none). Write generic type arguments with their import path (`common.Page[github.com/your-org/service/internal/api.User]`): a bare argument, the `User` in `common.Page[User]`, can resolve to a `User` declared in the generic type's package rather than the handler's. |
 
 ## `include` / `exclude`
 
@@ -384,11 +393,19 @@ schema:
   marked, since a nil embedded pointer contributes no fields at all.
 - **`nullableWhenNil`** widens a field to `anyOf: [<schema>, {type: "null"}]`
   when its zero value is written as `null`: a pointer, slice, map or interface
-  with neither `omitempty` nor `omitzero`. Strings and fixed-size arrays are
-  never widened. Use it
+  with neither `omitempty` nor `omitzero`, named types (`type Tags []string`)
+  included. Strings, fixed-size arrays and named types with their own
+  `MarshalJSON` or `MarshalText` are not widened; a pointer to one is. Use it
   together with `requiredFromJSONTags`. The same field is then always *present*
   and sometimes *null*, and `required` without `nullable` claims more than the
   server guarantees.
+
+  With an OpenAPI 3.0 target (`--openapi-version 3.0.3`), which has no
+  `type: "null"`, the schema gets `nullable: true` instead, and a `$ref` becomes
+  `allOf: [<$ref>]` with `nullable: true` beside it. That is the usual
+  way to write a nullable reference in 3.0, but a strict 3.0.3 validator may
+  still refuse a `null` there, because `nullable` only applies beside a `type`.
+  A 3.1 target has no such gap.
 
   A **response body** that is itself a nilable value is widened too, but only
   when the handler's own variable can still be nil where it is written: it was
@@ -397,7 +414,8 @@ schema:
   literal (`[]Item{}`, `&Item{}`), `make` or `new`, one whose address is taken
   (`Decode(&items)`), and one whose origin is not visible — a call result, a
   parameter, a package variable — keeps its plain schema. A struct body is not
-  widened; its fields follow the rule above.
+  widened; its fields follow the rule above. Neither is a body whose encoder does
+  not write JSON: `encoding/xml` sends nothing for a nil slice, never `null`.
 
 A type that declares `MarshalJSON` is skipped by both: its declared fields are
 not what reaches the wire.
@@ -408,9 +426,14 @@ struct tags. A type used as both gets the response's view.
 
 ## Security: `security`, `securitySchemes`, `securityMappings`
 
-Most auth setups are detected with **no config** (see the README
-[Security & authentication detection](CAPABILITIES.md#security--authentication-detection)
-section). Add config only for custom middleware.
+The common JWT and auth libraries are detected with **no config** (see
+[Security & authentication detection](CAPABILITIES.md#security--authentication-detection)).
+Your own auth middleware is documented [from its code](CAPABILITIES.md) when that
+answers 401 to every request without a credential it names. Any other needs a
+`securityMappings` entry, unless it calls one of those libraries. Once a project has at least one mapping, APISpec warns about unmapped auth
+middleware that it notices; without any, only `--strict` reports it. It does
+[not notice every form](LIMITATIONS.md#what-apispec-does-not-state), so don't wait
+for the warning.
 
 ```yaml
 # Document-level requirement (applies to all operations unless overridden)
@@ -504,11 +527,7 @@ framework:
       pathFromArg: true
       handlerFromArg: true
   requestBodyPatterns:
-    - callRegex: ^(?i)(BindJSON|ShouldBindJSON)$
-      typeFromArg: true
-      deref: true
-      allowForGetMethods: true   # keep the body on GET and HEAD (default: drop it)
-    - callRegex: ^ShouldBind$
+    - callRegex: ^(?i)(BindJSON|ShouldBindJSON|ShouldBind)$
       typeFromArg: true
       deref: true
   responsePatterns:
@@ -552,18 +571,20 @@ Sub-keys of `framework`:
 | Key | Purpose |
 |-----|---------|
 | `routePatterns` | How routes are registered (method/path/handler extraction). |
-| `requestBodyPatterns` | Calls that bind a request body to a Go type. |
+| `requestBodyPatterns` | Calls that bind a request body to a Go type. For calls such as Gin’s `ShouldBindWith(&v, binding.XML)`, `mediaTypeArgIndex` selects the binder argument (zero-based). Entries in `mediaTypeBindings` match its `pkgRegex` and `nameRegex`, then set `contentType` or mark a parameter-only binder with `nonBody: true`. For a call that reads its parameters on a `GET` and a body on the other methods, such as Gin’s `Bind`, set `noBodyForGetMethods: true` on the pattern, or on the binding when only one binder does this (`binding.Form`). It applies to each `GET` operation a registration names; a `GET` that stands for every verb (Gin’s `Any`) keeps the body. `hideUnprovedNames: true` lists no field names in an XML or YAML body, nor in a form body with a field declared with a struct type’s own name or a tagged embed: the body is documented under its media type with a schema that only says its shape. A fixed-format shortcut can set `defaultContentType` directly. |
 | `responsePatterns` | Calls that write a response (status + body type). **Anchor any pattern that extracts a body type** — see below. |
 | `paramPatterns` | Calls that read a parameter, and its `in:` location. |
 | `mountPatterns` | Sub-router mounting (path-prefix composition). |
-| `securityPatterns` | Where/how auth middleware is applied (scope). |
+| `securityPatterns` | Where/how auth middleware is applied (scope). `notChained: true` limits a pattern to calls that are not made on another call's result: `r.Use(mw)` matches, `r.GET("/x", h).Use(mw)` does not. The first pattern that matches a call wins. |
 | `entrypointPatterns` | Struct fields holding a function a library calls back (a CLI `Action`/`RunE`), so routes registered there are reachable. Presets apply from your imports. |
 | `upgradePatterns` | Calls that switch the connection to another protocol (gorilla/websocket `Upgrader.Upgrade`, coder/websocket and nhooyr.io/websocket `Accept`, gofiber's `websocket.New`). See [Connection upgrades](#connection-upgrades). |
 | `handlerInterfaceMethods` | Method names that make a type a handler (`ServeHTTP`), so a route registered with a handler *value* is followed into it. |
+| `credentialReads` | How a middleware without a mapping is recognised as authentication, so that it can be reported: the calls that read a credential (`accessors`, `namedReads` with `nameRegexes`) and the statuses that refuse one (`refusalStatuses`, `401` by default). A middleware that lets no request without its credential through is also [documented from its code](CAPABILITIES.md): `scheme: basic` on an accessor names the HTTP scheme it reads, and the `paramPatterns` say where a header, query value or cookie is read. |
+| `errorSentinels` | Error values a framework turns into a response (`return echo.ErrForbidden`). See [Returned error sentinels](#returned-error-sentinels). |
 | `validateTags` | Struct-tag keys the framework validates with, read with `go-playground/validator` rule syntax beside `validate`. Their rules set `required` and constraints on request bodies and struct-bound parameters. The gin preset sets `binding`; add a key if your project validates under another one. |
 | `ignoredHeaders` | Request headers that are **not** documented as header parameters. Holds the headers a proxy sets by default; see [Ignored request headers](#ignored-request-headers). |
 | `requestContext` | Which receivers/accessors mark a "request body" source. Its `typeRegexes` are also what a param pattern with `requireRequestOrigin` checks against: a query key is read off the request only when its `url.Values` traces to a value of one of these types, so `u.Query().Get(k)` on a URL parsed from configuration is not a parameter. |
-| `responseContext` | Which types are the response *writer*, for response patterns gated on write destination (`requireResponseDestination`). An **empty `writerTypeRegexes` disables that gate**, and with it every streamed body — the `Content-Type` declaration is then unplaceable, so nothing is claimed. Parameter reads state their own exclusion per pattern (`excludeRecvOriginRegex`). |
+| `responseContext` | Which types are the response *writer*, for response patterns gated on write destination (`requireResponseDestination`). An **empty `writerTypeRegexes` disables that gate**, and with it every streamed body — the `Content-Type` declaration is then unplaceable, so nothing is claimed. `sinkVarRegexes` names package variables, as `pkgpath.Name`, that hold a writer which is never the response: JSON encoded into one documents no body. Left unset, the standard library's (`io.Discard`, `os.Stderr`, …) apply. Parameter reads state their own exclusion per pattern (`excludeRecvOriginRegex`). |
 
 ### Ignored request headers
 
@@ -657,6 +678,56 @@ told where the media type comes from. Two pattern fields say so:
   typeArgIndex: 2
   rawBody: true
 ```
+
+### Path from the mount
+
+`pathFromMount: true` marks a registration that takes no path of its own. The
+route's path is the enclosing mount prefix. fiber v3's
+`RouteChain("/events").Get(handler)` stores `/events` on the chain, and `Get`
+takes only the handler.
+
+The setting works only below that mount. A `pathFromMount` call reached with
+no mount has no path, and the route is not documented at `/`. A verb reached
+outside its `RouteChain` is not documented at the prefix around the chain
+either: `api.RouteChain("/events").Get(list)` under `app.Group("/api")` is
+`GET /api/events`, not `GET /api`.
+
+### Join an empty mount path
+
+`joinEmptyPath: true` joins a mount even when its path is empty. fiber v3
+`RouteChain("")` still serves at the enclosing prefix, and at `/` on the
+app. Leave the field off when an empty mount path should keep the prefix
+already in hand, which is what `Group("")` does.
+
+### Catch-all path of a prefix
+
+`pathCatchAll: wildcard` names the parameter that stands for the rest of the path
+when a call names only a prefix. On a route pattern it is appended to the path
+(gin's `Static("/assets", dir)` serves `/assets/{filepath}`). On a mount pattern
+it makes the mount a route of its own when a handler is registered on it with no
+path: gorilla/mux's `r.PathPrefix("/files/").Handler(h)` is
+`/files/{wildcard}`.
+
+### Type from a type argument
+
+`typeParam: T` on a parameter pattern takes the parameter's type from the call's
+type argument. `T` is the name in the helper's declaration, so for
+`func Query[T any](r *http.Request, key string) T` the call `Query[int](r, "page")`
+is documented as an integer. Integers, floats and booleans are read, and any other
+type stays a string.
+
+```yaml
+# example.com/lib: func Query[T any](r *http.Request, key string) T
+- callRegex: ^Query$
+  recvTypeRegex: ^example\.com/lib$
+  paramIn: query
+  paramArgIndex: 1
+  typeParam: T
+```
+
+It works for a helper from another module. When the helper is in the module
+APISpec analyses, the read inside it (`r.URL.Query().Get(key)`) is documented
+first, and the parameter stays a string.
 
 ### Scoping a pattern to where the call is made
 

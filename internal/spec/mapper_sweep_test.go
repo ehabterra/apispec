@@ -353,25 +353,44 @@ func TestAllConcreteGenericArgs_NilAndConstraint(t *testing.T) {
 	}
 }
 
-func TestSubstituteTypeParams(t *testing.T) {
+func TestDirectTypeParam(t *testing.T) {
 	tests := []struct {
 		name      string
 		fieldType string
-		generics  map[string]string
+		generics  map[string]typeParamBinding
 		want      string
 	}{
-		{"no generics", "T", nil, "T"},
-		{"plain param", "T", map[string]string{"T": "User"}, "User"},
-		{"pointer param", "*T", map[string]string{"T": "User"}, "*User"},
-		{"slice of pointer param", "[]*T", map[string]string{"T": "User"}, "[]*User"},
-		{"unrelated type unchanged", "*Other", map[string]string{"T": "User"}, "*Other"},
+		{"no generics", "T", nil, ""},
+		{"plain param", "T", map[string]typeParamBinding{"T": {spelling: "User"}}, "User"},
+		{"pointer param", "*T", map[string]typeParamBinding{"T": {spelling: "User"}}, "*User"},
+		{"slice of pointer param", "[]*T", map[string]typeParamBinding{"T": {spelling: "User"}}, "[]*User"},
+		{"unrelated type unchanged", "*Other", map[string]typeParamBinding{"T": {spelling: "User"}}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := substituteTypeParams(tt.fieldType, tt.generics); got != tt.want {
-				t.Errorf("substituteTypeParams(%q) = %q, want %q", tt.fieldType, got, tt.want)
+			if got := directTypeParam(typemodel.Parse(tt.fieldType), tt.generics); got != tt.want {
+				t.Errorf("directTypeParam(%q) = %q, want %q", tt.fieldType, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestResolveTypeParams(t *testing.T) {
+	field := typemodel.Parse("map[Key][2][]*Pair[A, B]")
+	bindings := map[string]typeParamBinding{
+		"Key": {ref: typemodel.Parse("other.Key")},
+		"A":   {ref: typemodel.Parse("B")},
+		"B":   {ref: typemodel.Parse("A")},
+	}
+	got, substituted := resolveTypeParams(field, bindings, "local")
+	if !substituted {
+		t.Fatal("expected substitutions")
+	}
+	if want := "map[other.Key][2][]*local.Pair[B, A]"; got.String() != want {
+		t.Errorf("resolved type = %s, want %s", got, want)
+	}
+	if field.String() != field.Raw() {
+		t.Errorf("shared type changed to %s", field)
 	}
 }
 

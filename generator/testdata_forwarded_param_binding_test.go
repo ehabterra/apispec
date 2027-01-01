@@ -31,7 +31,7 @@ import (
 // traced to the first call site of WrapReg and applied to all of them: the
 // fixture documented /ra/{p} and /one (the other callers merged into those or
 // lost), /oa/{p} for two levels of forwarding, nothing for an inline group,
-// and /sa/swapin for a helper that reassigns the parameter it forwards.
+// and a wrong prefix for a helper that reassigns the parameter it forwards.
 //
 // The whole path set is asserted, so a route under the wrong group, a merged
 // placeholder path or a stray unprefixed copy fails as loudly as a missing one.
@@ -76,24 +76,18 @@ func TestTestdata_ForwardedParamBinding(t *testing.T) {
 		// subsumed both real paths.
 		"/mk/sx/lit",
 		"/mk/sy/lit",
-		// SwapFwd reassigns the parameter it forwards on one path, so the
-		// group is sa or sb: neither prefix (golden rule #7).
-		"/swapin",
-		// PartFwd's second caller passes a struct field no binding places
-		// (issue #676): the first caller keeps its prefix, the second's own
-		// route is documented bare rather than under the first's group. It
-		// was not documented at all: both calls reach PartInner's g.GET
-		// through the same PartInner call site with no mount between them,
-		// and the route walk's visit key could not tell the two invocations
-		// apart (issue #675).
+		// SwapFwd reassigns the parameter it forwards on one path, which this
+		// program does not take.
+		"/sa/swapin",
+		// PartFwd's second caller passes a struct field (issue #676).
 		"/pa/p1",
-		"/p2",
+		"/pd/p2",
 		// The same helper from two more callers with placed groups.
 		"/qa/q1",
 		"/qb/q2",
 	})
 
-	for _, bad := range []string{"/ra/two", "/rb/one", "/rb/three", "/oa/five", "/ob/four", "/pa/p2", "/pd/p2", "/qa/q2", "/qb/q1", "/q1", "/q2", "/qa/p2", "/qb/p2", "/sa/swapin", "/sb/swapin", "/t2", "/mk/sx/sy/lit"} {
+	for _, bad := range []string{"/ra/two", "/rb/one", "/rb/three", "/oa/five", "/ob/four", "/pa/p2", "/p2", "/qa/q2", "/qb/q1", "/q1", "/q2", "/qa/p2", "/qb/p2", "/swapin", "/sb/swapin", "/t2", "/mk/sx/sy/lit"} {
 		if _, ok := out.Paths[bad]; ok {
 			t.Errorf("path %q documented: a route under another caller's group", bad)
 		}

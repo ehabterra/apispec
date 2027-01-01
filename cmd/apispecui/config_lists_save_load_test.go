@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -219,4 +220,90 @@ framework:
 			t.Error("a rejected --config file left its route pattern in the response")
 		}
 	}
+}
+
+// TestEmptiedContextListStaysEmptyAfterSaveAndLoad follows one list inside
+// requestContext, emptied in the editor, through Save config, Load config and
+// Generate, twice: what Load answers is what the page saves next (issue #1107).
+func TestEmptiedContextListStaysEmptyAfterSaveAndLoad(t *testing.T) {
+	dir, err := filepath.Abs("../../testdata/chi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preset, _, err := engine.ComposeFrameworkConfigWithPrimary(dir, "chi")
+	if err != nil || preset == nil {
+		t.Fatalf("compose chi preset: %v", err)
+	}
+	if n := requestBodies(t, dir, &preset.Framework); n == 0 {
+		t.Fatal("the fixture documents no request body with the preset")
+	}
+	// The page posts JSON of its own, where an emptied list is [] and not left
+	// out as Go's omitempty would.
+	var fw map[string]any
+	if err := json.Unmarshal(mustJSON(t, preset.Framework), &fw); err != nil {
+		t.Fatal(err)
+	}
+	fw["requestContext"].(map[string]any)["bodyAccessors"] = []string{}
+
+	s := &UIServer{cfg: &ServerConfig{}, inputDir: dir}
+	path := filepath.Join(t.TempDir(), "saved.yaml")
+	for round := 1; round <= 2; round++ {
+		body := mustJSON(t, map[string]any{
+			"framework": "chi", "frameworkConfig": fw, "savePath": path, "overwrite": true,
+		})
+		rec := httptest.NewRecorder()
+		s.handleSaveConfig(rec, httptest.NewRequest(http.MethodPost, "/api/save-config", bytes.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("round %d: save-config: %d %s", round, rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		s.handleLoadConfig(rec, httptest.NewRequest(http.MethodGet, "/api/load-config?path="+url.QueryEscape(path)+"&framework=chi", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("round %d: load-config: %d %s", round, rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Config struct {
+				Framework map[string]any `json:"framework"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		fw = payload.Config.Framework
+		var loaded spec.FrameworkConfig
+		if err := json.Unmarshal(mustJSON(t, fw), &loaded); err != nil {
+			t.Fatal(err)
+		}
+		if got := loaded.RequestContext.BodyAccessors; len(got) != 0 {
+			t.Errorf("round %d: bodyAccessors = %v after loading, want none", round, got)
+		}
+		if n := requestBodies(t, dir, &loaded); n != 0 {
+			t.Errorf("round %d: %d request bodies after loading, want none", round, n)
+		}
+	}
+}
+
+// requestBodies counts the request bodies documented for dir with fw.
+func requestBodies(t *testing.T, dir string, fw *spec.FrameworkConfig) int {
+	t.Helper()
+	cfg, _, err := buildAPISpecConfig(&GenerateRequest{Framework: "chi", FrameworkConfig: fw}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	econf := engine.DefaultEngineConfig()
+	econf.InputDir = dir
+	econf.APISpecConfig = cfg
+	out, err := engine.NewEngine(econf).GenerateOpenAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, item := range out.Paths {
+		for _, op := range []*spec.Operation{item.Get, item.Post, item.Put, item.Patch, item.Delete} {
+			if op != nil && op.RequestBody != nil {
+				n++
+			}
+		}
+	}
+	return n
 }

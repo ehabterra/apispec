@@ -72,11 +72,12 @@ func DefaultMuxConfig() *APISpecConfig {
 					MethodExtraction: DefaultMethodExtractionConfig(),
 				},
 				{
-					CallRegex:        `^Handler$`,
-					HandlerFromArg:   true,
-					HandlerArgIndex:  0,
-					RecvTypeRegex:    `^github\.com/gorilla/mux\.\*?Route$`,
-					MethodExtraction: DefaultMethodExtractionConfig(),
+					CallRegex:              `^Handler$`,
+					HandlerFromArg:         true,
+					HandlerArgIndex:        0,
+					RecvTypeRegex:          `^github\.com/gorilla/mux\.\*?Route$`,
+					RouterHandlerTypeRegex: mountableRouterTypeRegex,
+					MethodExtraction:       DefaultMethodExtractionConfig(),
 				},
 				{
 					CallRegex:        `^Path$`,
@@ -127,7 +128,8 @@ func DefaultMuxConfig() *APISpecConfig {
 					PathFromArg:   true,
 					PathArgIndex:  0,
 					IsMount:       true,
-					RecvTypeRegex: `^github\.com/gorilla/mux\.\*?Router$`,
+					PathCatchAll:  "wildcard",
+					RecvTypeRegex: `^github\.com/gorilla/mux\.\*?Route(r)?$`,
 				},
 				{
 					CallRegex:     `^Subrouter$`,

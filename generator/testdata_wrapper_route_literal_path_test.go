@@ -54,6 +54,9 @@ func TestTestdata_WrapperRouteLiteralPath(t *testing.T) {
 		"/fixed/a", // Join("/a/"): the trailing slash is dropped
 		"/fixed/c", // Join("/b/../c"): the parent step is collapsed
 		"/only",    // the module's own Join, read through its body
+		"/v3/formatted",
+		// A part that is only known when the program runs is named.
+		"/fixed/{ROUTE}", "/x/{ROUTE}",
 	}
 	for _, p := range want {
 		if item, ok := out.Paths[p]; !ok || item.Get == nil {
@@ -63,7 +66,7 @@ func TestTestdata_WrapperRouteLiteralPath(t *testing.T) {
 
 	// Negative cases. A runtime argument — the caller's os.Getenv, or one
 	// written into the Join — must not leave the route at the literal part
-	// alone; the registration is reported instead. Neither the uncleaned path
+	// alone. Neither the uncleaned path
 	// nor the module's own Join read as path.Join may appear.
 	for _, never := range []string{"/fixed", "/x", "/fixed/a/", "/fixed/b/../c", "/neg/only"} {
 		if _, ok := out.Paths[never]; ok {

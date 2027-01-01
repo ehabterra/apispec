@@ -48,7 +48,8 @@ import (
 //     therefore reproduces the defaults exactly instead of reshuffling them.
 //
 // A list written empty (`routePatterns: []`) still means none, as before, and
-// framework.replaceDefaults names the lists that should replace outright.
+// framework.replaceDefaults names the lists that should replace outright; one
+// it names without the file giving any entries is none too.
 func layerFrameworkLists(cfg *APISpecConfig, before, own FrameworkConfig) error {
 	replace := map[string]bool{}
 	for _, name := range own.ReplaceDefaults {
@@ -99,6 +100,13 @@ func layerLists(out, before, own reflect.Value, prefix string, replace, known ma
 			layerLists(out.Field(i), before.Field(i), own.Field(i), path+".", replace, known, added)
 		case reflect.Slice:
 			known[path] = true
+			if replace[path] && own.Field(i).Len() == 0 {
+				// Named but not given is "none". A saved config relies on it: an
+				// emptied list marked omitempty is missing from the file, and
+				// only its name here says that it was emptied (issue #1107).
+				out.Field(i).Set(reflect.MakeSlice(field.Type, 0, 0))
+				continue
+			}
 			if own.Field(i).Len() == 0 || replace[path] {
 				continue
 			}
@@ -142,16 +150,23 @@ func markFromConfig(f *FrameworkConfig, added map[string]int) {
 // entry of the preset in before. The UI edits whole lists, so a saved config
 // must name such a list in replaceDefaults; otherwise loading the file adds
 // the omitted preset entries back. A nil list was not submitted and is left
-// alone, and a list that keeps every preset entry is not named, so its added
-// entries still get the configLayer mark that lets them win an overlap.
+// alone, unless own already names it in replaceDefaults: a config loaded from a
+// file comes back that way when the file emptied the list, since JSON leaves the
+// empty list out (issue #1107). A list that keeps every preset entry is not
+// named, so its added entries still get the configLayer mark that lets them win
+// an overlap.
 func MissingPresetLists(before, own FrameworkConfig) []string {
 	var out []string
-	collectMissingPresetLists(reflect.ValueOf(before), reflect.ValueOf(own), "", &out)
+	named := map[string]bool{}
+	for _, name := range own.ReplaceDefaults {
+		named[name] = true
+	}
+	collectMissingPresetLists(reflect.ValueOf(before), reflect.ValueOf(own), "", named, &out)
 	sort.Strings(out)
 	return out
 }
 
-func collectMissingPresetLists(before, own reflect.Value, prefix string, out *[]string) {
+func collectMissingPresetLists(before, own reflect.Value, prefix string, named map[string]bool, out *[]string) {
 	typ := before.Type()
 	for i := 0; i < typ.NumField(); i++ {
 		field := typ.Field(i)
@@ -162,9 +177,9 @@ func collectMissingPresetLists(before, own reflect.Value, prefix string, out *[]
 		path := prefix + name
 		switch field.Type.Kind() {
 		case reflect.Struct:
-			collectMissingPresetLists(before.Field(i), own.Field(i), path+".", out)
+			collectMissingPresetLists(before.Field(i), own.Field(i), path+".", named, out)
 		case reflect.Slice:
-			if own.Field(i).IsNil() {
+			if own.Field(i).IsNil() && !named[path] {
 				continue
 			}
 			for j := 0; j < before.Field(i).Len(); j++ {

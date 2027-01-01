@@ -20,7 +20,7 @@ for several different jobs and APISpec is not equally good at all of them.
 | **Documentation for humans** — an always-current reference for an existing service | ✅ **Yes**, with `naming:` set | The default operationIds and schema names are fully-qualified Go symbols; set [`naming`](CONFIGURATION.md#naming) for readable ones. |
 | **A published contract** — partner integrations, third-party SDKs, contract testing | ⚠️ **Not without review** | The error contract, field optionality and some media types are under-stated (see [What APISpec does not state](#what-apispec-does-not-state)). Treat the output as a draft to curate, not as the contract. |
 | **A spec-first workflow** — the spec is the source of truth and the code follows | ❌ **Wrong tool** | APISpec derives the spec *from* the code. If you want the spec to lead, use a spec-first generator (oapi-codegen, ogen) — APISpec can still document the server it produces. |
-| **A non-Go service, or Go without static routing** | ❌ **Wrong tool** | Routes assembled from runtime tables or config files are not documented. They are reported, except under a known prefix, where a loop over a table leaves one operation such as `/api/{Pattern}` and no report ([#1085](https://github.com/ehabterra/apispec/issues/1085)). |
+| **A non-Go service, or Go without static routing** | ❌ **Wrong tool** | Routes that come from config files, or from tables filled at run time, are not documented. They are reported. |
 
 **Run it unattended?** Only behind a check. By default APISpec logs what it
 could not resolve and still exits `0`; run it with
@@ -72,59 +72,91 @@ right as far as they go, they just say less than your code knows.
   it as the expected ceiling rather than a defect awaiting a fix. The practical
   consequence: a generated client's response union is wider than reality, never
   narrower. [`overrides`](CONFIGURATION.md#overrides) cannot narrow it today:
-  they set an operation's summary and tags; `responseType` only adds a
-  schema-less `content` entry to bodyless responses, so it cannot drop a branch.
-- **Responses written by middleware are not attributed to the route.** An auth
-  middleware's `401`, a rate limiter's `429` or a recovery handler's `500` are
-  written outside the handler, so they do not appear on the operations they
-  protect. [`overrides`](CONFIGURATION.md#overrides) cannot add them (`responseStatus`
-  neither adds nor changes a response), so describe them as a
-  document-level convention.
+  they add or retype responses, not remove statuses already on the route.
+- **Responses written by middleware on a group or a router are not attributed to
+  the route.** An auth middleware's `401`, a rate limiter's `429` or a recovery
+  handler's `500` do not appear on the operations they protect when the
+  middleware is added with `Use`, given to a group (`r.Group("/g", mw)`) or
+  chained with chi's `With`. Add them per handler with
+  [`overrides`](CONFIGURATION.md#overrides) or describe them as a document-level
+  convention. A middleware passed in the route's own call (`r.GET("/x", mw, h)`
+  in gin and fiber, `e.GET("/x", h, mw)` in echo, `mux.Handle("GET /x", mw(h))`
+  in `net/http`) is read, and its statuses and parameters are on that route.
 - **A runtime skip on auth middleware is not read.** A `Skipper` predicate,
   such as echo-jwt's `Config.Skipper`, is a function the middleware calls on
   each request, and APISpec does not evaluate it, so the routes it skips are
   documented with the same security as the rest of the group. To show a
   route as public, put it behind a middleware mapped with `public: true` in
   [`securityMappings`](CONFIGURATION.md#security-security-securityschemes-securitymappings).
-- **A middleware held in a field, a package variable or a parameter is not
-  read.** `r.Use(d.auth)`, `r.Use(pkgAuth)` and `r.Use(mw)` where `mw` is the
-  function's own parameter name a value that is written somewhere else, and
-  APISpec does not follow it there (a copy of one, `mw := p`, is the same).
-  It adds no security of its own to the routes behind it, and no report says so:
-  they are documented as open unless other middleware or a document-level
-  `security` covers them. A `securityMappings` entry on the variable's name or
-  its package still applies. Ranging over such a list, or reading an element of
-  one (`for _, m := range mws`, `m := c.by["a"]`), is not read either, but there
-  an entry on the package does not apply: `m` is reported as covered only by
-  that entry, and an entry on its name (`^m$`) decides it. A
-  local variable is read, copies included, except a list spread into `Use`
-  (`g.Use(mws...)`): that one is not read, so its routes can be documented as
-  open and `--strict` does not report them. Tracked in #1044, and #797 for
-  spread lists.
-- **A router kept in a struct field loses its group's prefix.**
-  `s.g = r.Group("/api")` followed by `s.g.GET("/x", h)` documents `/x`
-  ([#676](https://github.com/ehabterra/apispec/issues/676)).
-- **A group made inside a function literal loses its prefix.**
-  `func() { g := r.Group("/v1"); g.GET("/x", h) }()` documents `/x`, and so does
-  a literal that takes the group as a parameter
-  (`func(g *gin.RouterGroup) { … }(r.Group("/v1"))`). A literal that only reads a
-  group made outside it is fine
-  ([#1125](https://github.com/ehabterra/apispec/issues/1125)).
-- **A group a literal reads is the one it has where the literal is written.** For
-  a literal called on the spot or handed to a call that is the group that runs it.
-  For one that is stored or deferred, on a group written more than once, no group
-  can be named: the registration is left out, and `--strict` reports it only where
-  the literal is run in a place the analysis reaches (`defer`, `go`).
-- **A group variable that is reassigned from a helper has wrong routes.** With
-  `g = sub(g, "/b")` in `main`, every route on `g` is missing. In another
-  function, and with chi, the later ones are documented without `/b`. `--strict`
-  doesn't report either. Use a new variable instead, everywhere the helper is
-  called: `g2 := sub(g, "/b")`
-  ([#1089](https://github.com/ehabterra/apispec/issues/1089)).
-- **A `ServeMux` mounted without `http.StripPrefix` hides its routes.** With
-  `root.Handle("/v1/", api())`, where the inner mux registers `GET /v1/users`,
-  only one operation at `/v1/` is documented, and `--strict` doesn't report it
-  ([#1091](https://github.com/ehabterra/apispec/issues/1091)).
+- **Two forms of middleware are not read:** a method called through an interface
+  value (`r.With(g.Wrap)`, [#1200](https://github.com/ehabterra/apispec/issues/1200)),
+  and one inside chi's own `chi.Chain(auth)`. The routes are documented as open,
+  and nothing reports it. A middleware from a struct field, a package variable, a
+  parameter, a list or a map is read when the code shows what it holds. When only
+  some runs put it there, it is reported.
+- **The security of your own middleware is only read when it is certain.** Without a
+  `securityMappings` entry, a middleware is documented when its code answers 401 to
+  every request without a credential it names. It is not when some requests get
+  past (a skipped path, an `OPTIONS` answer, authentication that the configuration
+  can turn off), when the name of the header is an argument of the constructor, when
+  the check runs through a list of functions or a value another middleware put in
+  the context, for a client certificate (`r.TLS`), and for an `Authorization` header
+  whose scheme the code does not name. A key that is compared with a configured one
+  (`key != cfg.Key`) is taken to be required: when the configured key is empty, a
+  request without a key gets past, and the document still shows the login. Large projects often write it in one of these
+  ways: map those.
+- **Your own auth middleware is not always noticed.** Middleware without a
+  `securityMappings` entry, and not documented from its code, is reported, and fails `--strict`, when APISpec sees it
+  read a credential (a header, a cookie or a query value with a credential name)
+  or answer 401. In a project without any `securityMappings`, only `--strict`
+  reports it. It is not noticed in some shapes, for example a function wrapped
+  around a handler (`mux.Handle("GET /x", auth(h))`), a project's own context type
+  with its own `GetHeader`, a method value (`get := r.Header.Get`), and a helper
+  that takes an alias of `http.Request`. The routes are then documented as open,
+  and the run passes. Add a mapping for each of your auth middlewares: with one,
+  the routes get their security, except for a wrapped handler on chi, gin, echo
+  and fiber (next entry). `--verbose` lists the middleware that was seen and not
+  taken for authentication.
+- **Middleware that is not authentication can be listed as such.** The report asks
+  whether a middleware reads a credential or can answer 401, not why. So it also
+  names a role check that answers 401 when nobody is logged in, a proxy that
+  passes on a 401 from the service behind it, any middleware that reads a cookie
+  (a language or a CSRF token), and one that calls a shared error helper with a 401
+  branch it never reaches
+  ([#1210](https://github.com/ehabterra/apispec/issues/1210)). `--strict` then
+  fails on it. Add a `securityMappings` entry for its name with `skip: true`. The
+  document is the same with and without the report.
+- **An auth function wrapped around a handler is not read as auth in chi, gin, echo
+  and fiber**, also with a mapping: `r.Get("/x", auth(h))` is documented as open,
+  with `Authorization` as an ordinary header parameter and the `401` it answers.
+  Give it to the router as middleware there (`Use`, chi's `r.With(auth).Get`, the
+  extra argument of gin, echo and fiber). In `net/http`, gorilla/mux and httprouter
+  the wrapper is read when it has a mapping
+  ([#1203](https://github.com/ehabterra/apispec/issues/1203)).
+- **A registration method kept in a variable is not read.** With
+  `get := r.With(auth).Get`, the route of `get("/x", h)` is left out, and
+  `--strict` fails. Call the method on the router.
+- **A function that registers routes and calls itself is followed for three
+  calls.** When each call adds another route, the rest is missing, and `--strict`
+  fails.
+- **A route registered on one of two routers is documented on both.** After
+  `if base != "" { g = r.Group(base) }`, the routes on `g` are documented where each
+  value of the variable puts them. The document shows more than one run of the
+  program serves. A condition that is a constant is read.
+- **A base path that comes from the configuration** is documented with the value
+  the program gives it by default. Without a default it is a parameter named after
+  the setting (`/{BasePath}/users`). Set `servers` when yours is another.
+- **One function is read up to 500 route registrations.** What it
+  registers beyond that is missing, or documented at a wrong path when a group call
+  was left out. The run logs the function and `--strict` fails. A call to a helper
+  that registers routes counts as one. Raise `--max-children`, or move the routes
+  into helper functions with fewer than 500 each (routes written directly where
+  the router is made count together, so splitting that function alone is not
+  always enough). Below a route, calls of a handler beyond 500 are left out
+  without a report: a response or parameter that only appears after them can be
+  missing ([#1214](https://github.com/ehabterra/apispec/issues/1214)). A left-out
+  route can also go unreported when its callback cannot be resolved, for example
+  when a helper is invoked through another function parameter.
 - **A conditionally registered route is documented as always present.** A
   route added behind a runtime condition —
   `if os.Getenv("ENABLE_ADMIN") == "1" { r.GET("/admin/articles", h) }`, a
@@ -190,16 +222,21 @@ parameters), the package functions `fiber.Params[T]`, `fiber.Query[T]` and
 `fiber.GetReqHeader[T]`, the methods that take a default (`c.Query("page",
 "1")`), `c.NoContent()`, `c.Redirect().To(...)` and `c.Error(...)`. Not read:
 
-- the type argument of a generic helper, so such a parameter is a string;
+- the type argument of a generic helper when it is not an integer, a float or a
+  boolean, so such a parameter is a string;
 - `c.Bind().XML`, `MsgPack`, `CBOR` and `Custom`, whose request media type
   would be documented wrongly as JSON;
 - a media type passed as `c.JSON(v, "application/problem+json")`'s second
   argument, which is documented as `application/json`;
-- `app.RouteChain("/x").Get(h)`, whose routes are not found;
 - `c.Redirect().Status(301).To(...)`, which documents 301 and also 302, because
   the two calls are not paired;
-- `app.Trace`, `app.Connect` and `app.Query` routes, `c.AutoFormat`,
-  `c.Format`, `c.SendStream` and `c.SendStreamWriter`;
+- `app.Trace`, `app.Connect` and `app.Query` routes, and the same verbs on
+  the `Register` returned by `RouteChain`, `c.AutoFormat`, `c.Format`,
+  `c.SendStream` and `c.SendStreamWriter`;
+- a root `RouteChain` whose path is a runtime value, such as
+  `app.RouteChain(path()).Get(list)`, because no part of the path can be read;
+- `Get(list).All(guard)` on a `RouteChain`: the `Get` is written before the
+  `All`, and the spec shows that `Get` as guarded;
 - a custom context (`fiber.CustomCtx`) and the `middleware/openapi` typed
   routes;
 - `gofiber/contrib/v3` JWT, which is untested.
@@ -208,12 +245,45 @@ parameters), the package functions `fiber.Params[T]`, `fiber.Query[T]` and
 v5's package functions (`echo.BindBody`, `echo.BindQueryParams`,
 `echo.BindPathValues`, `echo.BindHeaders`), generic helpers (`echo.PathParam[T]`,
 `QueryParam[T]`, `FormValue[T]` and their `Or` and plural forms) and sentinels
-(`return echo.ErrForbidden`). Not read: the type argument of a generic helper,
-so such a parameter is documented as a string; `echo.QueryParamsBinder`,
+(`return echo.ErrForbidden`). Not read: the type argument of a generic helper
+when it is not an integer, a float or a boolean, so such a parameter is
+documented as a string; `echo.QueryParamsBinder`,
 `PathValuesBinder` and `FormFieldBinder` chains (v4 has them too); an
 `HTTPErrorHandler` you replace, whose output is not the default
 `{"message": …}`; and `echo-jwt` against v5, which is untested.
 
+- **A key copied from the incoming request onto a request held in a local.**
+  After `out, _ := http.NewRequest("GET", target, nil)` and
+  `out.URL.RawQuery = r.URL.RawQuery`, `out.URL.Query().Get("page")` documents no
+  `page` parameter: the local is judged by where it was built, not by what was
+  copied onto it. The same goes for a URL that reaches `http.NewRequest` through
+  a struct field (`u.base`) or joined with `+`. Read the key from `r` to have it
+  documented. A request held in a struct field or returned by a builder keeps
+  its keys in all of these cases.
+- **A write to an unexported field in a file left out by build constraints** is
+  not seen, because that file is not part of the analyzed build. A file left out
+  by the test and mock filters or `--exclude-file` keeps the keys of every field
+  in its package.
+- **Keys kept on a sent request that could be dropped.** A package that
+  assigns a whole request or response through a pointer, such as
+  `*r = *r.WithContext(ctx)`, or assigns through a `*T` in a generic function,
+  keeps the keys of every field, response and builder result in it. So does, for
+  one read, a builder handed a variable assigned more than once, or a URL
+  variable that a `range` clause writes or whose address is taken. A request
+  whose `URL` or `Header` is assigned to keeps them whatever is assigned. A
+  builder's parameter is judged by all of its callers, and a struct field by all
+  of its writes: one that brings in the incoming request keeps the keys for the
+  others too. A URL whose sources go on for more than 16 steps
+  keeps its keys, and so does a request handed to a function value, or together
+  with a value that is not a constant to a function outside the module.
+- **A request from a builder that cannot be followed** keeps the keys read off
+  it as query parameters of the operation. A builder is followed when it is a
+  function or method of the same package and every `return` gives `nil` or a
+  request from `http.NewRequest`, directly, through a local, through an
+  unexported field or from another such builder. A builder in another package,
+  one reached through an interface or a function value, one that returns
+  `req.WithContext(ctx)`, one whose results are named, and a chain of more than
+  four builders are not followed.
 - **Two bodies under one status, unless each branch writes that status
   itself.** Branches that each call `w.WriteHeader(200)` before their body
   compose into an `anyOf`. Branches that leave the status implicit, or send it
@@ -225,12 +295,18 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   different statuses are told apart, and so are separate handler functions
   registered one per verb (`mux.HandleFunc("PUT /x", putX)`). One handler
   registered under several verbs still shares its schema across them.
-- **Request bodies on more than one verb of an `r.Method` split.** When two or
-  more arms decode a request body, only one verb keeps its `requestBody`: the
-  one with a resolved type over an `interface{}`, otherwise the last in source
-  order. The others are documented without one, also when each arm calls its
-  own function. One body-reading arm beside arms that read none is
-  documented correctly, and so are handlers registered one per verb.
+- **A request body read after an arm of an `r.Method` split.** Each verb has the
+  body its own arm reads, and one read ahead of the first arm is every verb's, except
+  those its block keeps out (`if r.Method != http.MethodGet { … }`). A
+  body read below an arm (`if r.Method == http.MethodGet { …; return }`, then a
+  decode) is given to none of the split's verbs, because whether they reach it
+  depends on how the arm ends.
+- **A verb that your own router method splits out of a string.** With
+  `func (a *API) Methods(verbs, path string, h http.HandlerFunc) {
+  a.mux.HandleFunc(path, h).Methods(strings.Split(verbs, ",")...) }`, or the same in
+  a loop, every route is documented as `POST`, also for a single `"GET"`, and
+  nothing reports it. A method that hands the string on unchanged is read
+  ([#1242](https://github.com/ehabterra/apispec/issues/1242)).
 - **A verb list in a package variable.** `Methods(verbs...)` is read when
   `verbs` is a package-level `[]string` initialised with a literal of
   constants, and the same expression names the path and the handler, with no
@@ -245,19 +321,12 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   result, a struct field, a map, an index or a reslice, a list with no literal
   initialiser) is not read and is documented as `POST` unless something else
   names the verb.
-- **A gorilla/mux handler registered straight on a prefix.**
-  `r.PathPrefix("/files/").Handler(h)`, or the same chain ending in
-  `HandlerFunc`, documents no operation, with or without `.Methods(...)`. A
-  chain that starts with `PathPrefix` and leads to a `Subrouter()` is
-  followed, and so are a router mounted under a prefix and a handler
-  registered with `r.Path("/x")`. When another call comes first, as in
-  `r.Host(h).PathPrefix("/v1").Subrouter()`, the subrouter's routes are
-  documented without the `/v1`.
 - **Static files outside gin, echo and httprouter.** fiber's `app.Static`
   documents no operation, and neither does an `http.FileServer` mounted with
-  chi's `Mount`. One passed to chi's or `net/http`'s `Handle` is documented
-  with a placeholder response instead of a file download, and as a `POST` when
-  a `net/http` pattern names no verb.
+  chi's `Mount`. One passed to chi's or `net/http`'s `Handle`, or to gorilla/mux's
+  `PathPrefix(p).Handler`, is documented with a placeholder response instead of a
+  file download, and as a `POST` when a `net/http` pattern or a gorilla/mux chain
+  names no verb.
 - Validator tags are read with `go-playground/validator` rule syntax, under
   `validate:` and the framework's own key (gin's `binding:`, or any key listed
   in `framework.validateTags`). Of the comparison validators, `gte`/`lte` are
@@ -276,11 +345,23 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   inside a `ShouldBindQuery`/`Bind`/`QueryParser` target is not documented:
   each binder flattens it by its own naming rules, so it is left out rather
   than published under a name no request could send.
+- **Field names of some gin request bodies.** No field names are listed for
+  `ShouldBindXML`, `ShouldBindYAML`, their `ShouldBindBodyWith` forms, or
+  `binding.XML` and `binding.YAML` passed to `ShouldBindWith` and the like: the
+  body is a plain `object` (a list of them for a slice, an unconstrained schema
+  when even that is not certain). An XML body whose struct embeds a type that
+  reads its own text, such as `time.Time`, is shown as an `object` too, which is
+  wrong. A form body is a plain `object` when it has a field declared with a
+  struct type's own name (`Child Child`) or a tagged embed, and a TOML body when
+  it has a struct field, a list of structs or a tagged embed. `BindXML` and `BindYAML` list the `json`
+  names, which can differ from the `xml` and `yaml` ones.
 - **A path that exists only as a runtime value.** Routes registered from a
   **table** (`for _, r := range routes { adapter.Add(r.Method, r.Path, r.Handler) }`)
-  cannot be located, so they are **reported and
+  are read when the table is written in the code. When it is filled at run time,
+  they cannot be located, so they are **reported and
   left out** rather than documented at the placeholder standing in for the
-  expression. A house router that carries the path on a returned object
+  expression, also on a group whose prefix is known. With a text in front of the
+  entry (`r.GET("/plugins/"+name, h)`), they are documented as `/plugins/{name}`. A house router that carries the path on a returned object
   (`Combo("/x").Get(h).Post(h)`) *is* located — chained, assigned to a variable
   first, or both — except when one variable is **reused** for several builders:
   from the second registration on, every write to the name is a candidate for
@@ -293,17 +374,33 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   (`/{dynamicBase}/dyn`), and an unreadable tail under a prefix that IS known
   (`/repo/{owner}/{name}/info/lfs/{path}` — a catch-all seen through a wrapper)
   are all real endpoints, documented approximately.
-  A loop over a route table on a router with a prefix gets the same treatment
-  and shouldn't: it leaves a single `/api/{Pattern}` for the whole table, and
-  nothing is reported ([#1085](https://github.com/ehabterra/apispec/issues/1085)).
+- **A method of a generic type that hands its parameter on.** With
+  `func (b Box[T]) Send(w http.ResponseWriter) { respond(w, b.v) }`, a handler that
+  calls `Box[Item]{}.Send(w)` documents the unconstrained schema `{}`, because what
+  the receiver was given is not followed into `respond`. `--strict` reports it. A
+  generic function that hands its parameter on is read. One that doubles it with
+  every call (`Pair[T, T]`) is followed until the type has 64 parts, and the rest is
+  `{}`.
+- **A generic envelope behind a stored handler.** `Env[T]{Data: v}` in a handler
+  factory is documented with the factory's type arguments when the call is where
+  the route is registered, directly or inside middleware. Stored in a variable
+  first (`h := list(load)`) or passed to a registration helper, the arguments are
+  not known and `data` is the unconstrained schema `{}`. A closure returned by a
+  method of a generic type (`srv.Handle()`) still documents a component named
+  after the parameter.
 - **A payload erased inside a generic envelope** — a helper that re-wraps the
   value as `APIResponse[any]{Data: data}` gives `data` the unconstrained schema `{}`
   ([#163](https://github.com/ehabterra/apispec/issues/163)).
   A plain `any`/`interface{}` **parameter** is not affected: that resolves, and
   keeps resolving when one helper serves several routes with different types.
-  A cross-package type used as a **type argument** also loses its package in the
-  component name (`app_Page_Product`, where the same type returned directly is
-  `app_inner_Product`).
+  A **type argument** from another package keeps its package while the fields are
+  resolved, but the component name stays short (`app_Page_Product`, where the
+  same type returned directly is `app_inner_Product`) unless two instantiations
+  claim it or a struct field already names the same one in full. A config entry
+  with the short argument (`Page[Product]`) applies to every instantiation that
+  spells that way. A struct field whose argument is declared next to the
+  struct (`Users crud.Page[User]`, with `User` from the struct's own package)
+  still loses that package: its items point at `crud.User`.
 - **An `http.Handler` value read from somewhere the code's assignments do not
   show**, when several types in the module implement the interface. A variable,
   a helper's parameter and a function's result are followed, a handler wrapped
@@ -313,7 +410,15 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   the implementers might serve, so the route stays and no implementer's
   parameters or responses are documented on it. A wrapper given one handler that
   can be followed and one that cannot (`fallback(health{}, s.handler)`)
-  documents only the one that can.
+  documents only the one that can. With a single implementing type, that type
+  is documented without this lookup, unless the lookup meets a call to a
+  function outside the module: then the value is looked up as above, and an
+  operation summary may still be taken from the type's `ServeHTTP` comment. An
+  outside result stored in a package variable or a struct field, or returned by
+  a function held in a variable or itself returned by a call, is not met, so the
+  type is still documented there. A func converted inside a literal passed to
+  such a function (`lib.New(lib.Options{Handler: http.HandlerFunc(get)})`) is
+  not followed, so that route documents `default`.
 - **A call to `ServeHTTP` on an interface your module declares** (`type Server
   interface { ServeHTTP(…) }`), made by a handler or by a middleware around it.
   What the value holds is not looked up at that call, so the route also
@@ -324,27 +429,34 @@ so such a parameter is documented as a string; `echo.QueryParamsBinder`,
   `hashicorp/cli`) or **reflection-invoked methods** (`alecthomas/kong`) — the
   command body is never reached from your code, so nothing it registers is
   documented.
+- **Values a function literal reads through a parameter of the function around
+  it.** A status, a body, and the name of a query parameter or header are
+  documented as unknown when the literal is the handler and the value is a
+  parameter of the function that registers it.
 
 Unresolved paths are *reported*, not silently dropped: each names its
 registration site on stderr and comes back from `Generator.UnresolvedPaths()`.
-None of the gaps in the first four items is reported, and `--strict` does not
-catch them.
+For the other gaps on this page, assume that nothing reports them and `--strict`
+passes, unless the item says otherwise.
 
 ## Guardrails worth having
 
 `--strict` catches what APISpec itself knows it missed; the rest of this list
 catches what it cannot know. A useful set:
 
-1. **Run with `--strict`.** It exits `3` when auth middleware matched no
-   security mapping, no part of a path could be read, a registration's verb
-   could not be read (`method + " /hello"` leaves a space in the path, so the
-   route is dropped), a schema came out empty, an expansion budget cut the walk
+1. **Run with `--strict`.** It exits `3` when middleware that it takes for
+   authentication matched no security mapping, no part of a path could be read,
+   a registration's verb could not be read (`os.Getenv("M") + " /hello"`, so
+   the route is dropped), a function literal registers a route on a router whose
+   group is not known, a function called through a variable registers one on a router
+   that could not be found, a schema came out empty, an expansion budget cut the walk
    short, or a package failed to load. A path that is only partly built at
    runtime (`/{dynamicBase}/dyn`) is documented with its placeholder and does
    not trip `--strict`. Gate on a subset with
    `--strict=security,paths`. The spec is written either way, so the job can
    still publish and diff it. From the library,
-   `Generator.UnresolvedPaths()` returns the unresolved paths themselves.
+   `Generator.UnresolvedPaths()` returns the unresolved paths themselves, and
+   `Generator.UnknownPrefixes()` the routes whose path may lack a prefix.
 2. **Count the operations.** Assert the number of operations (method and path
    pairs, not paths: a dropped `POST` on a path that keeps its `GET` leaves the
    path count unchanged) against a floor you ratchet upward. A route `--strict`

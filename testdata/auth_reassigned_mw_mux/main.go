@@ -4,6 +4,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/mux"
@@ -47,6 +48,6 @@ func routes(r *mux.Router, auth bool) {
 
 func main() {
 	r := mux.NewRouter()
-	routes(r, false)
+	routes(r, os.Getenv("AUTH") != "")
 	_ = http.ListenAndServe(":8080", r)
 }

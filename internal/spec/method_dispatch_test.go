@@ -64,7 +64,7 @@ func TestSplitRouteByMethodBranches_Scoping(t *testing.T) {
 			"405": resp(405, handlerFile, 20), // inside handler, no branch (default arm) -> dropped
 			"500": resp(500, "helper.go", 3),  // other file (shared helper) -> all methods
 		},
-		Request: &RequestInfo{BodyType: "CreateReq", File: handlerFile, Line: 14}, // POST branch
+		requestReads: []*RequestInfo{{BodyType: "CreateReq", File: handlerFile, Line: 14}}, // POST branch
 	}
 
 	got := splitRouteByMethodBranches(route, branches, wholeFileScope(handlerFile))
@@ -541,8 +541,8 @@ func TestSplitRouteByMethodBranches_AttributesByChain(t *testing.T) {
 			"201": {StatusCode: 201, File: "handlers.go", Line: 12,
 				EntrySites: []codePos{{file: file, line: 15, col: 4}, {file: "handlers.go", line: 12, col: 2}}},
 		},
-		Request: &RequestInfo{BodyType: "CreateReq", File: "handlers.go", Line: 10,
-			EntrySites: []codePos{{file: file, line: 15, col: 4}, {file: "handlers.go", line: 10, col: 2}}},
+		requestReads: []*RequestInfo{{BodyType: "CreateReq", File: "handlers.go", Line: 10,
+			EntrySites: []codePos{{file: file, line: 15, col: 4}, {file: "handlers.go", line: 10, col: 2}}}},
 	}
 	got := splitRouteByMethodBranches(route, branches, scope)
 	byMethod := map[string]*RouteInfo{}
@@ -594,7 +594,7 @@ func TestSplitMethodDispatchRoutes_ExplicitMethodScopedToArm(t *testing.T) {
 			"200": {StatusCode: 200, BodyType: "User", File: file, Line: 2},
 			"201": {StatusCode: 201, File: file, Line: 5},
 		},
-		Request: &RequestInfo{BodyType: "CreateReq", File: file, Line: 5},
+		requestReads: []*RequestInfo{{BodyType: "CreateReq", File: file, Line: 5}},
 	}
 	got := splitMethodDispatchRoutes([]*RouteInfo{route})
 	if len(got) != 1 || got[0].Method != "GET" {

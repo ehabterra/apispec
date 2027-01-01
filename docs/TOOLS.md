@@ -54,7 +54,7 @@ and `metadata-call-graph.yaml` there instead.
 
 | Flag                        | Shorthand | Description                                            | Default                         |
 |-----------------------------|-----------|--------------------------------------------------------|---------------------------------|
-| `--output`                  | `-o`      | Output path for the OpenAPI spec                       | `openapi.json`                  |
+| `--output`                  | `-o`      | Output path for the OpenAPI spec; the extension decides the format (`.yaml`, `.yml` or `.json`) | standard output, as JSON |
 | `--dir`                     | `-d`      | Directory to parse                                     | `.`                             |
 | `--title`                   | `-t`      | API title                                              | `Generated API`                 |
 | `--api-version`             | `-v`      | API version                                            | `1.0.0`                         |
@@ -65,7 +65,7 @@ and `metadata-call-graph.yaml` there instead.
 | `--contact-email`           | `-E`      | Contact email                                          | `""`                            |
 | `--license-name`            | `-L`      | License name                                           | `""`                            |
 | `--license-url`             | `-lu`     | License URL                                            | `""`                            |
-| `--openapi-version`         | `-O`      | OpenAPI spec version                                   | `3.1.1`                         |
+| `--openapi-version`         | `-O`      | OpenAPI version to write. With a `3.0` version, `null` is written as `nullable: true` ([details](CONFIGURATION.md#schema)); APISpec is built and tested for 3.1, so validate a 3.0 document before you rely on it | `3.1.1`                         |
 | `--operation-id`            |           | operationId style: `full`, `receiver-method`, `method-path` | `full` (or the config's)   |
 | `--schema-names`            |           | Component name style: `full`, `short`               | `full` (or the config's)        |
 | `--config`                  | `-c`      | Path to custom config YAML                             | `""`                            |
@@ -77,11 +77,12 @@ and `metadata-call-graph.yaml` there instead.
 | `--diagram-page-size`       | `-dps`    | Nodes per page in paginated diagram (50–500)           | `100`                           |
 | `--max-nodes`               | `-mn`     | Max nodes in the walk that finds route registrations   | `50000`                         |
 | `--max-nodes-per-route`     |           | Max nodes expanded below one route registration (lazy engine) | `1000000`                |
-| `--max-children`            | `-mc`     | Max children per node                                  | `500`                           |
-| `--max-args`                | `-ma`     | Max arguments per function                             | `100`                           |
-| `--max-nested-args`         | `-md`     | Max depth for nested arguments                         | `100`                           |
-| `--max-recursion-depth`     | `-mrd`    | Max recursion depth (anti-loop)                        | `10`                            |
+| `--max-children`            | `-mc`     | Max children per node. What one function registers beyond this number (routes written where the router is made count together) is missing or at a wrong path; the run logs it and `--strict` fails. A call to a helper that registers routes counts too | `500`                           |
+| `--max-args`                | `-ma`     | Max arguments per function; arguments beyond it are ignored. When one of them would have added to the document, the run logs the call and `--strict` fails | `100`                           |
+| `--max-nested-args`         | `-md`     | Max depth for nested arguments; no effect on the current engine | `100`                           |
+| `--max-recursion-depth`     | `-mrd`    | Max recursion depth; no effect on the current engine | `10`                            |
 | `--max-instances-per-key`   |           | Max copies of one callee within an instance scope (lazy engine) | `75`                   |
+| `--max-response-instances-per-key` |    | The same limit for calls that write a response, from which a route's body is read | `100` |
 | `--skip-cgo`                |           | Skip CGO packages                                      | `true`                          |
 | `--include-file`            |           | Include files matching pattern (repeatable)            | `""`                            |
 | `--include-package`         |           | Include packages matching pattern (repeatable)         | `""`                            |
@@ -112,6 +113,11 @@ and `metadata-call-graph.yaml` there instead.
 | `--verbose`                 | `-vb`     | Verbose output (derived patterns, entrypoints, skips)  | `false`                         |
 | `--version`                 | `-V`      | Print version and exit                                 | `false`                         |
 
+### Output
+
+Without `--output` the spec goes to stdout and every message to stderr, so
+`apispec . > openapi.json` writes a valid file.
+
 ### `--strict`
 
 Fails a run whose spec came out incomplete, for CI — mostly by promoting
@@ -121,10 +127,10 @@ warnings the run already prints. Bare `--strict` gates on everything; a value
 
 | Category | Fails when | What it costs the document |
 |---|---|---|
-| `security`   | auth middleware matched no `securityMappings` entry, a local middleware variable holds a value that could not be read (not a parameter, a struct field or a copy of one), or only an entry on its package covers it | the endpoints behind it are documented as **public** |
-| `paths`      | a registration's path is built at runtime, or nothing matched at all | the endpoint is **missing entirely** |
+| `security`   | middleware that reads a credential or answers 401 matched no `securityMappings` entry ([not all of it is noticed](LIMITATIONS.md#what-apispec-does-not-state)), a middleware variable holds a value that could not be read, or only an entry on its package covers it | the endpoints behind it are documented as **public** |
+| `paths`      | no part of a registration's path could be read, its verb could not be read, the program serves it but registers it in a way that is not read, nothing matched at all, or a function called through a variable registers it on a router that could not be found | the endpoint is **missing entirely**, or in the last case documented at a path that **may lack its prefix** |
 | `schemas`    | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
-| `truncation` | `--max-nodes` or `--max-nodes-per-route` cut the walk short | the operation reads as finished with **fewer params/responses** than the code has |
+| `truncation` | `--max-nodes`, `--max-nodes-per-route`, `--max-children` or `--max-args` cut the walk short, or the routers could not be followed through the whole program | a whole operation can be **missing or at a wrong path** (`--max-children`, routers), or read as finished with **fewer params/responses** than the code has |
 | `packages`   | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
 
 `security` is the one category that can fire with no warning above it: the

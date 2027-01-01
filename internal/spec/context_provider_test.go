@@ -387,6 +387,42 @@ func TestBuiltinPassThrough(t *testing.T) {
 	}
 }
 
+// An interface written in place has no package, so a value of one is not given
+// the package it appears in (#847).
+func TestBuiltinPassThrough_InterfaceLiteral(t *testing.T) {
+	for typ, want := range map[string]bool{
+		"interface{Get() example.com/shop.Item}":    true,
+		"[]interface{Get() example.com/shop.Item}":  true,
+		"*interface { Get() example.com/shop.Item}": true,
+		"interfaces.Writer":                         false,
+		"Item":                                      false,
+	} {
+		if got := builtinPassThrough(typemodel.Parse(typ)); got != want {
+			t.Errorf("builtinPassThrough(%q) = %v, want %v", typ, got, want)
+		}
+	}
+}
+
+// Deeper wrappers take the normal argument path, which strips one pointer.
+// The remaining type still has no package if it wraps a literal (#847).
+func TestContextProvider_NestedInterfaceLiteral(t *testing.T) {
+	meta := &metadata.Metadata{StringPool: metadata.NewStringPool()}
+	provider := NewContextProvider(meta)
+	for typ, want := range map[string]string{
+		"**interface{At() time.Time}":   "*interface{At() time.Time}",
+		"[]**interface{At() time.Time}": "[]*interface{At() time.Time}",
+		"**Clock":                       "main" + TypeSep + "*Clock",
+	} {
+		arg := metadata.NewCallArgument(meta)
+		arg.SetKind(metadata.KindIdent)
+		arg.SetPkg("main")
+		arg.SetType(typ)
+		if got := provider.GetArgumentInfo(arg); got != want {
+			t.Errorf("GetArgumentInfo(%q) = %q, want %q", typ, got, want)
+		}
+	}
+}
+
 // A selector through a package qualifier renders as `<import path>.<Sym>` even
 // when the package's declared name is not its directory name (#909). The
 // qualifier used to render as `path/name` unless the path ended in the name.
@@ -395,8 +431,11 @@ func TestContextProvider_PackageQualifierRendersImportPath(t *testing.T) {
 	meta := &metadata.Metadata{
 		StringPool: pool,
 		Packages: map[string]*metadata.Package{
-			"example.com/opid/ui":   {Name: pool.Get("uipkg")},
-			"example.com/opid/same": {Name: pool.Get("same")},
+			"example.com/opid/ui":     {Name: pool.Get("uipkg")},
+			"example.com/opid/same":   {Name: pool.Get("same")},
+			"example.com/opid/v2":     {Name: pool.Get("opid")},
+			"example.com/opid/cl/v3":  {Name: pool.Get("client")},
+			"example.com/opid/api/v1": {Name: pool.Get("v1")},
 		},
 	}
 	provider := NewContextProvider(meta)
@@ -418,8 +457,14 @@ func TestContextProvider_PackageQualifierRendersImportPath(t *testing.T) {
 	for _, tc := range []struct{ path, name, want string }{
 		{"example.com/opid/ui", "uipkg", "example.com/opid/ui.Fn"},
 		{"example.com/opid/same", "same", "example.com/opid/same.Fn"},
+		// A major-version segment stays in the path (#940).
+		{"example.com/opid/v2", "opid", "example.com/opid/v2.Fn"},
+		{"example.com/opid/cl/v3", "client", "example.com/opid/cl/v3.Fn"},
+		{"example.com/opid/api/v1", "v1", "example.com/opid/api/v1.Fn"},
 		// Unrecorded package (stdlib/dependency): the path-suffix fallback holds.
 		{"net/http", "http", "net/http.Fn"},
+		{"math/rand/v2", "rand", "math/rand/v2.Fn"},
+		{"k8s.io/api/core/v1", "v1", "k8s.io/api/core/v1.Fn"},
 	} {
 		if got := provider.GetArgumentInfo(sel(tc.path, tc.name, "Fn")); got != tc.want {
 			t.Errorf("%s.Fn rendered %q, want %q", tc.name, got, tc.want)
@@ -441,5 +486,47 @@ func TestContextProvider_RecordedPackageIgnoresSuffixGuess(t *testing.T) {
 	arg.SetPkg("example.com/shop")
 	if got := NewContextProvider(meta).GetArgumentInfo(arg); got != "example.com/shop/op" {
 		t.Errorf("recorded package, ident op rendered %q, want example.com/shop/op", got)
+	}
+}
+
+// The package a selector's base names is looked up by its import path, whatever
+// the path's last element is (#1153).
+func TestContextProvider_SelectorPackageKey(t *testing.T) {
+	pool := metadata.NewStringPool()
+	meta := &metadata.Metadata{
+		StringPool: pool,
+		Packages: map[string]*metadata.Package{
+			"example.com/app/v2":        {Name: pool.Get("opid")},
+			"example.com/app/v2/opid":   {Name: pool.Get("opid")},
+			"example.com/app/go-codes":  {Name: pool.Get("codes")},
+			"example.com/app/myopid":    {Name: pool.Get("opid")},
+			"example.com/app/same":      {Name: pool.Get("same")},
+			"example.com/app/inventory": {Name: pool.Get("inventory")},
+		},
+	}
+	provider := NewContextProvider(meta)
+
+	for _, tc := range []struct{ name, pkg, ident, typ, want string }{
+		{"major version", "example.com/app/v2", "opid", "", "example.com/app/v2"},
+		{"name in the last element", "example.com/app/go-codes", "codes", "", "example.com/app/go-codes"},
+		{"same letters at the end", "example.com/app/myopid", "opid", "", "example.com/app/myopid"},
+		{"name equals directory", "example.com/app/same", "same", "", "example.com/app/same"},
+		{"unrecorded package", "math/rand/v2", "rand", "", "math/rand/v2"},
+		{"variable", "example.com/app/v2", "cfg", "settings", "example.com/app/v2"},
+		// Not resolved by the type checker, so not this package's qualifier,
+		// although the path ends in the same letters.
+		{"unresolved identifier", "example.com/app/inventory", "tory", "", "example.com/app/inventory/tory"},
+	} {
+		x := metadata.NewCallArgument(meta)
+		x.SetKind(metadata.KindIdent)
+		x.SetName(tc.ident)
+		x.SetPkg(tc.pkg)
+		x.SetType(tc.typ)
+		if got := provider.selectorPackageKey(x); got != tc.want {
+			t.Errorf("%s: package key = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if got := provider.selectorPackageKey(nil); got != "" {
+		t.Errorf("nil base: package key = %q, want none", got)
 	}
 }

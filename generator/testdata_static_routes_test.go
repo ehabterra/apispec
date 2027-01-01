@@ -35,7 +35,8 @@ import (
 // The review cases: a catch-all whose name the prefix already uses takes the
 // next free one; an unreadable prefix is reported at the root and kept under a
 // known group; echo's File/FileFS route-local middleware sets the operation's
-// security.
+// security, also when it is given as a list (#797), and so does that of Static
+// in echo v5.
 func TestTestdata_StaticRoutes(t *testing.T) {
 	cases := []struct {
 		fixture string
@@ -87,17 +88,49 @@ func TestTestdata_StaticRoutes(t *testing.T) {
 				"/private.txt":                 {"GET"},
 				"/private.json":                {"GET"},
 				"/v1/keyed.json":               {"GET"},
+				"/listed.txt":                  {"GET"},
+				"/listed.json":                 {"GET"},
+				"/v1/listed.json":              {"GET"},
+				"/logged.txt":                  {"GET"},
 				"/u/{filepath}/{filepath2}":    {"GET"},
 				"/v1/{assetPrefix}/{filepath}": {"GET"},
 			},
 			dirs: []string{"/static/{filepath}", "/docs/{filepath}", "/uploads/{filepath}",
 				"/v1/static/{filepath}"},
 			files: []string{"/robots.txt", "/manifest.json", "/v1/robots.txt", "/v2/robots.txt",
-				"/private.txt", "/private.json", "/v1/keyed.json"},
+				"/private.txt", "/private.json", "/v1/keyed.json",
+				"/listed.txt", "/listed.json", "/v1/listed.json", "/logged.txt"},
 			secured: map[string]string{
-				"/private.txt":   "basicAuth",
-				"/private.json":  "basicAuth",
-				"/v1/keyed.json": "apiKeyAuth",
+				"/private.txt":    "basicAuth",
+				"/private.json":   "basicAuth",
+				"/v1/keyed.json":  "apiKeyAuth",
+				"/listed.txt":     "basicAuth",
+				"/listed.json":    "basicAuth",
+				"/v1/listed.json": "basicAuth",
+			},
+		},
+		{
+			fixture: "static_routes_echo5",
+			cfg:     spec.DefaultEchoConfig(),
+			want: map[string][]string{
+				"/direct/{filepath}":   {"GET"},
+				"/listed/{filepath}":   {"GET"},
+				"/fs/{filepath}":       {"GET"},
+				"/file.txt":            {"GET"},
+				"/open/{filepath}":     {"GET"},
+				"/g/listed/{filepath}": {"GET"},
+				"/g/file.txt":          {"GET"},
+				"/g/open.txt":          {"GET"},
+			},
+			dirs:  []string{"/direct/{filepath}", "/listed/{filepath}", "/fs/{filepath}", "/open/{filepath}", "/g/listed/{filepath}"},
+			files: []string{"/file.txt", "/g/file.txt", "/g/open.txt"},
+			secured: map[string]string{
+				"/direct/{filepath}":   "basicAuth",
+				"/listed/{filepath}":   "basicAuth",
+				"/fs/{filepath}":       "basicAuth",
+				"/file.txt":            "basicAuth",
+				"/g/listed/{filepath}": "basicAuth",
+				"/g/file.txt":          "basicAuth",
 			},
 		},
 	}
@@ -175,11 +208,19 @@ func TestTestdata_StaticRoutes(t *testing.T) {
 			// catch-all after it is the pattern's, so nothing about where the
 			// route lives is known. Under the known /v1 prefix it is kept (in
 			// want above).
-			if _, ok := out.Paths["/{assetPrefix}/{filepath}"]; ok {
+			unread := "/{assetPrefix}/{filepath}"
+			if tc.fixture == "static_routes_echo" {
+				unread = "/{ASSET_PREFIX}/{wildcard}"
+			}
+			if _, ok := out.Paths[unread]; ok {
 				t.Error("a root Static with an unreadable prefix must not be documented")
 			}
 			reports := gen.UnresolvedPaths()
-			if len(reports) != 1 || reports[0].Path != "/{assetPrefix}/{filepath}" || reports[0].Method != "GET" {
+			if tc.fixture == "static_routes_echo5" { // every prefix is known
+				if len(reports) != 0 {
+					t.Errorf("want no report, got %+v", reports)
+				}
+			} else if len(reports) != 1 || reports[0].Path != unread || reports[0].Method != "GET" {
 				t.Errorf("want the root Static(assetPrefix(), ...) reported once, got %+v", reports)
 			}
 

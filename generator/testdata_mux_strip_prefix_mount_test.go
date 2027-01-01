@@ -39,6 +39,8 @@ func TestTestdata_MuxStripPrefixMount(t *testing.T) {
 		{"/a/b/s", "stripped mount inside a router that is itself served stripped"},
 		{"/a/x/c/t", "stripped mount under a subrouter inside a stripped router"},
 		{"/d/dd2", "wrapper local overwritten before the call takes the second wrapper"},
+		{"/k/ka", "wrapper local kept when the branch is not taken"},
+		{"/kb/kb2", "wrapper local assigned on the branch"},
 		{"/p", "unstripped PathPrefix(...).Handler(sub) keeps sub's own path"},
 	} {
 		item, ok := out.Paths[tc.path]
@@ -66,8 +68,8 @@ func TestTestdata_MuxStripPrefixMount(t *testing.T) {
 		{"/x/c/t", "inner strip prefix dropped the outer stripped prefix"},
 		{"/t", "nested stripped mount documented without any prefix"},
 		{"/plain/p", "unstripped mux mount prefixed: mux does not strip"},
-		{"/kb/kb2", "wrapper assigned on a branch taken as the one in effect"},
 		{"/k/kb2", "branch wrapper's router documented under the other wrapper's prefix"},
+		{"/k/{wildcard}", "one of two routers documented as a handler of the prefix"},
 		{"/kb/ka", "unconditional wrapper's router documented under the branch prefix"},
 		{"/old/dd2", "overwritten wrapper's prefix kept"},
 		{"/dd2", "overwritten-local stripped mount dropped its prefix"},

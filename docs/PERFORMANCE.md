@@ -34,11 +34,12 @@ Expansion is bounded by node budgets plus an internal per-scope instance cap:
 |----------------------|----------|-------------------------|----------------------------------------------------------------------------|
 | Max nodes / tree     | 50,000   | `--max-nodes`           | distinct callees materialized by the walk that *finds* route registrations |
 | Max nodes / route    | 1,000,000 | `--max-nodes-per-route` | nodes expanded *below* one registration                                   |
-| Max children / node  | 500      | `--max-children`        | children materialized per node                                             |
-| Max args / function  | 100      | `--max-args`            | arguments walked per call                                                   |
-| Max nested arg depth | 100      | `--max-nested-args`     | depth of nested argument expressions                                        |
-| Max recursion depth  | 10       | `--max-recursion-depth` | recursion into repeated callees                                             |
+| Max children / node  | 500      | `--max-children`        | children materialized per node; route registrations after it are left out, and the run logs it and `--strict` fails |
+| Max args / function  | 100      | `--max-args`            | arguments read per call; when one after it would have added to the document, the run logs the call and `--strict` fails |
+| Max nested arg depth | 100      | `--max-nested-args`     | nothing on the lazy engine: the flag is accepted and not used              |
+| Max recursion depth  | 10       | `--max-recursion-depth` | nothing on the lazy engine: the flag is accepted and not used              |
 | Max instances / key  | 75       | `--max-instances-per-key` | copies of one callee within an instance scope                             |
+| Max response instances / key | 100 | `--max-response-instances-per-key` | the same, for calls that write a response                      |
 
 ### Two node budgets, not one
 
@@ -155,13 +156,32 @@ endpoint is added.
 
 ### Truncation warnings
 
-When a limit is reached, APISpec logs a clear warning:
+When a node budget runs out, APISpec logs a warning, and `--strict` fails:
 
 ```text
-Warning: MaxNodesPerTree limit (50000) reached, truncating tree at node example.com/pkg.Function
-Warning: MaxChildrenPerNode limit (500) reached for node example.com/pkg.Function, truncating children
-Warning: MaxRecursionDepth limit (10) reached for node example.com/pkg.Function
+Warning: MaxNodesPerTree limit (50000) reached, truncating the walk that finds routes (first at …)
+Warning: MaxNodesPerRoute limit (1000000) reached, truncating one route's detail (first at …)
 ```
+
+```text
+Warning: MaxChildrenPerNode limit (500) reached: more calls on one router, or in one function, than are read. First call left out: pkg.setup at main.go:207. Routes may be missing or at a wrong path (raise --max-children)
+```
+
+A function that registers more than 500 routes (routes written where the router
+is made count together) loses the rest at the default setting, or documents them
+at a wrong path when a group call was left out; a call to a helper that registers
+routes counts as one. Raise `--max-children`, or move the routes into helpers
+with fewer than 500 each. Below a route, calls of a handler beyond 500 are left out without a report ([#1214](https://github.com/ehabterra/apispec/issues/1214)).
+
+```text
+Warning: MaxArgsPerFunction limit (100) reached: a call has more arguments than are read. First call cut short: pkg.setup calls GET at main.go:207:4. Responses or parameters may be missing (raise --max-args)
+```
+
+The path counts as an argument too, so a gin route with 99 middleware in one call
+loses its handler. Look at the call the warning names, and raise `--max-args` or
+shorten that call; for a route's middleware, a group does that.
+Ignored arguments that change nothing in the document, such as the values of a
+long `Printf`, are not reported.
 
 ## Profiling
 

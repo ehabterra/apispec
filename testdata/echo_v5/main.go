@@ -18,6 +18,8 @@ func main() {
 	e.GET("/fail", handlers.Fail)
 	e.GET("/download", handlers.Download)
 	e.GET("/defaults/:id", handlers.Defaults)
+	e.GET("/typed", handlers.Typed)
+	e.POST("/typed", handlers.TypedForm)
 	e.POST("/upload", handlers.Upload)
 	e.Static("/assets", "public")
 

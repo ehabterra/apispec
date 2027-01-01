@@ -395,14 +395,19 @@ type UIServer struct {
 	// frameworks, the tracker engine, what the entrypoint gate did. None of it is
 	// recoverable from the spec, so the Insight view is served it from here.
 	currentAnalysis insight.AnalysisInfo
-	// currentFindings and currentNotDocumented are what the run that produced
-	// currentSpec left out: every strict finding, and how many registrations
-	// matched but have no operation. The Insight view is served them with the
+	// currentFindings, currentNotDocumented and currentUnresolvedSecurity are what
+	// the run that produced currentSpec left out: every strict finding, how many
+	// registrations matched but have no operation, and the auth middleware that is
+	// not mapped to a scheme. The Insight view is served them with the
 	// report, so a page never shows one run's report beside another's findings.
-	currentFindings      []StrictFindingJSON
-	currentNotDocumented int
-	lastGen              time.Time
-	lastErr              string
+	currentFindings           []StrictFindingJSON
+	currentNotDocumented      int
+	currentUnresolvedSecurity []spec.MiddlewareRef
+	// currentRoot is the module root of that run, which a redacted export makes
+	// source paths relative to.
+	currentRoot string
+	lastGen     time.Time
+	lastErr     string
 
 	// metaCache is keyed by absolute input dir. Cleared on project switch.
 	metaCache map[string]*MetadataSummary
@@ -1191,7 +1196,9 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		s.currentMeta = genMeta
 		s.currentAnalysis = analysisInfo(req.Framework, detectedFrameworks, gen.GetEntrypointStats(), expansion)
 		s.currentFindings = findings
+		s.currentRoot = gen.ModuleRoot()
 		s.currentNotDocumented = len(gen.GetUnresolvedPaths())
+		s.currentUnresolvedSecurity = gen.GetUnresolvedSecurity()
 		s.lastGen = now
 		s.lastErr = ""
 		s.genPhase = ""
@@ -1859,7 +1866,7 @@ func analysisInfo(primary string, detected []string, ep spec.EntrypointStats, ex
 	// Either shortfall is worth reporting, and they are independent: the
 	// instance cap can starve response bodies on a run whose node budget was
 	// never reached (issue #224).
-	if expansion.Truncated || expansion.InstanceTruncations > 0 || expansion.RouteTruncations > 0 {
+	if expansion.Truncated || expansion.InstanceTruncations > 0 || expansion.RouteTruncations > 0 || expansion.ChildLimitCount > 0 || expansion.ArgLimitCount > 0 {
 		info.Expansion = &insight.ExpansionInfo{
 			NodesBuilt:          expansion.NodesBuilt,
 			NodesMaterialized:   expansion.NodesMaterialized,
@@ -1869,6 +1876,12 @@ func analysisInfo(primary string, detected []string, ep spec.EntrypointStats, ex
 			InstanceLimit:       expansion.InstanceLimit,
 			InstanceFirstScope:  expansion.InstanceFirstScope,
 			InstanceFirstKey:    expansion.InstanceFirstKey,
+			ChildLimit:          expansion.ChildLimit,
+			ChildLimitCount:     expansion.ChildLimitCount,
+			ChildLimitNames:     expansion.ChildLimitNames,
+			ArgLimit:            expansion.ArgLimit,
+			ArgLimitCount:       expansion.ArgLimitCount,
+			ArgLimitNames:       expansion.ArgLimitNames,
 			RouteTruncations:    expansion.RouteTruncations,
 			RouteLimit:          expansion.RouteLimit,
 			RouteFirstTruncated: expansion.RouteFirstTruncated,
@@ -1961,6 +1974,19 @@ type overviewResponse struct {
 	// NotDocumented counts the registrations that matched and have no operation.
 	// A run where nothing matched has the same "paths" finding and a zero here.
 	NotDocumented int `json:"notDocumented"`
+	// UnresolvedSecurity lists the auth middleware not mapped to a scheme.
+	UnresolvedSecurity []spec.MiddlewareRef `json:"unresolvedSecurity"`
+}
+
+// leftOut is the response of the current run, still without its report. The
+// overview and the export both start from it, so they cannot disagree. The caller
+// holds s.mu and reads the spec under the same lock.
+func (s *UIServer) leftOut() overviewResponse {
+	return overviewResponse{
+		StrictFindings:     s.currentFindings,
+		NotDocumented:      s.currentNotDocumented,
+		UnresolvedSecurity: s.currentUnresolvedSecurity,
+	}
 }
 
 // handleInsightOverview returns the whole-API insight report derived
@@ -1971,7 +1997,7 @@ func (s *UIServer) handleInsightOverview(w http.ResponseWriter, r *http.Request)
 	sp := s.currentSpec
 	mt := s.currentMeta
 	analysis := s.currentAnalysis
-	resp := overviewResponse{StrictFindings: s.currentFindings, NotDocumented: s.currentNotDocumented}
+	resp := s.leftOut()
 	s.mu.RUnlock()
 	if sp == nil {
 		writeError(w, http.StatusConflict, "no spec yet — generate first")
@@ -2150,12 +2176,18 @@ func queryInt(r *http.Request, key string, def int) int {
 // handleInsightExport returns the "Export to AI" bundle. scope=all
 // (default) bundles every issue; scope=endpoint&method=&path= bundles one
 // route with its trace and handler source. format=md (default) | json;
-// redact=1 replaces the module path.
+// redact=1 replaces the module path and makes paths inside the project relative.
 func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	sp := s.currentSpec
 	mt := s.currentMeta
 	cfg := s.currentCfg
+	// The export is what gets handed to an AI or pasted into an issue, so it
+	// carries the same analysis context the view shows, and the same account of
+	// what the run left out. Read with the spec, so they are of one run.
+	analysis := s.currentAnalysis
+	resp := s.leftOut()
+	root := s.currentRoot
 	s.mu.RUnlock()
 	if sp == nil {
 		writeError(w, http.StatusConflict, "no spec yet — generate first")
@@ -2175,6 +2207,7 @@ func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 	opts := insight.ExportOptions{
 		ConfigYAML: cfgYAML,
 		ModulePath: modulePath,
+		ProjectDir: root,
 		Redact:     r.URL.Query().Get("redact") == "1",
 	}
 	jsonFmt := r.URL.Query().Get("format") == "json"
@@ -2190,18 +2223,18 @@ func (s *UIServer) handleInsightExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rep := insight.BuildOverview(sp, mt)
-	// The export is what gets handed to an AI or pasted into an issue, so it
-	// carries the same analysis context the view shows.
-	s.mu.RLock()
-	rep.Analysis = s.currentAnalysis
-	s.mu.RUnlock()
+	resp.OverviewReport = insight.BuildOverview(sp, mt)
+	resp.Analysis = analysis
 	if jsonFmt {
-		writeJSON(w, http.StatusOK, rep)
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
+	opts.NotDocumented = resp.NotDocumented
+	for _, f := range resp.StrictFindings {
+		opts.Shortfalls = append(opts.Shortfalls, insight.Shortfall(f))
+	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	_, _ = w.Write([]byte(insight.BuildExportMarkdown(rep, opts)))
+	_, _ = w.Write([]byte(insight.BuildExportMarkdown(resp.OverviewReport, opts)))
 }
 
 // handleLoadConfig reads an APISpec config YAML file from an absolute

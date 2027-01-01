@@ -50,11 +50,15 @@ func TestTestdata_InitRoutesNetHTTP(t *testing.T) {
 		}
 	}
 
-	// Change detector for #581: a call in a package-level var initializer has
-	// no call-graph edge, so `var _ = register("/from-var", d)` registers
-	// nothing. Flip this when that is fixed.
-	if _, ok := out.Paths["/from-var"]; ok {
-		t.Errorf("/from-var is now documented — #581 may be fixed; assert it here instead")
+	// A call in a package-level var initializer has no call-graph edge (#581).
+	// The router model knows the route it makes; what its handler answers is not
+	// read. Flip this when it is.
+	op := opFor(out.Paths["/from-var"], "POST")
+	if op == nil {
+		t.Fatalf("POST /from-var missing; have %v", mapPathKeys(out.Paths))
+	}
+	if got := responseSchemaRef(op, "200"); strings.HasSuffix(got, "_D") {
+		t.Errorf("POST /from-var 200 = %q: #581 may be fixed, assert it above instead", got)
 	}
 }
 

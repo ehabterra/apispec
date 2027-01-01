@@ -10,6 +10,7 @@
 package main
 
 import (
+	"log"
 	"net/http"
 	"os"
 
@@ -115,6 +116,150 @@ func passed(r *echo.Echo) {
 	g.GET("/x", h)
 }
 
+// The group is chosen under an if: made from the old one, twice over, and with
+// no prefix of its own (#1071).
+func chosen(r *echo.Echo) {
+	g := r.Group("/chosen")
+	if cond() {
+		g = g.Group("/admin")
+	}
+	g.GET("/x", h)
+	if cond() {
+		g = g.Group("/deep")
+	}
+	s := g.Group("/s")
+	s.GET("/y", h)
+}
+
+func forward(rg *echo.Group) { register(rg) }
+
+// A helper is handed a group chosen under an if, directly and through another
+// helper. A route only one of the groups has stays with it, and a group the
+// variable holds later is not one of them (#1071).
+func passedChosen(r *echo.Echo) {
+	g := r.Group("/pick1")
+	if cond() {
+		g = r.Group("/pick2")
+		g.GET("/only", h)
+	}
+	register(g)
+	g = r.Group("/pick3")
+	g.GET("/x", h)
+
+	n := r.Group("/in")
+	if cond() {
+		n = n.Group("/sub")
+	}
+	register(n)
+
+	f := r.Group("/fwd1")
+	if cond() {
+		f = r.Group("/fwd2")
+	}
+	forward(f)
+}
+
+// Every way to the call moves the group, so no run serves a route on the first
+// one: an else, an else-if chain that ends in one, a switch with a default, and
+// an arm that returns. A switch without a default may leave it as it was.
+func everyArm(r *echo.Echo) {
+	g := r.Group("/every")
+	if cond() {
+		g = g.Group("/v2")
+	} else {
+		g = g.Group("/v1")
+	}
+	g.GET("/x", h)
+
+	c := r.Group("/chain")
+	if cond() {
+		c = c.Group("/a")
+	} else if cond() {
+		c = c.Group("/b")
+	} else {
+		c = c.Group("/c")
+	}
+	register(c)
+
+	s := r.Group("/switch")
+	switch os.Getenv("Y") {
+	case "a":
+		s = s.Group("/a")
+	default:
+		s = s.Group("/b")
+	}
+	s.GET("/x", h)
+
+	p := r.Group("/part")
+	switch os.Getenv("Y") {
+	case "a":
+		p = p.Group("/a")
+	case "b":
+		p = p.Group("/b")
+	}
+	p.GET("/x", h)
+
+	q := r.Group("/quit")
+	if cond() {
+		q = q.Group("/on")
+	} else {
+		return
+	}
+	q.GET("/x", h)
+}
+
+// A `break` ahead of an arm's last statement gets to the call before the arm can
+// return or fall through, so the first group is served too. An arm that ends the
+// program never gets there (#1071).
+func leavesEarly(r *echo.Echo) {
+	g := r.Group("/brk")
+	switch {
+	case cond():
+		if cond() {
+			break
+		}
+		return
+	default:
+		g = r.Group("/brknew")
+	}
+	g.GET("/x", h)
+
+	f := r.Group("/fall")
+	switch {
+	case cond():
+		if cond() {
+			break
+		}
+		fallthrough
+	default:
+		f = r.Group("/fallnew")
+	}
+	f.GET("/x", h)
+
+	e := r.Group("/fatal")
+	if cond() {
+		e = e.Group("/on")
+	} else {
+		log.Fatal("no")
+	}
+	e.GET("/x", h)
+}
+
+// A `goto` over the conditional leaves the variable on its first group (#1071).
+func jumpsOver(r *echo.Echo) {
+	g := r.Group("/jump")
+	if cond() {
+		goto routes
+	}
+	if cond() {
+		g = r.Group("/jumpa")
+	} else {
+		g = r.Group("/jumpb")
+	}
+routes:
+	g.GET("/x", h)
+}
+
 func main() {
 	r := echo.New()
 	plain(r)
@@ -127,6 +272,11 @@ func main() {
 	same(r)
 	either()
 	passed(r)
+	chosen(r)
+	passedChosen(r)
+	everyArm(r)
+	leavesEarly(r)
+	jumpsOver(r)
 	// The variable is reassigned in main itself, the entry function.
 	g := r.Group("/m4a")
 	g.GET("/x", h)

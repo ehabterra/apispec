@@ -56,6 +56,8 @@ type ContextProviderImpl struct {
 	// storesIn backs sliceReader.stores: whether a function stores in a
 	// slice it is passed.
 	storesIn map[metadata.HandedSlice]bool
+
+	edgesAt map[int][]*metadata.CallGraphEdge
 }
 
 // NewContextProvider creates a new context provider
@@ -111,7 +113,7 @@ func (c *ContextProviderImpl) ConstantValue(arg *metadata.CallArgument) (string,
 		if arg.X == nil || arg.Sel == nil {
 			return "", false
 		}
-		return c.constantInPackage(selectorPackageKey(arg.X), arg)
+		return c.constantInPackage(c.selectorPackageKey(arg.X), arg)
 	case metadata.KindIdent:
 		return c.constantInPackage(arg.GetPkg(), arg)
 	}
@@ -227,14 +229,29 @@ func (c *ContextProviderImpl) reassignedPackageVar(pkgKey, name string) bool {
 
 // selectorPackageKey derives the package a selector's base refers to, matching
 // how the renderer composes it.
-func selectorPackageKey(x *metadata.CallArgument) string {
+func (c *ContextProviderImpl) selectorPackageKey(x *metadata.CallArgument) string {
 	if x == nil {
 		return ""
 	}
-	if x.Type == -1 && !strings.HasSuffix(x.GetPkg(), x.GetName()) {
+	if x.Type == -1 && !c.isPackageQualifier(x) {
 		return x.GetPkg() + "/" + x.GetName()
 	}
 	return x.GetPkg()
+}
+
+// isPackageQualifier reports whether an untyped identifier names the package it
+// carries. Guessing the package's name from its directory is wrong whenever
+// they differ (`package uipkg` in `ui/`, a `go-foo` directory). For a package
+// metadata records, its declared name is the fact and alone decides. The
+// path-suffix guess survives only for packages outside the loaded set (stdlib,
+// dependencies), whose names metadata does not record. A /vN segment is dropped
+// only for that guess.
+func (c *ContextProviderImpl) isPackageQualifier(arg *metadata.CallArgument) bool {
+	if declared := c.meta.PackageDeclaredName(arg.GetPkg()); declared != "" {
+		return declared == arg.GetName()
+	}
+	return strings.HasSuffix(arg.GetPkg(), arg.GetName()) ||
+		strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName())
 }
 
 // callArgToString converts a call argument to a string representation
@@ -255,7 +272,7 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 
 	case metadata.KindMapType:
 		if arg.X != nil && arg.Fun != nil {
-			return fmt.Sprintf("map[%s]%s", c.callArgToString(arg.X, nil), c.callArgToString(arg.Fun, nil))
+			return fmt.Sprintf("map[%s]%s", c.typeExpressionName(arg.X), c.typeExpressionName(arg.Fun))
 		}
 		return "map"
 
@@ -291,20 +308,7 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 		if t := arg.GetType(); t != "" && metadata.IsAnonStructTypeName(t) {
 			return t
 		}
-		if arg.X != nil {
-			// A composite literal's type expression can be a generic
-			// instantiation (Page[User]{...} / Pair[K,V]{...}), possibly
-			// wrapped in a slice constructor ([]Envelope[User]{...}). Render
-			// it carrying the concrete type arguments — `Base[User]` — so the
-			// schema layer can substitute them into the parametric struct's
-			// fields, instead of falling back to the bare declaration
-			// (Page[T any]) and collapsing every instantiation together.
-			if name := c.instantiationName(arg.X); name != "" {
-				return name
-			}
-			return c.callArgToString(arg.X, nil)
-		}
-		return ""
+		return c.typeExpressionName(arg.X)
 
 	case metadata.KindIdent, metadata.KindFuncLit:
 		// Try to resolve as a constant value from metadata
@@ -346,7 +350,9 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 					// re-qualified with the package the argument appears in,
 					// producing names like `<caller pkg>-->time.Time` that match
 					// no metadata entry and no externalTypes key (issue #329).
-					if core := typemodel.Parse(argType).Core(); core == nil || core.Pkg == "" {
+					// Deeper wrappers can still enclose a nameless interface (#847).
+					core := typemodel.Parse(argType).Core()
+					if core == nil || (core.Pkg == "" && !core.IsInterfaceLiteral()) {
 						// Re-add package prefix
 						argType = arg.GetPkg() + TypeSep + argType
 					}
@@ -365,23 +371,16 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 
 		var argName string
 
-		// A package qualifier renders as its import path. Guessing the
-		// package's name from its directory is wrong whenever they differ
-		// (`package uipkg` in `ui/`, a `go-foo` directory): the
-		// qualifier then rendered as `path/name`, and every symbol selected
-		// from it carried the import path twice (#909). For a package metadata
-		// records, its declared name is the fact and alone decides. The
-		// path-suffix guess survives only for packages outside the loaded set
-		// (stdlib, dependencies), whose names metadata does not record.
-		declared := c.meta.PackageDeclaredName(arg.GetPkg())
-		isQualifier := declared == arg.GetName() ||
-			(declared == "" && strings.HasSuffix(DefaultPackageName(arg.GetPkg()), arg.GetName()))
-		if arg.GetType() == "" && isQualifier {
-			argName = DefaultPackageName(arg.GetPkg())
+		// A package qualifier renders as its import path. Rendered as `path/name`,
+		// every symbol selected from it carried the import path twice (#909).
+		// A /vN segment stays: the path is what the mapper and the handler
+		// lookups compare with (#940).
+		if arg.GetType() == "" && c.isPackageQualifier(arg) {
+			argName = arg.GetPkg()
 		} else if arg.GetType() != "" {
-			argName = DefaultPackageName(arg.GetPkg()) + "." + arg.GetName()
+			argName = arg.GetPkg() + "." + arg.GetName()
 		} else {
-			argName = DefaultPackageName(arg.GetPkg()) + "/" + arg.GetName()
+			argName = arg.GetPkg() + "/" + arg.GetName()
 		}
 
 		// Fallback to variable name
@@ -390,17 +389,16 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 	case metadata.KindSelector:
 		// Handle selector expressions (e.g., pkg.X.Sel)
 		if arg.X != nil {
-			pkgKey := selectorPackageKey(arg.X)
+			pkgKey := c.selectorPackageKey(arg.X)
 
 			if value, ok := c.constantInPackage(pkgKey, arg); ok {
 				return value
 			}
 			// A type written in place (`lib.T{}`, `lib.Num(1)`) carries its package's
 			// full path on the selector. Rendering the qualifier from the ident
-			// goes through DefaultPackageName, which drops a /vN suffix and, for a
-			// path whose last element is not the package name (`foo.v4`), guesses
-			// the name wrong, so the component was named for another package than
-			// the one the same type reaches through a variable (#982).
+			// guesses the name wrong for a path whose last element is not the
+			// package name (`foo.v4`), so the component was named for another
+			// package than the one the same type reaches through a variable (#982).
 			if arg.X.GetKind() == metadata.KindIdent && arg.X.GetType() == "" &&
 				arg.Sel != nil && arg.Sel.GetPkg() != "" && arg.Sel.GetPkg() == arg.X.GetPkg() &&
 				arg.Sel.GetType() == arg.Sel.GetName() {
@@ -471,13 +469,11 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 	return ""
 }
 
-// instantiationName renders a composite literal's type expression when it is
-// a generic instantiation — directly (Page[User]{...}, Pair[K,V]{...}) or
-// wrapped in slice constructors ([]Envelope[User]{...}) — and "" otherwise.
-// Preserving the concrete arguments through the wrapper is what keeps a
-// slice-of-instantiation element from collapsing onto the declaration
-// placeholder (Envelope[T any]).
-func (c *ContextProviderImpl) instantiationName(x *metadata.CallArgument) string {
+// typeExpressionName renders types written in composite literals, including
+// map keys and values. Stars and indices in these positions represent pointer
+// types and generic instantiations. Plain names keep the argument renderer's
+// spelling, which the mapper also uses for external type lookups.
+func (c *ContextProviderImpl) typeExpressionName(x *metadata.CallArgument) string {
 	switch x.GetKind() {
 	case metadata.KindIndex:
 		if x.X != nil && x.Fun != nil {
@@ -489,12 +485,14 @@ func (c *ContextProviderImpl) instantiationName(x *metadata.CallArgument) string
 		}
 	case metadata.KindArrayType:
 		if x.X != nil {
-			if inner := c.instantiationName(x.X); inner != "" {
-				return "[]" + inner
-			}
+			return "[]" + c.typeExpressionName(x.X)
+		}
+	case metadata.KindStar:
+		if x.X != nil {
+			return "*" + c.typeExpressionName(x.X)
 		}
 	}
-	return ""
+	return c.callArgToString(x, nil)
 }
 
 // genericInstantiationName renders a generic type instantiation in the
@@ -514,15 +512,7 @@ func (c *ContextProviderImpl) genericInstantiationName(base *metadata.CallArgume
 	}
 	ref := typemodel.Parse(baseStr)
 	core := ref.Core()
-	core.Args = nil
-	for _, a := range typeArgs {
-		if a == nil {
-			continue
-		}
-		if arg := c.genericArgRef(a); arg != nil {
-			core.Args = append(core.Args, arg)
-		}
-	}
+	core.Args = c.genericArgRefs(typeArgs)
 	if len(core.Args) == 0 {
 		// No renderable arguments: fall back to the base with its declared
 		// parameter brackets stripped, preserving its original encoding.
@@ -532,6 +522,29 @@ func (c *ContextProviderImpl) genericInstantiationName(base *metadata.CallArgume
 		return baseStr
 	}
 	return ref.Internal()
+}
+
+// genericArgRefs builds the TypeRefs of a list of type arguments. Arguments
+// bind to parameters by position, so one with no rendering (an anonymous
+// struct, say) ahead of a rendered one holds its place as `any`; skipping it
+// bound every later argument to the wrong parameter. It returns nil when none
+// can be rendered.
+func (c *ContextProviderImpl) genericArgRefs(typeArgs []*metadata.CallArgument) []*typemodel.TypeRef {
+	var refs []*typemodel.TypeRef
+	for i, a := range typeArgs {
+		if a == nil {
+			continue
+		}
+		ref := c.genericArgRef(a)
+		if ref == nil {
+			continue
+		}
+		for len(refs) < i {
+			refs = append(refs, typemodel.Parse("any"))
+		}
+		refs = append(refs, ref)
+	}
+	return refs
 }
 
 // genericArgRef builds the TypeRef of one type argument of a generic
@@ -554,20 +567,29 @@ func (c *ContextProviderImpl) genericArgRef(a *metadata.CallArgument) *typemodel
 		}
 	case metadata.KindIndexList:
 		if a.X != nil && len(a.Args) > 0 {
-			inners := make([]*typemodel.TypeRef, 0, len(a.Args))
-			for _, sub := range a.Args {
-				if sub == nil {
-					continue
-				}
-				if r := c.genericArgRef(sub); r != nil {
-					inners = append(inners, r)
-				}
-			}
-			if len(inners) > 0 {
+			if inners := c.genericArgRefs(a.Args); len(inners) > 0 {
 				if base := c.genericBaseRef(a.X); base != nil {
 					base.Args = inners
 					return base
 				}
+			}
+		}
+	case metadata.KindStar:
+		// In a type argument a star is a pointer type. The renderer below
+		// reads it as a dereference and returns "", which dropped the
+		// argument and left the bare declaration (issue #1223).
+		if a.X != nil {
+			if elem := c.genericArgRef(a.X); elem != nil {
+				return &typemodel.TypeRef{Kind: typemodel.KindPointer, Elem: elem}
+			}
+		}
+	case metadata.KindArrayType:
+		// Recurse so a pointer or a nested instantiation under the slice
+		// ([]*User, []Page[User]) is built the same way. A fixed-size array
+		// stays a slice, as the renderer writes it.
+		if a.X != nil {
+			if elem := c.genericArgRef(a.X); elem != nil {
+				return &typemodel.TypeRef{Kind: typemodel.KindSlice, Elem: elem}
 			}
 		}
 	}
@@ -610,7 +632,8 @@ func DefaultPackageName(pkgPath string) string {
 
 // builtinPassThrough reports whether ref is a builtin type shape the argument
 // renderer returns verbatim: a map, or a builtin name that is bare, one
-// pointer deep, or a slice of either ([]byte, []*int, *string, error, any).
+// pointer deep, or a slice of either ([]byte, []*int, *string, error, any). An
+// interface written in place has no package either.
 // Deeper wrappers (**T, [][]T) and package-qualified names are not builtins.
 func builtinPassThrough(ref *typemodel.TypeRef) bool {
 	if ref == nil {
@@ -636,7 +659,7 @@ func builtinPassThrough(ref *typemodel.TypeRef) bool {
 		"error", "interface{}", "any":
 		return true
 	}
-	return false
+	return inner.IsInterfaceLiteral()
 }
 
 // strPtr returns a pointer to the given string (helper for separator passing)

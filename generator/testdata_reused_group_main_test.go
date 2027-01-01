@@ -37,10 +37,8 @@ func TestTestdata_ReusedGroupMain(t *testing.T) {
 		"/sw/one/x", "/sw/def/x", // switch with a default
 		"/ret/1/x",                                 // the other arm returns
 		"/b1/a/x", "/b1/b/x", "/b2/c/y", "/b2/d/y", // two blocks, one name (#1117)
-		// A plain if: only the made group is documented. The unreassigned
-		// group's own routes (/pi/x, /b3/x, /b4/y) are missing until #1071; the
-		// fixture flips when it lands, and no prefix may be mixed meanwhile.
-		"/pi/admin/x", "/b3/admin/x", "/b4/staff/y",
+		// A plain if: the group before it and the one it makes (#1071).
+		"/pi/x", "/pi/admin/x", "/b3/x", "/b3/admin/x", "/b4/y", "/b4/staff/y",
 	}
 	for _, tc := range []struct {
 		name string

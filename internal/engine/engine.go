@@ -18,12 +18,14 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/token"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +34,7 @@ import (
 	"github.com/ehabterra/apispec/internal/callgraph"
 	"github.com/ehabterra/apispec/internal/core"
 	"github.com/ehabterra/apispec/internal/metadata"
+	"github.com/ehabterra/apispec/internal/routermodel"
 	intspec "github.com/ehabterra/apispec/internal/spec"
 	"github.com/ehabterra/apispec/pkg/patterns"
 	"github.com/ehabterra/apispec/spec"
@@ -266,6 +269,10 @@ type Engine struct {
 	// patterns were derived from the parameter flow (issue #235).
 	detectedWrappers []intspec.DetectedWrapper
 
+	// routerModel is what the router model found, when it ran.
+	routerModel *routermodel.Result
+	unfiltered  []*packages.Package // what it reads; only while a run needs it
+
 	// expansionStats records how far tree expansion got during the last
 	// generation, and whether the node budget cut it short (issue #233).
 	expansionStats intspec.ExpansionStats
@@ -289,6 +296,7 @@ type Engine struct {
 	// left without a scheme that are no auth finding — see their getters.
 	unreadMiddleware        []intspec.MiddlewareRef
 	packageMappedMiddleware []intspec.MiddlewareRef
+	unguardedWith           []string
 
 	// unresolvedRefs lists $refs the generated document could not satisfy and
 	// that were repaired with a placeholder, from the most recent generation.
@@ -307,6 +315,9 @@ type Engine struct {
 	// unresolvedPaths lists registrations left out of the last generation
 	// because their path is built at runtime (issue #428).
 	unresolvedPaths []intspec.UnresolvedPathRoute
+
+	// unknownPrefixes lists the routes documented perhaps without their prefix.
+	unknownPrefixes []intspec.UnresolvedPathRoute
 
 	// routeDiscovery records what the route search had to work with and what it
 	// found during the last generation (issue #379).
@@ -355,6 +366,11 @@ type RouteDiscovery struct {
 // analysed and no route registration in it matched any configured pattern.
 func (d RouteDiscovery) NothingMatched() bool {
 	return d.Paths == 0 && d.CallEdges > 0
+}
+
+// GetRouterModel returns what the router model found in the last generation.
+func (e *Engine) GetRouterModel() *routermodel.Result {
+	return e.routerModel
 }
 
 // GetResolvedCallGraph returns the resolved call graph from the last
@@ -413,6 +429,36 @@ func classifySkip(errs []packages.Error) (kind, reason string) {
 		return kind, trimDriverHeader(errs[0].Msg)
 	}
 	return kind, ""
+}
+
+// newerGo is how go/types refuses a module whose go.mod asks for a newer Go than
+// the one apispec was built with.
+const newerGo = "requires newer Go version"
+
+// noValidPackages is the error for a run in which every package failed to load.
+// It gives the reason, or how to get an apispec that can read the module when it
+// asks for a newer Go: no change to the project helps there.
+func noValidPackages(pkgs []*packages.Package) error {
+	reason := ""
+	for _, pkg := range pkgs {
+		for _, err := range pkg.Errors {
+			if strings.Contains(err.Msg, newerGo) {
+				return fmt.Errorf("no valid packages found: %s\n"+
+					"This apispec was built with an older Go than the project needs. Build it with your own Go:\n"+
+					"  go install github.com/ehabterra/apispec/cmd/apispec@latest\n"+
+					"or, for the web UI:\n"+
+					"  go install github.com/ehabterra/apispec/cmd/apispecui@latest", trimDriverHeader(err.Msg))
+			}
+		}
+		if reason == "" && len(pkg.Errors) > 0 {
+			_, reason = classifySkip(pkg.Errors)
+			reason = pkg.PkgPath + ": " + reason
+		}
+	}
+	if reason == "" {
+		return errors.New("no valid packages found")
+	}
+	return fmt.Errorf("no valid packages found - all %d packages contain errors, the first: %s", len(pkgs), reason)
 }
 
 // trimDriverHeader drops the leading "# import/path" line the go command puts
@@ -566,7 +612,7 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 
 	// If all packages have errors, that's a problem
 	if len(validPkgs) == 0 {
-		return nil, fmt.Errorf("no valid packages found - all %d packages contain errors", errorCount)
+		return nil, noValidPackages(filteredPkgs)
 	}
 
 	if errorCount > 0 {
@@ -575,6 +621,20 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 	}
 	e.reportSkippedPackages()
 
+	// The router model gets the packages as they were loaded: SSA form needs
+	// every file of a package. It only reads them, so it runs next to the
+	// metadata stage.
+	type modelRun struct {
+		res  *routermodel.Result
+		took time.Duration
+	}
+	modelled := make(chan modelRun, 1)
+	go func(pkgs []*packages.Package) {
+		tModel := time.Now()
+		res := routermodel.Analyze(pkgs)
+		modelled <- modelRun{res, time.Since(tModel)}
+	}(e.unfiltered)
+	e.unfiltered = nil
 	// Use valid packages instead of all filtered packages
 	filteredPkgs = validPkgs
 
@@ -655,6 +715,15 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 		if err := e.ctx().Err(); err != nil {
 			return nil, err
 		}
+	}
+
+	run := <-modelled
+	e.routerModel = run.res
+	e.reportPhase(fmt.Sprintf("router model built (%d routes)", len(run.res.Routes)), run.took)
+	if why := run.res.Cut; why != "" {
+		e.reportPhase(fmt.Sprintf(routersNotRead, why), 0)
+	} else if why := run.res.Lost; why != "" {
+		e.reportPhase(fmt.Sprintf(routesNotRead, why), 0)
 	}
 
 	// Store metadata in engine
@@ -926,6 +995,7 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		OpenAPIVersion: e.config.OpenAPIVersion,
 		Title:          e.config.Title,
 		APIVersion:     e.config.APIVersion,
+		Placed:         placedRoutes(e.routerModel),
 	}
 
 	// Construct the tracker tree
@@ -965,13 +1035,16 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		e.unclassifiedMiddleware = secDiag.UnclassifiedMiddleware
 		e.unreadMiddleware = secDiag.UnreadMiddleware
 		e.packageMappedMiddleware = secDiag.PackageMappedMiddleware
+		e.unguardedWith = secDiag.UnguardedWith
 		e.pathParamMismatches = secDiag.PathParamMismatches
 		e.unresolvedRefs = secDiag.UnresolvedRefs
 		e.unresolvedPaths = secDiag.UnresolvedPaths
+		e.unknownPrefixes = secDiag.UnknownPrefixes
 		e.truncatedOperations = secDiag.TruncatedOperations
 		e.thinOperations = secDiag.ThinOperations
 		e.reportUnresolvedRefs()
 		e.reportUnresolvedPaths()
+		e.reportUnknownPrefixes()
 		// Middleware that maps to no scheme AND shows no auth signal. Not
 		// a warning — on a normal service this is the logging, recovery, CORS
 		// and rate-limiting middleware, and announcing it as unmapped AUTH is
@@ -1012,6 +1085,14 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 			e.reportPhase(fmt.Sprintf("per-route limit (%d) truncated %d of %d route subtrees — less detail on: %s",
 				e.expansionStats.RouteLimit, n, e.expansionStats.RoutesScoped,
 				e.truncatedSummary(intspec.TruncatedByRouteBudget, e.expansionStats.RouteFirstTruncated)), 0)
+		}
+		if n := e.expansionStats.ChildLimitCount; n > 0 {
+			e.reportPhase(fmt.Sprintf("child limit (%d) cut calls in %d function(s), so routes may be missing or at a wrong path: %s",
+				e.expansionStats.ChildLimit, n, strings.Join(e.expansionStats.ChildLimitNames, ", ")), 0)
+		}
+		if n := e.expansionStats.ArgLimitCount; n > 0 {
+			e.reportPhase(fmt.Sprintf("argument limit (%d) cut %d call(s) short, so responses or parameters may be missing: %s",
+				e.expansionStats.ArgLimit, n, strings.Join(e.expansionStats.ArgLimitNames, ", ")), 0)
 		}
 		if n := e.expansionStats.InstanceTruncations; n > 0 {
 			// The other, quieter shortfall, reported separately because it is a
@@ -1371,6 +1452,8 @@ func (e *Engine) loadFilteredPackages(cfg *packages.Config) ([]*packages.Package
 		return nil, err
 	}
 
+	e.unfiltered = pkgs
+
 	// Always apply auto-exclude logic, even if no explicit patterns are specified
 	// This ensures mock/test files are excluded by default
 
@@ -1514,9 +1597,31 @@ func (e *Engine) reportUnresolvedPaths() {
 		where = first.Handler
 	}
 	e.reportPhase(fmt.Sprintf(
-		"%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are NOT documented (first at %s) — "+
+		"%d registration(s) build their path at runtime, take their verbs from a variable that may change, or are made in a way that is not read, and are NOT documented (first at %s) — "+
 			"the routes they register are missing from the spec",
 		len(e.unresolvedPaths), where), 0)
+}
+
+// reportUnknownPrefixes names the routes whose path may lack a prefix.
+func (e *Engine) reportUnknownPrefixes() {
+	if len(e.unknownPrefixes) > 0 {
+		e.reportPhase(e.unknownPrefixSummary(), 0)
+	}
+}
+
+func (e *Engine) unknownPrefixSummary() string {
+	const maxNamed = 10
+	var names []string
+	for _, r := range e.unknownPrefixes {
+		if len(names) == maxNamed {
+			names = append(names, fmt.Sprintf("and %d more", len(e.unknownPrefixes)-maxNamed))
+			break
+		}
+		names = append(names, fmt.Sprintf("%s %s (%s)", r.Method, r.Path, r.Position))
+	}
+	return fmt.Sprintf(
+		"%d route(s) are registered on a router whose mount could not be found, and may be documented WITHOUT their prefix: %s",
+		len(e.unknownPrefixes), strings.Join(names, ", "))
 }
 
 // thinSummary says what the document lost, which is the only way to read a
@@ -1613,7 +1718,7 @@ func (e *Engine) reportNoRoutes() {
 	// a different diagnosis, and the advice below would send the reader looking
 	// for an unsupported router they do not have (issue #428).
 	if len(e.unresolvedPaths) > 0 {
-		log.Printf("[engine] 0 paths documented: every registration that matched builds its path at runtime or takes its verbs from a variable that may change — see the %d line(s) above",
+		log.Printf("[engine] 0 paths documented: every registration that matched builds its path at runtime, takes its verbs from a variable that may change, or is made in a way that is not read — see the %d line(s) above",
 			len(e.unresolvedPaths))
 		return
 	}
@@ -1713,6 +1818,12 @@ func (e *Engine) reportSkippedPackages() {
 // operation's shape is a placeholder.
 func (e *Engine) GetUnresolvedRefs() []intspec.UnresolvedRef {
 	return e.unresolvedRefs
+}
+
+// GetUnknownPrefixes returns the documented routes whose path may lack a
+// prefix, because the router they are registered on could not be found.
+func (e *Engine) GetUnknownPrefixes() []intspec.UnresolvedPathRoute {
+	return e.unknownPrefixes
 }
 
 // GetUnresolvedPaths returns the registrations the most recent generation left
@@ -2012,4 +2123,55 @@ func wrapperSummary(wrappers []intspec.DetectedWrapper) string {
 		parts = append(parts, fmt.Sprintf("%s %v %s via %s (%s)", w.RecvType, w.Methods, kind, w.Via, state))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// routersNotRead is said when the router model stopped early. The document then
+// takes paths and middleware from the walk alone.
+const routersNotRead = "the routers could not be followed through the whole program (%s), so paths can lack a prefix and middleware can be missing — please report it"
+
+// routesNotRead is said when the routes that were found are right and there may
+// be more.
+const routesNotRead = "routes can be missing: %s"
+
+// placedRoutes hands the routes of the router model to the spec layer. None when
+// it could not read everything: a place it does not name is taken as not served.
+func placedRoutes(model *routermodel.Result) []intspec.PlacedRoute {
+	if model == nil || model.Cut != "" {
+		return nil
+	}
+	placed := make([]intspec.PlacedRoute, 0, len(model.Routes)+len(model.Mounts))
+	for _, at := range model.Mounts {
+		placed = append(placed, intspec.PlacedRoute{Sites: []string{at}, Mount: true})
+	}
+	for _, r := range model.Routes {
+		if r.Lost {
+			continue // the walk says as much
+		}
+		// A house router may take several verbs in one text, "GET,POST".
+		verbs := strings.FieldsFunc(strings.Join(r.Verbs, ","), func(c rune) bool { return c == ',' || c == ' ' })
+		if slices.ContainsFunc(verbs, func(v string) bool { return strings.Contains(v, "{") }) {
+			verbs = nil // one of them is not known
+		}
+		guards := make([][]intspec.PlacedGuard, len(r.Guards))
+		for i, way := range r.Guards {
+			for _, call := range way {
+				g := intspec.PlacedGuard{PlacedCall: intspec.PlacedCall(call.CallAt), Partly: call.Partly}
+				for _, fn := range call.Passed {
+					g.Passed = append(g.Passed, intspec.PlacedFunc(fn))
+				}
+				for _, fn := range call.May {
+					g.May = append(g.May, intspec.PlacedFunc(fn))
+				}
+				guards[i] = append(guards[i], g)
+			}
+		}
+		handlers := make([]intspec.PlacedFunc, len(r.Handlers))
+		for i, fn := range r.Handlers {
+			handlers[i] = intspec.PlacedFunc(fn)
+		}
+		placed = append(placed, intspec.PlacedRoute{
+			Handlers: handlers, Sites: r.Sites, Verbs: verbs, Path: strings.ReplaceAll(r.Path, "{$}", ""), Group: r.Group, Holes: r.Holes, Listed: r.Listed, NoPath: r.NoPath, Handler: r.Handler, Guards: guards, Through: r.Through,
+		})
+	}
+	return placed
 }

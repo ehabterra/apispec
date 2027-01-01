@@ -106,7 +106,6 @@ func DefaultChiConfig() *APISpecConfig {
 					Deref:                true,
 					RecvTypeRegex:        "^github\\.com/go-chi/render$",
 					RequireRequestSource: true,
-					AllowForGetMethods:   true,
 					BodySourceArgIndex:   0,
 				},
 				jsonDecodeRequestPattern(".*json(iter)?\\.\\*Decoder"),

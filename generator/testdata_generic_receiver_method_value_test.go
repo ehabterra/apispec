@@ -46,6 +46,8 @@ func TestTestdata_GenericReceiverBodies(t *testing.T) {
 	concreteTypesResolved(t, out)
 
 	const (
+		qualified = "github_com_ehabterra_apispec_testdata_generic_receiver_bodies_"
+
 		user   = `{"$ref":"#/components/schemas/github_com_ehabterra_apispec_testdata_generic_receiver_bodies_User"}`
 		order  = `{"$ref":"#/components/schemas/github_com_ehabterra_apispec_testdata_generic_receiver_bodies_Order"}`
 		users  = `{"type":"array","items":` + user + `}`
@@ -59,7 +61,8 @@ func TestTestdata_GenericReceiverBodies(t *testing.T) {
 		many     = `{"type":"array","items":` + response + `}`
 		keyed    = `{"type":"object","additionalProperties":` + response + `}`
 
-		result  = prefix + `api_Result_User-Response"}`
+		result  = prefix + `api_Result_` + qualified + `User-` + qualified + `api_Response"}`
+		mixed   = prefix + `api_Result_` + qualified + `User-` + qualified + `Response"}`
 		swapped = prefix + `api_Result_Response-User"}`
 		results = `{"type":"array","items":` + result + `}`
 		nest    = prefix + `api_List_Result_User-Response"}`
@@ -121,7 +124,7 @@ func TestTestdata_GenericReceiverBodies(t *testing.T) {
 		{"GET", "/handler/declared", "", "200", result},
 		{"GET", "/handler/assigned", "", "200", result},
 		{"GET", "/handler/returned", "", "200", result},
-		{"GET", "/handler/mixed", "", "200", result},
+		{"GET", "/handler/mixed", "", "200", mixed},
 		{"GET", "/users/report", "", "200", `{"$ref":"#/components/schemas/github_com_gin-gonic_gin_H"}`},
 		{"GET", "/handler/error-map", "", "200", `{"$ref":"#/components/schemas/github_com_gin-gonic_gin_H"}`},
 		{"GET", "/handler/generic", "", "default", `{"type":"object"}`},
@@ -157,10 +160,10 @@ func TestTestdata_GenericReceiverBodies(t *testing.T) {
 	}
 
 	for name, field := range map[string]string{
-		"api_Result_User-Response": "err",
-		"api_Result_Response-User": "value",
+		"api_Result_" + qualified + "User-" + qualified + "api_Response": "err",
+		"api_Result_Response-User":                                       "value",
 	} {
-		schema := out.Components.Schemas["github_com_ehabterra_apispec_testdata_generic_receiver_bodies_"+name]
+		schema := out.Components.Schemas[qualified+name]
 		if schema == nil {
 			t.Fatalf("component %s: missing", name)
 		}
@@ -216,7 +219,7 @@ func TestTestdata_GenericReceiverConstructors(t *testing.T) {
 				{"GET", "/orders", "", "200", orders},
 				{"POST", "/inferred", order, "200", user},
 				{"POST", "/explicit", order, "200", user},
-				{"GET", "/static", "", "default", `{"type":"object"}`},
+				{"GET", "/static", "", "200", users},
 				{"GET", "/wrapped", "", "200", users},
 				{"GET", "/twice", "", "200", users},
 				{"GET", "/helper", "", "200", users},
@@ -227,7 +230,7 @@ func TestTestdata_GenericReceiverConstructors(t *testing.T) {
 				{"GET", "/local", "", "200", kept},
 				{"GET", "/literal", "", "200", kept},
 				{"POST", "/hidden", keptT, "200", keptT},
-				{"POST", "/op", keptReq, "200", `{}`},
+				{"POST", "/op", prefix + `CreateReq"}`, "200", order},
 				{"POST", "/inline", keptReq, "200", user},
 				{"POST", "/inline-explicit", keptReq, "200", user},
 				{"POST", "/forwarded", keptReq, "200", `{"$ref":"#/components/schemas/Res"}`},

@@ -319,12 +319,13 @@ func TestAppendArgProducersDescendsNestedCalls(t *testing.T) {
 		return c
 	}
 	scope := recvKey{pkg: "app", fn: "main"}
-	byVar := map[recvKey]string{
-		{name: "api", pkg: "app", fn: "main"}:   "net/http.NewServeMux@api",
-		{name: "other", pkg: "app", fn: "else"}: "net/http.NewServeMux@other",
+	byVar := map[recvKey][]string{
+		{name: "api", pkg: "app", fn: "main"}:   {"net/http.NewServeMux@api"},
+		{name: "other", pkg: "app", fn: "else"}: {"net/http.NewServeMux@other"},
 	}
+	held := func(k recvKey) []string { return byVar[k] }
 	strip := call("StripPrefix", "net/http", sweepLit(meta, `"/api"`), sweepIdent(meta, "api"))
-	got := appendArgProducers(nil, []*metadata.CallArgument{call("logMW", "app", strip), nil}, scope, byVar)
+	got := appendArgProducers(nil, []*metadata.CallArgument{call("logMW", "app", strip), nil}, scope, held)
 	want := []string{"app.logMW", "net/http.StripPrefix", "net/http.NewServeMux@api"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("producers = %v, want %v", got, want)
@@ -333,7 +334,7 @@ func TestAppendArgProducersDescendsNestedCalls(t *testing.T) {
 	// A local of another function, a literal and an unnamed call add nothing.
 	got = appendArgProducers([]string{"kept"}, []*metadata.CallArgument{
 		sweepIdent(meta, "other"), sweepLit(meta, "1"), call("", ""),
-	}, scope, byVar)
+	}, scope, held)
 	if !reflect.DeepEqual(got, []string{"kept"}) {
 		t.Errorf("producers = %v, want only the ids passed in", got)
 	}

@@ -70,7 +70,8 @@ func main() {
 	r := mux.NewRouter()
 
 	// Unstripped: mux matches `/plain/...` but hands plain the full path, so
-	// plain's `/p` route is served at `/p`, never at `/plain/p`.
+	// plain's `/p` route is documented at `/p`, never at `/plain/p`. No request
+	// comes to it, because `/p` does not match `/plain`.
 	plain := mux.NewRouter()
 	plain.HandleFunc("/p", plainHandler).Methods("GET")
 	r.PathPrefix("/plain").Handler(plain)
@@ -116,8 +117,7 @@ func main() {
 	r.PathPrefix("/a").Handler(http.StripPrefix("/a", mid))
 
 	// A wrapper local reassigned on a branch: which wrapper reaches the call
-	// depends on the condition, so neither one's prefix may be documented as
-	// the mount's. The branch-only `/kb` must never be taken as certain.
+	// depends on the condition: each router is under its own wrapper's prefix.
 	ka := mux.NewRouter()
 	ka.HandleFunc("/ka", branchAHandler).Methods("GET")
 	kb := mux.NewRouter()

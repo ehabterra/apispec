@@ -15,6 +15,8 @@
 package spec
 
 import (
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -85,7 +87,7 @@ func (e *Extractor) authSignalThrough(key string, meta *metadata.Metadata, seen 
 			if found || edge == nil {
 				continue
 			}
-			if e.callSignalsAuth(edge) {
+			if e.callSignalsAuth(edge) || e.callHandsRefusalToLibrary(edge, meta) {
 				found = true
 				continue
 			}
@@ -98,8 +100,7 @@ func (e *Extractor) authSignalThrough(key string, meta *metadata.Metadata, seen 
 			}
 		}
 	}
-	scan(meta.Callers[key])
-	scan(e.parentFnIndex[key])
+	scan(e.middlewareEdges(key, meta))
 
 	// Only a POSITIVE is memoized. A negative depends on the state this walk
 	// was in when it reached the function — the remaining depth, and which
@@ -126,12 +127,12 @@ func (e *Extractor) callSignalsAuth(edge *metadata.CallGraphEdge) bool {
 	}
 	name := e.contextProvider.GetString(edge.Callee.Name)
 	pkg := e.contextProvider.GetString(edge.Callee.Pkg)
-	recv := e.contextProvider.GetString(edge.Callee.RecvType)
+	recv := e.calleeRecvForms(edge)
 
 	// 1. A call that IS the credential read whatever it is passed:
 	// `r.BasicAuth()`, `c.Cookie(...)`, a JWT extractor.
 	for _, acc := range cred.Accessors {
-		if matchesCall(acc, name, pkg, recv) {
+		if matchesCall(acc, name, pkg, recv...) {
 			return true
 		}
 	}
@@ -154,13 +155,13 @@ func (e *Extractor) callSignalsAuth(edge *metadata.CallGraphEdge) bool {
 
 // callNamesCredential reports whether this call reads something by name and the
 // name is a credential.
-func (e *Extractor) callNamesCredential(edge *metadata.CallGraphEdge, cred CredentialReadConfig, name, pkg, recv string) bool {
+func (e *Extractor) callNamesCredential(edge *metadata.CallGraphEdge, cred CredentialReadConfig, name, pkg string, recv []string) bool {
 	if len(cred.NameRegexes) == 0 || len(cred.NamedReads) == 0 {
 		return false
 	}
 	isRead := false
 	for _, rd := range cred.NamedReads {
-		if matchesCall(rd, name, pkg, recv) {
+		if matchesCall(rd, name, pkg, recv...) {
 			isRead = true
 			break
 		}
@@ -204,9 +205,9 @@ func (e *Extractor) callRefusesWithAuthStatus(edge *metadata.CallGraphEdge, cred
 	// written `RecvTypeRegex: ^net/http$` — and a package-level call records no
 	// receiver. Reading the field literally therefore matched none of them, and
 	// `http.Error(w, msg, 403)` stopped counting as a refusal.
-	scope := e.contextProvider.GetString(edge.Callee.RecvType)
-	if scope == "" {
-		scope = pkg
+	scope := []string{pkg}
+	if e.contextProvider.GetString(edge.Callee.RecvType) != "" {
+		scope = e.calleeRecvForms(edge)
 	}
 
 	for _, p := range e.cfg.Framework.ResponsePatterns {
@@ -218,7 +219,7 @@ func (e *Extractor) callRefusesWithAuthStatus(edge *metadata.CallGraphEdge, cred
 		if !matchesCall(CredentialAccessor{
 			CallRegex:     p.CallRegex,
 			RecvTypeRegex: p.RecvTypeRegex,
-		}, name, pkg, scope) {
+		}, name, pkg, scope...) {
 			continue
 		}
 		if code, ok := statusArgValue(edge.Args[p.StatusArgIndex]); ok && cred.refuses(code) {
@@ -226,6 +227,91 @@ func (e *Extractor) callRefusesWithAuthStatus(edge *metadata.CallGraphEdge, cred
 		}
 	}
 	return false
+}
+
+// callHandsRefusalToLibrary reports whether this call gives the response
+// writer and an auth refusal status to a function whose body is not part of the
+// analysed code: `rest.RespondWithError(w, http.StatusUnauthorized, msg)`. The
+// refusal is real, but it is written by code this walk cannot read, so the
+// response patterns (which name the calls that write a status) cannot know it
+// is one. Without this a middleware whose only sign of authentication is such a
+// call is documented public and nothing says so (#1234).
+//
+// It is a report only, never a scheme: the middleware is NAMED so its user can
+// map it. Three things must all hold, so that a call which merely mentions 401
+// is not taken for a refusal: the status is an integer CONSTANT (a value the type
+// checker proved, not a name that looks like one), a response writer or
+// handler context is among the arguments (what the call can write to), and the
+// callee has no declaration in the analysed packages. A callee we CAN read is
+// judged by its own body instead.
+//
+// The two arguments are judged by the callee's DECLARED parameters (a fact the
+// type checker gives even for code outside the analysed packages), not by what
+// is passed: the status has to go to a parameter of an integer type, and the
+// writer to a parameter that is itself a response writer or context type. A call
+// that takes `any` or io.Writer (fmt.Sprint, fmt.Fprintf, a logger) satisfies
+// neither, with no package named. A library call that really takes (context,
+// int), a metrics recorder for one, is still named: the report says "look like
+// authentication", and it is one more name to read, never a scheme. Only middleware reach this walk, so a handler
+// that answers 401 is never named.
+func (e *Extractor) callHandsRefusalToLibrary(edge *metadata.CallGraphEdge, meta *metadata.Metadata) bool {
+	cred := e.cfg.Framework.CredentialReads
+	if edge == nil || meta == nil || edge.ArgParams == nil || len(cred.RefusalStatuses) == 0 || meta.DeclaredInProject(edge) {
+		return false
+	}
+	refusal, writer := false, false
+	params := *edge.ArgParams
+	for i, arg := range edge.Args {
+		if arg == nil || i >= len(params) {
+			continue
+		}
+		if params[i].Status != 0 && params[i].Integer && cred.refuses(params[i].Status) {
+			refusal = true
+		}
+		if e.paramIsResponseWriter(e.contextProvider.GetString(params[i].Type)) {
+			writer = true
+		}
+	}
+	return refusal && writer
+}
+
+// paramIsResponseWriter reports whether a declared parameter type is something
+// a response is written to: the framework's response writer type, or the type
+// its response patterns are written on (gin's and echo's Context, fiber's Ctx).
+// It is the parameter's type, not the argument's: a call that takes `any`
+// (fmt.Sprint) or io.Writer (fmt.Fprintf) is handed the writer too, and writes
+// nothing to it as a response.
+func (e *Extractor) paramIsResponseWriter(t string) bool {
+	if t == "" {
+		return false
+	}
+	if e.writerTypeREs == nil {
+		e.writerTypeREs = []*regexp.Regexp{}
+		patterns := slices.Clone(e.cfg.Framework.ResponseContext.WriterTypeRegexes)
+		for _, p := range e.cfg.Framework.ResponsePatterns {
+			// The context a framework writes responses through (gin's and echo's
+			// Context, fiber's Ctx). A pattern that needs its destination
+			// checked is an ENCODER (json, xml, yaml): its receiver is not a
+			// response writer. A package-level writer (`^net/http$`) matches no
+			// parameter's type, so it is harmless here.
+			if p.RecvTypeRegex != "" && !p.RequireResponseDestination {
+				patterns = append(patterns, p.RecvTypeRegex)
+			}
+		}
+		for _, p := range patterns {
+			if re, err := cachedRegex(p); err == nil {
+				e.writerTypeREs = append(e.writerTypeREs, re)
+			}
+		}
+	}
+	// The patterns spell a pointer the way the response matchers see a method
+	// receiver, `pkg.*Context`, and the writer types as a plain or starred name.
+	bare := strings.TrimPrefix(t, "*")
+	forms := []string{t, bare}
+	if i := strings.LastIndex(bare, "."); i >= 0 && bare != t {
+		forms = append(forms, bare[:i+1]+"*"+bare[i+1:])
+	}
+	return slices.ContainsFunc(forms, func(f string) bool { return matchAny(e.writerTypeREs, f) })
 }
 
 // statusArgValue reads an HTTP status out of an argument, in the two spellings
@@ -257,9 +343,28 @@ func statusArgValue(arg *metadata.CallArgument) (int, bool) {
 	return 0, false
 }
 
-// matchesCall reports whether a callee matches a CredentialAccessor. An empty
-// field matches anything, as everywhere else in the pattern configuration.
-func matchesCall(acc CredentialAccessor, name, pkg, recv string) bool {
+// calleeRecvForms returns the spellings of a callee's receiver a pattern may be
+// written against. A method call records the package in Callee.Pkg and only the
+// bare type in Callee.RecvType (`*Context`), while every framework pattern
+// names the full type (`^github\.com/gin-gonic/gin\.\*?Context$`), so the
+// qualified form (recvForms, the same one the route and response matchers
+// use) comes first. The bare form follows: the net/http patterns are written
+// against it (`^\*?(net/http\.)?Request$`), and so may a project's own. It
+// is the string the qualified form is built from, so a pattern that names a
+// package in full cannot match a same-named type in another.
+// A call with no receiver yields a single empty form.
+func (e *Extractor) calleeRecvForms(edge *metadata.CallGraphEdge) []string {
+	recv := e.contextProvider.GetString(edge.Callee.RecvType)
+	if recv == "" {
+		return []string{""}
+	}
+	return append(recvForms(e.contextProvider, &edge.Callee), recv)
+}
+
+// matchesCall reports whether a callee matches a CredentialAccessor, the
+// receiver being accepted in any of the given spellings. An empty field matches
+// anything, as everywhere else in the pattern configuration.
+func matchesCall(acc CredentialAccessor, name, pkg string, recvs ...string) bool {
 	if acc.CallRegex != "" {
 		re, err := cachedRegex(acc.CallRegex)
 		if err != nil || !re.MatchString(name) {
@@ -274,7 +379,10 @@ func matchesCall(acc CredentialAccessor, name, pkg, recv string) bool {
 	}
 	if acc.RecvTypeRegex != "" {
 		re, err := cachedRegex(acc.RecvTypeRegex)
-		if err != nil || !re.MatchString(recv) {
+		if err != nil {
+			return false
+		}
+		if !slices.ContainsFunc(recvs, re.MatchString) {
 			return false
 		}
 	}

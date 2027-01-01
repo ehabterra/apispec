@@ -131,6 +131,8 @@ func TestBodyResolution(t *testing.T) {
 		{"nullable bare object", orNull(&spec.Schema{Type: "object"}), bodyUnresolved},
 		{"nullable list of a named type", orNull(&spec.Schema{Type: "array", Items: ref("Order")}), bodySchema},
 		{"nullable dangling ref", orNull(ref("Missing")), bodyUnresolved},
+		{"nullable ref, 3.0", &spec.Schema{Nullable: true, AllOf: []*spec.Schema{ref("Order")}}, bodySchema},
+		{"nullable placeholder, 3.0", &spec.Schema{Nullable: true, AllOf: []*spec.Schema{ref("Placeholder")}}, bodyUnresolved},
 		{"two bodies or null", &spec.Schema{AnyOf: []*spec.Schema{ref("Order"), ref("Empty"), {Type: "null"}}}, bodySchema},
 	}
 	for _, tc := range cases {

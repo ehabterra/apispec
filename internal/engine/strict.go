@@ -45,7 +45,8 @@ const (
 	StrictSecurity StrictCategory = "security"
 
 	// StrictPaths: registrations that produced no documented operation at all —
-	// a path built at runtime, or a run where nothing matched.
+	// a path built at runtime, or a run where nothing matched — and those
+	// documented at a path that may lack its prefix.
 	StrictPaths StrictCategory = "paths"
 
 	// StrictTruncation: an expansion budget stopped the walk, so an operation is
@@ -199,19 +200,25 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 		"%d middleware variable(s) are covered only by a mapping on a package or receiver, which says nothing about what they hold, so the operations behind them are documented without its scheme: %s.%s",
 		len(e.packageMappedMiddleware), namedMiddleware(e.packageMappedMiddleware), intspec.VariableMiddlewareAdvice)
 
+	add(StrictSecurity, len(e.unguardedWith),
+		"%d router(s) from With carry authentication middleware, and routes registered on them may be documented WITHOUT it: %s.%s",
+		len(e.unguardedWith), strings.Join(e.unguardedWith, ", "), intspec.UnguardedWithAdvice)
+
 	// Two shapes of "the endpoint is missing entirely", reported apart because
 	// the remedies are different and a run can only be in one of them: nothing
 	// matched at all, or registrations matched and lost their path. Ordered the
 	// way reportNoRoutes orders them, for the same reason (issue #428).
 	if len(e.unresolvedPaths) > 0 {
 		add(StrictPaths, len(e.unresolvedPaths),
-			"%d registration(s) build their path at runtime, or take their verbs from a variable that may change, and are not documented",
+			"%d registration(s) build their path at runtime, take their verbs from a variable that may change, or are made in a way that is not read, and are not documented",
 			len(e.unresolvedPaths))
 	} else if e.routeDiscovery.NothingMatched() {
 		add(StrictPaths, 1,
 			"0 paths documented from %d call edge(s) across %d package(s) — no route registration matched",
 			e.routeDiscovery.CallEdges, e.routeDiscovery.Packages)
 	}
+
+	add(StrictPaths, len(e.unknownPrefixes), "%s", e.unknownPrefixSummary())
 
 	// Thin responses are the measured cost of the instance cap, which is the
 	// number issue #296 asked for: the cap's own truncation count runs to
@@ -229,6 +236,21 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 		add(StrictTruncation, 1,
 			"tree expansion stopped at the node budget (%d) — the spec is incomplete by an unknown amount, raise --max-nodes",
 			e.expansionStats.Limit)
+	}
+	if e.routerModel != nil && e.routerModel.Cut != "" {
+		add(StrictTruncation, 1, routersNotRead, e.routerModel.Cut)
+	} else if e.routerModel != nil && e.routerModel.Lost != "" {
+		add(StrictTruncation, 1, routesNotRead, e.routerModel.Lost)
+	}
+	if n := e.expansionStats.ChildLimitCount; n > 0 {
+		add(StrictTruncation, n,
+			"calls past the limit of %d on one router or function were left out, in %d function(s): %s — routes may be missing or at a wrong path, raise --max-children",
+			e.expansionStats.ChildLimit, n, strings.Join(e.expansionStats.ChildLimitNames, ", "))
+	}
+	if n := e.expansionStats.ArgLimitCount; n > 0 {
+		add(StrictTruncation, n,
+			"arguments past the limit of %d in one call were ignored, in %d call(s): %s — responses or parameters may be missing, raise --max-args",
+			e.expansionStats.ArgLimit, n, strings.Join(e.expansionStats.ArgLimitNames, ", "))
 	}
 	// One finding per budget rather than one total: the flag to reach for is the
 	// budget's own, so a count that merged two of them would name neither.

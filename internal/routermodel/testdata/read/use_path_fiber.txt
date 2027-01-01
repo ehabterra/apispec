@@ -1,0 +1,12 @@
+GET /:any/x
+GET /api
+GET /api/admin/x auth
+GET /api/adminx
+GET /cond/x |auth
+GET /early
+GET /late audit
+GET /m/s audit
+GET /r/one audit
+GET /users/:id/posts audit
+GET /users/:uid audit
+GET /users/me audit

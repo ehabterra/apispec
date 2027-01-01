@@ -178,6 +178,9 @@ type paramBind struct {
 	edge  *metadata.CallGraphEdge
 	param string // the callee's parameter arg was passed for
 	key   string
+	// write is set when arg may hold one of several groups: the write this
+	// binding is for (see LazyTree.argWrites).
+	write *metadata.AssignmentLink
 	// tops is set for a forwarded binding (arg is a parameter of edge's
 	// caller): every producer an invocation can pass. framed says the edges
 	// hang beneath invocation frames rather than beneath those producers.
@@ -235,7 +238,7 @@ func (r *returnResolver) frame(in invocation) (invocationFrame, bool) {
 // that is not a variable or a call, or returns different values on different
 // paths — then the call node itself is the honest producer.
 func (r *returnResolver) returned(pe *metadata.CallGraphEdge, idx int, in invocation, hops int) (returnPlace, bool) {
-	if pe == nil {
+	if pe == nil || pe.CalleeVariable {
 		return returnPlace{}, false
 	}
 	if hops > maxReturnHops {
@@ -431,6 +434,9 @@ type placesMemo struct {
 // listed once. ok is false when some invocation has no place, or the answer
 // waited on a pending binding.
 func (r *returnResolver) places(pe *metadata.CallGraphEdge, idx int, hops int) ([]returnPlace, bool) {
+	if pe == nil || pe.CalleeVariable {
+		return nil, false
+	}
 	before := r.defers
 	if p, ok := r.returned(pe, idx, noInvocation, hops); ok {
 		return []returnPlace{p}, true
@@ -546,6 +552,17 @@ func (r *returnResolver) holder(e *metadata.CallGraphEdge, idx int, in invocatio
 // chain picks one invocation's copy among those, so it must extend the tree
 // place; when it does not, the tree has no such copy and there is no place.
 func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, hops int) ([]string, bool) {
+	if e.ChainParent != nil {
+		// A chained call is listed under its chain parent but parented at the
+		// call-site scope (chainChildren), so its ancestry is the parent's. The
+		// parent is found by identity: ChainParent is taken while the call graph
+		// is still being built.
+		parent := r.t.chainParentOf(e)
+		if parent == nil {
+			return nil, false
+		}
+		return r.parentPath(parent, in, hops+1)
+	}
 	f, inside := r.frame(in)
 	if inside {
 		if b, ok := r.boundTo[f.site][e]; ok {
@@ -591,7 +608,7 @@ func (r *returnResolver) parentPath(e *metadata.CallGraphEdge, in invocation, ho
 			if b.tops != nil {
 				return r.forwardedPath(b, f, hops)
 			}
-			p, ok := r.argPlace(b.arg, b.edge, hops+1)
+			p, ok := r.bindPlace(b, hops+1)
 			if !ok {
 				p = returnPlace{key: b.key}
 			}
@@ -664,7 +681,7 @@ func (r *returnResolver) movedFramePath(b paramBind, e *metadata.CallGraphEdge, 
 	if b.tops != nil {
 		return nil, false
 	}
-	p, ok := r.argPlace(b.arg, b.edge, hops+1)
+	p, ok := r.bindPlace(b, hops+1)
 	if !ok {
 		p = returnPlace{key: b.key}
 	}
@@ -1006,6 +1023,23 @@ func (r *returnResolver) forget() {
 	clear(r.placesMemo)
 }
 
+// writePlace resolves the value one write gives a variable.
+func (r *returnResolver) writePlace(rel *metadata.AssignmentLink, hops int) (returnPlace, bool) {
+	if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
+		return p, ok
+	}
+	return returnPlace{key: producerKeyOf(rel)}, true
+}
+
+// bindPlace is argPlace for the argument of a parameter binding, read from the
+// write the binding is for when the argument may hold one of several groups.
+func (r *returnResolver) bindPlace(b paramBind, hops int) (returnPlace, bool) {
+	if b.write != nil {
+		return r.writePlace(b.write, hops)
+	}
+	return r.argPlace(b.arg, b.edge, hops)
+}
+
 // argPlace resolves the value passed as arg at the call edge, following it
 // through a helper's return when it was produced by one, else to the producer
 // argProducerKey names.
@@ -1024,10 +1058,11 @@ func (r *returnResolver) argPlace(arg metadata.CallArgument, edge *metadata.Call
 		name := arg.GetName()
 		if rel := r.t.argWrite[argSite{edge, name}]; rel != nil {
 			// A variable reused for several values is the one it holds here.
-			if p, ok, wait := r.follow(rel.Edge, rel.Assignment.ReturnIndex, noInvocation, hops+1); ok || wait {
-				return p, ok
-			}
-			return returnPlace{key: producerKeyOf(rel)}, true
+			return r.writePlace(rel, hops)
+		}
+		if rels := r.t.argWrites[argSite{edge, name}]; len(rels) > 0 {
+			// One of several: the one its binding is read as (see buildRelations).
+			return r.writePlace(rels[0], hops)
 		}
 	local:
 		for aliases := 0; ; aliases++ {
@@ -1374,6 +1409,36 @@ func (t *LazyTree) bodyEdge(c *metadata.Call, rv metadata.CallArgument) *metadat
 	// ChainParent is followed by identity, not by pointer: it is taken while the
 	// call graph is still being appended to, so it can point into a superseded
 	// backing array, and an index keyed by edge pointer would not recognise it.
+	return t.chainRoot(found, bucket)
+}
+
+// chainParentOf returns the edge of e's chain parent among the calls of e's
+// function body, or nil when e is not chained or the parent has no edge there.
+func (t *LazyTree) chainParentOf(e *metadata.CallGraphEdge) *metadata.CallGraphEdge {
+	if e.ChainParent == nil {
+		return nil
+	}
+	id := e.ChainParent.Callee.ID()
+	for _, c := range t.meta.Callers[e.Caller.BaseID()] {
+		// A parent never has e's own identity: were two links to share one, the
+		// walk up the chain would meet itself and never end. ChainDepth is not
+		// used for this check.
+		if c.Callee.ID() == id && id != e.Callee.ID() {
+			return c
+		}
+	}
+	return nil
+}
+
+// chainRoot returns the root call of the chain e ends, found in bucket (the
+// calls of one function body), or e itself when it is not chained. A returned
+// chain expression is one value produced by the chain hanging under its root.
+//
+// ChainParent is followed by identity, not by pointer: it is taken while the
+// call graph is still being appended to, so it can point into a superseded
+// backing array, and an index keyed by edge pointer would not recognise it.
+func (t *LazyTree) chainRoot(e *metadata.CallGraphEdge, bucket []*metadata.CallGraphEdge) *metadata.CallGraphEdge {
+	found := e
 	for i := 0; found != nil && found.ChainParent != nil; i++ {
 		if i >= maxReturnHops {
 			return nil
@@ -1704,7 +1769,7 @@ func (t *LazyTree) claimPlaces(res *returnResolver, claims []paramClaim) []retur
 		if c.forward != nil {
 			continue
 		}
-		place, ok := res.argPlace(c.bind.arg, c.bind.edge, 0)
+		place, ok := res.bindPlace(c.bind, 0)
 		if !ok {
 			place = returnPlace{key: c.bind.key}
 		}

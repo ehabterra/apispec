@@ -39,9 +39,10 @@ func guardedLast(r *gin.Engine) {
 	g.GET("/d", h)
 }
 
-// guardedIf adds the guard on a condition, twice over. The routes hang under the
-// guarded group once, not under each combination, and are documented with the
-// guard, as they are for a conditional Use.
+// guardedIf adds the guard on a condition, twice over. The first adds no prefix, so
+// the route hangs under the guarded group once, not beside it; the second does,
+// so the route is documented at both paths. Each has the guard, as it has for a
+// conditional Use.
 func guardedIf(r *gin.Engine, on bool) {
 	g := r.Group("/cond")
 	if on {
@@ -53,10 +54,39 @@ func guardedIf(r *gin.Engine, on bool) {
 	g.GET("/e", h)
 }
 
+// guardedNested may move the route to a guarded group inside the open one: it is
+// documented under both, and only the guarded one takes the guard (#1071).
+func guardedNested(r *gin.Engine, on bool) {
+	g := r.Group("/member")
+	if on {
+		g = g.Group("/admin", jwtAuth())
+	}
+	g.GET("/f", h)
+}
+
+func routes(g *gin.RouterGroup) { g.GET("/users", h) }
+
+func files(g *gin.RouterGroup) *gin.RouterGroup { return g.Group("/files") }
+
+// guardedHelper hands the variable to a helper that registers on it and to one
+// that returns a group made from it. The open group's route takes no guard from
+// the group inside it.
+func guardedHelper(r *gin.Engine, on bool) {
+	g := r.Group("/team")
+	if on {
+		g = g.Group("/private", jwtAuth())
+	}
+	routes(g)
+	f := files(g)
+	f.GET("/list", h)
+}
+
 func main() {
 	r := gin.New()
 	guardedFirst(r)
 	guardedLast(r)
 	guardedIf(r, true)
+	guardedNested(r, true)
+	guardedHelper(r, true)
 	_ = r.Run()
 }

@@ -5,6 +5,7 @@ package main
 import (
 	jwtware "github.com/gofiber/contrib/jwt"
 	"github.com/gofiber/fiber/v2"
+	"os"
 )
 
 func rateLimit() fiber.Handler { return func(c *fiber.Ctx) error { return c.Next() } }
@@ -75,7 +76,7 @@ func usePath(app *fiber.App, base string) {
 
 func main() {
 	app := fiber.New()
-	routes(app, false)
+	routes(app, os.Getenv("AUTH") != "")
 	usePath(app, "")
 	inClosure(app)
 	_ = app.Listen(":8080")
