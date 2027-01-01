@@ -1342,6 +1342,13 @@ func sameRenderedBody(a, b *Schema) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
+	// Rendering is the answer, and these tell the same for most pairs.
+	if a.Ref != b.Ref || a.Type != b.Type || a.Format != b.Format {
+		return false
+	}
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
 	ab, _ := yaml.Marshal(a)
 	bb, _ := yaml.Marshal(b)
 	return string(ab) == string(bb)
@@ -2056,7 +2063,7 @@ func generateSchemas(usedTypes map[string]*Schema, cfg *APISpecConfig, component
 		// Check external types
 		if cfg != nil {
 			if externalType := lookupExternalType(cfg, strings.ReplaceAll(typeName, TypeSep, ".")); externalType != nil {
-				components.Schemas[schemaComponentNameReplacer.Replace(typeName)] = externalType.OpenAPIType
+				components.Schemas[schemaComponentNameReplacer.Replace(typeName)] = copyConfiguredSchema(externalType.OpenAPIType)
 			}
 		}
 
@@ -2434,8 +2441,9 @@ func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metad
 	// Check external types
 	if cfg != nil {
 		if externalType := lookupExternalType(cfg, strings.ReplaceAll(derivedKey, TypeSep, ".")); externalType != nil {
-			markUsedType(usedTypes, derivedKey, externalType.OpenAPIType)
-			return externalType.OpenAPIType, schemas
+			schema := copyConfiguredSchema(externalType.OpenAPIType)
+			markUsedType(usedTypes, derivedKey, schema)
+			return schema, schemas
 		}
 	}
 
@@ -4738,7 +4746,7 @@ func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta 
 	// Check external types (emitted as named components by generateSchemas).
 	if cfg != nil {
 		if externalType := lookupExternalType(cfg, goType); externalType != nil {
-			schemas[goType] = externalType.OpenAPIType
+			schemas[goType] = copyConfiguredSchema(externalType.OpenAPIType)
 		}
 	}
 

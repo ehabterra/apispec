@@ -135,6 +135,13 @@ method_switch_closure
 mixed_gin_mux
   + GET /products
   + POST /products
+mount_param_shadow_chi
+  + GET /f
+  + GET /fields
+  + GET /m
+  + GET /n
+  + GET /spare
+  + GET /y
 multi_framework_response_context
   + GET /api/v1/export
   + GET /api/v1/labels
@@ -256,6 +263,17 @@ static_routes_echo
   - GET /uploads{}
   - GET /v1/static{}
   - GET /v1{}
+static_routes_echo5
+  + GET /direct/{}
+  + GET /fs/{}
+  + GET /g/listed/{}
+  + GET /listed/{}
+  + GET /open/{}
+  - GET /direct{}
+  - GET /fs{}
+  - GET /g/listed{}
+  - GET /listed{}
+  - GET /open{}
 strip_prefix_mount_echo
   + GET /api/v1/users
   + GET /inline/users

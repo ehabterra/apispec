@@ -297,7 +297,10 @@ type Metadata struct {
 	methodIndex      map[string]map[string]*Method
 	methodIndexFor   map[string]pkgShape
 	methodIndexMutex sync.RWMutex
-	Args             map[string][]*CallGraphEdge `yaml:"-"`
+	// methodsNamed holds every method of a package by name. See MethodsNamed.
+	methodsNamed      map[string]map[string][]*Method
+	methodsNamedMutex sync.RWMutex
+	Args              map[string][]*CallGraphEdge `yaml:"-"`
 
 	roots []*CallGraphEdge `yaml:"-"`
 

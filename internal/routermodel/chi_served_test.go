@@ -35,6 +35,8 @@ var chiOnly = map[string][]string{
 	"multi_value_return":    {"GET /bb", "GET /mx", "GET /nb", "GET /pa", "GET /tb", "GET /tbx"},
 	"package_var_group_chi": {"GET /secret"},
 	"returned_group_chi":    {"GET /notmounted"},
+	// Routers the callers passed and nothing mounts (#877).
+	"mount_param_shadow_chi": {"GET /f", "GET /fields", "GET /m", "GET /n", "GET /y"},
 	"router_wiring_chi": {
 		"GET /branch/second", "GET /switch/second", "GET /as-handler/x", "GET /as-mux/{}", "GET /as-mux/x",
 	},

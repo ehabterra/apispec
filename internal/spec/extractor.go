@@ -15,7 +15,9 @@
 package spec
 
 import (
+	"encoding/binary"
 	"fmt"
+	"hash/maphash"
 	"maps"
 	"net/http"
 	"net/textproto"
@@ -2622,7 +2624,7 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	// candidates are collected with their call-site CHAIN during the walk
 	// and resolved afterwards by pairAndFillResponses — see there for the
 	// order-insensitive pairing model.
-	visitedEdges := make(map[string]bool)
+	visitedEdges := make(map[candKey]bool)
 	var respCandidates []responseCandidate
 	chain := make([]string, 0, 32)
 	handler := &handlerSelection{route: node}
@@ -3070,30 +3072,29 @@ const chainSep = "\x1f"
 // same frames is one candidate while the same statement in a different helper
 // invocation is a separate one.
 //
-// Built only where a candidate is actually found — 644 times in a run of this
-// repo against 2.6M call nodes visited. An earlier version built an O(depth)
-// key string per visited CHILD, which was quadratic in total bytes and the
-// dominant allocation source; interning every step fixed that but retained one
-// entry per distinct call path (2.1M entries to serve those 644 lookups, issue
-// #319). Deriving the key at the point of use costs neither.
-func candidateKey(chain []string, callee string) string {
-	// Length-prefixed rather than separator-joined: the interned handle this
-	// replaced compared (parent, callee) structurally and so could not be
-	// ambiguous, and a plain join would be if an instance ID ever contained the
-	// separator. At 644 calls a run the encoding costs nothing, so it is not
-	// worth inheriting an assumption about ID contents to save it.
-	var b strings.Builder
-	b.Grow(len(callee) + 8*(len(chain)+1))
-	for _, frame := range chain {
-		b.WriteString(strconv.Itoa(len(frame)))
-		b.WriteByte(':')
-		b.WriteString(frame)
+// It is a hash, of 128 bits, because it is only ever compared: written out, the
+// frames were 15% of what a large project allocates. Each frame is hashed on its
+// own and then the hashes, so where one ends is part of the key. The seeds differ
+// from run to run, so a key must not reach the output.
+func candidateKey(chain []string, callee string) (key candKey) {
+	for i, seed := range candSeeds {
+		var h maphash.Hash
+		h.SetSeed(seed)
+		var b [8]byte
+		for _, frame := range chain {
+			binary.LittleEndian.PutUint64(b[:], maphash.String(seed, frame))
+			_, _ = h.Write(b[:])
+		}
+		binary.LittleEndian.PutUint64(b[:], maphash.String(seed, callee))
+		_, _ = h.Write(b[:])
+		key[i] = h.Sum64()
 	}
-	b.WriteString(strconv.Itoa(len(callee)))
-	b.WriteByte(':')
-	b.WriteString(callee)
-	return b.String()
+	return key
 }
+
+type candKey [2]uint64
+
+var candSeeds = [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}
 
 // frameChainKey returns the frame a response candidate belongs to, as the
 // chain prefix that ends at the call of its enclosing function, plus the
@@ -3215,7 +3216,7 @@ func chainSites(chain []string) []codePos {
 }
 
 // extractRouteChildren extracts request, response, and params from children nodes
-func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate) {
+func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[candKey]bool, chain *[]string, respCandidates *[]responseCandidate) {
 	e.extractRouteChildrenScoped(routeNode, handler, route, mountTags, routes, visitedEdges, chain, respCandidates, true, true, 0)
 }
 
@@ -3229,7 +3230,7 @@ func (e *Extractor) extractRouteChildren(routeNode TrackerNodeInterface, handler
 //
 // handler gathers what the handler values on the walk may hold: the body of an
 // implementer they rule out is not walked at all.
-func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[string]bool, chain *[]string, respCandidates *[]responseCandidate, mayComplete, bodyScope bool, depth int) {
+func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, handler *handlerSelection, route *RouteInfo, mountTags []string, routes *[]*RouteInfo, visitedEdges map[candKey]bool, chain *[]string, respCandidates *[]responseCandidate, mayComplete, bodyScope bool, depth int) {
 	children := routeNode.GetChildren()
 	var value *selectedValue
 	if len(children) > 0 {
@@ -3296,9 +3297,9 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		// per-(chain, site) dedupe key; the chain string itself is
 		// reconstructed from the interner only for actual candidates.
 		if read && child.GetEdge() != nil && e.matchesResponsePattern(child) {
-			candKey := candidateKey(*chain, child.GetEdge().Callee.ID())
-			if !visitedEdges[candKey] {
-				visitedEdges[candKey] = true
+			key := candidateKey(*chain, child.GetEdge().Callee.ID())
+			if !visitedEdges[key] {
+				visitedEdges[key] = true
 				frame, at := frameChainKey(*chain, child)
 				*respCandidates = append(*respCandidates, responseCandidate{
 					node:  child,
@@ -5941,22 +5942,12 @@ func methodAssignmentMap(meta *metadata.Metadata, pkg, recv, name, varName strin
 	if meta == nil || name == "" {
 		return nil
 	}
-	// Sorted: the first method whose assignments hold the variable answers, so
-	// map order would decide which declaration wins (golden rule #1).
-	for fileName := range meta.SortedFiles(pkg) {
-		for _, t := range meta.SortedTypes(pkg, fileName) {
-			for i := range t.Methods {
-				m := &t.Methods[i]
-				if meta.StringPool.GetString(m.Name) != name {
-					continue
-				}
-				if recv != "" && meta.StringPool.GetString(m.Receiver) != recv {
-					continue
-				}
-				if len(m.AssignmentMap[varName]) > 0 {
-					return m.AssignmentMap
-				}
-			}
+	for _, m := range meta.MethodsNamed(pkg, name) {
+		if recv != "" && meta.StringPool.GetString(m.Receiver) != recv {
+			continue
+		}
+		if len(m.AssignmentMap[varName]) > 0 {
+			return m.AssignmentMap
 		}
 	}
 	return nil
@@ -5972,21 +5963,11 @@ func findMethodByName(meta *metadata.Metadata, pkg, recv, name string) *metadata
 	if meta == nil || name == "" {
 		return nil
 	}
-	// Sorted: a receiver-less lookup can match in several files (and in several
-	// types within one file), and map iteration order would make the winner —
-	// and any doc comment it carries — vary between runs.
-	for fname := range meta.SortedFiles(pkg) {
-		for _, t := range meta.SortedTypes(pkg, fname) {
-			for i := range t.Methods {
-				m := &t.Methods[i]
-				if meta.StringPool.GetString(m.Name) != name {
-					continue
-				}
-				if recv != "" && strings.TrimPrefix(meta.StringPool.GetString(m.Receiver), "*") != strings.TrimPrefix(recv, "*") {
-					continue
-				}
-				return m
-			}
+	// The first in order: a receiver-less lookup can match in several files, and
+	// in several types within one file.
+	for _, m := range meta.MethodsNamed(pkg, name) {
+		if recv == "" || strings.TrimPrefix(meta.StringPool.GetString(m.Receiver), "*") == strings.TrimPrefix(recv, "*") {
+			return m
 		}
 	}
 	return nil

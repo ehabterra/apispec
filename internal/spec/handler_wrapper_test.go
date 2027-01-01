@@ -266,6 +266,7 @@ func TestWrapperHelperGuards(t *testing.T) {
 		// `chain.Then(getItem)` — alice's shape: the wrapper is a METHOD, and
 		// with no recorded call edge only the method table can say it is
 		// middleware-shaped.
+		meta := wrapperMeta(t) // its own: the methods of a package are listed once
 		pool := meta.StringPool
 		sig := *metadata.NewCallArgument(meta)
 		param := metadata.NewCallArgument(meta)

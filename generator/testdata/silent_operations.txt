@@ -1125,6 +1125,35 @@ mount_in_group_callback
   POST /{BASE_PATH}/two/items
 mount_param_field
 mount_param_field_fiber
+mount_param_shadow_chi
+  GET /again/g
+  GET /assert/a
+  GET /chain/d
+  GET /copy/c
+  GET /cycle/local
+  GET /default/z
+  GET /deferred/j
+  GET /either/e
+  GET /f
+  GET /field/local
+  GET /fields
+  GET /func/local
+  GET /inside/u
+  GET /kept/k
+  GET /literal/i
+  GET /m
+  GET /made/w
+  GET /method/local
+  GET /n
+  GET /nested/local
+  GET /pointer/o
+  GET /spare
+  GET /stored/s
+  GET /type/x
+  GET /var/v
+  GET /with/t
+  GET /within/q
+  GET /y
 mount_prefix_param_sites_chi
 mount_prefix_param_sites_gin
 mount_prefix_param_sites_mux
@@ -1393,6 +1422,7 @@ sse_event_stream_echo
 sse_event_stream_fiber
 sse_event_stream_gin
 static_routes_echo
+static_routes_echo5
 static_routes_gin
 status_local_var_echo
 status_local_var_gin
