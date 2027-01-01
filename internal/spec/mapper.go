@@ -297,6 +297,9 @@ type GeneratorConfig struct {
 	OpenAPIVersion string `yaml:"openapiVersion"`
 	Title          string `yaml:"title"`
 	APIVersion     string `yaml:"apiVersion"`
+
+	// Placed is where the program serves its routes, as the router model tells.
+	Placed []PlacedRoute `yaml:"-"`
 }
 
 // LoadAPISpecConfig loads an APISpecConfig from a YAML file.
@@ -476,6 +479,7 @@ func MapMetadataToOpenAPI(tree TrackerTreeInterface, cfg *APISpecConfig, genCfg 
 func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpecConfig, genCfg GeneratorConfig) (*OpenAPISpec, *SecurityDiagnostics, error) {
 	// Create extractor
 	extractor := NewExtractor(tree, cfg)
+	extractor.placed = genCfg.Placed
 
 	// Extract routes
 	routes := extractor.ExtractRoutes()
@@ -484,6 +488,7 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 	// downstream builds an operation out of one. They are reported instead:
 	// a placeholder path is not an endpoint (issue #428).
 	routes, unresolvedPaths := dropUnresolvedPathRoutes(routes)
+	unresolvedPaths = append(unresolvedPaths, extractor.unmetReports()...)
 
 	// Point each apiKey requirement at a scheme that says where the credential
 	// really travels, per the middleware's own configuration (issue #370).

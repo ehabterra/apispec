@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ehabterra/apispec/internal/routermodel"
 	intspec "github.com/ehabterra/apispec/internal/spec"
 )
 
@@ -137,6 +138,20 @@ func TestStrictFindingsPerCategory(t *testing.T) {
 			engine:         &Engine{expansionStats: intspec.ExpansionStats{Truncated: true, Limit: 50000}},
 			category:       StrictTruncation,
 			want:           "node budget (50000)",
+			quietElsewhere: true,
+		},
+		{
+			name:           "the routers were not followed to the end",
+			engine:         &Engine{routerModel: &routermodel.Result{Cut: "the program is too large"}},
+			category:       StrictTruncation,
+			want:           "(the program is too large)",
+			quietElsewhere: true,
+		},
+		{
+			name:           "a function that registers routes calls itself",
+			engine:         &Engine{routerModel: &routermodel.Result{Lost: "add calls itself"}},
+			category:       StrictTruncation,
+			want:           "routes can be missing: add calls itself",
 			quietElsewhere: true,
 		},
 		{

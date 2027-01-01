@@ -17,7 +17,7 @@ import (
 // MethodPropfind is a WebDAV verb: no OpenAPI path item can hold it.
 const MethodPropfind = "PROPFIND"
 
-// pkgMethods is a package-level verb list, which is not read statically.
+// pkgMethods is a package-level verb list.
 var pkgMethods = []string{"PUT", "POST"}
 
 // MethodRemove is a project constant naming a standard verb.

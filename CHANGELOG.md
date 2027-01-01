@@ -20,8 +20,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `securityMappings` win as before, so `skip: true` keeps one out. Works on every
   supported router (#373).
 
+### Changed
+
+- **Paths and middleware come from one place now.** APISpec follows every router
+  through the program, in the form the compiler works with, and takes the path of a
+  route and the middleware in front of it from there. Before, several rules each
+  answered a part of that. Many ways of handing a router on are read that were not:
+  - a router or group in a struct field, a slice or a package variable, or copied
+    (#676, #1169, #1170, #1171, #1172);
+  - one that a helper makes, returns or gets again (#1089, #1198, #1257);
+  - one used or mounted in the callback of another (#1133, #1185, #1188, #1205,
+    #1238);
+  - one that an `if` or a `switch` replaces, also as a parameter (#1190, #1199);
+  - one that is returned as an `http.Handler`, or taken as one behind
+    `http.StripPrefix` (#1091, #1187, #1249);
+  - a route table under a prefix (#1085), and a prefix that was lost when the
+    instance cap was reached (#1227);
+  - middleware from a field, a package variable, a parameter or a list (#1044,
+    #797).
+
+  A route that is served and that APISpec cannot read is reported, and `--strict`
+  fails for it. A host in a `ServeMux` pattern (`GET api.example.com/items`) is not
+  part of the path any more, without configuration. A base path that comes from
+  the configuration is documented with its default, or as `/{BasePath}` when it has
+  none. **Compare the first new document with your last one:** paths that were
+  wrong change, and routes can be added. On one of the real projects we test with,
+  175 operations are documented instead of 24. The run needs more CPU, but takes
+  about as long, because this work runs beside the rest.
+
 ### Fixed
 
+- **Two middlewares that ask for two scopes of one scheme are both documented.**
+  With a mapping to `oauth: [read]` and one to `oauth: [write]`, a route behind
+  both asked for `write` only.
 - **The Homebrew and release binaries read projects that ask for Go 1.27.** They
   were built with Go 1.26, and a binary cannot read a module that needs a newer Go
   than its own: the run stopped with "no valid packages found - all 97 packages

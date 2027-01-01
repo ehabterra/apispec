@@ -172,6 +172,9 @@ type RouteInfo struct {
 	// r.Method switch actually carried. Cleared on every split arm, whose verb
 	// is the switch's.
 	MethodGuessed bool
+	// ownPattern is set when a pattern of the project's config found the route:
+	// its verb is what that pattern says.
+	ownPattern bool
 
 	// DynamicParams names path placeholders synthesized from unresolvable
 	// call expressions (issue #34). The mapper uses these to emit one
@@ -522,6 +525,10 @@ type mountVisit struct {
 
 // Extractor provides a cleaner, more modular approach to extraction
 type Extractor struct {
+	placed []PlacedRoute // where the program serves its routes (placeRoutes)
+	// unmetRoutes are the ones no registration was found for (walkUnmet).
+	unmetRoutes []PlacedRoute
+
 	tree            TrackerTreeInterface
 	cfg             *APISpecConfig
 	contextProvider ContextProvider
@@ -539,8 +546,15 @@ type Extractor struct {
 	// securityUnresolved collects auth middleware that was detected but matched
 	// no SecurityMapping, deduped by identity. Surfaced as a warning (CLI) and
 	// to the UI for interactive mapping.
-	securityUnresolved    []MiddlewareRef
-	securityUnresolvedSet map[string]struct{}
+	securityUnresolved []MiddlewareRef
+	// securityReports are the entries of these lists, by a key of their own, and
+	// securingAt is the registration whose security is being read.
+	securityReports map[reportKey]*securityReport
+	securingAt      string
+	// placing is set while routes are put where the router model has them, and
+	// settledSites are the registrations whose guards it knows.
+	placing      bool
+	settledSites map[string]bool
 
 	// securityUnclassified collects unmapped middleware that shows no auth
 	// signal at all — logging, recovery, rate limiting. Kept apart from
@@ -756,7 +770,8 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	for _, root := range e.tree.GetRoots() {
 		e.traverseForRoutes(root, "", nil, nil, nil, &routes)
 	}
-	routes = mergeSameRoutes(dropSubsumedMountPrefixes(dropPathlessCopies(routes)))
+	routes = e.walkUnmet(routes)
+	routes = mergeSameRoutes(e.placeRoutes(dropSubsumedMountPrefixes(dropPathlessCopies(routes)), e.placed))
 
 	// One registration naming several verbs becomes one route per verb. Done
 	// before dispatch splitting so both passes see a set where a route has exactly
@@ -769,6 +784,8 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 
 	// Between dispatch splitting and the guesses (golden rule #8).
 	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
+
+	e.dropDocumented(routes)
 
 	// Last of the verb passes: each route is now one operation.
 	dropNoBodyForGet(routes)
@@ -1801,6 +1818,8 @@ func (e *Extractor) settleAlternatives(refs []MiddlewareRef) []MiddlewareRef {
 			out = append(out, e.settledCopy(r)...)
 		case !r.Alts.Undecided && e.alternativesAgree(r.Alts.Refs):
 			out = append(out, e.settledCopy(r)...)
+		case r.Alts.Unnamed:
+			e.recordUndecided(r, false)
 		default:
 			// A mapping the user wrote for the variable's own name, or for one it
 			// is only a copy of, is their answer. One that only names a package or receiver is not: it says
@@ -1986,37 +2005,21 @@ func (e *Extractor) recordUndecided(r MiddlewareRef, covered bool) {
 		sec := e.securityOfRef(alt)
 		return len(sec.reqs) > 0 || sec.public || e.signalsAuth(alt, meta)
 	})
-	if e.securityUnresolvedSet == nil {
-		e.securityUnresolvedSet = make(map[string]struct{})
-	}
-	key := r.String() + "@" + r.Position
-	if _, ok := e.securityUnresolvedSet[key]; ok {
-		return
-	}
-	e.securityUnresolvedSet[key] = struct{}{}
+	list := &e.securityUnclassified
 	switch {
 	case guards:
-		e.securityUnresolved = append(e.securityUnresolved, r)
+		list = &e.securityUnresolved
 	case r.Alts.Unreadable:
-		e.securityUnread = append(e.securityUnread, r)
+		list = &e.securityUnread
 	case covered:
-		e.securityCovered = append(e.securityCovered, r)
-	default:
-		e.securityUnclassified = append(e.securityUnclassified, r)
+		list = &e.securityCovered
 	}
+	e.report(list, r.String()+"@"+r.Position, r)
 }
 
 // recordVariable adds a variable to one of the lists, once.
 func (e *Extractor) recordVariable(list *[]MiddlewareRef, r MiddlewareRef) {
-	if e.securityUnresolvedSet == nil {
-		e.securityUnresolvedSet = make(map[string]struct{})
-	}
-	key := "variable:" + r.String() + "@" + r.Position
-	if _, ok := e.securityUnresolvedSet[key]; ok {
-		return
-	}
-	e.securityUnresolvedSet[key] = struct{}{}
-	*list = append(*list, r)
+	e.report(list, "variable:"+r.String()+"@"+r.Position, r)
 }
 
 // recordUnresolved adds unmatched middleware to the diagnostics list, deduped
@@ -2025,19 +2028,12 @@ func (e *Extractor) recordUnresolved(refs []MiddlewareRef) {
 	if len(refs) == 0 {
 		return
 	}
-	if e.securityUnresolvedSet == nil {
-		e.securityUnresolvedSet = make(map[string]struct{})
-	}
 	meta := e.tree.GetMetadata()
 	for _, r := range refs {
 		key := r.String()
 		if r.literal != "" && e.signalsAuth(r, meta) {
 			key = "literal:" + key + "@" + r.literal
 		}
-		if _, ok := e.securityUnresolvedSet[key]; ok {
-			continue
-		}
-		e.securityUnresolvedSet[key] = struct{}{}
 		// Split by what the middleware's body does, not by what it is called.
 		// Two signals, either sufficient: it reads a credential, or it refuses
 		// with an auth status — see signalsAuth for why neither alone is enough.
@@ -2045,11 +2041,11 @@ func (e *Extractor) recordUnresolved(refs []MiddlewareRef) {
 		// normal service most of it is logging, recovery, CORS, rate limiting
 		// and timeouts — announced as "auth middleware not mapped" alongside
 		// the one that really was (issue #520).
+		list := &e.securityUnclassified
 		if e.signalsAuth(r, meta) {
-			e.securityUnresolved = append(e.securityUnresolved, r)
-			continue
+			list = &e.securityUnresolved
 		}
-		e.securityUnclassified = append(e.securityUnclassified, r)
+		e.report(list, key, r)
 	}
 }
 
@@ -2163,6 +2159,13 @@ func (e *Extractor) applyRouteSecurity(node TrackerNodeInterface, routeInfo *Rou
 	// on the route's chain-parent edge, which guards only this route.
 	definite = append(definite, e.collectChainSecurity(node)...)
 
+	e.secure(routeInfo, definite, speculative)
+}
+
+// secure sets the security that middleware gives a route: definite is known to
+// be middleware, speculative may be a function that makes a handler.
+func (e *Extractor) secure(routeInfo *RouteInfo, definite, speculative []MiddlewareRef) {
+	e.securingAt = registrationPosition(routeInfo)
 	var reqs []SecurityRequirement
 	public := false
 

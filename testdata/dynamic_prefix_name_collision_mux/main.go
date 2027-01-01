@@ -3,6 +3,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/gorilla/mux"
 )
@@ -22,7 +23,7 @@ func registerVerb(r *mux.Router, method string) {
 
 func main() {
 	r := mux.NewRouter()
-	conf := &Config{}
+	conf := &Config{base: os.Getenv("path")}
 
 	a := r.PathPrefix(conf.path("/a")).Subrouter()
 	a.HandleFunc("/item/{path}", h).Methods("GET")

@@ -3,6 +3,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/labstack/echo/v4"
 )
@@ -16,7 +17,7 @@ func h(c echo.Context) error { return c.NoContent(http.StatusOK) }
 
 func main() {
 	e := echo.New()
-	conf := &Config{}
+	conf := &Config{base: os.Getenv("path")}
 
 	a := e.Group(conf.path("/a"))
 	a.GET("/item/:path", h)

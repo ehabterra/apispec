@@ -1854,6 +1854,9 @@ type APISpecConfig struct {
 	// pattern is "[METHOD ][HOST]/[PATH]" — is documented at its real path
 	// rather than at `/api.example.com/items` (issue #356).
 	//
+	// The router model reads the host off the pattern by itself, for the routes it
+	// knows. This is for the others.
+	//
 	// Declared rather than inferred. A path reaching the matcher has already
 	// been through resolution and may have lost its leading slash, so Go's own
 	// rule (everything before the first "/" is the host) would read "v1" as the

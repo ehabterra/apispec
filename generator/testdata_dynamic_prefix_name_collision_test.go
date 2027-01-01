@@ -34,15 +34,15 @@ func TestTestdata_DynamicPrefixNameCollision(t *testing.T) {
 	noDanglingRefs(t, out)
 
 	want := map[string]bool{
-		"/{path2}/folders/import/{path}": true,
-		"/{path2}/items/{path}":          true,
-		"/{path}/{path2}/leaf":           true, // nested unresolved groups: one segment each (#690)
-		"/{path}/{path2}/{path3}/deep":   true, // three deep
-		"/v1/v1/twice":                   true, // a literal segment repeated by a nested group (#690)
-		"/api/v1/v1/tail":                true, // inner group repeating the outer prefix's last segment
-		"/e/{path}/{path2}":              true, // real prefix :path, synthesized route path
-		"/{path2}/{path}/y":              true, // synthesized outer group, real inner :path
-		"/{path}/things/{id}":            true, // control: no clash, unchanged
+		"/{path2}/a/folders/import/{path}":     true,
+		"/{path2}/b/items/{path}":              true,
+		"/{path}/c/{path2}/inner/leaf":         true, // nested unresolved groups: one segment each (#690)
+		"/{path}/g/{path2}/g2/{path3}/g3/deep": true, // three deep
+		"/v1/v1/twice":                         true, // a literal segment repeated by a nested group (#690)
+		"/api/v1/v1/tail":                      true, // inner group repeating the outer prefix's last segment
+		"/e/{path}/{path2}/x":                  true, // real prefix :path, synthesized route path
+		"/{path2}/f/{path}/y":                  true, // synthesized outer group, real inner :path
+		"/{path}/d/things/{id}":                true, // control: no clash, unchanged
 	}
 	if len(out.Paths) != len(want) {
 		t.Errorf("paths = %v, want %d", mapPathKeys(out.Paths), len(want))
@@ -56,7 +56,7 @@ func TestTestdata_DynamicPrefixNameCollision(t *testing.T) {
 	assertPlaceholderParams(t, out)
 
 	// The route's own params keep their name and stay inline.
-	for _, p := range []string{"/{path2}/folders/import/{path}", "/{path2}/items/{path}"} {
+	for _, p := range []string{"/{path2}/a/folders/import/{path}", "/{path2}/b/items/{path}"} {
 		op := out.Paths[p].Get
 		if op == nil || !hasPathParam(op.Parameters, "path") {
 			t.Errorf("%s: the route's own path param must stay inline and named path", p)

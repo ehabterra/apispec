@@ -42,15 +42,7 @@ func TestTestdata_CapturedParamShapes(t *testing.T) {
 			out := loadTestdataWithFixtureConfig(t, "captured_param_shapes_"+fw, cfg())
 			noDanglingRefs(t, out)
 			noUnresolvedPlaceholders(t, out)
-			want := []string{"/loc/a", "/r1", "/r2", "/rh", "/rs", "/rt", "/rv", "/shl/b", "/{pre}/r3"}
-			// A group made inside the literal keeps its prefix only on chi's
-			// Route; on the others it is documented without it, as on v0.5.21
-			// (a change-detector: it flips when that is fixed).
-			if fw == "chi" {
-				want = append(want, "/grp/in")
-			} else {
-				want = append(want, "/in")
-			}
+			want := []string{"/loc/a", "/r1", "/r2", "/rh", "/rs", "/rt", "/rv", "/shl/b", "/pre/r3", "/grp/in"}
 			var got []string
 			for path, item := range out.Paths {
 				if item.Get != nil {

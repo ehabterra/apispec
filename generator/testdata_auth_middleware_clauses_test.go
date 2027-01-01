@@ -42,15 +42,12 @@ var clauseCases = []reassignedCase{
 }
 
 // An element of a range is reported when the list written in the clause holds
-// a guard (a mapping that names or covers it, or an auth signal). `/rl-guard`
-// is `{rateLimit(), jwtAuth()}`; `/rv-in`, `/ri-in`, `/re-in`, `/re-after` and
-// `/rc-in` are reported for the outer `jwtAuth()` they may also hold. `/ro-in`
-// lists only rateLimit(), and a type switch binding or a received value shows
-// nothing: those are listed quietly, like a copy.
-var clauseReported = map[string]string{
-	"/rv-in": "mw", "/ri-in": "mw", "/rc-in": "mw", "/rl-guard": "m", "/rl-keyed": "m",
-	"/re-in": "mw", "/re-after": "mw", "/rh-after": "mw",
-}
+// a guard and other middleware: `/rl-guard` is `{rateLimit(), jwtAuth()}`. The
+// router model knows the element of a list with one, so `/rv-in` and `/ri-in`
+// hold rateLimit() for certain. A type switch binding or a received value shows
+// nothing: those are listed quietly, except `/rc-in`, whose name is also that of
+// the outer guard.
+var clauseReported = map[string]string{"/rl-guard": "m", "/rl-keyed": "m", "/rc-in": "mw"}
 
 // TestTestdata_AuthMiddlewareClauses locks in the clause forms of #993: a
 // declaration in a range clause, type switch, select case or if initializer
@@ -61,8 +58,9 @@ func TestTestdata_AuthMiddlewareClauses(t *testing.T) {
 	checkReported(t, "auth_middleware_clauses_gin", unresolved, clauseReported)
 }
 
-// A mapping that names only the package maps jwtAuth like the default config
-// does, and must not decide a variable that holds a clause's element.
+// A mapping that names only the package maps every middleware function in it. So
+// it decides a route whose guard is known, or one of several of them, and must
+// not decide a variable that holds a value nothing shows.
 func TestTestdata_AuthMiddlewareClausesPackageMapping(t *testing.T) {
 	for _, public := range []bool{false, true} {
 		cfg := spec.DefaultGinConfig()
@@ -78,14 +76,12 @@ func TestTestdata_AuthMiddlewareClausesPackageMapping(t *testing.T) {
 				t.Errorf("public=%v GET %s missing", public, c.path)
 				continue
 			}
-			// The if initializer's own value is a known call, which a mapping on
-			// its package decides: it is not an undecided variable.
-			if !c.bearer && c.path != "/if-in" && c.path != "/rh-after" && op.Security != nil {
+			if slices.Contains([]string{"/rc-in", "/ts-in", "/sel-in"}, c.path) && op.Security != nil {
 				t.Errorf("public=%v GET %s: a package-only mapping decided an undecided variable: %v", public, c.path, op.Security)
 			}
 		}
 		if !public {
-			for _, path := range []string{"/rv-after", "/ts-after", "/if-after", "/sel-after", "/rn-after"} {
+			for _, path := range []string{"/rv-after", "/ts-after", "/if-after", "/sel-after", "/rn-after", "/rv-in", "/ri-in", "/re-in", "/re-after", "/rl-guard"} {
 				if op := opFor(out.Paths[path], "GET"); op == nil || !onlyBearer(op.Security) {
 					t.Errorf("GET %s: want the outer variable's bearerAuth, got %v", path, op)
 				}

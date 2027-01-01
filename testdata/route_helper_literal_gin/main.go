@@ -53,7 +53,7 @@ func main() {
 	both("/b1", users)
 	both("/b2", orders)
 
-	// Handed on as a value: not every call of it is known.
+	// Handed on as a value.
 	val := func(path string, h gin.HandlerFunc) { r.GET(path, h) }
 	val("/known", users)
 	each(val)

@@ -1,0 +1,12 @@
+GET /api/x/v/users
+GET /c/v/users
+GET /p1/deep/items
+GET /p2/deep/items
+GET /s/i/items
+GET /s/own
+GET /s/u/users
+GET /v1/v1/users
+GET /y/v/users
+POST /p1/deep/items
+POST /p2/deep/items
+POST /s/i/items

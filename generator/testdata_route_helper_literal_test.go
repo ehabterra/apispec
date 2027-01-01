@@ -54,6 +54,10 @@ func TestTestdata_RouteHelperLiteral(t *testing.T) {
 			"GET /c1/list": "User", "GET /c2/list": "Order",
 			// The one direct call of a helper that is also handed on.
 			"GET /known": "",
+			// Handed on: through a variable, and a helper that registers on two
+			// groups. Which handler each call passes is not followed that far.
+			"GET /value": "", "GET /left/b1/list": "", "GET /left/b2/list": "",
+			"GET /right/b1/list": "", "GET /right/b2/list": "",
 		}},
 		{"route_helper_literal_mux", spec.DefaultMuxConfig(), map[string]string{
 			"GET /api/users": "User", "POST /api/orders": "Order", "GET /api/orders/{id}": "Order",
@@ -103,15 +107,15 @@ func responseTypeName(op *intspec.Operation) string {
 	return parts[len(parts)-1]
 }
 
-// TestTestdata_RouteHelperLiteralReported: a helper whose calls or router are
-// not all known leaves its routes out, and says so.
+// TestTestdata_RouteHelperLiteralReported: every route is documented, so none is
+// reported.
 func TestTestdata_RouteHelperLiteralReported(t *testing.T) {
 	gen := NewGenerator(spec.DefaultGinConfig())
 	if _, err := gen.GenerateFromDirectory("../testdata/route_helper_literal_gin"); err != nil {
 		t.Fatal(err)
 	}
-	if len(gen.UnresolvedPaths()) == 0 {
-		t.Error("nothing is reported for the helper that registers on two groups")
+	if missing := gen.UnresolvedPaths(); len(missing) != 0 {
+		t.Errorf("reported %+v, want nothing", missing)
 	}
 }
 

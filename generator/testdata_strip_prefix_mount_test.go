@@ -22,9 +22,8 @@ import (
 )
 
 // Routers a helper fills through a function variable and returns. One that is
-// mounted, or only served, has complete paths and is not reported. One that is
-// mounted from a field or a slice lacks a prefix that is not found, and is. So is
-// one of another module, which can be mounted out of sight.
+// mounted, also from a field or a slice, or only served, has complete paths and is
+// not reported.
 func TestTestdata_ReturnedRouterVarCall(t *testing.T) {
 	gen := NewGenerator(spec.DefaultHTTPConfig())
 	out, err := gen.GenerateFromDirectory("../testdata/returned_router_var_call")
@@ -33,16 +32,11 @@ func TestTestdata_ReturnedRouterVarCall(t *testing.T) {
 	}
 	noDanglingRefs(t, out)
 	have := operationsOf(out)
-	if want := []string{"GET /listed", "GET /n/named", "GET /root", "GET /served", "GET /shared", "GET /stored", "GET /v/deep"}; !slices.Equal(have, want) {
+	if want := []string{"GET /d/shared", "GET /l/listed", "GET /m/stored", "GET /n/named", "GET /root", "GET /served", "GET /v/deep"}; !slices.Equal(have, want) {
 		t.Errorf("operations %v, want %v", have, want)
 	}
-	var unknown []string
-	for _, r := range gen.UnknownPrefixes() {
-		unknown = append(unknown, r.Path)
-	}
-	slices.Sort(unknown)
-	if want := []string{"/listed", "/shared", "/stored"}; !slices.Equal(unknown, want) {
-		t.Errorf("reported as without prefix: %v, want %v", unknown, want)
+	if unknown := gen.UnknownPrefixes(); len(unknown) != 0 {
+		t.Errorf("reported as without prefix: %v, want none", unknown)
 	}
 }
 

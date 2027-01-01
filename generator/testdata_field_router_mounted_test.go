@@ -21,9 +21,8 @@ import (
 )
 
 // TestTestdata_FieldRouterMounted: a router read from a struct field is handed
-// to a function and mounted by another read of the field. Its route is still
-// documented without the mount's prefix, and is reported as such; a route on a
-// field's router that is not mounted that way is not.
+// to a function and mounted by another read of the field. Its route has the
+// mount's prefix.
 func TestTestdata_FieldRouterMounted(t *testing.T) {
 	gen := NewGenerator(spec.DefaultChiConfig())
 	out, err := gen.GenerateFromDirectory("../testdata/field_router_mounted")
@@ -32,13 +31,12 @@ func TestTestdata_FieldRouterMounted(t *testing.T) {
 	}
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
-	for _, path := range []string{"/rooted", "/v1/nested", "/built/own", "/built/extra", "/shadowed"} {
+	for _, path := range []string{"/rooted", "/v1/nested", "/built/own", "/built/extra", "/shadowed", "/api/lost"} {
 		if item, ok := out.Paths[path]; !ok || item.Get == nil {
 			t.Errorf("GET %s is not documented", path)
 		}
 	}
-	unknown := gen.UnknownPrefixes()
-	if len(unknown) != 1 || unknown[0].Path != "/lost" {
-		t.Errorf("reported %+v, want /lost alone", unknown)
+	if unknown := gen.UnknownPrefixes(); len(unknown) != 0 {
+		t.Errorf("reported %+v, want none", unknown)
 	}
 }

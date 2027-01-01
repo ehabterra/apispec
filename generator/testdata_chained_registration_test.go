@@ -69,9 +69,9 @@ func TestTestdata_ChainedRegistration(t *testing.T) {
 			// A Use in the statement guards what is chained after it alone.
 			"GET /scoped/x": get, "DELETE /scoped/y": del + " guarded", "POST /scoped/z": create + " guarded",
 			"GET /after/scoped": get,
-			// A Use chained on a Use is not read for its group yet, so /twice/x
-			// stays open here. It must not reach the engine's other routes.
-			"GET /twice/x": get, "GET /after/twice": get,
+			// A Use chained on a Use guards its group, and must not reach the
+			// engine's other routes.
+			"GET /twice/x": get + " guarded", "GET /after/twice": get,
 			"GET /plain/x": get, "DELETE /plain/y": del,
 			"GET /secured/x": get, "DELETE /secured/y": del + " guarded",
 

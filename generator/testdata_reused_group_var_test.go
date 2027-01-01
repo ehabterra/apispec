@@ -59,10 +59,7 @@ func TestTestdata_ReusedGroupVar(t *testing.T) {
 		{name: "echo", cfg: spec.DefaultEchoConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
 		{name: "fiber", cfg: spec.DefaultFiberConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
 		{name: "mux", cfg: spec.DefaultMuxConfig, nested: [2]string{"/nested1/s/x", "/nested2/t/y"}, more: routed},
-		// KNOWN GAP: /back/x is served at /back/sub/x. The variable takes its next
-		// value from a helper it was handed to, which no write pairing follows; it
-		// must at least keep its mount, as it did. Pin /back/sub/x when it does.
-		{name: "chi", cfg: spec.DefaultChiConfig, nested: [2]string{"/nested1/t/x", "/nested2/u/y"}, more: []string{"/branch/x", "/loop1/in", "/back/y", "/back/x"}},
+		{name: "chi", cfg: spec.DefaultChiConfig, nested: [2]string{"/nested1/t/x", "/nested2/u/y"}, more: []string{"/branch/x", "/loop1/in", "/back/y", "/back/sub/x"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,20 +121,19 @@ func TestTestdata_ReusedGroupVar(t *testing.T) {
 	}
 }
 
-// TestTestdata_ReusedGroupVar_FieldGap pins a router held in a struct field:
-// `a.g = r.Group("/f1")` then `a.g = r.Group("/f2")`. A field receiver carries
-// no prefix at all, reused or not, so the routes are documented bare. Kept as a
-// change detector so this flips when field receivers resolve; the gap is filed
-// separately.
-func TestTestdata_ReusedGroupVar_FieldGap(t *testing.T) {
+// TestTestdata_ReusedGroupVar_Field covers a router held in a struct field:
+// `a.g = r.Group("/f1")` then `a.g = r.Group("/f2")`.
+func TestTestdata_ReusedGroupVar_Field(t *testing.T) {
 	out := loadTestdata(t, "reused_group_var_gin", spec.DefaultGinConfig())
-	for _, p := range []string{"/x", "/y"} {
+	for _, p := range []string{"/field1/x", "/field2/y"} {
 		if _, ok := out.Paths[p]; !ok {
-			t.Errorf("%s: the field-held group's routes are documented without a prefix today; have %v", p, mapPathKeys(out.Paths))
+			t.Errorf("%s missing; have %v", p, mapPathKeys(out.Paths))
 		}
 	}
-	if _, ok := out.Paths["/field1/x"]; ok {
-		t.Error("field receivers now resolve their prefix; update this test and the fixture's expectations")
+	for _, p := range []string{"/x", "/y"} {
+		if _, ok := out.Paths[p]; ok {
+			t.Errorf("%s documented without the prefix of the group in the field", p)
+		}
 	}
 }
 
@@ -157,8 +153,8 @@ func TestTestdata_ReusedGroupAuth(t *testing.T) {
 			out := loadTestdata(t, "reused_group_auth_"+tc.name, tc.cfg())
 			noDanglingRefs(t, out)
 			noUnresolvedPlaceholders(t, out)
-			guarded := []string{"/guarded/a", "/guarded2/d", "/cond/e", "/cond/in/e", "/member/admin/f", "/team/private/users"}
-			open := []string{"/open/b", "/open2/c", "/member/f", "/team/users"}
+			guarded := []string{"/guarded/a", "/guarded2/d", "/cond/in/e", "/member/admin/f", "/team/private/users"}
+			open := []string{"/open/b", "/open2/c"}
 			for _, p := range guarded {
 				item, ok := out.Paths[p]
 				if !ok {
@@ -179,7 +175,7 @@ func TestTestdata_ReusedGroupAuth(t *testing.T) {
 					t.Errorf("%s: the group was open, got security %v", p, *sec)
 				}
 			}
-			for _, p := range []string{"/guarded/b", "/open2/d", "/in/e", "/admin/f", "/private/users"} {
+			for _, p := range []string{"/guarded/b", "/open2/d", "/in/e", "/admin/f", "/private/users", "/cond/e", "/member/f", "/team/users"} {
 				if _, ok := out.Paths[p]; ok {
 					t.Errorf("%s documented: the call sits on the other group", p)
 				}

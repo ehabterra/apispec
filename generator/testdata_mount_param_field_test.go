@@ -71,11 +71,9 @@ func TestTestdata_MountParamField(t *testing.T) {
 		"/vadmin/dvown": true,
 		"/dvnew":        true,
 		"/dvsrc":        true,
-		// Negative: the field holds a router registered through an
-		// intermediate local, which does not narrow to the field. Nothing is
-		// linked, so the route keeps its own path instead of a guessed prefix.
-		"/ipub":   true,
-		"/orphan": true, // never mounted: stays at the root
+		// The field holds a router registered through an intermediate local.
+		"/public/ipub": true,
+		"/orphan":      true, // never mounted: stays at the root
 		// Two fields at the same prefix, registered through one shared call:
 		// each field mount walks that call for itself.
 		"/api/apub": true,
@@ -123,18 +121,17 @@ func TestTestdata_MountParamField(t *testing.T) {
 		"/alias/ml":    true,
 		"/helper/ml":   true,
 		"/helper/hreg": true,
-		// Negative: a local assigned twice has no single producer, so its
-		// mount links nothing and both candidates keep their own paths.
-		"/first":  true,
-		"/second": true,
+		// A local assigned twice holds the second router where it is mounted.
+		"/first":             true,
+		"/reassigned/second": true,
 		// One constructor, two locals mounted at one prefix: the second
 		// invocation's route is walked too.
 		"/same/sa": true,
 		"/same/sb": true,
-		// Negative: main replaces the mounted field, so Build's route is not
-		// linked to the mount (/replaced/repold must not appear).
-		"/repold": true,
-		"/repnew": true,
+		// main replaces the mounted field, so Build's route is not below the
+		// mount (/replaced/repold must not appear).
+		"/repold":          true,
+		"/replaced/repnew": true,
 	}
 	// The single-field wrapper registers a POST; every other route is a GET.
 	posts := map[string]bool{"/admin/wadm": true, "/ladmin/wadm": true}

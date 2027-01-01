@@ -1,0 +1,13 @@
+DELETE /l1
+DELETE /l2
+GET /alist
+GET /list
+GET /plain
+PATCH /s1
+PATCH /s2
+POST /alone
+POST /alone2
+POST /create
+POST /two
+PUT /calone
+PUT /ccreate

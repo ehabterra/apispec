@@ -85,23 +85,17 @@ func TestTestdata_HTTPHostPatternFromServers(t *testing.T) {
 		t.Errorf("/items missing; a host named by a server URL must be split off too. have %v",
 			mapPathKeys(out.Paths))
 	}
-	// A host NOT named anywhere is still left alone — the point of declaring.
-	if !hasPath(out, "/admin.example.com/status") {
-		t.Errorf("an undeclared host must be left exactly as it came; have %v", mapPathKeys(out.Paths))
+	if !hasPath(out, "/status") || hasPath(out, "/admin.example.com/status") {
+		t.Errorf("a host is no part of the path, declared or not; have %v", mapPathKeys(out.Paths))
 	}
 }
 
-// With nothing declared, nothing is split. The default is today's behaviour
-// rather than a guess, so the invalid path stays until the project says which
-// hosts are its own — pinned so the default is a decision, not an accident.
+// With nothing declared the host is split off too: net/http takes what stands
+// before the first slash of a pattern as the host.
 func TestTestdata_HTTPHostPatternUndeclared(t *testing.T) {
 	out := loadTestdata(t, "http_host_pattern", spec.DefaultHTTPConfig())
 
-	if !hasPath(out, "/api.example.com/items") {
-		t.Errorf("with no hosts declared the pattern must pass through unchanged; have %v",
-			mapPathKeys(out.Paths))
-	}
-	if hasPath(out, "/items") {
-		t.Error("a host was split off without being declared — that is the guess this design refuses")
+	if !hasPath(out, "/items") || hasPath(out, "/api.example.com/items") {
+		t.Errorf("a host is no part of the path; have %v", mapPathKeys(out.Paths))
 	}
 }

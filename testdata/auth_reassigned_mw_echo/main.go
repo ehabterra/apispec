@@ -5,6 +5,7 @@ package main
 import (
 	echojwt "github.com/labstack/echo-jwt/v4"
 	"github.com/labstack/echo/v4"
+	"os"
 )
 
 func rateLimit() echo.MiddlewareFunc {
@@ -51,7 +52,7 @@ func inClosure(e *echo.Echo) {
 
 func main() {
 	e := echo.New()
-	routes(e, false)
+	routes(e, os.Getenv("AUTH") != "")
 	inClosure(e)
 	_ = e.Start(":8080")
 }
