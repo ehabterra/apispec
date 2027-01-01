@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -230,7 +231,7 @@ func TestResolveTypeParamInTypeArguments(t *testing.T) {
 		{"a name its package declares as a type", []string{"Env"}, map[string]string{"Env": "x.User"},
 			env + "example.com/app.Env]", env + "example.com/app.Env]"},
 		{"nothing given", []string{"T"}, nil, env + "T]", env + "any]"},
-		{"a parameter handed on", []string{"T"}, map[string]string{"T": "[]U"}, env + "T]", env + "any]"},
+		{"a parameter handed on", []string{"T"}, map[string]string{"T": "[]U"}, env + "T]", env + "[]any]"},
 		{"a parameter of another package", []string{"T"}, map[string]string{"T": "x.User"},
 			env + "example.com/app/dto.T]", env + "example.com/app/dto.T]"},
 		{"a bare name the generic type's package declares", []string{"Declared"}, map[string]string{"Declared": "x.User"},
@@ -245,5 +246,43 @@ func TestResolveTypeParamInTypeArguments(t *testing.T) {
 				t.Errorf("resolveTypeParam(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// A chain of helpers in which each hands both its parameters on twice: every
+// argument is read once, or the work would double with each of the 200 calls.
+func TestWriterBindingLongChain(t *testing.T) {
+	pool := metadata.NewStringPool()
+	functions := map[string]*metadata.Function{}
+	meta := &metadata.Metadata{StringPool: pool, Packages: map[string]*metadata.Package{
+		"example.com/app": {Files: map[string]*metadata.File{"f.go": {Functions: functions}}},
+	}}
+	call := func(name string) metadata.Call {
+		return metadata.Call{Meta: meta, Pkg: pool.Get("example.com/app"), Name: pool.Get(name), RecvType: -1}
+	}
+	given := map[string]string{"A": "x.User", "B": "x.Order"}
+	caller, swapped := "main", TrackerNodeInterface(nil)
+	node := TrackerNodeInterface(nil)
+	for i := range 200 {
+		callee := fmt.Sprintf("s%d", i)
+		functions[callee] = &metadata.Function{TypeParams: []string{"A", "B"}}
+		doubled := &metadata.CallGraphEdge{Caller: call(caller), Callee: call(callee), TypeParamMap: given}
+		node = &typeParamNode{edge: doubled, parent: node}
+		given = map[string]string{"A": "x.Pair[A, B]", "B": "x.Pair[B, A]"}
+		if i == 1 {
+			swapped = node
+		}
+		caller = callee
+	}
+	write := func(from string, parent TrackerNodeInterface) TrackerNodeInterface {
+		return &typeParamNode{edge: &metadata.CallGraphEdge{Caller: call(from), Callee: call("Encode")}, parent: parent}
+	}
+
+	if got, ok := writerBinding("", "B", write("s1", swapped), meta); !ok || got != "x.Pair[x.Order, x.User]" {
+		t.Errorf("B after two calls = %q, %v", got, ok)
+	}
+	got, ok := writerBinding("", "A", write(caller, node), meta)
+	if !ok || len(got) > 64*len("x.Order, ") {
+		t.Errorf("A after 200 calls has %d characters, %v", len(got), ok)
 	}
 }

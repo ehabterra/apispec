@@ -1,0 +1,7 @@
+GET /default
+GET /field gzip,ServeHTTP
+GET /g/global gzip,ServeHTTP
+GET /in/inner gzip,ServeHTTP
+GET /local gzip,ServeHTTP
+GET /wrapped gzip,ServeHTTP
+POST /pointer gzip,ServeHTTP

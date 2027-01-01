@@ -60,8 +60,8 @@ func calledBetween(r *gin.Engine) {
 	reg(r.Group("/two"))
 }
 
-// Reassigned on a branch: which literal runs is runtime state, so neither is
-// documented (golden rule #7).
+// Reassigned on a branch: either literal can run, so both routes are documented
+// (issue #1250).
 func ambiguous(r *gin.Engine) {
 	reg := func(g *gin.RouterGroup) { g.GET("/plain", h) }
 	if os.Getenv("ALT") != "" {

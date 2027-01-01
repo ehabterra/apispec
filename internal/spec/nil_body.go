@@ -58,14 +58,18 @@ func (r *ResponsePatternMatcherImpl) nullableBody(schema *Schema, arg *metadata.
 		return schema
 	}
 	name := arg.GetName()
-	assigns, decl, typeParams := declWritesOf(impl, edge, name)
+	assigns, decl, typeParams, nilAt := declWritesOf(impl, edge, name)
 	ref := arg.TypeRef()
 	// A bare type parameter belongs to the declaration, not to an
 	// unrelated package type of the same name.
 	if ref != nil && ref.Kind == typemodel.KindNamed && ref.Pkg == "" && slices.Contains(typeParams, ref.Name) {
 		return schema
 	}
-	if !refEncodesAsNullWhenUnset(arg.Meta, ref, pkgName, 0) || !mayHoldNil(assigns, decl, name) {
+	callPos := ""
+	if edge != nil && edge.Position >= 0 {
+		callPos = impl.GetString(edge.Position)
+	}
+	if !refEncodesAsNullWhenUnset(arg.Meta, ref, pkgName, 0) || !mayHoldNil(assigns, decl, name, callPos, nilAt) {
 		return schema
 	}
 	return admitNull(schema)
@@ -86,7 +90,8 @@ func (p *ResponsePattern) writesNilAsNull() bool {
 // declWritesOf returns what the declaration whose body holds a call site
 // writes to the local `name`: its assignments, in source order, and what its
 // declarations of the name say (Function.LocalDecls). It also returns that
-// declaration's type parameter names, which can shadow package types.
+// declaration's type parameter names, which can shadow package types, and its
+// NilAtCalls, which says which calls run while the local may hold nil.
 //
 // The scopes are callerAssignmentMap's — the calling function, the calling
 // method, then for a closure the function or method it is declared in — and
@@ -94,17 +99,17 @@ func (p *ResponsePattern) writesNilAsNull() bool {
 // receiver is a method, so a same-named function never answers for it.
 // callerAssignmentMap itself cannot be used: it keys on an assignment, and
 // `var items []Item` followed by nothing but the encode assigns nothing.
-func declWritesOf(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name string) ([]metadata.Assignment, metadata.LocalDecl, []string) {
+func declWritesOf(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name string) ([]metadata.Assignment, metadata.LocalDecl, []string, map[string][]string) {
 	if edge == nil || name == "" {
-		return nil, metadata.LocalDecl{}, nil
+		return nil, metadata.LocalDecl{}, nil, nil
 	}
 	meta := impl.meta
-	pick := func(assigns map[string][]metadata.Assignment, decls map[string]metadata.LocalDecl) ([]metadata.Assignment, metadata.LocalDecl, bool) {
+	pick := func(assigns map[string][]metadata.Assignment, decls map[string]metadata.LocalDecl, nilAt map[string][]string) ([]metadata.Assignment, metadata.LocalDecl, map[string][]string, bool) {
 		d, declared := decls[name]
 		if len(assigns[name]) == 0 && !declared {
-			return nil, metadata.LocalDecl{}, false
+			return nil, metadata.LocalDecl{}, nil, false
 		}
-		return assigns[name], d, true
+		return assigns[name], d, nilAt, true
 	}
 	for _, site := range []*metadata.Call{&edge.Caller, edge.ParentFunction} {
 		if site == nil {
@@ -113,37 +118,26 @@ func declWritesOf(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name 
 		pkg, fname := impl.GetString(site.Pkg), impl.GetString(site.Name)
 		if recv := impl.GetString(site.RecvType); recv != "" {
 			if m := findMethodByName(meta, pkg, recv, fname); m != nil {
-				if a, d, ok := pick(m.AssignmentMap, m.LocalDecls); ok {
-					return a, d, m.TypeParams
+				if a, d, n, ok := pick(m.AssignmentMap, m.LocalDecls, m.NilAtCalls); ok {
+					return a, d, m.TypeParams, n
 				}
 			}
 			continue
 		}
 		if fn := findFunctionByName(meta, pkg, fname); fn != nil {
-			if a, d, ok := pick(fn.AssignmentMap, fn.LocalDecls); ok {
-				return a, d, fn.TypeParams
+			if a, d, n, ok := pick(fn.AssignmentMap, fn.LocalDecls, fn.NilAtCalls); ok {
+				return a, d, fn.TypeParams, n
 			}
 		}
 	}
-	return nil, metadata.LocalDecl{}, nil
+	return nil, metadata.LocalDecl{}, nil, nil
 }
 
-// mayHoldNil reports whether a local can still hold nil after the writes a
-// declaration makes to it, read in source order: a declaration that gives it
-// no value (or nil) or an assignment of nil leaves it nil, an append to itself
-// keeps whatever it held (a loop that runs no times appends nothing, and
-// appending nothing to a nil slice returns nil), and any other value — a
-// literal, make, new, a call result — settles it as not known to be nil.
-//
-// Reading the last write and not every path through the body is the honest
-// limit of a name-keyed record: `if q { items = nil }` is the last write and
-// widens, `var items []Item; if q { items = fetch() }` ends on a call and does
-// not, though it could be nil. The miss keeps today's schema; nothing here
-// claims null for a value it cannot see. Writes are not cut at the response
-// call either: `items = make(…); Encode(items); items = nil` widens. A source
-// position is not an execution order — a loop runs the later write before the
-// next encode, and a closure's encode runs after the writes that follow its
-// literal — so a cut there would trade this looser answer for a wrong one.
+// mayHoldNil reports whether the local can hold nil when the call at callPos
+// runs: nilAt is the function's NilAtCalls (issue #949), whose entry for the
+// call is the names that may hold nil there. A call the flow did not record —
+// one inside a function literal, whose run time is not its position, or a
+// body the flow does not model — falls back to the position-free rule below.
 //
 // Two declarations of one name are two variables the record cannot tell
 // apart, so a second declaration of any form answers nothing: two route
@@ -151,10 +145,24 @@ func declWritesOf(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name 
 // record, or a range variable shadowing the outer one. Neither does a
 // variable whose address the body takes: what is written through `&items`
 // is no assignment.
-func mayHoldNil(assigns []metadata.Assignment, decl metadata.LocalDecl, name string) bool {
+func mayHoldNil(assigns []metadata.Assignment, decl metadata.LocalDecl, name string, callPos string, nilAt map[string][]string) bool {
 	if decl.Decls > 1 || decl.Addressed {
 		return false
 	}
+	if nilAt != nil && callPos != "" {
+		if names, ok := nilAt[callPos]; ok {
+			return slices.Contains(names, name)
+		}
+	}
+	// Position-free fallback: the last write in source order, a declaration
+	// that gives the local no value (or nil) or an assignment of nil leaves
+	// it nil, an append to itself keeps whatever it held, and any other value
+	// — a literal, make, new, a call result — settles it as not known to be
+	// nil. Reading the last write and not every path is the honest limit of a
+	// name-keyed record: `if q { items = nil }` is the last write and widens,
+	// `var items []Item; if q { items = fetch() }` ends on a call and does
+	// not, though it could be nil. The miss keeps today's schema; nothing
+	// here claims null for a value it cannot see.
 	nilNow := decl.Unset
 	for i := range assigns {
 		a := &assigns[i]

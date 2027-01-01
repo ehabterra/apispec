@@ -314,7 +314,7 @@ func resolveExternalType(goType string, cfg *APISpecConfig, meta *metadata.Metad
 	// 1. Built-in registry (data). Exact name only: a short name may belong to
 	// another package.
 	if s, ok := wellKnownExternalSchemas[goType]; ok {
-		return cloneSchema(s), nil, true
+		return copyConfiguredSchema(s), nil, true // echo's HTTPError has properties
 	}
 
 	// 2. Structural rule driven by metadata facts.
@@ -373,7 +373,8 @@ func cloneSchema(s *Schema) *Schema {
 
 // copyConfiguredSchema gives a generated document its own schema nodes. The
 // naming pass rewrites nested references and discriminator mappings in place,
-// and the configuration may be reused to generate another document.
+// and the configuration may be reused to generate another document, also at the
+// same time. The registry always is.
 func copyConfiguredSchema(root *Schema) *Schema {
 	seen := make(map[*Schema]*Schema)
 	var copyNode func(*Schema) *Schema

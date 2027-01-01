@@ -28,14 +28,12 @@ func TestTestdata_FuncVariableRouter(t *testing.T) {
 	wants := map[string][]string{
 		"gin": {
 			"/ctl/direct", "/get", "/ou/inner", "/pf/plain", "/re/second", "/rn/renamed", "/ty/typed",
-			// Really /srv/field, /ru/handed and /mo/iface. Their group is read
-			// from a field, or goes through a function value or an interface, so
-			// the prefix is not known: documented without it, and reported.
-			"/field", "/handed", "/iface",
+			// Their group is read from a field, or goes through a function value
+			// or an interface.
+			"/srv/field", "/ru/handed", "/mo/iface",
 		},
 		"chi": {"/ctl/direct", "/get", "/pf/nested", "/pf/plain"},
 	}
-	reported := map[string][]string{"gin": {"/field", "/handed", "/iface"}}
 	for name, cfg := range map[string]func() *spec.APISpecConfig{
 		"gin": spec.DefaultGinConfig,
 		"chi": spec.DefaultChiConfig,
@@ -53,13 +51,8 @@ func TestTestdata_FuncVariableRouter(t *testing.T) {
 			if want := slices.Sorted(slices.Values(wants[name])); !slices.Equal(have, want) {
 				t.Fatalf("paths\n have %v\n want %v", have, want)
 			}
-			var unknown []string
-			for _, r := range gen.UnknownPrefixes() {
-				unknown = append(unknown, r.Path)
-			}
-			slices.Sort(unknown)
-			if !slices.Equal(unknown, reported[name]) {
-				t.Errorf("reported as without prefix: %v, want %v", unknown, reported[name])
+			if unknown := gen.UnknownPrefixes(); len(unknown) != 0 {
+				t.Errorf("reported as without prefix: %v, want none", unknown)
 			}
 			if op := opFor(pathItem(t, out, "/ctl/direct"), "GET"); op == nil {
 				t.Error("GET /ctl/direct is not documented")

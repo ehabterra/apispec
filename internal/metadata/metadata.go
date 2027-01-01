@@ -225,9 +225,6 @@ func StripToBase(id string) string {
 	return callerID
 }
 
-var assignmentCount int
-var processAssignmentCount int
-
 // GenerateMetadata extracts all metadata and call graph info
 func GenerateMetadata(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, importPaths map[string]string, fset *token.FileSet) *Metadata {
 	return GenerateMetadataWithLogger(pkgs, fileToInfo, importPaths, fset, nil, "", "")
@@ -353,6 +350,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	metadata.indexGenericReceivers(pkgs, fileToInfo)
 	metadata.recordSentRequests(pkgs, fileToInfo, fset)
 	metadata.recordFuncValueUses(pkgs, fileToInfo, fset)
+	metadata.recordValueUses(pkgs, fileToInfo, fset)
 	for _, pkgName := range sortedPkgNames {
 		files := pkgs[pkgName]
 		sortedFileNames := slices.Sorted(maps.Keys(files))
@@ -427,7 +425,6 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 						assignments := processAssignment(expr, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
 						markShadowWrites(expr, info, params, assignments, metadata)
 						markDeclWrites(expr, info, assignments, metadata)
-						processAssignmentCount++
 						for _, assign := range assignments {
 							varName := metadata.StringPool.GetString(assign.VariableName)
 							assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
@@ -465,6 +462,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 				m.SliceStores = sliceStores(fn, info, params, pkgName, fset, metadata)
 				m.SharedElements = sharedElements(fn, info)
 				m.LocalDecls = localDecls(fn, info)
+				m.NilAtCalls = nilAtCalls(fn, info, fset, metadata)
 				m.LiteralVars = literalVars(fn, info, params, pkgName, fset, metadata)
 				m.SignatureStr = metadata.StringPool.Get(CallArgToString(&m.Signature))
 				allTypeMethods[recvType] = append(allTypeMethods[recvType], m)
@@ -506,6 +504,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 			// Function record of their own (issue #382). Whole-file, so a
 			// closure registered inside a method is covered too.
 			detectLitDispatch(file, info, pkgName, fset, metadata)
+			recordMethodSpans(file, info, fset, metadata)
 
 			// Process variables and constants
 			processVariables(file, info, pkgName, fset, f, metadata)
@@ -548,6 +547,8 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	// Build the call graph in a stable package order: pkgs is a map, so ranging
 	// it directly makes the CallGraph edge order (and therefore roots, traversal
 	// order, and the whole generated spec) differ between runs.
+	metadata.declared = declaredFuncs(pkgs, fileToInfo)
+	metadata.emptyVars = emptyVars(pkgs, fileToInfo)
 	for _, pkgName := range sortedPkgNames {
 		// Build call graph
 		buildCallGraph(pkgs[pkgName], pkgs, pkgName, fileToInfo, fset, funcMap, metadata)
@@ -555,6 +556,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	if logger != nil {
 		logger.Printf("Call graph built with %d edges\n", len(metadata.CallGraph))
 	}
+	metadata.declared, metadata.emptyVars = nil, nil
 
 	metadata.BuildCallGraphMaps()
 	metadata.dropRecordable()
@@ -578,6 +580,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 				if missing {
 					newChild := *child
+					newChild.InstanceOf = child
 					newChild.TypeParamMap = map[string]string{}
 
 					maps.Copy(newChild.TypeParamMap, child.TypeParamMap)
@@ -613,13 +616,6 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	// Process function return types to fill ResolvedType
 	metadata.ProcessFunctionReturnTypes()
 
-	if logger != nil {
-		logger.Println("process assignment Count:", processAssignmentCount)
-	}
-	if logger != nil {
-		logger.Println("assignment Count:", assignmentCount)
-	}
-
 	metadata.releaseGenerationCaches()
 	return metadata
 }
@@ -643,6 +639,11 @@ func (m *Metadata) releaseGenerationCaches() {
 	m.posCache = nil
 	m.posMutex.Unlock()
 	m.localCallees = nil
+	m.localCalleeAlts = nil
+	m.onlyCalled = nil
+	// Keyed by syntax files and holding go/types variables: left in place it kept
+	// every package's syntax and types alive through the spec stage.
+	m.funcFactsByFile.Clear()
 	m.recvTypeParams = nil
 	m.genericRecvVars = nil
 	m.uses = nil
@@ -1939,6 +1940,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			SliceStores:     sliceStores(fn, info, params, pkgName, fset, metadata),
 			SharedElements:  sharedElements(fn, info),
 			LocalDecls:      localDecls(fn, info),
+			NilAtCalls:      nilAtCalls(fn, info, fset, metadata),
 		}
 
 		f.Functions[name].SignatureStr = metadata.StringPool.Get(CallArgToString(&f.Functions[name].Signature))
@@ -2218,7 +2220,6 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 					assignment.Tuple = tupleCall
 				}
 				assignments = append(assignments, assignment)
-				assignmentCount++
 			}
 			// }
 		// Handle selector assignments (obj.Field = ...)
@@ -3943,6 +3944,7 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 		rhsAssign := map[*ast.CallExpr]*ast.AssignStmt{}
 		metadata.tagValues = switchTagValues(file, info)
 		metadata.parsed = parsedResultsOf(file, info)
+		metadata.recordGates(file, info, pkgName, fset)
 		seenLiterals := map[*ast.CompositeLit]bool{}
 
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -4395,18 +4397,19 @@ func argParamsOf(call *ast.CallExpr, info *types.Info, meta *Metadata) *ArgParam
 	out := make(ArgParams, len(call.Args))
 	for i := range call.Args {
 		var t types.Type
+		name := ""
 		switch {
 		case sig.Variadic() && i >= params.Len()-1 && !call.Ellipsis.IsValid():
 			if sl, ok := params.At(params.Len() - 1).Type().(*types.Slice); ok {
 				t = sl.Elem()
 			}
 		case i < params.Len():
-			t = params.At(i).Type()
+			t, name = params.At(i).Type(), params.At(i).Name()
 		}
 		if t == nil {
 			continue
 		}
-		pt := ParamType{Type: meta.StringPool.Get(typeStringOf(meta, t)), Status: provedStatus(info, call.Args[i])}
+		pt := ParamType{Name: name, Type: meta.StringPool.Get(typeStringOf(meta, t)), Status: provedStatus(info, call.Args[i])}
 		if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&types.IsInteger != 0 {
 			pt.Integer = true
 		}
@@ -4421,8 +4424,25 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		return nil
 	}
 
+	// Several functions an if may leave in the variable: each gets an edge, so
+	// what each of them registers is kept (issue #1250). The call through the
+	// variable keeps its own edge too: it is the one an expression holding the
+	// call is linked to, as neither function alone stands for it.
+	if metadata != nil {
+		for _, fn := range metadata.localCalleeAlts[call] {
+			called := *call
+			called.Fun = fn
+			recordCall(call, &called, true, file, pkgs, pkgName, nil, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
+		}
+	}
+	return recordCall(call, metadata.calledAs(call), false, file, pkgs, pkgName, parentAssign, fileToInfo, funcMap, fset, metadata, info, calleeMap, argMap)
+}
+
+// recordCall records the edge of call running the function called names: call
+// itself, or its copy with the function a local variable holds. oneOf marks a
+// function that is one of several the variable may hold.
+func recordCall(call, called *ast.CallExpr, oneOf bool, file *ast.File, pkgs map[string]map[string]*ast.File, pkgName string, parentAssign *ast.AssignStmt, fileToInfo map[*ast.File]*types.Info, funcMap map[string]*ast.FuncDecl, fset *token.FileSet, metadata *Metadata, info *types.Info, calleeMap map[string]*CallGraphEdge, argMap map[string]*CallArgument) *CallGraphEdge {
 	callerFunc, callerParts, callerSignatureStr := getEnclosingFunctionName(file, call.Pos(), info, fset, metadata)
-	called := metadata.calledAs(call)
 	calleeFunc, calleePkg, calleeParts, calleeWritten := getCalleeFunctionNameAndPackage(called.Fun, file, pkgName, fileToInfo, funcMap, fset, metadata)
 
 	var calleeSignatureStr string
@@ -4494,6 +4514,10 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			meta:              metadata,
 		}
 		cgEdge.ThroughVariable = called != call
+		cgEdge.OneOf = oneOf
+		if lit, ok := called.Fun.(*ast.FuncLit); ok {
+			cgEdge.CalleeOnlyCalled = metadata.onlyCalled[lit]
+		}
 		cgEdge.OwnParamArgs = metadata.ownParamArgs(call, file, info)
 		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
 			cgEdge.OwnParamReceiver = metadata.ownParamIdent(sel.X, call, file, info)
@@ -4548,8 +4572,17 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 			cgEdge.Callee.SetWrittenRecvType(metadata.StringPool.Get(calleeWritten))
 		}
 
-		// Use instance ID for calleeMap indexing to avoid conflicts
+		// Use instance ID for calleeMap indexing to avoid conflicts.
+		// Alternatives of one call can share that ID: `a.Get` and `b.Get` are
+		// the same method at the same position. The function expression's
+		// position keeps both edges, and their arguments, apart.
+		if oneOf && called.Fun != nil {
+			cgEdge.OneOfKey = fset.Position(called.Fun.Pos()).String()
+		}
 		calleeInstance := cgEdge.Callee.InstanceID()
+		if cgEdge.OneOfKey != "" {
+			calleeInstance += "|oneof:" + cgEdge.OneOfKey
+		}
 		if existing, ok := calleeMap[calleeInstance]; ok {
 			return existing
 		}
@@ -4561,7 +4594,12 @@ func processCallExpression(call *ast.CallExpr, file *ast.File, pkgs map[string]m
 		// left `wrap(h)` with no edge, so nothing it wraps was reachable from
 		// the registration (issue #850).
 		for _, arg := range args {
-			argMap[arg.ID()] = arg
+			key := arg.ID()
+			if oneOf {
+				// The same arguments, once per function the call may run.
+				key = calleeInstance + "|" + key
+			}
+			argMap[key] = arg
 		}
 
 		// Use funcMap to get callee function declaration

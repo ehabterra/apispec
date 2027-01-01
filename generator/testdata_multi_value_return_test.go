@@ -47,10 +47,9 @@ func TestTestdata_MultiValueReturn(t *testing.T) {
 		"/pa",              // its sibling stays at the root
 		"/built/ba", "/bb", // a slot holding a call owns that call's routes only
 		"/mixed/mc", "/mx", // ... next to a local in the other slot
-		// A naked return names no slot: its routes stay unprefixed (a
-		// change detector for the missing prefix; never the sibling's), and
-		// only the caller's own registration on the variable is linked.
-		"/na", "/nb", "/naked/nax",
+		// A naked return gives the named results: the mounted one and its
+		// sibling, which stays at the root.
+		"/naked/na", "/nb", "/naked/nax",
 		// A producer whose body makes no call leaves only the caller's own
 		// registration on the variable to link.
 		"/unwrap/ux",

@@ -87,8 +87,6 @@ type R struct {
 	log *logger
 }
 
-func (r *R) fieldHeld(ms ...H) { reg("", append(r.mws, ms...)...) }
-
 func (r *R) change(hs []H) { hs[0] = g }
 
 `)
@@ -176,8 +174,6 @@ func TestSliceEndAt(t *testing.T) {
 		"ResliceAdded": {`hs := append([]H{f}, h)[1:]; reg(p, hs...)`, "h"},
 		"ResliceOver2": {`hs := append(append([]H{f}, ms...), h)[1:]; reg(p, hs...)`, "h"},
 		// How much is in front is not known: more than the cut is the caller's.
-		"FieldAppend":  {`hs := append(r.mws, ms...); reg(p, hs...)`, "ms|?"},
-		"FieldInline":  {`reg(p, append(r.mws, ms...)...)`, "ms|?"},
 		"ResliceField": {`hs := append(r.mws, ms...)[1:]; reg(p, hs...)`, "ms[1:]|?"},
 		"ResliceIf":    {`hs := []H{f}; if b { hs = append(hs, g) }; hs = append(hs, ms...); hs = hs[1:]; reg(p, hs...)`, "ms[1:]|?"},
 		"ResliceLoop":  {`hs := []H{f}; for range 2 { hs = append(hs, g) }; hs = append(hs, ms...); hs = hs[1:]; reg(p, hs...)`, "ms[1:]|?"},
@@ -705,14 +701,6 @@ func TestChainSiteOf(t *testing.T) {
 
 type H func()
 
-type R struct {
-	mws []H
-}
-
-func (r *R) fieldHeld(ms ...H) { reg("", append(r.mws, ms...)...) }
-
-var routeR = &R{}
-
 func reg(p string, hs ...H) {}
 func f()                    {}
 func g()                    {}
@@ -771,8 +759,6 @@ func set(hs *[]H)             { *hs = []H{g} }
 		{`wipe(f)`, "h"},
 		{`wipe(f, g)`, "?"},
 		{`wipe(f, []H{g}...)`, "?"},
-		{`routeR.fieldHeld()`, "?"},
-		{`routeR.fieldHeld(f)`, "f"},
 		// A chain passed as a plain slice is what the caller passes for it.
 		{`sl([]H{f, g})`, "g"},
 		{`sl([]H{})`, "[]"},

@@ -250,6 +250,9 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 			return v, ""
 		}
 	}
+	if v, ok := b.joinedByCaller(arg, node, depth); ok {
+		return v, ""
+	}
 	// A call written as this operand: `conf.BaseUri("/api") + "/items"`.
 	if v, ok := b.callResultPath(arg, node, at, depth); ok {
 		return v, ""
@@ -283,6 +286,24 @@ func (b *BasePatternMatcher) resolvePathOperand(arg *metadata.CallArgument, node
 		return v, ""
 	}
 	return placeholderFor(arg)
+}
+
+// joinedByCaller resolves a parameter whose caller passed a concatenation, as a
+// helper that calls another one does: `get := func(p string, h H) { handle("GET
+// "+p, h) }`. Its operands are the caller's, so they are read at the caller's
+// call and not at the registration. A parameter the helper gives another value
+// first is not the caller's any more (resolveValueThroughParams). Every one must be known: a placeholder would
+// be named after a parameter the registration does not have.
+func (b *BasePatternMatcher) joinedByCaller(arg *metadata.CallArgument, node TrackerNodeInterface, depth int) (string, bool) {
+	if arg == nil || arg.GetKind() != metadata.KindIdent || node == nil || depth >= maxPathVarDepth {
+		return "", false
+	}
+	joined, at := resolveValueThroughParams(arg, node)
+	if joined == nil || joined == arg || at == nil || joined.GetKind() != metadata.KindBinary {
+		return "", false
+	}
+	v, dynamic := b.resolveConcatenatedPath(joined, at, codePos{}, depth+1)
+	return v, len(dynamic) == 0
 }
 
 // paramValueFromCallSites resolves a parameter of the function the call is
@@ -916,6 +937,9 @@ func isHTTPMethod(s string) bool {
 type RoutePatternMatcherImpl struct {
 	*BasePatternMatcher
 	pattern RoutePattern
+	// verbsPlaced says that the verbs of the route that is read are known from
+	// elsewhere, so a list that cannot be read here is no reason to leave it out.
+	verbsPlaced bool
 }
 
 // NewRoutePatternMatcher creates a new route pattern matcher
@@ -956,26 +980,10 @@ func (r *RoutePatternMatcherImpl) RegistersRoute(edge *metadata.CallGraphEdge) b
 	if !p.PathFromArg || p.PathArgIndex >= len(edge.Args) {
 		return false
 	}
-	if _, ok := r.handlerArgIndex(edge); !ok && !p.FileServer && !r.pathOnlyVariadicUnbound(edge) {
+	if _, ok := r.handlerArgIndex(edge); !ok && !p.FileServer {
 		return false
 	}
 	return r.MatchEdge(edge)
-}
-
-// pathOnlyVariadicUnbound reports a variadic-chain registration called with a
-// path but no handlers yet: `r.post(p, ms...)` with only p. The endpoint
-// handler is unknown and must not fall back to middleware in the spread slice
-// (issues #612, #882).
-func (r *RoutePatternMatcherImpl) pathOnlyVariadicUnbound(edge *metadata.CallGraphEdge) bool {
-	p := r.pattern
-	if !p.HandlerFromArg || !p.HandlerArgFromEnd || !p.PathFromArg {
-		return false
-	}
-	if len(edge.Args) <= p.PathArgIndex {
-		return false
-	}
-	_, ok := r.handlerArgIndex(edge)
-	return !ok
 }
 
 // IsVerbModifier reports whether the pattern matches edge and only qualifies
@@ -1132,7 +1140,7 @@ func (r *RoutePatternMatcherImpl) ExtractRoute(node TrackerNodeInterface, routeI
 	found := false
 
 	edge := node.GetEdge()
-	if r.namesOnlyUnservableVerbs(edge, node) {
+	if !r.verbsPlaced && r.namesOnlyUnservableVerbs(edge, node) {
 		return false
 	}
 	// FILL what is missing; never replace the struct.
@@ -1159,6 +1167,7 @@ func (r *RoutePatternMatcherImpl) ExtractRoute(node TrackerNodeInterface, routeI
 		routeInfo.Method = http.MethodPost // Default method
 		routeInfo.MethodGuessed = true
 	}
+	routeInfo.ownPattern = routeInfo.ownPattern || r.pattern.ConfigLayer > 0
 	if routeInfo.Response == nil {
 		routeInfo.Response = make(map[string]*ResponseInfo)
 	}
@@ -1335,6 +1344,10 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 	if hi, ok := r.handlerArgIndex(edge); ok {
 		raw, handlerNode := r.spreadHandlerArg(edge, hi, node)
 		handlerArg := handlerArgValue(raw)
+		routeInfo.handlerVar = ""
+		if namesVariable(handlerArg) {
+			routeInfo.handlerVar = handlerArg.GetName()
+		}
 		// A handler that reached the registration through a wrapper parameter is
 		// a PARAMETER here, and rendering a parameter yields its TYPE
 		// ("net/http.HandlerFunc"), which identifies no function. Everything
@@ -1372,9 +1385,6 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 			}
 		}
 		routeInfo.Package = pkg
-		found = true
-	} else if r.pathOnlyVariadicUnbound(edge) {
-		routeInfo.HandlerUnbound = true
 		found = true
 	}
 
@@ -1708,6 +1718,13 @@ func (m *MountPatternMatcherImpl) MatchNode(node TrackerNodeInterface) bool {
 	if len(m.pattern.StripWrappers) > 0 {
 		if w, _, _ := m.strippedRouter(edge); w == nil {
 			return false
+		}
+		if m.pattern.StripPathRegex != "" {
+			if len(edge.Args) <= m.pattern.PathArgIndex {
+				return false
+			}
+			path, _ := m.resolvePathArg(edge.Args[m.pattern.PathArgIndex], node)
+			return m.pattern.IsMount && m.matchPattern(m.pattern.StripPathRegex, path)
 		}
 		return m.pattern.IsMount
 	}
@@ -2433,11 +2450,36 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		}
 	}
 
-	reqInfo := &RequestInfo{
-		ContentType: r.cfg.Defaults.RequestContentType,
+	edge := node.GetEdge()
+	// A registration naming GET alone is settled here. A GET that is one of
+	// several verbs, or a guess, is decided per operation once the verbs are
+	// split (see dropNoBodyForGet).
+	getOnly := route.Method == http.MethodGet && route.MethodExplicit && len(route.ExtraMethods) == 0
+	noBodyOnGet := r.pattern.NoBodyForGetMethods
+	contentType := r.pattern.DefaultContentType
+	if b := mediaTypeBinding(r.contextProvider, r.pattern, edge, node); b != nil {
+		if b.NonBody {
+			return nil
+		}
+		noBodyOnGet = noBodyOnGet || b.NoBodyForGetMethods
+		if b.ContentType != "" {
+			contentType = b.ContentType
+		}
+	}
+	if noBodyOnGet && getOnly {
+		return nil
+	}
+	def := r.cfg.Defaults.RequestContentType
+	if contentType == "" || (contentType == contentTypeJSON && isJSONMediaType(def)) {
+		contentType = def
 	}
 
-	edge := node.GetEdge()
+	reqInfo := &RequestInfo{
+		ContentType: contentType,
+		noBodyOnGet: noBodyOnGet,
+	}
+	plain := false
+
 	if r.pattern.TypeFromArg && len(edge.Args) > r.pattern.TypeArgIndex {
 		arg := edge.Args[r.pattern.TypeArgIndex]
 		// Parameter tracing through a binding wrapper: when the bound value is a
@@ -2520,20 +2562,164 @@ func (r *RequestPatternMatcherImpl) ExtractRequest(node TrackerNodeInterface, ro
 		// when it applies: mapping the bare interface would register it as a
 		// component that nothing then references, leaving an orphan
 		// `{type: object}` in the output.
-		schema := oneOfSchemaFor(route.UsedTypes, oneOfTypes, route.Metadata, r.cfg)
-		if schema != nil {
+		var schema *Schema
+		if r.pattern.HideUnprovedNames && route.Metadata != nil && hidesNames(route.Metadata, bodyType, contentType, r.cfg) {
+			// No type name: nothing may register a component nothing refers to.
+			schema, reqInfo.BodyType, plain = plainSchema(route.Metadata, bodyType, contentType), "", true
+		} else if schema = oneOfSchemaFor(route.UsedTypes, oneOfTypes, route.Metadata, r.cfg); schema != nil {
 			reqInfo.OneOfTypes = oneOfTypes
 		} else {
-			schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
+			if r.pattern.DefaultContentType != "" || len(r.pattern.MediaTypeBindings) > 0 {
+				schema = boundRequestSchema(route, bodyType, contentType, r.cfg)
+			}
+			if schema == nil {
+				schema = mapGoTypeForRoute(route.UsedTypes, bodyType, route.Metadata, r.cfg)
+			}
+			// Plain text is the bytes as they are; JSON carries them in base64.
+			if contentType == contentTypePlain && schema != nil && schema.Type == "string" && schema.Format == "byte" &&
+				lookupConfigSchema(r.cfg, bodyType) == nil {
+				text := *schema
+				text.Format = ""
+				schema = &text
+			}
 		}
 		reqInfo.Schema = schema
 	}
 
-	if reqInfo.BodyType == "" {
+	if reqInfo.BodyType == "" && !plain {
 		return nil
 	}
 
 	return reqInfo
+}
+
+// hidesNames reports whether a body's field names are not to be listed: always
+// for XML and YAML, whose names are not derived, and for a form or a TOML body
+// that does not lay out as its schema. A schema the config gives the type stands.
+func hidesNames(meta *metadata.Metadata, bodyType, contentType string, cfg *APISpecConfig) bool {
+	key := stripPointer(bodyType)
+	if lookupConfigSchema(cfg, key) != nil || lookupExternalType(cfg, strings.ReplaceAll(key, TypeSep, ".")) != nil {
+		return false
+	}
+	switch contentType {
+	case contentTypeXML, contentTypeYAML:
+		return true
+	case contentTypeFormURLEncoded, contentTypeMultipartForm:
+		return !namesProved(meta, bodyType, "", "form", cfg, map[*metadata.Type]bool{})
+	case contentTypeTOML:
+		return !namesProved(meta, bodyType, "", "toml", cfg, map[*metadata.Type]bool{})
+	}
+	return false
+}
+
+// Look up each alias at its own use site. A later write to the source
+// variable does not change the value saved by an earlier assignment.
+func bindingAssignment(cp ContextProvider, edge *metadata.CallGraphEdge, arg *metadata.CallArgument) *metadata.CallArgument {
+	assigns := assignmentsAt(cp, edge, arg.GetName())
+	var use codePos
+	if arg.Meta != nil {
+		use = argumentPos(arg)
+	}
+	for i := len(assigns) - 1; i >= 0; i-- {
+		pos := assignmentPos(arg.Meta, &assigns[i])
+		if use.valid() && pos.valid() && pos.file == use.file {
+			if !pos.beforeOrAt(use) {
+				continue
+			}
+			if impl, ok := cp.(*ContextProviderImpl); ok {
+				flow := impl.controlFlow()
+				if assigns[i].Decl && flow.declaredAway(pos, use) || flow.exclusive(pos, use) {
+					continue
+				}
+				// A conditional write can change the binder, so an earlier assignment
+				// cannot establish the value at the call either.
+				if !flow.dominates(pos, use) {
+					return nil
+				}
+			}
+		}
+		return &assigns[i].Value
+	}
+	return nil
+}
+
+// resolveSymbolArg follows a binder/symbol argument (e.g. gin's `binding.JSON`,
+// `binding.Query`) through local assignments and wrapper parameters and returns
+// its declaring package path and symbol name.
+func resolveSymbolArg(cp ContextProvider, arg *metadata.CallArgument, node TrackerNodeInterface) (pkg, name string) {
+	at := node
+	var edge *metadata.CallGraphEdge
+	if at != nil {
+		edge = at.GetEdge()
+	}
+	for hops := 0; arg != nil && hops < maxRequestOriginHops; hops++ {
+		for arg != nil && (arg.GetKind() == metadata.KindParen || arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar) {
+			arg = arg.X
+		}
+		if arg == nil || arg.GetKind() != metadata.KindIdent {
+			break
+		}
+		if rhs := bindingAssignment(cp, edge, arg); rhs != nil {
+			arg = rhs
+			continue
+		}
+		if at != nil {
+			resolved, rnode := resolveArgThroughParams(arg, at)
+			if resolved != nil && resolved != arg && rnode != nil {
+				arg, at, edge = resolved, rnode, rnode.GetEdge()
+				continue
+			}
+		}
+		break
+	}
+	if arg == nil {
+		return "", ""
+	}
+	switch arg.GetKind() {
+	case metadata.KindSelector:
+		if arg.Sel == nil {
+			return "", ""
+		}
+		name = arg.Sel.GetName()
+		pkg = arg.Sel.GetPkg()
+		if pkg == "" {
+			pkg = arg.GetPkg()
+		}
+		if pkg == "" && arg.X != nil {
+			pkg = arg.X.GetPkg()
+		}
+		return pkg, name
+	case metadata.KindIdent:
+		return arg.GetPkg(), arg.GetName()
+	}
+	return "", ""
+}
+
+// resolveMediaTypeBinding is mediaTypeBinding's answer, field by field.
+func resolveMediaTypeBinding(cp ContextProvider, pattern RequestBodyPattern, edge *metadata.CallGraphEdge, node TrackerNodeInterface) (contentType string, nonBody, matched bool) {
+	if b := mediaTypeBinding(cp, pattern, edge, node); b != nil {
+		return b.ContentType, b.NonBody, true
+	}
+	return "", false, false
+}
+
+// mediaTypeBinding returns the entry of a RequestBodyPattern's MediaTypeBindings
+// that the call's binder argument at MediaTypeArgIndex matches, or nil.
+func mediaTypeBinding(cp ContextProvider, pattern RequestBodyPattern, edge *metadata.CallGraphEdge, node TrackerNodeInterface) *MediaTypeBinding {
+	if len(pattern.MediaTypeBindings) == 0 || edge == nil || pattern.MediaTypeArgIndex < 0 || pattern.MediaTypeArgIndex >= len(edge.Args) {
+		return nil
+	}
+	pkg, name := resolveSymbolArg(cp, edge.Args[pattern.MediaTypeArgIndex], node)
+	if name == "" {
+		return nil
+	}
+	for i := range pattern.MediaTypeBindings {
+		b := &pattern.MediaTypeBindings[i]
+		if (b.PkgRegex == "" || regexMatches(b.PkgRegex, pkg)) && regexMatches(b.NameRegex, name) {
+			return b
+		}
+	}
+	return nil
 }
 
 // Helper methods for BasePatternMatcher
@@ -3333,13 +3519,6 @@ func (r *RoutePatternMatcherImpl) spreadHandlerArg(edge *metadata.CallGraphEdge,
 	switch {
 	case elem == nil:
 		if frame := frameOf(node); frame != nil && bindsParam(passedName(arg), frame.GetEdge()) {
-			return known(nil, node)
-		}
-		// The spread slice's tail is not known (struct field, an empty variadic
-		// argument with nothing in front, etc.). The chain argument is not the
-		// handler — do not fall back to the parameter's first binding, which
-		// is middleware (issues #612, #882).
-		if r.pattern.HandlerArgFromEnd && spreadArgOf(edge) == arg {
 			return known(nil, node)
 		}
 		return arg, node

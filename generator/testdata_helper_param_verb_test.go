@@ -53,10 +53,8 @@ func assertExactVerbs(t *testing.T, out *spec.OpenAPISpec, want map[string][]str
 // call site. Every route here took the POST default before. A value only known
 // at runtime still keeps that default (golden rule #7), and neither the head nor
 // the continuation of a mux chain adds a verb nobody wrote. A known value that
-// names no verb is the router's verb, not a POST: a one-call registration
-// (chi's Method) documents no operation for it (issue #766). A mux chain still
-// keeps the default there; it composes the route across calls and is outside
-// that gate.
+// names no verb is the router's verb, not a POST: no operation is documented for
+// it (issue #766).
 func TestTestdata_HelperParamVerb(t *testing.T) {
 	t.Run("mux", func(t *testing.T) {
 		out := loadTestdata(t, "helper_param_verb", spec.DefaultMuxConfig())
@@ -80,18 +78,17 @@ func TestTestdata_HelperParamVerb(t *testing.T) {
 			// tail of a chain whose head forwards nothing.
 			"/fwdlast": {"PUT", "PATCH"},
 			// Honest: no verb was named, so the default stays.
-			"/notverb":     {"POST"},
 			"/runtimeverb": {"POST"},
 			// On a package-level router the helper is handed no router, so no
 			// argument sits above the registration: each invocation is still
 			// told apart, directly and one helper deeper. The "everything"
-			// invocation keeps the default beside the named verbs.
-			"/pkgsame": {"POST", "PUT", "PATCH"},
+			// invocation adds nothing.
+			"/pkgsame": {"PUT", "PATCH"},
 			"/pkgpath": {"PUT", "PATCH"},
 			"/pkgfwd":  {"GET", "DELETE"},
 		})
-		if n := len(out.Paths); n != 15 {
-			t.Errorf("paths = %d, want 15; have %v", n, mapPathKeys(out.Paths))
+		if n := len(out.Paths); n != 14 {
+			t.Errorf("paths = %d, want 14; have %v", n, mapPathKeys(out.Paths))
 		}
 	})
 

@@ -99,7 +99,7 @@ func unknownPrefixes(routes []*RouteInfo) []UnresolvedPathRoute {
 		if route.PrefixUnknown {
 			out = append(out, UnresolvedPathRoute{
 				Path:     route.OpenAPIPath(),
-				Reason:   "it is registered in a function called through a variable, and the call does not tell its router",
+				Reason:   "its router is mounted in a place that was not found, or is not known at the call",
 				Method:   route.Method,
 				Handler:  route.Function,
 				Position: routeRegistrationPosition(route),
@@ -142,6 +142,9 @@ func undocumentablePath(route *RouteInfo) (string, bool) {
 	}
 	if route.VariableUnknown {
 		return "it is registered in a function called through a variable, and the call does not tell its path", true
+	}
+	if route.Listed {
+		return "its path is in a list that is filled when the program runs", true
 	}
 	final := route.OpenAPIPath()
 	if route.PathUnresolved && pathIsAllPlaceholders(ownedPath(route, final), route.DynamicParams) {

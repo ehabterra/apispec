@@ -50,4 +50,11 @@ func TestTestdata_GenericComponentNames(t *testing.T) {
 	assertBodies(t, out, "POST", "/pointer-last", ref("Triple_Env_ptr-User-ptr--X"), "204", "")
 	// An anonymous struct has no name to give the envelope, which is kept.
 	assertBodies(t, out, "GET", "/anonymous", "", "200", ref("Env_any"))
+
+	const functionType = prefix + "func-028-int-029-"
+	function := out.Components.Schemas[functionType]
+	const description = "External or unresolved type: github.com/ehabterra/apispec/testdata/generic_component_names.func(int)"
+	if function == nil || function.Description != description {
+		t.Fatalf("function argument schema = %+v, want description %q", function, description)
+	}
 }

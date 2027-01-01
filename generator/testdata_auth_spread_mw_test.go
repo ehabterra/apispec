@@ -22,30 +22,23 @@ import (
 	"github.com/ehabterra/apispec/spec"
 )
 
-// A list spread into Use or With (`r.Use(std...)`) is not read: it is neither
-// applied nor reported "could not be read", and the result is main's, whatever
-// it holds (reading spread lists is #797, which these pins mark). Two results
-// are not nothing: a list a call returns keeps the result of the call (a guard
-// returned by a function guards), and a mapping that names only the package of
-// the routes, which guarded a spread variable before copies were read, is
-// reported as covering it.
+// A list spread into Use or With (`r.Use(std...)`) guards with what it holds
+// (#797), and is never reported "could not be read" when it holds no guard. A
+// list a call returns keeps the result of the call too (a guard returned by a
+// function guards), and a mapping that names only the package of the routes
+// decides no spread variable.
 func TestTestdata_AuthSpreadMiddleware(t *testing.T) {
 	cases := []struct {
 		name    string
 		cfg     func() *spec.APISpecConfig
 		guarded []string
 		open    []string
-		covered []string
 	}{
-		// /jwt holds a guard in a written list that is spread: open until #797.
-		{"auth_spread_mw_gin", spec.DefaultGinConfig, []string{"/from-guard/x"},
-			[]string{"/std/x", "/app/x", "/chain", "/par/x", "/jwt/x", "/from-plumbing/x", "/from-tuple/x", "/std-sibling", "/app-sibling", "/jwt-sibling"},
-			// /app is written by an append, whose callee reads as the builtin `append`
-			// (a gap that main has too): open and not reported.
-			[]string{"std@@std", "std@@jwt"}},
-		{"auth_spread_mw_chi", spec.DefaultChiConfig, []string{"/from-guard"},
-			[]string{"/std", "/with", "/app", "/jwt", "/from-plumbing", "/from-tuple", "/std-sibling", "/app-sibling", "/jwt-sibling"},
-			[]string{"std@@std", "std@/jwt", "std@/with"}},
+		{"auth_spread_mw_gin", spec.DefaultGinConfig, []string{"/from-guard/x", "/jwt/x"},
+			[]string{"/std/x", "/app/x", "/chain", "/par/x", "/from-plumbing/x", "/from-tuple/x", "/std-sibling", "/app-sibling", "/jwt-sibling"},
+		},
+		{"auth_spread_mw_chi", spec.DefaultChiConfig, []string{"/from-guard", "/jwt"},
+			[]string{"/std", "/with", "/app", "/from-plumbing", "/from-tuple", "/std-sibling", "/app-sibling", "/jwt-sibling"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,15 +60,14 @@ func TestTestdata_AuthSpreadMiddleware(t *testing.T) {
 			if len(run.strict) != 0 {
 				t.Errorf("--strict fails on spread lists: %v", run.strict)
 			}
-			// Under a package-only mapping the routes stay as they are, and the
-			// variables it matches are reported as covered.
+			// Under a package-only mapping the routes stay as they are.
 			mapped := f.run(t, f.pkgMapping(false))
 			for _, p := range tc.open {
 				if mapped.security(t, p) != "" && !strings.Contains(p, "chain") && !strings.Contains(p, "par") && !strings.Contains(p, "from-") {
 					t.Errorf("%s: a package-only mapping decided a spread variable", p)
 				}
 			}
-			assertSites(t, "covered by a package", mapped.covered, tc.covered)
+			assertSites(t, "covered by a package", mapped.covered, nil)
 			if len(mapped.unread) != 0 {
 				t.Errorf("unread under a package-only mapping: %v", mapped.unread)
 			}

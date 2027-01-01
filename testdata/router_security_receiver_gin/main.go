@@ -152,10 +152,8 @@ type Pair struct {
 	Admin  *gin.Engine
 }
 
-// Shape R: as I. Writes to a field are found by the field's name, whatever
-// type they write, and Groups' Public and Admin are set from a method call,
-// which may hand back a router held elsewhere — so these fields stay
-// undecided and the Use reaches both routes.
+// Shape R: as I, with fields named like those of Groups. The Use reaches the
+// admin route alone.
 func (p *Pair) setup() {
 	p.Admin.Use(auth())
 	p.Public.GET("/r/pub", h)

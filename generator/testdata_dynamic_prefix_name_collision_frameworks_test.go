@@ -34,48 +34,49 @@ func TestTestdata_DynamicPrefixNameCollision_Frameworks(t *testing.T) {
 		want []string
 	}{
 		{"chi", spec.DefaultChiConfig(), []string{
-			"/{path}/import/{wildcard}",
-			"/{path2}/item/{path}",
-			"/{path2}/{path}/y",
-			"/e/{path}/{path2}",
+			"/{path}/a/import/{wildcard}",
+			"/{path2}/a/item/{path}",
+			"/{path2}/f/{path}/y",
+			"/e/{path}/{path2}/x",
 			// Nested prefixes are one segment each, unresolved or literal (#690).
-			"/{path}/{path2}/leaf",
-			"/{path}/{path2}/{path3}/deep",
+			"/{path}/c/{path2}/inner/leaf",
+			"/{path}/g/{path2}/g2/{path3}/g3/deep",
 			"/v1/v1/twice",
 			"/api/v1/v1/tail",
 			// A sub-router Mounted under an unresolved prefix, itself Mounted
 			// under one: two segments, not the outer one alone.
-			"/{path}/{path2}/mounted",
+			"/{path}/outer/{path2}/inner/mounted",
 		}},
 		{"mux", spec.DefaultMuxConfig(), []string{
 			// Receiver-style Path("/{path}") under an unresolved prefix: the route
 			// keeps {path}, the prefix is the one renamed.
-			"/{path2}/{path}",
+			"/{path2}/g/{path}",
+			"/{path2}/k/{path}",
 			// Late-resolved Path() (k, m): the verb comes first, so the route's
 			// own {path} resolves after the prefix was joined.
-			"/{path2}/zz/{path}",
+			"/{path2}/m/zz/{path}",
 			// Verb-first chains on a resolved prefix and the root router (#691).
 			"/n/x",
 			"/root",
 			// Verb passed as a helper parameter: the head cannot resolve it, so the
 			// continuation still documents the route rather than dropping the chain.
 			"/paramverb",
-			"/{path2}/item/{path}",
-			"/{path2}/{path}/y",
-			"/e/{path}/{path2}",
+			"/{path2}/a/item/{path}",
+			"/{path2}/f/{path}/y",
+			"/e/{path}/{path2}/x",
 			// Nested prefixes are one segment each, unresolved or literal (#690).
-			"/{path}/{path2}/leaf",
-			"/{path}/{path2}/{path3}/deep",
+			"/{path}/c/{path2}/inner/leaf",
+			"/{path}/g/{path2}/g2/{path3}/g3/deep",
 			"/v1/v1/twice",
 			"/api/v1/v1/tail",
 		}},
 		{"echo", spec.DefaultEchoConfig(), []string{
-			"/{path2}/item/{path}",
-			"/{path2}/{path}/y",
-			"/e/{path}/{path2}",
+			"/{path2}/a/item/{path}",
+			"/{path2}/f/{path}/y",
+			"/e/{path}/{path2}/x",
 			// Nested prefixes are one segment each, unresolved or literal (#690).
-			"/{path}/{path2}/leaf",
-			"/{path}/{path2}/{path3}/deep",
+			"/{path}/c/{path2}/inner/leaf",
+			"/{path}/g/{path2}/g2/{path3}/g3/deep",
 			"/v1/v1/twice",
 			"/api/v1/v1/tail",
 		}},
@@ -116,11 +117,11 @@ func TestTestdata_MuxVerbFirstChain_NoPhantomPost(t *testing.T) {
 	}
 
 	// Exactly one verb per verb-first route, and POST only where it was written.
-	if it := out.Paths["/{path2}/{path}"]; it.Delete == nil || it.Post != nil {
-		t.Errorf("/{path2}/{path}: want the DELETE only, got %+v", it)
+	if it := out.Paths["/{path2}/k/{path}"]; it.Delete == nil || it.Post != nil {
+		t.Errorf("/{path2}/k/{path}: want the DELETE only, got %+v", it)
 	}
-	if it := out.Paths["/{path2}/zz/{path}"]; it.Post == nil || it.Delete != nil || it.Get != nil {
-		t.Errorf("/{path2}/zz/{path}: want the POST only, got %+v", it)
+	if it := out.Paths["/{path2}/m/zz/{path}"]; it.Post == nil || it.Delete != nil || it.Get != nil {
+		t.Errorf("/{path2}/m/zz/{path}: want the POST only, got %+v", it)
 	}
 	if it := out.Paths["/n/x"]; it.Put == nil || it.Post != nil {
 		t.Errorf("/n/x: want the PUT only, got %+v", it)

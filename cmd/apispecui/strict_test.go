@@ -152,7 +152,7 @@ func main() {
 		wantOps, wantLeftOut int
 		wantPathsFinding     bool
 	}{
-		{name: "table registration left out", dir: "../../testdata/route_table", wantOps: 2, wantLeftOut: 1, wantPathsFinding: true},
+		{name: "table registration left out", dir: "../../testdata/route_table_runtime", wantOps: 2, wantLeftOut: 1, wantPathsFinding: true},
 		{name: "every registration left out", dir: allLeftOut, wantLeftOut: 2, wantPathsFinding: true},
 		{name: "clean project", dir: "../../testdata/echo", wantOps: 7},
 		// The same finding, and no registration behind it.
@@ -234,7 +234,7 @@ func main() {
 // registered, a full path. A redacted export is pasted into issues, so it names
 // the file from the module root (#1065).
 func TestRedactedExportHasNoLocalPath(t *testing.T) {
-	dir, err := filepath.Abs("../../testdata/route_table")
+	dir, err := filepath.Abs("../../testdata/route_table_runtime")
 	if err != nil {
 		t.Fatal(err)
 	}

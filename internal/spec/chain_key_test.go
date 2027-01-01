@@ -26,25 +26,25 @@ func TestCandidateKey(t *testing.T) {
 		// must agree, which is what makes this usable as a dedupe key.
 		first, second := []string{"a@1"}, []string{"a@1"}
 		if got, want := candidateKey(second, "b@2"), candidateKey(first, "b@2"); got != want {
-			t.Errorf("the same chain and callee produced %q and %q", got, want)
+			t.Errorf("the same chain and callee produced %v and %v", got, want)
 		}
 		if got, want := candidateKey(nil, "a@1"), candidateKey([]string{}, "a@1"); got != want {
-			t.Errorf("nil chain gave %q, empty chain gave %q — they are the same chain", got, want)
+			t.Errorf("nil chain gave %v, empty chain gave %v — they are the same chain", got, want)
 		}
 	})
 
 	t.Run("siblings and depth stay distinct", func(t *testing.T) {
-		distinct := map[string]string{
+		distinct := map[string]candKey{
 			"root sibling a": candidateKey(nil, "a@1"),
 			"root sibling b": candidateKey(nil, "b@2"),
 			"nested under a": candidateKey([]string{"a@1"}, "b@2"),
 			"nested under b": candidateKey([]string{"b@2"}, "a@1"),
 			"two deep":       candidateKey([]string{"a@1", "b@2"}, "c@3"),
 		}
-		seen := map[string]string{}
+		seen := map[candKey]string{}
 		for name, key := range distinct {
 			if other, dup := seen[key]; dup {
-				t.Errorf("%q and %q produced the same key %q", name, other, key)
+				t.Errorf("%q and %q produced the same key %v", name, other, key)
 			}
 			seen[key] = name
 		}
@@ -58,15 +58,15 @@ func TestCandidateKey(t *testing.T) {
 		viaF := candidateKey([]string{"f@1"}, "shared@3")
 		viaG := candidateKey([]string{"g@2"}, "shared@3")
 		if viaF == viaG {
-			t.Fatalf("diamond collapsed: both chains produced %q", viaF)
+			t.Fatalf("diamond collapsed: both chains produced %v", viaF)
 		}
 	})
 
 	// Frame boundaries must be unambiguous whatever an instance ID contains.
 	// The interned handle this replaced compared (parent, callee) structurally,
 	// so it could not confuse a two-frame chain with a one-frame chain whose
-	// frame happens to contain a separator; a plain join would. Length
-	// prefixing keeps that property.
+	// frame happens to contain a separator; a plain join would. Hashing
+	// each frame on its own keeps that property.
 	t.Run("chain boundaries are not ambiguous", func(t *testing.T) {
 		for _, sep := range []string{chainSep, ":", "", "\x00"} {
 			if candidateKey([]string{"a", "b"}, "c") == candidateKey([]string{"a"}, "b"+sep+"c") {

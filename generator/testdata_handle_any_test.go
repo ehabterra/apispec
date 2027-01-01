@@ -67,15 +67,18 @@ func TestTestdata_EchoHandleAny(t *testing.T) {
 		// Verbs not statically known document nothing, never a guessed POST;
 		// a variable with one literal assignment is read.
 		"/held":    {"POST", "PUT"},
+		"/pkgheld": {"POST", "PUT"}, // a package variable that nothing writes
 		"/guarded": {"GET", "PUT"},
 		// Parentheses are looked through; keyed elements read in index order.
 		"/paren":     {"GET"},
 		"/keyed":     {"GET", "PUT"},
 		"/hexkeys":   {"GET", "PUT"},
 		"/mixedkeys": {"POST", "PUT"},
-		// Unreadable lists (non-literal key, written element, unreadable
-		// named slice) have no operation: "/constkey", "/written",
-		// "/namedloaded" are absent by the exact map.
+		// The router model reads a constant key and a written element.
+		"/constkey": {"GET"},
+		"/written":  {"PUT"},
+		// An unreadable list has no operation: "/dynamic", "/loaded", "/moving"
+		// and "/namedloaded" are absent by the exact map, and reported.
 		"/helped": {"PATCH", "DELETE"},
 		"/named":  {"PUT"},
 	})

@@ -21,6 +21,26 @@ import "net/http"
 // call takes a plain handler too (issue #138).
 const mountableRouterTypeRegex = `^\*?(github\.com/go-chi/chi(/v\d)?\.(Mux|Router)|github\.com/gorilla/mux\.Router|net/http\.ServeMux|github\.com/labstack/echo(/v\d)?\.Echo|github\.com/gin-gonic/gin\.(Engine|RouterGroup)|github\.com/gofiber/fiber(/v\d)?\.App)$`
 
+// strippedHandlerMount is the mount a call that registers a handler for every
+// verb makes when the handler is a router behind a strip wrapper:
+// `r.Any("/v/*p", gin.WrapH(http.StripPrefix("/v", api)))`. The router never
+// strips what it matched, so the prefix is the one the wrapper removes. Without
+// a wrapper the call stays the route it is. Only calls for every verb are
+// mounts: `GET("/v/*p", …)` serves none of the other verbs api registers. Nor is
+// a path without a wildcard one: `Any("/v/users", …)` serves none of its others.
+func strippedHandlerMount(callRegex, recvTypeRegex string) MountPattern {
+	return MountPattern{
+		CallRegex:          callRegex,
+		RouterFromArg:      true,
+		RouterArgIndex:     1,
+		IsMount:            true,
+		RecvTypeRegex:      recvTypeRegex,
+		RouterArgTypeRegex: mountableRouterTypeRegex,
+		StripWrappers:      stdlibStripWrappers(),
+		StripPathRegex:     `\*[^/]*$`,
+	}
+}
+
 // stdlibStripWrappers are the standard library's prefix-stripping wrappers:
 // `http.StripPrefix(prefix, h)`.
 func stdlibStripWrappers() []StripWrapper {
@@ -307,7 +327,7 @@ func stdlibCredentialReads() CredentialReadConfig {
 			// `*Request` with the path in Pkg, while a pattern elsewhere in
 			// this file sees the qualified form. Pinning one of them made
 			// `r.BasicAuth()` invisible to the classifier.
-			{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
+			{CallRegex: `^BasicAuth$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`, Scheme: "basic"},
 			// A session cookie is a credential, and the read names it.
 			{CallRegex: `^Cookie$`, PkgRegex: `^net/http$`, RecvTypeRegex: `^\*?(net/http\.)?Request$`},
 		},

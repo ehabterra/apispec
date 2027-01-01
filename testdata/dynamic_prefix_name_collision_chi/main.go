@@ -4,6 +4,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -17,7 +18,7 @@ func h(w http.ResponseWriter, r *http.Request) {}
 
 func main() {
 	r := chi.NewRouter()
-	conf := &Config{}
+	conf := &Config{base: os.Getenv("path")}
 
 	r.Route(conf.path("/a"), func(a chi.Router) {
 		a.Get("/import/*", h)

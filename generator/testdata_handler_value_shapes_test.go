@@ -275,7 +275,8 @@ func checkInterfaceHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 		{"/mifacedefault", either},
 		{"/mifacemethodvar", either},
 		{"/mifaceask", either},
-		{"/mifaceloop/{p}", either},
+		{"/mifaceloop/a", either},
+		{"/mifaceloop/b", either},
 		{"/mifacecross", []string{pang200, shapesPong}},
 		{"/mifacecrossvar", []string{pang200, shapesPong}},
 		{"/mifacemany", []string{alt200, both200, extra200, out200, xml200, shapesPong}},
@@ -517,6 +518,14 @@ func checkWrappedHandlerValues(t *testing.T, out *spec.OpenAPISpec) {
 		var params []string
 		for _, p := range op.Parameters {
 			params = append(params, p.Name)
+		}
+		// A header the wrapper answers 401 without is the operation's
+		// credential when the wrapper is written at the registration, and is
+		// then documented as its security and not as a parameter (issue #373).
+		for _, req := range requirementsOf(op) {
+			for name := range req {
+				params = append(params, out.Components.SecuritySchemes[name].Name)
+			}
 		}
 		if !reflect.DeepEqual(params, want.params) {
 			t.Errorf("%s %s: parameters %v, want %v", want.method, want.path, params, want.params)

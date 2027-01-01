@@ -40,27 +40,23 @@ func TestTestdata_MountInGroupCallback(t *testing.T) {
 
 	// /ready is the root router's own route.
 	want := []string{"GET /ready"}
-	for _, p := range []string{"one", "two", "plain", "param", "direct"} {
+	// The prefix of MountRouter comes from the environment. mountEach mounts the
+	// argument of its callback, and shadowMount under the callback's own prefix.
+	for _, p := range []string{"{BASE_PATH}/one", "{BASE_PATH}/two", "plain", "param", "direct", "each", "from-each"} {
 		want = append(want, "GET /"+p+"/ping", "POST /"+p+"/items")
 	}
 	// Not what the program serves, and the same on v0.5.21: `stray` is a router
 	// the helper is handed and never mounts, found at the root.
 	wrong := []string{"GET /stray"}
-	// shadowMount: the callback's own parameter shadows the helper's `prefix`,
-	// two literal levels below the helper, so the prefix is unknown here. It is
-	// shown as the placeholder it is; the helper's "/helper" is not it (the
-	// program serves /from-each).
-	want = append(want, "GET /{prefix}/ping", "POST /{prefix}/items", "GET /shadow-status", "GET /shadow-body")
+	want = append(want, "GET /shadow-status", "GET /shadow-body")
 	want = append(want, wrong...)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("operations differ\n got  %v\n want %v", got, want)
 	}
 
-	// mountEach: the callback's own parameter shares the name of the helper's.
-	// The router mounted is the callback's argument, which is not known here,
-	// so nothing may be documented under /each; the helper's `sub` must not
-	// be taken for it (that was /each/stray).
+	// The callback's own parameter shares the name of the helper's, which must
+	// not be taken for it.
 	raw, _ := json.Marshal(out)
 	for _, bad := range []string{"418", "Wrong"} {
 		if strings.Contains(string(raw), bad) {
@@ -71,7 +67,7 @@ func TestTestdata_MountInGroupCallback(t *testing.T) {
 		if strings.Contains(op, "/helper") {
 			t.Errorf("%s: /helper is the helper's argument; the literal's own parameter of the same name is what is mounted", op)
 		}
-		if strings.Contains(op, "/each") {
+		if strings.Contains(op, "/each/stray") {
 			t.Errorf("%s: the router mounted under /each is the callback's own parameter; it is not the helper's", op)
 		}
 	}
