@@ -230,7 +230,7 @@ func TestTestdata_GenericReceiverConstructors(t *testing.T) {
 				{"GET", "/local", "", "200", kept},
 				{"GET", "/literal", "", "200", kept},
 				{"POST", "/hidden", keptT, "200", keptT},
-				{"POST", "/op", keptReq, "200", `{}`},
+				{"POST", "/op", prefix + `CreateReq"}`, "200", order},
 				{"POST", "/inline", keptReq, "200", user},
 				{"POST", "/inline-explicit", keptReq, "200", user},
 				{"POST", "/forwarded", keptReq, "200", `{"$ref":"#/components/schemas/Res"}`},

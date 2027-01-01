@@ -50,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A generic helper that calls another generic function is read.** With
+  `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
+  `body[Item](r)` documented no request body, no parameter that is read below it
+  and, for a helper that writes, no response. Nothing reported it. Each type
+  argument is read in the function that wrote it, so helpers that all call their
+  parameter `T` don't mix (#1150).
 - **Two middlewares that ask for two scopes of one scheme are both documented.**
   With a mapping to `oauth: [read]` and one to `oauth: [write]`, a route behind
   both asked for `write` only.
