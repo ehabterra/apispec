@@ -67,23 +67,18 @@ func loadSource(t *testing.T, source string) []*packages.Package {
 // The rounds of nested and recursive loops are counted together, so the work
 // stops growing with the bound of the loops.
 func TestNestedRecursiveLoopsAreBounded(t *testing.T) {
-	var instrs []int
-	for _, depth := range []string{"8", "1<<20"} {
-		res := Analyze(loadSource(t, strings.Replace(mounting, "DEPTH", depth, 1)))
-		// Without the count, depth 8 reads 1.1 million instructions and depth
-		// 16 more than five million; 1<<20 runs into maxInstrs.
-		if res.Instrs > 600_000 {
-			t.Errorf("depth %s read %d instructions", depth, res.Instrs)
-		}
-		if res.Lost == "" {
-			t.Errorf("depth %s: nothing says that routes can be missing", depth)
-		}
-		if len(res.Routes) == 0 {
-			t.Errorf("depth %s: the routes that were read are gone", depth)
-		}
-		instrs = append(instrs, res.Instrs)
+	res := Analyze(loadSource(t, strings.Replace(mounting, "DEPTH", "1<<20", 1)))
+	// Without the count depth 16 alone reads more than five million
+	// instructions, and this one runs into maxInstrs.
+	if res.Instrs > 2_500_000 {
+		t.Errorf("read %d instructions", res.Instrs)
 	}
-	t.Log(instrs)
+	// So many depths are then found that one route is served at too many
+	// places, and the run says it was not read to the end.
+	if res.Cut == "" {
+		t.Errorf("nothing says the program was not read to the end: %q", res.Lost)
+	}
+	t.Log(res.Instrs, res.Cut)
 }
 
 // Once the count is spent a loop and an iterator are read as a whole, and what

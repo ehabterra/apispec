@@ -28,16 +28,21 @@ import (
 // Limits on the work, all counted in total and not per depth: a chain of calls
 // is short even when the number of chains is not.
 const (
-	maxInstrs     = 30_000_000 // instructions read in one run
-	maxRounds     = 300        // rounds of one loop read one by one
-	maxUnrolled   = 50_000     // rounds of all loops read one by one, in all the programs
-	maxDepth      = 120        // calls inside calls
-	maxHelperSize = 400        // instructions of a helper that has no routing in it
-	maxHelperNest = 8          // such helpers inside each other
-	maxHelperCost = 4000       // instructions read for one call of such a helper, with all it calls
-	maxWrappers   = 30         // handlers around each other
-	maxArms       = 3          // branches followed one arm at a time in a function
-	maxElements   = 1024       // elements of a slice kept apart
+	maxInstrs = 30_000_000 // instructions read in one run
+	maxRounds = 300        // rounds of one loop read one by one
+	// maxUnrolled bounds the rounds of all loops read one by one, in all the
+	// programs. The most a real project was seen to need is 69,009 (gitea), the
+	// next 5,756 (portainer), so there is room for a project about three times
+	// gitea's size. At the limit, the 20-line program of #1308 takes 3.9 s and
+	// 94 MB.
+	maxUnrolled   = 200_000
+	maxDepth      = 120  // calls inside calls
+	maxHelperSize = 400  // instructions of a helper that has no routing in it
+	maxHelperNest = 8    // such helpers inside each other
+	maxHelperCost = 4000 // instructions read for one call of such a helper, with all it calls
+	maxWrappers   = 30   // handlers around each other
+	maxArms       = 3    // branches followed one arm at a time in a function
+	maxElements   = 1024 // elements of a slice kept apart
 )
 
 type interp struct {
