@@ -944,6 +944,10 @@ struct_literal_response GET /inline
 struct_literal_response GET /map
 struct_literal_response GET /shared-download.pdf
 struct_literal_response GET /shared-meta
+wrapper_handler_chi GET /first
+wrapper_handler_chi GET /second
+wrapper_handler_chi GET /third
+wrapper_handler_chi POST /items
 wrapper_handler_verb ANY /direct/both
 wrapper_handler_verb ANY /direct/create
 wrapper_handler_verb ANY /direct/delete

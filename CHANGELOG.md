@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A route that only the router model finds, registered by a wrapper that has the
+  name of a registration itself, is read from the outer call (#1314). The call
+  inside the wrapper was read as well and replaced the handler with the wrapper's
+  value of it, so the handler's own responses were missing.
 - **A route that only the router follower finds has its handler read.** With
   `modules := []module{{"/users", users}}` and `r.Route(m.prefix, m.routes)`,
   the routes of `users` were documented at the right address, but without

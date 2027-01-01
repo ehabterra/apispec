@@ -1501,6 +1501,7 @@ websocket_upgrade
 websocket_upgrade_fiber
   GET /reassigned
 wrapped_response
+wrapper_handler_chi
 wrapper_handler_verb
 wrapper_handler_verb_gin
 wrapper_mount_cross_pkg
