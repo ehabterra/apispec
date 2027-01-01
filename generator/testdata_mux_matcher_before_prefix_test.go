@@ -46,3 +46,22 @@ func TestTestdata_MuxMatcherBeforePrefix(t *testing.T) {
 		t.Errorf("reported: %v", left)
 	}
 }
+
+// TestTestdata_MuxPrefixNames pins that the placeholder of a prefix that is not
+// known does not take the name of a parameter the program declares: two in one path
+// were both {base}.
+func TestTestdata_MuxPrefixNames(t *testing.T) {
+	out, err := NewGenerator(spec.DefaultMuxConfig()).GenerateFromDirectory(filepath.Join("..", "testdata", "mux_prefix_names"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+	get := []string{"GET"}
+	assertExactOperations(t, out, map[string][]string{
+		"/a/{base}/{base2}/{wildcard}": get,
+		"/b/{base2}/{base}/{wildcard}": get,
+		"/c/{base}/{base2}/{wildcard}": get,
+		"/d/{base}/{base2}/{wildcard}": get,
+	})
+}

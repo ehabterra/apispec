@@ -1368,6 +1368,12 @@ func (e *Extractor) prefixLaterInChain(node TrackerNodeInterface) (prefix MountI
 		}
 		prefix, catchAll = e.prefixLaterInChain(child)
 		if info, ok := e.executeMountPattern(child); ok && info.Pattern.PathCatchAll != "" {
+			// As for a mount in a mount: a name that one of them declares
+			// stays, and a synthesized one yields to it.
+			info.Path, info.DynamicParams = disambiguateDynamicNames(
+				info.Path, info.DynamicParams, realParamNames(prefix.Path, prefix.DynamicParams), prefix.Path)
+			prefix.Path, prefix.DynamicParams = disambiguateDynamicNames(
+				prefix.Path, prefix.DynamicParams, templateParamNames(info.Path, info.DynamicParams))
 			prefix.Path = joinPaths(info.Path, prefix.Path)
 			prefix.DynamicParams = appendUniqueStrings(info.DynamicParams, prefix.DynamicParams...)
 			if catchAll == "" {
@@ -2681,10 +2687,12 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	// r.Methods("GET").PathPrefix("/files/").Handler(h).
 	if routeInfo.Path == "" && !routeInfo.PathEmpty && !routeInfo.PathFromMount && routeInfo.Handler != "" && !routeInfo.mayServeRouter {
 		if prefix, name := e.prefixLaterInChain(node); name != "" {
-			routeInfo.DynamicParams = appendUniqueStrings(routeInfo.DynamicParams, prefix.DynamicParams...)
+			outer := routeInfo.DynamicParams
 			routeInfo.PathUnresolved = pathIsAllPlaceholders(prefix.Path, prefix.DynamicParams)
 			routeInfo.Path = appendCatchAll(prefix.Path, name)
 			routeInfo.PathCatchAllAppended = true
+			routeInfo.DynamicParams = appendUniqueStrings(outer, prefix.DynamicParams...)
+			disambiguateLateResolvedPath(routeInfo, outer)
 		}
 	}
 

@@ -390,6 +390,10 @@ mux_path_prefix_handler GET /plain/item
 mux_path_prefix_handler GET /users/{id}/
 mux_path_prefix_handler GET /wrapped/
 mux_path_prefix_handler PUT /api/own
+mux_prefix_names GET /a/{base}
+mux_prefix_names GET /b/{base}
+mux_prefix_names GET /c
+mux_prefix_names GET /d/{base}
 mux_strip_prefix_mount ANY /static/
 mux_strip_prefix_mount GET /a/b/s
 mux_strip_prefix_mount GET /a/x/c/t
