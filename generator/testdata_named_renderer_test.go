@@ -17,6 +17,8 @@ package generator
 import (
 	"encoding/json"
 	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/spec"
@@ -34,6 +36,7 @@ func TestTestdata_NamedRenderer(t *testing.T) {
 		return `application/json {"$ref":"#/components/schemas/github_com_ehabterra_apispec_testdata_named_renderer_` + name + `"}`
 	}
 	user, text := ref("User"), `text/plain; charset=utf-8 {"type":"string"}`
+	xml := strings.Replace(user, "application/json", "application/xml", 1)
 	for path, want := range map[string]map[string]string{
 		"/status-first": {"201": user},
 		"/generic":      {"201": user},
@@ -48,19 +51,27 @@ func TestTestdata_NamedRenderer(t *testing.T) {
 		"/json":         {"200": user, "500": text},
 		"/find":         {"200": user, "500": text},
 		"/nothing":      {"204": ""},
+		// The write a helper's name stood for counts as deep as the name did.
+		"/mixed":  {"200": user + ", " + xml},
+		"/xml":    {"200": xml},
+		"/shadow": {"200": user},
+		// A declared type wins over the name's.
+		"/text": {"200": `text/plain {"type":"string","format":"binary"}`},
+		"/pdf":  {"200": `application/pdf {"type":"string","format":"binary"}`},
 	} {
 		got := map[string]string{}
 		for status, response := range opFor(pathItem(t, out, path), "GET").Responses {
 			got[status] = ""
-			for media, content := range response.Content {
+			for _, media := range slices.Sorted(maps.Keys(response.Content)) {
+				content := response.Content[media]
 				schema, err := json.Marshal(content.Schema)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if got[status] != "" {
-					t.Errorf("GET %s %s has more than one media type: %v", path, status, response.Content)
+					got[status] += ", "
 				}
-				got[status] = media + " " + string(schema)
+				got[status] += media + " " + string(schema)
 			}
 		}
 		if !maps.Equal(got, want) {

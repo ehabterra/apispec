@@ -398,6 +398,10 @@ type ResponseInfo struct {
 	// fixed default. Empty when it depends on bytes the analysis cannot see
 	// (see documentUndeclaredRawBytes).
 	RawMediaType string
+	// mediaTypeByName marks raw bytes whose media type is only what the helper's
+	// name says (see writtenByCode): a declaration of the handler's or the
+	// helper's still describes them.
+	mediaTypeByName bool
 
 	// DeclarationOnly marks a Content-Type declaration for a media type a
 	// serializer can produce (application/xml, application/yaml, text/plain).
@@ -3573,6 +3577,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		detached func() bool
 		// byName is set on a body that is known only by the helper's name.
 		byName bool
+		// depthCaller and depthChain say how deep the statement counts: where it
+		// is, or for a write that replaces a by-name body, where that was.
+		depthCaller, depthChain string
 	}
 
 	saved := route.Response
@@ -3636,7 +3643,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// to the right verb branch.
 			resp.File, resp.Line = file, line
 			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached, byName: byName})
+			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached, byName: byName, depthCaller: caller, depthChain: cand.chain})
 		}
 	}
 	route.Response = saved
@@ -3661,6 +3668,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				for _, at := range named[siteKey{g.sites[n-1], n}] {
 					if f := &frags[at]; writtenByCode(f.resp, f.sites, g.resp, g.sites) {
 						written[f.resp] = true
+						// Outer calls come later and win: the write stands
+						// where the outermost name it replaces stood.
+						g.depthCaller, g.depthChain = f.caller, f.chain
 					}
 				}
 			}
@@ -4088,7 +4098,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// always reports, as inEffect does, whether the bytes always follow the
 	// declaration.
 	declarationOf := func(f *fragment) (d *fragment, always bool) {
-		if !f.resp.RawBytes || f.resp.MediaTypeDeclared {
+		if !f.resp.RawBytes || f.resp.MediaTypeDeclared && !f.resp.mediaTypeByName {
 			return nil, false
 		}
 		d, always = inEffect(f)
@@ -4516,7 +4526,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	if len(unpaired) > 0 {
 		depths := e.handlerCallDepths(route)
 		depthOf := func(f *fragment) int {
-			if d, ok := depths[f.caller]; ok {
+			if d, ok := depths[f.depthCaller]; ok {
 				return d
 			}
 			return 1 << 20 // unreachable from the handler: deepest possible
@@ -4569,7 +4579,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				continue
 			}
 			// One sent to a recorder is no response of the handler's.
-			if d := frameDepth(g.chain); (ownDepth < 0 || d < ownDepth) && !isDetached(g) {
+			if d := frameDepth(g.depthChain); (ownDepth < 0 || d < ownDepth) && !isDetached(g) {
 				ownDepth = d
 			}
 		}
@@ -5341,10 +5351,15 @@ func requestIsConcrete(r *RequestInfo) bool {
 // body that is a PDF (issue #544). The bytes add nothing the declaration does
 // not already say: that a body exists, and that it is bytes.
 func declaredOverRawBytes(a, b *ResponseInfo) *ResponseInfo {
+	// Bytes under a name's media type give way to a header write only: beside
+	// another body they are a representation of their own.
+	raw := func(x, other *ResponseInfo) bool {
+		return x.RawBytes && (!x.mediaTypeByName || other.HeaderDeclaration)
+	}
 	switch {
-	case a.MediaTypeDeclared && b.RawBytes:
+	case a.MediaTypeDeclared && raw(b, a):
 		return a
-	case b.MediaTypeDeclared && a.RawBytes:
+	case b.MediaTypeDeclared && raw(a, b):
 		return b
 	}
 	return nil

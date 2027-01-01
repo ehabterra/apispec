@@ -58,7 +58,8 @@ func (e *Extractor) passesStatus(edge *metadata.CallGraphEdge, i int) bool {
 }
 
 // sendsAsStatus reports whether fn gives its parameter to a call that takes a
-// status there, itself or through a function it passes it to.
+// status there, itself or through a function it passes it to. A local of the
+// same name is not the parameter.
 func (e *Extractor) sendsAsStatus(fn, param string, seen map[[2]string]bool) bool {
 	if seen[[2]string{fn, param}] {
 		return false
@@ -68,7 +69,7 @@ func (e *Extractor) sendsAsStatus(fn, param string, seen map[[2]string]bool) boo
 		if inner, ok := conversionOperand(a); ok {
 			a = inner
 		}
-		return a != nil && a.GetKind() == metadata.KindIdent && a.GetName() == param
+		return a != nil && a.GetKind() == metadata.KindIdent && a.Param && a.GetName() == param
 	}
 	for _, edge := range e.tree.GetMetadata().Callers[fn] {
 		if idx := e.responseMatcherIndex(edgeOnlyNode{edge: edge}); idx >= 0 {
@@ -105,13 +106,14 @@ func sitesBelow(sites, at []codePos) bool {
 
 // writtenByCode reports whether f, known only by a helper's name, is the response
 // of a write in the helper's own code. That write keeps its status. The media type
-// is the name's (`HTML(w, page)`) when it is bytes that nobody declares one for.
+// is the name's (`HTML(w, page)`) when it is bytes, unless a Content-Type write
+// declares one.
 func writtenByCode(f *ResponseInfo, at []codePos, g *ResponseInfo, sites []codePos) bool {
 	if f.BodyType != g.BodyType || !sitesBelow(sites, at) {
 		return false
 	}
 	if g.RawBytes && !g.MediaTypeDeclared {
-		g.ContentType, g.RawBytes, g.MediaTypeDeclared = f.ContentType, false, true
+		g.ContentType, g.MediaTypeDeclared, g.mediaTypeByName = f.ContentType, true, true
 	}
 	return true
 }

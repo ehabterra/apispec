@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"github.com/ehabterra/apispec/testdata/named_renderer/render"
+	"github.com/ehabterra/apispec/testdata/named_renderer/write"
 )
 
 type User struct {
@@ -64,6 +65,14 @@ func (API) find(w http.ResponseWriter, r *http.Request, id string) {
 	render.JSON(w, r, User{Name: id})
 }
 
+func mixed(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Accept") == "application/json" {
+		_ = json.NewEncoder(w).Encode(User{})
+		return
+	}
+	write.XML(w, User{})
+}
+
 func main() {
 	h := http.HandleFunc
 	h("GET /status-first", func(w http.ResponseWriter, r *http.Request) { JSON(w, http.StatusCreated, User{}) })
@@ -85,5 +94,10 @@ func main() {
 	h("GET /json", func(w http.ResponseWriter, r *http.Request) { render.JSON(w, r, User{}) })
 	h("GET /find", func(w http.ResponseWriter, r *http.Request) { API{}.find(w, r, "1") })
 	h("GET /nothing", func(w http.ResponseWriter, r *http.Request) { render.XML(w, r) })
+	h("GET /mixed", mixed)
+	h("GET /xml", func(w http.ResponseWriter, r *http.Request) { write.XML(w, User{}) })
+	h("GET /shadow", func(w http.ResponseWriter, r *http.Request) { write.JSON(w, User{}) })
+	h("GET /text", func(w http.ResponseWriter, r *http.Request) { write.HTML(w, []byte("x")) })
+	h("GET /pdf", func(w http.ResponseWriter, r *http.Request) { write.Data(w, []byte("x")) })
 	_ = http.ListenAndServe(":8080", nil)
 }
