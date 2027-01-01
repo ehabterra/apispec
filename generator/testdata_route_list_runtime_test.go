@@ -46,9 +46,10 @@ func TestTestdata_RouteListRuntime(t *testing.T) {
 		"/api/kept":        {"POST"},   // read as a whole entry
 		"/api/last":        {"DELETE"}, // where the file has none; reported too
 		"/same/{path}":     {"GET"},    // known, from the call that also takes the list
+		"/picked/{pick}":   {"GET"},    // one entry, which a helper picks
 	})
 	reportsListed(t, gen, "DELETE /api/{Pattern}", "GET /api/added/{Pattern}", "GET /api/{Pattern}",
-		"GET /same/{path}", "PATCH /api/{Pattern}", "POST /api/{Pattern}", "PUT /api/{n}")
+		"GET /same/{path}", "PATCH /api/{Pattern}", "POST /api/{Pattern}", "PUT /api/{n}", "PUT /picked/{pick}")
 }
 
 // TestTestdata_RouteListRuntimeBesideKnown pins a known path that reads like an

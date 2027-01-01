@@ -46,6 +46,7 @@ type interp struct {
 
 	st      *node
 	stack   []*ssa.Function
+	rounds  int       // the loops being read, in every function of stack
 	own     uint32    // see node
 	rec     *recorder // watches the innermost helper
 	memos   map[memoKey][]*memo
@@ -447,7 +448,9 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		f.open[h.Index] = false
 		this := &round{l: l}
 		f.inside = append(f.inside, this)
+		in.rounds++
 		in.region(f, l, h)
+		in.rounds--
 		f.inside = f.inside[:len(f.inside)-1]
 		if in.over {
 			break
@@ -784,6 +787,21 @@ func (in *interp) holeName(c *cell) string {
 		return entryMark + c.label()
 	}
 	return c.label()
+}
+
+// entryOf says what an index that is not followed gives: one entry of the list,
+// or any. A number in a loop may be the one of its first round.
+func (in *interp) entryOf(f *frame, index ssa.Value) string {
+	if _, written := index.(*ssa.Const); written {
+		return "value"
+	}
+	if _, known := in.number(in.val(f, index)); known {
+		in.once() // the same call means another thing in a loop
+		if in.rounds == 0 {
+			return "value"
+		}
+	}
+	return "element"
 }
 
 // inEntry reports whether a cell is in an entry of a list, or in a copy of one.
@@ -1190,11 +1208,7 @@ func (in *interp) step(f *frame, ins ssa.Instruction) {
 		for _, id := range in.val(f, x.X) {
 			c, off, n, ok := in.sequence(in.atoms[id])
 			if !ok {
-				what := "element"
-				if _, one := x.Index.(*ssa.Const); one {
-					what = "value"
-				}
-				out = in.join(out, in.unk(what))
+				out = in.join(out, in.unk(in.entryOf(f, x.Index)))
 				continue
 			}
 			if n == 0 {

@@ -31,6 +31,8 @@ func load() (c config) {
 
 func add(g *gin.RouterGroup, r route) { g.GET(r.Pattern, h) }
 
+func pick(names []string, i int) string { return names[i] }
+
 func at(g *gin.RouterGroup, path string) { g.GET(path, h) }
 
 func main() {
@@ -90,5 +92,14 @@ func main() {
 		at(s, x.Pattern)
 	}
 	at(s, "/:Pattern")
+
+	// One entry, and each of them, through the same helper.
+	p := r.Group("/picked")
+	if len(c.Names) > 0 {
+		p.GET(pick(c.Names, 0), h)
+	}
+	for i := range c.Names {
+		p.PUT(pick(c.Names, i), h)
+	}
 	_ = r.Run()
 }
