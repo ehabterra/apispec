@@ -1,0 +1,229 @@
+// Package main exercises a destination variable that is written more than once:
+// a body is the response unless every value it can hold when it is read is
+// io.Discard (issue #1042).
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+)
+
+type Item struct {
+	Name string `json:"name"`
+}
+
+// The writer is the value written last.
+func discardThenWriter(w http.ResponseWriter, r *http.Request) {
+	var out io.Writer
+	out = io.Discard
+	out = w
+	_ = json.NewEncoder(out).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// An alias takes the value the variable holds then.
+func alias(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	out := dst
+	dst = io.Discard
+	_ = json.NewEncoder(out).Encode(Item{})
+	_ = dst
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// So does an encoder.
+func encoderVariable(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	enc := json.NewEncoder(dst)
+	dst = io.Discard
+	_ = enc.Encode(Item{})
+	_ = dst
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// One path keeps the writer.
+func conditional(w http.ResponseWriter, r *http.Request) {
+	var out io.Writer = w
+	if r.URL.RawQuery == "" {
+		out = io.Discard
+	}
+	_ = json.NewEncoder(out).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// So does a switch with one case that discards.
+func switched(w http.ResponseWriter, r *http.Request) {
+	var out io.Writer = w
+	switch {
+	case r.URL.RawQuery == "":
+		out = io.Discard
+	}
+	_ = json.NewEncoder(out).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Which of two encoders writes is not known.
+func encoderReassigned(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	enc := json.NewEncoder(dst)
+	_ = enc.Encode(Item{})
+	dst = io.Discard
+	enc = json.NewEncoder(dst)
+	_ = enc
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A later write does not take the body back.
+func discardAfter(w http.ResponseWriter, r *http.Request) {
+	var out io.Writer = w
+	_ = json.NewEncoder(out).Encode(Item{})
+	out = io.Discard
+	_ = out
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A goto passes the overwrite by.
+func jumped(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	if r.URL.RawQuery == "" {
+		goto encode
+	}
+	dst = io.Discard
+encode:
+	_ = json.NewEncoder(dst).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// The next turn of a loop sees a write below the encode.
+func looped(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = io.Discard
+	for range 2 {
+		_ = json.NewEncoder(dst).Encode(Item{})
+		dst = w
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Arms of one conditional both run, on different turns.
+func loopArms(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = io.Discard
+	for i := range 2 {
+		if i == 0 {
+			dst = w
+		} else {
+			_ = json.NewEncoder(dst).Encode(Item{})
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A range clause writes the variable.
+func ranged(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	dst = io.Discard
+	for _, dst = range []io.Writer{w} {
+	}
+	_ = json.NewEncoder(dst).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A function literal writes when it is called.
+func reassignedByClosure(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = io.Discard
+	set := func() { dst = w }
+	dst = io.Discard
+	set()
+	_ = json.NewEncoder(dst).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// It reads then, too.
+func readByClosure(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = io.Discard
+	write := func() {
+		_ = json.NewEncoder(dst).Encode(Item{})
+	}
+	dst = w
+	write()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A deferred literal runs after every write.
+func deferred(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = io.Discard
+	defer func() {
+		_ = json.NewEncoder(dst).Encode(Item{})
+	}()
+	dst = w
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A name declared by an if statement is another variable.
+func initStatement(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	if dst := io.Discard; r.URL.RawQuery == "" {
+		_ = dst
+	}
+	_ = json.NewEncoder(dst).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Issue #1042.
+func overwritten(w http.ResponseWriter, r *http.Request) {
+	var out io.Writer = w
+	out = io.Discard
+	_ = json.NewEncoder(out).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Every path passes the overwrite.
+func armOverwritten(w http.ResponseWriter, r *http.Request) {
+	var out io.Writer = w
+	if r.URL.RawQuery == "" {
+		out = w
+	}
+	out = io.Discard
+	_ = json.NewEncoder(out).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// The alias is made after the overwrite.
+func aliasOfDiscard(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	dst = io.Discard
+	out := dst
+	_ = json.NewEncoder(out).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A deferred call takes its encoder where it is written.
+func deferredCall(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	dst = io.Discard
+	defer json.NewEncoder(dst).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func main() {
+	http.HandleFunc("GET /discardThenWriter", discardThenWriter)
+	http.HandleFunc("GET /alias", alias)
+	http.HandleFunc("GET /encoderVariable", encoderVariable)
+	http.HandleFunc("GET /encoderReassigned", encoderReassigned)
+	http.HandleFunc("GET /conditional", conditional)
+	http.HandleFunc("GET /switched", switched)
+	http.HandleFunc("GET /discardAfter", discardAfter)
+	http.HandleFunc("GET /jumped", jumped)
+	http.HandleFunc("GET /looped", looped)
+	http.HandleFunc("GET /loopArms", loopArms)
+	http.HandleFunc("GET /ranged", ranged)
+	http.HandleFunc("GET /reassignedByClosure", reassignedByClosure)
+	http.HandleFunc("GET /readByClosure", readByClosure)
+	http.HandleFunc("GET /deferred", deferred)
+	http.HandleFunc("GET /initStatement", initStatement)
+	http.HandleFunc("GET /overwritten", overwritten)
+	http.HandleFunc("GET /armOverwritten", armOverwritten)
+	http.HandleFunc("GET /aliasOfDiscard", aliasOfDiscard)
+	http.HandleFunc("GET /deferredCall", deferredCall)
+	_ = http.ListenAndServe(":8080", nil)
+}
