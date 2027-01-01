@@ -488,7 +488,10 @@ func main() {
 ## Limits and performance
 
 APISpec bounds its own analysis, so a deep or cyclic call graph produces a
-truncation warning instead of a hang. The defaults suit most projects; very
+truncation warning instead of a hang. Behind those budgets is one limit on the
+whole run: `--timeout` (default `1h`) and `--max-memory` (default three quarters
+of the machine's memory). A run that passes one writes no document, says where it
+was, and exits with code 4, as does one ended with Ctrl+C. The defaults suit most projects; very
 large ones need the node budgets raised.
 
 | Parameter | Default | Flag | When it runs out |

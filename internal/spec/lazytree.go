@@ -1969,6 +1969,7 @@ func (n *LazyNode) GetArgument() *metadata.CallArgument { return n.arg }
 // call sites ever ask for it, and a field costs 8 bytes on every one of the
 // millions of nodes a real service materialises.
 func (n *LazyNode) GetTypeParamMap() map[string]string {
+	n.tree.meta.Guard().Check()
 	if cached, ok := n.tree.typeParams[n]; ok {
 		return cached
 	}
@@ -2384,6 +2385,9 @@ func (t *LazyTree) boundSpecVariants(spec childSpec) []childSpec {
 func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	if n.expanded {
 		return n.children
+	}
+	if run := n.tree.meta.Guard(); run.Stopped() {
+		run.Abort("calls under " + n.tree.keyString(n.key))
 	}
 	// Two budgets, and which one applies depends on where this node sits. Above
 	// every route registration the WIRING budget bounds the walk that finds them;

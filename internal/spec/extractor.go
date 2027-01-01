@@ -17,6 +17,7 @@ package spec
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/ehabterra/apispec/internal/guard"
 	"hash/maphash"
 	"maps"
 	"net/http"
@@ -537,6 +538,7 @@ type mountVisit struct {
 
 // Extractor provides a cleaner, more modular approach to extraction
 type Extractor struct {
+	run    *guard.Guard  // the run's; nil outside one
 	placed []PlacedRoute // where the program serves its routes (placeRoutes)
 	// unmetRoutes are the ones no registration was found for (walkUnmet).
 	unmetRoutes []PlacedRoute
@@ -715,10 +717,12 @@ type Extractor struct {
 // NewExtractor creates a new refactored extractor
 func NewExtractor(tree TrackerTreeInterface, cfg *APISpecConfig) *Extractor {
 	contextProvider := NewContextProvider(tree.GetMetadata())
+	run := tree.GetMetadata().Guard()
 	schemaMapper := NewSchemaMapper(cfg)
 	overrideApplier := NewOverrideApplier(cfg)
 
 	extractor := &Extractor{
+		run:             run,
 		tree:            tree,
 		cfg:             cfg,
 		contextProvider: contextProvider,
@@ -988,6 +992,7 @@ func (e *Extractor) traverseForRoutes(node TrackerNodeInterface, mountPath strin
 // frame: the stack above it is not the subtree's ancestry, so the frame starts
 // over at the subtree.
 func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, parentFrame fwdFrame, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+	e.run.Check()
 	if node == nil {
 		return
 	}
@@ -2541,6 +2546,9 @@ func (e *Extractor) mountScopedSubtree(target TrackerNodeInterface, scope *field
 // from (forwardingFrames), the zero frame when it forwards none.
 func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, routeInfo *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
 	e.routeVisits++
+	if e.run != nil {
+		e.run.At("route " + routeInfo.Method + " " + mountPath + routeInfo.Path)
+	}
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
 	routeInfo.Node = node
@@ -3293,6 +3301,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		value = e.selectValue(handler, routeNode)
 	}
 	for _, child := range children {
+		e.run.Check()
 		opensHandler, ruledOut := value.judge(child)
 		if ruledOut {
 			continue
@@ -3573,6 +3582,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		detached func() bool
 	}
 
+	// Pairing compares fragments with each other, so it can run long without
+	// reading anything new. It is polled where a fragment is looked at.
+	poll := func() {
+		if e.run.Stopped() {
+			e.run.Abort("the responses of " + route.Method + " " + route.Path)
+		}
+	}
 	saved := route.Response
 	var frags []fragment
 	// A struct key, not one string: a key composed per fragment allocated
@@ -3584,6 +3600,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	}
 	seen := map[fragKey]bool{}
 	for _, cand := range candidates {
+		poll()
 		route.Response = map[string]*ResponseInfo{} // pure extraction: no slot peeking
 		resps := e.extractResponsesMatched(cand.node, route)
 		file, line, col := calleePosition(cand.node)
@@ -3703,6 +3720,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// which is what a header write it follows is attached to (issue #363).
 	sentAs := map[*fragment]int{}
 	store := func(resp *ResponseInfo, statusStated bool) {
+		poll()
 		slot := fmt.Sprintf("%d", resp.StatusCode)
 		existing := route.Response[slot]
 		storedAt[slot]++
@@ -3829,6 +3847,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	declared := map[string][]*fragment{}
 	moved := map[*ResponseInfo]bool{}
 	posOf := func(f *fragment) stmtPos {
+		poll()
 		return stmtPos{at: codePos{file: f.file, line: f.line, col: f.col}, inner: f.inner, caller: f.caller}
 	}
 	// chain -> its Content-Type declarations that take effect, in source

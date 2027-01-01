@@ -439,6 +439,16 @@ registration site on stderr and comes back from `Generator.UnresolvedPaths()`.
 For the other gaps on this page, assume that nothing reports them and `--strict`
 passes, unless the item says otherwise.
 
+## A run that does not end
+
+A run is stopped at one hour, or at three quarters of the machine's memory, and
+writes no document (`--timeout`, `--max-memory`). The stop is seen at once in
+apispec's own loops. Two things take longer: a `go list` with a compiler still
+running is given five seconds before it is killed, and the building of one
+package's SSA form by `golang.org/x/tools` cannot be interrupted; the command
+then exits by itself. There is no configuration-file key for these limits, as for
+the other limits: use the flags or the library.
+
 ## Guardrails worth having
 
 `--strict` catches what APISpec itself knows it missed; the rest of this list

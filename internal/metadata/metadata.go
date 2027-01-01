@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"fmt"
+	"github.com/ehabterra/apispec/internal/guard"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -247,6 +248,13 @@ type VerboseLogger interface {
 // paths, which is only a heuristic and mis-detects when third-party packages
 // are analyzed alongside the project (see the inference block below).
 func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, importPaths map[string]string, fset *token.FileSet, logger VerboseLogger, modulePath, moduleDir string) *Metadata {
+	return GenerateMetadataGuarded(pkgs, fileToInfo, importPaths, fset, logger, modulePath, moduleDir, nil)
+}
+
+// GenerateMetadataGuarded is GenerateMetadataWithLogger inside a run that has a
+// guard. The metadata keeps it, so the layers that read the metadata poll it
+// too.
+func GenerateMetadataGuarded(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, importPaths map[string]string, fset *token.FileSet, logger VerboseLogger, modulePath, moduleDir string, run *guard.Guard) *Metadata {
 	funcMap := BuildFuncMap(pkgs)
 
 	if logger != nil {
@@ -335,6 +343,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 		// External-type facts discovered during the type walk.
 		ExternalTypes: make(map[string]ExternalTypeFact),
 	}
+	metadata.StringPool.guard = run
 
 	// Process packages and files in sorted order: both maps' iteration order
 	// would otherwise decide string-pool interning order (and therefore the
@@ -374,6 +383,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 		// First pass: collect all methods
 		for _, fileName := range sortedFileNames {
+			run.At("file " + fileName)
 			file := files[fileName]
 			info := fileToInfo[file]
 			for _, decl := range file.Decls {
@@ -471,6 +481,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 		// Second pass: process each file
 		for _, fileName := range sortedFileNames {
+			run.At("file " + fileName)
 			file := files[fileName]
 			info := fileToInfo[file]
 			fullPath := buildFullPath(importPaths[pkgName], fileName)

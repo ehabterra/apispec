@@ -2422,6 +2422,10 @@ const generateSchemaFromTypeKey = "generateSchemaFromType"
 // generateSchemaFromType generates an OpenAPI schema from a metadata type
 func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
 	schemas := map[string]*Schema{}
+	if run := meta.Guard(); run != nil {
+		run.At("type " + key)
+		run.Check()
+	}
 
 	if visitedTypes == nil {
 		visitedTypes = map[string]bool{}
@@ -4667,6 +4671,7 @@ const mapGoTypeToOpenAPISchemaKey = "mapGoTypeToOpenAPISchema"
 
 // mapGoTypeToOpenAPISchema maps Go types to OpenAPI schemas
 func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
+	meta.Guard().Check()
 	schemas := map[string]*Schema{}
 	var schema *Schema
 

@@ -16,6 +16,7 @@ package routermodel
 
 import (
 	"cmp"
+	runguard "github.com/ehabterra/apispec/internal/guard"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -37,6 +38,7 @@ type slicer struct {
 	info    map[*types.Package]*packages.Package
 	scanned map[*ssa.Package]bool
 	failed  bool // a package could not be built
+	run     *runguard.Guard
 
 	funcs   []*ssa.Function
 	known   map[*ssa.Function]bool
@@ -73,8 +75,9 @@ type invoke struct {
 	name string
 }
 
-func newSlicer(pkgs []*packages.Package, tab *table) *slicer {
+func newSlicer(pkgs []*packages.Package, tab *table, run *runguard.Guard) *slicer {
 	s := &slicer{
+		run:    run,
 		tab:    tab,
 		module: map[*types.Package]*ssa.Package{}, info: map[*types.Package]*packages.Package{}, scanned: map[*ssa.Package]bool{},
 		known: map[*ssa.Function]bool{}, callers: map[*ssa.Function][]*ssa.Function{},
@@ -301,6 +304,7 @@ func (s *slicer) namesRouter(o types.Object) bool {
 // build makes the SSA form of a package and records its calls. It is also used
 // later, for a package that turns out to hold a small helper.
 func (s *slicer) build(p *ssa.Package) {
+	s.run.Check()
 	if p == nil || s.scanned[p] || s.failed {
 		return
 	}
@@ -352,6 +356,7 @@ func (s *slicer) buildSSA(p *ssa.Package) (ok bool) {
 }
 
 func (s *slicer) add(fn *ssa.Function) {
+	s.run.Check()
 	if fn == nil || s.known[fn] || len(fn.Blocks) == 0 {
 		return
 	}

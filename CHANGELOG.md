@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A limit on the time and the memory of a whole run, and cancelling that works
+  at once.** `--timeout` (an hour unless set) and `--max-memory` (three quarters
+  of the machine's memory) stop a run that would not end. It writes no document,
+  says which stage it was in and what it was reading, and exits with code 4.
+  Ctrl+C, and cancelling in the UI or through the library
+  (`GenerateFromDirectoryContext`), take effect in every stage, and the `go list`
+  that loads the packages is ended with the run. No normal project meets the
+  defaults (#1298).
+
 - **Your own auth middleware is documented from its code, without a mapping.** A
   middleware that reads `r.BasicAuth()`, a `Bearer` token, or a header, query value
   or cookie with a constant name, and answers 401 to every request without it, gives

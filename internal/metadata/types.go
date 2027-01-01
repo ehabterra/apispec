@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"fmt"
+	"github.com/ehabterra/apispec/internal/guard"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -70,6 +71,26 @@ const (
 type StringPool struct {
 	strings map[string]int
 	values  []string
+	// guard is the run's, polled on every read: nearly every loop of the
+	// metadata and spec layers reads the pool, so a stop reaches loops that
+	// have no poll of their own (#1298). Nil outside a run.
+	guard *guard.Guard
+}
+
+// Guard is the guard of the run that made the metadata, nil when there is none.
+func (m *Metadata) Guard() *guard.Guard {
+	if m == nil {
+		return nil
+	}
+	return m.StringPool.Guard()
+}
+
+// Guard is the guard of the run that made the pool, nil when there is none.
+func (sp *StringPool) Guard() *guard.Guard {
+	if sp == nil {
+		return nil
+	}
+	return sp.guard
 }
 
 func NewStringPool() *StringPool {
@@ -112,6 +133,7 @@ func (sp *StringPool) reserveEmpty() {
 const NoString = -1
 
 func (sp *StringPool) Get(s string) int {
+	sp.guard.Check()
 	if s == "" {
 		return NoString
 	}
@@ -132,6 +154,7 @@ func (sp *StringPool) Get(s string) int {
 }
 
 func (sp *StringPool) GetString(idx int) string {
+	sp.guard.Check()
 	if idx >= 0 && idx < len(sp.values) {
 		return sp.values[idx]
 	}
