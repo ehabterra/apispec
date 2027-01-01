@@ -216,8 +216,9 @@ func echoTable() *Framework {
 				{Names: verbNames, Do: Register, Verb: VerbName, Handler: 1, MW: 2},
 				{Names: `Any`, Do: Register, Handler: 1, MW: 2},
 				{Names: `Add|Match`, Do: Register, Verb: VerbArg, Path: 1, Handler: 2, MW: 3},
-				{Names: `Static|StaticFS`, Do: Register, Verbs: []string{"GET"}, PathSuffix: "*", Handler: None, MW: None},
-				{Names: `File|FileFS`, Do: Register, Verbs: []string{"GET"}, Handler: None, MW: None},
+				{Names: `Static|StaticFS`, Do: Register, Verbs: []string{"GET"}, PathSuffix: "*", Handler: None, MW: 2}, // since v5
+				{Names: `File`, Do: Register, Verbs: []string{"GET"}, Handler: None, MW: 2},
+				{Names: `FileFS`, Do: Register, Verbs: []string{"GET"}, Handler: None, MW: 3},
 				{Names: `Group`, Do: Group, MW: 1, Callback: None, Returns: "group"},
 				{Names: `Host`, Do: Group, Path: None, MW: 1, Callback: None, Returns: "group"},
 				{Names: `Use|Pre`, Do: Use, Path: None, MW: 0},
