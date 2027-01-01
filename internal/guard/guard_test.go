@@ -90,6 +90,13 @@ func TestSync(t *testing.T) {
 	}
 	g.Close()
 
+	// The memory is read at once: the watcher here would take an hour.
+	g = start(context.Background(), Limits{MaxMemory: 1 << 30}, func() uint64 { return 2 << 30 }, time.Hour)
+	if err := run(g); err == nil || !strings.Contains(err.Error(), "memory limit") {
+		t.Errorf("got %v", err)
+	}
+	g.Close()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	g = Start(ctx, Limits{})
 	defer g.Close()

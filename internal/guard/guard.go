@@ -259,8 +259,10 @@ func (g *Guard) Abort(place string) {
 	}
 }
 
-// Sync is Check between stages: it looks at the context and the clock itself,
-// so a stop is acted on even if the watcher has not been scheduled yet.
+// Sync is Check between stages: it looks at the context, the clock and the
+// memory itself, so a stop is acted on even if the watcher has not come to it
+// yet — a run can end between two of its readings. Reading the memory costs
+// far more than a Check, so Sync is not for loops.
 func (g *Guard) Sync() {
 	if g == nil {
 		return
@@ -269,6 +271,8 @@ func (g *Guard) Sync() {
 		g.stop(Cancelled, err)
 	} else if g.limits.Timeout > 0 && time.Since(g.started) > g.limits.Timeout {
 		g.stop(TimeLimit, nil)
+	} else if g.used() > g.limits.MaxMemory {
+		g.stop(MemoryLimit, nil)
 	}
 	g.Check()
 }
