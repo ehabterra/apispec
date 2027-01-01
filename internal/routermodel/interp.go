@@ -60,7 +60,6 @@ type interp struct {
 	// cutShort is set when something was read with less care because the run
 	// had spent its rounds.
 	cutShort bool
-	crowded  bool      // a route is served at more places than are listed
 	own      uint32    // see node
 	rec      *recorder // watches the innermost helper
 	memos    map[memoKey][]*memo

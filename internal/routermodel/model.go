@@ -410,26 +410,9 @@ type place struct {
 
 func (in *interp) routes() (out []Route) {
 	var raw []string // the path of each route, its holes still marked
-	// The routes of one router behind the same middleware are served at the same
-	// places, which are built once.
-	type behind struct {
-		on *object
-		mw string
-	}
-	built := map[behind][]place{}
 	for _, r := range in.regList {
-		// A model that stopped is not used, so nothing more is built for it.
-		if in.crowded {
-			break
-		}
 		own := in.verbsOf(r.on, r.verbs)
-		key := behind{r.on, fmt.Sprint(r.mw)}
-		at, done := built[key]
-		if !done {
-			at = in.places(r.on, r.mw, "", map[*object]bool{})
-			built[key] = at
-		}
-		for _, p := range at {
+		for _, p := range in.places(r.on, r.mw, "", map[*object]bool{}) {
 			verbs := own
 			if p.limited {
 				if verbs = both(own, p.verbs); len(verbs) == 0 {
@@ -597,9 +580,6 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 		}
 	}
 	for _, l := range links {
-		if in.crowded {
-			break
-		}
 		full := root.fw.join(l.path, root.fw.join(at, rest))
 		if l.whole && !below(l.covers, full) {
 			in.note(o.pos, "never served: requests for "+render(l.covers)+" keep that prefix, and the router below it has "+render(root.fw.join(at, rest)))
@@ -619,8 +599,7 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 		if l.on != nil {
 			limit = in.verbsOf(l.on, l.verbs)
 		}
-		above := in.places(l.parent, l.mw, full, busy)
-		for _, up := range above {
+		for _, up := range in.places(l.parent, l.mw, full, busy) {
 			p := up
 			if len(limit) > 0 {
 				p.verbs = limit
@@ -645,7 +624,6 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 			p.unknown, p.lost = cmp.Or(up.unknown, why), up.lost || root.unknown
 			out = append(out, p)
 			if len(out) >= maxPlaces {
-				in.crowded = true
 				in.stop("a route is served at too many places")
 				in.note(o.pos, "served at too many places; the rest is left out")
 				return out
