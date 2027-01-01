@@ -122,19 +122,80 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 		}
 		groups[site].routes = append(groups[site].routes, r)
 	}
+	// A helper can be found at its call, with the handler the call passes, and at
+	// the registration inside it, where another call led and the handler is a
+	// parameter. A route is placed where the most is known of its handler.
+	const named, taken = 2, 1
+	twins := newTwins(routes, placed)
+	knows := func(site string, i int) (best int) {
+		p := placed[i]
+		for _, r := range groups[site].routes {
+			switch {
+			case r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound &&
+				(handlerName(r) == p.Handler || endsIn(plainPath(p.Path), twins.served[r]) && !otherHandler(r, p, placed)):
+				return named
+			case twins.of(r, p) != nil:
+				best = taken
+			}
+		}
+		return best
+	}
+	sites := map[int][]string{}
+	for _, site := range order {
+		for _, i := range groups[site].placed {
+			sites[i] = append(sites[i], site)
+		}
+	}
+	poorer := map[string]map[int]string{} // site -> route -> the site that knows more
+	for i, at := range sites {
+		if len(at) < 2 {
+			continue
+		}
+		best, most := "", 0
+		known := make([]int, len(at))
+		for n, site := range at {
+			if known[n] = knows(site, i); known[n] > most {
+				best, most = site, known[n]
+			}
+		}
+		for n, site := range at {
+			if known[n] < most {
+				if poorer[site] == nil {
+					poorer[site] = map[int]string{}
+				}
+				poorer[site][i] = best
+			}
+		}
+	}
+	elsewhere := map[string][]string{} // the other sites that the routes of one are placed at
 	var mounts []*RouteInfo
 	through := map[string]bool{}
 	for _, site := range order {
 		g := groups[site]
+		g.placed = slices.DeleteFunc(slices.Clone(g.placed), func(i int) bool {
+			at, ok := poorer[site][i]
+			if ok {
+				elsewhere[site] = append(elsewhere[site], at)
+			}
+			return ok
+		})
+		if len(g.placed) == 0 {
+			continue
+		}
 		for _, i := range g.placed {
 			for _, at := range placed[i].Through {
 				through[at] = true
 			}
 		}
 		if slices.ContainsFunc(g.placed, func(i int) bool { return !placed[i].Mount }) {
-			out = append(out, e.placeSite(g.routes, g.placed, placed)...)
+			out = append(out, e.placeSite(g.routes, g.placed, placed, twins)...)
 		} else {
 			mounts = append(mounts, g.routes...)
+		}
+	}
+	for site, others := range elsewhere {
+		if len(groups[site].placed) == 0 && !slices.ContainsFunc(others, func(at string) bool { return !e.settledSites[at] }) {
+			e.settledSites[site] = true
 		}
 	}
 	// A mount is the routes of the router behind it. Where none of them is
@@ -182,7 +243,7 @@ func registrationPosition(r *RouteInfo) string {
 }
 
 // placeSite places the routes found at one call.
-func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute) []*RouteInfo {
+func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute, twins twins) []*RouteInfo {
 	var out []*RouteInfo
 	none, known := true, true
 	for n, i := range at {
@@ -220,6 +281,9 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 			e.unmetRoutes = append(e.unmetRoutes, p)
 			continue
 		}
+		if twin := twins.of(best, p); twin != nil {
+			best = twin
+		}
 		one := placeOne(best, p)
 		e.placing = true
 		known = e.guardPlaced(one, p) && known
@@ -230,12 +294,86 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		if e.settledSites == nil {
 			e.settledSites = map[string]bool{}
 		}
-		e.settledSites[registrationPosition(out[0])] = true
+		e.settledSites[registrationPosition(found[0])] = true
 	}
 	if len(out) == 0 && none {
 		return found
 	}
 	return out
+}
+
+// twins finds the routes that stand for another one.
+type twins struct {
+	served map[*RouteInfo]string   // the path of each, as plainPath has it
+	at     map[string][]*RouteInfo // those with a variable as the handler, by that path
+	placed []PlacedRoute
+}
+
+func newTwins(routes []*RouteInfo, placed []PlacedRoute) twins {
+	t := twins{map[*RouteInfo]string{}, map[string][]*RouteInfo{}, placed}
+	for _, r := range routes {
+		path := servedPath(r)
+		t.served[r] = path
+		if r.handlerVar != "" && r.Node != nil && r.Node.GetEdge() != nil {
+			t.at[path] = append(t.at[path], r)
+		}
+	}
+	return t
+}
+
+// of is the route that the walk found at another call of the helper that r is
+// registered in, and for the same call of that helper. One that takes its verbs in a
+// text registers a list of them in a loop, and a single one without: the walk
+// comes to one of the two and reads the handler there, and p is served by the
+// other. Both register the same path with the same variable as the handler.
+func (ts twins) of(r *RouteInfo, p PlacedRoute) *RouteInfo {
+	if !r.HandlerVariable || r.handlerVar == "" {
+		return nil
+	}
+	at, path := slices.Index(p.Sites, registrationPosition(r)), plainPath(p.Path)
+	if at < 1 || ts.served[r] == path {
+		return nil
+	}
+	for _, t := range ts.at[path] {
+		if t == r || t.handlerVar != r.handlerVar ||
+			t.Node.GetEdge().Caller.ID() != r.Node.GetEdge().Caller.ID() {
+			continue
+		}
+		for n := t.Node.GetParent(); n != nil; n = n.GetParent() {
+			if edge := n.GetEdge(); edge != nil && t.Metadata.StringPool.GetString(edge.Position) == p.Sites[at-1] && !otherHandler(t, p, ts.placed) && readsHandler(n, t.Metadata, p) {
+				return t
+			}
+		}
+	}
+	return nil
+}
+
+// maxTwinNodes bounds how much of a route's calls readsHandler looks at.
+const maxTwinNodes = 4000
+
+// readsHandler reports whether the walk came into a handler of p below n. Two
+// variables of one name can hold two handlers. Nothing tells them apart where the
+// model knows no name of the handler: a function literal can be what a wrapper
+// makes of any of them.
+func readsHandler(n TrackerNodeInterface, meta *metadata.Metadata, p PlacedRoute) bool {
+	if len(p.Handlers) == 0 || slices.ContainsFunc(p.Handlers, func(fn PlacedFunc) bool { return fn.Literal != "" }) {
+		return true
+	}
+	text := meta.StringPool.GetString
+	queue := []TrackerNodeInterface{n}
+	for seen := 0; seen < len(queue) && seen < maxTwinNodes; seen++ {
+		n := queue[seen]
+		if edge := n.GetEdge(); edge != nil {
+			caller := PlacedFunc{
+				Pkg: text(edge.Caller.Pkg), Name: text(edge.Caller.Name), Recv: strings.TrimPrefix(text(edge.Caller.RecvType), "*"),
+			}
+			if slices.Contains(p.Handlers, caller) {
+				return true
+			}
+		}
+		queue = append(queue, n.GetChildren()...)
+	}
+	return false
 }
 
 // otherHandler reports whether a found route has the handler of another placed
@@ -283,6 +421,12 @@ func fits(r *RouteInfo, p PlacedRoute) int {
 		score += 100
 	}
 	return score
+}
+
+// endsIn reports whether tail is path, or the end of it that a call says when the
+// group it is made in has the rest.
+func endsIn(path, tail string) bool {
+	return path == tail || strings.Trim(tail, "/") != "" && strings.HasPrefix(tail, "/") && strings.HasSuffix(path, tail)
 }
 
 func servedPath(r *RouteInfo) string { return plainPath(joinPaths(r.MountPath, r.Path)) }

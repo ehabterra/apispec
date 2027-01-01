@@ -590,6 +590,15 @@ placed_guard_chi GET /three main.configured.func1,main.readScope,main.writeScope
 placed_guard_chi GET /two-keys main.configured.func1,main.configured.func1
 placed_guard_chi GET /verbs
 placed_guard_chi POST /verbs main.logged
+placed_helper_chi GET /a/list
+placed_helper_chi GET /favicon
+placed_helper_chi HEAD /favicon
+placed_helper_chi OPTIONS /a/token main.auth
+placed_helper_chi PATCH /listed
+placed_helper_chi POST /a/one
+placed_helper_chi POST /a/token main.auth
+placed_helper_chi PUT /listed
+placed_helper_chi PUT /single
 promoted_responder DELETE /unpin
 promoted_responder DELETE /unpin-explicit
 promoted_responder GET /item

@@ -229,6 +229,10 @@ type RouteInfo struct {
 	// no such name either (`ms[:1]...`).
 	HandlerUnbound bool
 
+	// handlerVar is the variable that the registration call names as its
+	// handler, before it is followed to a value. Empty for anything else.
+	handlerVar string
+
 	// HandlerLiteral is the type of a handler written as a composite literal
 	// (`Handle("/x", health{})`), whose rendered Function names no declaration.
 	// Set only for that shape; the summary resolves the method from it.

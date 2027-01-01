@@ -1364,6 +1364,15 @@ parsed_params_gin GET /inline/:id
 parsed_params_gin GET /items/:id
 parsed_params_gin GET /loose/:id
 parsed_params_gin SOURCE 4e027d7e6960
+placed_helper_gin POST /deep/alone
+placed_helper_gin POST /deep/create
+placed_helper_gin POST /deep/spread
+placed_helper_gin POST /held/alone
+placed_helper_gin POST /held/create
+placed_helper_gin POST /held/list
+placed_helper_gin POST /one
+placed_helper_gin POST /two
+placed_helper_gin SOURCE 95b94dbb178c
 renderer_content_types_gin GET /items/json
 renderer_content_types_gin GET /items/xml
 renderer_content_types_gin GET /items/yaml
