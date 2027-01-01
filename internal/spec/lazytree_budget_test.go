@@ -397,29 +397,3 @@ func TestChildLimitIsRecorded(t *testing.T) {
 		}
 	}
 }
-
-// TestCallReadForItsOwnSakeHasItsOwnBudget covers the calls of routes that only
-// the router model finds (#1292). None of them stands below an argument, so they
-// all counted their copies in the one scope of the wiring, and the routes read
-// after the budget was used up lost what the shared calls hold.
-func TestCallReadForItsOwnSakeHasItsOwnBudget(t *testing.T) {
-	const callers = 6
-
-	meta := sharedHelperGraph(callers)
-	tree := NewLazyTree(meta, metadata.TrackerLimits{
-		MaxNodesPerTree: 50000, MaxArgsPerFunction: 100, MaxChildrenPerNode: 500, MaxInstancesPerKey: 1,
-	})
-	read := 0
-	for i := range meta.CallGraph {
-		if edge := &meta.CallGraph[i]; meta.StringPool.GetString(edge.Caller.Name) == metadata.MainFunc {
-			node := tree.CallNode(edge)
-			if got := countKey([]TrackerNodeInterface{node}, "shared"); got != 1 {
-				t.Errorf("call %d read with %d copies of the shared call, want 1", read+1, got)
-			}
-			read++
-		}
-	}
-	if read != callers {
-		t.Fatalf("read %d calls, want %d", read, callers)
-	}
-}

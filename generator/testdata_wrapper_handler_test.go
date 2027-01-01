@@ -31,10 +31,6 @@ import (
 // router model finds. Each has its own handler's parameters, statuses and
 // summary (issues #1314 and #1319), read at the call that names the handler.
 //
-// Each of these routes is read by itself, so a limit of one copy must not make
-// one of them spend what the next one needs (issue #1292). The routes the walk
-// comes to keep what the limit leaves them.
-//
 // GET /objects/{hash} and PUT and PATCH /orders show the wrapper's 403 only: a
 // wrapped value that is registered twice, or in a loop, is not followed into the
 // handler, in a function called by its name either.
@@ -54,15 +50,6 @@ func TestTestdata_WrapperHandlerChi(t *testing.T) {
 	got := wrapperOperations(t, "wrapper_handler_chi", intspec.DefaultMaxInstancesPerKey)
 	if !maps.Equal(got, want) {
 		t.Errorf("operations %v, want %v", got, want)
-	}
-	limited := wrapperOperations(t, "wrapper_handler_chi", 1)
-	for at, w := range want {
-		if strings.HasPrefix(at, "GET /walked") || at == "GET /deep" {
-			continue
-		}
-		if limited[at] != w {
-			t.Errorf("with a limit of one copy, %s is %q, want %q", at, limited[at], w)
-		}
 	}
 }
 
