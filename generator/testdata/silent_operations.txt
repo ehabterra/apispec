@@ -750,7 +750,10 @@ constant_package_name
 constructor_result_qualified
 container_limits
 converted_status
+  GET /computed
   GET /cut
+  GET /rewritten
+  GET /rewritten/relayed
   GET /wide
 copied_group_cut_gin
 copied_group_guard_fiber
