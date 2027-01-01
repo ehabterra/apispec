@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A status that a helper converts is read.** With `type Code int` and
+  `w.WriteHeader(int(code))`, the response was documented under `default`, without
+  a status. A conversion to an integer type that holds every value of the first
+  keeps the status; `int8(code)`, which may cut it off, stays unknown (#1295).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it

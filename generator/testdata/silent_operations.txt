@@ -749,6 +749,9 @@ config_var_param_name
 constant_package_name
 constructor_result_qualified
 container_limits
+converted_status
+  GET /cut
+  GET /wide
 copied_group_cut_gin
 copied_group_guard_fiber
 copied_group_guard_gin
