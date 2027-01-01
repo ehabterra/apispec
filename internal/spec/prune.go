@@ -207,7 +207,16 @@ func (t *LazyTree) buildReachIndex() {
 		return ok && t.edgeMatches(specEdge(spec))
 	}
 
-	t.reach = computeReach(roots, childrenOf, matches)
+	index := newReachIndex(childrenOf, matches)
+	index.add(roots)
+	t.reach = index.reach
+	t.reachAdd = func(spec childSpec) {
+		id := specIdentity(spec)
+		if _, seen := specOf[id]; !seen {
+			specOf[id] = spec
+		}
+		index.add([]planKey{id})
+	}
 
 	// The arguments MaxArgsPerFunction left out are nobody's children, so they
 	// are not in the answer above, and a caller must not count as reaching a
@@ -285,6 +294,15 @@ func (t *LazyTree) buildReachIndex() {
 }
 
 // computeReach returns the identities with a path to one that matches.
+func computeReach(roots []planKey, childrenOf func(planKey) []planKey, matches func(planKey) bool) map[planKey]bool {
+	index := newReachIndex(childrenOf, matches)
+	index.add(roots)
+	return index.reach
+}
+
+// reachIndex answers, for the identities below the ones it was given, which of
+// them have a path to a match. It can be given more later: a call that no root
+// leads to is read on its own (LazyTree.CallNode).
 //
 // Enumerate forwards recording REVERSE edges, then propagate backwards from the
 // matches. Backwards is what makes cycles a non-issue: a forward DFS with
@@ -292,21 +310,37 @@ func (t *LazyTree) buildReachIndex() {
 // runs through a back edge that was still in progress (X -> Y -> X with X -> M
 // wrongly answers false for Y), so it would need SCC condensation or repeated
 // passes to be correct. Propagating from the matches needs neither.
-func computeReach(roots []planKey, childrenOf func(planKey) []planKey, matches func(planKey) bool) map[planKey]bool {
-	reach := map[planKey]bool{}
-	rev := map[planKey][]planKey{}
-	seen := map[planKey]bool{}
-	var seeds, frontier []planKey
+type reachIndex struct {
+	childrenOf func(planKey) []planKey
+	matches    func(planKey) bool
+	reach      map[planKey]bool
+	seen       map[planKey]bool
+	rev        map[planKey][]planKey
+}
 
+func newReachIndex(childrenOf func(planKey) []planKey, matches func(planKey) bool) *reachIndex {
+	return &reachIndex{
+		childrenOf: childrenOf, matches: matches,
+		reach: map[planKey]bool{}, seen: map[planKey]bool{}, rev: map[planKey][]planKey{},
+	}
+}
+
+func (r *reachIndex) add(roots []planKey) {
+	var seeds, frontier []planKey
+	mark := func(id planKey) {
+		if !r.reach[id] {
+			r.reach[id] = true
+			seeds = append(seeds, id)
+		}
+	}
 	visit := func(id planKey) {
-		if seen[id] {
+		if r.seen[id] {
 			return
 		}
-		seen[id] = true
+		r.seen[id] = true
 		frontier = append(frontier, id)
-		if matches(id) && !reach[id] {
-			reach[id] = true
-			seeds = append(seeds, id)
+		if r.matches(id) {
+			mark(id)
 		}
 	}
 	for _, id := range roots {
@@ -315,22 +349,23 @@ func computeReach(roots []planKey, childrenOf func(planKey) []planKey, matches f
 	for len(frontier) > 0 {
 		id := frontier[len(frontier)-1]
 		frontier = frontier[:len(frontier)-1]
-		for _, child := range childrenOf(id) {
-			rev[child] = append(rev[child], id)
+		for _, child := range r.childrenOf(id) {
+			r.rev[child] = append(r.rev[child], id)
 			visit(child)
+			// Known to reach from an earlier call, so no seed of this one
+			// comes up to id.
+			if r.reach[child] {
+				mark(id)
+			}
 		}
 	}
 	for len(seeds) > 0 {
 		id := seeds[len(seeds)-1]
 		seeds = seeds[:len(seeds)-1]
-		for _, parent := range rev[id] {
-			if !reach[parent] {
-				reach[parent] = true
-				seeds = append(seeds, parent)
-			}
+		for _, parent := range r.rev[id] {
+			mark(parent)
 		}
 	}
-	return reach
 }
 
 // edgeOnlyNode presents a bare call edge as a TrackerNodeInterface, so a

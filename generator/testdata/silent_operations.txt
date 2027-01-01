@@ -631,8 +631,6 @@ bodyless_status
 bound_helper_leak
 bound_helper_leak_gin
 branch_func_var_chi
-  GET /sub/sub-a
-  GET /sub/sub-b
 branch_status_scope
 branched_status_constructor
 builder_chain_routes
@@ -732,7 +730,6 @@ chi_receiver_name_collision
 chi_with_report
 chi_with_variable
 chi_with_variable_cycles
-  GET /a_loop
 cli_action_cross_package
 cli_action_routes
 cli_entrypoint_routes
@@ -1052,7 +1049,6 @@ local_func_var_echo
   GET /factory
 local_func_var_gin
   GET /factory
-  GET /ptr/b
 local_func_var_mux
   GET /factory
 local_named_like_function
@@ -1273,6 +1269,7 @@ raw_bytes_serializer_media
 raw_json_message
 receiver_field_path
 recursive_types
+registrar_field_chi
 registry_name_clash
 renderer_content_types
 renderer_content_types_gin
@@ -1384,10 +1381,6 @@ router_security_receiver
   GET /x/pub
 router_security_receiver_gin
 router_wiring_chi
-  GET /branch/first
-  GET /branch/second
-  GET /switch/first
-  GET /switch/second
 router_wiring_gin
   GET /both-a/1
   GET /both-a/2

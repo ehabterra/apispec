@@ -50,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A route that only the router follower finds has its handler read.** With
+  `modules := []module{{"/users", users}}` and `r.Route(m.prefix, m.routes)`,
+  the routes of `users` were documented at the right address, but without
+  parameters, request body or responses: only `default`. They are documented as
+  with `r.Route("/users", users)` written out. The same for other routes that are
+  registered through a variable that holds one of several functions (#1300).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
