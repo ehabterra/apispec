@@ -210,13 +210,6 @@ func (t *LazyTree) buildReachIndex() {
 	index := newReachIndex(childrenOf, matches)
 	index.add(roots)
 	t.reach = index.reach
-	t.reachAdd = func(spec childSpec) {
-		id := specIdentity(spec)
-		if _, seen := specOf[id]; !seen {
-			specOf[id] = spec
-		}
-		index.add([]planKey{id})
-	}
 
 	// The arguments MaxArgsPerFunction left out are nobody's children, so they
 	// are not in the answer above, and a caller must not count as reaching a
@@ -226,70 +219,92 @@ func (t *LazyTree) buildReachIndex() {
 	// it loses counts for the call around it: cutAround holds, for each cut call,
 	// the ones it was met below (issue #1262).
 	cutAround := map[*metadata.CallGraphEdge][]*metadata.CallGraphEdge{}
-	var mattering []*metadata.CallGraphEdge
-	for next := 0; next < len(t.cutArgEdges); next++ {
-		edge := t.cutArgEdges[next]
-		var starts []planKey
-		// A parameter is judged with the values it can have too, like an
-		// argument that is read: a handler passed through a helper is one.
-		var specs []childSpec
-		for _, cut := range t.cutArgs[edge] {
-			specs = append(append(specs, cut), t.boundSpecVariants(cut)...)
-		}
-		for _, spec := range specs {
-			id := specIdentity(spec)
-			if _, seen := specOf[id]; !seen {
-				specOf[id] = spec
+	var cuts *reachIndex
+	next := 0
+	judge := func(added []planKey) {
+		var mattering []*metadata.CallGraphEdge
+		for ; next < len(t.cutArgEdges); next++ {
+			edge := t.cutArgEdges[next]
+			var starts []planKey
+			// A parameter is judged with the values it can have too, like an
+			// argument that is read: a handler passed through a helper is one.
+			var specs []childSpec
+			for _, cut := range t.cutArgs[edge] {
+				specs = append(append(specs, cut), t.boundSpecVariants(cut)...)
 			}
-			// A plain argument carries the edge of the call it is passed to, so
-			// it "matches" whenever that call does, a literal included. What
-			// counts is what hangs below it.
-			if spec.argEdge == edge {
-				for _, below := range childrenOf(id) {
-					// The routes a helper registers follow the router it is
-					// passed, wherever in the call that is, so none is lost.
-					if spec.argType == ArgTypeVariable && t.registers(specOf[below].edge) {
-						continue
-					}
-					starts = append(starts, below)
+			for _, spec := range specs {
+				id := specIdentity(spec)
+				if _, seen := specOf[id]; !seen {
+					specOf[id] = spec
 				}
-			} else {
-				starts = append(starts, id)
+				// A plain argument carries the edge of the call it is passed to, so
+				// it "matches" whenever that call does, a literal included. What
+				// counts is what hangs below it.
+				if spec.argEdge == edge {
+					for _, below := range childrenOf(id) {
+						// The routes a helper registers follow the router it is
+						// passed, wherever in the call that is, so none is lost.
+						if spec.argType == ArgTypeVariable && t.registers(specOf[below].edge) {
+							continue
+						}
+						starts = append(starts, below)
+					}
+				} else {
+					starts = append(starts, id)
+				}
+			}
+			var owners []*metadata.CallGraphEdge
+			reach := computeReach(starts, childrenOf, func(id planKey) bool {
+				if owner := t.specNode(specOf[id]).argOwnerEdge(); owner != nil {
+					owners = append(owners, owner)
+				}
+				return matches(id)
+			})
+			// Asked only now: a call is known to be cut once it has been planned.
+			for _, owner := range owners {
+				if _, cut := t.cutArgs[owner]; cut {
+					cutAround[owner] = append(cutAround[owner], edge)
+				}
+			}
+			if slices.ContainsFunc(starts, func(id planKey) bool { return reach[id] }) {
+				mattering = append(mattering, edge)
 			}
 		}
-		var owners []*metadata.CallGraphEdge
-		reach := computeReach(starts, childrenOf, func(id planKey) bool {
-			if owner := t.specNode(specOf[id]).argOwnerEdge(); owner != nil {
-				owners = append(owners, owner)
+		grew := false
+		for len(mattering) > 0 {
+			edge := mattering[len(mattering)-1]
+			mattering = mattering[:len(mattering)-1]
+			if t.argCutMatters[edge] {
+				continue
 			}
-			return matches(id)
-		})
-		// Asked only now: a call is known to be cut once it has been planned.
-		for _, owner := range owners {
-			if _, cut := t.cutArgs[owner]; cut {
-				cutAround[owner] = append(cutAround[owner], edge)
+			if t.argCutMatters == nil {
+				t.argCutMatters = map[*metadata.CallGraphEdge]bool{}
 			}
+			t.argCutMatters[edge], grew = true, true
+			mattering = append(mattering, cutAround[edge]...)
 		}
-		if slices.ContainsFunc(starts, func(id planKey) bool { return reach[id] }) {
-			mattering = append(mattering, edge)
+		switch {
+		case grew:
+			// Calls walked before can lead to one of the new ones.
+			cuts = newReachIndex(childrenOf, func(id planKey) bool {
+				return t.argCutMatters[t.specNode(specOf[id]).argOwnerEdge()]
+			})
+			cuts.add(roots)
+			t.reachCut = cuts.reach
+		case cuts != nil:
+			cuts.add(added)
 		}
 	}
-	for len(mattering) > 0 {
-		edge := mattering[len(mattering)-1]
-		mattering = mattering[:len(mattering)-1]
-		if t.argCutMatters[edge] {
-			continue
+	judge(nil)
+
+	t.reachAdd = func(spec childSpec) {
+		id := specIdentity(spec)
+		if _, seen := specOf[id]; !seen {
+			specOf[id] = spec
 		}
-		if t.argCutMatters == nil {
-			t.argCutMatters = map[*metadata.CallGraphEdge]bool{}
-		}
-		t.argCutMatters[edge] = true
-		mattering = append(mattering, cutAround[edge]...)
-	}
-	if len(t.argCutMatters) > 0 {
-		t.reachCut = computeReach(roots, childrenOf, func(id planKey) bool {
-			return t.argCutMatters[t.specNode(specOf[id]).argOwnerEdge()]
-		})
+		roots = append(roots, id)
+		index.add([]planKey{id})
+		judge([]planKey{id})
 	}
 }
 
