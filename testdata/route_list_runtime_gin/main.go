@@ -23,6 +23,7 @@ type config struct {
 func h(c *gin.Context) { c.Status(204) }
 
 func load() (c config) {
+	c.Base = "base"
 	b, _ := os.ReadFile("c.json")
 	_ = json.Unmarshal(b, &c)
 	return c
@@ -49,9 +50,13 @@ func main() {
 	for _, n := range c.Names { // one place, many names
 		g.GET("/plugins/"+n, h)
 	}
-	g.GET(c.Base, h)             // one setting
-	g.GET(c.Paths["login"], h)   // one value of a map
-	g.DELETE(c.Names[0], h)      // one entry
+	g.GET(c.Base, h) // one setting
+	if path, ok := c.Paths["login"]; ok {
+		g.GET(path, h) // one value of a map
+	}
+	if len(c.Names) > 0 {
+		g.DELETE(c.Names[0], h) // one entry
+	}
 	known := []route{{"/known"}} // all known
 	known = append(known, route{"/more"})
 	for _, x := range known {

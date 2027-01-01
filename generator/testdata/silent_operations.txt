@@ -1295,6 +1295,7 @@ route_helper_literal_http
 route_helper_literal_mux
 route_helper_literal_own_router
   GET /api/a
+route_list_runtime_gin
 route_table
   GET /users
   GET /users/{id}

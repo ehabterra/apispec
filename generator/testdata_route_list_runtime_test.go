@@ -36,7 +36,7 @@ func TestTestdata_RouteListRuntime(t *testing.T) {
 	noDanglingRefs(t, out)
 	assertExactOperations(t, out, map[string][]string{
 		"/api/plugins/{n}": {"GET"},           // a text says where they all are
-		"/api/{Base}":      {"GET"},           // one setting
+		"/api/base":        {"GET"},           // one setting, at its default
 		"/api/{path}":      {"GET", "DELETE"}, // one value of a map, one entry
 		"/api/known":       {"GET"},
 		"/api/more":        {"GET"},
