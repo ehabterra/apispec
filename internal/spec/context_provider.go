@@ -272,7 +272,7 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 
 	case metadata.KindMapType:
 		if arg.X != nil && arg.Fun != nil {
-			return fmt.Sprintf("map[%s]%s", c.callArgToString(arg.X, nil), c.callArgToString(arg.Fun, nil))
+			return fmt.Sprintf("map[%s]%s", c.typeExpressionName(arg.X), c.typeExpressionName(arg.Fun))
 		}
 		return "map"
 
@@ -308,20 +308,7 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 		if t := arg.GetType(); t != "" && metadata.IsAnonStructTypeName(t) {
 			return t
 		}
-		if arg.X != nil {
-			// A composite literal's type expression can be a generic
-			// instantiation (Page[User]{...} / Pair[K,V]{...}), possibly
-			// wrapped in a slice constructor ([]Envelope[User]{...}). Render
-			// it carrying the concrete type arguments — `Base[User]` — so the
-			// schema layer can substitute them into the parametric struct's
-			// fields, instead of falling back to the bare declaration
-			// (Page[T any]) and collapsing every instantiation together.
-			if name := c.instantiationName(arg.X); name != "" {
-				return name
-			}
-			return c.callArgToString(arg.X, nil)
-		}
-		return ""
+		return c.typeExpressionName(arg.X)
 
 	case metadata.KindIdent, metadata.KindFuncLit:
 		// Try to resolve as a constant value from metadata
@@ -482,13 +469,11 @@ func (c *ContextProviderImpl) callArgToString(arg *metadata.CallArgument, sep *s
 	return ""
 }
 
-// instantiationName renders a composite literal's type expression when it is
-// a generic instantiation — directly (Page[User]{...}, Pair[K,V]{...}) or
-// wrapped in slice constructors ([]Envelope[User]{...}) — and "" otherwise.
-// Preserving the concrete arguments through the wrapper is what keeps a
-// slice-of-instantiation element from collapsing onto the declaration
-// placeholder (Envelope[T any]).
-func (c *ContextProviderImpl) instantiationName(x *metadata.CallArgument) string {
+// typeExpressionName renders types written in composite literals, including
+// map keys and values. Stars and indices in these positions represent pointer
+// types and generic instantiations. Plain names keep the argument renderer's
+// spelling, which the mapper also uses for external type lookups.
+func (c *ContextProviderImpl) typeExpressionName(x *metadata.CallArgument) string {
 	switch x.GetKind() {
 	case metadata.KindIndex:
 		if x.X != nil && x.Fun != nil {
@@ -500,12 +485,14 @@ func (c *ContextProviderImpl) instantiationName(x *metadata.CallArgument) string
 		}
 	case metadata.KindArrayType:
 		if x.X != nil {
-			if inner := c.instantiationName(x.X); inner != "" {
-				return "[]" + inner
-			}
+			return "[]" + c.typeExpressionName(x.X)
+		}
+	case metadata.KindStar:
+		if x.X != nil {
+			return "*" + c.typeExpressionName(x.X)
 		}
 	}
-	return ""
+	return c.callArgToString(x, nil)
 }
 
 // genericInstantiationName renders a generic type instantiation in the
