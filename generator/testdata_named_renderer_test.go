@@ -61,6 +61,9 @@ func TestTestdata_NamedRenderer(t *testing.T) {
 		// The name's type stands beside a declaration that is not in effect.
 		"/string-and-pdf": {"200": `application/pdf {"type":"string","format":"binary"}, text/plain; charset=utf-8 {"type":"string","format":"byte"}`},
 		"/declared":       {"200": `text/csv {"type":"string","format":"binary"}`},
+		// Nor does the name's type stand in for bytes written directly.
+		"/pdf-or-named":  {"200": `application/pdf {"type":"string","format":"binary"}, text/plain; charset=utf-8 {"type":"string","format":"byte"}`},
+		"/named-or-html": {"200": `text/html; charset=utf-8 {"type":"string","format":"binary"}, text/plain; charset=utf-8 {"type":"string","format":"byte"}`},
 	} {
 		got := map[string]string{}
 		for status, response := range opFor(pathItem(t, out, path), "GET").Responses {

@@ -762,9 +762,11 @@ named_renderer GET /html
 named_renderer GET /json
 named_renderer GET /method
 named_renderer GET /mixed
+named_renderer GET /named-or-html
 named_renderer GET /nothing
 named_renderer GET /number
 named_renderer GET /pdf
+named_renderer GET /pdf-or-named
 named_renderer GET /request
 named_renderer GET /shadow
 named_renderer GET /status-first

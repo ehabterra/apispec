@@ -112,6 +112,22 @@ func main() {
 		w.Header().Set("Content-Type", "text/csv")
 		write.String(w, []byte("a"))
 	})
+	// Bytes written directly on one branch and by the named helper on the
+	// other, in either order: both are sent.
+	h("GET /pdf-or-named", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery == "" {
+			_, _ = w.Write([]byte("%PDF-1.4"))
+			return
+		}
+		write.String(w, []byte{1})
+	})
+	h("GET /named-or-html", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery == "" {
+			write.String(w, []byte{1})
+			return
+		}
+		_, _ = w.Write([]byte("<!DOCTYPE html>"))
+	})
 	h("GET /pdf", func(w http.ResponseWriter, r *http.Request) { write.Data(w, []byte("x")) })
 	_ = http.ListenAndServe(":8080", nil)
 }

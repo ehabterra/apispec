@@ -113,7 +113,7 @@ func writtenByCode(f *ResponseInfo, at []codePos, g *ResponseInfo, sites []codeP
 		return false
 	}
 	if g.RawBytes && !g.MediaTypeDeclared {
-		g.ContentType, g.MediaTypeDeclared, g.mediaTypeByName = f.ContentType, true, true
+		g.ContentType, g.mediaTypeByName = f.ContentType, true
 	}
 	return true
 }

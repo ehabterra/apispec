@@ -399,8 +399,9 @@ type ResponseInfo struct {
 	// (see documentUndeclaredRawBytes).
 	RawMediaType string
 	// mediaTypeByName marks raw bytes whose media type is only what the helper's
-	// name says (see writtenByCode): a declaration of the handler's or the
-	// helper's still describes them.
+	// name says (see writtenByCode). It is no declaration: one of the handler's
+	// or the helper's that is in effect describes the bytes, and without one
+	// they are a body of that type beside whatever else the status carries.
 	mediaTypeByName bool
 
 	// DeclarationOnly marks a Content-Type declaration for a media type a
@@ -3742,6 +3743,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// fragment -> the status it was stored under: the response it is sent as,
 	// which is what a header write it follows is attached to (issue #363).
 	sentAs := map[*fragment]int{}
+	// Bytes under a name's media type that no declaration describes. Stored
+	// last: beside raw bytes, what those are sent as is not known until then.
+	type namedBytes struct {
+		resp   *ResponseInfo
+		stated bool
+	}
+	var byName []namedBytes
 	store := func(resp *ResponseInfo, statusStated bool) {
 		slot := fmt.Sprintf("%d", resp.StatusCode)
 		existing := route.Response[slot]
@@ -4094,13 +4102,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// bytes. nil when the bytes declare their own media type, when nothing
 	// declares one, or when the declaration already sits in the bytes' slot,
 	// where store pairs them. Bytes under a name's media type are the
-	// exception: store never pairs those, since sharing a slot with a
-	// declaration does not show that it is in effect where they are written.
+	// exception: sharing a slot with a declaration does not show that it is in
+	// effect where they are written.
 	//
 	// always reports, as inEffect does, whether the bytes always follow the
 	// declaration.
 	declarationOf := func(f *fragment) (d *fragment, always bool) {
-		if !f.resp.RawBytes || f.resp.MediaTypeDeclared && !f.resp.mediaTypeByName {
+		if !f.resp.RawBytes || f.resp.MediaTypeDeclared {
 			return nil, false
 		}
 		d, always = inEffect(f)
@@ -4168,6 +4176,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		d, always := declarationOf(f)
 		if d == nil {
+			if f.resp.mediaTypeByName {
+				cp := *f.resp
+				cp.RawBytes = false
+				byName = append(byName, namedBytes{&cp, statusStated})
+				return
+			}
 			store(f.resp, statusStated)
 			return
 		}
@@ -4721,6 +4735,16 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		if resp != nil && resp.RawBytes && !resp.MediaTypeDeclared {
 			documentUndeclaredRawBytes(resp)
 		}
+	}
+	for _, n := range byName {
+		cur := route.Response[strconv.Itoa(n.resp.StatusCode)]
+		if cur == nil || bodyless(cur) || cur.ContentType == n.resp.ContentType && len(cur.Alternates) == 0 {
+			store(n.resp, n.stated)
+			continue
+		}
+		merged := addAlternateMediaType(cur, n.resp)
+		merged.EntrySites = appendUniqueSites(appendUniqueSites(nil, cur.EntrySites), n.resp.EntrySites)
+		route.Response[strconv.Itoa(n.resp.StatusCode)] = merged
 	}
 
 	if len(headerWrites) == 0 {
@@ -5354,13 +5378,10 @@ func requestIsConcrete(r *RequestInfo) bool {
 // body that is a PDF (issue #544). The bytes add nothing the declaration does
 // not already say: that a body exists, and that it is bytes.
 func declaredOverRawBytes(a, b *ResponseInfo) *ResponseInfo {
-	// Not bytes under a name's media type: sharing a status with a declaration
-	// does not show that it describes them (see declarationOf).
-	raw := func(x *ResponseInfo) bool { return x.RawBytes && !x.mediaTypeByName }
 	switch {
-	case a.MediaTypeDeclared && raw(b):
+	case a.MediaTypeDeclared && b.RawBytes:
 		return a
-	case b.MediaTypeDeclared && raw(a):
+	case b.MediaTypeDeclared && a.RawBytes:
 		return b
 	}
 	return nil
