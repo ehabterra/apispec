@@ -17,6 +17,7 @@ package routermodel
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -81,7 +82,7 @@ func TestNestedRecursiveLoopsAreBounded(t *testing.T) {
 	t.Log(res.Instrs, res.Cut)
 }
 
-// Once the count is spent a loop and an iterator are read as a whole, and what
+// Once the count is spent a long loop and iterator are read as a whole, and what
 // they register is still found.
 func TestSpentRoundsReadLoopsAsAWhole(t *testing.T) {
 	pkgs := loadSource(t, `package main
@@ -93,10 +94,10 @@ import (
 
 func main() {
 	m := http.NewServeMux()
-	for range 3 {
+	for range 10 {
 		m.HandleFunc("GET /loop", func(http.ResponseWriter, *http.Request) {})
 	}
-	for range slices.Values([]string{"a", "b", "c"}) {
+	for range slices.Values([]string{"a", "b", "c", "d", "e", "f"}) {
 		m.HandleFunc("GET /iterator", func(http.ResponseWriter, *http.Request) {})
 	}
 	http.ListenAndServe(":0", m)
@@ -117,5 +118,70 @@ func main() {
 	}
 	if in.lost() == "" {
 		t.Error("nothing says that loops were read as a whole")
+	}
+}
+
+// With the rounds spent, short loops inside each other cost what their rounds
+// do, and loops that only count leave nothing out.
+func TestSpentRoundsKeepShortLoopsCheap(t *testing.T) {
+	const levels = 14
+	pkgs := loadSource(t, "package main\n\nimport \"net/http\"\n\nfunc main() {\n\tm := http.NewServeMux()\n\tn := 0\n"+
+		strings.Repeat("for range 2 {\n", levels)+"n++\n"+strings.Repeat("}\n", levels)+
+		"\t_ = n\n\tm.HandleFunc(\"GET /tail\", func(http.ResponseWriter, *http.Request) {})\n\thttp.ListenAndServe(\":0\", m)\n}\n")
+	sl := newSlicer(pkgs, newTable())
+	sl.unrolled = maxUnrolled
+	main := sl.module[pkgs[0].Types].Func("main")
+	sl.build(main.Pkg)
+	in := readOnce(sl, []*ssa.Function{main}, nil)
+	if routes := in.routes(); len(routes) != 1 || routes[0].Path != "/tail" {
+		t.Errorf("routes: %v", routes)
+	}
+	if in.instrs > 1_000_000 || in.cut != "" || in.lost() != "" {
+		t.Errorf("read %d instructions, cut %q, lost %q", in.instrs, in.cut, in.lost())
+	}
+}
+
+// What is not run is not counted: an iterator left at once, and a reading that
+// is read again.
+func TestOnlyWhatIsKeptIsCounted(t *testing.T) {
+	rounds := maxUnrolled / 100
+	res := Analyze(loadSource(t, `package main
+
+import (
+	"net/http"
+	"strings"
+)
+
+var base string
+
+func setup() { base = "/api" }
+
+func routes(m *http.ServeMux) {
+	m.HandleFunc("GET "+base+"/x", func(http.ResponseWriter, *http.Request) {})
+}
+
+func main() {
+	m := http.NewServeMux()
+	for range `+strconv.Itoa(rounds/10)+` {
+		for range strings.FieldsSeq("`+strings.Repeat("a ", 1000)+`") {
+			break
+		}
+	}
+	// One reading is under the bound, two together would be over it.
+	n := 0
+	for range 30 {
+		for i := range 50 {
+			for j := range 80 {
+				n += i + j
+			}
+		}
+	}
+	routes(m)
+	setup()
+	http.ListenAndServe(":0", m)
+}
+`))
+	if res.Cut != "" || res.Lost != "" {
+		t.Errorf("cut %q, lost %q", res.Cut, res.Lost)
 	}
 }

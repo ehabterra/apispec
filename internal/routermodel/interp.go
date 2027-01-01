@@ -35,7 +35,11 @@ const (
 	// next 5,756 (portainer), so there is room for a project about three times
 	// gitea's size. At the limit, the 20-line program of #1308 takes 3.9 s and
 	// 94 MB.
-	maxUnrolled   = 200_000
+	maxUnrolled = 200_000
+	// shortRounds are read one by one even then. Read as a whole, a loop is
+	// passed over until nothing changes, so short loops inside each other would
+	// cost far more than their rounds do.
+	shortRounds   = 4
 	maxDepth      = 120  // calls inside calls
 	maxHelperSize = 400  // instructions of a helper that has no routing in it
 	maxHelperNest = 8    // such helpers inside each other
@@ -50,26 +54,30 @@ type interp struct {
 	sl  *slicer
 	tab *table
 
-	st      *node
-	stack   []*ssa.Function
-	rounds  int       // the loops being read, in every function of stack
-	own     uint32    // see node
-	rec     *recorder // watches the innermost helper
-	memos   map[memoKey][]*memo
-	memoLog []memoKey // the order in which memos was filled
-	handed  [][]value // the arguments of each call in stack
-	helpers int
-	instrs  int
-	seen    map[*types.Func]bool
-	before  map[*types.Func]bool // functions an earlier reading of the program reached
-	waited  map[*types.Func]bool // writers for which a value was not known, because they had not run
-	inited  map[*ssa.Package]bool
-	limit   int  // where the helper being read must have ended; 0: no limit
-	over    bool // it did not
-	costly  map[*ssa.Function]bool
-	marked  []*types.Func // the order in which seen was filled
-	loops   map[*ssa.Function]*shape
-	smeared map[types.Object]bool // fields written through an address not known
+	st     *node
+	stack  []*ssa.Function
+	rounds int // the loops being read, in every function of stack
+	// cutShort is set when something was read with less care because the run
+	// had spent its rounds.
+	cutShort bool
+	crowded  bool      // a route is served at more places than are listed
+	own      uint32    // see node
+	rec      *recorder // watches the innermost helper
+	memos    map[memoKey][]*memo
+	memoLog  []memoKey // the order in which memos was filled
+	handed   [][]value // the arguments of each call in stack
+	helpers  int
+	instrs   int
+	seen     map[*types.Func]bool
+	before   map[*types.Func]bool // functions an earlier reading of the program reached
+	waited   map[*types.Func]bool // writers for which a value was not known, because they had not run
+	inited   map[*ssa.Package]bool
+	limit    int  // where the helper being read must have ended; 0: no limit
+	over     bool // it did not
+	costly   map[*ssa.Function]bool
+	marked   []*types.Func // the order in which seen was filled
+	loops    map[*ssa.Function]*shape
+	smeared  map[types.Object]bool // fields written through an address not known
 
 	objects   map[objectKey]*object
 	regs      map[regKey]*registration
@@ -473,14 +481,34 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		if !f.live[h.Index] {
 			break
 		}
-		if !joined && (f.open[h.Index] || !counted && !f.decides(l) || n >= maxRounds || in.sl.spent() || in.exhausted) {
-			joined = true
+		if !joined {
+			known := f.open[h.Index] || !counted && !f.decides(l) || n >= maxRounds || in.exhausted
+			spent := !known && n+1 >= shortRounds && in.sl.spent()
+			in.cutShort = in.cutShort || spent && !l.onlyCounts()
+			joined = known || spent
 		}
 	}
 	for v, w := range exits {
 		f.env[f.shape.slots[v]] = w
 	}
 	f.ctx = base
+}
+
+// onlyCounts reports that nothing but numbers leaves the loop: it calls
+// nothing and stores nothing, so read as a whole it loses no route.
+func (l *loop) onlyCounts() bool {
+	for b := range l.body {
+		for _, ins := range b.Instrs {
+			switch ins.(type) {
+			case ssa.CallInstruction, *ssa.Store, *ssa.MapUpdate, *ssa.Send:
+				return false
+			}
+		}
+	}
+	return !slices.ContainsFunc(l.out, func(v ssa.Value) bool {
+		t, ok := v.Type().Underlying().(*types.Basic)
+		return !ok || t.Info()&(types.IsNumeric|types.IsBoolean) == 0
+	})
 }
 
 // decides reports that the loop has a way out and that every condition in it was
