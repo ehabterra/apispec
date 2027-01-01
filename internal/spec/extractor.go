@@ -6624,6 +6624,11 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		written := edge.Args[r.pattern.StatusArgIndex]
 		statusArg := statusOperand(written, edge)
 		statusStr := r.contextProvider.GetArgumentInfo(statusArg)
+		// Text is looked up among the constants by name, and a variable
+		// that a conversion was opened for can have the name of one.
+		if statusArg != written && isVariable(statusArg) {
+			statusStr = ""
+		}
 		if status, ok := r.schemaMapper.MapStatusCode(statusStr); ok {
 			statusResolved = true
 			respInfo.StatusInFrame = true
@@ -7600,6 +7605,11 @@ func keptInteger(arg *metadata.CallArgument) *metadata.CallArgument {
 	return arg
 }
 
+// isVariable reports whether arg names a parameter or a local.
+func isVariable(arg *metadata.CallArgument) bool {
+	return arg.GetKind() == metadata.KindIdent && (arg.Param || arg.Local)
+}
+
 // statusOperand is keptInteger for the status of the call at edge. A parameter
 // that its function writes again does not hold what the caller passed, so the
 // conversion of it is left as it is.
@@ -7615,7 +7625,7 @@ func statusOperand(written *metadata.CallArgument, edge *metadata.CallGraphEdge)
 // statusSource is resolveArgThroughParams for a status: a conversion that a
 // helper makes on the way, `write(w, int(code))`, does not end the trace. Once
 // there is one, converted included, no function on the way may write the
-// parameter again.
+// parameter again, and a trace that ends at a variable has found nothing.
 func statusSource(arg *metadata.CallArgument, node TrackerNodeInterface, converted bool) *metadata.CallArgument {
 	follow := func(value bool) (*metadata.CallArgument, bool) {
 		arg, node, passed := arg, node, false
@@ -7635,7 +7645,9 @@ func statusSource(arg *metadata.CallArgument, node TrackerNodeInterface, convert
 	}
 	source, passed := follow(false)
 	if converted || passed {
-		source, _ = follow(true)
+		if source, _ = follow(true); isVariable(source) {
+			return arg
+		}
 	}
 	return source
 }
@@ -8073,7 +8085,8 @@ func (r *ResponsePatternMatcherImpl) statusCodeOfValue(value *metadata.CallArgum
 		return 0, false
 	}
 	// Not into a call: what it returns is not what it is given.
-	if kept := keptInteger(value); kept.GetKind() != metadata.KindCall {
+	// Nor to a variable, whose name can be that of a constant.
+	if kept := keptInteger(value); kept.GetKind() != metadata.KindCall && !isVariable(kept) {
 		value = kept
 	}
 	if value.GetKind() == metadata.KindCall {

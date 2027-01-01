@@ -58,6 +58,16 @@ func relayRewritten(w http.ResponseWriter, code Code) {
 
 func refuse(Code) Code { return 400 }
 
+// A parameter and a local named like a constant hold their own value.
+const shade = 200
+
+func shadowed(w http.ResponseWriter, shade Code) { w.WriteHeader(int(shade)) }
+
+func shadowedLocal(w http.ResponseWriter) {
+	shade := Code(203)
+	w.WriteHeader(int(shade))
+}
+
 func main() {
 	http.HandleFunc("GET /created", func(w http.ResponseWriter, r *http.Request) { send(w, 201, User{}) })
 	http.HandleFunc("GET /relayed", func(w http.ResponseWriter, r *http.Request) { relay(w, 202, User{}) })
@@ -84,5 +94,8 @@ func main() {
 		code := int(refuse(201))
 		w.WriteHeader(code)
 	})
+	http.HandleFunc("GET /shadowed", func(w http.ResponseWriter, r *http.Request) { shadowed(w, 201) })
+	http.HandleFunc("GET /shadowed/local", func(w http.ResponseWriter, r *http.Request) { shadowedLocal(w) })
+	_ = shade
 	_ = http.ListenAndServe(":8080", nil)
 }
