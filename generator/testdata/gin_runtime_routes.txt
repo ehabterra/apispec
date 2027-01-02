@@ -751,7 +751,9 @@ general_bind_gin CONNECT /items
 general_bind_gin DELETE /dispatch
 general_bind_gin DELETE /items
 general_bind_gin GET /ahead
+general_bind_gin GET /answers
 general_bind_gin GET /both
+general_bind_gin GET /breaks
 general_bind_gin GET /chained
 general_bind_gin GET /dispatch
 general_bind_gin GET /falls
@@ -759,13 +761,17 @@ general_bind_gin GET /falls-default
 general_bind_gin GET /init
 general_bind_gin GET /items
 general_bind_gin GET /json
+general_bind_gin GET /labelled
 general_bind_gin GET /list
 general_bind_gin GET /logged
 general_bind_gin GET /login
+general_bind_gin GET /looped
 general_bind_gin GET /match
 general_bind_gin GET /mixed
 general_bind_gin GET /must
+general_bind_gin GET /named
 general_bind_gin GET /post-arm
+general_bind_gin GET /returns
 general_bind_gin GET /shared
 general_bind_gin GET /sibling
 general_bind_gin GET /sometimes
@@ -789,7 +795,7 @@ general_bind_gin POST /shared
 general_bind_gin POST /wrapped
 general_bind_gin PUT /dispatch
 general_bind_gin PUT /items
-general_bind_gin SOURCE 521bfd88dcd3
+general_bind_gin SOURCE b75c690ff6d1
 general_bind_gin TRACE /dispatch
 general_bind_gin TRACE /items
 generic_bound_params GET /items/:id

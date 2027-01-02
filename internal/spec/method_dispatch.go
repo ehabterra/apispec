@@ -274,23 +274,6 @@ func (a armScope) inAnyArm(line int) bool {
 	return false
 }
 
-// othersArm reports whether a region is an arm method's requests pass by: one
-// for other verbs, or a verb-less one that keeps method out. An arm on
-// something else (`if debug {…}`) may be theirs.
-func (a armScope) othersArm(r lineRange) bool {
-	if slices.Contains(a.ranges[a.method], r) {
-		return false
-	}
-	for verb, rs := range a.ranges {
-		if verb != "" && slices.Contains(rs, r) {
-			return true
-		}
-	}
-	return slices.ContainsFunc(a.open, func(o verblessArm) bool {
-		return o.lineRange == r && slices.Contains(o.excludes, a.method)
-	})
-}
-
 // inOpenArm reports whether a line is in a verb-less arm method can reach:
 // an arm whose condition names no verb runs for the verbs no arm above it
 // took, so a header written there may well be method's. Arms nest
@@ -601,11 +584,9 @@ func dropUnboundParams(routes []*RouteInfo) {
 		if len(branches) == 0 {
 			continue
 		}
-		ranges, _, open := dispatchRanges(branches)
-		arms := armScope{method: route.Method, ranges: ranges, open: open, scope: scope}
 		// The parameters are shared with the other verbs' copies.
 		route.Params = slices.DeleteFunc(slices.Clone(route.Params), func(p Parameter) bool {
-			return bound(p) && (!readsOnVerb(p.verbs, []string{route.Method}) || arms.neverReaches(route.Metadata, p.sites))
+			return bound(p) && (!readsOnVerb(p.verbs, []string{route.Method}) || neverReaches(route.Metadata, scope, route.Method, p.sites))
 		})
 	}
 }
@@ -613,8 +594,8 @@ func dropUnboundParams(routes []*RouteInfo) {
 // neverReaches reports whether method's requests cannot get to the call made
 // through these call sites. One site in the handler that method does not get to
 // is enough, as the sites are one chain.
-func (a armScope) neverReaches(meta *metadata.Metadata, sites []codePos) bool {
+func neverReaches(meta *metadata.Metadata, handler handlerScope, method string, sites []codePos) bool {
 	return slices.ContainsFunc(sites, func(s codePos) bool {
-		return a.scope.contains(s) && verbReaches(meta, s, a.method) == reachNo
+		return handler.contains(s) && verbReaches(meta, s, method) == reachNo
 	})
 }

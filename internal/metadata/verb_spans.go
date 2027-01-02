@@ -357,10 +357,9 @@ func caseEntry(stmt *ast.SwitchStmt, info *types.Info) (may, sure []map[string]b
 		cc := clause.(*ast.CaseClause)
 		sure[i] = map[string]bool{}
 		for _, v := range allVerbs() {
-			switch {
-			case cc.List == nil:
+			if cc.List == nil {
 				sure[i][v] = may[i][v] && !anyDynamic
-			default:
+			} else {
 				sure[i][v] = may[i][v] && named[i][v] && !unread
 			}
 			if i > 0 && sure[i-1][v] && fallsThroughTo(stmt.Body.List[i-1].(*ast.CaseClause)) {
