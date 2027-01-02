@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The web UI says why a generation failed.** Every failed run was answered as
+  "generation stopped", as if it had been cancelled, and its error was lost
+  (#1354).
 - **A route from your own route pattern keeps its handler's data.** Where the
   call your pattern names is not the one that registers the route on the
   framework, the operation could be documented from the registration, which does

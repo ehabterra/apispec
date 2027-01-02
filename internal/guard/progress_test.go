@@ -92,14 +92,26 @@ func TestProgressThatBlocks(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	var calls atomic.Int32
+	entered := make(chan struct{})
 	g := start(context.Background(), Limits{
-		Timeout:       200 * time.Millisecond,
+		Timeout:       2 * time.Second,
 		progressAfter: time.Nanosecond, progressEvery: time.Nanosecond,
 		OnProgress: func(string, time.Duration, time.Duration) {
-			calls.Add(1)
+			if calls.Add(1) == 1 {
+				close(entered)
+			}
 			<-release
 		},
 	}, heldMemory, time.Millisecond)
+	// The stop counts only once the callback is held.
+	select {
+	case <-entered:
+	case <-time.After(time.Minute):
+		t.Fatal("nothing was told")
+	}
+	if g.Stopped() {
+		t.Fatal("stopped before the callback was held")
+	}
 	select {
 	case <-g.Context().Done():
 	case <-time.After(time.Minute):
@@ -115,7 +127,7 @@ func TestProgressThatBlocks(t *testing.T) {
 	case <-time.After(time.Minute):
 		t.Fatal("Close waited for the callback")
 	}
-	if n := calls.Load(); n > 1 {
+	if n := calls.Load(); n != 1 {
 		t.Errorf("%d calls while the first was held", n)
 	}
 }
