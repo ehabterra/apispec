@@ -64,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `text/plain`, which is never sent. Each type now goes with the status of that
   write, and a type set before an `if` without `else` stays possible. Where each
   arm prepares its own bytes, a type may have no schema (#1323).
+- **A route is documented from its own handler.** A wrapper registers every
+  route at one call, and a route could be given the summary, parameters, body
+  and responses of another route of that wrapper. Such a route is now read from
+  its own registration; one whose handler cannot be told is documented without
+  it, and reported, also by `--strict` (#1319).
 - **A body written to a discarded destination is not the response.** With
   `var out io.Writer = w; out = io.Discard`, an encode to `out` was documented.
   A body that can still reach the response writer stays

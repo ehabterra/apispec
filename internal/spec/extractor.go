@@ -546,6 +546,8 @@ type mountVisit struct {
 type Extractor struct {
 	run    *guard.Guard  // the run's; nil outside one
 	placed []PlacedRoute // where the program serves its routes (placeRoutes)
+	// unreadHandlers are the routes documented without their handler.
+	unreadHandlers []PlacedRoute
 	// unmetRoutes are the ones no registration was found for (walkUnmet).
 	unmetRoutes []PlacedRoute
 
@@ -787,6 +789,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	// the matcher families belong to the extractor. The tree expands nothing
 	// until walked, so this is in time (issue #318, prune.go).
 	e.enableBarrenPruning()
+	e.watchPlacedCalls()
 
 	routes := make([]*RouteInfo, 0)
 	for _, root := range e.tree.GetRoots() {
