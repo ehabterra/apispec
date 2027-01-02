@@ -27,6 +27,7 @@ import (
 func TestTestdata_DiscardOverwrite(t *testing.T) {
 	out := loadTestdataWithFixtureConfig(t, "discard_overwrite", spec.DefaultHTTPConfig())
 	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
 
 	for _, path := range []string{
 		"/discardThenWriter",
@@ -44,6 +45,8 @@ func TestTestdata_DiscardOverwrite(t *testing.T) {
 		"/readByClosure",
 		"/deferred",
 		"/initStatement",
+		"/takenWithWrite",
+		"/postStatement",
 	} {
 		if s := responseSchemaOf(t, out, path, "GET", "200"); !strings.HasSuffix(s.Ref, "_Item") {
 			t.Errorf("GET %s 200: schema = %+v, want a $ref to Item", path, s)

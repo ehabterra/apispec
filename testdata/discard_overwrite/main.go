@@ -169,6 +169,30 @@ func initStatement(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Both right-hand sides are read before either variable is written: the
+// encoder takes the writer.
+func takenWithWrite(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	dst, enc := io.Discard, json.NewEncoder(dst)
+	_ = enc.Encode(Item{})
+	_ = dst
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A for statement runs its post statement after the body that is written
+// below it.
+func postStatement(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = io.Discard
+	for i := 0; i < 2; _ = json.NewEncoder(dst).Encode(Item{}) {
+		i++
+		dst = w
+		if r.URL.RawQuery == "" {
+			dst = io.Discard
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // Issue #1042.
 func overwritten(w http.ResponseWriter, r *http.Request) {
 	var out io.Writer = w
@@ -221,6 +245,8 @@ func main() {
 	http.HandleFunc("GET /readByClosure", readByClosure)
 	http.HandleFunc("GET /deferred", deferred)
 	http.HandleFunc("GET /initStatement", initStatement)
+	http.HandleFunc("GET /takenWithWrite", takenWithWrite)
+	http.HandleFunc("GET /postStatement", postStatement)
 	http.HandleFunc("GET /overwritten", overwritten)
 	http.HandleFunc("GET /armOverwritten", armOverwritten)
 	http.HandleFunc("GET /aliasOfDiscard", aliasOfDiscard)

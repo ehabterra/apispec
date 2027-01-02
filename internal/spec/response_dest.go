@@ -145,8 +145,22 @@ func (r *responseDestResolver) isSinkVar(arg *metadata.CallArgument, edge *metad
 // point, which rules no write out, where the encoder variable was assigned more
 // than once: which factory call reaches the encode is not known.
 func (r *responseDestResolver) destinationRead(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) readPoint {
-	if edge == nil || edge.ChainParent == nil && len(assignmentsAt(r.contextProvider, edge, edge.CalleeVarName)) > 1 {
+	if edge == nil {
 		return readPoint{}
+	}
+	if edge.ChainParent == nil {
+		made := assignmentsAt(r.contextProvider, edge, edge.CalleeVarName)
+		if len(made) > 1 {
+			return readPoint{}
+		}
+		// A factory's arguments are read before the assignment that keeps its
+		// result writes anything: in `dst, enc := io.Discard,
+		// json.NewEncoder(dst)` the encoder takes the old dst.
+		if impl, ok := r.contextProvider.(*ContextProviderImpl); ok && impl.meta != nil && len(made) == 1 {
+			if pos := assignmentPos(impl.meta, &made[0]); pos.valid() {
+				return readPoint{pos: pos, strict: true}
+			}
+		}
 	}
 	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
 		arg = arg.X
@@ -189,8 +203,9 @@ func (r *responseDestResolver) reachingWrites(edge *metadata.CallGraphEdge, name
 // writesRunInOrder reports whether source order says which writes of name ran
 // before the read at at. It does not past a `goto`, for a variable a `range`
 // clause writes, across a function literal (which runs when it is called), for a
-// write in the init statement of an `if` or a `switch`, or between two arms of a
-// conditional that a loop runs again. Every write then counts: a body documented
+// write in the init statement of an `if` or a `switch`, between two arms of a
+// conditional that a loop runs again, or from a loop's body to its condition or
+// post statement, which are written above the body and run after it. Every write then counts: a body documented
 // once too often is better than one that is sent and lost.
 func writesRunInOrder(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name string, writes []metadata.Assignment, at codePos) bool {
 	if edge == nil {
@@ -221,8 +236,16 @@ func writesRunInOrder(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, n
 	return found && !slices.ContainsFunc(writes, func(a metadata.Assignment) bool {
 		p := assignmentPos(impl.meta, &a)
 		return !p.valid() || p.file != at.file || !flow.sameLiteral(p, at) || !flow.inScope(p, at) ||
-			flow.loopHolds(p, at, codePos{}) && flow.exclusive(p, at)
+			flow.loopHolds(p, at, codePos{}) && flow.exclusive(p, at) ||
+			headRunsAfter(flow, p, at)
 	})
+}
+
+// headRunsAfter reports whether one loop runs both positions again while no one
+// body of it holds them: one is in its condition or post statement.
+func headRunsAfter(flow *blockIndex, write, at codePos) bool {
+	region, again := flow.repeatedRegion(write, at)
+	return again && region.Kind == metadata.BlockLoop && !flow.loopHolds(write, at, codePos{})
 }
 
 // holdsOnlySinks reports whether everything arg may hold is a sink. A local
