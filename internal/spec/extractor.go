@@ -17,6 +17,7 @@ package spec
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/ehabterra/apispec/internal/guard"
 	"hash/maphash"
 	"maps"
 	"net/http"
@@ -542,6 +543,7 @@ type mountVisit struct {
 
 // Extractor provides a cleaner, more modular approach to extraction
 type Extractor struct {
+	run    *guard.Guard  // the run's; nil outside one
 	placed []PlacedRoute // where the program serves its routes (placeRoutes)
 	// unmetRoutes are the ones no registration was found for (walkUnmet).
 	unmetRoutes []PlacedRoute
@@ -720,10 +722,12 @@ type Extractor struct {
 // NewExtractor creates a new refactored extractor
 func NewExtractor(tree TrackerTreeInterface, cfg *APISpecConfig) *Extractor {
 	contextProvider := NewContextProvider(tree.GetMetadata())
+	run := tree.GetMetadata().Guard()
 	schemaMapper := NewSchemaMapper(cfg)
 	overrideApplier := NewOverrideApplier(cfg)
 
 	extractor := &Extractor{
+		run:             run,
 		tree:            tree,
 		cfg:             cfg,
 		contextProvider: contextProvider,
@@ -994,6 +998,7 @@ func (e *Extractor) traverseForRoutes(node TrackerNodeInterface, mountPath strin
 // frame: the stack above it is not the subtree's ancestry, so the frame starts
 // over at the subtree.
 func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, parentFrame fwdFrame, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+	e.run.Check()
 	if node == nil {
 		return
 	}
@@ -2302,6 +2307,7 @@ func (e *Extractor) ensureParentFnIndex(meta *metadata.Metadata) {
 	}
 	idx := make(map[string][]*metadata.CallGraphEdge)
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if edge.ParentFunction == nil {
 			continue
@@ -2547,6 +2553,9 @@ func (e *Extractor) mountScopedSubtree(target TrackerNodeInterface, scope *field
 // from (forwardingFrames), the zero frame when it forwards none.
 func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, routeInfo *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
 	e.routeVisits++
+	if e.run != nil {
+		e.run.At("route " + routeInfo.Method + " " + joinPaths(joinPaths(mountPath, routeInfo.MountPath), routeInfo.Path))
+	}
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
 	routeInfo.Node = node
@@ -3094,6 +3103,7 @@ func (e *Extractor) findTargetNode(assignment *metadata.CallArgument) TrackerNod
 	// Use breadth-first search to find the target node
 	queue := e.tree.GetRoots()
 	for len(queue) > 0 {
+		e.run.Check()
 		node := queue[0]
 		queue = queue[1:] // dequeue
 
@@ -3299,6 +3309,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		value = e.selectValue(handler, routeNode)
 	}
 	for _, child := range children {
+		e.run.Check()
 		opensHandler, ruledOut := value.judge(child)
 		if ruledOut {
 			continue
@@ -3552,6 +3563,12 @@ func (e *Extractor) responseMatcherIndex(node TrackerNodeInterface) int16 {
 	return idx
 }
 
+// abortPairing is apart from the poll that calls it, which is small enough to
+// be inlined only without it.
+func abortPairing(run *guard.Guard, route *RouteInfo) {
+	run.Abort("the responses of " + route.Method + " " + joinPaths(route.MountPath, route.Path))
+}
+
 // pairAndFillResponses resolves the collected response candidates and fills
 // route.Response, replacing the old "attach body to the lowest bodyless
 // status seen so far" behavior — which depended on traversal order — with a
@@ -3607,6 +3624,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		depthCaller, depthChain string
 	}
 
+	// Pairing compares fragments with each other, so it can run long without
+	// reading anything new. It is polled where a fragment is looked at.
+	poll := func() {
+		if e.run.Stopped() {
+			abortPairing(e.run, route)
+		}
+	}
 	saved := route.Response
 	var frags []fragment
 	// A struct key, not one string: a key composed per fragment allocated
@@ -3618,6 +3642,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	}
 	seen := map[fragKey]bool{}
 	for call, cand := range candidates {
+		poll()
 		route.Response = map[string]*ResponseInfo{} // pure extraction: no slot peeking
 		resps := e.extractResponsesMatched(cand.node, route)
 		file, line, col := calleePosition(cand.node)
@@ -3775,6 +3800,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	}
 	var byName []namedBytes
 	store := func(resp *ResponseInfo, statusStated bool) {
+		poll()
 		slot := fmt.Sprintf("%d", resp.StatusCode)
 		existing := route.Response[slot]
 		storedAt[slot]++
@@ -3901,6 +3927,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	declared := map[string][]*fragment{}
 	moved := map[*ResponseInfo]bool{}
 	posOf := func(f *fragment) stmtPos {
+		poll()
 		return stmtPos{at: codePos{file: f.file, line: f.line, col: f.col}, inner: f.inner, caller: f.caller}
 	}
 	// chain -> its Content-Type declarations that take effect, in source
@@ -5104,6 +5131,7 @@ func (e *Extractor) handlerCallDepths(route *RouteInfo) map[string]int {
 	depths[start] = 0
 	queue := []string{start}
 	for len(queue) > 0 {
+		e.run.Check()
 		cur := queue[0]
 		queue = queue[1:]
 		next := depths[cur] + 1
@@ -6168,6 +6196,7 @@ func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPatter
 	reach := e.accessorReach(meta, pattern)
 	handler := handlerCallerName(route)
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if !callerIs(meta, edge, handler) {
 			continue

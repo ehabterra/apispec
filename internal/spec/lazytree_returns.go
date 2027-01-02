@@ -870,6 +870,7 @@ func (r *returnResolver) resolvePending(claims []paramClaim) []paramClaim {
 	}
 	var resolved []paramClaim
 	for len(claims) > 0 {
+		r.t.meta.Guard().Check()
 		r.forget()
 		var retry []paramClaim
 		for _, c := range claims {

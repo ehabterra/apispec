@@ -103,6 +103,7 @@ func buildFuncFieldDispatch(meta *metadata.Metadata, entrypoints []EntrypointPat
 	// unqualified function ident, since a literal written at a call site names
 	// functions from the package it is written in.
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		ctxPkg := getString(meta, edge.Caller.Pkg)
 		for _, arg := range edge.Args {

@@ -1,6 +1,6 @@
 # APISpec: Generate OpenAPI from Go code
 
-[![Coverage](https://img.shields.io/badge/coverage-96.0%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
+[![Coverage](https://img.shields.io/badge/coverage-96.1%25-brightgreen.svg)](https://github.com/ehabterra/apispec)
 [![Go Version](https://img.shields.io/badge/go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/ehabterra/apispec/blob/main/LICENSE)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/ehabterra/apispec/ci.yml?branch=main&label=CI&logo=github)](https://github.com/ehabterra/apispec/actions/workflows/ci.yml)
@@ -488,7 +488,10 @@ func main() {
 ## Limits and performance
 
 APISpec bounds its own analysis, so a deep or cyclic call graph produces a
-truncation warning instead of a hang. The defaults suit most projects; very
+truncation warning instead of a hang. Behind those budgets is one limit on the
+whole run: `--timeout` (default `1h`) and `--max-memory` (default three quarters
+of the machine's memory). A run that passes one writes no document, says where it
+was, and exits with code 4, as does one ended with Ctrl+C. The defaults suit most projects; very
 large ones need the node budgets raised.
 
 | Parameter | Default | Flag | When it runs out |

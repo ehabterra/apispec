@@ -48,6 +48,7 @@ type sentScan struct {
 func (m *Metadata) recordSentRequests(pkgs map[string]map[string]*ast.File, infos map[*ast.File]*types.Info, fset *token.FileSet) {
 	p := newSentProgram()
 	for _, name := range slices.Sorted(maps.Keys(pkgs)) {
+		m.Guard().Check()
 		p.scan(pkgs[name], infos)
 	}
 	p.record(m, fset)
