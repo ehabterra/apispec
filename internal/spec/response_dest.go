@@ -340,7 +340,9 @@ func (r *responseDestResolver) AnyArgReachesWriter(edge *metadata.CallGraphEdge)
 		return true // no writer types configured: gate is off, keep everything
 	}
 	for _, arg := range edge.Args {
-		if arg == nil {
+		// A literal has no provenance to resolve, and is no writer either:
+		// slog.String("ip", ip) sends nothing (issue #1290).
+		if arg == nil || arg.GetKind() == metadata.KindLiteral {
 			continue
 		}
 		if r.reachesWriter(arg, edge, make(map[string]bool, 4)) {
@@ -351,6 +353,15 @@ func (r *responseDestResolver) AnyArgReachesWriter(edge *metadata.CallGraphEdge)
 		}
 	}
 	return false
+}
+
+// isExchange reports whether arg is the request or the response writer itself.
+func (r *responseDestResolver) isExchange(arg *metadata.CallArgument) bool {
+	if arg == nil {
+		return false
+	}
+	t := arg.GetType()
+	return t != "" && (matchAny(r.requestTypeREs, t) || matchAny(r.writerTypeREs, t))
 }
 
 // reachesWriter reports whether the destination's provenance includes a value

@@ -422,7 +422,7 @@ func peelValue(v *metadata.CallArgument) *metadata.CallArgument {
 		switch {
 		case v.GetKind() == metadata.KindParen && v.X != nil:
 			v = v.X
-		case v.GetKind() == metadata.KindTypeConversion && len(v.Args) == 1 && v.Args[0] != nil && !v.CodePoint:
+		case v.GetKind() == metadata.KindTypeConversion && len(v.Args) == 1 && v.Args[0] != nil && v.Conversion != metadata.ConversionCodePoint:
 			v = v.Args[0]
 		default:
 			return v
