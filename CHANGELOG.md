@@ -58,9 +58,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **An error page is no longer listed on a 200 that only sends JSON.** A
-  renderer that sets `text/html` unless a `Content-Type` is already set, and then
-  writes the status it was given, now has that type on the status (#1297).
 - **A status kept by a response builder is read.** With
   `response.NewBuilder(w, r).WithStatus(401).Write()`, where `Write` sends a struct
   field, the response was documented under `default`. The status is now followed
