@@ -207,7 +207,11 @@ right as far as they go, they just say less than your code knows.
   schema when one call sends it with the status, as gin's
   `c.JSON(resp.StatusCode, v)` with an untyped `v` does beside a 502; written
   after the status (`c.Status(resp.StatusCode)`, then the bytes) it keeps the
-  `default`. A status write in a helper deeper than the handler's own responses
+  `default`. Gin's `c.Status` only records the status. If both arms of an
+  `if`/`else` replace it with a known status, only those statuses appear,
+  even where `io.Copy(c.Writer, src)` or a flush had already sent the recorded one.
+  An arm that returns without writing keeps the `default`.
+  A status write in a helper deeper than the handler's own responses
   adds nothing either: a handler that writes its 502 itself and relays through
   `copyResponse(w, resp)` documents the 502 alone. Declare the Content-Type in
   the handler, or write both outcomes at the same depth.

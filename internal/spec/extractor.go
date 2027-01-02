@@ -4472,10 +4472,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		f, decl *fragment
 	}
 	var unreadWrites []unreadWrite
+	writesStatus := map[*fragment]bool{} // the others are paired with a write
 	for i := range frags {
 		f := &frags[i]
 		status, body := f.resp.StatusCode, f.resp.BodyType
 		known := status >= 100 && status < 600
+		writesStatus[f] = known
 		// A body with no Go type — a file sender's bytes — is still a body when
 		// its status is left for pairing to decide: it claims a status written
 		// before it, or takes its implicit one. It used to match no case below
@@ -4700,6 +4702,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// What runs after the write, in its own frame or in one it calls
 			// into, may already document it.
 			documented, replaced := false, false
+			var replacements []codePos
 			for i := range frags {
 				g := &frags[i]
 				status, stored := sentAs[g]
@@ -4721,11 +4724,18 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 					// An undetermined body it can run into. Not another such
 					// write: each is stored here, and all are one `default`.
 					documented = !bodyless(g.resp) && x.beforeOrAt(y) && !e.controlFlow().exclusive(x, y)
-				} else {
+				} else if f.resp.DefersHeaders && x != y {
 					// A write that only records the status is replaced by a
 					// later one it always goes on to: gin's `c.Status(code)`,
 					// then `c.JSON(200, v)`, sends the 200.
-					replaced = f.resp.DefersHeaders && x != y && alwaysReaches(f.chain, x, y)
+					replaced = alwaysReaches(f.chain, x, y)
+					// Else the arms of a conditional may replace it together
+					// (#848). Only direct writes count: a helper need not run
+					// the write inside it, and a body without a status of its
+					// own sends the recorded one.
+					if !replaced && writesStatus[g] && f.chain == g.chain && f.caller == g.caller && x == at.at && !isDetached(g) {
+						replacements = append(replacements, y)
+					}
 				}
 				// What a recorder is sent neither documents nor replaces it. Asked
 				// last: it can walk the frames above.
@@ -4742,15 +4752,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 					break
 				}
 			}
-			if replaced {
-				continue
-			}
 			if documented {
 				// The body is stored under its own media type. The declaration
 				// went out with it, and under no status of its own.
 				if u.decl != nil {
 					moved[u.decl.resp] = true
 				}
+				continue
+			}
+			if replaced || len(replacements) > 0 && e.controlFlow().statusReplaced(at.at, replacements) {
 				continue
 			}
 			unknown++
