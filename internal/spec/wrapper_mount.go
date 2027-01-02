@@ -68,6 +68,7 @@ func detectForwardingMounts(meta *metadata.Metadata, cp ContextProvider, params 
 		}
 		var derived []MountPattern
 		for i := range meta.CallGraph {
+			meta.Guard().Check()
 			edge := &meta.CallGraph[i]
 			caller := wrapperMethodOf(meta, cp, edge)
 			if caller == nil {

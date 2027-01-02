@@ -61,6 +61,7 @@ func (t *LazyTree) packageVarClaims(rels []*metadata.AssignmentLink, claimedBy m
 	framedBy := map[metadata.PackageVar]map[string]int{}
 	framedReads := map[metadata.PackageVar][]framedClaim{}
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		for _, pv := range edge.ArgVars {
 			if pv != nil {

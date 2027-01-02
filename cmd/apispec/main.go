@@ -15,9 +15,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -27,6 +30,7 @@ import (
 	"time"
 
 	"github.com/ehabterra/apispec/internal/engine"
+	"github.com/ehabterra/apispec/internal/guard"
 	"github.com/ehabterra/apispec/internal/profiler"
 	intspec "github.com/ehabterra/apispec/internal/spec"
 	"github.com/ehabterra/apispec/spec"
@@ -176,39 +180,45 @@ func printVersion() {
 
 // CLIConfig holds the configuration parsed from command line arguments
 type CLIConfig struct {
-	Verbose                      bool
-	InputDir                     string
-	OutputFile                   string
-	Title                        string
-	APIVersion                   string
-	Description                  string
-	TermsOfService               string
-	ContactName                  string
-	ContactURL                   string
-	ContactEmail                 string
-	LicenseName                  string
-	LicenseURL                   string
-	OpenAPIVersion               string
-	OperationIDNaming            string
-	SchemaNaming                 string
-	ConfigFile                   string
-	OutputConfig                 string
-	WriteMetadata                bool
-	SplitMetadata                bool
-	DiagramPath                  string
-	PaginatedDiagram             bool
-	DiagramPageSize              int
-	MaxNodesPerTree              int
-	MaxChildrenPerNode           int
-	MaxArgsPerFunction           int
-	MaxNestedArgsDepth           int
-	MaxRecursionDepth            int
-	MaxInstancesPerKey           int
-	MaxResponseInstancesPerKey   int
-	MaxNodesPerRoute             int
-	ShowVersion                  bool
-	OutputFlagSet                bool
-	Strict                       strictFlag
+	Verbose                    bool
+	InputDir                   string
+	OutputFile                 string
+	Title                      string
+	APIVersion                 string
+	Description                string
+	TermsOfService             string
+	ContactName                string
+	ContactURL                 string
+	ContactEmail               string
+	LicenseName                string
+	LicenseURL                 string
+	OpenAPIVersion             string
+	OperationIDNaming          string
+	SchemaNaming               string
+	ConfigFile                 string
+	OutputConfig               string
+	WriteMetadata              bool
+	SplitMetadata              bool
+	DiagramPath                string
+	PaginatedDiagram           bool
+	DiagramPageSize            int
+	MaxNodesPerTree            int
+	MaxChildrenPerNode         int
+	MaxArgsPerFunction         int
+	MaxNestedArgsDepth         int
+	MaxRecursionDepth          int
+	MaxInstancesPerKey         int
+	MaxResponseInstancesPerKey int
+	MaxNodesPerRoute           int
+	ShowVersion                bool
+	OutputFlagSet              bool
+	Strict                     strictFlag
+	Timeout                    time.Duration
+	MaxMemory                  byteSize
+	// context cancels the run, and onStop hears of it: set by main, which owns
+	// the process.
+	context                      context.Context
+	onStop                       func(*guard.Error)
 	IncludeFiles                 []string
 	IncludePackages              []string
 	IncludeFunctions             []string
@@ -415,6 +425,11 @@ func parseFlags(args []string) (*CLIConfig, error) {
 
 	// No backquotes in this usage string: PrintDefaults reads a backquoted word
 	// as the flag's value name.
+	fs.DurationVar(&config.Timeout, "timeout", guard.DefaultTimeout,
+		"Stop a run that takes longer, and exit "+strconv.Itoa(stoppedExitCode)+" without writing a document (negative: no limit)")
+	fs.Var(&config.MaxMemory, "max-memory",
+		"Stop a run that holds more memory, such as 8GB, and exit "+strconv.Itoa(stoppedExitCode)+
+			" without writing a document (default: three quarters of the machine's memory)")
 	fs.Var(&config.Strict, "strict",
 		"Exit "+strconv.Itoa(strictExitCode)+" when the spec came out incomplete, instead of exiting 0. "+
 			"Bare --strict gates on everything; --strict=<categories> (comma-separated, attached with =) gates on "+
@@ -514,6 +529,10 @@ func runGeneration(config *CLIConfig) (*spec.OpenAPISpec, *engine.Engine, error)
 		AutoExcludeTests:             config.AutoExcludeTests,
 		AutoExcludeMocks:             config.AutoExcludeMocks,
 		Verbose:                      config.Verbose,
+		Context:                      config.context,
+		Timeout:                      config.Timeout,
+		MaxMemory:                    uint64(config.MaxMemory),
+		OnStop:                       config.onStop,
 	}
 
 	// Create engine and generate OpenAPI spec
@@ -616,43 +635,31 @@ func writeOutput(openAPISpec interface{}, config *CLIConfig, genEngine *engine.E
 			outputPath = filepath.Join(genEngine.ModuleRoot(), outputPath)
 		}
 
-		// Create file
-		file, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
-		if err != nil {
-			return fmt.Errorf("failed to create output file: %w", err)
-		}
-		defer func() {
-			err = file.Close()
-			if err != nil {
-				log.Printf("Failed to close file: %v", err)
-			}
-		}()
-
 		ext := strings.ToLower(filepath.Ext(config.OutputFile))
-		if ext == ".yaml" || ext == ".yml" {
-			// Use direct file writing like metadata (no memory buffering)
-			encoder := yaml.NewEncoder(file)
-			encoder.SetIndent(2)
-
-			if err := encoder.Encode(openAPISpec); err != nil {
-				err = encoder.Close()
-				if err != nil {
+		err := writeDocument(outputPath, func(w io.Writer) error {
+			if ext == ".yaml" || ext == ".yml" {
+				// Use direct file writing like metadata (no memory buffering)
+				encoder := yaml.NewEncoder(w)
+				encoder.SetIndent(2)
+				if err := encoder.Encode(openAPISpec); err != nil {
+					return fmt.Errorf("failed to encode OpenAPI spec to YAML: %w", err)
+				}
+				if err := encoder.Close(); err != nil {
 					return fmt.Errorf("failed to close YAML encoder: %w", err)
 				}
-				return fmt.Errorf("failed to encode OpenAPI spec to YAML: %w", err)
+				return nil
 			}
-
-			if err := encoder.Close(); err != nil {
-				return fmt.Errorf("failed to close YAML encoder: %w", err)
-			}
-		} else {
 			data, err := json.MarshalIndent(openAPISpec, "", "  ")
 			if err != nil {
 				return fmt.Errorf("failed to marshal OpenAPI spec to JSON: %w", err)
 			}
-			if _, err := file.Write(data); err != nil {
+			if _, err := w.Write(data); err != nil {
 				return fmt.Errorf("failed to write JSON data: %w", err)
 			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 
 		// "Successfully generated" over a document with no paths is what made an
@@ -724,14 +731,24 @@ func main() {
 	}
 
 	// Generate OpenAPI specification with profiling
+	limits := startLimits(config)
 	openAPISpec, genEngine, err := runGenerationWithProfiling(config, prof)
+	limits.ended()
 	if err != nil {
-		log.Fatalf("%v", err)
+		var stopped *guard.Error
+		if !errors.As(err, &stopped) {
+			log.Fatalf("%v", err)
+		}
+		exitStopped(stopped, prof)
 	}
 
 	// Write output directly (like metadata) to avoid memory buffering
 	if err := writeOutput(openAPISpec, config, genEngine); err != nil {
-		log.Fatalf("%v", err)
+		var stopped *guard.Error
+		if !errors.As(err, &stopped) {
+			log.Fatalf("%v", err)
+		}
+		exitStopped(stopped, prof)
 	}
 
 	// Generate performance analysis if custom metrics are enabled
@@ -758,6 +775,18 @@ func main() {
 		}
 		os.Exit(code)
 	}
+}
+
+// exitStopped ends a run that a limit or a signal stopped.
+func exitStopped(stopped *guard.Error, prof *profiler.Profiler) {
+	// The profile of a run that did not end is the one worth having.
+	if prof != nil {
+		if err := prof.Stop(); err != nil {
+			log.Printf("Failed to stop profiling: %v", err)
+		}
+	}
+	log.Print(stopMessage(stopped))
+	os.Exit(stoppedExitCode)
 }
 
 // strictExitCode is what --strict exits with when a gate fails.

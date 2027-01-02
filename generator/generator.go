@@ -17,9 +17,12 @@
 package generator
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/ehabterra/apispec/internal/engine"
+	"github.com/ehabterra/apispec/internal/guard"
 	intspec "github.com/ehabterra/apispec/internal/spec"
 	"github.com/ehabterra/apispec/spec"
 )
@@ -28,6 +31,28 @@ import (
 type Generator struct {
 	config *spec.APISpecConfig
 	engine *engine.Engine
+
+	timeout   time.Duration
+	maxMemory uint64
+}
+
+// StoppedError is the error of a generation that was cancelled or passed a
+// limit: which, and in what stage. No document comes with it.
+type StoppedError = guard.Error
+
+// The reasons of a StoppedError.
+const (
+	Cancelled   = guard.Cancelled
+	TimeLimit   = guard.TimeLimit
+	MemoryLimit = guard.MemoryLimit
+)
+
+// SetLimits bounds the time and the memory (live heap and stacks of the
+// process, in bytes) of each generation that follows. Zero is the default, an
+// hour and three quarters of the machine's memory; a negative timeout and
+// math.MaxUint64 of memory are no limit.
+func (g *Generator) SetLimits(timeout time.Duration, maxMemory uint64) {
+	g.timeout, g.maxMemory = timeout, maxMemory
 }
 
 // NewGenerator creates a new Generator. If cfg is nil, a framework will be detected
@@ -48,6 +73,13 @@ func NewGenerator(cfg *spec.APISpecConfig) *Generator {
 
 // GenerateFromDirectory analyzes the Go module that contains dir and returns an OpenAPI spec.
 func (g *Generator) GenerateFromDirectory(dir string) (*spec.OpenAPISpec, error) {
+	return g.GenerateFromDirectoryContext(context.Background(), dir)
+}
+
+// GenerateFromDirectoryContext is GenerateFromDirectory that can be cancelled.
+// A cancelled generation returns a *StoppedError that matches the context's
+// error.
+func (g *Generator) GenerateFromDirectoryContext(ctx context.Context, dir string) (*spec.OpenAPISpec, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("directory path is required")
 	}
@@ -55,6 +87,8 @@ func (g *Generator) GenerateFromDirectory(dir string) (*spec.OpenAPISpec, error)
 	// Create a new engine config for this generation
 	engineConfig := engine.DefaultEngineConfig()
 	engineConfig.InputDir = dir
+	engineConfig.Context = ctx
+	engineConfig.Timeout, engineConfig.MaxMemory = g.timeout, g.maxMemory
 
 	// Pass the APISpecConfig directly to the engine
 	if g.config != nil {

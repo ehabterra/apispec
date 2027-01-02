@@ -107,6 +107,7 @@ func (m *Metadata) recordValueUses(pkgs map[string]map[string]*ast.File, fileToI
 	f := &useGraph{m: m, fset: fset, own: map[string]bool{}, nodes: map[any]*flowNode{}, calls: map[*types.Func]int{}}
 	for _, files := range pkgs {
 		for _, file := range files {
+			m.Guard().Check()
 			if pkg := filePackage(file, fileToInfo[file]); pkg != nil {
 				f.own[pkg.Path()] = true
 			}
@@ -114,6 +115,7 @@ func (m *Metadata) recordValueUses(pkgs map[string]map[string]*ast.File, fileToI
 	}
 	for _, files := range pkgs {
 		for _, file := range files {
+			m.Guard().Check()
 			if f.info = fileToInfo[file]; f.info == nil {
 				continue
 			}
@@ -131,6 +133,7 @@ func (m *Metadata) recordValueUses(pkgs map[string]map[string]*ast.File, fileToI
 	}
 	m.valueUses = map[string]ValueUse{}
 	for _, e := range f.entries {
+		m.Guard().Check()
 		if !e.node.isNew() {
 			continue
 		}
