@@ -454,6 +454,10 @@ type SecurityDiagnostics struct {
 	// because the router they are registered on is not known (issue #999).
 	UnknownPrefixes []UnresolvedPathRoute
 
+	// UnreadHandlers lists documented routes that say nothing of their
+	// handler, which is not known where they are registered.
+	UnreadHandlers []UnresolvedPathRoute
+
 	// TruncatedOperations names the endpoints the per-route node budget cut
 	// short. A third way the document can be quietly incomplete, and the one
 	// that was hardest to see: the operation IS there and reads as finished, it
@@ -671,6 +675,7 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		UnresolvedRefs:          unresolvedRefs,
 		UnresolvedPaths:         unresolvedPaths,
 		UnknownPrefixes:         unknownPrefixes(routes),
+		UnreadHandlers:          extractor.unreadHandlerReports(),
 	}
 	// Joined here because this is the one place both halves exist: the tree
 	// knows which registrations a limit cut short, and `routes` is what those
