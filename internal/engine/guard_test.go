@@ -191,8 +191,11 @@ func TestCancelInsideStages(t *testing.T) {
 			}
 			_, err := NewEngine(config).GenerateOpenAPI()
 			var stopped *guard.Error
+			if err == nil {
+				t.Skip("the run ended before the cancel")
+			}
 			if !errors.As(err, &stopped) {
-				t.Skipf("the run ended before the cancel: %v", err)
+				t.Fatalf("the run failed: %v", err)
 			}
 			if took := time.Since(at); took > time.Second {
 				t.Errorf("returned %s after the cancel", took)

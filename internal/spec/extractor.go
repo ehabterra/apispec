@@ -6725,8 +6725,15 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	}
 
 	if r.pattern.StatusFromArg && len(edge.Args) > r.pattern.StatusArgIndex {
-		statusArg := edge.Args[r.pattern.StatusArgIndex]
+		// `WriteHeader(int(code))` sends what code holds.
+		written := edge.Args[r.pattern.StatusArgIndex]
+		statusArg := statusOperand(written, edge)
 		statusStr := r.contextProvider.GetArgumentInfo(statusArg)
+		// Text is looked up among the constants by name, and a variable
+		// that a conversion was opened for can have the name of one.
+		if statusArg != written && isVariable(statusArg) {
+			statusStr = ""
+		}
 		if status, ok := r.schemaMapper.MapStatusCode(statusStr); ok {
 			statusResolved = true
 			respInfo.StatusInFrame = true
@@ -6747,14 +6754,14 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			statusResolved = true
 			respInfo.StatusInFrame = true
 			respInfo.StatusCode = status
-		} else if callerArg, _ := resolveArgThroughParams(statusArg, node); callerArg != statusArg {
+		} else if callerArg := statusSource(statusArg, node, statusArg != written); callerArg != statusArg {
 			// The status arg is a parameter threaded through one or more
 			// response helpers — e.g. WriteHeader(status) inside
 			// respondJSON(w, status, v), itself called from
 			// respondError(w, status, code, msg). Walk up EACH wrapper hop to
 			// the handler's actual literal; a single hop (the common
 			// writeJSON(w, status, v) shape) is just the one-iteration case.
-			// resolveArgThroughParams stops at the first non-parameter, so this
+			// statusSource stops at the first non-parameter, so this
 			// is a strict superset of the single-hop lookup and never changes an
 			// already-resolved status. Per-route tracker isolation pairs each
 			// WriteHeader path with its handler's specific status.
@@ -6947,7 +6954,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// patterns whose status arg is an opaque ident (e.g. RespondWithError(w,
 	// err)) still produce responses when the branches encode the codes.
 	if r.pattern.StatusFromArg && len(edge.Args) > r.pattern.StatusArgIndex {
-		statusArg := edge.Args[r.pattern.StatusArgIndex]
+		statusArg := statusOperand(edge.Args[r.pattern.StatusArgIndex], edge)
 		expanded, _ := statusesFromSwitch(statusArg, node)
 		residue := false
 		if len(expanded) == 0 {
@@ -7693,6 +7700,63 @@ func followParams(arg *metadata.CallArgument, node TrackerNodeInterface, value b
 	return arg, cur
 }
 
+// keptInteger is the value below the conversions that cannot change a number. One
+// that a switch arm says something of stays as it is.
+func keptInteger(arg *metadata.CallArgument) *metadata.CallArgument {
+	for arg != nil && arg.GetKind() == metadata.KindTypeConversion && arg.Conversion == metadata.ConversionKeepsInteger && arg.Known == nil &&
+		len(arg.Args) == 1 && arg.Args[0] != nil {
+		arg = arg.Args[0]
+	}
+	return arg
+}
+
+// isVariable reports whether arg names a parameter or a local.
+func isVariable(arg *metadata.CallArgument) bool {
+	return arg.GetKind() == metadata.KindIdent && (arg.Param || arg.Local)
+}
+
+// statusOperand is keptInteger for the status of the call at edge. A parameter
+// that its function writes again does not hold what the caller passed, so the
+// conversion of it is left as it is.
+func statusOperand(written *metadata.CallArgument, edge *metadata.CallGraphEdge) *metadata.CallArgument {
+	kept := keptInteger(written)
+	if kept != written && kept.GetKind() == metadata.KindIdent && kept.Param &&
+		overwritesParam(edge.Caller, kept.GetName(), callPoint(edge).pos) {
+		return written
+	}
+	return kept
+}
+
+// statusSource is resolveArgThroughParams for a status: a conversion that a
+// helper makes on the way, `write(w, int(code))`, does not end the trace. Once
+// there is one, converted included, no function on the way may write the
+// parameter again, and a trace that ends at a variable has found nothing.
+func statusSource(arg *metadata.CallArgument, node TrackerNodeInterface, converted bool) *metadata.CallArgument {
+	follow := func(value bool) (*metadata.CallArgument, bool) {
+		arg, node, passed := arg, node, false
+		for range paramHopLimit {
+			next, at := paramViaParent(arg, node, value)
+			if next == nil {
+				break
+			}
+			arg = keptInteger(next)
+			passed = passed || arg != next
+			if at == nil {
+				break
+			}
+			node = at
+		}
+		return arg, passed
+	}
+	source, passed := follow(false)
+	if converted || passed {
+		if source, _ = follow(true); isVariable(source) {
+			return arg
+		}
+	}
+	return source
+}
+
 // statusFromConstructorField resolves a status argument shaped like `x.Field`
 // (a selector on a variable) whose value was stored into that field by a
 // constructor call — the common error-helper pattern:
@@ -8026,7 +8090,7 @@ func statusesFromSwitch(arg *metadata.CallArgument, node TrackerNodeInterface) (
 		if at == nil {
 			break
 		}
-		arg, node = caller, at
+		arg, node = keptInteger(caller), at
 	}
 	if known == nil {
 		return nil, false
@@ -8124,6 +8188,11 @@ func (r *ResponsePatternMatcherImpl) statusesOfAssignments(assigns []metadata.As
 func (r *ResponsePatternMatcherImpl) statusCodeOfValue(value *metadata.CallArgument, impl *ContextProviderImpl) (int, bool) {
 	if value == nil {
 		return 0, false
+	}
+	// Not into a call: what it returns is not what it is given.
+	// Nor to a variable, whose name can be that of a constant.
+	if kept := keptInteger(value); kept.GetKind() != metadata.KindCall && !isVariable(kept) {
+		value = kept
 	}
 	if value.GetKind() == metadata.KindCall {
 		// Accept a constructor's status only when EXACTLY ONE argument parses as

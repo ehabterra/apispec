@@ -38,3 +38,9 @@ func keepOwner(f *os.File, old fs.FileInfo) bool {
 	}
 	return f.Chown(int(want.Uid), int(want.Gid)) == nil
 }
+
+// hasOtherNames reports that the file has more than one hard link.
+func hasOtherNames(info fs.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink > 1
+}

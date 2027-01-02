@@ -459,6 +459,7 @@ func (s *slicer) addCall(fn *ssa.Function, c *ssa.CallCommon) {
 func (s *slicer) closeOver() {
 	through := map[*ssa.Function][]*ssa.Function{} // callers through an interface
 	for _, iv := range s.invokes {
+		s.run.Check()
 		for _, m := range s.methods[iv.name] {
 			if types.Implements(m.Signature.Recv().Type(), iv.ifc) {
 				through[m] = append(through[m], iv.from)
@@ -472,6 +473,7 @@ func (s *slicer) closeOver() {
 			work = append(work, f)
 		}
 		for len(work) > 0 {
+			s.run.Check()
 			f := work[len(work)-1]
 			work = work[:len(work)-1]
 			if out[f] {

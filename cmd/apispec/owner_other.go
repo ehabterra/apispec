@@ -23,3 +23,6 @@ import (
 
 // keepOwner has nothing to keep on a system without file owners of this kind.
 func keepOwner(*os.File, fs.FileInfo) bool { return true }
+
+// hasOtherNames cannot be told on such a system.
+func hasOtherNames(fs.FileInfo) bool { return false }

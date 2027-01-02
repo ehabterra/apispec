@@ -63,7 +63,8 @@ func writeDocument(path string, encode func(io.Writer) error) error {
 		_ = f.Close()
 		// An access list is not carried to a new file, so a file that has one
 		// keeps its place.
-		if hasAccessList(target) {
+		// A rename would also part a file from its other names.
+		if hasAccessList(target) || hasOtherNames(old) {
 			return writeInPlace(context.Background(), path, encode)
 		}
 	}
@@ -106,12 +107,7 @@ func writeDocument(path string, encode func(io.Writer) error) error {
 		// A file that is a mount point, or one another program holds open on
 		// Windows, cannot be replaced; its content still can.
 		log.Printf("Could not replace %s, writing it in place: %v", target, err)
-		if ctx.Err() != nil {
-			return errWriteCancelled()
-		}
-		// Not cancelled once begun: the document is complete, and stopping here
-		// would leave half of it.
-		return writeInPlace(context.Background(), path, func(w io.Writer) error {
+		return writeInPlace(ctx, path, func(w io.Writer) error {
 			complete, err := os.Open(name)
 			if err != nil {
 				return err
@@ -160,15 +156,16 @@ func errWriteCancelled() error {
 
 // writeInPlace writes into the file itself. A cancel stops it where it is.
 func writeInPlace(ctx context.Context, path string, encode func(io.Writer) error) error {
+	// Opening empties the file, so a cancel is looked for before it. What is
+	// begun is finished: stopping then would leave half a document.
+	if ctx.Err() != nil {
+		return errWriteCancelled()
+	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
 		return fmt.Errorf("failed to create output file: %w", err)
 	}
-	err = encode(cancellable{ctx, file})
-	if ctx.Err() != nil {
-		_ = file.Close()
-		return errWriteCancelled()
-	}
+	err = encode(file)
 	if err != nil {
 		_ = file.Close()
 		return err

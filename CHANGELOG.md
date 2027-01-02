@@ -62,6 +62,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. A symbolic link, the
   file's mode and a pipe or device as `--output` work as before (#1298).
+- **A status that a helper converts is read.** With `type Code int` and
+  `w.WriteHeader(int(code))`, the response was documented under `default`, without
+  a status. A conversion to an integer type that holds every value of the first
+  keeps the status; `int8(code)`, which may cut it off, stays unknown (#1295).
+- **A composite literal that leaves its type out has a schema.** In
+  `map[string]User{"a": {Name: "x"}}`, and the same with pointers, slices and
+  arrays, the value under `a` was documented as `{}`. It is `User`, as when the
+  type is written (#1288, thanks @ANIRUDH-SJ in #1296).
+- **A route that only the router follower finds has its handler read.** With
+  `modules := []module{{"/users", users}}` and `r.Route(m.prefix, m.routes)`,
+  the routes of `users` were documented at the right address, but without
+  parameters, request body or responses: only `default`. They are documented as
+  with `r.Route("/users", users)` written out. The same for other routes that are
+  registered through a variable that holds one of several functions (#1300).
 - **Following the routers ends for loops inside a function that calls itself.**
   Each of their rounds was read on its own, and the rounds multiply, so a
   20-line program did not end. At most 200,000 rounds are read one by one now; a

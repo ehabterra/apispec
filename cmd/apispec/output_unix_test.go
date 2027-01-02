@@ -102,3 +102,19 @@ func TestKeepOwner(t *testing.T) {
 		t.Error("cannot have given the file to root")
 	}
 }
+
+// A file with a second name is written in place, so both show the document.
+func TestWriteDocumentKeepsHardLinks(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "spec.yaml"), filepath.Join(dir, "other.yaml")
+	if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path, other); err != nil {
+		t.Skip("no hard links here:", err)
+	}
+	if err := writeDocument(path, text("new")); err != nil {
+		t.Fatal(err)
+	}
+	holds(t, other, "new", 2)
+}
