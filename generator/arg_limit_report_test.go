@@ -109,6 +109,11 @@ func TestArgLimitIsReported(t *testing.T) {
 		{"the same, two helpers below the handler", "func many(args ...any) {}\n\nfunc in(c *gin.Context) {\n\tmany(" +
 			strings.Repeat("1, ", 100) + "c.Query(\"q\"))\n}\n\nfunc out(c *gin.Context) { in(c) }\n\n",
 			"\tr.GET(\"/p\", func(c *gin.Context) { out(c) })\n", 0, []string{"arglimit.in calls many"}},
+		// No root leads to the registration: only the router follower finds the route.
+		{"parameter cut below a registrar from a list", "func many(args ...any) {}\n\nfunc p(c *gin.Context) {\n\tmany(" +
+			strings.Repeat("1, ", 100) + "c.Query(\"q\"))\n}\n\nfunc reg(g *gin.RouterGroup) { g.GET(\"/p\", p) }\n\n" +
+			"type module struct{ routes func(*gin.RouterGroup) }\n\n",
+			"\tfor _, m := range []module{{reg}} {\n\t\tm.routes(r.Group(\"/a\"))\n\t}\n", 0, []string{"arglimit.p calls many"}},
 		// The document is the same without these, so nothing is said.
 		{"handler in a variable cut off", "", "\th2 := h\n\tr.GET(\"/x\", " + mws(99) + "h2)\n", 0, nil},
 		{"routes in a cut function literal", "func run(args ...any) { args[len(args)-1].(func())() }\n\n",
