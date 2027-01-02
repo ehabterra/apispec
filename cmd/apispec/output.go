@@ -45,6 +45,9 @@ var renameFile = os.Rename
 // written is not replaced, and what is no regular file (a pipe, a device) is
 // written to directly. So is a file that cannot be replaced by another one: in
 // a folder that takes no new file, or mounted on its own.
+//
+// An existing file is replaced as a whole only on Linux and macOS: elsewhere
+// its access list cannot be read, so it is written in place.
 func writeDocument(path string, encode func(io.Writer) error) error {
 	target, replace := replaceable(path)
 	if !replace {

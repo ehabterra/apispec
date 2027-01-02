@@ -56,6 +56,8 @@ func mode(t *testing.T, path string) os.FileMode {
 
 func TestWriteDocument(t *testing.T) {
 	unix := runtime.GOOS != "windows"
+	// Elsewhere an existing file is written in place (see acl_other.go).
+	replaces := runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 	dir := t.TempDir()
 	path := filepath.Join(dir, "spec.yaml")
 
@@ -86,7 +88,8 @@ func TestWriteDocument(t *testing.T) {
 		}
 	}
 
-	// A write that fails leaves the old file, and no temporary one.
+	// A write that fails leaves no temporary file, and the old file where it is
+	// replaced.
 	broken := errors.New("broken")
 	err := writeDocument(path, func(w io.Writer) error {
 		_, _ = io.WriteString(w, "half a docu")
@@ -95,7 +98,11 @@ func TestWriteDocument(t *testing.T) {
 	if !errors.Is(err, broken) {
 		t.Errorf("got %v", err)
 	}
-	holds(t, path, "again", 1)
+	if replaces {
+		holds(t, path, "again", 1)
+	} else {
+		holds(t, path, "half a docu", 1)
+	}
 
 	// A file that cannot be replaced is written in place.
 	renameFile = func(string, string) error { return errors.New("busy") }

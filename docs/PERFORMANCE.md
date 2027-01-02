@@ -63,8 +63,9 @@ names the stage and what was being read, and the command exits with code 4
 (`--strict` uses 3, a run that failed 1). Should the run not return a few
 seconds after the stop, the command exits by itself. The document is written to
 a temporary file and renamed into place, so a stop leaves the old file or the
-complete new one (a pipe, a device and a file that cannot be replaced are
-written directly). Diagram, metadata and effective-config files that were
+complete new one. A pipe, a device and a file that cannot be replaced are
+written directly, and an existing document is only replaced as a whole on Linux
+and macOS: elsewhere it is written in place, which keeps its permissions. Diagram, metadata and effective-config files that were
 complete before the stop stay.
 
 ### Two node budgets, not one

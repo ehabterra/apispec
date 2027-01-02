@@ -2553,7 +2553,7 @@ func (e *Extractor) mountScopedSubtree(target TrackerNodeInterface, scope *field
 func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, routeInfo *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
 	e.routeVisits++
 	if e.run != nil {
-		e.run.At("route " + routeInfo.Method + " " + mountPath + routeInfo.Path)
+		e.run.At("route " + routeInfo.Method + " " + joinPaths(joinPaths(mountPath, routeInfo.MountPath), routeInfo.Path))
 	}
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
