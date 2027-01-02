@@ -1,0 +1,16 @@
+framework:
+  routePatterns:
+    - callRegex: ^Fetch$
+      recvTypeRegex: \.\*?API$
+      method: GET
+      pathFromArg: true
+      handlerFromArg: true
+      handlerArgIndex: 1
+securityMappings:
+  - functionNameRegex: ^auth$
+    schemes:
+      - BearerAuth: []
+securitySchemes:
+  BearerAuth:
+    type: http
+    scheme: bearer

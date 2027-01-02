@@ -224,6 +224,36 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 	return out
 }
 
+// preferKnownHandler drops a reading of an operation that says nothing of its
+// handler where another reading of the same verb and path knows it, wherever
+// each was found (issue #1343): a route the user's own pattern reads at the
+// call that names the handler, and one placed at the later call that passes the
+// handler as a variable, are one operation. What stood in front of the dropped
+// one is kept.
+func preferKnownHandler(routes []*RouteInfo) []*RouteInfo {
+	type operation struct{ method, path string }
+	of := func(r *RouteInfo) operation { return operation{r.Method, servedPath(r)} }
+	unknown := func(r *RouteInfo) bool {
+		return (r.HandlerVariable || r.HandlerUnbound) && r.Request == nil && len(r.Response) == 0
+	}
+	known := map[operation]*RouteInfo{}
+	for _, r := range routes {
+		if r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound && !r.verbsUnread() {
+			known[of(r)] = r
+		}
+	}
+	return slices.DeleteFunc(routes, func(r *RouteInfo) bool {
+		winner := known[of(r)]
+		if winner == nil || !unknown(r) {
+			return false
+		}
+		if len(winner.Security) == 0 {
+			winner.Security, winner.SecuritySchemeShapes = r.Security, r.SecuritySchemeShapes
+		}
+		return true
+	})
+}
+
 // serves reports whether p is route r, at the same address.
 func serves(p PlacedRoute, r *RouteInfo) bool {
 	return !p.Mount && plainPath(p.Path) == servedPath(r) && (len(p.Verbs) == 0 || slices.Contains(p.Verbs, r.Method)) &&

@@ -804,7 +804,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	routes = splitMethodDispatchRoutes(routes)
 
 	// Between dispatch splitting and the guesses (golden rule #8).
-	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
+	routes = preferKnownHandler(dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes))))
 
 	e.dropDocumented(routes)
 

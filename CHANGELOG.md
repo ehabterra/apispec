@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A route from your own route pattern keeps its handler's data.** Where the
+  call your pattern names is not the one that registers the route on the
+  framework, the operation could be documented from the registration, which does
+  not know the handler, with no response at all (#1343).
 - **A stopped run no longer leaves a part of a document behind.** The output file
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. An existing document

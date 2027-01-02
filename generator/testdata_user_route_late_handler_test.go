@@ -1,0 +1,53 @@
+// Copyright 2027 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package generator
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/ehabterra/apispec/internal/spec"
+)
+
+// TestTestdata_UserRouteLateHandler: a route the user's own pattern reads where
+// the handler is named keeps what the handler sends, although the router is
+// filled in at a later call where the handler is a variable (issue #1343).
+func TestTestdata_UserRouteLateHandler(t *testing.T) {
+	dir := filepath.Join("..", "testdata", "user_route_late_handler")
+	cfg, err := spec.LoadAPISpecConfigOnto(filepath.Join(dir, "apispec.yaml"), spec.DefaultChiConfig())
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	out, err := NewGenerator(cfg).GenerateFromDirectory(dir)
+	if err != nil {
+		t.Fatalf("GenerateFromDirectory: %v", err)
+	}
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+
+	for _, path := range []string{"/users", "/users/{id}"} {
+		op := opFor(out.Paths[path], "GET")
+		if op == nil {
+			t.Fatalf("GET %s: missing; have %v", path, mapPathKeys(out.Paths))
+		}
+		if resp, ok := op.Responses["200"]; !ok || resp.Content["application/json"].Schema == nil {
+			t.Errorf("GET %s: 200 with a JSON body missing; have %v", path, responseCodesOf(op.Responses))
+		}
+		// The guard is known only where the router is filled in.
+		if op.Security == nil || len(*op.Security) != 1 {
+			t.Errorf("GET %s: security = %v, want the one of auth", path, op.Security)
+		}
+	}
+}
