@@ -59,7 +59,9 @@ func TestVersionFlag(t *testing.T) {
 		t.Run(flag, func(t *testing.T) {
 			// The deadline is what proves it exits rather than serves: a bound
 			// port would keep the process alive until the context kills it.
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			// Two minutes, because the first start of a new binary on a loaded
+			// macOS machine has taken over half a minute.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 
 			// An empty working directory: --version must not depend on there
