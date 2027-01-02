@@ -17,6 +17,7 @@ package routermodel
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -198,23 +199,20 @@ func nested(depth int, rounds, body string) string {
 }
 
 // A program too large to be read round by round is read again: it ends, what it
-// registers is there, and the run says routes can be missing. Loops that only
-// count are the exception: they are never over the limits, however long their
-// bodies are.
+// registers is there, and the run says routes can be missing.
 func TestProgramsOverTheLimitsAreReadAgain(t *testing.T) {
 	const register = "m.HandleFunc(\"GET /x\", func(http.ResponseWriter, *http.Request) {})\n"
-	const counts = "large bodies without routes"
 	large := "n := i0\n" + strings.Repeat("n += i0*3 + i1 - i2\n", 80) + "_ = n\n"
 	for name, body := range map[string]string{
-		"loops that only register":   nested(3, "depth", register),
-		"a function calling itself":  nested(2, "depth", register+"mount(m, depth-1)\n"),
-		"large bodies and recursion": nested(3, "depth", large+register+"mount(m, depth-1)\n"),
-		counts:                       nested(3, "depth", large) + register,
+		"loops that only register":    nested(3, "depth", register),
+		"a function calling itself":   nested(2, "depth", register+"mount(m, depth-1)\n"),
+		"large bodies and recursion":  nested(3, "depth", large+register+"mount(m, depth-1)\n"),
+		"large bodies without routes": nested(3, "depth", large) + register,
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := Analyze(loadSource(t, "package main\n\nimport \"net/http\"\n\nfunc mount(m *http.ServeMux, depth int) {\n"+
 				body+"}\n\nfunc main() {\n\tm := http.NewServeMux()\n\tmount(m, 1<<20)\n\thttp.ListenAndServe(\":0\", m)\n}\n"))
-			if res.Cut != "" || (res.Lost == "") != (name == counts) || len(res.Routes) == 0 {
+			if res.Cut != "" || res.Lost == "" || len(res.Routes) == 0 {
 				t.Errorf("cut %q, lost %q, %d routes", res.Cut, res.Lost, len(res.Routes))
 			}
 			t.Log(res.Instrs, res.Lost)
@@ -222,13 +220,65 @@ func TestProgramsOverTheLimitsAreReadAgain(t *testing.T) {
 	}
 }
 
-// Loops that only count are not what the limits are for: routes after many of
-// them are all found, and nothing is said to be missing.
-func TestCountingLoopsBeforeRoutesLeaveNothingOut(t *testing.T) {
+// Loops that only count are read in one pass once a program is over the limits,
+// so the second reading is cheap and what is behind many of them is found. The
+// program is over the limits all the same, and says so (#1326).
+func TestCountingLoopsBeforeRoutesLoseNoRoute(t *testing.T) {
 	counting := strings.Repeat(nested(2, "250", "n++\n"), 4) + strings.Repeat("for range 2 {\n", 14) + "n++\n" + strings.Repeat("}\n", 14)
 	res := Analyze(loadSource(t, "package main\n\nimport \"net/http\"\n\nfunc main() {\n\tm := http.NewServeMux()\n\tn := 0\n"+
 		counting+"_ = n\nm.HandleFunc(\"GET /tail\", func(http.ResponseWriter, *http.Request) {})\n\thttp.ListenAndServe(\":0\", m)\n}\n"))
-	if res.Cut != "" || res.Lost != "" || len(res.Routes) != 1 {
+	if res.Cut != "" || res.Lost != tooManyRounds || len(res.Routes) != 1 || res.Instrs > 2_000_000 {
+		t.Errorf("cut %q, lost %q, %d routes, %d instructions", res.Cut, res.Lost, len(res.Routes), res.Instrs)
+	}
+}
+
+// Within the limits a loop that counts is read round by round, so what leaves it
+// names and chooses routes. A loop over a map is followed by the code after it.
+func TestLoopsWithinTheLimitsKeepWhatTheyCounted(t *testing.T) {
+	res := Analyze(loadSource(t, `package main
+
+import (
+	"net/http"
+	"strconv"
+)
+
+func h(http.ResponseWriter, *http.Request) {}
+
+func main() {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /first", h)
+	n := 0
+	for i := 0; i < 2; i++ {
+		n++
+	}
+	m.HandleFunc("GET /r"+strconv.Itoa(n), h)
+	if n == 2 {
+		m.HandleFunc("GET /yes", h)
+	} else {
+		m.HandleFunc("GET /no", h)
+	}
+	for range map[string]int{"x": 1} {
+	}
+	m.HandleFunc("GET /tail", h)
+	_ = http.ListenAndServe(":0", m)
+}
+`))
+	var paths []string
+	for _, r := range res.Routes {
+		paths = append(paths, r.Path)
+	}
+	slices.Sort(paths)
+	if want := []string{"/first", "/r2", "/tail", "/yes"}; res.Cut != "" || res.Lost != "" || !slices.Equal(paths, want) {
+		t.Errorf("cut %q, lost %q, routes %v, want %v", res.Cut, res.Lost, paths, want)
+	}
+}
+
+// A loop over a map, a string or a channel is not read as a whole in one pass,
+// so the code after it is read in a program over the limits too.
+func TestLoopsOverMapsStringsAndChannelsAreFollowed(t *testing.T) {
+	res := Analyze(loadSource(t, "package main\n\nimport \"net/http\"\n\nfunc main() {\n\tm := http.NewServeMux()\n\tc := make(chan int)\n\tn := 0\n"+
+		strings.Repeat(nested(2, "250", "n++\n"), 2)+"for range map[string]int{\"x\": 1} {\n}\nfor range \"ab\" {\n}\nfor range c {\n}\n_ = n\nm.HandleFunc(\"GET /tail\", func(http.ResponseWriter, *http.Request) {})\n\thttp.ListenAndServe(\":0\", m)\n}\n"))
+	if res.Cut != "" || res.Lost != tooManyRounds || len(res.Routes) != 1 {
 		t.Errorf("cut %q, lost %q, %d routes", res.Cut, res.Lost, len(res.Routes))
 	}
 }

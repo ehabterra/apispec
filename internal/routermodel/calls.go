@@ -518,7 +518,7 @@ func (in *interp) iterate(a aIter, args []value, avs []ssa.Value, ctx int32) val
 	}
 	for i, v := range vs {
 		if i < own {
-			in.sl.unrolled++
+			in.sl.unroll()
 		}
 		if !exact {
 			leave()

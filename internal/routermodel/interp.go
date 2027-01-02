@@ -434,9 +434,10 @@ func (in *interp) region(f *frame, l *loop, head *ssa.BasicBlock) {
 // loop reads each round on its own while what ends the loop is known, so the
 // values of one row stay together. Otherwise it joins until nothing changes.
 func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
-	// Not in a helper that is read up to a cost: what it returns after more work
-	// than that is not known.
-	if in.limit == 0 && l.onlyCounts() {
+	// Only in the second reading, since what leaves such a loop is then not
+	// known, and a route can be named or chosen by it. Not in a helper that is
+	// read up to a cost: what it returns after more work than that is not known.
+	if in.sl.whole && in.limit == 0 && l.onlyCounts() {
 		in.count(f, h, l)
 		return
 	}
@@ -478,10 +479,7 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		f.inside = append(f.inside, this)
 		in.rounds++
 		if !joined {
-			in.sl.unrolled++
-			if in.sl.first && in.sl.unrolled > firstRounds {
-				panic(overLimit{})
-			}
+			in.sl.unroll()
 		}
 		in.region(f, l, h)
 		in.rounds--
@@ -605,13 +603,19 @@ func holder(addr ssa.Value) ssa.Value {
 }
 
 // onlyCounts reports that nothing but numbers leaves the loop: it calls
-// nothing and stores nothing, so read as a whole it loses no route.
+// nothing and stores nothing, so read as a whole it loses no route. One that
+// takes its values from a map, a string or a channel does not count: where it
+// ends is not among what one pass reads.
 func (l *loop) onlyCounts() bool {
 	for b := range l.body {
 		for _, ins := range b.Instrs {
-			switch ins.(type) {
-			case ssa.CallInstruction, *ssa.Store, *ssa.MapUpdate, *ssa.Send:
+			switch x := ins.(type) {
+			case ssa.CallInstruction, *ssa.Store, *ssa.MapUpdate, *ssa.Send, *ssa.Next, *ssa.Select:
 				return false
+			case *ssa.UnOp:
+				if x.Op == token.ARROW {
+					return false
+				}
 			}
 		}
 	}

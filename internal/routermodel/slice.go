@@ -337,6 +337,15 @@ func (s *slicer) recursive(fn *ssa.Function) bool {
 // whole, as those whose end is not known are.
 func (s *slicer) spent() bool { return s.unrolled >= maxUnrolled }
 
+// unroll counts one round read by itself, and gives the first reading up when
+// there are more of them than it reads.
+func (s *slicer) unroll() {
+	s.unrolled++
+	if s.first && s.unrolled > firstRounds {
+		panic(overLimit{})
+	}
+}
+
 // build makes the SSA form of a package and records its calls. It is also used
 // later, for a package that turns out to hold a small helper.
 func (s *slicer) build(p *ssa.Package) {
