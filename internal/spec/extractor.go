@@ -6988,7 +6988,10 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 				statusResolved = true
 				respInfo.StatusCode = status
 			}
-		} else if status, ok := r.statusFromConstructorField(statusArg, node); ok {
+		} else if status, ok, replaced := r.statusFromReceiverField(node); ok {
+			statusResolved = true
+			respInfo.StatusCode = status
+		} else if status, ok := r.statusFromConstructorField(statusArg, node); ok && !replaced {
 			// The status arg is a struct field (err.Code) whose value was
 			// stored by a constructor call — the error-helper pattern
 			// RespondWithError(w, NewAPIError(msg, 401)) → w.WriteHeader(err.Code).
@@ -7181,13 +7184,16 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		if len(expanded) == 0 {
 			expanded, residue = r.expandStatusesFromIdent(statusArg, edge)
 		}
-		if len(expanded) == 0 && !residue {
+		// A field whose value the chain of calls told, or may have replaced, is
+		// not read again from what constructors stored (issue #1297).
+		_, tracked, replaced := r.statusFromReceiverField(node)
+		if len(expanded) == 0 && !residue && !tracked && !replaced {
 			// The status arg wasn't a directly branch-assigned local. It may be
 			// a constructor field (err.Code) whose value was set across branches
 			// then handed to the error constructor — issue #155.
 			expanded, residue = r.statusesFromConstructorField(statusArg, node)
 		}
-		if len(expanded) == 0 && !residue {
+		if len(expanded) == 0 && !residue && !tracked && !replaced {
 			// Or a mapper field (api.Status) whose value is set across the return
 			// branches of an error mapper (api := MapError(err)) — issue #187.
 			expanded, residue = r.statusesFromMapperField(statusArg, node)

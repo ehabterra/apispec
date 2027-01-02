@@ -572,6 +572,7 @@ func GenerateMetadataGuarded(pkgs map[string]map[string]*ast.File, fileToInfo ma
 	}
 	metadata.declared, metadata.emptyVars = nil, nil
 
+	metadata.recordReceiverStatus(pkgs, fileToInfo, fset)
 	metadata.BuildCallGraphMaps()
 	metadata.dropRecordable()
 
@@ -833,7 +834,7 @@ func (m *Metadata) storesBoundParameter(edge *CallGraphEdge, a *Assignment) bool
 	if _, bound := edge.ParamArgMap[name]; !bound {
 		return false
 	}
-	for _, p := range m.calleeParams(edge) {
+	for _, p := range m.CalleeParams(edge) {
 		if p != nil && p.GetName() == name {
 			return sameDeclaredType(m.TypeRefOf(p.Type), m.TypeRefOf(v.Type))
 		}
@@ -870,9 +871,9 @@ func sameDeclaredType(a, b *typemodel.TypeRef) bool {
 	return true
 }
 
-// calleeParams returns the declared parameters of the function or method edge
+// CalleeParams returns the declared parameters of the function or method edge
 // invokes, or nil when its declaration is not in the analyzed packages.
-func (m *Metadata) calleeParams(edge *CallGraphEdge) []*CallArgument {
+func (m *Metadata) CalleeParams(edge *CallGraphEdge) []*CallArgument {
 	pkg := m.StringPool.GetString(edge.Callee.Pkg)
 	name := m.StringPool.GetString(edge.Callee.Name)
 	if edge.Callee.RecvType <= 0 || m.StringPool.GetString(edge.Callee.RecvType) == "" {

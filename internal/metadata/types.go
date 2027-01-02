@@ -2541,6 +2541,10 @@ type Capture struct {
 
 // CallGraphEdge represents an edge in the call graph
 type CallGraphEdge struct {
+	// Fields says what is known at this call of the struct fields that decide a
+	// status (receiver_status.go).
+	Fields *FieldFlow `yaml:"-"`
+
 	Caller        Call                    `yaml:"caller,omitempty"`
 	Callee        Call                    `yaml:"callee,omitempty"`
 	Position      int                     `yaml:"position,omitempty"`

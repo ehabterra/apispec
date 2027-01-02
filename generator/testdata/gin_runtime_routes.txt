@@ -473,6 +473,10 @@ bound_helper_leak_gin GET /pub/api/list
 bound_helper_leak_gin GET /tagged
 bound_helper_leak_gin GET /untagged
 bound_helper_leak_gin SOURCE 2f2975b7560d
+builder_status_gin DELETE /items
+builder_status_gin GET /items
+builder_status_gin POST /items
+builder_status_gin SOURCE ae66a6c489be
 captured_group_alias GET /api/b/x
 captured_group_alias GET /api/chain/x
 captured_group_alias GET /api/direct
