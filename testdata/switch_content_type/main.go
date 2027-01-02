@@ -128,6 +128,46 @@ func ownWrite(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("x"))
 }
 
+// The case that falls through does not send its type: the next one replaces it.
+func falls(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("f") {
+	case "json":
+		w.Header().Set("Content-Type", "application/json")
+		fallthrough
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write([]byte("x"))
+}
+
+// A break ahead of the fallthrough keeps the type.
+func fallsUnless(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("f") {
+	case "json":
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("raw") != "" {
+			break
+		}
+		fallthrough
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write([]byte("x"))
+}
+
+// A case that only falls through sets nothing of its own.
+func fallsEmpty(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("f") {
+	case "j":
+		fallthrough
+	case "k":
+		w.Header().Set("Content-Type", "application/json")
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write([]byte("x"))
+}
+
 func main() {
 	http.HandleFunc("GET /item", item)
 	http.HandleFunc("GET /other", other)
@@ -139,5 +179,8 @@ func main() {
 	http.HandleFunc("GET /replaced", replaced)
 	http.HandleFunc("GET /overridden", overridden)
 	http.HandleFunc("GET /own-write", ownWrite)
+	http.HandleFunc("GET /falls", falls)
+	http.HandleFunc("GET /falls-unless", fallsUnless)
+	http.HandleFunc("GET /falls-empty", fallsEmpty)
 	http.ListenAndServe(":8080", nil)
 }

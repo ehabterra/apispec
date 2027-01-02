@@ -550,6 +550,42 @@ func fallsInto(blocks []indexedBlock, x, y metadata.Block) bool {
 	return true
 }
 
+// fallsPast reports whether control at first, in a switch case, is taken by
+// `fallthrough` on to second in a later case and runs it: every case between
+// ends in `fallthrough`, second is not under a further condition in its case,
+// and no `break` between the two leaves the switch first.
+func (idx *blockIndex) fallsPast(first, second codePos) bool {
+	if idx == nil || !first.valid() || !second.valid() || first.file != second.file {
+		return false
+	}
+	blocks := idx.byFile[first.file]
+	holds := func(b indexedBlock) bool {
+		return b.Group != 0 && blockContains(b.Block, first) != blockContains(b.Block, second)
+	}
+	for _, from := range blocks {
+		if !holds(from) || !from.FallsThrough || !blockContains(from.Block, first) {
+			continue
+		}
+		for _, to := range blocks {
+			if to.Group != from.Group || !holds(to) || !blockContains(to.Block, second) ||
+				!blockStartsBefore(from.Block, to.Block) || !fallsInto(blocks, from.Block, to.Block) {
+				continue
+			}
+			return !slices.ContainsFunc(blocks, func(b indexedBlock) bool {
+				start := blockStart(first.file, b.Block)
+				nested := (b.Group != 0 || b.Kind == metadata.BlockLoop) && start != blockStart(first.file, to.Block) &&
+					blockContains(to.Block, start) && blockContains(b.Block, second)
+				end := codePos{file: first.file, line: b.EndLine, col: b.EndCol}
+				// A `break` leaves the case holding one of the two.
+				jumps := b.leaves != nil && (blockContains(*b.leaves, first) || blockContains(*b.leaves, second)) &&
+					first.beforeOrAt(end) && end.beforeOrAt(second)
+				return nested || jumps
+			})
+		}
+	}
+	return false
+}
+
 // joinedByFallthrough reports whether a `fallthrough` chain runs one position
 // into the other's case: the cases are joined (fallsInto), and the position in
 // the earlier case reaches that case's end, where the chain starts.

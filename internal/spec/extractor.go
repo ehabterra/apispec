@@ -4184,6 +4184,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		var dominating *fragment
 		decls := liveDecls[f.chain]
 		seen := map[stmtPos]bool{}
+		fell := false // one was replaced in the case it falls through to
 		for i := len(decls) - 1; i >= 0; i-- {
 			d := decls[i]
 			at := posOf(d)
@@ -4198,6 +4199,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 			// Replaced by one that always follows it, or already sent by a
 			// write in its own arm.
+			if slices.ContainsFunc(decls[i+1:], func(o *fragment) bool {
+				oa, ob := framePositions(posOf(o), bodyAt)
+				return oa.beforeOrAt(ob) && flow.fallsPast(at.at, posOf(o).at)
+			}) {
+				fell = true
+				continue
+			}
 			if slices.ContainsFunc(decls[i+1:], func(o *fragment) bool {
 				oa, ob := framePositions(posOf(o), bodyAt)
 				return oa.beforeOrAt(ob) && !flow.exclusive(oa, ob) && alwaysReaches(f.chain, at.at, posOf(o).at)
@@ -4220,7 +4228,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			at[i] = posOf(d).at
 		}
 		arms, covered, required, exhaustive, found := flow.branchArms(at, bodyAt.at)
-		if !found || arms < 2 && dominating == nil {
+		if !found || arms < 2 && dominating == nil && !fell {
 			return nil, nil, false
 		}
 		slices.Reverse(reaching) // source order

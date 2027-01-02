@@ -58,6 +58,11 @@ func TestTestdata_SwitchContentType(t *testing.T) {
 		"/replaced":   "200[application/json,application/xml]",
 		"/overridden": "200[text/markdown]",
 		"/own-write":  "200[application/xml,text/csv] 202[application/json]",
+		// A type the next case replaces is not sent; one a `break` can leave
+		// with is, and a case that only falls through sets none.
+		"/falls":        "200[application/xml]",
+		"/falls-unless": "200[application/json,application/xml]",
+		"/falls-empty":  "200[application/json,application/xml]",
 	} {
 		if got := mediaByStatus(opAt(t, out, "GET", path)); got != want {
 			t.Errorf("GET %s: %s, want %s", path, got, want)
