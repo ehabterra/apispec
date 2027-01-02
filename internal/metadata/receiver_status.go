@@ -78,7 +78,10 @@ type methodDecl struct {
 type fieldReader struct {
 	funcs   map[*types.Func]*methodDecl
 	parents map[*ast.FuncDecl]map[ast.Node]ast.Node
+	// busy holds the calls being followed, reading the uses a variable is
+	// being followed up to: a chain on a variable is both.
 	busy    map[ast.Node]bool
+	reading map[ast.Node]bool
 }
 
 // fieldSite names a call. The calls of a chain begin at one position, so the
@@ -90,7 +93,7 @@ type fieldSite struct {
 
 func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, fset *token.FileSet) {
 	r := &fieldReader{funcs: map[*types.Func]*methodDecl{},
-		parents: map[*ast.FuncDecl]map[ast.Node]ast.Node{}, busy: map[ast.Node]bool{}}
+		parents: map[*ast.FuncDecl]map[ast.Node]ast.Node{}, busy: map[ast.Node]bool{}, reading: map[ast.Node]bool{}}
 	var decls []*methodDecl
 	for _, pkg := range slices.Sorted(maps.Keys(pkgs)) {
 		for _, name := range slices.Sorted(maps.Keys(pkgs[pkg])) {
@@ -530,11 +533,11 @@ type varWrite struct {
 // statement of a block that use is in, and the variable must go nowhere else
 // before.
 func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field string, use ast.Node) (fieldValue, bool) {
-	if v, ok := obj.(*types.Var); !ok || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() || r.busy[use] {
+	if v, ok := obj.(*types.Var); !ok || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() || r.reading[use] {
 		return fieldValue{}, false
 	}
-	r.busy[use] = true
-	defer delete(r.busy, use)
+	r.reading[use] = true
+	defer delete(r.reading, use)
 	parents := r.parentsOf(md.decl)
 
 	// The blocks and loops around use.

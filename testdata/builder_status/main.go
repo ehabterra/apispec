@@ -211,6 +211,11 @@ type holder struct{ b *resp.Builder }
 
 var shared *resp.Builder
 
+func chainOnVariable(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r).WithStatus(http.StatusAccepted)
+	b.WithHeader("X-A", "1").Write()
+}
+
 // A builder that never writes sends nothing.
 func neverWrites(w http.ResponseWriter, r *http.Request) {
 	resp.New(w, r).WithStatus(http.StatusCreated).WithHeader("X-A", "1")
@@ -233,6 +238,7 @@ func main() {
 	mux.HandleFunc("GET /unclear", fromVariable)
 	mux.HandleFunc("GET /handed", handedAway)
 	mux.HandleFunc("GET /never", neverWrites)
+	mux.HandleFunc("GET /chain-on-variable", chainOnVariable)
 	mux.HandleFunc("GET /value-chain", valueChain)
 	mux.HandleFunc("GET /value-dropped", valueDropped)
 	mux.HandleFunc("GET /deferred", deferred)
