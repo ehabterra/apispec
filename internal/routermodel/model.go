@@ -121,7 +121,11 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 	sl.first = true
 	res, over := readPrograms(pkgs, sl)
 	if over {
-		sl.first, sl.whole, sl.unrolled, sl.placed = false, true, 0, 0
+		// From the start: the first reading builds packages as it reaches them
+		// and remembers what it found there, and that must not depend on where
+		// it was given up.
+		sl = newSlicer(pkgs, newTable())
+		sl.whole = true
 		res, _ = readPrograms(pkgs, sl)
 		res.Lost = cmp.Or(res.Lost, tooManyRounds)
 	}
