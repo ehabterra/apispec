@@ -70,6 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once for each of its links, so a handler with several error responses could reach
   the limit before its success response, which then went missing. On a project
   built this way, generation also takes less work (#1297).
+- **A route from your own route pattern keeps its handler's data.** Where the
+  call your pattern names is not the one that registers the route on the
+  framework, the operation could be documented from the registration, which does
+  not know the handler, with no response at all (#1343).
 - **A route is documented from its own handler.** A wrapper registers every
   route at one call, and a route could be given the summary, parameters, body
   and responses of another route of that wrapper. Such a route is now read from
