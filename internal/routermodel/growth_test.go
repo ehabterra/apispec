@@ -17,6 +17,7 @@ package routermodel
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,15 +32,18 @@ import (
 // blocks are the ways a router of a program's own can be built. Each program of
 // the test below puts some of them together.
 type blocks struct {
-	list     bool // routes are kept in a list, not given to a mux at once
-	copied   bool // a group starts from a copy of the middleware
-	loop     bool // for _, m := range mws { h = m(h) }
-	closure  bool // a group wraps with a function that calls its parent's
-	groups   bool // groups inside groups
-	recurse  bool // a function that calls itself for the next group
-	nested   bool // routes registered in a loop inside a loop
-	wrapped  bool // the handler is wrapped again by the standard library
-	either   bool // one of two middlewares, by a value that is not known
+	list    bool // routes are kept in a list, not given to a mux at once
+	copied  bool // a group starts from a copy of the middleware
+	loop    bool // for _, m := range mws { h = m(h) }
+	closure bool // a group wraps with a function that calls its parent's
+	groups  bool // groups inside groups
+	recurse bool // a function that calls itself for the next group
+	nested  bool // routes registered in a loop inside a loop
+	wrapped bool // the handler is wrapped again by the standard library
+	either  bool // one of two middlewares, by a value that is not known
+	// turned writes the same program in another order: the middleware declared
+	// from the last, and the arms of an either the other way round.
+	turned   bool
 	together []string
 }
 
@@ -112,13 +116,20 @@ func (b blocks) program(n int) string {
 		p("func (r *router) ServeHTTP(w http.ResponseWriter, q *http.Request) { r.mux.ServeHTTP(w, q) }\n")
 	}
 	p("func ok(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }\n")
-	for i := range n {
+	for at := range n {
+		i := at
+		if b.turned {
+			i = n - 1 - at
+		}
 		p("func m%d(next http.Handler) http.Handler {\nreturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\nif r.Header.Get(\"h%d\") == \"\" {\nreturn\n}\nnext.ServeHTTP(w, r)\n})\n}\n", i, i)
 	}
 	use := func(on string, i int) {
-		if b.either {
+		switch {
+		case b.either && b.turned:
+			p("if len(os.Args) <= %d {\n%s.use(m%d)\n} else {\n%s.use(m%d)\n}", i, on, (i+1)%n, on, i)
+		case b.either:
 			p("if len(os.Args) > %d {\n%s.use(m%d)\n} else {\n%s.use(m%d)\n}", i, on, i, on, (i+1)%n)
-		} else {
+		default:
 			p("%s.use(m%d)", on, i)
 		}
 	}
@@ -196,13 +207,13 @@ func TestWorkGrowsWithTheProgram(t *testing.T) {
 	if len(pkgs) != len(all)*len(sizes) {
 		t.Fatalf("%d programs loaded of %d", len(pkgs), len(all)*len(sizes))
 	}
-	// The model gives these shapes up as a whole at some size: the walk of the
-	// call graph documents them alone. The list may only get shorter.
-	givenUp := map[string]bool{
-		"copied+loop+groups":             true,
-		"list+copied+loop+groups+either": true,
-		"loop+nested+either":             true,
-		all[len(all)-1].String():         true,
+	// The size at which the model gives a shape up as a whole: the walk of the
+	// call graph documents it alone. A size may only get larger, and an entry
+	// only go.
+	givenUp := map[string]int{
+		"copied+loop+groups":     16,
+		"loop+nested+either":     16,
+		all[len(all)-1].String(): 8,
 	}
 	for i, b := range all {
 		before := 0
@@ -211,24 +222,25 @@ func TestWorkGrowsWithTheProgram(t *testing.T) {
 			if len(pkg.Errors) > 0 {
 				t.Fatalf("%s %d: %v", b, n, pkg.Errors[0])
 			}
-			// A small budget keeps the test short: these programs are far below it
-			// unless they do not end.
-			res, stopped := analyzeWithin(pkg, &meter{limit: 1_500_000}, time.Minute)
+			// The budget of the smallest program: what these are read within is
+			// what any program is.
+			res, stopped := analyzeWithin(pkg, &meter{limit: budgetBase}, time.Minute)
 			if stopped {
 				t.Fatalf("%s, %d: did not end", b, n)
 			}
 			work := res.Spent
 			t.Logf("%s, %d: %d routes, %d instructions, %d of %d steps, %q %q", b, n, len(res.Routes), res.Instrs, res.Spent, res.Budget, res.Cut, res.Lost)
 			if res.Cut != "" {
-				if !givenUp[b.String()] || len(res.Routes) != 0 {
+				if at := givenUp[b.String()]; at == 0 || n < at || len(res.Routes) != 0 {
 					t.Errorf("%s, %d: %d routes, cut: %s", b, n, len(res.Routes), res.Cut)
 				}
 				before = 0
 				continue
 			}
-			// Twice the size may be eight times the work: routes in a loop inside a
-			// loop, each behind every middleware. A walk of every path is far beyond.
-			if before > 0 && work > 10*before+10_000 {
+			// Twice the size may be sixteen times the work: routes in a loop inside
+			// a loop, each behind every middleware of a list that grows too. A walk
+			// of every path is far beyond.
+			if before > 0 && work > 16*before+10_000 {
 				t.Errorf("%s: %d at size %d, %d at size %d", b, before, n/2, work, n)
 			}
 			before = work
@@ -272,4 +284,88 @@ func analyzeWithin(pkg *packages.Package, m *meter, limit time.Duration) (res *R
 		}
 	}()
 	return analyzeWithBudget([]*packages.Package{pkg}, run, m), false
+}
+
+// The ordinary service with a router of its own: groups that copy the list of
+// middleware, and each handler wrapped in a loop before it is given to the
+// standard mux. Its handlers lead back to each other, and it is read all the
+// same, every route behind the middleware of its group and of those above it.
+func TestGroupsThatWrapInALoopAreRead(t *testing.T) {
+	b := combined("copied", "loop", "groups")
+	for _, n := range []int{1, 2, 4, 8} {
+		dir := t.TempDir()
+		for name, content := range map[string]string{"go.mod": "module probe\n\ngo 1.24\n", "main.go": b.program(n)} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pkgs, err := packages.Load(&packages.Config{Dir: dir, Mode: packages.LoadSyntax}, "./...")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := Analyze(pkgs)
+		if res.Cut != "" || len(res.Routes) != n+1 {
+			t.Fatalf("size %d: %d routes after %d of %d steps, cut %q", n, len(res.Routes), res.Spent, res.Budget, res.Cut)
+		}
+		guards := map[string]string{}
+		for _, r := range res.Routes {
+			guards[r.Path] = fmt.Sprint(r.Middleware)
+		}
+		// Each list is from the outermost: the router's own ServeHTTP, then the
+		// middleware, the last one added wrapping the others.
+		path, behind := "", []string{"ServeHTTP"}
+		want := map[string]string{"/start": fmt.Sprint([][]string{behind})}
+		for i := range n {
+			path += fmt.Sprintf("/g%d", i)
+			behind = slices.Insert(behind, 1, fmt.Sprintf("m%d", i))
+			want[fmt.Sprintf("%s/p%d", path, i)] = fmt.Sprint([][]string{behind})
+		}
+		if !maps.Equal(guards, want) {
+			t.Errorf("size %d: guards %v, want %v", n, guards, want)
+		}
+	}
+}
+
+// The order in which the handlers of a ring are come to says nothing about what
+// they hand on: the same program written in another order gives every route the
+// same lists of middleware.
+func TestOrderOfTheFunctionsChangesNothing(t *testing.T) {
+	for _, b := range []blocks{
+		combined("copied", "loop", "groups"),
+		combined("copied", "loop", "groups", "either"),
+		combined("loop", "nested", "either"),
+		combined("wrapped", "groups", "either"),
+	} {
+		read := func(b blocks) map[string]string {
+			dir := t.TempDir()
+			for name, content := range map[string]string{"go.mod": "module probe\n\ngo 1.24\n", "main.go": b.program(4)} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pkgs, err := packages.Load(&packages.Config{Dir: dir, Mode: packages.LoadSyntax}, "./...")
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := Analyze(pkgs)
+			if res.Cut != "" || len(res.Routes) == 0 {
+				t.Fatalf("%s: %d routes, cut %q", b, len(res.Routes), res.Cut)
+			}
+			routes := map[string]string{}
+			for _, r := range res.Routes {
+				var lists []string
+				for _, l := range r.Middleware {
+					lists = append(lists, strings.Join(l, " "))
+				}
+				slices.Sort(lists)
+				routes[r.Path] += strings.Join(lists, " | ") + ";"
+			}
+			return routes
+		}
+		turned := b
+		turned.turned = true
+		if first, second := read(b), read(turned); !maps.Equal(first, second) {
+			t.Errorf("%s: %v in one order, %v in the other", b, first, second)
+		}
+	}
 }

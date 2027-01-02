@@ -1470,7 +1470,87 @@ func (in *interp) first(lists value) []value {
 	return nil
 }
 
+// traces is what one walk through handlers, from the first that is traced down,
+// has found in each function.
+type traces struct {
+	found map[traceKey][]handed
+	done  map[traceKey]bool // traced, or being traced, in this round
+	open  map[traceKey]bool // being traced now
+	// read: what a function hands on was asked for while it was being traced,
+	// and was not yet all of it. grew: this round found more than the last.
+	read, grew bool
+}
+
+// traceKey tells one traced function from another: its code, the closure it is
+// and what it is a method of.
+type traceKey struct {
+	fn   *ssa.Function
+	recv *tuple
+	bind *cell
+}
+
+// trace runs a handler to see which routers it hands the request to.
+//
+// Handlers often lead back to each other: a loop that wraps a handler in its
+// middleware, h = m(h), leaves wrappers whose next handler is any of them.
+// Tracing along every path through such a ring takes time that multiplies with
+// each one in it (issue #1342). So a function is traced once in a round; asked
+// again, it gives what it is known to hand on, and rounds are repeated while
+// one that was asked for before it was done still finds more.
+//
+// What a round finds is only ever added to, so the rounds end with the same
+// sets whatever function was come to first. A walk that is not done after
+// maxWrappers rounds is short of some of them, and the model is set aside.
 func (in *interp) trace(fn *ssa.Function, recv value, bind *cell) []handed {
+	t, key := &in.traces, traceKey{fn, in.tup(recv), bind}
+	if in.tracing > 0 {
+		return in.traceOnce(key, recv)
+	}
+	t.found, t.open = map[traceKey][]handed{}, map[traceKey]bool{}
+	var out []handed
+	for range maxWrappers {
+		t.done, t.read, t.grew = map[traceKey]bool{}, false, false
+		out = in.traceOnce(key, recv)
+		if !t.read || !t.grew {
+			return out
+		}
+	}
+	in.stop(ringNotEnded)
+	return out
+}
+
+const ringNotEnded = "handlers that lead back to each other were still being followed after the last round, so none of the model of the routers is used and routes are documented from the call graph alone"
+
+func (in *interp) traceOnce(key traceKey, recv value) []handed {
+	t := &in.traces
+	if in.tracing > maxWrappers {
+		// Too deep to be followed: it says so, and nothing is kept of it as
+		// what the function hands on.
+		return in.traceNow(key.fn, recv, key.bind)
+	}
+	if t.done[key] {
+		t.read = t.read || t.open[key]
+		in.meter.spend(1 + len(t.found[key]))
+		return t.found[key]
+	}
+	t.done[key], t.open[key] = true, true
+	out := in.traceNow(key.fn, recv, key.bind)
+	delete(t.open, key)
+	all, known := t.found[key]
+	if !known {
+		all, t.grew = out, t.grew || len(out) > 0
+	} else {
+		all = slices.Clip(all) // what was handed out stays as it was
+		for _, x := range out {
+			all = in.addHanded(all, x)
+		}
+		t.grew = t.grew || len(all) > len(t.found[key])
+	}
+	t.found[key] = all
+	return all
+}
+
+func (in *interp) traceNow(fn *ssa.Function, recv value, bind *cell) []handed {
 	if in.tracing > maxWrappers {
 		in.note(fn.Pos(), "too many handlers around each other; not followed further")
 		return nil

@@ -102,6 +102,7 @@ type interp struct {
 	collect     *[]handed // set while a handler is run to see where it goes
 	collectFrom int       // the part of the stack that belongs to that run
 	tracing     int
+	traces      traces                 // what the walk through handlers has found
 	dead        bool                   // the last call never returns (log.Fatal)
 	deep        *ssa.Function          // the one that calls itself for the last time it is read
 	recursed    map[*ssa.Function]bool // those that would go on

@@ -74,7 +74,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the size of the program. Over it, the model is set aside as a whole: routes
   are documented from the call graph alone, as v0.5.22 did, the run says so,
   and `--strict` fails on it. Several walks that visited a value once for every
-  path to it now visit it once (#1342).
+  path to it now visit it once (#1342). Handlers that
+  lead back to each other, as that loop makes them, are now followed once each
+  instead of along every path through them, so such a router of up to eight
+  groups in front of a mux is read, paths and middleware. With sixteen it is
+  still over the limit, and the run says so. A router that keeps its routes in
+  a list and compares the path itself is documented only at the path it is
+  mounted on, as before, and the run does not say that its routes are missing.
 - **A route from your own route pattern keeps its handler's data.** Where the
   call your pattern names is not the one that registers the route on the
   framework, the operation could be documented from the registration, which does
