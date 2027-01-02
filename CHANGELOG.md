@@ -54,8 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   route at one call, and a route could be given the summary, parameters, body
   and responses of another route of that wrapper. Such a route is now read from
   its own registration; one whose handler cannot be told is documented without
-  it, and reported. A wrapper that is handed an `http.Handler` value and no
-  function can still show another route's data (#1319).
+  it, and reported (#1319).
 - **A composite literal that leaves its type out has a schema.** In
   `map[string]User{"a": {Name: "x"}}`, and the same with pointers, slices and
   arrays, the value under `a` was documented as `{}`. It is `User`, as when the

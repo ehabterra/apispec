@@ -24,9 +24,9 @@ import (
 )
 
 // ofAnotherRegistration reports whether r was read through a call that hands a
-// function to another route and not to p. A route that names p's handler is p's
+// handler to another route and not to p. A route that names p's handler is p's
 // whatever led to it, and a call that no route of the model goes through says
-// nothing. Neither does one that hands on no function: a helper called once per
+// nothing. Neither does one that hands on no handler: a helper called once per
 // group of paths, with a handler of its own, registers the same one each time.
 func (e *Extractor) ofAnotherRegistration(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) bool {
 	if r.Node == nil || r.Metadata == nil || r.Node.GetEdge() == nil ||
@@ -40,7 +40,7 @@ func (e *Extractor) ofAnotherRegistration(r *RouteInfo, p PlacedRoute, placed []
 			continue
 		}
 		at := r.Metadata.StringPool.GetString(edge.Position)
-		if !slices.Contains(p.Sites, at) && e.handsFunction(edge) && slices.ContainsFunc(placed, func(q PlacedRoute) bool {
+		if !slices.Contains(p.Sites, at) && e.handsHandler(edge) && slices.ContainsFunc(placed, func(q PlacedRoute) bool {
 			return !q.Mount && slices.Contains(q.Sites, at)
 		}) {
 			return true
@@ -50,12 +50,22 @@ func (e *Extractor) ofAnotherRegistration(r *RouteInfo, p PlacedRoute, placed []
 	return false
 }
 
-// handsFunction reports whether the call is given a function.
-func (e *Extractor) handsFunction(edge *metadata.CallGraphEdge) bool {
+// handsHandler reports whether the call is given a handler: a function, or a
+// value of a type with one of the framework's handler methods. An interface is
+// left out: a router handed to a helper implements http.Handler too, and it is
+// what the route is registered on, not what answers it.
+func (e *Extractor) handsHandler(edge *metadata.CallGraphEdge) bool {
 	tree, ok := e.tree.(interface {
 		funcValued(arg *metadata.CallArgument) bool
 	})
-	return ok && slices.ContainsFunc(edge.Args, tree.funcValued)
+	return ok && slices.ContainsFunc(edge.Args, func(arg *metadata.CallArgument) bool {
+		if tree.funcValued(arg) {
+			return true
+		}
+		pkg, name, pointer := handlerValueTypeOf(arg)
+		return name != "" && !handlerInterfaceType(arg.Meta, pkg, name) &&
+			len(handlerMethodKeys(arg.Meta, e.cfg.Framework.HandlerInterfaceMethods, pkg, name, pointer)) > 0
+	})
 }
 
 // ownReading reads routes whose registration the walk came to through another
