@@ -95,10 +95,7 @@ func (o *ownReading) of(p PlacedRoute) *RouteInfo {
 	}
 	for i := len(p.Sites) - 1; i >= 0; i-- {
 		site := p.Sites[i]
-		if slices.ContainsFunc(o.placed, func(q PlacedRoute) bool {
-			return !q.Mount && slices.Contains(q.Sites, site) &&
-				(len(q.Sites) <= i || !slices.Equal(q.Sites[:i+1], p.Sites[:i+1]))
-		}) {
+		if !ownSite(p, i, o.placed) {
 			continue
 		}
 		file, _, _ := parsePosition(site)
@@ -135,6 +132,48 @@ func (o *ownReading) of(p PlacedRoute) *RouteInfo {
 		}
 	}
 	return nil
+}
+
+// ownSite reports whether every route through p's i-th call comes to it by the
+// same calls, so that the call is p's own rather than one it shares.
+func ownSite(p PlacedRoute, i int, placed []PlacedRoute) bool {
+	return !slices.ContainsFunc(placed, func(q PlacedRoute) bool {
+		return !q.Mount && slices.Contains(q.Sites, p.Sites[i]) &&
+			(len(q.Sites) <= i || !slices.Equal(q.Sites[:i+1], p.Sites[:i+1]))
+	})
+}
+
+// watchPlacedCalls has the tree record what becomes of the calls that lead to
+// the placed routes.
+func (e *Extractor) watchPlacedCalls() {
+	tree, ok := e.tree.(interface{ watchCalls(positions []string) })
+	if !ok || len(e.placed) == 0 {
+		return
+	}
+	var positions []string
+	for _, p := range e.placed {
+		positions = append(positions, p.Sites...)
+	}
+	tree.watchCalls(positions)
+}
+
+// mayBeStarved reports whether the walk can have missed p's own handler: a copy
+// limit dropped one of the calls that lead to p, or the walk never expanded the
+// call that is p's own. Where neither happened, what was read for p is kept.
+func (e *Extractor) mayBeStarved(p PlacedRoute, placed []PlacedRoute) bool {
+	tree, ok := e.tree.(interface{ seen(at string) watchedCall })
+	if !ok {
+		return false
+	}
+	if slices.ContainsFunc(p.Sites, func(at string) bool { return tree.seen(at)&watchedCut != 0 }) {
+		return true
+	}
+	for i := len(p.Sites) - 1; i >= 0; i-- {
+		if ownSite(p, i, placed) {
+			return tree.seen(p.Sites[i])&watchedBuilt == 0
+		}
+	}
+	return false
 }
 
 // withoutHandler is r with nothing that was read from its handler.

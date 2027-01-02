@@ -234,6 +234,9 @@ type LazyTree struct {
 	// (a group closure, where one route's expansion is eating another's budget)
 	// is exactly the distinction the number alone cannot make.
 	instanceTruncations int
+	// watched holds, for each position a placed route's calls are written at,
+	// what became of the calls there (see watchCalls).
+	watched map[int]watchedCall
 
 	// childLimitKeys is the set of functions that had a call dropped by
 	// MaxChildrenPerNode, keyed by the function the dropped call sits in, so one
@@ -2521,6 +2524,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			budget = n.tree.responseInstanceBudget()
 		}
 		if counts[spec.keyID] >= budget {
+			n.tree.watch(spec.edge, watchedCut)
 			// Diamond inside this scope: stop materializing further copies.
 			// Reusing an existing instance instead would make the tree cyclic
 			// (consumers of a memoized subtree could reach themselves), so the
@@ -2543,6 +2547,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		child.key = spec.keyID
 		child.parent = n
 		child.edge = spec.edge
+		n.tree.watch(spec.edge, watchedBuilt)
 		child.routeScope = childScope
 		child.viaVar = viaVar
 		if spec.arg != nil {
@@ -3440,4 +3445,36 @@ func (t *LazyTree) scopeLabel(scope, route int32) string {
 		}
 	}
 	return arg
+}
+
+// watchedCall says what became of the calls at one position.
+type watchedCall uint8
+
+const (
+	watchedBuilt watchedCall = 1 << iota // one was expanded
+	watchedCut                           // a copy limit dropped one
+)
+
+// watchCalls starts recording what becomes of the calls at these positions. A
+// route that was read for another one is worth reading again only if its own
+// calls were cut, or never expanded.
+func (t *LazyTree) watchCalls(positions []string) {
+	t.watched = make(map[int]watchedCall, len(positions))
+	for _, at := range positions {
+		t.watched[t.meta.StringPool.Get(at)] = 0
+	}
+}
+
+func (t *LazyTree) watch(edge *metadata.CallGraphEdge, what watchedCall) {
+	if edge == nil || t.watched == nil {
+		return
+	}
+	if have, ok := t.watched[edge.Position]; ok {
+		t.watched[edge.Position] = have | what
+	}
+}
+
+// seen is what became of the calls at a position.
+func (t *LazyTree) seen(at string) watchedCall {
+	return t.watched[t.meta.StringPool.Get(at)]
 }

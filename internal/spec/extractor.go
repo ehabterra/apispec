@@ -784,6 +784,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	// the matcher families belong to the extractor. The tree expands nothing
 	// until walked, so this is in time (issue #318, prune.go).
 	e.enableBarrenPruning()
+	e.watchPlacedCalls()
 
 	routes := make([]*RouteInfo, 0)
 	for _, root := range e.tree.GetRoots() {

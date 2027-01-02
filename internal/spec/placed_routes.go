@@ -280,7 +280,7 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 				best, score = r, s
 			}
 		}
-		if best != nil && e.ofAnotherRegistration(best, p, placed) {
+		if best != nil && e.ofAnotherRegistration(best, p, placed) && e.mayBeStarved(p, placed) {
 			another := best
 			if best = own.of(p); best == nil {
 				best = withoutHandler(another)
