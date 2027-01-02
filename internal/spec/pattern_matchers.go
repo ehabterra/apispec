@@ -1368,6 +1368,7 @@ func (r *RoutePatternMatcherImpl) extractRouteDetails(node TrackerNodeInterface,
 		routeInfo.Handler = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.Function = r.contextProvider.GetArgumentInfo(handlerArg)
 		routeInfo.HandlerVariable = namesVariable(handlerArg)
+		routeInfo.wrapsVariable = wrapsVariable(handlerArg, 0)
 		routeInfo.mayServeRouter = r.mayServeRouter(edge, raw) ||
 			handlerNode != nil && r.mayServeRouter(handlerNode.GetEdge(), resolveHandlerArg(r.contextProvider, raw, handlerNode))
 		// A spread chain whose end is not known may have no name at all
@@ -3595,6 +3596,20 @@ func convertedHandler(arg *metadata.CallArgument) *metadata.CallArgument {
 	default:
 		return nil
 	}
+}
+
+// wrapsVariable reports whether arg is a middleware call, or a row of them,
+// around a variable.
+func wrapsVariable(arg *metadata.CallArgument, depth int) bool {
+	if arg == nil || arg.GetKind() != metadata.KindCall || depth >= maxHandlerUnwraps || !middlewareShaped(arg) {
+		return false
+	}
+	return slices.ContainsFunc(arg.Args, func(a *metadata.CallArgument) bool {
+		if a.GetKind() == metadata.KindTypeConversion {
+			a = convertedHandler(a)
+		}
+		return a != nil && namesVariable(a) || wrapsVariable(a, depth+1)
+	})
 }
 
 // wrappedHandler returns the handler a middleware call wraps, or nil when the

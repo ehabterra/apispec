@@ -241,6 +241,10 @@ type RouteInfo struct {
 	// handlerVar is the variable that the registration call names as its
 	// handler, before it is followed to a value. Empty for anything else.
 	handlerVar string
+	// wrapsVariable marks a handler that is a middleware call around a
+	// variable, logging(h): the name is the wrapper's, and what answers is not
+	// known.
+	wrapsVariable bool
 
 	// HandlerLiteral is the type of a handler written as a composite literal
 	// (`Handle("/x", health{})`), whose rendered Function names no declaration.
@@ -807,7 +811,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	routes = splitMethodDispatchRoutes(routes)
 
 	// Between dispatch splitting and the guesses (golden rule #8).
-	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
+	routes = preferKnownHandler(dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes))))
 
 	e.dropDocumented(routes)
 

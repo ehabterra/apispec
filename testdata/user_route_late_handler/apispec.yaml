@@ -1,0 +1,23 @@
+framework:
+  routePatterns:
+    - callRegex: ^Fetch$
+      recvTypeRegex: \.\*?(API|Logged|Traced|Limited)$
+      method: GET
+      pathFromArg: true
+      handlerFromArg: true
+      handlerArgIndex: 1
+securityMappings:
+  - functionNameRegex: ^requireKey$
+    schemes:
+      - KeyAuth: []
+  - functionNameRegex: ^auth$
+    schemes:
+      - BearerAuth: []
+securitySchemes:
+  KeyAuth:
+    type: apiKey
+    in: header
+    name: X-Key
+  BearerAuth:
+    type: http
+    scheme: bearer
