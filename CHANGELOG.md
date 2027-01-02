@@ -62,7 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   route at one call, and a route could be given the summary, parameters, body
   and responses of another route of that wrapper. Such a route is now read from
   its own registration; one whose handler cannot be told is documented without
-  it, and reported (#1319).
+  it, and reported, also by `--strict` (#1319).
 - **A stopped run no longer leaves a part of a document behind.** The output file
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. An existing document

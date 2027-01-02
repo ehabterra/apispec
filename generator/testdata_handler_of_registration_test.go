@@ -80,6 +80,7 @@ func TestTestdata_HandlerOfRegistration(t *testing.T) {
 			t.Fatal(err)
 		}
 		noDanglingRefs(t, out)
+		noUnresolvedPlaceholders(t, out)
 
 		// With one copy allowed, /chosen is read again at its own call, which
 		// does not tell which handler runs there either: that is reported.
