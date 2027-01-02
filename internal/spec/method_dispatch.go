@@ -274,6 +274,23 @@ func (a armScope) inAnyArm(line int) bool {
 	return false
 }
 
+// othersArm reports whether a region is an arm method's requests pass by: one
+// for other verbs, or a verb-less one that keeps method out. An arm on
+// something else (`if debug {…}`) may be theirs.
+func (a armScope) othersArm(r lineRange) bool {
+	if slices.Contains(a.ranges[a.method], r) {
+		return false
+	}
+	for verb, rs := range a.ranges {
+		if verb != "" && slices.Contains(rs, r) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(a.open, func(o verblessArm) bool {
+		return o.lineRange == r && slices.Contains(o.excludes, a.method)
+	})
+}
+
 // inOpenArm reports whether a line is in a verb-less arm method can reach:
 // an arm whose condition names no verb runs for the verbs no arm above it
 // took, so a header written there may well be method's. Arms nest
@@ -575,7 +592,9 @@ func dropNoBodyForGet(routes []*RouteInfo) {
 func dropUnboundParams(routes []*RouteInfo, flow func() *blockIndex) {
 	bound := func(p Parameter) bool { return len(p.sites) > 0 }
 	for _, route := range routes {
-		if !slices.ContainsFunc(route.Params, bound) {
+		// A program that rewrites a request's method runs arms its verb does not
+		// name (see deadVerbs).
+		if !slices.ContainsFunc(route.Params, bound) || route.Metadata != nil && route.Metadata.RequestMethodWritten {
 			continue
 		}
 		branches, scope := methodDispatchFor(route)
@@ -596,7 +615,8 @@ func dropUnboundParams(routes []*RouteInfo, flow func() *blockIndex) {
 // is enough, as the sites are one chain. Missing facts answer false.
 func (a armScope) neverReaches(sites []codePos, flow *blockIndex) bool {
 	for _, s := range sites {
-		if !a.scope.contains(s) {
+		// One of method's own cases may fall through to the site.
+		if !a.scope.contains(s) || slices.ContainsFunc(a.ranges[a.method], func(r lineRange) bool { return flow.runsInto(r, s) }) {
 			continue
 		}
 		for _, o := range a.open {
@@ -613,7 +633,7 @@ func (a armScope) neverReaches(sites []codePos, flow *blockIndex) bool {
 		// Every arm of method's above the site that ends in a return takes
 		// its requests with it.
 		for _, r := range a.ranges[a.method] {
-			if flow.exitsAhead(r, s) {
+			if flow.exitsAhead(r, s, a.othersArm) {
 				return true
 			}
 		}

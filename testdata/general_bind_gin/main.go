@@ -190,6 +190,66 @@ func sometimes(c *gin.Context) {
 	c.JSON(200, in.Email)
 }
 
+// sibling returns the GET early only where no arm ahead of it was taken.
+func sibling(c *gin.Context) {
+	if gin.IsDebugging() {
+		log.Print("debug")
+	} else if c.Request.Method == http.MethodGet {
+		return
+	}
+	var in Login
+	if err := c.ShouldBind(&in); err != nil {
+		return
+	}
+	c.JSON(200, in.Email)
+}
+
+// chained is its control: the arm ahead of the GET's is another verb's.
+func chained(c *gin.Context) {
+	if c.Request.Method == http.MethodPost {
+		log.Print("post")
+	} else if c.Request.Method == http.MethodGet {
+		return
+	}
+	var in Login
+	if err := c.ShouldBind(&in); err != nil {
+		return
+	}
+	c.JSON(200, in.Email)
+}
+
+// falls runs the POST case for a GET too, through two fallthroughs.
+func falls(c *gin.Context) {
+	switch c.Request.Method {
+	case http.MethodGet:
+		log.Print("get")
+		fallthrough
+	case http.MethodPut:
+		fallthrough
+	case http.MethodPost:
+		var in Login
+		if err := c.ShouldBind(&in); err != nil {
+			return
+		}
+		c.JSON(200, in.Email)
+	}
+}
+
+// fallsDefault falls into the default.
+func fallsDefault(c *gin.Context) {
+	switch c.Request.Method {
+	case http.MethodGet:
+		log.Print("get")
+		fallthrough
+	default:
+		var in Login
+		if err := c.ShouldBind(&in); err != nil {
+			return
+		}
+		c.JSON(200, in.Email)
+	}
+}
+
 func main() {
 	r := gin.Default()
 	r.GET("/login", login)
@@ -201,6 +261,10 @@ func main() {
 	r.POST("/ahead", ahead)
 	r.GET("/logged", logged)
 	r.GET("/sometimes", sometimes)
+	r.GET("/sibling", sibling)
+	r.GET("/chained", chained)
+	r.GET("/falls", falls)
+	r.GET("/falls-default", fallsDefault)
 	r.GET("/list", list)
 	r.GET("/must", mustList)
 	r.GET("/shared", shared)

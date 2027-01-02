@@ -90,6 +90,10 @@ func TestTestdata_GeneralBindGin(t *testing.T) {
 		{"/ahead", "POST", nil, "Login"},
 		{"/logged", "GET", email, ""},
 		{"/sometimes", "GET", email, ""},
+		{"/sibling", "GET", email, ""},
+		{"/chained", "GET", nil, ""},
+		{"/falls", "GET", email, ""},
+		{"/falls-default", "GET", email, ""},
 	} {
 		assertBoundParams(t, out, tc.path, tc.method, tc.params)
 		assertBindBody(t, out, tc.path, tc.method, tc.body)
@@ -147,6 +151,16 @@ func TestTestdata_GeneralBindEcho(t *testing.T) {
 	assertBindBody(t, out, "/items", "GET", "")
 	assertBoundParams(t, out, "/items", "POST", nil)
 	assertBindBody(t, out, "/items", "POST", "Login")
+}
+
+// A program that rewrites a request's method runs arms its verb does not name,
+// so no parameter is left out for the arm it is bound in. The same handler
+// without the rewrite is `/login` of the fixture above.
+func TestTestdata_GeneralBindRewrittenMethod(t *testing.T) {
+	out := loadTestdata(t, "general_bind_rewritten", spec.DefaultEchoConfig())
+	noDanglingRefs(t, out)
+	noUnresolvedPlaceholders(t, out)
+	assertBoundParams(t, out, "/rewritten", "GET", []boundParam{{name: "name", in: "query", typ: "string"}})
 }
 
 // A pattern that says nothing about GET keeps the body there, so a

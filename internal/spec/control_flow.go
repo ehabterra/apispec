@@ -340,8 +340,10 @@ func (idx *blockIndex) exclusive(a, b codePos) bool {
 
 // exitsAhead reports whether the region written on exactly the arm's lines ends
 // the function, ahead of pos, and is entered whenever pos's enclosing regions
-// are: it sits in no conditional that pos is outside of.
-func (idx *blockIndex) exitsAhead(arm lineRange, pos codePos) bool {
+// are: it sits in no conditional that pos is outside of. Nor may an arm ahead of
+// it in its own conditional go on to pos, as `if debug {…} else if get {return}`
+// has one, unless passedBy says the caller never takes that arm.
+func (idx *blockIndex) exitsAhead(arm lineRange, pos codePos, passedBy func(lineRange) bool) bool {
 	if idx == nil || !pos.valid() || arm.end >= pos.line {
 		return false
 	}
@@ -349,6 +351,12 @@ func (idx *blockIndex) exitsAhead(arm lineRange, pos codePos) bool {
 	for _, b := range blocks {
 		if b.StartLine != arm.start || b.EndLine != arm.end || !b.Terminates || !b.inDecl(pos) ||
 			literalEnds(blocks, b.Block, pos) {
+			continue
+		}
+		if b.Group != 0 && slices.ContainsFunc(blocks, func(above indexedBlock) bool {
+			return above.Group == b.Group && !above.Terminates && blockStartsBefore(above.Block, b.Block) &&
+				!passedBy(lineRange{start: above.StartLine, end: above.EndLine})
+		}) {
 			continue
 		}
 		start := blockStart(pos.file, b.Block)
@@ -524,6 +532,27 @@ func fallsInto(blocks []indexedBlock, x, y metadata.Block) bool {
 		}
 	}
 	return true
+}
+
+// runsInto reports whether a `fallthrough` chain runs the switch case written
+// on the arm's lines into the later case that holds pos.
+func (idx *blockIndex) runsInto(arm lineRange, pos codePos) bool {
+	if idx == nil || !pos.valid() || arm.end >= pos.line {
+		return false
+	}
+	blocks := idx.byFile[pos.file]
+	for _, from := range blocks {
+		if from.StartLine != arm.start || from.EndLine != arm.end || !from.FallsThrough {
+			continue
+		}
+		if slices.ContainsFunc(blocks, func(to indexedBlock) bool {
+			return to.Group == from.Group && to.StartLine > arm.end && blockContains(to.Block, pos) &&
+				fallsInto(blocks, from.Block, to.Block)
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // joinedByFallthrough reports whether a `fallthrough` chain runs one position

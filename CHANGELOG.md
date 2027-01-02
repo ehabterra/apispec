@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   string there; the parameters were documented already, next to a required JSON
   body. A handler that checks the method (`if r.Method == http.MethodGet`, a
   `switch`) now gets only the parameters its own branch binds, on gin and echo.
+  A case that the `GET` one falls through to counts as its own, which also gives
+  the `GET` of such a handler under `Any` the parameters it was missing.
   The unread setting `allowForGetMethods` is gone: `noBodyForGetMethods` decides,
   a pattern without it keeps the body, and a file that has the old key still loads
   (#1120, thanks @lunoxd in #1129).
