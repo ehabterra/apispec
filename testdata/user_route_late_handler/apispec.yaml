@@ -7,10 +7,17 @@ framework:
       handlerFromArg: true
       handlerArgIndex: 1
 securityMappings:
+  - functionNameRegex: ^requireKey$
+    schemes:
+      - KeyAuth: []
   - functionNameRegex: ^auth$
     schemes:
       - BearerAuth: []
 securitySchemes:
+  KeyAuth:
+    type: apiKey
+    in: header
+    name: X-Key
   BearerAuth:
     type: http
     scheme: bearer

@@ -16,6 +16,7 @@ package generator
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/spec"
@@ -45,9 +46,14 @@ func TestTestdata_UserRouteLateHandler(t *testing.T) {
 		if resp, ok := op.Responses["200"]; !ok || resp.Content["application/json"].Schema == nil {
 			t.Errorf("GET %s: 200 with a JSON body missing; have %v", path, responseCodesOf(op.Responses))
 		}
-		// The guard is known only where the router is filled in.
-		if op.Security == nil || len(*op.Security) != 1 {
-			t.Errorf("GET %s: security = %v, want the one of auth", path, op.Security)
+		// auth is known only where the router is filled in, requireKey only
+		// where the handler is named: both guard the route that has both.
+		want := []spec.SecurityRequirement{{"BearerAuth": {}}}
+		if path == "/users/{id}" {
+			want = []spec.SecurityRequirement{{"BearerAuth": {}, "KeyAuth": {}}}
+		}
+		if op.Security == nil || !reflect.DeepEqual(*op.Security, want) {
+			t.Errorf("GET %s: security = %v, want %v", path, op.Security, want)
 		}
 	}
 }

@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -229,7 +230,8 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 // each was found (issue #1343): a route the user's own pattern reads at the
 // call that names the handler, and one placed at the later call that passes the
 // handler as a variable, are one operation. What stood in front of the dropped
-// one is kept.
+// one stands in front of the other too. A reading the document cannot carry is
+// left out later, and so takes the place of no other.
 func preferKnownHandler(routes []*RouteInfo) []*RouteInfo {
 	type operation struct{ method, path string }
 	of := func(r *RouteInfo) operation { return operation{r.Method, servedPath(r)} }
@@ -238,7 +240,7 @@ func preferKnownHandler(routes []*RouteInfo) []*RouteInfo {
 	}
 	known := map[operation]*RouteInfo{}
 	for _, r := range routes {
-		if r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound && !r.verbsUnread() {
+		if _, bad := undocumentablePath(r); !bad && r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound {
 			known[of(r)] = r
 		}
 	}
@@ -247,11 +249,30 @@ func preferKnownHandler(routes []*RouteInfo) []*RouteInfo {
 		if winner == nil || !unknown(r) {
 			return false
 		}
-		if len(winner.Security) == 0 {
-			winner.Security, winner.SecuritySchemeShapes = r.Security, r.SecuritySchemeShapes
-		}
+		addGuards(winner, r)
 		return true
 	})
+}
+
+// addGuards puts the security of another reading of one operation on r. Nil
+// says nothing and an empty list says public, so a list of another reading is
+// taken only where r says nothing; requirements of both are both asked, as of
+// two guards in front of one request.
+func addGuards(r, other *RouteInfo) {
+	switch {
+	case r.Security == nil:
+		r.Security, r.SecuritySchemeShapes = other.Security, other.SecuritySchemeShapes
+	case len(r.Security) > 0 && len(other.Security) > 0:
+		r.Security = bothRequired(slices.Clip(r.Security), other.Security)
+		shapes := maps.Clone(r.SecuritySchemeShapes)
+		for _, name := range sortedKeys(other.SecuritySchemeShapes) {
+			if shapes == nil {
+				shapes = map[string][]apiKeyShape{}
+			}
+			shapes[name] = appendUniqueShapes(slices.Clip(shapes[name]), other.SecuritySchemeShapes[name]...)
+		}
+		r.SecuritySchemeShapes = shapes
+	}
 }
 
 // serves reports whether p is route r, at the same address.

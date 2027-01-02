@@ -26,6 +26,17 @@ func auth(next http.Handler) http.Handler {
 	})
 }
 
+// requireKey guards one handler, where it is queued.
+func requireKey(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Key") == "" {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // API queues what it is given and builds the chi router at the end.
 type API struct {
 	queue map[string]map[string]http.HandlerFunc
@@ -52,7 +63,7 @@ func main() {
 	r := chi.NewRouter()
 	api := &API{queue: map[string]map[string]http.HandlerFunc{}}
 	api.Fetch("/users", list)
-	api.Fetch("/users/{id}", one)
+	api.Fetch("/users/{id}", requireKey(one))
 	api.Build(r)
 	_ = http.ListenAndServe(":8080", r)
 }
