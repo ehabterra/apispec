@@ -62,8 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each arm.** With one `w.Write` after the arms, only one type was listed, or
   none: a JSON or XML arm was dropped, and `if`/`else` between the two gave
   `text/plain`, which is never sent. Each type now goes with the status of that
-  write, and a type set before an `if` without `else` stays possible. Where each
-  arm prepares its own bytes, a type may have no schema (#1323).
+  write, and a type set before them stays wherever the handler can still send
+  it. A `switch` or `if` with an arm that ends in a `fallthrough`, or that a
+  `break` or `continue` leaves early, is read as before. Where each arm prepares
+  its own bytes, a type may have no schema (#1323).
 - **A route is documented from its own handler.** A wrapper registers every
   route at one call, and a route could be given the summary, parameters, body
   and responses of another route of that wrapper. Such a route is now read from

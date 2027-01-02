@@ -291,11 +291,12 @@ func (idx *blockIndex) declEntry(pos codePos) codePos {
 // arms counts those holding one directly or further in, covered those holding
 // one on every path through the arm, required how many of its arms go on to at,
 // and exhaustive is whether one of its arms runs whatever the
-// condition (`else`, `default`). ok is false when the positions are not in arms
-// of one conditional.
-func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covered, required int, exhaustive, ok bool) {
+// condition (`else`, `default`), and end where its last arm ends. ok is false
+// when the positions are not in arms of one conditional, or an arm of it is not
+// plain: a `fallthrough`, or a `break` or `continue` that leaves the arm.
+func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covered, required int, exhaustive bool, end codePos, ok bool) {
 	if idx == nil || !at.valid() || len(positions) == 0 {
-		return 0, 0, 0, false, false
+		return
 	}
 	blocks := idx.byFile[at.file]
 	group := 0
@@ -309,7 +310,7 @@ func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covere
 			}
 		}
 		if arm < 0 || group != 0 && outer != group {
-			return 0, 0, 0, false, false
+			return
 		}
 		group = outer
 		holding[arm] = true
@@ -326,6 +327,19 @@ func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covere
 		if b.Group != group {
 			continue
 		}
+		start := blockStart(at.file, b.Block)
+		if b.FallsThrough || slices.ContainsFunc(blocks, func(x indexedBlock) bool {
+			if x.leaves == nil || !blockContains(b.Block, blockStart(at.file, x.Block)) {
+				return false
+			}
+			inside := blockStart(at.file, *x.leaves)
+			return inside == start || !blockContains(b.Block, inside)
+		}) {
+			return
+		}
+		if last := (codePos{file: at.file, line: b.EndLine, col: b.EndCol}); end.beforeOrAt(last) {
+			end = last
+		}
 		if b.Kind == metadata.BlockElse || b.Kind == metadata.BlockDefault {
 			exhaustive = true
 		}
@@ -333,7 +347,7 @@ func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covere
 			required++
 		}
 	}
-	return len(holding), len(always), required, exhaustive, true
+	return len(holding), len(always), required, exhaustive, end, true
 }
 
 // exclusive reports whether two positions sit in arms of one conditional and so
@@ -548,42 +562,6 @@ func fallsInto(blocks []indexedBlock, x, y metadata.Block) bool {
 		}
 	}
 	return true
-}
-
-// fallsPast reports whether control at first, in a switch case, is taken by
-// `fallthrough` on to second in a later case and runs it: every case between
-// ends in `fallthrough`, second is not under a further condition in its case,
-// and no `break` between the two leaves the switch first.
-func (idx *blockIndex) fallsPast(first, second codePos) bool {
-	if idx == nil || !first.valid() || !second.valid() || first.file != second.file {
-		return false
-	}
-	blocks := idx.byFile[first.file]
-	holds := func(b indexedBlock) bool {
-		return b.Group != 0 && blockContains(b.Block, first) != blockContains(b.Block, second)
-	}
-	for _, from := range blocks {
-		if !holds(from) || !from.FallsThrough || !blockContains(from.Block, first) {
-			continue
-		}
-		for _, to := range blocks {
-			if to.Group != from.Group || !holds(to) || !blockContains(to.Block, second) ||
-				!blockStartsBefore(from.Block, to.Block) || !fallsInto(blocks, from.Block, to.Block) {
-				continue
-			}
-			return !slices.ContainsFunc(blocks, func(b indexedBlock) bool {
-				start := blockStart(first.file, b.Block)
-				nested := (b.Group != 0 || b.Kind == metadata.BlockLoop) && start != blockStart(first.file, to.Block) &&
-					blockContains(to.Block, start) && blockContains(b.Block, second)
-				end := codePos{file: first.file, line: b.EndLine, col: b.EndCol}
-				// A `break` leaves the case holding one of the two.
-				jumps := b.leaves != nil && (blockContains(*b.leaves, first) || blockContains(*b.leaves, second)) &&
-					first.beforeOrAt(end) && end.beforeOrAt(second)
-				return nested || jumps
-			})
-		}
-	}
-	return false
 }
 
 // joinedByFallthrough reports whether a `fallthrough` chain runs one position

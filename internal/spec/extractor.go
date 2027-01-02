@@ -4173,21 +4173,30 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		return nil, false
 	}
+	// writesBetween reports whether the chain commits the headers from a
+	// position on, ahead of a later one.
+	writesBetween := func(chain string, from, to codePos) bool {
+		return slices.ContainsFunc(commits, func(c *fragment) bool {
+			ca := posOf(c).at
+			return c.chain == chain && c.file == from.file && !isDetached(c) &&
+				from.beforeOrAt(ca) && ca != to && ca.beforeOrAt(to)
+		})
+	}
 	// branchDeclarations returns the declarations the arms of one conditional
 	// leave in effect where f writes: `switch f { case "json": Set(…json) …
 	// default: Set(…xml) }; w.Write(out)` sends one of them, and none of them
 	// dominates the write (issue #1323). With them goes the declaration that
 	// dominates the write, unless every way through the conditional replaces
-	// it. ok is false where the write has one declaration or none, which is
-	// what inEffect answers.
-	branchDeclarations := func(f *fragment) (out []*fragment, replaced *fragment, ok bool) {
+	// it. sent are those that can go out nowhere but with this write, so their
+	// own slot can be dropped. ok is false where the write has one declaration
+	// or none, which is what inEffect answers.
+	branchDeclarations := func(f *fragment) (out, sent []*fragment, ok bool) {
 		flow := e.controlFlow()
 		bodyAt := posOf(f)
 		var reaching []*fragment
 		var dominating *fragment
 		decls := liveDecls[f.chain]
 		seen := map[stmtPos]bool{}
-		fell := false // one was replaced in the case it falls through to
 		for i := len(decls) - 1; i >= 0; i-- {
 			d := decls[i]
 			at := posOf(d)
@@ -4202,13 +4211,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 			// Replaced by one that always follows it, or already sent by a
 			// write in its own arm.
-			if slices.ContainsFunc(decls[i+1:], func(o *fragment) bool {
-				oa, ob := framePositions(posOf(o), bodyAt)
-				return oa.beforeOrAt(ob) && flow.fallsPast(at.at, posOf(o).at)
-			}) {
-				fell = true
-				continue
-			}
 			if slices.ContainsFunc(decls[i+1:], func(o *fragment) bool {
 				oa, ob := framePositions(posOf(o), bodyAt)
 				return oa.beforeOrAt(ob) && !flow.exclusive(oa, ob) && alwaysReaches(f.chain, at.at, posOf(o).at)
@@ -4230,19 +4232,51 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		for i, d := range reaching {
 			at[i] = posOf(d).at
 		}
-		arms, covered, required, exhaustive, found := flow.branchArms(at, bodyAt.at)
-		if !found || arms < 2 && dominating == nil && !fell {
+		arms, covered, required, exhaustive, end, found := flow.branchArms(at, bodyAt.at)
+		if !found || arms < 2 && dominating == nil {
 			return nil, nil, false
 		}
 		slices.Reverse(reaching) // source order
+		for _, d := range reaching {
+			from := posOf(d).at
+			if len(flow.exitsBetween(from, bodyAt.at)) == 0 {
+				sent = append(sent, d)
+			}
+		}
 		switch {
 		case dominating == nil:
 		case !exhaustive || covered < required:
 			reaching = append([]*fragment{dominating}, reaching...)
 		default:
-			replaced = dominating
+			// Never sent, unless the handler can end with it still in place.
+			from := posOf(dominating).at
+			ends := slices.ContainsFunc(flow.exitsBetween(from, bodyAt.at), func(b metadata.Block) bool {
+				return blockStart(from.file, b).beforeOrAt(end)
+			}) || writesBetween(f.chain, from, end)
+			if !ends {
+				sent = append(sent, dominating)
+			}
 		}
-		return reaching, replaced, true
+		return reaching, sent, true
+	}
+	// adopted is the body f under the media type declaration d gives it.
+	adopted := func(f, d *fragment) ResponseInfo {
+		cp := *f.resp
+		cp.ContentType = d.resp.ContentType
+		switch {
+		case d.resp.UnknownMediaType:
+			// Sent under a media type nothing here can name: the status is
+			// real and the body's shape under it is not claimed.
+			cp.BodyType, cp.Schema = "", nil
+		case cp.DefaultIfUnset && isJSONMediaType(cp.ContentType) && (cp.Schema == nil || cp.Schema.Ref == ""):
+			// A text helper writing a JSON document: the string's Go type
+			// is not the document's shape (see rawDocumentSchema). Keyed on
+			// the declared type's syntax, not on the configured default: a
+			// text/plain default must not turn a declared text/plain string
+			// into an open schema.
+			cp.Schema = rawDocumentSchema(f.resp)
+		}
+		return cp
 	}
 	// underDeclaration is the response that raw bytes make under declaration d.
 	underDeclaration := func(f, d *fragment) ResponseInfo {
@@ -4275,25 +4309,16 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		// The arms of a conditional declared: the body goes out under each.
 		adopts := f.resp.MediaTypeFromHeader && !f.resp.RawBytes && !f.resp.HeaderDeclaration && !bodyless(f.resp)
 		if adopts || f.resp.RawBytes && !f.resp.MediaTypeDeclared {
-			if decls, replaced, ok := branchDeclarations(f); ok {
+			if decls, sent, ok := branchDeclarations(f); ok {
 				var arms []*ResponseInfo
-				var declared []string
 				for _, d := range decls {
 					var cp ResponseInfo
 					if adopts {
-						cp = *f.resp
-						cp.ContentType = d.resp.ContentType
-						if d.resp.UnknownMediaType {
-							cp.BodyType, cp.Schema = "", nil
-						}
+						cp = adopted(f, d)
 					} else {
 						cp = underDeclaration(f, d)
 					}
 					arms = append(arms, &cp)
-					declared = append(declared, d.resp.ContentType)
-					if d.resp.StatusCode != f.resp.StatusCode {
-						moved[d.resp] = true
-					}
 				}
 				// One response of several media types, stored once. A primary
 				// that is a representation by itself, so that a later body of
@@ -4305,11 +4330,18 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				for _, next := range arms[1:] {
 					merged = addAlternateMediaType(merged, next)
 				}
-				// The declarations that were parked in the slot are these, and the
-				// one every arm replaces, which is never sent.
-				if replaced != nil {
-					moved[replaced.resp] = true
-					declared = append(declared, replaced.resp.ContentType)
+				// A declaration parked in this status that the response names,
+				// or that is never sent, is not kept beside it. One that goes
+				// out with this write alone leaves the status it was parked at.
+				var declared []string
+				for _, d := range decls {
+					declared = append(declared, d.resp.ContentType)
+				}
+				for _, d := range sent {
+					declared = append(declared, d.resp.ContentType)
+					if d.resp.StatusCode != f.resp.StatusCode {
+						moved[d.resp] = true
+					}
 				}
 				slot := strconv.Itoa(merged.StatusCode)
 				if cur := route.Response[slot]; cur != nil && cur.HeaderDeclaration && cur.BodyType == "" &&
@@ -4321,21 +4353,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 		}
 		if d, always := adoptedBy(f); d != nil {
-			cp := *f.resp
-			cp.ContentType = d.resp.ContentType
-			switch {
-			case d.resp.UnknownMediaType:
-				// Sent under a media type nothing here can name: the status is
-				// real and the body's shape under it is not claimed.
-				cp.BodyType, cp.Schema = "", nil
-			case cp.DefaultIfUnset && isJSONMediaType(cp.ContentType) && (cp.Schema == nil || cp.Schema.Ref == ""):
-				// A text helper writing a JSON document: the string's Go type
-				// is not the document's shape (see rawDocumentSchema). Keyed on
-				// the declared type's syntax, not on the configured default: a
-				// text/plain default must not turn a declared text/plain string
-				// into an open schema.
-				cp.Schema = rawDocumentSchema(f.resp)
-			}
+			cp := adopted(f, d)
 			store(&cp, statusStated)
 			// The declaration leaves its own slot only when this body always
 			// follows it. Adopted by an early exit — `c.Header(…text/csv…)`,

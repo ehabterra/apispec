@@ -19,8 +19,21 @@ func send(c *gin.Context) {
 	c.Writer.Write([]byte("x"))
 }
 
+// text writes a string under one of two types: the JSON one is a document,
+// not a string.
+func text(c *gin.Context) {
+	switch c.Query("f") {
+	case "json":
+		c.Header("Content-Type", "application/json")
+	default:
+		c.Header("Content-Type", "text/csv")
+	}
+	c.String(http.StatusOK, c.Query("body"))
+}
+
 func main() {
 	g := gin.New()
 	g.GET("/status", send)
+	g.GET("/text", text)
 	g.Run()
 }

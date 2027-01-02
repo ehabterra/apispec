@@ -168,6 +168,84 @@ func fallsEmpty(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("x"))
 }
 
+var early, jsonFormat bool
+
+var a, b = []byte("a"), []byte("b")
+
+// earlyWrite sends csv and returns, or goes on to send json or xml.
+func earlyWrite(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	if early {
+		w.Write(a)
+		return
+	}
+	if jsonFormat {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write(b)
+}
+
+// The same, with the later types under 201.
+func earlyWrite201(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	if early {
+		w.Write(a)
+		return
+	}
+	if jsonFormat {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.WriteHeader(201)
+	w.Write(b)
+}
+
+// earlyReturn sends csv with an empty 200.
+func earlyReturn(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	if early {
+		return
+	}
+	if jsonFormat {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.WriteHeader(201)
+	w.Write(b)
+}
+
+// noExit never sends csv.
+func noExit(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	if jsonFormat {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.WriteHeader(201)
+	w.Write(b)
+}
+
+// A break that skips the setter keeps the earlier type: the switch is left as
+// it was read before.
+func breaks(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	switch r.URL.Query().Get("f") {
+	case "json":
+		if early {
+			break
+		}
+		w.Header().Set("Content-Type", "application/json")
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write([]byte("x"))
+}
+
 func main() {
 	http.HandleFunc("GET /item", item)
 	http.HandleFunc("GET /other", other)
@@ -182,5 +260,10 @@ func main() {
 	http.HandleFunc("GET /falls", falls)
 	http.HandleFunc("GET /falls-unless", fallsUnless)
 	http.HandleFunc("GET /falls-empty", fallsEmpty)
+	http.HandleFunc("GET /early-write", earlyWrite)
+	http.HandleFunc("GET /early-write-201", earlyWrite201)
+	http.HandleFunc("GET /early-return", earlyReturn)
+	http.HandleFunc("GET /no-exit", noExit)
+	http.HandleFunc("GET /breaks", breaks)
 	http.ListenAndServe(":8080", nil)
 }

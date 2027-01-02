@@ -48,21 +48,27 @@ func TestTestdata_SwitchContentType(t *testing.T) {
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 	for path, want := range map[string]string{
-		"/item":       "200[application/javascript,application/json,application/xml]",
-		"/other":      "200[application/javascript,application/json,application/xml]",
-		"/arms":       "200[application/json,application/xml]",
-		"/status":     "201[application/xml,text/csv]",
-		"/encoder":    "200[application/javascript,application/json]",
-		"/no-default": "200[application/json,application/xml]",
-		"/kept":       "200[application/json,text/csv]",
-		"/replaced":   "200[application/json,application/xml]",
-		"/overridden": "200[text/markdown]",
-		"/own-write":  "200[application/xml,text/csv] 202[application/json]",
-		// A type the next case replaces is not sent; one a `break` can leave
-		// with is, and a case that only falls through sets none.
-		"/falls":        "200[application/xml]",
-		"/falls-unless": "200[application/json,application/xml]",
-		"/falls-empty":  "200[application/json,application/xml]",
+		// A `break` or a `fallthrough` that leaves or joins an arm: the switch
+		// is read as if it were not there.
+		"/item":         "200[application/javascript]",
+		"/other":        "200[application/javascript]",
+		"/falls":        "200[text/plain; charset=utf-8]",
+		"/falls-unless": "200[text/plain; charset=utf-8]",
+		"/falls-empty":  "200[text/plain; charset=utf-8]",
+		"/breaks":       "200[text/csv]",
+		"/arms":         "200[application/json,application/xml]",
+		"/status":       "201[application/xml,text/csv]",
+		"/encoder":      "200[application/javascript,application/json]",
+		"/no-default":   "200[application/json,application/xml]",
+		"/kept":         "200[application/json,text/csv]",
+		"/replaced":     "200[application/json,application/xml]",
+		"/overridden":   "200[text/markdown]",
+		"/own-write":    "200[application/xml,text/csv] 202[application/json]",
+		// A handler that can end ahead of the write keeps the earlier type.
+		"/early-write":     "200[application/json,application/xml,text/csv]",
+		"/early-write-201": "200[text/csv] 201[application/json,application/xml,text/csv]",
+		"/early-return":    "200[text/csv] 201[application/json,application/xml]",
+		"/no-exit":         "201[application/json,application/xml]",
 	} {
 		if got := mediaByStatus(opAt(t, out, "GET", path)); got != want {
 			t.Errorf("GET %s: %s, want %s", path, got, want)
@@ -83,6 +89,12 @@ func TestTestdata_SwitchContentTypeFrameworks(t *testing.T) {
 			}
 			noDanglingRefs(t, out)
 			noUnresolvedPlaceholders(t, out)
+			if framework == "gin" {
+				media := opAt(t, out, "GET", "/text").Responses["200"].Content["application/json"]
+				if media.Schema == nil || media.Schema.Type == "string" {
+					t.Errorf("GET /text: application/json schema %+v", media.Schema)
+				}
+			}
 			want := "201[application/xml,text/csv]"
 			if got := mediaByStatus(opAt(t, out, "GET", "/status")); got != want {
 				t.Errorf("GET /status: %s, want %s", got, want)
