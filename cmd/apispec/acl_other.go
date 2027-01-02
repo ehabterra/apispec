@@ -16,5 +16,8 @@
 
 package main
 
-// hasAccessList does not read the lists of these systems.
-func hasAccessList(string) bool { return false }
+// hasAccessList does not read the lists of these systems, so it answers that
+// there is one: a renamed file would have the folder's permissions in place of
+// its own (on Windows, say). An existing file is written in place here, as
+// before; only a new one is renamed to its name.
+func hasAccessList(string) bool { return true }

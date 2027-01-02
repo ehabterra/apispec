@@ -60,8 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A stopped run no longer leaves a part of a document behind.** The output file
   is written next to its name and renamed into place, so Ctrl+C or a kill while
-  it is written leaves the old file or the complete new one. A symbolic link, the
-  file's mode and a pipe or device as `--output` work as before (#1298).
+  it is written leaves the old file or the complete new one. An existing document
+  is only replaced as a whole on Linux and macOS; elsewhere, on Windows too, it
+  is written in place as before, which keeps its permissions. A symbolic link,
+  the file's mode and a pipe or device as `--output` work as before (#1298).
 - **A body is documented for every status it is sent with.** With `case 401, 403:`
   around `w.WriteHeader(code)` and a body, or a status assigned on two paths
   (`code := 401; if ... { code = 403 }`), only the last status had the body
