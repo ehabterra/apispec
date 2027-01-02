@@ -66,8 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `--strict` fails on it. Several walks that visited a value once for every
   path to it now visit it once (#1342). Handlers that
   lead back to each other, as that loop makes them, are now followed once each
-  instead of along every path through them, so such a router of a handful of
-  groups is read again, paths and middleware, without going over the limit.
+  instead of along every path through them, so such a router of up to eight
+  groups is read, paths and middleware. With sixteen it is still over the
+  limit, and the run says so.
 - **A route from your own route pattern keeps its handler's data.** Where the
   call your pattern names is not the one that registers the route on the
   framework, the operation could be documented from the registration, which does
