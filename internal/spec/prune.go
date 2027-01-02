@@ -474,6 +474,7 @@ func (e *Extractor) enableBarrenPruning() {
 	lazy.SetScopesCallback(e.scopesCallback)
 	lazy.wiresNothing = e.wiresNothing(lazy.GetMetadata())
 	lazy.samePass = e.readsTheSameEveryPass(lazy.GetMetadata())
+	lazy.dispatchesOnMethod = dispatchesOnMethod
 }
 
 // addsMountPrefix reports whether the call is a mount or group whose path is not

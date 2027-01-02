@@ -25,7 +25,7 @@ import (
 // the value the chain of calls that led here left in the field (issue #1297).
 // The facts are per call (metadata.FieldFlow), so this climbs from the write to
 // the first call that says what the field holds, through the methods that only
-// pass their own receiver on. A stand-in, to be deleted with
+// pass their own receiver on. A stand-in, deleted together with
 // internal/metadata/receiver_status.go.
 //
 // replaced says that the program changes the field after building the value, so

@@ -31,6 +31,9 @@ import (
 func TestTestdata_BuilderStatus(t *testing.T) {
 	want := map[string]string{
 		"GET /constructor":       "200",
+		"GET /same-name":         "default",
+		"GET /other-round":       "default",
+		"GET /argument":          "default",
 		"GET /once":              "201",
 		"GET /twice":             "202",
 		"GET /split":             "202",

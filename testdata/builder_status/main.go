@@ -221,9 +221,35 @@ func neverWrites(w http.ResponseWriter, r *http.Request) {
 	resp.New(w, r).WithStatus(http.StatusCreated).WithHeader("X-A", "1")
 }
 
+// Two links of one name: which of them sends is not told apart. Sends 201.
+func sameName(w http.ResponseWriter, r *http.Request) {
+	resp.New(w, r).Step(http.StatusCreated).Step(http.StatusAccepted)
+}
+
+// The other branch ran in an earlier round. Sends 500.
+func otherRound(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	for i := 0; i < 2; i++ {
+		if i == 0 {
+			b = b.WithStatus(http.StatusInternalServerError)
+		} else {
+			b.Write()
+		}
+	}
+}
+
+// The argument changes the builder before the call runs. Sends 500.
+func changedByArgument(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	b.Send(b.WithStatus(http.StatusInternalServerError))
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /constructor", fromConstructor)
+	mux.HandleFunc("GET /same-name", sameName)
+	mux.HandleFunc("GET /other-round", otherRound)
+	mux.HandleFunc("GET /argument", changedByArgument)
 	mux.HandleFunc("GET /once", replacedOnce)
 	mux.HandleFunc("GET /twice", replacedTwice)
 	mux.HandleFunc("GET /split", splitOverVariable)

@@ -27,7 +27,11 @@ import (
 // writer and the request. An error helper that answers 406 by calling the
 // writer again is such a call, and it is the same under every error a handler
 // sends (issue #1297). A helper that is handed a status, a value to write or a
-// receiver can read differently on every pass, and is not.
+// receiver can read differently on every pass, and is not; nor is a call with
+// type parameters, whose types depend on who calls it.
+//
+// This bounds the copies of the tree. It goes when handlers are read by their
+// data flow, which reads a function once and not once per path to it.
 func (e *Extractor) readsTheSameEveryPass(meta *metadata.Metadata) func(*metadata.CallGraphEdge) bool {
 	var carriers []*regexp.Regexp
 	for _, pattern := range slices.Concat(
@@ -50,10 +54,22 @@ func (e *Extractor) readsTheSameEveryPass(meta *metadata.Metadata) func(*metadat
 		same, known := memo[edge]
 		if !known {
 			same = meta.StringPool.GetString(edge.Callee.RecvType) == "" &&
+				len(edge.TypeParamMap) == 0 &&
 				e.callGraphSCC(meta).SameComponent(edge.Caller.BaseID(), edge.Callee.BaseID()) &&
 				!slices.ContainsFunc(edge.Args, func(arg *metadata.CallArgument) bool { return !carries(arg) })
 			memo[edge] = same
 		}
 		return same
 	}
+}
+
+// dispatchesOnMethod reports whether the function a call is written in branches
+// on the request's method.
+func dispatchesOnMethod(edge *metadata.CallGraphEdge) bool {
+	fn, method := frameDecl(edge.Caller)
+	if fn != nil && len(fn.MethodDispatch) > 0 || method != nil && method.Dispatch != nil {
+		return true
+	}
+	_, literal := edge.Caller.Meta.LitDispatch[edge.Caller.BaseID()]
+	return literal
 }

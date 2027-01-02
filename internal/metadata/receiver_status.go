@@ -24,9 +24,11 @@ package metadata
 // each call what the field holds there. Nothing is said where a branch, a loop
 // or a value that is handed elsewhere leaves it open.
 //
-// It is a small stand-in for reading handlers by their data flow. Delete it,
-// with CallGraphEdge.Fields and internal/spec/receiver_status.go, when that
-// reading takes over.
+// It is a small stand-in: it reads source text, and knows the few forms listed
+// here. It is to be replaced by reading each handler's data flow (the values
+// its SSA form carries to the call that sends), which answers this for any
+// form of code. Then this file, CallGraphEdge.Fields and the reader of it in
+// internal/spec are deleted.
 
 import (
 	"go/ast"
@@ -123,8 +125,19 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 	}
 
 	at := map[fieldSite]*FieldFlow{}
-	flow := func(pos token.Pos, name string) *FieldFlow {
-		key := fieldSite{m.positionIndex(pos, fset), name}
+	// The links of a chain begin at one position, so two of them that call the
+	// same name cannot be told apart, and nothing is said of either.
+	owners, shared := map[fieldSite]*ast.CallExpr{}, map[fieldSite]bool{}
+	claim := func(call *ast.CallExpr, name string) fieldSite {
+		key := fieldSite{m.positionIndex(call.Pos(), fset), name}
+		if owner := owners[key]; owner != nil && owner != call {
+			shared[key] = true
+		}
+		owners[key] = call
+		return key
+	}
+	flow := func(call *ast.CallExpr, name string) *FieldFlow {
+		key := claim(call, name)
 		if at[key] == nil {
 			at[key] = &FieldFlow{}
 		}
@@ -145,6 +158,8 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 				if x.Op == token.AND {
 					written = []ast.Expr{x.X}
 				}
+			case *ast.RangeStmt:
+				written = []ast.Expr{x.Key, x.Value}
 			}
 			for _, e := range written {
 				if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
@@ -169,11 +184,14 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 			if !ok {
 				return true
 			}
+			if name := calledName(call); name != "" && r.declOf(md.info, call) == nil {
+				claim(call, name)
+			}
 			for i, sel := range r.fieldArgs(md, call) {
 				field := sel.Sel.Name
 				md.mark(field)
 				if assigned[md.info.Selections[sel].Obj()] {
-					f := flow(call.Pos(), calledName(call))
+					f := flow(call, calledName(call))
 					if f.Replaced == nil {
 						f.Replaced = map[int]bool{}
 					}
@@ -181,10 +199,10 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 					sends = true
 				}
 				// Only what the method has not changed itself by then.
-				if v, ok := r.valueOfVariable(md, md.recv, field, call); !ok || !v.inherit {
+				if v, ok := r.valueOfVariable(md, md.recv, field, call, nil); !ok || !v.inherit {
 					continue
 				}
-				f := flow(call.Pos(), calledName(call))
+				f := flow(call, calledName(call))
 				if f.Reads == nil {
 					f.Reads = map[int]string{}
 				}
@@ -224,12 +242,15 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 			if call == nil {
 				return true
 			}
+			if len(callee.reads) > 0 {
+				claim(call, callee.decl.Name.Name)
+			}
 			for _, field := range slices.Sorted(maps.Keys(callee.reads)) {
 				v, ok := r.valueOf(md, recv, field, call)
 				if !ok {
 					continue
 				}
-				f := flow(call.Pos(), callee.decl.Name.Name)
+				f := flow(call, callee.decl.Name.Name)
 				if v.inherit {
 					f.Inherits = append(f.Inherits, field)
 					continue
@@ -253,7 +274,9 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 
 	for i := range m.CallGraph {
 		edge := &m.CallGraph[i]
-		edge.Fields = at[fieldSite{edge.Position, m.StringPool.GetString(edge.Callee.Name)}]
+		if key := (fieldSite{edge.Position, m.StringPool.GetString(edge.Callee.Name)}); !shared[key] {
+			edge.Fields = at[key]
+		}
 	}
 }
 
@@ -342,7 +365,7 @@ func (r *fieldReader) valueOf(md *methodDecl, expr ast.Expr, field string, use a
 		return r.valueOfLiteral(md, md, expr, field, nil)
 	case *ast.Ident:
 		if obj := md.info.Uses[x]; obj != nil {
-			return r.valueOfVariable(md, obj, field, use)
+			return r.valueOfVariable(md, obj, field, use, x)
 		}
 	}
 	return fieldValue{}, false
@@ -531,14 +554,21 @@ type varWrite struct {
 
 // valueOfVariable follows the writes of a variable up to use. Each must be a
 // statement of a block that use is in, and the variable must go nowhere else
-// before.
-func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field string, use ast.Node) (fieldValue, bool) {
+// before: every other way it appears ahead of use, or inside it, must be one
+// that is understood here, or nothing is said. self is the mention of the
+// variable that is being asked about; it is not one of those ways.
+func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field string, use ast.Node, self ast.Expr) (fieldValue, bool) {
 	if v, ok := obj.(*types.Var); !ok || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() || r.reading[use] {
 		return fieldValue{}, false
 	}
 	r.reading[use] = true
 	defer delete(r.reading, use)
 	parents := r.parentsOf(md.decl)
+	// The whole chain is evaluated with use, its arguments before it runs.
+	whole := use
+	if call, is := use.(*ast.CallExpr); is {
+		whole = chainTop(parents, call)
+	}
 
 	// The blocks and loops around use.
 	around := map[ast.Node]bool{}
@@ -549,8 +579,15 @@ func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field st
 	for n := use; n != nil; n = parents[n] {
 		around[n] = true
 		switch x := n.(type) {
-		case *ast.ForStmt, *ast.RangeStmt:
-			loops = append(loops, x)
+		case *ast.ForStmt:
+			// A variable the loop body declares is new in every round.
+			if !encloses(x.Body, declaredAt(obj)) {
+				loops = append(loops, x)
+			}
+		case *ast.RangeStmt:
+			if !encloses(x.Body, declaredAt(obj)) {
+				loops = append(loops, x)
+			}
 		case *ast.DeferStmt, *ast.GoStmt:
 			return fieldValue{}, false // runs later than it is written
 		case *ast.FuncLit:
@@ -583,18 +620,21 @@ func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field st
 
 	ok := true
 	var last varWrite // in source order
+	inLoop := func(n ast.Node) bool {
+		return slices.ContainsFunc(loops, func(l ast.Node) bool { return encloses(l, n) })
+	}
 	// unsure gives up on a use of the variable that cannot be followed, unless
 	// it comes after.
 	unsure := func(n ast.Node) {
-		ok = ok && n.Pos() > use.Pos() &&
-			!slices.ContainsFunc(loops, func(l ast.Node) bool { return encloses(l, n) })
+		ok = ok && n.Pos() > whole.End() && !inLoop(n)
 	}
 	note := func(w varWrite) {
-		if otherBranch(parents, w.at, use) {
+		// The other branch of a loop ran in an earlier round.
+		if otherBranch(parents, w.at, use) && !inLoop(w.at) {
 			return
 		}
 		stmt, is := w.at.(ast.Stmt)
-		if w.at.Pos() > use.Pos() || !is || !around[parents[stmt]] {
+		if w.at.Pos() > use.Pos() || encloses(w.at, use) || !is || !around[parents[stmt]] {
 			unsure(w.at)
 			return
 		}
@@ -602,7 +642,7 @@ func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field st
 	}
 	ast.Inspect(md.decl.Body, func(n ast.Node) bool {
 		id, is := n.(*ast.Ident)
-		if !is || md.info.Uses[id] != obj && md.info.Defs[id] != obj || encloses(use, id) {
+		if !is || md.info.Uses[id] != obj && md.info.Defs[id] != obj || ast.Expr(id) == self {
 			return true
 		}
 		switch p := parents[id].(type) {
@@ -742,7 +782,7 @@ func (r *fieldReader) handedTo(md *methodDecl, lit *ast.FuncLit, field string) (
 			inherits = false
 			return true
 		}
-		v, ok := r.valueOfVariable(callee, callee.recv, field, c)
+		v, ok := r.valueOfVariable(callee, callee.recv, field, c, c.Args[0])
 		inherits = inherits && ok && v.inherit
 		return true
 	})
@@ -838,9 +878,20 @@ func isField(info *types.Info, e ast.Expr, recv types.Object, field string) bool
 	return ok && sel.Sel.Name == field && usesObject(info, sel.X, recv)
 }
 
-// writtenTo reports whether e is assigned, stepped, or has its address taken.
+// writtenTo reports whether e is assigned, stepped, ranged into, or has its
+// address taken, in parentheses or not. Go changes an int variable in no other
+// way.
 func writtenTo(parents map[ast.Node]ast.Node, e ast.Expr) bool {
+	for {
+		paren, ok := parents[e].(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		e = paren
+	}
 	switch p := parents[e].(type) {
+	case *ast.RangeStmt:
+		return p.Key == e || p.Value == e
 	case *ast.AssignStmt:
 		return slices.Contains(p.Lhs, e)
 	case *ast.IncDecStmt:
@@ -863,6 +914,8 @@ func written(info *types.Info, body *ast.BlockStmt, obj types.Object) (found boo
 			found = found || usesObject(info, x.X, obj)
 		case *ast.UnaryExpr:
 			found = found || x.Op == token.AND && usesObject(info, x.X, obj)
+		case *ast.RangeStmt:
+			found = found || usesObject(info, x.Key, obj) || usesObject(info, x.Value, obj)
 		}
 		return true
 	})
@@ -893,6 +946,11 @@ func paramIndex(md *methodDecl, obj types.Object) int {
 		}
 	}
 	return -1
+}
+
+// declaredAt is the point a variable is declared at, as a node.
+func declaredAt(obj types.Object) ast.Node {
+	return &ast.Ident{NamePos: obj.Pos()}
 }
 
 func declares(info *types.Info, lit *ast.FuncLit, obj types.Object) bool {

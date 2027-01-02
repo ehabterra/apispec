@@ -80,6 +80,18 @@ func (b *Builder) Mark() *Builder {
 	return b
 }
 
+// Step sends the status it holds at 202, before it takes the next one.
+func (b *Builder) Step(code int) *Builder {
+	if code == http.StatusAccepted {
+		b.w.WriteHeader(b.status)
+	}
+	b.status = code
+	return b
+}
+
+// Send writes this builder, whatever it is handed.
+func (b *Builder) Send(*Builder) { b.Write() }
+
 // Value is a builder that is copied by every call.
 type Value struct {
 	w      http.ResponseWriter

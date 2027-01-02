@@ -376,10 +376,13 @@ type LazyTree struct {
 	// samePass marks a recursive call that reads the same however it was
 	// reached; one copy of it serves a route (recursive_pass.go).
 	samePass func(*metadata.CallGraphEdge) bool
+	// dispatchesOnMethod tells a call written in a function that branches on
+	// the request's method; set with samePass.
+	dispatchesOnMethod func(*metadata.CallGraphEdge) bool
 	// wiresNothing tells a call in a function that sets up no route
 	// (chain_copies.go).
 	wiresNothing func(*metadata.CallGraphEdge) bool
-	// passesRead holds the samePass calls built below each handler.
+	// passesRead holds the samePass calls built, by scope.
 	passesRead map[passOf]bool
 	// routeReach is routeMatch's transitive closure — the functions whose
 	// expansion leads to a route registration. Used to ORDER a node's callee
@@ -2040,21 +2043,31 @@ func (n *LazyNode) instanceScope() int32 {
 	return -1
 }
 
-// passOf is one recursive call below one handler.
+// passOf is one recursive call below one handler, or below one call written in
+// a handler that dispatches on the request's method.
 type passOf struct {
 	call  int32
 	below *LazyNode
 }
 
-// scopeNode is the argument node that opens n's instance scope, nil at wiring
-// level. Unlike instanceScope it tells two expansions of one handler apart.
-func (n *LazyNode) scopeNode() *LazyNode {
-	for cur := n; cur != nil; cur = cur.parent {
-		if cur.isArgument {
-			return cur
-		}
+// passScope is the node under which one copy of the recursive pass spec serves.
+// An arm of a method dispatch gets the responses of the calls written in it, so
+// where the handler has one, each of its calls keeps its own copy. Elsewhere one
+// copy serves the handler.
+func (n *LazyNode) passScope(spec *metadata.CallGraphEdge) *LazyNode {
+	var written *LazyNode // the call written in the handler, above n
+	edge := spec
+	cur := n
+	for ; cur != nil && !cur.isArgument; cur = cur.parent {
+		written, edge = cur, cur.GetEdge()
 	}
-	return nil
+	if edge == nil || n.tree.dispatchesOnMethod == nil || !n.tree.dispatchesOnMethod(edge) {
+		return cur
+	}
+	if written == nil {
+		return n
+	}
+	return written
 }
 
 func (n *LazyNode) onPath(key int32) bool {
@@ -2559,7 +2572,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		repeat := spec.arg == nil && scope != -1 && n.tree.samePass != nil && n.tree.samePass(spec.edge)
 		pass := passOf{spec.keyID, nil}
 		if repeat {
-			if pass.below = n.scopeNode(); n.tree.passesRead[pass] {
+			if pass.below = n.passScope(spec.edge); n.tree.passesRead[pass] {
 				continue
 			}
 		}

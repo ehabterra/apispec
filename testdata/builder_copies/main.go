@@ -55,11 +55,41 @@ func guard(next http.HandlerFunc) http.HandlerFunc {
 
 func list(w http.ResponseWriter, r *http.Request) { resp.NoContent(w, r) }
 
+// fail and again are a recursion that reads the same however it is reached.
+func fail(w http.ResponseWriter, r *http.Request) { again(w, r) }
+
+func again(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Again") != "" {
+		fail(w, r)
+		return
+	}
+	w.WriteHeader(http.StatusNotAcceptable)
+}
+
+// arms calls it from two verbs: each keeps what it sends.
+func arms(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		if r.Header.Get("Accept") == "" {
+			fail(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	case http.MethodPost:
+		if r.Header.Get("Accept") == "" {
+			fail(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("DELETE /items", remove)
 	mux.HandleFunc("GET /items", guard(list))
 	mux.HandleFunc("POST /mount", mount)
+	mux.HandleFunc("/arms", arms)
 	mux.Handle("/admin/", http.StripPrefix("/admin", admin))
 	http.ListenAndServe(":8080", mux)
 }

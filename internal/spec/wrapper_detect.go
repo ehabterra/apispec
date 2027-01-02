@@ -730,6 +730,11 @@ func detectValueRound(meta *metadata.Metadata, cp ContextProvider, params *param
 		for j, m := range respMatchers {
 			if m.MatchNode(node) && !m.writesElsewhere(edge, isParam) {
 				inner := cfg.Framework.ResponsePatterns[j]
+				// A status write commits the headers, whether or not the
+				// status can be read here.
+				if inner.StatusFromArg && !inner.TypeFromArg && !inner.ContentTypeFromHeaderWrite && !inner.DefersHeaders {
+					media.commit(key, edge)
+				}
 				// A method that sends a status it keeps in a field says nothing
 				// at its call site, and a pattern derived from it would stand
 				// for the implicit status. The walk into it follows the field
@@ -739,9 +744,6 @@ func detectValueRound(meta *metadata.Metadata, cp ContextProvider, params *param
 				}
 				if inner.ContentTypeFromHeaderWrite {
 					media.declaration(key, m, node)
-				}
-				if inner.StatusFromArg && !inner.TypeFromArg && !inner.ContentTypeFromHeaderWrite && !inner.DefersHeaders {
-					media.commit(key, edge)
 				}
 				body, rawBytes := m.wrapperBodyArg(edge)
 				innerDeclined := j < len(declined) && declined[j]
