@@ -16,7 +16,9 @@ package routermodel
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	runguard "github.com/ehabterra/apispec/internal/guard"
 	"golang.org/x/tools/go/packages"
@@ -41,4 +43,36 @@ func TestStopPassesThrough(t *testing.T) {
 		}
 	}()
 	t.Errorf("returned %v", AnalyzeGuarded(pkgs, run))
+}
+
+// A stop passes the recover that ends the first reading of a program, in that
+// reading and in the one that follows it.
+func TestStopPassesThroughBothReadings(t *testing.T) {
+	pkgs := loadSource(t, strings.Replace(mounting, "DEPTH", "1<<20", 1))
+	for name, limits := range map[string]runguard.Limits{"cancel": {}, "time limit": {Timeout: time.Millisecond}} {
+		for _, whole := range []bool{false, true} {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			run := runguard.Start(ctx, limits)
+			defer run.Close()
+			// The slicer is made before the stop, which its own loops would see.
+			sl := newSlicer(pkgs, newTable(), nil)
+			sl.run, sl.first, sl.whole = run, !whole, whole
+			if limits.Timeout == 0 {
+				cancel()
+			}
+			for !run.Stopped() {
+				time.Sleep(time.Millisecond)
+			}
+			func() {
+				defer func() {
+					if r := recover(); !runguard.Is(r) {
+						t.Errorf("%s, second reading %v: recovered %v", name, whole, r)
+					}
+				}()
+				res, over := readPrograms(pkgs, sl)
+				t.Errorf("%s, second reading %v: returned %v, %v", name, whole, res.Cut, over)
+			}()
+		}
+	}
 }
