@@ -139,10 +139,14 @@ right as far as they go, they just say less than your code knows.
 - **A function that registers routes and calls itself is followed for three
   calls.** When each call adds another route, the rest is missing, and `--strict`
   fails.
-- **200,000 rounds of loops are read one by one, in the whole program.** Loops
-  after that are read as a whole, as a loop whose end is not known is: what
-  differs between rounds may be missing, and `--strict` fails. Only loops nested
-  in each other or in a recursive function come near it.
+- **A program is read round by round up to 100,000 rounds of loops**, 5 million
+  instructions, 100,000 registrations and 100,000 places over all routes. One
+  that needs more is read again: loops in a function that calls itself, and
+  loops whose rounds cannot differ, are read as a whole. What differs between
+  rounds may be missing, and `--strict` fails. The largest project measured
+  needs about a third of these. Only loops nested in each other or in a
+  recursive function come near them. The report can be made when no route is
+  missing ([#1326](https://github.com/ehabterra/apispec/issues/1326)).
 - **A route registered on one of two routers is documented on both.** After
   `if base != "" { g = r.Group(base) }`, the routes on `g` are documented where each
   value of the variable puts them. The document shows more than one run of the
