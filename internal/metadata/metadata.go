@@ -467,6 +467,7 @@ func GenerateMetadataGuarded(pkgs map[string]map[string]*ast.File, fileToInfo ma
 					m.RecvName = names[0].Name
 				}
 				m.AddressedParams = addressedParams(fn, info)
+				m.SteppedParams = steppedParams(fn, info)
 				m.AddressedLocals = addressedLocals(fn, info)
 				m.ShadowedParams = shadowedParams(fn, info)
 				m.InterfaceVars = ifaceVars
@@ -1949,6 +1950,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 			EndLine:         bodyEndLine(fn, fset),
 			Blocks:          collectBlocks(fn.Body, fset, info),
 			AddressedParams: addressedParams(fn, info),
+			SteppedParams:   steppedParams(fn, info),
 			AddressedLocals: addressedLocals(fn, info),
 			ShadowedParams:  shadowedParams(fn, info),
 			InterfaceVars:   interfaceVars(fn, info, fset),
@@ -2455,6 +2457,42 @@ func addressedParams(fn *ast.FuncDecl, info *types.Info) []string {
 		case *ast.SelectorExpr:
 			if takesAddress(info.Selections[n]) {
 				mark(n.X)
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// steppedParams returns the parameters of fn that its body changes from their
+// own value, with `++`, `--` or a compound assignment.
+func steppedParams(fn *ast.FuncDecl, info *types.Info) []string {
+	if fn.Body == nil || info == nil || fn.Type.Params == nil {
+		return nil
+	}
+	params := map[types.Object]bool{}
+	for _, field := range fn.Type.Params.List {
+		for _, name := range field.Names {
+			if obj := info.Defs[name]; obj != nil {
+				params[obj] = true
+			}
+		}
+	}
+	var out []string
+	mark := func(e ast.Expr) {
+		if id, ok := ast.Unparen(e).(*ast.Ident); ok && params[info.Uses[id]] && !slices.Contains(out, id.Name) {
+			out = append(out, id.Name)
+		}
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.IncDecStmt:
+			mark(n.X)
+		case *ast.AssignStmt:
+			if n.Tok != token.ASSIGN && n.Tok != token.DEFINE {
+				for _, lhs := range n.Lhs {
+					mark(lhs)
+				}
 			}
 		}
 		return true

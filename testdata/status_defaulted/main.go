@@ -110,6 +110,83 @@ func returned(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// shadowed writes a variable of its own under the parameter's name.
+func shadowed(w http.ResponseWriter, code int, v User) {
+	if code := len(v.Name); code == 0 {
+		code = 200
+		_ = code
+	}
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// stepped moves the code before the condition reads it.
+func stepped(w http.ResponseWriter, code int, v any) {
+	code++
+	if code == 202 {
+		code = 200
+	}
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func reset(code *int) { *code = 0 }
+
+// aliased changes the code through its address.
+func aliased(w http.ResponseWriter, code int, v any) {
+	reset(&code)
+	if code == 0 {
+		code = 200
+	}
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// looped writes it again on the second turn.
+func looped(w http.ResponseWriter, code int, v any) {
+	for range 2 {
+		if code == 201 {
+			code = 202
+		}
+		if code == 200 {
+			code = 201
+		}
+	}
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// twice writes two values in one arm.
+func twice(w http.ResponseWriter, code int, v any) {
+	if code == 0 {
+		code = 200
+		code = 203
+	}
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// either replaces the code in every arm.
+func either(w http.ResponseWriter, code int, v any) {
+	if debug {
+		code = 200
+	} else {
+		code = 203
+	}
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// inside returns from a literal, which does not end the helper.
+func inside(w http.ResponseWriter, code int, v any) {
+	func() {
+		code = 203
+		return
+	}()
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
 func main() {
 	http.HandleFunc("GET /created", func(w http.ResponseWriter, r *http.Request) { send(w, 201, User{}) })
 	http.HandleFunc("GET /zero", func(w http.ResponseWriter, r *http.Request) { send(w, 0, User{}) })
@@ -131,5 +208,12 @@ func main() {
 	http.HandleFunc("GET /rewritten", func(w http.ResponseWriter, r *http.Request) { rewritten(w, 201, User{}) })
 	http.HandleFunc("GET /always", func(w http.ResponseWriter, r *http.Request) { always(w, 201, User{}) })
 	http.HandleFunc("GET /returned", func(w http.ResponseWriter, r *http.Request) { returned(w, 201, User{}) })
+	http.HandleFunc("GET /shadowed", func(w http.ResponseWriter, r *http.Request) { shadowed(w, 201, User{}) })
+	http.HandleFunc("GET /stepped", func(w http.ResponseWriter, r *http.Request) { stepped(w, 201, User{}) })
+	http.HandleFunc("GET /aliased", func(w http.ResponseWriter, r *http.Request) { aliased(w, 201, User{}) })
+	http.HandleFunc("GET /looped", func(w http.ResponseWriter, r *http.Request) { looped(w, 200, User{}) })
+	http.HandleFunc("GET /twice", func(w http.ResponseWriter, r *http.Request) { twice(w, 0, User{}) })
+	http.HandleFunc("GET /either", func(w http.ResponseWriter, r *http.Request) { either(w, 202, User{}) })
+	http.HandleFunc("GET /inside", func(w http.ResponseWriter, r *http.Request) { inside(w, 201, User{}) })
 	_ = http.ListenAndServe(":8080", nil)
 }

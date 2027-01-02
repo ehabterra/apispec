@@ -1396,6 +1396,8 @@ type Method struct {
 
 	// AddressedParams: see Function.AddressedParams.
 	AddressedParams []string `yaml:"-"`
+	// SteppedParams: see Function.SteppedParams.
+	SteppedParams []string `yaml:"-"`
 	// AddressedLocals: see Function.AddressedLocals.
 	AddressedLocals []string `yaml:"-"`
 	// ShadowedParams: see Function.ShadowedParams.
@@ -1511,6 +1513,10 @@ type Function struct {
 	// passed. Not serialized, like Method.RecvName: an in-memory fact for the
 	// spec layer.
 	AddressedParams []string `yaml:"-"`
+	// SteppedParams names the parameters the body changes from their own value,
+	// `code++` or `code += 100`: AssignmentMap has no entry for the first and
+	// only the right side of the second. Not serialized, like AddressedParams.
+	SteppedParams []string `yaml:"-"`
 	// AddressedLocals is AddressedParams for the variables the body declares,
 	// of those that can stand for a handler or give a slice its length, and of
 	// the latter those `n++` changes too (see addressedLocals). Not serialized,

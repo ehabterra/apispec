@@ -8116,7 +8116,15 @@ func (r *ResponsePatternMatcherImpl) statusVarAssignments(arg *metadata.CallArgu
 		return nil, nil
 	}
 	file, line, col := positionOfInstanceID(edge.Callee.ID())
-	return r.assignmentsReachingAt(am[name], codePos{file: file, line: line, col: col}), impl
+	assigns := am[name]
+	// A parameter is not written by what writes a local of its name.
+	if arg.Param {
+		assigns = slices.DeleteFunc(slices.Clone(assigns), func(a metadata.Assignment) bool { return a.Shadow })
+		if len(assigns) == 0 {
+			return nil, nil
+		}
+	}
+	return r.assignmentsReachingAt(assigns, codePos{file: file, line: line, col: col}), impl
 }
 
 // statusesFromSwitch lists the statuses a status argument can hold because the

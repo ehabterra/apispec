@@ -44,7 +44,15 @@ func TestTestdata_StatusDefaulted(t *testing.T) {
 		"/flagged":         {"201", "418"},
 		"/rewritten":       {"200", "201"},
 		"/always":          {"203"},
-		"/returned":        {"201", "418"},
+		"/shadowed":        {"201"},
+		// Writes that one pass does not follow keep every value written.
+		"/stepped":  {"200"},
+		"/aliased":  {"200"},
+		"/looped":   {"201", "202"},
+		"/twice":    {"203"},
+		"/either":   {"200", "203"},
+		"/inside":   {"201", "203"},
+		"/returned": {"201", "418"},
 	} {
 		op := out.Paths[path].Get
 		if op == nil {
