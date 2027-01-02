@@ -70,6 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once for each of its links, so a handler with several error responses could reach
   the limit before its success response, which then went missing. On a project
   built this way, generation also takes less work (#1297).
+- **A body written to a discarded destination is not the response.** With
+  `var out io.Writer = w; out = io.Discard`, an encode to `out` was documented.
+  A body that can still reach the response writer stays
+  (#1042, thanks @ryzetv7505 in #1048).
 - **A stopped run no longer leaves a part of a document behind.** The output file
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. An existing document
@@ -98,6 +102,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Each of their rounds was read on its own, and the rounds multiply, so a
   20-line program did not end. At most 200,000 rounds are read one by one now; a
   run that reaches that says routes can be missing (#1308).
+- **It also ends for large programs of that shape.** A program over those limits
+  is read a second time, without unrolling the loops that multiply: those in a
+  function that calls itself, and those whose rounds cannot differ. Loops that
+  only count are read in one pass there (#1308).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
