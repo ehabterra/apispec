@@ -109,6 +109,26 @@ type items struct{}
 
 func (items) list(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("items_key") }
 
+// Handle takes an http.Handler, and no function is handed to it.
+func (h *House) Handle(method, pattern string, handler http.Handler) {
+	h.mux.With().Method(method, pattern, handler)
+}
+
+func (h *House) Serve(pattern string, handler http.Handler) { h.Handle("GET", pattern, handler) }
+
+func (c *Combo) Serve(handler http.Handler) *Combo {
+	c.h.Serve(c.pattern, handler)
+	return c
+}
+
+type serveOne struct{}
+
+func (serveOne) ServeHTTP(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("one_key") }
+
+type serveTwo struct{}
+
+func (serveTwo) ServeHTTP(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("two_key") }
+
 // picked is chosen when the program runs, so no handler can be named for its
 // route.
 var picked = map[string]any{"a": listAlpha, "b": listBeta}
@@ -134,6 +154,8 @@ func house(h *House) {
 	both(h, "/delta", listDelta)
 	gone(h, "/old", "/older")
 	gone(h, "/oldest")
+	h.Combo("/serve/one").Serve(serveOne{})
+	h.Combo("/serve/two").Serve(serveTwo{})
 	h.Get("/picked", picked[os.Getenv("PICKED")])
 	h.Combo("/alpha").Get(listAlpha).Post(makeAlpha)
 	h.Combo("/beta").Get(listBeta).Post(makeBeta)

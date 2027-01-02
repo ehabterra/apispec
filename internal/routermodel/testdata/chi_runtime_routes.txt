@@ -543,6 +543,8 @@ handler_of_registration_chi GET /older
 handler_of_registration_chi GET /oldest
 handler_of_registration_chi GET /picked
 handler_of_registration_chi GET /second
+handler_of_registration_chi GET /serve/one
+handler_of_registration_chi GET /serve/two
 handler_of_registration_chi GET /walked/first
 handler_of_registration_chi POST /alpha
 handler_of_registration_chi POST /beta
