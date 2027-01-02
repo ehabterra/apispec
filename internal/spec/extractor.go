@@ -485,6 +485,10 @@ type ResponseInfo struct {
 	// own schema says nothing.
 	underUnread bool
 
+	// residueOf marks the `default` copy of a status write whose variable has
+	// a readable value on one path and an unreadable one on another.
+	residueOf bool
+
 	// detached reports whether the writer this is written to is provably not
 	// the response's (see WriterDetached); nil when nothing needs asking. Read
 	// off by pairing, which asks it of few writes and clears it on all: kept, it
@@ -4691,7 +4695,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// sight. The status is known.
 			if slices.ContainsFunc(statusWrites[f.chain], func(g *fragment) bool {
 				return !g.resp.StatusUnresolved && posOf(g) == at
-			}) {
+			}) && !f.resp.residueOf {
 				continue
 			}
 			if slices.ContainsFunc(commitsOn[f.chain], func(c *fragment) bool {
@@ -4751,6 +4755,40 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 			if replaced {
 				continue
+			}
+			if f.resp.residueOf {
+				// The bodies sent after this write go out with the value that could
+				// not be read too: the ones its known status claimed, not all that
+				// the route documents under that status.
+				var bodies []*fragment
+				for _, g := range statusWrites[f.chain] {
+					if g.resp.StatusUnresolved || posOf(g) != at {
+						continue
+					}
+					for i := range frags {
+						b := &frags[i]
+						if b.chain == f.chain && !bodyless(b.resp) && slices.Contains(ownClaims[g.resp], posOf(b)) {
+							bodies = append(bodies, b)
+						}
+					}
+					if len(bodies) > 0 {
+						break
+					}
+				}
+				if len(bodies) > 0 {
+					unknown++
+					for route.Response[strconv.Itoa(-unknown)] != nil {
+						unknown++
+					}
+					for _, b := range bodies {
+						sent, resp := *b, *b.resp
+						resp.StatusCode, resp.StatusUnresolved = -unknown, true
+						sent.resp = &resp
+						storeBody(&sent, false)
+					}
+					sentAs[f] = -unknown
+					continue
+				}
 			}
 			if documented {
 				// The body is stored under its own media type. The declaration
@@ -7045,7 +7083,17 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			// unresolved status (below every real code), never a copy of an
 			// already-resolved concrete status.
 			if residue {
-				out = append(out, fanned(unresolvedStatus))
+				u := fanned(unresolvedStatus)
+				// A status-only write (WriteHeader) carries no body of its own; the
+				// body written after it is paired later. Marking the residue lets
+				// that default survive (issues #1304, #840). A call that writes the
+				// body itself keeps the older rule, where a residue default with
+				// the same body is folded into the known status.
+				if bodyless(u) {
+					u.StatusUnresolved = true
+					u.residueOf = true
+				}
+				out = append(out, u)
 			}
 			return out
 		}
