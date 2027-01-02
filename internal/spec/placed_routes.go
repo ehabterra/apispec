@@ -131,6 +131,7 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 	// parameter. A route is placed where the most is known of its handler.
 	const named, taken = 2, 1
 	twins := newTwins(routes, placed)
+	own := &ownReading{extractor: e, placed: placed}
 	knows := func(site string, i int) (best int) {
 		p := placed[i]
 		for _, r := range groups[site].routes {
@@ -192,7 +193,7 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 			}
 		}
 		if slices.ContainsFunc(g.placed, func(i int) bool { return !placed[i].Mount }) {
-			out = append(out, e.placeSite(g.routes, g.placed, placed, twins)...)
+			out = append(out, e.placeSite(g.routes, g.placed, placed, twins, own)...)
 		} else {
 			mounts = append(mounts, g.routes...)
 		}
@@ -247,7 +248,7 @@ func registrationPosition(r *RouteInfo) string {
 }
 
 // placeSite places the routes found at one call.
-func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute, twins twins) []*RouteInfo {
+func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute, twins twins, own *ownReading) []*RouteInfo {
 	var out []*RouteInfo
 	none, known := true, true
 	for n, i := range at {
@@ -280,6 +281,13 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 				best, score = r, s
 			}
 		}
+		again := best != nil && e.readForAnother(best, p, placed)
+		if again {
+			another := best
+			if best = own.of(p); best == nil {
+				best = withoutHandler(another)
+			}
+		}
 		if best == nil {
 			// What its handler reads and writes was not walked.
 			e.unmetRoutes = append(e.unmetRoutes, p)
@@ -287,6 +295,10 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		}
 		if twin := twins.of(best, p); twin != nil {
 			best = twin
+		}
+		// Its own call can be read and still not tell which handler runs there.
+		if again && saysNothing(best) {
+			e.unreadHandlers = append(e.unreadHandlers, p)
 		}
 		one := placeOne(best, p)
 		e.placing = true
@@ -378,6 +390,20 @@ func readsHandler(n TrackerNodeInterface, meta *metadata.Metadata, p PlacedRoute
 		queue = append(queue, n.GetChildren()...)
 	}
 	return false
+}
+
+// saysNothing reports whether r has no handler that can be named, a function or
+// a type that serves, and nothing read from one: h.Get(path, picked[name]).
+func saysNothing(r *RouteInfo) bool {
+	if r.HandlerNone || r.Request != nil || len(r.Params) > 0 || len(r.Response) > 0 {
+		return false
+	}
+	if r.Function == "" || r.HandlerVariable || r.HandlerUnbound || r.Metadata == nil {
+		return true
+	}
+	name := handlerDeclName(r)
+	return !strings.HasPrefix(name, metadata.FuncLitPrefix) && r.Metadata.FunctionInPackage(r.Package, name) == nil &&
+		handlerMethodDecl(r, name) == nil && handlerMethodDecl(r, name+".ServeHTTP") == nil
 }
 
 // otherHandler reports whether a found route has the handler of another placed

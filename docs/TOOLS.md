@@ -131,7 +131,7 @@ warnings the run already prints. Bare `--strict` gates on everything; a value
 |---|---|---|
 | `security`   | middleware that reads a credential or answers 401 matched no `securityMappings` entry ([not all of it is noticed](LIMITATIONS.md#what-apispec-does-not-state)), a middleware variable holds a value that could not be read, or only an entry on its package covers it | the endpoints behind it are documented as **public** |
 | `paths`      | no part of a registration's path could be read, its verb could not be read, the program serves it but registers it in a way that is not read, nothing matched at all, or a function called through a variable registers it on a router that could not be found | the endpoint is **missing entirely**, or in the last case documented at a path that **may lack its prefix** |
-| `schemas`    | a response came out with an empty schema, or a `$ref` had no component | the operation is there, its **shape is not** |
+| `schemas`    | a response came out with an empty schema, a `$ref` had no component, or a route of one of your wrappers was read again, past the copy limit, and its own call did not tell which handler runs there (a handler picked while the program runs is not otherwise reported) | the operation is there, its **shape is not** |
 | `truncation` | `--max-nodes`, `--max-nodes-per-route`, `--max-children` or `--max-args` cut the walk short, or the routers could not be followed through the whole program | a whole operation can be **missing or at a wrong path** (`--max-children`, routers), or read as finished with **fewer params/responses** than the code has |
 | `packages`   | in-module packages failed to load or parse | whatever they registered is absent, by an **unknown amount** |
 
