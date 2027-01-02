@@ -286,6 +286,13 @@ func (idx *blockIndex) declEntry(pos codePos) codePos {
 	return codePos{}
 }
 
+// jumps reports whether the function holding pos has a `goto`.
+func (idx *blockIndex) jumps(pos codePos) bool {
+	return idx != nil && slices.ContainsFunc(idx.byFile[pos.file], func(b indexedBlock) bool {
+		return b.Kind == metadata.BlockGoto && b.inDecl(pos)
+	})
+}
+
 // branchArms finds the conditional whose arms hold the positions: the
 // outermost `if` chain, switch or select that encloses each of them and not at.
 // arms counts those holding one directly or further in, covered those holding
@@ -346,6 +353,14 @@ func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covere
 		if !b.Terminates {
 			required++
 		}
+	}
+	// A conditional in a loop may run no time at all, and so may one in a
+	// literal that does not hold at.
+	if slices.ContainsFunc(blocks, func(b indexedBlock) bool {
+		return blockContains(b.Block, end) && (b.Kind == metadata.BlockLoop ||
+			b.Kind == metadata.BlockFuncLit && !blockContains(b.Block, at))
+	}) {
+		exhaustive = false
 	}
 	return len(holding), len(always), required, exhaustive, end, true
 }

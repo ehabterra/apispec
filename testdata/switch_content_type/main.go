@@ -270,6 +270,62 @@ func breaks(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("x"))
 }
 
+// A goto goes past a setter: the function is not read arm by arm.
+func jumped(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	switch r.FormValue("f") {
+	case "json":
+		if early {
+			goto send
+		}
+		w.Header().Set("Content-Type", "application/json")
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+send:
+	w.Write(b)
+}
+
+// A type set after a write is not sent: what is sniffed or set stays as read.
+func late(w http.ResponseWriter, r *http.Request) {
+	w.Write([]byte("prefix"))
+	if jsonFormat {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write([]byte("suffix"))
+}
+
+// An arm that answers itself keeps its type.
+func ownType(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	if early {
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Write(a)
+		return
+	}
+	if jsonFormat {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "text/csv")
+	}
+	w.Write(b)
+}
+
+// The switch is in a loop that may not run: the earlier type stays possible.
+func inLoop(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	for range r.URL.Query()["f"] {
+		if jsonFormat {
+			w.Header().Set("Content-Type", "application/json")
+		} else {
+			w.Header().Set("Content-Type", "application/xml")
+		}
+	}
+	w.Write(b)
+}
+
 func main() {
 	http.HandleFunc("GET /item", item)
 	http.HandleFunc("GET /other", other)
@@ -290,5 +346,9 @@ func main() {
 	http.HandleFunc("GET /early-return", earlyReturn)
 	http.HandleFunc("GET /no-exit", noExit)
 	http.HandleFunc("GET /breaks", breaks)
+	http.HandleFunc("GET /jump", jumped)
+	http.HandleFunc("GET /late", late)
+	http.HandleFunc("GET /pdf", ownType)
+	http.HandleFunc("GET /in-loop", inLoop)
 	http.ListenAndServe(":8080", nil)
 }

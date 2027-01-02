@@ -4218,6 +4218,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	branchDeclarations := func(f *fragment) (out, sent []*fragment, ok bool) {
 		flow := e.controlFlow()
 		bodyAt := posOf(f)
+		if flow.jumps(bodyAt.at) {
+			return nil, nil, false
+		}
 		var reaching []*fragment
 		var dominating *fragment
 		decls := liveDecls[f.chain]
@@ -4230,6 +4233,14 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				continue
 			}
 			seen[at] = true
+			// A header set once something may have been sent is not sent.
+			if slices.ContainsFunc(commits, func(c *fragment) bool {
+				ca := posOf(c).at
+				return c.chain == d.chain && c.file == d.file && !isDetached(c) && ca != at.at &&
+					ca.beforeOrAt(at.at) && !flow.exclusive(ca, at.at)
+			}) {
+				return nil, nil, false
+			}
 			if flow.dominates(a, b) {
 				dominating = d
 				break
@@ -4366,7 +4377,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 					}
 				}
 				slot := strconv.Itoa(merged.StatusCode)
-				if cur := route.Response[slot]; cur != nil && cur.HeaderDeclaration && cur.BodyType == "" &&
+				// Only a slot that holds a declaration and nothing a body was
+				// stored with: one with alternates may name what is sent.
+				if cur := route.Response[slot]; cur != nil && cur.HeaderDeclaration && cur.BodyType == "" && len(cur.Alternates) == 0 &&
 					slices.Contains(declared, cur.ContentType) {
 					delete(route.Response, slot)
 				}
