@@ -22,6 +22,29 @@ func send(w http.ResponseWriter, r *http.Request, v Item) {
 		if r.URL.Query().Get("callback") == "" {
 			w.Header().Set("Content-Type", "application/json")
 			out, _ = json.Marshal(v)
+		} else {
+			w.Header().Set("Content-Type", "application/javascript")
+			out, _ = json.Marshal(v)
+		}
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+		out, _ = xml.Marshal(v)
+	}
+	w.Write(out)
+}
+
+// sendBroken has a `break` that leaves an arm: the switch is read as it was
+// before, and one type only is documented.
+func sendBroken(w http.ResponseWriter, r *http.Request, v Item) {
+	var out []byte
+	switch r.URL.Query().Get("f") {
+	case "json":
+		w.Header().Set("Content-Type", "application/json")
+		out, _ = json.Marshal(v)
+	case "jsonp":
+		if r.URL.Query().Get("callback") == "" {
+			w.Header().Set("Content-Type", "application/json")
+			out, _ = json.Marshal(v)
 			break
 		}
 		w.Header().Set("Content-Type", "application/javascript")
@@ -35,6 +58,7 @@ func send(w http.ResponseWriter, r *http.Request, v Item) {
 
 func item(w http.ResponseWriter, r *http.Request)  { send(w, r, Item{}) }
 func other(w http.ResponseWriter, r *http.Request) { send(w, r, Item{}) }
+func broke(w http.ResponseWriter, r *http.Request) { sendBroken(w, r, Item{}) }
 
 func arms(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("f") == "json" {
@@ -249,6 +273,7 @@ func breaks(w http.ResponseWriter, r *http.Request) {
 func main() {
 	http.HandleFunc("GET /item", item)
 	http.HandleFunc("GET /other", other)
+	http.HandleFunc("GET /item-break", broke)
 	http.HandleFunc("GET /arms", arms)
 	http.HandleFunc("GET /status", status)
 	http.HandleFunc("GET /encoder", encoder)

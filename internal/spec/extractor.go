@@ -4182,6 +4182,27 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				from.beforeOrAt(ca) && ca != to && ca.beforeOrAt(to)
 		})
 	}
+	// endsBetween reports whether the handler can end, by an exit or a write,
+	// between from and the end of a conditional that lies ahead of to.
+	endsBetween := func(chain string, from, to, end codePos) bool {
+		return slices.ContainsFunc(e.controlFlow().exitsBetween(from, to), func(b metadata.Block) bool {
+			return blockStart(from.file, b).beforeOrAt(end)
+		}) || writesBetween(chain, from, end)
+	}
+	// leftBehind reports whether d goes out only by an end of the handler ahead
+	// of a conditional that replaces it whichever way it goes: a status written
+	// after that conditional is not one it is sent with.
+	leftBehind := func(d *fragment, at codePos) bool {
+		from := posOf(d).at
+		var later []codePos
+		for _, o := range liveDecls[d.chain] {
+			if p := posOf(o).at; p != from && from.beforeOrAt(p) && p.beforeOrAt(at) && !e.controlFlow().dominates(p, at) {
+				later = append(later, p)
+			}
+		}
+		_, covered, required, exhaustive, end, ok := e.controlFlow().branchArms(later, at)
+		return ok && exhaustive && covered >= required && endsBetween(d.chain, from, at, end)
+	}
 	// branchDeclarations returns the declarations the arms of one conditional
 	// leave in effect where f writes: `switch f { case "json": Set(…json) …
 	// default: Set(…xml) }; w.Write(out)` sends one of them, and none of them
@@ -4250,10 +4271,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		default:
 			// Never sent, unless the handler can end with it still in place.
 			from := posOf(dominating).at
-			ends := slices.ContainsFunc(flow.exitsBetween(from, bodyAt.at), func(b metadata.Block) bool {
-				return blockStart(from.file, b).beforeOrAt(end)
-			}) || writesBetween(f.chain, from, end)
-			if !ends {
+			if !endsBetween(f.chain, from, bodyAt.at, end) {
 				sent = append(sent, dominating)
 			}
 		}
@@ -4444,7 +4462,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			}
 			retireOverridden(f.chain, decls, i)
 			if d.resp.DeclarationOnly || d.resp.StatusCode == f.resp.StatusCode || d.file != f.file ||
-				!alwaysReaches(f.chain, declAt, statusAt) {
+				!alwaysReaches(f.chain, declAt, statusAt) || leftBehind(d, statusAt) {
 				return nil
 			}
 			return d
