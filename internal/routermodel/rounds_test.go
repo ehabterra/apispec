@@ -76,7 +76,7 @@ func TestNestedRecursiveLoopsAreBounded(t *testing.T) {
 	}
 	// The program is over the limits, so it is read again and says that routes
 	// can be missing. A Cut, an internal error among them, is a failure.
-	if res.Cut != "" || res.Lost == "" || len(res.Routes) == 0 {
+	if res.Cut != "" || !strings.Contains(res.Lost, "calls itself") || len(res.Routes) == 0 {
 		t.Errorf("cut %q, lost %q, %d routes", res.Cut, res.Lost, len(res.Routes))
 	}
 	t.Log(res.Instrs, res.Lost)
@@ -198,21 +198,24 @@ func nested(depth int, rounds, body string) string {
 }
 
 // A program too large to be read round by round is read again: it ends, what it
-// registers is there, and the run says routes can be missing.
+// registers is there, and the run says routes can be missing. Loops that only
+// count are the exception: they are never over the limits, however long their
+// bodies are.
 func TestProgramsOverTheLimitsAreReadAgain(t *testing.T) {
 	const register = "m.HandleFunc(\"GET /x\", func(http.ResponseWriter, *http.Request) {})\n"
+	const counts = "large bodies without routes"
 	large := "n := i0\n" + strings.Repeat("n += i0*3 + i1 - i2\n", 80) + "_ = n\n"
 	for name, body := range map[string]string{
-		"loops that only register":    nested(3, "depth", register),
-		"a function calling itself":   nested(2, "depth", register+"mount(m, depth-1)\n"),
-		"large bodies and recursion":  nested(3, "depth", large+register+"mount(m, depth-1)\n"),
-		"large bodies without routes": nested(3, "depth", large) + register,
+		"loops that only register":   nested(3, "depth", register),
+		"a function calling itself":  nested(2, "depth", register+"mount(m, depth-1)\n"),
+		"large bodies and recursion": nested(3, "depth", large+register+"mount(m, depth-1)\n"),
+		counts:                       nested(3, "depth", large) + register,
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := Analyze(loadSource(t, "package main\n\nimport \"net/http\"\n\nfunc mount(m *http.ServeMux, depth int) {\n"+
 				body+"}\n\nfunc main() {\n\tm := http.NewServeMux()\n\tmount(m, 1<<20)\n\thttp.ListenAndServe(\":0\", m)\n}\n"))
-			if res.Cut != "" || len(res.Routes) == 0 {
-				t.Errorf("cut %q, %d routes", res.Cut, len(res.Routes))
+			if res.Cut != "" || (res.Lost == "") != (name == counts) || len(res.Routes) == 0 {
+				t.Errorf("cut %q, lost %q, %d routes", res.Cut, res.Lost, len(res.Routes))
 			}
 			t.Log(res.Instrs, res.Lost)
 		})
@@ -226,6 +229,17 @@ func TestCountingLoopsBeforeRoutesLeaveNothingOut(t *testing.T) {
 	res := Analyze(loadSource(t, "package main\n\nimport \"net/http\"\n\nfunc main() {\n\tm := http.NewServeMux()\n\tn := 0\n"+
 		counting+"_ = n\nm.HandleFunc(\"GET /tail\", func(http.ResponseWriter, *http.Request) {})\n\thttp.ListenAndServe(\":0\", m)\n}\n"))
 	if res.Cut != "" || res.Lost != "" || len(res.Routes) != 1 {
+		t.Errorf("cut %q, lost %q, %d routes", res.Cut, res.Lost, len(res.Routes))
+	}
+}
+
+// Loops that make calls are read round by round, so enough of them are over the
+// limits, and the run says routes can be missing although the one route is here.
+// This records the gap (#1326): it flips when that is no longer said.
+func TestCallsInLoopsOverTheLimitsAreStillReported(t *testing.T) {
+	res := Analyze(loadSource(t, "package main\n\nimport (\n\t\"net/http\"\n\t\"strconv\"\n)\n\nfunc main() {\n\tm := http.NewServeMux()\n\tn := 0\n"+
+		nested(3, "60", "n += len(strconv.Itoa(i0 + i1 + i2))\n")+"_ = n\nm.HandleFunc(\"GET /tail\", func(http.ResponseWriter, *http.Request) {})\n\thttp.ListenAndServe(\":0\", m)\n}\n"))
+	if res.Cut != "" || res.Lost != tooManyRounds || len(res.Routes) != 1 {
 		t.Errorf("cut %q, lost %q, %d routes", res.Cut, res.Lost, len(res.Routes))
 	}
 }

@@ -145,7 +145,8 @@ right as far as they go, they just say less than your code knows.
   loops whose rounds cannot differ, are read as a whole. What differs between
   rounds may be missing, and `--strict` fails. The largest project measured
   needs about a third of these. Only loops nested in each other or in a
-  recursive function come near them.
+  recursive function come near them. The report can be made when no route is
+  missing ([#1326](https://github.com/ehabterra/apispec/issues/1326)).
 - **A route registered on one of two routers is documented on both.** After
   `if base != "" { g = r.Group(base) }`, the routes on `g` are documented where each
   value of the variable puts them. The document shows more than one run of the
