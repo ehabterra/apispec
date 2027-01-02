@@ -479,6 +479,37 @@ func breakWritten(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+// replacedInArm always replaces what its `if` set, so that is never sent.
+func replacedInArm(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("f") {
+	case "csv":
+		if early {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.Header().Set("Content-Type", "text/csv")
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write(b)
+}
+
+// The same past a `break` that leaves ahead of the `if`.
+func replacedPastBreak(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("f") {
+	case "csv":
+		if early {
+			break
+		}
+		if jsonFormat {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.Header().Set("Content-Type", "text/csv")
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write(b)
+}
+
 func main() {
 	http.HandleFunc("GET /item", item)
 	http.HandleFunc("GET /other", other)
@@ -503,6 +534,8 @@ func main() {
 	http.HandleFunc("GET /late", late)
 	http.HandleFunc("GET /pdf", ownType)
 	http.HandleFunc("GET /in-loop", inLoop)
+	http.HandleFunc("GET /replaced-in-arm", replacedInArm)
+	http.HandleFunc("GET /replaced-past-break", replacedPastBreak)
 	http.HandleFunc("GET /envelope", envelope)
 	http.HandleFunc("GET /break-first", breakFirst)
 	http.HandleFunc("GET /break-out", breakOut)

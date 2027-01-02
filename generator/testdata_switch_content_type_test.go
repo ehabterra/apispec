@@ -76,6 +76,9 @@ func TestTestdata_SwitchContentType(t *testing.T) {
 		"/replaced":      "200[application/json,application/xml]",
 		"/overridden":    "200[text/markdown]",
 		"/own-write":     "200[application/xml,text/csv] 202[application/json]",
+		// A type the arm always replaces is not listed.
+		"/replaced-in-arm":     "200[application/xml,text/csv]",
+		"/replaced-past-break": "200[application/xml,text/csv]",
 		// A handler that can end ahead of the write keeps the earlier type.
 		"/early-write":     "200[application/json,application/xml,text/csv]",
 		"/early-write-201": "200[text/csv] 201[application/json,application/xml]",

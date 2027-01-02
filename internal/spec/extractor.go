@@ -4249,7 +4249,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// write in its own arm.
 			if slices.ContainsFunc(decls[i+1:], func(o *fragment) bool {
 				oa, ob := framePositions(posOf(o), bodyAt)
-				return oa.beforeOrAt(ob) && !flow.exclusive(oa, ob) && alwaysReaches(f.chain, at.at, posOf(o).at)
+				// The earlier one may sit in an `if` the later one is past.
+				return oa.beforeOrAt(ob) && !flow.exclusive(oa, ob) && reachesVia(f.chain, at.at, posOf(o).at, true)
 			}) || slices.ContainsFunc(commits, func(c *fragment) bool {
 				ca := posOf(c).at
 				return c.chain == f.chain && c.file == d.file && !isDetached(c) && at.at.beforeOrAt(ca) &&
