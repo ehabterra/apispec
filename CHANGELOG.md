@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A mux path parameter in a prefix keeps the type its handler reads.** With
+  `PathPrefix("/files/{id}/")` the handler's `strconv.Atoi(mux.Vars(r)["id"])`
+  was not applied when the prefix came after a matcher or alone: `id` was a
+  string with "present in the path but not found in the code" (#1291).
 - **A `Content-Type` set in the arms of a `switch` or an `if` is documented for
   each arm.** With one `w.Write` after the arms, only one type was listed, or
   none: a JSON or XML arm was dropped, and `if`/`else` between the two gave

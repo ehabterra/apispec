@@ -2705,6 +2705,9 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 	// Apply overrides
 	e.overrideApplier.ApplyOverrides(routeInfo)
 
+	// The blocks below can be the first to give the route its path.
+	pathSoFar := routeInfo.Path
+
 	// One whose prefix comes after the call the route starts at:
 	// r.Methods("GET").PathPrefix("/files/").Handler(h).
 	if routeInfo.Path == "" && !routeInfo.PathEmpty && !routeInfo.PathFromMount && routeInfo.Handler != "" && !routeInfo.mayServeRouter {
@@ -2744,6 +2747,11 @@ func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, ro
 		if pathIsAllPlaceholders(routeInfo.Path, routeInfo.DynamicParams) {
 			routeInfo.PathUnresolved = true
 		}
+	}
+
+	// The placeholders the handler reads by name (issue #1291).
+	if routeInfo.Path != pathSoFar {
+		e.completeMapKeyPathParams(routeInfo)
 	}
 
 	if routeInfo.IsValid() && routes != nil {
