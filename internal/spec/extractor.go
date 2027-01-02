@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"github.com/ehabterra/apispec/internal/guard"
@@ -4169,6 +4170,88 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		return nil, false
 	}
+	// branchDeclarations returns the declarations the arms of one conditional
+	// leave in effect where f writes: `switch f { case "json": Set(…json) …
+	// default: Set(…xml) }; w.Write(out)` sends one of them, and none of them
+	// dominates the write (issue #1323). With them goes the declaration that
+	// dominates the write, unless every way through the conditional replaces
+	// it. ok is false where the write has one declaration or none, which is
+	// what inEffect answers.
+	branchDeclarations := func(f *fragment) (out []*fragment, replaced *fragment, ok bool) {
+		flow := e.controlFlow()
+		bodyAt := posOf(f)
+		var reaching []*fragment
+		var dominating *fragment
+		decls := liveDecls[f.chain]
+		seen := map[stmtPos]bool{}
+		for i := len(decls) - 1; i >= 0; i-- {
+			d := decls[i]
+			at := posOf(d)
+			a, b := framePositions(at, bodyAt)
+			if d.file != f.file || seen[at] || !a.beforeOrAt(b) || flow.exclusive(a, b) {
+				continue
+			}
+			seen[at] = true
+			if flow.dominates(a, b) {
+				dominating = d
+				break
+			}
+			// Replaced by one that always follows it, or already sent by a
+			// write in its own arm.
+			if slices.ContainsFunc(decls[i+1:], func(o *fragment) bool {
+				oa, ob := framePositions(posOf(o), bodyAt)
+				return oa.beforeOrAt(ob) && !flow.exclusive(oa, ob) && alwaysReaches(f.chain, at.at, posOf(o).at)
+			}) || slices.ContainsFunc(commits, func(c *fragment) bool {
+				ca := posOf(c).at
+				return c.chain == f.chain && c.file == d.file && !isDetached(c) && at.at.beforeOrAt(ca) &&
+					ca != bodyAt.at && ca.beforeOrAt(bodyAt.at) &&
+					flow.dominates(at.at, ca) && !flow.dominates(ca, bodyAt.at)
+			}) {
+				continue
+			}
+			reaching = append(reaching, d)
+		}
+		if len(reaching) == 0 {
+			return nil, nil, false
+		}
+		// All of them must sit in arms of one conditional.
+		at := make([]codePos, len(reaching))
+		for i, d := range reaching {
+			at[i] = posOf(d).at
+		}
+		arms, covered, required, exhaustive, found := flow.branchArms(at, bodyAt.at)
+		if !found || arms < 2 && dominating == nil {
+			return nil, nil, false
+		}
+		slices.Reverse(reaching) // source order
+		switch {
+		case dominating == nil:
+		case !exhaustive || covered < required:
+			reaching = append([]*fragment{dominating}, reaching...)
+		default:
+			replaced = dominating
+		}
+		return reaching, replaced, true
+	}
+	// underDeclaration is the response that raw bytes make under declaration d.
+	underDeclaration := func(f, d *fragment) ResponseInfo {
+		cp := *d.resp
+		cp.StatusCode = f.resp.StatusCode
+		cp.EntrySites = f.resp.EntrySites
+		if cp.UnknownMediaType {
+			// Bytes sent under a media type nothing here can name: no
+			// placeholder content under an empty key (see UnknownMediaType).
+			cp.BodyType, cp.Schema = "", nil
+		}
+		// Beside raw bytes a tentative declaration IS the body's media type.
+		cp.DeclarationOnly = false
+		// Under the default media type the bytes are a document of that type
+		// whose shape nothing traced (see store).
+		if cp.HeaderDeclaration && sameMediaType(cp.ContentType, e.cfg.Defaults.ResponseContentType) {
+			cp.Schema = rawDocumentSchema(f.resp)
+		}
+		return cp
+	}
 	// storeBody stores a body, with raw bytes already under the declaration that
 	// describes them. Stored first and paired after, the bytes met whatever
 	// other representation their status already held and composed with it as
@@ -4178,6 +4261,54 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// (issue #645).
 	storeBody := func(f *fragment, statusStated bool) {
 		sentAs[f] = f.resp.StatusCode
+		// The arms of a conditional declared: the body goes out under each.
+		adopts := f.resp.MediaTypeFromHeader && !f.resp.RawBytes && !f.resp.HeaderDeclaration && !bodyless(f.resp)
+		if adopts || f.resp.RawBytes && !f.resp.MediaTypeDeclared {
+			if decls, replaced, ok := branchDeclarations(f); ok {
+				var arms []*ResponseInfo
+				var declared []string
+				for _, d := range decls {
+					var cp ResponseInfo
+					if adopts {
+						cp = *f.resp
+						cp.ContentType = d.resp.ContentType
+						if d.resp.UnknownMediaType {
+							cp.BodyType, cp.Schema = "", nil
+						}
+					} else {
+						cp = underDeclaration(f, d)
+					}
+					arms = append(arms, &cp)
+					declared = append(declared, d.resp.ContentType)
+					if d.resp.StatusCode != f.resp.StatusCode {
+						moved[d.resp] = true
+					}
+				}
+				// One response of several media types, stored once. A primary
+				// that is a representation by itself, so that a later body of
+				// another type composes with it.
+				slices.SortStableFunc(arms, func(a, b *ResponseInfo) int {
+					return cmp.Compare(btoi(!isRepresentation(a)), btoi(!isRepresentation(b)))
+				})
+				merged := arms[0]
+				for _, next := range arms[1:] {
+					merged = addAlternateMediaType(merged, next)
+				}
+				// The declarations that were parked in the slot are these, and the
+				// one every arm replaces, which is never sent.
+				if replaced != nil {
+					moved[replaced.resp] = true
+					declared = append(declared, replaced.resp.ContentType)
+				}
+				slot := strconv.Itoa(merged.StatusCode)
+				if cur := route.Response[slot]; cur != nil && cur.HeaderDeclaration && cur.BodyType == "" &&
+					slices.Contains(declared, cur.ContentType) {
+					delete(route.Response, slot)
+				}
+				store(merged, statusStated)
+				return
+			}
+		}
 		if d, always := adoptedBy(f); d != nil {
 			cp := *f.resp
 			cp.ContentType = d.resp.ContentType
@@ -4216,21 +4347,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			store(f.resp, statusStated)
 			return
 		}
-		cp := *d.resp
-		cp.StatusCode = f.resp.StatusCode
-		cp.EntrySites = f.resp.EntrySites
-		if cp.UnknownMediaType {
-			// Bytes sent under a media type nothing here can name: no
-			// placeholder content under an empty key (see UnknownMediaType).
-			cp.BodyType, cp.Schema = "", nil
-		}
-		// Beside raw bytes a tentative declaration IS the body's media type.
-		cp.DeclarationOnly = false
-		// Under the default media type the bytes are a document of that type
-		// whose shape nothing traced (see store).
-		if cp.HeaderDeclaration && sameMediaType(cp.ContentType, e.cfg.Defaults.ResponseContentType) {
-			cp.Schema = rawDocumentSchema(f.resp)
-		}
+		cp := underDeclaration(f, d)
 		store(&cp, statusStated)
 		// Under the rule adoption follows: bytes written past an exit that
 		// streams under the declaration's own status — `if ok { io.Copy(w,
@@ -9924,4 +10041,11 @@ func argOneOf(node TrackerNodeInterface) string {
 		return "=" + edge.Callee.ID()
 	}
 	return ""
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

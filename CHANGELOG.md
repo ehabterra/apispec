@@ -58,6 +58,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `Content-Type` set in the arms of a `switch` or an `if` is documented for
+  each arm.** With one `w.Write` after the arms, only one type was listed, or
+  none: a JSON or XML arm was dropped, and `if`/`else` between the two gave
+  `text/plain`, which is never sent. Each type now goes with the status of that
+  write, and a type set before an `if` without `else` stays possible. Where each
+  arm prepares its own bytes, a type may have no schema (#1323).
 - **A stopped run no longer leaves a part of a document behind.** The output file
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. An existing document
