@@ -129,3 +129,13 @@ type Outer struct {
 func NewOuter(w http.ResponseWriter) *Outer {
 	return &Outer{Inner: &Inner{w: w, status: http.StatusBadRequest}, status: http.StatusCreated}
 }
+
+func (b *Builder) plain() bool { return b.w == nil }
+
+// Encode asks the builder something before it sends.
+func (b *Builder) Encode() {
+	if b.plain() {
+		return
+	}
+	b.Write()
+}

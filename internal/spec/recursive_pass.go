@@ -21,18 +21,25 @@ import (
 	"github.com/ehabterra/apispec/internal/metadata"
 )
 
-// readsTheSameEveryPass reports whether a call goes on with a recursion and
-// hands it nothing that can change what is read below it: a function, not a
-// method, of the caller's own component, given only literals, the response
-// writer and the request. An error helper that answers 406 by calling the
-// writer again is such a call, and it is the same under every error a handler
-// sends (issue #1297). A helper that is handed a status, a value to write or a
-// receiver can read differently on every pass, and is not; nor is a call with
-// type parameters, whose types depend on who calls it.
+// recursivePasses are the two questions the tree asks of the calls of a
+// recursion (issue #1297).
+//
+// same: whether a call goes on with a recursion and hands it nothing that can
+// change what is read below it: a function, not a method, of the caller's own
+// component, given only literals, the response writer and the request. An error
+// helper that answers 406 by calling the writer again is such a call, and it is
+// the same under every error a handler sends. A helper that is handed a status,
+// a value to write or a receiver can read differently on every pass, and is
+// not; nor is a call with type parameters, whose types depend on who calls it.
+//
+// keepsCopy: whether a call written in a handler has passes of its own. An arm
+// of a method dispatch gets the responses of the calls written in it, and a call
+// that hands on a writer or a request other than the handler's own parameters
+// (a recorder, say) sends nothing to the client.
 //
 // This bounds the copies of the tree. It goes when handlers are read by their
 // data flow, which reads a function once and not once per path to it.
-func (e *Extractor) readsTheSameEveryPass(meta *metadata.Metadata) func(*metadata.CallGraphEdge) bool {
+func (e *Extractor) recursivePasses(meta *metadata.Metadata) (same, keepsCopy func(*metadata.CallGraphEdge) bool) {
 	var carriers []*regexp.Regexp
 	for _, pattern := range slices.Concat(
 		e.cfg.Framework.ResponseContext.WriterTypeRegexes, e.cfg.Framework.RequestContext.TypeRegexes,
@@ -41,26 +48,51 @@ func (e *Extractor) readsTheSameEveryPass(meta *metadata.Metadata) func(*metadat
 			carriers = append(carriers, re)
 		}
 	}
-	memo := map[*metadata.CallGraphEdge]bool{}
-	carries := func(arg *metadata.CallArgument) bool {
-		return arg.GetKind() == metadata.KindLiteral || slices.ContainsFunc(carriers, func(re *regexp.Regexp) bool {
-			return re.MatchString(arg.GetType())
-		})
+	matches := func(typ string) bool {
+		return slices.ContainsFunc(carriers, func(re *regexp.Regexp) bool { return re.MatchString(typ) })
 	}
-	return func(edge *metadata.CallGraphEdge) bool {
+	carrier := func(arg *metadata.CallArgument) bool { return matches(arg.GetType()) }
+	// A declared parameter names its type's package apart from the type.
+	declared := func(param *metadata.CallArgument) bool {
+		if param == nil {
+			return false
+		}
+		if pkg := param.GetPkg(); pkg != "" {
+			return matches(pkg + "." + param.GetType())
+		}
+		return matches(param.GetType())
+	}
+	memo := map[*metadata.CallGraphEdge]bool{}
+	same = func(edge *metadata.CallGraphEdge) bool {
 		if edge == nil || len(carriers) == 0 {
 			return false
 		}
-		same, known := memo[edge]
+		is, known := memo[edge]
 		if !known {
-			same = meta.StringPool.GetString(edge.Callee.RecvType) == "" &&
+			is = meta.StringPool.GetString(edge.Callee.RecvType) == "" &&
 				len(edge.TypeParamMap) == 0 &&
 				e.callGraphSCC(meta).SameComponent(edge.Caller.BaseID(), edge.Callee.BaseID()) &&
-				!slices.ContainsFunc(edge.Args, func(arg *metadata.CallArgument) bool { return !carries(arg) })
-			memo[edge] = same
+				!slices.ContainsFunc(edge.Args, func(arg *metadata.CallArgument) bool {
+					return arg.GetKind() != metadata.KindLiteral && !carrier(arg)
+				})
+			memo[edge] = is
 		}
-		return same
+		return is
 	}
+	keepsCopy = func(edge *metadata.CallGraphEdge) bool {
+		if dispatchesOnMethod(edge) {
+			return true
+		}
+		params := meta.CalleeParams(edge)
+		for i, arg := range edge.Args {
+			// A recorder is not the writer's type; the parameter it fills is.
+			if (carrier(arg) || i < len(params) && declared(params[i])) && !isParameter(arg) {
+				return true
+			}
+		}
+		return false
+	}
+	return same, keepsCopy
 }
 
 // dispatchesOnMethod reports whether the function a call is written in branches

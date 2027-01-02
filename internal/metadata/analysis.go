@@ -727,11 +727,11 @@ func traceVariableOriginHelper(
 					var retVars []CallArgument
 					var returns [][]CallArgument
 					var calleeAssigns map[string][]Assignment
-					var calleeParams []*CallArgument
+					var CalleeParams []*CallArgument
 					found := false
 					for _, calleeFile := range metadata.SortedFiles(assign.CalleePkg) {
 						if calleeFn, ok := calleeFile.Functions[assign.CalleeFunc]; ok {
-							retVars, returns, calleeAssigns, calleeParams, found = calleeFn.ReturnVars, calleeFn.Returns, calleeFn.AssignmentMap, calleeFn.Signature.Args, true
+							retVars, returns, calleeAssigns, CalleeParams, found = calleeFn.ReturnVars, calleeFn.Returns, calleeFn.AssignmentMap, calleeFn.Signature.Args, true
 							break
 						}
 					}
@@ -754,7 +754,7 @@ func traceVariableOriginHelper(
 					// stops at the first file that declares one.
 					if !found {
 						if calleeMethod := metadata.methodInPackage(assign.CalleePkg, assign.CalleeFunc); calleeMethod != nil {
-							retVars, returns, calleeAssigns, calleeParams, found = calleeMethod.ReturnVars, calleeMethod.Returns, calleeMethod.AssignmentMap, calleeMethod.Signature.Args, true
+							retVars, returns, calleeAssigns, CalleeParams, found = calleeMethod.ReturnVars, calleeMethod.Returns, calleeMethod.AssignmentMap, calleeMethod.Signature.Args, true
 						}
 					}
 					if found && assign.ReturnIndex < len(retVars) {
@@ -771,7 +771,7 @@ func traceVariableOriginHelper(
 						// signature, so a receiver reassigned a literal takes the
 						// shortcut: nothing bound it before either.
 						if isVar && returnsBareLocal(retVars[assign.ReturnIndex], returns, assign.ReturnIndex) &&
-							!isParamNamed(calleeParams, retArg.GetName()) &&
+							!isParamNamed(CalleeParams, retArg.GetName()) &&
 							onlyLiteralAssignments(calleeAssigns[retArg.GetName()]) {
 							isVar = false
 						}

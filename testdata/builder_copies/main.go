@@ -3,7 +3,9 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 
 	"github.com/ehabterra/apispec/testdata/builder_copies/resp"
 )
@@ -28,6 +30,9 @@ func remove(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.NoContent(w, r)
 }
+
+// Reply is what answer writes.
+type Reply struct{ Name string }
 
 // admin holds routes that a handler adds to.
 var admin = http.NewServeMux()
@@ -66,6 +71,24 @@ func again(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotAcceptable)
 }
 
+// relay and answer are a recursion that writes a body.
+func relay(w http.ResponseWriter, r *http.Request) { answer(w, r) }
+
+func answer(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Again") != "" {
+		relay(w, r)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(Reply{})
+}
+
+// recorded runs the recursion for a recorder first: that pass answers nobody,
+// and is not the one for the client.
+func recorded(w http.ResponseWriter, r *http.Request) {
+	relay(httptest.NewRecorder(), r)
+	relay(w, r)
+}
+
 // arms calls it from two verbs: each keeps what it sends.
 func arms(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -90,6 +113,7 @@ func main() {
 	mux.HandleFunc("GET /items", guard(list))
 	mux.HandleFunc("POST /mount", mount)
 	mux.HandleFunc("/arms", arms)
+	mux.HandleFunc("GET /recorded", recorded)
 	mux.Handle("/admin/", http.StripPrefix("/admin", admin))
 	http.ListenAndServe(":8080", mux)
 }

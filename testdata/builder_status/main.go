@@ -244,9 +244,63 @@ func changedByArgument(w http.ResponseWriter, r *http.Request) {
 	b.Send(b.WithStatus(http.StatusInternalServerError))
 }
 
+// A second name can change the builder. All send 500.
+func otherName2(w http.ResponseWriter, r *http.Request) {
+	a := resp.New(w, r).WithStatus(http.StatusCreated)
+	b := a
+	a.WithStatus(http.StatusInternalServerError)
+	b.Write()
+}
+
+func deferredChain(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	defer b.WithStatus(http.StatusCreated).Write()
+	b.WithStatus(http.StatusInternalServerError)
+}
+
+func argumentInChain(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	b.WithStatus(http.StatusCreated).Send(b.WithStatus(http.StatusInternalServerError))
+}
+
+func setterName(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	c := b.WithStatus(http.StatusCreated)
+	b.WithStatus(http.StatusInternalServerError)
+	c.Write()
+}
+
+func closureBack(w http.ResponseWriter, r *http.Request) {
+	a := resp.New(w, r)
+	b := a.WithStatus(http.StatusCreated)
+	func() { a.WithStatus(http.StatusInternalServerError) }()
+	b.Write()
+}
+
+// A question asked of the builder does not change it. Sends 201.
+func asked(w http.ResponseWriter, r *http.Request) {
+	resp.New(w, r).WithStatus(http.StatusCreated).Encode()
+}
+
+// A link in a condition gives the builder back: nothing is said.
+func chainedInCondition(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	if b.WithStatus(http.StatusCreated) == nil {
+		return
+	}
+	b.Write()
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /constructor", fromConstructor)
+	mux.HandleFunc("GET /alias", otherName2)
+	mux.HandleFunc("GET /deferred-chain", deferredChain)
+	mux.HandleFunc("GET /argument-in-chain", argumentInChain)
+	mux.HandleFunc("GET /setter-name", setterName)
+	mux.HandleFunc("GET /closure-back", closureBack)
+	mux.HandleFunc("GET /asked", asked)
+	mux.HandleFunc("GET /chained-in-condition", chainedInCondition)
 	mux.HandleFunc("GET /same-name", sameName)
 	mux.HandleFunc("GET /other-round", otherRound)
 	mux.HandleFunc("GET /argument", changedByArgument)

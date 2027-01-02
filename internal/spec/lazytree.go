@@ -376,9 +376,9 @@ type LazyTree struct {
 	// samePass marks a recursive call that reads the same however it was
 	// reached; one copy of it serves a route (recursive_pass.go).
 	samePass func(*metadata.CallGraphEdge) bool
-	// dispatchesOnMethod tells a call written in a function that branches on
-	// the request's method; set with samePass.
-	dispatchesOnMethod func(*metadata.CallGraphEdge) bool
+	// keepsCopy tells a call written in a handler whose recursive passes are
+	// not those of the handler's other calls; set with samePass.
+	keepsCopy func(*metadata.CallGraphEdge) bool
 	// wiresNothing tells a call in a function that sets up no route
 	// (chain_copies.go).
 	wiresNothing func(*metadata.CallGraphEdge) bool
@@ -2044,16 +2044,14 @@ func (n *LazyNode) instanceScope() int32 {
 }
 
 // passOf is one recursive call below one handler, or below one call written in
-// a handler that dispatches on the request's method.
+// it that keeps its own copy.
 type passOf struct {
 	call  int32
 	below *LazyNode
 }
 
-// passScope is the node under which one copy of the recursive pass spec serves.
-// An arm of a method dispatch gets the responses of the calls written in it, so
-// where the handler has one, each of its calls keeps its own copy. Elsewhere one
-// copy serves the handler.
+// passScope is the node under which one copy of the recursive pass spec serves:
+// the handler, or a call written in it that keeps its own copy (see keepsCopy).
 func (n *LazyNode) passScope(spec *metadata.CallGraphEdge) *LazyNode {
 	var written *LazyNode // the call written in the handler, above n
 	edge := spec
@@ -2061,7 +2059,7 @@ func (n *LazyNode) passScope(spec *metadata.CallGraphEdge) *LazyNode {
 	for ; cur != nil && !cur.isArgument; cur = cur.parent {
 		written, edge = cur, cur.GetEdge()
 	}
-	if edge == nil || n.tree.dispatchesOnMethod == nil || !n.tree.dispatchesOnMethod(edge) {
+	if edge == nil || n.tree.keepsCopy == nil || !n.tree.keepsCopy(edge) {
 		return cur
 	}
 	if written == nil {

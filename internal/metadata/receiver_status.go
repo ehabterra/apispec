@@ -80,10 +80,8 @@ type methodDecl struct {
 type fieldReader struct {
 	funcs   map[*types.Func]*methodDecl
 	parents map[*ast.FuncDecl]map[ast.Node]ast.Node
-	// busy holds the calls being followed, reading the uses a variable is
-	// being followed up to: a chain on a variable is both.
-	busy    map[ast.Node]bool
-	reading map[ast.Node]bool
+	// busy holds the methods being followed.
+	busy map[ast.Node]bool
 }
 
 // fieldSite names a call. The calls of a chain begin at one position, so the
@@ -95,7 +93,7 @@ type fieldSite struct {
 
 func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, fset *token.FileSet) {
 	r := &fieldReader{funcs: map[*types.Func]*methodDecl{},
-		parents: map[*ast.FuncDecl]map[ast.Node]ast.Node{}, busy: map[ast.Node]bool{}, reading: map[ast.Node]bool{}}
+		parents: map[*ast.FuncDecl]map[ast.Node]ast.Node{}, busy: map[ast.Node]bool{}}
 	var decls []*methodDecl
 	for _, pkg := range slices.Sorted(maps.Keys(pkgs)) {
 		for _, name := range slices.Sorted(maps.Keys(pkgs[pkg])) {
@@ -355,56 +353,74 @@ func (r *fieldReader) declOf(info *types.Info, call *ast.CallExpr) *methodDecl {
 	return r.funcs[fn.Origin()]
 }
 
-// valueOf is what the field of the value of expr holds when use is reached, in
-// the body of md.
+// valueOf is what the field of the value of expr holds when the call use is
+// reached, in the body of md. expr is a chain of method calls, on a value made
+// in the chain itself or on one variable.
 func (r *fieldReader) valueOf(md *methodDecl, expr ast.Expr, field string, use ast.Node) (fieldValue, bool) {
-	switch x := ast.Unparen(expr).(type) {
-	case *ast.CallExpr:
-		return r.valueOfCall(md, x, field)
-	case *ast.UnaryExpr, *ast.CompositeLit:
-		return r.valueOfLiteral(md, md, expr, field, nil)
-	case *ast.Ident:
-		if obj := md.info.Uses[x]; obj != nil {
-			return r.valueOfVariable(md, obj, field, use, x)
+	parents := r.parentsOf(md.decl)
+	for n := use; n != nil; n = parents[n] {
+		switch n.(type) {
+		case *ast.DeferStmt, *ast.GoStmt:
+			return fieldValue{}, false // runs later than it is written
 		}
 	}
-	return fieldValue{}, false
+	root, links := r.unchain(md, expr)
+	var value fieldValue
+	known := false
+	if id, is := root.(*ast.Ident); is {
+		if obj := md.info.Uses[id]; obj != nil {
+			value, known = r.valueOfVariable(md, obj, field, use, id)
+		}
+	} else {
+		value, known = r.made(md, root, field)
+	}
+	for _, link := range links {
+		_, callee, _ := r.methodCall(md.info, link)
+		if !known || !returnsReceiver(callee) {
+			return fieldValue{}, false
+		}
+		set, ok := r.setBy(callee, field)
+		switch {
+		case !ok:
+			return fieldValue{}, false
+		case set != nil:
+			value, known = r.scalar(md, callee, set, link)
+		}
+	}
+	return value, known
 }
 
-// valueOfCall is the field of what a call returns: a constructor's literal, or
-// the receiver of a method that returns it, as it was or as the method set it.
-func (r *fieldReader) valueOfCall(md *methodDecl, call *ast.CallExpr, field string) (fieldValue, bool) {
+// unchain splits expr into what a chain of method calls begins with and the
+// calls, the first one first.
+func (r *fieldReader) unchain(md *methodDecl, expr ast.Expr) (ast.Expr, []*ast.CallExpr) {
+	var links []*ast.CallExpr
+	for {
+		expr = ast.Unparen(expr)
+		call, _, recv := r.methodCall(md.info, expr)
+		if call == nil {
+			slices.Reverse(links)
+			return expr, links
+		}
+		links, expr = append(links, call), recv
+	}
+}
+
+// made is the field of a value that is made where it is written: a literal, or
+// a function that only returns one.
+func (r *fieldReader) made(md *methodDecl, expr ast.Expr, field string) (fieldValue, bool) {
+	call, is := expr.(*ast.CallExpr)
+	if !is {
+		return r.valueOfLiteral(md, md, expr, field, nil)
+	}
 	callee := r.declOf(md.info, call)
-	if callee == nil || r.busy[call] {
+	if callee == nil || callee.recv != nil || len(callee.decl.Body.List) != 1 {
 		return fieldValue{}, false
 	}
-	r.busy[call] = true
-	defer delete(r.busy, call)
-
-	stmts := callee.decl.Body.List
-	if callee.recv == nil {
-		if len(stmts) != 1 {
-			return fieldValue{}, false
-		}
-		ret, ok := stmts[0].(*ast.ReturnStmt)
-		if !ok || len(ret.Results) != 1 {
-			return fieldValue{}, false
-		}
-		return r.valueOfLiteral(md, callee, ret.Results[0], field, call)
-	}
-
-	_, _, recv := r.methodCall(md.info, call)
-	if recv == nil || !returnsReceiver(callee) {
+	ret, is := callee.decl.Body.List[0].(*ast.ReturnStmt)
+	if !is || len(ret.Results) != 1 {
 		return fieldValue{}, false
 	}
-	set, ok := r.setBy(callee, field)
-	switch {
-	case !ok:
-		return fieldValue{}, false
-	case set == nil:
-		return r.valueOf(md, recv, field, call)
-	}
-	return r.scalar(md, callee, set, call)
+	return r.valueOfLiteral(md, callee, ret.Results[0], field, call)
 }
 
 // valueOfLiteral reads the field of `&T{…}` in the function in, whose
@@ -545,35 +561,33 @@ func (r *fieldReader) chain(md *methodDecl, call *ast.CallExpr, field string) (l
 	}
 }
 
-// varWrite is the last write of a variable that is sure to have run before a use.
-type varWrite struct {
-	at    ast.Node
-	value ast.Expr // what the variable is given
-	field ast.Expr // or what its field is set to
-}
-
-// valueOfVariable follows the writes of a variable up to use. Each must be a
-// statement of a block that use is in, and the variable must go nowhere else
-// before: every other way it appears ahead of use, or inside it, must be one
-// that is understood here, or nothing is said. self is the mention of the
-// variable that is being asked about; it is not one of those ways.
+// valueOfVariable is the field of a variable when use is reached. The variable
+// is the method's own receiver, or is declared once with a value made there.
+// Every other way it is mentioned ahead of use must be a whole statement of a
+// block that use is in, which calls its methods or sets its field, or a read of
+// a field: any other mention can give it a second name, and nothing is said.
+// self is the mention that is being asked about.
 func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field string, use ast.Node, self ast.Expr) (fieldValue, bool) {
-	if v, ok := obj.(*types.Var); !ok || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() || r.reading[use] {
+	if v, ok := obj.(*types.Var); !ok || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() {
 		return fieldValue{}, false
 	}
-	r.reading[use] = true
-	defer delete(r.reading, use)
 	parents := r.parentsOf(md.decl)
 	// The whole chain is evaluated with use, its arguments before it runs.
 	whole := use
 	if call, is := use.(*ast.CallExpr); is {
 		whole = chainTop(parents, call)
 	}
+	sending := whole
+	for {
+		if _, is := sending.(ast.Stmt); is || parents[sending] == nil {
+			break
+		}
+		sending = parents[sending]
+	}
 
 	// The blocks and loops around use.
 	around := map[ast.Node]bool{}
 	var loops []ast.Node
-	var lit *ast.FuncLit
 	body := md.decl.Body // of the function use is directly in
 	inner := false
 	for n := use; n != nil; n = parents[n] {
@@ -588,8 +602,6 @@ func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field st
 			if !encloses(x.Body, declaredAt(obj)) {
 				loops = append(loops, x)
 			}
-		case *ast.DeferStmt, *ast.GoStmt:
-			return fieldValue{}, false // runs later than it is written
 		case *ast.FuncLit:
 			if !inner {
 				body, inner = x.Body, true
@@ -599,120 +611,183 @@ func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field st
 			if obj.Pos() < x.Pos() || obj.Pos() >= x.End() {
 				return fieldValue{}, false
 			}
-			if lit == nil && declares(md.info, x, obj) {
-				lit = x
-			}
 		}
 	}
 	if jumps(body) {
 		return fieldValue{}, false
 	}
 
-	// What it holds before any write in sight.
 	var value fieldValue
-	known := false
-	switch {
-	case obj == md.recv:
-		value, known = fieldValue{inherit: true}, true
-	case lit != nil:
-		value, known = r.handedTo(md, lit, field)
+	known := obj == md.recv
+	if known {
+		value = fieldValue{inherit: true}
 	}
-
 	ok := true
-	var last varWrite // in source order
+	var last ast.Node // the last write, in source order
 	inLoop := func(n ast.Node) bool {
 		return slices.ContainsFunc(loops, func(l ast.Node) bool { return encloses(l, n) })
 	}
-	// unsure gives up on a use of the variable that cannot be followed, unless
-	// it comes after.
-	unsure := func(n ast.Node) {
-		ok = ok && n.Pos() > whole.End() && !inLoop(n)
-	}
-	note := func(w varWrite) {
+	// note takes stmt as a write of the field.
+	note := func(stmt ast.Stmt, write func() (fieldValue, bool)) {
 		// The other branch of a loop ran in an earlier round.
-		if otherBranch(parents, w.at, use) && !inLoop(w.at) {
+		if otherBranch(parents, stmt, use) && !inLoop(stmt) {
 			return
 		}
-		stmt, is := w.at.(ast.Stmt)
-		if w.at.Pos() > use.Pos() || encloses(w.at, use) || !is || !around[parents[stmt]] {
-			unsure(w.at)
+		if stmt.Pos() > use.Pos() || !around[parents[stmt]] {
+			ok = ok && stmt.Pos() > whole.End() && !inLoop(stmt)
 			return
 		}
-		last, known = w, true
+		if v, is := write(); is && (last == nil || last.Pos() < stmt.Pos()) {
+			value, known, last = v, true, stmt
+		} else if !is {
+			ok = false
+		}
 	}
 	ast.Inspect(md.decl.Body, func(n ast.Node) bool {
 		id, is := n.(*ast.Ident)
 		if !is || md.info.Uses[id] != obj && md.info.Defs[id] != obj || ast.Expr(id) == self {
 			return true
 		}
-		switch p := parents[id].(type) {
-		case *ast.AssignStmt:
-			i := slices.Index(p.Lhs, ast.Expr(id))
+		if md.info.Defs[id] == obj {
+			if stmt, made, is := declaredWith(parents, id); is {
+				if root, _ := r.unchain(md, made); !isIdent(root) {
+					note(stmt, func() (fieldValue, bool) { return r.valueOf(md, made, field, stmt) })
+					return true
+				}
+			}
+			ok = false // another value's name, or a parameter
+			return true
+		}
+		sel, isSel := parents[id].(*ast.SelectorExpr)
+		read := isSel && !methodValue(md.info, sel) && !writtenTo(parents, sel)
+		// What follows use cannot change what it saw.
+		if id.Pos() > whole.End() && !inLoop(id) {
+			return true
+		}
+		if encloses(sending, id) {
+			ok = ok && read
+			return true
+		}
+		if _, returned := parents[id].(*ast.ReturnStmt); returned || read || r.keptUnder(md, parents[id], id, obj) {
+			return true
+		}
+		switch {
+		case !isSel:
+			ok = false
+		case !methodValue(md.info, sel):
+			a, is := parents[sel].(*ast.AssignStmt)
 			switch {
-			case i < 0 || len(p.Lhs) != len(p.Rhs):
-				unsure(id)
-			case !encloses(p.Rhs[i], use):
-				note(varWrite{at: p, value: p.Rhs[i]})
-			}
-		case *ast.ValueSpec:
-			i := slices.Index(p.Names, id)
-			if decl, is := parents[parents[p]].(*ast.DeclStmt); is && i >= 0 && len(p.Names) == len(p.Values) {
-				note(varWrite{at: decl, value: p.Values[i]})
-			} else {
-				unsure(id)
-			}
-		case *ast.Field: // where a func literal declares it
-		case *ast.SelectorExpr:
-			if call, is := parents[p].(*ast.CallExpr); is && call.Fun == p {
-				leaves, same := r.chain(md, call, field)
-				top := chainTop(parents, call)
-				switch s := parents[top].(type) {
-				case *ast.ExprStmt:
-					if !leaves {
-						note(varWrite{at: s, value: top})
-					}
-				case *ast.AssignStmt:
-					// `b = b.WithStatus(…)` is noted at its left side.
-					i := slices.Index(s.Rhs, top)
-					switch {
-					case i >= 0 && len(s.Lhs) == len(s.Rhs) && usesObject(md.info, s.Lhs[i], obj):
-					case same:
-						unsure(id) // another name for the variable
-					case !leaves:
-						note(varWrite{at: s, value: top})
-					}
-				default:
-					if !leaves || same {
-						unsure(id)
-					}
-				}
-				return true
-			} else if methodValue(md.info, p) {
-				unsure(id) // bound to be called later
-				return true
-			}
-			if p.Sel.Name == field && writtenTo(parents, p) {
-				a, is := parents[p].(*ast.AssignStmt)
-				if is && a.Tok == token.ASSIGN && len(a.Lhs) == 1 && len(a.Rhs) == 1 {
-					note(varWrite{at: a, field: a.Rhs[0]})
-				} else {
-					unsure(id)
-				}
+			case !is || a.Tok != token.ASSIGN || len(a.Lhs) != 1 || len(a.Rhs) != 1:
+				ok = ok && sel.Sel.Name != field
+			case sel.Sel.Name == field:
+				note(a, func() (fieldValue, bool) { return r.scalar(md, md, a.Rhs[0], nil) })
 			}
 		default:
-			unsure(id) // handed elsewhere
+			r.calledOn(md, sel, obj, field, note, func() { ok = false })
 		}
 		return true
 	})
-	switch {
-	case !ok || !known:
-		return fieldValue{}, false
-	case last.field != nil:
-		return r.scalar(md, md, last.field, nil)
-	case last.value != nil:
-		return r.valueOf(md, last.value, field, last.at)
+	return value, ok && known
+}
+
+// calledOn takes a chain of calls on a variable, which starts at sel: a whole
+// statement, whose result is dropped or kept under the same name.
+func (r *fieldReader) calledOn(md *methodDecl, sel *ast.SelectorExpr, obj types.Object, field string,
+	note func(ast.Stmt, func() (fieldValue, bool)), unsure func()) {
+	parents := r.parentsOf(md.decl)
+	first, is := parents[sel].(*ast.CallExpr)
+	if !is || first.Fun != sel {
+		unsure()
+		return
 	}
-	return value, true
+	top := chainTop(parents, first)
+	stmt, is := parents[top].(ast.Stmt)
+	kept := false
+	switch s := stmt.(type) {
+	case *ast.ExprStmt:
+	case *ast.AssignStmt:
+		kept = len(s.Lhs) == 1 && len(s.Rhs) == 1 && usesObject(md.info, s.Lhs[0], obj)
+		is = kept
+	default:
+		is = false
+	}
+	root, links := r.unchain(md, top)
+	// Elsewhere than in a statement of its own, only calls that leave the field
+	// alone, with a result that cannot hold the receiver: switch b.encoding() {.
+	if !is && isIdent(root) && !slices.ContainsFunc(links, func(link *ast.CallExpr) bool {
+		_, callee, _ := r.methodCall(md.info, link)
+		set, known := r.setBy(callee, field)
+		return !known || set != nil
+	}) && basicResult(r.methodCall(md.info, top)) {
+		return
+	}
+	if !is || !isIdent(root) {
+		unsure()
+		return
+	}
+	for i, link := range links {
+		_, callee, _ := r.methodCall(md.info, link)
+		// A value receiver works on a copy, which only a kept result brings back.
+		if !kept && !pointerReceiver(callee) {
+			return
+		}
+		set, known := r.setBy(callee, field)
+		if !known || (kept || i+1 < len(links)) && !returnsReceiver(callee) {
+			unsure()
+			return
+		}
+		if set != nil {
+			note(stmt, func() (fieldValue, bool) { return r.scalar(md, callee, set, link) })
+		}
+	}
+}
+
+// keptUnder reports whether id is where a chain on the variable puts its
+// result back, as in `b = b.WithStatus(201)`.
+func (r *fieldReader) keptUnder(md *methodDecl, parent ast.Node, id *ast.Ident, obj types.Object) bool {
+	a, is := parent.(*ast.AssignStmt)
+	if !is || a.Tok != token.ASSIGN || len(a.Lhs) != 1 || len(a.Rhs) != 1 || a.Lhs[0] != ast.Expr(id) {
+		return false
+	}
+	root, links := r.unchain(md, a.Rhs[0])
+	return len(links) > 0 && usesObject(md.info, root, obj)
+}
+
+// basicResult reports whether a method call gives nothing that could hold its
+// receiver: no result, or only numbers, strings and booleans.
+func basicResult(_ *ast.CallExpr, callee *methodDecl, _ ast.Expr) bool {
+	fn, ok := callee.info.Defs[callee.decl.Name].(*types.Func)
+	if !ok {
+		return false
+	}
+	results := fn.Type().(*types.Signature).Results()
+	for i := range results.Len() {
+		if _, basic := results.At(i).Type().Underlying().(*types.Basic); !basic {
+			return false
+		}
+	}
+	return true
+}
+
+// declaredWith is the statement that declares id with a value, and the value.
+func declaredWith(parents map[ast.Node]ast.Node, id *ast.Ident) (ast.Stmt, ast.Expr, bool) {
+	switch p := parents[id].(type) {
+	case *ast.AssignStmt:
+		if i := slices.Index(p.Lhs, ast.Expr(id)); i >= 0 && len(p.Lhs) == len(p.Rhs) {
+			return p, p.Rhs[i], true
+		}
+	case *ast.ValueSpec:
+		decl, is := parents[parents[p]].(*ast.DeclStmt)
+		if i := slices.Index(p.Names, id); is && i >= 0 && len(p.Names) == len(p.Values) {
+			return decl, p.Values[i], true
+		}
+	}
+	return nil, nil, false
+}
+
+func isIdent(e ast.Expr) bool {
+	_, ok := e.(*ast.Ident)
+	return ok
 }
 
 // otherBranch reports whether a and b are in two branches of one if or switch,
@@ -748,48 +823,6 @@ func chainTop(parents map[ast.Node]ast.Node, call *ast.CallExpr) ast.Expr {
 		}
 		top = outer
 	}
-}
-
-// handedTo is the field of the parameter of a func literal that is given to a
-// method of the chain, which calls it with its own receiver:
-//
-//	New(w).Cached(tag, func(b *Builder) { b.Write() })
-func (r *fieldReader) handedTo(md *methodDecl, lit *ast.FuncLit, field string) (fieldValue, bool) {
-	call, ok := r.parentsOf(md.decl)[lit].(*ast.CallExpr)
-	if !ok {
-		return fieldValue{}, false
-	}
-	_, callee, recv := r.methodCall(md.info, call)
-	i := slices.Index(call.Args, ast.Expr(lit))
-	if callee == nil || i < 0 || lit.Type.Params.NumFields() != 1 {
-		return fieldValue{}, false
-	}
-	fn := paramObject(callee, i)
-	calls, inherits := 0, true
-	parents := r.parentsOf(callee.decl)
-	ast.Inspect(callee.decl.Body, func(n ast.Node) bool {
-		if id, is := n.(*ast.Ident); is && fn != nil && callee.info.Uses[id] == fn {
-			if c, is := parents[id].(*ast.CallExpr); !is || c.Fun != ast.Expr(id) {
-				inherits = false // kept, to be called some other time
-			}
-		}
-		c, is := n.(*ast.CallExpr)
-		if !is || !usesObject(callee.info, c.Fun, fn) {
-			return true
-		}
-		calls++
-		if len(c.Args) != 1 || !usesObject(callee.info, c.Args[0], callee.recv) {
-			inherits = false
-			return true
-		}
-		v, ok := r.valueOfVariable(callee, callee.recv, field, c, c.Args[0])
-		inherits = inherits && ok && v.inherit
-		return true
-	})
-	if calls == 0 || !inherits {
-		return fieldValue{}, false
-	}
-	return r.valueOf(md, recv, field, call)
 }
 
 func (r *fieldReader) parentsOf(fd *ast.FuncDecl) map[ast.Node]ast.Node {
@@ -951,13 +984,4 @@ func paramIndex(md *methodDecl, obj types.Object) int {
 // declaredAt is the point a variable is declared at, as a node.
 func declaredAt(obj types.Object) ast.Node {
 	return &ast.Ident{NamePos: obj.Pos()}
-}
-
-func declares(info *types.Info, lit *ast.FuncLit, obj types.Object) bool {
-	for _, field := range lit.Type.Params.List {
-		if slices.ContainsFunc(field.Names, func(name *ast.Ident) bool { return info.Defs[name] == obj }) {
-			return true
-		}
-	}
-	return false
 }

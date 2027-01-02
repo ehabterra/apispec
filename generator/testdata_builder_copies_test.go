@@ -45,8 +45,9 @@ func TestTestdata_BuilderCopies(t *testing.T) {
 		"GET /items":  "204 401 406",
 		"POST /mount": "202 406",
 		// A recursion reached from two arms of a method dispatch.
-		"GET /arms":  "400 406",
-		"POST /arms": "401 406",
+		"GET /arms":     "400 406",
+		"POST /arms":    "401 406",
+		"GET /recorded": "200",
 	} {
 		verb, path, _ := strings.Cut(at, " ")
 		got := strings.Join(slices.Sorted(maps.Keys(opAt(t, out, verb, path).Responses)), " ")
