@@ -43,7 +43,7 @@ func TestTestdata_NamedRenderer(t *testing.T) {
 		"/method":       {"201": user},
 		"/body-first":   {"201": user},
 		"/request":      {"200": user},
-		"/converted":    {"default": user}, // the status is not read through int(code)
+		"/converted":    {"201": user},
 		"/by-name":      {"200": user},
 		"/number":       {"200": `application/json {"type":"integer","format":"int64"}`},
 		"/two":          {"200": user, "400": ref("Problem")},

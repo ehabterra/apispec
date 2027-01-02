@@ -1901,6 +1901,23 @@ type PackageVar struct {
 	Name int
 }
 
+// ConversionKind is what a type conversion does to its value.
+type ConversionKind uint8
+
+const (
+	// ConversionOther is a conversion that says nothing of the value.
+	ConversionOther ConversionKind = iota
+	// ConversionCodePoint turns an integer into a string: `string(rune(47))` is
+	// "/", the character with that code point, not the digits. Every other
+	// conversion to a string type keeps the text it is given, so this is the one
+	// a reader of the value must not look through.
+	ConversionCodePoint
+	// ConversionKeepsInteger is from one integer type to another that holds
+	// every value of the first, on every platform: int(code) with
+	// `type Code int` is the number it is given, int8(code) need not be.
+	ConversionKeepsInteger
+)
+
 // CallArgument represents a function call argument or expression
 type CallArgument struct {
 	// Keep the cached string header off arguments whose ID is never requested.
@@ -1945,18 +1962,16 @@ type CallArgument struct {
 	// signature the type checker did not give.
 	HandlerParam HandlerParamKind `yaml:"-"`
 
-	// CodePoint records, for a type conversion, that it turns an integer into
-	// a string: `string(rune(47))` is "/", the character with that code point,
-	// not the digits. Every other conversion to a string type keeps the text it
-	// is given, so this is the one a reader of the value must not look through.
-	// Beside Spread for the same padding.
-	CodePoint bool `yaml:"-"`
+	// Conversion records, for a type conversion, what it does to the value it
+	// is given, where a reader of the value has to know. Beside Spread for the
+	// same padding.
+	Conversion ConversionKind `yaml:"-"`
 
 	// Local records, for an identifier, that it names a variable declared in a
 	// function body or as a named result, never a parameter. A call's
 	// ParamArgMap binds by name, and inside `{ v := wrap(v); Encode(v) }` the
 	// name v is a parameter's only by coincidence: the caller's argument for
-	// that parameter is not what the identifier holds. Beside CodePoint for the
+	// that parameter is not what the identifier holds. Beside Conversion for the
 	// same padding.
 	Local bool `yaml:"-"`
 
