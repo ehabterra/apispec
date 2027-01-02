@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A body is documented for every status it is sent with.** With `case 401, 403:`
+  around `w.WriteHeader(code)` and a body, or a status assigned on two paths
+  (`code := 401; if ... { code = 403 }`), only the last status had the body
+  (#1041, #1010, thanks @ryzetv7505 in #1047).
 - **A status that a helper converts is read.** With `type Code int` and
   `w.WriteHeader(int(code))`, the response was documented under `default`, without
   a status. A conversion to an integer type that holds every value of the first
