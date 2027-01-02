@@ -140,6 +140,8 @@ func AnalyzeGuarded(pkgs []*packages.Package, run *runguard.Guard) (res *Result)
 	// function is reached later in the program, the program is read again.
 	read := func(start []*ssa.Function) {
 		var before map[*types.Func]bool
+		// A reading that is read again is discarded, and what it counted with it.
+		from := sl.unrolled
 		for range maxReadings - 1 {
 			in := readOnce(sl, start, before)
 			res.Instrs += in.instrs
@@ -147,7 +149,12 @@ func AnalyzeGuarded(pkgs []*packages.Package, run *runguard.Guard) (res *Result)
 				finish(in)
 				return
 			}
-			before = in.seen
+			if sl.spent() { // another reading would take its loops as a whole
+				in.cutShort = true
+				finish(in)
+				return
+			}
+			before, sl.unrolled = in.seen, from
 		}
 		in := readOnce(sl, start, before)
 		res.Instrs += in.instrs

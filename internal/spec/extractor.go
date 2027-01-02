@@ -399,6 +399,11 @@ type ResponseInfo struct {
 	// fixed default. Empty when it depends on bytes the analysis cannot see
 	// (see documentUndeclaredRawBytes).
 	RawMediaType string
+	// mediaTypeByName marks raw bytes whose media type is only what the helper's
+	// name says (see writtenByCode). It is no declaration: one of the handler's
+	// or the helper's that is in effect describes the bytes, and without one
+	// they are a body of that type beside whatever else the status carries.
+	mediaTypeByName bool
 
 	// DeclarationOnly marks a Content-Type declaration for a media type a
 	// serializer can produce (application/xml, application/yaml, text/plain).
@@ -3588,6 +3593,11 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites []codePos
 		// detached is the response's own (see ResponseInfo.detached).
 		detached func() bool
+		// byName is set on a body that is known only by the helper's name.
+		byName bool
+		// depthCaller and depthChain say how deep the statement counts: where it
+		// is, or for a write that replaces a by-name body, where that was.
+		depthCaller, depthChain string
 	}
 
 	// Pairing compares fragments with each other, so it can run long without
@@ -3618,6 +3628,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites := make([]codePos, 0, len(cand.sites)+1)
 		sites = append(sites, cand.sites...)
 		sites = append(sites, codePos{file: file, line: line, col: col})
+		byName := e.matchedByName(cand.node)
 		siteID := cand.node.GetEdge().Callee.ID()
 		caller := cand.node.GetEdge().Caller.BaseID()
 		// Pairing reads positions in the frame's own function: a dispatched
@@ -3658,10 +3669,40 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// to the right verb branch.
 			resp.File, resp.Line = file, line
 			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached})
+			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached, byName: byName, depthCaller: caller, depthChain: cand.chain})
 		}
 	}
 	route.Response = saved
+	// What the helper's own code sends wins over what its name says. Looked up by
+	// call site: a helper used everywhere gives thousands of fragments.
+	type siteKey struct {
+		at    codePos
+		depth int
+	}
+	named := map[siteKey][]int{}
+	for i := range frags {
+		if n := len(frags[i].sites); frags[i].byName && n > 0 {
+			key := siteKey{frags[i].sites[n-1], n}
+			named[key] = append(named[key], i)
+		}
+	}
+	if len(named) > 0 {
+		written := map[*ResponseInfo]bool{}
+		for i := range frags {
+			g := &frags[i]
+			for n := len(g.sites) - 1; n > 0; n-- {
+				for _, at := range named[siteKey{g.sites[n-1], n}] {
+					if f := &frags[at]; writtenByCode(f.resp, f.sites, g.resp, g.sites) {
+						written[f.resp] = true
+						// Outer calls come later and win: the write stands
+						// where the outermost name it replaces stood.
+						g.depthCaller, g.depthChain = f.caller, f.chain
+					}
+				}
+			}
+		}
+		frags = slices.DeleteFunc(frags, func(f fragment) bool { return written[f.resp] })
+	}
 	var readable [][]codePos
 	for _, f := range frags {
 		if f.resp.HeaderDeclaration && !f.resp.runtimeByName {
@@ -3727,6 +3768,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// fragment -> the status it was stored under: the response it is sent as,
 	// which is what a header write it follows is attached to (issue #363).
 	sentAs := map[*fragment]int{}
+	// Bytes under a name's media type that no declaration describes. Stored
+	// last: beside raw bytes, what those are sent as is not known until then.
+	type namedBytes struct {
+		resp   *ResponseInfo
+		stated bool
+	}
+	var byName []namedBytes
 	store := func(resp *ResponseInfo, statusStated bool) {
 		poll()
 		slot := fmt.Sprintf("%d", resp.StatusCode)
@@ -4080,7 +4128,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// declarationOf returns the Content-Type declaration that describes raw
 	// bytes. nil when the bytes declare their own media type, when nothing
 	// declares one, or when the declaration already sits in the bytes' slot,
-	// where store pairs them.
+	// where store pairs them. Bytes under a name's media type are the
+	// exception: sharing a slot with a declaration does not show that it is in
+	// effect where they are written.
 	//
 	// always reports, as inEffect does, whether the bytes always follow the
 	// declaration.
@@ -4089,7 +4139,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			return nil, false
 		}
 		d, always = inEffect(f)
-		if d != nil && d.resp.StatusCode == f.resp.StatusCode && !d.resp.DeclarationOnly {
+		if d != nil && d.resp.StatusCode == f.resp.StatusCode && !d.resp.DeclarationOnly && !f.resp.mediaTypeByName {
 			return nil, false
 		}
 		return d, always
@@ -4153,6 +4203,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		d, always := declarationOf(f)
 		if d == nil {
+			if f.resp.mediaTypeByName {
+				cp := *f.resp
+				cp.RawBytes = false
+				byName = append(byName, namedBytes{&cp, statusStated})
+				return
+			}
 			store(f.resp, statusStated)
 			return
 		}
@@ -4176,7 +4232,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		// streams under the declaration's own status — `if ok { io.Copy(w,
 		// src); return }` — still describe them, but leave that default-status
 		// response as real as before.
-		if always {
+		// A declaration of the bytes' own status stays where they are stored.
+		if always && d.resp.StatusCode != f.resp.StatusCode {
 			moved[d.resp] = true
 		}
 	}
@@ -4513,7 +4570,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	if len(unpaired) > 0 {
 		depths := e.handlerCallDepths(route)
 		depthOf := func(f *fragment) int {
-			if d, ok := depths[f.caller]; ok {
+			if d, ok := depths[f.depthCaller]; ok {
 				return d
 			}
 			return 1 << 20 // unreachable from the handler: deepest possible
@@ -4566,7 +4623,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				continue
 			}
 			// One sent to a recorder is no response of the handler's.
-			if d := frameDepth(g.chain); (ownDepth < 0 || d < ownDepth) && !isDetached(g) {
+			if d := frameDepth(g.depthChain); (ownDepth < 0 || d < ownDepth) && !isDetached(g) {
 				ownDepth = d
 			}
 		}
@@ -4705,6 +4762,16 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		if resp != nil && resp.RawBytes && !resp.MediaTypeDeclared {
 			documentUndeclaredRawBytes(resp)
 		}
+	}
+	for _, n := range byName {
+		cur := route.Response[strconv.Itoa(n.resp.StatusCode)]
+		if cur == nil || bodyless(cur) || cur.ContentType == n.resp.ContentType && len(cur.Alternates) == 0 {
+			store(n.resp, n.stated)
+			continue
+		}
+		merged := addAlternateMediaType(cur, n.resp)
+		merged.EntrySites = appendUniqueSites(appendUniqueSites(nil, cur.EntrySites), n.resp.EntrySites)
+		route.Response[strconv.Itoa(n.resp.StatusCode)] = merged
 	}
 
 	if len(headerWrites) == 0 {
@@ -5033,7 +5100,8 @@ func (e *Extractor) extractResponsesMatched(node TrackerNodeInterface, route *Ro
 	if idx := e.responseMatcherIndex(node); idx >= 0 {
 		// The match is memoized per edge; whether the call that entered this
 		// one is the write already is this node's own.
-		if p, ok := e.responseMatchers[idx].GetPattern().(ResponsePattern); ok && writtenByCaller(e.contextProvider, &p, node) {
+		if p, ok := e.responseMatchers[idx].GetPattern().(ResponsePattern); ok && (writtenByCaller(e.contextProvider, &p, node) ||
+			p.DestFromAnyArg && e.namedByStatus(idx, node.GetEdge())) {
 			return nil
 		}
 		return e.responseMatchers[idx].ExtractResponse(node, route)
@@ -6537,6 +6605,14 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			// the response must have been handed the writer somewhere (issue #302).
 			if !r.destResolver.AnyArgReachesWriter(node.GetEdge()) {
 				return nil
+			}
+			if i := r.namedBodyArg(node.GetEdge()); i != r.pattern.TypeArgIndex {
+				if i >= len(node.GetEdge().Args) {
+					return nil
+				}
+				shifted := *r
+				shifted.pattern.TypeArgIndex = i
+				r = &shifted
 			}
 		} else if dst, dstEdge := r.destination(node); dst != nil {
 			if r.destResolver.ShouldDrop(dst, dstEdge) {

@@ -39,6 +39,10 @@ type slicer struct {
 	scanned map[*ssa.Package]bool
 	failed  bool // a package could not be built
 	run     *runguard.Guard
+	// unrolled counts the rounds read one by one. Each is read in a context of
+	// its own, with what it makes kept apart, and maxRounds bounds only one
+	// loop: nested and recursive loops multiply it (#1308).
+	unrolled int
 
 	funcs   []*ssa.Function
 	known   map[*ssa.Function]bool
@@ -300,6 +304,10 @@ func (s *slicer) namesRouter(o types.Object) bool {
 	}
 	return false
 }
+
+// spent reports that no more rounds are read one by one: loops are read as a
+// whole, as those whose end is not known are.
+func (s *slicer) spent() bool { return s.unrolled >= maxUnrolled }
 
 // build makes the SSA form of a package and records its calls. It is also used
 // later, for a package that turns out to hold a small helper.

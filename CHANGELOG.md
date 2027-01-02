@@ -62,12 +62,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. A symbolic link, the
   file's mode and a pipe or device as `--output` work as before (#1298).
+- **Following the routers ends for loops inside a function that calls itself.**
+  Each of their rounds was read on its own, and the rounds multiply, so a
+  20-line program did not end. At most 200,000 rounds are read one by one now; a
+  run that reaches that says routes can be missing (#1308).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
   and, for a helper that writes, no response. Nothing reported it. Each type
   argument is read in the function that wrote it, so helpers that all call their
   parameter `T` don't mix (#1150).
+- **A helper of your own called `JSON`, `Data` or `XML` has no invented response.**
+  In net/http and httprouter projects, `JSON(w, 201, user)` documented a `200` with
+  an integer beside the real `201`, `JSON(w, user, 201)` the user with both, and
+  `JSON(w, r, user)` the request as the body. With two such calls in a handler, the
+  error body could replace the one of the `200`. What the helper's own code sends is
+  documented now, and `slog.String("path", p)` in it is no response (#1290).
 - **Two middlewares that ask for two scopes of one scheme are both documented.**
   With a mapping to `oauth: [read]` and one to `oauth: [write]`, a route behind
   both asked for `write` only.
