@@ -47,6 +47,7 @@ func (e *Extractor) walkUnmet(routes []*RouteInfo) []*RouteInfo {
 			}
 			file, _, _ := parsePosition(site)
 			for _, edge := range edges[file] {
+				e.run.Check()
 				if e.contextProvider.GetString(edge.Position) != site || !e.isRegistration(edge) {
 					continue
 				}
@@ -157,6 +158,30 @@ func (e *Extractor) unmetReports() (out []UnresolvedPathRoute) {
 			Path: p.Path, Method: method, Handler: p.Handler, Position: at,
 			Reason: "the program serves it, but the call that registers it is not read",
 		})
+	}
+	return out
+}
+
+// unreadHandlerReports are the documented routes that say nothing of their
+// handler: what was read at their registration belongs to other routes of the
+// same wrapper.
+func (e *Extractor) unreadHandlerReports() (out []UnresolvedPathRoute) {
+	seen := map[string]bool{}
+	for _, p := range e.unreadHandlers {
+		method, at := "", ""
+		if len(p.Verbs) > 0 {
+			method = p.Verbs[0]
+		}
+		if len(p.Sites) > 0 {
+			at = p.Sites[len(p.Sites)-1]
+		}
+		if key := method + " " + p.Path; !seen[key] {
+			seen[key] = true
+			out = append(out, UnresolvedPathRoute{
+				Path: p.Path, Method: method, Position: at,
+				Reason: "its handler is not known at the call that registers it",
+			})
+		}
 	}
 	return out
 }

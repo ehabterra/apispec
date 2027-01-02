@@ -16,6 +16,7 @@ package spec
 
 import (
 	"regexp"
+	"slices"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
@@ -136,13 +137,136 @@ func (r *responseDestResolver) possibleWriter(arg *metadata.CallArgument, edge *
 // checker's answer, so a parameter or a field called Discard is never taken for
 // io.Discard.
 func (r *responseDestResolver) isSinkVar(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) bool {
-	return r.holdsOnlySinks(arg, edge, make(map[string]bool, 4))
+	return r.holdsOnlySinks(arg, edge, r.destinationRead(arg, edge), make(map[sinkRead]bool, 4))
+}
+
+// destinationRead is where a destination is read: where it is written in the
+// source, which for `enc := json.NewEncoder(dst)` is not the encode. The zero
+// point, which rules no write out, where the encoder variable was assigned more
+// than once: which factory call reaches the encode is not known.
+func (r *responseDestResolver) destinationRead(arg *metadata.CallArgument, edge *metadata.CallGraphEdge) readPoint {
+	if edge == nil {
+		return readPoint{}
+	}
+	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
+		arg = arg.X
+	}
+	if edge.ChainParent == nil && len(assignmentsAt(r.contextProvider, edge, edge.CalleeVarName)) > 1 {
+		return readPoint{}
+	}
+	if arg != nil && arg.Meta != nil {
+		if file, line, col := parsePosition(arg.GetPosition()); line > 0 {
+			return readPoint{pos: codePos{file: file, line: line, col: col}}
+		}
+	}
+	return callPoint(edge)
+}
+
+// sinkRead is one variable read at one point: the same name can hold different
+// things at two places.
+type sinkRead struct {
+	name string
+	at   readPoint
+}
+
+// reachingWrites returns the writes of name that can supply the value read at
+// at: every write assignmentsAt lists, less the ones assignmentsReachingAt rules
+// out, where source order and block nesting are enough to rule one out.
+func (r *responseDestResolver) reachingWrites(edge *metadata.CallGraphEdge, name string, at readPoint) []metadata.Assignment {
+	assigns := assignmentsAt(r.contextProvider, edge, name)
+	impl, ok := r.contextProvider.(*ContextProviderImpl)
+	if !ok || impl.meta == nil || !at.pos.valid() {
+		return assigns
+	}
+	// What a statement writes, it writes after everything in it is read: such a
+	// write neither supplies the value read nor replaces the one that does.
+	own := func(a metadata.Assignment) bool {
+		p := assignmentPos(impl.meta, &a)
+		if !p.valid() || p.file != at.pos.file {
+			return false
+		}
+		last := codePos{file: p.file, line: a.EndLine, col: a.EndCol}
+		return at.strict && p == at.pos ||
+			last.valid() && p.beforeOrAt(at.pos) && at.pos.beforeOrAt(last)
+	}
+	unwritten := slices.ContainsFunc(assigns, own)
+	if len(assigns) <= 1 && !unwritten || !writesRunInOrder(impl, edge, name, assigns, at.pos) {
+		return assigns
+	}
+	var again []metadata.Assignment
+	if unwritten {
+		// Unless a loop brings it round again, to be read on a later pass.
+		for _, a := range assigns {
+			if own(a) && impl.controlFlow().loops(assignmentPos(impl.meta, &a), codePos{}) {
+				again = append(again, a)
+			}
+		}
+		assigns = slices.DeleteFunc(slices.Clone(assigns), own)
+		// The first pass reads what no write shows, such as a parameter.
+		if len(assigns) == 0 {
+			return nil
+		}
+	}
+	reached := (&BasePatternMatcher{contextProvider: impl}).assignmentsReachingAt(assigns, at.pos)
+	return append(slices.Clip(reached), again...)
+}
+
+// writesRunInOrder reports whether source order says which writes of name ran
+// before the read at at. It does not past a `goto`, for a variable a `range`
+// clause writes, across a function literal (which runs when it is called), for a
+// write in the init statement of an `if` or a `switch`, between two arms of a
+// conditional that a loop runs again, or from a loop's body to its condition or
+// post statement, which are written above the body and run after it. Every write then counts: a body documented
+// once too often is better than one that is sent and lost.
+func writesRunInOrder(impl *ContextProviderImpl, edge *metadata.CallGraphEdge, name string, writes []metadata.Assignment, at codePos) bool {
+	if edge == nil {
+		return false
+	}
+	found := false
+	for _, frame := range []*metadata.Call{&edge.Caller, edge.ParentFunction} {
+		if frame == nil {
+			continue
+		}
+		var vars *metadata.InterfaceVars
+		switch fn, m := frameDecl(*frame); {
+		case fn != nil:
+			vars = fn.InterfaceVars
+		case m != nil:
+			vars = m.InterfaceVars
+		default:
+			continue
+		}
+		found = true
+		if vars != nil && (vars.Jumps || slices.ContainsFunc(vars.Vars, func(v metadata.InterfaceVar) bool {
+			return v.Name == name && v.Indirect
+		})) {
+			return false
+		}
+	}
+	flow := impl.controlFlow()
+	return found && !slices.ContainsFunc(writes, func(a metadata.Assignment) bool {
+		p := assignmentPos(impl.meta, &a)
+		return !p.valid() || p.file != at.file || !flow.sameLiteral(p, at) || !flow.inScope(p, at) ||
+			flow.loopHolds(p, at, codePos{}) && flow.exclusive(p, at) ||
+			headRunsAfter(flow, p, at)
+	})
+}
+
+// headRunsAfter reports whether one loop runs both positions again while no one
+// body of it holds them: one is in its condition or post statement.
+func headRunsAfter(flow *blockIndex, write, at codePos) bool {
+	region, again := flow.repeatedRegion(write, at)
+	return again && region.Kind == metadata.BlockLoop && !flow.loopHolds(write, at, codePos{})
 }
 
 // holdsOnlySinks reports whether everything arg may hold is a sink. A local
 // that is given the response writer on one path (`dst := w; if quiet { dst =
 // sink }`) sends its body on that path.
-func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, seen map[string]bool) bool {
+//
+// A variable is read at at (see destinationRead), and the value a write gave it
+// at that write: `out := dst` holds what dst held there. memo holds the answer per read, false
+// while it is being worked out, so a cycle (`a = b; b = a`) is not a sink.
+func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *metadata.CallGraphEdge, at readPoint, memo map[sinkRead]bool) bool {
 	for arg != nil {
 		if arg.Var != nil {
 			return r.holdsSink(arg.Var)
@@ -152,22 +276,24 @@ func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *
 			arg = arg.X
 		case metadata.KindIdent:
 			name := arg.GetName()
-			if seen[name] {
-				return false
+			read := sinkRead{name: name, at: at}
+			if sink, ok := memo[read]; ok {
+				return sink
 			}
-			// Marked for its own walk only: another path may lead here again.
-			seen[name] = true
-			defer delete(seen, name)
+			memo[read] = false
 			if addressedLocal(edge, name) {
 				return false // `replace(&dst, w)` stores what no assignment shows
 			}
-			assigns := assignmentsAt(r.contextProvider, edge, name)
+			assigns := r.reachingWrites(edge, name, at)
 			for i := range assigns {
-				if !r.holdsOnlySinks(&assigns[i].Value, edge, seen) {
+				next := readPoint{pos: assignmentPos(r.metadata(), &assigns[i]), strict: true}
+				if !r.holdsOnlySinks(&assigns[i].Value, edge, next, memo) {
 					return false
 				}
 			}
-			return len(assigns) > 0
+			sink := len(assigns) > 0 && r.coveredBy(assigns, at)
+			memo[read] = sink
+			return sink
 		case metadata.KindSelector:
 			// Metadata read back from YAML names no variable; a selector on a
 			// package still says which one it is.
@@ -179,6 +305,28 @@ func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *
 		}
 	}
 	return false
+}
+
+// coveredBy reports whether every path to the read passes one of these writes:
+// one of them runs on every path ahead of it, or the arms of a conditional
+// rewrite the variable between them. Otherwise it can still hold something no
+// write records, such as a parameter's value, and is not proven to be a sink.
+// Missing positions answer true, as the block facts do.
+func (r *responseDestResolver) coveredBy(assigns []metadata.Assignment, at readPoint) bool {
+	impl, ok := r.contextProvider.(*ContextProviderImpl)
+	if !ok || impl.meta == nil || !at.pos.valid() {
+		return true
+	}
+	flow := impl.controlFlow()
+	writes := make([]codePos, 0, len(assigns))
+	for i := range assigns {
+		p := assignmentPos(impl.meta, &assigns[i])
+		if flow.dominates(p, at.pos) && flow.inScope(p, at.pos) {
+			return true
+		}
+		writes = append(writes, p)
+	}
+	return flow.rewrittenBefore(flow.declEntry(at.pos), writes, at.pos)
 }
 
 // addressedLocal reports whether the function a call is in takes the address of
@@ -249,7 +397,9 @@ func (r *responseDestResolver) AnyArgReachesWriter(edge *metadata.CallGraphEdge)
 		return true // no writer types configured: gate is off, keep everything
 	}
 	for _, arg := range edge.Args {
-		if arg == nil {
+		// A literal has no provenance to resolve, and is no writer either:
+		// slog.String("ip", ip) sends nothing (issue #1290).
+		if arg == nil || arg.GetKind() == metadata.KindLiteral {
 			continue
 		}
 		if r.reachesWriter(arg, edge, make(map[string]bool, 4)) {
@@ -260,6 +410,15 @@ func (r *responseDestResolver) AnyArgReachesWriter(edge *metadata.CallGraphEdge)
 		}
 	}
 	return false
+}
+
+// isExchange reports whether arg is the request or the response writer itself.
+func (r *responseDestResolver) isExchange(arg *metadata.CallArgument) bool {
+	if arg == nil {
+		return false
+	}
+	t := arg.GetType()
+	return t != "" && (matchAny(r.requestTypeREs, t) || matchAny(r.writerTypeREs, t))
 }
 
 // reachesWriter reports whether the destination's provenance includes a value

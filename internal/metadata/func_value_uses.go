@@ -36,6 +36,7 @@ func (m *Metadata) recordFuncValueUses(pkgs map[string]map[string]*ast.File, fil
 	for _, pkgName := range slices.Sorted(maps.Keys(pkgs)) {
 		files := pkgs[pkgName]
 		for _, fileName := range slices.Sorted(maps.Keys(files)) {
+			m.Guard().Check()
 			file := files[fileName]
 			info := fileToInfo[file]
 			if info == nil {
@@ -70,6 +71,7 @@ func (m *Metadata) recordFuncValueUses(pkgs map[string]map[string]*ast.File, fil
 	}
 	// An interface method may run any declared method that can stand for it.
 	for used := range viaInterface {
+		m.Guard().Check()
 		for _, fn := range methods[used.Name()] {
 			if standsFor(fn, used) {
 				addTo(m.FuncValueUses, fn.FullName(), "")

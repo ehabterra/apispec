@@ -24,6 +24,7 @@ package routermodel
 import (
 	"cmp"
 	"fmt"
+	runguard "github.com/ehabterra/apispec/internal/guard"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -95,6 +96,8 @@ type Result struct {
 	Mounts []string
 	Notes  []Note
 	Instrs int // instructions read, the measure of cost
+	// Spent counts every step of the model against Budget, see meter.
+	Spent, Budget int
 	// Cut says why the model did not read everything, so routes may be missing.
 	// Empty when it did.
 	Cut string
@@ -107,14 +110,69 @@ const maxPlaces = 512
 
 // Analyze reads the programs in pkgs. Without a main package, every function
 // that registers routes and that nothing calls is a start.
-func Analyze(pkgs []*packages.Package) (res *Result) {
+func Analyze(pkgs []*packages.Package) *Result { return AnalyzeGuarded(pkgs, nil) }
+
+// AnalyzeGuarded is Analyze inside a run that has a guard. A stop leaves it by
+// panicking, which the caller must recover: see the guard package's Is.
+func AnalyzeGuarded(pkgs []*packages.Package, run *runguard.Guard) (res *Result) {
 	// The model runs beside the engine and must never be able to stop it.
 	defer func() {
 		if r := recover(); r != nil {
+			if runguard.Is(r) {
+				panic(r) // the run is stopped, which is not a fault of the model
+			}
 			res = &Result{Cut: fmt.Sprint("an internal error: ", r)}
 		}
 	}()
-	sl := newSlicer(pkgs, newTable())
+	return analyzeWithBudget(pkgs, run, budget(pkgs))
+}
+
+// analyzeWithBudget is AnalyzeGuarded with the work it may do.
+func analyzeWithBudget(pkgs []*packages.Package, run *runguard.Guard, m *meter) (res *Result) {
+	// A model that is over its budget is left as a whole: a part of it would
+	// document some routes one way and some the other.
+	defer func() {
+		r := recover()
+		if over, ok := r.(overBudget); ok {
+			res = &Result{Cut: over.why()}
+		} else if r != nil {
+			panic(r)
+		}
+		res.Spent, res.Budget = m.spent, m.limit
+	}()
+	sl := newSlicer(pkgs, newTable(), run)
+	sl.meter = m
+	// A program is first read round by round. One too large for that is read
+	// again with the loops that multiply read as a whole, and says so. What ends
+	// within the limits is not touched by the second way of reading (#1308).
+	sl.first = true
+	res, over := readPrograms(pkgs, sl)
+	if over {
+		// From the start: the first reading builds packages as it reaches them
+		// and remembers what it found there, and that must not depend on where
+		// it was given up.
+		sl = newSlicer(pkgs, newTable(), run)
+		sl.whole, sl.meter = true, m
+		res, _ = readPrograms(pkgs, sl)
+		res.Lost = cmp.Or(res.Lost, tooManyRounds)
+	}
+	return res
+}
+
+// overLimit ends the first reading of a program.
+type overLimit struct{}
+
+// readPrograms reads every program in pkgs. over reports that the first reading
+// was given up, with nothing to keep of it.
+func readPrograms(pkgs []*packages.Package, sl *slicer) (res *Result, over bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(overLimit); !ok {
+				panic(r)
+			}
+			over = true
+		}
+	}()
 	res = &Result{}
 	notes := map[Note]bool{}
 	reached := map[*types.Func]bool{}
@@ -132,6 +190,8 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 	// function is reached later in the program, the program is read again.
 	read := func(start []*ssa.Function) {
 		var before map[*types.Func]bool
+		// A reading that is read again is discarded, and what it counted with it.
+		from := sl.unrolled
 		for range maxReadings - 1 {
 			in := readOnce(sl, start, before)
 			res.Instrs += in.instrs
@@ -139,7 +199,12 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 				finish(in)
 				return
 			}
-			before = in.seen
+			if sl.spent() { // another reading would take its loops as a whole
+				in.cutShort = true
+				finish(in)
+				return
+			}
+			before, sl.unrolled = in.seen, from
 		}
 		in := readOnce(sl, start, before)
 		res.Instrs += in.instrs
@@ -190,7 +255,7 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 		res.Notes = append(res.Notes, n)
 	}
 	slices.SortFunc(res.Notes, func(a, b Note) int { return cmp.Or(comparePos(a.Pos, b.Pos), cmp.Compare(a.Text, b.Text)) })
-	return res
+	return res, false
 }
 
 // maxReadings bounds how often a program is read again.
@@ -404,6 +469,7 @@ type place struct {
 func (in *interp) routes() (out []Route) {
 	var raw []string // the path of each route, its holes still marked
 	for _, r := range in.regList {
+		in.sl.run.Check()
 		own := in.verbsOf(r.on, r.verbs)
 		for _, p := range in.places(r.on, r.mw, "", map[*object]bool{}) {
 			verbs := own
@@ -546,6 +612,8 @@ func (in *interp) chain(a, b value) (out value) {
 // here, from the end of the program. rest is what a request has behind the path
 // of the router, when that is not a route but a router mounted on it.
 func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool) (out []place) {
+	in.sl.run.Check()
+	in.meter.spend(1)
 	root := o.root()
 	if busy[root] {
 		return nil
@@ -615,7 +683,11 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 				p.path, p.exact = l.parent.fw.join(up.base, only), true
 			}
 			p.unknown, p.lost = cmp.Or(up.unknown, why), up.lost || root.unknown
+			in.meter.spend(1 + len(p.mw))
 			out = append(out, p)
+			if in.sl.placed++; in.sl.first && in.sl.placed > firstPlaces {
+				panic(overLimit{})
+			}
 			if len(out) >= maxPlaces {
 				in.stop("a route is served at too many places")
 				in.note(o.pos, "served at too many places; the rest is left out")
@@ -752,6 +824,7 @@ func (in *interp) guardsOf(v value, own token.Pos) (out [][]guard) {
 			}
 		}
 		add(own, nil)
+		in.meter.spend(1 + len(l.t.vs) + len(out))
 		if !slices.ContainsFunc(out, func(o []guard) bool { return slices.EqualFunc(o, calls, sameGuard) }) {
 			out = append(out, calls)
 		}

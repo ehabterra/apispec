@@ -133,6 +133,7 @@ func (t *LazyTree) reusedRouteVars(writes map[string][]*metadata.AssignmentLink,
 	}
 	cp := t.contextProvider()
 	for i := range t.meta.CallGraph {
+		t.meta.Guard().Check()
 		edge := &t.meta.CallGraph[i]
 		var used []string
 		add := func(name string) {
@@ -228,6 +229,7 @@ func (t *LazyTree) narrowReusedGroups(res *returnResolver, claims []receiverClai
 	// A reused variable handed to a call — mounted, or passed to a helper —
 	// stands for the value that reaches that call, not for its last write.
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		for _, arg := range edge.Args {
 			if arg == nil || arg.GetKind() != metadata.KindIdent {
@@ -736,6 +738,7 @@ func (t *LazyTree) boundAtEverySite(edge *metadata.CallGraphEdge, values map[int
 func (t *LazyTree) valueNames() map[int]bool {
 	names := map[int]bool{}
 	for i := range t.meta.CallGraph {
+		t.meta.Guard().Check()
 		for _, arg := range t.meta.CallGraph[i].Args {
 			switch {
 			case arg.GetKind() == metadata.KindIdent:
@@ -779,6 +782,7 @@ func (t *LazyTree) reachFor(keys []string) bool {
 	need := map[string]bool{}
 	seen := map[string]bool{}
 	for len(keys) > 0 {
+		t.meta.Guard().Check()
 		fn := keys[0]
 		keys = keys[1:]
 		if seen[fn] {
@@ -799,6 +803,7 @@ func (t *LazyTree) reachFor(keys []string) bool {
 		return true
 	}
 	for i := range t.meta.CallGraph {
+		t.meta.Guard().Check()
 		edge := &t.meta.CallGraph[i]
 		at := metadata.FuncUseSite(getString(t.meta, edge.Position), getString(t.meta, edge.Callee.Name))
 		if need[at] && t.scopesCallback(edge) {
@@ -840,6 +845,7 @@ func (t *LazyTree) handingCalls(captured []*metadata.CallGraphEdge) map[int][]*m
 	}
 	handing := map[int][]*metadata.CallGraphEdge{}
 	for i := range t.meta.CallGraph {
+		t.meta.Guard().Check()
 		if edge := &t.meta.CallGraph[i]; need[edge.Position] {
 			handing[edge.Position] = append(handing[edge.Position], edge)
 		}
@@ -1054,6 +1060,7 @@ func (t *LazyTree) mountsAmong(sites []string) map[string]bool {
 	if t.mountSites == nil {
 		t.mountSites = map[string]bool{}
 		for i := range t.meta.CallGraph {
+			t.meta.Guard().Check()
 			if edge := &t.meta.CallGraph[i]; t.mountPrefix(edge) {
 				t.mountSites[t.useSite(edge)] = true
 			}

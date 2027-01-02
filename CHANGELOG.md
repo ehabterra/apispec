@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A limit on the time and the memory of a whole run, and cancelling that works
+  at once.** `--timeout` (an hour unless set) and `--max-memory` (three quarters
+  of the machine's memory) stop a run that would not end. It writes no document,
+  says which stage it was in and what it was reading, and exits with code 4.
+  Ctrl+C, and cancelling in the UI or through the library
+  (`GenerateFromDirectoryContext`), take effect in every stage, and the `go list`
+  that loads the packages is ended with the run. No normal project meets the
+  defaults (#1298).
 - **Your own auth middleware is documented from its code, without a mapping.** A
   middleware that reads `r.BasicAuth()`, a `Bearer` token, or a header, query value
   or cookie with a constant name, and answers 401 to every request without it, gives
@@ -50,12 +58,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A router of the program's own that wraps each handler in its middleware
+  (`for _, m := range mws { h = m(h) }`) could keep a run from ever finishing.
+  The model of the routers now counts all its work against a limit that follows
+  the size of the program. Over it, the model is set aside as a whole: routes
+  are documented from the call graph alone, as v0.5.22 did, the run says so,
+  and `--strict` fails on it. Several walks that visited a value once for every
+  path to it now visit it once (#1342).
+- **A route from your own route pattern keeps its handler's data.** Where the
+  call your pattern names is not the one that registers the route on the
+  framework, the operation could be documented from the registration, which does
+  not know the handler, with no response at all (#1343).
+- **A route is documented from its own handler.** A wrapper registers every
+  route at one call, and a route could be given the summary, parameters, body
+  and responses of another route of that wrapper. Such a route is now read from
+  its own registration; one whose handler cannot be told is documented without
+  it, and reported, also by `--strict` (#1319).
+- **A body written to a discarded destination is not the response.** With
+  `var out io.Writer = w; out = io.Discard`, an encode to `out` was documented.
+  A body that can still reach the response writer stays
+  (#1042, thanks @ryzetv7505 in #1048).
+- **A stopped run no longer leaves a part of a document behind.** The output file
+  is written next to its name and renamed into place, so Ctrl+C or a kill while
+  it is written leaves the old file or the complete new one. An existing document
+  is only replaced as a whole on Linux and macOS; elsewhere, on Windows too, it
+  is written in place as before, which keeps its permissions. A symbolic link,
+  the file's mode and a pipe or device as `--output` work as before (#1298).
+- **A body is documented for every status it is sent with.** With `case 401, 403:`
+  around `w.WriteHeader(code)` and a body, or a status assigned on two paths
+  (`code := 401; if ... { code = 403 }`), only the last status had the body
+  (#1041, #1010, thanks @ryzetv7505 in #1047).
+- **A status that a helper converts is read.** With `type Code int` and
+  `w.WriteHeader(int(code))`, the response was documented under `default`, without
+  a status. A conversion to an integer type that holds every value of the first
+  keeps the status; `int8(code)`, which may cut it off, stays unknown (#1295).
+- **A composite literal that leaves its type out has a schema.** In
+  `map[string]User{"a": {Name: "x"}}`, and the same with pointers, slices and
+  arrays, the value under `a` was documented as `{}`. It is `User`, as when the
+  type is written (#1288, thanks @ANIRUDH-SJ in #1296).
+- **A route that only the router follower finds has its handler read.** With
+  `modules := []module{{"/users", users}}` and `r.Route(m.prefix, m.routes)`,
+  the routes of `users` were documented at the right address, but without
+  parameters, request body or responses: only `default`. They are documented as
+  with `r.Route("/users", users)` written out. The same for other routes that are
+  registered through a variable that holds one of several functions (#1300).
+- **Following the routers ends for loops inside a function that calls itself.**
+  Each of their rounds was read on its own, and the rounds multiply, so a
+  20-line program did not end. At most 200,000 rounds are read one by one now; a
+  run that reaches that says routes can be missing (#1308).
+- **It also ends for large programs of that shape.** A program over those limits
+  is read a second time, without unrolling the loops that multiply: those in a
+  function that calls itself, and those whose rounds cannot differ. Loops that
+  only count are read in one pass there (#1308).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
   and, for a helper that writes, no response. Nothing reported it. Each type
   argument is read in the function that wrote it, so helpers that all call their
   parameter `T` don't mix (#1150).
+- **A helper of your own called `JSON`, `Data` or `XML` has no invented response.**
+  In net/http and httprouter projects, `JSON(w, 201, user)` documented a `200` with
+  an integer beside the real `201`, `JSON(w, user, 201)` the user with both, and
+  `JSON(w, r, user)` the request as the body. With two such calls in a handler, the
+  error body could replace the one of the `200`. What the helper's own code sends is
+  documented now, and `slog.String("path", p)` in it is no response (#1290).
 - **Two middlewares that ask for two scopes of one scheme are both documented.**
   With a mapping to `oauth: [read]` and one to `oauth: [write]`, a route behind
   both asked for `write` only.

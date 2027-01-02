@@ -234,6 +234,9 @@ type LazyTree struct {
 	// (a group closure, where one route's expansion is eating another's budget)
 	// is exactly the distinction the number alone cannot make.
 	instanceTruncations int
+	// watched holds, for each position a placed route's calls are written at,
+	// what became of the calls there (see watchCalls).
+	watched map[int]watchedCall
 
 	// childLimitKeys is the set of functions that had a call dropped by
 	// MaxChildrenPerNode, keyed by the function the dropped call sits in, so one
@@ -360,6 +363,8 @@ type LazyTree struct {
 	// forever when pruning is off.
 	reach      map[planKey]bool
 	reachBuilt bool
+	// reachAdd extends reach with what is below a call no root leads to.
+	reachAdd func(childSpec)
 
 	// terminalRouteMatch matches only the calls that register ONE route. It is
 	// what opens a budget scope; routeMatch (which also matches mounts and
@@ -1182,6 +1187,7 @@ func (t *LazyTree) buildRelations() {
 	t.addEntrypointRoots(entrypointKeys)
 
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		callee := &meta.CallGraph[i].Callee
 		site := calleeSiteKey(getString(meta, callee.Position), getString(meta, callee.Name))
 		if k := strings.TrimPrefix(callee.ID(), "*"); !slices.Contains(t.calleeKeyAt[site], k) {
@@ -1213,6 +1219,7 @@ func (t *LazyTree) buildRelations() {
 	}
 	cp := t.contextProvider()
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if edge.ChainParent != nil {
 			parentKey := strings.TrimPrefix(edge.ChainParent.Callee.ID(), "*")
@@ -1354,6 +1361,7 @@ func (t *LazyTree) buildRelations() {
 	// so the receiverChildren lists keep their order.
 	var paramClaims, unresolved []paramClaim
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if len(edge.ParamArgMap) == 0 {
 			continue
@@ -1682,7 +1690,7 @@ func (t *LazyTree) SetEdgeMatcher(match func(*metadata.CallGraphEdge) bool) {
 		return
 	}
 	t.edgeMatches = match
-	t.reach, t.reachBuilt = nil, false
+	t.reach, t.reachBuilt, t.reachAdd = nil, false, nil
 	t.argCutMatters, t.reachCut = nil, nil
 }
 
@@ -1733,7 +1741,25 @@ func (t *LazyTree) addEntrypointRoots(candidates []string) {
 func (t *LazyTree) CallNode(edge *metadata.CallGraphEdge) TrackerNodeInterface {
 	t.buildRelations()
 	caller := &LazyNode{tree: t, key: t.internKey(metadata.StripToBase(edge.Caller.ID()))}
-	return &LazyNode{tree: t, key: t.internKey(strings.TrimPrefix(edge.Callee.ID(), "*")), edge: edge, parent: caller}
+	key := strings.TrimPrefix(edge.Callee.ID(), "*")
+	id := t.internKey(key)
+	// The prune knows what is below the roots, and this call need not be: what
+	// it leads to, its handler, would be taken as holding nothing to read.
+	if t.edgeMatches != nil {
+		t.buildReachIndex()
+		t.reachAdd(childSpec{key: key, keyID: id, edge: edge})
+	}
+	return &LazyNode{tree: t, key: id, edge: edge, parent: caller}
+}
+
+// ownBudget runs read with nothing spent of the copy limits: what it reads is a
+// call the walk had already read for another route, and what was spent there
+// must not starve this one. The walk's counts are as they were afterwards.
+func (t *LazyTree) ownBudget(read func()) {
+	count, countVar := t.instanceCount, t.instanceCountVar
+	t.instanceCount, t.instanceCountVar = map[int32]map[int32]int{}, map[int32]map[int32]int{}
+	defer func() { t.instanceCount, t.instanceCountVar = count, countVar }()
+	read()
 }
 
 func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ...LazyTreeOption) *LazyTree {
@@ -1747,6 +1773,7 @@ func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ..
 	}
 	seen := map[string]bool{}
 	for _, edge := range meta.CallGraphRoots() {
+		meta.Guard().Check()
 		callerID := edge.Caller.ID()
 		if getString(meta, edge.Caller.Name) != metadata.MainFunc || seen[callerID] {
 			continue
@@ -1762,6 +1789,7 @@ func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ..
 	// A package may declare several init functions; metadata records each
 	// under its own identity (`init`, `init#1`, …), so each is its own root.
 	for _, edge := range meta.CallGraphRoots() {
+		meta.Guard().Check()
 		callerID := edge.Caller.ID()
 		if !isPackageInit(meta, edge.Caller) || seen[callerID] {
 			continue
@@ -1969,6 +1997,7 @@ func (n *LazyNode) GetArgument() *metadata.CallArgument { return n.arg }
 // call sites ever ask for it, and a field costs 8 bytes on every one of the
 // millions of nodes a real service materialises.
 func (n *LazyNode) GetTypeParamMap() map[string]string {
+	n.tree.meta.Guard().Check()
 	if cached, ok := n.tree.typeParams[n]; ok {
 		return cached
 	}
@@ -2385,6 +2414,9 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 	if n.expanded {
 		return n.children
 	}
+	if run := n.tree.meta.Guard(); run.Stopped() {
+		run.Abort("calls under " + n.tree.keyString(n.key))
+	}
 	// Two budgets, and which one applies depends on where this node sits. Above
 	// every route registration the WIRING budget bounds the walk that finds them;
 	// below one, that route's own allowance bounds its detail. Splitting them is
@@ -2501,6 +2533,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			budget = n.tree.responseInstanceBudget()
 		}
 		if counts[spec.keyID] >= budget {
+			n.tree.watch(spec.edge, watchedCut)
 			// Diamond inside this scope: stop materializing further copies.
 			// Reusing an existing instance instead would make the tree cyclic
 			// (consumers of a memoized subtree could reach themselves), so the
@@ -2523,6 +2556,7 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		child.key = spec.keyID
 		child.parent = n
 		child.edge = spec.edge
+		n.tree.watch(spec.edge, watchedBuilt)
 		child.routeScope = childScope
 		child.viaVar = viaVar
 		if spec.arg != nil {
@@ -3420,4 +3454,36 @@ func (t *LazyTree) scopeLabel(scope, route int32) string {
 		}
 	}
 	return arg
+}
+
+// watchedCall says what became of the calls at one position.
+type watchedCall uint8
+
+const (
+	watchedBuilt watchedCall = 1 << iota // one was expanded
+	watchedCut                           // a copy limit dropped one
+)
+
+// watchCalls starts recording what becomes of the calls at these positions. A
+// route that was read for another one is worth reading again only if its own
+// calls were cut, or never expanded.
+func (t *LazyTree) watchCalls(positions []string) {
+	t.watched = make(map[int]watchedCall, len(positions))
+	for _, at := range positions {
+		t.watched[t.meta.StringPool.Get(at)] = 0
+	}
+}
+
+func (t *LazyTree) watch(edge *metadata.CallGraphEdge, what watchedCall) {
+	if edge == nil || t.watched == nil {
+		return
+	}
+	if have, ok := t.watched[edge.Position]; ok {
+		t.watched[edge.Position] = have | what
+	}
+}
+
+// seen is what became of the calls at a position.
+func (t *LazyTree) seen(at string) watchedCall {
+	return t.watched[t.meta.StringPool.Get(at)]
 }

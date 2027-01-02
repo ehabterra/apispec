@@ -179,6 +179,7 @@ func (e *Extractor) parsedAccessorKeys(route *RouteInfo, accessor ParamPattern) 
 	handler := handlerCallerName(route)
 	keys := map[string]*metadata.ParsedResult{}
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if !callerIs(meta, edge, handler) || getString(meta, edge.Caller.Pkg) != route.Package {
 			continue

@@ -148,3 +148,23 @@ func TestHelperStatusNotAlwaysBeforeBodyKeepsImplicit200(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperStatusDoesNotOverrideEarlierResponse(t *testing.T) {
+	doc := generateHelperStatusSource(t, "package main\n\nimport (\n \"encoding/json\"\n \"net/http\"\n)\n\ntype Problem struct { Reason string }\ntype Other struct { Message string }\n\nfunc unauthorized(w http.ResponseWriter) { w.WriteHeader(401) }\nfunc hints(w http.ResponseWriter) { w.WriteHeader(103) }\n\nfunc main() {\nhttp.HandleFunc(\"GET /ownFirst\", func(w http.ResponseWriter, r *http.Request) {\n w.WriteHeader(len(r.URL.Path) + 200)\n unauthorized(w)\n _ = json.NewEncoder(w).Encode(Problem{})\n})\nhttp.HandleFunc(\"GET /bodyFirst\", func(w http.ResponseWriter, r *http.Request) {\n _ = json.NewEncoder(w).Encode(Problem{})\n unauthorized(w)\n _ = json.NewEncoder(w).Encode(Problem{})\n})\nhttp.HandleFunc(\"GET /earlyHints\", func(w http.ResponseWriter, r *http.Request) {\n hints(w)\n _ = json.NewEncoder(w).Encode(Problem{})\n})\n\n}\n")
+	for _, c := range []struct{ path, status, want string }{{"/ownFirst", "default", "#/components/schemas/example_com_r_Problem"}, {"/ownFirst", "401", "absent"}, {"/bodyFirst", "200", "#/components/schemas/example_com_r_Problem"}, {"/bodyFirst", "401", "absent"}, {"/earlyHints", "200", "#/components/schemas/example_com_r_Problem"}, {"/earlyHints", "103", "absent"}} {
+		ref, ok := helperStatusResponse(doc, c.path, c.status)
+		if c.want == "absent" {
+			if ok && ref != "" {
+				t.Errorf("%s %s: unexpected body %q", c.path, c.status, ref)
+			}
+			continue
+		}
+		want := c.want
+		if want == "none" {
+			want = ""
+		}
+		if !ok || ref != want {
+			t.Errorf("%s %s: present=%v ref=%q, want %q", c.path, c.status, ok, ref, want)
+		}
+	}
+}

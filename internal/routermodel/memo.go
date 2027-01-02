@@ -70,7 +70,24 @@ const (
 	maxReads = 256 // things one remembered call may depend on
 	maxMemos = 4   // remembered calls for the same arguments
 	maxKept  = 128 // new cells one remembered call may return
+	// maxWalk bounds the values looked through to remember one call. A call
+	// that needs more is not remembered, and is read again the next time.
+	maxWalk = 100_000
 )
+
+// visit is what one walk over values has been through. Values refer to each
+// other, and one is reached by many paths: walking it again for each takes time
+// that doubles with every level (issue #1342).
+type visit struct {
+	cells map[*cell]bool
+	atoms map[int32]bool
+}
+
+// look counts one value a walk looks through, and stops the run when it must.
+func (in *interp) look() {
+	in.meter.spend(1)
+	in.sl.run.Check()
+}
 
 func (r *recorder) isNew(c *cell) bool { return c.base.id >= r.first && c.base.ctx != 0 }
 
@@ -185,7 +202,7 @@ func (in *interp) remember(g *ssa.Function, args []value, bind *cell, ctx int32)
 		}
 	}
 	m := &memo{reads: r.reads, shapes: r.shapes, out: out}
-	made := map[*cell]bool{}
+	made := &visit{map[*cell]bool{}, map[int32]bool{}}
 	if !in.keep(m, r, out, made) {
 		return in.unkept(r, out)
 	}
@@ -235,13 +252,13 @@ func (in *interp) restore(c *cell, x kept) {
 }
 
 // keep collects the new memory a value leads to.
-func (in *interp) keep(m *memo, r *recorder, v value, seen map[*cell]bool) bool {
-	return in.cellsOf(v, func(c *cell) bool {
+func (in *interp) keep(m *memo, r *recorder, v value, seen *visit) bool {
+	return in.cellsOf(v, seen.atoms, func(c *cell) bool {
 		c = c.base
-		if !r.isNew(c) || seen[c] {
+		if !r.isNew(c) || seen.cells[c] {
 			return true
 		}
-		seen[c] = true
+		seen.cells[c] = true
 		var walk func(c *cell) bool
 		walk = func(c *cell) bool {
 			if len(m.cells) == maxKept {
@@ -265,9 +282,18 @@ func (in *interp) keep(m *memo, r *recorder, v value, seen map[*cell]bool) bool 
 	})
 }
 
-// cellsOf calls do for each cell a value points to. It gives up on a router.
-func (in *interp) cellsOf(v value, do func(*cell) bool) bool {
+// cellsOf calls do for each cell a value points to, looking through each value
+// once. It gives up on a router, and when there is too much to look through.
+func (in *interp) cellsOf(v value, seen map[int32]bool, do func(*cell) bool) bool {
 	for _, id := range v {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		in.look()
+		if len(seen) > maxWalk {
+			return false
+		}
 		ok := true
 		switch a := in.atoms[id].(type) {
 		case aRef:
@@ -277,13 +303,13 @@ func (in *interp) cellsOf(v value, do func(*cell) bool) bool {
 		case aFn:
 			ok = a.c == nil || do(a.c)
 		case aBox:
-			ok = in.cellsIn(a.v, do)
+			ok = in.cellsIn(a.v, seen, do)
 		case aExt:
-			ok = in.cellsIn(a.v, do)
+			ok = in.cellsIn(a.v, seen, do)
 		case aIter:
-			ok = in.cellsIn(a.v, do)
+			ok = in.cellsIn(a.v, seen, do)
 		case aTup:
-			ok = in.cellsIn(a.t, do)
+			ok = in.cellsIn(a.t, seen, do)
 		case aObj:
 			ok = false
 		}
@@ -294,9 +320,9 @@ func (in *interp) cellsOf(v value, do func(*cell) bool) bool {
 	return true
 }
 
-func (in *interp) cellsIn(t *tuple, do func(*cell) bool) bool {
+func (in *interp) cellsIn(t *tuple, seen map[int32]bool, do func(*cell) bool) bool {
 	for _, v := range t.vs {
-		if !in.cellsOf(v, do) {
+		if !in.cellsOf(v, seen, do) {
 			return false
 		}
 	}
@@ -342,19 +368,21 @@ func (in *interp) repeat(m *memo, ctx int32) value {
 		d.field = c.field
 		to[c] = d
 	}
+	done := map[int32]value{}
 	for _, x := range m.cells {
-		x.v, x.born = in.moved(x.v, to), in.moved(x.born, to)
+		x.v, x.born = in.moved(x.v, to, done), in.moved(x.born, to, done)
 		in.restore(to[x.c], x)
 	}
 	for _, x := range m.writes {
-		x.v = in.moved(x.v, to)
+		x.v = in.moved(x.v, to, done)
 		in.restore(x.c, x)
 	}
-	return in.moved(m.out, to)
+	return in.moved(m.out, to, done)
 }
 
 // moved is a value with the cells of one call exchanged for those of another.
-func (in *interp) moved(v value, to map[*cell]*cell) value {
+// done holds what each value looked through has become.
+func (in *interp) moved(v value, to map[*cell]*cell, done map[int32]value) value {
 	if len(v) == 0 {
 		return v
 	}
@@ -362,13 +390,19 @@ func (in *interp) moved(v value, to map[*cell]*cell) value {
 	tup := func(t *tuple) *tuple {
 		vs := make([]value, len(t.vs))
 		for i, w := range t.vs {
-			vs[i] = in.moved(w, to)
+			vs[i] = in.moved(w, to, done)
 		}
 		return in.tup(vs...)
 	}
 	// The values of the parts are moved first: they use the same buffer.
 	ids := make([]value, len(v))
 	for i, id := range v {
+		if w, ok := done[id]; ok {
+			ids[i] = w
+			changed = changed || w[0] != id
+			continue
+		}
+		in.look()
 		a := in.atoms[id]
 		switch x := a.(type) {
 		case aRef:
@@ -393,6 +427,7 @@ func (in *interp) moved(v value, to map[*cell]*cell) value {
 			a = aTup{tup(x.t)}
 		}
 		ids[i] = in.one(a)
+		done[id] = ids[i]
 		changed = changed || ids[i][0] != id
 	}
 	if !changed {

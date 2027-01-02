@@ -340,7 +340,12 @@ func handleCallExpr(e *ast.CallExpr, info *types.Info, pkgName string, fset *tok
 	// Check if this is a type conversion rather than a function call
 	if isTypeConversion(e, info) {
 		arg.SetKind(KindTypeConversion)
-		arg.CodePoint = isCodePointConversion(e, info)
+		switch {
+		case isCodePointConversion(e, info):
+			arg.Conversion = ConversionCodePoint
+		case keepsIntegerValue(e, info):
+			arg.Conversion = ConversionKeepsInteger
+		}
 		// For type conversions, we don't need parameter mapping
 		return arg
 	}

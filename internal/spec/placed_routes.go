@@ -15,6 +15,7 @@
 package spec
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -108,6 +109,7 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 		at[registrationPosition(r)] = true
 	}
 	for _, r := range routes {
+		e.run.Check()
 		site := registrationPosition(r)
 		// A helper with a call in each branch: the two may name another one of them
 		// for a route they agree on. Not when a route was found at that other call:
@@ -130,6 +132,7 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 	// parameter. A route is placed where the most is known of its handler.
 	const named, taken = 2, 1
 	twins := newTwins(routes, placed)
+	own := &ownReading{extractor: e, placed: placed}
 	knows := func(site string, i int) (best int) {
 		p := placed[i]
 		for _, r := range groups[site].routes {
@@ -191,7 +194,7 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 			}
 		}
 		if slices.ContainsFunc(g.placed, func(i int) bool { return !placed[i].Mount }) {
-			out = append(out, e.placeSite(g.routes, g.placed, placed, twins)...)
+			out = append(out, e.placeSite(g.routes, g.placed, placed, twins, own)...)
 		} else {
 			mounts = append(mounts, g.routes...)
 		}
@@ -223,6 +226,86 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 	return out
 }
 
+// preferKnownHandler drops a reading of an operation that says nothing of its
+// handler where another reading of the same verb and path knows it, wherever
+// each was found (issue #1343): a route the user's own pattern reads at the
+// call that names the handler, and one placed at the later call that passes the
+// handler as a variable, are one operation. What stood in front of the dropped
+// one stands in front of the other too. A reading the document cannot carry is
+// left out later, and so takes the place of no other.
+func preferKnownHandler(routes []*RouteInfo) []*RouteInfo {
+	type operation struct{ method, path string }
+	of := func(r *RouteInfo) operation { return operation{r.Method, servedPath(r)} }
+	silent := func(r *RouteInfo) bool { return r.Request == nil && len(r.Response) == 0 }
+	unknown := func(r *RouteInfo) bool {
+		return (r.HandlerVariable || r.HandlerUnbound || r.wrapsVariable) && silent(r)
+	}
+	known := map[operation]*RouteInfo{}
+	for _, r := range routes {
+		if _, bad := undocumentablePath(r); !bad && r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound && !unknown(r) {
+			known[of(r)] = r
+		}
+	}
+	return slices.DeleteFunc(routes, func(r *RouteInfo) bool {
+		winner := known[of(r)]
+		if winner == nil || !unknown(r) {
+			return false
+		}
+		keepSilent(winner, r)
+		return true
+	})
+}
+
+// keepSilent puts on r what a reading that is dropped for it can still say: it
+// sends and reads no body, but what stands in front of it can ask for
+// credentials and read parameters. Its summary and description are left out,
+// since they are those of a wrapper or of the registration, not of the handler.
+// A path parameter is left out too: r has those of its own path, by its names.
+func keepSilent(r, other *RouteInfo) {
+	addGuards(r, other)
+	params := slices.Clip(r.Params)
+	for _, p := range other.Params {
+		if p.In != "path" && !slices.ContainsFunc(params, func(have Parameter) bool { return have.Name == p.Name && have.In == p.In }) {
+			params = append(params, p)
+			used := maps.Clone(r.UsedTypes)
+			if used == nil {
+				used = map[string]*Schema{}
+			}
+			maps.Copy(used, other.UsedTypes)
+			r.UsedTypes = used
+		}
+	}
+	r.Params = params
+	if len(r.Tags) == 0 {
+		r.Tags = other.Tags
+	}
+	r.Multipart = r.Multipart || other.Multipart
+	if r.Connection == "" {
+		r.Connection, r.ConnectionSites = other.Connection, other.ConnectionSites
+	}
+}
+
+// addGuards puts the security of another reading of one operation on r. Nil
+// says nothing and an empty list says public, so a list of another reading is
+// taken only where r says nothing; requirements of both are both asked, as of
+// two guards in front of one request.
+func addGuards(r, other *RouteInfo) {
+	switch {
+	case r.Security == nil:
+		r.Security, r.SecuritySchemeShapes = other.Security, other.SecuritySchemeShapes
+	case len(r.Security) > 0 && len(other.Security) > 0:
+		r.Security = bothRequired(slices.Clip(r.Security), other.Security)
+		shapes := maps.Clone(r.SecuritySchemeShapes)
+		for _, name := range sortedKeys(other.SecuritySchemeShapes) {
+			if shapes == nil {
+				shapes = map[string][]apiKeyShape{}
+			}
+			shapes[name] = appendUniqueShapes(slices.Clip(shapes[name]), other.SecuritySchemeShapes[name]...)
+		}
+		r.SecuritySchemeShapes = shapes
+	}
+}
+
 // serves reports whether p is route r, at the same address.
 func serves(p PlacedRoute, r *RouteInfo) bool {
 	return !p.Mount && plainPath(p.Path) == servedPath(r) && (len(p.Verbs) == 0 || slices.Contains(p.Verbs, r.Method)) &&
@@ -246,7 +329,7 @@ func registrationPosition(r *RouteInfo) string {
 }
 
 // placeSite places the routes found at one call.
-func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute, twins twins) []*RouteInfo {
+func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute, twins twins, own *ownReading) []*RouteInfo {
 	var out []*RouteInfo
 	none, known := true, true
 	for n, i := range at {
@@ -279,6 +362,13 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 				best, score = r, s
 			}
 		}
+		again := best != nil && e.readForAnother(best, p, placed)
+		if again {
+			another := best
+			if best = own.of(p); best == nil {
+				best = withoutHandler(another)
+			}
+		}
 		if best == nil {
 			// What its handler reads and writes was not walked.
 			e.unmetRoutes = append(e.unmetRoutes, p)
@@ -286,6 +376,10 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		}
 		if twin := twins.of(best, p); twin != nil {
 			best = twin
+		}
+		// Its own call can be read and still not tell which handler runs there.
+		if again && saysNothing(best) {
+			e.unreadHandlers = append(e.unreadHandlers, p)
 		}
 		one := placeOne(best, p)
 		e.placing = true
@@ -377,6 +471,20 @@ func readsHandler(n TrackerNodeInterface, meta *metadata.Metadata, p PlacedRoute
 		queue = append(queue, n.GetChildren()...)
 	}
 	return false
+}
+
+// saysNothing reports whether r has no handler that can be named, a function or
+// a type that serves, and nothing read from one: h.Get(path, picked[name]).
+func saysNothing(r *RouteInfo) bool {
+	if r.HandlerNone || r.Request != nil || len(r.Params) > 0 || len(r.Response) > 0 {
+		return false
+	}
+	if r.Function == "" || r.HandlerVariable || r.HandlerUnbound || r.Metadata == nil {
+		return true
+	}
+	name := handlerDeclName(r)
+	return !strings.HasPrefix(name, metadata.FuncLitPrefix) && r.Metadata.FunctionInPackage(r.Package, name) == nil &&
+		handlerMethodDecl(r, name) == nil && handlerMethodDecl(r, name+".ServeHTTP") == nil
 }
 
 // otherHandler reports whether a found route has the handler of another placed

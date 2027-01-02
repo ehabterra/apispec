@@ -105,6 +105,8 @@ func (in *interp) note(pos token.Pos, text string) {
 // program.
 func (in *interp) stop(why string) { in.cut = cmp.Or(in.cut, why) }
 
+const tooManyRounds = "the loops have more rounds than are read one by one"
+
 // lost says why routes may be missing though those that were found are right: a
 // function that calls itself was left when each call still added a route.
 func (in *interp) lost() string {
@@ -114,6 +116,9 @@ func (in *interp) lost() string {
 		}) {
 			return r.deep.Name() + " registers routes and calls itself, and was followed for three calls"
 		}
+	}
+	if in.cutShort {
+		return tooManyRounds
 	}
 	return ""
 }
@@ -490,6 +495,16 @@ func (in *interp) call(up int32, ci ssa.CallInstruction, args []value, callee va
 // iterate runs the body of a range loop over a standard iterator.
 func (in *interp) iterate(a aIter, args []value, avs []ssa.Value, ctx int32) value {
 	vs, exact := in.items(a.v.vs[0])
+	if in.sl.spent() && len(vs) > shortRounds {
+		// Read as a whole: one element that is any of them.
+		var any value
+		for _, v := range vs {
+			any = in.join(any, v)
+		}
+		vs, exact = []value{any}, false
+		in.cutShort = true
+	}
+	own := len(vs) // what is read is counted, and a break leaves the rest unread
 	if !exact {
 		vs = append(vs, vs...) // any element, any number of times
 	}
@@ -502,6 +517,9 @@ func (in *interp) iterate(a aIter, args []value, avs []ssa.Value, ctx int32) val
 		}
 	}
 	for i, v := range vs {
+		if i < own {
+			in.sl.unroll()
+		}
 		if !exact {
 			leave()
 		}
@@ -550,6 +568,7 @@ func (in *interp) ownMethod(t types.Type, m *types.Func) *ssa.Function {
 }
 
 func (in *interp) callFn(g *ssa.Function, args []value, avs []ssa.Value, bind *cell, ctx int32) value {
+	in.sl.run.Check()
 	wrapper := g.Synthetic != "" && g.Origin() == nil && len(g.Blocks) > 0
 	o, _ := g.Object().(*types.Func)
 	if o != nil && !wrapper {
@@ -638,13 +657,20 @@ func (in *interp) givesRouter(sig *types.Signature) bool {
 
 // carriesRouting reports a function value that registers routes, itself or
 // through a function it captured: whoever gets it may run it.
-func (in *interp) carriesRouting(v value) bool { return in.carries(v, 4) }
+func (in *interp) carriesRouting(v value) bool { return in.carries(v, 4, map[int32]int{}) }
 
-func (in *interp) carries(v value, depth int) bool {
+// carries looks depth values into v. seen is how deep each value has been
+// looked into without finding routing.
+func (in *interp) carries(v value, depth int, seen map[int32]int) bool {
 	if depth == 0 {
 		return false
 	}
 	for _, id := range v {
+		if seen[id] >= depth {
+			continue
+		}
+		seen[id] = depth
+		in.look()
 		switch a := in.atoms[id].(type) {
 		case aFn:
 			if in.sl.routing[a.f] {
@@ -652,18 +678,18 @@ func (in *interp) carries(v value, depth int) bool {
 			}
 			if a.c != nil {
 				for _, k := range in.parts(a.c) {
-					if w, ok := in.get(k.id); ok && in.carries(w, depth-1) {
+					if w, ok := in.get(k.id); ok && in.carries(w, depth-1, seen) {
 						return true
 					}
 				}
 			}
 		case aBox:
-			if in.carries(a.v.vs[0], depth-1) {
+			if in.carries(a.v.vs[0], depth-1, seen) {
 				return true
 			}
 		case aRef: // a captured variable
 			if a.c.typ != nil && !aggregate(a.c.typ) {
-				if w, ok := in.get(a.c.id); ok && in.carries(w, depth-1) {
+				if w, ok := in.get(a.c.id); ok && in.carries(w, depth-1, seen) {
 					return true
 				}
 			}
@@ -1352,44 +1378,85 @@ func (in *interp) unwrap(h value) (inner value, wraps []value) {
 	return h, wraps
 }
 
+// delegation is what delegates found in one value.
+type delegation struct {
+	out     []handed
+	unknown bool
+}
+
 // delegates runs a handler without knowing the request, to see which routers it
 // hands the request to.
 func (in *interp) delegates(h value) (out []handed, unknown bool) {
+	return in.delegatesIn(h, map[int32]delegation{})
+}
+
+// delegatesIn is delegates with what this walk has found in each value: a value
+// reached by several paths is looked through once (issue #1342).
+func (in *interp) delegatesIn(h value, seen map[int32]delegation) (out []handed, unknown bool) {
 	for _, id := range h {
-		switch a := in.atoms[id].(type) {
-		case aObj:
-			out = append(out, handed{o: a.o, wraps: in.noList()})
-		case aExt:
-			hs, u := in.delegates(a.v.vs[0])
-			unknown = unknown || u
-			for _, x := range hs {
-				x.strip = a.strip + x.strip
-				if a.strip == "" {
-					x.wraps = in.join(in.addMW(in.one(aList{in.tup(value{id})}), in.first(x.wraps)))
-				}
-				out = append(out, x)
-			}
-		case aFn:
-			if in.sl.handing[a.f] {
-				out = append(out, in.trace(a.f, nil, a.c)...)
-			}
-		case aBox:
-			if fn, ok := in.atoms[a.v.vs[0][0]].(aFn); ok {
-				hs, u := in.delegates(in.one(fn))
-				out, unknown = append(out, hs...), unknown || u
-				continue
-			}
-			sel := in.sl.prog.MethodSets.MethodSet(a.t).Lookup(nil, "ServeHTTP")
-			if sel == nil {
-				continue
-			}
-			m := in.sl.prog.MethodValue(sel)
-			if m != nil && (in.sl.handing[m] || m.Synthetic != "") {
-				out = append(out, in.trace(m, a.v.vs[0], nil)...)
-			}
-		case aUnk:
-			unknown = true
+		d, ok := seen[id]
+		if !ok {
+			in.look()
+			d.out, d.unknown = in.delegatesOf(id, seen)
+			seen[id] = d
 		}
+		unknown = unknown || d.unknown
+		for _, x := range d.out {
+			out = in.addHanded(out, x)
+		}
+	}
+	return out, unknown
+}
+
+// addHanded adds x unless one that says the same is there. Only what guardsOf
+// reads of the wrappers reaches the result, so two ways that differ in which
+// call made a wrapper that is not known are one: wrappers put around each other
+// in turn, h = m(h), would else give one for every path through them.
+func (in *interp) addHanded(out []handed, x handed) []handed {
+	said := in.guardsOf(x.wraps, token.NoPos)
+	for _, y := range out {
+		in.meter.spend(1)
+		if y.o == x.o && y.strip == x.strip && (slices.Equal(y.wraps, x.wraps) || slices.EqualFunc(in.guardsOf(y.wraps, token.NoPos), said, sameWay)) {
+			return out
+		}
+	}
+	return append(out, x)
+}
+
+func sameWay(a, b []guard) bool { return slices.EqualFunc(a, b, sameGuard) }
+
+func (in *interp) delegatesOf(id int32, seen map[int32]delegation) (out []handed, unknown bool) {
+	switch a := in.atoms[id].(type) {
+	case aObj:
+		out = append(out, handed{o: a.o, wraps: in.noList()})
+	case aExt:
+		hs, u := in.delegatesIn(a.v.vs[0], seen)
+		unknown = u
+		for _, x := range hs {
+			x.strip = a.strip + x.strip
+			if a.strip == "" {
+				x.wraps = in.join(in.addMW(in.one(aList{in.tup(value{id})}), in.first(x.wraps)))
+			}
+			out = append(out, x)
+		}
+	case aFn:
+		if in.sl.handing[a.f] {
+			out = append(out, in.trace(a.f, nil, a.c)...)
+		}
+	case aBox:
+		if fn, ok := in.atoms[a.v.vs[0][0]].(aFn); ok {
+			return in.delegatesIn(in.one(fn), seen)
+		}
+		sel := in.sl.prog.MethodSets.MethodSet(a.t).Lookup(nil, "ServeHTTP")
+		if sel == nil {
+			break
+		}
+		m := in.sl.prog.MethodValue(sel)
+		if m != nil && (in.sl.handing[m] || m.Synthetic != "") {
+			out = append(out, in.trace(m, a.v.vs[0], nil)...)
+		}
+	case aUnk:
+		unknown = true
 	}
 	return out, unknown
 }

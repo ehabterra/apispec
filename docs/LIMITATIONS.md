@@ -139,6 +139,14 @@ right as far as they go, they just say less than your code knows.
 - **A function that registers routes and calls itself is followed for three
   calls.** When each call adds another route, the rest is missing, and `--strict`
   fails.
+- **A program is read round by round up to 100,000 rounds of loops**, 5 million
+  instructions, 100,000 registrations and 100,000 places over all routes. One
+  that needs more is read again: loops in a function that calls itself, and
+  loops whose rounds cannot differ, are read as a whole. What differs between
+  rounds may be missing, and `--strict` fails. The largest project measured
+  needs about a third of these. Only loops nested in each other or in a
+  recursive function come near them. The report can be made when no route is
+  missing ([#1326](https://github.com/ehabterra/apispec/issues/1326)).
 - **A route registered on one of two routers is documented on both.** After
   `if base != "" { g = r.Group(base) }`, the routes on `g` are documented where each
   value of the variable puts them. The document shows more than one run of the
@@ -438,6 +446,16 @@ Unresolved paths are *reported*, not silently dropped: each names its
 registration site on stderr and comes back from `Generator.UnresolvedPaths()`.
 For the other gaps on this page, assume that nothing reports them and `--strict`
 passes, unless the item says otherwise.
+
+## A run that does not end
+
+A run is stopped at one hour, or at three quarters of the machine's memory, and
+writes no document (`--timeout`, `--max-memory`). The stop is seen at once in
+apispec's own loops. Two things take longer: a `go list` with a compiler still
+running is given five seconds before it is killed, and the building of one
+package's SSA form by `golang.org/x/tools` cannot be interrupted; the command
+then exits by itself. There is no configuration-file key for these limits, as for
+the other limits: use the flags or the library.
 
 ## Guardrails worth having
 

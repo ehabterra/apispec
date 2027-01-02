@@ -454,6 +454,10 @@ type SecurityDiagnostics struct {
 	// because the router they are registered on is not known (issue #999).
 	UnknownPrefixes []UnresolvedPathRoute
 
+	// UnreadHandlers lists documented routes that say nothing of their
+	// handler, which is not known where they are registered.
+	UnreadHandlers []UnresolvedPathRoute
+
 	// TruncatedOperations names the endpoints the per-route node budget cut
 	// short. A third way the document can be quietly incomplete, and the one
 	// that was hardest to see: the operation IS there and reads as finished, it
@@ -671,6 +675,7 @@ func MapMetadataToOpenAPIWithDiagnostics(tree TrackerTreeInterface, cfg *APISpec
 		UnresolvedRefs:          unresolvedRefs,
 		UnresolvedPaths:         unresolvedPaths,
 		UnknownPrefixes:         unknownPrefixes(routes),
+		UnreadHandlers:          extractor.unreadHandlerReports(),
 	}
 	// Joined here because this is the one place both halves exist: the tree
 	// knows which registrations a limit cut short, and `routes` is what those
@@ -2053,6 +2058,7 @@ func generateSchemas(usedTypes map[string]*Schema, cfg *APISpecConfig, component
 	// already-visited types into $refs, so map-range order would decide
 	// inline-vs-$ref per run.
 	for _, typeName := range slices.Sorted(maps.Keys(usedTypes)) {
+		meta.Guard().Check()
 		// Synthetic anonymous-struct types (see metadata.AnonStructKey)
 		// are emitted inline at the use site, so they have no name to
 		// register under components/schemas.
@@ -2422,6 +2428,10 @@ const generateSchemaFromTypeKey = "generateSchemaFromType"
 // generateSchemaFromType generates an OpenAPI schema from a metadata type
 func generateSchemaFromType(usedTypes map[string]*Schema, key string, typ *metadata.Type, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
 	schemas := map[string]*Schema{}
+	if run := meta.Guard(); run != nil {
+		run.At("type " + key)
+		run.Check()
+	}
 
 	if visitedTypes == nil {
 		visitedTypes = map[string]bool{}
@@ -4667,6 +4677,7 @@ const mapGoTypeToOpenAPISchemaKey = "mapGoTypeToOpenAPISchema"
 
 // mapGoTypeToOpenAPISchema maps Go types to OpenAPI schemas
 func mapGoTypeToOpenAPISchema(usedTypes map[string]*Schema, goType string, meta *metadata.Metadata, cfg *APISpecConfig, visitedTypes map[string]bool) (*Schema, map[string]*Schema) {
+	meta.Guard().Check()
 	schemas := map[string]*Schema{}
 	var schema *Schema
 

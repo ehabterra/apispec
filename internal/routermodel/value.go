@@ -156,10 +156,11 @@ type store struct {
 	vs     []value // for a list that is being made
 	ctxs   map[[3]int64]int32
 	typs   []types.Type
+	meter  *meter
 }
 
-func newStore() *store {
-	s := &store{byID: []*cell{nil}, ids: map[atom]int32{}, cells: map[cellKey]*cell{}, tuples: map[string]*tuple{}, ctxs: map[[3]int64]int32{}}
+func newStore(m *meter) *store {
+	s := &store{meter: m, byID: []*cell{nil}, ids: map[atom]int32{}, cells: map[cellKey]*cell{}, tuples: map[string]*tuple{}, ctxs: map[[3]int64]int32{}}
 	for _, a := range []atom{aBool{false}, aBool{true}, aNull{}} { // one counts on this order
 		s.number(a)
 	}
@@ -190,6 +191,7 @@ func (s *store) number(a atom) int32 {
 	id, ok := s.ids[a]
 	if !ok {
 		id = int32(len(s.atoms))
+		s.meter.spend(1)
 		s.ids[a] = id
 		s.atoms = append(s.atoms, a)
 		s.ones = append(s.ones, value{id})
@@ -220,6 +222,7 @@ func (s *store) join(vs ...value) value {
 			out = v
 			continue
 		}
+		s.meter.spend(len(out) + len(v))
 		m := make(value, 0, len(out)+len(v))
 		i, j := 0, 0
 		for i < len(out) || j < len(v) {
@@ -262,6 +265,7 @@ func (g *gathering) add(v value) {
 		s.ids32 = append(s.ids32, v...)
 		return
 	}
+	s.meter.spend(len(v))
 	grown := false
 	for _, x := range v {
 		if i, had := slices.BinarySearch(s.ids32, x); !had {
@@ -310,6 +314,7 @@ func (s *store) tup(vs ...value) *tuple {
 		}
 	}
 	s.buf = b
+	s.meter.spend(1 + len(b)) // b grows with the values and what is in them
 	t := s.tuples[string(b)]
 	if t == nil {
 		t = &tuple{vs: slices.Clone(vs)}

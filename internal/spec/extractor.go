@@ -17,6 +17,7 @@ package spec
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/ehabterra/apispec/internal/guard"
 	"hash/maphash"
 	"maps"
 	"net/http"
@@ -240,6 +241,10 @@ type RouteInfo struct {
 	// handlerVar is the variable that the registration call names as its
 	// handler, before it is followed to a value. Empty for anything else.
 	handlerVar string
+	// wrapsVariable marks a handler that is a middleware call around a
+	// variable, logging(h): the name is the wrapper's, and what answers is not
+	// known.
+	wrapsVariable bool
 
 	// HandlerLiteral is the type of a handler written as a composite literal
 	// (`Handle("/x", health{})`), whose rendered Function names no declaration.
@@ -398,6 +403,11 @@ type ResponseInfo struct {
 	// fixed default. Empty when it depends on bytes the analysis cannot see
 	// (see documentUndeclaredRawBytes).
 	RawMediaType string
+	// mediaTypeByName marks raw bytes whose media type is only what the helper's
+	// name says (see writtenByCode). It is no declaration: one of the handler's
+	// or the helper's that is in effect describes the bytes, and without one
+	// they are a body of that type beside whatever else the status carries.
+	mediaTypeByName bool
 
 	// DeclarationOnly marks a Content-Type declaration for a media type a
 	// serializer can produce (application/xml, application/yaml, text/plain).
@@ -537,7 +547,10 @@ type mountVisit struct {
 
 // Extractor provides a cleaner, more modular approach to extraction
 type Extractor struct {
+	run    *guard.Guard  // the run's; nil outside one
 	placed []PlacedRoute // where the program serves its routes (placeRoutes)
+	// unreadHandlers are the routes documented without their handler.
+	unreadHandlers []PlacedRoute
 	// unmetRoutes are the ones no registration was found for (walkUnmet).
 	unmetRoutes []PlacedRoute
 
@@ -715,10 +728,12 @@ type Extractor struct {
 // NewExtractor creates a new refactored extractor
 func NewExtractor(tree TrackerTreeInterface, cfg *APISpecConfig) *Extractor {
 	contextProvider := NewContextProvider(tree.GetMetadata())
+	run := tree.GetMetadata().Guard()
 	schemaMapper := NewSchemaMapper(cfg)
 	overrideApplier := NewOverrideApplier(cfg)
 
 	extractor := &Extractor{
+		run:             run,
 		tree:            tree,
 		cfg:             cfg,
 		contextProvider: contextProvider,
@@ -777,6 +792,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	// the matcher families belong to the extractor. The tree expands nothing
 	// until walked, so this is in time (issue #318, prune.go).
 	e.enableBarrenPruning()
+	e.watchPlacedCalls()
 
 	routes := make([]*RouteInfo, 0)
 	for _, root := range e.tree.GetRoots() {
@@ -795,7 +811,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	routes = splitMethodDispatchRoutes(routes)
 
 	// Between dispatch splitting and the guesses (golden rule #8).
-	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
+	routes = preferKnownHandler(dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes))))
 
 	e.dropDocumented(routes)
 
@@ -988,6 +1004,7 @@ func (e *Extractor) traverseForRoutes(node TrackerNodeInterface, mountPath strin
 // frame: the stack above it is not the subtree's ancestry, so the frame starts
 // over at the subtree.
 func (e *Extractor) traverseForRoutesWithVisited(node TrackerNodeInterface, parentFrame fwdFrame, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo, visited map[string]bool) {
+	e.run.Check()
 	if node == nil {
 		return
 	}
@@ -2296,6 +2313,7 @@ func (e *Extractor) ensureParentFnIndex(meta *metadata.Metadata) {
 	}
 	idx := make(map[string][]*metadata.CallGraphEdge)
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if edge.ParentFunction == nil {
 			continue
@@ -2541,6 +2559,9 @@ func (e *Extractor) mountScopedSubtree(target TrackerNodeInterface, scope *field
 // from (forwardingFrames), the zero frame when it forwards none.
 func (e *Extractor) handleRouteNode(node TrackerNodeInterface, read fwdFrame, routeInfo *RouteInfo, mountPath string, mountTags []string, mountDynParams []string, mountMW []MiddlewareRef, routes *[]*RouteInfo) {
 	e.routeVisits++
+	if e.run != nil {
+		e.run.At("route " + routeInfo.Method + " " + joinPaths(joinPaths(mountPath, routeInfo.MountPath), routeInfo.Path))
+	}
 	// Remember the matched node so consumers (e.g. the insight trace) can
 	// traverse the interface-resolved handler subtree.
 	routeInfo.Node = node
@@ -3088,6 +3109,7 @@ func (e *Extractor) findTargetNode(assignment *metadata.CallArgument) TrackerNod
 	// Use breadth-first search to find the target node
 	queue := e.tree.GetRoots()
 	for len(queue) > 0 {
+		e.run.Check()
 		node := queue[0]
 		queue = queue[1:] // dequeue
 
@@ -3293,6 +3315,7 @@ func (e *Extractor) extractRouteChildrenScoped(routeNode TrackerNodeInterface, h
 		value = e.selectValue(handler, routeNode)
 	}
 	for _, child := range children {
+		e.run.Check()
 		opensHandler, ruledOut := value.judge(child)
 		if ruledOut {
 			continue
@@ -3527,6 +3550,12 @@ func (e *Extractor) responseMatcherIndex(node TrackerNodeInterface) int16 {
 	return idx
 }
 
+// abortPairing is apart from the poll that calls it, which is small enough to
+// be inlined only without it.
+func abortPairing(run *guard.Guard, route *RouteInfo) {
+	run.Abort("the responses of " + route.Method + " " + joinPaths(route.MountPath, route.Path))
+}
+
 // pairAndFillResponses resolves the collected response candidates and fills
 // route.Response, replacing the old "attach body to the lowest bodyless
 // status seen so far" behavior — which depended on traversal order — with a
@@ -3571,8 +3600,24 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites []codePos
 		// detached is the response's own (see ResponseInfo.detached).
 		detached func() bool
+		// call numbers the candidate the response was extracted from. Only
+		// statuses of one call are the values one write can send: the writes
+		// of a dispatched body all sit at the call that dispatched it.
+		call int
+		// byName is set on a body that is known only by the helper's name.
+		byName bool
+		// depthCaller and depthChain say how deep the statement counts: where it
+		// is, or for a write that replaces a by-name body, where that was.
+		depthCaller, depthChain string
 	}
 
+	// Pairing compares fragments with each other, so it can run long without
+	// reading anything new. It is polled where a fragment is looked at.
+	poll := func() {
+		if e.run.Stopped() {
+			abortPairing(e.run, route)
+		}
+	}
 	saved := route.Response
 	var frags []fragment
 	// A struct key, not one string: a key composed per fragment allocated
@@ -3583,7 +3628,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		bodyType, mediaType string
 	}
 	seen := map[fragKey]bool{}
-	for _, cand := range candidates {
+	for call, cand := range candidates {
+		poll()
 		route.Response = map[string]*ResponseInfo{} // pure extraction: no slot peeking
 		resps := e.extractResponsesMatched(cand.node, route)
 		file, line, col := calleePosition(cand.node)
@@ -3593,6 +3639,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites := make([]codePos, 0, len(cand.sites)+1)
 		sites = append(sites, cand.sites...)
 		sites = append(sites, codePos{file: file, line: line, col: col})
+		byName := e.matchedByName(cand.node)
 		siteID := cand.node.GetEdge().Callee.ID()
 		caller := cand.node.GetEdge().Caller.BaseID()
 		// Pairing reads positions in the frame's own function: a dispatched
@@ -3633,10 +3680,40 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// to the right verb branch.
 			resp.File, resp.Line = file, line
 			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached})
+			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached, byName: byName, depthCaller: caller, depthChain: cand.chain, call: call})
 		}
 	}
 	route.Response = saved
+	// What the helper's own code sends wins over what its name says. Looked up by
+	// call site: a helper used everywhere gives thousands of fragments.
+	type siteKey struct {
+		at    codePos
+		depth int
+	}
+	named := map[siteKey][]int{}
+	for i := range frags {
+		if n := len(frags[i].sites); frags[i].byName && n > 0 {
+			key := siteKey{frags[i].sites[n-1], n}
+			named[key] = append(named[key], i)
+		}
+	}
+	if len(named) > 0 {
+		written := map[*ResponseInfo]bool{}
+		for i := range frags {
+			g := &frags[i]
+			for n := len(g.sites) - 1; n > 0; n-- {
+				for _, at := range named[siteKey{g.sites[n-1], n}] {
+					if f := &frags[at]; writtenByCode(f.resp, f.sites, g.resp, g.sites) {
+						written[f.resp] = true
+						// Outer calls come later and win: the write stands
+						// where the outermost name it replaces stood.
+						g.depthCaller, g.depthChain = f.caller, f.chain
+					}
+				}
+			}
+		}
+		frags = slices.DeleteFunc(frags, func(f fragment) bool { return written[f.resp] })
+	}
 	var readable [][]codePos
 	for _, f := range frags {
 		if f.resp.HeaderDeclaration && !f.resp.runtimeByName {
@@ -3702,7 +3779,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// fragment -> the status it was stored under: the response it is sent as,
 	// which is what a header write it follows is attached to (issue #363).
 	sentAs := map[*fragment]int{}
+	// Bytes under a name's media type that no declaration describes. Stored
+	// last: beside raw bytes, what those are sent as is not known until then.
+	type namedBytes struct {
+		resp   *ResponseInfo
+		stated bool
+	}
+	var byName []namedBytes
 	store := func(resp *ResponseInfo, statusStated bool) {
+		poll()
 		slot := fmt.Sprintf("%d", resp.StatusCode)
 		existing := route.Response[slot]
 		storedAt[slot]++
@@ -3802,7 +3887,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	}
 
 	pending := map[string]bool{} // chain -> a bodyless status awaits its body
-	pendingStatus := map[string]int{}
+	pendingStatuses := map[string][]int{}
 	// chain -> where that pending status was written. A body may only claim it
 	// if the write DOMINATES the body: same file, written first, and inside no
 	// region the body escaped. `if err != nil { WriteHeader(400); return }`
@@ -3829,6 +3914,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	declared := map[string][]*fragment{}
 	moved := map[*ResponseInfo]bool{}
 	posOf := func(f *fragment) stmtPos {
+		poll()
 		return stmtPos{at: codePos{file: f.file, line: f.line, col: f.col}, inner: f.inner, caller: f.caller}
 	}
 	// chain -> its Content-Type declarations that take effect, in source
@@ -4053,7 +4139,9 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// declarationOf returns the Content-Type declaration that describes raw
 	// bytes. nil when the bytes declare their own media type, when nothing
 	// declares one, or when the declaration already sits in the bytes' slot,
-	// where store pairs them.
+	// where store pairs them. Bytes under a name's media type are the
+	// exception: sharing a slot with a declaration does not show that it is in
+	// effect where they are written.
 	//
 	// always reports, as inEffect does, whether the bytes always follow the
 	// declaration.
@@ -4062,7 +4150,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			return nil, false
 		}
 		d, always = inEffect(f)
-		if d != nil && d.resp.StatusCode == f.resp.StatusCode && !d.resp.DeclarationOnly {
+		if d != nil && d.resp.StatusCode == f.resp.StatusCode && !d.resp.DeclarationOnly && !f.resp.mediaTypeByName {
 			return nil, false
 		}
 		return d, always
@@ -4126,6 +4214,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		d, always := declarationOf(f)
 		if d == nil {
+			if f.resp.mediaTypeByName {
+				cp := *f.resp
+				cp.RawBytes = false
+				byName = append(byName, namedBytes{&cp, statusStated})
+				return
+			}
 			store(f.resp, statusStated)
 			return
 		}
@@ -4149,7 +4243,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		// streams under the declaration's own status — `if ok { io.Copy(w,
 		// src); return }` — still describe them, but leave that default-status
 		// response as real as before.
-		if always {
+		// A declaration of the bytes' own status stays where they are stored.
+		if always && d.resp.StatusCode != f.resp.StatusCode {
 			moved[d.resp] = true
 		}
 	}
@@ -4287,7 +4382,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// Any of them that can run before a body decides that body's status, so
 	// none written above the frame is in effect for it.
 	localWrites := map[string][]*fragment{}
-	pendingWrite := map[string]*ResponseInfo{}
+	pendingWrites := map[string][]*ResponseInfo{}
+	pendingCall := map[string]int{}
 	// inherit pairs a body whose own frame wrote no status before it with the
 	// status a caller wrote before calling in (issue #622). Unpaired, the body
 	// took the implicit 200 — or, beside a second such body there, lost to it
@@ -4325,6 +4421,17 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		f.resp.StatusCode = g.resp.StatusCode
 		storeBody(f, inFrame)
+		for k := i - 1; k >= 0 && statusWrites[frame][k].call == g.call; k-- {
+			peer := statusWrites[frame][k]
+			if peer.resp.StatusUnresolved || peer.resp.StatusCode == g.resp.StatusCode {
+				continue
+			}
+			cp := *f
+			cpResp := *f.resp
+			cpResp.StatusCode = peer.resp.StatusCode
+			cp.resp = &cpResp
+			storeBody(&cp, peer.resp.StatusInFrame)
+		}
 		return true
 	}
 	// localWriteReaches reports whether a status write on the body's own chain
@@ -4376,7 +4483,15 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		status, found := 0, false
 		for i := range frags {
 			g := &frags[i]
-			known := g.resp.StatusCode >= 100 && g.resp.StatusCode < 600
+			if g.chain == f.chain && g != f && !bodyless(g.resp) {
+				// A body this one always follows sent its own status first.
+				if x, y := framePositions(posOf(g), posOf(f)); x != y && flow.dominates(x, y) {
+					return 0, false
+				}
+				continue
+			}
+			// A 1xx is sent ahead of the response and is not its status.
+			known := g.resp.StatusCode >= 200 && g.resp.StatusCode < 600
 			if !known || g.resp.BodyType != "" || g.resp.HeaderDeclaration || g.resp.HeaderWrite != nil {
 				continue
 			}
@@ -4461,18 +4576,25 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		case known && body == "":
 			store(f.resp, f.resp.StatusInFrame)
 			sentAs[f] = status
+			sameCall := pending[f.chain] && pendingCall[f.chain] == f.call
 			pending[f.chain] = true
-			pendingWrite[f.chain] = f.resp
+			pendingCall[f.chain] = f.call
+			if sameCall {
+				pendingWrites[f.chain] = append(pendingWrites[f.chain], f.resp)
+				pendingStatuses[f.chain] = append(pendingStatuses[f.chain], status)
+			} else {
+				pendingWrites[f.chain] = []*ResponseInfo{f.resp}
+				pendingStatuses[f.chain] = []int{status}
+				// A new status starts a fresh conversation: the bodies that claimed
+				// the PREVIOUS one are not claimants of this one, and leaving them
+				// here would make the next body prove itself exclusive with a
+				// status it has nothing to do with.
+				delete(claimedAt, f.chain)
+			}
 			localWrites[f.chain] = append(localWrites[f.chain], f)
-			pendingStatus[f.chain] = status
 			pendingAt[f.chain] = posOf(f)
 			pendingInFrame[f.chain] = f.resp.StatusInFrame
 			commitDeclaration(f, declarationSentWith(f))
-			// A new status starts a fresh conversation: the bodies that claimed
-			// the PREVIOUS one are not claimants of this one, and leaving them
-			// here would make the next body prove itself exclusive with a
-			// status it has nothing to do with.
-			delete(claimedAt, f.chain)
 		case known:
 			storeBody(f, f.resp.StatusInFrame)
 		case f.resp.StatusUnresolved:
@@ -4501,17 +4623,31 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				// was the only thing stopping a status from leaking onto every
 				// later body in the function, including bodies in branches it
 				// could never reach. The dominance test does that job now.
-				f.resp.StatusCode = pendingStatus[f.chain]
+				statuses := pendingStatuses[f.chain]
 				claimedAt[f.chain] = append(claimedAt[f.chain], bodyAt)
-				ownClaims[pendingWrite[f.chain]] = append(ownClaims[pendingWrite[f.chain]], bodyAt)
-				storeBody(f, pendingInFrame[f.chain])
-			} else if st, ok := helperStatusBefore(f); ok {
-				f.resp.StatusCode = st
-				storeBody(f, true)
+				for _, w := range pendingWrites[f.chain] {
+					ownClaims[w] = append(ownClaims[w], bodyAt)
+				}
+				if len(statuses) == 1 {
+					f.resp.StatusCode = statuses[0]
+					storeBody(f, pendingInFrame[f.chain])
+				} else {
+					for _, st := range statuses {
+						cp := *f
+						cpResp := *f.resp
+						cpResp.StatusCode = st
+						cp.resp = &cpResp
+						storeBody(&cp, pendingInFrame[f.chain])
+					}
+					sentAs[f] = statuses[len(statuses)-1]
+				}
 			} else if localWriteReaches(f) {
 				// A status the frame wrote itself decides, even one this body
 				// could not claim: an outer write is not in effect past it.
 				unpairedAt = append(unpairedAt, i)
+			} else if st, ok := helperStatusBefore(f); ok {
+				f.resp.StatusCode = st
+				storeBody(f, true)
 			} else {
 				inheriting = append(inheriting, i)
 			}
@@ -4540,7 +4676,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	if len(unpaired) > 0 {
 		depths := e.handlerCallDepths(route)
 		depthOf := func(f *fragment) int {
-			if d, ok := depths[f.caller]; ok {
+			if d, ok := depths[f.depthCaller]; ok {
 				return d
 			}
 			return 1 << 20 // unreachable from the handler: deepest possible
@@ -4593,7 +4729,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				continue
 			}
 			// One sent to a recorder is no response of the handler's.
-			if d := frameDepth(g.chain); (ownDepth < 0 || d < ownDepth) && !isDetached(g) {
+			if d := frameDepth(g.depthChain); (ownDepth < 0 || d < ownDepth) && !isDetached(g) {
 				ownDepth = d
 			}
 		}
@@ -4732,6 +4868,16 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		if resp != nil && resp.RawBytes && !resp.MediaTypeDeclared {
 			documentUndeclaredRawBytes(resp)
 		}
+	}
+	for _, n := range byName {
+		cur := route.Response[strconv.Itoa(n.resp.StatusCode)]
+		if cur == nil || bodyless(cur) || cur.ContentType == n.resp.ContentType && len(cur.Alternates) == 0 {
+			store(n.resp, n.stated)
+			continue
+		}
+		merged := addAlternateMediaType(cur, n.resp)
+		merged.EntrySites = appendUniqueSites(appendUniqueSites(nil, cur.EntrySites), n.resp.EntrySites)
+		route.Response[strconv.Itoa(n.resp.StatusCode)] = merged
 	}
 
 	if len(headerWrites) == 0 {
@@ -5034,6 +5180,7 @@ func (e *Extractor) handlerCallDepths(route *RouteInfo) map[string]int {
 	depths[start] = 0
 	queue := []string{start}
 	for len(queue) > 0 {
+		e.run.Check()
 		cur := queue[0]
 		queue = queue[1:]
 		next := depths[cur] + 1
@@ -5059,7 +5206,8 @@ func (e *Extractor) extractResponsesMatched(node TrackerNodeInterface, route *Ro
 	if idx := e.responseMatcherIndex(node); idx >= 0 {
 		// The match is memoized per edge; whether the call that entered this
 		// one is the write already is this node's own.
-		if p, ok := e.responseMatchers[idx].GetPattern().(ResponsePattern); ok && writtenByCaller(e.contextProvider, &p, node) {
+		if p, ok := e.responseMatchers[idx].GetPattern().(ResponsePattern); ok && (writtenByCaller(e.contextProvider, &p, node) ||
+			p.DestFromAnyArg && e.namedByStatus(idx, node.GetEdge())) {
 			return nil
 		}
 		return e.responseMatchers[idx].ExtractResponse(node, route)
@@ -6097,6 +6245,7 @@ func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPatter
 	reach := e.accessorReach(meta, pattern)
 	handler := handlerCallerName(route)
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if !callerIs(meta, edge, handler) {
 			continue
@@ -6563,6 +6712,14 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			if !r.destResolver.AnyArgReachesWriter(node.GetEdge()) {
 				return nil
 			}
+			if i := r.namedBodyArg(node.GetEdge()); i != r.pattern.TypeArgIndex {
+				if i >= len(node.GetEdge().Args) {
+					return nil
+				}
+				shifted := *r
+				shifted.pattern.TypeArgIndex = i
+				r = &shifted
+			}
 		} else if dst, dstEdge := r.destination(node); dst != nil {
 			if r.destResolver.ShouldDrop(dst, dstEdge) {
 				return nil
@@ -6674,8 +6831,15 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	}
 
 	if r.pattern.StatusFromArg && len(edge.Args) > r.pattern.StatusArgIndex {
-		statusArg := edge.Args[r.pattern.StatusArgIndex]
+		// `WriteHeader(int(code))` sends what code holds.
+		written := edge.Args[r.pattern.StatusArgIndex]
+		statusArg := statusOperand(written, edge)
 		statusStr := r.contextProvider.GetArgumentInfo(statusArg)
+		// Text is looked up among the constants by name, and a variable
+		// that a conversion was opened for can have the name of one.
+		if statusArg != written && isVariable(statusArg) {
+			statusStr = ""
+		}
 		if status, ok := r.schemaMapper.MapStatusCode(statusStr); ok {
 			statusResolved = true
 			respInfo.StatusInFrame = true
@@ -6696,14 +6860,14 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 			statusResolved = true
 			respInfo.StatusInFrame = true
 			respInfo.StatusCode = status
-		} else if callerArg, _ := resolveArgThroughParams(statusArg, node); callerArg != statusArg {
+		} else if callerArg := statusSource(statusArg, node, statusArg != written); callerArg != statusArg {
 			// The status arg is a parameter threaded through one or more
 			// response helpers — e.g. WriteHeader(status) inside
 			// respondJSON(w, status, v), itself called from
 			// respondError(w, status, code, msg). Walk up EACH wrapper hop to
 			// the handler's actual literal; a single hop (the common
 			// writeJSON(w, status, v) shape) is just the one-iteration case.
-			// resolveArgThroughParams stops at the first non-parameter, so this
+			// statusSource stops at the first non-parameter, so this
 			// is a strict superset of the single-hop lookup and never changes an
 			// already-resolved status. Per-route tracker isolation pairs each
 			// WriteHeader path with its handler's specific status.
@@ -6896,8 +7060,11 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// patterns whose status arg is an opaque ident (e.g. RespondWithError(w,
 	// err)) still produce responses when the branches encode the codes.
 	if r.pattern.StatusFromArg && len(edge.Args) > r.pattern.StatusArgIndex {
-		statusArg := edge.Args[r.pattern.StatusArgIndex]
-		expanded, _ := statusesFromSwitch(statusArg, node)
+		statusArg := statusOperand(edge.Args[r.pattern.StatusArgIndex], edge)
+		expanded, switchedInFrame := statusesFromSwitch(statusArg, node)
+		if len(expanded) > 0 {
+			respInfo.StatusInFrame = switchedInFrame
+		}
 		residue := false
 		if len(expanded) == 0 {
 			expanded, residue = r.expandStatusesFromIdent(statusArg, edge)
@@ -6928,6 +7095,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 					MediaTypeFromHeader: respInfo.MediaTypeFromHeader,
 					DefaultIfUnset:      respInfo.DefaultIfUnset,
 					DefersHeaders:       respInfo.DefersHeaders,
+					StatusInFrame:       respInfo.StatusInFrame,
 					detached:            respInfo.detached,
 				}
 			}
@@ -7642,6 +7810,63 @@ func followParams(arg *metadata.CallArgument, node TrackerNodeInterface, value b
 	return arg, cur
 }
 
+// keptInteger is the value below the conversions that cannot change a number. One
+// that a switch arm says something of stays as it is.
+func keptInteger(arg *metadata.CallArgument) *metadata.CallArgument {
+	for arg != nil && arg.GetKind() == metadata.KindTypeConversion && arg.Conversion == metadata.ConversionKeepsInteger && arg.Known == nil &&
+		len(arg.Args) == 1 && arg.Args[0] != nil {
+		arg = arg.Args[0]
+	}
+	return arg
+}
+
+// isVariable reports whether arg names a parameter or a local.
+func isVariable(arg *metadata.CallArgument) bool {
+	return arg.GetKind() == metadata.KindIdent && (arg.Param || arg.Local)
+}
+
+// statusOperand is keptInteger for the status of the call at edge. A parameter
+// that its function writes again does not hold what the caller passed, so the
+// conversion of it is left as it is.
+func statusOperand(written *metadata.CallArgument, edge *metadata.CallGraphEdge) *metadata.CallArgument {
+	kept := keptInteger(written)
+	if kept != written && kept.GetKind() == metadata.KindIdent && kept.Param &&
+		overwritesParam(edge.Caller, kept.GetName(), callPoint(edge).pos) {
+		return written
+	}
+	return kept
+}
+
+// statusSource is resolveArgThroughParams for a status: a conversion that a
+// helper makes on the way, `write(w, int(code))`, does not end the trace. Once
+// there is one, converted included, no function on the way may write the
+// parameter again, and a trace that ends at a variable has found nothing.
+func statusSource(arg *metadata.CallArgument, node TrackerNodeInterface, converted bool) *metadata.CallArgument {
+	follow := func(value bool) (*metadata.CallArgument, bool) {
+		arg, node, passed := arg, node, false
+		for range paramHopLimit {
+			next, at := paramViaParent(arg, node, value)
+			if next == nil {
+				break
+			}
+			arg = keptInteger(next)
+			passed = passed || arg != next
+			if at == nil {
+				break
+			}
+			node = at
+		}
+		return arg, passed
+	}
+	source, passed := follow(false)
+	if converted || passed {
+		if source, _ = follow(true); isVariable(source) {
+			return arg
+		}
+	}
+	return source
+}
+
 // statusFromConstructorField resolves a status argument shaped like `x.Field`
 // (a selector on a variable) whose value was stored into that field by a
 // constructor call — the common error-helper pattern:
@@ -7975,7 +8200,7 @@ func statusesFromSwitch(arg *metadata.CallArgument, node TrackerNodeInterface) (
 		if at == nil {
 			break
 		}
-		arg, node = caller, at
+		arg, node = keptInteger(caller), at
 	}
 	if known == nil {
 		return nil, false
@@ -8073,6 +8298,11 @@ func (r *ResponsePatternMatcherImpl) statusesOfAssignments(assigns []metadata.As
 func (r *ResponsePatternMatcherImpl) statusCodeOfValue(value *metadata.CallArgument, impl *ContextProviderImpl) (int, bool) {
 	if value == nil {
 		return 0, false
+	}
+	// Not into a call: what it returns is not what it is given.
+	// Nor to a variable, whose name can be that of a constant.
+	if kept := keptInteger(value); kept.GetKind() != metadata.KindCall && !isVariable(kept) {
+		value = kept
 	}
 	if value.GetKind() == metadata.KindCall {
 		// Accept a constructor's status only when EXACTLY ONE argument parses as

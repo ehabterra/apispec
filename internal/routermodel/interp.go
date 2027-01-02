@@ -28,15 +28,34 @@ import (
 // Limits on the work, all counted in total and not per depth: a chain of calls
 // is short even when the number of chains is not.
 const (
-	maxInstrs     = 30_000_000 // instructions read in one run
-	maxRounds     = 300        // rounds of one loop read one by one
-	maxDepth      = 120        // calls inside calls
-	maxHelperSize = 400        // instructions of a helper that has no routing in it
-	maxHelperNest = 8          // such helpers inside each other
-	maxHelperCost = 4000       // instructions read for one call of such a helper, with all it calls
-	maxWrappers   = 30         // handlers around each other
-	maxArms       = 3          // branches followed one arm at a time in a function
-	maxElements   = 1024       // elements of a slice kept apart
+	maxInstrs = 30_000_000 // instructions read in one run
+	// The first reading of a program ends at firstRounds, firstInstrs or
+	// firstPlaces, and the program is read again with fewer loops unrolled
+	// (see Analyze). Each is about three times what gitea, the largest project
+	// measured, needs: 34,443 rounds, 1.7 million instructions and 15,000
+	// places. firstPlaces counts the places of all routes together, since
+	// maxPlaces counts per route and many routes multiply it.
+	firstRounds = 100_000
+	firstInstrs = 5_000_000
+	firstPlaces = 100_000
+	// firstRegistrations bounds the registrations read: one costs far more
+	// than an instruction, and unrolled loops make them by the million.
+	firstRegistrations = 100_000
+	maxRounds          = 300 // rounds of one loop read one by one
+	// maxUnrolled bounds the rounds of all loops read one by one in the second
+	// reading, in all the programs.
+	maxUnrolled = 200_000
+	// shortRounds are read one by one even then. Read as a whole, a loop is
+	// passed over until nothing changes, so short loops inside each other would
+	// cost far more than their rounds do.
+	shortRounds   = 4
+	maxDepth      = 120  // calls inside calls
+	maxHelperSize = 400  // instructions of a helper that has no routing in it
+	maxHelperNest = 8    // such helpers inside each other
+	maxHelperCost = 4000 // instructions read for one call of such a helper, with all it calls
+	maxWrappers   = 30   // handlers around each other
+	maxArms       = 3    // branches followed one arm at a time in a function
+	maxElements   = 1024 // elements of a slice kept apart
 )
 
 type interp struct {
@@ -44,26 +63,29 @@ type interp struct {
 	sl  *slicer
 	tab *table
 
-	st      *node
-	stack   []*ssa.Function
-	rounds  int       // the loops being read, in every function of stack
-	own     uint32    // see node
-	rec     *recorder // watches the innermost helper
-	memos   map[memoKey][]*memo
-	memoLog []memoKey // the order in which memos was filled
-	handed  [][]value // the arguments of each call in stack
-	helpers int
-	instrs  int
-	seen    map[*types.Func]bool
-	before  map[*types.Func]bool // functions an earlier reading of the program reached
-	waited  map[*types.Func]bool // writers for which a value was not known, because they had not run
-	inited  map[*ssa.Package]bool
-	limit   int  // where the helper being read must have ended; 0: no limit
-	over    bool // it did not
-	costly  map[*ssa.Function]bool
-	marked  []*types.Func // the order in which seen was filled
-	loops   map[*ssa.Function]*shape
-	smeared map[types.Object]bool // fields written through an address not known
+	st     *node
+	stack  []*ssa.Function
+	rounds int // the loops being read, in every function of stack
+	// cutShort is set when something was read with less care because the run
+	// had spent its rounds.
+	cutShort bool
+	own      uint32    // see node
+	rec      *recorder // watches the innermost helper
+	memos    map[memoKey][]*memo
+	memoLog  []memoKey // the order in which memos was filled
+	handed   [][]value // the arguments of each call in stack
+	helpers  int
+	instrs   int
+	seen     map[*types.Func]bool
+	before   map[*types.Func]bool // functions an earlier reading of the program reached
+	waited   map[*types.Func]bool // writers for which a value was not known, because they had not run
+	inited   map[*ssa.Package]bool
+	limit    int  // where the helper being read must have ended; 0: no limit
+	over     bool // it did not
+	costly   map[*ssa.Function]bool
+	marked   []*types.Func // the order in which seen was filled
+	loops    map[*ssa.Function]*shape
+	smeared  map[types.Object]bool // fields written through an address not known
 
 	objects   map[objectKey]*object
 	regs      map[regKey]*registration
@@ -137,7 +159,7 @@ type loop struct {
 
 func newInterp(sl *slicer, before map[*types.Func]bool) *interp {
 	return &interp{
-		store: newStore(), sl: sl, tab: sl.tab, before: before,
+		store: newStore(sl.meter), sl: sl, tab: sl.tab, before: before,
 		seen: map[*types.Func]bool{}, loops: map[*ssa.Function]*shape{}, inited: map[*ssa.Package]bool{}, costly: map[*ssa.Function]bool{},
 		smeared: map[types.Object]bool{}, waited: map[*types.Func]bool{}, memos: map[memoKey][]*memo{}, objects: map[objectKey]*object{}, regs: map[regKey]*registration{},
 		mounts: map[*object][]link{}, served: map[*object]bool{}, notes: map[Note]bool{}, outer: map[*object][]handed{},
@@ -412,6 +434,13 @@ func (in *interp) region(f *frame, l *loop, head *ssa.BasicBlock) {
 // loop reads each round on its own while what ends the loop is known, so the
 // values of one row stay together. Otherwise it joins until nothing changes.
 func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
+	// Only in the second reading, since what leaves such a loop is then not
+	// known, and a route can be named or chosen by it. Not in a helper that is
+	// read up to a cost: what it returns after more work than that is not known.
+	if in.sl.whole && in.limit == 0 && l.onlyCounts() {
+		in.count(f, h, l)
+		return
+	}
 	base := f.ctx
 	at := token.Pos(-1 - h.Index)
 	exits := map[ssa.Value]value{}
@@ -449,6 +478,9 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		this := &round{l: l}
 		f.inside = append(f.inside, this)
 		in.rounds++
+		if !joined {
+			in.sl.unroll()
+		}
 		in.region(f, l, h)
 		in.rounds--
 		f.inside = f.inside[:len(f.inside)-1]
@@ -464,14 +496,133 @@ func (in *interp) loop(f *frame, h *ssa.BasicBlock, l *loop) {
 		if !f.live[h.Index] {
 			break
 		}
-		if !joined && (f.open[h.Index] || !counted && !f.decides(l) || n >= maxRounds || in.exhausted) {
-			joined = true
+		if !joined {
+			known := f.open[h.Index] || !counted && !f.decides(l) || n >= maxRounds || in.exhausted
+			spent := !known && n+1 >= shortRounds && in.sl.spent()
+			in.cutShort = in.cutShort || spent
+			joined = known || spent
+			// In the second reading rounds that would multiply are not unrolled:
+			// those of a function that calls itself, and those that cannot differ.
+			joined = joined || in.sl.whole && (in.sl.recursive(f.fn) || l.alike(h))
 		}
 	}
 	for v, w := range exits {
 		f.env[f.shape.slots[v]] = w
 	}
 	f.ctx = base
+}
+
+// count reads a loop that only counts in one pass. Nothing but numbers leaves
+// it, and those are not kept apart round by round anyway (see widen), so the
+// rounds would only cost: nested ones multiply, without a route to show for it.
+func (in *interp) count(f *frame, h *ssa.BasicBlock, l *loop) {
+	base := f.ctx
+	f.ctx = in.ctx(base, token.Pos(-1-h.Index), -1)
+	// With what goes in unknown, every condition is too: the body and the way
+	// out are both read.
+	for _, p := range phis(h) {
+		f.wait(p, in.unk("number"))
+	}
+	this := &round{l: l}
+	f.inside = append(f.inside, this)
+	in.rounds++
+	in.region(f, l, h)
+	in.rounds--
+	f.inside = f.inside[:len(f.inside)-1]
+	f.live[h.Index] = false
+	for _, v := range l.out {
+		f.env[f.shape.slots[v]] = in.unk("number")
+	}
+	f.ctx = base
+}
+
+// alike reports that the rounds of the loop cannot differ: what is carried into
+// the next round only counts the rounds, and nothing made before the loop is
+// stored into.
+func (l *loop) alike(h *ssa.BasicBlock) bool {
+	seen := map[ssa.Value]bool{}
+	var counts func(v ssa.Value) bool
+	counts = func(v ssa.Value) bool {
+		if seen[v] {
+			return true
+		}
+		seen[v] = true
+		for _, r := range *v.Referrers() {
+			switch x := r.(type) {
+			case *ssa.If, *ssa.DebugRef:
+			case *ssa.BinOp:
+				if !counts(x) {
+					return false
+				}
+			case *ssa.Phi:
+				if !counts(x) {
+					return false
+				}
+			default:
+				if l.body[r.Block()] {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	if slices.ContainsFunc(phis(h), func(p *ssa.Phi) bool { return !counts(p) }) {
+		return false
+	}
+	for b := range l.body {
+		for _, ins := range b.Instrs {
+			var to ssa.Value
+			switch x := ins.(type) {
+			case *ssa.Store:
+				to = x.Addr
+			case *ssa.MapUpdate:
+				to = x.Map
+			default:
+				continue
+			}
+			if made, ok := holder(to).(ssa.Instruction); !ok || !l.body[made.Block()] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// holder is the value whose element or field is at addr.
+func holder(addr ssa.Value) ssa.Value {
+	for {
+		switch a := addr.(type) {
+		case *ssa.IndexAddr:
+			addr = a.X
+		case *ssa.FieldAddr:
+			addr = a.X
+		default:
+			return addr
+		}
+	}
+}
+
+// onlyCounts reports that nothing but numbers leaves the loop: it calls
+// nothing and stores nothing, so read as a whole it loses no route. One that
+// takes its values from a map, a string or a channel does not count: where it
+// ends is not among what one pass reads.
+func (l *loop) onlyCounts() bool {
+	for b := range l.body {
+		for _, ins := range b.Instrs {
+			switch x := ins.(type) {
+			case ssa.CallInstruction, *ssa.Store, *ssa.MapUpdate, *ssa.Send, *ssa.Next, *ssa.Select:
+				return false
+			case *ssa.UnOp:
+				if x.Op == token.ARROW {
+					return false
+				}
+			}
+		}
+	}
+	return !slices.ContainsFunc(l.out, func(v ssa.Value) bool {
+		t, ok := v.Type().Underlying().(*types.Basic)
+		return !ok || t.Info()&(types.IsNumeric|types.IsBoolean) == 0
+	})
 }
 
 // decides reports that the loop has a way out and that every condition in it was
@@ -504,6 +655,9 @@ func (in *interp) widen(v value) value {
 }
 
 func (in *interp) block(f *frame, b *ssa.BasicBlock) {
+	if in.sl.run.Stopped() {
+		in.sl.run.Abort("function " + f.fn.String())
+	}
 	in.st = f.in[b.Index]
 	f.live[b.Index] = false
 	for _, p := range phis(b) {
@@ -511,9 +665,13 @@ func (in *interp) block(f *frame, b *ssa.BasicBlock) {
 		delete(f.pend, p)
 	}
 	in.instrs += len(b.Instrs)
+	in.meter.spend(len(b.Instrs))
 	if in.limit > 0 && in.instrs > in.limit {
 		in.over = true
 		return
+	}
+	if in.sl.first && (in.instrs > firstInstrs || len(in.regList) > firstRegistrations) {
+		panic(overLimit{})
 	}
 	if in.instrs > maxInstrs && !in.exhausted {
 		in.exhausted = true
@@ -620,7 +778,8 @@ func (in *interp) flow(f *frame, from *ssa.BasicBlock, arm int) {
 // value on the other, if the variable exists there. In a list that grows, the
 // element is not there at all on the other side.
 func (in *interp) joinStates(a, b *node) *node {
-	return merge(a, b, func(x, y value) value { return in.join(x, y) }, func(k int32, v value, left bool) value {
+	return merge(a, b, func(x, y value) value { in.meter.spend(1); return in.join(x, y) }, func(k int32, v value, left bool) value {
+		in.meter.spend(1)
 		if k < 0 {
 			return v
 		}

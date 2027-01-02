@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"fmt"
+	"github.com/ehabterra/apispec/internal/guard"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -70,6 +71,26 @@ const (
 type StringPool struct {
 	strings map[string]int
 	values  []string
+	// guard is the run's, kept where the layers that read the metadata find it.
+	// The pool itself does not poll it: reads are too many and too small for
+	// that (#1298), so each long loop polls. Nil outside a run.
+	guard *guard.Guard
+}
+
+// Guard is the guard of the run that made the metadata, nil when there is none.
+func (m *Metadata) Guard() *guard.Guard {
+	if m == nil {
+		return nil
+	}
+	return m.StringPool.Guard()
+}
+
+// Guard is the guard of the run that made the pool, nil when there is none.
+func (sp *StringPool) Guard() *guard.Guard {
+	if sp == nil {
+		return nil
+	}
+	return sp.guard
 }
 
 func NewStringPool() *StringPool {
@@ -460,6 +481,7 @@ func (m *Metadata) BuildCallGraphMaps() {
 	m.Args = make(map[string][]*CallGraphEdge)
 
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 
 		callerBase := edge.Caller.BaseID()
@@ -487,6 +509,7 @@ func (m *Metadata) BuildCallGraphMaps() {
 func (m *Metadata) indexCalleesByNamePkg() {
 	m.calleeByNamePkg = make(map[calleeNamePkg][]*CallGraphEdge)
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 		nk := calleeNamePkg{name: edge.Callee.Name, pkg: edge.Callee.Pkg}
 		m.calleeByNamePkg[nk] = append(m.calleeByNamePkg[nk], edge)
@@ -1097,6 +1120,7 @@ func ExtractGenericTypes(input string) []string {
 func (m *Metadata) TraverseCallerChildren(edge *CallGraphEdge, done map[*CallGraphEdge]bool, action func(parent, child *CallGraphEdge)) {
 	stack := []*CallGraphEdge{edge}
 	for len(stack) > 0 {
+		m.Guard().Check()
 		parent := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if done[parent] {
@@ -1148,6 +1172,7 @@ func (m *Metadata) CallGraphRoots() []*CallGraphEdge {
 
 	// Search for root functions using base IDs
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 		callerBase := edge.Caller.BaseID()
 
@@ -1873,6 +1898,12 @@ type Assignment struct {
 	// name — VariableName alone cannot tell the two apart. Not serialized: an
 	// in-memory fact for the spec layer, like CallGraphEdge.Receiver.
 	Target *PackageVar `yaml:"-"`
+	// EndLine and EndCol are where the statement that makes the write ends; it
+	// starts at Position. A read between the two is made before the statement
+	// writes: in `dst, err = io.Discard, enc(dst)` enc takes the old dst. Zero
+	// for a write that is no assignment. Not serialized, like Shadow.
+	EndLine int `yaml:"-"`
+	EndCol  int `yaml:"-"`
 }
 
 // ReceiverArg is the HandedSlice.Arg of a method's receiver.
@@ -1900,6 +1931,23 @@ type PackageVar struct {
 	Pkg  int
 	Name int
 }
+
+// ConversionKind is what a type conversion does to its value.
+type ConversionKind uint8
+
+const (
+	// ConversionOther is a conversion that says nothing of the value.
+	ConversionOther ConversionKind = iota
+	// ConversionCodePoint turns an integer into a string: `string(rune(47))` is
+	// "/", the character with that code point, not the digits. Every other
+	// conversion to a string type keeps the text it is given, so this is the one
+	// a reader of the value must not look through.
+	ConversionCodePoint
+	// ConversionKeepsInteger is from one integer type to another that holds
+	// every value of the first, on every platform: int(code) with
+	// `type Code int` is the number it is given, int8(code) need not be.
+	ConversionKeepsInteger
+)
 
 // CallArgument represents a function call argument or expression
 type CallArgument struct {
@@ -1945,18 +1993,16 @@ type CallArgument struct {
 	// signature the type checker did not give.
 	HandlerParam HandlerParamKind `yaml:"-"`
 
-	// CodePoint records, for a type conversion, that it turns an integer into
-	// a string: `string(rune(47))` is "/", the character with that code point,
-	// not the digits. Every other conversion to a string type keeps the text it
-	// is given, so this is the one a reader of the value must not look through.
-	// Beside Spread for the same padding.
-	CodePoint bool `yaml:"-"`
+	// Conversion records, for a type conversion, what it does to the value it
+	// is given, where a reader of the value has to know. Beside Spread for the
+	// same padding.
+	Conversion ConversionKind `yaml:"-"`
 
 	// Local records, for an identifier, that it names a variable declared in a
 	// function body or as a named result, never a parameter. A call's
 	// ParamArgMap binds by name, and inside `{ v := wrap(v); Encode(v) }` the
 	// name v is a parameter's only by coincidence: the caller's argument for
-	// that parameter is not what the identifier holds. Beside CodePoint for the
+	// that parameter is not what the identifier holds. Beside Conversion for the
 	// same padding.
 	Local bool `yaml:"-"`
 
@@ -2807,6 +2853,7 @@ func (m *Metadata) ProcessFunctionReturnTypes() {
 	for _, pkgName := range m.SortedPackageNames() {
 		pkg := m.Packages[pkgName]
 		for _, fileName := range m.SortedFileNames(pkgName) {
+			m.Guard().Check()
 			file := pkg.Files[fileName]
 			// Process functions
 			for _, funcName := range slices.Sorted(maps.Keys(file.Functions)) {
@@ -3139,6 +3186,7 @@ func (m *Metadata) resolveUnaryReturnType(returnVar *CallArgument, pkgName strin
 // processCallGraphReturnTypes processes call graph edges to set ResolvedType on function call arguments
 func (m *Metadata) processCallGraphReturnTypes() {
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 
 		// Set Meta references

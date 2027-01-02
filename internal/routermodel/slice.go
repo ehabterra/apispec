@@ -16,6 +16,7 @@ package routermodel
 
 import (
 	"cmp"
+	runguard "github.com/ehabterra/apispec/internal/guard"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -37,6 +38,17 @@ type slicer struct {
 	info    map[*types.Package]*packages.Package
 	scanned map[*ssa.Package]bool
 	failed  bool // a package could not be built
+	run     *runguard.Guard
+	// unrolled counts the rounds read one by one. Each is read in a context of
+	// its own, with what it makes kept apart, and maxRounds bounds only one
+	// loop: nested and recursive loops multiply it (#1308).
+	unrolled int
+	cyclic   map[*ssa.Function]bool // see recursive
+	// first marks the reading that is given up at its limits, and whole the one
+	// that follows it.
+	first, whole bool
+	placed       int // places built for all routes, see firstPlaces
+	meter        *meter
 
 	funcs   []*ssa.Function
 	known   map[*ssa.Function]bool
@@ -73,8 +85,9 @@ type invoke struct {
 	name string
 }
 
-func newSlicer(pkgs []*packages.Package, tab *table) *slicer {
+func newSlicer(pkgs []*packages.Package, tab *table, run *runguard.Guard) *slicer {
 	s := &slicer{
+		run:    run,
 		tab:    tab,
 		module: map[*types.Package]*ssa.Package{}, info: map[*types.Package]*packages.Package{}, scanned: map[*ssa.Package]bool{},
 		known: map[*ssa.Function]bool{}, callers: map[*ssa.Function][]*ssa.Function{},
@@ -298,9 +311,46 @@ func (s *slicer) namesRouter(o types.Object) bool {
 	return false
 }
 
+// recursive reports that fn reaches itself over the calls that are known.
+func (s *slicer) recursive(fn *ssa.Function) bool {
+	if is, done := s.cyclic[fn]; done {
+		return is
+	}
+	if s.cyclic == nil {
+		s.cyclic = map[*ssa.Function]bool{}
+	}
+	seen := map[*ssa.Function]bool{}
+	work := slices.Clone(s.callers[fn])
+	for len(work) > 0 && !seen[fn] {
+		s.run.Check()
+		f := work[len(work)-1]
+		work = work[:len(work)-1]
+		if !seen[f] {
+			seen[f] = true
+			work = append(work, s.callers[f]...)
+		}
+	}
+	s.cyclic[fn] = seen[fn]
+	return seen[fn]
+}
+
+// spent reports that no more rounds are read one by one: loops are read as a
+// whole, as those whose end is not known are.
+func (s *slicer) spent() bool { return s.unrolled >= maxUnrolled }
+
+// unroll counts one round read by itself, and gives the first reading up when
+// there are more of them than it reads.
+func (s *slicer) unroll() {
+	s.unrolled++
+	if s.first && s.unrolled > firstRounds {
+		panic(overLimit{})
+	}
+}
+
 // build makes the SSA form of a package and records its calls. It is also used
 // later, for a package that turns out to hold a small helper.
 func (s *slicer) build(p *ssa.Package) {
+	s.run.Check()
 	if p == nil || s.scanned[p] || s.failed {
 		return
 	}
@@ -352,6 +402,7 @@ func (s *slicer) buildSSA(p *ssa.Package) (ok bool) {
 }
 
 func (s *slicer) add(fn *ssa.Function) {
+	s.run.Check()
 	if fn == nil || s.known[fn] || len(fn.Blocks) == 0 {
 		return
 	}
@@ -446,6 +497,7 @@ func (s *slicer) addCall(fn *ssa.Function, c *ssa.CallCommon) {
 func (s *slicer) closeOver() {
 	through := map[*ssa.Function][]*ssa.Function{} // callers through an interface
 	for _, iv := range s.invokes {
+		s.run.Check()
 		for _, m := range s.methods[iv.name] {
 			if types.Implements(m.Signature.Recv().Type(), iv.ifc) {
 				through[m] = append(through[m], iv.from)
@@ -459,6 +511,7 @@ func (s *slicer) closeOver() {
 			work = append(work, f)
 		}
 		for len(work) > 0 {
+			s.run.Check()
 			f := work[len(work)-1]
 			work = work[:len(work)-1]
 			if out[f] {
