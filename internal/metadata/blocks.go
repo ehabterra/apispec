@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 )
@@ -385,6 +386,10 @@ func (c *blockCollector) ifChain(stmt *ast.IfStmt, parent int) {
 		c.exprs(parent, cur.Cond)
 
 		idx := c.add(BlockIf, cur.Body.Lbrace, cur.Body.Rbrace, parent, group, cur.Body.List)
+		if guard := c.intGuard(cur.Cond); guard != nil {
+			guard.Later = cur != stmt || cur.Init != nil
+			c.blocks[idx-1].Guard = guard
+		}
 		c.stmts(cur.Body.List, idx)
 
 		switch alt := cur.Else.(type) {
@@ -398,6 +403,38 @@ func (c *blockCollector) ifChain(stmt *ast.IfStmt, parent int) {
 			cur = nil
 		}
 	}
+}
+
+// intGuard reads a condition that compares a variable with a constant integer.
+// Nil for any other.
+func (c *blockCollector) intGuard(cond ast.Expr) *IntGuard {
+	bin, ok := ast.Unparen(cond).(*ast.BinaryExpr)
+	if !ok || c.info == nil {
+		return nil
+	}
+	x, y := ast.Unparen(bin.X), ast.Unparen(bin.Y)
+	// The same comparison with the constant written first.
+	mirrored, ok := map[token.Token]token.Token{
+		token.EQL: token.EQL, token.LSS: token.GTR, token.GTR: token.LSS,
+		token.LEQ: token.GEQ, token.GEQ: token.LEQ,
+	}[bin.Op]
+	if !ok {
+		return nil
+	}
+	op := bin.Op
+	if c.info.Types[x].Value != nil {
+		x, y, op = y, x, mirrored
+	}
+	name, ok := x.(*ast.Ident)
+	value := c.info.Types[y].Value
+	if !ok || value == nil || value.Kind() != constant.Int {
+		return nil
+	}
+	n, exact := constant.Int64Val(value)
+	if !exact {
+		return nil
+	}
+	return &IntGuard{Var: name.Name, Op: op, Value: int(n)}
 }
 
 // clauses records the arms of a switch, type switch or select. Every arm shares

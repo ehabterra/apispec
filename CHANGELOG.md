@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A helper's default status is documented only for calls that get it.** With
+  `if code == 0 { code = 200 }` in the helper, a call that passes 201 documented
+  200; it documents 201, and a call that passes 0 documents 200. A replacement
+  behind a condition that is not a comparison with a constant keeps both (#1294).
 - **A `Content-Type` set in the arms of a `switch` or an `if` is documented for
   each arm.** With one `w.Write` after the arms, only one type was listed, or
   none: a JSON or XML arm was dropped, and `if`/`else` between the two gave
