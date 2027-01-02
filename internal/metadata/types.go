@@ -1743,6 +1743,10 @@ const (
 	// BlockLoop is a `for` or `range` body: entered zero or more times, and
 	// exclusive with nothing, so it carries no group.
 	BlockLoop BlockKind = "loop"
+	// BlockGoto is a `goto` statement. Where it lands is not recorded, so a
+	// consumer that needs source order to be run order asks whether the
+	// function has one.
+	BlockGoto BlockKind = "goto"
 	// BlockPlain is a bare `{ … }` block.
 	BlockPlain BlockKind = "block"
 	// BlockFuncLit is a function literal's body. Recorded inside the enclosing

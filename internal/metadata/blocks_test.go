@@ -385,7 +385,7 @@ func TestCollectBlocksTerminates(t *testing.T) {
 		// As in go/types, trailing empty statements do not hide the final one.
 		{"trailing empty statements after a return", "if x() {\n return; ;\n}", []bool{true}},
 		{"trailing empty statements after a panic", "if x() {\n panic(\"no\"); ;\n}", []bool{true}},
-		{"a labeled return", "if x() {\n goto L\n L: return\n}", []bool{true}},
+		{"a labeled return", "if x() {\n goto L\n L: return\n}", []bool{true, false}},
 		{"an arm of only empty statements", "if x() {\n ; ;\n}", []bool{false}},
 	}
 
@@ -410,7 +410,8 @@ func TestCollectBlocksTerminates(t *testing.T) {
 // loop, an unlabeled break the innermost loop, switch or select — so a break in
 // a case inside a loop ends the case — and a label names its statement. A
 // branch whose target is the region itself skips nothing and records nothing,
-// and goto and fallthrough are never recorded.
+// and so does fallthrough. A goto is a block of its own, which leaves nothing:
+// where it lands is not followed.
 func TestCollectBlocksLeaves(t *testing.T) {
 	cases := []struct {
 		name string
@@ -443,8 +444,8 @@ func TestCollectBlocksLeaves(t *testing.T) {
 			"for x() {\n a()\n continue\n}", []int{0}},
 		{"a break ending its own case records nothing",
 			"switch v() {\ncase 1:\n a()\n break\n}", []int{0}},
-		{"goto records nothing",
-			"for x() {\n if y() {\n goto done\n }\n a()\n}\ndone:\n b()", []int{0, 0}},
+		{"a goto leaves nothing",
+			"for x() {\n if y() {\n goto done\n }\n a()\n}\ndone:\n b()", []int{0, 0, 0}},
 		{"fallthrough records nothing",
 			"for x() {\n switch v() {\n case 1:\n  fallthrough\n case 2:\n }\n}", []int{0, 0, 0}},
 		{"a literal's branches stay inside it",
@@ -495,7 +496,7 @@ func TestCollectBlocksFallsThrough(t *testing.T) {
 		{"trailing empty statements after the fallthrough",
 			"switch v() {\ncase 1:\n fallthrough; ;\ncase 2:\n}", []bool{true, false}},
 		{"a labeled fallthrough",
-			"switch v() {\ncase 1:\n goto L\n L: M: fallthrough\ncase 2:\n}", []bool{true, false}},
+			"switch v() {\ncase 1:\n goto L\n L: M: fallthrough\ncase 2:\n}", []bool{true, false, false}},
 		{"an empty case body",
 			"switch v() {\ncase 1:\n ;\ncase 2:\n}", []bool{false, false}},
 	}

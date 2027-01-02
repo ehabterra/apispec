@@ -351,6 +351,9 @@ func (c *blockCollector) stmt(stmt ast.Stmt, parent int) {
 
 	case *ast.BranchStmt:
 		c.stops(s)
+		if s.Tok == token.GOTO {
+			c.add(BlockGoto, s.Pos(), s.End(), parent, 0, nil)
+		}
 
 	case *ast.ReturnStmt:
 		c.stops(nil)
