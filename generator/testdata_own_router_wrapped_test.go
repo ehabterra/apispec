@@ -33,4 +33,8 @@ func TestTestdata_OwnRouterWrapped(t *testing.T) {
 	if _, ok := out.Paths["/"]; !ok || len(out.Paths) != 1 {
 		t.Errorf(`paths %v, want "/" alone`, mapPathKeys(out.Paths))
 	}
+	// The one operation: a Handle without a verb is documented as POST.
+	if out.Paths["/"].Post == nil {
+		t.Errorf("the POST operation of / is missing: %+v", out.Paths["/"])
+	}
 }
