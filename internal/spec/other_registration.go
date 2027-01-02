@@ -31,7 +31,7 @@ import (
 // group of paths, with a handler of its own, registers the same one each time.
 func (e *Extractor) ofAnotherRegistration(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) bool {
 	if r.Node == nil || r.Metadata == nil || r.Node.GetEdge() == nil ||
-		r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound && handlerName(r) == p.Handler {
+		namesHandler(r, p) {
 		return false
 	}
 	inside := r.Node.GetEdge().Caller.BaseID()
@@ -175,20 +175,39 @@ func (e *Extractor) mayBeStarved(p PlacedRoute, placed []PlacedRoute) bool {
 	return false
 }
 
+// namesHandler reports whether the router model's handler for p is the one read
+// for r: by package, receiver and name, so that two functions of one name stay
+// two. Where either side does not say which it is, it is not.
+func namesHandler(r *RouteInfo, p PlacedRoute) bool {
+	if r.Function == "" || r.HandlerVariable || r.HandlerUnbound {
+		return false
+	}
+	name := handlerDeclName(r)
+	if at, literal := strings.CutPrefix(name, metadata.FuncLitPrefix); literal {
+		return slices.ContainsFunc(p.Handlers, func(fn PlacedFunc) bool { return strings.HasSuffix(fn.Literal, at) })
+	}
+	want := PlacedFunc{Pkg: r.Package, Name: name}
+	if recv, method, ok := strings.Cut(name, "."); ok {
+		want.Recv, want.Name = strings.TrimPrefix(recv, "*"), method
+	}
+	return want.Pkg != "" && slices.Contains(p.Handlers, want)
+}
+
 // ownFunctions compares the handler read for r with the functions that p's own
 // call hands over. The router model names only the wrapper where the handler is
-// called through reflection, and the call itself still names it. told is false
-// where the two cannot be compared: a function literal was read, or p has no
-// call of its own.
+// called through reflection, and the call itself still names it. Both are
+// rendered the same way, package and receiver included. told is false where the
+// two cannot be compared: a function literal was read, or p has no call of its
+// own.
 func (e *Extractor) ownFunctions(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) (among, told bool) {
 	if r.Function == "" || r.HandlerVariable || r.HandlerUnbound || strings.HasPrefix(handlerDeclName(r), metadata.FuncLitPrefix) {
 		return false, false
 	}
+	read := strings.ReplaceAll(r.Function, TypeSep, ".")
 	for i := len(p.Sites) - 1; i >= 0; i-- {
 		if !ownSite(p, i, placed) {
 			continue
 		}
-		var names []string
 		file, _, _ := parsePosition(p.Sites[i])
 		for _, edge := range e.fileEdges(e.tree.GetMetadata())[file] {
 			if e.contextProvider.GetString(edge.Position) != p.Sites[i] {
@@ -196,18 +215,18 @@ func (e *Extractor) ownFunctions(r *RouteInfo, p PlacedRoute, placed []PlacedRou
 			}
 			for _, arg := range edge.Args {
 				switch {
-				case arg.GetKind() == metadata.KindSelector && arg.Sel != nil:
-					names = append(names, arg.Sel.GetName())
-				case arg.GetKind() == metadata.KindIdent:
-					names = append(names, arg.GetName())
+				case arg.GetKind() == metadata.KindSelector && arg.Sel != nil, arg.GetKind() == metadata.KindIdent:
+					told = true
+					among = among || strings.ReplaceAll(e.contextProvider.GetArgumentInfo(arg), TypeSep, ".") == read
 				default: // a handler value written in place names its type
-					if _, name, _ := handlerValueTypeOf(arg); name != "" {
-						names = append(names, name)
+					if pkg, name, _ := handlerValueTypeOf(arg); pkg != "" && name != "" {
+						told = true
+						among = among || strings.HasPrefix(read, pkg+"."+name+".")
 					}
 				}
 			}
 		}
-		return slices.Contains(names, handlerName(r)), len(names) > 0
+		return among, told
 	}
 	return false, false
 }

@@ -41,6 +41,10 @@ func TestTestdata_HandlerOfRegistration(t *testing.T) {
 		"GET /gamma":        "gamma_key default",
 		"POST /gamma":       "make_gamma_key 204",
 		"GET /items":        "items_key default",
+		"GET /books":        "book_key default",
+		"GET /films":        "film_key default",
+		"GET /pages":        "page_key default",
+		"GET /posts":        "post_key default",
 		"GET /picked":       "default",
 		"GET /serve/one":    "one_key default",
 		"GET /serve/two":    "two_key default",
@@ -49,6 +53,14 @@ func TestTestdata_HandlerOfRegistration(t *testing.T) {
 		"GET /old":          "410",
 		"GET /older":        "410",
 		"GET /oldest":       "410",
+	}
+
+	// Handlers of one name: the summary tells which was read.
+	summaries := map[string]string{
+		"GET /books": "List lists the books.",
+		"GET /films": "List lists the films.",
+		"GET /pages": "show shows a page.",
+		"GET /posts": "show shows a post.",
 	}
 
 	for _, limit := range []int{1, 2, engine.DefaultMaxInstancesPerKey} {
@@ -70,6 +82,10 @@ func TestTestdata_HandlerOfRegistration(t *testing.T) {
 				if strings.HasSuffix(p.Name, "_key") {
 					say = append(say, p.Name)
 				}
+			}
+			if is, ok := summaries[at]; ok && op.Summary != is &&
+				(op.Summary != "" || limit == engine.DefaultMaxInstancesPerKey) {
+				t.Errorf("limit %d, %s: summary %q, want %q", limit, at, op.Summary, is)
 			}
 			got[at] = strings.Join(append(say, slices.Sorted(maps.Keys(op.Responses))...), " ")
 		}

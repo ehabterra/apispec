@@ -9,6 +9,9 @@ import (
 	"reflect"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/ehabterra/apispec/testdata/handler_of_registration_chi/books"
+	"github.com/ehabterra/apispec/testdata/handler_of_registration_chi/films"
 )
 
 type Router struct{ mux chi.Router }
@@ -129,6 +132,43 @@ type serveTwo struct{}
 
 func (serveTwo) ServeHTTP(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("two_key") }
 
+type pages struct{}
+
+// show shows a page.
+func (*pages) show(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("page_key") }
+
+type posts struct{}
+
+// show shows a post.
+func (*posts) show(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("post_key") }
+
+// Shelf is a second such wrapper, so that its shared call is read for a handler of the
+// same name.
+type Shelf struct{ mux chi.Router }
+
+func (s *Shelf) Methods(method, pattern string, handlers ...any) {
+	s.mux.With().Method(method, pattern, toHandler(handlers[len(handlers)-1]))
+}
+
+func (s *Shelf) Get(pattern string, handlers ...any) { s.Methods("GET", pattern, handlers...) }
+
+type Rack struct {
+	s       *Shelf
+	pattern string
+}
+
+func (s *Shelf) Rack(pattern string) *Rack { return &Rack{s, pattern} }
+
+func (r *Rack) Get(handlers ...any) *Rack {
+	r.s.Get(r.pattern, handlers...)
+	return r
+}
+
+func shelve(s *Shelf) {
+	s.Rack("/books").Get(books.List)
+	s.Rack("/films").Get(films.List)
+}
+
 // picked is chosen when the program runs, so no handler can be named for its
 // route.
 var picked = map[string]any{"a": listAlpha, "b": listBeta}
@@ -151,6 +191,9 @@ func gone(h *House, paths ...string) {
 }
 
 func house(h *House) {
+	pg, po := &pages{}, &posts{}
+	h.Combo("/pages").Get(pg.show)
+	h.Combo("/posts").Get(po.show)
 	both(h, "/delta", listDelta)
 	gone(h, "/old", "/older")
 	gone(h, "/oldest")
@@ -170,5 +213,6 @@ func main() {
 		reg(&Router{mux})
 	}
 	house(&House{mux})
+	shelve(&Shelf{mux})
 	http.ListenAndServe(":8080", mux)
 }
