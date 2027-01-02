@@ -3576,6 +3576,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		sites []codePos
 		// detached is the response's own (see ResponseInfo.detached).
 		detached func() bool
+		// call numbers the candidate the response was extracted from. Only
+		// statuses of one call are the values one write can send: the writes
+		// of a dispatched body all sit at the call that dispatched it.
+		call int
 		// byName is set on a body that is known only by the helper's name.
 		byName bool
 		// depthCaller and depthChain say how deep the statement counts: where it
@@ -3593,7 +3597,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		bodyType, mediaType string
 	}
 	seen := map[fragKey]bool{}
-	for _, cand := range candidates {
+	for call, cand := range candidates {
 		route.Response = map[string]*ResponseInfo{} // pure extraction: no slot peeking
 		resps := e.extractResponsesMatched(cand.node, route)
 		file, line, col := calleePosition(cand.node)
@@ -3644,7 +3648,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// to the right verb branch.
 			resp.File, resp.Line = file, line
 			resp.EntrySites = sites
-			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached, byName: byName, depthCaller: caller, depthChain: cand.chain})
+			frags = append(frags, fragment{resp: resp, chain: cand.chain, caller: caller, file: file, line: line, col: col, inner: inner, sites: sites, detached: detached, byName: byName, depthCaller: caller, depthChain: cand.chain, call: call})
 		}
 	}
 	route.Response = saved
@@ -3850,7 +3854,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	}
 
 	pending := map[string]bool{} // chain -> a bodyless status awaits its body
-	pendingStatus := map[string]int{}
+	pendingStatuses := map[string][]int{}
 	// chain -> where that pending status was written. A body may only claim it
 	// if the write DOMINATES the body: same file, written first, and inside no
 	// region the body escaped. `if err != nil { WriteHeader(400); return }`
@@ -4344,7 +4348,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// Any of them that can run before a body decides that body's status, so
 	// none written above the frame is in effect for it.
 	localWrites := map[string][]*fragment{}
-	pendingWrite := map[string]*ResponseInfo{}
+	pendingWrites := map[string][]*ResponseInfo{}
+	pendingCall := map[string]int{}
 	// inherit pairs a body whose own frame wrote no status before it with the
 	// status a caller wrote before calling in (issue #622). Unpaired, the body
 	// took the implicit 200 — or, beside a second such body there, lost to it
@@ -4382,6 +4387,17 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		f.resp.StatusCode = g.resp.StatusCode
 		storeBody(f, inFrame)
+		for k := i - 1; k >= 0 && statusWrites[frame][k].call == g.call; k-- {
+			peer := statusWrites[frame][k]
+			if peer.resp.StatusUnresolved || peer.resp.StatusCode == g.resp.StatusCode {
+				continue
+			}
+			cp := *f
+			cpResp := *f.resp
+			cpResp.StatusCode = peer.resp.StatusCode
+			cp.resp = &cpResp
+			storeBody(&cp, peer.resp.StatusInFrame)
+		}
 		return true
 	}
 	// localWriteReaches reports whether a status write on the body's own chain
@@ -4467,18 +4483,25 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		case known && body == "":
 			store(f.resp, f.resp.StatusInFrame)
 			sentAs[f] = status
+			sameCall := pending[f.chain] && pendingCall[f.chain] == f.call
 			pending[f.chain] = true
-			pendingWrite[f.chain] = f.resp
+			pendingCall[f.chain] = f.call
+			if sameCall {
+				pendingWrites[f.chain] = append(pendingWrites[f.chain], f.resp)
+				pendingStatuses[f.chain] = append(pendingStatuses[f.chain], status)
+			} else {
+				pendingWrites[f.chain] = []*ResponseInfo{f.resp}
+				pendingStatuses[f.chain] = []int{status}
+				// A new status starts a fresh conversation: the bodies that claimed
+				// the PREVIOUS one are not claimants of this one, and leaving them
+				// here would make the next body prove itself exclusive with a
+				// status it has nothing to do with.
+				delete(claimedAt, f.chain)
+			}
 			localWrites[f.chain] = append(localWrites[f.chain], f)
-			pendingStatus[f.chain] = status
 			pendingAt[f.chain] = posOf(f)
 			pendingInFrame[f.chain] = f.resp.StatusInFrame
 			commitDeclaration(f, declarationSentWith(f))
-			// A new status starts a fresh conversation: the bodies that claimed
-			// the PREVIOUS one are not claimants of this one, and leaving them
-			// here would make the next body prove itself exclusive with a
-			// status it has nothing to do with.
-			delete(claimedAt, f.chain)
 		case known:
 			storeBody(f, f.resp.StatusInFrame)
 		case f.resp.StatusUnresolved:
@@ -4507,10 +4530,24 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				// was the only thing stopping a status from leaking onto every
 				// later body in the function, including bodies in branches it
 				// could never reach. The dominance test does that job now.
-				f.resp.StatusCode = pendingStatus[f.chain]
+				statuses := pendingStatuses[f.chain]
 				claimedAt[f.chain] = append(claimedAt[f.chain], bodyAt)
-				ownClaims[pendingWrite[f.chain]] = append(ownClaims[pendingWrite[f.chain]], bodyAt)
-				storeBody(f, pendingInFrame[f.chain])
+				for _, w := range pendingWrites[f.chain] {
+					ownClaims[w] = append(ownClaims[w], bodyAt)
+				}
+				if len(statuses) == 1 {
+					f.resp.StatusCode = statuses[0]
+					storeBody(f, pendingInFrame[f.chain])
+				} else {
+					for _, st := range statuses {
+						cp := *f
+						cpResp := *f.resp
+						cpResp.StatusCode = st
+						cp.resp = &cpResp
+						storeBody(&cp, pendingInFrame[f.chain])
+					}
+					sentAs[f] = statuses[len(statuses)-1]
+				}
 			} else if localWriteReaches(f) {
 				// A status the frame wrote itself decides, even one this body
 				// could not claim: an outer write is not in effect past it.
@@ -6926,7 +6963,10 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 	// err)) still produce responses when the branches encode the codes.
 	if r.pattern.StatusFromArg && len(edge.Args) > r.pattern.StatusArgIndex {
 		statusArg := statusOperand(edge.Args[r.pattern.StatusArgIndex], edge)
-		expanded, _ := statusesFromSwitch(statusArg, node)
+		expanded, switchedInFrame := statusesFromSwitch(statusArg, node)
+		if len(expanded) > 0 {
+			respInfo.StatusInFrame = switchedInFrame
+		}
 		residue := false
 		if len(expanded) == 0 {
 			expanded, residue = r.expandStatusesFromIdent(statusArg, edge)
@@ -6957,6 +6997,7 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 					MediaTypeFromHeader: respInfo.MediaTypeFromHeader,
 					DefaultIfUnset:      respInfo.DefaultIfUnset,
 					DefersHeaders:       respInfo.DefersHeaders,
+					StatusInFrame:       respInfo.StatusInFrame,
 					detached:            respInfo.detached,
 				}
 			}
