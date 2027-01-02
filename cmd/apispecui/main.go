@@ -1049,6 +1049,7 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.genEpoch++
 	epoch := s.genEpoch
+	s.lastErr = "" // an earlier run's failure says nothing about this one
 	s.genRunning = true
 	s.genStopping = false
 	s.genStopAt = time.Time{}

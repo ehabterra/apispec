@@ -44,7 +44,7 @@ func TestGenerateThatFailsSaysWhy(t *testing.T) {
 // A run that the user stops still says that it was stopped.
 func TestGenerateThatIsStoppedSaysSo(t *testing.T) {
 	dir := strictModule(t)
-	s := &UIServer{cfg: &ServerConfig{}, inputDir: dir}
+	s := &UIServer{cfg: &ServerConfig{}, inputDir: dir, lastErr: "an earlier run failed"}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -64,7 +64,7 @@ func TestGenerateThatIsStoppedSaysSo(t *testing.T) {
 		t.Errorf("status %d: %s", code, raw)
 	}
 	if s.lastErr != "" {
-		t.Errorf("a stop is not an error: %q", s.lastErr)
+		t.Errorf("a stop is not an error, and an earlier one is not kept: %q", s.lastErr)
 	}
 	// The abandoned run is over before the folder is removed.
 	for running := true; running; {
