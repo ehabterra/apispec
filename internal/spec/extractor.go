@@ -6784,6 +6784,13 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 				respInfo.StatusInFrame = inFrame
 				respInfo.StatusCode = switched[0]
 			}
+		} else if codes, residue, defaulted := r.defaultedStatuses(statusArg, node); defaulted {
+			// A parameter its function replaces in a branch only: several
+			// values fan out below.
+			if len(codes) == 1 && !residue {
+				statusResolved = true
+				respInfo.StatusCode = codes[0]
+			}
 		} else if status, ok := r.statusFromLocalVar(statusArg, node); ok {
 			// `code := http.StatusConflict; c.JSON(code, v)` — a local the call
 			// reads, with one value reaching it (issue #579). Several values
@@ -6998,7 +7005,10 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 		}
 		residue := false
 		if len(expanded) == 0 {
-			expanded, residue = r.expandStatusesFromIdent(statusArg, edge)
+			var defaulted bool
+			if expanded, residue, defaulted = r.defaultedStatuses(statusArg, node); !defaulted {
+				expanded, residue = r.expandStatusesFromIdent(statusArg, edge)
+			}
 		}
 		if len(expanded) == 0 && !residue {
 			// The status arg wasn't a directly branch-assigned local. It may be

@@ -1702,6 +1702,19 @@ type Block struct {
 
 	SkipFrom SourcePoint `yaml:"-"`
 	SkipTo   SourcePoint `yaml:"-"`
+
+	// Guard is the condition of an `if` that compares a variable with a
+	// constant integer, as `if code == 0` does. Not serialized, like Head.
+	Guard *IntGuard `yaml:"-"`
+}
+
+// IntGuard is the condition `Var Op Value` of an `if` arm. A value that fails
+// it never runs the arm; one that meets it runs the arm unless Later is set.
+type IntGuard struct {
+	Var   string
+	Op    token.Token // a comparison: EQL, LSS, LEQ, GTR or GEQ
+	Value int
+	Later bool // an `else if`, or a condition behind an init statement
 }
 
 // BlockKind names what opened a Block. A string rather than a packed enum

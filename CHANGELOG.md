@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A helper's default status is documented only for calls that get it.** With
+  `if code == 0 { code = 200 }` in the helper, a call that passes 201 documented
+  200; it documents 201, and a call that passes 0 documents 200. A replacement
+  behind a condition that is not a comparison with a constant keeps both (#1294).
 - **A stopped run no longer leaves a part of a document behind.** The output file
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. An existing document
