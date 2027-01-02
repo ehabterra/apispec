@@ -1746,6 +1746,16 @@ func (t *LazyTree) CallNode(edge *metadata.CallGraphEdge) TrackerNodeInterface {
 	return &LazyNode{tree: t, key: id, edge: edge, parent: caller}
 }
 
+// ownBudget runs read with nothing spent of the copy limits: what it reads is a
+// call the walk had already read for another route, and what was spent there
+// must not starve this one. The walk's counts are as they were afterwards.
+func (t *LazyTree) ownBudget(read func()) {
+	count, countVar := t.instanceCount, t.instanceCountVar
+	t.instanceCount, t.instanceCountVar = map[int32]map[int32]int{}, map[int32]map[int32]int{}
+	defer func() { t.instanceCount, t.instanceCountVar = count, countVar }()
+	read()
+}
+
 func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ...LazyTreeOption) *LazyTree {
 	t := &LazyTree{
 		meta:        meta,

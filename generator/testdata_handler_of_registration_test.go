@@ -42,6 +42,11 @@ func TestTestdata_HandlerOfRegistration(t *testing.T) {
 		"POST /gamma":       "make_gamma_key 204",
 		"GET /items":        "items_key default",
 		"GET /picked":       "default",
+		"GET /delta":        "delta_key default",
+		"GET /delta.view":   "delta_key default",
+		"GET /old":          "410",
+		"GET /older":        "410",
+		"GET /oldest":       "410",
 	}
 
 	for _, limit := range []int{1, 2, engine.DefaultMaxInstancesPerKey} {

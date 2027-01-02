@@ -23,10 +23,12 @@ import (
 	"github.com/ehabterra/apispec/internal/metadata"
 )
 
-// ofAnotherRegistration reports whether r was read through a call that leads to
-// another route and not to p. A route that names p's handler is p's whatever led
-// to it, and a call that no route of the model goes through says nothing.
-func ofAnotherRegistration(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) bool {
+// ofAnotherRegistration reports whether r was read through a call that hands a
+// function to another route and not to p. A route that names p's handler is p's
+// whatever led to it, and a call that no route of the model goes through says
+// nothing. Neither does one that hands on no function: a helper called once per
+// group of paths, with a handler of its own, registers the same one each time.
+func (e *Extractor) ofAnotherRegistration(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) bool {
 	if r.Node == nil || r.Metadata == nil || r.Node.GetEdge() == nil ||
 		r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound && handlerName(r) == p.Handler {
 		return false
@@ -38,7 +40,7 @@ func ofAnotherRegistration(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) bo
 			continue
 		}
 		at := r.Metadata.StringPool.GetString(edge.Position)
-		if !slices.Contains(p.Sites, at) && slices.ContainsFunc(placed, func(q PlacedRoute) bool {
+		if !slices.Contains(p.Sites, at) && e.handsFunction(edge) && slices.ContainsFunc(placed, func(q PlacedRoute) bool {
 			return !q.Mount && slices.Contains(q.Sites, at)
 		}) {
 			return true
@@ -46,6 +48,14 @@ func ofAnotherRegistration(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) bo
 		inside = edge.Caller.BaseID()
 	}
 	return false
+}
+
+// handsFunction reports whether the call is given a function.
+func (e *Extractor) handsFunction(edge *metadata.CallGraphEdge) bool {
+	tree, ok := e.tree.(interface {
+		funcValued(arg *metadata.CallArgument) bool
+	})
+	return ok && slices.ContainsFunc(edge.Args, tree.funcValued)
 }
 
 // ownReading reads routes whose registration the walk came to through another
@@ -58,11 +68,13 @@ type ownReading struct {
 	found     map[*metadata.CallGraphEdge][]*RouteInfo
 }
 
-// of is the route read at p's own call: the innermost of its calls that leads to
-// no route at another path.
+// of is the route read at p's own call: the innermost of its calls that every
+// route through it comes to by the same calls. A call below that one is shared
+// with routes registered elsewhere.
 func (o *ownReading) of(p PlacedRoute) *RouteInfo {
 	tree, ok := o.extractor.tree.(interface {
 		CallNode(edge *metadata.CallGraphEdge) TrackerNodeInterface
+		ownBudget(read func())
 	})
 	if !ok {
 		return nil
@@ -74,7 +86,8 @@ func (o *ownReading) of(p PlacedRoute) *RouteInfo {
 	for i := len(p.Sites) - 1; i >= 0; i-- {
 		site := p.Sites[i]
 		if slices.ContainsFunc(o.placed, func(q PlacedRoute) bool {
-			return !q.Mount && q.Path != p.Path && slices.Contains(q.Sites, site)
+			return !q.Mount && slices.Contains(q.Sites, site) &&
+				(len(q.Sites) <= i || !slices.Equal(q.Sites[:i+1], p.Sites[:i+1]))
 		}) {
 			continue
 		}
@@ -87,11 +100,18 @@ func (o *ownReading) of(p PlacedRoute) *RouteInfo {
 			}
 			found, ok := o.found[edge]
 			if !ok {
-				o.extractor.traverseForRoutes(tree.CallNode(edge), "", nil, nil, nil, &found)
+				// The walk extracted this registration already, under another
+				// handler: this reading is not to be taken as a repeat of it.
+				seen := o.extractor.extractedRouteIDs
+				o.extractor.extractedRouteIDs = nil
+				tree.ownBudget(func() {
+					o.extractor.traverseForRoutes(tree.CallNode(edge), "", nil, nil, nil, &found)
+				})
+				o.extractor.extractedRouteIDs = seen
 				o.found[edge] = found
 			}
 			for _, r := range found {
-				if !slices.Contains(p.Sites, registrationPosition(r)) || ofAnotherRegistration(r, p, o.placed) ||
+				if !slices.Contains(p.Sites, registrationPosition(r)) || o.extractor.ofAnotherRegistration(r, p, o.placed) ||
 					otherHandler(r, p, o.placed) || len(p.Verbs) > 0 && !slices.Contains(p.Verbs, r.Method) {
 					continue
 				}

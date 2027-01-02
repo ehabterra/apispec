@@ -275,17 +275,13 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 			continue
 		}
 		best, score := (*RouteInfo)(nil), 0
-		var another *RouteInfo // one that fits, but was read for another route
 		for _, r := range found {
 			if s := fits(r, p); s > score && !otherHandler(r, p, placed) {
-				if ofAnotherRegistration(r, p, placed) {
-					another = r
-					continue
-				}
 				best, score = r, s
 			}
 		}
-		if best == nil && another != nil {
+		if best != nil && e.ofAnotherRegistration(best, p, placed) {
+			another := best
 			if best = own.of(p); best == nil {
 				best = withoutHandler(another)
 				e.unreadHandlers = append(e.unreadHandlers, p)

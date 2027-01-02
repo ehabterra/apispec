@@ -533,9 +533,14 @@ guard_values_chi GET /root/router main.auth
 guard_values_chi GET /some main.logged
 handler_of_registration_chi GET /alpha
 handler_of_registration_chi GET /beta
+handler_of_registration_chi GET /delta
+handler_of_registration_chi GET /delta.view
 handler_of_registration_chi GET /first
 handler_of_registration_chi GET /gamma
 handler_of_registration_chi GET /items
+handler_of_registration_chi GET /old
+handler_of_registration_chi GET /older
+handler_of_registration_chi GET /oldest
 handler_of_registration_chi GET /picked
 handler_of_registration_chi GET /second
 handler_of_registration_chi GET /walked/first

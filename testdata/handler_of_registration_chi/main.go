@@ -113,7 +113,27 @@ func (items) list(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Ge
 // route.
 var picked = map[string]any{"a": listAlpha, "b": listBeta}
 
+// listDelta lists the fourth.
+func listDelta(w http.ResponseWriter, r *http.Request) { _ = r.URL.Query().Get("delta_key") }
+
+// both serves a handler under two addresses.
+func both(h *House, path string, handler any) {
+	h.Get(path, handler)
+	h.Get(path+".view", handler)
+}
+
+// gone answers 410 on each of its paths: one handler, whichever call named the
+// path.
+func gone(h *House, paths ...string) {
+	for _, path := range paths {
+		h.Get(path, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusGone) })
+	}
+}
+
 func house(h *House) {
+	both(h, "/delta", listDelta)
+	gone(h, "/old", "/older")
+	gone(h, "/oldest")
 	h.Get("/picked", picked[os.Getenv("PICKED")])
 	h.Combo("/alpha").Get(listAlpha).Post(makeAlpha)
 	h.Combo("/beta").Get(listBeta).Post(makeBeta)
