@@ -96,6 +96,8 @@ type Result struct {
 	Mounts []string
 	Notes  []Note
 	Instrs int // instructions read, the measure of cost
+	// Spent counts every step of the model against Budget, see meter.
+	Spent, Budget int
 	// Cut says why the model did not read everything, so routes may be missing.
 	// Empty when it did.
 	Cut string
@@ -122,7 +124,24 @@ func AnalyzeGuarded(pkgs []*packages.Package, run *runguard.Guard) (res *Result)
 			res = &Result{Cut: fmt.Sprint("an internal error: ", r)}
 		}
 	}()
+	return analyzeWithBudget(pkgs, run, budget(pkgs))
+}
+
+// analyzeWithBudget is AnalyzeGuarded with the work it may do.
+func analyzeWithBudget(pkgs []*packages.Package, run *runguard.Guard, m *meter) (res *Result) {
+	// A model that is over its budget is left as a whole: a part of it would
+	// document some routes one way and some the other.
+	defer func() {
+		r := recover()
+		if over, ok := r.(overBudget); ok {
+			res = &Result{Cut: over.why()}
+		} else if r != nil {
+			panic(r)
+		}
+		res.Spent, res.Budget = m.spent, m.limit
+	}()
 	sl := newSlicer(pkgs, newTable(), run)
+	sl.meter = m
 	// A program is first read round by round. One too large for that is read
 	// again with the loops that multiply read as a whole, and says so. What ends
 	// within the limits is not touched by the second way of reading (#1308).
@@ -133,7 +152,7 @@ func AnalyzeGuarded(pkgs []*packages.Package, run *runguard.Guard) (res *Result)
 		// and remembers what it found there, and that must not depend on where
 		// it was given up.
 		sl = newSlicer(pkgs, newTable(), run)
-		sl.whole = true
+		sl.whole, sl.meter = true, m
 		res, _ = readPrograms(pkgs, sl)
 		res.Lost = cmp.Or(res.Lost, tooManyRounds)
 	}
@@ -594,6 +613,7 @@ func (in *interp) chain(a, b value) (out value) {
 // of the router, when that is not a route but a router mounted on it.
 func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool) (out []place) {
 	in.sl.run.Check()
+	in.meter.spend(1)
 	root := o.root()
 	if busy[root] {
 		return nil
@@ -663,6 +683,7 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 				p.path, p.exact = l.parent.fw.join(up.base, only), true
 			}
 			p.unknown, p.lost = cmp.Or(up.unknown, why), up.lost || root.unknown
+			in.meter.spend(1 + len(p.mw))
 			out = append(out, p)
 			if in.sl.placed++; in.sl.first && in.sl.placed > firstPlaces {
 				panic(overLimit{})
@@ -803,6 +824,7 @@ func (in *interp) guardsOf(v value, own token.Pos) (out [][]guard) {
 			}
 		}
 		add(own, nil)
+		in.meter.spend(1 + len(l.t.vs) + len(out))
 		if !slices.ContainsFunc(out, func(o []guard) bool { return slices.EqualFunc(o, calls, sameGuard) }) {
 			out = append(out, calls)
 		}

@@ -58,6 +58,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A router of the program's own that wraps each handler in its middleware
+  (`for _, m := range mws { h = m(h) }`) could keep a run from ever finishing.
+  The model of the routers now counts all its work against a limit that follows
+  the size of the program. Over it, the model is set aside as a whole: routes
+  are documented from the call graph alone, as v0.5.22 did, the run says so,
+  and `--strict` fails on it. Several walks that visited a value once for every
+  path to it now visit it once (#1342).
 - **A route is documented from its own handler.** A wrapper registers every
   route at one call, and a route could be given the summary, parameters, body
   and responses of another route of that wrapper. Such a route is now read from
