@@ -291,8 +291,9 @@ func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *
 					return false
 				}
 			}
-			memo[read] = len(assigns) > 0
-			return len(assigns) > 0
+			sink := len(assigns) > 0 && r.coveredBy(assigns, at)
+			memo[read] = sink
+			return sink
 		case metadata.KindSelector:
 			// Metadata read back from YAML names no variable; a selector on a
 			// package still says which one it is.
@@ -304,6 +305,28 @@ func (r *responseDestResolver) holdsOnlySinks(arg *metadata.CallArgument, edge *
 		}
 	}
 	return false
+}
+
+// coveredBy reports whether every path to the read passes one of these writes:
+// one of them runs on every path ahead of it, or the arms of a conditional
+// rewrite the variable between them. Otherwise it can still hold something no
+// write records, such as a parameter's value, and is not proven to be a sink.
+// Missing positions answer true, as the block facts do.
+func (r *responseDestResolver) coveredBy(assigns []metadata.Assignment, at readPoint) bool {
+	impl, ok := r.contextProvider.(*ContextProviderImpl)
+	if !ok || impl.meta == nil || !at.pos.valid() {
+		return true
+	}
+	flow := impl.controlFlow()
+	writes := make([]codePos, 0, len(assigns))
+	for i := range assigns {
+		p := assignmentPos(impl.meta, &assigns[i])
+		if flow.dominates(p, at.pos) && flow.inScope(p, at.pos) {
+			return true
+		}
+		writes = append(writes, p)
+	}
+	return flow.rewrittenBefore(flow.declEntry(at.pos), writes, at.pos)
 }
 
 // addressedLocal reports whether the function a call is in takes the address of

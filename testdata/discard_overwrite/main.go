@@ -513,6 +513,63 @@ func (server) chainedMethod(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// A method's `var` declaration is not among the recorded writes, so where the
+// writes that are recorded do not cover every path, the body is kept.
+func (server) methodParallel(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst, err = w, json.NewEncoder(dst).Encode(Item{})
+	dst = io.Discard
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// The only recorded write comes after the read.
+func (server) methodLater(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	_ = json.NewEncoder(dst).Encode(Item{})
+	dst = io.Discard
+	_ = dst
+}
+
+// The only recorded write is in a branch.
+func (server) methodBranch(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	if r.URL.RawQuery == "" {
+		dst = io.Discard
+	}
+	_ = json.NewEncoder(dst).Encode(Item{})
+}
+
+// A `:=` is recorded, and here it is the writer.
+func (server) methodShort(w http.ResponseWriter, r *http.Request) {
+	dst := io.Writer(w)
+	if r.URL.RawQuery == "" {
+		dst = io.Discard
+	}
+	_ = json.NewEncoder(dst).Encode(Item{})
+}
+
+// A write that runs on every path ahead of the read needs no other.
+func (server) methodReplaced(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	dst = io.Discard
+	_ = json.NewEncoder(dst).Encode(Item{})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A parameter holds the caller's value on the path that does not write it.
+func sendUnlessQuiet(dst io.Writer, quiet bool) {
+	if quiet {
+		dst = io.Discard
+	}
+	_ = json.NewEncoder(dst).Encode(Item{})
+}
+
+func branchParameter(w http.ResponseWriter, r *http.Request) {
+	sendUnlessQuiet(w, r.URL.RawQuery == "")
+}
+
 type Other struct{ Name string }
 
 type result struct{ err error }
@@ -574,5 +631,11 @@ func main() {
 	http.HandleFunc("GET /chainedLiteral", chainedLiteral)
 	http.HandleFunc("GET /discardThenChain", discardThenChain)
 	http.HandleFunc("GET /chainedMethod", server{}.chainedMethod)
+	http.HandleFunc("GET /methodParallel", server{}.methodParallel)
+	http.HandleFunc("GET /methodLater", server{}.methodLater)
+	http.HandleFunc("GET /methodBranch", server{}.methodBranch)
+	http.HandleFunc("GET /methodShort", server{}.methodShort)
+	http.HandleFunc("GET /methodReplaced", server{}.methodReplaced)
+	http.HandleFunc("GET /branchParameter", branchParameter)
 	_ = http.ListenAndServe(":8080", nil)
 }

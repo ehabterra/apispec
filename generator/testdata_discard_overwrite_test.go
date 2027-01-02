@@ -71,6 +71,12 @@ func TestTestdata_DiscardOverwrite(t *testing.T) {
 		"/chainedLiteral",
 		"/chainedMethod",
 		"/chainedParameter",
+		// Writes that do not cover every path to the read.
+		"/methodParallel",
+		"/methodLater",
+		"/methodBranch",
+		"/methodShort",
+		"/branchParameter",
 	} {
 		if s := responseSchemaOf(t, out, path, "GET", "200"); !strings.HasSuffix(s.Ref, "_Item") {
 			t.Errorf("GET %s 200: schema = %+v, want a $ref to Item", path, s)
@@ -85,6 +91,7 @@ func TestTestdata_DiscardOverwrite(t *testing.T) {
 		"/nextStatement",
 		"/statementAfter",
 		"/discardThenChain",
+		"/methodReplaced",
 	} {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {
