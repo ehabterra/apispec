@@ -134,6 +134,13 @@ func TestStrictFindingsPerCategory(t *testing.T) {
 			quietElsewhere: true,
 		},
 		{
+			name:           "a handler was not known",
+			engine:         &Engine{unreadHandlers: []intspec.UnresolvedPathRoute{{Method: "GET", Path: "/chosen"}}},
+			category:       StrictSchemas,
+			want:           "1 route(s) have a handler that is not known",
+			quietElsewhere: true,
+		},
+		{
 			name:           "the global node budget stopped expansion",
 			engine:         &Engine{expansionStats: intspec.ExpansionStats{Truncated: true, Limit: 50000}},
 			category:       StrictTruncation,

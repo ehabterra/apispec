@@ -166,6 +166,32 @@ func TestCancelBeforeReturning(t *testing.T) {
 	}
 }
 
+// What runs on the context returns its own error when that is cancelled, and can
+// do so before the watcher has seen it (#1332). Such an error is the stop; one
+// of a run that was not stopped stays as it is.
+func TestErrorOfACancelledRun(t *testing.T) {
+	own := errors.New("failed to load filtered packages")
+	for _, cancelled := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		config := runConfig(t.TempDir())
+		config.Context = ctx
+		err := NewEngine(config).guarded(func() error {
+			if cancelled {
+				cancel()
+			}
+			return own
+		})
+		cancel()
+		var stop *guard.Error
+		if cancelled && (!errors.As(err, &stop) || stop.Reason != guard.Cancelled || !errors.Is(err, context.Canceled)) {
+			t.Errorf("cancelled: got %v, want a *guard.Error for the cancel", err)
+		}
+		if !cancelled && err != own {
+			t.Errorf("not cancelled: got %v, want the run's own error", err)
+		}
+	}
+}
+
 // A cancel that lands inside a stage, not at its boundary, is seen by the
 // loops of that stage.
 func TestCancelInsideStages(t *testing.T) {

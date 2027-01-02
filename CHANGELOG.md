@@ -62,6 +62,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `if code == 0 { code = 200 }` in the helper, a call that passes 201 documented
   200; it documents 201, and a call that passes 0 documents 200. A replacement
   behind a condition that is not a comparison with a constant keeps both (#1294).
+- **A route from your own route pattern keeps its handler's data.** Where the
+  call your pattern names is not the one that registers the route on the
+  framework, the operation could be documented from the registration, which does
+  not know the handler, with no response at all (#1343).
+- **A route is documented from its own handler.** A wrapper registers every
+  route at one call, and a route could be given the summary, parameters, body
+  and responses of another route of that wrapper. Such a route is now read from
+  its own registration; one whose handler cannot be told is documented without
+  it, and reported, also by `--strict` (#1319).
+- **A body written to a discarded destination is not the response.** With
+  `var out io.Writer = w; out = io.Discard`, an encode to `out` was documented.
+  A body that can still reach the response writer stays
+  (#1042, thanks @ryzetv7505 in #1048).
 - **A stopped run no longer leaves a part of a document behind.** The output file
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. An existing document
@@ -90,6 +103,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Each of their rounds was read on its own, and the rounds multiply, so a
   20-line program did not end. At most 200,000 rounds are read one by one now; a
   run that reaches that says routes can be missing (#1308).
+- **It also ends for large programs of that shape.** A program over those limits
+  is read a second time, without unrolling the loops that multiply: those in a
+  function that calls itself, and those whose rounds cannot differ. Loops that
+  only count are read in one pass there (#1308).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
