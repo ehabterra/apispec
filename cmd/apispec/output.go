@@ -86,7 +86,9 @@ func writeDocument(path string, encode func(io.Writer) error) error {
 		_ = tmp.Close()
 		_ = os.Remove(name) // not there once it was renamed
 	}()
-	if old != nil && (!keepOwner(tmp, old) || tmp.Chmod(old.Mode().Perm()) != nil) {
+	// A folder's default access list gives the new file entries the old one,
+	// which has none, did not have: the rename would open the document to them.
+	if old != nil && (!keepOwner(tmp, old) || tmp.Chmod(old.Mode().Perm()) != nil || hasAccessList(name)) {
 		return writeInPlace(ctx, path, encode)
 	}
 
@@ -154,7 +156,8 @@ func errWriteCancelled() error {
 	return &guard.Error{Reason: guard.Cancelled, Stage: "writing the document"}
 }
 
-// writeInPlace writes into the file itself. A cancel stops it where it is.
+// writeInPlace writes into the file itself. A cancel stops it before the file
+// is opened, not after.
 func writeInPlace(ctx context.Context, path string, encode func(io.Writer) error) error {
 	// Opening empties the file, so a cancel is looked for before it. What is
 	// begun is finished: stopping then would leave half a document.

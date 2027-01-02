@@ -12,10 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !linux
+//go:build !linux && !darwin
 
 package main
 
-// hasAccessList cannot tell here: reading an access list needs cgo on macOS,
-// and Windows keeps its own through the rename.
+// hasAccessList does not read the lists of these systems.
 func hasAccessList(string) bool { return false }
