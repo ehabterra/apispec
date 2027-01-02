@@ -17,10 +17,11 @@ package guard
 import "os"
 
 // physicalMemory is the machine's memory in bytes, or the limit of the control
-// group when that is lower (a container sees the host's memory), or 0 when
-// neither is told.
+// group of this process when that is lower (a container sees the host's
+// memory), or 0 when neither is told.
 func physicalMemory() uint64 {
-	info, _ := os.ReadFile("/proc/meminfo")
-	group, _ := os.ReadFile("/sys/fs/cgroup/memory.max")
-	return linuxMemory(string(info), string(group))
+	return linuxMemory(func(name string) string {
+		text, _ := os.ReadFile(name)
+		return string(text)
+	})
 }

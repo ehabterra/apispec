@@ -15,6 +15,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,11 +48,11 @@ var renameFile = os.Rename
 func writeDocument(path string, encode func(io.Writer) error) error {
 	target, replace := replaceable(path)
 	if !replace {
-		return writeInPlace(path, encode)
+		return writeInPlace(context.Background(), path, encode)
 	}
 	old, err := os.Stat(target)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return writeInPlace(path, encode)
+		return writeInPlace(context.Background(), path, encode)
 	}
 	if old != nil {
 		// A rename needs no permission on the file it replaces; writing does.
@@ -60,6 +61,11 @@ func writeDocument(path string, encode func(io.Writer) error) error {
 			return fmt.Errorf("failed to create output file: %w", err)
 		}
 		_ = f.Close()
+		// An access list is not carried to a new file, so a file that has one
+		// keeps its place.
+		if hasAccessList(target) {
+			return writeInPlace(context.Background(), path, encode)
+		}
 	}
 
 	// From here a signal only cancels, so the temporary file is removed on the
@@ -73,19 +79,19 @@ func writeDocument(path string, encode func(io.Writer) error) error {
 	name := filepath.Join(filepath.Dir(target), "."+filepath.Base(target)+".tmp-"+fmt.Sprint(rand.Uint64()))
 	tmp, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
-		return writeInPlace(path, encode)
+		return writeInPlace(ctx, path, encode)
 	}
 	defer func() {
 		_ = tmp.Close()
 		_ = os.Remove(name) // not there once it was renamed
 	}()
 	if old != nil && (!keepOwner(tmp, old) || tmp.Chmod(old.Mode().Perm()) != nil) {
-		return writeInPlace(path, encode)
+		return writeInPlace(ctx, path, encode)
 	}
 
 	err = encode(cancellable{ctx, tmp})
 	if ctx.Err() != nil {
-		return &guard.Error{Reason: guard.Cancelled, Stage: "writing the document"}
+		return errWriteCancelled()
 	}
 	if err != nil {
 		return err
@@ -100,7 +106,12 @@ func writeDocument(path string, encode func(io.Writer) error) error {
 		// A file that is a mount point, or one another program holds open on
 		// Windows, cannot be replaced; its content still can.
 		log.Printf("Could not replace %s, writing it in place: %v", target, err)
-		return writeInPlace(path, func(w io.Writer) error {
+		if ctx.Err() != nil {
+			return errWriteCancelled()
+		}
+		// Not cancelled once begun: the document is complete, and stopping here
+		// would leave half of it.
+		return writeInPlace(context.Background(), path, func(w io.Writer) error {
 			complete, err := os.Open(name)
 			if err != nil {
 				return err
@@ -124,24 +135,41 @@ func replaceable(path string) (string, bool) {
 		if slashed := filepath.ToSlash(path); strings.HasPrefix(slashed, "/dev/") || strings.HasPrefix(slashed, "/proc/") {
 			return "", false
 		}
-		next, err := os.Readlink(path)
+		// The folders first: a ".." after a link leads out of where the link
+		// points, so it cannot be taken away as text.
+		dir, name := filepath.Split(path)
+		real, err := filepath.EvalSymlinks(cmp.Or(dir, "."))
 		if err != nil {
-			return path, true // not a link
+			return "", false // opening it says what is wrong
+		}
+		next, err := os.Readlink(filepath.Join(real, name))
+		if err != nil {
+			return filepath.Join(real, name), true // not a link
 		}
 		if !filepath.IsAbs(next) {
-			next = filepath.Join(filepath.Dir(path), next)
+			next = real + string(filepath.Separator) + next
 		}
 		path = next
 	}
 	return "", false // a loop: opening it says so
 }
 
-func writeInPlace(path string, encode func(io.Writer) error) error {
+func errWriteCancelled() error {
+	return &guard.Error{Reason: guard.Cancelled, Stage: "writing the document"}
+}
+
+// writeInPlace writes into the file itself. A cancel stops it where it is.
+func writeInPlace(ctx context.Context, path string, encode func(io.Writer) error) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
 		return fmt.Errorf("failed to create output file: %w", err)
 	}
-	if err := encode(file); err != nil {
+	err = encode(cancellable{ctx, file})
+	if ctx.Err() != nil {
+		_ = file.Close()
+		return errWriteCancelled()
+	}
+	if err != nil {
 		_ = file.Close()
 		return err
 	}

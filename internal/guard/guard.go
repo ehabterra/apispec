@@ -128,6 +128,7 @@ func Is(recovered any) bool {
 type Guard struct {
 	stopped      atomic.Bool
 	why          atomic.Pointer[Error]
+	stopping     sync.Once
 	stage, place atomic.Pointer[string]
 
 	limits   Limits
@@ -200,15 +201,18 @@ func heldMemory() uint64 {
 // stop records the first reason, raises the flag, and cancels the context so a
 // started `go list` is told to end.
 func (g *Guard) stop(reason Reason, cause error) {
-	why := &Error{Reason: reason, Timeout: g.limits.Timeout, MaxMemory: g.limits.MaxMemory, cause: cause}
-	if g.why.CompareAndSwap(nil, why) {
+	// A second caller waits here until the flag is up, so that the Check after
+	// its own stop cannot pass.
+	g.stopping.Do(func() {
+		why := &Error{Reason: reason, Timeout: g.limits.Timeout, MaxMemory: g.limits.MaxMemory, cause: cause}
+		g.why.Store(why)
 		if g.limits.OnStop != nil {
 			g.limits.OnStop(g.failure("").(*Error)) // before the flag: the run cannot have returned yet
 		}
 		// The context first: whoever sees the flag finds it cancelled.
 		g.cancel()
 		g.stopped.Store(true)
-	}
+	})
 }
 
 // Halt stops whatever still polls this guard, for a run that is ending for a

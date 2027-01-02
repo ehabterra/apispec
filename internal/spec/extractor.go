@@ -2301,6 +2301,7 @@ func (e *Extractor) ensureParentFnIndex(meta *metadata.Metadata) {
 	}
 	idx := make(map[string][]*metadata.CallGraphEdge)
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if edge.ParentFunction == nil {
 			continue
@@ -3096,6 +3097,7 @@ func (e *Extractor) findTargetNode(assignment *metadata.CallArgument) TrackerNod
 	// Use breadth-first search to find the target node
 	queue := e.tree.GetRoots()
 	for len(queue) > 0 {
+		e.run.Check()
 		node := queue[0]
 		queue = queue[1:] // dequeue
 
@@ -3536,6 +3538,12 @@ func (e *Extractor) responseMatcherIndex(node TrackerNodeInterface) int16 {
 	return idx
 }
 
+// abortPairing is apart from the poll that calls it, which is small enough to
+// be inlined only without it.
+func abortPairing(run *guard.Guard, route *RouteInfo) {
+	run.Abort("the responses of " + route.Method + " " + joinPaths(route.MountPath, route.Path))
+}
+
 // pairAndFillResponses resolves the collected response candidates and fills
 // route.Response, replacing the old "attach body to the lowest bodyless
 // status seen so far" behavior — which depended on traversal order — with a
@@ -3586,7 +3594,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// reading anything new. It is polled where a fragment is looked at.
 	poll := func() {
 		if e.run.Stopped() {
-			e.run.Abort("the responses of " + route.Method + " " + route.Path)
+			abortPairing(e.run, route)
 		}
 	}
 	saved := route.Response
@@ -4999,6 +5007,7 @@ func (e *Extractor) handlerCallDepths(route *RouteInfo) map[string]int {
 	depths[start] = 0
 	queue := []string{start}
 	for len(queue) > 0 {
+		e.run.Check()
 		cur := queue[0]
 		queue = queue[1:]
 		next := depths[cur] + 1
@@ -6062,6 +6071,7 @@ func (e *Extractor) handlerReachesAccessor(route *RouteInfo, pattern ParamPatter
 	reach := e.accessorReach(meta, pattern)
 	handler := handlerCallerName(route)
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if !callerIs(meta, edge, handler) {
 			continue

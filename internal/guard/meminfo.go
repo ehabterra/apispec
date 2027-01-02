@@ -15,22 +15,45 @@
 package guard
 
 import (
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// linuxMemory reads the total of /proc/meminfo and the limit of a cgroup v2
-// memory.max, and gives the lower of those that are numbers.
-func linuxMemory(meminfo, groupMax string) uint64 {
+// linuxMemory gives the lowest of the machine's memory and the limits on the
+// control group of the process and on the groups it is in, for both versions of
+// the control group files. read gives "" for a file that is not there.
+func linuxMemory(read func(name string) string) uint64 {
 	var total uint64
-	for line := range strings.Lines(meminfo) {
+	for line := range strings.Lines(read("/proc/meminfo")) {
 		if f := strings.Fields(line); len(f) > 1 && f[0] == "MemTotal:" {
 			kb, _ := strconv.ParseUint(f[1], 10, 64)
 			total = kb * 1024
 		}
 	}
-	if max, err := strconv.ParseUint(strings.TrimSpace(groupMax), 10, 64); err == nil && (total == 0 || max < total) {
-		total = max
+	lower := func(root, group, file string) {
+		// A container may see its own group at the root, so the walk ends there.
+		for group = path.Clean("/" + group); ; group = path.Dir(group) {
+			text := strings.TrimSpace(read(path.Join(root, group, file)))
+			if most, err := strconv.ParseUint(text, 10, 64); err == nil && (total == 0 || most < total) {
+				total = most
+			}
+			if group == "/" {
+				return
+			}
+		}
+	}
+	// Each line is "id:controllers:path"; version 2 names no controllers.
+	for line := range strings.Lines(read("/proc/self/cgroup")) {
+		f := strings.SplitN(strings.TrimSpace(line), ":", 3)
+		switch {
+		case len(f) != 3:
+		case f[1] == "":
+			lower("/sys/fs/cgroup", f[2], "memory.max")
+		case slices.Contains(strings.Split(f[1], ","), "memory"):
+			lower("/sys/fs/cgroup/memory", f[2], "memory.limit_in_bytes")
+		}
 	}
 	return total
 }

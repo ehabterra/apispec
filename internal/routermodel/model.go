@@ -412,6 +412,7 @@ type place struct {
 func (in *interp) routes() (out []Route) {
 	var raw []string // the path of each route, its holes still marked
 	for _, r := range in.regList {
+		in.sl.run.Check()
 		own := in.verbsOf(r.on, r.verbs)
 		for _, p := range in.places(r.on, r.mw, "", map[*object]bool{}) {
 			verbs := own
@@ -554,6 +555,7 @@ func (in *interp) chain(a, b value) (out value) {
 // here, from the end of the program. rest is what a request has behind the path
 // of the router, when that is not a route but a router mounted on it.
 func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool) (out []place) {
+	in.sl.run.Check()
 	root := o.root()
 	if busy[root] {
 		return nil

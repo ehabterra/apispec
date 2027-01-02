@@ -77,6 +77,7 @@ func routeReachSetForCalls(meta *metadata.Metadata, match func(*metadata.CallGra
 	}
 
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		caller := edge.Caller.BaseID()
 		if edge.ParentFunction != nil {
@@ -94,6 +95,7 @@ func routeReachSetForCalls(meta *metadata.Metadata, match func(*metadata.CallGra
 	}
 
 	for len(queue) > 0 {
+		meta.Guard().Check()
 		key := queue[0]
 		queue = queue[1:]
 		for _, pred := range preds[key] {
@@ -133,6 +135,7 @@ func (t *LazyTree) droppedCallSearchSet() map[string]bool {
 		}
 	}
 	for len(queue) > 0 {
+		t.meta.Guard().Check()
 		key := queue[0]
 		queue = queue[1:]
 		for _, caller := range preds[key] {

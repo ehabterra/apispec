@@ -49,7 +49,8 @@ func ParseBytes(s string) (uint64, error) {
 		}
 	}
 	n, err := strconv.ParseFloat(text, 64)
-	if err != nil || !(n > 0) || n*float64(size) >= math.MaxUint64 {
+	// Less than a byte would read as zero, which means the default.
+	if err != nil || !(n*float64(size) >= 1) || n*float64(size) >= math.MaxUint64 {
 		return 0, fmt.Errorf("invalid size %q: give a positive number with a unit, such as 8GB or 512MB", s)
 	}
 	return uint64(n * float64(size)), nil

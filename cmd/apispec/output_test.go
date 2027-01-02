@@ -15,12 +15,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/ehabterra/apispec/internal/guard"
 )
 
 func text(s string) func(io.Writer) error {
@@ -135,6 +138,42 @@ func TestWriteDocumentThroughLink(t *testing.T) {
 	}
 	if err := writeDocument(loop, text("x")); err == nil {
 		t.Error("a loop of links was written")
+	}
+}
+
+// A ".." after a link leads out of the folder the link points to, not back to
+// the folder the link is in.
+func TestWriteDocumentLinkThroughParent(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	for _, d := range []string{a, filepath.Join(b, "child")} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(b, "child"), filepath.Join(a, "jump")); err != nil {
+		t.Skip("no symbolic links:", err)
+	}
+	out := filepath.Join(dir, "out.yaml")
+	if err := os.Symlink("a/jump/../spec.yaml", out); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDocument(out, text("new")); err != nil {
+		t.Fatal(err)
+	}
+	holds(t, filepath.Join(b, "spec.yaml"), "new", 2)
+	if _, err := os.Stat(filepath.Join(a, "spec.yaml")); err == nil {
+		t.Error("written beside the link")
+	}
+}
+
+func TestWriteInPlaceCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := writeInPlace(ctx, filepath.Join(t.TempDir(), "out"), text("x"))
+	var stopped *guard.Error
+	if !errors.As(err, &stopped) || stopped.Reason != guard.Cancelled {
+		t.Errorf("got %v", err)
 	}
 }
 

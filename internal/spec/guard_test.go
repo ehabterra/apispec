@@ -24,7 +24,7 @@ import (
 )
 
 // The loops that can run long without reading anything new poll the guard
-// themselves, and the metadata's readers poll it for the rest (#1298).
+// themselves (#1298).
 func TestLoopsPollTheGuard(t *testing.T) {
 	run := guard.Start(context.Background(), guard.Limits{})
 	defer run.Close()
@@ -41,8 +41,6 @@ func TestLoopsPollTheGuard(t *testing.T) {
 		t.Errorf("%s went on", name)
 	}
 
-	stops("pool read", func() { meta.StringPool.GetString(0) })
-	stops("pool write", func() { meta.StringPool.Get("a") })
 	e := &Extractor{run: run}
 	stops("pairing", func() {
 		e.pairAndFillResponses(&RouteInfo{Method: "GET", Path: "/x"}, []responseCandidate{{}})

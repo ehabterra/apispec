@@ -572,7 +572,11 @@ func (e *Engine) guarded(run func() error) (err error) {
 		e.run = nil
 	}()
 	defer e.run.Recover(&err)
-	return run()
+	if err = run(); err == nil {
+		// A stop that came during the last step still ends the run.
+		e.run.Sync()
+	}
+	return err
 }
 
 func (e *Engine) generateMetadata(logger *VerboseLogger) (*metadata.Metadata, error) {

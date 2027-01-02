@@ -149,6 +149,59 @@ func TestWorkIsProportional(t *testing.T) {
 	}
 }
 
+// A cancel that comes during the last step still ends a metadata-only run.
+func TestCancelBeforeReturning(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	config := runConfig(program(t, handlers(1)))
+	config.Context = ctx
+	config.OnPhase = func(phase string, _ time.Duration) {
+		if strings.HasPrefix(phase, "router model built") {
+			cancel()
+		}
+	}
+	meta, err := NewEngine(config).GenerateMetadataOnly()
+	if meta != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v, %v", meta != nil, err)
+	}
+}
+
+// A cancel that lands inside a stage, not at its boundary, is seen by the
+// loops of that stage.
+func TestCancelInsideStages(t *testing.T) {
+	dir := program(t, handlers(300))
+	for stage, after := range map[string]string{
+		"reading the code":     "framework dependencies",
+		"building the tree":    "router model built",
+		"mapping the document": "tracker tree ready",
+	} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var at time.Time
+			config := runConfig(dir)
+			config.Context = ctx
+			config.OnPhase = func(phase string, _ time.Duration) {
+				if strings.HasPrefix(phase, after) {
+					time.AfterFunc(5*time.Millisecond, func() {
+						at = time.Now()
+						cancel()
+					})
+				}
+			}
+			_, err := NewEngine(config).GenerateOpenAPI()
+			var stopped *guard.Error
+			if !errors.As(err, &stopped) {
+				t.Skipf("the run ended before the cancel: %v", err)
+			}
+			if took := time.Since(at); took > time.Second {
+				t.Errorf("returned %s after the cancel", took)
+			}
+			t.Log(err)
+		})
+	}
+}
+
 // A run is cancelled at every stage, and returns within a second of it.
 func TestCancelAtEveryStage(t *testing.T) {
 	dir := program(t, handlers(20))

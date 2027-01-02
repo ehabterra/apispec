@@ -71,9 +71,9 @@ const (
 type StringPool struct {
 	strings map[string]int
 	values  []string
-	// guard is the run's, polled on every read: nearly every loop of the
-	// metadata and spec layers reads the pool, so a stop reaches loops that
-	// have no poll of their own (#1298). Nil outside a run.
+	// guard is the run's, kept where the layers that read the metadata find it.
+	// The pool itself does not poll it: reads are too many and too small for
+	// that (#1298), so each long loop polls. Nil outside a run.
 	guard *guard.Guard
 }
 
@@ -133,7 +133,6 @@ func (sp *StringPool) reserveEmpty() {
 const NoString = -1
 
 func (sp *StringPool) Get(s string) int {
-	sp.guard.Check()
 	if s == "" {
 		return NoString
 	}
@@ -154,7 +153,6 @@ func (sp *StringPool) Get(s string) int {
 }
 
 func (sp *StringPool) GetString(idx int) string {
-	sp.guard.Check()
 	if idx >= 0 && idx < len(sp.values) {
 		return sp.values[idx]
 	}
@@ -483,6 +481,7 @@ func (m *Metadata) BuildCallGraphMaps() {
 	m.Args = make(map[string][]*CallGraphEdge)
 
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 
 		callerBase := edge.Caller.BaseID()
@@ -510,6 +509,7 @@ func (m *Metadata) BuildCallGraphMaps() {
 func (m *Metadata) indexCalleesByNamePkg() {
 	m.calleeByNamePkg = make(map[calleeNamePkg][]*CallGraphEdge)
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 		nk := calleeNamePkg{name: edge.Callee.Name, pkg: edge.Callee.Pkg}
 		m.calleeByNamePkg[nk] = append(m.calleeByNamePkg[nk], edge)
@@ -1120,6 +1120,7 @@ func ExtractGenericTypes(input string) []string {
 func (m *Metadata) TraverseCallerChildren(edge *CallGraphEdge, done map[*CallGraphEdge]bool, action func(parent, child *CallGraphEdge)) {
 	stack := []*CallGraphEdge{edge}
 	for len(stack) > 0 {
+		m.Guard().Check()
 		parent := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if done[parent] {
@@ -1171,6 +1172,7 @@ func (m *Metadata) CallGraphRoots() []*CallGraphEdge {
 
 	// Search for root functions using base IDs
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 		callerBase := edge.Caller.BaseID()
 
@@ -2830,6 +2832,7 @@ func (m *Metadata) ProcessFunctionReturnTypes() {
 	for _, pkgName := range m.SortedPackageNames() {
 		pkg := m.Packages[pkgName]
 		for _, fileName := range m.SortedFileNames(pkgName) {
+			m.Guard().Check()
 			file := pkg.Files[fileName]
 			// Process functions
 			for _, funcName := range slices.Sorted(maps.Keys(file.Functions)) {
@@ -3162,6 +3165,7 @@ func (m *Metadata) resolveUnaryReturnType(returnVar *CallArgument, pkgName strin
 // processCallGraphReturnTypes processes call graph edges to set ResolvedType on function call arguments
 func (m *Metadata) processCallGraphReturnTypes() {
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 
 		// Set Meta references

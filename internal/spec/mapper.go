@@ -2053,6 +2053,7 @@ func generateSchemas(usedTypes map[string]*Schema, cfg *APISpecConfig, component
 	// already-visited types into $refs, so map-range order would decide
 	// inline-vs-$ref per run.
 	for _, typeName := range slices.Sorted(maps.Keys(usedTypes)) {
+		meta.Guard().Check()
 		// Synthetic anonymous-struct types (see metadata.AnonStructKey)
 		// are emitted inline at the use site, so they have no name to
 		// register under components/schemas.

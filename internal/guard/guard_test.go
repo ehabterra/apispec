@@ -213,14 +213,53 @@ func TestMemory(t *testing.T) {
 			t.Errorf("physical memory: %d", physicalMemory())
 		}
 	}
-	info := "MemFree: 1 kB\nMemTotal:       1000 kB\n"
-	for group, want := range map[string]uint64{"max\n": 1024000, "2048\n": 2048, "9999999999\n": 1024000, "": 1024000} {
-		if got := linuxMemory(info, group); got != want {
-			t.Errorf("linuxMemory(%q) = %d, want %d", group, got, want)
+	const info = "MemFree: 1 kB\nMemTotal:       1000 kB\n"
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  uint64
+	}{
+		"no group":       {map[string]string{}, 1024000},
+		"no limit":       {map[string]string{"/proc/self/cgroup": "0::/\n", "/sys/fs/cgroup/memory.max": "max\n"}, 1024000},
+		"at the root":    {map[string]string{"/proc/self/cgroup": "0::/\n", "/sys/fs/cgroup/memory.max": "2048\n"}, 2048},
+		"above the host": {map[string]string{"/proc/self/cgroup": "0::/\n", "/sys/fs/cgroup/memory.max": "9999999999\n"}, 1024000},
+		"of the process": {map[string]string{"/proc/self/cgroup": "0::/a/b\n", "/sys/fs/cgroup/a/b/memory.max": "4096\n", "/sys/fs/cgroup/a/memory.max": "max\n"}, 4096},
+		"of one above":   {map[string]string{"/proc/self/cgroup": "0::/a/b\n", "/sys/fs/cgroup/a/b/memory.max": "max\n", "/sys/fs/cgroup/a/memory.max": "2048\n"}, 2048},
+		"version 1":      {map[string]string{"/proc/self/cgroup": "5:cpu:/x\n4:memory:/a\n", "/sys/fs/cgroup/memory/a/memory.limit_in_bytes": "8192\n"}, 8192},
+	} {
+		tc.files["/proc/meminfo"] = info
+		if got := linuxMemory(func(file string) string { return tc.files[file] }); got != tc.want {
+			t.Errorf("%s: %d, want %d", name, got, tc.want)
 		}
 	}
-	if linuxMemory("", "4096") != 4096 || linuxMemory("", "") != 0 {
-		t.Error("linuxMemory without meminfo")
+	if linuxMemory(func(string) string { return "" }) != 0 {
+		t.Error("linuxMemory with nothing told")
+	}
+}
+
+// A caller that meets a stop another one is making waits for it.
+func TestSyncWaitsForAStopUnderWay(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	g := start(context.Background(), Limits{MaxMemory: 1, OnStop: func(*Error) {
+		close(entered)
+		<-release
+	}}, func() uint64 { return 2 }, time.Millisecond)
+	defer g.Close()
+	<-entered
+	result := make(chan error, 1)
+	go func() {
+		var err error
+		defer func() { result <- err }()
+		defer g.Recover(&err)
+		g.Sync()
+	}()
+	select {
+	case err := <-result:
+		t.Fatalf("Sync returned while the stop was under way: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	if err := <-result; err == nil {
+		t.Error("Sync passed a stop")
 	}
 }
 
@@ -230,7 +269,7 @@ func TestBytes(t *testing.T) {
 			t.Errorf("ParseBytes(%q) = %d, %v", in, got, err)
 		}
 	}
-	for _, in := range []string{"", "GB", "-1GB", "0", "nan", "8XB", "1e30GB"} {
+	for _, in := range []string{"0.5B", "1e-99GB", "", "GB", "-1GB", "0", "nan", "8XB", "1e30GB"} {
 		if _, err := ParseBytes(in); err == nil {
 			t.Errorf("ParseBytes(%q) was accepted", in)
 		}

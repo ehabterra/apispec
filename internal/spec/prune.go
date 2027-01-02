@@ -135,6 +135,7 @@ func (t *LazyTree) buildReachIndex() {
 	}
 
 	childrenOf := func(id planKey) []planKey {
+		t.meta.Guard().Check()
 		// Every id computeReach can ask about was registered here or as a root
 		// before it was handed back, so the lookup always finds its spec.
 		spec := specOf[id]
@@ -266,6 +267,7 @@ func (t *LazyTree) buildReachIndex() {
 		}
 	}
 	for len(mattering) > 0 {
+		t.meta.Guard().Check()
 		edge := mattering[len(mattering)-1]
 		mattering = mattering[:len(mattering)-1]
 		if t.argCutMatters[edge] {

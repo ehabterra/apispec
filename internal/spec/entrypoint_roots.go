@@ -96,6 +96,7 @@ func functionsReachableFromMains(meta *metadata.Metadata) map[string]bool {
 	seen := map[string]bool{}
 	var queue []string
 	for _, edge := range meta.CallGraphRoots() {
+		meta.Guard().Check()
 		if getString(meta, edge.Caller.Name) != metadata.MainFunc {
 			continue
 		}
@@ -106,6 +107,7 @@ func functionsReachableFromMains(meta *metadata.Metadata) map[string]bool {
 		}
 	}
 	for len(queue) > 0 {
+		meta.Guard().Check()
 		key := queue[0]
 		queue = queue[1:]
 		for _, edge := range meta.Callers[key] {

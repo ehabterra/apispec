@@ -1182,6 +1182,7 @@ func (t *LazyTree) buildRelations() {
 	t.addEntrypointRoots(entrypointKeys)
 
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		callee := &meta.CallGraph[i].Callee
 		site := calleeSiteKey(getString(meta, callee.Position), getString(meta, callee.Name))
 		if k := strings.TrimPrefix(callee.ID(), "*"); !slices.Contains(t.calleeKeyAt[site], k) {
@@ -1213,6 +1214,7 @@ func (t *LazyTree) buildRelations() {
 	}
 	cp := t.contextProvider()
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if edge.ChainParent != nil {
 			parentKey := strings.TrimPrefix(edge.ChainParent.Callee.ID(), "*")
@@ -1354,6 +1356,7 @@ func (t *LazyTree) buildRelations() {
 	// so the receiverChildren lists keep their order.
 	var paramClaims, unresolved []paramClaim
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		if len(edge.ParamArgMap) == 0 {
 			continue
@@ -1747,6 +1750,7 @@ func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ..
 	}
 	seen := map[string]bool{}
 	for _, edge := range meta.CallGraphRoots() {
+		meta.Guard().Check()
 		callerID := edge.Caller.ID()
 		if getString(meta, edge.Caller.Name) != metadata.MainFunc || seen[callerID] {
 			continue
@@ -1762,6 +1766,7 @@ func NewLazyTree(meta *metadata.Metadata, limits metadata.TrackerLimits, opts ..
 	// A package may declare several init functions; metadata records each
 	// under its own identity (`init`, `init#1`, …), so each is its own root.
 	for _, edge := range meta.CallGraphRoots() {
+		meta.Guard().Check()
 		callerID := edge.Caller.ID()
 		if !isPackageInit(meta, edge.Caller) || seen[callerID] {
 			continue

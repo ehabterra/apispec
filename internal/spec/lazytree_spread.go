@@ -243,6 +243,7 @@ func (t *LazyTree) handedSpreadVariants(spec childSpec) []childSpec {
 	seen := map[chainAt]bool{{site: spec.argEdge}: true}
 	queue := []chainAt{{site: spec.argEdge}}
 	for i := 0; i < len(queue); i++ {
+		t.meta.Guard().Check()
 		site, slice := queue[i].site, queue[i].slice
 		for _, view := range []chainView{{slice: slice}, {none: true, slice: slice}} {
 			for _, elem := range t.spreadElementsFor(nil, site, view).values {

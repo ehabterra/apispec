@@ -2786,6 +2786,7 @@ func buildAssignFuncIndex(meta *metadata.Metadata) map[assignFuncKey]*metadata.C
 	}
 	get := meta.StringPool.GetString
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		var fun *metadata.CallArgument
 		for _, a := range edge.Args {

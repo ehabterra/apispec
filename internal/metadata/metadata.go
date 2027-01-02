@@ -353,6 +353,7 @@ func GenerateMetadataGuarded(pkgs map[string]map[string]*ast.File, fileToInfo ma
 	// Before anything is recorded: every rendering of a call asks for its callee.
 	for _, files := range pkgs {
 		for _, file := range files {
+			run.Check()
 			recordLocalCallees(file, fileToInfo[file], metadata)
 		}
 	}
@@ -384,6 +385,7 @@ func GenerateMetadataGuarded(pkgs map[string]map[string]*ast.File, fileToInfo ma
 		// First pass: collect all methods
 		for _, fileName := range sortedFileNames {
 			run.At("file " + fileName)
+			run.Check()
 			file := files[fileName]
 			info := fileToInfo[file]
 			for _, decl := range file.Decls {
@@ -482,6 +484,7 @@ func GenerateMetadataGuarded(pkgs map[string]map[string]*ast.File, fileToInfo ma
 		// Second pass: process each file
 		for _, fileName := range sortedFileNames {
 			run.At("file " + fileName)
+			run.Check()
 			file := files[fileName]
 			info := fileToInfo[file]
 			fullPath := buildFullPath(importPaths[pkgName], fileName)
@@ -666,6 +669,7 @@ func (m *Metadata) BuildAssignmentRelationships() map[AssignmentKey]*AssignmentL
 	relationships := make(map[AssignmentKey]*AssignmentLink)
 
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 
 		callerName := m.StringPool.GetString(edge.Caller.Name)
@@ -946,6 +950,7 @@ func (m *Metadata) GetWriteLinks() []*AssignmentLink {
 		m.writeLinks = append(m.writeLinks, link)
 	}
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 		callerName := m.StringPool.GetString(edge.Caller.Name)
 		callerPkg := m.StringPool.GetString(edge.Caller.Pkg)
@@ -3941,6 +3946,7 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 	}
 	sort.Strings(fileNames)
 	for _, fileName := range fileNames {
+		metadata.Guard().Check()
 		file := files[fileName]
 		var argMap = map[string]*CallArgument{}
 		var calleeMap = map[string]*CallGraphEdge{}
@@ -5289,6 +5295,7 @@ func analyzeInterfaceImplementations(pkgs map[string]*Package, pool *StringPool)
 	for _, pkgName := range pkgNames {
 		pkg := pkgs[pkgName]
 		for _, structName := range sortedTypeNames[pkgName] {
+			pool.Guard().Check()
 			stct := pkg.Types[structName]
 			if stct.Kind != pool.Get("struct") {
 				continue
@@ -5406,6 +5413,7 @@ func analyzeExternalInterfaceImplementations(
 		}
 	}
 	for _, info := range fileToInfo {
+		meta.Guard().Check()
 		for _, obj := range info.Uses {
 			if obj != nil {
 				consider(obj.Type(), 0)
@@ -5429,6 +5437,7 @@ func analyzeExternalInterfaceImplementations(
 		}
 		files := pkgs[pkgName]
 		for _, fileName := range slices.Sorted(maps.Keys(files)) {
+			meta.Guard().Check()
 			info, ok := fileToInfo[files[fileName]]
 			if !ok || info == nil {
 				continue
