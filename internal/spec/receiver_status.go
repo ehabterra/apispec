@@ -20,18 +20,31 @@ import (
 	"github.com/ehabterra/apispec/internal/metadata"
 )
 
-// statusFromReceiverField resolves `w.WriteHeader(b.status)` in a method of b:
+// statusFromReceiverField resolves `w.WriteHeader(b.status)`, or the status
+// argument of a framework's call, in a method of b:
 // the value the chain of calls that led here left in the field (issue #1297).
 // The facts are per call (metadata.FieldFlow), so this climbs from the write to
 // the first call that says what the field holds, through the methods that only
 // pass their own receiver on. A stand-in, to be deleted with
 // internal/metadata/receiver_status.go.
-func (r *ResponsePatternMatcherImpl) statusFromReceiverField(node TrackerNodeInterface) (int, bool) {
+//
+// replaced says that the program changes the field after building the value, so
+// what a constructor stored in it must not be taken for what is sent.
+func (r *ResponsePatternMatcherImpl) statusFromReceiverField(node TrackerNodeInterface) (status int, ok, replaced bool) {
 	edge := node.GetEdge()
-	if edge == nil || edge.Fields == nil || edge.Fields.Reads == "" {
+	if edge == nil || edge.Fields == nil {
+		return 0, false, false
+	}
+	status, ok = r.trackedStatus(node, edge)
+	return status, ok, edge.Fields.Replaced[r.pattern.StatusArgIndex]
+}
+
+func (r *ResponsePatternMatcherImpl) trackedStatus(node TrackerNodeInterface, edge *metadata.CallGraphEdge) (int, bool) {
+	field := edge.Fields.Reads[r.pattern.StatusArgIndex]
+	if field == "" {
 		return 0, false
 	}
-	field, inside := edge.Fields.Reads, edge.Caller.BaseID()
+	inside := edge.Caller.BaseID()
 	for n := node.GetParent(); n != nil; n = n.GetParent() {
 		call := n.GetEdge()
 		if call == nil || call.Callee.BaseID() != inside {

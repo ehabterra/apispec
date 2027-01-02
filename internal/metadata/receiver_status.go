@@ -42,9 +42,15 @@ import (
 
 // FieldFlow says what is known, at one call, of the fields that decide a status.
 type FieldFlow struct {
-	// Reads is the field of the method's own receiver that this call sends as
-	// the status.
-	Reads string
+	// Reads are the arguments of this call that are a field of the method's own
+	// receiver, as it was when the method was entered: argument index to field.
+	// The status pattern says which argument is the status, so the same fact
+	// serves `w.WriteHeader(b.status)` and `c.Status(b.status)`.
+	Reads map[int]string
+	// Replaced are the arguments that are a field which the program assigns
+	// after the value is built, so what a constructor gave it may not be what
+	// is sent.
+	Replaced map[int]bool
 	// Values are the fields of this call's receiver and what they hold: a
 	// constant, or a parameter of the calling function.
 	Values map[string]*CallArgument
@@ -64,8 +70,8 @@ type methodDecl struct {
 	info *types.Info
 	pkg  string
 	recv types.Object // nil for a function
-	// reads are the fields of the receiver that the method sends as a status,
-	// itself or through another of its methods.
+	// reads are the fields of the receiver that may be sent as a status by the
+	// method, itself or through another of its methods.
 	reads map[string]bool
 }
 
@@ -88,6 +94,7 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 	var decls []*methodDecl
 	for _, pkg := range slices.Sorted(maps.Keys(pkgs)) {
 		for _, name := range slices.Sorted(maps.Keys(pkgs[pkg])) {
+			m.Guard().Check()
 			file := pkgs[pkg][name]
 			info := fileToInfo[file]
 			if info == nil {
@@ -120,16 +127,65 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 		}
 		return at[key]
 	}
-	// The methods that send a field of their receiver, and those that call them.
+	// The int fields that are assigned anywhere.
+	assigned := map[types.Object]bool{}
+	for _, md := range decls {
+		m.Guard().Check()
+		ast.Inspect(md.decl.Body, func(n ast.Node) bool {
+			var written []ast.Expr
+			switch x := n.(type) {
+			case *ast.AssignStmt:
+				written = x.Lhs
+			case *ast.IncDecStmt:
+				written = []ast.Expr{x.X}
+			case *ast.UnaryExpr:
+				if x.Op == token.AND {
+					written = []ast.Expr{x.X}
+				}
+			}
+			for _, e := range written {
+				if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
+					if s := md.info.Selections[sel]; s != nil && s.Kind() == types.FieldVal {
+						assigned[s.Obj()] = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	// The methods that pass a field of their receiver on, and those that call
+	// them.
 	sends := false
 	for _, md := range decls {
 		if md.recv == nil {
 			continue
 		}
+		m.Guard().Check()
 		ast.Inspect(md.decl.Body, func(n ast.Node) bool {
-			if call, field := statusWrite(md, n); field != "" {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			for i, sel := range r.fieldArgs(md, call) {
+				field := sel.Sel.Name
 				md.mark(field)
-				flow(call.Pos(), "WriteHeader").Reads = field
+				if assigned[md.info.Selections[sel].Obj()] {
+					f := flow(call.Pos(), calledName(call))
+					if f.Replaced == nil {
+						f.Replaced = map[int]bool{}
+					}
+					f.Replaced[i] = true
+					sends = true
+				}
+				// Only what the method has not changed itself by then.
+				if v, ok := r.valueOfVariable(md, md.recv, field, call); !ok || !v.inherit {
+					continue
+				}
+				f := flow(call.Pos(), calledName(call))
+				if f.Reads == nil {
+					f.Reads = map[int]string{}
+				}
+				f.Reads[i] = field
 				sends = true
 			}
 			return true
@@ -144,6 +200,7 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 			if md.recv == nil {
 				continue
 			}
+			m.Guard().Check()
 			ast.Inspect(md.decl.Body, func(n ast.Node) bool {
 				call, callee, recv := r.methodCall(md.info, n)
 				if call == nil || !usesObject(md.info, recv, md.recv) {
@@ -158,6 +215,7 @@ func (m *Metadata) recordReceiverStatus(pkgs map[string]map[string]*ast.File, fi
 	}
 
 	for _, md := range decls {
+		m.Guard().Check()
 		ast.Inspect(md.decl.Body, func(n ast.Node) bool {
 			call, callee, recv := r.methodCall(md.info, n)
 			if call == nil {
@@ -207,25 +265,40 @@ func (md *methodDecl) mark(field string) bool {
 	return true
 }
 
-// statusWrite is `x.WriteHeader(recv.field)`, the method of an
-// http.ResponseWriter or of what embeds or imitates one.
-func statusWrite(md *methodDecl, n ast.Node) (*ast.CallExpr, string) {
-	call, ok := n.(*ast.CallExpr)
-	if !ok || len(call.Args) != 1 {
-		return nil, ""
+// fieldArgs are the arguments of a call to code outside the program (the
+// standard library, a framework) that are an int field of the receiver: where a
+// kept status is sent.
+func (r *fieldReader) fieldArgs(md *methodDecl, call *ast.CallExpr) map[int]*ast.SelectorExpr {
+	if r.declOf(md.info, call) != nil || calledName(call) == "" {
+		return nil
 	}
-	fn := typeutil.Callee(md.info, call)
-	if fn == nil || fn.Name() != "WriteHeader" {
-		return nil, ""
+	var out map[int]*ast.SelectorExpr
+	for i, arg := range call.Args {
+		sel, ok := ast.Unparen(arg).(*ast.SelectorExpr)
+		if !ok || !usesObject(md.info, sel.X, md.recv) {
+			continue
+		}
+		s := md.info.Selections[sel]
+		if s == nil || s.Kind() != types.FieldVal || len(s.Index()) != 1 || !types.Identical(s.Type(), types.Typ[types.Int]) {
+			continue
+		}
+		if out == nil {
+			out = map[int]*ast.SelectorExpr{}
+		}
+		out[i] = sel
 	}
-	sel, ok := ast.Unparen(call.Args[0]).(*ast.SelectorExpr)
-	if !ok || !usesObject(md.info, sel.X, md.recv) {
-		return nil, ""
+	return out
+}
+
+// calledName is the name a call is made by.
+func calledName(call *ast.CallExpr) string {
+	switch fun := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		return fun.Name
+	case *ast.SelectorExpr:
+		return fun.Sel.Name
 	}
-	if s := md.info.Selections[sel]; s == nil || s.Kind() != types.FieldVal || len(s.Index()) != 1 {
-		return nil, ""
-	}
-	return call, sel.Sel.Name
+	return ""
 }
 
 // methodCall is a call of a method that is declared in the program.
@@ -239,7 +312,10 @@ func (r *fieldReader) methodCall(info *types.Info, n ast.Node) (*ast.CallExpr, *
 		return nil, nil, nil
 	}
 	md := r.declOf(info, call)
-	if md == nil || md.recv == nil || info.Selections[sel] == nil || info.Selections[sel].Kind() != types.MethodVal {
+	// A method promoted from an embedded struct reads that struct's fields, not
+	// the ones of the value it is called on.
+	picked := info.Selections[sel]
+	if md == nil || md.recv == nil || picked == nil || picked.Kind() != types.MethodVal || len(picked.Index()) != 1 {
 		return nil, nil, nil
 	}
 	return call, md, sel.X
@@ -356,12 +432,16 @@ func (r *fieldReader) scalar(md, in *methodDecl, expr ast.Expr, call *ast.CallEx
 func (r *fieldReader) setBy(md *methodDecl, field string) (set ast.Expr, ok bool) {
 	ok = true
 	var direct []ast.Expr
+	leftBefore := false
 	for _, stmt := range md.decl.Body.List {
 		if a, is := stmt.(*ast.AssignStmt); is && a.Tok == token.ASSIGN && len(a.Lhs) == 1 && len(a.Rhs) == 1 &&
 			isField(md.info, a.Lhs[0], md.recv, field) {
 			direct = append(direct, a.Lhs[0])
 			set = a.Rhs[0]
+			// After an early return the write is not sure to run.
+			ok = ok && !leftBefore
 		}
+		leftBefore = leftBefore || mayLeave(stmt)
 	}
 	parents := r.parentsOf(md.decl)
 	ast.Inspect(md.decl.Body, func(n ast.Node) bool {
@@ -372,9 +452,17 @@ func (r *fieldReader) setBy(md *methodDecl, field string) (set ast.Expr, ok bool
 		switch p := parents[id].(type) {
 		case *ast.SelectorExpr:
 			if call, is := parents[p].(*ast.CallExpr); is && call.Fun == p {
-				if _, callee, _ := r.methodCall(md.info, call); callee != nil && !r.leaves(callee, field) {
+				leaves, same := r.chain(md, call, field)
+				top := chainTop(parents, call)
+				_, statement := parents[top].(*ast.ExprStmt)
+				_, returned := parents[top].(*ast.ReturnStmt)
+				// A chain that ends in the receiver and is kept is another
+				// name for it.
+				if !leaves || same && !statement && !returned {
 					ok = false
 				}
+			} else if methodValue(md.info, p) {
+				ok = false
 			}
 			if p.Sel.Name == field && writtenTo(parents, p) && !slices.Contains(direct, ast.Expr(p)) {
 				ok = false
@@ -390,13 +478,45 @@ func (r *fieldReader) setBy(md *methodDecl, field string) (set ast.Expr, ok bool
 
 // leaves reports whether a method leaves the field of its receiver as it is.
 func (r *fieldReader) leaves(md *methodDecl, field string) bool {
-	if r.busy[md.decl] {
+	if !pointerReceiver(md) || r.busy[md.decl] {
 		return true
 	}
 	r.busy[md.decl] = true
 	defer delete(r.busy, md.decl)
 	set, ok := r.setBy(md, field)
 	return ok && set == nil
+}
+
+// chain follows the calls chained on a variable from its first one. leaves is
+// that none of them changes the field of the variable; same, that the chain ends
+// in the variable itself.
+func (r *fieldReader) chain(md *methodDecl, call *ast.CallExpr, field string) (leaves, same bool) {
+	parents := r.parentsOf(md.decl)
+	leaves = true
+	for link := call; ; {
+		_, callee, _ := r.methodCall(md.info, link)
+		// A value receiver works on a copy.
+		if callee == nil || !pointerReceiver(callee) {
+			return leaves, false
+		}
+		leaves = leaves && r.leaves(callee, field)
+		returns := returnsReceiver(callee)
+		sel, is := parents[link].(*ast.SelectorExpr)
+		if !is {
+			return leaves, returns
+		}
+		next, is := parents[sel].(*ast.CallExpr)
+		if !is || next.Fun != sel {
+			return leaves, returns
+		}
+		if !returns {
+			// What came back may still be the variable.
+			_, after, _ := r.methodCall(md.info, next)
+			unrelated := after == nil || !types.Identical(after.recv.Type(), callee.recv.Type())
+			return leaves && unrelated, false
+		}
+		link = next
+	}
 }
 
 // varWrite is the last write of a variable that is sure to have run before a use.
@@ -421,16 +541,31 @@ func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field st
 	around := map[ast.Node]bool{}
 	var loops []ast.Node
 	var lit *ast.FuncLit
+	body := md.decl.Body // of the function use is directly in
+	inner := false
 	for n := use; n != nil; n = parents[n] {
 		around[n] = true
 		switch x := n.(type) {
 		case *ast.ForStmt, *ast.RangeStmt:
 			loops = append(loops, x)
+		case *ast.DeferStmt, *ast.GoStmt:
+			return fieldValue{}, false // runs later than it is written
 		case *ast.FuncLit:
+			if !inner {
+				body, inner = x.Body, true
+			}
+			// A captured variable holds what it holds when the literal is
+			// run, which the text does not say.
+			if obj.Pos() < x.Pos() || obj.Pos() >= x.End() {
+				return fieldValue{}, false
+			}
 			if lit == nil && declares(md.info, x, obj) {
 				lit = x
 			}
 		}
+	}
+	if jumps(body) {
+		return fieldValue{}, false
 	}
 
 	// What it holds before any write in sight.
@@ -486,19 +621,31 @@ func (r *fieldReader) valueOfVariable(md *methodDecl, obj types.Object, field st
 		case *ast.Field: // where a func literal declares it
 		case *ast.SelectorExpr:
 			if call, is := parents[p].(*ast.CallExpr); is && call.Fun == p {
-				_, callee, _ := r.methodCall(md.info, call)
-				if callee == nil || r.leaves(callee, field) {
-					return true
-				}
-				// A chain that starts at the variable and is a statement of its own.
+				leaves, same := r.chain(md, call, field)
 				top := chainTop(parents, call)
 				switch s := parents[top].(type) {
 				case *ast.ExprStmt:
-					note(varWrite{at: s, value: top})
-				case *ast.AssignStmt: // b = b.WithStatus(…): noted at its left side
+					if !leaves {
+						note(varWrite{at: s, value: top})
+					}
+				case *ast.AssignStmt:
+					// `b = b.WithStatus(…)` is noted at its left side.
+					i := slices.Index(s.Rhs, top)
+					switch {
+					case i >= 0 && len(s.Lhs) == len(s.Rhs) && usesObject(md.info, s.Lhs[i], obj):
+					case same:
+						unsure(id) // another name for the variable
+					case !leaves:
+						note(varWrite{at: s, value: top})
+					}
 				default:
-					unsure(id)
+					if !leaves || same {
+						unsure(id)
+					}
 				}
+				return true
+			} else if methodValue(md.info, p) {
+				unsure(id) // bound to be called later
 				return true
 			}
 			if p.Sel.Name == field && writtenTo(parents, p) {
@@ -576,7 +723,13 @@ func (r *fieldReader) handedTo(md *methodDecl, lit *ast.FuncLit, field string) (
 	}
 	fn := paramObject(callee, i)
 	calls, inherits := 0, true
+	parents := r.parentsOf(callee.decl)
 	ast.Inspect(callee.decl.Body, func(n ast.Node) bool {
+		if id, is := n.(*ast.Ident); is && fn != nil && callee.info.Uses[id] == fn {
+			if c, is := parents[id].(*ast.CallExpr); !is || c.Fun != ast.Expr(id) {
+				inherits = false // kept, to be called some other time
+			}
+		}
 		c, is := n.(*ast.CallExpr)
 		if !is || !usesObject(callee.info, c.Fun, fn) {
 			return true
@@ -615,6 +768,46 @@ func (r *fieldReader) parentsOf(fd *ast.FuncDecl) map[ast.Node]ast.Node {
 	})
 	r.parents[fd] = p
 	return p
+}
+
+func pointerReceiver(md *methodDecl) bool {
+	if md.recv == nil {
+		return false
+	}
+	_, ok := md.recv.Type().Underlying().(*types.Pointer)
+	return ok
+}
+
+// methodValue reports whether sel takes a method as a value.
+func methodValue(info *types.Info, sel *ast.SelectorExpr) bool {
+	s := info.Selections[sel]
+	return s != nil && s.Kind() == types.MethodVal
+}
+
+// mayLeave reports whether stmt holds a return or a jump, so that what follows
+// it is not sure to run.
+func mayLeave(stmt ast.Stmt) (found bool) {
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt, *ast.BranchStmt:
+			found = true
+		}
+		return true
+	})
+	return found
+}
+
+// jumps reports whether body has a goto, after which the text no longer says
+// what ran before what.
+func jumps(body *ast.BlockStmt) (found bool) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		b, ok := n.(*ast.BranchStmt)
+		found = found || ok && b.Tok == token.GOTO
+		return true
+	})
+	return found
 }
 
 func returnsReceiver(md *methodDecl) bool {

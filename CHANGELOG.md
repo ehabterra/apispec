@@ -61,8 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A status kept by a response builder is read.** With
   `response.NewBuilder(w, r).WithStatus(401).Write()`, where `Write` sends a struct
   field, the response was documented under `default`. The status is now followed
-  through the constructor and the methods of each chain. Where a branch, a loop or
-  code that gets the builder can change it, the response stays `default` (#1297).
+  through the constructor and the methods of each chain, to `WriteHeader` or to a
+  framework call such as gin's `c.JSON`. Where a branch, a loop, a closure or
+  other code that gets the builder can change it, the response stays `default`,
+  and the status the constructor stored is no longer taken for the one sent
+  (#1297).
 - **A long call chain no longer pushes responses out of a route.** A chain was read
   once for each of its links, so a handler with several error responses could reach
   the limit before its success response, which then went missing. On a project

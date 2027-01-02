@@ -5,6 +5,7 @@ package main
 
 import (
 	"net/http"
+	"sync"
 
 	"github.com/ehabterra/apispec/testdata/builder_status/resp"
 )
@@ -95,6 +96,121 @@ func handedAway(w http.ResponseWriter, r *http.Request) {
 
 func adjust(b *resp.Builder) { b.WithStatus(http.StatusTeapot) }
 
+func valueChain(w http.ResponseWriter, r *http.Request) {
+	resp.NewValue(w).WithStatus(http.StatusUnauthorized).Write()
+}
+
+func valueDropped(w http.ResponseWriter, r *http.Request) {
+	v := resp.NewValue(w)
+	v.WithStatus(http.StatusUnauthorized) // changes a copy: 200
+	v.Write()
+}
+
+func deferred(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	defer b.Write()
+	b.WithStatus(http.StatusInternalServerError)
+}
+
+func captured(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	send := func() { b.Write() }
+	b.WithStatus(http.StatusInternalServerError)
+	send()
+}
+
+func goroutine(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	b.WithStatus(http.StatusAccepted)
+	go b.Write()
+	b.WithStatus(http.StatusInternalServerError)
+	wg.Wait()
+}
+
+func earlyReturn(w http.ResponseWriter, r *http.Request) {
+	resp.New(w, r).Mark().Once(http.StatusUnauthorized).Write() // 200
+}
+
+func embedded(w http.ResponseWriter, r *http.Request) {
+	resp.NewOuter(w).Write() // 400
+}
+
+func backward(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	n := 0
+again:
+	if n == 1 {
+		b.Write()
+		return
+	}
+	n++
+	b.WithStatus(http.StatusInternalServerError)
+	goto again
+}
+
+func boundWrite(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	send := b.Write
+	b.WithStatus(http.StatusInternalServerError)
+	send()
+}
+
+func boundSetter(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	set := b.WithStatus
+	set(http.StatusInternalServerError)
+	b.Write()
+}
+
+func laterLink(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	b.WithHeader("X-A", "1").WithStatus(http.StatusAccepted)
+	b.Write()
+}
+
+func otherName(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	c := b.WithHeader("X-A", "1")
+	c.WithStatus(http.StatusInternalServerError)
+	b.Write()
+}
+
+func kept(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+	c := b.WithStatus(http.StatusInternalServerError)
+	c.WithStatus(http.StatusTeapot) // the same builder
+	b.Write()
+}
+
+func labelled(w http.ResponseWriter, r *http.Request) {
+	b := resp.New(w, r)
+outer:
+	for i := range 3 {
+		if i == 1 {
+			b.WithStatus(http.StatusAccepted)
+			continue outer
+		}
+	}
+	b.Write()
+}
+
+func inField(w http.ResponseWriter, r *http.Request) {
+	h := holder{b: resp.New(w, r)}
+	h.b.WithStatus(http.StatusAccepted)
+	h.b.Write()
+}
+
+func inPackage(w http.ResponseWriter, r *http.Request) {
+	shared = resp.New(w, r)
+	shared.Write()
+}
+
+type holder struct{ b *resp.Builder }
+
+var shared *resp.Builder
+
 // A builder that never writes sends nothing.
 func neverWrites(w http.ResponseWriter, r *http.Request) {
 	resp.New(w, r).WithStatus(http.StatusCreated).WithHeader("X-A", "1")
@@ -117,5 +233,21 @@ func main() {
 	mux.HandleFunc("GET /unclear", fromVariable)
 	mux.HandleFunc("GET /handed", handedAway)
 	mux.HandleFunc("GET /never", neverWrites)
+	mux.HandleFunc("GET /value-chain", valueChain)
+	mux.HandleFunc("GET /value-dropped", valueDropped)
+	mux.HandleFunc("GET /deferred", deferred)
+	mux.HandleFunc("GET /captured", captured)
+	mux.HandleFunc("GET /goroutine", goroutine)
+	mux.HandleFunc("GET /early-return", earlyReturn)
+	mux.HandleFunc("GET /embedded", embedded)
+	mux.HandleFunc("GET /backward", backward)
+	mux.HandleFunc("GET /bound-write", boundWrite)
+	mux.HandleFunc("GET /bound-setter", boundSetter)
+	mux.HandleFunc("GET /later-link", laterLink)
+	mux.HandleFunc("GET /other-name", otherName)
+	mux.HandleFunc("GET /kept", kept)
+	mux.HandleFunc("GET /labelled", labelled)
+	mux.HandleFunc("GET /in-field", inField)
+	mux.HandleFunc("GET /in-package", inPackage)
 	http.ListenAndServe(":8080", mux)
 }

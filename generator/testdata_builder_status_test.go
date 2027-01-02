@@ -45,6 +45,24 @@ func TestTestdata_BuilderStatus(t *testing.T) {
 		"GET /unclear":     "default",
 		"GET /handed":      "default",
 		"GET /never":       "default",
+		// Shapes in which the server may send something else than the text
+		// before the write suggests.
+		"GET /value-chain":   "401",
+		"GET /value-dropped": "200",
+		"GET /deferred":      "default",
+		"GET /captured":      "default",
+		"GET /goroutine":     "default",
+		"GET /early-return":  "default",
+		"GET /embedded":      "default",
+		"GET /backward":      "default",
+		"GET /bound-write":   "default",
+		"GET /bound-setter":  "default",
+		"GET /later-link":    "202",
+		"GET /other-name":    "default",
+		"GET /kept":          "default",
+		"GET /labelled":      "default",
+		"GET /in-field":      "default",
+		"GET /in-package":    "default",
 	}
 
 	cfg := engine.DefaultEngineConfig()
@@ -63,5 +81,27 @@ func TestTestdata_BuilderStatus(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("statuses %v, want %v", got, want)
+	}
+}
+
+// The status of a builder is read where a framework's own call sends it.
+func TestTestdata_BuilderStatusFrameworks(t *testing.T) {
+	for _, framework := range []string{"gin", "echo"} {
+		t.Run(framework, func(t *testing.T) {
+			cfg := engine.DefaultEngineConfig()
+			cfg.InputDir = filepath.Join("..", "testdata", "builder_status_"+framework)
+			out, err := engine.NewEngine(cfg).GenerateOpenAPI()
+			if err != nil {
+				t.Fatal(err)
+			}
+			noDanglingRefs(t, out)
+			noUnresolvedPlaceholders(t, out)
+			for verb, want := range map[string]string{"GET": "200", "POST": "201", "DELETE": "204"} {
+				got := strings.Join(slices.Sorted(maps.Keys(opAt(t, out, verb, "/items").Responses)), " ")
+				if got != want {
+					t.Errorf("%s /items: statuses %q, want %q", verb, got, want)
+				}
+			}
+		})
 	}
 }

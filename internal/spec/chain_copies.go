@@ -17,7 +17,8 @@ package spec
 import "github.com/ehabterra/apispec/internal/metadata"
 
 // wiresNothing reports whether the function that makes this call sets up no
-// route and no mount, itself or through what it calls. A chain in such a
+// route and no mount and calls nothing on the framework's router, itself or
+// through what it calls. All three come from the framework's patterns. A chain in such a
 // function (`NewBuilder(w, r).WithStatus(401).Write()`) is then read once from
 // the function, and not again below each of its links (issue #1297). Where
 // routes are set up, the links carry what is chained onto a registration, and
@@ -27,12 +28,7 @@ func (e *Extractor) wiresNothing(meta *metadata.Metadata) func(*metadata.CallGra
 	return func(edge *metadata.CallGraphEdge) bool {
 		if wires == nil {
 			wires = e.reachSet(meta, "wiring", func(c *metadata.CallGraphEdge) bool {
-				node := edgeOnlyNode{edge: c}
-				if e.executeRoutePattern(node, &RouteInfo{Metadata: meta}) {
-					return true
-				}
-				_, mounts := e.executeMountPattern(node)
-				return mounts
+				return e.executeRoutePattern(edgeOnlyNode{edge: c}, &RouteInfo{Metadata: meta}) || e.scopesCallback(c)
 			})
 		}
 		return !wires[edge.Caller.BaseID()]

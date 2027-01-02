@@ -39,9 +39,16 @@ func TestTestdata_BuilderCopies(t *testing.T) {
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 
-	want := "204 400 401 403 404 406"
-	got := strings.Join(slices.Sorted(maps.Keys(opAt(t, out, "DELETE", "/items").Responses)), " ")
-	if got != want {
-		t.Errorf("statuses %q, want %q", got, want)
+	for at, want := range map[string]string{
+		"DELETE /items": "204 400 401 403 404 406",
+		// A chain in a guard, and one in a handler that also sets up routes.
+		"GET /items":  "204 401 406",
+		"POST /mount": "202 406",
+	} {
+		verb, path, _ := strings.Cut(at, " ")
+		got := strings.Join(slices.Sorted(maps.Keys(opAt(t, out, verb, path).Responses)), " ")
+		if got != want {
+			t.Errorf("%s: statuses %q, want %q", at, got, want)
+		}
 	}
 }

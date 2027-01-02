@@ -63,3 +63,57 @@ func NoContent(w http.ResponseWriter, r *http.Request) {
 func Fail(w http.ResponseWriter, r *http.Request, code int) {
 	New(w, r).WithStatus(code).Write()
 }
+
+// Once sets the status only before the response is marked: its write is not
+// sure to run.
+func (b *Builder) Once(code int) *Builder {
+	if b.sent {
+		return b
+	}
+	b.status = code
+	return b
+}
+
+// Mark marks the response.
+func (b *Builder) Mark() *Builder {
+	b.sent = true
+	return b
+}
+
+// Value is a builder that is copied by every call.
+type Value struct {
+	w      http.ResponseWriter
+	status int
+}
+
+// NewValue starts one with 200.
+func NewValue(w http.ResponseWriter) Value { return Value{w: w, status: http.StatusOK} }
+
+// WithStatus returns a copy with another status.
+func (v Value) WithStatus(code int) Value {
+	v.status = code
+	return v
+}
+
+// Write sends it.
+func (v Value) Write() { v.w.WriteHeader(v.status) }
+
+// Inner keeps the status that Write sends.
+type Inner struct {
+	w      http.ResponseWriter
+	status int
+}
+
+// Write sends it.
+func (i *Inner) Write() { i.w.WriteHeader(i.status) }
+
+// Outer has a field of the same name, which Write does not read.
+type Outer struct {
+	*Inner
+	status int
+}
+
+// NewOuter sends 400, whatever the outer field says.
+func NewOuter(w http.ResponseWriter) *Outer {
+	return &Outer{Inner: &Inner{w: w, status: http.StatusBadRequest}, status: http.StatusCreated}
+}
