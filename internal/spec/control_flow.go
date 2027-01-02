@@ -344,18 +344,18 @@ func (idx *blockIndex) exclusive(a, b codePos) bool {
 // it in its own conditional go on to pos, as `if debug {…} else if get {return}`
 // has one, unless passedBy says the caller never takes that arm.
 func (idx *blockIndex) exitsAhead(arm lineRange, pos codePos, passedBy func(lineRange) bool) bool {
-	if idx == nil || !pos.valid() || arm.end >= pos.line {
+	if idx == nil || !pos.valid() || !arm.before(pos) {
 		return false
 	}
 	blocks := idx.byFile[pos.file]
 	for _, b := range blocks {
-		if b.StartLine != arm.start || b.EndLine != arm.end || !b.Terminates || !b.inDecl(pos) ||
+		if !arm.is(b.Block) || !b.Terminates || !b.inDecl(pos) ||
 			literalEnds(blocks, b.Block, pos) {
 			continue
 		}
 		if b.Group != 0 && slices.ContainsFunc(blocks, func(above indexedBlock) bool {
 			return above.Group == b.Group && !above.Terminates && blockStartsBefore(above.Block, b.Block) &&
-				!passedBy(lineRange{start: above.StartLine, end: above.EndLine})
+				!passedBy(lineRange{start: above.StartLine, end: above.EndLine, startCol: above.StartCol, endCol: above.EndCol})
 		}) {
 			continue
 		}
@@ -370,6 +370,11 @@ func (idx *blockIndex) exitsAhead(arm lineRange, pos codePos, passedBy func(line
 		}
 	}
 	return false
+}
+
+// is reports whether a block is the region of a dispatch arm.
+func (r lineRange) is(b metadata.Block) bool {
+	return b.StartLine == r.start && b.EndLine == r.end && (r.endCol == 0 || b.EndCol == r.endCol)
 }
 
 // literalEnds reports whether a function literal encloses the arm but not pos:
@@ -537,16 +542,16 @@ func fallsInto(blocks []indexedBlock, x, y metadata.Block) bool {
 // runsInto reports whether a `fallthrough` chain runs the switch case written
 // on the arm's lines into the later case that holds pos.
 func (idx *blockIndex) runsInto(arm lineRange, pos codePos) bool {
-	if idx == nil || !pos.valid() || arm.end >= pos.line {
+	if idx == nil || !pos.valid() || !arm.before(pos) {
 		return false
 	}
 	blocks := idx.byFile[pos.file]
 	for _, from := range blocks {
-		if from.StartLine != arm.start || from.EndLine != arm.end || !from.FallsThrough {
+		if !arm.is(from.Block) || !from.FallsThrough {
 			continue
 		}
 		if slices.ContainsFunc(blocks, func(to indexedBlock) bool {
-			return to.Group == from.Group && to.StartLine > arm.end && blockContains(to.Block, pos) &&
+			return to.Group == from.Group && (to.StartLine > arm.end || to.StartLine == arm.end && to.StartCol >= arm.endCol) && blockContains(to.Block, pos) &&
 				fallsInto(blocks, from.Block, to.Block)
 		}) {
 			return true

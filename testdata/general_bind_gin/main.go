@@ -250,6 +250,25 @@ func fallsDefault(c *gin.Context) {
 	}
 }
 
+// initBind binds ahead of the condition, on the line of the arm's brace.
+func initBind(c *gin.Context) {
+	var in Login
+	if err := c.ShouldBind(&in); c.Request.Method == http.MethodPost {
+		log.Print(err)
+	}
+	c.JSON(200, in.Email)
+}
+
+// switchInit does the same ahead of a switch.
+func switchInit(c *gin.Context) {
+	var in Login
+	switch err := c.ShouldBind(&in); c.Request.Method {
+	case http.MethodPost:
+		log.Print(err)
+	}
+	c.JSON(200, in.Email)
+}
+
 func main() {
 	r := gin.Default()
 	r.GET("/login", login)
@@ -261,6 +280,8 @@ func main() {
 	r.POST("/ahead", ahead)
 	r.GET("/logged", logged)
 	r.GET("/sometimes", sometimes)
+	r.GET("/init", initBind)
+	r.GET("/switch-init", switchInit)
 	r.GET("/sibling", sibling)
 	r.GET("/chained", chained)
 	r.GET("/falls", falls)

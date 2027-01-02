@@ -201,9 +201,26 @@ func splitRouteByMethodBranches(route *RouteInfo, branches []metadata.MethodBran
 // HTTP method is spelled "", so it cannot collide with one.
 const verblessArms = ""
 
-// lineRange is one dispatch arm's source range, lines only (see Block: a case
-// clause is compared against, where the column distinction does not arise).
-type lineRange struct{ start, end int }
+// lineRange is one dispatch arm's source range. The columns, zero when not
+// known, are read on the first and last line only: an `if`'s init statement and
+// condition stand on the line of the arm's brace and are not in the arm.
+type lineRange struct{ start, end, startCol, endCol int }
+
+// holds reports whether a position is inside the range.
+func (r lineRange) holds(p codePos) bool {
+	ahead := p.line < r.start || (p.line == r.start && p.col > 0 && p.col < r.startCol)
+	return !ahead && !r.before(p)
+}
+
+// before reports whether the range ends ahead of a position.
+func (r lineRange) before(p codePos) bool {
+	return p.line > r.end || (p.line == r.end && r.endCol > 0 && p.col > r.endCol)
+}
+
+// rangeOf is a branch's range.
+func rangeOf(b metadata.MethodBranch) lineRange {
+	return lineRange{start: b.StartLine, end: b.EndLine, startCol: b.StartCol, endCol: b.EndCol}
+}
 
 // verblessArm is a verb-less arm with the verbs that never reach it. The verbs
 // outside excludes can: a header written in it is not provably another
@@ -227,15 +244,15 @@ func dispatchRanges(branches []metadata.MethodBranch) (map[string][]lineRange, [
 	var open []verblessArm
 	for _, b := range branches {
 		if len(b.Methods) == 0 {
-			ranges[verblessArms] = append(ranges[verblessArms], lineRange{b.StartLine, b.EndLine})
-			open = append(open, verblessArm{lineRange{b.StartLine, b.EndLine}, b.Excludes})
+			ranges[verblessArms] = append(ranges[verblessArms], rangeOf(b))
+			open = append(open, verblessArm{rangeOf(b), b.Excludes})
 			continue
 		}
 		for _, m := range b.Methods {
 			if _, seen := ranges[m]; !seen {
 				order = append(order, m)
 			}
-			ranges[m] = append(ranges[m], lineRange{b.StartLine, b.EndLine})
+			ranges[m] = append(ranges[m], rangeOf(b))
 		}
 	}
 	return ranges, order, open
@@ -251,23 +268,18 @@ type armScope struct {
 	scope  handlerScope
 }
 
-func linesContain(rs []lineRange, line int) bool {
-	for _, r := range rs {
-		if line >= r.start && line <= r.end {
-			return true
-		}
-	}
-	return false
+func rangesHold(rs []lineRange, p codePos) bool {
+	return slices.ContainsFunc(rs, func(r lineRange) bool { return r.holds(p) })
 }
 
-// inArm reports whether a line is in one of method's own arms.
-func (a armScope) inArm(line int) bool { return linesContain(a.ranges[a.method], line) }
+// inArm reports whether a position is in one of method's own arms.
+func (a armScope) inArm(p codePos) bool { return rangesHold(a.ranges[a.method], p) }
 
-// inAnyArm is asked of a line outside method's arms, so whichever arm holds
+// inAnyArm is asked of a position outside method's arms, so whichever arm holds
 // it, another verb's or a verb-less one, that arm is not this method's.
-func (a armScope) inAnyArm(line int) bool {
+func (a armScope) inAnyArm(p codePos) bool {
 	for _, rs := range a.ranges {
-		if linesContain(rs, line) {
+		if rangesHold(rs, p) {
 			return true
 		}
 	}
@@ -296,10 +308,10 @@ func (a armScope) othersArm(r lineRange) bool {
 // took, so a header written there may well be method's. Arms nest
 // (`if r.Method != GET { switch … default: }`), and one that keeps method out
 // decides, whatever the ones around it allow.
-func (a armScope) inOpenArm(line int) bool {
+func (a armScope) inOpenArm(p codePos) bool {
 	inside := false
 	for _, o := range a.open {
-		if line < o.start || line > o.end {
+		if !o.holds(p) {
 			continue
 		}
 		if slices.Contains(o.excludes, a.method) {
@@ -327,7 +339,7 @@ func (a armScope) belongsTo(sites []codePos) bool {
 			continue
 		}
 		insideHandler = true
-		if a.inArm(s.line) {
+		if a.inArm(s) {
 			return true
 		}
 	}
@@ -345,28 +357,28 @@ func (a armScope) requestBelongs(sites []codePos) bool {
 		return true
 	}
 	for _, s := range sites {
-		if a.scope.contains(s) && !a.aheadOfArms(s.line) {
+		if a.scope.contains(s) && !a.aheadOfArms(s) {
 			return false
 		}
 	}
 	return true
 }
 
-// aheadOfArms reports whether a line comes before the first arm that names a
+// aheadOfArms reports whether a position comes before the first arm that names a
 // verb, in code method reaches.
-func (a armScope) aheadOfArms(line int) bool {
+func (a armScope) aheadOfArms(p codePos) bool {
 	for verb, rs := range a.ranges {
 		if verb == verblessArms {
 			continue
 		}
 		for _, r := range rs {
-			if line >= r.start {
+			if p.line > r.start || (p.line == r.start && (p.col == 0 || p.col >= r.startCol)) {
 				return false
 			}
 		}
 	}
 	for _, o := range a.open {
-		if line >= o.start && line <= o.end && slices.Contains(o.excludes, a.method) {
+		if o.holds(p) && slices.Contains(o.excludes, a.method) {
 			return false
 		}
 	}
@@ -387,10 +399,10 @@ func (a armScope) chainBelongs(sites []codePos) bool {
 			continue
 		}
 		insideHandler = true
-		if a.inArm(s.line) || a.inOpenArm(s.line) {
+		if a.inArm(s) || a.inOpenArm(s) {
 			return true
 		}
-		if a.inAnyArm(s.line) {
+		if a.inAnyArm(s) {
 			inOther = true
 		}
 	}
@@ -415,7 +427,7 @@ func (a armScope) headerBelongs(top codePos) bool {
 	if !a.scope.contains(top) {
 		return true
 	}
-	return a.inArm(top.line) || !a.inAnyArm(top.line) || a.inOpenArm(top.line)
+	return a.inArm(top) || !a.inAnyArm(top) || a.inOpenArm(top)
 }
 
 // routeScopedToArm copies the route with only the request, responses,
@@ -620,14 +632,14 @@ func (a armScope) neverReaches(sites []codePos, flow *blockIndex) bool {
 			continue
 		}
 		for _, o := range a.open {
-			if s.line >= o.start && s.line <= o.end && slices.Contains(o.excludes, a.method) {
+			if o.holds(s) && slices.Contains(o.excludes, a.method) {
 				return true
 			}
 		}
-		if a.inArm(s.line) {
+		if a.inArm(s) {
 			continue
 		}
-		if a.inAnyArm(s.line) && !a.inOpenArm(s.line) {
+		if a.inAnyArm(s) && !a.inOpenArm(s) {
 			return true
 		}
 		// Every arm of method's above the site that ends in a return takes

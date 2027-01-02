@@ -1761,6 +1761,12 @@ type MethodBranch struct {
 	Excludes  []string `yaml:"excludes,omitempty"`   // verbs that never reach a verb-less arm
 	StartLine int      `yaml:"start_line,omitempty"` // first line of the branch body (inclusive)
 	EndLine   int      `yaml:"end_line,omitempty"`   // last line of the branch body (inclusive)
+	// StartCol and EndCol are the columns of the body's braces, or of a case's
+	// colon and end, as Block has them: on the first and the last line they tell
+	// the body from a condition or a statement written beside it. Zero when not
+	// known. Not serialized: an in-memory fact for the spec layer.
+	StartCol int `yaml:"-"`
+	EndCol   int `yaml:"-"`
 }
 
 // Variable represents a variable

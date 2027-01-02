@@ -90,6 +90,8 @@ func TestTestdata_GeneralBindGin(t *testing.T) {
 		{"/ahead", "POST", nil, "Login"},
 		{"/logged", "GET", email, ""},
 		{"/sometimes", "GET", email, ""},
+		{"/init", "GET", email, ""},
+		{"/switch-init", "GET", email, ""},
 		{"/sibling", "GET", email, ""},
 		{"/chained", "GET", nil, ""},
 		{"/falls", "GET", email, ""},

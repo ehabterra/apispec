@@ -756,6 +756,7 @@ general_bind_gin GET /chained
 general_bind_gin GET /dispatch
 general_bind_gin GET /falls
 general_bind_gin GET /falls-default
+general_bind_gin GET /init
 general_bind_gin GET /items
 general_bind_gin GET /json
 general_bind_gin GET /list
@@ -768,6 +769,7 @@ general_bind_gin GET /post-arm
 general_bind_gin GET /shared
 general_bind_gin GET /sibling
 general_bind_gin GET /sometimes
+general_bind_gin GET /switch-init
 general_bind_gin GET /wrapped
 general_bind_gin HEAD /dispatch
 general_bind_gin HEAD /items
@@ -787,7 +789,7 @@ general_bind_gin POST /shared
 general_bind_gin POST /wrapped
 general_bind_gin PUT /dispatch
 general_bind_gin PUT /items
-general_bind_gin SOURCE d57b75fc6ec8
+general_bind_gin SOURCE 521bfd88dcd3
 general_bind_gin TRACE /dispatch
 general_bind_gin TRACE /items
 generic_bound_params GET /items/:id
