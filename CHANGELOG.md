@@ -54,12 +54,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   around `w.WriteHeader(code)` and a body, or a status assigned on two paths
   (`code := 401; if ... { code = 403 }`), only the last status had the body
   (#1041, #1010, thanks @ryzetv7505 in #1047).
+- **A status that a helper converts is read.** With `type Code int` and
+  `w.WriteHeader(int(code))`, the response was documented under `default`, without
+  a status. A conversion to an integer type that holds every value of the first
+  keeps the status; `int8(code)`, which may cut it off, stays unknown (#1295).
+- **A composite literal that leaves its type out has a schema.** In
+  `map[string]User{"a": {Name: "x"}}`, and the same with pointers, slices and
+  arrays, the value under `a` was documented as `{}`. It is `User`, as when the
+  type is written (#1288, thanks @ANIRUDH-SJ in #1296).
+- **A route that only the router follower finds has its handler read.** With
+  `modules := []module{{"/users", users}}` and `r.Route(m.prefix, m.routes)`,
+  the routes of `users` were documented at the right address, but without
+  parameters, request body or responses: only `default`. They are documented as
+  with `r.Route("/users", users)` written out. The same for other routes that are
+  registered through a variable that holds one of several functions (#1300).
+- **Following the routers ends for loops inside a function that calls itself.**
+  Each of their rounds was read on its own, and the rounds multiply, so a
+  20-line program did not end. At most 200,000 rounds are read one by one now; a
+  run that reaches that says routes can be missing (#1308).
 - **A generic helper that calls another generic function is read.** With
   `func body[T any](r *http.Request) T { return decode[T](r) }`, a route that calls
   `body[Item](r)` documented no request body, no parameter that is read below it
   and, for a helper that writes, no response. Nothing reported it. Each type
   argument is read in the function that wrote it, so helpers that all call their
   parameter `T` don't mix (#1150).
+- **A helper of your own called `JSON`, `Data` or `XML` has no invented response.**
+  In net/http and httprouter projects, `JSON(w, 201, user)` documented a `200` with
+  an integer beside the real `201`, `JSON(w, user, 201)` the user with both, and
+  `JSON(w, r, user)` the request as the body. With two such calls in a handler, the
+  error body could replace the one of the `200`. What the helper's own code sends is
+  documented now, and `slog.String("path", p)` in it is no response (#1290).
 - **Two middlewares that ask for two scopes of one scheme are both documented.**
   With a mapping to `oauth: [read]` and one to `oauth: [write]`, a route behind
   both asked for `write` only.

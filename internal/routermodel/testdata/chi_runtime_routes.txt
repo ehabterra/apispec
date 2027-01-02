@@ -714,6 +714,16 @@ raw_bytes_serializer_media POST /yaml-created
 raw_bytes_serializer_media POST /yaml-late
 raw_json_message GET /envelopes
 raw_json_message POST /envelopes
+registrar_field_chi GET /api/members/closure
+registrar_field_chi GET /api/members/guarded main.checked
+registrar_field_chi GET /api/members/wrapped
+registrar_field_chi GET /api/members/{id}
+registrar_field_chi GET /api/orders/{id}
+registrar_field_chi GET /api/users/closure
+registrar_field_chi GET /api/users/guarded main.checked
+registrar_field_chi GET /api/users/wrapped
+registrar_field_chi GET /api/users/{id}
+registrar_field_chi POST /api/orders/
 required_from_tags GET /invoices
 required_from_tags GET /items
 required_from_tags POST /items

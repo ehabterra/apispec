@@ -246,6 +246,59 @@ func isCodePointConversion(call *ast.CallExpr, info *types.Info) bool {
 	return true
 }
 
+// keepsIntegerValue reports whether conversion call turns an integer into an
+// integer type that cannot change its value.
+func keepsIntegerValue(call *ast.CallExpr, info *types.Info) bool {
+	if info == nil || len(call.Args) != 1 {
+		return false
+	}
+	to, from := integerType(info.TypeOf(call)), integerType(info.TypeOf(call.Args[0]))
+	if to == nil || from == nil {
+		return false
+	}
+	// A constant that did not fit would not compile.
+	if info.Types[call].Value != nil || to.Kind() == from.Kind() {
+		return true
+	}
+	toSigned, fromSigned := to.Info()&types.IsUnsigned == 0, from.Info()&types.IsUnsigned == 0
+	least, _ := integerBits(to.Kind())
+	_, most := integerBits(from.Kind())
+	switch {
+	case toSigned == fromSigned:
+		return least >= most
+	case toSigned:
+		return least > most // the sign takes a bit
+	}
+	return false // a negative number has no unsigned one
+}
+
+// integerType is the integer type behind t, or nil.
+func integerType(t types.Type) *types.Basic {
+	if t == nil {
+		return nil
+	}
+	if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&types.IsInteger != 0 {
+		return b
+	}
+	return nil
+}
+
+// integerBits is the least and the most bits an integer kind can have. int, uint
+// and uintptr are 32 or 64, by the platform the program is built for.
+func integerBits(k types.BasicKind) (least, most int) {
+	switch k {
+	case types.Int8, types.Uint8:
+		return 8, 8
+	case types.Int16, types.Uint16:
+		return 16, 16
+	case types.Int32, types.Uint32:
+		return 32, 32
+	case types.Int64, types.Uint64:
+		return 64, 64
+	}
+	return 32, 64
+}
+
 // isStringType reports whether t is a string type, a named one included.
 func isStringType(t types.Type) bool {
 	b, ok := t.Underlying().(*types.Basic)
