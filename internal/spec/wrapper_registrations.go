@@ -112,6 +112,7 @@ func detectRouteWrappers(meta *metadata.Metadata, cp ContextProvider, params *pa
 
 	pending := order
 	for len(pending) > 0 {
+		meta.Guard().Check()
 		var next []string
 		for _, key := range pending {
 			if waits(key) {
@@ -171,6 +172,7 @@ func registrarMethods(meta *metadata.Metadata, cp ContextProvider, cfg *APISpecC
 	var calls []written
 	registers := false
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		w, inClosure := wrapperMethodOf(meta, cp, edge), false
 		if w == nil {

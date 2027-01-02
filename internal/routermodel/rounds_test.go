@@ -103,7 +103,7 @@ func main() {
 	http.ListenAndServe(":0", m)
 }
 `)
-	sl := newSlicer(pkgs, newTable())
+	sl := newSlicer(pkgs, newTable(), nil)
 	sl.unrolled = maxUnrolled
 	main := sl.module[pkgs[0].Types].Func("main")
 	sl.build(main.Pkg)
@@ -128,7 +128,7 @@ func TestSpentRoundsKeepShortLoopsCheap(t *testing.T) {
 	pkgs := loadSource(t, "package main\n\nimport \"net/http\"\n\nfunc main() {\n\tm := http.NewServeMux()\n\tn := 0\n"+
 		strings.Repeat("for range 2 {\n", levels)+"n++\n"+strings.Repeat("}\n", levels)+
 		"\t_ = n\n\tm.HandleFunc(\"GET /tail\", func(http.ResponseWriter, *http.Request) {})\n\thttp.ListenAndServe(\":0\", m)\n}\n")
-	sl := newSlicer(pkgs, newTable())
+	sl := newSlicer(pkgs, newTable(), nil)
 	sl.unrolled = maxUnrolled
 	main := sl.module[pkgs[0].Types].Func("main")
 	sl.build(main.Pkg)

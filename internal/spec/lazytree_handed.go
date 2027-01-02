@@ -59,6 +59,7 @@ func (t *LazyTree) routeArg(arg *metadata.CallArgument) bool {
 		t.routeArgs = map[*metadata.CallArgument]bool{}
 		if t.terminalRouteMatch != nil {
 			for i := range t.meta.CallGraph {
+				t.meta.Guard().Check()
 				if e := &t.meta.CallGraph[i]; t.terminalRouteMatch(e) {
 					for _, arg := range e.Args {
 						t.markRouteArg(arg)
@@ -317,6 +318,7 @@ func (t *LazyTree) handedValues(p paramKey) []*metadata.CallArgument {
 	seen := map[paramKey]bool{p: true}
 	queue := []paramKey{p}
 	for i := 0; i < len(queue); i++ {
+		t.meta.Guard().Check()
 		at := queue[i]
 		if known, ok := t.handed[at]; ok {
 			for _, value := range known {

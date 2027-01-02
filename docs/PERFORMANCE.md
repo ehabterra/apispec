@@ -41,6 +41,32 @@ Expansion is bounded by node budgets plus an internal per-scope instance cap:
 | Max instances / key  | 75       | `--max-instances-per-key` | copies of one callee within an instance scope                             |
 | Max response instances / key | 100 | `--max-response-instances-per-key` | the same, for calls that write a response                      |
 
+### The limit on a whole run
+
+The budgets above each bound one loop, and a run that keeps them is complete
+enough to publish. The run guard is the limit behind them, for a loop that none
+of them covers:
+
+| Parameter  | Default | CLI flag | Library |
+|------------|---------|----------|---------|
+| Time       | 1 hour  | `--timeout` | `Generator.SetLimits`, `EngineConfig.Timeout` |
+| Memory     | three quarters of the physical memory (on Linux, of the control group's limit when that is lower); none where it cannot be read | `--max-memory` | `Generator.SetLimits`, `EngineConfig.MaxMemory` |
+
+Memory is the heap that survived the last collection plus the goroutine stacks,
+of the whole process, so two runs in one process share it. The command also sets
+the Go collector's memory limit a little below (unless `GOMEMLIMIT` is set);
+a program that uses the library should set `GOMEMLIMIT` itself if memory is
+tight.
+
+A run that passes a limit, or is cancelled, produces no document: the error
+names the stage and what was being read, and the command exits with code 4
+(`--strict` uses 3, a run that failed 1). Should the run not return a few
+seconds after the stop, the command exits by itself. The document is written to
+a temporary file and renamed into place, so a stop leaves the old file or the
+complete new one (a pipe, a device and a file that cannot be replaced are
+written directly). Diagram, metadata and effective-config files that were
+complete before the stop stay.
+
 ### Two node budgets, not one
 
 The lazy engine's node budget is **two budgets, and they are independent**. That

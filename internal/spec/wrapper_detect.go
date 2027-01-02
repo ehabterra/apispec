@@ -162,6 +162,7 @@ func detectGroupMounts(meta *metadata.Metadata, cp ContextProvider, params *para
 	// a lookup rather than a scan per candidate.
 	calls := map[string]map[string]bool{}
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		recv := cp.GetString(edge.Caller.RecvType)
 		if recv == "" {
@@ -713,6 +714,7 @@ func detectValueRound(meta *metadata.Metadata, cp ContextProvider, params *param
 	}
 
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		w := wrapperMethodOf(meta, cp, edge)
 		if w == nil {

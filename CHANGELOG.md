@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A limit on the time and the memory of a whole run, and cancelling that works
+  at once.** `--timeout` (an hour unless set) and `--max-memory` (three quarters
+  of the machine's memory) stop a run that would not end. It writes no document,
+  says which stage it was in and what it was reading, and exits with code 4.
+  Ctrl+C, and cancelling in the UI or through the library
+  (`GenerateFromDirectoryContext`), take effect in every stage, and the `go list`
+  that loads the packages is ended with the run. No normal project meets the
+  defaults (#1298).
 - **Your own auth middleware is documented from its code, without a mapping.** A
   middleware that reads `r.BasicAuth()`, a `Bearer` token, or a header, query value
   or cookie with a constant name, and answers 401 to every request without it, gives
@@ -50,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stopped run no longer leaves a part of a document behind.** The output file
+  is written next to its name and renamed into place, so Ctrl+C or a kill while
+  it is written leaves the old file or the complete new one. A symbolic link, the
+  file's mode and a pipe or device as `--output` work as before (#1298).
 - **A status that a helper converts is read.** With `type Code int` and
   `w.WriteHeader(int(code))`, the response was documented under `default`, without
   a status. A conversion to an integer type that holds every value of the first

@@ -568,6 +568,7 @@ func (in *interp) ownMethod(t types.Type, m *types.Func) *ssa.Function {
 }
 
 func (in *interp) callFn(g *ssa.Function, args []value, avs []ssa.Value, bind *cell, ctx int32) value {
+	in.sl.run.Check()
 	wrapper := g.Synthetic != "" && g.Origin() == nil && len(g.Blocks) > 0
 	o, _ := g.Object().(*types.Func)
 	if o != nil && !wrapper {

@@ -83,6 +83,8 @@ and `metadata-call-graph.yaml` there instead.
 | `--max-recursion-depth`     | `-mrd`    | Max recursion depth; no effect on the current engine | `10`                            |
 | `--max-instances-per-key`   |           | Max copies of one callee within an instance scope (lazy engine) | `75`                   |
 | `--max-response-instances-per-key` |    | The same limit for calls that write a response, from which a route's body is read | `100` |
+| `--timeout`                 |           | Stop a run that takes longer: no document, exit code 4. Negative: no limit | `1h` |
+| `--max-memory`              |           | Stop a run that holds more memory, such as `8GB`: no document, exit code 4 | three quarters of the machine's memory |
 | `--skip-cgo`                |           | Skip CGO packages                                      | `true`                          |
 | `--include-file`            |           | Include files matching pattern (repeatable)            | `""`                            |
 | `--include-package`         |           | Include packages matching pattern (repeatable)         | `""`                            |

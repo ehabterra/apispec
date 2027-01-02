@@ -49,6 +49,7 @@ func (e *Extractor) fileEdges(meta *metadata.Metadata) map[string][]*metadata.Ca
 	}
 	e.edgesByFile = map[string][]*metadata.CallGraphEdge{}
 	for i := range meta.CallGraph {
+		meta.Guard().Check()
 		edge := &meta.CallGraph[i]
 		file, _, _ := parsePosition(e.contextProvider.GetString(edge.Position))
 		e.edgesByFile[file] = append(e.edgesByFile[file], edge)

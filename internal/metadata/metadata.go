@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"fmt"
+	"github.com/ehabterra/apispec/internal/guard"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -247,6 +248,13 @@ type VerboseLogger interface {
 // paths, which is only a heuristic and mis-detects when third-party packages
 // are analyzed alongside the project (see the inference block below).
 func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, importPaths map[string]string, fset *token.FileSet, logger VerboseLogger, modulePath, moduleDir string) *Metadata {
+	return GenerateMetadataGuarded(pkgs, fileToInfo, importPaths, fset, logger, modulePath, moduleDir, nil)
+}
+
+// GenerateMetadataGuarded is GenerateMetadataWithLogger inside a run that has a
+// guard. The metadata keeps it, so the layers that read the metadata poll it
+// too.
+func GenerateMetadataGuarded(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info, importPaths map[string]string, fset *token.FileSet, logger VerboseLogger, modulePath, moduleDir string, run *guard.Guard) *Metadata {
 	funcMap := BuildFuncMap(pkgs)
 
 	if logger != nil {
@@ -335,6 +343,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 		// External-type facts discovered during the type walk.
 		ExternalTypes: make(map[string]ExternalTypeFact),
 	}
+	metadata.StringPool.guard = run
 
 	// Process packages and files in sorted order: both maps' iteration order
 	// would otherwise decide string-pool interning order (and therefore the
@@ -344,6 +353,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	// Before anything is recorded: every rendering of a call asks for its callee.
 	for _, files := range pkgs {
 		for _, file := range files {
+			run.Check()
 			recordLocalCallees(file, fileToInfo[file], metadata)
 		}
 	}
@@ -374,6 +384,8 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 		// First pass: collect all methods
 		for _, fileName := range sortedFileNames {
+			run.At("file " + fileName)
+			run.Check()
 			file := files[fileName]
 			info := fileToInfo[file]
 			for _, decl := range file.Decls {
@@ -471,6 +483,8 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 
 		// Second pass: process each file
 		for _, fileName := range sortedFileNames {
+			run.At("file " + fileName)
+			run.Check()
 			file := files[fileName]
 			info := fileToInfo[file]
 			fullPath := buildFullPath(importPaths[pkgName], fileName)
@@ -655,6 +669,7 @@ func (m *Metadata) BuildAssignmentRelationships() map[AssignmentKey]*AssignmentL
 	relationships := make(map[AssignmentKey]*AssignmentLink)
 
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 
 		callerName := m.StringPool.GetString(edge.Caller.Name)
@@ -935,6 +950,7 @@ func (m *Metadata) GetWriteLinks() []*AssignmentLink {
 		m.writeLinks = append(m.writeLinks, link)
 	}
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 		callerName := m.StringPool.GetString(edge.Caller.Name)
 		callerPkg := m.StringPool.GetString(edge.Caller.Pkg)
@@ -3930,6 +3946,7 @@ func buildCallGraph(files map[string]*ast.File, pkgs map[string]map[string]*ast.
 	}
 	sort.Strings(fileNames)
 	for _, fileName := range fileNames {
+		metadata.Guard().Check()
 		file := files[fileName]
 		var argMap = map[string]*CallArgument{}
 		var calleeMap = map[string]*CallGraphEdge{}
@@ -5278,6 +5295,7 @@ func analyzeInterfaceImplementations(pkgs map[string]*Package, pool *StringPool)
 	for _, pkgName := range pkgNames {
 		pkg := pkgs[pkgName]
 		for _, structName := range sortedTypeNames[pkgName] {
+			pool.Guard().Check()
 			stct := pkg.Types[structName]
 			if stct.Kind != pool.Get("struct") {
 				continue
@@ -5395,6 +5413,7 @@ func analyzeExternalInterfaceImplementations(
 		}
 	}
 	for _, info := range fileToInfo {
+		meta.Guard().Check()
 		for _, obj := range info.Uses {
 			if obj != nil {
 				consider(obj.Type(), 0)
@@ -5418,6 +5437,7 @@ func analyzeExternalInterfaceImplementations(
 		}
 		files := pkgs[pkgName]
 		for _, fileName := range slices.Sorted(maps.Keys(files)) {
+			meta.Guard().Check()
 			info, ok := fileToInfo[files[fileName]]
 			if !ok || info == nil {
 				continue

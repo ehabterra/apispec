@@ -45,12 +45,14 @@ func directVerbListChains(cp *ContextProviderImpl, cfg *APISpecConfig) map[strin
 	}
 	inner := map[string]bool{}
 	for i := range cp.meta.CallGraph {
+		cp.meta.Guard().Check()
 		if parent := cp.meta.CallGraph[i].ChainParent; parent != nil {
 			inner[parent.Callee.ID()] = true
 		}
 	}
 	chains := map[string]*verbListChain{}
 	for i := range cp.meta.CallGraph {
+		cp.meta.Guard().Check()
 		outer := &cp.meta.CallGraph[i]
 		if inner[outer.Callee.ID()] {
 			continue
