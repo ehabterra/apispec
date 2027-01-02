@@ -63,6 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and responses of another route of that wrapper. Such a route is now read from
   its own registration; one whose handler cannot be told is documented without
   it, and reported, also by `--strict` (#1319).
+- **A body written to a discarded destination is not the response.** With
+  `var out io.Writer = w; out = io.Discard`, an encode to `out` was documented.
+  A body that can still reach the response writer stays
+  (#1042, thanks @ryzetv7505 in #1048).
 - **A stopped run no longer leaves a part of a document behind.** The output file
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. An existing document

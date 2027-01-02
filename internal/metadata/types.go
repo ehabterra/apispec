@@ -1898,6 +1898,12 @@ type Assignment struct {
 	// name — VariableName alone cannot tell the two apart. Not serialized: an
 	// in-memory fact for the spec layer, like CallGraphEdge.Receiver.
 	Target *PackageVar `yaml:"-"`
+	// EndLine and EndCol are where the statement that makes the write ends; it
+	// starts at Position. A read between the two is made before the statement
+	// writes: in `dst, err = io.Discard, enc(dst)` enc takes the old dst. Zero
+	// for a write that is no assignment. Not serialized, like Shadow.
+	EndLine int `yaml:"-"`
+	EndCol  int `yaml:"-"`
 }
 
 // ReceiverArg is the HandedSlice.Arg of a method's receiver.

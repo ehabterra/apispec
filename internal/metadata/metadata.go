@@ -1922,6 +1922,7 @@ func processFunctions(file *ast.File, info *types.Info, pkgName string, fset *to
 					assignments := processAssignment(synth, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
 					markShadowWrites(synth, info, params, assignments, metadata)
 					markDeclWrites(synth, info, assignments, metadata)
+					endWithSpec(expr, synth, fset, assignments)
 					for _, assign := range assignments {
 						varName := metadata.StringPool.GetString(assign.VariableName)
 						assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
@@ -2000,6 +2001,24 @@ func declAssigns(stmt *ast.DeclStmt) []*ast.AssignStmt {
 		}
 	}
 	return out
+}
+
+// endWithSpec ends the writes of a synthesized declaration where its ValueSpec
+// ends, not at its own value: the names of a spec are visible only after all of
+// it, so in `var dst, err = io.Discard, enc(dst)` enc reads the dst outside.
+func endWithSpec(stmt *ast.DeclStmt, synth *ast.AssignStmt, fset *token.FileSet, writes []Assignment) {
+	gd, ok := stmt.Decl.(*ast.GenDecl)
+	if !ok {
+		return
+	}
+	for _, spec := range gd.Specs {
+		if spec.Pos() <= synth.Pos() && synth.Pos() < spec.End() {
+			end := fset.Position(spec.End())
+			for i := range writes {
+				writes[i].EndLine, writes[i].EndCol = end.Line, end.Column
+			}
+		}
+	}
 }
 
 // processVariables processes all variable and constant declarations in a file
@@ -2287,6 +2306,10 @@ func processAssignment(assign *ast.AssignStmt, file *ast.File, info *types.Info,
 		}
 	}
 
+	end := fset.Position(assign.End())
+	for k := range assignments {
+		assignments[k].EndLine, assignments[k].EndCol = end.Line, end.Column
+	}
 	return assignments
 }
 
