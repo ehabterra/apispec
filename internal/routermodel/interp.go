@@ -540,6 +540,9 @@ func (in *interp) widen(v value) value {
 }
 
 func (in *interp) block(f *frame, b *ssa.BasicBlock) {
+	if in.sl.run.Stopped() {
+		in.sl.run.Abort("function " + f.fn.String())
+	}
 	in.st = f.in[b.Index]
 	f.live[b.Index] = false
 	for _, p := range phis(b) {

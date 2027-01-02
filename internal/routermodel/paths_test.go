@@ -170,7 +170,7 @@ func TestBelow(t *testing.T) {
 
 // TestEqual holds comparing to "not known" unless both sides are.
 func TestEqual(t *testing.T) {
-	in := newInterp(newSlicer(nil, newTable()), nil)
+	in := newInterp(newSlicer(nil, newTable(), nil), nil)
 	box := func(typ types.Type, v value) atom { return aBox{typ, in.tup(v)} }
 	text, number, fault := types.Typ[types.String], types.Typ[types.Int], types.Universe.Lookup("error").Type()
 	for _, tc := range []struct {

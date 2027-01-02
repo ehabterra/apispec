@@ -428,6 +428,7 @@ func (c *ContextProviderImpl) callsAt(position int) []*metadata.CallGraphEdge {
 	if c.edgesAt == nil {
 		c.edgesAt = map[int][]*metadata.CallGraphEdge{}
 		for i := range c.meta.CallGraph {
+			c.meta.Guard().Check()
 			edge := &c.meta.CallGraph[i]
 			c.edgesAt[edge.Position] = append(c.edgesAt[edge.Position], edge)
 		}

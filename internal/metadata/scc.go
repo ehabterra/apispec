@@ -77,6 +77,7 @@ func BuildCallGraphSCC(m *Metadata) *CallGraphSCC {
 	nodeSet := make(map[string]struct{}, len(m.CallGraph))
 	adjSet := make(map[string]map[string]struct{}, len(m.CallGraph))
 	for i := range m.CallGraph {
+		m.Guard().Check()
 		edge := &m.CallGraph[i]
 		u := edge.Caller.BaseID()
 		v := edge.Callee.BaseID()
