@@ -62,6 +62,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The web UI says why a generation failed.** Every failed run was answered as
   "generation stopped", as if it had been cancelled, and its error was lost
   (#1354).
+- **A `Content-Type` set in the arms of a `switch` or an `if` is documented for
+  each arm.** With one `w.Write` after the arms, only one type was listed, or
+  none: a JSON or XML arm was dropped, and `if`/`else` between the two gave
+  `text/plain`, which is never sent. Each type now goes with the status of that
+  write, and a type set before them stays wherever the handler can still send
+  it. A `switch` or `if` with an arm that ends in a `fallthrough`, or that a
+  `break` or `continue` leaves for somewhere further than its own end, is read
+  as before. So is one with an earlier type and an arm left by a `break`, and
+  one in a function with a `goto` or after something was already written.
+  Where each arm prepares its own bytes, a type may have no schema (#1323).
 - A router of the program's own that wraps each handler in its middleware
   (`for _, m := range mws { h = m(h) }`) could keep a run from ever finishing.
   The model of the routers now counts all its work against a limit that follows
