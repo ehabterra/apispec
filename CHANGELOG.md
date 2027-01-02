@@ -62,6 +62,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The web UI says why a generation failed.** Every failed run was answered as
   "generation stopped", as if it had been cancelled, and its error was lost
   (#1354).
+- A router of the program's own that wraps each handler in its middleware
+  (`for _, m := range mws { h = m(h) }`) could keep a run from ever finishing.
+  The model of the routers now counts all its work against a limit that follows
+  the size of the program. Over it, the model is set aside as a whole: routes
+  are documented from the call graph alone, as v0.5.22 did, the run says so,
+  and `--strict` fails on it. Several walks that visited a value once for every
+  path to it now visit it once (#1342).
 - **A route from your own route pattern keeps its handler's data.** Where the
   call your pattern names is not the one that registers the route on the
   framework, the operation could be documented from the registration, which does
