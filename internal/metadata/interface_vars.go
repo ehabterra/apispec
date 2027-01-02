@@ -24,8 +24,7 @@ import (
 // interfaceVars collects what fn's body does to its interface-typed variables
 // that its AssignmentMap does not show (see InterfaceVars), or nil when there
 // is nothing to say. Variables are listed in the order the body first names
-// them, so the result does not depend on map order. Decls is left to the
-// caller, which walks the declarations anyway.
+// them, so the result does not depend on map order.
 func interfaceVars(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) *InterfaceVars {
 	if fn.Body == nil || info == nil {
 		return nil
@@ -185,15 +184,4 @@ func namedResults(fn *ast.FuncDecl, info *types.Info) map[types.Object]int {
 		}
 	}
 	return out
-}
-
-// declaresInterfaceVar reports whether an assignment synthesized from a `var`
-// declaration (declAssigns) declares an interface-typed variable.
-func declaresInterfaceVar(assign *ast.AssignStmt, info *types.Info) bool {
-	if info == nil {
-		return false
-	}
-	return slices.ContainsFunc(assign.Lhs, func(lhs ast.Expr) bool {
-		return interfaceVarOf(lhs, info) != nil
-	})
 }

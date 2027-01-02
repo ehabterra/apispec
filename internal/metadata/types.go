@@ -1438,9 +1438,6 @@ type InterfaceVars struct {
 	// function literal assigns or whose address is taken. A deferred literal
 	// then replaces what a return statement hands back.
 	RewrittenResults []int
-	// Decls holds the writes `var` declarations make in a method's body, which
-	// Method.AssignmentMap leaves out (Function.AssignmentMap has them).
-	Decls map[string][]Assignment
 	// Unread lists the parameters, of any type, that the body of a function
 	// with results never names: what a caller passes for one cannot be part of
 	// what the function returns.

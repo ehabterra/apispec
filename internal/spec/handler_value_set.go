@@ -249,9 +249,6 @@ func (s *handlerValueSet) addVariable(v *metadata.CallArgument, frame *handlerFr
 		return false
 	}
 	writes := frame.body.assigns[name]
-	if vars != nil && len(vars.Decls[name]) > 0 {
-		writes = append(slices.Clone(vars.Decls[name]), writes...)
-	}
 	if self != nil && self.At != nil {
 		// The writes filed under the name belong to several variables.
 		var own []metadata.Assignment

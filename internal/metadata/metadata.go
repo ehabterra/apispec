@@ -419,18 +419,13 @@ func GenerateMetadataGuarded(pkgs map[string]map[string]*ast.File, fileToInfo ma
 					switch expr := nd.(type) {
 					case *ast.DeclStmt:
 						for _, synth := range declAssigns(expr) {
-							if !declaresInterfaceVar(synth, info) {
-								continue
-							}
-							if ifaceVars == nil {
-								ifaceVars = &InterfaceVars{}
-							}
-							if ifaceVars.Decls == nil {
-								ifaceVars.Decls = map[string][]Assignment{}
-							}
-							for _, assign := range processAssignment(synth, file, info, pkgName, fset, fileToInfo, funcMap, metadata) {
+							assignments := processAssignment(synth, file, info, pkgName, fset, fileToInfo, funcMap, metadata)
+							markShadowWrites(synth, info, params, assignments, metadata)
+							markDeclWrites(synth, info, assignments, metadata)
+							endWithSpec(expr, synth, fset, assignments)
+							for _, assign := range assignments {
 								varName := metadata.StringPool.GetString(assign.VariableName)
-								ifaceVars.Decls[varName] = append(ifaceVars.Decls[varName], assign)
+								assignmentsInFunc[varName] = append(assignmentsInFunc[varName], assign)
 							}
 						}
 					case *ast.AssignStmt:
