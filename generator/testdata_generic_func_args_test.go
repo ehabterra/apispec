@@ -53,12 +53,12 @@ func TestTestdata_GenericFuncArgs(t *testing.T) {
 	}
 
 	// A closure held in a variable: the response is read. The request body is
-	// not, which this records.
+	// not, which this records (#1327).
 	if variable := opFor(pathItem(t, out, "/variable"), "POST"); variable != nil && variable.RequestBody != nil {
 		t.Error("POST /variable: the request body is read now; assert it")
 	}
 	if held := opFor(pathItem(t, out, "/held"), "POST"); held == nil || held.RequestBody != nil {
-		t.Error("POST /held: a named function held in a variable is read now; assert its body")
+		t.Error("POST /held: a named function held in a variable is read now (#1327); assert its body")
 	}
 	op := opFor(pathItem(t, out, "/variable"), "POST")
 	if op == nil {
