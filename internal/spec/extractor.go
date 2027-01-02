@@ -241,6 +241,10 @@ type RouteInfo struct {
 	// handlerVar is the variable that the registration call names as its
 	// handler, before it is followed to a value. Empty for anything else.
 	handlerVar string
+	// wrapsVariable marks a handler that is a middleware call around a
+	// variable, logging(h): the name is the wrapper's, and what answers is not
+	// known.
+	wrapsVariable bool
 
 	// HandlerLiteral is the type of a handler written as a composite literal
 	// (`Handle("/x", health{})`), whose rendered Function names no declaration.
@@ -545,6 +549,8 @@ type mountVisit struct {
 type Extractor struct {
 	run    *guard.Guard  // the run's; nil outside one
 	placed []PlacedRoute // where the program serves its routes (placeRoutes)
+	// unreadHandlers are the routes documented without their handler.
+	unreadHandlers []PlacedRoute
 	// unmetRoutes are the ones no registration was found for (walkUnmet).
 	unmetRoutes []PlacedRoute
 
@@ -786,6 +792,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	// the matcher families belong to the extractor. The tree expands nothing
 	// until walked, so this is in time (issue #318, prune.go).
 	e.enableBarrenPruning()
+	e.watchPlacedCalls()
 
 	routes := make([]*RouteInfo, 0)
 	for _, root := range e.tree.GetRoots() {
@@ -804,7 +811,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 	routes = splitMethodDispatchRoutes(routes)
 
 	// Between dispatch splitting and the guesses (golden rule #8).
-	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
+	routes = preferKnownHandler(dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes))))
 
 	e.dropDocumented(routes)
 

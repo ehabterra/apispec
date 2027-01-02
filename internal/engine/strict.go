@@ -227,6 +227,9 @@ func (e *Engine) StrictFindings(categories []StrictCategory) []StrictFinding {
 	add(StrictSchemas, len(e.thinOperations), "%s", e.thinSummary())
 	add(StrictSchemas, len(e.unresolvedRefs),
 		"%d type(s) had no schema and were inlined as unresolved", len(e.unresolvedRefs))
+	add(StrictSchemas, len(e.unreadHandlers),
+		"%d route(s) have a handler that is not known where they are registered, and are documented without what it reads and writes",
+		len(e.unreadHandlers))
 
 	// The global budget and the per-route budget are one category because the
 	// consequence is one thing — an operation that reads as finished and is not
