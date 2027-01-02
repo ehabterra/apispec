@@ -558,6 +558,7 @@ func GenerateMetadataWithLogger(pkgs map[string]map[string]*ast.File, fileToInfo
 	}
 	metadata.declared, metadata.emptyVars = nil, nil
 
+	metadata.recordReceiverStatus(pkgs, fileToInfo, fset)
 	metadata.BuildCallGraphMaps()
 	metadata.dropRecordable()
 

@@ -6778,6 +6778,9 @@ func (r *ResponsePatternMatcherImpl) ExtractResponse(node TrackerNodeInterface, 
 				statusResolved = true
 				respInfo.StatusCode = status
 			}
+		} else if status, ok := r.statusFromReceiverField(node); ok {
+			statusResolved = true
+			respInfo.StatusCode = status
 		} else if status, ok := r.statusFromConstructorField(statusArg, node); ok {
 			// The status arg is a struct field (err.Code) whose value was
 			// stored by a constructor call — the error-helper pattern
