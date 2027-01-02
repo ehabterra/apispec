@@ -64,9 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `text/plain`, which is never sent. Each type now goes with the status of that
   write, and a type set before them stays wherever the handler can still send
   it. A `switch` or `if` with an arm that ends in a `fallthrough`, or that a
-  `break` or `continue` leaves early, is read as before, and so is one in a
-  function with a `goto` or after something was already written. Where each arm prepares
-  its own bytes, a type may have no schema (#1323).
+  `break` or `continue` leaves for somewhere further than its own end, is read
+  as before. So is one with an earlier type and an arm left by a `break`, and
+  one in a function with a `goto` or after something was already written.
+  Where each arm prepares its own bytes, a type may have no schema (#1323).
 - **A route from your own route pattern keeps its handler's data.** Where the
   call your pattern names is not the one that registers the route on the
   framework, the operation could be documented from the registration, which does

@@ -4204,8 +4204,8 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 				later = append(later, p)
 			}
 		}
-		_, covered, required, exhaustive, end, ok := e.controlFlow().branchArms(later, at)
-		return ok && exhaustive && covered >= required && endsBetween(d.chain, from, at, end)
+		_, covered, required, exhaustive, broken, end, ok := e.controlFlow().branchArms(later, at)
+		return ok && !broken && exhaustive && covered >= required && endsBetween(d.chain, from, at, end)
 	}
 	// branchDeclarations returns the declarations the arms of one conditional
 	// leave in effect where f writes: `switch f { case "json": Set(…json) …
@@ -4268,8 +4268,10 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		for i, d := range reaching {
 			at[i] = posOf(d).at
 		}
-		arms, covered, required, exhaustive, end, found := flow.branchArms(at, bodyAt.at)
-		if !found || arms < 2 && dominating == nil {
+		arms, covered, required, exhaustive, broken, end, found := flow.branchArms(at, bodyAt.at)
+		// Past a `break` nothing says whether an arm always replaces an
+		// earlier type, so such a conditional is read as before.
+		if !found || broken && dominating != nil || arms < 2 && dominating == nil {
 			return nil, nil, false
 		}
 		slices.Reverse(reaching) // source order

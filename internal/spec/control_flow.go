@@ -300,8 +300,11 @@ func (idx *blockIndex) jumps(pos codePos) bool {
 // and exhaustive is whether one of its arms runs whatever the
 // condition (`else`, `default`), and end where its last arm ends. ok is false
 // when the positions are not in arms of one conditional, or an arm of it is not
-// plain: a `fallthrough`, or a `break` or `continue` that leaves the arm.
-func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covered, required int, exhaustive bool, end codePos, ok bool) {
+// plain: a `fallthrough`, or a `break` or `continue` that goes further than the
+// arm's end. broken says that an arm has a `break` to that end from further in:
+// it goes where the arm's end does, but a position written after it is not on
+// every path through the arm, so covered is not to be relied on.
+func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covered, required int, exhaustive, broken bool, end codePos, ok bool) {
 	if idx == nil || !at.valid() || len(positions) == 0 {
 		return
 	}
@@ -340,7 +343,8 @@ func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covere
 				return false
 			}
 			inside := blockStart(at.file, *x.leaves)
-			return inside == start || !blockContains(b.Block, inside)
+			broken = broken || inside == start
+			return inside != start && !blockContains(b.Block, inside)
 		}) {
 			return
 		}
@@ -362,7 +366,7 @@ func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covere
 	}) {
 		exhaustive = false
 	}
-	return len(holding), len(always), required, exhaustive, end, true
+	return len(holding), len(always), required, exhaustive, broken, end, true
 }
 
 // exclusive reports whether two positions sit in arms of one conditional and so

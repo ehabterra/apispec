@@ -6,6 +6,8 @@ package main
 import (
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
+	"log"
 	"net/http"
 )
 
@@ -33,8 +35,8 @@ func send(w http.ResponseWriter, r *http.Request, v Item) {
 	w.Write(out)
 }
 
-// sendBroken has a `break` that leaves an arm: the switch is read as it was
-// before, and one type only is documented.
+// sendBroken has a `break` to the end of its own switch: the arm is left early,
+// and what it set before that is sent.
 func sendBroken(w http.ResponseWriter, r *http.Request, v Item) {
 	var out []byte
 	switch r.URL.Query().Get("f") {
@@ -326,6 +328,157 @@ func inLoop(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+// Envelope is the document respond marshals.
+type Envelope struct {
+	OK    bool
+	Items []Item
+}
+
+// respond picks the type in a switch, one arm of which leaves early with a
+// `break` under a nested `if`, and writes once: after an error return and after
+// the status.
+func respond(w http.ResponseWriter, r *http.Request, payload *Envelope, status int) {
+	var out []byte
+	var err error
+	switch r.URL.Query().Get("f") {
+	case "json":
+		w.Header().Set("Content-Type", "application/json")
+		out, err = json.Marshal(payload)
+	case "jsonp":
+		callback := r.URL.Query().Get("callback")
+		if !validName(callback) {
+			w.Header().Set("Content-Type", "application/json")
+			out, err = json.Marshal(Envelope{})
+			break
+		}
+		w.Header().Set("Content-Type", "application/javascript")
+		out, err = json.Marshal(payload)
+		out = fmt.Appendf(nil, "%s(%s)", callback, out)
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+		out, err = xml.Marshal(payload)
+	}
+	if err != nil {
+		respondError(w, r)
+		return
+	}
+	if status != 0 {
+		w.WriteHeader(status)
+	}
+	if _, err := w.Write(out); err != nil {
+		log.Print(err)
+	}
+}
+
+func validName(s string) bool { return s != "" }
+
+func respondError(w http.ResponseWriter, r *http.Request) {
+	respond(w, r, &Envelope{}, http.StatusTooManyRequests)
+}
+
+func envelope(w http.ResponseWriter, r *http.Request) { respond(w, r, &Envelope{OK: true}, 0) }
+
+// breakFirst leaves the arm before anything is set in it.
+func breakFirst(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("f") {
+	case "json":
+		if early {
+			break
+		}
+		w.Header().Set("Content-Type", "application/json")
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write(b)
+}
+
+// breakOut leaves the loop around the switch: read as before.
+func breakOut(w http.ResponseWriter, r *http.Request) {
+loop:
+	for range r.URL.Query()["f"] {
+		switch r.URL.Query().Get("f") {
+		case "json":
+			if early {
+				w.Header().Set("Content-Type", "application/yaml")
+				break loop
+			}
+			w.Header().Set("Content-Type", "application/json")
+		default:
+			w.Header().Set("Content-Type", "application/xml")
+		}
+	}
+	w.Write(b)
+}
+
+// breakNamed leaves its own switch by name, from a loop in the arm.
+func breakNamed(w http.ResponseWriter, r *http.Request) {
+types:
+	switch r.URL.Query().Get("f") {
+	case "json":
+		for range r.URL.Query()["f"] {
+			if early {
+				w.Header().Set("Content-Type", "application/yaml")
+				break types
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write(b)
+}
+
+// breakInner leaves a switch or a select inside the arm, and breakSelect too.
+func breakInner(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("f") {
+	case "json":
+		w.Header().Set("Content-Type", "application/yaml")
+		switch {
+		case jsonFormat:
+			if early {
+				break
+			}
+			w.Header().Set("Content-Type", "application/json")
+		}
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write(b)
+}
+
+func breakSelect(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("f") {
+	case "json":
+		w.Header().Set("Content-Type", "application/yaml")
+		select {
+		case <-r.Context().Done():
+			if early {
+				break
+			}
+			w.Header().Set("Content-Type", "application/json")
+		}
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write(b)
+}
+
+// breakWritten has sent before it leaves.
+func breakWritten(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("f") {
+	case "json":
+		if early {
+			w.Header().Set("Content-Type", "application/yaml")
+			w.Write(a)
+			break
+		}
+		w.Header().Set("Content-Type", "application/json")
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+	w.Write(b)
+}
+
 func main() {
 	http.HandleFunc("GET /item", item)
 	http.HandleFunc("GET /other", other)
@@ -350,5 +503,12 @@ func main() {
 	http.HandleFunc("GET /late", late)
 	http.HandleFunc("GET /pdf", ownType)
 	http.HandleFunc("GET /in-loop", inLoop)
+	http.HandleFunc("GET /envelope", envelope)
+	http.HandleFunc("GET /break-first", breakFirst)
+	http.HandleFunc("GET /break-out", breakOut)
+	http.HandleFunc("GET /break-named", breakNamed)
+	http.HandleFunc("GET /break-inner", breakInner)
+	http.HandleFunc("GET /break-select", breakSelect)
+	http.HandleFunc("GET /break-written", breakWritten)
 	http.ListenAndServe(":8080", nil)
 }
