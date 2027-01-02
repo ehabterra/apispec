@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A body written to a discarded destination is not the response.** With
+  `var out io.Writer = w; out = io.Discard`, an encode to `out` was documented.
+  A body that can still reach the response writer stays
+  (#1042, thanks @ryzetv7505 in #1048).
 - **A `Content-Type` set on another path is documented with the body it reaches.**
   An early return that set one media type hid the later write's own type, two
   conditional declarations before one write listed only one, and a status written
