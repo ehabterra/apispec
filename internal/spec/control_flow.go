@@ -286,6 +286,90 @@ func (idx *blockIndex) declEntry(pos codePos) codePos {
 	return codePos{}
 }
 
+// jumps reports whether the function holding pos has a `goto`.
+func (idx *blockIndex) jumps(pos codePos) bool {
+	return idx != nil && slices.ContainsFunc(idx.byFile[pos.file], func(b indexedBlock) bool {
+		return b.Kind == metadata.BlockGoto && b.inDecl(pos)
+	})
+}
+
+// branchArms finds the conditional whose arms hold the positions: the
+// outermost `if` chain, switch or select that encloses each of them and not at.
+// arms counts those holding one directly or further in, covered those holding
+// one on every path through the arm, required how many of its arms go on to at,
+// and exhaustive is whether one of its arms runs whatever the
+// condition (`else`, `default`), and end where its last arm ends. ok is false
+// when the positions are not in arms of one conditional, or an arm of it is not
+// plain: a `fallthrough`, or a `break` or `continue` that goes further than the
+// arm's end. It is not ok in a function with a `goto` either, which goes where
+// nothing here follows. broken says that an arm has a `break` to that end from further in:
+// it goes where the arm's end does, but a position written after it is not on
+// every path through the arm, so covered is not to be relied on.
+func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covered, required int, exhaustive, broken bool, end codePos, ok bool) {
+	if idx == nil || !at.valid() || len(positions) == 0 || idx.jumps(at) {
+		return
+	}
+	blocks := idx.byFile[at.file]
+	group := 0
+	holding, always := map[int]bool{}, map[int]bool{}
+	for _, pos := range positions {
+		outer, arm := 0, -1
+		for i, b := range blocks {
+			if b.Group != 0 && blockContains(b.Block, pos) && !blockContains(b.Block, at) &&
+				(arm < 0 || blockContains(b.Block, codePos{file: at.file, line: blocks[arm].StartLine, col: blocks[arm].StartCol})) {
+				outer, arm = b.Group, i
+			}
+		}
+		if arm < 0 || group != 0 && outer != group {
+			return
+		}
+		group = outer
+		holding[arm] = true
+		if !slices.ContainsFunc(blocks, func(b indexedBlock) bool {
+			start := codePos{file: at.file, line: b.StartLine, col: b.StartCol}
+			own := b.StartLine == blocks[arm].StartLine && b.StartCol == blocks[arm].StartCol
+			return !own && (b.Group != 0 || b.Kind == metadata.BlockLoop) &&
+				blockContains(blocks[arm].Block, start) && blockContains(b.Block, pos)
+		}) {
+			always[arm] = true
+		}
+	}
+	for _, b := range blocks {
+		if b.Group != group {
+			continue
+		}
+		start := blockStart(at.file, b.Block)
+		if b.FallsThrough || slices.ContainsFunc(blocks, func(x indexedBlock) bool {
+			if x.leaves == nil || !blockContains(b.Block, blockStart(at.file, x.Block)) {
+				return false
+			}
+			inside := blockStart(at.file, *x.leaves)
+			broken = broken || inside == start
+			return inside != start && !blockContains(b.Block, inside)
+		}) {
+			return
+		}
+		if last := (codePos{file: at.file, line: b.EndLine, col: b.EndCol}); end.beforeOrAt(last) {
+			end = last
+		}
+		if b.Kind == metadata.BlockElse || b.Kind == metadata.BlockDefault {
+			exhaustive = true
+		}
+		if !b.Terminates {
+			required++
+		}
+	}
+	// A conditional in a loop may run no time at all, and so may one in a
+	// literal that does not hold at.
+	if slices.ContainsFunc(blocks, func(b indexedBlock) bool {
+		return blockContains(b.Block, end) && (b.Kind == metadata.BlockLoop ||
+			b.Kind == metadata.BlockFuncLit && !blockContains(b.Block, at))
+	}) {
+		exhaustive = false
+	}
+	return len(holding), len(always), required, exhaustive, broken, end, true
+}
+
 // exclusive reports whether two positions sit in arms of one conditional and so
 // can never both run.
 //
