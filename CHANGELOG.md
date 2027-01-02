@@ -10,13 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A limit on the time and the memory of a whole run, and cancelling that works
-  at once.** `--timeout` (an hour unless set) and `--max-memory` (three quarters
+  at once.** `--timeout` (15 minutes unless set) and `--max-memory` (three quarters
   of the machine's memory) stop a run that would not end. It writes no document,
   says which stage it was in and what it was reading, and exits with code 4.
   Ctrl+C, and cancelling in the UI or through the library
   (`GenerateFromDirectoryContext`), take effect in every stage, and the `go list`
-  that loads the packages is ended with the run. No normal project meets the
-  defaults (#1298).
+  that loads the packages is ended with the run. A run that takes more than a
+  minute says on stderr which stage it is in and when it stops. The largest
+  projects we measured end within the default limits (#1298, #1354).
 - **Your own auth middleware is documented from its code, without a mapping.** A
   middleware that reads `r.BasicAuth()`, a `Bearer` token, or a header, query value
   or cookie with a constant name, and answers 401 to every request without it, gives
@@ -58,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The web UI says why a generation failed.** Every failed run was answered as
+  "generation stopped", as if it had been cancelled, and its error was lost
+  (#1354).
 - **A `Content-Type` set in the arms of a `switch` or an `if` is documented for
   each arm.** With one `w.Write` after the arms, only one type was listed, or
   none: a JSON or XML arm was dropped, and `if`/`else` between the two gave

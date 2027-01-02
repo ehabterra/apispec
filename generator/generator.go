@@ -34,6 +34,7 @@ type Generator struct {
 
 	timeout   time.Duration
 	maxMemory uint64
+	progress  func(stage string, elapsed, timeout time.Duration)
 }
 
 // StoppedError is the error of a generation that was cancelled or passed a
@@ -47,9 +48,19 @@ const (
 	MemoryLimit = guard.MemoryLimit
 )
 
+// SetProgress sets what is told of a generation that takes more than a minute:
+// the stage it is in, the time since it began and its time limit, which is
+// negative when there is none. It is told again when the stage changes and every
+// five minutes, on a goroutine of its own. The generation does not wait for it,
+// so one report may still arrive just after it has returned. Nothing is printed
+// without it.
+func (g *Generator) SetProgress(told func(stage string, elapsed, timeout time.Duration)) {
+	g.progress = told
+}
+
 // SetLimits bounds the time and the memory (live heap and stacks of the
-// process, in bytes) of each generation that follows. Zero is the default, an
-// hour and three quarters of the machine's memory; a negative timeout and
+// process, in bytes) of each generation that follows. Zero is the default, 15
+// minutes and three quarters of the machine's memory; a negative timeout and
 // math.MaxUint64 of memory are no limit.
 func (g *Generator) SetLimits(timeout time.Duration, maxMemory uint64) {
 	g.timeout, g.maxMemory = timeout, maxMemory
@@ -89,6 +100,7 @@ func (g *Generator) GenerateFromDirectoryContext(ctx context.Context, dir string
 	engineConfig.InputDir = dir
 	engineConfig.Context = ctx
 	engineConfig.Timeout, engineConfig.MaxMemory = g.timeout, g.maxMemory
+	engineConfig.OnProgress = g.progress
 
 	// Pass the APISpecConfig directly to the engine
 	if g.config != nil {

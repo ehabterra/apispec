@@ -49,8 +49,12 @@ of them covers:
 
 | Parameter  | Default | CLI flag | Library |
 |------------|---------|----------|---------|
-| Time       | 1 hour  | `--timeout` | `Generator.SetLimits`, `EngineConfig.Timeout` |
+| Time       | 15 minutes | `--timeout` | `Generator.SetLimits`, `EngineConfig.Timeout` |
 | Memory     | three quarters of the physical memory (on Linux, of the control group's limit when that is lower); none where it cannot be read | `--max-memory` | `Generator.SetLimits`, `EngineConfig.MaxMemory` |
+
+A run that takes more than a minute says so on stderr, with its stage and its
+limit, and again when the stage changes and every five minutes. A library is told
+through `Generator.SetProgress` or `EngineConfig.OnProgress`.
 
 Memory is the heap that survived the last collection plus the goroutine stacks,
 of the whole process, so two runs in one process share it. The command also sets

@@ -206,6 +206,10 @@ type EngineConfig struct {
 	// returned. See guard.Limits.OnStop.
 	OnStop func(*guard.Error)
 
+	// OnProgress, if set, is told what a run that takes more than a minute is
+	// doing. See guard.Limits.OnProgress.
+	OnProgress func(stage string, elapsed, timeout time.Duration)
+
 	moduleRoot string
 }
 
@@ -567,7 +571,8 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (meta *me
 // guarded runs one run under its limits (#1298). It is the boundary where a
 // stop, which unwinds as a panic, becomes the run's error.
 func (e *Engine) guarded(run func() error) (err error) {
-	e.run = guard.Start(e.ctx(), guard.Limits{Timeout: e.config.Timeout, MaxMemory: e.config.MaxMemory, OnStop: e.config.OnStop})
+	e.run = guard.Start(e.ctx(), guard.Limits{Timeout: e.config.Timeout, MaxMemory: e.config.MaxMemory, OnStop: e.config.OnStop,
+		OnProgress: e.config.OnProgress})
 	defer func() {
 		e.run.Close()
 		e.run = nil

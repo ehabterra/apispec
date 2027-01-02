@@ -449,8 +449,8 @@ passes, unless the item says otherwise.
 
 ## A run that does not end
 
-A run is stopped at one hour, or at three quarters of the machine's memory, and
-writes no document (`--timeout`, `--max-memory`). The stop is seen at once in
+A run is stopped after 15 minutes, or at three quarters of the machine's memory,
+and writes no document (`--timeout`, `--max-memory`). The stop is seen at once in
 apispec's own loops. Two things take longer: a `go list` with a compiler still
 running is given five seconds before it is killed, and the building of one
 package's SSA form by `golang.org/x/tools` cannot be interrupted; the command

@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"math"
 	"os"
@@ -53,6 +54,16 @@ func (b *byteSize) Set(value string) error {
 	return err
 }
 
+// progressMessage is the line of a run that takes long: where it is, and when it
+// is given up.
+func progressMessage(stage string, elapsed, timeout time.Duration) string {
+	message := fmt.Sprintf("still working: %s, %s so far", stage, elapsed.Round(time.Second))
+	if timeout > 0 {
+		message += fmt.Sprintf("; stops after %s, see --timeout", timeout)
+	}
+	return message
+}
+
 // stopMessage is what the user is told of a stopped run, with what to do about
 // it.
 func stopMessage(stopped *guard.Error) string {
@@ -81,6 +92,10 @@ func startLimits(config *CLIConfig) *runLimits {
 	context.AfterFunc(ctx, release)
 	limits := &runLimits{release: release, done: make(chan struct{})}
 	config.context = ctx
+	// To stderr: stdout may be where the document goes.
+	config.onProgress = func(stage string, elapsed, timeout time.Duration) {
+		fmt.Fprintln(os.Stderr, progressMessage(stage, elapsed, timeout))
+	}
 	config.onStop = func(stopped *guard.Error) {
 		go limits.backstop(stopped, backstopAfter, os.Exit)
 	}

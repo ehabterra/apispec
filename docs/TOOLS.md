@@ -83,7 +83,7 @@ and `metadata-call-graph.yaml` there instead.
 | `--max-recursion-depth`     | `-mrd`    | Max recursion depth; no effect on the current engine | `10`                            |
 | `--max-instances-per-key`   |           | Max copies of one callee within an instance scope (lazy engine) | `75`                   |
 | `--max-response-instances-per-key` |    | The same limit for calls that write a response, from which a route's body is read | `100` |
-| `--timeout`                 |           | Stop a run that takes longer: no document, exit code 4. Negative: no limit | `1h` |
+| `--timeout`                 |           | Stop a run that takes longer: no document, exit code 4. Negative: no limit | `15m` |
 | `--max-memory`              |           | Stop a run that holds more memory, such as `8GB`: no document, exit code 4 | three quarters of the machine's memory |
 | `--skip-cgo`                |           | Skip CGO packages                                      | `true`                          |
 | `--include-file`            |           | Include files matching pattern (repeatable)            | `""`                            |
@@ -172,7 +172,7 @@ apispecui --dir ./my-go-project
 # Open http://localhost:8088/diagram — call-graph visualization
 ```
 
-Flags: `--host` (default `localhost`), `--port` (default `8088`), `--dir`/`-d` (project root, default `.`), `--config`/`-c` (initial config), `--verbose`.
+Flags: `--host` (default `localhost`), `--port` (default `8088`), `--dir`/`-d` (project root, default `.`), `--config`/`-c` (initial config), `--verbose`, `--timeout` (default `15m`, negative for no limit: how long one generation or diagram analysis may take).
 
 Two things worth knowing before a first run on a large project:
 
@@ -221,7 +221,7 @@ apidiag --dir ./my-go-project --port 8080
 # Open http://localhost:8080
 ```
 
-Features include package/function/file filtering, multiple export formats (SVG, PNG, PDF, JSON), and a JSON HTTP API for programmatic access.
+Features include package/function/file filtering, multiple export formats (SVG, PNG, PDF, JSON), and a JSON HTTP API for programmatic access. `--timeout` (default `15m`, negative for no limit) bounds one analysis of the project.
 
 See [`cmd/apidiag/README.md`](../cmd/apidiag/README.md) for full documentation and a [demo video](https://youtu.be/UshBJ5-ayzA).
 

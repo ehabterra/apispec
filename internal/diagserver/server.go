@@ -20,6 +20,7 @@ import (
 	"compress/gzip"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	"github.com/ehabterra/apispec/internal/engine"
+	"github.com/ehabterra/apispec/internal/guard"
 	"github.com/ehabterra/apispec/internal/metadata"
 	"github.com/ehabterra/apispec/internal/spec"
 )
@@ -53,6 +55,9 @@ type Config struct {
 	AutoExcludeTests             bool
 	AutoExcludeMocks             bool
 	DiagramType                  string // "call-graph" or "tracker-tree"
+	// Timeout bounds one analysis of the project. Zero is the default limit;
+	// negative is no limit.
+	Timeout time.Duration
 }
 
 // RouteOptions controls how the server's routes are mounted on a mux.
@@ -157,11 +162,16 @@ func (s *Server) LoadMetadata() error {
 		AutoIncludeFrameworkPackages: s.config.AutoIncludeFrameworkPackages,
 		AutoExcludeTests:             s.config.AutoExcludeTests,
 		AutoExcludeMocks:             s.config.AutoExcludeMocks,
+		Timeout:                      s.config.Timeout,
 	}
 
 	genEngine := engine.NewEngine(engineConfig)
 	meta, err := genEngine.GenerateMetadataOnly()
 	if err != nil {
+		var stopped *guard.Error
+		if errors.As(err, &stopped) && stopped.Reason == guard.TimeLimit {
+			return fmt.Errorf("failed to generate metadata: %w. --timeout raises the limit", err)
+		}
 		return fmt.Errorf("failed to generate metadata: %w", err)
 	}
 
