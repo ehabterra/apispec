@@ -50,6 +50,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A status kept by a response builder is read.** With
+  `response.NewBuilder(w, r).WithStatus(401).Write()`, where `Write` sends a struct
+  field, the response was documented under `default`. The status is now followed
+  through the constructor and the methods of each chain. Where a branch, a loop or
+  code that gets the builder can change it, the response stays `default` (#1297).
+- **A long call chain no longer pushes responses out of a route.** A chain was read
+  once for each of its links, so a handler with several error responses could reach
+  the limit before its success response, which then went missing. On a project
+  built this way, generation also takes less work (#1297).
 - **A body is documented for every status it is sent with.** With `case 401, 403:`
   around `w.WriteHeader(code)` and a body, or a status assigned on two paths
   (`code := 401; if ... { code = 403 }`), only the last status had the body

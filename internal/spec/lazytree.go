@@ -373,6 +373,14 @@ type LazyTree struct {
 	// the instance cap can spare them (see GetChildren). Nil leaves the cap
 	// applying to everything, which is what it did before issue #224.
 	responseCallMatch func(*metadata.CallGraphEdge) bool
+	// samePass marks a recursive call that reads the same however it was
+	// reached; one copy of it serves a route (recursive_pass.go).
+	samePass func(*metadata.CallGraphEdge) bool
+	// wiresNothing tells a call in a function that sets up no route
+	// (chain_copies.go).
+	wiresNothing func(*metadata.CallGraphEdge) bool
+	// passesRead holds the samePass calls built below each handler.
+	passesRead map[passOf]bool
 	// routeReach is routeMatch's transitive closure — the functions whose
 	// expansion leads to a route registration. Used to ORDER a node's callee
 	// children so the budget is spent on routing code first (issue #264); never
@@ -2026,6 +2034,23 @@ func (n *LazyNode) instanceScope() int32 {
 	return -1
 }
 
+// passOf is one recursive call below one handler.
+type passOf struct {
+	call  int32
+	below *LazyNode
+}
+
+// scopeNode is the argument node that opens n's instance scope, nil at wiring
+// level. Unlike instanceScope it tells two expansions of one handler apart.
+func (n *LazyNode) scopeNode() *LazyNode {
+	for cur := n; cur != nil; cur = cur.parent {
+		if cur.isArgument {
+			return cur
+		}
+	}
+	return nil
+}
+
 func (n *LazyNode) onPath(key int32) bool {
 	for cur := n; cur != nil; cur = cur.parent {
 		if cur.key == key {
@@ -2506,9 +2531,28 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 		if viaVar {
 			counts = countsIn(&n.tree.instanceCountVar, scope)
 		}
+		// A link of a chain is listed by the function it is written in, and
+		// again by each link before it: one statement, built once per link, and
+		// each copy used up the route's share of the calls it ends in (issue
+		// #1297). Where nothing is wired, the function's own listing is enough.
+		if spec.arg == nil && spec.chainParented && scope != -1 && n.tree.wiresNothing != nil &&
+			!n.tree.claimed[spec.edge] && !n.tree.argInstanceIDs[spec.key] && n.tree.wiresNothing(spec.edge) {
+			continue
+		}
 		budget := n.tree.instanceBudget()
 		if n.tree.isResponseCall(spec) {
 			budget = n.tree.responseInstanceBudget()
+		}
+		// A recursive pass that reads the same under every call that leads to
+		// it: one copy says everything, and the others would use up the
+		// route's share of the calls it ends in (issue #1297). Nothing is lost,
+		// so nothing is reported.
+		repeat := spec.arg == nil && scope != -1 && n.tree.samePass != nil && n.tree.samePass(spec.edge)
+		pass := passOf{spec.keyID, nil}
+		if repeat {
+			if pass.below = n.scopeNode(); n.tree.passesRead[pass] {
+				continue
+			}
 		}
 		if counts[spec.keyID] >= budget {
 			// Diamond inside this scope: stop materializing further copies.
@@ -2549,6 +2593,12 @@ func (n *LazyNode) GetChildren() []TrackerNodeInterface {
 			}
 		}
 		counts[spec.keyID]++
+		if repeat {
+			if n.tree.passesRead == nil {
+				n.tree.passesRead = map[passOf]bool{}
+			}
+			n.tree.passesRead[pass] = true
+		}
 		// Two different quantities, deliberately kept apart (issue #247).
 		//
 		// nodesMaterialized is the WORK: one node per path a call is reached along,
