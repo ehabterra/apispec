@@ -107,7 +107,7 @@ func TestSameStateDoesNotDependOnTheOrderOfWrites(t *testing.T) {
 }
 
 func TestJoin(t *testing.T) {
-	s := newStore()
+	s := newStore(nil)
 	for _, c := range []struct{ a, b, want value }{
 		{nil, value{1}, value{1}},
 		{value{1, 3}, value{3}, value{1, 3}},
