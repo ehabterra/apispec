@@ -78,3 +78,14 @@ func TestBackstop(t *testing.T) {
 	startLimits(&CLIConfig{MaxMemory: math.MaxInt64}).ended()
 	startLimits(&CLIConfig{}).ended()
 }
+
+func TestProgressMessage(t *testing.T) {
+	for want, timeout := range map[string]time.Duration{
+		"still working: mapping the document, 1m0s so far; stops after 15m0s, see --timeout": 15 * time.Minute,
+		"still working: mapping the document, 1m0s so far":                                   -1,
+	} {
+		if got := progressMessage("mapping the document", time.Minute+time.Millisecond, timeout); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

@@ -1,0 +1,79 @@
+// Copyright 2027 Ehab Terra
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package guard
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+)
+
+// A run that goes on says what it is doing: once it has taken long enough, then
+// when its stage changes and after a while without news.
+func TestProgressIsTold(t *testing.T) {
+	var told []string
+	g := &Guard{limits: Limits{
+		Timeout: time.Hour, progressAfter: time.Minute, progressEvery: 5 * time.Minute,
+		OnProgress: func(stage string, elapsed, timeout time.Duration) {
+			if timeout != time.Hour {
+				t.Errorf("timeout %s", timeout)
+			}
+			told = append(told, stage+" "+elapsed.String())
+		},
+	}}
+	var said progress
+	at := func(d time.Duration) { g.report(&said, d) }
+	at(59 * time.Second)
+	at(time.Minute)
+	at(2 * time.Minute)
+	g.Stage("reading")
+	at(3 * time.Minute)
+	at(7 * time.Minute)
+	at(8 * time.Minute)
+	g.stopped.Store(true)
+	at(30 * time.Minute)
+	want := []string{"starting 1m0s", "reading 3m0s", "reading 8m0s"}
+	if !slices.Equal(told, want) {
+		t.Errorf("told %q, want %q", told, want)
+	}
+}
+
+// The watcher tells it, and a callback that panics does not end the watching.
+func TestProgressFromTheWatcher(t *testing.T) {
+	told := make(chan string, 1)
+	g := start(context.Background(), Limits{
+		progressAfter: time.Nanosecond, progressEvery: time.Nanosecond,
+		OnProgress: func(stage string, _, timeout time.Duration) {
+			if timeout != DefaultTimeout {
+				t.Errorf("timeout %s", timeout)
+			}
+			select {
+			case told <- stage:
+			default:
+			}
+			panic("a callback of the caller")
+		},
+	}, heldMemory, time.Millisecond)
+	defer g.Close()
+	g.Stage("mapping")
+	for range 2 {
+		select {
+		case <-told:
+		case <-time.After(time.Minute):
+			t.Fatal("nothing was told")
+		}
+	}
+}

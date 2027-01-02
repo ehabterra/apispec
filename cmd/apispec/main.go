@@ -219,6 +219,7 @@ type CLIConfig struct {
 	// the process.
 	context                      context.Context
 	onStop                       func(*guard.Error)
+	onProgress                   func(stage string, elapsed, timeout time.Duration)
 	IncludeFiles                 []string
 	IncludePackages              []string
 	IncludeFunctions             []string
@@ -533,6 +534,7 @@ func runGeneration(config *CLIConfig) (*spec.OpenAPISpec, *engine.Engine, error)
 		Timeout:                      config.Timeout,
 		MaxMemory:                    uint64(config.MaxMemory),
 		OnStop:                       config.onStop,
+		OnProgress:                   config.onProgress,
 	}
 
 	// Create engine and generate OpenAPI spec

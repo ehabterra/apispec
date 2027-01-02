@@ -33,9 +33,18 @@ import (
 	"time"
 )
 
-// DefaultTimeout is the time limit of a run that sets none. It is so high that
-// only a run that would not end meets it.
-const DefaultTimeout = time.Hour
+// DefaultTimeout is the time limit of a run that sets none. The largest projects
+// measured end in a few minutes, so a run still going after it is taken for one
+// that would not end; a slow machine or a far larger project raises it.
+const DefaultTimeout = 15 * time.Minute
+
+// A run that takes longer than progressAfter says that it is still working, and
+// says it again when its stage changes and every progressEvery, so that a long
+// run is not mistaken for a stuck one.
+const (
+	progressAfter = time.Minute
+	progressEvery = 5 * time.Minute
+)
 
 // interval is how often memory is read. The context and the timer are not
 // polled: they are acted on at once.
@@ -53,6 +62,13 @@ type Limits struct {
 	// goroutine. A program that owns its process arms its backstop here, for
 	// code that does not poll.
 	OnStop func(*Error)
+	// OnProgress, if set, is told what a long run is doing: the stage, the time
+	// since it began and its time limit, which is negative when there is none.
+	// It is called on the watching goroutine.
+	OnProgress func(stage string, elapsed, timeout time.Duration)
+
+	// progressAfter and progressEvery replace the constants in tests.
+	progressAfter, progressEvery time.Duration
 }
 
 // DefaultMaxMemory is three quarters of the memory the process can have, and no
@@ -154,6 +170,12 @@ func start(parent context.Context, limits Limits, used func() uint64, every time
 	if limits.MaxMemory == 0 {
 		limits.MaxMemory = DefaultMaxMemory()
 	}
+	if limits.progressAfter == 0 {
+		limits.progressAfter = progressAfter
+	}
+	if limits.progressEvery == 0 {
+		limits.progressEvery = progressEvery
+	}
 	g := &Guard{limits: limits, started: time.Now(), parent: parent, used: used, done: make(chan struct{})}
 	g.ctx, g.cancel = context.WithCancel(parent)
 	g.watching.Add(1)
@@ -171,6 +193,7 @@ func (g *Guard) watch(every time.Duration) {
 	}
 	tick := time.NewTicker(every)
 	defer tick.Stop()
+	var said progress
 	for {
 		select {
 		case <-g.done:
@@ -186,8 +209,34 @@ func (g *Guard) watch(every time.Duration) {
 				g.stop(MemoryLimit, nil)
 				return
 			}
+			g.report(&said, time.Since(g.started))
 		}
 	}
+}
+
+// progress is what OnProgress was told last.
+type progress struct {
+	stage string
+	at    time.Duration // zero until it is first told
+}
+
+// report tells OnProgress of a run that has gone on for long enough, if there is
+// news: the stage changed, or it has been a while.
+func (g *Guard) report(said *progress, elapsed time.Duration) {
+	if g.limits.OnProgress == nil || elapsed < g.limits.progressAfter || g.stopped.Load() {
+		return
+	}
+	stage := "starting"
+	if s := g.stage.Load(); s != nil {
+		stage = *s
+	}
+	if said.at != 0 && stage == said.stage && elapsed-said.at < g.limits.progressEvery {
+		return
+	}
+	*said = progress{stage, elapsed}
+	// A callback that fails must not end the watching of the limits.
+	defer func() { _ = recover() }()
+	g.limits.OnProgress(stage, elapsed, g.limits.Timeout)
 }
 
 // heldMemory is the heap that survived the last collection plus the stacks: what
