@@ -216,7 +216,8 @@ func terminates(body []ast.Stmt, info *types.Info) bool {
 		if !ok {
 			return false
 		}
-		if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "panic" {
+		// The builtin: a project's own `panic` may well return.
+		if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "panic" && info != nil && info.Uses[ident] == types.Universe.Lookup("panic") {
 			return true
 		}
 		return neverReturns(call, info)

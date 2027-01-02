@@ -102,6 +102,13 @@ func TestTestdata_GeneralBindGin(t *testing.T) {
 		{"/labelled", "GET", email, ""},
 		{"/looped", "GET", nil, ""},
 		{"/named", "GET", nil, ""},
+		// A test of another request, and a panic that returns, say nothing
+		// about what the GET gets to.
+		{"/ranged", "GET", email, ""},
+		{"/shadowed", "GET", email, ""},
+		{"/shadowed-switch", "GET", email, ""},
+		{"/inner-request", "GET", email, ""},
+		{"/panics", "GET", email, ""},
 	} {
 		assertBoundParams(t, out, tc.path, tc.method, tc.params)
 		assertBindBody(t, out, tc.path, tc.method, tc.body)

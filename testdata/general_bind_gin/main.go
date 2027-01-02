@@ -341,8 +341,91 @@ func answers(c *gin.Context) {
 	}
 }
 
+// other and many are requests that are not the handler's own.
+var (
+	other *http.Request
+	many  []*gin.Context
+)
+
+// ranged tests a name that a range has since given another request.
+func ranged(c *gin.Context) {
+	req := c.Request
+	for _, req = range []*http.Request{other} {
+	}
+	var in Login
+	if req.Method == http.MethodPost {
+		_ = c.ShouldBind(&in)
+	}
+	c.JSON(200, in.Email)
+}
+
+// shadowed binds under the method of another context that is also called c.
+func shadowed(c *gin.Context) {
+	var in Login
+	if c.Request.Method == http.MethodGet {
+		c.Header("X-A", "1")
+	}
+	for _, c := range many {
+		if c.Request.Method == http.MethodPost {
+			_ = c.ShouldBind(&in)
+		}
+	}
+	c.JSON(200, in.Email)
+}
+
+// shadowedSwitch is the same with a switch.
+func shadowedSwitch(c *gin.Context) {
+	var in Login
+	if c.Request.Method == http.MethodGet {
+		c.Header("X-A", "1")
+	}
+	for _, c := range many {
+		switch c.Request.Method {
+		case http.MethodPost:
+			_ = c.ShouldBind(&in)
+		}
+	}
+	c.JSON(200, in.Email)
+}
+
+// innerRequest binds under the method of another request held in a local.
+func innerRequest(c *gin.Context) {
+	var in Login
+	if c.Request.Method == http.MethodGet {
+		c.Header("X-A", "1")
+	}
+	{
+		c := many[0]
+		req := c.Request
+		if req.Method == http.MethodPost {
+			_ = bindInto(c, &in)
+		}
+	}
+	c.JSON(200, in.Email)
+}
+
+func bindInto(c *gin.Context, in *Login) error { return c.ShouldBind(in) }
+
+// panics has a function of its own called panic, which returns.
+func panics(c *gin.Context) {
+	panic := func(string) {}
+	if c.Request.Method == http.MethodGet {
+		panic("logged")
+	}
+	var in Login
+	if err := c.ShouldBind(&in); err != nil {
+		return
+	}
+	c.JSON(200, in.Email)
+}
+
 func main() {
 	r := gin.Default()
+	r.GET("/ranged", ranged)
+	r.GET("/shadowed", shadowed)
+	r.GET("/shadowed-switch", shadowedSwitch)
+	r.GET("/inner-request", innerRequest)
+	r.GET("/panics", panics)
 	r.GET("/login", login)
 	r.POST("/login", login)
 	r.Any("/items", items)

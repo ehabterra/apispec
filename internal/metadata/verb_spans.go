@@ -41,8 +41,11 @@ type verbFacts struct {
 	fset *token.FileSet
 	meta *Metadata
 	// served spells the request expression the function was given, `r` or
-	// `c.Request`, and defs the locals that only name another expression.
+	// `c.Request`, root is the parameter it is read from, and defs the locals
+	// that only name another expression. An expression spelled the same and
+	// read from something else, a shadowing `c`, is another request.
 	served string
+	root   types.Object
 	defs   map[types.Object]ast.Expr
 }
 
@@ -99,7 +102,7 @@ func recordVerbSpans(params []*ast.FieldList, body *ast.BlockStmt, info *types.I
 	for _, read := range reads {
 		expr, root := f.named(read.X)
 		if roots[root] {
-			served[expr] = true
+			served[expr], f.root = true, root
 		}
 		// A method kept or handed on can be tested where this cannot see it.
 		escapes = escapes || !inTest[read]
@@ -142,6 +145,11 @@ func localNames(body *ast.BlockStmt, info *types.Info) map[types.Object]ast.Expr
 				}
 				write(lhs)
 			}
+		case *ast.RangeStmt:
+			if x.Tok == token.ASSIGN {
+				write(x.Key)
+				write(x.Value)
+			}
 		case *ast.UnaryExpr:
 			if x.Op == token.AND {
 				write(x.X)
@@ -180,6 +188,12 @@ func (f *verbFacts) named(expr ast.Expr) (string, types.Object) {
 	return "", nil
 }
 
+// isServed reports whether expr is the request the function was given.
+func (f *verbFacts) isServed(expr ast.Expr) bool {
+	spelled, root := f.named(expr)
+	return spelled == f.served && root == f.root
+}
+
 // tests reports whether n tests the served request's method, and whether every
 // method it tests is that one.
 func (f *verbFacts) tests(n ast.Node) (any, only bool) {
@@ -189,7 +203,7 @@ func (f *verbFacts) tests(n ast.Node) (any, only bool) {
 	}
 	ast.Inspect(n, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok && isRequestMethodExpr(sel, f.info) {
-			if expr, _ := f.named(sel.X); expr == f.served {
+			if f.isServed(sel.X) {
 				any = true
 			} else {
 				only = false
@@ -319,8 +333,7 @@ func (f *verbFacts) isServedMethod(tag ast.Expr) bool {
 	if !ok || !isRequestMethodExpr(sel, f.info) {
 		return false
 	}
-	expr, _ := f.named(sel.X)
-	return expr == f.served
+	return f.isServed(sel.X)
 }
 
 func (f *verbFacts) testsCases(stmt *ast.SwitchStmt) bool {
