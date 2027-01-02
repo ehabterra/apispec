@@ -1,7 +1,7 @@
 framework:
   routePatterns:
     - callRegex: ^Fetch$
-      recvTypeRegex: \.\*?API$
+      recvTypeRegex: \.\*?(API|Logged|Traced|Limited)$
       method: GET
       pathFromArg: true
       handlerFromArg: true

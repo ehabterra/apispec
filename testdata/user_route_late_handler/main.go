@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -59,11 +60,78 @@ func (a *API) Build(r chi.Router) {
 	}
 }
 
+// logging wraps a handler and sends nothing itself.
+func logging(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		log.Print(r.URL.Path)
+		next(w, r)
+	}
+}
+
+func traced(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.Print(r.Method)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// limited sends a status of its own.
+func limited(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Busy") != "" {
+			http.Error(w, "busy", http.StatusTooManyRequests)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// Logged, Traced and Limited wrap what they queued when they register it.
+type Logged struct{ queue map[string]http.HandlerFunc }
+
+func (a *Logged) Fetch(path string, h http.HandlerFunc) { a.queue[path] = h }
+
+func (a *Logged) Build(r chi.Router) {
+	for p, h := range a.queue {
+		r.With(auth).MethodFunc("GET", p, logging(h))
+	}
+}
+
+type Traced struct{ queue map[string]http.HandlerFunc }
+
+func (a *Traced) Fetch(path string, h http.HandlerFunc) { a.queue[path] = h }
+
+func (a *Traced) Build(r chi.Router) {
+	for p, h := range a.queue {
+		r.With(auth).Method("GET", p, traced(h))
+	}
+}
+
+type Limited struct{ queue map[string]http.HandlerFunc }
+
+func (a *Limited) Fetch(path string, h http.HandlerFunc) { a.queue[path] = h }
+
+func (a *Limited) Build(r chi.Router) {
+	for p, h := range a.queue {
+		r.With(auth).MethodFunc("GET", p, limited(h))
+	}
+}
+
 func main() {
 	r := chi.NewRouter()
 	api := &API{queue: map[string]map[string]http.HandlerFunc{}}
 	api.Fetch("/users", list)
 	api.Fetch("/users/{id}", requireKey(one))
 	api.Build(r)
+
+	logged := &Logged{queue: map[string]http.HandlerFunc{}}
+	logged.Fetch("/logged", list)
+	logged.Build(r)
+	handled := &Traced{queue: map[string]http.HandlerFunc{}}
+	handled.Fetch("/traced", list)
+	handled.Build(r)
+	busy := &Limited{queue: map[string]http.HandlerFunc{}}
+	busy.Fetch("/limited", list)
+	busy.Build(r)
 	_ = http.ListenAndServe(":8080", r)
 }

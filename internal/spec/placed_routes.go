@@ -236,12 +236,13 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 func preferKnownHandler(routes []*RouteInfo) []*RouteInfo {
 	type operation struct{ method, path string }
 	of := func(r *RouteInfo) operation { return operation{r.Method, servedPath(r)} }
+	silent := func(r *RouteInfo) bool { return r.Request == nil && len(r.Response) == 0 }
 	unknown := func(r *RouteInfo) bool {
-		return (r.HandlerVariable || r.HandlerUnbound) && r.Request == nil && len(r.Response) == 0
+		return (r.HandlerVariable || r.HandlerUnbound || r.wrapsVariable) && silent(r)
 	}
 	known := map[operation]*RouteInfo{}
 	for _, r := range routes {
-		if _, bad := undocumentablePath(r); !bad && r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound {
+		if _, bad := undocumentablePath(r); !bad && r.Function != "" && !r.HandlerVariable && !r.HandlerUnbound && !unknown(r) {
 			known[of(r)] = r
 		}
 	}

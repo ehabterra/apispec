@@ -38,7 +38,17 @@ func TestTestdata_UserRouteLateHandler(t *testing.T) {
 	noDanglingRefs(t, out)
 	noUnresolvedPlaceholders(t, out)
 
-	for _, path := range []string{"/users", "/users/{id}"} {
+	// A wrapper that sends something of its own, around a handler that is not
+	// known where it is registered, keeps what it sends.
+	if op := opFor(out.Paths["/limited"], "GET"); op == nil {
+		t.Errorf("GET /limited: missing")
+	} else if _, ok := op.Responses["429"]; !ok {
+		t.Errorf("GET /limited: 429 missing; have %v", responseCodesOf(op.Responses))
+	}
+
+	// /logged and /traced are wrapped where the router is filled in, by a
+	// wrapper that sends nothing.
+	for _, path := range []string{"/users", "/users/{id}", "/logged", "/traced"} {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {
 			t.Fatalf("GET %s: missing; have %v", path, mapPathKeys(out.Paths))
