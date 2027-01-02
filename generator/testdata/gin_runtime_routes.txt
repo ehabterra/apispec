@@ -1821,6 +1821,9 @@ subsumed_prefix_registrations GET /a/b/items
 subsumed_prefix_registrations GET /a/items
 subsumed_prefix_registrations GET /api/users/:id
 subsumed_prefix_registrations SOURCE c9be84684cb8
+switch_content_type_gin GET /status
+switch_content_type_gin GET /text
+switch_content_type_gin SOURCE 519bc468525b
 switch_tag_status_gin GET /local
 switch_tag_status_gin GET /session
 switch_tag_status_gin SOURCE 00b363385015
