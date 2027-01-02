@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ehabterra/apispec/internal/guard"
 	"go/ast"
 	"go/token"
 	"log"
@@ -192,6 +193,19 @@ type EngineConfig struct {
 	// when it's cancelled — so a UI can stop a run in flight.
 	Context context.Context
 
+	// Timeout bounds the time of one run, and MaxMemory the memory it holds, in
+	// bytes (the live heap and the stacks of the process). A run that passes one
+	// stops with a *guard.Error and produces nothing. Zero is the default —
+	// guard.DefaultTimeout and guard.DefaultMaxMemory() — which is meant to be
+	// met only by a run that would not end; a negative Timeout, and
+	// math.MaxUint64 of memory, are no limit.
+	Timeout   time.Duration
+	MaxMemory uint64
+
+	// OnStop, if set, is told when a run is stopped, before the run has
+	// returned. See guard.Limits.OnStop.
+	OnStop func(*guard.Error)
+
 	moduleRoot string
 }
 
@@ -258,6 +272,9 @@ func (e *Engine) reportPhase(phase string, elapsed time.Duration) {
 type Engine struct {
 	config   *EngineConfig
 	metadata *metadata.Metadata
+
+	// run is the guard of the run in progress, nil between runs.
+	run *guard.Guard
 
 	// skipped records packages dropped during analysis because they failed to
 	// type-check (e.g. an unresolved/private dependency). Surfaced so callers
@@ -536,7 +553,34 @@ func (e *Engine) GenerateMetadataOnly() (*metadata.Metadata, error) {
 }
 
 // GenerateMetadataOnlyWithLogger generates only metadata and call graph without OpenAPI spec with a custom logger
-func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadata.Metadata, error) {
+func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (meta *metadata.Metadata, err error) {
+	err = e.guarded(func() error {
+		meta, err = e.generateMetadata(logger)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return meta, nil
+}
+
+// guarded runs one run under its limits (#1298). It is the boundary where a
+// stop, which unwinds as a panic, becomes the run's error.
+func (e *Engine) guarded(run func() error) (err error) {
+	e.run = guard.Start(e.ctx(), guard.Limits{Timeout: e.config.Timeout, MaxMemory: e.config.MaxMemory, OnStop: e.config.OnStop})
+	defer func() {
+		e.run.Close()
+		e.run = nil
+	}()
+	defer e.run.Recover(&err)
+	if err = run(); err == nil {
+		// A stop that came during the last step still ends the run.
+		e.run.Sync()
+	}
+	return err
+}
+
+func (e *Engine) generateMetadata(logger *VerboseLogger) (*metadata.Metadata, error) {
 	// Fold any include/exclude patterns carried on the APISpecConfig (e.g. set
 	// via the UI or a config file) into the EngineConfig filter fields, which
 	// shouldIncludePackage / shouldIncludeFile actually read. Without this the
@@ -573,18 +617,17 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 		Mode:    packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesSizes | packages.NeedTypesInfo | packages.NeedImports,
 		Dir:     e.config.moduleRoot,
 		Fset:    fset,
-		Context: e.ctx(),
+		Context: e.run.Context(),
 	}
 
 	// Filter packages and files based on include/exclude patterns
+	e.run.Stage("loading packages")
 	t0 := time.Now()
 	filteredPkgs, err := e.loadFilteredPackages(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load filtered packages: %w", err)
 	}
-	if err := e.ctx().Err(); err != nil {
-		return nil, err
-	}
+	e.run.Sync()
 	e.reportPhase(fmt.Sprintf("loaded %d packages", len(filteredPkgs)), time.Since(t0))
 
 	// Filter out packages with errors and continue with valid packages
@@ -628,13 +671,29 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 	type modelRun struct {
 		res  *routermodel.Result
 		took time.Duration
+		stop any // the run was stopped while the model was being built
 	}
 	modelled := make(chan modelRun, 1)
-	go func(pkgs []*packages.Package) {
+	go func(pkgs []*packages.Package, run *guard.Guard) {
+		var out modelRun
+		defer func() {
+			// Analyze recovers its own faults; what gets here is a stop,
+			// which this goroutine hands to the run instead of crashing.
+			out.stop = recover()
+			modelled <- out
+		}()
 		tModel := time.Now()
-		res := routermodel.Analyze(pkgs)
-		modelled <- modelRun{res, time.Since(tModel)}
-	}(e.unfiltered)
+		out.res = routermodel.AnalyzeGuarded(pkgs, run)
+		out.took = time.Since(tModel)
+	}(e.unfiltered, e.run)
+	// However this function is left, the model does not outlive the run.
+	received := false
+	defer func() {
+		if !received {
+			e.run.Halt()
+			<-modelled
+		}
+	}()
 	e.unfiltered = nil
 	// Use valid packages instead of all filtered packages
 	filteredPkgs = validPkgs
@@ -701,24 +760,28 @@ func (e *Engine) GenerateMetadataOnlyWithLogger(logger *VerboseLogger) (*metadat
 	}
 
 	// Generate metadata (now only on framework packages if auto-include is enabled)
+	e.run.Stage("reading the code")
 	tMeta := time.Now()
-	meta := metadata.GenerateMetadataWithLogger(pkgsMetadata, fileToInfo, importPaths, fset, logger, e.moduleImportPath(), e.config.moduleRoot)
+	meta := metadata.GenerateMetadataGuarded(pkgsMetadata, fileToInfo, importPaths, fset, logger, e.moduleImportPath(), e.config.moduleRoot, e.run)
 	e.reportPhase(fmt.Sprintf("metadata generated (%d call edges, %d pkgs)", len(meta.CallGraph), len(meta.Packages)), time.Since(tMeta))
-	if err := e.ctx().Err(); err != nil {
-		return nil, err
-	}
+	e.run.Sync()
 
 	// Resolved call graph (SSA+VTA) from the same loaded packages.
 	if e.config.ResolveCallGraph {
+		e.run.Stage("building the resolved call graph")
 		tResolved := time.Now()
 		e.resolvedGraph = callgraph.Build(filteredPkgs)
 		e.reportPhase(fmt.Sprintf("resolved call graph built (%d functions)", len(e.resolvedGraph.Graph.Nodes)), time.Since(tResolved))
-		if err := e.ctx().Err(); err != nil {
-			return nil, err
-		}
+		e.run.Sync()
 	}
 
+	e.run.Stage("building the router model")
 	run := <-modelled
+	received = true
+	if run.stop != nil {
+		panic(run.stop)
+	}
+	e.run.Sync()
 	e.routerModel = run.res
 	e.reportPhase(fmt.Sprintf("router model built (%d routes)", len(run.res.Routes)), run.took)
 	if why := run.res.Cut; why != "" {
@@ -827,9 +890,21 @@ func ComposeFrameworkConfigFrom(frameworks []string, primary string) (*spec.APIS
 	return cfg, frameworks
 }
 
-func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
+// A run that passes a limit, or is cancelled, returns a *guard.Error.
+func (e *Engine) GenerateOpenAPI() (out *spec.OpenAPISpec, err error) {
+	err = e.guarded(func() error {
+		out, err = e.generateOpenAPI()
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (e *Engine) generateOpenAPI() (*spec.OpenAPISpec, error) {
 	// Generate metadata using the shared method
-	meta, err := e.GenerateMetadataOnly()
+	meta, err := e.generateMetadata(NewVerboseLogger(e.config.Verbose))
 	if err != nil {
 		return nil, err
 	}
@@ -860,6 +935,7 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 	}
 
 	// Framework dependency analysis is now handled in GenerateMetadataOnly()
+	e.run.Stage("preparing the configuration")
 
 	// Detect frameworks and load configuration. The first-seen framework is
 	// the primary (whose Defaults/Info and unscoped helper patterns apply);
@@ -1010,9 +1086,8 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		MaxResponseInstancesPerKey: e.config.MaxResponseInstancesPerKey,
 		MaxNodesPerRoute:           e.config.MaxNodesPerRoute,
 	}
-	if err := e.ctx().Err(); err != nil {
-		return nil, err
-	}
+	e.run.Stage("building the tree")
+	e.run.Sync()
 	tTree := time.Now()
 	var tree intspec.TrackerTreeInterface = intspec.NewLazyTree(meta, limits,
 		intspec.WithHandlerInterfaceMethods(apispecConfig.Framework.HandlerInterfaceMethods),
@@ -1021,11 +1096,10 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		intspec.WithTerminalRouteMatcher(intspec.TerminalRouteMatcher(apispecConfig, meta)),
 		intspec.WithResponseCallMatcher(intspec.ResponseCallMatcher(apispecConfig, meta)))
 	e.reportPhase("tracker tree ready", time.Since(tTree))
-	if err := e.ctx().Err(); err != nil {
-		return nil, err
-	}
+	e.run.Sync()
 
 	// Generate OpenAPI spec
+	e.run.Stage("mapping the document")
 	tSpec := time.Now()
 	openAPISpec, secDiag, err := intspec.MapMetadataToOpenAPIWithDiagnostics(tree, apispecConfig, generatorConfig)
 	if err != nil {
@@ -1124,6 +1198,8 @@ func (e *Engine) GenerateOpenAPI() (*spec.OpenAPISpec, error) {
 		ConfigSource:  e.configSource(),
 	}
 	e.reportNoRoutes()
+	e.run.Sync()
+	e.run.Stage("writing the side outputs")
 
 	// Handle metadata writing if requested
 	if e.config.WriteMetadata {

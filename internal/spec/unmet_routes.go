@@ -47,6 +47,7 @@ func (e *Extractor) walkUnmet(routes []*RouteInfo) []*RouteInfo {
 			}
 			file, _, _ := parsePosition(site)
 			for _, edge := range edges[file] {
+				e.run.Check()
 				if e.contextProvider.GetString(edge.Position) != site || !e.isRegistration(edge) {
 					continue
 				}

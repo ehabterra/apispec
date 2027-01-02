@@ -24,6 +24,7 @@ package routermodel
 import (
 	"cmp"
 	"fmt"
+	runguard "github.com/ehabterra/apispec/internal/guard"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -107,14 +108,21 @@ const maxPlaces = 512
 
 // Analyze reads the programs in pkgs. Without a main package, every function
 // that registers routes and that nothing calls is a start.
-func Analyze(pkgs []*packages.Package) (res *Result) {
+func Analyze(pkgs []*packages.Package) *Result { return AnalyzeGuarded(pkgs, nil) }
+
+// AnalyzeGuarded is Analyze inside a run that has a guard. A stop leaves it by
+// panicking, which the caller must recover: see the guard package's Is.
+func AnalyzeGuarded(pkgs []*packages.Package, run *runguard.Guard) (res *Result) {
 	// The model runs beside the engine and must never be able to stop it.
 	defer func() {
 		if r := recover(); r != nil {
+			if runguard.Is(r) {
+				panic(r) // the run is stopped, which is not a fault of the model
+			}
 			res = &Result{Cut: fmt.Sprint("an internal error: ", r)}
 		}
 	}()
-	sl := newSlicer(pkgs, newTable())
+	sl := newSlicer(pkgs, newTable(), run)
 	res = &Result{}
 	notes := map[Note]bool{}
 	reached := map[*types.Func]bool{}
@@ -411,6 +419,7 @@ type place struct {
 func (in *interp) routes() (out []Route) {
 	var raw []string // the path of each route, its holes still marked
 	for _, r := range in.regList {
+		in.sl.run.Check()
 		own := in.verbsOf(r.on, r.verbs)
 		for _, p := range in.places(r.on, r.mw, "", map[*object]bool{}) {
 			verbs := own
@@ -553,6 +562,7 @@ func (in *interp) chain(a, b value) (out value) {
 // here, from the end of the program. rest is what a request has behind the path
 // of the router, when that is not a route but a router mounted on it.
 func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool) (out []place) {
+	in.sl.run.Check()
 	root := o.root()
 	if busy[root] {
 		return nil

@@ -108,6 +108,7 @@ func (e *Extractor) placeRoutes(routes []*RouteInfo, placed []PlacedRoute) []*Ro
 		at[registrationPosition(r)] = true
 	}
 	for _, r := range routes {
+		e.run.Check()
 		site := registrationPosition(r)
 		// A helper with a call in each branch: the two may name another one of them
 		// for a route they agree on. Not when a route was found at that other call:

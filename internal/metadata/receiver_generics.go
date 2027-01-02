@@ -43,6 +43,7 @@ func typeParamSlot(i int) string { return "$" + strconv.Itoa(i) + "$" }
 func (m *Metadata) indexGenericReceivers(pkgs map[string]map[string]*ast.File, fileToInfo map[*ast.File]*types.Info) {
 	for _, files := range pkgs {
 		for _, file := range files {
+			m.Guard().Check()
 			info := fileToInfo[file]
 			if info == nil {
 				continue
