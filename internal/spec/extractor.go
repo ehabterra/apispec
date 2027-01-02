@@ -4218,9 +4218,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	branchDeclarations := func(f *fragment) (out, sent []*fragment, ok bool) {
 		flow := e.controlFlow()
 		bodyAt := posOf(f)
-		if flow.jumps(bodyAt.at) {
-			return nil, nil, false
-		}
 		var reaching []*fragment
 		var dominating *fragment
 		decls := liveDecls[f.chain]

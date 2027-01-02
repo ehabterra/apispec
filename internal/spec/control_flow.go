@@ -301,11 +301,12 @@ func (idx *blockIndex) jumps(pos codePos) bool {
 // condition (`else`, `default`), and end where its last arm ends. ok is false
 // when the positions are not in arms of one conditional, or an arm of it is not
 // plain: a `fallthrough`, or a `break` or `continue` that goes further than the
-// arm's end. broken says that an arm has a `break` to that end from further in:
+// arm's end. It is not ok in a function with a `goto` either, which goes where
+// nothing here follows. broken says that an arm has a `break` to that end from further in:
 // it goes where the arm's end does, but a position written after it is not on
 // every path through the arm, so covered is not to be relied on.
 func (idx *blockIndex) branchArms(positions []codePos, at codePos) (arms, covered, required int, exhaustive, broken bool, end codePos, ok bool) {
-	if idx == nil || !at.valid() || len(positions) == 0 {
+	if idx == nil || !at.valid() || len(positions) == 0 || idx.jumps(at) {
 		return
 	}
 	blocks := idx.byFile[at.file]

@@ -510,6 +510,27 @@ func replacedPastBreak(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+// jumpedStatus writes a status and no body past a switch a `goto` leaves: the
+// types before it are read as they were.
+func jumpedStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv")
+	if early {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	switch r.URL.Query().Get("f") {
+	case "json":
+		if jsonFormat {
+			goto send
+		}
+		w.Header().Set("Content-Type", "application/json")
+	default:
+		w.Header().Set("Content-Type", "application/xml")
+	}
+send:
+	w.WriteHeader(http.StatusCreated)
+}
+
 func main() {
 	http.HandleFunc("GET /item", item)
 	http.HandleFunc("GET /other", other)
@@ -531,6 +552,7 @@ func main() {
 	http.HandleFunc("GET /no-exit", noExit)
 	http.HandleFunc("GET /breaks", breaks)
 	http.HandleFunc("GET /jump", jumped)
+	http.HandleFunc("GET /jump-status", jumpedStatus)
 	http.HandleFunc("GET /late", late)
 	http.HandleFunc("GET /pdf", ownType)
 	http.HandleFunc("GET /in-loop", inLoop)

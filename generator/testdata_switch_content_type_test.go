@@ -87,9 +87,10 @@ func TestTestdata_SwitchContentType(t *testing.T) {
 		"/in-loop":         "200[application/json,application/xml,text/csv]",
 		// A `goto`, a write ahead of the types, and an arm that answers itself:
 		// what is sent stays.
-		"/jump": "200[text/csv]",
-		"/late": "200[text/plain; charset=utf-8]",
-		"/pdf":  "200[application/pdf,text/csv]",
+		"/jump":        "200[text/csv]",
+		"/jump-status": "201[text/csv] 204[]",
+		"/late":        "200[text/plain; charset=utf-8]",
+		"/pdf":         "200[application/pdf,text/csv]",
 	} {
 		if got := mediaByStatus(opAt(t, out, "GET", path)); got != want {
 			t.Errorf("GET %s: %s, want %s", path, got, want)
