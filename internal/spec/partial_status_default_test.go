@@ -125,3 +125,23 @@ func TestPartialStatusVariableWithoutBodyKeepsDefault(t *testing.T) {
 		t.Error("default missing")
 	}
 }
+
+func TestPartialStatusVariableDefaultTakesOnlyBodySentAfterWrite(t *testing.T) {
+	doc := generateHTTPSource(t, "package main\n\nimport (\n \"encoding/json\"\n \"net/http\"\n)\n\ntype Problem struct { Reason string }\ntype Other struct { Message string }\n\nfunc unauthorized(w http.ResponseWriter) { w.WriteHeader(401) }\nfunc hints(w http.ResponseWriter) { w.WriteHeader(103) }\n\nfunc main() {\nhttp.HandleFunc(\"GET /otherBody\", func(w http.ResponseWriter, r *http.Request) {\n if r.Header.Get(\"A\") == \"\" {\n  w.WriteHeader(401)\n  _ = json.NewEncoder(w).Encode(Other{})\n  return\n }\n code := 401\n if r.URL.RawQuery != \"\" {\n  code = len(r.URL.Path)\n }\n w.WriteHeader(code)\n _ = json.NewEncoder(w).Encode(Problem{})\n})\nhttp.HandleFunc(\"GET /noBody\", func(w http.ResponseWriter, r *http.Request) {\n if r.Header.Get(\"A\") == \"\" {\n  w.WriteHeader(401)\n  _ = json.NewEncoder(w).Encode(Other{})\n  return\n }\n code := 401\n if r.URL.RawQuery != \"\" {\n  code = len(r.URL.Path)\n }\n w.WriteHeader(code)\n\n})\n\n}\n")
+	for _, c := range []struct{ path, status, want string }{{"/otherBody", "default", "#/components/schemas/example_com_r_Problem"}, {"/noBody", "default", "none"}} {
+		ref, ok := getResponse(doc, c.path, c.status)
+		if c.want == "absent" {
+			if ok && ref != "" {
+				t.Errorf("%s %s: unexpected body %q", c.path, c.status, ref)
+			}
+			continue
+		}
+		want := c.want
+		if want == "none" {
+			want = ""
+		}
+		if !ok || ref != want {
+			t.Errorf("%s %s: present=%v ref=%q, want %q", c.path, c.status, ok, ref, want)
+		}
+	}
+}

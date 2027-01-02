@@ -4628,17 +4628,38 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			if replaced {
 				continue
 			}
-			if f.resp.residueOf && bodyless(f.resp) {
+			if f.resp.residueOf {
+				// The bodies sent after this write go out with the value that could
+				// not be read too: the ones its known status claimed, not all that
+				// the route documents under that status.
+				var bodies []*fragment
 				for _, g := range statusWrites[f.chain] {
 					if g.resp.StatusUnresolved || posOf(g) != at {
 						continue
 					}
-					if sib := route.Response[strconv.Itoa(g.resp.StatusCode)]; sib != nil && !bodyless(sib) {
-						f.resp.BodyType = sib.BodyType
-						f.resp.Schema = sib.Schema
-						f.resp.ContentType = sib.ContentType
+					for i := range frags {
+						b := &frags[i]
+						if b.chain == f.chain && !bodyless(b.resp) && slices.Contains(ownClaims[g.resp], posOf(b)) {
+							bodies = append(bodies, b)
+						}
+					}
+					if len(bodies) > 0 {
 						break
 					}
+				}
+				if len(bodies) > 0 {
+					unknown++
+					for route.Response[strconv.Itoa(-unknown)] != nil {
+						unknown++
+					}
+					for _, b := range bodies {
+						sent, resp := *b, *b.resp
+						resp.StatusCode, resp.StatusUnresolved = -unknown, true
+						sent.resp = &resp
+						storeBody(&sent, false)
+					}
+					sentAs[f] = -unknown
+					continue
 				}
 			}
 			if documented {
