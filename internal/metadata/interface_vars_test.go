@@ -157,16 +157,15 @@ func NoValue() { var h H = c{}; h.Serve(); { h.Serve(); var h H; use(h) } }
 	}
 }
 
-// TestMethodInterfaceVarDecls: a method's AssignmentMap leaves its var
-// declarations out, so the interface-typed ones are kept beside it; a
-// function's has them already.
-func TestMethodInterfaceVarDecls(t *testing.T) {
+// TestMethodVarDeclarations: a method records the writes its local `var`
+// declarations make, as a function does.
+func TestMethodVarDeclarations(t *testing.T) {
 	src := `package p
 type H interface{ Serve() }
 type c struct{}
 func (c) Serve() {}
 func (c) Method() { var h H = c{}; var n = 1; h = nil; _, _ = h, n }
-func Func() { var h H = c{}; _ = h }
+func Func() { var h H = c{}; var n = 1; _, _ = h, n }
 `
 	fset, file, info := typeCheckWithImplicits(t, src)
 	meta := GenerateMetadata(map[string]map[string]*ast.File{"p": {"p.go": file}},
@@ -182,21 +181,31 @@ func Func() { var h H = c{}; _ = h }
 			method = m
 		}
 	}
-	if method == nil || method.InterfaceVars == nil {
-		t.Fatalf("Method records no interface variables: %+v", method)
+	if method == nil {
+		t.Fatal("method Method not recorded on c")
 	}
-	decls := method.InterfaceVars.Decls
-	if len(decls) != 1 || len(decls["h"]) != 1 || decls["h"][0].Value.GetKind() != KindCompositeLit {
-		t.Errorf("Decls = %v, want the one declaration of h", decls)
+	if got := len(method.AssignmentMap["h"]); got != 2 {
+		t.Errorf("method AssignmentMap holds %d writes to h, want the declaration and the assignment", got)
 	}
-	if got := len(method.AssignmentMap["h"]); got != 1 {
-		t.Errorf("AssignmentMap holds %d writes to h, want the assignment alone", got)
+	if writes := method.AssignmentMap["h"]; len(writes) == 2 {
+		if !writes[0].Decl || writes[0].Value.GetKind() != KindCompositeLit {
+			t.Errorf("method h[0] = %+v, want the declared composite literal", writes[0])
+		}
+		if writes[1].Decl {
+			t.Errorf("method h[1] = %+v, want the plain assignment", writes[1])
+		}
+	}
+	if writes := method.AssignmentMap["n"]; len(writes) != 1 || !writes[0].Decl {
+		t.Errorf("method AssignmentMap[n] = %+v, want the declared literal", writes)
 	}
 	fn := meta.FunctionInPackage("p", "Func")
 	if fn == nil {
 		t.Fatal("function Func not recorded")
 	}
-	if fn.InterfaceVars != nil || len(fn.AssignmentMap["h"]) != 1 {
-		t.Errorf("Func: InterfaceVars = %+v with %d writes to h, want nil and 1", fn.InterfaceVars, len(fn.AssignmentMap["h"]))
+	if got := len(fn.AssignmentMap["h"]); got != 1 || !fn.AssignmentMap["h"][0].Decl {
+		t.Errorf("function AssignmentMap[h] = %+v, want the declared composite literal", fn.AssignmentMap["h"])
+	}
+	if got := len(fn.AssignmentMap["n"]); got != 1 || !fn.AssignmentMap["n"][0].Decl {
+		t.Errorf("function AssignmentMap[n] = %+v, want the declared literal", fn.AssignmentMap["n"])
 	}
 }
