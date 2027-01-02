@@ -105,6 +105,8 @@ func (in *interp) note(pos token.Pos, text string) {
 // program.
 func (in *interp) stop(why string) { in.cut = cmp.Or(in.cut, why) }
 
+const tooManyRounds = "the loops have more rounds than are read one by one"
+
 // lost says why routes may be missing though those that were found are right: a
 // function that calls itself was left when each call still added a route.
 func (in *interp) lost() string {
@@ -116,7 +118,7 @@ func (in *interp) lost() string {
 		}
 	}
 	if in.cutShort {
-		return "the loops have more rounds than are read one by one"
+		return tooManyRounds
 	}
 	return ""
 }

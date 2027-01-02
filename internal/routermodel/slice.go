@@ -41,6 +41,11 @@ type slicer struct {
 	// its own, with what it makes kept apart, and maxRounds bounds only one
 	// loop: nested and recursive loops multiply it (#1308).
 	unrolled int
+	cyclic   map[*ssa.Function]bool // see recursive
+	// first marks the reading that is given up at its limits, and whole the one
+	// that follows it.
+	first, whole bool
+	placed       int // places built for all routes, see firstPlaces
 
 	funcs   []*ssa.Function
 	known   map[*ssa.Function]bool
@@ -300,6 +305,28 @@ func (s *slicer) namesRouter(o types.Object) bool {
 		return ok && fw.call(k.kind, o.Name()) != nil
 	}
 	return false
+}
+
+// recursive reports that fn reaches itself over the calls that are known.
+func (s *slicer) recursive(fn *ssa.Function) bool {
+	if is, done := s.cyclic[fn]; done {
+		return is
+	}
+	if s.cyclic == nil {
+		s.cyclic = map[*ssa.Function]bool{}
+	}
+	seen := map[*ssa.Function]bool{}
+	work := slices.Clone(s.callers[fn])
+	for len(work) > 0 && !seen[fn] {
+		f := work[len(work)-1]
+		work = work[:len(work)-1]
+		if !seen[f] {
+			seen[f] = true
+			work = append(work, s.callers[f]...)
+		}
+	}
+	s.cyclic[fn] = seen[fn]
+	return seen[fn]
 }
 
 // spent reports that no more rounds are read one by one: loops are read as a

@@ -115,6 +115,33 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 		}
 	}()
 	sl := newSlicer(pkgs, newTable())
+	// A program is first read round by round. One too large for that is read
+	// again with the loops that multiply read as a whole, and says so. What ends
+	// within the limits is not touched by the second way of reading (#1308).
+	sl.first = true
+	res, over := readPrograms(pkgs, sl)
+	if over {
+		sl.first, sl.whole, sl.unrolled, sl.placed = false, true, 0, 0
+		res, _ = readPrograms(pkgs, sl)
+		res.Lost = cmp.Or(res.Lost, tooManyRounds)
+	}
+	return res
+}
+
+// overLimit ends the first reading of a program.
+type overLimit struct{}
+
+// readPrograms reads every program in pkgs. over reports that the first reading
+// was given up, with nothing to keep of it.
+func readPrograms(pkgs []*packages.Package, sl *slicer) (res *Result, over bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(overLimit); !ok {
+				panic(r)
+			}
+			over = true
+		}
+	}()
 	res = &Result{}
 	notes := map[Note]bool{}
 	reached := map[*types.Func]bool{}
@@ -197,7 +224,7 @@ func Analyze(pkgs []*packages.Package) (res *Result) {
 		res.Notes = append(res.Notes, n)
 	}
 	slices.SortFunc(res.Notes, func(a, b Note) int { return cmp.Or(comparePos(a.Pos, b.Pos), cmp.Compare(a.Text, b.Text)) })
-	return res
+	return res, false
 }
 
 // maxReadings bounds how often a program is read again.
@@ -623,6 +650,9 @@ func (in *interp) places(o *object, mw value, rest string, busy map[*object]bool
 			}
 			p.unknown, p.lost = cmp.Or(up.unknown, why), up.lost || root.unknown
 			out = append(out, p)
+			if in.sl.placed++; in.sl.first && in.sl.placed > firstPlaces {
+				panic(overLimit{})
+			}
 			if len(out) >= maxPlaces {
 				in.stop("a route is served at too many places")
 				in.note(o.pos, "served at too many places; the rest is left out")
