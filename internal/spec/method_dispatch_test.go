@@ -789,24 +789,3 @@ func TestApplyUpgradeMethod(t *testing.T) {
 		}
 	}
 }
-
-// An arm is its body: what stands beside it on its first or last line is not in
-// it (`if err := bind(); get { … }; bind()`).
-func TestLineRangeHoldsByColumn(t *testing.T) {
-	arm := lineRange{start: 3, end: 3, startCol: 20, endCol: 30}
-	for _, tc := range []struct {
-		line, col     int
-		holds, before bool
-	}{
-		{3, 5, false, false},  // the init or the condition
-		{3, 25, true, false},  // the body
-		{3, 34, false, true},  // a statement after the closing brace
-		{2, 25, false, false}, // another line
-		{4, 1, false, true},
-	} {
-		p := codePos{file: "h.go", line: tc.line, col: tc.col}
-		if arm.holds(p) != tc.holds || arm.before(p) != tc.before {
-			t.Errorf("%d:%d: holds %v before %v, want %v %v", tc.line, tc.col, arm.holds(p), arm.before(p), tc.holds, tc.before)
-		}
-	}
-}

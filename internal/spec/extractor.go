@@ -805,7 +805,7 @@ func (e *Extractor) ExtractRoutes() []*RouteInfo {
 
 	// Between dispatch splitting and the guesses (golden rule #8).
 	routes = dropDeadParams(mergeSettledDuplicates(applyUpgradeMethod(routes)))
-	dropUnboundParams(routes, e.controlFlow)
+	dropUnboundParams(routes)
 
 	e.dropDocumented(routes)
 

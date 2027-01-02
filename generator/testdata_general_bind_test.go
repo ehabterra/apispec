@@ -96,9 +96,21 @@ func TestTestdata_GeneralBindGin(t *testing.T) {
 		{"/chained", "GET", nil, ""},
 		{"/falls", "GET", email, ""},
 		{"/falls-default", "GET", email, ""},
+		// What leaves an arm ahead of its return still reaches the bind.
+		{"/breaks", "GET", email, ""},
+		{"/returns", "GET", nil, ""},
+		{"/labelled", "GET", email, ""},
+		{"/looped", "GET", nil, ""},
+		{"/named", "GET", nil, ""},
 	} {
 		assertBoundParams(t, out, tc.path, tc.method, tc.params)
 		assertBindBody(t, out, tc.path, tc.method, tc.body)
+	}
+
+	// What runs ahead of every arm answers every verb.
+	answers := out.Paths["/answers"].Get
+	if answers == nil || answers.Responses["200"].Content == nil {
+		t.Errorf("GET /answers = %+v; want its 200", answers)
 	}
 
 	// Only a GET always takes the form binder: a HEAD goes by its content
@@ -136,6 +148,9 @@ func TestTestdata_GeneralBindEcho(t *testing.T) {
 	assertBoundParams(t, out, "/match", "POST", nil)
 	assertBindBody(t, out, "/match", "POST", "Q")
 	assertBindBody(t, out, "/decode", "GET", "Payload")
+	// A verb that is not known may be the DELETE; two constants cannot.
+	assertBoundParams(t, out, "/part", "DELETE", []boundParam{{name: "email", in: "query", typ: "string"}})
+	assertBoundParams(t, out, "/constants", "DELETE", nil)
 
 	for _, path := range []string{"/group/shared", "/group/added", "/wrapped"} {
 		assertBoundParams(t, out, path, "GET", page)

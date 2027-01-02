@@ -66,12 +66,16 @@ func recordMethodSpans(file *ast.File, info *types.Info, fset *token.FileSet, me
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
 		var sig *ast.FuncType
+		var recv *ast.FieldList
 		var body *ast.BlockStmt
 		switch fn := n.(type) {
 		case *ast.FuncDecl:
-			sig, body = fn.Type, fn.Body
+			sig, recv, body = fn.Type, fn.Recv, fn.Body
 		case *ast.FuncLit:
 			sig, body = fn.Type, fn.Body
+		}
+		if body != nil {
+			recordVerbSpans([]*ast.FieldList{recv, sig.Params}, body, info, fset, meta)
 		}
 		if body != nil && len(detectMethodDispatch(body, info, fset)) > 0 {
 			addMethodSpans(sig, body, info, fset, meta)
@@ -239,6 +243,15 @@ func addMethodSpans(sig *ast.FuncType, body *ast.BlockStmt, info *types.Info, fs
 	})
 }
 
+// constString returns the string an expression is a constant of.
+func constString(e ast.Expr, info *types.Info) (string, bool) {
+	tv, ok := info.Types[e]
+	if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+		return "", false
+	}
+	return constant.StringVal(tv.Value), true
+}
+
 // caseVerbs returns, for each clause of an r.Method switch, the verbs whose
 // requests may run it. A label that is no constant may equal any verb no
 // earlier constant took, and `fallthrough` brings in the verbs of the clause
@@ -250,12 +263,11 @@ func caseVerbs(stmt *ast.SwitchStmt, info *types.Info) []map[string]bool {
 	named := map[string]bool{}
 	for i, clause := range clauses {
 		for _, e := range clause.(*ast.CaseClause).List {
-			tv, ok := info.Types[e]
-			if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+			v, ok := constString(e, info)
+			if !ok {
 				dynamic[i] = true
 				continue
 			}
-			v := constant.StringVal(tv.Value)
 			constants[i] = append(constants[i], v)
 			named[v] = true
 		}

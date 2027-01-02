@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 
 	"github.com/gin-gonic/gin"
 )
@@ -269,6 +270,77 @@ func switchInit(c *gin.Context) {
 	c.JSON(200, in.Email)
 }
 
+var narrow = os.Getenv("NARROW") != ""
+
+// breaks leaves the arm ahead of its return, so a GET can reach the bind.
+func breaks(c *gin.Context) {
+	var in Login
+	switch c.Request.Method {
+	case http.MethodGet:
+		if narrow {
+			break
+		}
+		return
+	}
+	_ = c.ShouldBind(&in)
+}
+
+// returns leaves on every path of the arm.
+func returns(c *gin.Context) {
+	var in Login
+	switch c.Request.Method {
+	case http.MethodGet:
+		return
+	}
+	_ = c.ShouldBind(&in)
+}
+
+// labelled leaves the outer switch from inside a loop.
+func labelled(c *gin.Context) {
+	var in Login
+out:
+	switch c.Request.Method {
+	case http.MethodGet:
+		for {
+			switch {
+			case narrow:
+				break out
+			}
+			return
+		}
+	}
+	_ = c.ShouldBind(&in)
+}
+
+// looped skips the bind on every round of a GET.
+func looped(c *gin.Context) {
+	var in Login
+	for i := 0; i < 2; i++ {
+		switch c.Request.Method {
+		case http.MethodGet:
+			continue
+		}
+		_ = c.ShouldBind(&in)
+	}
+}
+
+// named reads the request under another name.
+func named(c *gin.Context) {
+	var in Login
+	req := c.Request
+	if req.Method == http.MethodGet {
+		return
+	}
+	_ = c.ShouldBind(&in)
+}
+
+// answers sends its response ahead of the test, on the same line.
+func answers(c *gin.Context) {
+	if c.JSON(200, Payload{}); c.Request.Method == http.MethodGet {
+		return
+	}
+}
+
 func main() {
 	r := gin.Default()
 	r.GET("/login", login)
@@ -282,6 +354,12 @@ func main() {
 	r.GET("/sometimes", sometimes)
 	r.GET("/init", initBind)
 	r.GET("/switch-init", switchInit)
+	r.GET("/breaks", breaks)
+	r.GET("/returns", returns)
+	r.GET("/labelled", labelled)
+	r.GET("/looped", looped)
+	r.GET("/named", named)
+	r.GET("/answers", answers)
 	r.GET("/sibling", sibling)
 	r.GET("/chained", chained)
 	r.GET("/falls", falls)

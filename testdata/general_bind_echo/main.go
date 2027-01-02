@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 
 	"github.com/labstack/echo/v4"
 )
@@ -82,6 +83,32 @@ func items(c echo.Context) error {
 	return nil
 }
 
+var chosen = os.Getenv("VERB")
+
+// part names one verb and one that is not known until the program runs.
+func part(c echo.Context) error {
+	var in Login
+	switch c.Request().Method {
+	case http.MethodGet, chosen:
+		if err := c.Bind(&in); err != nil {
+			return err
+		}
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
+// constants names only verbs a DELETE is not.
+func constants(c echo.Context) error {
+	var in Login
+	switch c.Request().Method {
+	case http.MethodGet, http.MethodHead:
+		if err := c.Bind(&in); err != nil {
+			return err
+		}
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
 func main() {
 	e := echo.New()
 	g := e.Group("/group")
@@ -98,5 +125,7 @@ func main() {
 	e.DELETE("/shared", shared)
 	e.Match([]string{"GET", "POST"}, "/match", shared)
 	e.GET("/decode", decode)
+	e.DELETE("/part", part)
+	e.DELETE("/constants", constants)
 	e.Logger.Fatal(e.Start(":8080"))
 }

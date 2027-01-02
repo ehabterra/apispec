@@ -60,14 +60,9 @@ func detectMethodDispatch(body *ast.BlockStmt, info *types.Info, fset *token.Fil
 				if !ok {
 					continue
 				}
-				end := fset.Position(cc.End())
 				arm := MethodBranch{
 					StartLine: fset.Position(cc.Pos()).Line,
-					EndLine:   end.Line,
-					EndCol:    end.Column,
-				}
-				if colon := fset.Position(cc.Colon); colon.Line == arm.StartLine {
-					arm.StartCol = colon.Column
+					EndLine:   fset.Position(cc.End()).Line,
 				}
 				// The `default:` arm, and a case naming no known verb, answer
 				// no method; they are still recorded (see MethodBranch).
@@ -119,13 +114,6 @@ func detectMethodDispatch(body *ast.BlockStmt, info *types.Info, fset *token.Fil
 	return append(branches, guards...)
 }
 
-// branchOf is the range of an arm written as a statement: from its opening
-// brace to its closing one, or the whole of an `else if`.
-func branchOf(arm ast.Stmt, fset *token.FileSet) MethodBranch {
-	start, end := fset.Position(arm.Pos()), fset.Position(arm.End()-1)
-	return MethodBranch{StartLine: start.Line, StartCol: start.Column, EndLine: end.Line, EndCol: end.Column}
-}
-
 // methodGuardArms returns the blocks of an `if` that tests r.Method without
 // being an arm of its own (`if r.Method != http.MethodGet { … }`, `if r.Method ==
 // http.MethodPost || r.Method == http.MethodPut { … }`) as verb-less arms, each
@@ -135,9 +123,11 @@ func methodGuardArms(stmt *ast.IfStmt, info *types.Info, fset *token.FileSet) []
 		return nil
 	}
 	arm := func(block ast.Stmt, outcome bool) MethodBranch {
-		b := branchOf(block, fset)
-		b.Excludes = verbsWithout(stmt.Cond, info, outcome)
-		return b
+		return MethodBranch{
+			Excludes:  verbsWithout(stmt.Cond, info, outcome),
+			StartLine: fset.Position(block.Pos()).Line,
+			EndLine:   fset.Position(block.End()).Line,
+		}
 	}
 	arms := []MethodBranch{arm(stmt.Body, true)}
 	if stmt.Else != nil {
@@ -315,9 +305,12 @@ func constMethodVerb(e ast.Expr, info *types.Info) string {
 // verb-less arms (see MethodBranch) once the chain is known to dispatch.
 func methodIfBranches(ifStmt *ast.IfStmt, info *types.Info, fset *token.FileSet) (arms []MethodBranch, ok bool) {
 	armOf := func(body ast.Stmt, methods, excludes []string) MethodBranch {
-		b := branchOf(body, fset)
-		b.Methods, b.Excludes = methods, slices.Clone(excludes)
-		return b
+		return MethodBranch{
+			Methods:   methods,
+			Excludes:  slices.Clone(excludes),
+			StartLine: fset.Position(body.Pos()).Line,
+			EndLine:   fset.Position(body.End()).Line,
+		}
 	}
 	var named []string // verbs of the arms so far
 	for cur := ifStmt; cur != nil; {
