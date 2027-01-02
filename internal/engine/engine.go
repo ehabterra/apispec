@@ -784,6 +784,8 @@ func (e *Engine) generateMetadata(logger *VerboseLogger) (*metadata.Metadata, er
 	e.run.Sync()
 	e.routerModel = run.res
 	e.reportPhase(fmt.Sprintf("router model built (%d routes)", len(run.res.Routes)), run.took)
+	// How near the run came to leaving the model out.
+	logger.Printf("Router model: %d of %d steps used\n", run.res.Spent, run.res.Budget)
 	if why := run.res.Cut; why != "" {
 		e.reportPhase(fmt.Sprintf(routersNotRead, why), 0)
 	} else if why := run.res.Lost; why != "" {

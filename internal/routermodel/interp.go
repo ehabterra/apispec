@@ -159,7 +159,7 @@ type loop struct {
 
 func newInterp(sl *slicer, before map[*types.Func]bool) *interp {
 	return &interp{
-		store: newStore(), sl: sl, tab: sl.tab, before: before,
+		store: newStore(sl.meter), sl: sl, tab: sl.tab, before: before,
 		seen: map[*types.Func]bool{}, loops: map[*ssa.Function]*shape{}, inited: map[*ssa.Package]bool{}, costly: map[*ssa.Function]bool{},
 		smeared: map[types.Object]bool{}, waited: map[*types.Func]bool{}, memos: map[memoKey][]*memo{}, objects: map[objectKey]*object{}, regs: map[regKey]*registration{},
 		mounts: map[*object][]link{}, served: map[*object]bool{}, notes: map[Note]bool{}, outer: map[*object][]handed{},
@@ -665,6 +665,7 @@ func (in *interp) block(f *frame, b *ssa.BasicBlock) {
 		delete(f.pend, p)
 	}
 	in.instrs += len(b.Instrs)
+	in.meter.spend(len(b.Instrs))
 	if in.limit > 0 && in.instrs > in.limit {
 		in.over = true
 		return
@@ -777,7 +778,8 @@ func (in *interp) flow(f *frame, from *ssa.BasicBlock, arm int) {
 // value on the other, if the variable exists there. In a list that grows, the
 // element is not there at all on the other side.
 func (in *interp) joinStates(a, b *node) *node {
-	return merge(a, b, func(x, y value) value { return in.join(x, y) }, func(k int32, v value, left bool) value {
+	return merge(a, b, func(x, y value) value { in.meter.spend(1); return in.join(x, y) }, func(k int32, v value, left bool) value {
+		in.meter.spend(1)
 		if k < 0 {
 			return v
 		}

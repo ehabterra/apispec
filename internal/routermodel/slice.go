@@ -48,6 +48,7 @@ type slicer struct {
 	// that follows it.
 	first, whole bool
 	placed       int // places built for all routes, see firstPlaces
+	meter        *meter
 
 	funcs   []*ssa.Function
 	known   map[*ssa.Function]bool
