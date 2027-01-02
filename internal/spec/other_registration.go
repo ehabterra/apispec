@@ -19,6 +19,7 @@ package spec
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/ehabterra/apispec/internal/metadata"
 )
@@ -157,23 +158,81 @@ func (e *Extractor) watchPlacedCalls() {
 	tree.watchCalls(positions)
 }
 
-// mayBeStarved reports whether the walk can have missed p's own handler: a copy
-// limit dropped one of the calls that lead to p, or the walk never expanded the
-// call that is p's own. Where neither happened, what was read for p is kept.
+// mayBeStarved reports whether the walk can have missed p's own handler: the
+// call that is p's own was never expanded, or a copy limit dropped it. A limit
+// that cut only calls shared with other routes says nothing of p's.
 func (e *Extractor) mayBeStarved(p PlacedRoute, placed []PlacedRoute) bool {
 	tree, ok := e.tree.(interface{ seen(at string) watchedCall })
 	if !ok {
 		return false
 	}
-	if slices.ContainsFunc(p.Sites, func(at string) bool { return tree.seen(at)&watchedCut != 0 }) {
-		return true
-	}
 	for i := len(p.Sites) - 1; i >= 0; i-- {
 		if ownSite(p, i, placed) {
-			return tree.seen(p.Sites[i])&watchedBuilt == 0
+			seen := tree.seen(p.Sites[i])
+			return seen&watchedBuilt == 0 || seen&watchedCut != 0
 		}
 	}
 	return false
+}
+
+// ownFunctions compares the handler read for r with the functions that p's own
+// call hands over. The router model names only the wrapper where the handler is
+// called through reflection, and the call itself still names it. told is false
+// where the two cannot be compared: a function literal was read, or p has no
+// call of its own.
+func (e *Extractor) ownFunctions(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) (among, told bool) {
+	if r.Function == "" || r.HandlerVariable || r.HandlerUnbound || strings.HasPrefix(handlerDeclName(r), metadata.FuncLitPrefix) {
+		return false, false
+	}
+	for i := len(p.Sites) - 1; i >= 0; i-- {
+		if !ownSite(p, i, placed) {
+			continue
+		}
+		var names []string
+		file, _, _ := parsePosition(p.Sites[i])
+		for _, edge := range e.fileEdges(e.tree.GetMetadata())[file] {
+			if e.contextProvider.GetString(edge.Position) != p.Sites[i] {
+				continue
+			}
+			for _, arg := range edge.Args {
+				switch {
+				case arg.GetKind() == metadata.KindSelector && arg.Sel != nil:
+					names = append(names, arg.Sel.GetName())
+				case arg.GetKind() == metadata.KindIdent:
+					names = append(names, arg.GetName())
+				default: // a handler value written in place names its type
+					if _, name, _ := handlerValueTypeOf(arg); name != "" {
+						names = append(names, name)
+					}
+				}
+			}
+		}
+		return slices.Contains(names, handlerName(r)), len(names) > 0
+	}
+	return false, false
+}
+
+// readForAnother reports whether what was read as r is to be read again for p.
+// A handler that one of the routes at p's address names is kept: they are one
+// operation in the document, and it says what that one of them does.
+func (e *Extractor) readForAnother(r *RouteInfo, p PlacedRoute, placed []PlacedRoute) bool {
+	if !e.ofAnotherRegistration(r, p, placed) {
+		return false
+	}
+	among, told := e.ownFunctions(r, p, placed)
+	if !told {
+		return e.mayBeStarved(p, placed)
+	}
+	address := plainPath(p.Path)
+	for _, q := range placed {
+		if among {
+			break
+		}
+		if !q.Mount && plainPath(q.Path) == address && sameSet(q.Verbs, p.Verbs) {
+			among, _ = e.ownFunctions(r, q, placed)
+		}
+	}
+	return !among
 }
 
 // withoutHandler is r with nothing that was read from its handler.
