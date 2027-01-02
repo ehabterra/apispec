@@ -962,6 +962,7 @@ handler_factory_var_mux
   GET /slice
   GET /w-handler
 handler_of_registration_chi
+  GET /chosen
   GET /items
   GET /picked
   GET /serve/one

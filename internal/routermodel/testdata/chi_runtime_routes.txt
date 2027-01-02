@@ -534,6 +534,7 @@ guard_values_chi GET /some main.logged
 handler_of_registration_chi GET /alpha
 handler_of_registration_chi GET /beta
 handler_of_registration_chi GET /books
+handler_of_registration_chi GET /chosen
 handler_of_registration_chi GET /delta
 handler_of_registration_chi GET /delta.view
 handler_of_registration_chi GET /films

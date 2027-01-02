@@ -280,11 +280,11 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 				best, score = r, s
 			}
 		}
-		if best != nil && e.readForAnother(best, p, placed) {
+		again := best != nil && e.readForAnother(best, p, placed)
+		if again {
 			another := best
 			if best = own.of(p); best == nil {
 				best = withoutHandler(another)
-				e.unreadHandlers = append(e.unreadHandlers, p)
 			}
 		}
 		if best == nil {
@@ -294,6 +294,10 @@ func (e *Extractor) placeSite(found []*RouteInfo, at []int, placed []PlacedRoute
 		}
 		if twin := twins.of(best, p); twin != nil {
 			best = twin
+		}
+		// Its own call can be read and still not tell which handler runs there.
+		if again && saysNothing(best) {
+			e.unreadHandlers = append(e.unreadHandlers, p)
 		}
 		one := placeOne(best, p)
 		e.placing = true
@@ -385,6 +389,20 @@ func readsHandler(n TrackerNodeInterface, meta *metadata.Metadata, p PlacedRoute
 		queue = append(queue, n.GetChildren()...)
 	}
 	return false
+}
+
+// saysNothing reports whether r has no handler that can be named, a function or
+// a type that serves, and nothing read from one: h.Get(path, picked[name]).
+func saysNothing(r *RouteInfo) bool {
+	if r.HandlerNone || r.Request != nil || len(r.Params) > 0 || len(r.Response) > 0 {
+		return false
+	}
+	if r.Function == "" || r.HandlerVariable || r.HandlerUnbound || r.Metadata == nil {
+		return true
+	}
+	name := handlerDeclName(r)
+	return !strings.HasPrefix(name, metadata.FuncLitPrefix) && r.Metadata.FunctionInPackage(r.Package, name) == nil &&
+		handlerMethodDecl(r, name) == nil && handlerMethodDecl(r, name+".ServeHTTP") == nil
 }
 
 // otherHandler reports whether a found route has the handler of another placed

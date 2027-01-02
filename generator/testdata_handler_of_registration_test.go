@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ehabterra/apispec/internal/engine"
 )
@@ -42,6 +43,7 @@ func TestTestdata_HandlerOfRegistration(t *testing.T) {
 		"POST /gamma":       "make_gamma_key 204",
 		"GET /items":        "items_key default",
 		"GET /books":        "book_key default",
+		"GET /chosen":       "default",
 		"GET /films":        "film_key default",
 		"GET /pages":        "page_key default",
 		"GET /posts":        "post_key default",
@@ -67,11 +69,23 @@ func TestTestdata_HandlerOfRegistration(t *testing.T) {
 		cfg := engine.DefaultEngineConfig()
 		cfg.InputDir = filepath.Join("..", "testdata", "handler_of_registration_chi")
 		cfg.MaxInstancesPerKey = limit
+		var reports []string
+		cfg.OnPhase = func(phase string, _ time.Duration) {
+			if strings.Contains(phase, "handler that is not known") {
+				reports = append(reports, phase)
+			}
+		}
 		out, err := engine.NewEngine(cfg).GenerateOpenAPI()
 		if err != nil {
 			t.Fatal(err)
 		}
 		noDanglingRefs(t, out)
+
+		// With one copy allowed, /chosen is read again at its own call, which
+		// does not tell which handler runs there either: that is reported.
+		if limit == 1 && (len(reports) != 1 || !strings.Contains(reports[0], "1 route(s)") || !strings.Contains(reports[0], "GET /chosen")) {
+			t.Errorf("limit %d: reports %q", limit, reports)
+		}
 
 		got := map[string]string{}
 		for _, at := range operationSet(out) {
@@ -99,8 +113,8 @@ func TestTestdata_HandlerOfRegistration(t *testing.T) {
 				t.Errorf("%s: %q, want %q", at, is, want[at])
 			}
 		}
-		if len(got) != len(want) {
-			t.Errorf("limit %d: routes %v", limit, got)
+		if is, wanted := slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)); !slices.Equal(is, wanted) {
+			t.Errorf("limit %d: routes %v, want %v", limit, is, wanted)
 		}
 	}
 }

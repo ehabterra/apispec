@@ -200,6 +200,7 @@ func house(h *House) {
 	h.Combo("/serve/one").Serve(serveOne{})
 	h.Combo("/serve/two").Serve(serveTwo{})
 	h.Get("/picked", picked[os.Getenv("PICKED")])
+	h.Combo("/chosen").Get(picked[os.Getenv("PICKED")])
 	h.Combo("/alpha").Get(listAlpha).Post(makeAlpha)
 	h.Combo("/beta").Get(listBeta).Post(makeBeta)
 	h.Combo("/gamma").Get(listGamma).Post(makeGamma)
