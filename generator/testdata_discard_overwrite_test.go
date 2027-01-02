@@ -49,6 +49,28 @@ func TestTestdata_DiscardOverwrite(t *testing.T) {
 		"/postStatement",
 		"/rendererLater",
 		"/rendererLog",
+		// A statement that reads the destination and overwrites it.
+		"/chained",
+		"/chainedBlank",
+		"/chainedFirst",
+		"/chainedNested",
+		"/chainedField",
+		"/chainedIndex",
+		"/chainedComposite",
+		"/chainedLines",
+		"/chainedEncoder",
+		"/chainedIf",
+		"/chainedDefine",
+		"/chainedLoop",
+		"/chainedThenNext",
+		"/replacedByArgument",
+		"/chainedArm",
+		"/chainedSwitch",
+		"/chainedVarDecl",
+		"/chainedTwice",
+		"/chainedLiteral",
+		"/chainedMethod",
+		"/chainedParameter",
 	} {
 		if s := responseSchemaOf(t, out, path, "GET", "200"); !strings.HasSuffix(s.Ref, "_Item") {
 			t.Errorf("GET %s 200: schema = %+v, want a $ref to Item", path, s)
@@ -60,6 +82,9 @@ func TestTestdata_DiscardOverwrite(t *testing.T) {
 		"/armOverwritten",
 		"/aliasOfDiscard",
 		"/deferredCall",
+		"/nextStatement",
+		"/statementAfter",
+		"/discardThenChain",
 	} {
 		op := opFor(out.Paths[path], "GET")
 		if op == nil {

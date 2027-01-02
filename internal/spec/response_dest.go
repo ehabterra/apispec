@@ -151,21 +151,8 @@ func (r *responseDestResolver) destinationRead(arg *metadata.CallArgument, edge 
 	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
 		arg = arg.X
 	}
-	if edge.ChainParent == nil {
-		made := assignmentsAt(r.contextProvider, edge, edge.CalleeVarName)
-		if len(made) > 1 {
-			return readPoint{}
-		}
-		// A factory's arguments are read before the assignment that keeps its
-		// result writes anything: in `dst, enc := io.Discard,
-		// json.NewEncoder(dst)` the encoder takes the old dst. Only a factory
-		// that is handed this destination reads it there: a receiver made
-		// without it (`rd := new(Renderer)`) is given it at the call.
-		if impl, ok := r.contextProvider.(*ContextProviderImpl); ok && impl.meta != nil && len(made) == 1 && takes(&made[0].Value, arg) {
-			if pos := assignmentPos(impl.meta, &made[0]); pos.valid() {
-				return readPoint{pos: pos, strict: true}
-			}
-		}
+	if edge.ChainParent == nil && len(assignmentsAt(r.contextProvider, edge, edge.CalleeVarName)) > 1 {
+		return readPoint{}
 	}
 	if arg != nil && arg.Meta != nil {
 		if file, line, col := parsePosition(arg.GetPosition()); line > 0 {
@@ -173,19 +160,6 @@ func (r *responseDestResolver) destinationRead(arg *metadata.CallArgument, edge 
 		}
 	}
 	return callPoint(edge)
-}
-
-// takes reports whether arg is written inside made: the value is then the call,
-// or a chain of calls, that was handed it.
-func takes(made, arg *metadata.CallArgument) bool {
-	if made == nil || arg == nil || arg.Meta == nil || arg.GetPosition() == "" {
-		return false
-	}
-	if made.Meta != nil && made.GetPosition() == arg.GetPosition() && made.GetKind() == arg.GetKind() {
-		return true
-	}
-	return takes(made.X, arg) || takes(made.Fun, arg) ||
-		slices.ContainsFunc(made.Args, func(a *metadata.CallArgument) bool { return takes(a, arg) })
 }
 
 // sinkRead is one variable read at one point: the same name can hold different
@@ -201,18 +175,40 @@ type sinkRead struct {
 func (r *responseDestResolver) reachingWrites(edge *metadata.CallGraphEdge, name string, at readPoint) []metadata.Assignment {
 	assigns := assignmentsAt(r.contextProvider, edge, name)
 	impl, ok := r.contextProvider.(*ContextProviderImpl)
-	if len(assigns) <= 1 || !ok || impl.meta == nil || !at.pos.valid() || !writesRunInOrder(impl, edge, name, assigns, at.pos) {
+	if !ok || impl.meta == nil || !at.pos.valid() {
 		return assigns
 	}
-	if at.strict {
-		// The right side of a write is read before its statement writes, unless
-		// a loop brings the write round again.
-		assigns = slices.DeleteFunc(slices.Clone(assigns), func(a metadata.Assignment) bool {
-			p := assignmentPos(impl.meta, &a)
-			return p == at.pos && !impl.controlFlow().loops(p, codePos{})
-		})
+	// What a statement writes, it writes after everything in it is read: such a
+	// write neither supplies the value read nor replaces the one that does.
+	own := func(a metadata.Assignment) bool {
+		p := assignmentPos(impl.meta, &a)
+		if !p.valid() || p.file != at.pos.file {
+			return false
+		}
+		last := codePos{file: p.file, line: a.EndLine, col: a.EndCol}
+		return at.strict && p == at.pos ||
+			last.valid() && p.beforeOrAt(at.pos) && at.pos.beforeOrAt(last)
 	}
-	return (&BasePatternMatcher{contextProvider: impl}).assignmentsReachingAt(assigns, at.pos)
+	unwritten := slices.ContainsFunc(assigns, own)
+	if len(assigns) <= 1 && !unwritten || !writesRunInOrder(impl, edge, name, assigns, at.pos) {
+		return assigns
+	}
+	var again []metadata.Assignment
+	if unwritten {
+		// Unless a loop brings it round again, to be read on a later pass.
+		for _, a := range assigns {
+			if own(a) && impl.controlFlow().loops(assignmentPos(impl.meta, &a), codePos{}) {
+				again = append(again, a)
+			}
+		}
+		assigns = slices.DeleteFunc(slices.Clone(assigns), own)
+		// The first pass reads what no write shows, such as a parameter.
+		if len(assigns) == 0 {
+			return nil
+		}
+	}
+	reached := (&BasePatternMatcher{contextProvider: impl}).assignmentsReachingAt(assigns, at.pos)
+	return append(slices.Clip(reached), again...)
 }
 
 // writesRunInOrder reports whether source order says which writes of name ran

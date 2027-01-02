@@ -262,6 +262,270 @@ func deferredCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// chained
+func chained(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedBlank
+func chainedBlank(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst, _ = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedFirst
+func chainedFirst(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	err, dst = json.NewEncoder(dst).Encode(Item{}), io.Discard
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedNested
+func chainedNested(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst, err = io.Discard, same(json.NewEncoder(dst).Encode(Item{}))
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedField
+func chainedField(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	var box result
+	dst, box.err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	err = box.err
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedIndex
+func chainedIndex(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	errs := make([]error, 1)
+	dst, errs[0] = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	err = errs[0]
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedComposite
+func chainedComposite(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	var box result
+	dst, box = io.Discard, result{err: json.NewEncoder(dst).Encode(Item{})}
+	err = box.err
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedLines
+func chainedLines(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst, err = io.Discard,
+		json.NewEncoder(
+			dst,
+		).Encode(Item{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedEncoder
+func chainedEncoder(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	var enc *json.Encoder
+	dst, enc = io.Discard, json.NewEncoder(dst)
+	err = enc.Encode(Item{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedIf
+func chainedIf(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	if dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{}); err != nil {
+		return
+	}
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedDefine
+func chainedDefine(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	{
+		dst, err := io.Discard, json.NewEncoder(dst).Encode(Item{})
+		_, _ = dst, err
+	}
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedLoop
+func chainedLoop(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	for i := 0; i < 2; i++ {
+		dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	}
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// replacedByArgument
+func replacedByArgument(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	err = both(json.NewEncoder(dst).Encode(Item{}), discard(&dst))
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedThenNext
+func chainedThenNext(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	err = json.NewEncoder(dst).Encode(Other{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// nextStatement
+func nextStatement(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst = io.Discard
+	err = json.NewEncoder(dst).Encode(Item{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// statementAfter
+func statementAfter(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst, err = io.Discard, nil
+	err = json.NewEncoder(dst).Encode(Item{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A parameter has no write that shows what it was handed.
+func chainedParameter(w http.ResponseWriter, r *http.Request) {
+	replaceAfter(w)
+}
+
+func replaceAfter(dst io.Writer) {
+	var err error
+	dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	_, _ = dst, err
+}
+
+// chainedArm
+func chainedArm(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	if r.URL.Path == "" {
+		dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	}
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedSwitch
+func chainedSwitch(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	switch dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{}); {
+	default:
+	}
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedVarDecl
+func chainedVarDecl(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	{
+		var dst, e = io.Discard, json.NewEncoder(dst).Encode(Item{})
+		_, _ = dst, e
+	}
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// chainedTwice
+func chainedTwice(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// discardThenChain
+func discardThenChain(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst = io.Discard
+	dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// A literal's own locals, and a method's.
+func chainedLiteral(w http.ResponseWriter, r *http.Request) {
+	func() {
+		var dst io.Writer = w
+		var err error
+		dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+		_, _ = dst, err
+	}()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type server struct{}
+
+func (server) chainedMethod(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = w
+	var err error
+	dst, err = io.Discard, json.NewEncoder(dst).Encode(Item{})
+	_, _ = dst, err
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type Other struct{ Name string }
+
+type result struct{ err error }
+
+func same(err error) error { return err }
+
+func both(a, b error) error { return a }
+
+func discard(dst *io.Writer) error {
+	*dst = io.Discard
+	return nil
+}
+
 func main() {
 	http.HandleFunc("GET /discardThenWriter", discardThenWriter)
 	http.HandleFunc("GET /alias", alias)
@@ -286,5 +550,29 @@ func main() {
 	http.HandleFunc("GET /armOverwritten", armOverwritten)
 	http.HandleFunc("GET /aliasOfDiscard", aliasOfDiscard)
 	http.HandleFunc("GET /deferredCall", deferredCall)
+	http.HandleFunc("GET /chained", chained)
+	http.HandleFunc("GET /chainedBlank", chainedBlank)
+	http.HandleFunc("GET /chainedFirst", chainedFirst)
+	http.HandleFunc("GET /chainedNested", chainedNested)
+	http.HandleFunc("GET /chainedField", chainedField)
+	http.HandleFunc("GET /chainedIndex", chainedIndex)
+	http.HandleFunc("GET /chainedComposite", chainedComposite)
+	http.HandleFunc("GET /chainedLines", chainedLines)
+	http.HandleFunc("GET /chainedEncoder", chainedEncoder)
+	http.HandleFunc("GET /chainedIf", chainedIf)
+	http.HandleFunc("GET /chainedDefine", chainedDefine)
+	http.HandleFunc("GET /chainedLoop", chainedLoop)
+	http.HandleFunc("GET /replacedByArgument", replacedByArgument)
+	http.HandleFunc("GET /chainedThenNext", chainedThenNext)
+	http.HandleFunc("GET /chainedParameter", chainedParameter)
+	http.HandleFunc("GET /nextStatement", nextStatement)
+	http.HandleFunc("GET /statementAfter", statementAfter)
+	http.HandleFunc("GET /chainedArm", chainedArm)
+	http.HandleFunc("GET /chainedSwitch", chainedSwitch)
+	http.HandleFunc("GET /chainedVarDecl", chainedVarDecl)
+	http.HandleFunc("GET /chainedTwice", chainedTwice)
+	http.HandleFunc("GET /chainedLiteral", chainedLiteral)
+	http.HandleFunc("GET /discardThenChain", discardThenChain)
+	http.HandleFunc("GET /chainedMethod", server{}.chainedMethod)
 	_ = http.ListenAndServe(":8080", nil)
 }
