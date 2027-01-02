@@ -4176,8 +4176,12 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// longer reach them: http.Error's text/plain and a helper's declared
 	// text/plain bytes on one 404 documented application/json beside both
 	// (issue #645).
+	var storeBranchRawBody func(*fragment, bool) bool
 	storeBody := func(f *fragment, statusStated bool) {
 		sentAs[f] = f.resp.StatusCode
+		if storeBranchRawBody != nil && storeBranchRawBody(f, statusStated) {
+			return
+		}
 		if d, always := adoptedBy(f); d != nil {
 			cp := *f.resp
 			cp.ContentType = d.resp.ContentType
@@ -4357,6 +4361,175 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		}
 		statusWrites[g.chain] = append(statusWrites[g.chain], g)
 		statusWriteAt[g.chain] = append(statusWriteAt[g.chain], posOf(g).at)
+	}
+	// positionsCoverAllPaths reports whether every path to at passes one of the
+	// positions. A dominating position covers everything; otherwise the
+	// positions must sit in the arms of exhaustive conditionals, with every arm
+	// that reaches at holding one. Missing facts answer false, so a fallback
+	// path is kept rather than invented away.
+	positionsCoverAllPaths := func(positions []codePos, at codePos) bool {
+		flow := e.controlFlow()
+		if flow == nil || len(positions) == 0 || !at.valid() {
+			return false
+		}
+		for _, p := range positions {
+			if flow.dominates(p, at) {
+				return true
+			}
+		}
+		groups := map[int]bool{}
+		for _, p := range positions {
+			if p.file != at.file {
+				continue
+			}
+			for _, b := range flow.byFile[p.file] {
+				if b.Group != 0 && blockContains(b.Block, p) && !blockContains(b.Block, at) {
+					groups[b.Group] = true
+				}
+			}
+		}
+		if len(groups) == 0 {
+			return false
+		}
+		for group := range groups {
+			exhaustive, arms := false, 0
+			for _, b := range flow.byFile[at.file] {
+				if b.Group != group {
+					continue
+				}
+				if b.Kind == metadata.BlockElse || b.Kind == metadata.BlockDefault {
+					exhaustive = true
+				}
+				if (b.Terminates && afterBlock(b.Block, at)) || b.skips(at) {
+					continue
+				}
+				arms++
+				if !slices.ContainsFunc(positions, func(p codePos) bool { return blockContains(b.Block, p) }) {
+					return false
+				}
+			}
+			if !exhaustive || arms == 0 {
+				return false
+			}
+		}
+		return true
+	}
+	declarationAt := func(chain string, at stmtPos) *fragment {
+		var found *fragment
+		for _, d := range liveDecls[chain] {
+			dAt := posOf(d)
+			if dAt.at.file == at.at.file && e.controlFlow().dominates(dAt.at, at.at) {
+				found = d
+			}
+		}
+		return found
+	}
+	responseUnderDeclaration := func(f, d *fragment, status int) *ResponseInfo {
+		cp := *d.resp
+		cp.StatusCode = status
+		cp.EntrySites = f.resp.EntrySites
+		if cp.UnknownMediaType {
+			cp.BodyType, cp.Schema = "", nil
+		}
+		cp.DeclarationOnly = false
+		if cp.HeaderDeclaration && sameMediaType(cp.ContentType, e.cfg.Defaults.ResponseContentType) {
+			cp.Schema = rawDocumentSchema(f.resp)
+		}
+		return &cp
+	}
+	storeBranchRawBody = func(f *fragment, statusStated bool) bool {
+		if !f.resp.RawBytes || f.resp.MediaTypeDeclared {
+			return false
+		}
+		if d, _ := inEffect(f); d != nil {
+			return false
+		}
+		bodyAt := posOf(f)
+		flow := e.controlFlow()
+		var decls []*fragment
+		for _, d := range liveDecls[f.chain] {
+			dAt := posOf(d).at
+			if !d.resp.DeclarationOnly || dAt.file != bodyAt.at.file || !dAt.beforeOrAt(bodyAt.at) || flow.exclusive(dAt, bodyAt.at) {
+				continue
+			}
+			superseded := slices.ContainsFunc(liveDecls[f.chain], func(later *fragment) bool {
+				if later == d {
+					return false
+				}
+				lAt := posOf(later).at
+				return lAt.file == dAt.file && dAt.beforeOrAt(lAt) && lAt.beforeOrAt(bodyAt.at) &&
+					!flow.exclusive(lAt, bodyAt.at) && alwaysReaches(f.chain, dAt, lAt)
+			})
+			if !superseded {
+				decls = append(decls, d)
+			}
+		}
+		if len(decls) == 0 {
+			return false
+		}
+		var writes []*fragment
+		for _, w := range statusWrites[f.chain] {
+			wAt := posOf(w)
+			if wAt.at.file != bodyAt.at.file || !wAt.at.beforeOrAt(bodyAt.at) ||
+				w.resp.StatusCode < 100 || w.resp.StatusCode >= 600 ||
+				flow.exclusive(wAt.at, bodyAt.at) {
+				continue
+			}
+			superseded := slices.ContainsFunc(statusWrites[f.chain], func(later *fragment) bool {
+				if later == w {
+					return false
+				}
+				lAt := posOf(later)
+				return lAt.at.file == wAt.at.file && wAt.at.beforeOrAt(lAt.at) && lAt.at.beforeOrAt(bodyAt.at) &&
+					later.resp.StatusCode >= 100 && later.resp.StatusCode < 600 &&
+					!flow.exclusive(lAt.at, bodyAt.at) && alwaysReaches(f.chain, wAt.at, lAt.at)
+			})
+			if !superseded {
+				writes = append(writes, w)
+			}
+		}
+		if len(writes) > 0 {
+			positions := make([]codePos, 0, len(writes))
+			for _, w := range writes {
+				positions = append(positions, posOf(w).at)
+			}
+			for _, w := range writes {
+				if d := declarationAt(f.chain, posOf(w)); d != nil {
+					cp := responseUnderDeclaration(f, d, w.resp.StatusCode)
+					if d.resp.StatusCode != w.resp.StatusCode {
+						moved[d.resp] = true
+					}
+					store(cp, w.resp.StatusInFrame)
+				} else {
+					cp := *f.resp
+					cp.StatusCode = w.resp.StatusCode
+					store(&cp, w.resp.StatusInFrame)
+				}
+				sentAs[f] = w.resp.StatusCode
+			}
+			if !positionsCoverAllPaths(positions, bodyAt.at) {
+				cp := *f.resp
+				documentUndeclaredRawBytes(&cp)
+				store(&cp, statusStated)
+			}
+			return true
+		}
+		positions := make([]codePos, 0, len(decls))
+		for _, d := range decls {
+			dAt := posOf(d).at
+			positions = append(positions, dAt)
+			cp := responseUnderDeclaration(f, d, f.resp.StatusCode)
+			if d.resp.StatusCode != f.resp.StatusCode {
+				moved[d.resp] = true
+			}
+			store(cp, statusStated)
+		}
+		if !positionsCoverAllPaths(positions, bodyAt.at) {
+			cp := *f.resp
+			documentUndeclaredRawBytes(&cp)
+			store(&cp, statusStated)
+		}
+		return true
 	}
 	// frame chain -> the bodies of that frame that claimed the status it
 	// inherits, under the same rule as claimedAt: a second body of the frame
@@ -9306,7 +9479,10 @@ func bodyless(r *ResponseInfo) bool {
 // isRepresentation reports whether a fragment describes a body that is
 // written: a resolved Go type, or bytes under a stated media type.
 func isRepresentation(r *ResponseInfo) bool {
-	return r.BodyType != "" || (r.MediaTypeDeclared && isBinarySchema(r.Schema))
+	if r == nil {
+		return false
+	}
+	return r.BodyType != "" || (r.ContentType != "" && r.Schema != nil && (isBinarySchema(r.Schema) || r.MediaTypeDeclared))
 }
 
 // isBinarySchema reports whether a schema says "bytes".
