@@ -4,6 +4,7 @@ package main
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/gorilla/mux"
 )
@@ -49,10 +50,26 @@ func main() {
 	verb := r.PathPrefix("/verb").Methods("GET").Subrouter()
 	plain(verb)
 
+	// A parameter in such a prefix, which the handler reads or not (#1291).
+	r.Methods("GET").PathPrefix("/typed/{id}/").HandlerFunc(typed)
+	r.PathPrefix("/last/{id}/").Methods("GET").HandlerFunc(typed)
+	r.PathPrefix("/prefix/{id}/").HandlerFunc(typed)
+	r.Methods("GET").PathPrefix("/unread/{id}/").HandlerFunc(h)
+
 	// A router as the handler has routes of its own, and is none.
 	r.Methods("GET").PathPrefix("/child").Handler(child())
 
 	_ = http.ListenAndServe(":3000", r)
+}
+
+func typed(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(mux.Vars(r)["id"])
+	if err != nil {
+		http.Error(w, "bad id", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("X-Id", strconv.Itoa(id))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func pass(r *mux.Router) { r.HandleFunc("/m", h).Methods("GET") }

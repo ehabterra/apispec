@@ -16,8 +16,10 @@ package generator
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
+	intspec "github.com/ehabterra/apispec/internal/spec"
 	"github.com/ehabterra/apispec/spec"
 )
 
@@ -40,8 +42,43 @@ func TestTestdata_MuxMatcherBeforePrefix(t *testing.T) {
 		"/one/two/{wildcard}": get, "/outer/exact": get, "/v1/sub/{wildcard}": {"GET", "PUT"},
 		"/helper/{wildcard}": {"DELETE"}, "/other/{wildcard}": {"PUT"}, "/child/c": get,
 		"/x/y/s": get, "/z/w/{wildcard}": get, // #1194: only the first prefix was read
-		"/verb/a": get, // #1222: and POST /a, which nothing serves
+		"/verb/a":                get, // #1222: and POST /a, which nothing serves
+		"/typed/{id}/{wildcard}": get, "/unread/{id}/{wildcard}": get,
+		"/last/{id}/{wildcard}": get, "/prefix/{id}/{wildcard}": {"POST"},
 	})
+	for path, want := range map[string]struct {
+		typ    string
+		warned bool
+	}{
+		"/typed/{id}/{wildcard}":  {"integer", false},
+		"/last/{id}/{wildcard}":   {"integer", false},
+		"/unread/{id}/{wildcard}": {"string", true},
+	} {
+		item, ok := out.Paths[path]
+		if !ok || item.Get == nil {
+			continue // reported above
+		}
+		i := slices.IndexFunc(item.Get.Parameters, func(p intspec.Parameter) bool { return p.Name == "id" && p.In == "path" })
+		if i < 0 {
+			t.Errorf("GET %s: no path parameter id", path)
+			continue
+		}
+		p := item.Get.Parameters[i]
+		_, warned := p.Extensions["x-warning"]
+		if p.Schema == nil || p.Schema.Type != want.typ || warned != want.warned {
+			t.Errorf("GET %s: id is %+v (warned %v), want %s (warned %v)", path, p.Schema, warned, want.typ, want.warned)
+		}
+		wild := slices.IndexFunc(item.Get.Parameters, func(p intspec.Parameter) bool { return p.Name == "wildcard" })
+		if wild < 0 || item.Get.Parameters[wild].Schema == nil || item.Get.Parameters[wild].Schema.Type != "string" {
+			t.Errorf("GET %s: the rest of the path is not a string parameter", path)
+		}
+	}
+	if item := out.Paths["/prefix/{id}/{wildcard}"]; item.Post == nil ||
+		!slices.ContainsFunc(item.Post.Parameters, func(p intspec.Parameter) bool {
+			return p.Name == "id" && p.Schema != nil && p.Schema.Type == "integer"
+		}) {
+		t.Error("POST /prefix/{id}/{wildcard}: id is not an integer")
+	}
 	if left := gen.UnresolvedPaths(); len(left) > 0 {
 		t.Errorf("reported: %v", left)
 	}
