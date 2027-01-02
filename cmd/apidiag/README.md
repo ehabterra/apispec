@@ -78,6 +78,7 @@ apidiag
 | `--max-depth` | Maximum call graph depth | `3` |
 | `--cors` | Enable CORS headers | `true` |
 | `--cache-timeout` | Cache timeout for metadata | `5m` |
+| `--timeout` | Stop an analysis that takes longer (negative: no limit) | `15m` |
 | `--diagram-type` | What to draw: `call-graph` or `tracker-tree` | `call-graph` |
 | `--analyze-framework-dependencies` | Analyze framework dependencies too | `false` |
 | `--auto-include-framework-packages` | Include framework packages | `false` |

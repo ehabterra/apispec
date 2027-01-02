@@ -64,7 +64,9 @@ type Limits struct {
 	OnStop func(*Error)
 	// OnProgress, if set, is told what a long run is doing: the stage, the time
 	// since it began and its time limit, which is negative when there is none.
-	// It is called on the watching goroutine.
+	// It is called on a goroutine of its own, one call at a time: a report that
+	// is due while the last is still being told is skipped. Nothing waits for
+	// it, so one may still arrive just after the run has returned.
 	OnProgress func(stage string, elapsed, timeout time.Duration)
 
 	// progressAfter and progressEvery replace the constants in tests.
@@ -155,6 +157,7 @@ type Guard struct {
 	used     func() uint64 // the memory held; replaced by tests
 	done     chan struct{}
 	watching sync.WaitGroup
+	telling  atomic.Bool // a call of OnProgress has not returned yet
 }
 
 // Start makes the guard of a run that begins now. Close must be called when the
@@ -233,10 +236,19 @@ func (g *Guard) report(said *progress, elapsed time.Duration) {
 	if said.at != 0 && stage == said.stage && elapsed-said.at < g.limits.progressEvery {
 		return
 	}
+	// The callback is the caller's code, and may block on a stalled pipe: on the
+	// watching goroutine it would keep the limits from being watched.
+	if !g.telling.CompareAndSwap(false, true) {
+		return
+	}
 	*said = progress{stage, elapsed}
-	// A callback that fails must not end the watching of the limits.
-	defer func() { _ = recover() }()
-	g.limits.OnProgress(stage, elapsed, g.limits.Timeout)
+	tell, timeout := g.limits.OnProgress, g.limits.Timeout
+	go func() {
+		defer g.telling.Store(false)
+		// A callback that fails must not end the program.
+		defer func() { _ = recover() }()
+		tell(stage, elapsed, timeout)
+	}()
 }
 
 // heldMemory is the heap that survived the last collection plus the stacks: what

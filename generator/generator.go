@@ -51,7 +51,9 @@ const (
 // SetProgress sets what is told of a generation that takes more than a minute:
 // the stage it is in, the time since it began and its time limit, which is
 // negative when there is none. It is told again when the stage changes and every
-// five minutes, on a goroutine of its own. Nothing is printed without it.
+// five minutes, on a goroutine of its own. The generation does not wait for it,
+// so one report may still arrive just after it has returned. Nothing is printed
+// without it.
 func (g *Generator) SetProgress(told func(stage string, elapsed, timeout time.Duration)) {
 	g.progress = told
 }

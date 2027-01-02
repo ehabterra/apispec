@@ -39,6 +39,7 @@ import (
 	"github.com/ehabterra/apispec/internal/core"
 	"github.com/ehabterra/apispec/internal/diagserver"
 	"github.com/ehabterra/apispec/internal/engine"
+	"github.com/ehabterra/apispec/internal/guard"
 	"github.com/ehabterra/apispec/internal/insight"
 	"github.com/ehabterra/apispec/internal/metadata"
 	"github.com/ehabterra/apispec/internal/spec"
@@ -117,6 +118,9 @@ type ServerConfig struct {
 	ConfigFile  string
 	Verbose     bool
 	ShowVersion bool
+	// Timeout bounds one generation or diagram analysis. Zero is the default
+	// limit; negative is no limit.
+	Timeout time.Duration
 }
 
 // DetectResponse is what GET /api/detect returns: information the UI needs
@@ -495,6 +499,7 @@ func main() {
 		EnableCORS:                   true,
 		CacheTimeout:                 5 * time.Minute,
 		Verbose:                      cfg.Verbose,
+		Timeout:                      cfg.Timeout,
 		AnalyzeFrameworkDependencies: false,
 		AutoIncludeFrameworkPackages: false,
 		AutoExcludeTests:             true,
@@ -576,6 +581,8 @@ func parseFlags() *ServerConfig {
 	flag.StringVar(&cfg.ConfigFile, "config", "", "Optional initial APISpec config YAML to seed the UI")
 	flag.StringVar(&cfg.ConfigFile, "c", "", "Shorthand for --config")
 	flag.BoolVar(&cfg.Verbose, "verbose", false, "Verbose logging")
+	flag.DurationVar(&cfg.Timeout, "timeout", guard.DefaultTimeout,
+		"Stop an analysis that takes longer (negative: no limit)")
 	flag.BoolVar(&cfg.ShowVersion, "version", false, "Show version information")
 	flag.BoolVar(&cfg.ShowVersion, "V", false, "Shorthand for --version")
 	flag.Usage = func() {
@@ -1054,6 +1061,7 @@ func (s *UIServer) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	limits := req.Limits.resolved()
 	engCfg := &engine.EngineConfig{
 		Context:                      genCtx,
+		Timeout:                      s.cfg.Timeout,
 		InputDir:                     s.currentDir(),
 		Title:                        req.Info.Title,
 		APIVersion:                   req.Info.Version,

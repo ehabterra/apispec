@@ -16,7 +16,9 @@ package guard
 
 import (
 	"context"
+	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -35,7 +37,12 @@ func TestProgressIsTold(t *testing.T) {
 		},
 	}}
 	var said progress
-	at := func(d time.Duration) { g.report(&said, d) }
+	at := func(d time.Duration) {
+		g.report(&said, d)
+		for g.telling.Load() { // told on a goroutine of its own
+			runtime.Gosched()
+		}
+	}
 	at(59 * time.Second)
 	at(time.Minute)
 	at(2 * time.Minute)
@@ -75,5 +82,40 @@ func TestProgressFromTheWatcher(t *testing.T) {
 		case <-time.After(time.Minute):
 			t.Fatal("nothing was told")
 		}
+	}
+}
+
+// A callback that does not return, on a stalled pipe for one, takes nothing from
+// the guard: the run is still stopped at its time limit and closed, and no
+// second call is made while the first is held.
+func TestProgressThatBlocks(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	var calls atomic.Int32
+	g := start(context.Background(), Limits{
+		Timeout:       200 * time.Millisecond,
+		progressAfter: time.Nanosecond, progressEvery: time.Nanosecond,
+		OnProgress: func(string, time.Duration, time.Duration) {
+			calls.Add(1)
+			<-release
+		},
+	}, heldMemory, time.Millisecond)
+	select {
+	case <-g.Context().Done():
+	case <-time.After(time.Minute):
+		t.Fatal("the run was not stopped")
+	}
+	closed := make(chan struct{})
+	go func() {
+		g.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(time.Minute):
+		t.Fatal("Close waited for the callback")
+	}
+	if n := calls.Load(); n > 1 {
+		t.Errorf("%d calls while the first was held", n)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDetectVersionInfo(t *testing.T) {
@@ -152,7 +153,11 @@ func TestParseFlags_ServerOptions(t *testing.T) {
 	c := withParsedFlags([]string{
 		"--port", "9090", "--host", "0.0.0.0", "--dir", "./proj",
 		"--cors=false", "--verbose", "--afd", "--aifp", "--aet", "--aem",
+		"--timeout=-1s",
 	})
+	if c.srv.Timeout != -time.Second {
+		t.Errorf("--timeout not applied: %s", c.srv.Timeout)
+	}
 	if c.srv.Port != 9090 || c.srv.Host != "0.0.0.0" || c.srv.InputDir != "./proj" {
 		t.Errorf("server opts not applied: %+v", c.srv)
 	}

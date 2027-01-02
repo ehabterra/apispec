@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/ehabterra/apispec/internal/diagserver"
+	"github.com/ehabterra/apispec/internal/guard"
 )
 
 // Version info - can be injected at build time via -ldflags or detected at runtime.
@@ -149,6 +150,8 @@ func parseFlags() *cliConfig {
 	flag.BoolVar(&cfg.srv.AutoExcludeMocks, "auto-exclude-mocks", false, "Auto-exclude mock files")
 	flag.BoolVar(&cfg.srv.AutoExcludeMocks, "aem", false, "Shorthand for --auto-exclude-mocks")
 
+	flag.DurationVar(&cfg.srv.Timeout, "timeout", guard.DefaultTimeout,
+		"Stop an analysis that takes longer (negative: no limit)")
 	flag.StringVar(&cfg.srv.DiagramType, "diagram-type", "call-graph", "Diagram type: 'call-graph' or 'tracker-tree'")
 	flag.StringVar(&cfg.srv.DiagramType, "dt", "call-graph", "Shorthand for --diagram-type")
 

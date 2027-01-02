@@ -172,7 +172,7 @@ apispecui --dir ./my-go-project
 # Open http://localhost:8088/diagram — call-graph visualization
 ```
 
-Flags: `--host` (default `localhost`), `--port` (default `8088`), `--dir`/`-d` (project root, default `.`), `--config`/`-c` (initial config), `--verbose`.
+Flags: `--host` (default `localhost`), `--port` (default `8088`), `--dir`/`-d` (project root, default `.`), `--config`/`-c` (initial config), `--verbose`, `--timeout` (default `15m`, negative for no limit: how long one generation or diagram analysis may take).
 
 Two things worth knowing before a first run on a large project:
 
@@ -221,7 +221,7 @@ apidiag --dir ./my-go-project --port 8080
 # Open http://localhost:8080
 ```
 
-Features include package/function/file filtering, multiple export formats (SVG, PNG, PDF, JSON), and a JSON HTTP API for programmatic access.
+Features include package/function/file filtering, multiple export formats (SVG, PNG, PDF, JSON), and a JSON HTTP API for programmatic access. `--timeout` (default `15m`, negative for no limit) bounds one analysis of the project.
 
 See [`cmd/apidiag/README.md`](../cmd/apidiag/README.md) for full documentation and a [demo video](https://youtu.be/UshBJ5-ayzA).
 
