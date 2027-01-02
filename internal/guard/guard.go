@@ -299,6 +299,10 @@ func (g *Guard) At(place string) {
 // Recover is deferred at the boundary of a run. It turns a stop into *err, and
 // so does an error that a stop brought about, such as a `go list` that was
 // killed. Any other panic goes on.
+//
+// An error after the caller cancelled is the stop too: what runs on the context
+// can return before the watcher has raised the flag (#1332). A limit needs no
+// such look, as it is recorded before the context is cancelled.
 func (g *Guard) Recover(err *error) {
 	if r := recover(); r != nil {
 		s, ok := r.(signal)
@@ -308,7 +312,13 @@ func (g *Guard) Recover(err *error) {
 		*err = g.failure(s.place)
 		return
 	}
-	if *err != nil && g.why.Load() != nil {
+	if *err == nil {
+		return
+	}
+	if cause := g.parent.Err(); cause != nil {
+		g.stop(Cancelled, cause)
+	}
+	if g.why.Load() != nil {
 		*err = g.failure("")
 	}
 }
