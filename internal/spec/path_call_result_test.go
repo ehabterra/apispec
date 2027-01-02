@@ -206,7 +206,7 @@ func TestCallResultPath(t *testing.T) {
 			conv := metadata.NewCallArgument(meta)
 			conv.SetKind(metadata.KindTypeConversion)
 			conv.Args = []*metadata.CallArgument{concatIdent(meta, "res")}
-			conv.CodePoint = true
+			conv.Conversion = metadata.ConversionCodePoint
 			return pathCallee{returns: rets(conv)}
 		}, ""},
 		{"a text-keeping conversion of the parameter resolves", func(meta *metadata.Metadata) pathCallee {

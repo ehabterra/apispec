@@ -746,6 +746,12 @@ config_var_param_name
 constant_package_name
 constructor_result_qualified
 container_limits
+converted_status
+  GET /computed
+  GET /cut
+  GET /rewritten
+  GET /rewritten/relayed
+  GET /wide
 copied_group_cut_gin
 copied_group_guard_fiber
 copied_group_guard_gin
@@ -1190,7 +1196,6 @@ mux_variadic_methods
 named_container_limits
 named_element_limits
 named_renderer
-  GET /converted
 named_underlying_types
 nested_mount_helper
 nested_mount_helper_gin
