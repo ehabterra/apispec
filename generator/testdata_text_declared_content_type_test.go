@@ -156,7 +156,7 @@ func TestTestdata_RuntimeContentType(t *testing.T) {
 		"/runtime-local":                "200=",
 		"/runtime-text":                 "200=",
 		"/two-const-200":                "200=text/csv,text/xml",
-		"/two-const-201":                "200=text/csv,text/xml; 201=text/xml",
+		"/two-const-201":                "200=text/csv; 201=text/xml",
 		"/undeclared-bytes":             "200=text/plain",
 	}
 	frameworks := []struct {
@@ -169,16 +169,19 @@ func TestTestdata_RuntimeContentType(t *testing.T) {
 		{"fiber", intspec.DefaultFiberConfig(), map[string]string{
 			"/helper-const-argument":   "200=text/plain",
 			"/helper-runtime-argument": "200=text/plain",
+			"/two-const-200":           "200=text/xml",
 			"/two-const-201":           "201=text/xml",
 		}},
 		{"http", intspec.DefaultHTTPConfig(), map[string]string{
 			"/conditional-const-200": "200=text/csv",
 			"/conditional-const-201": "200=text/csv; 201=",
+			"/two-const-200":         "200=text/xml",
 			"/two-const-201":         "201=text/xml",
 		}},
 		{"chi", intspec.DefaultChiConfig(), map[string]string{
 			"/conditional-const-200": "200=text/csv",
 			"/conditional-const-201": "200=text/csv; 201=",
+			"/two-const-200":         "200=text/xml",
 			"/two-const-201":         "201=text/xml",
 		}},
 	}

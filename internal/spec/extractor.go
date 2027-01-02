@@ -3768,7 +3768,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// slot -> how many fragments were stored there, so a header declaration
 	// that moved to its body's status can tell whether its own default-status
 	// slot holds anything but itself (see storeBody).
-	storedAt := map[string]int{}
 	// fragment -> the status it was stored under: the response it is sent as,
 	// which is what a header write it follows is attached to (issue #363).
 	sentAs := map[*fragment]int{}
@@ -3783,7 +3782,6 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 		poll()
 		slot := fmt.Sprintf("%d", resp.StatusCode)
 		existing := route.Response[slot]
-		storedAt[slot]++
 		wasStated := stated[slot]
 		// Whether the slot holds a stated body once resp is stored: the one it
 		// had or resp, unless the switch drops whichever of them was stated
@@ -3906,6 +3904,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	// left the bytes under the JSON default (review of #577).
 	declared := map[string][]*fragment{}
 	moved := map[*ResponseInfo]bool{}
+	var parked []*fragment // declarations to store in their default slot unless moved
 	posOf := func(f *fragment) stmtPos {
 		poll()
 		return stmtPos{at: codePos{file: f.file, line: f.line, col: f.col}, inner: f.inner, caller: f.caller}
@@ -4505,7 +4504,7 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 			// handed that 200 to the error body of a shared responder —
 			// `Header().Set(...)`, `WriteHeader(err.Code)`, `Encode(err)` —
 			// wherever the code did not resolve (issue #596).
-			store(f.resp, false)
+			parked = append(parked, f)
 			sentAs[f] = f.resp.StatusCode
 		case known && body == "":
 			store(f.resp, f.resp.StatusInFrame)
@@ -4765,22 +4764,13 @@ func (e *Extractor) pairAndFillResponses(route *RouteInfo, candidates []response
 	}
 
 	// A declaration that went with its bytes, or with the status written after
-	// it, to another status leaves its default-status slot behind. When nothing
-	// but such declarations landed there, the handler never sends that status.
-	// Counted rather than required to be alone: one renderer reached from two
-	// call sites parks two copies of its declaration in the same slot (issue
-	// #645). Counted rather than read off the slot's survivor, too: two
-	// different declarations parked there — one overriding the other —
-	// compose into a fresh response that is itself no declaration.
-	movedStored := map[string]int{}
-	for decl := range moved {
-		if !decl.DeclarationOnly {
-			movedStored[fmt.Sprintf("%d", decl.StatusCode)]++
-		}
-	}
-	for slot, n := range movedStored {
-		if !preset[slot] && storedAt[slot] == n {
-			delete(route.Response, slot)
+	// it, is sent under no status of its own. The others are, and are stored
+	// only now: parked in the default slot during the walk, a moved one stayed
+	// in whatever else that slot came to hold — an error page's text/html on a
+	// 200 that only ever sends JSON.
+	for _, f := range parked {
+		if !moved[f.resp] {
+			store(f.resp, false)
 		}
 	}
 
