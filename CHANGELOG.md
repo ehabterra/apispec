@@ -62,6 +62,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PathPrefix("/files/{id}/")` the handler's `strconv.Atoi(mux.Vars(r)["id"])`
   was not applied when the prefix came after a matcher or alone: `id` was a
   string with "present in the path but not found in the code" (#1291).
+- **A `Content-Type` set in the arms of a `switch` or an `if` is documented for
+  each arm.** With one `w.Write` after the arms, only one type was listed, or
+  none: a JSON or XML arm was dropped, and `if`/`else` between the two gave
+  `text/plain`, which is never sent. Each type now goes with the status of that
+  write, and a type set before them stays wherever the handler can still send
+  it. A `switch` or `if` with an arm that ends in a `fallthrough`, or that a
+  `break` or `continue` leaves for somewhere further than its own end, is read
+  as before. So is one with an earlier type and an arm left by a `break`, and
+  one in a function with a `goto` or after something was already written.
+  Where each arm prepares its own bytes, a type may have no schema (#1323).
+- A router of the program's own that wraps each handler in its middleware
+  (`for _, m := range mws { h = m(h) }`) could keep a run from ever finishing.
+  The model of the routers now counts all its work against a limit that follows
+  the size of the program. Over it, the model is set aside as a whole: routes
+  are documented from the call graph alone, as v0.5.22 did, the run says so,
+  and `--strict` fails on it. Several walks that visited a value once for every
+  path to it now visit it once (#1342).
 - **A route from your own route pattern keeps its handler's data.** Where the
   call your pattern names is not the one that registers the route on the
   framework, the operation could be documented from the registration, which does
