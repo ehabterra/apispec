@@ -1015,6 +1015,10 @@ type ResponsePattern struct {
 	// Deliberately conservative in the same way ShouldDrop is: an argument whose
 	// provenance cannot be resolved counts as possibly-the-writer, so the pattern
 	// keeps matching rather than dropping a real response on ignorance.
+	//
+	// The name is a guess where the helper's own code is read, and that code wins:
+	// an argument it sends as the status is no body, and a body it writes has the
+	// status it writes it with (issue #1290).
 	DestFromAnyArg bool `yaml:"destFromAnyArg,omitempty" json:"destFromAnyArg,omitempty"`
 	// DestFromReceiver resolves the write destination from the encoder factory
 	// receiver — for json.NewEncoder(x).Encode(v), the destination is
