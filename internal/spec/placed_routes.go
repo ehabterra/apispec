@@ -251,9 +251,38 @@ func preferKnownHandler(routes []*RouteInfo) []*RouteInfo {
 		if winner == nil || !unknown(r) {
 			return false
 		}
-		addGuards(winner, r)
+		keepSilent(winner, r)
 		return true
 	})
+}
+
+// keepSilent puts on r what a reading that is dropped for it can still say: it
+// sends and reads no body, but what stands in front of it can ask for
+// credentials and read parameters. Its summary and description are left out,
+// since they are those of a wrapper or of the registration, not of the handler.
+// A path parameter is left out too: r has those of its own path, by its names.
+func keepSilent(r, other *RouteInfo) {
+	addGuards(r, other)
+	params := slices.Clip(r.Params)
+	for _, p := range other.Params {
+		if p.In != "path" && !slices.ContainsFunc(params, func(have Parameter) bool { return have.Name == p.Name && have.In == p.In }) {
+			params = append(params, p)
+			used := maps.Clone(r.UsedTypes)
+			if used == nil {
+				used = map[string]*Schema{}
+			}
+			maps.Copy(used, other.UsedTypes)
+			r.UsedTypes = used
+		}
+	}
+	r.Params = params
+	if len(r.Tags) == 0 {
+		r.Tags = other.Tags
+	}
+	r.Multipart = r.Multipart || other.Multipart
+	if r.Connection == "" {
+		r.Connection, r.ConnectionSites = other.Connection, other.ConnectionSites
+	}
 }
 
 // addGuards puts the security of another reading of one operation on r. Nil

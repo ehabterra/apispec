@@ -17,6 +17,7 @@ package generator
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/ehabterra/apispec/internal/spec"
@@ -44,6 +45,18 @@ func TestTestdata_UserRouteLateHandler(t *testing.T) {
 		t.Errorf("GET /limited: missing")
 	} else if _, ok := op.Responses["429"]; !ok {
 		t.Errorf("GET /limited: 429 missing; have %v", responseCodesOf(op.Responses))
+	}
+
+	// What such a wrapper reads is still asked of the caller.
+	if op := opFor(out.Paths["/logged"], "GET"); op != nil {
+		var names []string
+		for _, p := range op.Parameters {
+			names = append(names, p.In+" "+p.Name)
+		}
+		slices.Sort(names)
+		if want := []string{"query trace"}; !slices.Equal(names, want) {
+			t.Errorf("GET /logged: parameters %v, want %v", names, want)
+		}
 	}
 
 	// /logged and /traced are wrapped where the router is filled in, by a

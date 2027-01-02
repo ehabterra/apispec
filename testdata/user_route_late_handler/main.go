@@ -63,7 +63,7 @@ func (a *API) Build(r chi.Router) {
 // logging wraps a handler and sends nothing itself.
 func logging(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log.Print(r.URL.Path)
+		log.Print(r.URL.Path, r.URL.Query().Get("trace"))
 		next(w, r)
 	}
 }
