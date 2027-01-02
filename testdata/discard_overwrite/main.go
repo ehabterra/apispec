@@ -193,6 +193,39 @@ func postStatement(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Renderer writes to the destination it is handed.
+type Renderer struct{ log io.Writer }
+
+// encode stands for a library that is not read.
+var encode func(io.Writer, any)
+
+func (*Renderer) JSON(w io.Writer, v any) { encode(w, v) }
+
+func newRenderer(log io.Writer) *Renderer { return &Renderer{log: log} }
+
+// A receiver made before the variable is the response was not given it: the
+// destination is read at the call.
+func rendererLater(w http.ResponseWriter, r *http.Request) {
+	var dst io.Writer = io.Discard
+	renderer := new(Renderer)
+	dst = w
+	renderer.JSON(dst, Item{})
+	dst = io.Discard
+	_ = dst
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// So is one whose factory takes another writer.
+func rendererLog(w http.ResponseWriter, r *http.Request) {
+	var dst, log io.Writer = io.Discard, io.Discard
+	renderer := newRenderer(log)
+	dst = w
+	renderer.JSON(dst, Item{})
+	dst = io.Discard
+	_ = dst
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // Issue #1042.
 func overwritten(w http.ResponseWriter, r *http.Request) {
 	var out io.Writer = w
@@ -247,6 +280,8 @@ func main() {
 	http.HandleFunc("GET /initStatement", initStatement)
 	http.HandleFunc("GET /takenWithWrite", takenWithWrite)
 	http.HandleFunc("GET /postStatement", postStatement)
+	http.HandleFunc("GET /rendererLater", rendererLater)
+	http.HandleFunc("GET /rendererLog", rendererLog)
 	http.HandleFunc("GET /overwritten", overwritten)
 	http.HandleFunc("GET /armOverwritten", armOverwritten)
 	http.HandleFunc("GET /aliasOfDiscard", aliasOfDiscard)

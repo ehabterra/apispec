@@ -47,6 +47,8 @@ func TestTestdata_DiscardOverwrite(t *testing.T) {
 		"/initStatement",
 		"/takenWithWrite",
 		"/postStatement",
+		"/rendererLater",
+		"/rendererLog",
 	} {
 		if s := responseSchemaOf(t, out, path, "GET", "200"); !strings.HasSuffix(s.Ref, "_Item") {
 			t.Errorf("GET %s 200: schema = %+v, want a $ref to Item", path, s)

@@ -148,6 +148,9 @@ func (r *responseDestResolver) destinationRead(arg *metadata.CallArgument, edge 
 	if edge == nil {
 		return readPoint{}
 	}
+	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
+		arg = arg.X
+	}
 	if edge.ChainParent == nil {
 		made := assignmentsAt(r.contextProvider, edge, edge.CalleeVarName)
 		if len(made) > 1 {
@@ -155,15 +158,14 @@ func (r *responseDestResolver) destinationRead(arg *metadata.CallArgument, edge 
 		}
 		// A factory's arguments are read before the assignment that keeps its
 		// result writes anything: in `dst, enc := io.Discard,
-		// json.NewEncoder(dst)` the encoder takes the old dst.
-		if impl, ok := r.contextProvider.(*ContextProviderImpl); ok && impl.meta != nil && len(made) == 1 {
+		// json.NewEncoder(dst)` the encoder takes the old dst. Only a factory
+		// that is handed this destination reads it there: a receiver made
+		// without it (`rd := new(Renderer)`) is given it at the call.
+		if impl, ok := r.contextProvider.(*ContextProviderImpl); ok && impl.meta != nil && len(made) == 1 && takes(&made[0].Value, arg) {
 			if pos := assignmentPos(impl.meta, &made[0]); pos.valid() {
 				return readPoint{pos: pos, strict: true}
 			}
 		}
-	}
-	for arg != nil && (arg.GetKind() == metadata.KindUnary || arg.GetKind() == metadata.KindStar || arg.GetKind() == metadata.KindParen) {
-		arg = arg.X
 	}
 	if arg != nil && arg.Meta != nil {
 		if file, line, col := parsePosition(arg.GetPosition()); line > 0 {
@@ -171,6 +173,19 @@ func (r *responseDestResolver) destinationRead(arg *metadata.CallArgument, edge 
 		}
 	}
 	return callPoint(edge)
+}
+
+// takes reports whether arg is written inside made: the value is then the call,
+// or a chain of calls, that was handed it.
+func takes(made, arg *metadata.CallArgument) bool {
+	if made == nil || arg == nil || arg.Meta == nil || arg.GetPosition() == "" {
+		return false
+	}
+	if made.Meta != nil && made.GetPosition() == arg.GetPosition() && made.GetKind() == arg.GetKind() {
+		return true
+	}
+	return takes(made.X, arg) || takes(made.Fun, arg) ||
+		slices.ContainsFunc(made.Args, func(a *metadata.CallArgument) bool { return takes(a, arg) })
 }
 
 // sinkRead is one variable read at one point: the same name can hold different
