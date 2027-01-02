@@ -321,6 +321,7 @@ func (s *slicer) recursive(fn *ssa.Function) bool {
 	seen := map[*ssa.Function]bool{}
 	work := slices.Clone(s.callers[fn])
 	for len(work) > 0 && !seen[fn] {
+		s.run.Check()
 		f := work[len(work)-1]
 		work = work[:len(work)-1]
 		if !seen[f] {
