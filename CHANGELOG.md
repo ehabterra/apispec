@@ -58,6 +58,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `Content-Type` set on another path is documented with the body it reaches.**
+  An early return that set one media type hid the later write's own type, two
+  conditional declarations before one write listed only one, and a status written
+  in each arm of an `if`/`else` left the shared body under a 200 with empty status
+  responses. Each declaration now goes with the status and body it reaches, and a
+  write no declaration reaches keeps its fallback (#1338).
 - **A stopped run no longer leaves a part of a document behind.** The output file
   is written next to its name and renamed into place, so Ctrl+C or a kill while
   it is written leaves the old file or the complete new one. An existing document
