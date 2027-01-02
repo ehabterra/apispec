@@ -28,19 +28,7 @@ func TestWriteDocumentKeepsAnAccessList(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The form of system.posix_acl_access: a version, then tag, permissions and
-	// id of each entry. It denies one more user.
-	const none = 0xFFFFFFFF
-	list := bin.LittleEndian.AppendUint32(nil, 2)
-	for _, e := range []struct {
-		tag, perm uint16
-		id        uint32
-	}{{0x01, 6, none}, {0x02, 0, 12345}, {0x04, 4, none}, {0x10, 4, none}, {0x20, 4, none}} {
-		list = bin.LittleEndian.AppendUint16(list, e.tag)
-		list = bin.LittleEndian.AppendUint16(list, e.perm)
-		list = bin.LittleEndian.AppendUint32(list, e.id)
-	}
-	if err := syscall.Setxattr(path, "system.posix_acl_access", list, 0); err != nil {
+	if err := syscall.Setxattr(path, "system.posix_acl_access", oneMoreUser(), 0); err != nil {
 		t.Skipf("no access lists here: %v", err)
 	}
 	if err := writeDocument(path, func(w io.Writer) error { _, err := io.WriteString(w, "new"); return err }); err != nil {
@@ -51,5 +39,42 @@ func TestWriteDocumentKeepsAnAccessList(t *testing.T) {
 	}
 	if !hasAccessList(path) {
 		t.Error("the access list was dropped")
+	}
+}
+
+// oneMoreUser is an access list that denies one more user, in the form of the
+// system.posix_acl_* attributes: a version, then tag, permissions and id of
+// each entry.
+func oneMoreUser() []byte {
+	const none = 0xFFFFFFFF
+	list := bin.LittleEndian.AppendUint32(nil, 2)
+	for _, e := range []struct {
+		tag, perm uint16
+		id        uint32
+	}{{0x01, 6, none}, {0x02, 0, 12345}, {0x04, 4, none}, {0x10, 4, none}, {0x20, 4, none}} {
+		list = bin.LittleEndian.AppendUint16(list, e.tag)
+		list = bin.LittleEndian.AppendUint16(list, e.perm)
+		list = bin.LittleEndian.AppendUint32(list, e.id)
+	}
+	return list
+}
+
+func TestWriteDocumentTakesNoAccessListFromTheFolder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.yaml")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Setxattr(dir, "system.posix_acl_default", oneMoreUser(), 0); err != nil {
+		t.Skipf("no access lists here: %v", err)
+	}
+	if err := writeDocument(path, func(w io.Writer) error { _, err := io.WriteString(w, "new"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "new" {
+		t.Errorf("content %q, %v", got, err)
+	}
+	if hasAccessList(path) {
+		t.Error("the document took the folder's access list")
 	}
 }
